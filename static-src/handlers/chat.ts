@@ -1,7 +1,7 @@
 // SSE handlers for chat lifecycle: create, update, delete.
 
 import { onSSE } from "../bus.js";
-import { upsertHeader, removeChat, getActiveId, setAgentStatus } from "../store.js";
+import { upsertHeader, removeChat, getActiveId, setAgentStatus, forgetLiveness } from "../store.js";
 import { noteHeaderFrame } from "../header-frames.js";
 import { dropDecisions } from "../decision-dock.js";
 import { dropComposerState, adoptRemoteComposerState } from "../composer-state.js";
@@ -9,6 +9,7 @@ import { parseRoute } from "../route-path.js";
 import { replaceRoute } from "../router.js";
 import { noteTangentMerged, noteTangentMergeFailed, reconcileMerges } from "../tangent-merge.js";
 import { forgetDeletedChat } from "../submit.js";
+import { forgetTurnSilence } from "../silence.js";
 
 // Defensive `=== undefined` guards: the wire decoder marks payloads
 // non-nullable but the test suite (and a malformed frame at runtime)
@@ -67,6 +68,8 @@ onSSE("chat_deleted", (_chatID, p) => {
   dropDecisions(p.id);
   dropComposerState(p.id);
   forgetDeletedChat(p.id);
+  forgetTurnSilence(p.id);
+  forgetLiveness(p.id);
   removeChat(p.id);
   // Drop the chat's in-memory banner entries; persisted dismissals are not
   // pruned here since only the BannerEntry DOM objects need dropping.

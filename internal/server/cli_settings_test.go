@@ -8,9 +8,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -101,24 +100,36 @@ func TestReadKiroSettings_OneSubprocessAnswersEveryKey(t *testing.T) {
 	}
 }
 
-// TestReadKiroSettings_AnUnreadableKeyAnswersEmptyRatherThanFailing pins that an unreadable
-// key answers "" (the control's default) rather than failing the panel.
-func TestReadKiroSettings_AnUnreadableKeyAnswersEmptyRatherThanFailing(t *testing.T) {
+// TestReadKiroSettings_AnUnlistableDocumentFailsTheRead pins that a settings list kiro-cli cannot answer is a 502,
+// never a 200 reading every key as unset: the page keeps the values it painted.
+func TestReadKiroSettings_AnUnlistableDocumentFailsTheRead(t *testing.T) {
 	f := &settingsCLI{}
 
 	code, got := getKiroSettings(t, f, "?keys=hooks.showStatus")
 
-	if code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: an unreadable setting must not fail the panel", code)
+	if code != http.StatusBadGateway || got != nil {
+		t.Errorf("status = %d, settings = %v; want 502 and none", code, got)
 	}
-	if want := map[string]string{"hooks.showStatus": ""}; !maps.Equal(got, want) {
-		t.Errorf("settings = %v, want %v", got, want)
+}
+
+// A successful list printing JSON null is no document, a 502; `{}` is a document with no keys, a 200 reading each
+// key as unset.
+func TestReadKiroSettings_ANullDocumentFailsAndAnEmptyOneAnswers(t *testing.T) {
+	code, got := getKiroSettings(t, &settingsCLI{list: "null"}, "?keys=hooks.showStatus")
+	if code != http.StatusBadGateway || got != nil {
+		t.Errorf("null: status = %d, settings = %v; want 502 and none", code, got)
+	}
+
+	code, got = getKiroSettings(t, &settingsCLI{list: "{}"}, "?keys=hooks.showStatus")
+	if code != http.StatusOK || !maps.Equal(got, map[string]string{"hooks.showStatus": ""}) {
+		t.Errorf("{}: status = %d, settings = %v; want 200 and the key unset", code, got)
 	}
 }
 
 // No selection means the whole document, still in one spawn.
 func TestReadKiroSettings_AbsentKeysAnswersTheWholeAllowlist(t *testing.T) {
-	f := &settingsCLI{list: settingsListFixture}
+	// The measured document plus a set chat.defaultModel, so the list holds every allowlisted key.
+	f := &settingsCLI{list: strings.TrimSuffix(settingsListFixture, "}") + `,"chat.defaultModel":"model-a"}`}
 
 	code, got := getKiroSettings(t, f, "")
 
@@ -274,50 +285,4 @@ func TestParseKiroSettingsList(t *testing.T) {
 				"tell it apart from a document with no keys, and would keep it")
 		}
 	})
-}
-
-// TestExecCLIRunner_AppliesTheEnvironmentOverlay pins that the resolver's names reach the
-// child and land LAST, so an inherited value of the same name loses.
-func TestExecCLIRunner_AppliesTheEnvironmentOverlay(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh not available")
-	}
-	t.Setenv("MAROTTE_OVERLAY_PROBE", "inherited")
-	r := &execCLIRunner{
-		cliPath: func() string { return sh },
-		env:     func() []string { return []string{"MAROTTE_OVERLAY_PROBE=overlaid"} },
-	}
-
-	out, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", `printf %s "$MAROTTE_OVERLAY_PROBE"`)
-	if err != nil {
-		t.Fatalf("RunStdoutCapped: %v", err)
-	}
-	if got := string(out); got != "overlaid" {
-		t.Errorf("child read MAROTTE_OVERLAY_PROBE=%q, want %q: the overlay has to reach the "+
-			"spawn and has to win over an inherited value of the same name", got, "overlaid")
-	}
-}
-
-// TestExecCLIRunner_NoOverlayInheritsTheParentEnvironment pins that a nil resolver does not
-// blank the child's environment.
-func TestExecCLIRunner_NoOverlayInheritsTheParentEnvironment(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh not available")
-	}
-	t.Setenv("MAROTTE_OVERLAY_PROBE", "inherited")
-	r := &execCLIRunner{cliPath: func() string { return sh }}
-
-	out, _, err := r.RunStdoutCapped(t.Context(), 1024, "-c", `printf %s "$MAROTTE_OVERLAY_PROBE"`)
-	if err != nil {
-		t.Fatalf("RunStdoutCapped: %v", err)
-	}
-	if got := string(out); got != "inherited" {
-		t.Errorf("child read MAROTTE_OVERLAY_PROBE=%q, want %q", got, "inherited")
-	}
-	// Guard the premise: the variable must have reached the test process.
-	if os.Getenv("MAROTTE_OVERLAY_PROBE") != "inherited" {
-		t.Fatal("Setup: the probe variable is not set in the test process")
-	}
 }

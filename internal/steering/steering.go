@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -51,6 +53,22 @@ type ForgeProvider struct {
 	Repos []string // repo names the forge reported, possibly only its first page
 }
 
+// SSHSnapshot is the aliases ssh resolves through $HOME/.ssh/config.
+type SSHSnapshot struct {
+	Hosts []SSHHost
+}
+
+// SSHHost is one alias. HandWritten marks one the user keeps in ~/.ssh/config rather than in Settings.
+type SSHHost struct {
+	Alias       string
+	User        string // "" when the config names none
+	HostName    string
+	ProxyJump   string
+	Note        string
+	Port        int
+	HandWritten bool
+}
+
 // ToolsSnapshot is what the tools engine reports installed.
 type ToolsSnapshot struct {
 	Tools  []InstalledTool
@@ -80,12 +98,14 @@ const (
 	maxMemoryTags     = 30
 	maxForgeAccounts  = 5
 	maxForgeRepos     = 20
+	maxSSHHosts       = 30
 )
 
 // Generator produces steering files for kiro-cli.
 type Generator struct {
 	mcpSnapshot   func() MCPSnapshot
 	forgeSnapshot func() ForgeSnapshot
+	sshSnapshot   func() SSHSnapshot
 	toolsSnapshot func() (ToolsSnapshot, bool)
 	memoryOn      func() bool
 	workDir       string
@@ -128,6 +148,14 @@ func (g *Generator) SetForgeSnapshot(fn func() ForgeSnapshot) {
 	g.mu.Unlock()
 }
 
+// SetSSHSnapshot wires a callback that returns the SSH aliases. Unset, or answering none, omits the SSH hosts
+// section.
+func (g *Generator) SetSSHSnapshot(fn func() SSHSnapshot) {
+	g.mu.Lock()
+	g.sshSnapshot = fn
+	g.mu.Unlock()
+}
+
 // SetToolsSnapshot wires a callback that returns the installed tools, with ok false when the
 // tools engine is down or its inventory failed. Unset or not ok lists none.
 func (g *Generator) SetToolsSnapshot(fn func() (tools ToolsSnapshot, ok bool)) {
@@ -160,11 +188,13 @@ func (g *Generator) Generate(ctx context.Context) error {
 	g.mu.Lock()
 	snapshotFn := g.mcpSnapshot
 	forgeFn := g.forgeSnapshot
+	sshFn := g.sshSnapshot
 	toolsFn := g.toolsSnapshot
 	memoryFn := g.memoryOn
 	g.mu.Unlock()
 	var mcp MCPSnapshot
 	var forges ForgeSnapshot
+	var ssh SSHSnapshot
 	var tools ToolsSnapshot
 	var toolsOK bool
 	if snapshotFn != nil {
@@ -172,6 +202,9 @@ func (g *Generator) Generate(ctx context.Context) error {
 	}
 	if forgeFn != nil {
 		forges = forgeFn()
+	}
+	if sshFn != nil {
+		ssh = sshFn()
 	}
 	if toolsFn != nil {
 		tools, toolsOK = toolsFn()
@@ -181,7 +214,7 @@ func (g *Generator) Generate(ctx context.Context) error {
 		return err
 	}
 
-	content := g.render(ctx, mcp, snapshotFn != nil, forges, forgeFn != nil, tools, toolsOK, memoryOn)
+	content := g.render(ctx, mcp, snapshotFn != nil, forges, forgeFn != nil, tools, toolsOK, memoryOn, ssh)
 	if err := stopped(ctx); err != nil {
 		return err
 	}
@@ -214,7 +247,7 @@ func stopped(ctx context.Context) error {
 // hasMCP and hasForges say whether a snapshot callback was wired at all, which decides whether the
 // MCP and forge sections appear; toolsOK says the tools snapshot answered.
 func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, forges ForgeSnapshot, hasForges bool,
-	tools ToolsSnapshot, toolsOK, memoryOn bool,
+	tools ToolsSnapshot, toolsOK, memoryOn bool, ssh SSHSnapshot,
 ) []byte {
 	var b strings.Builder
 	writeIntro(&b, g.workDir)
@@ -227,6 +260,7 @@ func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, fo
 	if hasForges {
 		writeForges(&b, forges)
 	}
+	writeSSHHosts(&b, ssh)
 	writeWorkspace(ctx, &b, g.workDir)
 	granted, _, _ := settings.AgentDirs{Workspace: g.workDir, Config: g.configDir}.Granted(ctx)
 	writeAdditionalDirs(&b, granted, g.configDir)
@@ -439,14 +473,14 @@ func writeForges(w io.Writer, snap ForgeSnapshot) {
 		return
 	}
 	fmt.Fprintf(w, "## Connected forges\n\n")
-	fmt.Fprintf(w, "Git over HTTPS (clone, push, pull, fetch) is authenticated for each connected forge by marotte's own git credential helper, which connecting the account in the Sources tab registers in `$HOME/.gitconfig`. Use plain `git` with an `https://` remote. SSH remotes are not covered: an `ssh://` or `git@host:` remote authenticates with whatever SSH key the user set up, if any.\n\n")
-	fmt.Fprintf(w, "The helper answers with the connected account's own credential, so a push or fetch the forge refuses for a missing permission is that credential's limit. The user changes it by reconnecting the account in Sources with a token or sign-in that has the permission.\n\n")
+	fmt.Fprintf(w, "Git over HTTPS (clone, push, pull, fetch) is authenticated for each connected forge by marotte's own git credential helper, which connecting the account in Settings → Integrations registers in `$HOME/.gitconfig`. Use plain `git` with an `https://` remote. SSH remotes are not covered: an `ssh://` or `git@host:` remote authenticates with whatever key in `$HOME/.ssh` the user set up for that forge, if any.\n\n")
+	fmt.Fprintf(w, "The helper answers with the connected account's own credential, so a push or fetch the forge refuses for a missing permission is that credential's limit. The user changes it by reconnecting the account in Settings → Integrations with a token or sign-in that has the permission.\n\n")
 	fmt.Fprintf(w, "marotte installs and signs in no forge CLI and exports no forge token to agent sessions. A forge CLI under Installed tools was installed by the user and carries only its own login, if any, which can belong to a different account.\n\n")
 	for i := range snap.Providers[:min(len(snap.Providers), maxForgeAccounts)] {
 		writeForgeProvider(w, &snap.Providers[i])
 	}
 	if extra := len(snap.Providers) - maxForgeAccounts; extra > 0 {
-		fmt.Fprintf(w, "… and %d more connected accounts, authenticated the same way (the Sources tab lists them).\n\n", extra)
+		fmt.Fprintf(w, "… and %d more connected accounts, authenticated the same way (Settings → Integrations lists them).\n\n", extra)
 	}
 }
 
@@ -467,8 +501,49 @@ func writeForgeProvider(w io.Writer, p *ForgeProvider) {
 			fmt.Fprintf(w, "  - %s\n", defuse(r))
 		}
 		if extra := len(p.Repos) - maxForgeRepos; extra > 0 {
-			fmt.Fprintf(w, "  - … and at least %d more (the Sources tab lists them)\n", extra)
+			fmt.Fprintf(w, "  - … and at least %d more (Settings → Integrations lists them)\n", extra)
 		}
 	}
 	fmt.Fprintln(w)
+}
+
+func writeSSHHosts(b *strings.Builder, snap SSHSnapshot) {
+	if len(snap.Hosts) == 0 {
+		return
+	}
+	b.WriteString("## SSH hosts\n\n")
+	b.WriteString("These aliases resolve through `$HOME/.ssh/config`: run plain `ssh <alias> <command>` (or `scp`, ")
+	b.WriteString("`rsync -e ssh`) with no `-i`, `-p`, `-l` or `-o` options. A host's key lets you run anything on that host ")
+	b.WriteString("with that user's rights. Host keys are pinned in `$HOME/.ssh/known_hosts`: a host key verification failure ")
+	b.WriteString("is a stop-and-ask, never a reason to edit `known_hosts` or pass `StrictHostKeyChecking=no`. The user manages ")
+	b.WriteString("hosts and keys in Settings → Integrations → SSH hosts.\n\n")
+	for i := range snap.Hosts[:min(len(snap.Hosts), maxSSHHosts)] {
+		writeSSHHost(b, &snap.Hosts[i])
+	}
+	if extra := len(snap.Hosts) - maxSSHHosts; extra > 0 {
+		fmt.Fprintf(b, "- … and %d more (Settings → Integrations lists them)\n", extra)
+	}
+	b.WriteString("\n")
+}
+
+// writeSSHHost renders one alias. Every field is defused: a hand-written config and a note are free text.
+func writeSSHHost(b *strings.Builder, h *SSHHost) {
+	target := defuse(h.HostName)
+	if h.Port != 0 && h.Port != 22 {
+		target = net.JoinHostPort(target, strconv.Itoa(h.Port))
+	}
+	if user := defuse(h.User); user != "" {
+		target = user + "@" + target
+	}
+	b.WriteString("- `" + defuse(h.Alias) + "`: " + target)
+	if jump := defuse(h.ProxyJump); jump != "" {
+		b.WriteString(", via `" + jump + "`")
+	}
+	if h.HandWritten {
+		b.WriteString(" (hand-written in `~/.ssh/config`)")
+	}
+	if note := strings.TrimSpace(defuse(h.Note)); note != "" {
+		b.WriteString(". " + note)
+	}
+	b.WriteString("\n")
 }

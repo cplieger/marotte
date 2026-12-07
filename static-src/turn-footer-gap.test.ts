@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import { page } from "vitest/browser";
 import { FRAME_BUDGET_MS } from "./__test-helpers__/frame-budget.js";
+import { stated } from "./__test-helpers__/model.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import type * as StoreLoad from "./store-load.js";
 import type { TurnState } from "./types.js";
@@ -140,8 +141,9 @@ async function paint(turnEntries: readonly Entry[][], expected: number): Promise
     order.push(first.turn);
   }
   observeStamp({ kind: "chat", ref: id, version: "1" });
+  // The server states the chat busy while a turn is open with no close, as its page would.
   store.setSessions([
-    {
+    stated({
       id,
       name: id,
       model: "",
@@ -152,10 +154,9 @@ async function paint(turnEntries: readonly Entry[][], expected: number): Promise
       turn_count: order.length,
       has_more: false,
       residency: "loaded",
-      thinking: false,
       working_label: "",
-      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
-    },
+      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
+    }),
   ]);
   store.setActive(id);
   store.setPainted(id);

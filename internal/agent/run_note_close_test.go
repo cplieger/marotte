@@ -53,7 +53,7 @@ func TestRunNote_AfterAReopenLandsInTheReopenedChat(t *testing.T) {
 		h, cs, _, _ := closeTabHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		leaseRun(t, h, lease)
-		if err := h.Membership().DeleteChatAndCloseTabs(t.Context(), "c1", "op-del", nil); err != nil {
+		if err := h.Membership().DeleteChatAndCloseTabs(t.Context(), "c1", "op-del", nil, pressAt(t.Context(), cs, "c1")); err != nil {
 			t.Fatalf("DeleteChatAndCloseTabs = %v", err)
 		}
 		awaitTeardown(t, h, "c1")

@@ -15,7 +15,7 @@ import { $, setBusy } from "./dom.js";
 import { humanName, rateLabel } from "./strings.js";
 import { switchModel } from "./actions/chat.js";
 import { rovingFocus, type RovingFocusController } from "./legacy-ui/roving-focus.js";
-import { setLastModel, getLastEffortFor } from "./session-context.js";
+import { getEffortDefaultFor } from "./session-context.js";
 import {
   getCachedModels,
   catalogNotice,
@@ -148,7 +148,7 @@ function sliderVocabulary(session: Session | undefined): {
   const { levels, active } = effortVocabulary(
     session,
     models,
-    getLastEffortFor(session?.model ?? ""),
+    getEffortDefaultFor(session?.model ?? ""),
   );
   if (!modelThinkingToggleable(models, session?.model ?? "")) {
     return { levels, active };
@@ -517,7 +517,7 @@ class ModelSwitchController {
     this.send(draft.chatID, resolvePillCommit(draft.open, knob, draft.model));
   }
 
-  /** set_effort writes the seed (`last_effort_by_model`), so a refused level is never remembered. */
+  /** set_effort saves the model's kiro-cli default after the pick lands, so a refused level is never remembered. */
   private send(chatID: string, cmd: PillCommand): void {
     switch (cmd.kind) {
       case "none":
@@ -628,7 +628,6 @@ export function openModelCard(): void {
 }
 
 function applyLocalModel(modelID: string, chatID?: string): void {
-  setLastModel(modelID);
   const session = chatID === undefined ? getActive() : get(chatID);
   if (session !== undefined) {
     // setModel replaces the session object; chat.ts's effect repaints from the new one.

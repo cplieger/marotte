@@ -255,6 +255,19 @@ describe("model_switched", () => {
     );
   });
 
+  it("names the unavailable default, the model the chat uses and where to change it", () => {
+    const node = buildEvent(
+      event("model_switched", {
+        from: "model-a-9",
+        to: "model-b-5",
+        reason: "default_unavailable",
+      }),
+    );
+    expect(labelOf(node)).toBe(
+      "Your default model model-a-9 is not available, so this chat uses model-b-5. Change it in Settings.",
+    );
+  });
+
   it("says so when the new model does not offer the tier the chat wanted", () => {
     const node = buildEvent(
       event("model_switched", {

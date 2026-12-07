@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
 )
@@ -20,7 +21,7 @@ func (m *Membership) recentFacts(ctx context.Context, chats []marotte.ChatID) ma
 	for _, id := range chats {
 		var f tabs.RecentFacts
 		if c, ok, err := m.chats.Lookup(ctx, id); err == nil && ok {
-			f.Name, f.Bot = c.Name, c.Bot != nil
+			f.Name, f.Bot, f.Record = c.Name, c.Bot != nil, c.Record
 		}
 		facts[string(id)] = f
 	}
@@ -185,6 +186,14 @@ func (m *Membership) expireRecent(ctx context.Context) error {
 }
 
 // chatRefs is ids as the tab store's refs.
+func sampleRefs(samples []chat.DoomedSample) []string {
+	refs := make([]string, 0, len(samples))
+	for _, d := range samples {
+		refs = append(refs, string(d.Chat))
+	}
+	return refs
+}
+
 func chatRefs(ids []marotte.ChatID) []string {
 	refs := make([]string, 0, len(ids))
 	for _, id := range ids {

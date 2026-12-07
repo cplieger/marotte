@@ -458,7 +458,7 @@ func TestRunAsks_VerbsOnARunWithNoCell(t *testing.T) {
 		{
 			name: "retry", method: methodKiroWorkflowRetry,
 			do: func(h *Runtime) error {
-				_, err := h.runs.retry(context.Background(), "wf_1", &runAffordance{})
+				_, err := h.runs.retry(context.Background(), "wf_1", &runAffordance{}, h.runs.retrySends.at("wf_1"))
 				return err
 			},
 		},

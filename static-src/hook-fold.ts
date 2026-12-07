@@ -3,14 +3,36 @@
 // find-in-chat counts no hook this hides. DOM-free at import: block-window.ts reads it under Node, so the badge
 // and its popover live in hook-badge.ts.
 
-import { askBucket } from "./interaction.js";
-import type { ToolInteraction, ToolStatus } from "./types.js";
+import type { ToolStatus } from "./types.js";
+import type { HookRefusal } from "./wire/types.gen.js";
 
 /** The fields of a settled hook call the rules read. */
 interface HookFacts {
   readonly status: ToolStatus;
   readonly output?: string | undefined;
+  /** The server's mark that the output printed before a bound cut it. */
+  readonly printed?: boolean | undefined;
   readonly hook_trigger?: string | undefined;
+}
+
+/** A hook's settled facts: the result's status, and its output with its printed mark where it has one, else the
+ *  call's (the twin of internal/chat/hook_visibility.go hookQuiet's read). */
+export function settledHookFacts(
+  call: HookFacts,
+  result:
+    | { readonly status: ToolStatus; readonly output?: string; readonly printed?: boolean }
+    | undefined,
+): HookFacts {
+  if (result === undefined) {
+    return call;
+  }
+  const own = (result.output ?? "") !== "";
+  return {
+    status: result.status,
+    output: own ? result.output : call.output,
+    printed: own ? result.printed : call.printed,
+    hook_trigger: call.hook_trigger,
+  };
 }
 
 // kiro-cli's default for hooks.showStatus, held until the settings read answers.
@@ -43,20 +65,13 @@ export function onHookVisibility(fn: () => void): () => void {
 
 /** A hook that ran, passed and printed nothing. Every other hook keeps its row whatever the switch says. */
 export function hookQuiet(call: HookFacts): boolean {
-  return call.status === "completed" && (call.output ?? "").trim() === "";
-}
-
-/** Whether a hook run is part of what the chat counts: every run while hook status shows, else only those that failed
- *  or printed. A quiet hook that a refused group keeps as a row is not counted: the ledger cannot see the group. */
-export function hookCounted(call: HookFacts, showStatus: boolean): boolean {
-  return showStatus || !hookQuiet(call);
+  return call.status === "completed" && call.printed !== true && (call.output ?? "").trim() === "";
 }
 
 /** Where a hook that fires for one tool call sits beside that call's card: before it runs, or once its card exists. */
 type HookCallSeat = "" | "before" | "after";
 
-// The twin of internal/marotte HookCallSeatOf, keyed by the same canonical trigger names. PermissionRequest runs inside
-// the call's permission check, after its card exists.
+// PermissionRequest runs inside the call's permission check, after its card exists.
 const HOOK_CALL_SEATS: ReadonlyMap<string, HookCallSeat> = new Map([
   ["PreToolUse", "before"],
   ["PermissionRequest", "after"],
@@ -73,10 +88,10 @@ export function isToolTriggerHook(call: HookFacts): boolean {
   return hookCallSeat(call.hook_trigger) !== "";
 }
 
-/** Whether a hook's entry draws a card. Only a quiet hook that gates no tool call goes, and only with the switch off;
- *  a tool-trigger hook always mounts, since a refused group keeps it as a row. */
+/** Whether a hook's entry draws a card, and so whether the chat's ledger counts it: every hook while the switch is on,
+ *  else only one that failed or printed. */
 export function hookRenders(call: HookFacts, showStatus: boolean): boolean {
-  return showStatus || !hookQuiet(call) || isToolTriggerHook(call);
+  return showStatus || !hookQuiet(call);
 }
 
 /** Stamp the hook facts a group reads off a mounted card; the outcome is `data-outcome`, written by the card. */
@@ -85,7 +100,7 @@ export function stampHookCard(card: HTMLElement, call: Partial<HookFacts>): void
     return;
   }
   // One-way: a later frame carrying no output does not make a hook that printed quiet.
-  if ((call.output ?? "").trim() !== "") {
+  if (call.printed === true || (call.output ?? "").trim() !== "") {
     card.dataset["hookPrinted"] = "1";
   }
   if (call.hook_trigger !== undefined) {
@@ -94,29 +109,11 @@ export function stampHookCard(card: HTMLElement, call: Partial<HookFacts>): void
   }
 }
 
-/** A tool card outcome whose hooks stay rows: a hook's refusal shows as its call's own failure or denial, and the
- *  wire does not say which hook refused. */
-const REFUSED = new Set(["fail", "denied", "declined"]);
-
-/** The fields of a settled call, its result merged over it, that its outcome mark reads. */
-interface RefusalFacts {
-  readonly status: ToolStatus;
-  readonly denial?: unknown;
-  readonly declined?: boolean | undefined;
-  readonly interaction?: ToolInteraction | undefined;
-}
-
-/** Whether a settled call's mark reads as one of `REFUSED` (`tool-card.ts` `applyOutcome`), for a card or a call
- *  that is not mounted. */
-export function callRefused(call: RefusalFacts): boolean {
-  return (
-    call.status === "failed" ||
-    call.denial !== undefined ||
-    call.declined === true ||
-    (call.status === "aborted" &&
-      call.interaction !== undefined &&
-      askBucket(call.interaction) === "rejected")
-  );
+/** The claim-row line of a call a hook refused (`internal/marotte` `HookRefusalOf` reads it off the result). */
+export function hookRefusalLine(refusal: HookRefusal): string {
+  return refusal.hook === undefined || refusal.hook === ""
+    ? "Blocked by a hook"
+    : `Blocked by a hook: ${refusal.hook}`;
 }
 
 /** What a group shows of its members: the rows, the hooks folded into its badge, and the cards that are no hook. */
@@ -137,14 +134,13 @@ export interface HookFold {
 /** Hide or show each member per the hook rules and return what is left as rows and folded hooks. */
 export function foldGroupHooks(members: readonly HTMLElement[]): HookFold {
   const work = members.filter((c) => c.dataset["kind"] !== "hook");
-  const refused = work.some((c) => REFUSED.has(c.dataset["outcome"] ?? ""));
   const rows: HTMLElement[] = [];
   const folded: HTMLElement[] = [];
   const strays: HTMLElement[] = [];
   const gated: HTMLElement[] = [];
   const listed: HTMLElement[] = [];
   for (const c of members) {
-    const fate = hookFate(c, refused, work.length > 0);
+    const fate = hookFate(c, work.length > 0);
     const row = fate === "row" || fate === "stray" || (fate === "gated" && statusShown);
     c.hidden = !row;
     c.toggleAttribute("data-hook-folded", fate === "folded");
@@ -172,22 +168,18 @@ export function foldStrayHook(card: HTMLElement, folded: boolean): void {
   card.toggleAttribute("data-hook-folded", folded);
 }
 
-/** A hook that failed or printed is a row, and so is a quiet one a refused group keeps because it could have refused
- *  (a tool-trigger hook, or an unresolved one while status shows). With no non-hook card a quiet tool-trigger hook is
- *  gated. Any other quiet hook hides with status off; with it on, it folds beside a non-hook card, and with none it is
- *  a stray that `placeStrays` may fold. */
+/** A hook that failed or printed is a row. With no non-hook card a quiet tool-trigger hook is gated. Any other quiet
+ *  hook hides with status off; with it on, it folds beside a non-hook card, refused or not (a refusal shows on its
+ *  call's card, `hookRefusalLine`), and with none it is a stray that `placeStrays` may fold. */
 function hookFate(
   c: HTMLElement,
-  refused: boolean,
   hasWork: boolean,
 ): "row" | "folded" | "hidden" | "stray" | "gated" {
   const quiet =
     c.dataset["kind"] === "hook" &&
     c.dataset["outcome"] === "ok" &&
     c.dataset["hookPrinted"] === undefined;
-  const suspect =
-    c.hasAttribute("data-hook-gates") || (statusShown && c.dataset["hookTrigger"] === undefined);
-  if (!quiet || (refused && suspect)) {
+  if (!quiet) {
     return "row";
   }
   if (!hasWork && c.hasAttribute("data-hook-gates")) {

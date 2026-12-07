@@ -141,3 +141,21 @@ func TestChatNextModelAndEffort_AreWhatTheNextTurnRunsOn(t *testing.T) {
 		})
 	}
 }
+
+// A pick replaces the parked pick, and a row KAS's move made stays beside it.
+func TestChatParkSwitch_APickReplacesAPickAndKeepsAMove(t *testing.T) {
+	var c Chat
+	move := EntryModelSwitched{From: "m-default", To: "m1", Reason: ModelSwitchReasonDefaultUnavailable}
+	c.ParkSwitch(&EntryModelSwitched{From: "m1", To: "m1", Effort: "low"})
+	c.ParkSwitch(&move)
+	c.ParkSwitch(&EntryModelSwitched{From: "m1", To: "m2", Effort: "high"})
+
+	want := []EntryModelSwitched{move, {From: "m1", To: "m2", Effort: "high"}}
+	if len(c.ParkedSwitches) != len(want) || c.ParkedSwitches[0].EntryModelSwitched != want[0] ||
+		c.ParkedSwitches[1].EntryModelSwitched != want[1] {
+		t.Errorf("ParkedSwitches = %+v, want %+v", c.ParkedSwitches, want)
+	}
+	if id0, id1 := c.ParkedSwitches[0].ID, c.ParkedSwitches[1].ID; id0 == "" || id1 == "" || id0 == id1 {
+		t.Errorf("parked ids = %q, %q, want two distinct ids", id0, id1)
+	}
+}

@@ -12,8 +12,10 @@ import "encoding/json"
 // TurnOpenedPayload is the payload for type="turn_opened": the turn_open entry as
 // appended, the first frame of every turn.
 type TurnOpenedPayload struct {
-	WorkflowID string `json:"workflow_id,omitempty"`
-	Entry      Entry  `json:"entry"`
+	// LiveRev is the revision the registry's open minted; nil on a carrier only the log opened (a rewind's).
+	LiveRev    *LiveRev `json:"live_rev,omitempty"`
+	WorkflowID string   `json:"workflow_id,omitempty"`
+	Entry      Entry    `json:"entry"`
 }
 
 // EntryOpenedPayload is the payload for type="entry_opened": a text or thinking

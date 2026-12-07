@@ -157,6 +157,30 @@ func TestScreenBridgeEnv_AllowlistedExactNamePassesThrough(t *testing.T) {
 	}
 }
 
+func TestWithholds(t *testing.T) {
+	allow := ParseEnvAllowlist("BUILDKITE_AGENT_TOKEN")
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{name: "GITHUB_TOKEN", want: true},
+		{name: "AWS_SECRET_ACCESS_KEY", want: true},
+		{name: "AWS_ACCESS_KEY_ID", want: true},
+		{name: "CLIENT_SECRET", want: true},
+		{name: "BUILDKITE_AGENT_TOKEN", want: false},
+		{name: "_TOKEN", want: false},
+		{name: "AWS_REGION", want: false},
+		{name: "PATH", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Withholds(tt.name, allow); got != tt.want {
+				t.Errorf("Withholds(%q) = %v, want %v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseEnvAllowlist(t *testing.T) {
 	cases := map[string]struct {
 		raw  string
@@ -212,12 +236,12 @@ func FuzzScreenBridgeEnv(f *testing.F) {
 			if !ok {
 				name = kv
 			}
-			if isCredentialEnv(name, nil) {
+			if Withholds(name, nil) {
 				t.Errorf("credential-shaped name %q survived", name)
 			}
 		}
 		for _, name := range dropped {
-			if !isCredentialEnv(name, nil) {
+			if !Withholds(name, nil) {
 				t.Errorf("dropped %q, which is not credential-shaped", name)
 			}
 		}
@@ -555,4 +579,18 @@ func mustProcessEnv(t *testing.T, e *Engine) []string {
 		t.Fatalf("processEnv: %v", err)
 	}
 	return env
+}
+
+// ssh resolves the uid's home through nss_wrapper, so the three variables ensure_identity exports reach kiro-cli and
+// every ssh it runs.
+func TestScreenBridgeEnv_KeepsTheIdentityMapping(t *testing.T) {
+	inherited := []string{
+		"LD_PRELOAD=/opt/marotte/libnss_wrapper.so",
+		"NSS_WRAPPER_PASSWD=/data/home/.cache/marotte/nss/passwd",
+		"NSS_WRAPPER_GROUP=/data/home/.cache/marotte/nss/group",
+	}
+	env, dropped := screenBridgeEnv(inherited, nil, nil)
+	if !slices.Equal(env, inherited) || len(dropped) != 0 {
+		t.Errorf("screenBridgeEnv = %q dropped %q, want %q kept", env, dropped, inherited)
+	}
 }

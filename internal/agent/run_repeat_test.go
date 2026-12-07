@@ -135,10 +135,14 @@ func TestFinishRepeat_SendsNodeIdAndCompleted(t *testing.T) {
 	}
 	for key, want := range map[string]any{
 		keyWorkflowID: "wf_1", "action": updateStatusAction, "status": runStepCompleted, "nodeId": "loop",
+		"initiator": initiatorUser,
 	} {
 		if params[key] != want {
 			t.Errorf("update params[%q] = %v, want %v", key, params[key], want)
 		}
+	}
+	if _, sent := params["statusReason"]; sent {
+		t.Errorf("update params = %v, want no statusReason on a finished loop", params)
 	}
 }
 

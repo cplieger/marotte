@@ -15,6 +15,13 @@ const H = vi.hoisted(() => ({
   mockCleanup: vi.fn(),
   mockApplyTheme: vi.fn(),
   mockKiroDispatch: vi.fn(),
+  mockDefaultModelDispatch:
+    vi.fn<
+      (
+        args: { model: string },
+        opts?: { onError?: (err: { message: string }) => void },
+      ) => Promise<unknown>
+    >(),
   mockInitGitBadge: vi.fn(),
   mockInitGitPanel: vi.fn(),
   mockOpenConfigFile: vi.fn(() => Promise.resolve()),
@@ -40,14 +47,20 @@ vi.mock("./actions/index.js", () => ({
   retryNetwork: vi.fn(),
 }));
 vi.mock("./actions/settings.js", () => ({
+  DEFAULT_MODEL_KEY: "chat.defaultModel",
   saveSteering: {},
   logout: {},
   setKiroSetting: { dispatch: (...a: unknown[]) => H.mockKiroDispatch(...a) },
+  setDefaultModel: {
+    dispatch: (args: { model: string }, opts?: { onError?: (err: { message: string }) => void }) =>
+      H.mockDefaultModelDispatch(args, opts),
+  },
   setEngineHeap: { dispatch: (args: { mib: number }) => H.mockHeapDispatch(args) },
   setAdditionalDirectories: { dispatch: vi.fn() },
 }));
 vi.mock("./api-client.js", () => ({
-  apiGet: vi.fn(() => Promise.resolve(undefined)),
+  // null, as apiGet answers a failed read.
+  apiGet: vi.fn(() => Promise.resolve(null)),
   apiGetTyped: vi.fn(),
 }));
 vi.mock("./wire/decoders.gen.js", () => ({ decodeWhoamiResponse: vi.fn() }));
@@ -119,6 +132,10 @@ vi.mock("./permissions-ui.js", () => ({
 vi.mock("./mcp-ui.js", () => ({
   initMCP: undefined,
 }));
+vi.mock("./settings-integrations.js", () => ({
+  initIntegrationsPanel: undefined,
+  loadIntegrationsPanel: undefined,
+}));
 vi.mock("./knowledge.js", () => ({
   initKnowledge: undefined,
   loadKnowledge: undefined,
@@ -135,12 +152,16 @@ const {
   initExperimentalToggles,
   initGeneralPanelControls,
   initPostAuthUI,
+  loadDefaultModel,
   engineHeapMiB,
   shellTimeoutMs,
   themeStorage,
   _resetThemeForTest,
 } = await import("./settings.js");
 const { setCatalogOutputStyles } = await import("./output-style.js");
+const { setCatalogModels } = await import("./model-list.js");
+const { apiGet } = await import("./api-client.js");
+const { BUS_CATALOG_MODELS, emitBus } = await import("./bus.js");
 
 /** Wire the General panel's listeners once, then seed it — the two halves the `settings_updated`
  *  arm keeps apart, in the order boot runs them. */
@@ -837,7 +858,7 @@ describe("initExperimentalToggles", () => {
   });
 
   // ONE request for every flag, naming them all.
-  it("reads every flag in one request", async () => {
+  it("reads every flag and the default model in one request", async () => {
     const { apiGet } = await import("./api-client.js");
     await initFlags();
 
@@ -848,6 +869,7 @@ describe("initExperimentalToggles", () => {
       "hooks.showStatus",
       "telemetry.enabled",
       "chat.disableInheritingDefaultResources",
+      "chat.defaultModel",
     ]);
   });
 
@@ -872,9 +894,8 @@ describe("initExperimentalToggles", () => {
     expect(box("flag-disable-inherit-resources").checked).toBe(true);
   });
 
-  // The endpoint answers "" for a key `cli.json` does not carry AND for a read it could not make,
-  // and the three rows do not share a polarity, so one blanket rule claims default-resource
-  // inheritance is disabled while it is not.
+  // The endpoint answers "" for a key `cli.json` does not carry, and the three rows do not share a
+  // polarity, so one blanket rule claims default-resource inheritance is disabled while it is not.
   it("renders an absent key at that row's own default, not at one shared rule", async () => {
     const { apiGet } = await import("./api-client.js");
     vi.mocked(apiGet).mockResolvedValueOnce({ settings: {} });
@@ -898,6 +919,23 @@ describe("initExperimentalToggles", () => {
     toggle("flag-telemetry", false);
 
     expect(H.mockKiroDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  // A read that failed (a 502 when kiro-cli cannot list, a slow catalog past the client's budget) says nothing about
+  // the switches, so a value read earlier stays rather than each row's default.
+  it("keeps the switches a failed read cannot speak for", async () => {
+    const { apiGet } = await import("./api-client.js");
+    vi.mocked(apiGet).mockResolvedValueOnce({ settings: { "telemetry.enabled": "false" } });
+    initExperimentalToggles();
+    await vi.waitFor(() => {
+      expect(box("flag-telemetry").checked).toBe(false);
+    });
+
+    vi.mocked(apiGet).mockResolvedValueOnce(null);
+    initExperimentalToggles();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(box("flag-telemetry").checked).toBe(false);
   });
 
   it("discards a superseded read rather than painting it over a newer one", async () => {
@@ -944,6 +982,378 @@ describe("initPostAuthUI", () => {
 // /api/steering`.
 
 // What a message sent while a turn runs does, for every chat: steer, the default, or queue.
+describe("the Default model row", () => {
+  const select = (): HTMLSelectElement =>
+    document.getElementById("default-model") as HTMLSelectElement;
+  const pin = (): HTMLElement => document.getElementById("default-model-pin") as HTMLElement;
+  const PIN_FILE = ".kiro/settings/cli.json";
+
+  function answers(...payloads: unknown[]): void {
+    for (const p of payloads) {
+      vi.mocked(apiGet).mockResolvedValueOnce(p);
+    }
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = `<select id="default-model"></select><p id="default-model-pin" hidden></p>`;
+    setCatalogModels([
+      { model_id: "m-a", model_name: "Model A" },
+      { model_id: "m-b", model_name: "Model B" },
+    ]);
+    initGeneralPanelControls();
+  });
+
+  it("lists Kiro default, then the served models, on the saved default", async () => {
+    answers({ settings: { "chat.defaultModel": "m-b" } });
+    initExperimentalToggles();
+    await flush();
+
+    expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([
+      ["", "Kiro default"],
+      ["m-a", "Model A"],
+      ["m-b", "Model B"],
+    ]);
+    expect(select().value).toBe("m-b");
+    expect(select().disabled).toBe(false);
+    expect(pin().hidden).toBe(true);
+  });
+
+  it("writes the model picked, and Kiro default as no model", async () => {
+    answers({ settings: {} });
+    H.mockDefaultModelDispatch.mockResolvedValue({});
+    initExperimentalToggles();
+    await flush();
+
+    select().value = "m-a";
+    select().dispatchEvent(new Event("change"));
+    select().value = "";
+    select().dispatchEvent(new Event("change"));
+
+    expect(H.mockDefaultModelDispatch.mock.calls.map(([a]) => a)).toEqual([
+      { model: "m-a" },
+      { model: "" },
+    ]);
+  });
+
+  it("is disabled and names the file when the workspace pins the default", async () => {
+    answers({
+      settings: { "chat.defaultModel": "m-a" },
+      pinned: { "chat.defaultModel": PIN_FILE },
+    });
+    initExperimentalToggles();
+    await flush();
+
+    expect(select().value).toBe("m-a");
+    expect(select().disabled).toBe(true);
+    expect(pin().hidden).toBe(false);
+    expect(pin().textContent).toContain(PIN_FILE);
+  });
+
+  // The row hands the server's refusal to its save slot, which announces it; the dispatch's own error callback is
+  // the only carrier of that reason.
+  it("announces a refused write's reason on its save slot", async () => {
+    const { showError } = await import("./save-indicator.js");
+    answers({ settings: {} }, { settings: {} });
+    const reason = "This account is not offered the model m-a.";
+    H.mockDefaultModelDispatch.mockImplementationOnce((_args, opts) => {
+      opts?.onError?.({ message: reason });
+      return Promise.resolve(null);
+    });
+    initExperimentalToggles();
+    await flush();
+
+    select().value = "m-a";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+
+    expect(showError).toHaveBeenCalledWith("chat.defaultModel", reason);
+  });
+
+  it("rereads on a refused write, so a pin found meanwhile disables the row", async () => {
+    answers(
+      { settings: {} },
+      { settings: { "chat.defaultModel": "m-b" }, pinned: { "chat.defaultModel": PIN_FILE } },
+    );
+    H.mockDefaultModelDispatch.mockResolvedValue(null);
+    initExperimentalToggles();
+    await flush();
+
+    select().value = "m-a";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+
+    expect(select().disabled).toBe(true);
+    expect(select().value).toBe("m-b");
+    expect(pin().textContent).toContain(PIN_FILE);
+  });
+
+  it("keeps a saved model the catalog does not list as an option", async () => {
+    answers({ settings: { "chat.defaultModel": "m-old" } });
+    initExperimentalToggles();
+    await flush();
+
+    expect(select().value).toBe("m-old");
+  });
+
+  // Another tab's save that lands while this tab's write is in flight is read again once the write settles, in
+  // either order of the read and the write's answer, so the row ends on the stored value.
+  it.each(["read first", "write first"] as const)(
+    "ends on another tab's later save when a read races this tab's write (%s)",
+    async (order) => {
+      answers({ settings: { "chat.defaultModel": "m-a" } });
+      initExperimentalToggles();
+      await flush();
+      let settleWrite = (_: unknown): void => {
+        /* replaced below */
+      };
+      H.mockDefaultModelDispatch.mockReturnValueOnce(
+        new Promise((resolve) => {
+          settleWrite = resolve;
+        }),
+      );
+      let answerRead = (_: unknown): void => {
+        /* replaced below */
+      };
+      vi.mocked(apiGet).mockReturnValueOnce(
+        new Promise<unknown>((resolve) => {
+          answerRead = resolve;
+        }) as Promise<never>,
+      );
+      vi.mocked(apiGet).mockResolvedValueOnce({ settings: { "chat.defaultModel": "m-c" } });
+
+      select().value = "m-b";
+      select().dispatchEvent(new Event("change"));
+      loadDefaultModel();
+      if (order === "read first") {
+        answerRead({ settings: { "chat.defaultModel": "m-c" } });
+        await flush();
+        settleWrite({});
+      } else {
+        settleWrite({});
+        await flush();
+        answerRead({ settings: { "chat.defaultModel": "m-a" } });
+      }
+      await flush();
+      await flush();
+
+      expect(select().value).toBe("m-c");
+    },
+  );
+
+  // The unavailable verdict was the server's against the old catalog: a catalog now offering the model asks again.
+  it("drops the not-offered label once a changed catalog offers the model", async () => {
+    answers({ settings: { "chat.defaultModel": "m-c" }, unavailable: ["chat.defaultModel"] });
+    initExperimentalToggles();
+    await flush();
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+    // Every earlier test's panel wiring hears the catalog too, so each reread gets the new verdict.
+    vi.mocked(apiGet).mockResolvedValue({ settings: { "chat.defaultModel": "m-c" } });
+
+    setCatalogModels([
+      { model_id: "m-a", model_name: "Model A" },
+      { model_id: "m-c", model_name: "Model C" },
+    ]);
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(select().value).toBe("m-c");
+    expect(select().selectedOptions[0]?.textContent).toBe("Model C");
+  });
+
+  // A hidden model's entitlement moves the catalog version and not the picker list: the verdict is asked again.
+  it("asks again when the catalog version moves with the saved model still hidden", async () => {
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "7");
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    initExperimentalToggles();
+    await flush();
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+    vi.mocked(apiGet).mockResolvedValue({ settings: { "chat.defaultModel": "m-h" } });
+
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "8");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(select().value).toBe("m-h");
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+  });
+
+  // An all-hidden first catalog lists nothing to judge a verdict asked before any version by: it is asked once.
+  it("asks once when the first versioned catalog hides every model", async () => {
+    answers({ settings: { "chat.defaultModel": "m-h" } });
+    initExperimentalToggles();
+    await flush();
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    const reads = vi.mocked(apiGet).mock.calls.length;
+
+    setCatalogModels([], "7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+  });
+
+  // An all-hidden first catalog landing while the first read is out judges nothing: the read's verdict is asked again.
+  it("asks once when an all-hidden first catalog lands during the first read", async () => {
+    answers({ settings: {} });
+    initExperimentalToggles();
+    await flush();
+    let answerRead = (_: unknown): void => {
+      /* replaced below */
+    };
+    vi.mocked(apiGet).mockReturnValueOnce(
+      new Promise<unknown>((resolve) => {
+        answerRead = resolve;
+      }) as Promise<never>,
+    );
+    initExperimentalToggles();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+
+    setCatalogModels([], "7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    answerRead({ settings: { "chat.defaultModel": "m-h" } });
+    await flush();
+    await flush();
+    // The answer's own arrival judges it: the reread and the corrected label come before any further catalog event.
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+  });
+
+  /** A read of the saved default whose answer the test gives later. */
+  function heldRead(): (payload: unknown) => void {
+    let answer = (_: unknown): void => {
+      /* replaced below */
+    };
+    vi.mocked(apiGet).mockReturnValueOnce(
+      new Promise<unknown>((resolve) => {
+        answer = resolve;
+      }) as Promise<never>,
+    );
+    return (payload) => {
+      answer(payload);
+    };
+  }
+
+  // Catalogs landing while a read is out leave its verdict asked at an older stamp: the answer is asked again at the
+  // latest stamp, whose full list serves the hidden model.
+  it("asks again at the latest stamp when catalogs land while a read is out", async () => {
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "6");
+    const answerRead = heldRead();
+    initExperimentalToggles();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    setCatalogModels([], "7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "8");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(0);
+    vi.mocked(apiGet).mockResolvedValue({ settings: { "chat.defaultModel": "m-h" } });
+
+    answerRead({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    await flush();
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+  });
+
+  // A failed reread keeps the last good paint and leaves the stamp unjudged, so the next event at that stamp retries,
+  // within a bound.
+  it("retries a failed reread at the same stamp, a bounded number of times", async () => {
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "6");
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    initExperimentalToggles();
+    await flush();
+    vi.mocked(apiGet).mockResolvedValue(null);
+    const reads = vi.mocked(apiGet).mock.calls.length;
+
+    setCatalogModels([], "7");
+    for (let i = 0; i < 5; i++) {
+      emitBus(BUS_CATALOG_MODELS);
+      await flush();
+    }
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(3);
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+    vi.mocked(apiGet).mockResolvedValue({ settings: { "chat.defaultModel": "m-h" } });
+    setCatalogModels([], "8");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(4);
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+  });
+
+  // A first read that failed leaves the saved default unknown, so the next catalog asks for it.
+  it("asks again on the next catalog after a failed first read", async () => {
+    vi.mocked(apiGet).mockResolvedValueOnce(null);
+    initExperimentalToggles();
+    await flush();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    vi.mocked(apiGet).mockResolvedValue({
+      settings: { "chat.defaultModel": "m-h" },
+      unavailable: ["chat.defaultModel"],
+    });
+
+    setCatalogModels([], "c/7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBeGreaterThanOrEqual(1);
+    expect(select().selectedOptions[0]?.textContent).toContain("not offered");
+  });
+
+  // A restarted server counts its catalog from its own start: an equal counter under another epoch is another
+  // catalog, so a verdict asked under the old epoch is asked again.
+  it("asks again when an equal catalog version arrives under another epoch", async () => {
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "e1/7");
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    initExperimentalToggles();
+    await flush();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    vi.mocked(apiGet).mockResolvedValue({ settings: { "chat.defaultModel": "m-h" } });
+
+    setCatalogModels([], "e2/7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+  });
+
+  // The first list agreeing with a verdict asked before any version adopts it, so a later move asks again.
+  it("asks again when the version moves after a first catalog agreed with the verdict", async () => {
+    answers({ settings: { "chat.defaultModel": "m-h" }, unavailable: ["chat.defaultModel"] });
+    initExperimentalToggles();
+    await flush();
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "7");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+    const reads = vi.mocked(apiGet).mock.calls.length;
+    answers({ settings: { "chat.defaultModel": "m-h" } });
+
+    setCatalogModels([{ model_id: "m-a", model_name: "Model A" }], "8");
+    emitBus(BUS_CATALOG_MODELS);
+    await flush();
+
+    expect(vi.mocked(apiGet).mock.calls.length - reads).toBe(1);
+    expect(select().selectedOptions[0]?.textContent).toBe("m-h");
+  });
+});
+
 describe("the mid-turn send choice", () => {
   const select = (): HTMLSelectElement =>
     document.getElementById("interrupt-mode") as HTMLSelectElement;

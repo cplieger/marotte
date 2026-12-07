@@ -1217,6 +1217,97 @@ describe("the Hooks tab: staying current", () => {
     docsRoute.value = "hooks";
   });
 
+  it("a skill kiro-cli did not load shows Not loaded and its reason", async () => {
+    const { apiGetTyped } = await import("./api-client.js");
+    const refused = "workspace/.kiro/skills/my-skill/SKILL.md";
+    const loaded = "workspace/.kiro/skills/review/SKILL.md";
+    const agent = "workspace/.kiro/agents/legacy.json";
+    const old = "2026-11-19T00:00:00Z";
+    const inventory = {
+      docs: [
+        {
+          category: "skill",
+          name: "My Skill",
+          path: refused,
+          description: "Triage a bug",
+          modified_at: old,
+          kas_refusal: "skill_name_invalid",
+        },
+        { category: "skill", name: "review", path: loaded, modified_at: old },
+        {
+          category: "agent",
+          name: "legacy",
+          path: agent,
+          modified_at: old,
+          kas_refusal: "agent_cli_only",
+        },
+      ],
+      truncated: false,
+    };
+    vi.mocked(apiGetTyped)
+      .mockClear()
+      .mockImplementation(
+        serveDocsPage(inventory, undefined, {
+          standing: [],
+          load_errors: {
+            [agent]: {
+              at: "2026-11-20T00:00:00Z",
+              reason_code: "cli_only_agent",
+              error: "needs permissions",
+            },
+          },
+          loaded: { scope: "workspace/.kiro", keys: [loaded], read_at: "2026-11-20T00:00:00Z" },
+        }),
+      );
+    document
+      .getElementById("docs-view")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<div data-docs-panel="skills" class="docs-panel"></div><div data-docs-panel="agents" class="docs-panel"></div>',
+      );
+    const { refreshDocsView } = await import("./docs.js");
+    docsRoute.value = "skills";
+    refreshDocsView();
+    const row = (tab: string, path: string, name: string): Element | null | undefined =>
+      document
+        .querySelector(`[data-docs-panel="${tab}"]`)
+        ?.querySelector(`[data-key="${CSS.escape(joinKey("d", path, name))}"]`);
+    const badge = (r: Element | null | undefined): string | null | undefined =>
+      r?.querySelector(".docs-badge-warn")?.textContent;
+    const reason =
+      "kiro-cli did not load this skill: its name must be 1 to 64 lowercase letters, digits and single inner hyphens";
+    await vi.waitFor(() => {
+      expect(
+        row("skills", refused, "My Skill")?.querySelector(".entry-sub-error")?.textContent,
+      ).toBe(reason);
+    });
+    expect(badge(row("skills", refused, "My Skill"))).toBe("Not loaded");
+    expect(
+      row("skills", refused, "My Skill")
+        ?.querySelector(".docs-badge-warn")
+        ?.getAttribute("data-tooltip"),
+    ).toBe(reason);
+    expect(badge(row("skills", loaded, "review"))).toBeUndefined();
+    expect(row("skills", loaded, "review")?.querySelector(".entry-sub-error")).toBeNull();
+
+    docsRoute.value = "agents";
+    await vi.waitFor(() => {
+      expect(row("agents", agent, "legacy")?.querySelector(".entry-sub-error")?.textContent).toBe(
+        "kiro-cli could not load this agent: needs permissions",
+      );
+    });
+    expect(badge(row("agents", agent, "legacy"))).toBe("Not loaded");
+
+    vi.mocked(apiGetTyped).mockImplementation(serveDocsPage(inventory));
+    sseHandlers.get("config_standing_changed")?.();
+    await vi.waitFor(() => {
+      expect(badge(row("agents", agent, "legacy"))).toBeUndefined();
+    });
+    document.querySelector('[data-docs-panel="skills"]')?.remove();
+    document.querySelector('[data-docs-panel="agents"]')?.remove();
+    docsRoute.value = "hooks";
+  });
+
   // The server names an unnamed hook after its file, so one file can give two rows one path and name.
   it("renders two hooks sharing a file and a name as two rows, and leaves neither behind", async () => {
     const { _renderActiveForTest } = await import("./docs.js");

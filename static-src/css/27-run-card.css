@@ -514,24 +514,28 @@
   white-space: nowrap;
 }
 
+/* A value is rendered markdown (markdown.ts gives it `.cp .cp-prose`): `none` because `.cp`
+   paints its host with the library's page surface, `inherit` because it sets its own UI
+   type over the list's `--fs-xs`, and the prose owns line breaks. */
 .run-output-val {
+  --cp-measure: none;
+
   margin: 0;
   min-width: 0;
   color: var(--c-text-primary);
-  font-family: var(--font-mono);
-  white-space: pre-wrap;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
   overflow-wrap: anywhere;
 }
 
 /* A step that captured but said nothing. Rendered rather than dropped, because KAS
    writes a key only for a step that CAPTURED — so an empty value is the step
    reporting it finished silently, which is indistinguishable from "never ran" if the
-   row is omitted. Proportional and quiet: it is a sentence about the absence, not the
-   monospace output the row beside it holds. */
+   row is omitted. Quiet: it is a sentence about the absence. */
 .run-output-val-empty {
   color: var(--c-text-tertiary);
-  font-family: inherit;
-  font-style: normal;
 }
 
 /* --------------------------------------------------------------------------

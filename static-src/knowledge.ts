@@ -186,15 +186,16 @@ async function refreshHint(): Promise<void> {
   byId<HTMLParagraphElement>("knowledge-hint").hidden = s.knowledge_enabled;
 }
 
-let listedCount = 0;
+/** The bases the list last drew; null before the list loaded or after a failed load, so a confirm names no count. */
+let listedCount: number | null = null;
 
-function setListed(n: number): void {
+function setListed(n: number | null): void {
   listedCount = n;
-  byId<HTMLButtonElement>("knowledge-clear-btn").classList.toggle("hidden", n === 0);
+  byId<HTMLButtonElement>("knowledge-clear-btn").classList.toggle("hidden", (n ?? 0) === 0);
 }
 
 function renderError(): void {
-  setListed(0);
+  setListed(null);
   const container = byId<HTMLDivElement>("knowledge-list");
   container.replaceChildren(
     el("div", { className: "list-empty" }, "Could not load knowledge bases."),
@@ -379,12 +380,13 @@ function removeBtn(name: string): HTMLElement {
   btn.replaceChildren(iconEl(ICON_TRASH_UI));
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
-    void onRemove(name);
+    void confirmRemoveKnowledge(name);
   });
   return btn;
 }
 
-async function onRemove(name: string): Promise<void> {
+/** The row's Remove, and `/knowledge remove`: true once the confirmed removal landed. */
+export async function confirmRemoveKnowledge(name: string): Promise<boolean> {
   const ok = await confirmDialog({
     title: `Remove knowledge base "${name}"?`,
     body: "The indexed data is deleted and the agent loses access to it.",
@@ -392,16 +394,27 @@ async function onRemove(name: string): Promise<void> {
     variant: "destructive",
   });
   if (!ok) {
-    return;
+    return false;
   }
-  void removeKnowledge.dispatch(
-    { name },
-    {
+  return refetchOnSuccess((opts) => removeKnowledge.dispatch({ name }, opts));
+}
+
+/** Runs dispatch with callbacks that refetch the list once it landed; true once it settled having landed. */
+function refetchOnSuccess(
+  dispatch: (opts: { onSuccess: () => void; onSettled: () => void }) => unknown,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let landed = false;
+    dispatch({
       onSuccess: () => {
+        landed = true;
         loadKnowledge();
       },
-    },
-  );
+      onSettled: () => {
+        resolve(landed);
+      },
+    });
+  });
 }
 
 function buildKnowledgeForm(): HTMLFormElement {
@@ -497,7 +510,7 @@ export function initKnowledge(): void {
   const clearBtn = byId<HTMLButtonElement>("knowledge-clear-btn");
   clearBtn.replaceChildren(iconEl(ICON_TRASH_UI));
   clearBtn.addEventListener("click", () => {
-    void onClearAll();
+    void confirmClearKnowledge();
   });
 
   // A change kiro-cli applied after its request stopped waiting, or one from another device.
@@ -508,20 +521,21 @@ export function initKnowledge(): void {
   );
 }
 
-/** The list is kiro-cli's own, so clearing it clears it for the TUI on this machine too; the confirm says so. */
-async function onClearAll(): Promise<void> {
+/** The toolbar's Remove all, and `/knowledge clear`: true once the confirmed clear landed. The list is kiro-cli's own,
+ *  so clearing it clears it for the TUI on this machine too; the confirm says so. */
+export async function confirmClearKnowledge(): Promise<boolean> {
+  const n = listedCount;
   const ok = await confirmDialog({
-    title: `Remove all ${String(listedCount)} knowledge base${listedCount === 1 ? "" : "s"}?`,
+    title:
+      n === null
+        ? "Remove all knowledge bases?"
+        : `Remove all ${String(n)} knowledge base${n === 1 ? "" : "s"}?`,
     body: "kiro-cli on this machine uses the same list.",
     confirmLabel: "Remove all",
     variant: "destructive",
   });
   if (!ok) {
-    return;
+    return false;
   }
-  void clearKnowledge.dispatch(undefined, {
-    onSuccess: () => {
-      loadKnowledge();
-    },
-  });
+  return refetchOnSuccess((opts) => clearKnowledge.dispatch(undefined, opts));
 }

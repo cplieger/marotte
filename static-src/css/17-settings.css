@@ -79,7 +79,169 @@
   margin: 0;
 }
 
-/* --- Settings → Git & forges --- */
+/* --- Settings → Integrations: forge accounts --- */
+
+/* A bare mount: forge-auth.ts lays out the kind sections and the account rows. */
+.integrations-forges-mount {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding-block: var(--sp-2);
+}
+
+/* A forge repository row's cloned indicator: a STILL green circle, because
+ * "cloned" is a settled state and this app spends motion on unsettled ones. */
+.forge-repo-cloned-dot {
+  display: inline-block;
+  inline-size: var(--dot-size);
+  block-size: var(--dot-size);
+  border-radius: 50%;
+  background: var(--c-green);
+  flex-shrink: 0;
+}
+
+/* --- Settings → Integrations: SSH hosts (ssh-hosts.ts) --- */
+
+.ssh-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-block: var(--sp-2);
+
+  &:empty {
+    display: none;
+  }
+}
+
+/* The same fill, edge and radius as .forge-account-row. */
+.ssh-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r);
+  background: var(--c-bg-secondary);
+  min-inline-size: 0;
+
+  & p {
+    margin: 0;
+  }
+}
+
+.ssh-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-3);
+  min-inline-size: 0;
+}
+
+.ssh-row-name {
+  font-weight: var(--fw-semibold);
+  color: var(--c-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ssh-row-chip {
+  padding-inline: var(--sp-1);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r);
+  font-size: var(--fs-xs);
+  color: var(--c-text-secondary);
+}
+
+.ssh-row-fp,
+.ssh-row-target,
+.ssh-row-pubkey,
+.ssh-test-keys code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--c-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* One clipped line: the whole key is copied by its button and shown in the title. */
+.ssh-row-pubkey {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ssh-row-meta,
+.ssh-row-note,
+.ssh-test-detail {
+  font-size: var(--fs-sm);
+  color: var(--c-text-tertiary);
+}
+
+.ssh-row-tag {
+  font-size: var(--fs-xs);
+  color: var(--c-text-tertiary);
+  font-style: italic;
+}
+
+.ssh-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.ssh-row-status:empty,
+.ssh-test-line:empty {
+  display: none;
+}
+
+.ssh-row-status,
+.ssh-test-line {
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.ssh-test-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.ssh-test-keys {
+  margin: 0;
+  padding-inline-start: var(--sp-4);
+}
+
+.ssh-problems,
+.ssh-read-error {
+  color: var(--c-red);
+}
+
+.ssh-problems {
+  padding-inline-start: var(--sp-4);
+}
+
+.ssh-import {
+  margin-block: var(--sp-2);
+}
+
+.ssh-import-summary {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--row-tap-sm);
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.ssh-import-key {
+  min-block-size: 6lh;
+  padding-block: var(--sp-1);
+  resize: vertical;
+}
+
+/* Shown under the host form while it edits a host. */
+.ssh-host-cancel[hidden] {
+  display: none;
+}
 
 /* Per-kind section: one of these per supported forge kind (github,
  * gitlab, codeberg, gitea). Always visible, even with zero accounts. */
@@ -1681,7 +1843,6 @@ select.native-rule-effect:focus-visible {
 
 .rf-optional {
   font-weight: var(--fw-normal);
-  opacity: 0.7;
 }
 
 .rf-select,
@@ -1811,4 +1972,19 @@ select.native-rule-effect:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
+}
+
+/* Remote environments: the forge rows' layout, plus the inline create and rename forms. */
+.environment-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  margin-block-start: var(--sp-2);
+}
+
+.environment-network {
+  margin-block-start: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--c-text-secondary);
 }

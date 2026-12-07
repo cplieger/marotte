@@ -8,19 +8,26 @@ import {
   mcpState,
   standingFor,
   unreadableEntries,
+  kasUnreadable,
   updateConfiguredEntry,
 } from "./mcp-state.js";
 import type { Server } from "./mcp-state.js";
 import { refreshConfigStanding } from "./config-standing.js";
 
-// Only the network edge is mocked: the decoder is real, so the fixture decodes as a GET /api/mcp body.
+// Only the network edge is mocked: the decoder is real, so the fixture decodes as a GET /api/mcp body, and a body it
+// refuses answers null as apiGetTyped does.
 const wire = vi.hoisted(() => ({ body: {} as unknown }));
 vi.mock(import("./api-client.js"), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    apiGetTyped: <T>(_path: string, decode: (v: unknown) => T) =>
-      Promise.resolve(decode(wire.body)),
+    apiGetTyped: <T>(_path: string, decode: (v: unknown) => T) => {
+      try {
+        return Promise.resolve(decode(wire.body));
+      } catch {
+        return Promise.resolve(null);
+      }
+    },
   } as unknown as typeof actual;
 });
 
@@ -119,6 +126,73 @@ describe("the server list decoder", () => {
       expect(servers.get("srv-s")).toBeDefined();
     });
     expect(servers.get("srv-s")?.oauth_scopes).toEqual(["read", "write"]);
+  });
+
+  it("keeps a record's unresolved_refs", async () => {
+    wire.body = {
+      servers: [
+        {
+          id: "srv-r",
+          name: "gh",
+          transport: "stdio",
+          enabled: true,
+          created_at: 1,
+          updated_at: 2,
+          command: "npx",
+          unresolved_refs: [
+            { name: "GITHUB_TOKEN", cause: "withheld" },
+            { name: "env:X", cause: "unsupported" },
+          ],
+        },
+      ],
+    };
+    mcpState.refetchServers();
+    await vi.waitFor(() => {
+      expect(servers.get("srv-r")).toBeDefined();
+    });
+    expect(servers.get("srv-r")?.unresolved_refs).toEqual([
+      { name: "GITHUB_TOKEN", cause: "withheld" },
+      { name: "env:X", cause: "unsupported" },
+    ]);
+  });
+
+  it("refuses a reference with a cause it does not know", async () => {
+    const rec = (cause: string) => ({
+      servers: [
+        {
+          id: "srv-c",
+          name: "c",
+          transport: "stdio",
+          enabled: true,
+          created_at: 1,
+          updated_at: 2,
+          unresolved_refs: [{ name: "X", cause }],
+        },
+      ],
+    });
+    wire.body = rec("unset");
+    mcpState.refetchServers();
+    await vi.waitFor(() => {
+      expect(servers.get("srv-c")).toBeDefined();
+    });
+    wire.body = rec("expired");
+    mcpState.refetchServers();
+    await vi.waitFor(() => {
+      expect(servers.get("srv-c")).toBeUndefined();
+    });
+  });
+
+  it("carries kiro-cli's file refusal, and none when the body omits it", async () => {
+    wire.body = { servers: [], kas_unreadable: "it is saved as UTF-16; re-save it as UTF-8" };
+    mcpState.refetchServers();
+    await vi.waitFor(() => {
+      expect(kasUnreadable.value).toBe("it is saved as UTF-16; re-save it as UTF-8");
+    });
+    wire.body = { servers: [] };
+    mcpState.refetchServers();
+    await vi.waitFor(() => {
+      expect(kasUnreadable.value).toBe("");
+    });
   });
 
   it("carries the count of unreadable record entries, and none when the body omits it", async () => {

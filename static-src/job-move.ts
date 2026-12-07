@@ -29,7 +29,7 @@ const moveJob = apiAction<{ chatID: string; toolCallID: string }, void>({
 
 /** Whether the card offers the move: Background jobs on (tracked), a chat's own running shell call that is no job
  *  yet and has not been answered. kiro-cli is the authority; a call it cannot move answers not_movable. */
-function movable(tc: ToolCall, chatID: string): boolean {
+function movable(tc: ToolCall, chatID: string, turnID: string): boolean {
   return (
     shownSettingsSignal.value?.background_jobs === true &&
     chatID !== "" &&
@@ -40,16 +40,21 @@ function movable(tc: ToolCall, chatID: string): boolean {
     (tc.agent_subtask_id ?? "") === "" &&
     // A command in marotte's terminal ran before the chat's session took the setting; only kiro-cli's own shell moves.
     (tc.terminal_id ?? "") === "" &&
-    !answered.has(toolCallSigKey(chatID, tc.id))
+    !answered.has(toolCallSigKey(chatID, turnID, tc.id))
   );
 }
 
 /** Show or remove the card's Move to background control for the call's current snapshot. Idempotent; reads the
  *  setting tracked, so a caller inside an effect repaints when it changes. */
-export function syncMoveAction(card: HTMLElement, tc: ToolCall, chatID: string): void {
+export function syncMoveAction(
+  card: HTMLElement,
+  tc: ToolCall,
+  chatID: string,
+  turnID: string,
+): void {
   const header = card.querySelector<HTMLElement>(".tool-header");
   const existing = header?.querySelector<HTMLButtonElement>(".tool-move-bg") ?? null;
-  if (header === null || !movable(tc, chatID)) {
+  if (header === null || !movable(tc, chatID, turnID)) {
     existing?.remove();
     return;
   }
@@ -67,7 +72,7 @@ export function syncMoveAction(card: HTMLElement, tc: ToolCall, chatID: string):
     },
     "Move to background",
   ) as HTMLButtonElement;
-  const key = toolCallSigKey(chatID, tc.id);
+  const key = toolCallSigKey(chatID, turnID, tc.id);
   btn.addEventListener("click", () => {
     btn.disabled = true;
     btn.setAttribute("aria-busy", "true");

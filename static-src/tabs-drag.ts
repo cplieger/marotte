@@ -715,7 +715,7 @@ class TabDragController {
       return;
     }
     if (!this.releaseCommits(e.clientX, e.clientY)) {
-      this.endDrag("cancelled");
+      this.endDrag("cancelled", true);
       return;
     }
     this.commitSlot(this.dropTargetBefore(e.clientY));
@@ -741,8 +741,9 @@ class TabDragController {
   }
 
   /** Take the strip back to a settled state: every end re-projects (a commit from its order, else
-   *  the held order). Idempotent, since several recovery paths can fire in one turn. */
-  private endDrag(end: DragEnd): void {
+   *  the held order). Idempotent, since several recovery paths can fire in one turn. `refused` is a
+   *  moved pointer released where no drop lands, announced as cancelled whatever the preview did. */
+  private endDrag(end: DragEnd, refused = false): void {
     const tabEl = this.dragEl;
     if (tabEl === null) {
       return;
@@ -780,7 +781,7 @@ class TabDragController {
       }
     } else {
       this.setChildrenCollapsed(list, false);
-      this.revertPreview(changed);
+      this.revertPreview(changed || refused);
     }
     this.dragList = null;
     if (end === "commit" || end === "cancelled") {

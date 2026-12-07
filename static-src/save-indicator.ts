@@ -1,5 +1,7 @@
 // Per-setting save indicators: a spinner while a write is in flight, then a tick or a cross, in a
-// slot next to the setting's own label.
+// slot next to the setting's own label. An idle slot is empty and `.sr-only`: out of the layout, so no
+// row reserves space for it, yet still in the accessibility tree, so the live region is mounted before
+// its first words and a change to it is announced however soon after page load it comes.
 
 import { ICON_SAVE_OK, ICON_SAVE_FAIL } from "./icons.js";
 import { iconEl } from "./icon-el.js";
@@ -17,8 +19,8 @@ type SaveKeys = string | readonly string[];
  *  user has to notice. */
 const SAVED_HOLD_MS = 1200;
 const ERROR_HOLD_MS = 2400;
-/** Matches `.settings-save-status`'s opacity transition in 17-settings.css; the element is
- *  hidden once the fade it starts has finished. */
+/** Matches `.settings-save-status`'s opacity transition in 17-settings.css; the slot goes idle once
+ *  the fade it starts has finished. */
 const FADE_MS = 400;
 /** A success arriving on an error's heels waits this long, so a retry does not blink the ✗ away
  *  before it was read. */
@@ -76,28 +78,40 @@ function clearTimers(s: SlotState): void {
   s.pendingSuccessTimer = undefined;
 }
 
-function paint(target: HTMLElement, face: Node): void {
-  target.replaceChildren(face);
-  target.classList.remove("hidden", "fade-out");
+/** face with the words a screen reader announces for it, in the slot's live region, which shows. */
+function paint(target: HTMLElement, face: Node, words: string): void {
+  const said = document.createElement("span");
+  said.className = "sr-only";
+  said.textContent = words;
+  target.classList.remove("sr-only", "fade-out");
+  target.replaceChildren(face, said);
 }
 
 /** Paint a settled face, then fade it out after `holdMs`. */
-function settle(target: HTMLElement, s: SlotState, face: Node, holdMs: number): void {
+function settle(
+  target: HTMLElement,
+  s: SlotState,
+  face: Node,
+  words: string,
+  holdMs: number,
+): void {
   clearTimers(s);
-  paint(target, face);
+  paint(target, face, words);
   s.fadeTimer = setTimeout(() => {
     s.fadeTimer = undefined;
     target.classList.add("fade-out");
     s.hideTimer = setTimeout(() => {
       s.hideTimer = undefined;
-      target.classList.add("hidden");
+      target.classList.remove("fade-out");
+      target.classList.add("sr-only");
+      target.replaceChildren();
     }, FADE_MS);
   }, holdMs);
 }
 
 function paintSaved(target: HTMLElement, s: SlotState): void {
   s.lastErrorAt = 0;
-  settle(target, s, iconEl(ICON_SAVE_OK), SAVED_HOLD_MS);
+  settle(target, s, iconEl(ICON_SAVE_OK), "Saved", SAVED_HOLD_MS);
 }
 
 export function showSaving(keys: SaveKeys): void {
@@ -107,7 +121,7 @@ export function showSaving(keys: SaveKeys): void {
     // A new write for this setting supersedes the last error, so it no longer holds the next
     // success back: the spinner already says something changed.
     s.lastErrorAt = 0;
-    paint(target, spinnerEl());
+    paint(target, spinnerEl(), "Saving");
   }
 }
 
@@ -127,10 +141,11 @@ export function showSaved(keys: SaveKeys): void {
   }
 }
 
-export function showError(keys: SaveKeys): void {
+/** reason is the server's refusal, announced in the slot's live region; "Not saved" when none is known. */
+export function showError(keys: SaveKeys, reason = ""): void {
   for (const target of slotsFor(keys)) {
     const s = stateOf(target);
-    settle(target, s, iconEl(ICON_SAVE_FAIL), ERROR_HOLD_MS);
+    settle(target, s, iconEl(ICON_SAVE_FAIL), reason === "" ? "Not saved" : reason, ERROR_HOLD_MS);
     s.lastErrorAt = Date.now();
   }
 }

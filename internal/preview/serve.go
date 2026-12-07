@@ -77,6 +77,20 @@ func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, folder strin
 	}
 	defer func() { _ = unix.Close(folderFD) }()
 	name := rel[len(rel)-1]
+	if len(rel) > 1 {
+		// openFolder checked the granted folder; a nested file's own directory can be a moved protected one.
+		dirFD, dirErr := openDir(folderFD, strings.Join(rel[:len(rel)-1], "/"))
+		if dirErr != nil {
+			writePageError(w, h.resolveError(dirErr, "not found"))
+			return
+		}
+		dirErr = h.refuseProtectedObject(dirFD)
+		_ = unix.Close(dirFD)
+		if dirErr != nil {
+			writePageError(w, dirErr)
+			return
+		}
+	}
 	fd, st, err := openRegular(folderFD, strings.Join(rel, "/"))
 	if err != nil {
 		writePageError(w, h.resolveError(err, "not found"))

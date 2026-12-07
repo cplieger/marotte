@@ -44,13 +44,11 @@ function session(run?: RunView): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns: new Map(),
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
     ...(run === undefined ? {} : { run }),
   };
@@ -63,7 +61,7 @@ function withPrompt(s: Session, text: string): Session {
     turn: "t0",
     lane: "",
     kind: "turn_open" as const,
-    payload: { source: "prompt" as const, n: 1, prompt: { id: "p0", text } },
+    payload: { source: "prompt" as const, n: 1, prompt: { id: "p0", text, typed: true } },
     seq: 0,
     ts: 0,
   };

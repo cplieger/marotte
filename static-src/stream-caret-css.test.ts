@@ -1,11 +1,14 @@
-// The streaming caret (13-messages.css `[data-vk-caret]::after`) covers the cap band of the line it
-// follows: its top on the cap line, its bottom on the baseline, in every element the stream can
-// write into, in both themes, on both pointer tiers and at every pixel ratio. Both edges are read
-// from the paint: a pseudo-element has no geometry API, and the oracle is the ink of a capital H
-// written just before the caret, whose stems run from the cap line to the baseline.
+// The streaming caret (13-messages.css `[data-vk-caret]::after`) is a terminal bar cursor: at most
+// 2px wide, from at or above the cap line down to the descender line of the text it follows, and
+// the line it sits on is as tall with it as without it. That holds in every element the stream can
+// write into, in both themes, on both pointer tiers and at every pixel ratio. Its edges are read
+// from the paint, since a pseudo-element has no geometry API. The cap line and baseline are the ink
+// of a capital H written just before the caret, whose stems run from one to the other, and the
+// descender line is the bottom of that H's range rect, the font's ascender-to-descender box.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 
+import { emulateA11yMedia, resetA11yMedia } from "./__test-helpers__/a11y-media.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { restoreDeviceScale, setDeviceScale } from "./__test-helpers__/device-scale.js";
 import { createMarkdownStream, releaseMarkdownIn } from "./markdown.js";
@@ -133,23 +136,26 @@ function dist(a: readonly number[], b: readonly number[]): number {
 /** Coverage under this is the capture's colour noise, not ink. */
 const NOISE = 0.2;
 
-/** The top and bottom edges, in viewport CSS px, of the `ink` painted over `bg` in columns
- *  [x0, x1) and rows [y0, y1). Each row's coverage is its most covered pixel, so a solid vertical
- *  run (an H's stem, the caret) reads 1 inside and a fraction on an antialiased edge row, and each
- *  edge lands between pixels at that fraction. */
+/** The two edges along `axis`, in viewport CSS px, of the `ink` painted over `bg` in columns
+ *  [x0, x1) and rows [y0, y1): its top and bottom for "y", its left and right for "x". Each row's
+ *  (column's) coverage is its most covered pixel, so a solid run (an H's stem, the caret) reads 1
+ *  inside and a fraction on an antialiased edge, and each edge lands between pixels at that
+ *  fraction. */
 function edges(
   c: Capture,
   ink: readonly number[],
   bg: readonly number[],
   [x0, x1]: readonly [number, number],
   [y0, y1]: readonly [number, number],
-): { top: number; bottom: number } {
+  axis: "x" | "y" = "y",
+): { start: number; end: number } {
   const full = dist(ink, bg);
+  const [a0, a1, b0, b1] = axis === "y" ? [y0, y1, x0, x1] : [x0, x1, y0, y1];
   const cover: number[] = [];
-  for (let y = y0; y < y1; y++) {
+  for (let a = a0; a < a1; a++) {
     let best = 0;
-    for (let x = x0; x < x1; x++) {
-      const p = pixel(c, x, y);
+    for (let b = b0; b < b1; b++) {
+      const p = axis === "y" ? pixel(c, b, a) : pixel(c, a, b);
       // Only pixels on the segment from bg to ink: another colour (a neighbouring glyph's
       // antialiasing against the caret) is not this ink.
       if (dist(p, bg) + dist(p, ink) <= full + 24) {
@@ -170,7 +176,8 @@ function edges(
   for (let r = last; r > mid && (cover[r] ?? 0) < 1 - NOISE; r--) {
     bottom -= 1 - (cover[r] ?? 0);
   }
-  return { top: c.top + (y0 + top) / c.scale, bottom: c.top + (y0 + bottom) / c.scale };
+  const origin = axis === "y" ? c.top : c.left;
+  return { start: origin + (a0 + top) / c.scale, end: origin + (a0 + bottom) / c.scale };
 }
 
 describe("the streaming caret", () => {
@@ -179,7 +186,7 @@ describe("the streaming caret", () => {
     for (const theme of THEMES) {
       for (const tier of TIERS) {
         for (const ctx of CONTEXTS) {
-          it(`covers its text's cap band in ${ctx.name}, ${theme}, ${tier}, at ${at}`, async () => {
+          it(`is a bar to the descender line in ${ctx.name}, ${theme}, ${tier}, at ${at}`, async () => {
             if (ratio !== null) {
               await setDeviceScale(ratio);
             }
@@ -243,26 +250,74 @@ describe("the streaming caret", () => {
             }
             const cap = edges(shot, ink, bg, hCols, rows);
             const caretCols: [number, number] = [col(end) + 1, shot.width];
-            const caret = edges(shot, accentRGB(), pixel(shot, caretCols[0], 0), caretCols, [
-              0,
-              shot.height,
-            ]);
+            const caretBg = pixel(shot, caretCols[0], 0);
+            const caret = edges(shot, accentRGB(), caretBg, caretCols, [0, shot.height]);
+            const bar = edges(shot, accentRGB(), caretBg, caretCols, [0, shot.height], "x");
             // Half a captured pixel either way, one at a real scale above 1: there the outlines
             // are unhinted, so the cap line falls between device pixels, while Blink snaps a box to
             // whole ones (ToPixelSnappedRect, physical_rect.h) and rounds the text baseline on its
             // own, two roundings of up to half a pixel each. Playwright captures at the page's own
             // scale, not an emulated ratio, so the pixel is a device pixel only at the native one.
             const tol = (NATIVE > 1 ? 1 : 0.5) / s + 0.01;
-            expect(Math.abs(caret.top - cap.top), "top against the cap line").toBeLessThanOrEqual(
-              tol,
-            );
-            expect(
-              Math.abs(caret.bottom - cap.bottom),
-              "bottom against the baseline",
-            ).toBeLessThanOrEqual(tol);
+            expect.soft(bar.end - bar.start, "a bar at most 2px wide").toBeLessThanOrEqual(2 + tol);
+            expect
+              .soft(caret.start, "top at or above the cap line")
+              .toBeLessThanOrEqual(cap.start + tol);
+            expect
+              .soft(caret.start, "top inside the text's box")
+              .toBeGreaterThanOrEqual(glyph.top - tol);
+            expect.soft(caret.end, "bottom below the baseline").toBeGreaterThan(cap.end + tol);
+            expect
+              .soft(Math.abs(caret.end - glyph.bottom), "bottom on the descender line")
+              .toBeLessThanOrEqual(tol);
+            // The capture is at the page's scale, so the device-pixel width is read from the
+            // declared one: 13-messages.css owns its value at each ratio.
+            const devicePx =
+              parseFloat(getComputedStyle(holder, "::after").paddingInlineStart) *
+              window.devicePixelRatio;
+            expect.soft(devicePx, "at least one device pixel wide").toBeGreaterThanOrEqual(1);
+            expect
+              .soft(Math.abs(devicePx - Math.round(devicePx)), "a width of whole device pixels")
+              .toBeLessThanOrEqual(0.01);
+
+            const withCaret = host.getBoundingClientRect().height;
+            holder.removeAttribute("data-vk-caret");
+            const without = host.getBoundingClientRect().height;
+            holder.setAttribute("data-vk-caret", "");
+            expect
+              .soft(withCaret, "the line box is as tall with the caret as without")
+              .toBe(without);
           });
         }
       }
     }
   }
+});
+
+describe("the streaming caret under forced colors", () => {
+  afterEach(async () => {
+    await resetA11yMedia();
+  });
+
+  it("paints in the text's system colour, not the forced Canvas", async () => {
+    await emulateA11yMedia({ forcedColors: "active" });
+    host = document.createElement("div");
+    host.className = "message assistant streaming";
+    document.body.append(host);
+    createMarkdownStream(host, { flushIntervalMs: 0 }).write(CONTEXTS[0].md);
+    const holder = host.querySelector("[data-vk-caret]");
+    expect(holder, "the premise: the stream marked its insertion point").not.toBeNull();
+    if (holder === null) {
+      return;
+    }
+    const canvas = document.createElement("div");
+    canvas.style.backgroundColor = "Canvas";
+    document.body.append(canvas);
+    const canvasColor = getComputedStyle(canvas).backgroundColor;
+    canvas.remove();
+
+    const paint = getComputedStyle(holder, "::after").backgroundColor;
+    expect(paint).toBe(getComputedStyle(holder).color);
+    expect(paint).not.toBe(canvasColor);
+  });
 });

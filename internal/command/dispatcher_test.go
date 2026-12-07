@@ -2,6 +2,7 @@ package command
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
@@ -104,5 +106,86 @@ func TestStatusError_UnwrapsToTheCause(t *testing.T) {
 	}
 	if !errors.Is(StatusError(http.StatusNotFound, ErrChatNotFound), ErrChatNotFound) {
 		t.Error("errors.Is cannot see ErrChatNotFound through the status wrapper")
+	}
+}
+
+// postCommand sends cmdType for chat c-abc123 through d with headers and answers the recorder.
+func postCommand(d *Dispatcher, cmdType marotte.CommandType, headers map[string]string) *httptest.ResponseRecorder {
+	body := `{"type":"` + string(cmdType) + `","chat_id":"c-abc123"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/command", strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, req)
+	return w
+}
+
+// countingDispatcher registers every type in types with a handler that counts its calls.
+func countingDispatcher(types ...marotte.CommandType) (*Dispatcher, map[marotte.CommandType]int) {
+	d := New()
+	calls := make(map[marotte.CommandType]int, len(types))
+	for _, ct := range types {
+		d.register(ct, func(context.Context, *marotte.ClientCommand) (any, error) {
+			calls[ct]++
+			return nil, nil
+		})
+	}
+	return d, calls
+}
+
+func TestServeHTTP_OwnerCommandFromProgramRefused(t *testing.T) {
+	for ct := range ownerCommands {
+		t.Run(string(ct), func(t *testing.T) {
+			d, calls := countingDispatcher(ct)
+			w := postCommand(d, ct, nil)
+			if w.Code != http.StatusForbidden {
+				t.Errorf("status = %d, want 403: %s", w.Code, w.Body)
+			}
+			var resp errorResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode %s: %v", w.Body, err)
+			}
+			if resp.Reason != apicaller.ReasonOwnerOnly {
+				t.Errorf("reason = %q, want %q", resp.Reason, apicaller.ReasonOwnerOnly)
+			}
+			if calls[ct] != 0 {
+				t.Errorf("handler ran %d times, want 0", calls[ct])
+			}
+		})
+	}
+}
+
+func TestServeHTTP_OwnerCommandFromPageRuns(t *testing.T) {
+	pages := map[string]map[string]string{
+		"plain-HTTP page": {"Origin": "http://nas.lan:9847"},
+		"https page":      {"Sec-Fetch-Site": "same-origin"},
+	}
+	for ct := range ownerCommands {
+		for name, headers := range pages {
+			t.Run(string(ct)+" from a "+name, func(t *testing.T) {
+				d, calls := countingDispatcher(ct)
+				if w := postCommand(d, ct, headers); w.Code != http.StatusOK {
+					t.Errorf("status = %d, want 200: %s", w.Code, w.Body)
+				}
+				if calls[ct] != 1 {
+					t.Errorf("handler ran %d times, want 1", calls[ct])
+				}
+			})
+		}
+	}
+}
+
+func TestServeHTTP_ProgramKeepsOtherCommands(t *testing.T) {
+	for _, ct := range []marotte.CommandType{marotte.CmdPrompt, marotte.CmdUserInputResponse, marotte.CmdSteer} {
+		t.Run(string(ct), func(t *testing.T) {
+			d, calls := countingDispatcher(ct)
+			if w := postCommand(d, ct, nil); w.Code != http.StatusOK {
+				t.Errorf("status = %d, want 200: %s", w.Code, w.Body)
+			}
+			if calls[ct] != 1 {
+				t.Errorf("handler ran %d times, want 1", calls[ct])
+			}
+		})
 	}
 }

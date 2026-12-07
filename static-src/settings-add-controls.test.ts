@@ -15,6 +15,7 @@ import { buildOwnerScopes } from "./forge-auth-owners.js";
 import { renderPATForm } from "./forge-auth-pat.js";
 import { initKnowledge } from "./knowledge.js";
 import { initModal, setEditing } from "./mcp-panels.js";
+import { initSSHSection } from "./ssh-hosts.js";
 import { initNativePolicyUI, initPermissionsUI } from "./permissions-ui.js";
 
 interface Adder {
@@ -64,7 +65,7 @@ const ADDERS: readonly Adder[] = [
     label: "Add owner",
   },
   {
-    name: "Sources, Add an account's token",
+    name: "Integrations, Add an account's token",
     fields: ["form[data-forge-token] input[type='password']"],
     required: ["form[data-forge-token] input[type='password']"],
     label: "Connect",
@@ -74,6 +75,32 @@ const ADDERS: readonly Adder[] = [
     fields: ["#knowledge-add-path", "#knowledge-add-name"],
     required: ["#knowledge-add-path"],
     label: "Add knowledge base",
+  },
+  {
+    name: "Integrations, Generate an SSH key",
+    fields: ["#ssh-generate-name"],
+    required: ["#ssh-generate-name"],
+    label: "Generate key",
+  },
+  {
+    name: "Integrations, Import an SSH key",
+    fields: ["#ssh-import-key", "#ssh-import-name"],
+    required: ["#ssh-import-key", "#ssh-import-name"],
+    label: "Import key",
+  },
+  {
+    name: "Integrations, Add an SSH host",
+    fields: [
+      "#ssh-host-alias",
+      "#ssh-host-hostname",
+      "#ssh-host-user",
+      "#ssh-host-port",
+      "#ssh-host-key",
+      "#ssh-host-jump",
+      "#ssh-host-note",
+    ],
+    required: ["#ssh-host-alias", "#ssh-host-hostname", "#ssh-host-user", "#ssh-host-key"],
+    label: "Add host",
   },
   {
     name: "MCP Disabled tools",
@@ -90,6 +117,7 @@ const STATIC_SECTIONS = [
   "#agent-dirs-section",
   "#mcp-modal",
   "#knowledge-section",
+  "#integrations-ssh-section",
 ] as const;
 
 /** Where Settings and the dialogs it opens are written in the shipped page. */
@@ -130,6 +158,7 @@ beforeAll(() => {
     host.append(node);
   }
   host.querySelector<HTMLDetailsElement>("#native-policy-explain-box")!.open = true;
+  host.querySelector<HTMLDetailsElement>(".ssh-import")!.open = true;
   const owners = buildOwnerScopes(forgeRow()) as HTMLDetailsElement;
   owners.open = true;
   host.append(owners);
@@ -144,6 +173,7 @@ beforeAll(() => {
   initPermissionsUI(settingsPayload());
   initNativePolicyUI();
   initAgentDirsUI();
+  initSSHSection();
   const server = { id: "srv-1", name: "example", transport: "stdio", enabled: true } as const;
   setEditing({ id: server.id });
   initModal({ mode: "raw", server: { ...server, created_at: 1, updated_at: 2 } });

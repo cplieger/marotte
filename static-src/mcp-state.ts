@@ -23,6 +23,7 @@ import {
   optStr,
   reqBool,
   reqNum,
+  reqOneOf,
   reqStr,
   type Decoder,
 } from "./wire/validators.gen.js";
@@ -30,6 +31,13 @@ import {
 const decodeKeyPair: Decoder<KeyPair> = (v) => {
   const o = asObject(v, "$.kp");
   return { name: reqStr(o, "name", "$.kp"), value: reqStr(o, "value", "$.kp") };
+};
+
+const ENV_REF_CAUSES = ["withheld", "unset", "unsupported"] as const;
+
+const decodeEnvRef: Decoder<EnvRef> = (v) => {
+  const o = asObject(v, "$.ref");
+  return { name: reqStr(o, "name", "$.ref"), cause: reqOneOf(o, "cause", ENV_REF_CAUSES, "$.ref") };
 };
 
 const decodeServer: Decoder<Server> = (v) => {
@@ -98,14 +106,22 @@ const decodeServer: Decoder<Server> = (v) => {
   if (Array.isArray(o["oauth_scopes"])) {
     out.oauth_scopes = (o["oauth_scopes"] as unknown[]).map((x) => String(x));
   }
+  if (Array.isArray(o["unresolved_refs"])) {
+    out.unresolved_refs = decodeArray(o["unresolved_refs"], decodeEnvRef, `${p}.unresolved_refs`);
+  }
   return out;
 };
 
-const decodeMCPServersResponseLocal: Decoder<{ servers: Server[]; unreadable: number }> = (v) => {
+const decodeMCPServersResponseLocal: Decoder<{
+  servers: Server[];
+  unreadable: number;
+  kasUnreadable: string;
+}> = (v) => {
   const o = asObject(v, "$.mcp_servers");
   return {
     servers: decodeArray(o["servers"], decodeServer, "$.mcp_servers.servers"),
     unreadable: optNum(o, "unreadable", "$.mcp_servers") ?? 0,
+    kasUnreadable: optStr(o, "kas_unreadable", "$.mcp_servers") ?? "",
   };
 };
 
@@ -136,6 +152,15 @@ type OAuthMode = "browser" | "enterprise" | "auto";
 export interface KeyPair {
   name: string;
   value: string;
+}
+
+/** A `${NAME}` reference kiro-cli will hand the server as literal text, by name only. `name` is the text between
+ *  `${` and `}`, so an unsupported reference keeps its `env:` or `input:` prefix. */
+export interface EnvRef {
+  name: string;
+  /** withheld: marotte's credential screen drops it from kiro-cli's environment; unset: that environment lacks it;
+   *  unsupported: kiro-cli never expands the env:/input: forms. */
+  cause: (typeof ENV_REF_CAUSES)[number];
 }
 
 /** Persisted server record. `value` fields come back as "***" when a
@@ -173,6 +198,8 @@ export interface Server {
   oauth_mode?: OAuthMode;
   /** KAS `oauthScopes`, from a paste or the raw edit; no form control edits it. */
   oauth_scopes?: string[];
+  /** Derived by the server on every read, never stored: references kiro-cli will not fill. */
+  unresolved_refs?: EnvRef[];
   created_at: number;
   updated_at: number;
 }
@@ -541,6 +568,9 @@ export const servedSkills: ReadonlySignal<readonly ServedSkill[]> = computed(() 
 /** How many entries of marotte's record could not be read at boot, from GET /api/mcp. */
 export const unreadableEntries: Signal<number> = signal(0);
 
+/** Why the last read of kiro-cli's ~/.kiro/settings/mcp.json was refused, from GET /api/mcp; "" while it reads. */
+export const kasUnreadable: Signal<string> = signal("");
+
 /** Snapshot of the configured servers (non-reactive). */
 export function configuredServers(): Server[] {
   return servers.items();
@@ -585,6 +615,7 @@ class MCPStateController {
     }
     servers.setAll(d?.servers ?? []);
     unreadableEntries.value = d?.unreadable ?? 0;
+    kasUnreadable.value = d?.kasUnreadable ?? "";
   }
 
   /** Read the status inventory again (`Mirror.refetch`). */

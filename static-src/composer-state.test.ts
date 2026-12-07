@@ -58,13 +58,11 @@ function makeSession(id: string, draft?: string): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns: new Map(),
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
   if (draft !== undefined) {

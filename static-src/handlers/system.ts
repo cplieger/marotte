@@ -7,33 +7,46 @@ import {
   onSSE,
   onBus,
   BUS_ENGINE_READY,
+  BUS_FRAME_GAP,
   BUS_RECONCILE,
   BUS_PAGE_RESUMED,
   decodeEnvelope,
   dispatch,
 } from "../bus.js";
-import { adoptThemeFromSettings, applyGeneralPanel, syncSettings } from "../settings.js";
+import {
+  adoptThemeFromSettings,
+  applyGeneralPanel,
+  loadDefaultModel,
+  syncSettings,
+} from "../settings.js";
+import { forgetAllTurnSilence } from "../silence.js";
 import { applyAgentDirs } from "../agent-dirs-ui.js";
 import { applyPermissionsPanel } from "../permissions-ui.js";
 import { noteSettingsEvent, settingsAsShown } from "../persist.js";
-import { restoreLastModel, restoreLastEffort } from "../session-context.js";
+import { restoreEffortDefaults } from "../session-context.js";
 import { adoptLinkGuard } from "../link-guard.js";
 import { adoptInterruptDefault } from "../interrupt-default.js";
 import { adoptChatMessaging } from "../chat-messaging.js";
 import { setWorkspaceRoot } from "../workspace.js";
 import {
+  drawLivenessGap,
   getSessions,
   setAgentStatus,
   setCurrentMode,
   setThinking,
   forgetSteers,
+  stateHandshake,
+  thinkingBefore,
+  isThinking,
+  livenessOwed,
+  registerOwedReread,
 } from "../store.js";
 import { refreshActiveView } from "../tabs.js";
 import { dropDecisions, dropRunDecisions } from "../decision-dock.js";
 import { closeNotificationsExcept } from "../notify.js";
 import { askTarget, chatTarget, pushTargetTag, runAskTarget } from "../push-subject.js";
 import { dropAllRunAsks, runAskPosition } from "../run-asks.js";
-import { loadList, scheduleListRetry } from "../store-load.js";
+import { loadList, rereadLiveness, scheduleListRetry } from "../store-load.js";
 import { clearTurnState } from "../turn-teardown.js";
 import { adoptRetention } from "../retention.js";
 import { adoptConnectRuns, rereadUnansweredRuns } from "../run-store.js";
@@ -62,32 +75,37 @@ onSSE("connected", (_chatID, p) => {
 
 /** Reconcile every chat's `thinking` against the handshake's busy set, in BOTH directions while
  *  `busy_stated`: clear a latch the server does not confirm, adopt one no stream will re-announce
- *  (a reload replays no frames). Never writes `setTurnOpen` (one writer: the newest-page window
- *  GET). Order-independent against `loadList`. */
+ *  (a reload replays no frames). Order-independent against `loadList`: the busy set itself is kept off the rows
+ *  (`turn-liveness.ts`). */
 function reconcileThinking(p: ConnectedPayload): void {
+  stateHandshake(p.busy_stated, p.busy ?? [], p.busy_rev);
   // A scoped or over-cap list states nothing about omitted chats, and a withheld one names none, so
-  // the flag gates both arms.
+  // the flag gates both arms; each row a gap left owed re-reads its newest page instead.
   if (!p.busy_stated) {
+    for (const s of getSessions()) {
+      if (livenessOwed(s.id)) {
+        void rereadLiveness(s.id);
+      }
+    }
     return;
   }
-  const busy = new Set(p.busy_chats ?? []);
+  const busy = new Set((p.busy ?? []).filter((b) => b.live).map((b) => b.chat));
   let cleared = 0;
   let adopted = 0;
   for (const s of getSessions()) {
     if (busy.has(s.id)) {
-      // On the TRANSITION only, like `markTurnLive`: `setThinking(true)` clears the previous
-      // turn's verdicts, which is what a `done` chat that is working again needs, and running
-      // it over a live latch would re-clear them on every reconnect.
-      if (!s.thinking) {
-        setThinking(s.id, true);
+      // Over a live latch only the stamp moves (`store.ts` `setThinking`), so the previous turn's verdicts are
+      // cleared once, on the transition.
+      if (!isThinking(s.id)) {
         adopted++;
       }
+      setThinking(s.id, true);
       continue;
     }
-    if (!s.thinking) {
+    if (!isThinking(s.id)) {
       continue;
     }
-    // `busy_chats` names a chat with a turn of its OWN in flight, so an omitted chat's
+    // `busy` names a chat with a turn of its OWN in flight, so an omitted chat's
     // `thinking` is this client's memory of a stream the server does not confirm.
     clearTurnState(s.id);
     cleared++;
@@ -113,8 +131,8 @@ onSSE("settings_updated", (_chatID, p) => {
       return;
     }
     adoptRetention(s);
-    restoreLastModel(s.last_model);
-    restoreLastEffort(s.last_effort_by_model);
+    restoreEffortDefaults(s.effort_defaults);
+    loadDefaultModel();
     adoptLinkGuard(s);
     adoptInterruptDefault(s);
     adoptChatMessaging(s);
@@ -144,14 +162,30 @@ onBus(BUS_ENGINE_READY, () => {
   rereadUnavailableSteps();
 });
 
+// A frame-delivery gap owes every chat a restatement and voids the composer's `thinking` latched before it; the
+// connection's stated handshake that follows restates every chat, and an unstated one leaves each row to its page
+// (`reconcileThinking`).
+onBus(BUS_FRAME_GAP, ({ at }) => {
+  const line = drawLivenessGap(at);
+  let cleared = 0;
+  for (const s of getSessions()) {
+    if (thinkingBefore(s.id, line)) {
+      clearTurnState(s.id, line);
+      cleared++;
+    }
+  }
+  if (cleared > 0) {
+    console.warn(`[gap] cleared ${String(cleared)} thinking latches older than the gap`);
+  }
+});
+
+// A row inserted while its chat is owed a restatement re-reads its page in the restating read's own slot.
+registerOwedReread((id) => void rereadLiveness(id));
+
 onBus(BUS_RECONCILE, ({ cause, signal }) => {
   // The hello's snapshot frames re-establish the docks, so nothing here touches them; and nothing
-  // here may assert an outcome.
-  const sessions = getSessions();
-  for (const s of sessions) {
-    clearTurnState(s.id);
-  }
-  console.warn(`[reconcile:${cause}] tore down`, sessions.length, "sessions");
+  // here may assert an outcome. Liveness moves only at a frame gap (BUS_FRAME_GAP).
+  console.warn(`[reconcile:${cause}] re-reading the projection`);
   // No tab reconcile: app.ts re-reads the tab collection on this event. A failed list load leaves
   // rows the reconcile licensed dropping; `scheduleListRetry` decides whether the server failed.
   void loadList(signal).then((ok) => {
@@ -163,6 +197,15 @@ onBus(BUS_RECONCILE, ({ cause, signal }) => {
   void fetchCatalog({ signal });
   // A gap may have swallowed an engine_status, and the next one comes only on a change.
   void reconcileEngineStatus(signal);
+  // A gap may have swallowed a settings_updated: kiro-cli's saved efforts and default model ride no other frame.
+  void syncSettings().then((s) => {
+    if (s !== null) {
+      restoreEffortDefaults(s.effort_defaults);
+    }
+  });
+  loadDefaultModel();
+  // Output the gap hid would make a held quiet clock overstate the silence; the rebuilt view seeds new ones.
+  forgetAllTurnSilence();
   // The rail's `GET /api/chats/{id}/turns` carries no stamp, so its records are
   // invalidated by hand here; each chat re-reads its index at its next activation.
   invalidateTurnRails();

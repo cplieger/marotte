@@ -266,8 +266,8 @@ func (rt *Runtime) onEngineEnded(gen uint64) {
 // closeSession releases a session the registry let go of; bridge.Session.Release owns every outcome after it.
 func (*Runtime) closeSession(s engineSession) { s.Release() }
 
-// onSignInChange applies a committed sign-in edge: the engine fingerprint holds the pending account, and the first
-// sign-in reloads resident sessions (markSessionsForReload), so their model lists follow the account.
+// onSignInChange applies a committed sign-in edge: the engine fingerprint holds the pending account and a pending
+// sign-out, and the first sign-in reloads resident sessions (markSessionsForReload), so their model lists follow the account.
 func (rt *Runtime) onSignInChange(c signin.Change) {
 	rt.engine.reconcile(rt.lifecycle.shutdownCtx)
 	if c.To == signin.StatusSignedIn && c.From != signin.StatusSignedIn {

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/modeltext"
 	"github.com/cplieger/marotte/internal/subject"
 )
 
@@ -17,7 +18,13 @@ type catalog struct {
 	versions *subject.Versions
 	modes    []marotte.SessionMode
 	models   []marotte.SessionModel
-	mu       sync.Mutex
+	// template is the config template's list, the metadata lookups' source until a session reports a live list, so
+	// they agree with what the picker serves before one does.
+	template []marotte.SessionModel
+	// advertised is every model the last session advertised, hidden ones included: an entitlement and a model's
+	// metadata are read from it, never from models, which drops what the picker hides.
+	advertised []marotte.SessionModel
+	mu         sync.Mutex
 }
 
 // Callers hold mu.
@@ -46,28 +53,97 @@ func (c *catalog) setModes(modes []marotte.SessionMode) bool {
 	return true
 }
 
-// SetModels replaces the model catalog, reporting whether it changed; empty is ignored as in SetModes.
-func (c *catalog) SetModels(models []marotte.SessionModel) bool {
-	if len(models) == 0 {
+// SetModels installs an advertised catalog, hidden models included, reporting whether it changed: the picker list
+// (hidden ones dropped, modeltext.Hidden) and the served ids change together, so an entitlement is never judged on an
+// older catalog than the picker shows. An advertisement whose every model is hidden is installed with an empty picker
+// list, and a change to the hidden models alone moves the version too, since it moves the entitlement. Empty is
+// ignored as in SetModes.
+func (c *catalog) SetModels(advertised []marotte.SessionModel) bool {
+	if len(advertised) == 0 {
 		return false
 	}
+	models := slices.DeleteFunc(slices.Clone(advertised), func(m marotte.SessionModel) bool {
+		return modeltext.Hidden(m.Description)
+	})
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// DeepEqual: EffortTiers makes SessionModel incomparable.
-	if reflect.DeepEqual(c.models, models) {
+	if reflect.DeepEqual(c.advertised, advertised) {
 		return false
 	}
-	c.models = slices.Clone(models)
+	c.advertised = slices.Clone(advertised)
+	c.models = models
 	c.registry().BumpCounter(subject.KindCatalog, "")
 	return true
 }
 
-// modesModelsStamped returns both lists with the `catalog` stamp (counter read first) under one lock.
-func (c *catalog) modesModelsStamped() (modes []marotte.SessionMode, models []marotte.SessionModel, stamp *marotte.SubjectStamp) {
+// setTemplate holds the template's advertised models, hidden ones included, for the lookups and the served ids while
+// no live list is known.
+func (c *catalog) setTemplate(models []marotte.SessionModel) {
+	c.mu.Lock()
+	c.setTemplateLocked(models)
+	c.mu.Unlock()
+}
+
+// setTemplateLocked is setTemplate's body. A changed template moves the `catalog` counter while no live list is
+// known: it is then the entitlement Settings judges a saved model by, hidden models included. Caller holds mu.
+func (c *catalog) setTemplateLocked(models []marotte.SessionModel) {
+	// DeepEqual: EffortTiers makes SessionModel incomparable.
+	if len(models) == 0 || reflect.DeepEqual(c.template, models) {
+		return
+	}
+	c.template = slices.Clone(models)
+	if len(c.advertised) == 0 {
+		c.registry().BumpCounter(subject.KindCatalog, "")
+	}
+}
+
+// templateStamped installs the template's models as setTemplate does and returns liveStamped's answer under the same
+// lock, so a template-only answer carries the stamp of the list it installed, not a later reader's.
+func (c *catalog) templateStamped(
+	models []marotte.SessionModel,
+) (modes []marotte.SessionMode, live []marotte.SessionModel, stamp *marotte.SubjectStamp, isLive bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.setTemplateLocked(models)
+	return c.liveStampedLocked()
+}
+
+// lookupLocked is the list a metadata lookup reads: the live one, else the template's. Caller holds mu.
+func (c *catalog) lookupLocked() []marotte.SessionModel {
+	if len(c.advertised) > 0 {
+		return c.advertised
+	}
+	return c.template
+}
+
+// cold reports whether the catalog holds neither a live list nor the template's, so a metadata lookup knows nothing.
+func (c *catalog) cold() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.lookupLocked()) == 0
+}
+
+// servedIDs is every model id the last session advertised, nil before one has.
+func (c *catalog) servedIDs() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return sessionModelIDs(c.advertised)
+}
+
+// liveStamped returns both lists with the `catalog` stamp (counter read first) under one lock, and whether a session
+// has advertised models: then the picker list is the catalog's answer even when empty, every advertised model hidden.
+func (c *catalog) liveStamped() (modes []marotte.SessionMode, models []marotte.SessionModel, stamp *marotte.SubjectStamp, live bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.liveStampedLocked()
+}
+
+// liveStampedLocked is liveStamped's body. Caller holds mu.
+func (c *catalog) liveStampedLocked() (modes []marotte.SessionMode, models []marotte.SessionModel, stamp *marotte.SubjectStamp, live bool) {
 	version, _ := c.registry().Current(subject.KindCatalog, "")
-	return slices.Clone(c.modes), slices.Clone(c.models), marotte.NewSubjectStamp(string(subject.KindCatalog), "", version)
+	return slices.Clone(c.modes), slices.Clone(c.models), marotte.NewSubjectStamp(string(subject.KindCatalog), "", version),
+		len(c.advertised) > 0
 }
 
 // tierKnowledge is how much the catalog knows of a model's effort tiers.
@@ -93,7 +169,7 @@ type modelTiers struct {
 func (c *catalog) tiersOf(model string) modelTiers {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return tiersIn(c.models, model)
+	return tiersIn(c.lookupLocked(), model)
 }
 
 // tiersIn is models' account of model's effort tiers.
@@ -115,9 +191,10 @@ func tiersIn(models []marotte.SessionModel, model string) modelTiers {
 func (c *catalog) thinkingToggleable(model string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range c.models {
-		if c.models[i].ID == model {
-			return c.models[i].ThinkingToggleable
+	models := c.lookupLocked()
+	for i := range models {
+		if models[i].ID == model {
+			return models[i].ThinkingToggleable
 		}
 	}
 	return false
@@ -128,21 +205,36 @@ func (c *catalog) thinkingToggleable(model string) bool {
 func (c *catalog) thinkingOffCap(model string) []marotte.SessionEffortLevel {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range c.models {
-		if c.models[i].ID == model && c.models[i].ThinkingOffEffortCap != "" {
-			return []marotte.SessionEffortLevel{{ID: c.models[i].ThinkingOffEffortCap}}
+	models := c.lookupLocked()
+	for i := range models {
+		if models[i].ID == model && models[i].ThinkingOffEffortCap != "" {
+			return []marotte.SessionEffortLevel{{ID: models[i].ThinkingOffEffortCap}}
 		}
 	}
 	return nil
+}
+
+// effortSchemaPathOf is the path kiro-cli saves model's effort default under, "" when unknown.
+func (c *catalog) effortSchemaPathOf(model string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	models := c.lookupLocked()
+	for i := range models {
+		if models[i].ID == model {
+			return models[i].EffortSchemaPath
+		}
+	}
+	return ""
 }
 
 // thinkingDefaultOff reports whether the catalog knows the model and defaults its thinking off.
 func (c *catalog) thinkingDefaultOff(model string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range c.models {
-		if c.models[i].ID == model {
-			return c.models[i].ThinkingDefaultOff
+	models := c.lookupLocked()
+	for i := range models {
+		if models[i].ID == model {
+			return models[i].ThinkingDefaultOff
 		}
 	}
 	return false

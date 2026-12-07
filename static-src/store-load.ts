@@ -10,13 +10,14 @@ import {
   asArray,
   asObject,
   decodeArray,
-  optBool,
   reqBool,
+  reqRaw,
   type Decoder,
 } from "./wire/validators.gen.js";
 import {
   decodeChatHeader,
   decodeEntry,
+  decodeLiveRev,
   decodeOpenEntry,
   decodeSubjectStamp,
 } from "./wire/decoders.gen.js";
@@ -31,14 +32,18 @@ import {
   republishWindowToolCalls,
   markWindowStale,
   setTurnOpen,
+  thinkingOlderThan,
+  livenessGap,
 } from "./store.js";
 import { clearTurnState } from "./turn-teardown.js";
-import { newerRun } from "./run-order.js";
+import { liveTurnID, newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
 import { observeStamp } from "./subject-versions.js";
+import { stamp } from "./turn-liveness.js";
 import { mergeOpenTails } from "./open-tails.js";
+import { noteTurnActivity } from "./silence.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
-import type { Entry, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
+import type { Entry, LiveRev, OpenEntry, SubjectStamp } from "./wire/types.gen.js";
 import { isSegment, seg } from "./path-segment.js";
 
 const decodeChatListResponseLocal: Decoder<{ chats?: ChatHeader[]; subject?: SubjectStamp }> = (
@@ -98,7 +103,7 @@ function decodeStamps(v: unknown, path: string): SubjectStamp[] {
   return decodeArray(v, decodeSubjectStamp, path);
 }
 
-/** The single-chat GET: `{chat, entries, open_entries, has_more, live, subject,
+/** The single-chat GET: `{chat, entries, open_entries, has_more, live, live_rev, subject,
  *  draft}`. `entries` is every entry of a window of WHOLE turns in FILE order and `open_entries`
  *  the in-memory tails of the open turns inside it, so the in-flight turn travels on the same
  *  channel as everything else and nothing is pushed on connect. */
@@ -107,7 +112,8 @@ const decodeChatGetResponseLocal: Decoder<{
   entries: Entry[];
   open_entries: OpenEntry[];
   has_more: boolean;
-  live: boolean | undefined;
+  live: boolean;
+  live_rev: LiveRev;
   subject: SubjectStamp[];
   draft: string;
 }> = (v) => {
@@ -117,8 +123,9 @@ const decodeChatGetResponseLocal: Decoder<{
     entries: decodeTolerant(o["entries"], decodeEntry, "$.chat_get.entries"),
     open_entries: decodeTolerant(o["open_entries"], decodeOpenEntry, "$.chat_get.open_entries"),
     has_more: reqBool(o, "has_more", "$.chat_get"),
-    // The chat's OWN turn being open, from the turn registry and never from the log.
-    live: optBool(o, "live", "$.chat_get"),
+    // The chat's OWN turn being open, from the turn registry and never from the log, at its revision.
+    live: reqBool(o, "live", "$.chat_get"),
+    live_rev: decodeLiveRev(reqRaw(o, "live_rev", "$.chat_get")),
     // One `chat` stamp plus one `live_turn` per open turn in the window, read under the same store
     // lock as the entries and the tails, so each certifies exactly what was served; an older page
     // carries the `chat` stamp alone. Observed after the commit.
@@ -508,7 +515,7 @@ export function loadList(signal?: AbortSignal): Promise<boolean> {
   return p;
 }
 
-async function readChatList(signal?: AbortSignal): Promise<boolean> {
+async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
   listController?.abort();
   const controller = new AbortController();
   listController = controller;
@@ -572,7 +579,6 @@ async function readChatList(signal?: AbortSignal): Promise<boolean> {
       // `store.ts` `derivedHasMore`, over the count the server just sent and whatever window is
       // carried over above.
       has_more: derivedHasMore(h.turn_count, existing?.turn_order.length ?? 0),
-      thinking: existing?.thinking ?? false,
       working_label: existing?.working_label ?? "Thinking",
       ...(existing?.steers !== undefined && { steers: existing.steers }),
       // Every OTHER client-only projection is a pure carry-over: the server sends none of them, so
@@ -699,16 +705,18 @@ const olderInFlight = new Map<string, Promise<boolean>>();
 
 /**
  * Page the chat's window one step older, with the cursor read from the window NOW rather than from whoever asked.
- * Resolves true when the window's oldest turn changed, false when the chat has no more, the fetch failed or it
- * moved nothing.
+ * An empty window with older turns (a tab that held only turns another tab cut) has no oldest id to page before, so it
+ * reads the newest surviving page instead. Resolves true when the window's oldest turn changed, false when the chat
+ * has no more, the fetch failed or it moved nothing.
  */
 export function loadOlderTurns(chatID: string): Promise<boolean> {
   const held = olderInFlight.get(chatID);
   if (held !== undefined) {
     return held;
   }
-  const oldest = get(chatID)?.turn_order[0];
-  if (oldest === undefined) {
+  const s = get(chatID);
+  const oldest = s?.turn_order[0];
+  if (oldest === undefined && s?.has_more !== true) {
     return Promise.resolve(false);
   }
   const page = loadMessages(chatID, oldest)
@@ -770,6 +778,9 @@ async function fetchPage(
   const path = `/api/chats/${seg(chatID)}${query === "" ? "" : `?${query}`}`;
   const heldAtRequest = new Set(beforeTurnID === undefined ? (get(chatID)?.turn_order ?? []) : []);
   const mark = headerFrameMark();
+  // The page describes the server as of its GET's start: the latch's stamp and the gap count are taken then.
+  const at = stamp();
+  const gap = livenessGap();
   const r = await apiGetTypedOrError(path, decodeChatGetResponseLocal, combined);
   if (combined.aborted) {
     releaseLoad(chatID, controller);
@@ -805,13 +816,16 @@ async function fetchPage(
   }
   // The byte comparison is the refetch-outcome measurement, bounded by the resident window.
   const heldBefore = beforeTurnID === undefined ? snapshotWindow(session) : "";
+  const runningBefore = beforeTurnID === undefined ? snapshotRunningTurn(session) : "";
   const pageStartsWindow = applyPage(session, page, beforeTurnID !== undefined, heldAtRequest);
   if (beforeTurnID === undefined) {
-    reportLoadOutcome(
-      chatID,
-      snapshotWindow(session) === heldBefore ? "unchanged" : "changed",
-      path,
-    );
+    const changed = snapshotWindow(session) !== heldBefore;
+    reportLoadOutcome(chatID, changed ? "changed" : "unchanged", path);
+    const running = snapshotRunningTurn(session);
+    if (running !== "" && running !== runningBefore) {
+      // A same-epoch refetch can land output a stream gap kept from this client: the running turn spoke.
+      noteTurnActivity(chatID);
+    }
     // A card already on screen has one refresh channel, the per-call signal, and the repaint below
     // writes none — so the page's own tool calls go through that channel. Only the turns the PAGE
     // landed: a prepended older page mounts its cards fresh.
@@ -835,18 +849,12 @@ async function fetchPage(
   // an older page fetch is a scroll-up, not an open.
   if (beforeTurnID === undefined) {
     session.draft = d.draft;
-    // The server's liveness statement, newest page ONLY, for the draft's reason. RECORDED in both
-    // directions, and FORGOTTEN when the answer carries no statement, because a `true` left
-    // standing would keep `turnLive` answering live off an answer nothing restates.
-    if (d.live === undefined) {
-      delete session.turn_open;
-    } else {
-      setTurnOpen(chatID, d.live);
-    }
     // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
     // answer, so an activation may trust it. An older-page prepend extends an already-trusted
     // window and asserts nothing new.
     session.residency = "loaded";
+    // The server's liveness statement, newest page ONLY, for the draft's reason.
+    setTurnOpen(chatID, d.live, d.live_rev, gap);
   }
   // Every gap the walk found is MARKED and then asks for the range read for that turn alone, BEFORE
   // the repaint: the store's own order, so the window is stale in the same pass that renders what
@@ -867,13 +875,48 @@ async function fetchPage(
     for (const stamp of d.subject) {
       observeStamp(stamp);
     }
-    // A stated `live === false` covers the chat's WHOLE liveness, so it retracts a `thinking` this
-    // client is holding for a turn that is over.
-    if (d.live === false) {
-      clearTurnState(chatID);
-    }
+    retractThinkingIfIdle(chatID, d.live, at);
   }
   return LOADED;
+}
+
+/** A stated `live === false` covers the chat's WHOLE liveness, so it retracts a `thinking` this client is holding for
+ *  a turn that is over, unless a newer write (a frame, a handshake) latched it after the GET's start `at`. */
+function retractThinkingIfIdle(chatID: string, live: boolean, at: number): void {
+  if (!live && thinkingOlderThan(chatID, at)) {
+    clearTurnState(chatID, at);
+  }
+}
+
+/** The restating read a gap owes each chat, one per chat in its own slot so no page request aborts it: the newest
+ *  page's `live` alone, applied with the gap count at its start. Resolves whether the answer was applied. */
+const rereads = new Map<string, AbortController>();
+
+export async function rereadLiveness(chatID: string): Promise<boolean> {
+  if (!isSegment(chatID)) {
+    return false;
+  }
+  rereads.get(chatID)?.abort();
+  const controller = new AbortController();
+  rereads.set(chatID, controller);
+  const at = stamp();
+  const gap = livenessGap();
+  const r = await apiGetTypedOrError(
+    `/api/chats/${seg(chatID)}`,
+    decodeChatGetResponseLocal,
+    controller.signal,
+  );
+  if (controller.signal.aborted) {
+    return false;
+  }
+  rereads.delete(chatID);
+  const d = r.ok ? r.data : null;
+  if (d === null || get(chatID) === undefined) {
+    return false;
+  }
+  setTurnOpen(chatID, d.live, d.live_rev, gap);
+  retractThinkingIfIdle(chatID, d.live, at);
+  return true;
 }
 
 /** The resident window as bytes, for the refetch-outcome measurement alone. Turn ids plus each
@@ -882,19 +925,49 @@ async function fetchPage(
 function snapshotWindow(session: Session): string {
   const parts: string[] = [];
   for (const id of session.turn_order) {
-    const state = session.turns.get(id);
-    if (state === undefined) {
-      continue;
+    const turn = snapshotTurn(session, id);
+    if (turn !== "") {
+      parts.push(turn);
     }
-    const open = [...state.openEntries.values()].map((o) => `${o.id}@${String(o.n)}`);
-    parts.push(`${id}:${state.entries.map((e) => e.id).join(",")}|${open.join(",")}`);
   }
   return parts.join(";");
 }
 
+/** One held turn's sealed entry ids and open tails with their versions, "" when the store holds no such turn. */
+function snapshotTurn(session: Session, id: string): string {
+  const state = session.turns.get(id);
+  if (state === undefined) {
+    return "";
+  }
+  const open = [...state.openEntries.values()].map((o) => `${o.id}@${String(o.n)}`);
+  return `${id}:${state.entries.map((e) => e.id).join(",")}|${open.join(",")}`;
+}
+
+/** The running turn's snapshot: the server's live turn when its list names one, else the newest held turn with no
+ *  close, "" when none runs. The list decides because a newer starting prompt's turn can open beside a running wire
+ *  turn. A repair restarts the turn's clock only when this moves, so a historical turn's repair or an unrelated window
+ *  change leaves the clock, and progress in an open tail alone restarts it. */
+function snapshotRunningTurn(session: Session): string {
+  const live = session.run === undefined ? "" : liveTurnID(session.run);
+  if (live !== "") {
+    return snapshotTurn(session, live);
+  }
+  for (let i = session.turn_order.length - 1; i >= 0; i--) {
+    const id = session.turn_order[i];
+    const state = id === undefined ? undefined : session.turns.get(id);
+    if (id !== undefined && state !== undefined && state.closeAt === undefined) {
+      return snapshotTurn(session, id);
+    }
+  }
+  return "";
+}
+
 /** The repair reads in flight, one per `(chat, turn)`: a burst of holes on one turn asks once,
  *  because the answer covers every gap that arrived while it was out. */
-const turnRepairs = new Map<string, { chatID: string; controller: AbortController }>();
+const turnRepairs = new Map<
+  string,
+  { chatID: string; turnID: string; afterSeq: number | undefined; controller: AbortController }
+>();
 
 registerCleanup(() => {
   for (const r of turnRepairs.values()) {
@@ -910,10 +983,11 @@ export function requestTurnRange(chatID: string, turnID: string, afterSeq?: numb
   void runTurnRange(chatID, turnID, afterSeq);
 }
 
-/** Abort every read a revert could be answered with. The range reads for the turns it just
- *  dropped, because `applyTurnRange` would seat one again, and the chat's PAGE load whatever
- *  turns it took: a page read before the record carries the reverted turns, possibly ones this
- *  client never held, and its header carries the pre-revert count. */
+/** Abort every read a revert could be answered with. Every range read of the chat, because
+ *  `applyTurnRange` would seat a turn the cut took again, including one this client never held,
+ *  which no id names; a survivor's read is asked again. And the chat's PAGE load whatever turns it
+ *  took: a page read before the record carries the reverted turns, possibly ones this client never
+ *  held, and its header carries the pre-revert count. `turnIDs` are the held turns the cut dropped. */
 export function abortReadsForRevert(chatID: string, turnIDs: readonly string[]): void {
   const load = msgControllers.get(chatID);
   if (load !== undefined) {
@@ -923,14 +997,19 @@ export function abortReadsForRevert(chatID: string, turnIDs: readonly string[]):
       reissuedLoads.set(load.controller, loadMessages(chatID));
     }
   }
-  for (const turnID of turnIDs) {
-    const key = join(chatID, turnID);
-    const r = turnRepairs.get(key);
-    if (r === undefined) {
+  const survivors: { turnID: string; afterSeq: number | undefined }[] = [];
+  for (const [key, r] of turnRepairs) {
+    if (r.chatID !== chatID) {
       continue;
     }
     r.controller.abort();
     turnRepairs.delete(key);
+    if (!turnIDs.includes(r.turnID) && get(chatID)?.turns.has(r.turnID) === true) {
+      survivors.push({ turnID: r.turnID, afterSeq: r.afterSeq });
+    }
+  }
+  for (const r of survivors) {
+    requestTurnRange(chatID, r.turnID, r.afterSeq);
   }
 }
 
@@ -940,7 +1019,7 @@ async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): 
     return;
   }
   const controller = new AbortController();
-  turnRepairs.set(key, { chatID, controller });
+  turnRepairs.set(key, { chatID, turnID, afterSeq, controller });
   const params = afterSeq === undefined ? "" : `?after=${String(afterSeq)}`;
   const path = `/api/chats/${seg(chatID)}/turns/${seg(turnID)}${params}`;
   let d: TurnRangeResponse | null;
@@ -950,7 +1029,10 @@ async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): 
   try {
     d = await apiGetTyped(path, decodeTurnRangeResponseLocal, controller.signal);
   } finally {
-    turnRepairs.delete(key);
+    // Only its own: a revert that aborted this read may have asked the same turn again under the key.
+    if (turnRepairs.get(key)?.controller === controller) {
+      turnRepairs.delete(key);
+    }
   }
   if (controller.signal.aborted) {
     return;
@@ -967,10 +1049,10 @@ async function runTurnRange(chatID: string, turnID: string, afterSeq?: number): 
   }
 }
 
-/** Seat a repaired turn's entries at the positions their `seq` claims. A held turn takes them
- *  from its own end, contiguously, and stops at the first `seq` that is not next, which is a
- *  second gap and re-asks the read. A turn the store does not hold is a whole-turn answer,
- *  seated by its session-absolute `turn_open.n`. */
+/** Seat a repaired turn's entries at the positions their `seq` claims. A held turn skips the entries it already holds
+ *  and takes the rest from its own end, contiguously, stopping at the first `seq` that is not next, which is a second
+ *  gap and re-asks the read. A turn the store does not hold is a whole-turn answer, seated by its session-absolute
+ *  `turn_open.n`. A range states nothing of the chat's own turn. */
 function applyTurnRange(
   chatID: string,
   turnID: string,
@@ -986,10 +1068,16 @@ function applyTurnRange(
     // `insertTurnByOrdinal` below would put it back.
     return;
   }
+  const runningBefore = snapshotRunningTurn(session);
   const held = session.turns.get(turnID);
   const state = held ?? { entries: [], openEntries: new Map<string, OpenEntry>() };
   let applied = 0;
+  let overlap = 0;
   for (const e of entries) {
+    if (e.seq < state.entries.length) {
+      overlap++;
+      continue;
+    }
     if (e.seq !== state.entries.length) {
       break;
     }
@@ -1014,7 +1102,12 @@ function applyTurnRange(
     insertTurnByOrdinal(session, turnID, state);
   }
   settleWorkflowMessages(turnsInOrder(session.turn_order, session.turns));
-  if (applied < entries.length) {
+  const running = snapshotRunningTurn(session);
+  if (running !== "" && running !== runningBefore) {
+    // Output the gap kept from this client, sealed or in an open tail, on the running turn: its clock restarts.
+    noteTurnActivity(chatID);
+  }
+  if (overlap + applied < entries.length) {
     // A second gap, re-asked only when this seat made PROGRESS: an answer that fitted nothing is
     // asked the same question forever, which a permanently undecodable entry serves, so that case
     // leaves the window `partial` for the next activation instead.

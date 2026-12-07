@@ -77,9 +77,11 @@ type approval struct {
 // fakeBackend is a callback (or self-auth) backend whose policy is its fields: renewWithin and
 // staleFloor are its thresholds, code and prefix its refusal payload.
 type fakeBackend struct {
-	clk         *clock
-	refresh     func(ctx context.Context, c fakeCred) (fakeCred, error)
-	beginHook   func()
+	clk       *clock
+	refresh   func(ctx context.Context, c fakeCred) (fakeCred, error)
+	beginHook func()
+	// resultHook runs inside Result, before the answer is built.
+	resultHook  func()
 	live        func(from, to fakeCred) bool
 	approvals   chan approval
 	pollEnded   chan error
@@ -208,6 +210,12 @@ func (f *fakeBackend) Servable(c Credential, now time.Time) bool {
 }
 
 func (f *fakeBackend) Result(c Credential, _ time.Time) (json.RawMessage, error) {
+	f.mu.Lock()
+	hook := f.resultHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	fc, err := readCred(c)
 	if err != nil {
 		return nil, err

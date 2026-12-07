@@ -128,6 +128,7 @@
    state the user cannot see. */
 .shell-header-btn[aria-pressed="true"],
 .turn-action-btn[aria-pressed="true"],
+.turn-rewind[aria-expanded="true"],
 .chat-find-case[aria-pressed="true"],
 .fb-search-case[aria-pressed="true"],
 .fb-search-toggle[aria-pressed="true"],
@@ -172,6 +173,7 @@
   .icon-btn[aria-pressed="true"]:not([id="pointer-mode-btn"]):hover,
   .shell-header-btn[aria-pressed="true"]:hover,
   .turn-action-btn[aria-pressed="true"]:hover,
+  .turn-rewind[aria-expanded="true"]:hover,
   .chat-find-case[aria-pressed="true"]:hover,
   .fb-search-case[aria-pressed="true"]:hover,
   .fb-search-toggle[aria-pressed="true"]:hover,
@@ -210,6 +212,7 @@
 .icon-btn[aria-pressed="true"]:not([id="pointer-mode-btn"]):active,
 .shell-header-btn[aria-pressed="true"]:active,
 .turn-action-btn[aria-pressed="true"]:active,
+.turn-rewind[aria-expanded="true"]:active,
 .chat-find-case[aria-pressed="true"]:active,
 .fb-search-case[aria-pressed="true"]:active,
 .fb-search-toggle[aria-pressed="true"]:active,
@@ -341,6 +344,15 @@
 
 .fb-row.fb-row-selected .git-st-r {
   color: var(--c-selected-blue-fg);
+}
+
+/* A selected Bot row's meta (12-tabs.css): its resting inks fall under 4.5:1 on the selected fill. */
+.tab.active .tab-meta {
+  color: var(--c-selected-muted-fg);
+}
+
+.tab.active .tab-meta.is-warn {
+  color: var(--c-selected-warning-fg);
 }
 
 /* A workspace agent shadowing a same-named global one: the marker that tells the

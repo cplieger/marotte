@@ -30,6 +30,8 @@ type Config struct {
 	WorkDir   string
 	ConfigDir string
 	VapidSub  string
+	// TelemetryOffVar names the first kiro-cli telemetry opt-out variable set (bridge.TelemetryOffVar), "" for none.
+	TelemetryOffVar string
 	// KiroCLIVersion and the two digests are the Renovate-pinned literals
 	// entrypoint.sh declares and exports. They are the manager's whole input:
 	// no version means no managed install (bare `go run`), and a malformed
@@ -132,6 +134,7 @@ func ConfigFromEnv() Config {
 		ACPArgs:             bridge.ParseACPArgs(os.Getenv("MAROTTE_KIRO_ACP_ARGS")),
 		BridgeEnvAllow:      bridge.ParseEnvAllowlist(os.Getenv(bridge.EnvAllowVar)),
 		KiroAPIKeySet:       os.Getenv(bridge.KiroAPIKeyVar) != "",
+		TelemetryOffVar:     bridge.TelemetryOffVar(os.LookupEnv),
 	}
 }
 

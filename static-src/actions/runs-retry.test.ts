@@ -1,5 +1,5 @@
-// What the reader is told when a retry lands: the outcome is decoded, reported through the
-// channel it deserves, and followed by a refetch. A zero-node retry must not be silent.
+// What the reader is told when a retry lands: the outcome is decoded, reported as a success, and
+// followed by a refetch.
 
 import { vi, describe, it, expect, beforeEach } from "vitest";
 
@@ -87,25 +87,11 @@ describe("retrying a run", () => {
     expect(vi.mocked(toastError)).not.toHaveBeenCalled();
   });
 
-  // A zero-node retry is a no-op from the reader's seat; reporting it as a success is the defect.
-  it("does not report a retry that reset NOTHING as a success", async () => {
-    m.result.current = { status: "aborted", retried_node_ids: [] };
+  // The store re-reads the verbs behind the refetch.
+  it("refetches the run", async () => {
+    m.result.current = { status: "running", retried_node_ids: ["phase-c"] };
     await retryRun.dispatch("wf_1");
-
-    expect(vi.mocked(toastSuccess)).not.toHaveBeenCalled();
-    const said = vi.mocked(toastError).mock.calls[0]?.[0] ?? "";
-    expect(said).toContain("Nothing to retry");
-  });
-
-  // A no-op retry produces no `run_progress` frame, so only this refetch moves the screen; the
-  // store re-reads the verbs behind it.
-  it("refetches the run, even after a no-op", async () => {
-    for (const nodes of [["phase-c"], []]) {
-      m.invalidated.length = 0;
-      m.result.current = { status: "running", retried_node_ids: nodes };
-      await retryRun.dispatch("wf_1");
-      expect(m.invalidated).toEqual(["wf_1"]);
-    }
+    expect(m.invalidated).toEqual(["wf_1"]);
   });
 
   // The refusal reads as the SERVER's sentence alone (`serverSentence`'s rule).

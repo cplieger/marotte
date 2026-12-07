@@ -14,6 +14,20 @@ type FileChange struct {
 	IsNewFile    bool `json:"is_new_file,omitempty"`
 }
 
+// LiveRev orders the server's liveness decisions about one chat: N rises at every decision, and only revisions of
+// one Epoch (one process) compare.
+type LiveRev struct {
+	Epoch string `json:"epoch"`
+	N     uint64 `json:"n"`
+}
+
+// BusyChat is one chat the handshake states, with the revision of its last liveness decision.
+type BusyChat struct {
+	Chat    ChatID  `json:"chat"`
+	LiveRev LiveRev `json:"live_rev"`
+	Live    bool    `json:"live"`
+}
+
 // ConnectedPayload is the payload for type="connected", the SSE handshake. Floor is the
 // oldest event ID still in the replay ring, Head the newest; a client whose last-seen id
 // is below Floor missed events and must refetch authoritative state.
@@ -34,11 +48,13 @@ type ConnectedPayload struct {
 	// to detect a gap, and a v3 client gets the same facts from the library's hello.
 	Floor *uint64 `json:"floor,omitempty"`
 	Head  *uint64 `json:"head,omitempty"`
-	// BusyChats is every chat with a turn of its OWN in flight at connect (an open non-step turn,
-	// or an admitted prompt not minted yet), and a NEGATIVE statement about every chat it omits:
-	// nothing else tells a client a turn died with the previous process. Capped at maxBusyChats,
-	// with overflow reported through BusyStated, never truncated.
-	BusyChats []ChatID `json:"busy_chats,omitempty"`
+	// Busy lists, each at its revision, every chat with a turn of its OWN in flight at connect (an open non-step
+	// turn, or an admitted prompt not minted yet) and every chat whose liveness changed after BusyRev was read. A
+	// chat it omits is idle at BusyRev: nothing else tells a client a turn died with the previous process. Capped at
+	// maxBusyChats, with overflow reported through BusyStated, never truncated.
+	Busy []BusyChat `json:"busy,omitempty"`
+	// BusyRev is the revision counter the handshake read before its walk, stated even when Busy is withheld.
+	BusyRev LiveRev `json:"busy_rev"`
 	// LiveRuns is every run marotte's lease registry says is in flight, the same
 	// projection GET /api/runs/live serves. Here because every connect wants it and the
 	// client's own fetch was three serialized round trips behind whoami; costs no KAS
@@ -47,7 +63,7 @@ type ConnectedPayload struct {
 	// Emitted for a topic-filtered connect too: the inventory is workspace-global, so
 	// there is nothing to scope. CAPPED at maxConnectLiveRuns — see LiveRunsStated.
 	LiveRuns []LiveRun `json:"live_runs,omitempty"`
-	// BusyStated says whether BusyChats is the COMPLETE set, and it is the ONE flag two
+	// BusyStated says whether Busy is the COMPLETE set, and it is the ONE flag two
 	// conditions clear: a topic-filtered connect (the list is scoped) and an over-cap
 	// workspace (the list is withheld). No omitempty, so wiregen emits a REQUIRED field
 	// and an absent marker can never read as "stated": a withheld list is withheld
@@ -122,6 +138,9 @@ type PermissionNeededPayload struct {
 	// the ask of a run it is watching even though the ask is keyed to the launching chat.
 	RunID  string `json:"run_id,omitempty"`
 	NodeID string `json:"node_id,omitempty"`
+	// SessionID is the ACP session that asked: a step execution's own, which tells two executions sharing a node id
+	// apart. Server-side only.
+	SessionID string `json:"-"`
 	// Consent names what this ask is about, present when KAS sent it; an always answer
 	// saves a rule for this capability.
 	Consent *PermissionConsent `json:"consent,omitempty"`
@@ -152,6 +171,8 @@ type PermissionNeededPayload struct {
 	// AdminRequired marks an ask raised by the administrator's rules, which a
 	// person must answer: the card says so, and unattended runs refuse it.
 	AdminRequired bool `json:"admin_required,omitempty"`
+	// TurnApproval is KAS's askKind turn_approval, which a turn approval carries whatever its file list. Server-side only.
+	TurnApproval bool `json:"-"`
 }
 
 // PermissionConsent is what one permission ask is about. A compound command asks once per
@@ -216,8 +237,9 @@ const (
 	DecisionKindUserInput   DecisionKind = "user_input"
 )
 
-// SettledBy names what answered a decision. Attribution rather than a bare "it's gone":
-// the cases call for different reactions from the reader.
+// SettledBy names what answered a decision: a person, the unattended floor, nobody (moot or
+// ended), or the person's own steer. Attribution rather than a bare "it's gone": the cases call
+// for different reactions from the reader.
 type SettledBy string
 
 const (
@@ -238,6 +260,10 @@ const (
 	// ended, and an answer may only go back on that session. Separate from moot because the
 	// reader is owed the reason the card went.
 	SettledByEnded SettledBy = "ended"
+	// SettledBySteer means a person's own message into the running turn answered it: a permission
+	// declined, a question or form dismissed, so the agent reads the message at once. Neither user,
+	// which tells the sender's own window someone else answered, nor moot, which says nobody did.
+	SettledBySteer SettledBy = "steer"
 )
 
 // DecisionSettledPayload is the payload for type="decision_settled": the request named
@@ -297,6 +323,20 @@ func DecisionNodeID(payload any) string {
 	}
 }
 
+// DecisionSessionID is the ACP session a *_needed payload's ask came from, "" for any other payload or one unnamed.
+func DecisionSessionID(payload any) string {
+	switch p := payload.(type) {
+	case PermissionNeededPayload:
+		return p.SessionID
+	case ElicitationNeededPayload:
+		return p.SessionID
+	case UserInputNeededPayload:
+		return p.SessionID
+	default:
+		return ""
+	}
+}
+
 // DecisionRequestID is the ask id a *_needed payload carries, 0 for any other payload.
 func DecisionRequestID(payload any) int64 {
 	switch p := payload.(type) {
@@ -344,6 +384,9 @@ const (
 	// ErrCodeTangentMergeFailed means a tangent merge stopped after it was accepted: the summary
 	// turn did not finish cleanly, or its summary could not be delivered.
 	ErrCodeTangentMergeFailed ErrorCode = "tangent_merge_failed"
+	// ErrCodeEffortDefaultNotSaved means a reasoning tier the chat took was not saved as its model's kiro-cli
+	// default, so new chats keep theirs.
+	ErrCodeEffortDefaultNotSaved ErrorCode = "effort_default_not_saved"
 )
 
 // ErrorPayload is the payload for type="error"; Code lets clients react per-class.
@@ -521,20 +564,21 @@ const (
 	LockMCP               = "mcp"
 )
 
-// Lock sources: the organization's account profile, or the machine administrator's
-// managed-settings rules.
+// Lock sources: the organization's account profile, the machine administrator's managed-settings rules, or a
+// kiro-cli variable in marotte's environment.
 const (
 	LockSourceOrganization  = "organization"
 	LockSourceAdministrator = "administrator"
+	LockSourceEnvironment   = "environment"
 )
 
-// GovernanceLock is one setting an administrator pins.
+// GovernanceLock is one setting someone other than the user pins.
 type GovernanceLock struct {
-	// Source is LockSourceOrganization or LockSourceAdministrator.
+	// Source is LockSourceOrganization, LockSourceAdministrator or LockSourceEnvironment.
 	Source string `json:"source"`
 	// Reason is the sentence the locked control shows.
 	Reason string `json:"reason"`
-	// Value is the value the administrator requires.
+	// Value is the value the lock requires.
 	Value bool `json:"value"`
 }
 
@@ -671,6 +715,12 @@ type ModeChangedPayload struct {
 	ModeID string `json:"mode_id"`
 }
 
+// TurnIdlePayload is the payload for type="turn_idle"; the envelope's chat id names the chat. LiveRev is the
+// revision of the transition that left the chat idle.
+type TurnIdlePayload struct {
+	LiveRev LiveRev `json:"live_rev"`
+}
+
 // ChatDeletedPayload is the payload for type="chat_deleted".
 type ChatDeletedPayload struct {
 	ID string `json:"id"`
@@ -743,6 +793,10 @@ type MCPPoolChangedPayload struct{}
 // ForgesChangedPayload is the payload for type="forges_changed".
 // Sent after a forge is connected, disconnected, or re-probed.
 type ForgesChangedPayload struct{}
+
+// SSHHostsChangedPayload is the payload for type="ssh_hosts_changed", workspace-global and empty: a key or host
+// changed in Settings → Integrations → SSH hosts, so the list refetches.
+type SSHHostsChangedPayload struct{}
 
 // HooksChangedPayload is the payload for type="hooks_changed", workspace-global and empty.
 // The client refetches GET /api/hooks on receipt.
@@ -838,7 +892,7 @@ type TangentMergedPayload struct {
 // reconstructible from the events alone — for every other device and for the sender after a
 // reconnect.
 type SteerQueuedPayload struct {
-	// Caller is set on a row an API caller sent (on a batch, only when no row is the user's: SharedCaller).
+	// Caller is set on a row an API caller sent (on a batch, only when every row has a recorded caller: SharedCaller).
 	Caller  *Caller `json:"caller,omitempty"`
 	SteerID string  `json:"steer_id"`
 	Text    string  `json:"text"`
@@ -856,9 +910,14 @@ type SteerQueuedPayload struct {
 	// re-sent row) under, and these are the rows' keys. A batch frame adds no row, so
 	// a resubmit repaints nothing; a ROW frame (SteerID is the row's key) leaves it empty.
 	Replaces []string `json:"replaces,omitempty"`
+	// Parts are a batch read's rows, each one's message id, words and typed record, for its read entry
+	// (EntrySteer.Parts). Server-only.
+	Parts []PromptPart `json:"-"`
 	// AwaitsPrompt is set on an unsent row that no clean turn close sends as a prompt of its own: a
 	// prompt that has opened carries it into its turn, or KAS may re-inject it after a load.
 	AwaitsPrompt bool `json:"awaits_prompt,omitempty"`
+	// Typed is set when every row the frame carries was recorded as typed (QueuedPrompt.Typed).
+	Typed bool `json:"typed,omitempty"`
 }
 
 // SteerRowState is a dock row's state as the dock draws it. Every row that is or may

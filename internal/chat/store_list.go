@@ -184,7 +184,8 @@ func (s *Store) readHeaders(ctx context.Context) headerScan {
 			rows = append(rows, row)
 		}
 	}
-	return headerScan{rows: rows, skipped: skipped, listed: true}
+	rows, faulted := s.recordLegacyRows(ctx, rows)
+	return headerScan{rows: rows, skipped: append(skipped, faulted...), listed: true}
 }
 
 // readHeaderLocked rereads a header an unlocked read found missing, under the chat's lock: a create holds that lock
@@ -203,6 +204,32 @@ func (s *Store) readHeaderLocked(ctx context.Context, ce chatEntry) (scannedRow,
 	}
 	return scannedRow{id: marotte.ChatID(ce.id), header: c.Header()}, true, nil
 }
+
+// recordLegacyRows replaces each row read with no record by the header Lookup answers, which mints and persists one,
+// and drops a row whose chat is gone by then; one Lookup could not read is dropped and named in faulted.
+func (s *Store) recordLegacyRows(ctx context.Context, rows []scannedRow) (kept []scannedRow, faulted []marotte.ChatID) {
+	kept = rows[:0]
+	for i := range rows {
+		r := &rows[i]
+		if r.header.Record != "" {
+			kept = append(kept, *r)
+			continue
+		}
+		beforeLegacyLookup(r.id)
+		c, found, err := s.Lookup(ctx, r.id)
+		switch {
+		case err != nil:
+			slog.Warn("chat: skipping a legacy header that could not be given a record", "chat_id", r.id, "error", err)
+			faulted = append(faulted, r.id)
+		case found:
+			kept = append(kept, scannedRow{id: r.id, header: c.Header()})
+		}
+	}
+	return kept, faulted
+}
+
+// beforeLegacyLookup is a test seam: it runs before the list scan's Lookup of a legacy row.
+var beforeLegacyLookup = func(marotte.ChatID) {}
 
 // chatDirs filters a listing of the store's directory down to the chat directories: a directory named by a valid chat
 // id. valid holds a header; headerless has none at stat time, which is a create or delete in flight until the chat's

@@ -93,12 +93,12 @@ func forkReqWithOp(t *testing.T, newChat, parent marotte.ChatID, title, opID str
 
 type deletingForkBridge struct {
 	recordingBridge
-	store  chatStore
+	store  testsupport.RecordStore
 	parent marotte.ChatID
 }
 
 func (b *deletingForkBridge) Call(ctx context.Context, method string, params any) (*marotte.RPCResponse, error) {
-	if _, err := b.store.Delete(ctx, b.parent); err != nil {
+	if _, err := testsupport.DeleteCurrent(ctx, b.store, b.parent); err != nil {
 		return nil, err
 	}
 	return b.recordingBridge.Call(ctx, method, params)
@@ -582,7 +582,7 @@ func TestCmdForkChat_ReplayStillResolvesWithoutTheParent(t *testing.T) {
 	if !ok {
 		t.Fatalf("first CmdForkChat chat = %T, want marotte.ChatHeader", firstReply["chat"])
 	}
-	if _, err := store.Delete(t.Context(), "c-parent"); err != nil {
+	if _, err := testsupport.DeleteCurrent(t.Context(), store, "c-parent"); err != nil {
 		t.Fatalf("Delete(%q) = %v, want nil", "c-parent", err)
 	}
 

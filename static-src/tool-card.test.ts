@@ -47,8 +47,8 @@ const stubBulk = vi.hoisted(() => ({
   calls: [] as string[],
 }));
 vi.mock("./tool-bulk.js", () => ({
-  toolCallBulk: (chatID: string, toolCallID: string) => {
-    stubBulk.calls.push(`${chatID}/${toolCallID}`);
+  toolCallBulk: (chatID: string, turnID: string, toolCallID: string) => {
+    stubBulk.calls.push(`${chatID}/${turnID}/${toolCallID}`);
     return Promise.resolve({ output: stubBulk.output, outputSpans: [], diffs: stubBulk.diffs });
   },
 }));
@@ -656,6 +656,7 @@ describe("disclose_context and policy denials", () => {
       card,
       { ...call, title: "Running: disclose_context", status: "completed" },
       "c-disclosed",
+      "t1",
     );
     expect(card.dataset["title"]).toBe("Loaded skill: code-review");
     expect(card.querySelector(".tool-title")?.textContent).toBe("Loaded skill: code-review");
@@ -804,6 +805,84 @@ describe("disclose_context and policy denials", () => {
     expect(
       [...card.querySelectorAll(".tool-summary > .tool-fact")].map((e) => e.textContent),
     ).toEqual(["Allowed", "Kiro's safety check flagged this"]);
+  });
+
+  it("keeps a hook refusal's line through a repaint and takes a corrected label", async () => {
+    const { buildToolCard, syncInteractionFact, syncHookRefusal } = await import("./tool-card.js");
+    const card = buildToolCard({
+      id: "t-hook-repaint",
+      title: "executeBash",
+      kind: "execute",
+      status: "failed",
+      live: false,
+      hookRefusal: { hook: "first" },
+      interaction: { type: "tool_approval", outcome: "selected", choice: "allow_once" },
+    });
+    const facts = (): (string | null)[] =>
+      [...card.querySelectorAll(".tool-summary > .tool-fact")].map((e) => e.textContent);
+    syncInteractionFact(card, { type: "tool_approval", outcome: "selected", choice: "allow_once" });
+    syncHookRefusal(card, { hook: "first" }, undefined);
+    expect(facts()).toEqual(["Blocked by a hook: first", "Allowed"]);
+    syncHookRefusal(card, { hook: "second" }, undefined);
+    expect(facts()).toEqual(["Blocked by a hook: second", "Allowed"]);
+    syncHookRefusal(card, undefined, undefined);
+    expect(facts()).toEqual(["Allowed"]);
+  });
+
+  it.each([
+    { name: "a run launch", title: "Run Workflow", toolName: "run_workflow" },
+    { name: "a delegate invocation", title: "Sub-agent: helper", toolName: undefined },
+  ])(
+    "holds one danger notice with the full text on $name a hook refused",
+    async ({ title, toolName }) => {
+      const { buildToolCard, syncHookRefusal } = await import("./tool-card.js");
+      const long = `destructive-guard: blocked [git-commit] ${"a commit needs a landing marker. ".repeat(30)}`;
+      const output = `Tool "run_workflow" was intercepted <b>x</b>\n\n${long}\n\nThe tool was NOT executed.`;
+      const card = buildToolCard({
+        id: "t-hook-launch",
+        title,
+        kind: "other",
+        status: "failed",
+        live: false,
+        output,
+        hookRefusal: { hook: "destructive-guard [git-commit]" },
+        ...(toolName !== undefined && { toolName }),
+      });
+      const notices = (): HTMLElement[] => [
+        ...card.querySelectorAll<HTMLElement>('.cp-notice[data-tone="danger"]'),
+      ];
+      expect(notices()).toHaveLength(1);
+      const n = notices()[0]!;
+      expect(n.querySelector("strong")?.textContent).toBe(
+        "Blocked by a hook: destructive-guard [git-commit]",
+      );
+      expect([...n.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+        'Tool "run_workflow" was intercepted <b>x</b>',
+        long.trim(),
+        "The tool was NOT executed.",
+      ]);
+      expect(n.querySelector("b")).toBeNull();
+      syncHookRefusal(card, { hook: "destructive-guard [git-commit]" }, output);
+      expect(notices()).toHaveLength(1);
+      expect(notices()[0]).toBe(n);
+      syncHookRefusal(card, undefined, output);
+      expect(notices()).toHaveLength(0);
+    },
+  );
+
+  it("gives a refused read built claim-only a details region when the refusal lands", async () => {
+    const { buildToolCard, syncHookRefusal } = await import("./tool-card.js");
+    const card = buildToolCard({
+      id: "t-hook-read",
+      title: "Read a.md",
+      kind: "read",
+      status: "pending",
+      live: true,
+    });
+    expect(card.querySelector(".tool-details")).toBeNull();
+    syncHookRefusal(card, { hook: "g" }, undefined);
+    expect(card.querySelector(".tool-details .tool-output")).not.toBeNull();
+    expect(card.querySelector(".tool-disclosure")).not.toBeNull();
   });
 
   it("renders a rule-less refusal's reason, not a rule", async () => {
@@ -1519,6 +1598,7 @@ describe("deferred content a previewed card loads on open", () => {
     live: false,
     hasFull: true,
     chatID: "c1",
+    turnID: "t1",
   };
 
   /** A macrotask, so the bulk's resolved `.then` has certainly run: asserting on
@@ -1567,7 +1647,7 @@ describe("deferred content a previewed card loads on open", () => {
 
     // One request, not one per piece: the bulk carries both, and a second would be
     // a second megabyte on the wire for an answer already in hand.
-    expect(stubBulk.calls).toEqual(["c1/def-both"]);
+    expect(stubBulk.calls).toEqual(["c1/t1/def-both"]);
     expect(card.querySelector(".tool-output pre")?.textContent).toContain("the whole of it");
     expect(card.querySelector(".tool-diff-preview")).not.toBeNull();
     card.remove();
@@ -1599,7 +1679,7 @@ describe("deferred content a previewed card loads on open", () => {
     document.body.appendChild(card);
     // The request went out at CONSTRUCTION, with no click anywhere: how many the
     // card issues is the case above's claim, not this one's.
-    expect(stubBulk.calls[0]).toBe("c1/def-born-open");
+    expect(stubBulk.calls[0]).toBe("c1/t1/def-born-open");
 
     await settle();
     expect(card.querySelector(".tool-diff-preview")).not.toBeNull();
@@ -2065,6 +2145,7 @@ describe("an MCP card is built from the server's identity", () => {
       card,
       { ...call, title: "Running: @probe/echo_text", status: "completed" },
       "c-mcp",
+      "t1",
     );
     expect(mcpParts(card)).toEqual(["probe", "probe", "echo text"]);
     expect(card.dataset["title"]).toBe("echo text");
@@ -2175,7 +2256,12 @@ describe("a tool_load or load_resource card names what it loaded", () => {
           loaded: [c.loaded],
         });
         const card = buildToolCard(toolCardOptsFor(call, true, "c-load"));
-        applyToolCallUpdate(card, { ...call, status: "completed", output: "loaded" }, "c-load");
+        applyToolCallUpdate(
+          card,
+          { ...call, status: "completed", output: "loaded" },
+          "c-load",
+          "t1",
+        );
         expect(card.dataset["title"]).toBe(c.title);
         expect(card.querySelector(".tool-title")?.textContent).toBe(c.title);
         expect(card.querySelector<HTMLElement>(".tool-header")?.title).toBe(c.title);
@@ -2204,12 +2290,17 @@ describe("a tool_load or load_resource card names what it loaded", () => {
         input: { id: c.loaded.id },
         loaded: [c.loaded],
       };
-      applyToolCallUpdate(card, arrived, "c-load");
+      applyToolCallUpdate(card, arrived, "c-load", "t1");
       expect(card.dataset["title"]).toBe(c.title);
       expect(drawing(card.querySelector(".tool-icon")?.innerHTML ?? ""), "while it runs").toBe(
         want,
       );
-      applyToolCallUpdate(card, { ...arrived, status: "completed", output: "loaded" }, "c-load");
+      applyToolCallUpdate(
+        card,
+        { ...arrived, status: "completed", output: "loaded" },
+        "c-load",
+        "t1",
+      );
       expect(drawing(card.querySelector(".tool-icon")?.innerHTML ?? ""), "once it settles").toBe(
         want,
       );
@@ -2238,8 +2329,8 @@ describe("a tool_load or load_resource card names what it loaded", () => {
     const card = buildToolCard({ ...toolCardOptsFor(call, true, "c-load"), detailsOpen: true });
     const loaded = [res("skill::land", "skill", "land")];
     const arrived = { ...call, input: { id: "skill::land" }, loaded };
-    applyToolCallUpdate(card, arrived, "c-load");
-    applyToolCallUpdate(card, arrived, "c-load");
+    applyToolCallUpdate(card, arrived, "c-load", "t1");
+    applyToolCallUpdate(card, arrived, "c-load", "t1");
     const rows = [...card.querySelectorAll(".tool-loaded li")].map((li) => li.textContent);
     expect(rows).toEqual(["skill::land"]);
   });
@@ -2305,7 +2396,7 @@ describe("a tool_load or load_resource card names what it loaded", () => {
       expect(drawing(card.querySelector(".tool-icon")?.innerHTML ?? ""), "while it runs").toBe(
         want,
       );
-      applyToolCallUpdate(card, settled(), "c-disclose");
+      applyToolCallUpdate(card, settled(), "c-disclose", "t1");
       expect(drawing(card.querySelector(".tool-icon")?.innerHTML ?? ""), "once it settles").toBe(
         want,
       );
@@ -2334,7 +2425,7 @@ describe("a tool_load or load_resource card names what it loaded", () => {
         loaded: [res(`${d.type}::${d.name}`, d.type, d.name)],
       };
       const live = buildToolCard(toolCardOptsFor(olderCreate, true, "c-disclose"));
-      applyToolCallUpdate(live, olderSettled, "c-disclose");
+      applyToolCallUpdate(live, olderSettled, "c-disclose", "t1");
       const reloaded = buildToolCard(toolCardOptsFor(olderSettled, false, "c-disclose"));
       const want = drawing(await glyphOf(d.glyph));
       expect(drawing(live.querySelector(".tool-icon")?.innerHTML ?? ""), "live").toBe(want);

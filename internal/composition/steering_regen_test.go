@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func TestRegenerateSteering(t *testing.T) {
@@ -52,7 +53,7 @@ func TestRegenerateSteering(t *testing.T) {
 
 func TestRegenerateSteering_ACancelBeforeTheRenderLogsNothing(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	logs := &lockedBuffer{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(logs, nil)))
 	ctx, cancel := context.WithCancel(t.Context())

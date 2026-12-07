@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // configOptionScript is a fake kiro-cli whose door result offers workflowLaunch at $WL_OFFERED and codeReviewLaunch at
@@ -81,7 +82,7 @@ func openConfigOptionSession(t *testing.T, offers map[string]string, confirm boo
 	if err := os.WriteFile(scriptPath, []byte(configOptionScript), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	capture = filepath.Join(t.TempDir(), "rpc.jsonl")
 	t.Setenv("RPC_CAPTURE", capture)
 	t.Setenv("WL_OFFERED", offers["WL_OFFERED"])

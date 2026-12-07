@@ -7,8 +7,14 @@ import { describe, it, expect } from "vitest";
 import { decodeTabList, decodeTabsChangedPayload } from "./decoders.gen.js";
 import { decodeEventFrame } from "./events.gen.js";
 
-const ALPHA = { ref: "c-a", name: "Alpha", closed_at: 1_700_000_000_000, pinned: true };
-const UNTITLED = { ref: "c-b", name: "", closed_at: 1_699_999_000_000 };
+const ALPHA = {
+  ref: "c-a",
+  name: "Alpha",
+  record: "r-a",
+  closed_at: 1_700_000_000_000,
+  pinned: true,
+};
+const UNTITLED = { ref: "c-b", name: "", record: "r-b", closed_at: 1_699_999_000_000 };
 
 describe("GET /api/tabs", () => {
   it("keeps every recently closed entry, in order, with its fields", () => {
@@ -20,12 +26,15 @@ describe("GET /api/tabs", () => {
     expect(decodeTabList({ tabs: [], recent: [], version: 0 }).recent).toEqual([]);
   });
 
-  it("refuses an entry with no ref or no close time", () => {
+  it("refuses an entry with no ref, no record or no close time", () => {
     expect(() =>
-      decodeTabList({ tabs: [], recent: [{ name: "x", closed_at: 1 }], version: 1 }),
+      decodeTabList({ tabs: [], recent: [{ name: "x", record: "r", closed_at: 1 }], version: 1 }),
     ).toThrow(TypeError);
     expect(() =>
-      decodeTabList({ tabs: [], recent: [{ ref: "c-a", name: "x" }], version: 1 }),
+      decodeTabList({ tabs: [], recent: [{ ref: "c-a", name: "x", closed_at: 1 }], version: 1 }),
+    ).toThrow(TypeError);
+    expect(() =>
+      decodeTabList({ tabs: [], recent: [{ ref: "c-a", name: "x", record: "r" }], version: 1 }),
     ).toThrow(TypeError);
   });
 });

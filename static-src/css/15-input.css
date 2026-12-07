@@ -504,6 +504,7 @@
   .entry-title,
   .ev-dock-more,
   .tool-source-chip,
+  .bot-tag,
   .mcp-result-status,
   .user-input-recommended,
   .diff-gutter,
@@ -2265,7 +2266,7 @@
   display: none;
 }
 
-[aria-busy="true"]:has(> .spinner-on-busy) > svg {
+[aria-busy="true"].spins-on-busy > svg {
   display: none;
 }
 

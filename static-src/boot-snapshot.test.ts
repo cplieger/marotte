@@ -41,6 +41,7 @@ import { isWakingRow } from "./waking-rows.js";
 
 const DB_NAME = "marotte-boot";
 const STORE_NAME = "snapshot";
+const DB_VERSION = 2;
 const RECORD_KEY = "current";
 
 /** The record's own bounds, restated so a fixture can be sized to fall on a known side
@@ -67,7 +68,6 @@ function session(id: string, name: string): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }
@@ -214,9 +214,11 @@ async function withStore(
   fn: (store: IDBObjectStore) => IDBRequest,
 ): Promise<void> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
-      req.result.createObjectStore(STORE_NAME);
+      if (!req.result.objectStoreNames.contains(STORE_NAME)) {
+        req.result.createObjectStore(STORE_NAME);
+      }
     };
     req.onsuccess = () => {
       resolve(req.result);
@@ -259,6 +261,71 @@ afterEach(() => {
 });
 
 describe("readBootSnapshot", () => {
+  // A record written before `context_pct` became optional holds an unmeasured zero, so the version upgrade drops it
+  // rather than decode it.
+  it("drops a record an older store version wrote", async () => {
+    _resetForTest();
+    await new Promise<void>((resolve, reject) => {
+      const del = indexedDB.deleteDatabase(DB_NAME);
+      del.onsuccess = () => {
+        resolve();
+      };
+      del.onerror = () => {
+        reject(new Error("delete failed"));
+      };
+    });
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        req.result
+          .createObjectStore(STORE_NAME)
+          .put({ tabs: [], chats: [], window: null }, RECORD_KEY);
+      };
+      req.onsuccess = () => {
+        req.result.close();
+        resolve();
+      };
+      req.onerror = () => {
+        reject(new Error("open failed"));
+      };
+    });
+
+    expect(await readBootSnapshot()).toBeNull();
+  });
+
+  // An older tab holding version 1 open blocks the upgrade: the boot read skips the hint, and once that tab lets go
+  // the same page's connection opens, so a later read sees what was written.
+  it("skips the hint while an older tab blocks the upgrade, then uses the connection once it lets go", async () => {
+    _resetForTest();
+    await new Promise<void>((resolve, reject) => {
+      const del = indexedDB.deleteDatabase(DB_NAME);
+      del.onsuccess = () => {
+        resolve();
+      };
+      del.onerror = () => {
+        reject(new Error("delete failed"));
+      };
+    });
+    const v1 = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore(STORE_NAME);
+      };
+      req.onsuccess = () => {
+        resolve(req.result);
+      };
+      req.onerror = () => {
+        reject(new Error("open failed"));
+      };
+    });
+
+    expect(await readBootSnapshot()).toBeNull();
+
+    v1.close();
+    await plantRecord({ tabs: [chatTab("t1", "c1")], chats: [snapChat("c1")], window: null });
+    expect((await readBootSnapshot())?.chats).toHaveLength(1);
+  });
+
   it("resolves null when this screen has never been captured", async () => {
     expect(await readBootSnapshot()).toBeNull();
   });
@@ -489,6 +556,74 @@ describe("the capture", () => {
     expect(await readBootSnapshot()).toBeNull();
   });
 
+  /** Holds version 1 open from an older tab, so this page's upgrade blocks until the returned connection closes. */
+  async function olderTabHoldsTheStore(): Promise<IDBDatabase> {
+    _resetForTest();
+    await new Promise<void>((resolve, reject) => {
+      const del = indexedDB.deleteDatabase(DB_NAME);
+      del.onsuccess = () => {
+        resolve();
+      };
+      del.onerror = () => {
+        reject(new Error("delete failed"));
+      };
+    });
+    return new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore(STORE_NAME);
+      };
+      req.onsuccess = () => {
+        resolve(req.result);
+      };
+      req.onerror = () => {
+        reject(new Error("open failed"));
+      };
+    });
+  }
+
+  // Flushes while an older tab blocks the upgrade keep no projection each: one write lands once it lets go, the
+  // newest state's.
+  it("writes once, the newest projection, after a blocked upgrade clears", async () => {
+    const v1 = await olderTabHoldsTheStore();
+    m.openTabSubjects.mockReturnValue([chatTab("t1", "c1"), chatTab("t2", "c2")]);
+    setSessions([session("c1", "One"), session("c2", "Two")]);
+    settledTurn("c1", "turn-1", 1);
+    settledTurn("c2", "turn-1", 1);
+    const put = vi.spyOn(IDBObjectStore.prototype, "put");
+    startBootSnapshot();
+    for (const id of ["c1", "c2", "c1", "c2"]) {
+      setActive(id);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+
+    v1.close();
+    await vi.waitFor(() => expect(put).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(put).toHaveBeenCalledTimes(1);
+    expect((put.mock.calls[0]?.[0] as BootSnapshot).window?.chat_id).toBe("c2");
+    put.mockRestore();
+  });
+
+  // A sign-out while the write waits on a blocked upgrade drops it: nothing is written once the older tab lets go.
+  it("drops a write waiting on a blocked upgrade at a sign-out", async () => {
+    const v1 = await olderTabHoldsTheStore();
+    oneOpenChat();
+    const put = vi.spyOn(IDBObjectStore.prototype, "put");
+    startBootSnapshot();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const cleared = clearBootSnapshot();
+    v1.close();
+    await cleared;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(put).not.toHaveBeenCalled();
+    expect(await readBootSnapshot()).toBeNull();
+    put.mockRestore();
+  });
+
   it("does not resurrect the record when the page hides after a sign-out", async () => {
     oneOpenChat();
     startBootSnapshot();
@@ -515,9 +650,67 @@ describe("the capture", () => {
     const snap = await readBootSnapshot();
     // `null` decodes as the VALUE it is, so the rows and the strip still paint.
     expect(snap?.window).toBeNull();
+    setSessions([]);
     expect(paintBootSnapshot(snap)).toBe(true);
     expect(row("c1").turns.size).toBe(0);
     expect(row("c1").turn_order).toEqual([]);
+  });
+});
+
+// A frame can build a chat's row from the server before the snapshot paints; the hint never replaces it.
+describe("painting over rows a frame already built", () => {
+  it("keeps a held row and adds a hint only for a chat the store lacks", () => {
+    const held = {
+      ...session("c1", "Held"),
+      bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 1 },
+    };
+    setSessions([held as Session]);
+    expect(
+      paintBootSnapshot({
+        tabs: [chatTab("t1", "c1"), chatTab("t2", "c2")],
+        chats: [
+          {
+            id: "c1",
+            name: "Old",
+            model: "",
+            current_mode_id: "",
+            turn_count: 0,
+            usage: defaultUsage(),
+          },
+          {
+            id: "c2",
+            name: "Two",
+            model: "",
+            current_mode_id: "",
+            turn_count: 0,
+            usage: defaultUsage(),
+          },
+        ],
+        window: null,
+      }),
+    ).toBe(true);
+    expect(get("c1"), "the header's row, untouched").toBe(held);
+    expect(row("c2").provisional, "a hint for the chat the store lacked").toBe(true);
+  });
+
+  it("keeps a held row the snapshot does not name", () => {
+    const held = session("c9", "Elsewhere");
+    setSessions([held]);
+    paintBootSnapshot({
+      tabs: [chatTab("t1", "c1")],
+      chats: [
+        {
+          id: "c1",
+          name: "One",
+          model: "",
+          current_mode_id: "",
+          turn_count: 0,
+          usage: defaultUsage(),
+        },
+      ],
+      window: null,
+    });
+    expect(get("c9")).toBe(held);
   });
 });
 
@@ -827,7 +1020,7 @@ describe("paintBootSnapshot", () => {
     expect(painted.updated_at).toBe(1_700_000);
   });
 
-  it("paints the working dot for a hinted row, whatever outcome the record carried", () => {
+  it("paints a hinted row's recorded outcome: a hint states no liveness, so it reads idle", () => {
     paintBootSnapshot({
       tabs: [chatTab("t1", "c1")],
       chats: [snapChat("c1", { last_turn_outcome: "failed" })],
@@ -836,9 +1029,7 @@ describe("paintBootSnapshot", () => {
 
     const painted = row("c1");
     expect(painted.name, "the row was painted").toBe("c1");
-    // A hinted row states no liveness, so `turnLive` reads it live and the dot shows no
-    // settled verdict.
-    expect(tabStatusFor(painted), "the dot").toBe("working");
+    expect(tabStatusFor(painted), "the dot").toBe("failed");
   });
 
   it("is replaced whole by the server's own chat list", () => {

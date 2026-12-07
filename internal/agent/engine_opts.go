@@ -59,6 +59,7 @@ var engineReasonLabels = map[marotte.EngineReason]string{
 	reasonTelemetry:                    "Usage telemetry",
 	marotte.EngineReasonKiroCLIVersion: "the new kiro-cli version",
 	marotte.EngineReasonAccountSwitch:  "the new Kiro account",
+	marotte.EngineReasonSignOut:        "the sign-out",
 }
 
 // engineReasonLabel is r's label, or r itself when it has none.
@@ -127,6 +128,7 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		DisableTelemetry:  telemetryOff,
 		DebugLogs:         e.debugLogs,
 		HighThroughput:    e.throughput,
+		StateDir:          rt.lifecycle.configDir,
 	}
 	fp := map[marotte.EngineReason]string{
 		reasonKnowledge:                    strconv.FormatBool(e.knowledge),
@@ -149,6 +151,7 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		reasonTelemetry:                    strconv.FormatBool(telemetryOff),
 		marotte.EngineReasonKiroCLIVersion: path,
 		marotte.EngineReasonAccountSwitch:  strconv.FormatBool(rt.signin.accountPending()),
+		marotte.EngineReasonSignOut:        strconv.FormatBool(rt.signin.signOutPending()),
 	}
 	return engineSpec{opts: opts, fingerprint: fp, source: src}
 }
@@ -222,6 +225,9 @@ func (rt *Runtime) chatSessionOpts(ctx context.Context, rec *marotte.Chat, ask *
 		Supervised:              rec.SupervisedMode,
 		DisableAutoCompaction:   !s.AutoCompaction,
 		AutoCompactionThreshold: s.AutoCompactPct,
+		// A Bot's memory is its own file. KAS's store is every chat's, and the runs and forks a session starts copy
+		// its memory config.
+		MemoryFromDevice: !rec.IsStartedBot(),
 	}
 	opts.Features.Messaging = chatMessagingOn(s.Features.Messaging, rec)
 	if rec.IsStartedBot() {

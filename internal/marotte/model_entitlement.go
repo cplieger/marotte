@@ -2,8 +2,8 @@ package marotte
 
 // Whether this account can use a model id: kiro-cli accepts any id locally and the SERVICE rejects
 // it mid-prompt on every later turn, so the id is checked against the session's advertised set
-// first, by ONE predicate (KiroCrew #1596, #1549, #1550). marotte's exposure is `last_model`,
-// restored with no list check.
+// first, by ONE predicate (KiroCrew #1596, #1549, #1550). A chat no session has served yet, opening on
+// kiro-cli's saved default, is judged against the workspace's list at the session door.
 
 import "slices"
 

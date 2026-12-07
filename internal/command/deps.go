@@ -155,10 +155,6 @@ type chatStore interface {
 	// the list. The draft's twin, with the same no-UpdatedAt and no-op-on-
 	// missing-record contracts.
 	SetAttachments(ctx context.Context, id marotte.ChatID, paths []string) (*marotte.ComposerState, error)
-	// Delete removes the chat file and broadcasts chat_deleted, answering the session chain the
-	// removed record held, read atomically with the removal; a record it cannot read is kept and
-	// the error answered. Bridge exits, model switches and restarts never delete.
-	Delete(ctx context.Context, id marotte.ChatID) (sessionChain []string, err error)
 }
 
 // broadcaster publishes a domain event to every connected client.
@@ -654,6 +650,8 @@ type EntrySteer struct {
 	Text   string
 	Offer  uint64
 	Resent bool
+	// Typed is the entry's row's QueuedPrompt.Typed.
+	Typed bool
 }
 
 // SteerHolder is what admission says about a chat when a steer is routed.
@@ -786,9 +784,10 @@ type effortRecorder interface {
 	// ThinkingDefaultOff reports whether the model runs with thinking off when the
 	// chat has not chosen, which decides whether a tier pick must turn it back on.
 	ThinkingDefaultOff(model string) bool
-	// EffortSeedable reports whether level may be remembered as model's new-chat
-	// seed: false only when the catalog lists model's tiers and level is not one.
-	EffortSeedable(model string, level marotte.EffortLevel) bool
+	// RememberEffort saves level as model's kiro-cli per-model default when the
+	// catalog offers model that tier; an empty model saves nothing. A save that left the default unchanged tells
+	// chatID's user that only the chat took the level.
+	RememberEffort(ctx context.Context, chatID marotte.ChatID, model string, level marotte.EffortLevel)
 }
 
 // modeRecorder is what set_mode needs to leave a transcript record: one write of the mode_switched
@@ -868,6 +867,8 @@ type Roles struct {
 	Status chatStatus
 	// Compactor takes the reader's compaction requests.
 	Compactor compactRequester
+	// ContextEditor edits a chat session's context files.
+	ContextEditor contextEditor
 	// SummaryStreaks ends a chat's shown summary failure after a rewind.
 	SummaryStreaks summaryStreakEnder
 	// SignIn tells an unreachable identity provider apart from a refused credential. Nil reads every
@@ -893,6 +894,8 @@ type Roles struct {
 	Tangents TangentAccess
 	// Conversations refuses resuming a session KAS does not list as a conversation. Nil checks nothing.
 	Conversations listedConversations
+	// DefaultModel is the model a new chat whose create names none opens on.
+	DefaultModel defaultModel
 	// Workspace, BotPaths and AnswerBudget are last for fieldalignment (trailing
 	// non-pointer words stop the leading-pointer count early).
 	Workspace Workspace
@@ -926,7 +929,19 @@ type promptRoles struct {
 	sendGate    promptSendGate
 	signIn      signInReach
 	door        messageDoor
+	newModel    defaultModel
 	workspace   Workspace // last for fieldalignment, as in Roles
+}
+
+// defaultModel reads kiro-cli's saved default model, "" for KAS's own default. Nil reads "".
+type defaultModel func() string
+
+// or is named, else the saved default: a create naming a model keeps it.
+func (f defaultModel) or(named string) string {
+	if named != "" || f == nil {
+		return named
+	}
+	return f()
 }
 
 // messageDoor is where a message into a chat begins.

@@ -46,7 +46,7 @@ func TestSubagentLog_DeletedWithItsChat(t *testing.T) {
 		t.Fatalf("SubagentEntries = %d entries, found %v, %v; want the turn_open", len(entries), found, err)
 	}
 
-	if _, err := s.Delete(t.Context(), "c1"); err != nil {
+	if _, err := s.Delete(t.Context(), "c1", recordOf(t, s, "c1")); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	assertSubagentLogGone(t, s, l)
@@ -58,7 +58,7 @@ func TestSubagentLog_ReapedWithItsChat(t *testing.T) {
 	l := writeSubagentTurn(t, s)
 	ageChat(t, s, "c1", 3*purgeWindow)
 
-	v, err := s.PurgeIdle(t.Context(), "c1", time.Now().Add(-purgeWindow))
+	v, err := s.PurgeIdle(t.Context(), "c1", recordOf(t, s, "c1"), time.Now().Add(-purgeWindow))
 	if err != nil || v.Outcome != archive.PurgePurged {
 		t.Fatalf("PurgeIdle = %+v, %v; want purged", v, err)
 	}

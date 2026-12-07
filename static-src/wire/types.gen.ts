@@ -30,9 +30,9 @@ export type DenialBasis = "unparseable" | "cedar-unavailable" | "not-loaded" | "
 
 export type EngineState = "starting" | "ready" | "restarting" | "down";
 
-export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended" | "code_review_notice";
+export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "tool_ran" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended" | "code_review_notice";
 
-export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed";
+export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed" | "effort_default_not_saved";
 
 export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" | "sign_in" | "sign_in_unreachable" | "api_key_refused" | "prompt_blocked" | "gateway_key";
 
@@ -64,7 +64,7 @@ export type MCPPrewarmState = "installing" | "done" | "failed";
 
 export type ModeSwitchSource = "user" | "agent";
 
-export type ModelSwitchReason = "unavailable" | "repinned";
+export type ModelSwitchReason = "unavailable" | "repinned" | "default_unavailable";
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -132,6 +132,24 @@ export type RunWaitAfter = "running" | "starting" | "next" | "turns" | "held" | 
 
 export type RunWant = "either" | "prompt";
 
+export type SSHBackupState = "verified" | "pending" | "differs" | "unrecorded";
+
+export type SSHCheckCode = "ok" | "auth_refused" | "host_key_unknown" | "host_key_changed" | "unreachable" | "failed";
+
+export type SSHKeyStatus = "usable" | "missing" | "mismatched" | "unreadable";
+
+export type SSHMappingState = "verified" | "overridden" | "unverified";
+
+export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported" | "displaced_full" | "config_backup";
+
+export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "host_moved" | "remove_unverified" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "overridden" | "config_unsupported" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved" | "target_moved" | "not_pinned" | "config_mismatch" | "ssh_dir_moved" | "config_changed_during_check" | "lookup_incomplete";
+
+export type SSHScanState = "new" | "pinned" | "changed" | "revoked" | "unreachable";
+
+export type SSHVerificationReason = "interference" | "unreadable" | "unevaluated";
+
+export type SSHVerificationState = "verified" | "unverified";
+
 export type SafetyStatus = "idle" | "formalizing" | "evaluating" | "blocked" | "error";
 
 export type SegmentKind = "content" | "reasoning" | "tool_title" | "tool_diff" | "tool_denial" | "tool_input" | "tool_output" | "steer" | "prompt" | "plan" | "attachment" | "turn_failure" | "wake";
@@ -140,7 +158,7 @@ export type SendNowKind = "stop" | "now";
 
 export type SendVerb = "prompt" | "steer" | "queue";
 
-export type SettledBy = "user" | "unattended" | "moot" | "ended";
+export type SettledBy = "user" | "unattended" | "moot" | "ended" | "steer";
 
 export type ShowRefusalCode = "too_large" | "binary" | "not_utf8";
 
@@ -427,7 +445,7 @@ export interface BotEngine {
   ceiling_until?: number;
 }
 
-/** BotMemoryStat is the memory file's size and last write, both 0 before the file exists. */
+/** BotMemoryStat is the memory file's size and last write. */
 export interface BotMemoryStat {
   bytes: number;
   /** UpdatedAt is the file's modification time in unix ms. */
@@ -452,11 +470,19 @@ export interface BotSaveAnswer {
   version: number;
 }
 
-/** BotSetup is GET /api/bots/{id}: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
+/** BotSetup is GET /api/bots/{id}/setup: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
 export interface BotSetup {
   bot: Bot | null;
-  /** Memory describes the memory file; nil while memory is off. */
-  memory?: BotMemoryStat;
+  /**
+   * Record is Chat.Record, which a delete names so it removes only the record its confirm read
+   * (CloseTabCommand.Record).
+   */
+  record: string;
+  /**
+   * MemoryFile is the memory file's size and last write whenever the file exists, an empty one included, whatever
+   * Bot.Memory (the switch) says; absent when there is no file.
+   */
+  memory_file?: BotMemoryStat;
   name: string;
   /** Model and Effort are Chat.NextModel and Chat.NextEffort, the pick a bot_save sending them back leaves as it is. */
   model: string;
@@ -473,6 +499,8 @@ export interface BotSetup {
  */
 export interface BotSummary {
   state: BotState;
+  /** Goal is GoalLine of the Bot's goal; absent when that is empty. */
+  goal?: string;
   /** NextRule names the rule of NextAt, NextTimedRule of NextTimedAt, IdleRule of IdleMinutes. */
   next_rule?: string;
   next_timed_rule?: string;
@@ -492,15 +520,22 @@ export interface BotSummary {
   rules_version: number;
 }
 
+/** BusyChat is one chat the handshake states, with the revision of its last liveness decision. */
+export interface BusyChat {
+  chat: string;
+  live_rev: LiveRev;
+  live: boolean;
+}
+
 /** ByLeaf is true when the evaluated event came from one of Triggers. It only leads a branch of the flow. */
 export interface ByLeaf {
   triggers: string[];
 }
 
 /**
- * Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own, rather
- * than one the user typed in its page; a message with no Caller is the user's own. Label is the name the sender gave
- * itself, "" when it gave none.
+ * Caller marks a message a program sent through marotte's API, a Bot's rule sent, or marotte sent on its own. No Caller
+ * means none of these senders was recorded; whether the user typed the message is QueuedPrompt.Typed's record. Label
+ * is the name the sender gave itself, "" when it gave none.
  */
 export interface Caller {
   kind?: string;
@@ -584,6 +619,8 @@ export interface ChatDeletedPayload {
 
 /** ChatHeader is the metadata-only view of a Chat; field order is fieldalignment's. */
 export interface ChatHeader {
+  /** Record mirrors Chat's, so History names a record from the list alone. */
+  record?: string;
   name: string;
   model?: string;
   acp_session_id?: string;
@@ -778,8 +815,8 @@ export interface CommitChecks {
 
 /**
  * ConfigStanding is one non-active item of the workspace's composed configuration. Key is the Docs row's Path for a
- * file-backed item (steering, agent, workflow) and the server name for an MCP server; an item with neither has no
- * row to join. Kind is kiro-cli's reason (`displaced`, `disabled`), kept as it came.
+ * file-backed item (steering, skill, agent, workflow) and the server name for an MCP server; an item with neither
+ * has no row to join. Kind is kiro-cli's reason (`displaced`, `disabled`), kept as it came.
  */
 export interface ConfigStanding {
   type: string;
@@ -793,10 +830,11 @@ export interface ConfigStanding {
 
 /**
  * ConfigStandingResponse is GET /api/config/standing's answer. LoadErrors is keyed by the Docs row's Path, and is
- * shown whether or not the row also has a standing.
+ * shown whether or not the row also has a standing. Loaded is absent until a workspace read has decoded.
  */
 export interface ConfigStandingResponse {
   load_errors: { [key: string]: AgentLoadError };
+  loaded?: LoadedFiles;
   standing: ConfigStanding[];
 }
 
@@ -824,10 +862,15 @@ export interface ConfigTemplateResponse {
   modes: SessionMode[];
   models: SessionModel[];
   output_styles: OutputStyle[];
+  /**
+   * ModelsAllHidden marks an empty Models as the answer: the account was advertised models and the picker hides
+   * every one. Otherwise an empty Models is a catalog not known yet, which never replaces a landed one.
+   */
+  models_all_hidden?: boolean;
 }
 
 /**
- * ConfiguredForge is one connection as Sources lists it. Error is present
+ * ConfiguredForge is one connection as Settings → Integrations lists it. Error is present
  * exactly when Status is not connected.
  */
 export interface ConfiguredForge {
@@ -883,12 +926,14 @@ export interface ConnectedPayload {
   floor?: number;
   head?: number;
   /**
-   * BusyChats is every chat with a turn of its OWN in flight at connect (an open non-step turn,
-   * or an admitted prompt not minted yet), and a NEGATIVE statement about every chat it omits:
-   * nothing else tells a client a turn died with the previous process. Capped at maxBusyChats,
-   * with overflow reported through BusyStated, never truncated.
+   * Busy lists, each at its revision, every chat with a turn of its OWN in flight at connect (an open non-step
+   * turn, or an admitted prompt not minted yet) and every chat whose liveness changed after BusyRev was read. A
+   * chat it omits is idle at BusyRev: nothing else tells a client a turn died with the previous process. Capped at
+   * maxBusyChats, with overflow reported through BusyStated, never truncated.
    */
-  busy_chats?: string[];
+  busy?: BusyChat[];
+  /** BusyRev is the revision counter the handshake read before its walk, stated even when Busy is withheld. */
+  busy_rev: LiveRev;
   /**
    * LiveRuns is every run marotte's lease registry says is in flight, the same
    * projection GET /api/runs/live serves. Here because every connect wants it and the
@@ -900,7 +945,7 @@ export interface ConnectedPayload {
    */
   live_runs?: LiveRun[];
   /**
-   * BusyStated says whether BusyChats is the COMPLETE set, and it is the ONE flag two
+   * BusyStated says whether Busy is the COMPLETE set, and it is the ONE flag two
    * conditions clear: a topic-filtered connect (the list is scoped) and an over-cap
    * workspace (the list is withheld). No omitempty, so wiregen emits a REQUIRED field
    * and an absent marker can never read as "stated": a withheld list is withheld
@@ -942,6 +987,24 @@ export interface ContextCategory {
   omitted_chars?: number;
   count?: number;
   omitted_count?: number;
+}
+
+/**
+ * ContextFileEntry is one of a session's context files: the path as it was added, whether it is a file or a
+ * directory, and whether it resolves now (an unmatched entry was added by force).
+ */
+export interface ContextFileEntry {
+  path: string;
+  category: string;
+  matched: boolean;
+}
+
+/** ContextFileLine is one edit's outcome: KAS's message, or marotte's reason for a path it did not send. */
+export interface ContextFileLine {
+  /** Path is the resolved path the line is about; empty for show and clear. */
+  path?: string;
+  message: string;
+  success: boolean;
 }
 
 /**
@@ -1025,6 +1088,13 @@ export interface DraftChangedPayload {
   attachments?: string[];
 }
 
+/** EditContextResult is the edit_context reply: one line per path, or one for show and clear, in the order sent. */
+export interface EditContextResult {
+  lines: ContextFileLine[];
+  /** Entries are the session's context files, filled by a show that succeeded. */
+  entries?: ContextFileEntry[];
+}
+
 /**
  * EffectiveSettings is what GET /api/settings answers: every marotte-owned preference the client
  * renders, resolved against config.json rather than echoed from it. The PATCH body is its partial.
@@ -1034,12 +1104,11 @@ export interface DraftChangedPayload {
  */
 export interface EffectiveSettings {
   /**
-   * LastEffortByModel maps a model id to the reasoning-effort level last picked
-   * under it, so the seed applies to a chat running THAT model and to no other.
-   * One level for the whole app cannot express that: a pick on any chat retracts
-   * every other model's remembered level (settings.KeyLastEffortByModel).
+   * EffortDefaults is kiro-cli's saved effort level per model id (chat.modelDefaults, workspace
+   * file over global), the level a chat first opening on that model starts at. Read-only here: a
+   * landed effort pick saves it through `kiro-cli settings`, as kiro-cli's own model picker does.
    */
-  last_effort_by_model: { [key: string]: string };
+  effort_defaults: { [key: string]: string };
   /**
    * KiroDefaults is what an UNSET three-state setting resolves to in kiro-cli, keyed by the
    * marotte setting key; a key is absent while that is unknown, and never present for a key the
@@ -1062,11 +1131,6 @@ export interface EffectiveSettings {
    * server says nothing.
    */
   theme: string;
-  /**
-   * LastModel and LastEffortByModel are what a NEW chat opens on. Both are pure
-   * memory: the value in force for an existing chat lives on that chat's record.
-   */
-  last_model: string;
   /**
    * LastMergeMethod is the PR merge method picked last, in the forge's own
    * spelling, the merge dialog's default where the repository offers it. Empty
@@ -1373,6 +1437,13 @@ export interface EngineBusyTurn {
 export interface EngineExit {
   at: string;
   reason: string;
+  /** Exit is the kiro-cli process's own status, "exit_code=N" or "signal=NAME"; "" when unknown. */
+  exit?: string;
+  /**
+   * Cause is what kiro-cli's last stderr lines prove ended it: no_space, task_limit, js_heap_oom or
+   * relay_write_timeout; "" when they prove none.
+   */
+  cause?: string;
 }
 
 /** EngineRestart is whether a restart is pending and what it would apply. */
@@ -1394,6 +1465,8 @@ export interface EngineStatus {
   busy: EngineBusy;
   restart: EngineRestart;
   version: EngineStatusVersion;
+  /** Unavailable: marotte found no kiro-cli and has no install to wait for, so State stays down and nothing restarts. */
+  unavailable: boolean;
 }
 
 /**
@@ -1593,11 +1666,18 @@ export interface EntryPrompt {
   label?: string;
   attachments?: Attachment[];
   resends?: string[];
+  /** Parts carries the prompt row's QueuedPrompt.Parts. */
+  parts?: PromptPart[];
   /**
    * Instruction is set on the prompt of a replayed step session's first turn: the
    * workflow's own instruction to the step, which nobody sent as a message.
    */
   instruction?: boolean;
+  /**
+   * Typed carries the prompt row's QueuedPrompt.Typed, which owns the rule; a prompt without it, a replay's or one
+   * recorded before the field, is not the reader's.
+   */
+  typed?: boolean;
 }
 
 /**
@@ -1675,6 +1755,8 @@ export interface EntrySteer {
   step_path?: string;
   chat?: string;
   resends?: string[];
+  /** Parts are the rows a steer read as one batch carried, in order, which recall offers one by one instead of Text. */
+  parts?: PromptPart[];
   produced_ts?: number;
   read_ts?: number;
   /**
@@ -1682,6 +1764,8 @@ export interface EntrySteer {
    * or dropped; State stays absent, since which is not known.
    */
   cleared?: boolean;
+  /** Typed is set on a user-origin steer whose every row carried QueuedPrompt.Typed, which owns the rule. */
+  typed?: boolean;
 }
 
 /**
@@ -1758,6 +1842,7 @@ export interface EntryToolCall {
   output?: string;
   card_title?: string;
   tool_name?: string;
+  tool_id?: string;
   agent_subtask_id?: string;
   workflow_id?: string;
   terminal_id?: string;
@@ -1780,8 +1865,17 @@ export interface EntryToolCall {
   output_bytes?: number;
   has_full?: boolean;
   declined?: boolean;
+  printed?: boolean;
   /** ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's. */
   classifier_approved?: boolean;
+}
+
+/**
+ * EntryToolRan records that a frame showed its call reach TerminalID, so no hook refused the call; it draws nothing
+ * and is filed at most once per (turn, call) (Settlement.Settle).
+ */
+export interface EntryToolRan {
+  terminal_id: string;
 }
 
 /**
@@ -1798,6 +1892,8 @@ export interface EntryToolResult {
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
   job?: BackgroundJob;
+  /** HookRefusal is set on a call a hook refused, recorded when the result is filed. */
+  hook_refusal?: HookRefusal;
   /**
    * Truncated is what the STORE dropped to bound this result on disk, nil when it
    * fit; OutputBytes and HasFull mark the served PREVIEW, as on EntryToolCall.
@@ -1834,8 +1930,15 @@ export interface EntryToolResult {
   output_bytes?: number;
   has_full?: boolean;
   declined?: boolean;
+  /** Printed is ToolCall's. */
+  printed?: boolean;
   /** ClassifierApproved and ClassifierNote are ToolCall's. */
   classifier_approved?: boolean;
+  /**
+   * Provisional marks a close's aborted result for a call still in flight (ClosedResult), which the engine's own
+   * result for the call replaces (Settlement).
+   */
+  provisional?: boolean;
 }
 
 /**
@@ -2262,13 +2365,13 @@ export interface GovernanceGateway {
   key_stored: boolean;
 }
 
-/** GovernanceLock is one setting an administrator pins. */
+/** GovernanceLock is one setting someone other than the user pins. */
 export interface GovernanceLock {
-  /** Source is LockSourceOrganization or LockSourceAdministrator. */
+  /** Source is LockSourceOrganization, LockSourceAdministrator or LockSourceEnvironment. */
   source: string;
   /** Reason is the sentence the locked control shows. */
   reason: string;
-  /** Value is the value the administrator requires. */
+  /** Value is the value the lock requires. */
   value: boolean;
 }
 
@@ -2357,6 +2460,16 @@ export interface Hit {
   segments: SegmentKind[];
   /** Turn is the 1-based session-absolute ordinal (turn_open's n), for marking the rail beyond the window. */
   turn: number;
+}
+
+/**
+ * HookRefusal is a tool call a hook refused, read off kiro-cli's intercept text: the wire names no hook
+ * (kirodotdev/Kiro#11369, #12284), so Hook is what the hook's own message says it is. The refusal's full text is
+ * the call's own output, which the card shows as it shows any output.
+ */
+export interface HookRefusal {
+  /** Hook names the refusing hook from its message's first line, empty when the hook gave no reason. */
+  hook?: string;
 }
 
 /**
@@ -2603,6 +2716,16 @@ export interface KiroDoc {
    * entry and a toggle presents.
    */
   hook_entry?: string;
+  /**
+   * KASRefusal is a skill or agent row's refusal code (the refusal* constants): the kiro-cli load rule its bytes
+   * break, a hint the client shows only once kiro-cli's own read left the file unloaded.
+   */
+  kas_refusal?: string;
+  /**
+   * ModifiedAt is a skill or agent row's file mtime (a manifest-less skill's directory), absent when unknown. The
+   * client judges a row against a kiro-cli read only when the file predates that read.
+   */
+  modified_at?: string;
   tools?: string[];
   steering_override?: boolean;
   /**
@@ -2670,6 +2793,15 @@ export interface LastRanLeaf {
 }
 
 /**
+ * LiveRev orders the server's liveness decisions about one chat: N rises at every decision, and only revisions of
+ * one Epoch (one process) compare.
+ */
+export interface LiveRev {
+  epoch: string;
+  n: number;
+}
+
+/**
  * LiveRun is one row of GET /api/runs/live: a run marotte's own lease registry says
  * is in flight, named with the chat whose agent launched it. ChatID is empty exactly
  * for a parentless run. Executing is a FIELD rather than a filter applied here because
@@ -2711,6 +2843,17 @@ export interface LiveRunsResponse {
    */
   subject?: SubjectStamp;
   runs: LiveRun[];
+}
+
+/**
+ * LoadedFiles is which skill and agent files kiro-cli loaded at its last workspace read. Keys are Docs row Paths;
+ * Scope is the doc key of the .kiro tree the read asked about, so a row under Scope missing from Keys was not
+ * loaded. ReadAt is when the read was issued: a file written after it is not yet judged.
+ */
+export interface LoadedFiles {
+  read_at: string;
+  scope: string;
+  keys: string[];
 }
 
 /** LoadedResource is one resource a load call loaded. */
@@ -3556,6 +3699,13 @@ export interface ProbeResult {
   forge?: ConfiguredForge;
 }
 
+/** PromptPart is one steer a carrier prompt or a batch steer joined: its row's message id, words and QueuedPrompt.Typed. */
+export interface PromptPart {
+  id: string;
+  text: string;
+  typed?: boolean;
+}
+
 /**
  * QueuedPrompt is the message a row or retry entry of Chat.Run sends. A row with Resends is CARRIED: an
  * earlier version's shutdown wrote it from unread steers, and it stays held. Label is the row's
@@ -3570,6 +3720,16 @@ export interface QueuedPrompt {
   model?: string;
   attachments?: Attachment[];
   resends?: string[];
+  /**
+   * Parts are the steers a prompt carrying unread steers joined, in order: each one's id, words and typed record,
+   * which recall offers one by one instead of the joined text.
+   */
+  parts?: PromptPart[];
+  /**
+   * Typed is the reader-origin record: the command door sets it from the composer field with no caller and no label
+   * (typedAt); a carrier is typed only when every part is. Recorded origin, not authentication.
+   */
+  typed?: boolean;
 }
 
 /**
@@ -3583,6 +3743,8 @@ export interface RecentClose {
    * holds no header for a chat it just closed, so the row draws this.
    */
   name: string;
+  /** Record is the closed chat's Chat.Record at the close, which a Delete from the row names. */
+  record: string;
   closed_at: number;
   /** Pinned is the closed tab's flag; a top-level reopen restores it. */
   pinned?: boolean;
@@ -3827,6 +3989,8 @@ export interface RepoSuccessor {
  * /api/sessions). Field order is fieldalignment's.
  */
 export interface ResumableSession {
+  /** Record is the row's Chat.Record, which a delete from History names. */
+  record?: string;
   session_id: string;
   title: string;
   agent_mode?: string;
@@ -4468,6 +4632,11 @@ export interface RunStepEnd {
 /** RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path. */
 export interface RunStepEndRequest {
   status: RunStepEndStatus;
+  /**
+   * Reason is the person's words on a failed end, at most 500 UTF-16 code units (RunStepEndReasonMax); the route
+   * refuses one on a completed end, whose reason KAS would drop.
+   */
+  reason?: string;
 }
 
 /**
@@ -4598,6 +4767,197 @@ export interface RunsHealthResponse {
   summary: string;
   lines: string[];
   runs: RunHealthRow[];
+}
+
+/**
+ * Backup is one displaced copy of config. Size and Origin are its manifest row's, zero for a slot with no row;
+ * Observed is the slot's size now.
+ */
+export interface SSHBackup {
+  path: string;
+  origin: string;
+  state: SSHBackupState;
+  size: number;
+  observed: number;
+}
+
+/** CheckResult is the result of a test login; Detail is ssh's last stderr line. */
+export interface SSHCheck {
+  code: SSHCheckCode;
+  detail: string;
+}
+
+/** FieldError is one field a refusal names, with the sentence saying why. */
+export interface SSHFieldError {
+  field: string;
+  error: string;
+}
+
+/**
+ * Host is one alias ssh resolves. A managed host has Key set to a key's ref and IdentityFile is that key's path,
+ * with KeyStatus that key's status, and Revision names its stored block; a hand-written one has Key "", no
+ * Revision and IdentityFile as its config line spells it.
+ */
+export interface SSHHost {
+  alias: string;
+  revision?: string;
+  hostname: string;
+  user: string;
+  key: string;
+  key_status?: SSHKeyStatus;
+  identity_file: string;
+  proxy_jump: string;
+  note: string;
+  /**
+   * Mapping is, for a managed host, whether the current tree maps its alias to its row; MappingDetail says why
+   * it does not. Both are empty on a hand-written host, which has no row to compare.
+   */
+  mapping?: SSHMappingState;
+  mapping_detail?: string;
+  port: number;
+  hand_written: boolean;
+}
+
+/**
+ * HostInput is a request to add a managed host, or with Replace to change an existing one; a replacing request
+ * carries the Revision of the row the person edited.
+ */
+export interface SSHHostInput {
+  alias: string;
+  revision?: string;
+  hostname: string;
+  user: string;
+  key: string;
+  proxy_jump: string;
+  note: string;
+  port: number;
+  replace: boolean;
+}
+
+/** HostKey is one host key, by type and SHA256 fingerprint. */
+export interface SSHHostKey {
+  type: string;
+  fingerprint: string;
+}
+
+/**
+ * Key is one key pair in the SSH directory, described by its public half only. Ref is the private half's path
+ * relative to the SSH directory, "marotte-keys/<name>/id" for a managed pair or "<name>" for a legacy flat one;
+ * Location is "managed" or "legacy".
+ */
+export interface SSHKey {
+  name: string;
+  ref: string;
+  location: string;
+  type: string;
+  fingerprint: string;
+  /** PublicKey is the .pub file's line. */
+  public_key: string;
+  status: SSHKeyStatus;
+  used_by: string[];
+}
+
+/** Problem is one part of the SSH directory a View leaves out. */
+export interface SSHProblem {
+  code: SSHProblemCode;
+  subject: string;
+  detail?: string;
+  bytes?: number;
+  count?: number;
+}
+
+/**
+ * Refusal is the body of a coded /api/ssh refusal; each field is set only for the codes its own comment names, and
+ * every path is relative to ~/.ssh.
+ */
+export interface SSHRefusal {
+  /** Scan is the fresh scan behind a state_moved trust. */
+  scan?: SSHScan;
+  error: string;
+  code: SSHRefusalCode;
+  /** Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither". */
+  visible?: string;
+  /** Ref names key_unusable's key. */
+  ref?: string;
+  /** Status is key_unusable's key status. */
+  status?: SSHKeyStatus;
+  /**
+   * File is config_too_large's, remove_unverified's, config_unsupported's, config_unreadable's and
+   * config_changed_during_check's file.
+   */
+  file?: string;
+  /** Revision is host_moved's stored revision, empty when the alias is gone. */
+  revision?: string;
+  /**
+   * Step is the last step an Include write refusal completed, or "published" when config_changed_during_check
+   * stopped a change already published.
+   */
+  step?: string;
+  /** ConflictFile is the version of config an Include write refusal asks the person to compare. */
+  conflict_file?: string;
+  /** Observed is what config held when an Include write stopped. */
+  observed?: string;
+  /** Mapping is the alias's mapping after race_stopped, in the tree the editor left, as on SSHHost. */
+  mapping?: SSHMappingState;
+  /** MappingDetail explains Mapping after race_stopped, as on SSHHost. */
+  mapping_detail?: string;
+  /** Alias is config_unsupported's alias when one host's resolution, not the config tree, is the cause. */
+  alias?: string;
+  /** Directive is config_unsupported's directive. */
+  directive?: string;
+  /** Criterion is config_unsupported's Match criterion. */
+  criterion?: string;
+  /**
+   * Detail is config_unsupported's reason (too_large, unresolved, depth, relative_path or personal_shared) and
+   * lookup_incomplete's.
+   */
+  detail?: string;
+  /** Source is lookup_incomplete's source. */
+  source?: string;
+  /** HostPattern is target_moved's pattern, the host the alias names now. */
+  host_pattern?: string;
+  /** UsedBy names the aliases blocking a host removal (jump_in_use). */
+  used_by?: string[];
+  /** Surviving is every place a version of config an Include write refusal touched now lies. */
+  surviving?: string[];
+  /** Fields are overridden's and config_mismatch's fields. */
+  fields?: SSHFieldError[];
+  /** Line is config_unsupported's line. */
+  line?: number;
+}
+
+/** Save is a host Save's answer: the View after it and whether ssh was seen to use the saved mapping. */
+export interface SSHSave {
+  verification: SSHVerification;
+  view: SSHView;
+}
+
+/** Scan is the host keys one alias presented. HostPattern is the name ssh looks the host up by in known_hosts. */
+export interface SSHScan {
+  state: SSHScanState;
+  host_pattern: string;
+  /** Detail is ssh's last stderr line when no key was read. */
+  detail: string;
+  keys: SSHHostKey[];
+}
+
+/**
+ * Verification is Save step 5's walk of the published tree. File is the file, relative to the SSH directory when
+ * it lies there, whose value won or that could not be read.
+ */
+export interface SSHVerification {
+  state: SSHVerificationState;
+  file?: string;
+  reason?: SSHVerificationReason;
+}
+
+/** View is everything Settings → Integrations → SSH hosts shows. No field carries private key bytes. */
+export interface SSHView {
+  keys: SSHKey[];
+  hosts: SSHHost[];
+  problems: SSHProblem[];
+  /** Backups lists the displaced copies of config under .marotte/displaced, metadata only. */
+  backups: SSHBackup[];
 }
 
 /**
@@ -5130,7 +5490,7 @@ export interface StatusSnapshotPayload {
  * reconnect.
  */
 export interface SteerQueuedPayload {
-  /** Caller is set on a row an API caller sent (on a batch, only when no row is the user's: SharedCaller). */
+  /** Caller is set on a row an API caller sent (on a batch, only when every row has a recorded caller: SharedCaller). */
   caller?: Caller;
   steer_id: string;
   text: string;
@@ -5159,6 +5519,8 @@ export interface SteerQueuedPayload {
    * prompt that has opened carries it into its turn, or KAS may re-inject it after a load.
    */
   awaits_prompt?: boolean;
+  /** Typed is set when every row the frame carries was recorded as typed (QueuedPrompt.Typed). */
+  typed?: boolean;
 }
 
 /** SteeringIssue is one configuration problem KAS found in a steering document. */
@@ -5466,6 +5828,8 @@ export interface ToolCall {
    * could name one the transcript distinguishes, else empty. Fixed at the create frame.
    */
   tool_name?: string;
+  /** ToolID is the tool id the engine stamped on the create (`_meta.kiro.toolId`), whatever the transcript draws. */
+  tool_id?: string;
   /**
    * AgentSubtaskID is _meta.kiro.agentSubtaskId on a subagent's tool_call; it links
    * the card to its nested deltas, which carry the same id.
@@ -5529,6 +5893,8 @@ export interface ToolCall {
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
   job?: BackgroundJob;
+  /** HookRefusal is the result's: a hook refused this call. */
+  hook_refusal?: HookRefusal;
   /** Truncated is what the STORE dropped to bound this call on disk, nil when it fit. */
   truncated?: ToolTruncation;
   input?: unknown;
@@ -5564,6 +5930,11 @@ export interface ToolCall {
    * The reason is the tool's own Output.
    */
   declined?: boolean;
+  /**
+   * Printed says Output held more than whitespace before a bound cut it, so a hook whose one word the cut dropped
+   * still reads as one that printed. Set only with a cut; one-way.
+   */
+  printed?: boolean;
   /**
    * ClassifierApproved is _meta.kiro.trustClassifierApproved: Kiro's safety check let the call
    * run with no ask. One-way.
@@ -5708,8 +6079,9 @@ export interface ToolInfo {
 /**
  * ToolInteraction is how a tool call's ask was answered, from KAS's interaction_resolved.
  * Type is `tool_approval` or `user_input`; Outcome is `selected`, `answered` or
- * `dismissed`. Choice is the chosen option's KIND for an approval (`allow_once`, …) and
- * the answer text for a question; empty when the outcome carries none.
+ * `dismissed`, which also records a question closed with a not-an-answer text
+ * (IsUserInputNonAnswer). Choice is the chosen option's KIND for an approval (`allow_once`, …)
+ * and the answer text for a question; empty when the outcome carries none.
  */
 export interface ToolInteraction {
   type: string;
@@ -5897,22 +6269,32 @@ export interface TurnFirstOutput {
 }
 
 /**
+ * TurnIdlePayload is the payload for type="turn_idle"; the envelope's chat id names the chat. LiveRev is the
+ * revision of the transition that left the chat idle.
+ */
+export interface TurnIdlePayload {
+  live_rev: LiveRev;
+}
+
+/**
  * TurnOpenedPayload is the payload for type="turn_opened": the turn_open entry as
  * appended, the first frame of every turn.
  */
 export interface TurnOpenedPayload {
+  /** LiveRev is the revision the registry's open minted; nil on a carrier only the log opened (a rewind's). */
+  live_rev?: LiveRev;
   workflow_id?: string;
   entry: Entry;
 }
 
 /** Usage is a chat's last-known context and billing snapshot. */
 export interface Usage {
+  /** ContextPct is nil until the first reading, and again after a model switch. */
+  context_pct?: number;
   metering_items?: MeteringItem[];
-  context_pct: number;
   context_size: number;
   credits: number;
   last_turn_ms: number;
-  has_real_data: boolean;
 }
 
 /**

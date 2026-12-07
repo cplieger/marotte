@@ -139,8 +139,10 @@ type RecentClose struct {
 	Ref string `json:"ref"`
 	// Name is the chat's name at the close, "" when its record could not be read: the client
 	// holds no header for a chat it just closed, so the row draws this.
-	Name     string `json:"name"`
-	ClosedAt int64  `json:"closed_at"`
+	Name string `json:"name"`
+	// Record is the closed chat's Chat.Record at the close, which a Delete from the row names.
+	Record   RecordID `json:"record"`
+	ClosedAt int64    `json:"closed_at"`
 	// Pinned is the closed tab's flag; a top-level reopen restores it.
 	Pinned bool `json:"pinned,omitempty"`
 	// Bot is the closed chat's record fact, so the row draws a Bot without its header.

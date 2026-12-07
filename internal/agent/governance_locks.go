@@ -16,6 +16,10 @@ const (
 	lockReasonPolicyFailed = "Your organization's tool policy failed to load, so every tool is blocked"
 )
 
+func lockReasonEnvironment(name string) string {
+	return "Turned off by " + name + " in Marotte's environment"
+}
+
 // adminPolicy is the administrator's managed-settings rules reduced to the lock map's needs:
 // capabilities refused outright and whether any rule exists. fatal is KAS's fail-closed state.
 type adminPolicy struct {
@@ -80,7 +84,7 @@ func matchesEverything(match []string) bool {
 
 // composeLocks is the one place a governance source becomes a lock. Profile governance binds
 // only an enterprise identity: KAS resolves it for Enterprise and ExternalIdp alone.
-func composeLocks(profile *marotte.GovernanceStatePayload, admin adminPolicy) map[string]marotte.GovernanceLock {
+func composeLocks(profile *marotte.GovernanceStatePayload, admin adminPolicy, telemetryOffVar string) map[string]marotte.GovernanceLock {
 	locks := map[string]marotte.GovernanceLock{}
 	org := func(key, reason string, value bool) {
 		locks[key] = marotte.GovernanceLock{Value: value, Source: marotte.LockSourceOrganization, Reason: reason}
@@ -98,6 +102,12 @@ func composeLocks(profile *marotte.GovernanceStatePayload, admin adminPolicy) ma
 		org(marotte.LockTelemetry, lockReasonSet, profile.Features.UsageAnalytics)
 		if !profile.Features.WebToolsEnabled {
 			org(marotte.LockWebTools, lockReasonWebTools, false)
+		}
+	}
+	// Over the organization's: KAS honours telemetryEnabled false whatever usageAnalytics allows.
+	if telemetryOffVar != "" {
+		locks[marotte.LockTelemetry] = marotte.GovernanceLock{
+			Value: false, Source: marotte.LockSourceEnvironment, Reason: lockReasonEnvironment(telemetryOffVar),
 		}
 	}
 	if admin.denied["web_fetch"] && admin.denied["web_search"] {

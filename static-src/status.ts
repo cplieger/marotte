@@ -16,7 +16,8 @@ import type { SignInState } from "./wire/types.gen.js";
 
 /** Options for updateContextBar — named fields prevent argument-order bugs. */
 interface ContextBarUpdate {
-  pct: number;
+  /** The context share in percent, withheld until the chat has a reading. */
+  pct?: number;
   contextSize: number;
   /** The effective compaction point, resolved by context-ui.ts: where the chat compacts (null when
    *  nothing compacts automatically) and the ramp's T. */
@@ -61,14 +62,27 @@ class ContextBarController {
     const entryCount = opts.entryCount ?? 0;
     const toolCount = opts.toolCount ?? 0;
     const summarizedCount = opts.summarizedCount ?? 0;
-    const clamped = Math.min(100, Math.max(0, pct));
 
-    $.contextLabel.style.setProperty("--ctx-ink", contextInk(clamped, compaction.t));
-    $.contextIndicator.setAttribute("data-tooltip", contextTooltip(compaction.at));
+    if (pct === undefined) {
+      $.contextLabel.style.removeProperty("--ctx-ink");
+      $.contextLabel.textContent = "-";
+      $.ctxTokens.textContent = "-";
+    } else {
+      const clamped = Math.min(100, Math.max(0, pct));
+      $.contextLabel.style.setProperty("--ctx-ink", contextInk(clamped, compaction.t));
+      $.contextLabel.textContent = `${pct.toFixed(0)}%`;
+      $.ctxTokens.textContent =
+        contextSize > 0
+          ? `${formatTokens(Math.round(tokensUsed(pct, contextSize)))} / ${formatTokens(contextSize)}`
+          : `${pct.toFixed(1)}%`;
+    }
+    $.contextIndicator.setAttribute(
+      "data-tooltip",
+      contextTooltip(compaction.at, pct !== undefined),
+    );
     $.ctxCompactRow.classList.toggle("hidden", compaction.at === null);
     $.ctxCompactAt.textContent =
       compaction.at === null ? "" : `${String(Math.round(compaction.at))}%`;
-    $.contextLabel.textContent = `${pct.toFixed(0)}%`;
 
     // Empty model = server-side default; label it "auto" rather than blank.
     const modelLabel = model === "" ? "auto" : humanName(model);
@@ -93,10 +107,6 @@ class ContextBarController {
       pending === "" ? current : `${current}, switching to ${humanName(pending)} after this turn`;
     $.switchModelBtn.setAttribute("aria-label", name);
     $.switchModelBtn.setAttribute("data-tooltip", name);
-    $.ctxTokens.textContent =
-      contextSize > 0
-        ? `${formatTokens(Math.round(tokensUsed(pct, contextSize)))} / ${formatTokens(contextSize)}`
-        : `${pct.toFixed(1)}%`;
     $.ctxCredits.textContent = credits > 0 ? `${creditFigure(credits)} cr` : "0.00 cr";
     $.ctxTurns.textContent = String(turnCount);
     $.ctxLastTurn.textContent = lastTurnMs > 0 ? `${(lastTurnMs / 1000).toFixed(1)}s` : "-";
@@ -130,12 +140,15 @@ function paintModelIcon(pill: HTMLElement, icon: string): void {
   }
 }
 
-/** The pill's hover text, naming where the chat compacts or saying nothing does. */
-function contextTooltip(at: number | null): string {
+/** The pill's hover text, naming where the chat compacts or saying nothing does, and saying when nothing is
+ *  measured yet. */
+function contextTooltip(at: number | null, measured: boolean): string {
   const lead = "Context usage: tokens, credits and turns for this chat.";
-  return at === null
-    ? `${lead} Automatic compaction is off, so the conversation is compacted only when you compact it.`
-    : `${lead} Compacts at ${String(Math.round(at))}%.`;
+  const policy =
+    at === null
+      ? `${lead} Automatic compaction is off, so the conversation is compacted only when you compact it.`
+      : `${lead} Compacts at ${String(Math.round(at))}%.`;
+  return measured ? policy : `${policy} No context reading yet.`;
 }
 
 function renderMetering(items: MeteringItem[]): void {

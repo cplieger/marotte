@@ -8,6 +8,7 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func systemNotifyFrame(t *testing.T, level, message string) *marotte.RPCResponse {
@@ -116,7 +117,7 @@ func TestHandleSystemNotify_NamesAChatWhoseRecordWentBeforeItsBridge(t *testing.
 	deps, events := newEventCaptureDeps()
 	deps.store = store
 	tr := New(rolesOf(deps))
-	if _, err := store.Delete(t.Context(), "c1"); err != nil {
+	if _, err := testsupport.DeleteCurrent(t.Context(), store, "c1"); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	tr.HandleSystemNotify(t.Context(), "c1", systemNotifyFrame(t, "warning", "High load"))

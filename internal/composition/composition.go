@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/bot"
+	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
@@ -44,6 +46,7 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/specapproval"
+	"github.com/cplieger/marotte/internal/sshhosts"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
@@ -110,6 +113,10 @@ type App struct {
 	waitSignIn func()
 	// roots is never closed: the claims last until the process exits (heldRoots).
 	roots *heldRoots
+	// sshHosts is the SSH hosts service, nil when the SSH directory was refused.
+	sshHosts *sshhosts.Service
+	// sshDir's lock is the one-writer claim on ~/.ssh; Shutdown releases it last, after sshHosts.
+	sshDir *sshhosts.Dir
 }
 
 // Build constructs all services and wires them together. staticFS is the embedded
@@ -175,7 +182,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	mcpStore, err := mcp.New(appCtx, cfg.ConfigDir, nil,
 		mcp.WithWaitForReady(func(ctx context.Context) (bool, bool) {
 			return settings.MCPWaitForReady(ctx, cfg.ConfigDir)
-		}))
+		}),
+		mcp.WithEnvProbe(kiroCLIEnvProbe(cfg.BridgeEnvAllow)))
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +206,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Closed by the server once its listener has bound; the destructive session sweep
 	// waits on it. Created here because the sweep starts before the server is built.
 	listenerBound := make(chan struct{})
-	tabStore := openTabStore(appCtx, cfg.ConfigDir)
+	tabStore := openTabStore(appCtx, cfg.ConfigDir, chatStore)
 	approvalStore := openSpecApprovalStore(cfg.ConfigDir)
 	lockedSettings := new(lateLockSink)
 	static, err := fs.Sub(staticFS, "static")
@@ -216,6 +224,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		agent.WithDebugLogs(logctl.Debug, logctl.SetDebug),
 		agent.WithPresence(presence),
 		agent.WithACPArgs(cfg.ACPArgs),
+		agent.WithTelemetryOffEnv(cfg.TelemetryOffVar),
 		agent.WithBuild(build),
 		agent.WithPowers(powersMgr),
 		agent.WithSessionReaper(sessionReaper),
@@ -255,7 +264,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 			State:     state,
 		}))
 	}
-	mcpStore.SetIdentityProviderSessionReset(h.IdentityProviderSessionReset())
+	mcpStore.SetIdentityProviderChange(h.IdentityProviderChange())
+	mcpStore.SetIdentityProviderSignOut(h.SignOutOrganization)
 	mcpStore.SetIdentityProviderStatus(h.MCPIdentityProviderStatus)
 	mcpStore.SetClientSecretSetter(h)
 	h.SetMCPOAuthClients(mcpStore)
@@ -306,11 +316,15 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax))
 	ensureUploadDir()
-	sensitive := filebrowse.NewSensitive(cfg.ConfigDir)
+	// Before the deny list: the SSH directory it protects is the one the gate opened.
+	home := os.Getenv("HOME")
+	sshDir := openSSHDir(appCtx, home, os.Getuid(), nil, sshhosts.DirSeams{})
+	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
+	sensitive := filebrowse.NewSensitive(cfg.ConfigDir).WithProtectedDirs(sshDirs...).WithProtectedFiles(sshFiles...)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
 	userHome, _ := os.UserHomeDir()
-	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome(), home: userHome}
+	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, standing: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome(), home: userHome}
 	fileOpts := append(ownedFileOptions(ownedFileDeps{Config: configWatch, Tools: tools, Dirs: agentDirs}),
 		filebrowse.WithLiveRoots(func(ctx context.Context) []filebrowse.Root {
 			return additionalDirRoots(agentDirs.Granted(ctx))
@@ -338,7 +352,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	// The transcript GET reads both. Injected post-construction because the store cannot import
 	// the agent.
-	chat.WithLiveTurn(h.TurnLive)(chatStore)
+	chat.WithLiveTurn(h.TurnLiveAt)(chatStore)
 	chat.WithOpenTurns(h.OpenTurns)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
 	purgeScheduler, startKeepState, err := wireRetention(appCtx, cfg, chatStore, h,
@@ -353,6 +367,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("preview signer: %w", err)
 	}
+	// After the last failing step, so a refused Build leaves no service to close.
+	sshOpt, sshSvc := wireSSHHosts(appCtx, sshDir, h, steer)
 
 	srv := server.New(
 		server.WithSteering(steer),
@@ -368,6 +384,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithMCPStatus(h.MCPRegistry()),
 		server.WithMCPRegistry(mcpRegistry),
 		server.WithForges(forgesHTTP),
+		sshOpt,
 		server.WithPreview(preview.New(cfg.WorkDir, sensitive, previewSigner, slog.Default())),
 		server.WithMetrics(obs.Handler()),
 		server.WithTools(tools),
@@ -375,6 +392,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithPolicy(h.Config()),
 		server.WithGovernanceLocks(h.Config()),
 		server.WithKiroDefaults(h.Config()),
+		server.WithDefaultModels(h),
 		// The recycle a security-profile change needs, or the policy view describes the
 		// profile that was in force before it.
 		server.WithPolicyReload(h),
@@ -438,6 +456,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopApp:               stopApp,
 		waitSignIn:            vault.Wait,
 		roots:                 roots,
+		sshHosts:              sshSvc,
+		sshDir:                sshDir,
 	}, nil
 }
 
@@ -514,6 +534,14 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopToolsSteering)
 	if a.tools != nil {
 		a.tools.Close()
+	}
+	// After stopToolsSteering: a steering regeneration reads the SSH hosts. Close waits for the running
+	// verification jobs, then the directory's lock goes.
+	if a.sshHosts != nil {
+		_ = a.sshHosts.Close()
+	}
+	if a.sshDir != nil {
+		_ = a.sshDir.Close()
 	}
 	runtime.KeepAlive(a.roots)
 }
@@ -914,7 +942,7 @@ func warnIfGitHubRateLimited(j *toolbelt.Job) {
 	case j.RateLimit.Authenticated:
 		hint = "the connected GitHub account's limit was reached; retry after the reset"
 	default:
-		hint = "connect a GitHub account in Git -> Sources to raise the limit"
+		hint = "connect a GitHub account in Settings -> Integrations to raise the limit"
 	}
 	resets := "unknown"
 	if j.RateLimit.ResetAt > 0 {
@@ -1059,11 +1087,21 @@ func ensureUploadDir() {
 }
 
 // openTabStore opens the open-tab set under the History window config.json holds in dir, ALWAYS
-// returning a store: the arrangement is re-derivable, and no store would take the four tab commands down.
-func openTabStore(ctx context.Context, dir string) *tabs.Store {
+// returning a store: the arrangement is re-derivable, and no store would take the four tab commands down. Its
+// Recently closed rows get their chats' records before it serves one.
+func openTabStore(ctx context.Context, dir string, chats *chat.Store) *tabs.Store {
 	st, err := tabs.NewStore(dir, settings.HistoryWindow(ctx, dir))
 	if err != nil {
 		slog.Warn("tab arrangement starting empty", "error", err)
+	}
+	if err := st.FillRecentRecords(ctx, func(ctx context.Context, ref string) (marotte.RecordID, bool, error) {
+		c, found, err := chats.Lookup(ctx, marotte.ChatID(ref))
+		if err != nil || !found {
+			return "", found, err
+		}
+		return c.Record, true, nil
+	}); err != nil {
+		slog.Warn("tabs: recently closed rows could not be given their records", "error", err)
 	}
 	if aside := st.Unread(); aside != "" {
 		slog.Warn("tab arrangement unread: the run purge deletes no run until the aside is removed or restored", "aside", aside)
@@ -1085,15 +1123,15 @@ func openSpecApprovalStore(dir string) *specapproval.Store {
 // (hold): the purge scheduler outlives the runtime's Shutdown. Skipped once Shutdown began; the next boot's
 // orphan-session sweep, finished-run purge and tab prune reap what the chain left.
 func heldUnlessDraining(hold func() (release func(), ok bool),
-	closeChain func(marotte.ChatID, []string),
-) func(marotte.ChatID, []string) {
-	return func(id marotte.ChatID, sessionChain []string) {
+	closeChain func(marotte.ChatID, marotte.RecordID, []string),
+) func(marotte.ChatID, marotte.RecordID, []string) {
+	return func(id marotte.ChatID, record marotte.RecordID, sessionChain []string) {
 		release, ok := hold()
 		if !ok {
 			return
 		}
 		defer release()
-		closeChain(id, sessionChain)
+		closeChain(id, record, sessionChain)
 	}
 }
 
@@ -1285,4 +1323,21 @@ func (l *lateLockSink) bind(ctx context.Context, apply func(context.Context)) {
 	l.apply = apply
 	l.mu.Unlock()
 	apply(ctx)
+}
+
+// kiroCLIEnvProbe answers an MCP ${NAME} reference from the environment kiro-cli inherits: this process's,
+// read after DropListenerEnv, minus the bridge's credential screen. A withheld name reads withheld whether
+// or not it is set, since setting it would not reach kiro-cli. A value starting with "()" is one KAS
+// refuses to expand.
+func kiroCLIEnvProbe(allow map[string]struct{}) mcp.EnvProbe {
+	return func(name string) mcp.EnvRefCause {
+		if bridge.Withholds(name, allow) {
+			return mcp.EnvRefWithheld
+		}
+		v, ok := os.LookupEnv(name)
+		if !ok || strings.HasPrefix(strings.TrimSpace(v), "()") {
+			return mcp.EnvRefUnset
+		}
+		return mcp.EnvRefResolved
+	}
 }

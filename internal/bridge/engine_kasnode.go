@@ -36,7 +36,8 @@ var cliNodeHashes = struct {
 // with one WARN naming why; the next start checks again.
 func (e *Engine) withKASNodeLauncher(env []string) (out, nodeArgs []string) {
 	env = slices.DeleteFunc(env, func(kv string) bool {
-		return strings.HasPrefix(kv, kasnode.LaunchVar+"=") || strings.HasPrefix(kv, kasnode.HeapLimitVar+"=")
+		return strings.HasPrefix(kv, kasnode.LaunchVar+"=") || strings.HasPrefix(kv, kasnode.HeapLimitVar+"=") ||
+			strings.HasPrefix(kv, kasnode.CacheVar+"=")
 	})
 	if !e.highThroughput {
 		return env, nil
@@ -47,7 +48,15 @@ func (e *Engine) withKASNodeLauncher(env []string) (out, nodeArgs []string) {
 			"generation", e.generation, "reason", reason)
 		return env, nil
 	}
-	return append(env, kasnode.NodePathVar+"="+launcher, kasnode.LaunchVar+"="+node), slices.Clone(kasnode.Flags)
+	env = append(env, kasnode.NodePathVar+"="+launcher, kasnode.LaunchVar+"="+node)
+	if e.stateDir != "" {
+		if dir, err := kasnode.PrepareCompileCache(e.stateDir); err != nil {
+			slog.Warn("engine: starting without the compile cache", "generation", e.generation, "error", err)
+		} else {
+			env = append(env, kasnode.CacheVar+"="+dir)
+		}
+	}
+	return env, slices.Clone(kasnode.Flags)
 }
 
 // kasNodeLaunch returns the launcher and the node it runs, or why the launcher must not be used. The node must be

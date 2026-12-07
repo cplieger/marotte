@@ -32,7 +32,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -40,7 +40,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 3,
@@ -56,11 +56,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -68,7 +68,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -88,7 +88,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 957176
+          "maxBytes": 957239
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -116,17 +116,17 @@
           "count": 1,
           "maxBytes": 1681
         },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
+        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 4429
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
-        },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
+          "maxBytes": 5184
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -143,7 +143,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -155,7 +155,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         }
       },
       "topics": []
@@ -203,7 +203,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -211,7 +211,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -227,11 +227,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -239,7 +239,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -259,7 +259,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 383592
+          "maxBytes": 383655
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -293,7 +293,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "POST /api/events/view": {
           "count": 1,
@@ -314,7 +314,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -326,7 +326,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         }
       },
       "topics": []
@@ -374,7 +374,7 @@
         },
         "GET /api/settings": {
           "count": 2,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -382,7 +382,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -398,11 +398,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -410,7 +410,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -430,7 +430,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 24251
+          "maxBytes": 27005
         },
         "GET /api/hooks": {
           "count": 1,
@@ -464,11 +464,11 @@
         },
         "GET /api/git/status-all?paths": {
           "count": 32,
-          "maxBytes": 5591
+          "maxBytes": 5749
         },
         "GET /api/git/status-all": {
           "count": 33,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "POST /api/events/view": {
           "count": 2,
@@ -493,7 +493,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -501,11 +501,11 @@
         },
         "GET /api/git/status-all?paths": {
           "count": 32,
-          "maxBytes": 5591
+          "maxBytes": 5749
         },
         "GET /api/git/status-all": {
           "count": 33,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "POST /api/events/alive": {
           "count": 2,
@@ -522,7 +522,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 24251
+          "maxBytes": 27005
         },
         "GET /api/hooks": {
           "count": 1,
@@ -573,7 +573,7 @@
         },
         "GET /api/settings": {
           "count": 3,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -581,7 +581,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -597,11 +597,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -609,7 +609,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -633,7 +633,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 24251
+          "maxBytes": 27005
         },
         "GET /api/hooks": {
           "count": 1,
@@ -688,7 +688,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -713,7 +713,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 24251
+          "maxBytes": 27005
         },
         "GET /api/hooks": {
           "count": 1,
@@ -737,7 +737,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         }
       },
       "topics": []
@@ -776,7 +776,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -784,7 +784,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -800,11 +800,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -812,7 +812,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -858,11 +858,11 @@
         },
         "GET /api/git/status-all?paths": {
           "count": 12,
-          "maxBytes": 5050
+          "maxBytes": 5188
         },
         "GET /api/git/status-all": {
           "count": 13,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -887,7 +887,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -895,11 +895,11 @@
         },
         "GET /api/git/status-all?paths": {
           "count": 12,
-          "maxBytes": 5050
+          "maxBytes": 5188
         },
         "GET /api/git/status-all": {
           "count": 13,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -955,7 +955,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -963,7 +963,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -979,11 +979,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -991,7 +991,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1010,20 +1010,12 @@
           "maxBytes": 710
         },
         "GET /api/forges": {
-          "count": 2,
-          "maxBytes": 251
-        },
-        "GET /api/git/repos": {
           "count": 1,
-          "maxBytes": 41
+          "maxBytes": 251
         },
         "GET /api/git/status-all?fetch": {
           "count": 1,
-          "maxBytes": 5046
-        },
-        "GET /api/forges/{forge}/repos": {
-          "count": 1,
-          "maxBytes": 4058
+          "maxBytes": 5184
         }
       },
       "topics": []
@@ -1045,23 +1037,23 @@
       "routes": {
         "GET /api/chats/{chat}/turns/{id}?after": {
           "count": 1,
-          "maxBytes": 1673
+          "maxBytes": 2049
         },
         "GET /api/git/status-all?paths": {
           "count": 12,
-          "maxBytes": 5745
+          "maxBytes": 5907
         },
         "GET /api/git/status-all": {
           "count": 14,
-          "maxBytes": 5046
-        },
-        "GET /api/chats/{chat}/turns": {
-          "count": 1,
-          "maxBytes": 604
+          "maxBytes": 5184
         },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
+        },
+        "GET /api/chats/{chat}/turns": {
+          "count": 1,
+          "maxBytes": 604
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1078,7 +1070,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -1086,11 +1078,11 @@
         },
         "GET /api/git/status-all?paths": {
           "count": 12,
-          "maxBytes": 5745
+          "maxBytes": 5907
         },
         "GET /api/git/status-all": {
           "count": 14,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1107,7 +1099,7 @@
         },
         "GET /api/git/status-all?fetch": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         }
       },
       "topics": []
@@ -1146,7 +1138,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1154,7 +1146,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1170,11 +1162,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -1182,7 +1174,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1201,20 +1193,12 @@
           "maxBytes": 710
         },
         "GET /api/forges": {
-          "count": 2,
-          "maxBytes": 251
-        },
-        "GET /api/git/repos": {
           "count": 1,
-          "maxBytes": 41
+          "maxBytes": 251
         },
         "POST /api/forges/inventory/watch": {
           "count": 1,
           "maxBytes": 0
-        },
-        "GET /api/forges/{forge}/repos": {
-          "count": 1,
-          "maxBytes": 4058
         },
         "GET /api/forges/inventory": {
           "count": 1,
@@ -1261,7 +1245,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -1329,7 +1313,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1337,7 +1321,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1353,11 +1337,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -1365,7 +1349,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1409,14 +1393,6 @@
           "count": 1,
           "maxBytes": 1681
         },
-        "GET /api/chats/{chat}/turns": {
-          "count": 1,
-          "maxBytes": 604
-        },
-        "GET /api/git/status-all": {
-          "count": 1,
-          "maxBytes": 5046
-        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1424,6 +1400,14 @@
         "POST /api/events/alive": {
           "count": 1,
           "maxBytes": 0
+        },
+        "GET /api/chats/{chat}/turns": {
+          "count": 1,
+          "maxBytes": 604
+        },
+        "GET /api/git/status-all": {
+          "count": 1,
+          "maxBytes": 5184
         }
       },
       "topics": []
@@ -1436,7 +1420,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -1448,7 +1432,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         }
       },
       "topics": []
@@ -1500,7 +1484,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1508,7 +1492,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1524,11 +1508,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -1536,7 +1520,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1603,7 +1587,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -1667,7 +1651,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1675,7 +1659,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1691,11 +1675,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -1703,7 +1687,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1723,7 +1707,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 222932
+          "maxBytes": 224199
         },
         "GET /api/runs/{run}?view=glance": {
           "count": 1,
@@ -1731,7 +1715,7 @@
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
-          "maxBytes": 939
+          "maxBytes": 1125
         }
       },
       "topics": []
@@ -1752,7 +1736,7 @@
     "live": {
       "routes": {
         "GET /api/runs/{run}?view=glance": {
-          "count": 44,
+          "count": 58,
           "maxBytes": 61788
         }
       },
@@ -1766,7 +1750,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -1830,7 +1814,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -1838,7 +1822,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1854,11 +1838,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -1866,7 +1850,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1919,7 +1903,7 @@
     "live": {
       "routes": {
         "GET /api/runs/{run}?view=glance": {
-          "count": 38,
+          "count": 54,
           "maxBytes": 61788
         }
       },
@@ -1935,7 +1919,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "POST /api/events/scope": {
           "count": 1,
@@ -2009,7 +1993,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -2017,7 +2001,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -2033,11 +2017,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -2045,7 +2029,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2065,11 +2049,11 @@
         },
         "GET /api/kiro-settings?keys": {
           "count": 1,
-          "maxBytes": 103
+          "maxBytes": 126
         },
         "GET /api/tools": {
           "count": 1,
-          "maxBytes": 3111
+          "maxBytes": 3255
         }
       },
       "topics": []
@@ -2099,7 +2083,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "POST /api/events/view": {
           "count": 1,
@@ -2120,7 +2104,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -2132,7 +2116,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         }
       },
       "topics": []
@@ -2145,11 +2129,11 @@
         },
         "GET /api/kiro-settings?keys": {
           "count": 1,
-          "maxBytes": 103
+          "maxBytes": 126
         },
         "GET /api/tools": {
           "count": 1,
-          "maxBytes": 3111
+          "maxBytes": 3255
         }
       },
       "topics": []
@@ -2188,7 +2172,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -2196,7 +2180,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -2212,11 +2196,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -2224,7 +2208,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2244,11 +2228,11 @@
         },
         "GET /api/tools/{id}": {
           "count": 1,
-          "maxBytes": 269
+          "maxBytes": 268
         },
         "GET /api/tools": {
           "count": 1,
-          "maxBytes": 3111
+          "maxBytes": 3255
         }
       },
       "topics": []
@@ -2278,7 +2262,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "POST /api/events/view": {
           "count": 1,
@@ -2299,7 +2283,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -2311,7 +2295,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         }
       },
       "topics": []
@@ -2324,11 +2308,11 @@
         },
         "GET /api/tools/{id}": {
           "count": 1,
-          "maxBytes": 269
+          "maxBytes": 268
         },
         "GET /api/tools": {
           "count": 1,
-          "maxBytes": 3111
+          "maxBytes": 3255
         }
       },
       "topics": []
@@ -2367,7 +2351,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -2375,7 +2359,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 5,
@@ -2391,11 +2375,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -2403,7 +2387,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2423,7 +2407,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -2453,7 +2437,7 @@
       "routes": {
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         }
       },
       "topics": []
@@ -2505,7 +2489,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1812
+          "maxBytes": 1669
         },
         "GET /api/whoami": {
           "count": 1,
@@ -2513,7 +2497,7 @@
         },
         "GET /api/chats": {
           "count": 2,
-          "maxBytes": 15471
+          "maxBytes": 15981
         },
         "POST /api/events/view": {
           "count": 4,
@@ -2529,11 +2513,11 @@
         },
         "GET /api/version": {
           "count": 1,
-          "maxBytes": 73
+          "maxBytes": 45
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "GET /healthz": {
           "count": 1,
@@ -2541,7 +2525,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 300
+          "maxBytes": 321
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2561,7 +2545,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207319
+          "maxBytes": 207383
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -2595,7 +2579,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         },
         "POST /api/events/view": {
           "count": 1,
@@ -2616,7 +2600,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 70965
+          "maxBytes": 71029
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -2628,7 +2612,7 @@
         },
         "GET /api/git/status-all": {
           "count": 1,
-          "maxBytes": 5046
+          "maxBytes": 5184
         }
       },
       "topics": []

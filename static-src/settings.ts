@@ -1,4 +1,4 @@
-// Settings panel UI. Workspace preferences (last_model, notifications, theme, the file browser's
+// Settings panel UI. Workspace preferences (notifications, theme, the file browser's
 // path) live in server-side /api/settings; the three fields that are genuinely this SCREEN's live
 // in device-view.ts.
 
@@ -24,6 +24,7 @@ import type { ThemeChoice } from "./device-view.js";
 import { applyThemeChoice, initThemeToggle } from "./theme.js";
 import type { ThemeStorage } from "./legacy-ui/theme.js";
 import { initSettingsTabs } from "./settings-tabs.js";
+import { initIntegrationsPanel, loadIntegrationsPanel } from "./settings-integrations.js";
 import type { IdentityVerdict } from "./identity.js";
 import { initPermissionsUI, initNativePolicyUI, loadNativePolicy } from "./permissions-ui.js";
 import { applyAgentDirs, initAgentDirsUI } from "./agent-dirs-ui.js";
@@ -44,7 +45,13 @@ import type { SignInState } from "./wire/types.gen.js";
 import { initNotificationToggles } from "./settings-notifications.js";
 
 import { showSaving, showSaved, showError } from "./save-indicator.js";
-import { logout, setEngineHeap, setKiroSetting } from "./actions/settings.js";
+import {
+  DEFAULT_MODEL_KEY,
+  logout,
+  setDefaultModel,
+  setEngineHeap,
+  setKiroSetting,
+} from "./actions/settings.js";
 import { runDiagnostics } from "./actions/tools.js";
 import { bindLoadingState, registerCleanup } from "./actions/index.js";
 import { initSteeringEditor, loadSteeringDoc } from "./settings-steering.js";
@@ -52,6 +59,8 @@ import { compactionPolicy } from "./context-indicator.js";
 import { onGovernanceChange, paintSettingLocks, writeSwitch } from "./governance.js";
 import { paintOutputStyle, paintOutputStyleHint } from "./output-style.js";
 import { resetAccountUsage } from "./account-usage.js";
+import { getCachedModels, getCatalogModelsVersion } from "./model-list.js";
+import { BUS_CATALOG_MODELS, onBus } from "./bus.js";
 import { bindLoadingSpinner } from "./spinner.js";
 
 // The kiro-cli settings endpoint does not go through persist.ts's settings state, so it keeps its own
@@ -240,6 +249,7 @@ export function initGeneralPanelControls(): void {
   initEngineHeapControl();
   initInterruptModeControl();
   initHistoryWindowControl();
+  initDefaultModelControl();
   maybeEl("settings-open-config")?.addEventListener("click", () => {
     void openConfigFile("config.json");
   });
@@ -429,8 +439,10 @@ export function initUI(): void {
     tools: loadToolsList,
     permissions: loadNativePolicy,
     instructions: loadInstructionsPanel,
+    integrations: loadIntegrationsPanel,
   });
   initSteeringEditor();
+  initIntegrationsPanel();
   initGeneralPanelControls();
   initLogoutButton();
   initNotificationToggles();
@@ -744,9 +756,219 @@ function setAuthLine(text: string): void {
 
 /** What GET /api/kiro-settings answers: the requested keys and their values, as one document.
  *  ONE REQUEST FOR EVERY FLAG, because the server reads them all in one `kiro-cli settings list`
- *  subprocess. */
+ *  subprocess. `pinned` names the workspace file that decides a key, for a key one does. */
 interface KiroSettingsPayload {
   settings?: Record<string, string>;
+  pinned?: Record<string, string>;
+  /** Keys whose saved model the account's full model list lacks, so a new chat opens on Kiro's default. */
+  unavailable?: string[];
+}
+
+/** What the Default model row shows: the saved model ("" for Kiro default) and the workspace file
+ *  pinning it ("" when none does). */
+let defaultModelShown = { model: "", pin: "", unavailable: false };
+
+/** Discards a superseded read, as togglesGen does for the switches. */
+let defaultModelGen = 0;
+/** The pick a write in flight carries, painted over every read and catalog repaint until it settles; null when none. */
+let defaultModelPending: string | null = null;
+/** Numbers writes apart from reads, so a reread during a write never strands the write's indicator. */
+let defaultModelWrites = 0;
+
+/** Kiro default, then every model the catalog lists, then the saved model when the catalog does not
+ *  list it, so the row never shows a value it has no option for. */
+function paintDefaultModel(): void {
+  const select = maybeEl<HTMLSelectElement>("default-model");
+  const pin = maybeEl("default-model-pin");
+  if (select === null || pin === null) {
+    return;
+  }
+  const { pin: file } = defaultModelShown;
+  const model = defaultModelPending ?? defaultModelShown.model;
+  const unavailable = defaultModelPending === null && defaultModelShown.unavailable;
+  const models = getCachedModels();
+  const options = [
+    el("option", { value: "" }, "Kiro default"),
+    ...models
+      .filter((m) => !(unavailable && m.model_id === model))
+      .map((m) => el("option", { value: m.model_id }, m.model_name || m.model_id)),
+  ];
+  if (unavailable) {
+    options.push(
+      el("option", { value: model }, `${model} (not offered, so new chats use Kiro default)`),
+    );
+  } else if (model !== "" && !models.some((m) => m.model_id === model)) {
+    options.push(el("option", { value: model }, model));
+  }
+  select.replaceChildren(...options);
+  select.value = model;
+  select.disabled = file !== "";
+  pin.textContent = file === "" ? "" : `Set by this workspace's ${file}. Change it there.`;
+  pin.hidden = file === "";
+}
+
+/** The catalog stamp the shown verdict was asked at, committed when its read succeeds; "" before any. */
+let defaultModelVerdictStamp = "";
+/** Whether a read of the saved default was asked, and whether one succeeded: an asked read that never succeeded
+ *  leaves an empty model unknown, not Kiro default. A page that never showed the row asks nothing. */
+let defaultModelAsked = false;
+let defaultModelRead = false;
+/** The read whose answer judges the verdict next, 0 when none is out. */
+let defaultModelReadOut = 0;
+/** Failed reads at defaultModelFailedStamp: a catalog event at that stamp asks again only below the bound. */
+let defaultModelFailures = 0;
+let defaultModelFailedStamp = "";
+const DEFAULT_MODEL_RETRIES = 3;
+
+/** Whether the shown verdict on the saved default needs the server again. A model the picker lists is judged
+ *  locally: listed means served, so only a not-offered verdict disagrees. A model the picker lacks may be served
+ *  hidden, which only the full list knows: its verdict is asked once per catalog stamp. An unversioned catalog keeps
+ *  the local rule that a non-empty list lacking the model disagrees with an offered verdict. */
+function defaultModelVerdictStale(): boolean {
+  if (defaultModelPending !== null) {
+    return false;
+  }
+  if (!defaultModelRead) {
+    return defaultModelAsked;
+  }
+  const { model, unavailable } = defaultModelShown;
+  if (model === "") {
+    return false;
+  }
+  const models = getCachedModels();
+  const stamp = getCatalogModelsVersion();
+  if (models.some((m) => m.model_id === model)) {
+    return unavailable && (stamp === "" || stamp !== defaultModelVerdictStamp);
+  }
+  if (stamp === "") {
+    return models.length > 0 && !unavailable;
+  }
+  return stamp !== defaultModelVerdictStamp;
+}
+
+/** One read of the saved default: its generation and the catalog stamp it is asked at. */
+interface DefaultModelRead {
+  readonly gen: number;
+  readonly stamp: string;
+}
+
+function beginDefaultModelRead(): DefaultModelRead {
+  const read = { gen: ++defaultModelGen, stamp: getCatalogModelsVersion() };
+  defaultModelReadOut = read.gen;
+  defaultModelAsked = true;
+  return read;
+}
+
+/** Adopt a read's saved default, the workspace's pin and the stamp it was asked at, unless a newer read or write
+ *  superseded it. A failed read keeps the last good paint and counts toward the retry bound at its stamp. */
+function adoptDefaultModel(read: DefaultModelRead, payload: KiroSettingsPayload | null): void {
+  const settles = read.gen === defaultModelReadOut;
+  if (settles) {
+    defaultModelReadOut = 0;
+  }
+  if (read.gen !== defaultModelGen || defaultModelPending !== null) {
+    return;
+  }
+  if (payload === null) {
+    if (defaultModelFailedStamp !== read.stamp) {
+      defaultModelFailedStamp = read.stamp;
+      defaultModelFailures = 0;
+    }
+    defaultModelFailures++;
+    return;
+  }
+  defaultModelShown = {
+    model: payload.settings?.[DEFAULT_MODEL_KEY] ?? "",
+    pin: payload.pinned?.[DEFAULT_MODEL_KEY] ?? "",
+    unavailable: payload.unavailable?.includes(DEFAULT_MODEL_KEY) === true,
+  };
+  defaultModelRead = true;
+  defaultModelVerdictStamp = read.stamp;
+  defaultModelFailures = 0;
+  paintDefaultModel();
+  // A catalog that landed during the read was heard while the verdict was still unknown, so it is judged now.
+  if (getCatalogModelsVersion() !== read.stamp) {
+    judgeDefaultModelVerdict();
+  }
+}
+
+/** Ask the server again when the shown verdict is stale and no read is out, within the retry bound at a stamp whose
+ *  reads failed. */
+function judgeDefaultModelVerdict(): void {
+  if (defaultModelReadOut !== 0 || !defaultModelVerdictStale()) {
+    return;
+  }
+  if (
+    defaultModelFailedStamp === getCatalogModelsVersion() &&
+    defaultModelFailures >= DEFAULT_MODEL_RETRIES
+  ) {
+    return;
+  }
+  loadDefaultModel();
+}
+
+/** Read the saved default and the workspace's pin alone, then repaint the row: after a refused write, and on
+ *  settings_updated or a stream gap, so another tab's change reaches an open page. */
+export function loadDefaultModel(): void {
+  const read = beginDefaultModelRead();
+  void apiGet<KiroSettingsPayload>(`/api/kiro-settings?keys=${DEFAULT_MODEL_KEY}`).then(
+    (payload) => {
+      adoptDefaultModel(read, payload);
+    },
+  );
+}
+
+function initDefaultModelControl(): void {
+  const select = maybeEl<HTMLSelectElement>("default-model");
+  if (select === null) {
+    return;
+  }
+  // A changed catalog can offer or withdraw the saved model, so the server judges it again (loadDefaultModel).
+  onBus(BUS_CATALOG_MODELS, () => {
+    paintDefaultModel();
+    judgeDefaultModelVerdict();
+  });
+  select.addEventListener("change", () => {
+    const model = select.value;
+    showSaving(DEFAULT_MODEL_KEY);
+    const write = ++defaultModelWrites;
+    defaultModelPending = model;
+    // A read already in flight answers from before this write.
+    const genAtWrite = ++defaultModelGen;
+    let reason = "";
+    void setDefaultModel
+      .dispatch(
+        { model },
+        {
+          silent: true,
+          onError: (err) => {
+            reason = err.message;
+          },
+        },
+      )
+      .then((r) => {
+        if (write !== defaultModelWrites) {
+          return;
+        }
+        defaultModelPending = null;
+        // A read started during the write (settings_updated) was dropped or answers from either side of it, so
+        // none is adopted and one sent now is the authority: another tab may have saved after this write.
+        const readDuringWrite = defaultModelGen !== genAtWrite;
+        defaultModelGen++;
+        if (r === null) {
+          showError(DEFAULT_MODEL_KEY, reason);
+          // A refusal leaves kiro-cli's value, and a workspace pin found meanwhile disables the row.
+          loadDefaultModel();
+          return;
+        }
+        defaultModelShown = { model, pin: "", unavailable: false };
+        paintDefaultModel();
+        showSaved(DEFAULT_MODEL_KEY);
+        if (readDuringWrite) {
+          loadDefaultModel();
+        }
+      });
+  });
 }
 
 // experimentalFlags is the kiro-cli flags the UI exposes; a row here creates the toggle and its
@@ -782,23 +1004,33 @@ let togglesGen = 0;
  *  settings` spawn. */
 let togglesAC: AbortController | null = null;
 
+/** The switches a successful read has painted, which a failed read leaves alone. */
+const togglesRead = new WeakSet<HTMLInputElement>();
+
 export function initExperimentalToggles(): void {
   const inputs = experimentalFlags.map((flag) => maybeEl<HTMLInputElement>(flag.inputID));
-  const wanted = experimentalFlags.map((flag) => flag.key).join(",");
+  // The Default model row rides the same read.
+  const wanted = [...experimentalFlags.map((flag) => flag.key), DEFAULT_MODEL_KEY].join(",");
   const gen = ++togglesGen;
+  const modelRead = beginDefaultModelRead();
   togglesAC?.abort();
   togglesAC = new AbortController();
   const { signal } = togglesAC;
   void apiGet<KiroSettingsPayload>(`/api/kiro-settings?keys=${encodeURIComponent(wanted)}`).then(
     (payload) => {
+      adoptDefaultModel(modelRead, payload);
       if (gen !== togglesGen) {
         return;
       }
       const values = payload?.settings ?? {};
       for (let i = 0; i < experimentalFlags.length; i++) {
         const input = inputs[i] ?? null;
-        if (input === null) {
+        // A failed read keeps a value an earlier read painted: its default would present a guess as saved.
+        if (input === null || (payload === null && togglesRead.has(input))) {
           continue;
+        }
+        if (payload !== null) {
+          togglesRead.add(input);
         }
         // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
         const flag = experimentalFlags[i]!;

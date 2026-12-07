@@ -165,6 +165,7 @@ const (
 	// EventRunRev is a run read's new revision (RunRevPayload).
 	EventRunRev          EventType = "run_rev"
 	EventForgesChanged   EventType = "forges_changed"
+	EventSSHHostsChanged EventType = "ssh_hosts_changed"
 	EventGovernanceState EventType = "governance_state"
 	EventHooksChanged    EventType = "hooks_changed"
 	// EventSlashCommandsChanged and EventSteeringIssuesChanged are empty refetch
@@ -267,6 +268,9 @@ const (
 	EventEntryAppended EventType = "entry_appended"
 	EventToolProgress  EventType = "tool_progress"
 	EventTurnClosed    EventType = "turn_closed"
+	// EventTurnIdle is published after a chat's turn registry leaves its last open turn or admission, a reservation
+	// released with no turn included, so a client's liveness statement follows what the page GET's live then says.
+	EventTurnIdle EventType = "turn_idle"
 )
 
 const labelRunning = "Running"

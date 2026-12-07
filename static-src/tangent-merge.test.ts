@@ -61,7 +61,7 @@ function seed(active: string): void {
       model: "",
       acp_session_id: "",
       current_mode_id: "",
-      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
+      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
       turns: new Map(),
       turn_order: [],
       turn_count: 1,

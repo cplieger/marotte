@@ -6,6 +6,7 @@ import {
   entryAt,
   entryRenders,
   hostsRunCard,
+  isHookRefused,
   turnFolds,
   runResults,
   sliceTurn,
@@ -13,16 +14,15 @@ import {
   type EntryRange,
   type RunResults,
 } from "./block-window.js";
-import { toolResultID } from "./entry-ids.js";
 import {
-  callRefused,
   hookCallSeat,
   hookQuiet,
   hookStatusShown,
   isToolTriggerHook,
+  settledHookFacts,
 } from "./hook-fold.js";
 import { isInternalToolTitle, isSubagentInvocation } from "./tool-schema.js";
-import type { Entry, EntryToolCall, EntryToolResult } from "./types.js";
+import type { Entry, EntryToolCall } from "./types.js";
 import { payloadOf, type Turn } from "./turns.js";
 // Type-only, so this costs no import edge at runtime: `tierNow` below reads the
 // attribute rather than calling `pointer-tier.ts`, and this is only the vocabulary.
@@ -143,7 +143,9 @@ function callEstimate(
   if (runCardHost(e, results)) {
     return est.runCard;
   }
-  return (call.agent_subtask_id ?? "") === "" ? est.toolCard : est.subagentCard;
+  return (call.agent_subtask_id ?? "") === "" || isHookRefused(e, results)
+    ? est.toolCard
+    : est.subagentCard;
 }
 
 /** What one entry mounts as, in pixels, for an entry this view draws. A `text` entry is
@@ -273,7 +275,7 @@ export function spacerOrdinalAt(
 /** Whether `e` mounts its workflow run's card: an unstamped call naming the run, and its owner (`hostsRunCard`). */
 function runCardHost(e: Entry, results: RunResults): boolean {
   const runID = effectiveRunID(e, results);
-  return runID !== "" && hostsRunCard(runID, e.id);
+  return runID !== "" && !isHookRefused(e, results) && hostsRunCard(runID, e.id);
 }
 
 /** How a drawn entry takes part in a tool group: a member, nothing, a box that ends the run, or another break. */
@@ -302,6 +304,7 @@ function repeatedInvocations(
   t: Turn,
   lane: string,
   folds: ReturnType<typeof turnFolds>,
+  results: RunResults,
 ): Set<number> {
   const opened = new Set<string>();
   const out = new Set<number>();
@@ -312,6 +315,7 @@ function repeatedInvocations(
       call === undefined ||
       subtask === "" ||
       !isSubagentInvocation(call) ||
+      isHookRefused(e, results) ||
       !entryRenders(e, lane, folds)
     ) {
       continue;
@@ -325,21 +329,11 @@ function repeatedInvocations(
   return out;
 }
 
-/** Whether a drawn call opens a box of its own: its workflow run's card, or a delegate's. */
+/** Whether a drawn call opens a box of its own: its workflow run's card, or a delegate's no hook refused. */
 function opensBox(e: Entry, call: EntryToolCall, results: RunResults): boolean {
   return (call.agent_subtask_id ?? "") === ""
     ? runCardHost(e, results)
-    : isSubagentInvocation(call);
-}
-
-/** `callRefused` with the result merged over the call as `store.ts` `settledToolCall` merges them. */
-function refusedCall(call: EntryToolCall, result: EntryToolResult | undefined): boolean {
-  return callRefused({
-    status: result?.status ?? call.status,
-    denial: result?.denial ?? call.denial,
-    declined: result?.declined === true || call.declined === true,
-    interaction: result?.interaction,
-  });
+    : isSubagentInvocation(call) && !isHookRefused(e, results);
 }
 
 /** The tool run holding member `seq`, its members in order over the turn's `span`, and the box owning it. A box owns
@@ -417,7 +411,7 @@ function* spacerBoxes(
   const per = entryHeights.get(t.id);
   const rows = rowHeights.get(t.id);
   const groups = groupHeights.get(t.id);
-  const repeats = repeatedInvocations(t, lane, folds);
+  const repeats = repeatedInvocations(t, lane, folds, results);
   const roleAt = (at: number): GroupRole => {
     const e = entryAt(t, at);
     return e === undefined || !entryRenders(e, lane, folds)
@@ -442,49 +436,20 @@ function* spacerBoxes(
     const r = roleAt(seq);
     laneWork = r === "box" || (r === "member" && hookAt(seq) === undefined);
   }
-  let settled: Map<string, EntryToolResult> | undefined;
-  const refusedAt = (m: number): boolean => {
-    const e = entryAt(t, m);
-    const call = e === undefined ? undefined : payloadOf(e, "tool_call");
-    if (e === undefined || call === undefined) {
-      return false;
-    }
-    settled ??= new Map(
-      t.body.flatMap((r) => {
-        const result = payloadOf(r, "tool_result");
-        return result === undefined ? [] : [[r.id, result] as const];
-      }),
-    );
-    return refusedCall(call, settled.get(toolResultID(e.id)));
-  };
-  // An unmeasured hook member is priced by the fate `hook-fold.ts` `hookFate` gives it. A row when it failed or
-  // printed; when its run's tool box was refused and it is a tool-trigger hook, or an untriggered one while status
-  // shows; when its run belongs to a refused box (`toolRun`); or, while status shows, when its run has no tool box
-  // and belongs to no box and it is a tool-trigger hook or its lane holds no tool box to fold into. Otherwise it
-  // folds into a badge or hides, and costs nothing.
-  const priceMember = (
-    m: number,
-    runWork: boolean,
-    refused: boolean,
-    box: number | undefined,
-  ): number => {
+  // An unmeasured hook member is priced by the fate `hook-fold.ts` `hookFate` gives it: a row when it failed or
+  // printed, or, while status shows, when its run has no tool box and belongs to no box and it is a tool-trigger hook
+  // or its lane holds no tool box to fold into. Otherwise it folds into a badge or hides, and costs nothing.
+  const priceMember = (m: number, runWork: boolean, box: number | undefined): number => {
     const known = per?.get(m);
     const call = hookAt(m);
     if (known !== undefined || call === undefined) {
       return known ?? est.toolCard;
     }
     const result = folds.hookResults.get(entryAt(t, m)?.id ?? "");
-    const quiet = hookQuiet({
-      status: result?.status ?? call.status,
-      output: result?.output ?? call.output,
-    });
+    const quiet = hookQuiet(settledHookFacts(call, result));
     const shown = hookStatusShown();
     const row =
-      !quiet ||
-      (refused && (isToolTriggerHook(call) || (shown && call.hook_trigger === undefined))) ||
-      (box === undefined
-        ? shown && !runWork && (isToolTriggerHook(call) || !laneWork)
-        : refusedAt(box));
+      !quiet || (box === undefined && shown && !runWork && (isToolTriggerHook(call) || !laneWork));
     return row ? est.toolCard : 0;
   };
   const mounted = range.to > range.from;
@@ -510,8 +475,7 @@ function* spacerBoxes(
       runTo = last + 1;
       const inside = members.filter((m) => m >= stood.from && m < stood.to);
       const work = members.filter((m) => hookAt(m) === undefined);
-      const refused = work.some(refusedAt);
-      const px = new Map(members.map((m) => [m, priceMember(m, work.length > 0, refused, box)]));
+      const px = new Map(members.map((m) => [m, priceMember(m, work.length > 0, box)]));
       const member = (m: number): number => px.get(m) ?? 0;
       // Only non-hook cards form a group; hook rows alone form one only in a lane with none (`tool-group.ts`
       // `paintGroup`).

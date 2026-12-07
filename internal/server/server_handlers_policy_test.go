@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 type fakePolicy struct {
@@ -91,7 +92,7 @@ func TestPolicyViewStampsEditable(t *testing.T) {
 func TestPolicyViewStampsEditableOnTheFileFallback(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	up, _ := policyfile.PathFor(policyfile.ScopeUser, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: work})
 	if err := savePolicy(t.Context(), up, &policyfile.File{
 		Rules: []policyfile.Rule{{Capability: "shell", Effect: "deny"}, {Capability: "all", Effect: "prompt"}},
@@ -123,7 +124,7 @@ func TestPolicyViewCarriesLoadErrors(t *testing.T) {
 		"fallback":       {listErr: context.DeadlineExceeded},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			testhome.SetVar(t, "HOME", t.TempDir())
 			_, raw := getPolicyView(t, &Server{policy: f, workDir: t.TempDir()})
 			if got := string(raw["load_errors"]); got != "[]" {
 				t.Errorf("load_errors = %s, want []", got)
@@ -148,7 +149,7 @@ func savePolicy(ctx context.Context, path string, f *policyfile.File) error {
 func postRules(t *testing.T, s *Server, body policyRuleBody) *httptest.ResponseRecorder {
 	t.Helper()
 	b, _ := json.Marshal(body)
-	req := httptest.NewRequest(http.MethodPost, "/api/permissions/rules", bytes.NewReader(b))
+	req := fromPage(httptest.NewRequest(http.MethodPost, "/api/permissions/rules", bytes.NewReader(b)))
 	rec := httptest.NewRecorder()
 	s.handlePolicyRules(rec, req)
 	return rec
@@ -199,7 +200,7 @@ func TestPolicyView_ReportsWhetherTheProfileIsSaved(t *testing.T) {
 func TestPolicyViewFileFallback(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	up, _ := policyfile.PathFor(policyfile.ScopeUser, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: work})
 	if err := savePolicy(t.Context(), up, &policyfile.File{
 		Rules: []policyfile.Rule{{Capability: "shell", Effect: "deny", Match: []string{"sudo *"}}},
@@ -225,7 +226,7 @@ func TestPolicyViewFileFallback(t *testing.T) {
 func TestPolicyRuleAddDefaultsToAsk(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	s := &Server{workDir: work}
 	// No effect → defaults to ask, never allow.
 	rec := postRules(t, s, policyRuleBody{Op: "add", Scope: "workspace", Capability: "fs_write", Match: []string{"src/**"}})
@@ -245,7 +246,7 @@ func TestPolicyRuleAddDefaultsToAsk(t *testing.T) {
 func TestPolicyRuleAddExplicitAllow(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	s := &Server{workDir: work}
 	rec := postRules(t, s, policyRuleBody{Op: "add", Scope: "user", Capability: "web_fetch", Effect: "allow"})
 	if rec.Code != http.StatusOK {
@@ -272,7 +273,7 @@ func TestPolicyRuleInvalidScopeRejected(t *testing.T) {
 func TestPolicyRuleUnrecognisedCapabilityRoundTrips(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	s := &Server{workDir: work}
 
 	// "hooks" is the real case: an upstream security report asked for it.
@@ -302,7 +303,7 @@ func TestPolicyRuleMalformedCapabilityRejected(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
-			t.Setenv("HOME", home)
+			testhome.SetVar(t, "HOME", home)
 			s := &Server{workDir: t.TempDir()}
 			rec := postRules(t, s, policyRuleBody{
 				Op: "add", Scope: "user", Capability: capability, Effect: "ask",
@@ -366,7 +367,7 @@ func TestPickerCapabilities_NoRulesIsTheSuggestedSet(t *testing.T) {
 func TestPolicyRuleRemoveDenyRequiresConfirm(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	wp, _ := policyfile.PathFor(policyfile.ScopeWorkspace, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: work})
 	if err := savePolicy(t.Context(), wp, &policyfile.File{
 		Rules: []policyfile.Rule{{Capability: "shell", Effect: "deny", Match: []string{"rm -rf *"}}},
@@ -401,7 +402,7 @@ func TestPolicyRuleUpdate_EvaluateRanks(t *testing.T) {
 		t.Helper()
 		home := t.TempDir()
 		work := t.TempDir()
-		t.Setenv("HOME", home)
+		testhome.SetVar(t, "HOME", home)
 		wp, _ = policyfile.PathFor(policyfile.ScopeWorkspace, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: work})
 		if err := savePolicy(t.Context(), wp, &policyfile.File{
 			Rules: []policyfile.Rule{{Capability: "shell", Effect: effect, Match: []string{"make *"}}},
@@ -451,7 +452,7 @@ func TestPolicyRuleUpdate_EvaluateRanks(t *testing.T) {
 
 func TestPolicyRuleUnknownOp(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	s := &Server{workDir: t.TempDir()}
 	rec := postRules(t, s, policyRuleBody{Op: "frobnicate", Scope: "user", Capability: "shell", Effect: "ask"})
 	if rec.Code != http.StatusBadRequest {
@@ -497,7 +498,7 @@ func TestPolicyRuleUpdate(t *testing.T) {
 		t.Helper()
 		home := t.TempDir()
 		work := t.TempDir()
-		t.Setenv("HOME", home)
+		testhome.SetVar(t, "HOME", home)
 		wp, _ = policyfile.PathFor(policyfile.ScopeWorkspace, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: work})
 		if err := savePolicy(t.Context(), wp, &policyfile.File{
 			Rules: []policyfile.Rule{
@@ -613,7 +614,7 @@ func TestPolicyExplainShellRequiresResource(t *testing.T) {
 func TestPolicyRuleUpdate_UnchangedEffectNeedsNoConfirm(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	wp, _ := policyfile.PathFor(policyfile.ScopeWorkspace, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: work})
 	if err := savePolicy(t.Context(), wp, &policyfile.File{
 		Rules: []policyfile.Rule{{Capability: "shell", Effect: "ask", Match: []string{"rm *"}}},
@@ -636,7 +637,7 @@ func TestPolicyRuleUpdate_UnchangedEffectNeedsNoConfirm(t *testing.T) {
 func TestPolicyRulesFromFiles_ScopeSelectsItsOwnFile(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	up, _ := policyfile.PathFor(policyfile.ScopeUser, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: work})
 	wp, _ := policyfile.PathFor(policyfile.ScopeWorkspace, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: work})
 	if err := savePolicy(t.Context(), up, &policyfile.File{

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -60,17 +62,34 @@ func TestParseKnowledgeResult(t *testing.T) {
 	})
 }
 
+// TestResolveKnowledgePath pins that an added base's path resolves as a /context path does (workspacePath).
 func TestResolveKnowledgePath(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub() // workDir = /tmp/work
-	if got := h.config.resolveKnowledgePath("docs"); got != "/tmp/work/docs" {
-		t.Errorf("relative resolve = %q, want /tmp/work/docs", got)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := h.config.resolveKnowledgePath("a/../b"); got != "/tmp/work/b" {
-		t.Errorf("relative clean = %q, want /tmp/work/b", got)
-	}
-	if got := h.config.resolveKnowledgePath("/abs/path"); got != "/abs/path" {
-		t.Errorf("absolute passthrough = %q, want /abs/path", got)
+	for _, tc := range []struct{ name, typed, want string }{
+		{"relative", "docs", "/tmp/work/docs"},
+		{"relative cleaned", "a/../b", "/tmp/work/b"},
+		{"absolute", "/abs/path", "/abs/path"},
+		{"home", "~/docs", filepath.Join(home, "docs")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, _, br := newTestHub() // workDir = /tmp/work
+			t.Cleanup(func() { shutdownHub(t, h) })
+			seedKnowledge(br, `{"success":true,"message":"Indexing 'kb' in background"}`)
+
+			body, _ := json.Marshal(knowledgeAddReq{Path: tc.typed, Name: "kb"})
+			rec := postJSON(h.config.handleKnowledgeAdd, "/api/knowledge", string(body))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("code = %d, want 200 (%s)", rec.Code, rec.Body.String())
+			}
+			if got := br.paramsFor(methodKiroKnowledge)["path"]; got != tc.want {
+				t.Errorf("path = %v, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

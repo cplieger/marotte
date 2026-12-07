@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The chat every attached launch here names, recorded on chatSession.
@@ -185,7 +186,7 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 		{
 			name: "a chat removed during its door", chatID: "c1", status: http.StatusNotFound, code: marotte.RunLaunchChatNotFound,
 			arrange: func(_ *Runtime, cs *testChatStore, br *fakeBridge) {
-				br.onStart = func() { _, _ = cs.Delete(context.Background(), attachChat) }
+				br.onStart = func() { _, _ = testsupport.DeleteCurrent(context.Background(), cs, attachChat) }
 			},
 		},
 		{

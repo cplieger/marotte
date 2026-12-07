@@ -420,10 +420,13 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         route: { kind: "web", path },
         owns: subject.owns,
         ...parentOf(subject),
-        refresh: () => {
+        // The chunk can land after a switch away; an aborted activation shows nothing.
+        refresh: (signal) => {
           lazily(
             import("./web-view.js").then(({ showWebTab }) => {
-              showWebTab(path);
+              if (!signal.aborted) {
+                showWebTab(path);
+              }
             }),
           );
           return SHOWN;

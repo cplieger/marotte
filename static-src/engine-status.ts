@@ -7,7 +7,7 @@ import { GLOBAL_BANNER, clearBannerCodes, showBanner } from "./banner-stack.js";
 import { confirm } from "./confirm.js";
 import { restartEngine } from "./actions/settings.js";
 import { decodeEngineStatus } from "./wire/decoders.gen.js";
-import type { EngineBusy, EngineStatus } from "./wire/types.gen.js";
+import type { EngineBusy, EngineExit, EngineStatus } from "./wire/types.gen.js";
 import { maybeEl } from "./dom.js";
 import { BUS_ENGINE_READY, emitBus } from "./bus.js";
 
@@ -17,6 +17,7 @@ const engineStatus = signal<EngineStatus | null>(null);
 /** The reasons that name no Settings row (internal/marotte EngineReason*). */
 const REASON_KIRO_CLI_VERSION = "kiro_cli_version";
 const REASON_ACCOUNT_SWITCH = "account_switch";
+const REASON_SIGN_OUT = "sign_out";
 
 interface EngineRow {
   readonly label: string;
@@ -63,7 +64,8 @@ const ENGINE_ROWS: ReadonlyMap<string, EngineRow> = new Map([
   ],
 ]);
 
-/** The Settings row a restart reason names, or null for a reason with no row (a kiro-cli version, an account). */
+/** The Settings row a restart reason names, or null for a reason with no row (a kiro-cli version, an account, a
+ *  sign-out). */
 export function reasonRow(reason: string): EngineRow | null {
   return ENGINE_ROWS.get(reason) ?? null;
 }
@@ -74,11 +76,12 @@ const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
 export function restartPendingText(reasons: readonly string[], configUnreadable = false): string {
   const version = reasons.includes(REASON_KIRO_CLI_VERSION);
   const account = reasons.includes(REASON_ACCOUNT_SWITCH);
+  const signOut = reasons.includes(REASON_SIGN_OUT);
   const settings = reasons.filter(
-    (r) => r !== REASON_KIRO_CLI_VERSION && r !== REASON_ACCOUNT_SWITCH,
+    (r) => r !== REASON_KIRO_CLI_VERSION && r !== REASON_ACCOUNT_SWITCH && r !== REASON_SIGN_OUT,
   );
   const sentences: string[] = [];
-  if (settings.length > 0 || (!version && !account)) {
+  if (settings.length > 0 || (!version && !account && !signOut)) {
     const labels = settings.map((r) => reasonRow(r)?.label);
     sentences.push(
       labels.length > 0 && labels.every((l) => l !== undefined)
@@ -91,6 +94,11 @@ export function restartPendingText(reasons: readonly string[], configUnreadable 
   }
   if (account) {
     sentences.push("The new Kiro account applies after the agent engine restarts.");
+  }
+  if (signOut) {
+    sentences.push(
+      "The sign-out applies after the agent engine restarts: until then a reply that is running can still use the account.",
+    );
   }
   sentences.push(
     configUnreadable
@@ -164,6 +172,51 @@ const PENDING_CODE = "engine_restart_pending";
 const RESTARTING_CODE = "engine_restarting";
 const DOWN_CODE = "engine_down";
 const RESTARTING_TEXT = "The agent engine is restarting.";
+const UNAVAILABLE_TEXT =
+  "kiro-cli is not installed or could not be found, so the agent engine cannot start. /healthz says why.";
+
+/** The sentence for each cause internal/marotte EngineExit.Cause names that the user can remedy. */
+const CAUSE_TEXT: ReadonlyMap<string, string> = new Map([
+  [
+    "no_space",
+    "A disk the agent engine writes to is full (no space left on device). Free space, then choose Restart now in Settings.",
+  ],
+  [
+    "task_limit",
+    "The container refused the agent engine a new process or thread, usually a pids limit. Raise or remove the limit, then choose Restart now in Settings.",
+  ],
+  [
+    "js_heap_oom",
+    "The agent engine ran out of JavaScript memory. Raise Agent engine memory limit in Settings.",
+  ],
+]);
+
+/** `exit_code=N` or `signal=NAME` as the banner words it, or null for a status it does not know. */
+function exitWords(exit: string | undefined): string | null {
+  const [kind, value] = (exit ?? "").split("=", 2);
+  if (value === undefined || value === "") {
+    return null;
+  }
+  if (kind === "exit_code") {
+    return `exit code ${value}`;
+  }
+  return kind === "signal" ? `signal ${value}` : null;
+}
+
+/** The down banner's sentence for the engine's last end, worded from its cause and exit status alone. A failed
+ *  start names its exit status, then the known cause's remedy. */
+function downText(lastExit: EngineExit | undefined): string {
+  const cause = CAUSE_TEXT.get(lastExit?.cause ?? "");
+  if (lastExit?.reason !== "initialize_failed") {
+    return cause ?? RESTARTING_TEXT;
+  }
+  const exit = exitWords(lastExit.exit);
+  const status = exit === null ? "" : ` (${exit})`;
+  const stalled =
+    lastExit.cause === "relay_write_timeout" ? " kiro-cli timed out writing to it." : "";
+  const remedy = cause === undefined ? "" : ` ${cause}`;
+  return `The agent engine could not start${status}.${stalled}${remedy}`;
+}
 
 /** Ask what a restart interrupts, confirm it, then request it. The fresh read matters: busy is broadcast only while
  *  a restart is pending, so the last event may be stale. */
@@ -193,13 +246,11 @@ function paintBanner(s: EngineStatus | null): void {
       PENDING_CODE,
       code === DOWN_CODE ? RESTARTING_CODE : DOWN_CODE,
     ]);
-    showBanner(
-      GLOBAL_BANNER,
-      code,
-      RESTARTING_TEXT,
-      code === DOWN_CODE ? "warning" : "info",
-      false,
-    );
+    let text = RESTARTING_TEXT;
+    if (code === DOWN_CODE) {
+      text = s.unavailable ? UNAVAILABLE_TEXT : downText(s.last_exit);
+    }
+    showBanner(GLOBAL_BANNER, code, text, code === DOWN_CODE ? "warning" : "info", false);
     return;
   }
   // A start after a failure is still the restart the banner names: clearing it here blinks it on

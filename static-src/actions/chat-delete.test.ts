@@ -43,12 +43,11 @@ function makeSession(id: string): Session {
     acp_session_id: "",
     current_mode_id: "",
     supervised_mode: false,
-    usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
+    usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
     turns: new Map(),
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }
@@ -63,15 +62,18 @@ beforeEach(() => {
   setPainted("");
 });
 
+/** The record and kind the press read: a conversation's. */
+const guard = { record: "r-c1", bot: false };
+
 describe("chat.delete", () => {
   it("sends the impact the confirm named as its payload", async () => {
     mockSend.mockResolvedValue({ ok: true, status: 200 });
-    const outcome = await deleteChat.dispatch({ id: "c1", impact: named }).outcome;
+    const outcome = await deleteChat.dispatch({ id: "c1", impact: named, guard }).outcome;
     expect(outcome.status).toBe("success");
     expect(mockSend.mock.calls[0]?.[0]).toEqual({
       type: "delete_chat",
       chat_id: "c1",
-      payload: { impact: named },
+      payload: { impact: named, record: guard.record, bot: false },
     });
     expect(get("c1")).toBeUndefined();
   });
@@ -87,7 +89,7 @@ describe("chat.delete", () => {
       reason: "close_impact_changed",
       body: { error: "x", reason: "close_impact_changed", impact: server },
     });
-    const outcome = await deleteChat.dispatch({ id: "c1", impact: named }).outcome;
+    const outcome = await deleteChat.dispatch({ id: "c1", impact: named, guard }).outcome;
     expect(outcome).toMatchObject({
       status: "error",
       error: { code: "close_impact_changed", status: 409 },
@@ -104,7 +106,7 @@ describe("chat.delete", () => {
       error: "no such chat",
       reason: "chat_not_found",
     });
-    const outcome = await deleteChat.dispatch({ id: "c1", impact: named }).outcome;
+    const outcome = await deleteChat.dispatch({ id: "c1", impact: named, guard }).outcome;
     expect(outcome).toMatchObject({
       status: "error",
       error: { code: "chat_not_found", status: 404 },
@@ -117,7 +119,7 @@ describe("chat.delete", () => {
     setActive("x");
     setPainted("x");
     mockSend.mockResolvedValue({ ok: false, status: 500, error: "nope" });
-    const outcome = await deleteChat.dispatch({ id: "x", impact: named }).outcome;
+    const outcome = await deleteChat.dispatch({ id: "x", impact: named, guard }).outcome;
     expect(outcome.status).toBe("error");
     expect(get("x")).toBeDefined();
     expect(getActiveId(), "the refused delete left the reader acting for another chat").toBe("x");
@@ -126,7 +128,7 @@ describe("chat.delete", () => {
 
   it("a refused delete of a chat the reader was not on selects nothing", async () => {
     mockSend.mockResolvedValue({ ok: false, status: 500, error: "nope" });
-    const outcome = await deleteChat.dispatch({ id: "c1", impact: named }).outcome;
+    const outcome = await deleteChat.dispatch({ id: "c1", impact: named, guard }).outcome;
     expect(outcome.status).toBe("error");
     expect(get("c1")).toBeDefined();
     expect(getActiveId(), "the rollback moved the reader onto the chat it restored").toBe("");
@@ -137,7 +139,7 @@ describe("chat.delete", () => {
     setActive("x");
     const refusal = Promise.withResolvers<{ ok: false; status: number; error: string }>();
     mockSend.mockReturnValue(refusal.promise);
-    const pending = deleteChat.dispatch({ id: "x", impact: named }).outcome;
+    const pending = deleteChat.dispatch({ id: "x", impact: named, guard }).outcome;
     await vi.waitFor(() => {
       expect(mockSend).toHaveBeenCalled();
     });

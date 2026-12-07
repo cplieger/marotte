@@ -133,7 +133,7 @@ RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 
 # static-src/node_modules/@cplieger/<lib>/ for tsc and cmd/bundle to resolve.
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=@cplieger/reactive
-ARG CPLIEGER_REACTIVE_VERSION=2.5.0-dev.2
+ARG CPLIEGER_REACTIVE_VERSION=2.5.0-dev.3
 RUN mkdir -p static-src/node_modules/@cplieger/reactive && \
     curl -fsSL "https://registry.npmjs.org/@cplieger/reactive/-/reactive-${CPLIEGER_REACTIVE_VERSION}.tgz" \
       | tar -xz -C static-src/node_modules/@cplieger/reactive --strip-components=1
@@ -142,19 +142,19 @@ RUN mkdir -p static-src/node_modules/@cplieger/reactive && \
 # fonts and icons the stylesheet names, with their notices, into static/vendor/ui/.
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=@cplieger/ui
-ARG CPLIEGER_UI_VERSION=1.3.0-dev.66
+ARG CPLIEGER_UI_VERSION=1.3.0-dev.70
 RUN mkdir -p static-src/node_modules/@cplieger/ui && \
     curl -fsSL "https://registry.npmjs.org/@cplieger/ui/-/ui-${CPLIEGER_UI_VERSION}.tgz" \
       | tar -xz -C static-src/node_modules/@cplieger/ui --strip-components=1
 
 # renovate: datasource=npm depName=@cplieger/web-terminal-engine
-ARG CPLIEGER_WEB_TERMINAL_ENGINE_VERSION=6.6.0-dev.15
+ARG CPLIEGER_WEB_TERMINAL_ENGINE_VERSION=6.6.0-dev.19
 RUN mkdir -p static-src/node_modules/@cplieger/web-terminal-engine && \
     curl -fsSL "https://registry.npmjs.org/@cplieger/web-terminal-engine/-/web-terminal-engine-${CPLIEGER_WEB_TERMINAL_ENGINE_VERSION}.tgz" \
       | tar -xz -C static-src/node_modules/@cplieger/web-terminal-engine --strip-components=1
 
 # renovate: datasource=npm depName=@cplieger/web-terminal-ui
-ARG CPLIEGER_WEB_TERMINAL_UI_VERSION=9.1.0-dev.5
+ARG CPLIEGER_WEB_TERMINAL_UI_VERSION=9.1.0-dev.6
 RUN mkdir -p static-src/node_modules/@cplieger/web-terminal-ui && \
     curl -fsSL "https://registry.npmjs.org/@cplieger/web-terminal-ui/-/web-terminal-ui-${CPLIEGER_WEB_TERMINAL_UI_VERSION}.tgz" \
       | tar -xz -C static-src/node_modules/@cplieger/web-terminal-ui --strip-components=1
@@ -313,6 +313,7 @@ RUN echo "OS package refresh: ${PKG_REFRESH}" \
     git \
     jq \
     libatomic1 \
+    libnss-wrapper \
     openssh-client \
     tini \
     unzip \
@@ -351,9 +352,16 @@ RUN mkdir -p /config/home/.kiro && chmod 777 /config/home /config/home/.kiro
 # keep uploads across recreates.
 RUN mkdir -p /uploads && chmod 1777 /uploads
 
-# OpenSSH resolves "~" via getpwuid, not $HOME, so root's home must be the
-# persisted /config/home or every recreate wipes known_hosts.
-RUN sed -i 's|^root:x:0:0:root:/root:|root:x:0:0:root:/config/home:|' /etc/passwd
+# OpenSSH resolves "~" via getpwuid, not $HOME, and exits 255 for a uid with no row, so root and
+# compose's default uid 1000 get the persisted home. /etc/passwd stays root-owned 0644: a writable
+# one would let the runtime uid give root a password for the setuid su. Any other uid or home is
+# mapped at boot by identity.sh through nss_wrapper.
+RUN sed -i 's|^root:x:0:0:root:/root:|root:x:0:0:root:/config/home:|' /etc/passwd \
+    && printf 'marotte:x:1000:1000:marotte:/config/home:/bin/bash\n' >>/etc/passwd \
+    && printf 'marotte:x:1000:\n' >>/etc/group \
+    && mkdir -p /opt/marotte \
+    && ln -s "$(find /usr/lib -name libnss_wrapper.so -print -quit)" /opt/marotte/libnss_wrapper.so \
+    && test -e /opt/marotte/libnss_wrapper.so
 
 COPY --from=builder /app /app
 COPY --from=builder /out/usr/share/licenses /usr/share/licenses
@@ -367,6 +375,8 @@ RUN ln -s /app/marotte /usr/bin/xclip
 
 # /opt is hidden from the file browser (internal/filebrowse/paths.go).
 COPY --chmod=755 entrypoint.sh /opt/marotte/entrypoint.sh
+COPY --chmod=644 identity.sh /opt/marotte/identity.sh
+COPY --chmod=755 marotte-env /usr/local/bin/marotte-env
 COPY login-path.sh /etc/profile.d/10-marotte-path.sh
 COPY --from=builder /tmp/tool-catalog.json /opt/marotte/tool-catalog.json
 COPY bundled-tools.json /opt/marotte/bundled-tools.json

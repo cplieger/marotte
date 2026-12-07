@@ -51,7 +51,7 @@ if ! load_boot_paths /app/marotte; then
 fi
 
 # kiro-cli pins, tracked by Renovate against
-# https://desktop-release.q.us-east-1.amazonaws.com/index.json. The server installs
+# https://prod.download.cli.kiro.dev/stable/index.json. The server installs
 # from them (internal/composition/kirocli.go) and enforces both per-arch sha256s.
 # Keep them bare double-quoted literals under their `# renovate:` anchors: the
 # shared custom datasource matches exactly this shape (tests/shell/pins_export_test.sh).
@@ -110,6 +110,10 @@ refuse_held_roots() {
 }
 
 refuse_held_roots KIRO_CONFIG_DIR "$CONFIG_DIR" KIRO_HOME "$KIRO_HOME" ${TOOLS:+MAROTTE_TOOLS_DIR "$TOOLS"} || exit 1
+
+# ssh and ssh-keygen read the passwd home of this uid, which must be $HOME (identity.sh).
+# shellcheck source=identity.sh
+. /opt/marotte/identity.sh && ensure_identity
 
 # One-time migration from the legacy KIRO_HOME (/config/kiro) to the current one;
 # only the settings and custom steering doc carry over.

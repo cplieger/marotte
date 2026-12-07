@@ -355,10 +355,13 @@ func TestPromptFailureReason_NamesAThrottle(t *testing.T) {
 	if !strings.Contains(got, kasMsg) {
 		t.Errorf("reason %q dropped KAS's own user-facing message", got)
 	}
-	for _, want := range []string{"already retried", "switch to another model", "req-9"} {
+	for _, want := range []string{"already retried", "req-9"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason %q does not mention %q", got, want)
 		}
+	}
+	if strings.Contains(got, "another model") {
+		t.Errorf("reason %q blames the model for the user's own rate limit", got)
 	}
 
 	other := rpcErr(t, kasServerError, "The request was invalid.", rpcerr.Mapped{

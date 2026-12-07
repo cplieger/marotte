@@ -17,10 +17,10 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 )
 
-// throttleCode is the pauseDetail.code KAS stamps on a model throttle (ClientThrottleError).
+// throttleCode is the pauseDetail.code KAS stamps on a per-user rate-limit throttle (ClientThrottleError).
 const throttleCode = "ClientThrottleError"
 
-// throttleRig is an agent-launched run KAS keeps pausing on a model throttle, with the pause and resume verbs
+// throttleRig is an agent-launched run KAS keeps pausing on a throttle, with the pause and resume verbs
 // marotte writes of it recorded.
 type throttleRig struct {
 	h      *Runtime
@@ -81,7 +81,7 @@ func newThrottleRig(t *testing.T, leases *runlease.Store, opts ...Option) *throt
 	return g
 }
 
-// throttled is KAS pausing the run on a model throttle: the run reads paused and the paused frame reaches the heal.
+// throttled is KAS pausing the run on a throttle: the run reads paused and the paused frame reaches the heal.
 func (g *throttleRig) throttled(t *testing.T) {
 	t.Helper()
 	g.br.setCallResult(methodKiroWorkflowInspect, inspectPausedWithDetail(t, gateRunID, modelServiceReason,

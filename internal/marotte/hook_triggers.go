@@ -33,18 +33,6 @@ const (
 	HookMatcherSubjectNone HookMatcherSubject = "none"
 )
 
-// HookCallSeat is where a hook that fires for one tool call sits beside that call's card.
-type HookCallSeat string
-
-const (
-	// HookCallSeatNone is a hook that fires for no single tool call.
-	HookCallSeatNone HookCallSeat = ""
-	// HookCallSeatBefore is a hook that runs before its call's card exists.
-	HookCallSeatBefore HookCallSeat = "before"
-	// HookCallSeatAfter is a hook that runs once its call's card exists.
-	HookCallSeatAfter HookCallSeat = "after"
-)
-
 // The sixteen canonical trigger names, as KAS's hook loader spells them.
 //
 // Constants rather than repeated literals because the spelling table below points
@@ -73,23 +61,21 @@ const (
 // triggerFacts is what marotte reads off one canonical trigger.
 type triggerFacts struct {
 	subject HookMatcherSubject
-	seat    HookCallSeat
 	// commandOnly is a trigger whose agent-action hooks KAS never runs.
 	commandOnly bool
 }
 
 // triggerTable gives each canonical trigger its facts, so an alias, which names a canonical
 // trigger, cannot disagree about one. The set is CLOSED, which makes the pairing check total
-// (TestEveryCanonicalTriggerHasASubject). PermissionRequest seats after its call because KAS
-// runs it inside the call's permission check, once the call's card exists.
+// (TestEveryCanonicalTriggerHasASubject).
 var triggerTable = map[string]triggerFacts{
 	triggerSessionStart:      {subject: HookMatcherSubjectNone},
 	triggerSessionEnd:        {subject: HookMatcherSubjectNone, commandOnly: true},
 	triggerStop:              {subject: HookMatcherSubjectNone},
 	triggerSubagentStop:      {subject: HookMatcherSubjectAgentName, commandOnly: true},
-	triggerPreToolUse:        {subject: HookMatcherSubjectToolName, seat: HookCallSeatBefore},
-	triggerPermissionRequest: {subject: HookMatcherSubjectToolName, seat: HookCallSeatAfter, commandOnly: true},
-	triggerPostToolUse:       {subject: HookMatcherSubjectToolName, seat: HookCallSeatAfter},
+	triggerPreToolUse:        {subject: HookMatcherSubjectToolName},
+	triggerPermissionRequest: {subject: HookMatcherSubjectToolName, commandOnly: true},
+	triggerPostToolUse:       {subject: HookMatcherSubjectToolName},
 	triggerPreTaskExec:       {subject: HookMatcherSubjectNone},
 	triggerPostTaskExec:      {subject: HookMatcherSubjectNone},
 	triggerUserPromptSubmit:  {subject: HookMatcherSubjectNone},
@@ -157,13 +143,6 @@ func HookTriggerSubject(eventType string) (HookMatcherSubject, bool) {
 		return "", false
 	}
 	return triggerTable[name].subject, true
-}
-
-// HookCallSeatOf is where a hook fired by a trigger spelling sits beside its tool call's card;
-// HookCallSeatNone for a trigger that fires for no single call, or one KAS does not load.
-func HookCallSeatOf(eventType string) HookCallSeat {
-	name, _ := CanonicalHookTrigger(eventType)
-	return triggerTable[name].seat
 }
 
 // HookTriggerRunsCommandsOnly reports whether KAS runs only the Run Command hooks of a trigger

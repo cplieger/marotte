@@ -82,8 +82,7 @@ vi.mock("./settings.js", () => ({ currentIdentity: () => ({ state: "signed_out" 
 // Real reconcile: the unkeyed notice must coexist with keyed option rows.
 vi.mock("./context-ui.js", () => ({ refreshContextUI: vi.fn() }));
 vi.mock("./session-context.js", () => ({
-  setLastModel: vi.fn(),
-  getLastEffortFor: () => "",
+  getEffortDefaultFor: () => "",
 }));
 // Only `humanName` is stubbed (see model-switcher.test.ts).
 vi.mock("./strings.js", async (importOriginal) => ({

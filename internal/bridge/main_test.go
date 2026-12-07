@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,5 +23,5 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "TestMain: set RLIMIT_CORE:", err)
 		os.Exit(2)
 	}
-	os.Exit(m.Run())
+	os.Exit(testhome.Main(m))
 }

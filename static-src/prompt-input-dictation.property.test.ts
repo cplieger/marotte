@@ -99,12 +99,11 @@ const session: Session = {
   acp_session_id: "",
   current_mode_id: "",
   supervised_mode: false,
-  usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
+  usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
   turns: new Map(),
   turn_order: [],
   turn_count: 0,
   has_more: false,
-  thinking: false,
   working_label: "Thinking",
   run: runAt(1, [turnEntry("t1")], {
     send: "steer",

@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/securityprofile"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func reopenFixture(t *testing.T, opts ...Option) (h *Runtime, configDir string) {
@@ -322,8 +323,6 @@ var configWrites = []struct {
 	{key: settings.KeyMCPWaitForReady, value: true, reach: reachLive},
 	{key: settings.KeyOutputStyle, value: "proactive", reach: reachLive},
 	{key: settings.KeySupervisedDefault, value: true, reach: reachNewChat},
-	{key: settings.KeyLastModel, value: "model-b-4", reach: reachNewChat},
-	{key: settings.KeyLastEffortByModel, value: map[string]string{"model-b-4": "high"}, reach: reachNewChat},
 	{key: settings.KeyScheduledAutoApprove, value: true, reach: reachNoChat},
 	// The Bot floor reads it at each answer it gives.
 	{key: settings.KeyBotAutoApprove, value: true, reach: reachNoChat},
@@ -347,6 +346,8 @@ var configWrites = []struct {
 	{key: settings.KeyLastMergeMethod, value: "squash", reach: reachNoChat},
 	// Read only by the fallback seeder, at each configuration view.
 	{key: settings.KeyModelFallbackSeeded, value: []string{"model-a"}, reach: reachNoChat},
+	// Read only by the server's lock application, which writes kiro-cli's store itself.
+	{key: settings.KeyHeldKiroSettings, value: map[string]string{kiroTelemetryKey: "false"}, reach: reachNoChat},
 	// Update writes both on every write, so a session door reading them would reopen every chat on any change.
 	{key: settings.KeySettingsEpoch, value: "e", reach: reachNoChat},
 	{key: settings.KeySettingsRevision, value: 42, reach: reachNoChat},
@@ -359,17 +360,22 @@ var configWrites = []struct {
 // never reaches the session door, so it could not prove the reopen.
 func grantableDirList(t *testing.T) any { return []string{canonDir(t, t.TempDir())} }
 
+// value is the key's JSON literal.
 var kiroCLIWrites = []struct {
 	key   string
 	reach settingReach
-	value bool
+	value string
 }{
-	{key: kiroTelemetryKey, value: false, reach: reachEngine},
-	{key: "hooks.showStatus", value: false, reach: reachLive},
-	{key: "chat.enableKnowledge", value: true, reach: reachNoChat},
-	{key: "chat.enableSubagent", value: true, reach: reachNoChat},
-	{key: "chat.enablePromptHints", value: true, reach: reachNoChat},
-	{key: "chat.disableInheritingDefaultResources", value: true, reach: reachNoChat},
+	{key: kiroTelemetryKey, value: "false", reach: reachEngine},
+	{key: "hooks.showStatus", value: "false", reach: reachLive},
+	{key: "chat.enableKnowledge", value: "true", reach: reachNoChat},
+	{key: "chat.enableSubagent", value: "true", reach: reachNoChat},
+	{key: "chat.enablePromptHints", value: "true", reach: reachNoChat},
+	{key: "chat.disableInheritingDefaultResources", value: "true", reach: reachNoChat},
+	// Read by each create that names no model (Settings.defaultModel), never at a session door.
+	{key: marotte.KiroDefaultModelKey, value: `"model-b-4"`, reach: reachNewChat},
+	// Read when a chat's first session on a model opens (effortInputFor), never at a reload.
+	{key: kiroModelDefaultsKey, value: `{"model-b-4":{"output_config":{"effort":"high"}}}`, reach: reachNewChat},
 }
 
 func TestConfigWrites_RouteEveryKnownKey(t *testing.T) {
@@ -447,10 +453,10 @@ func TestKiroCLIWrites_ReachChatsByTheirRoute(t *testing.T) {
 			h, _ := reopenFixture(t)
 
 			reopened := reloadsAfter(t, h, func() {
-				writeKiroCLISettings(t, cliJSON, fmt.Sprintf(`{%q:%t}`, tc.key, tc.value))
+				writeKiroCLISettings(t, cliJSON, fmt.Sprintf(`{%q:%s}`, tc.key, tc.value))
 			})
 
-			assertReach(t, h, tc.reach, reopened, fmt.Sprintf("writing kiro-cli %s = %t", tc.key, tc.value))
+			assertReach(t, h, tc.reach, reopened, fmt.Sprintf("writing kiro-cli %s = %s", tc.key, tc.value))
 		})
 	}
 }
@@ -580,7 +586,7 @@ func presetPolicy(br *fakeBridge) {
 
 func TestCustomize_CopiesTheProfileAHandEditPicked(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	h, configDir := reopenFixtureWith(t, presetPolicy)
 	fakeSourceOf(t, h).setObserver(func() engineSession {
 		b := newFakeBridge()

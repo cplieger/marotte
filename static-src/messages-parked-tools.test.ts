@@ -1,5 +1,5 @@
 // Composite tool identity, the parked terminal buffer, and the refcounted run clock. Tool call ids have no
-// cross-chat uniqueness and parked views stay resident, so card registries key on toolCallSigKey(chatID, toolID).
+// cross-chat uniqueness and parked views stay resident, so card registries key on toolCallSigKey(chatID, turnID, toolID).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Session } from "./types.js";
@@ -237,8 +237,8 @@ describe("composite tool identity", () => {
     await flushed();
     expect(cardA()?.dataset["outcome"]).toBe("fail");
     expect(cardB()?.dataset["outcome"]).toBe("ok");
-    expect(sigs.toolCallSigs.get(sigs.toolCallSigKey(a, shared))).toBeDefined();
-    expect(sigs.toolCallSigs.get(sigs.toolCallSigKey(b, shared))).toBeDefined();
+    expect(sigs.toolCallSigs.get(sigs.toolCallSigKey(a, ta, shared))).toBeDefined();
+    expect(sigs.toolCallSigs.get(sigs.toolCallSigKey(b, tb, shared))).toBeDefined();
   });
 });
 

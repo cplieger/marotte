@@ -10,6 +10,7 @@ import type { TabDotStatus, TabViewSpec } from "./tab-view.js";
 // `import type` rather than an inline `import()` annotation, which the lint forbids.
 import type * as StoreModule from "./store.js";
 import { TAB_ICONS } from "./tab-view.js";
+import { stateLive } from "./__test-helpers__/liveness.js";
 import {
   materializeTab,
   registerTabOpeners,
@@ -51,12 +52,17 @@ vi.mock("./docs.js", () => ({
   showDocsTab: vi.fn(),
   refreshDocsView: vi.fn(),
 }));
+vi.mock("./web-view.js", () => ({
+  showWebTab: vi.fn(),
+  releaseWebTab: vi.fn(),
+}));
 
 import { get } from "./store.js";
 import { runLabelOf } from "./run-store.js";
 import { showDocsTab, refreshDocsView } from "./docs.js";
 import { showFilesTab, releaseFilesTab } from "./files.js";
 import { loadGitRepos, refreshGitView } from "./git.js";
+import { showWebTab } from "./web-view.js";
 import { loadSettingsTabData, refreshSettingsPanel } from "./settings-tabs.js";
 
 // --- Fixtures ---
@@ -444,9 +450,11 @@ describe("the chat dot", () => {
 // slot for a frame (`subagent-dots.ts` is a frame late).
 describe("the subagent dot", () => {
   /** A chat row holding one delegate invocation, a `tool_call` ENTRY in the issuer's lane;
-   *  `findSubagentInvocation` matches id AND title. */
+   *  `findSubagentInvocation` matches id AND title. The server states its turn in flight. */
   function withDelegate(status: string): void {
+    stateLive("c-1", true);
     vi.mocked(get).mockReturnValue({
+      id: "c-1",
       turn_order: ["t-1"],
       turns: new Map([
         [
@@ -695,6 +703,26 @@ describe("a singleton's onShow reaches its LOADER, never its toggle", () => {
     materializeTab(subject({ kind: "files", ref: "/workspace/x" })).refresh(signal);
     await settle();
     expect(showFilesTab).toHaveBeenCalledWith("/workspace/x");
+  });
+
+  it("web refresh shows the page it names", async () => {
+    register();
+    materializeTab(subject({ kind: "web", ref: "/workspace/demo/index.html" })).refresh(signal);
+    await settle();
+    expect(showWebTab).toHaveBeenCalledWith("/workspace/demo/index.html");
+  });
+
+  // The lazy chunk can land after a newer activation aborted this one.
+  it("web refresh shows nothing once its activation is aborted", async () => {
+    register();
+    vi.mocked(showWebTab).mockClear();
+    const aborted = new AbortController();
+    materializeTab(subject({ kind: "web", ref: "/workspace/demo/index.html" })).refresh(
+      aborted.signal,
+    );
+    aborted.abort();
+    await settle();
+    expect(showWebTab).not.toHaveBeenCalled();
   });
 
   it("docs refresh refetches the inventory", async () => {

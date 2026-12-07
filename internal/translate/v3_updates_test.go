@@ -158,6 +158,7 @@ func TestChoiceMeta(t *testing.T) {
 		meta        string
 		wantTiers   []string
 		wantDefault string
+		wantSchema  string
 		wantRate    float64
 	}{
 		{name: "nil meta"},
@@ -168,6 +169,7 @@ func TestChoiceMeta(t *testing.T) {
 			name:        "default tier, no tiers",
 			meta:        `{"kiro":{"rateMultiplier":1,"effortSchemaPath":"reasoning","defaultEffortLevel":"xhigh"}}`,
 			wantDefault: "xhigh",
+			wantSchema:  "reasoning",
 			wantRate:    1,
 		},
 		{
@@ -189,6 +191,12 @@ func TestChoiceMeta(t *testing.T) {
 			}
 			if got.Kiro.DefaultEffortLevel != tc.wantDefault {
 				t.Errorf("DefaultEffortLevel = %q, want %q", got.Kiro.DefaultEffortLevel, tc.wantDefault)
+			}
+			if got.Kiro.EffortSchemaPath != tc.wantSchema {
+				t.Errorf("EffortSchemaPath = %q, want %q", got.Kiro.EffortSchemaPath, tc.wantSchema)
+			}
+			if sm := got.SessionModel("m", "m", ""); sm.EffortSchemaPath != tc.wantSchema {
+				t.Errorf("SessionModel().EffortSchemaPath = %q, want %q", sm.EffortSchemaPath, tc.wantSchema)
 			}
 			if got.Kiro.RateMultiplier != tc.wantRate {
 				t.Errorf("RateMultiplier = %v, want %v", got.Kiro.RateMultiplier, tc.wantRate)
@@ -352,6 +360,14 @@ func TestHandleSessionInfoUpdate_ActivityReachesTheTurnLifecycle(t *testing.T) {
 	}
 }
 
+// contextPctOf reads the stored context share, -1 when the chat has no reading.
+func contextPctOf(u marotte.Usage) float64 {
+	if u.ContextPct == nil {
+		return -1
+	}
+	return *u.ContextPct
+}
+
 // publishedUsageInfo is KAS publishing its stored figure (publishContextUsage: a prompt's end, a refresh, a load),
 // which carries the summarization threshold nested and flat; a model response's own reading carries none.
 func publishedUsageInfo(t *testing.T, pct float64) json.RawMessage {
@@ -373,7 +389,7 @@ func TestContextUsage_APublishedOrReplayedFigureIsShown(t *testing.T) {
 		"kind": "context_usage", "replay": true, "contextUsage": map[string]any{"usagePercentage": 30.0},
 	}}}), FrameAttribution{})
 
-	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Usage.ContextPct != 30 || !c.Usage.HasRealData {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 30 {
 		t.Errorf("usage = %+v, want the newest figure shown (30)", c.Usage)
 	}
 }
@@ -389,7 +405,7 @@ func TestContextUsage_ABreakdownTwinsFigureIsShown(t *testing.T) {
 		"breakdown": map[string]any{"tools": map[string]any{"tokens": 7131, "percent": 0.7}},
 	}}}), FrameAttribution{})
 
-	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Usage.ContextPct != 40 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 40 {
 		t.Errorf("usage = %+v, want the twin's figure (40) shown", c.Usage)
 	}
 }
@@ -399,7 +415,7 @@ func TestContextUsage_ABreakdownTwinsFigureIsShown(t *testing.T) {
 func TestContextUsage_ACompactionShowsKASEstimate(t *testing.T) {
 	deps, _, store := depsWithStore(t, "c1")
 	if _, err := store.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
-		c.Usage = marotte.Usage{ContextPct: 96, HasRealData: true}
+		c.Usage = marotte.Usage{ContextPct: new(96.0)}
 		return true
 	}); err != nil {
 		t.Fatalf("seed usage: %v", err)
@@ -408,16 +424,43 @@ func TestContextUsage_ACompactionShowsKASEstimate(t *testing.T) {
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "success", "history summary"), FrameAttribution{})
 
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", publishedUsageInfo(t, 18), FrameAttribution{})
-	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Usage.ContextPct != 18 || !c.Usage.HasRealData {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 18 {
 		t.Errorf("usage after KAS's estimate = %+v, want 18 shown", c.Usage)
 	}
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", contextUsageInfo(t, "contextUsage", 31), FrameAttribution{})
-	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Usage.ContextPct != 31 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 31 {
 		t.Errorf("usage after a model reading = %+v, want 31 shown", c.Usage)
 	}
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", publishedUsageInfo(t, 33), FrameAttribution{})
-	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Usage.ContextPct != 33 {
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 33 {
 		t.Errorf("usage after a later published figure = %+v, want 33 shown", c.Usage)
+	}
+}
+
+// A negative share is a malformed frame on either channel: it leaves the chat unmeasured, and a later reading lands.
+func TestPersistUsage_ANegativeShareIsNoReading(t *testing.T) {
+	deps, _, store := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+
+	tr.HandleUsageUpdate(t.Context(), "c1", mustJSON(t, map[string]any{"size": 100, "used": -5}))
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", contextUsageInfo(t, "contextUsage", -3), FrameAttribution{})
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Usage.ContextPct != nil || c.Usage.ContextSize != 0 {
+		t.Errorf("usage after negative shares = %+v, want no reading and no window size", c.Usage)
+	}
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", contextUsageInfo(t, "contextUsage", 40), FrameAttribution{})
+	if c, _, _ := store.Lookup(t.Context(), "c1"); contextPctOf(c.Usage) != 40 {
+		t.Errorf("usage after a reading of 40 = %+v, want 40", c.Usage)
+	}
+}
+
+// Spend landing first is no context reading, so the first one stores even a sub-point share.
+func TestPersistUsage_AFirstReadingLandsAfterSpend(t *testing.T) {
+	tr, store := chatOnSession(t, nil)
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", sessionUsageInfo(t, false, map[string]any{"usage": 0.5, "unit": "credit"}), onSession)
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", contextUsageInfo(t, "contextUsage", 0.4), onSession)
+
+	if u := creditsOfChat(t, store); contextPctOf(u) != 0.4 || u.Credits != 0.5 {
+		t.Errorf("usage = %+v, want context 0.4 stored beside credits 0.5", u)
 	}
 }
 
@@ -488,11 +531,8 @@ func TestHandleSessionInfoUpdate_ContextPctArrivesOnEitherChannel(t *testing.T) 
 			if !ok {
 				t.Fatal("chat c1 missing after session_info_update")
 			}
-			if c.Usage.ContextPct != 42.5 {
-				t.Errorf("Usage.ContextPct after a %s frame = %v, want 42.5", key, c.Usage.ContextPct)
-			}
-			if !c.Usage.HasRealData {
-				t.Errorf("Usage.HasRealData after a %s frame = false, want true", key)
+			if got := contextPctOf(c.Usage); got != 42.5 {
+				t.Errorf("Usage.ContextPct after a %s frame = %v, want 42.5", key, got)
 			}
 		})
 	}
@@ -549,9 +589,6 @@ func TestSessionUsage_AnEmptyUnitCountsAsCredits(t *testing.T) {
 			u := creditsOfChat(t, store)
 			if u.Credits != 0.5 {
 				t.Errorf("Usage.Credits after a total with unit %q = %v, want 0.5", unit, u.Credits)
-			}
-			if !u.HasRealData {
-				t.Errorf("Usage.HasRealData after a total with unit %q = false, want true", unit)
 			}
 		})
 	}
@@ -639,8 +676,8 @@ func TestPersistTurnSummary_ZeroElapsedKeepsThePreviousDuration(t *testing.T) {
 	}
 }
 
-// A zero-credit summary must not flip HasRealData, which would report an unconfirmed 0.00.
-func TestPersistTurnSummary_ZeroCreditsIsNotRealSpend(t *testing.T) {
+// A zero-credit turn leaves the credit figure at 0.
+func TestPersistTurnSummary_AZeroCreditTurnLeavesTheFigureAtZero(t *testing.T) {
 	deps, _, store := depsWithStore(t, "c1")
 	tr := New(rolesOf(deps))
 
@@ -653,9 +690,6 @@ func TestPersistTurnSummary_ZeroCreditsIsNotRealSpend(t *testing.T) {
 	}
 	if c.Usage.Credits != 0 {
 		t.Errorf("Usage.Credits after a zero-credit turn = %v, want 0", c.Usage.Credits)
-	}
-	if c.Usage.HasRealData {
-		t.Error("Usage.HasRealData after a zero-credit turn = true, want false (nothing was spent)")
 	}
 }
 

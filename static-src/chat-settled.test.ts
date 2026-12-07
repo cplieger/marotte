@@ -5,6 +5,8 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { signal, touch, effect } from "@cplieger/reactive";
 import type { Session } from "./types.js";
+import { stated } from "./__test-helpers__/model.js";
+import { newerPage } from "./__test-helpers__/liveness.js";
 
 // run-store fetches through the API client on invalidation; nothing here invalidates,
 // so the mock exists only to keep a real `fetch` off the wire.
@@ -38,9 +40,8 @@ const { chatOutstanding, chatSettled } = await import("./chat-settled.js");
 const store = await import("./store.js");
 const { frameRunGone, frameRunLive } = await import("./__test-helpers__/live-runs.js");
 
-// `provisional` unset and `turn_open` absent: a provisional row reads as LIVE.
 function makeSession(id: string): Session {
-  return {
+  return stated({
     id,
     name: "test",
     model: "",
@@ -52,16 +53,13 @@ function makeSession(id: string): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns: new Map(),
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
-    turn_open: false,
     working_label: "Thinking",
-  };
+  });
 }
 
 const runIDs = ["wf-a", "wf-b", "wf-parentless"];
@@ -97,16 +95,14 @@ describe("chatSettled", () => {
   });
 
   it("is false while the chat's own turn is live", () => {
-    store.setTurnOpen("c1", true);
+    store.setTurnOpen("c1", true, ...newerPage());
     expect(chatSettled("c1")).toBe(false);
   });
 
-  // `turnLive` reads a row that states NO liveness as running, so a provisional row is
-  // outstanding too — a boot-snapshot hint must not be read as "the turn is over".
-  it("is false for a row that states no liveness at all", () => {
+  it("is true for a row that states no liveness at all", () => {
     const provisional: Session = { ...makeSession("c3"), provisional: true };
     store.setSessions([provisional]);
-    expect(chatSettled("c3")).toBe(false);
+    expect(chatSettled("c3")).toBe(true);
   });
 
   it("becomes true once the run terminates", () => {
@@ -144,7 +140,7 @@ describe("chatOutstanding names the reason", () => {
     frameRunLive("wf-a", "c1", true);
     frameRunLive("wf-b", "c1", false);
     setPending("c1", true);
-    store.setTurnOpen("c1", true);
+    store.setTurnOpen("c1", true, ...newerPage());
 
     expect(chatOutstanding("c1")).toEqual({ turn: true, runs: 2, asks: true });
   });
@@ -193,9 +189,9 @@ describe("every term is a tracked read", () => {
 
   it("re-runs when the chat's own turn state moves", () => {
     const w = watch("c1");
-    store.setTurnOpen("c1", true);
+    store.setTurnOpen("c1", true, ...newerPage());
     expect(w.settled.at(-1)).toBe(false);
-    store.setTurnOpen("c1", false);
+    store.setTurnOpen("c1", false, ...newerPage());
     expect(w.settled.at(-1)).toBe(true);
     w.dispose();
   });

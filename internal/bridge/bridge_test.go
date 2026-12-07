@@ -25,6 +25,7 @@ import (
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/modeltext"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func TestNewEngine_FieldsAndAccessors(t *testing.T) {
@@ -50,8 +51,8 @@ func TestSession_AccessorsReturnZeroValues(t *testing.T) {
 	if got := s.Modes(); len(got) != 0 {
 		t.Errorf("Modes() = %v, want empty slice", got)
 	}
-	if got := s.Models(); len(got) != 0 {
-		t.Errorf("Models() = %v, want empty slice", got)
+	if got := s.Catalog(); len(got) != 0 {
+		t.Errorf("Catalog() = %v, want empty slice", got)
 	}
 }
 
@@ -148,19 +149,8 @@ func TestApplySessionResult_CopiesModesAndModels(t *testing.T) {
 	if got := b.ModelID(); got != "model-b" {
 		t.Errorf("modelID = %q, want model-b", got)
 	}
-	models := b.Models()
-	if len(models) != 2 {
-		t.Errorf("models len = %d, want 2 (1 kept + 1 internal), got %v", len(models), models)
-	}
-	seen := map[string]bool{}
-	for _, m := range models {
-		seen[m.ID] = true
-	}
-	if !seen["model-b"] || !seen["preview"] {
-		t.Errorf("models = %v, want model-b + preview", models)
-	}
-	if seen["old-model-a"] || seen["legacy"] {
-		t.Errorf("filtered-out models leaked through: %v", models)
+	if got := b.Catalog(); len(got) != 4 {
+		t.Errorf("catalog = %v, want all 4 advertised models, hidden ones included", got)
 	}
 }
 
@@ -176,8 +166,8 @@ func TestApplySessionResult_FallbackModelWhenMissing(t *testing.T) {
 	if got := b.Modes(); len(got) != 0 {
 		t.Errorf("modes = %v, want empty", got)
 	}
-	if got := b.Models(); len(got) != 0 {
-		t.Errorf("models = %v, want empty", got)
+	if got := b.Catalog(); len(got) != 0 {
+		t.Errorf("catalog = %v, want empty", got)
 	}
 }
 
@@ -221,34 +211,6 @@ func TestModes_ReturnedSliceIsDefensiveCopy(t *testing.T) {
 	second := b.Modes()
 	if &first[0] != &second[0] {
 		t.Errorf("Modes() returned different backing arrays; expected same frozen slice")
-	}
-}
-
-// TestModels_ReturnedSliceIsDefensiveCopy pins the same for Models.
-func TestModels_ReturnedSliceIsDefensiveCopy(t *testing.T) {
-	b := newTestSession()
-	var r sessionCreated
-	if err := json.Unmarshal([]byte(`{
-		"sessionId": "sess-1",
-		"configOptions": [{"id": "model", "currentValue": "a", "options": [
-			{"value": "a", "name": "Alpha", "description": "x", "_meta": {"kiro": {"rateMultiplier": 1}}},
-			{"value": "b", "name": "Beta", "description": "y", "_meta": {"kiro": {"rateMultiplier": 2}}}
-		]}]
-	}`), &r); err != nil {
-		t.Fatalf("unmarshal session result: %v", err)
-	}
-	b.mu.Lock()
-	b.applySessionResultLocked(&r, "")
-	b.mu.Unlock()
-
-	first := b.Models()
-	if len(first) != 2 {
-		t.Fatalf("first Models() len = %d, want 2", len(first))
-	}
-	first[0].Name = "mutated"
-	second := b.Models()
-	if second[0].Name != "Alpha" {
-		t.Errorf("second Models()[0].Name = %q, want %q", second[0].Name, "Alpha")
 	}
 }
 
@@ -957,8 +919,8 @@ func TestSession_LifecycleContract(t *testing.T) {
 	if modes := s.Modes(); len(modes) != 2 {
 		t.Errorf("Modes len = %d, want 2", len(modes))
 	}
-	if models := s.Models(); len(models) != 2 {
-		t.Errorf("Models len = %d, want 2", len(models))
+	if models := s.Catalog(); len(models) != 2 {
+		t.Errorf("Catalog len = %d, want 2", len(models))
 	}
 
 	e.Stop()
@@ -1862,8 +1824,8 @@ func TestLoadSession_AbsentCatalogKeepsThePreviousOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seeding newSession returned error: %v", err)
 	}
-	if len(s.Models()) != 1 || len(s.Catalog()) != 2 || len(s.Modes()) != 1 {
-		t.Fatalf("seed did not take: models=%v catalog=%v modes=%v", s.Models(), s.Catalog(), s.Modes())
+	if len(s.Catalog()) != 2 || len(s.Modes()) != 1 {
+		t.Fatalf("seed did not take: catalog=%v modes=%v", s.Catalog(), s.Modes())
 	}
 
 	// Absent and empty are guarded by different code: `r.Modes != nil` and the length check.
@@ -1886,9 +1848,6 @@ func TestLoadSession_AbsentCatalogKeepsThePreviousOne(t *testing.T) {
 			// A second result on the same handle, as a load result folds over what the session holds.
 			s.adoptLoadedSession("", &marotte.RPCResponse{Result: json.RawMessage(result)})
 
-			if got := s.Models(); len(got) != 1 || got[0].ID != "seeded-model" {
-				t.Errorf("Models() = %v, want the seeded catalog kept (an absent option is not an empty one)", got)
-			}
 			if got := s.Catalog(); len(got) != 2 {
 				t.Errorf("Catalog() = %v, want the seeded unfiltered catalog kept: ApplyServedModels derives the entitlement set from it, so emptying it refuses a model the account holds", got)
 			}
@@ -2061,7 +2020,7 @@ done
 		t.Fatalf("write fake script: %v", err)
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 
 	run := func(t *testing.T) string {
 		t.Helper()
@@ -2192,7 +2151,7 @@ func captureEngineRequests(t *testing.T, eo *marotte.EngineOpts, opts *marotte.S
 	if err := os.WriteFile(scriptPath, []byte(sessionDoorScript), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	capturePath := filepath.Join(t.TempDir(), "rpc.jsonl")
 	t.Setenv("RPC_CAPTURE", capturePath)
 
@@ -2269,6 +2228,29 @@ lose a capability a fresh one has. Captured:
 	}
 	if got["enabled"] != true {
 		t.Errorf("session/load sent workflows=%v, want {\"enabled\":true}", got)
+	}
+}
+
+// TestSessionDoor_MemoryOffUnlessTheDoorTakesTheDevice pins that the bridge reads the memory choice from the door's
+// flag alone: a chat-role door that does not take the device sends memory off.
+func TestSessionDoor_MemoryOffUnlessTheDoorTakesTheDevice(t *testing.T) {
+	off := map[string]any{"mode": "disabled", "reflection": false}
+	for _, method := range []string{"session/new", "session/load"} {
+		for _, fromDevice := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s fromDevice=%v", strings.TrimPrefix(method, "session/"), fromDevice), func(t *testing.T) {
+				opts := &marotte.SessionOpts{Model: "m", Role: marotte.SessionRoleChat, MemoryFromDevice: fromDevice}
+				if method == "session/load" {
+					opts.SessionID = "sess_resume_door"
+				}
+				got, present := metaKiroSettings(t, captureRequest(t, method, opts))["memory"]
+				switch {
+				case fromDevice && present:
+					t.Errorf("%s sent memory %#v, want it withheld so KAS takes the device choice", method, got)
+				case !fromDevice && !reflect.DeepEqual(got, off):
+					t.Errorf("%s sent memory %#v (present %v), want %#v", method, got, present, off)
+				}
+			})
+		}
 	}
 }
 
@@ -2482,7 +2464,7 @@ func TestApplySupervised_RecordsWhetherTheSessionTookIt(t *testing.T) {
 			if err := os.WriteFile(scriptPath, []byte(autopilotScript), 0o755); err != nil {
 				t.Fatalf("write fake script: %v", err)
 			}
-			t.Setenv("HOME", t.TempDir())
+			testhome.SetVar(t, "HOME", t.TempDir())
 			if tc.refuse {
 				t.Setenv("AUTOPILOT_REFUSE", "1")
 			}
@@ -2851,7 +2833,7 @@ done
 	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake script: %v", err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 
 	var got strings.Builder
 	for _, tc := range initGateCases {
@@ -2968,17 +2950,65 @@ func TestForwardStderr_TruncatesOneLineAndContinues(t *testing.T) {
 
 	b.forwardStderr(strings.NewReader(first + "\nsecond line\n"))
 
-	lines := logs.AttrValuesExact("kiro-cli stderr", "line")
-	if len(lines) != 2 {
-		t.Fatalf("forwardStderr logged %d lines, want 2", len(lines))
+	sizes := logs.AttrValuesExact("kiro-cli stderr", "bytes")
+	if len(sizes) != 2 {
+		t.Fatalf("forwardStderr logged %d records, want 2", len(sizes))
 	}
-	const marker = "... [truncated]"
-	if len(lines[0]) > stderrLineCap || !strings.HasSuffix(lines[0], marker) {
-		t.Errorf("first forwarded line has length %d and suffix %q, want at most %d bytes ending in %q",
-			len(lines[0]), lines[0][max(0, len(lines[0])-len(marker)):], stderrLineCap, marker)
+	if sizes[0] != strconv.Itoa(stderrLineCap+128) || sizes[1] != "11" {
+		t.Errorf("logged byte counts = %v, want [%d 11]", sizes, stderrLineCap+128)
 	}
-	if lines[1] != "second line" {
-		t.Errorf("second forwarded line = %q, want %q", lines[1], "second line")
+	if got := logs.AttrValuesExact("kiro-cli stderr", "truncated"); len(got) != 2 || got[0] != "true" || got[1] != "false" {
+		t.Errorf("logged truncated flags = %v, want [true false]", got)
+	}
+}
+
+// A CRLF split across the read buffer is the line's ending: a line of exactly the cap is counted at the cap and not
+// truncated, and a CR inside a longer line stays its text.
+func TestForwardStderr_ACRLFAtTheCapEndsTheLine(t *testing.T) {
+	logs := capture.Default(t)
+	b := NewEngine("/nonexistent", "/work")
+	b.lifecycleCtx = t.Context()
+	atCap := strings.Repeat("x", stderrLineCap)
+
+	b.forwardStderr(strings.NewReader(atCap + "\r\n" + atCap + "\ry\n"))
+
+	sizes := logs.AttrValuesExact("kiro-cli stderr", "bytes")
+	truncated := logs.AttrValuesExact("kiro-cli stderr", "truncated")
+	if len(sizes) != 2 || sizes[0] != strconv.Itoa(stderrLineCap) || sizes[1] != strconv.Itoa(stderrLineCap+2) {
+		t.Errorf("logged byte counts = %v, want [%d %d]", sizes, stderrLineCap, stderrLineCap+2)
+	}
+	if len(truncated) != 2 || truncated[0] != "false" || truncated[1] != "true" {
+		t.Errorf("logged truncated flags = %v, want [false true]", truncated)
+	}
+}
+
+// The operator log gets a fixed record per stderr line, never its text: a value on the line after its key and a URL
+// cut at the cap both lose what a redactor needs to recognise them.
+func TestForwardStderr_LogsNoStderrText(t *testing.T) {
+	logs := capture.Default(t)
+	b := NewEngine("/nonexistent", "/work")
+	b.lifecycleCtx = t.Context()
+	cut := "fetch https://user:" + strings.Repeat("c", stderrLineCap) + "@host/x\n"
+
+	b.forwardStderr(strings.NewReader(`error {"x-api-key":"x4p1k3y","authorization":"Bearer j50nb34r3r"}` + "\n" +
+		"fetch https://u:urlt0k3n@host/x failed\n" + "env KIRO_API_KEY=k1r0s3cr3t\n" +
+		`{"Set-Cookie": [` + "\n" + `  "s3ss10nc00k13"` + "\n]}\n" + cut + "No space left on device\n"))
+
+	if n := len(logs.AttrValuesExact("kiro-cli stderr", "bytes")); n != 8 {
+		t.Fatalf("forwardStderr logged %d records, want 8", n)
+	}
+	if got := logs.AttrValuesExact("kiro-cli stderr", "cause"); got[len(got)-1] != string(stderrNoSpace) {
+		t.Errorf("last record's cause = %q, want %q", got[len(got)-1], stderrNoSpace)
+	}
+	var rendered strings.Builder
+	for _, r := range logs.Records() {
+		rendered.WriteString(r.Message)
+		r.Attrs(func(a slog.Attr) bool { rendered.WriteString(" " + a.String()); return true })
+	}
+	for _, secret := range []string{"x4p1k3y", "j50nb34r3r", "urlt0k3n", "k1r0s3cr3t", "s3ss10nc00k13", "user:ccc"} {
+		if strings.Contains(rendered.String(), secret) {
+			t.Errorf("the log holds %q, want no stderr text", secret)
+		}
 	}
 }
 

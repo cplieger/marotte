@@ -12,6 +12,8 @@ import { confirmText } from "./__test-helpers__/confirm-text.js";
 import type * as Submit from "./submit.js";
 import { rowEntry, runAt } from "./__test-helpers__/run-order.js";
 import type { RunEntryView } from "./types.js";
+import { stated, type LivenessSeed } from "./__test-helpers__/model.js";
+import { newerPage } from "./__test-helpers__/liveness.js";
 
 /** A queued row the server took and whose turn opened as `turn`. */
 function openedRow(id: string, turn: string): RunEntryView {
@@ -48,30 +50,31 @@ const store = await import("./store.js");
 const runStore = await import("./run-store.js");
 const { frameRunGone, frameRunLive } = await import("./__test-helpers__/live-runs.js");
 
-function makeSession(id: string, extra: Partial<Session> = {}): Session {
-  return {
-    id,
-    name: id,
-    model: "",
-    acp_session_id: "",
-    current_mode_id: "",
-    supervised_mode: false,
-    usage: {
-      context_pct: 0,
-      context_size: 0,
-      credits: 0,
-      last_turn_ms: 0,
-      has_real_data: false,
+function makeSession(id: string, extra: Partial<Session> & LivenessSeed = {}): Session {
+  return stated(
+    {
+      id,
+      name: id,
+      model: "",
+      acp_session_id: "",
+      current_mode_id: "",
+      supervised_mode: false,
+      usage: {
+        context_pct: 0,
+        context_size: 0,
+        credits: 0,
+        last_turn_ms: 0,
+      },
+      turns: new Map(),
+      turn_order: [],
+      turn_count: 0,
+      has_more: false,
+      turn_open: false,
+      working_label: "Thinking",
+      ...extra,
     },
-    turns: new Map(),
-    turn_order: [],
-    turn_count: 0,
-    has_more: false,
-    thinking: false,
-    turn_open: false,
-    working_label: "Thinking",
-    ...extra,
-  };
+    extra,
+  );
 }
 
 const A = { ref: "a", name: "Alpha" };
@@ -109,15 +112,15 @@ describe("an idle close", () => {
   });
 
   it("ignores a finished turn and a settled run", async () => {
-    store.setTurnOpen("a", true);
-    store.setTurnOpen("a", false);
+    store.setTurnOpen("a", true, ...newerPage());
+    store.setTurnOpen("a", false, ...newerPage());
     frameRunLive("wf-1", "a", true);
     frameRunGone("wf-1");
     expect(await gate()).toBeNull();
   });
 
   it("is unmoved by another chat's work", async () => {
-    store.setTurnOpen("t", true);
+    store.setTurnOpen("t", true, ...newerPage());
     frameRunLive("wf-1", "t", true);
     pendingAsks.set("t", ["7"]);
     expect(await gate([A])).toBeNull();
@@ -126,7 +129,7 @@ describe("an idle close", () => {
 
 describe("each kind of live work names itself", () => {
   it("a running reply", async () => {
-    store.setTurnOpen("a", true);
+    store.setTurnOpen("a", true, ...newerPage());
     expect(await gate()).toBe("Close Alpha? It stops the reply.");
   });
 
@@ -205,7 +208,7 @@ describe("each kind of live work names itself", () => {
 
   it("every term together, in one sentence", async () => {
     store.setSessions([makeSession("a", { run: runAt(1, [rowEntry("q1")]) })]);
-    store.setTurnOpen("a", true);
+    store.setTurnOpen("a", true, ...newerPage());
     pendingAsks.set("a", ["3"]);
     frameRunLive("wf-1", "a", true);
     expect(await gate()).toBe(
@@ -216,7 +219,7 @@ describe("each kind of live work names itself", () => {
 
 describe("the subtree", () => {
   it("a busy tangent under an idle parent makes the close busy and is named", async () => {
-    store.setTurnOpen("t", true);
+    store.setTurnOpen("t", true, ...newerPage());
     pendingAsks.set("t", ["7"]);
     expect(await gate([A, T])).toBe(
       "Close Alpha? It stops the reply in Tangent and cancels the question waiting for your answer in Tangent.",
@@ -224,8 +227,8 @@ describe("the subtree", () => {
   });
 
   it("names every chat when the parent and a tangent are both replying", async () => {
-    store.setTurnOpen("a", true);
-    store.setTurnOpen("t", true);
+    store.setTurnOpen("a", true, ...newerPage());
+    store.setTurnOpen("t", true, ...newerPage());
     expect(await gate([A, T])).toBe("Close Alpha? It stops the replies in Alpha and Tangent.");
   });
 
@@ -239,7 +242,7 @@ describe("the subtree", () => {
   });
 
   it("names the chat for a tab that is not one itself", async () => {
-    store.setTurnOpen("t", true);
+    store.setTurnOpen("t", true, ...newerPage());
     mockConfirm.mockClear();
     const { verdict } = confirmBusyClose("Run tab", "", [T]);
     expect(verdict).not.toBe(true);
@@ -252,13 +255,13 @@ describe("the subtree", () => {
 
 describe("the answer", () => {
   it("is the dialog's: Cancel keeps the tab", async () => {
-    store.setTurnOpen("a", true);
+    store.setTurnOpen("a", true, ...newerPage());
     mockConfirm.mockImplementation(async () => false);
     await expect(confirmBusyClose("Alpha", "a", [A]).verdict).resolves.toBe(false);
   });
 
   it("is the dialog's: confirming closes", async () => {
-    store.setTurnOpen("a", true);
+    store.setTurnOpen("a", true, ...newerPage());
     await expect(confirmBusyClose("Alpha", "a", [A]).verdict).resolves.toBe(true);
   });
 });

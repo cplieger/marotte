@@ -16,7 +16,7 @@ func logRoutes(turn string) []struct{ name, path string } {
 		{"range", "/turns/" + turn},
 		{"rail", "/turns"},
 		{"search", "/search?q=thing"},
-		{"tool call", "/tools/call-1"},
+		{"tool call", "/tools/call-1?turn=" + turn},
 	}
 }
 
@@ -64,7 +64,7 @@ func TestLogRoutes_ATombstonedChatIsNotFound(t *testing.T) {
 	}
 	const id marotte.ChatID = "c-gone"
 	turn := openPromptTurn(t, s, id, "m-1")
-	if _, err := s.Delete(t.Context(), id); err != nil {
+	if _, err := s.Delete(t.Context(), id, currentRecord(t, s, id)); err != nil {
 		t.Fatalf("Setup: Delete: %v", err)
 	}
 	for _, rc := range logRoutes(turn) {

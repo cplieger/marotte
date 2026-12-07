@@ -93,7 +93,6 @@ vi.mock("./composer-state.js", () => ({
   flushComposerDraft: vi.fn(),
   dropComposerState: vi.fn(),
 }));
-vi.mock("./session-context.js", () => ({ getLastModel: () => "auto" }));
 vi.mock("./dom.js", () => ({
   $: { messages: document.createElement("div"), promptInput: { focus: () => undefined } },
   // `paintPlaceholder` marks its host busy through this module; an absent export fails
@@ -124,34 +123,37 @@ vi.mock("./actions/chat.js", () => ({
 import { installStoreSubscribers } from "./chat.js";
 import { setSessions, setActive, setThinking, setTurnOpen, setName } from "./store.js";
 import type { Session } from "./types.js";
+import { stated, type LivenessSeed } from "./__test-helpers__/model.js";
+import { newerPage } from "./__test-helpers__/liveness.js";
 
 /** The fixture's `ChatHeader.updated_at`, which the row effect forwards to
  *  `setTabStatus` as the age its outcome phrase renders. */
 const UPDATED_AT = 1_700_000_000_000;
 
-function session(id: string, over: Partial<Session> = {}): Session {
-  return {
-    id,
-    name: `Chat ${id}`,
-    updated_at: UPDATED_AT,
-    model: "auto",
-    acp_session_id: "",
-    current_mode_id: "",
-    usage: {
-      context_pct: 0,
-      context_size: 0,
-      credits: 0,
-      last_turn_ms: 0,
-      has_real_data: false,
+function session(id: string, over: Partial<Session> & LivenessSeed = {}): Session {
+  return stated(
+    {
+      id,
+      name: `Chat ${id}`,
+      updated_at: UPDATED_AT,
+      model: "auto",
+      acp_session_id: "",
+      current_mode_id: "",
+      usage: {
+        context_pct: 0,
+        context_size: 0,
+        credits: 0,
+        last_turn_ms: 0,
+      },
+      turns: new Map(),
+      turn_order: [],
+      turn_count: 0,
+      has_more: false,
+      working_label: "Thinking",
+      ...over,
     },
-    turns: new Map(),
-    turn_order: [],
-    turn_count: 0,
-    has_more: false,
-    thinking: false,
-    working_label: "Thinking",
-    ...over,
-  };
+    over,
+  );
 }
 
 /** Every strip writer's calls, one list, so "nothing was written" is one
@@ -187,7 +189,7 @@ describe("per-row effects write only their own row", () => {
     clearStripSpies();
 
     // A LIVENESS statement: `working` derives from an open turn, never from `thinking`.
-    setTurnOpen("a", true);
+    setTurnOpen("a", true, ...newerPage());
 
     expect(h.setTabStatus.mock.calls).toEqual([["tb_a", "working", UPDATED_AT]]);
     expect(h.renameTab.mock.calls).toEqual([["tb_a", "Chat a"]]);
@@ -287,7 +289,7 @@ describe("row-effect lifecycle follows the tab projection", () => {
     installStoreSubscribers();
     clearStripSpies();
 
-    setTurnOpen("a", true);
+    setTurnOpen("a", true, ...newerPage());
 
     expect(h.setTabStatus.mock.calls).toEqual([["tb_a", "working", UPDATED_AT]]);
   });

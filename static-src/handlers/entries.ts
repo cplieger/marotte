@@ -7,7 +7,6 @@ import {
   applyDelta,
   applyToolProgress,
   clearTurnDropped,
-  get,
   markSteersCompacted,
   openEntry,
   openTurn,
@@ -15,6 +14,7 @@ import {
   setCodeReferences,
   setLiveRefusal,
   setThinking,
+  stateTurnOpened,
 } from "../store.js";
 import { requestTurnRange } from "../store-load.js";
 import { markGitDirty } from "../git.js";
@@ -22,24 +22,27 @@ import { clearCompactionFailure } from "../failure-notice.js";
 import { isRepoMutatingKind } from "../tool-schema.js";
 import { payloadOf } from "../turns.js";
 import { noteJobEnded } from "../job-state.js";
+import { noteTurnActivity, startTurnSilence } from "../silence.js";
 import type { Entry } from "../types.js";
 import type { RefusalInfo } from "../wire/types.gen.js";
 
 onSSE("turn_opened", (chatID, p) => {
-  // No `thinking` latch: a turn with no `turn_close` IS the liveness, and this frame is what
-  // puts one in the store. The latch below is the render-time convenience.
+  // No `thinking` latch: the turn's first entry latches it. The frame's `live_rev` states the chat busy.
   if (forRun(p)) {
     return;
   }
+  startTurnSilence(chatID);
   clearTurnDropped(chatID);
   openTurn(chatID, p.entry);
+  stateTurnOpened(chatID, p.live_rev);
 });
 
 onSSE("entry_opened", (chatID, p) => {
   if (forRun(p)) {
     return;
   }
-  markTurnLive(chatID);
+  noteTurnActivity(chatID);
+  latchThinking(chatID);
   openEntry(chatID, p.open);
 });
 
@@ -47,7 +50,8 @@ onSSE("entry_delta", (chatID, p) => {
   if (forRun(p)) {
     return;
   }
-  markTurnLive(chatID);
+  noteTurnActivity(chatID);
+  latchThinking(chatID);
   applyDelta(chatID, p.turn, p.entry_id, p.lane, p.n, p.delta);
 });
 
@@ -55,6 +59,7 @@ onSSE("entry_sealed", (chatID, p) => {
   if (forRun(p)) {
     return;
   }
+  noteTurnActivity(chatID);
   sealEntry(chatID, p.turn, p.entry_id, p.lane, p.seq, p.ts, p.n);
   // The seal is the live carrier: a refusal-tagged chunk opens no entry, it SEALS
   // the lane's open one, so this is the frame the refusal branch publishes.
@@ -65,11 +70,14 @@ onSSE("entry_appended", (chatID, p) => {
   if (forRun(p)) {
     return;
   }
+  noteTurnActivity(chatID);
   appendEntry(chatID, p.entry);
   afterAppend(chatID, p.entry);
 });
 
+// Never a run step's: the server announces no tool_progress for one.
 onSSE("tool_progress", (chatID, p) => {
+  noteTurnActivity(chatID);
   // `undefined` means the window holds no such call, and a card cannot be built from a delta,
   // so the answer is the turn's range read rather than a synthesized create.
   if (applyToolProgress(chatID, p.turn, p) === undefined) {
@@ -143,6 +151,7 @@ function afterAppend(chatID: string, entry: Entry): void {
     case "turn_revert":
     case "context_reset":
     case "reconciled":
+    case "tool_ran":
     case "turn_close":
     case "step_graded":
     case "code_review_notice":
@@ -163,11 +172,10 @@ function stampRefusal(chatID: string, turnID: string, refusal: RefusalInfo | und
   }
 }
 
-/** Latch `thinking` on the transition alone: `setThinking(true)` clears the previous turn's
- *  verdicts, so every delta would re-clear them and churn the session signal. ANY entry of a
- *  chat's log latches it, delegate lanes included — a delegate's entries are the parent's. */
-function markTurnLive(chatID: string): void {
-  if (chatID !== "" && get(chatID)?.thinking === false) {
+/** ANY entry of a chat's log latches `thinking`, delegate lanes included: a delegate's entries are the parent's. It
+ *  states nothing of the chat's own turn, which only a revisioned statement does. */
+function latchThinking(chatID: string): void {
+  if (chatID !== "") {
     setThinking(chatID, true);
   }
 }

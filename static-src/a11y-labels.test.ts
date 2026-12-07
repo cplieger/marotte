@@ -54,7 +54,7 @@ describe("a11y: missing labels", () => {
     vi.doUnmock("./signals.js");
     const bar = document.createElement("div");
     bar.id = "settings-tab-bar";
-    const tabs = ["general", "tools", "permissions", "instructions"];
+    const tabs = ["general", "tools", "permissions", "instructions", "integrations"];
     for (const t of tabs) {
       const btn = document.createElement("button");
       btn.setAttribute("data-settings-tab", t);

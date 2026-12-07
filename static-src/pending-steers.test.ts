@@ -154,13 +154,11 @@ function makeSession(chatID: string): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns: new Map(),
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }
@@ -1671,7 +1669,7 @@ describe("the steer stack", () => {
       id: "chat-1",
       name: "chat-1",
       run: get("chat-1")!.run!,
-      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0, has_real_data: false },
+      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
       turn_count: 0,
       created_at: 0,
       updated_at: 0,

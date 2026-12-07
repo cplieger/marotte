@@ -1,5 +1,7 @@
 // Unit tests for store.ts, the ENTRY-LOG store: the five operations over `session.turns`, the
 // header re-sync, the dock projection, the dot vocabulary and the per-chat repaint causes.
+import { asOf, stamp } from "./turn-liveness.js";
+import { newerPage, stateLive } from "./__test-helpers__/liveness.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fc from "fast-check";
 import {
@@ -93,9 +95,10 @@ import { effect } from "@cplieger/reactive";
 import { IDLE_RUN } from "./run-order.js";
 import { noteJobEnded } from "./job-state.js";
 import { rowEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
+import { stated } from "./__test-helpers__/model.js";
 
 function makeSession(chatID: string): Session {
-  return {
+  return stated({
     id: chatID,
     name: "test",
     model: "",
@@ -107,9 +110,8 @@ function makeSession(chatID: string): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
-  };
+  });
 }
 
 function resetStore(chatID: string): void {
@@ -367,10 +369,10 @@ describe("removeChat", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1")));
-    ensureToolCallSig("a", "c1", toolCall("c1"));
-    expect(peekToolCallSig("a", "c1")).toBeDefined();
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
+    expect(peekToolCallSig("a", "t1", "c1")).toBeDefined();
     removeChat("a");
-    expect(peekToolCallSig("a", "c1")).toBeUndefined();
+    expect(peekToolCallSig("a", "t1", "c1")).toBeUndefined();
   });
 
   it("re-derives the active session ONCE when the active chat goes", () => {
@@ -548,13 +550,13 @@ describe("appendEntry", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
-    ensureToolCallSig("a", "c1", toolCall("c1"));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
     appendEntry(
       "a",
       sealed(turn, 2, "tool_result", toolResult({ output: "done" }), { id: "c1:result" }),
     );
-    expect(peekToolCallSig("a", "c1")?.status).toBe("completed");
-    expect(peekToolCallSig("a", "c1")?.output).toBe("done");
+    expect(peekToolCallSig("a", "t1", "c1")?.status).toBe("completed");
+    expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("done");
   });
 
   it("bumps the lane signal for the entry's own lane", () => {
@@ -745,54 +747,49 @@ describe("hasMessage answers off turn_open.prompt.id, the one place a prompt id 
   });
 });
 
-describe("turnLive: liveness is the log", () => {
-  it("is true while a resident turn carries no turn_close", () => {
+describe("turnLive: the server's highest-revision statement", () => {
+  it("is true on a stated busy, resident turn or not", () => {
     resetStore("a");
-    openTurnIn("a", "t1");
+    setTurnOpen("a", true, ...newerPage());
     expect(turnLive(get("a") as Session)).toBe(true);
   });
 
-  it("is false once every resident turn is closed and the server says nothing", () => {
+  it("does not read the window: an open resident turn the server stated idle above reads idle", () => {
     resetStore("a");
-    const turn = openTurnIn("a", "t1");
-    appendEntry("a", sealed(turn, 1, "turn_close", { outcome: "completed" }));
+    openTurnIn("a", "t1");
+    stateLive("a", false);
     expect(turnLive(get("a") as Session)).toBe(false);
   });
 
-  it("is true on the server's own statement for a window that is not resident", () => {
-    resetStore("a");
-    setTurnOpen("a", true);
-    expect(turnLive(get("a") as Session)).toBe(true);
-  });
-
-  it("is true for a provisional row, which states neither input", () => {
+  it("is false for a provisional row, which states no liveness", () => {
     resetStore("a");
     const s = get("a") as Session;
     s.provisional = true;
-    expect(turnLive(s)).toBe(true);
+    expect(turnLive(s)).toBe(false);
   });
 
-  it("does NOT read thinking, so a latch can never outrank an open turn", () => {
+  it("does NOT read thinking, so a latch can never outrank the server's statement", () => {
     resetStore("a");
-    const turn = openTurnIn("a", "t1");
-    appendEntry("a", sealed(turn, 1, "turn_close", { outcome: "completed" }));
+    stateLive("a", false);
     setThinking("a", true);
     expect(turnLive(get("a") as Session)).toBe(false);
   });
 
-  it("drops the server's statement when a NEW turn starts", () => {
+  it("lets a latch write stamped before a page's GET lose to the page's clear, however late it is applied", () => {
     resetStore("a");
-    setTurnOpen("a", false);
-    expect(get("a")?.turn_open).toBe(false);
-    setThinking("a", true);
-    expect(get("a")?.turn_open).toBeUndefined();
+    const frameAt = stamp();
+    setThinking("a", false, stamp());
+    asOf(frameAt, () => {
+      setThinking("a", true);
+    });
+    expect(isThinking("a"), "the page's clear is newer").toBe(false);
   });
 
   it("does not churn the session on a repeated statement", () => {
     resetStore("a");
-    setTurnOpen("a", true);
+    setTurnOpen("a", true, ...newerPage());
     const before = get("a");
-    setTurnOpen("a", true);
+    setTurnOpen("a", true, ...newerPage());
     expect(get("a")).toBe(before);
   });
 });
@@ -801,6 +798,7 @@ describe("isBusy: what Send and the mid-turn gates read", () => {
   it("is true for an open turn nothing has streamed into, which thinking alone misses", () => {
     resetStore("a");
     openTurnIn("a", "t1");
+    stateLive("a", true);
     expect(isThinking("a")).toBe(false);
     expect(isBusy("a")).toBe(true);
   });
@@ -814,16 +812,19 @@ describe("isBusy: what Send and the mid-turn gates read", () => {
     expect(isBusy("a"), "a compaction call alone is no turn").toBe(false);
   });
 
-  it("is false once the open turn closes", () => {
+  it("is false once the registry states the chat idle after its close", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
+    stateLive("a", true);
     appendEntry("a", sealed(turn, 1, "turn_close", { outcome: "completed" }));
+    stateLive("a", false);
     expect(isBusy("a")).toBe(false);
   });
 
   it("reads a /drop as idle until a new turn opens", () => {
     resetStore("a");
     openTurnIn("a", "t1");
+    stateLive("a", true);
     dropTurnLocally("a");
     expect(isBusy("a")).toBe(false);
     clearTurnDropped("a");
@@ -833,6 +834,7 @@ describe("isBusy: what Send and the mid-turn gates read", () => {
   it("reads a /drop as idle until the agent streams again", () => {
     resetStore("a");
     openTurnIn("a", "t1");
+    stateLive("a", true);
     dropTurnLocally("a");
     setThinking("a", true);
     setThinking("a", false);
@@ -902,7 +904,6 @@ describe("tabStatusFor", () => {
     if (outcome !== undefined) {
       s.last_turn_outcome = outcome;
     }
-    s.turn_open = false;
     return s;
   }
 
@@ -923,6 +924,7 @@ describe("tabStatusFor", () => {
     const s = get("a") as Session;
     s.last_turn_outcome = "failed";
     openTurnIn("a", "t1");
+    stateLive("a", true);
     expect(tabStatusFor(get("a"))).toBe("working");
   });
 
@@ -948,6 +950,7 @@ describe("tabStatusFor", () => {
   it("keeps a running reply and a question ahead of a background job", () => {
     resetStore("a");
     openTurnIn("a", "t1");
+    stateLive("a", true);
     expect(tabStatusFor(get("a"), false, true)).toBe("working");
     expect(tabStatusFor(idleChat(), true, true)).toBe("input");
   });
@@ -1165,7 +1168,7 @@ describe("upsertHeader seeds a brand-new row", () => {
     setSessions([]);
     upsertHeader(headerFor("a"));
     const s = get("a") as Session;
-    expect(s.thinking).toBe(false);
+    expect(isThinking("a")).toBe(false);
     expect(s.supervised_mode).toBe(false);
     expect(s.turns.size).toBe(0);
     expect(s.turn_order).toEqual([]);
@@ -1625,9 +1628,9 @@ describe("evictChatMessages", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
-    ensureToolCallSig("a", "c1", toolCall("c1"));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
     evictChatMessages("a");
-    expect(peekToolCallSig("a", "c1")).toBeUndefined();
+    expect(peekToolCallSig("a", "t1", "c1")).toBeUndefined();
   });
 
   it("is a no-op for a chat it does not hold", () => {
@@ -1817,14 +1820,14 @@ describe("applyToolProgress", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
-    ensureToolCallSig("a", "c1", toolCall("c1"));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
     const next = applyToolProgress("a", turn, {
       turn,
       tool_call_id: "c1",
       output_delta: "hello",
     });
     expect(next?.output).toBe("hello");
-    expect(peekToolCallSig("a", "c1")?.output).toBe("hello");
+    expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("hello");
   });
 
   it("reads the call off the entry when no signal has been minted yet", () => {
@@ -1832,6 +1835,28 @@ describe("applyToolProgress", () => {
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
     expect(applyToolProgress("a", turn, { turn, tool_call_id: "c1", title: "x" })?.title).toBe("x");
+  });
+
+  it("leaves a call the turn's result settled as the result left it", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+    appendEntry(
+      "a",
+      sealed(
+        turn,
+        2,
+        "tool_result",
+        toolResult({ status: "failed", hook_refusal: { hook: "g" } }),
+        {
+          id: "c1:result",
+        },
+      ),
+    );
+    const settled = ensureToolCallSig("a", "t1", "c1", { ...toolCall("c1"), status: "failed" });
+    const shown = applyToolProgress("a", turn, { turn, tool_call_id: "c1", status: "in_progress" });
+    expect(shown?.status).toBe("failed");
+    expect(settled.peek().status).toBe("failed");
   });
 
   it("answers undefined for a call this window does not hold, which is the handler's own gap signal", () => {
@@ -1852,9 +1877,9 @@ describe("republishWindowToolCalls", () => {
       "a",
       sealed(turn, 1, "tool_call", toolCall("c1", { output: "full" }), { id: "c1" }),
     );
-    ensureToolCallSig("a", "c1", toolCall("c1", { output: "trunc" }));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "trunc" }));
     republishWindowToolCalls("a", [turn]);
-    expect(peekToolCallSig("a", "c1")?.output).toBe("full");
+    expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("full");
   });
 
   it("publishes a call's SETTLED value, which is its tool_result", () => {
@@ -1865,9 +1890,9 @@ describe("republishWindowToolCalls", () => {
       "a",
       sealed(turn, 2, "tool_result", toolResult({ output: "done" }), { id: "c1:result" }),
     );
-    ensureToolCallSig("a", "c1", toolCall("c1"));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
     republishWindowToolCalls("a", [turn]);
-    expect(peekToolCallSig("a", "c1")?.status).toBe("completed");
+    expect(peekToolCallSig("a", "t1", "c1")?.status).toBe("completed");
   });
 
   it("publishes nothing at a card already showing what the fetch carries", () => {
@@ -1877,10 +1902,10 @@ describe("republishWindowToolCalls", () => {
       "a",
       sealed(turn, 1, "tool_call", toolCall("c1", { output: "same" }), { id: "c1" }),
     );
-    ensureToolCallSig("a", "c1", toolCall("c1", { output: "same" }));
-    const shown = peekToolCallSig("a", "c1");
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "same" }));
+    const shown = peekToolCallSig("a", "t1", "c1");
     republishWindowToolCalls("a", [turn]);
-    expect(peekToolCallSig("a", "c1")).toBe(shown);
+    expect(peekToolCallSig("a", "t1", "c1")).toBe(shown);
   });
 
   it("publishes at a card whose only difference is the answered interaction", () => {
@@ -1895,11 +1920,12 @@ describe("republishWindowToolCalls", () => {
     const shown = { type: "tool_approval", outcome: "selected", choice: "allow_once" };
     ensureToolCallSig(
       "a",
+      "t1",
       "c1",
       settledToolCall(toolCall("c1"), toolResult({ interaction: shown })),
     );
     republishWindowToolCalls("a", [turn]);
-    expect(peekToolCallSig("a", "c1")?.interaction).toEqual(interaction);
+    expect(peekToolCallSig("a", "t1", "c1")?.interaction).toEqual(interaction);
   });
 
   it("mints no signal for a call nothing has mounted", () => {
@@ -1907,7 +1933,7 @@ describe("republishWindowToolCalls", () => {
     const turn = openTurnIn("a", "t1");
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
     republishWindowToolCalls("a", [turn]);
-    expect(toolCallSigs.get(toolCallSigKey("a", "c1"))).toBeUndefined();
+    expect(toolCallSigs.get(toolCallSigKey("a", "t1", "c1"))).toBeUndefined();
   });
 
   it("skips a turn the window does not hold", () => {
@@ -1921,11 +1947,10 @@ describe("republishWindowToolCalls", () => {
 describe("defaultUsage", () => {
   it("seeds usage as not-yet-measured, so a ring does not claim a reading", () => {
     expect(defaultUsage()).toEqual({
-      context_pct: 0,
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     });
+    expect(defaultUsage()).not.toHaveProperty("context_pct");
   });
 });

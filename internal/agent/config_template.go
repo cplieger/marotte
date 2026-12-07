@@ -61,6 +61,8 @@ type kasConfigChoice struct {
 }
 
 type configTemplateAssembly struct {
+	// advertised is every model the template offers, hidden ones included, which Models drops.
+	advertised         []marotte.SessionModel
 	response           marotte.ConfigTemplateResponse
 	modelOptionPresent bool
 }
@@ -75,13 +77,17 @@ func (rt *Runtime) handleConfigTemplate(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	// No early return: a template outage still serves the live catalog.
 	out := readTemplate(cctx, u)
-	modes, models, stamp := rt.catalog.modesModelsStamped()
+	modes, models, stamp, live := rt.catalog.templateStamped(out.advertised)
 	if len(modes) > 0 {
 		out.response.Modes = modes
 	}
 	out.response.Modes = mergeCustomAgents(out.response.Modes, workspaceAgents(cctx, u, rt.lifecycle.workDir))
-	if len(models) > 0 {
-		out.response.Models = models
+	if live {
+		out.response.Models, out.modelOptionPresent = models, true
+		out.response.ModelsAllHidden = len(models) == 0
+		if models == nil {
+			out.response.Models = []marotte.SessionModel{}
+		}
 	}
 	// One read for both lists and their version.
 	stamp.Epoch = rt.Epoch()
@@ -94,7 +100,7 @@ func (rt *Runtime) handleConfigTemplate(w http.ResponseWriter, r *http.Request) 
 func readTemplate(ctx context.Context, o *engineOwner) *configTemplateAssembly {
 	raw, err := o.configTemplateRaw(ctx)
 	if err != nil {
-		slog.Warn("config template failed", "error", err)
+		slog.Warn("config template failed", rpcFailureAttrs(err)...)
 		return unavailableTemplate(marotte.CatalogReasonRPC)
 	}
 	var tpl kasConfigTemplate
@@ -109,13 +115,50 @@ func readTemplate(ctx context.Context, o *engineOwner) *configTemplateAssembly {
 // has no catalog to serve (CatalogReady unmet). The template is read only when no session has
 // reported a live list, since the live one wins.
 func (rt *Runtime) servedModels(ctx context.Context) ([]marotte.SessionModel, bool) {
-	if _, models, _ := rt.catalog.modesModelsStamped(); len(models) > 0 {
+	if _, models, _, live := rt.catalog.liveStamped(); live {
 		return models, true
 	}
 	cctx, cancel := context.WithTimeout(ctx, configTemplateTimeout)
 	defer cancel()
-	out := withCatalogVerdict(readTemplate(cctx, rt.engine))
+	read := readTemplate(cctx, rt.engine)
+	rt.catalog.setTemplate(read.advertised)
+	// A session can have advertised its list during the read; the live one wins.
+	if _, models, _, live := rt.catalog.liveStamped(); live {
+		return models, true
+	}
+	out := withCatalogVerdict(read)
 	return out.Models, out.Catalog == marotte.CatalogReady
+}
+
+// ServedModelIDs is every model id the account is advertised, the ones the picker hides included, from the live
+// catalog, else the template read within doorCatalogWait; false when neither answers. The session door and
+// Settings both judge a saved model by it, so they agree, and neither waits on a slow template.
+func (rt *Runtime) ServedModelIDs(ctx context.Context) ([]string, bool) {
+	if ids := rt.catalog.servedIDs(); len(ids) > 0 {
+		return ids, true
+	}
+	cctx, cancel := context.WithTimeout(ctx, doorCatalogWait)
+	defer cancel()
+	out := readTemplate(cctx, rt.engine)
+	rt.catalog.setTemplate(out.advertised)
+	if ids := rt.catalog.servedIDs(); len(ids) > 0 {
+		return ids, true
+	}
+	if withCatalogVerdict(out).Catalog != marotte.CatalogReady {
+		return nil, false
+	}
+	return sessionModelIDs(out.advertised), true
+}
+
+// sessionModelIDs is the non-empty ids of models, in order.
+func sessionModelIDs(models []marotte.SessionModel) []string {
+	out := make([]string, 0, len(models))
+	for i := range models {
+		if id := models[i].ID; id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // workspaceAgents is KAS's custom-agent list for workDir, or nil when getState fails within
@@ -125,7 +168,7 @@ func workspaceAgents(ctx context.Context, o *engineOwner, workDir string) []maro
 	defer cancel()
 	raw, err := o.workspaceConfigurationRaw(ctx, []string{workDir})
 	if err != nil {
-		slog.Warn("workspace configuration failed", "error", err)
+		slog.Warn("workspace configuration failed", rpcFailureAttrs(err)...)
 		return nil
 	}
 	agents, ok := translate.DecodeCustomAgents(raw)
@@ -208,7 +251,11 @@ func templateToResponse(tpl *kasConfigTemplate) *configTemplateAssembly {
 		switch opt.ID {
 		case marotte.ConfigOptionModel:
 			out.modelOptionPresent = true
-			out.response.Models = flattenTemplateModels(opt.Options)
+			out.advertised = flattenTemplateModels(opt.Options)
+			out.response.Models = slices.DeleteFunc(slices.Clone(out.advertised), func(m marotte.SessionModel) bool {
+				return modeltext.Hidden(m.Description)
+			})
+			out.response.ModelsAllHidden = len(out.advertised) > 0 && len(out.response.Models) == 0
 		case marotte.ConfigOptionOutputStyle:
 			out.response.OutputStyles = templateOutputStyles(opt.Options)
 		}
@@ -228,8 +275,8 @@ func templateOutputStyles(choices []kasConfigChoice) []marotte.OutputStyle {
 	return out
 }
 
-// flattenTemplateModels converts the model select's choices (flat or grouped)
-// into the domain catalog, dropping hidden-tagged entries.
+// flattenTemplateModels converts the model select's choices (flat or grouped) into the domain catalog, hidden-tagged
+// entries included.
 func flattenTemplateModels(choices []kasConfigChoice) []marotte.SessionModel {
 	out := make([]marotte.SessionModel, 0, len(choices))
 	for i := range choices {
@@ -238,7 +285,7 @@ func flattenTemplateModels(choices []kasConfigChoice) []marotte.SessionModel {
 			out = append(out, flattenTemplateModels(c.Options)...)
 			continue
 		}
-		if c.Value == "" || modeltext.Hidden(c.Description) {
+		if c.Value == "" {
 			continue
 		}
 		out = append(out, c.Meta.SessionModel(c.Value, c.Name, c.Description))

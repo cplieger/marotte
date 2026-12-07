@@ -8,6 +8,7 @@ import indexHtml from "../../static/index.html?raw";
 import planText from "../../tests/perf/plan.json?raw";
 import factsText from "../perf/canned/facts.json?raw";
 import { routeOf } from "../perf/route-of.ts";
+import { cannedURLKey, routeFallbackAllowed } from "./canned-match.js";
 import { instanceFacts, type PerfView, type SeededFacts, VIEWS } from "../perf/views.ts";
 import type { CannedAnswer, CannedConnect, CannedStream } from "./canned.js";
 import { FakeShellSocket, mountShellCSS } from "./shell-socket.js";
@@ -74,7 +75,7 @@ const byRoute = new Map<string, CannedAnswer | "varies">();
 for (const text of Object.values(answerFiles)) {
   const a = JSON.parse(text) as CannedAnswer;
   const method = a.route.slice(0, a.route.indexOf(" "));
-  byRequest.set(`${method} ${a.url} ${requestKey(a.request)}`, a);
+  byRequest.set(`${method} ${cannedURLKey(a.url, location.origin)} ${requestKey(a.request)}`, a);
   const route = routeOf(method, a.url, location.origin);
   const held = byRoute.get(route);
   if (held === undefined) {
@@ -240,8 +241,10 @@ function answer(
   const url = new URL(req.url, location.origin);
   const rel = url.pathname + url.search;
   const route = routeOf(req.method, rel, location.origin);
-  const own = byRequest.get(`${req.method} ${rel} ${requestKey(parsedBody(req.body))}`);
-  const shared = byRoute.get(route);
+  const own = byRequest.get(
+    `${req.method} ${cannedURLKey(rel, location.origin)} ${requestKey(parsedBody(req.body))}`,
+  );
+  const shared = routeFallbackAllowed(rel, location.origin) ? byRoute.get(route) : undefined;
   const a = own ?? (shared === "varies" ? undefined : shared);
   if (a === undefined) {
     missing.add(route);

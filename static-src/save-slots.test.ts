@@ -3,6 +3,7 @@
 import { describe, it, expect } from "vitest";
 import indexHtml from "../static/index.html?raw";
 import settingsSrc from "./settings.ts?raw";
+import settingsActionsSrc from "./actions/settings.ts?raw";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 
 /** Every field of the settings payload the client reads. */
@@ -20,6 +21,8 @@ const EXPECTED_KEYS = [
   "chat_retention_days",
   // History in the sidebar (settings.ts initHistoryWindowControl)
   "history_window_hours",
+  // Chat (settings.ts initDefaultModelControl): kiro-cli's default model
+  "chat.defaultModel",
   // Composer (settings.ts initInterruptModeControl)
   "interrupt_mode",
   // Links (settings.ts panelSwitches)
@@ -78,9 +81,9 @@ const EXPECTED_KEYS = [
   "steering",
 ] as const;
 
-/** Written by `patchSettings` but deliberately slotless: each is set from outside Settings,
+/** Written by `patchSettings` but deliberately slotless: set from outside Settings,
  *  where the control the user moved is the confirmation. */
-const NO_SLOT_KEYS = ["theme", "last_model", "last_effort_by_model"] as const;
+const NO_SLOT_KEYS = ["theme"] as const;
 
 function slots(): HTMLElement[] {
   const host = document.createElement("div");
@@ -98,9 +101,10 @@ describe("per-setting save slots (static/index.html)", () => {
     for (const slot of slots()) {
       const key = slot.dataset["saveStatus"];
       expect(slot.classList.contains("settings-save-status"), `${key}: class`).toBe(true);
-      // Hidden until a write starts, or every settings panel opens with a row of empty boxes
-      // reserving space for a state nothing is in.
-      expect(slot.classList.contains("hidden"), `${key}: starts hidden`).toBe(true);
+      // Idle until a write starts: out of the layout, or every settings panel opens with a row of empty boxes
+      // reserving space for a state nothing is in, yet never display:none, so the live region is mounted.
+      expect(slot.classList.contains("sr-only"), `${key}: starts idle`).toBe(true);
+      expect(slot.classList.contains("hidden"), `${key}: never display:none`).toBe(false);
       expect(slot.getAttribute("aria-live"), `${key}: aria-live`).toBe("polite");
       expect(slot.closest(".section-title-status-row"), `${key}: title row`).not.toBeNull();
     }
@@ -128,12 +132,16 @@ describe("per-setting save slots (static/index.html)", () => {
     }
   });
 
-  it("names a kiro-cli flag for every dotted key", () => {
+  it("names a kiro-cli setting the client writes for every dotted key", () => {
     for (const key of EXPECTED_KEYS) {
       if (!key.includes(".")) {
         continue;
       }
-      expect(settingsSrc, `${key} must be in experimentalFlags`).toContain(`key: "${key}"`);
+      // An experimentalFlags row in settings.ts, or the Default model row's key constant, which the
+      // action that writes it (actions/settings.ts) declares.
+      const named =
+        settingsSrc.includes(`key: "${key}"`) || settingsActionsSrc.includes(`_KEY = "${key}"`);
+      expect(named, `${key} must be a kiro-cli setting the client writes`).toBe(true);
     }
   });
 

@@ -21,6 +21,7 @@ import {
   tabStatusFor,
   setSessions,
   setThinking,
+  setTurnOpen,
   setAgentStatus,
   openTurn,
   appendEntry,
@@ -36,22 +37,24 @@ import type { Entry, EntryToolCall, TurnOutcome } from "./wire/types.gen.js";
 import type { TabDotStatus } from "./tab-view.js";
 import type { ClassifiedRunStatus } from "./run-status.js";
 
-function session(over: Partial<Session> = {}): Session {
-  return {
-    id: "c1",
-    name: "Fix the parser",
-    model: "",
-    acp_session_id: "",
-    current_mode_id: "",
-    usage: defaultUsage(),
-    turns: new Map(),
-    turn_order: [],
-    turn_count: 0,
-    has_more: false,
-    thinking: false,
-    working_label: "Thinking",
-    ...over,
-  } as Session;
+function session(over: Partial<Session> & LivenessSeed = {}): Session {
+  return stated(
+    {
+      id: "c1",
+      name: "Fix the parser",
+      model: "",
+      acp_session_id: "",
+      current_mode_id: "",
+      usage: defaultUsage(),
+      turns: new Map(),
+      turn_order: [],
+      turn_count: 0,
+      has_more: false,
+      working_label: "Thinking",
+      ...over,
+    } as Session,
+    over,
+  );
 }
 
 /** A chat whose newest turn FINISHED (a launching chat once its run is created): no open turn,
@@ -110,13 +113,20 @@ function sealed(
   };
 }
 
+/** The `turn_opened` frame: the turn's `turn_open`, and busy at the open's revision. */
 function openTurnIn(chatID: string, turnID: string, n = 1): void {
   openTurn(chatID, turnOpenEntry(turnID, n));
+  stateLive(chatID, true);
 }
 
 /** Close `turnID` with `outcome`, at the seq the caller says the body reached. */
 function closeTurnIn(chatID: string, turnID: string, seq: number, outcome: TurnOutcome): void {
   appendEntry(chatID, sealed(turnID, seq, "turn_close", { outcome }));
+  const open = [...(get(chatID)?.turns.values() ?? [])].some((t) => t.closeAt === undefined);
+  if (!open) {
+    // The registry's finish, which publishes `turn_idle` once no turn of the chat is open.
+    stateLive(chatID, false);
+  }
 }
 
 /** A delegate's invocation `tool_call`, which is the one entry a subagent surface reads for
@@ -260,6 +270,8 @@ vi.mock("./router.js", () => ({
 import type * as TabsDrag from "./tabs-drag.js";
 import { IDLE_RUN } from "./run-order.js";
 import { TAB_SECTIONS_HTML } from "./__test-helpers__/tab-sections-markup.js";
+import { stated, type LivenessSeed } from "./__test-helpers__/model.js";
+import { handshake, newerPage, stateLive } from "./__test-helpers__/liveness.js";
 // `exceedsSlop` stays real: `tabs.ts` reads it, so a partial factory would fail
 // this whole file at link time.
 vi.mock("./tabs-drag.js", async (importOriginal) => ({
@@ -351,6 +363,7 @@ vi.mock("./dom.js", async (importOriginal) => {
           const ids: Record<string, string> = {
             tabList: "tab-list",
             pinnedList: "pinned-list",
+            botList: "bot-list",
             tabSections: "tab-sections",
           };
           if (Object.hasOwn(ids, prop)) {
@@ -2781,5 +2794,190 @@ describe("the dot's motion uses the app's own easing vocabulary", () => {
 
   it("resolves the token it names", () => {
     expect(loadCSS("01-tokens.css")).toContain("--ease-standard:");
+  });
+});
+
+// 9. A Bot row's meta reads its own turn's liveness off the REAL store: opening, repairing and closing
+// a turn change the turn map in place and bump only the transcript version, and a device that holds
+// only the Bot's header learns of a running turn from the handshake's `busy_chats` alone.
+
+describe("a Bot row's meta follows its own turn", () => {
+  const MIN = 60_000;
+  /** An idle-only Bot past due: "Due" while idle, no time while its turn is live. */
+  const idleOnlyBot = (id: string): Session =>
+    session({
+      id,
+      bot: {
+        state: "active",
+        idle_minutes: 30,
+        rules: 1,
+        rules_version: 1,
+        next_at: Date.now() - 10 * MIN,
+      },
+    });
+
+  beforeEach(async () => {
+    await resetProjection();
+    setSessions([]);
+    mockApiGetTyped.mockReset();
+    const liveness = await import("./turn-liveness.js");
+    liveness._resetForTest();
+    handshake([]);
+  });
+
+  async function openBot(id: string): Promise<HTMLElement> {
+    const { tabServer } = await import("./__test-helpers__/tabs-server.js");
+    tabServer.markBots(id);
+    const tabID = await openSubject("chat", id);
+    await paint();
+    const row = document.querySelector<HTMLElement>(`[data-tab-id="${tabID}"]`);
+    if (row === null) {
+      throw new Error("the Bot's tab did not render");
+    }
+    return row;
+  }
+  const metaOf = (row: HTMLElement): string => row.querySelector(".tab-meta")?.textContent ?? "";
+
+  it("drops the time when a turn opens and shows Due again when it closes, with no clock tick", async () => {
+    setSessions([idleOnlyBot("b1")]);
+    const row = await openBot("b1");
+    expect(metaOf(row)).toBe("Due");
+
+    openTurnIn("b1", "t1");
+    await paint();
+    expect(metaOf(row), "a real openTurn repaints the row").toBe("");
+    expect(row.dataset["tooltip"]).toContain("end of this turn");
+
+    closeTurnIn("b1", "t1", 1, "completed");
+    await paint();
+    expect(metaOf(row), "the close repaints it too").toBe("Due");
+  });
+
+  it("keeps the time when a turn repair seats an open turn: a range states nothing of the chat's turn", async () => {
+    const { requestTurnRange } = await import("./store-load.js");
+    setSessions([idleOnlyBot("b1")]);
+    const row = await openBot("b1");
+    expect(metaOf(row)).toBe("Due");
+    mockApiGetTyped.mockResolvedValue({
+      entries: [turnOpenEntry("t1")],
+      open_entries: [],
+      subject: [],
+    });
+
+    requestTurnRange("b1", "t1");
+    await vi.waitFor(() => {
+      expect(get("b1")?.turns.has("t1"), "the repair seated the turn").toBe(true);
+    });
+    await paint();
+    expect(metaOf(row)).toBe("Due");
+    stateLive("b1", true);
+    await paint();
+    expect(metaOf(row), "the registry's open states it").toBe("");
+  });
+
+  it("drops the time on a cold connect whose handshake names the background Bot busy", async () => {
+    // A fresh device: the list GET is the Bot's only record, with no turn resident.
+    const { loadList } = await import("./store-load.js");
+    const bot = idleOnlyBot("b1").bot;
+    mockApiGetTyped.mockResolvedValue({
+      chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
+    });
+    await loadList();
+    const row = await openBot("b1");
+    expect(metaOf(row)).toBe("Due");
+
+    handshake(["b1"]);
+    await paint();
+    expect(metaOf(row), "the handshake's own-turn fact").toBe("");
+
+    await loadList();
+    await paint();
+    expect(metaOf(row), "kept across a later list hydration").toBe("");
+
+    handshake([]);
+    await paint();
+    expect(metaOf(row), "a newer handshake that no longer names it").toBe("Due");
+  });
+
+  it("reads a newer handshake's busy fact over an old closed turn", async () => {
+    setSessions([idleOnlyBot("b1")]);
+    openTurnIn("b1", "t1");
+    closeTurnIn("b1", "t1", 1, "completed");
+    const row = await openBot("b1");
+    expect(metaOf(row)).toBe("Due");
+    handshake(["b1"]);
+    await paint();
+    expect(metaOf(row)).toBe("");
+  });
+
+  it("reads idle after a reconnect whose stated handshake no longer names the Bot", async () => {
+    // The newest page said live before the gap; the new connection's stated handshake, newer, says idle.
+    const { loadList } = await import("./store-load.js");
+    const { drawLivenessGap } = await import("./store.js");
+    const bot = idleOnlyBot("b1").bot;
+    setSessions([idleOnlyBot("b1")]);
+    setTurnOpen("b1", true, ...newerPage());
+    const row = await openBot("b1");
+    expect(metaOf(row), "the page said live").toBe("");
+    drawLivenessGap();
+    handshake([]);
+    mockApiGetTyped.mockResolvedValue({
+      chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
+    });
+    await loadList();
+    await paint();
+    expect(metaOf(row)).toBe("Due");
+  });
+
+  it("keeps a Bot busy when its page states live after the reconcile, across the list rebuild", async () => {
+    const { loadList } = await import("./store-load.js");
+    const { drawLivenessGap } = await import("./store.js");
+    const bot = idleOnlyBot("b1").bot;
+    setSessions([idleOnlyBot("b1")]);
+    setTurnOpen("b1", true, ...newerPage());
+    const row = await openBot("b1");
+    drawLivenessGap();
+    handshake([], false);
+    setTurnOpen("b1", true, ...newerPage());
+    mockApiGetTyped.mockResolvedValue({
+      chats: [{ ...headerWithOutcome("b1", "completed"), bot }],
+    });
+    await loadList();
+    await paint();
+    expect(metaOf(row), "the page's statement is newer than the gap").toBe("");
+  });
+
+  // An idle frame that only moves its stamp still outranks the newer busy page it now follows, and the open row says so.
+  it("repaints idle on a reaffirming idle edge that follows a newer busy page", async () => {
+    setSessions([idleOnlyBot("b1")]);
+    const row = await openBot("b1");
+    stateLive("b1", false);
+    setTurnOpen("b1", true, ...newerPage());
+    await paint();
+    expect(metaOf(row), "the page is newer than the idle edge").toBe("");
+    stateLive("b1", false);
+    await paint();
+    expect(metaOf(row), "the idle edge is newer still").toBe("Due");
+  });
+
+  it("reads a page stated after a handshake over that handshake", async () => {
+    setSessions([idleOnlyBot("b1")]);
+    const row = await openBot("b1");
+    handshake(["b1"]);
+    await paint();
+    expect(metaOf(row)).toBe("");
+    setTurnOpen("b1", false, ...newerPage());
+    await paint();
+    expect(metaOf(row), "the page is the newer statement").toBe("Due");
+  });
+
+  it("never reads the stream's thinking latch as the Bot's turn", async () => {
+    setSessions([idleOnlyBot("b1")]);
+    openTurnIn("b1", "t1");
+    closeTurnIn("b1", "t1", 1, "completed");
+    const row = await openBot("b1");
+    setThinking("b1", true);
+    await paint();
+    expect(metaOf(row)).toBe("Due");
   });
 });

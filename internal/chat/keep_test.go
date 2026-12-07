@@ -129,11 +129,11 @@ func TestHold_AnAbsentRecordIsRefusedByWhyItIsAbsent(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChat(t, s, "gone")
 	seedChat(t, s, "torn")
-	if _, err := s.Delete(t.Context(), "gone"); err != nil {
+	if _, err := deleteCurrent(t, s, "gone"); err != nil {
 		t.Fatal(err)
 	}
 	s.beginTeardown("torn", nil)
-	if _, err := s.Delete(t.Context(), "torn"); err != nil {
+	if _, err := deleteCurrent(t, s, "torn"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -309,7 +309,7 @@ func TestRollback_AnAbsentRecordIsNilAndAnUnreadableOneIsAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Delete(t.Context(), "c1"); err != nil {
+	if _, err := deleteCurrent(t, s, "c1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Rollback(t.Context(), &c1); err != nil {
@@ -395,7 +395,7 @@ func TestHoldTurn(t *testing.T) {
 		t.Errorf("turn fact = %+v, want a process fact of this boot", f)
 	}
 	s.beginTeardown("c1", nil)
-	if _, err := s.Delete(t.Context(), "c1"); err != nil {
+	if _, err := deleteCurrent(t, s, "c1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.HoldTurn(t.Context(), "c1"); !errors.Is(err, ErrInTeardown) {
@@ -449,7 +449,7 @@ func TestTeardown_RefusesACreateAndANewBindUntilItEnds(t *testing.T) {
 	seedChat(t, s, "torn", "sess_a")
 	seedChat(t, s, "other", "sess_b")
 	s.beginTeardown("torn", []string{"sess_a"})
-	if _, err := s.Delete(t.Context(), "torn"); err != nil {
+	if _, err := deleteCurrent(t, s, "torn"); err != nil {
 		t.Fatal(err)
 	}
 	s.tombMu.Lock()
@@ -639,7 +639,7 @@ func TestOpenTurn_AChatInTeardownIsRefusedEvenWithInit(t *testing.T) {
 			s, _ := newTestStore(t)
 			seedChat(t, s, "torn")
 			s.beginTeardown("torn", nil)
-			if _, err := s.Delete(t.Context(), "torn"); err != nil {
+			if _, err := deleteCurrent(t, s, "torn"); err != nil {
 				t.Fatal(err)
 			}
 			if !tombstoneLive {

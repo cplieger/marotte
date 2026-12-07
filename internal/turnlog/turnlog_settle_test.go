@@ -1,7 +1,9 @@
 package turnlog
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -62,13 +64,13 @@ func TestClose_AnAbortKeepsTheFoldsTitleFields(t *testing.T) {
 			},
 			want: marotte.EntryToolResult{
 				Title: "Reading file", Kind: marotte.ToolKindRead, Status: marotte.ToolAborted,
-				Input: json.RawMessage(`{"path":"a.go"}`), Disclosed: disclosed,
+				Input: json.RawMessage(`{"path":"a.go"}`), Disclosed: disclosed, Provisional: true,
 			},
 		},
 		{
 			name: "an input the create already sent",
 			fold: func(*marotte.ToolCall) {},
-			want: marotte.EntryToolResult{Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolAborted},
+			want: marotte.EntryToolResult{Title: "Run Command", Kind: marotte.ToolKindExecute, Status: marotte.ToolAborted, Provisional: true},
 		},
 	}
 	for _, tt := range tests {
@@ -132,4 +134,64 @@ func TestJobEnded_InterjectsWithoutSealing(t *testing.T) {
 	if open := turn.OpenEntries(); len(open) != 1 || open[0].Text != "still " {
 		t.Errorf("open entries = %+v, want the reply still open", open)
 	}
+}
+
+// A refused call files with its result as one settled pair: a close after it aborts nothing, a repeat files nothing,
+// and a closed turn refuses it whole.
+func TestRefusedCall_FilesOneSettledPair(t *testing.T) {
+	t.Run("then a close", func(t *testing.T) {
+		turn, rec := open(t)
+		call := marotte.EntryToolCall{ID: "c1", Status: marotte.ToolFailed}
+		res := marotte.EntryToolResult{Status: marotte.ToolFailed}
+		rec.seal(turn.RefusedCall(t.Context(), "", &call, &res))
+		rec.seal(turn.RefusedCall(t.Context(), "", &call, &res))
+		rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+		equalShape(t, rec.shape(), []string{"/tool_call", "/tool_result", "/turn_close"}, "a refusal, its repeat and a close")
+	})
+	t.Run("after a close", func(t *testing.T) {
+		turn, rec := open(t)
+		rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+		call := marotte.EntryToolCall{ID: "c1", Status: marotte.ToolFailed}
+		if _, err := turn.RefusedCall(t.Context(), "", &call, &marotte.EntryToolResult{Status: marotte.ToolFailed}); !errors.Is(err, ErrClosed) {
+			t.Errorf("RefusedCall after close = %v, want ErrClosed", err)
+		}
+		equalShape(t, rec.shape(), []string{"/turn_close"}, "a refusal after the close")
+	})
+}
+
+// A duplicate create of a call the turn settled files nothing, so the close aborts nothing and the completion stands.
+func TestToolCall_ADuplicateCreateReopensNoSettledCall(t *testing.T) {
+	turn, rec := open(t)
+	pending := marotte.EntryToolCall{ID: "c1", Status: marotte.ToolInProgress}
+	rec.seal(turn.ToolCall(t.Context(), "", &pending))
+	rec.seal(turn.ToolResult(t.Context(), "", "c1", &marotte.EntryToolResult{Status: marotte.ToolCompleted}))
+	rec.seal(turn.ToolCall(t.Context(), "", &pending))
+	rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+	equalShape(t, rec.shape(), []string{"/tool_call", "/tool_result", "/turn_close"}, "a create, its completion, a duplicate create and a close")
+}
+
+// A terminal shown on progress of an announced call is evidence the close carries: a refusal for it after the close is
+// no refusal.
+func TestNoteRan_OutlivesTheClose(t *testing.T) {
+	turn, rec := open(t)
+	rec.seal(turn.ToolCall(t.Context(), "", &marotte.EntryToolCall{ID: "c1", Status: marotte.ToolInProgress}))
+	rec.seal(turn.NoteRan(t.Context(), "c1", "T"))
+	rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+	if !rec.settle.Ran(turn.ID(), "c1") {
+		t.Error("the close dropped the call's ran evidence")
+	}
+}
+
+// A close whose abort append fails keeps the call, so the retried close files its abort before the turn_close.
+func TestClose_AFailedAbortAppendKeepsTheCall(t *testing.T) {
+	ctx := t.Context()
+	turn, rec := open(t)
+	rec.seal(turn.ToolCall(ctx, "", &marotte.EntryToolCall{ID: "a"}))
+	rec.fail = context.Canceled
+	if _, err := turn.Close(ctx, marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}); err == nil {
+		t.Fatal("Close on a failing sink = nil, want its error")
+	}
+	rec.fail = nil
+	rec.seal(turn.Close(ctx, marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
+	equalShape(t, rec.shape(), []string{"/tool_call", "/tool_result", "/turn_close"}, "a retried close")
 }

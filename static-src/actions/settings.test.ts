@@ -130,14 +130,14 @@ describe("logout", () => {
     expect(toast.error).toHaveBeenCalledWith(kept, undefined);
   });
 
-  it("says chats stop using the account within about four minutes, and how to stop them at once", async () => {
+  it("says the engine restarts to drop the account once idle, and how to stop a running reply at once", async () => {
     mockFetch.mockResolvedValue(
       new Response(JSON.stringify({ output: "Signed out" }), { status: 200 }),
     );
     const { logout } = await import("./settings.js");
     await logout.dispatch({ render: vi.fn(), prev: signedIn("a@test.com") });
     expect(toast.success).toHaveBeenCalledWith(
-      "Signed out. Chats stop using this account within about four minutes. To stop at once, restart the agent engine from Settings.",
+      "Signed out. The agent engine restarts to drop this account once nothing is running; a reply already running can use it for up to four minutes, and Restart now in Settings stops it at once.",
     );
   });
 

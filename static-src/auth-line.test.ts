@@ -33,6 +33,10 @@ vi.mock("./settings-steering.js", () => ({
   loadSteeringDoc: vi.fn(),
 }));
 vi.mock("./settings-notifications.js", () => ({ initNotificationToggles: vi.fn() }));
+vi.mock("./settings-integrations.js", () => ({
+  initIntegrationsPanel: vi.fn(),
+  loadIntegrationsPanel: vi.fn(),
+}));
 vi.mock("./api-client.js", () => ({
   apiGet: vi.fn(async () => null),
   apiPost: vi.fn(),

@@ -16,6 +16,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -707,6 +708,125 @@ func TestKiroDocPath_EqualsDocKeyFromAbs(t *testing.T) {
 	}
 }
 
+// skillMD is a SKILL.md with the given name and description.
+func skillMD(name, description string) []byte {
+	return []byte("---\nname: " + name + "\ndescription: " + description + "\n---\n")
+}
+
+func TestSkillRow_KASRefusalCodes(t *testing.T) {
+	cases := []struct {
+		desc string
+		file string
+		data []byte
+		want string
+	}{
+		{"a valid skill", "SKILL.md", skillMD("triage", "Triage a bug"), ""},
+		{"a spaced, capitalised name", "SKILL.md", skillMD("My Skill", "Triage a bug"), refusalSkillNameInvalid},
+		{"a double hyphen", "SKILL.md", skillMD("a--b", "Triage a bug"), refusalSkillNameInvalid},
+		{"a 65-character name", "SKILL.md", skillMD(strings.Repeat("a", 65), "Triage a bug"), refusalSkillNameInvalid},
+		{"no description", "SKILL.md", []byte("---\nname: triage\n---\n"), refusalSkillFieldsMissing},
+		{"no front matter", "SKILL.md", []byte("# Triage\n"), refusalSkillFrontMatterMissing},
+		{"no manifest", "notes.md", []byte("# Notes\n"), refusalSkillManifestMissing},
+		{"a 1,024-unit description", "SKILL.md", skillMD("triage", strings.Repeat("d", 1024)), ""},
+		{"a 1,025-unit description", "SKILL.md", skillMD("triage", strings.Repeat("d", 1025)), refusalSkillDescriptionLong},
+		// 513 runes, 1,026 UTF-16 code units: KAS counts JavaScript length.
+		{"513 emoji", "SKILL.md", skillMD("triage", strings.Repeat("😀", 513)), refusalSkillDescriptionLong},
+	}
+	for _, tc := range cases {
+		t.Run(tc.desc, func(t *testing.T) {
+			fsys := fstest.MapFS{"skills/s/" + tc.file: {Data: tc.data}}
+			skills := docsByCategory(scanKiroDocsFS(t.Context(), fsys, "ws/.kiro", nil).docs, catSkill)
+			if len(skills) != 1 {
+				t.Fatalf("skill rows = %+v, want one", skills)
+			}
+			if got := skills[0].KASRefusal; got != tc.want {
+				t.Errorf("KASRefusal = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScanDocsAgents_CLIOnlyJSONIsCoded(t *testing.T) {
+	cases := []struct {
+		desc, file, data, want string
+	}{
+		{"allowedTools", "a.json", `{"allowedTools":["fs_read"]}`, refusalAgentCLIOnly},
+		{"toolsSettings", "a.json", `{"toolsSettings":{}}`, refusalAgentCLIOnly},
+		{"a permissions block", "a.json", `{"allowedTools":[],"permissions":{"rules":[]}}`, ""},
+		{"null permissions", "a.json", `{"allowedTools":[],"permissions":null}`, refusalAgentCLIOnly},
+		{"a universal agent with neither", "a.json", `{"name":"a","tools":["read"]}`, ""},
+		{"a markdown agent", "a.md", "---\nname: a\nallowedTools: [x]\n---\n", ""},
+		{"an undecodable .json", "a.json", `{"allowedTools":`, ""},
+		{"a .json array", "a.json", `["allowedTools"]`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.desc, func(t *testing.T) {
+			fsys := fstest.MapFS{"agents/" + tc.file: {Data: []byte(tc.data)}}
+			agents := docsByCategory(scanKiroDocsFS(t.Context(), fsys, "ws/.kiro", nil).docs, catAgent)
+			if len(agents) != 1 {
+				t.Fatalf("agent rows = %+v, want one", agents)
+			}
+			if got := agents[0].KASRefusal; got != tc.want {
+				t.Errorf("KASRefusal = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A .json agent's row reads the JSON it holds, not a markdown front matter it cannot have.
+func TestScanDocsAgents_JSONAgentRowCarriesItsFields(t *testing.T) {
+	fsys := fstest.MapFS{"agents/rev.json": {Data: []byte(
+		`{"name":"reviewer","description":"Reviews a change","model":"model-a-5","tools":["read","shell"],"prompt":"x"}`,
+	)}}
+	agents := docsByCategory(scanKiroDocsFS(t.Context(), fsys, "ws/.kiro", nil).docs, catAgent)
+	if len(agents) != 1 {
+		t.Fatalf("agent rows = %+v, want one", agents)
+	}
+	a := agents[0]
+	if a.Name != "reviewer" || a.Description != "Reviews a change" || a.Model != "model-a-5" ||
+		!slices.Equal(a.Tools, []string{"read", "shell"}) {
+		t.Errorf("row = %+v, want the JSON's name, description, model and tools", a)
+	}
+	if a.Path != "ws/.kiro/agents/rev.json" {
+		t.Errorf("Path = %q, want the .json file", a.Path)
+	}
+}
+
+func TestScanDocs_ModifiedAtIsTheRowFile(t *testing.T) {
+	dirTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	fileTime := time.Date(2026, 2, 2, 0, 0, 0, 0, time.FixedZone("CET", 3600))
+	bareTime := time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC)
+	fsys := fstest.MapFS{
+		"skills/a":          {Mode: fs.ModeDir | 0o755, ModTime: dirTime},
+		"skills/a/SKILL.md": {Data: skillMD("a", "A skill"), ModTime: fileTime},
+		"skills/bare":       {Mode: fs.ModeDir | 0o755, ModTime: bareTime},
+		"skills/bare/x.md":  {Data: []byte("# x\n"), ModTime: fileTime},
+		"agents/r.md":       {Data: []byte("---\nname: r\n---\n"), ModTime: fileTime},
+		"agents/zero.json":  {Data: []byte(`{}`)},
+	}
+	docs := scanKiroDocsFS(t.Context(), fsys, "ws/.kiro", nil).docs
+	stamp := func(name string) *time.Time {
+		t.Helper()
+		d, ok := findDoc(docs, name)
+		if !ok {
+			t.Fatalf("no %s row in %+v", name, docs)
+		}
+		return d.ModifiedAt
+	}
+	if got := stamp("a"); got == nil || !got.Equal(fileTime) || got.Location() != time.UTC {
+		t.Errorf("skill ModifiedAt = %v, want SKILL.md's %v in UTC, never its directory's", got, fileTime)
+	}
+	if got := stamp("bare"); got == nil || !got.Equal(bareTime) {
+		t.Errorf("manifest-less skill ModifiedAt = %v, want its directory's %v", got, bareTime)
+	}
+	if got := stamp("r"); got == nil || !got.Equal(fileTime) {
+		t.Errorf("agent ModifiedAt = %v, want its file's %v", got, fileTime)
+	}
+	if got := stamp("zero"); got != nil {
+		t.Errorf("zero-time agent ModifiedAt = %v, want nil", got)
+	}
+}
+
 // A hook row names its hook as GET /api/hooks does: the file's workspace-relative path, the root's
 // own prefix included, and the hook's place in the file. Two repositories' same-named files stay apart.
 func TestScanKiroRoots_HookRowsCarryTheirFileAndIndex(t *testing.T) {
@@ -789,7 +909,7 @@ func TestCollectKiroDocs_AnAgentNameJSONCannotCarryIsLeftOut(t *testing.T) {
 // .kiro trees; each row says where it comes from, and a home row is read-only.
 func TestScanDocsSkillsHomeAndAgentsRoots(t *testing.T) {
 	home, work := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	writeFile(t, home, ".kiro/skills/mine/SKILL.md", "---\nname: mine\n---\n")
 	writeFile(t, home, ".agents/skills/shared/SKILL.md", "---\nname: shared\n---\n")
 	writeFile(t, work, ".agents/skills/team/SKILL.md", "---\nname: team\n---\n")
@@ -813,7 +933,7 @@ func TestScanDocsSkillsHomeAndAgentsRoots(t *testing.T) {
 }
 
 func TestDirSignatureMovesOnAgentsSkillEdit(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	work := t.TempDir()
 	writeFile(t, work, ".agents/skills/team/SKILL.md", "---\ndescription: first\n---\n")
 	srv := &Server{workDir: work, kiroDocs: &docsCache{}}

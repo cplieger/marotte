@@ -292,7 +292,7 @@ describe("a stale snapshot", () => {
 // --- The list of recent closes rides the same version ---
 
 describe("the list of recent closes", () => {
-  const closed = { ref: "c-a", name: "Alpha", closed_at: 1_700_000_000_000 };
+  const closed = { ref: "c-a", record: "r-c-a", name: "Alpha", closed_at: 1_700_000_000_000 };
 
   it("applies a frame carrying only the list, as the expiry runner sends it", async () => {
     ingestTabsChanged({ changed: subject("a"), order: ["a"], version: 1 });
@@ -325,7 +325,7 @@ describe("the list of recent closes", () => {
   });
 
   it("hands a gap re-list's list to reset, replacing the one the boot read gave", async () => {
-    const later = { ref: "c-z", name: "Zeta", closed_at: 1_700_000_001_000 };
+    const later = { ref: "c-z", record: "r-c-z", name: "Zeta", closed_at: 1_700_000_001_000 };
     listing.answers.push({ tabs: [subject("b")], recent: [closed], version: 3 });
     await listTabs();
     listing.answers.push({ tabs: [subject("b")], recent: [later], version: 9 });

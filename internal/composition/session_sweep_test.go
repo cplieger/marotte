@@ -30,7 +30,7 @@ type sweepFixture struct {
 func newSweepFixture(t *testing.T) sweepFixture {
 	t.Helper()
 	root := seamRoot(t)
-	f := sweepFixture{root: root, workDir: filepath.Join(root, "work"), sessionsDir: filepath.Join(root, "kiro", "sessions")}
+	f := sweepFixture{root: root, workDir: filepath.Join(root, "work"), sessionsDir: filepath.Join(root, ".kiro", "sessions")}
 	seedChat(t, f.chats(t), "c-anchor", sweepAnchor)
 	f.session(t, "ba", sweepAnchor)
 	f.session(t, "ba", sweepWitness)

@@ -73,7 +73,11 @@ function promptTurn(n: number): Entry[] {
   const at = (seq: number, kind: Entry["kind"], payload: unknown): Entry =>
     ({ id: `${id}-e${String(seq)}`, turn: id, kind, seq, ts: 1000, payload }) as Entry;
   return [
-    at(0, "turn_open", { prompt: { id: `${id}-p`, text: `prompt ${id}` }, source: "prompt", n }),
+    at(0, "turn_open", {
+      prompt: { id: `${id}-p`, text: `prompt ${id}`, typed: true },
+      source: "prompt",
+      n,
+    }),
     at(1, "text", { text: `reply ${id}` }),
     at(2, "turn_close", { outcome: "completed" }),
   ];
@@ -120,14 +124,12 @@ async function paintChat(): Promise<string> {
       turn_count: order.length,
       has_more: false,
       residency: "loaded",
-      thinking: false,
       working_label: "",
       usage: {
         context_pct: 0,
         context_size: 0,
         credits: 0,
         last_turn_ms: 0,
-        has_real_data: false,
       },
     },
   ]);
@@ -154,7 +156,7 @@ function rewindButton(): HTMLButtonElement {
 /** Click the first turn's Rewind (cutting turns 2 and 3) and the confirm's Confirm. */
 async function clickRewindAndConfirm(): Promise<void> {
   await userEvent.click(rewindButton());
-  const ok = document.querySelector<HTMLButtonElement>(".rewind-confirm.is-open > button");
+  const ok = document.querySelector<HTMLButtonElement>(".rewind-confirm.is-open button");
   if (ok === null) {
     throw new Error("the click opened no confirm");
   }

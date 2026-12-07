@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/filebrowse"
@@ -132,15 +133,28 @@ func (g *rootGuard) inRoot(resolved string) bool {
 // unreadable file because every caller does the same thing: no row, keep scanning.
 var errRefused = errors.New("kiro docs: path refused by the scan guard")
 
-// readGuardedFS is readCappedFS with the guard in front, returning the verdict with the bytes
-// so the caller need not resolve again.
-func readGuardedFS(root fs.FS, name string, guard pathGuard) ([]byte, docVerdict, error) {
+// readGuardedFS is readCappedFS with the guard in front, returning the verdict and the opened file's mtime with the
+// bytes. The opened file must be the one the verdict judged: a link repointed between the two is refused, so its
+// new target's bytes and time never reach a row.
+func readGuardedFS(root fs.FS, name string, guard pathGuard) ([]byte, docVerdict, *time.Time, error) {
 	v := guard.verdict(name)
 	if !v.allowed {
-		return nil, v, errRefused
+		return nil, v, nil, errRefused
 	}
-	data, err := readCappedFS(root, name)
-	return data, v, err
+	data, fi, err := readCappedFS(root, name, v.resolved)
+	if err != nil {
+		return nil, v, nil, err
+	}
+	return data, v, stamp(fi), nil
+}
+
+// stamp is fi's mtime in UTC, nil when unknown.
+func stamp(fi fs.FileInfo) *time.Time {
+	if fi == nil || fi.ModTime().IsZero() {
+		return nil
+	}
+	t := fi.ModTime().UTC()
+	return &t
 }
 
 // Refuse AT the directory: a listing is itself a disclosure, since skills and agents rows are built
@@ -152,23 +166,31 @@ func readGuardedDir(root fs.FS, name string, guard pathGuard) ([]fs.DirEntry, er
 	return fs.ReadDir(root, name)
 }
 
-// readCappedFS reads at most steering.FrontMatterReadCap bytes of name from root, refusing
-// anything not a regular file with filesafe.ErrNotRegular (an fs.FS twin of internal/steering's
-// readCappedFile). The mode is checked before the open because an fs.FS open of a fifo can block;
-// the fstat after it catches a swap in between, which kiroDirFS's open survives.
-func readCappedFS(root fs.FS, name string) ([]byte, error) {
+// readCappedFS reads at most steering.FrontMatterReadCap bytes of name from root and answers the opened file's info,
+// refusing anything not a regular file with filesafe.ErrNotRegular (an fs.FS twin of internal/steering's
+// readCappedFile), and, when judged is set, any file that is not judged's. The mode is checked before the open
+// because an fs.FS open of a fifo can block; the fstat after it catches a swap in between, which kiroDirFS's open
+// survives.
+func readCappedFS(root fs.FS, name, judged string) ([]byte, fs.FileInfo, error) {
 	if err := requireRegular(fs.Stat(root, name)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	f, err := root.Open(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
-	if err := requireRegular(f.Stat()); err != nil {
-		return nil, err
+	fi, statErr := f.Stat()
+	if regErr := requireRegular(fi, statErr); regErr != nil {
+		return nil, nil, regErr
 	}
-	return io.ReadAll(io.LimitReader(f, steering.FrontMatterReadCap))
+	if judged != "" {
+		if jfi, jErr := os.Stat(judged); jErr != nil || !os.SameFile(fi, jfi) {
+			return nil, nil, errRefused
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, steering.FrontMatterReadCap))
+	return data, fi, err
 }
 
 func requireRegular(fi fs.FileInfo, err error) error {

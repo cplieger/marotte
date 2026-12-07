@@ -23,13 +23,19 @@ type slashRefresher interface {
 	RefreshSlashCommands()
 }
 
+type standingRefresher interface {
+	RefreshConfigStanding()
+}
+
 // fileChanges is the one reaction to a file the browser, the editor or the docs page changed: the tabs follow a
-// rename, a shown browser re-lists, the docs page refetches, and the slash menu is re-read. It runs before the change's
-// answer, so the tab moves and both frames reach the client first; the slash re-read is only started.
+// rename, a shown browser re-lists, the docs page refetches, and the slash menu and the configuration standing are
+// re-read. It runs before the change's answer, so the tab moves and both frames reach the client first; the re-reads
+// are only started.
 type fileChanges struct {
 	hub      changeBroadcaster
 	tabs     renameFollower
 	slash    slashRefresher
+	standing standingRefresher
 	workDir  string
 	kiroHome string
 	home     string
@@ -52,7 +58,13 @@ func (fc *fileChanges) changed(ctx context.Context, ch filebrowse.Change) {
 	if slices.ContainsFunc(ch.Paths, fc.touchesSlashMenu) {
 		fc.slash.RefreshSlashCommands()
 	}
+	if slices.ContainsFunc(ch.Paths, fc.touchesLoadedSet) {
+		fc.standing.RefreshConfigStanding()
+	}
 }
+
+// kiroDirName is the agent's config folder name, in the workspace and in HOME.
+const kiroDirName = ".kiro"
 
 // inDocsRoot reports whether p lies in a .kiro the docs page lists (the workspace's or a non-dot first-level
 // folder's, spec.Roots's shape) or the workspace's .agents/skills, or is a non-dot first-level entry, which may
@@ -64,24 +76,38 @@ func (fc *fileChanges) inDocsRoot(p string) bool {
 		return false
 	}
 	seg := strings.Split(filepath.ToSlash(rel), "/")
-	if seg[0] == ".kiro" || seg[0] == ".agents" && (len(seg) == 1 || seg[1] == "skills") {
+	if seg[0] == kiroDirName || seg[0] == ".agents" && (len(seg) == 1 || seg[1] == "skills") {
 		return true
 	}
-	return !strings.HasPrefix(seg[0], ".") && (len(seg) == 1 || seg[1] == ".kiro")
+	return !strings.HasPrefix(seg[0], ".") && (len(seg) == 1 || seg[1] == kiroDirName)
 }
 
 // touchesSlashMenu reports whether p is at, under or above a folder KAS reads slash commands from: the prompts and
 // skills of the workspace's own .kiro and of the user's kiro home, and the workspace's and the user's .agents/skills.
 func (fc *fileChanges) touchesSlashMenu(p string) bool {
+	bases := []string{filepath.Join(fc.workDir, kiroDirName), fc.kiroHome}
+	if touchesAny(p, filepath.Join(fc.workDir, ".agents"), "skills") || fc.home != "" && touchesAny(p, filepath.Join(fc.home, ".agents"), "skills") {
+		return true
+	}
+	for _, base := range bases {
+		if touchesAny(p, base, "prompts", "skills") {
+			return true
+		}
+	}
+	return false
+}
+
+// touchesLoadedSet reports whether p is at, under or above the workspace .kiro's skills or agents, the files the
+// standing's loaded set judges.
+func (fc *fileChanges) touchesLoadedSet(p string) bool {
+	return touchesAny(p, filepath.Join(fc.workDir, kiroDirName), "skills", "agents")
+}
+
+// touchesAny reports whether p is at, under or above base/<kind> for any of kinds.
+func touchesAny(p, base string, kinds ...string) bool {
 	at := pathinside.Root(p)
-	dirs := []string{filepath.Join(fc.workDir, ".agents", "skills")}
-	if fc.home != "" {
-		dirs = append(dirs, filepath.Join(fc.home, ".agents", "skills"))
-	}
-	for _, base := range []string{filepath.Join(fc.workDir, ".kiro"), fc.kiroHome} {
-		dirs = append(dirs, filepath.Join(base, "prompts"), filepath.Join(base, "skills"))
-	}
-	for _, dir := range dirs {
+	for _, kind := range kinds {
+		dir := filepath.Join(base, kind)
 		if pathinside.Root(dir).Contains(p) || at.Contains(dir) {
 			return true
 		}

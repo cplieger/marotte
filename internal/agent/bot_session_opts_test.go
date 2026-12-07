@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // botDoorOpts opens chat c1, written by write, through the chat door on a fresh or a resumed session, and returns
@@ -19,7 +20,7 @@ import (
 func botDoorOpts(t *testing.T, resumed bool, write func(c *marotte.Chat), opts ...Option) (*marotte.SessionOpts, string) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.Set(t, home)
 	cs := newTestChatStore()
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, opts...)
 	cs.wire(h)
@@ -81,6 +82,36 @@ func TestChatSessionOpts_AStartedBotCarriesItsRoleSteeringAndMode(t *testing.T) 
 	}
 }
 
+// TestChatSessionOpts_AStartedBotSendsMemoryOff pins that a started Bot's door sends KAS memory off whatever its own
+// memory switch says, while a regular chat takes the device Memory choice.
+func TestChatSessionOpts_AStartedBotSendsMemoryOff(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		bot        *marotte.Bot
+		fromDevice bool
+	}{
+		{"a started Bot with memory on", &marotte.Bot{Goal: "Answer the weekly questions.", StartedAt: 1, Memory: true}, false},
+		{"a started Bot with memory off", &marotte.Bot{Goal: "Answer the weekly questions.", StartedAt: 1}, false},
+		{"a regular chat", nil, true},
+	} {
+		for _, door := range doors {
+			t.Run(tc.name+" on "+door.name, func(t *testing.T) {
+				opts, _ := botDoorOpts(t, door.resumed, func(c *marotte.Chat) { c.Bot = tc.bot })
+				if opts.MemoryFromDevice != tc.fromDevice {
+					t.Errorf("MemoryFromDevice = %v, want %v", opts.MemoryFromDevice, tc.fromDevice)
+				}
+			})
+		}
+	}
+	t.Run("a Bot draft", func(t *testing.T) {
+		h, _, _ := draftDoorRuntime(t, func(*marotte.Chat) {})
+		draft := &marotte.Chat{Bot: &marotte.Bot{Goal: "Not started yet."}}
+		if opts := h.chatSessionOpts(t.Context(), draft, &sessionAsk{}, nil); !opts.MemoryFromDevice {
+			t.Error("a draft's door options send memory off, want the device choice")
+		}
+	})
+}
+
 func TestChatSessionOpts_ABotWithNoSteeringSendsOnlyTheChatSteering(t *testing.T) {
 	opts, _ := botDoorOpts(t, false, func(c *marotte.Chat) {
 		c.CurrentModeID = marotte.BotRoleID
@@ -116,7 +147,7 @@ func TestChatSessionOpts_ARegularChatCarriesNoRole(t *testing.T) {
 func TestBotDoor_ADraftOpensNoSession(t *testing.T) {
 	for _, door := range doors {
 		t.Run(door.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			testhome.SetVar(t, "HOME", t.TempDir())
 			cs := newTestChatStore()
 			var spawned atomic.Int32
 			h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession {
@@ -151,7 +182,7 @@ func TestBotDoor_ADraftOpensNoSession(t *testing.T) {
 // draftDoorRuntime is a runtime over a store holding c1, written by write, whose engine counts the sessions asked for.
 func draftDoorRuntime(t *testing.T, write func(c *marotte.Chat)) (*Runtime, *testChatStore, *atomic.Int32) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testhome.SetVar(t, "HOME", t.TempDir())
 	cs := newTestChatStore()
 	spawned := &atomic.Int32{}
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession {

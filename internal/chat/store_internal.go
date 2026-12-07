@@ -31,6 +31,10 @@ func (s *Store) lock(chatID marotte.ChatID) *sync.Mutex {
 // Dir returns the store's base directory.
 func (s *Store) Dir() string { return s.dir }
 
+// errSwept is remove's answer for a directory that held no header and was swept: no chat was there, so it is
+// os.ErrNotExist to every caller, and the delete logs the sweep rather than a no-op.
+var errSwept = fmt.Errorf("header-less chat directory swept: %w", os.ErrNotExist)
+
 // remove deletes a chat's directory and tombstones the id (only a chat that existed). The log is
 // closed and tombstoned first, so a folding turn cannot re-create entries.jsonl under the directory
 // being unlinked. The caller must hold Lock for chatID. Returns the `chats` version minted, or ""
@@ -52,9 +56,14 @@ func (s *Store) remove(chatID marotte.ChatID) (string, error) {
 	s.bots.drop(chatID)
 	if err := headerStat(filepath.Join(dir, headerFileName)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			// A directory with no header is not a chat; sweep whatever is there.
-			_ = os.RemoveAll(dir) //nolint:gosec,nolintlint // G703: as above
-			return "", os.ErrNotExist
+			// A directory with no header is not a chat; sweep whatever is there, and say so when the sweep fails.
+			if _, dirErr := os.Lstat(dir); errors.Is(dirErr, os.ErrNotExist) { //nolint:gosec,nolintlint // G703: as above
+				return "", os.ErrNotExist
+			}
+			if rmErr := removeDir(chatID, dir); rmErr != nil {
+				return "", rmErr
+			}
+			return s.versions.BumpCounter(subject.KindChats, ""), errSwept
 		}
 		return "", err
 	}
@@ -62,14 +71,24 @@ func (s *Store) remove(chatID marotte.ChatID) (string, error) {
 	if c, err := s.header(chatID).Read(context.Background()); err == nil {
 		name = c.Name
 	}
-	//nolint:gosec,nolintlint // G703: dir is pathFor's join over a validated chat id
-	if err := os.RemoveAll(dir); err != nil {
+	if err := removeDir(chatID, dir); err != nil {
 		return "", err
 	}
 	s.markDeleted(chatID, name)
 	s.forgetReconciled(chatID)
 	return s.versions.BumpCounter(subject.KindChats, ""), nil
 }
+
+// removeDir removes a chat directory; the caller holds the chat's lock.
+func removeDir(chatID marotte.ChatID, dir string) error {
+	if err := removeDirFault(chatID); err != nil {
+		return err
+	}
+	return os.RemoveAll(dir) //nolint:gosec,nolintlint // G703: dir is pathFor's join over a validated chat id
+}
+
+// removeDirFault is a test seam: a root-run test cannot make a directory unremovable with file modes.
+var removeDirFault = func(marotte.ChatID) error { return nil }
 
 // Mutate calls for the same id within tombstoneTTL will refuse to auto-create.
 func (s *Store) markDeleted(chatID marotte.ChatID, name string) {
@@ -227,12 +246,29 @@ func (s *Store) header(chatID marotte.ChatID) EntryHeader {
 	return NewEntryHeader(filepath.Join(s.dir, string(chatID)))
 }
 
-// Returns os.ErrNotExist if the chat has no header.
+// load reads the chat's header; os.ErrNotExist when it has none. The caller holds the chat's lock. A header written
+// before Record existed gets one here, persisted before any caller sees it (mintRecord).
 func (s *Store) load(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {
 	if _, err := s.pathFor(chatID); err != nil {
 		return nil, err
 	}
-	return s.header(chatID).Read(ctx)
+	c, err := s.header(chatID).Read(ctx)
+	if err != nil || c.Record != "" {
+		return c, err
+	}
+	return s.mintRecord(ctx, chatID, c)
+}
+
+// mintRecord gives c, a legacy header read under the held lock, its identity, written through writeHeader so
+// UpdatedAt, and with it History order and the retention clock, stays. No id is handed out unsaved. One process per
+// data directory makes the lock enough.
+func (s *Store) mintRecord(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat) (*marotte.Chat, error) {
+	c.Record = newRecordID()
+	if err := s.writeHeader(ctx, chatID, c); err != nil {
+		return nil, fmt.Errorf("chat: persist a legacy header's record: %w", err)
+	}
+	s.versions.BumpCounter(subject.KindChat, string(chatID))
+	return c, nil
 }
 
 // Every mutation except a composer autosave goes through here, since every other mutation IS

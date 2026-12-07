@@ -978,3 +978,243 @@ func fileHead(t *testing.T, path string, n int) string {
 	}
 	return string(data[:n])
 }
+
+// toolResultsOf is every tool_result the log holds for call id, in file order.
+func (f *logFixture) toolResultsOf(id string) []marotte.EntryToolResult {
+	f.t.Helper()
+	all, err := f.log.All()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out []marotte.EntryToolResult
+	for i := range all {
+		if all[i].Kind == marotte.EntryKindToolResult && all[i].ID == marotte.ToolResultID(id) {
+			var r marotte.EntryToolResult
+			if err := json.Unmarshal(all[i].Payload, &r); err != nil {
+				f.t.Fatal(err)
+			}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// A reopened log rebuilds its settlement from its lines: a crash's abort of an open call is provisional, so a late
+// engine result replaces it once, and a refusal after a completion files nothing.
+func TestEntryLog_AReopenedLogSettlesALateResultOnce(t *testing.T) {
+	f := newLogFixture(t)
+	turn := f.prompt("go")
+	f.append(turn, "", "call-1", marotte.EntryKindToolCall, marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolInProgress})
+	f.reopen()
+	if got := f.toolResultsOf("call-1"); len(got) != 1 || !got[0].Provisional {
+		t.Fatalf("results after the reopen = %+v, want the recovery's provisional abort", got)
+	}
+	late := func(r marotte.EntryToolResult) {
+		t.Helper()
+		e := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, r)
+		if _, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late(marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "done"})
+	late(marotte.EntryToolResult{Status: marotte.ToolFailed, HookRefusal: &marotte.HookRefusal{Hook: "g"}})
+	got := f.toolResultsOf("call-1")
+	if len(got) != 2 || got[1].Status != marotte.ToolCompleted {
+		t.Errorf("results = %+v, want the abort and one completion", got)
+	}
+	f.reopen()
+	late(marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "again"})
+	if got := f.toolResultsOf("call-1"); len(got) != 2 {
+		t.Errorf("a reopened log filed %d results, want the completion final across the reopen", len(got))
+	}
+}
+
+// A duplicate create of a call the turn holds files nothing; an append of it answers marotte.ErrSettled.
+func TestEntryLog_ADuplicateCreateIsSettled(t *testing.T) {
+	f := newLogFixture(t)
+	turn := f.prompt("go")
+	call := marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolInProgress}
+	f.append(turn, "", "call-1", marotte.EntryKindToolCall, call)
+	if err := f.log.Append(t.Context(), entryOf(turn, "", "call-1", marotte.EntryKindToolCall, call)); !errors.Is(err, marotte.ErrSettled) {
+		t.Errorf("duplicate create = %v, want ErrSettled", err)
+	}
+}
+
+// resultsIn is turn's tool_result payloads for call id, in file order.
+func (f *logFixture) resultsIn(turn, id string) []marotte.EntryToolResult {
+	f.t.Helper()
+	all, err := f.log.All()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out []marotte.EntryToolResult
+	for i := range all {
+		if all[i].Turn == turn && all[i].Kind == marotte.EntryKindToolResult && all[i].ID == marotte.ToolResultID(id) {
+			var r marotte.EntryToolResult
+			if err := json.Unmarshal(all[i].Payload, &r); err != nil {
+				f.t.Fatal(err)
+			}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// A late engine result for a reused call id belongs to the newest turn holding it: an open call there takes it, a
+// final one makes it a repeat that files nothing, and the older turn's card keeps its close's abort either way.
+func TestEntryLog_ALateResultOfAReusedIDBelongsToTheNewestTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		newer     []marotte.EntryToolResult
+		wantNewer []string
+	}{
+		{name: "a repeat after the newer turn's completion", newer: []marotte.EntryToolResult{{Status: marotte.ToolCompleted, Output: "two"}}, wantNewer: []string{"two"}},
+		{name: "the older completion while the newer call runs", wantNewer: []string{"late"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLogFixture(t)
+			call := marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolInProgress}
+			older := f.prompt("one")
+			f.append(older, "", "call-1", marotte.EntryKindToolCall, call)
+			f.append(older, "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, marotte.ClosedResult(&marotte.ToolCall{}))
+			f.closeTurn(older, marotte.TurnOutcomeCompleted)
+			newer := f.prompt("two")
+			f.append(newer, "", "call-1", marotte.EntryKindToolCall, call)
+			for _, r := range tc.newer {
+				f.append(newer, "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, r)
+			}
+			late := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult,
+				marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "late"})
+			if _, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: late}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.resultsIn(older, "call-1"); len(got) != 1 || !got[0].Provisional {
+				t.Errorf("older turn's results = %+v, want only the close's abort", got)
+			}
+			got := f.resultsIn(newer, "call-1")
+			outputs := make([]string, 0, len(got))
+			for i := range got {
+				outputs = append(outputs, got[i].Output)
+			}
+			if !slices.Equal(outputs, tc.wantNewer) {
+				t.Errorf("newer turn's outputs = %q, want %q", outputs, tc.wantNewer)
+			}
+			if owner, final, ok := f.log.Owner("call-1"); !ok || !final || owner != newer {
+				t.Errorf("Owner = %q, %v, %v, want the newer turn, final", owner, final, ok)
+			}
+		})
+	}
+}
+
+// Execution evidence is a line, so a reopened log still knows the call ran and files a late intercept as an
+// ordinary failure.
+func TestEntryLog_AReopenedLogKeepsACallsRanEvidence(t *testing.T) {
+	f := newLogFixture(t)
+	turn := f.prompt("go")
+	f.append(turn, "", "call-1", marotte.EntryKindToolCall,
+		marotte.EntryToolCall{ID: "call-1", ToolID: "execute_bash", ToolName: "execute_bash", Status: marotte.ToolInProgress})
+	ran, err := f.log.NoteRan(t.Context(), turn, "call-1", "T")
+	if err != nil || ran == nil || ran.Kind != marotte.EntryKindToolRan {
+		t.Fatalf("NoteRan = %+v, %v, want a filed tool_ran", ran, err)
+	}
+	if again, err := f.log.NoteRan(t.Context(), turn, "call-1", "T"); again != nil || err != nil {
+		t.Errorf("a second NoteRan = %+v, %v, want nothing filed", again, err)
+	}
+	f.reopen()
+	if !f.log.Ran(turn, "call-1") {
+		t.Fatal("Ran = false after the reopen")
+	}
+	refused := marotte.EntryToolResult{
+		Status:      marotte.ToolFailed,
+		Output:      "Tool \"execute_bash\" was intercepted by PreToolUse hooks before execution.\n",
+		HookRefusal: &marotte.HookRefusal{Hook: "guard"},
+	}
+	late := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, refused)
+	if _, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: late}); err != nil {
+		t.Fatal(err)
+	}
+	got := f.resultsIn(turn, "call-1")
+	if len(got) != 2 || got[1].Status != marotte.ToolFailed || got[1].HookRefusal != nil {
+		t.Errorf("results = %+v, want the recovery abort and a failure with no hook refusal", got)
+	}
+}
+
+// Two turns each announced call-1 and closed with it in flight: a late result naming no turn cannot say which
+// issuance it settles, so it files nothing and both cards keep their close's abort.
+func TestEntryLog_ALateResultOfAReissuedIDWithNoOpenCallFilesNothing(t *testing.T) {
+	f := newLogFixture(t)
+	call := marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolInProgress}
+	var turns []string
+	for _, prompt := range []string{"one", "two"} {
+		turn := f.prompt(prompt)
+		f.append(turn, "", "call-1", marotte.EntryKindToolCall, call)
+		f.append(turn, "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, marotte.ClosedResult(&marotte.ToolCall{}))
+		f.closeTurn(turn, marotte.TurnOutcomeCompleted)
+		turns = append(turns, turn)
+	}
+	for _, out := range []string{"one-done", "two"} {
+		late := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult,
+			marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: out})
+		if _, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: late}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, turn := range turns {
+		if got := f.resultsIn(turn, "call-1"); len(got) != 1 || !got[0].Provisional {
+			t.Errorf("turn %s's results = %+v, want only the close's abort", turn, got)
+		}
+	}
+	if ran, err := f.log.NoteRan(t.Context(), turns[1], "call-1", "T"); err != nil || ran == nil {
+		t.Fatalf("premise: NoteRan = %+v, %v", ran, err)
+	}
+	if _, final, ok := f.log.Owner("call-1"); !ok || !final {
+		t.Errorf("Owner = final %v, ok %v, want a frame for the reissued id to file nothing", final, ok)
+	}
+}
+
+// A late result for a call its turn knows only by execution evidence files nothing: with no create the persisted
+// result would have no card, and the call's own delayed create still files.
+func TestEntryLog_ALateResultWithNoCreateFilesNothing(t *testing.T) {
+	f := newLogFixture(t)
+	turn := f.prompt("go")
+	if ran, err := f.log.NoteRan(t.Context(), turn, "call-1", "T"); err != nil || ran == nil {
+		t.Fatalf("premise: NoteRan = %+v, %v", ran, err)
+	}
+	late := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult,
+		marotte.EntryToolResult{Status: marotte.ToolCompleted, Output: "ok"})
+	filed, err := f.log.AppendLate(t.Context(), nil, "", &LateResult{Result: late})
+	if err != nil || len(filed) != 0 {
+		t.Errorf("AppendLate filed %d entries (%v), want none", len(filed), err)
+	}
+	f.append(turn, "", "call-1", marotte.EntryKindToolCall, marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolInProgress})
+}
+
+// A refused call no turn knows files in the turn that read its frame, not the newest one.
+func TestStoreAppendLate_AnUnannouncedRefusalFilesInTheTurnThatReadIt(t *testing.T) {
+	s, _ := newTestStore(t)
+	const id = marotte.ChatID("c1")
+	var turns []string
+	for _, prompt := range []string{"one", "two"} {
+		opened, err := s.OpenTurn(t.Context(), id, &TurnSpec{
+			Source: marotte.TurnOpenNamePrompt, Prompt: &marotte.EntryPrompt{ID: "m-" + prompt, Text: prompt},
+		}, func(c *marotte.Chat) { c.Name = "Late" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		turns = append(turns, opened.Turn)
+		if prompt == "one" {
+			closeTurn(t, s, id, opened.Turn, marotte.TurnOutcomeCompleted)
+		}
+	}
+	call := entryOf("", "", "call-1", marotte.EntryKindToolCall, marotte.EntryToolCall{ID: "call-1", Status: marotte.ToolFailed})
+	res := entryOf("", "", marotte.ToolResultID("call-1"), marotte.EntryKindToolResult, marotte.EntryToolResult{Status: marotte.ToolFailed})
+	filed, err := s.AppendLate(t.Context(), id, &LateResult{Call: call, Result: res, Turn: turns[0]})
+	if err != nil || len(filed) != 2 {
+		t.Fatalf("AppendLate filed %d entries (%v), want the call and its result", len(filed), err)
+	}
+	for _, e := range filed {
+		if e.Turn != turns[0] {
+			t.Errorf("%s filed in %s, want the turn that read the frame %s", e.Kind, e.Turn, turns[0])
+		}
+	}
+}

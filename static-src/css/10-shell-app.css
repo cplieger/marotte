@@ -219,11 +219,13 @@ body.sidebar-resizing {
   --open-n: 0;
   --pinned-on: 0;
   --pinned-n: 0;
+  --bots-on: 0;
+  --bots-n: 0;
   --history-on: 0;
   --history-n: 0;
 
-  /* The tab sections' height with those rows: the Open list's inset and header, Pinned's and History's
-     gap, header and inset while shown (a folded list keeps its inset), every counted row, and the
+  /* The tab sections' height with those rows: the Open list's inset and header, Pinned's, Bots' and
+     History's gap, header and inset while shown (a folded list keeps its inset), every counted row, and the
      scroller's end padding. */
   --tabs-need: calc(
     2 * var(--sp-1) + var(--open-head) * var(--row-tap-dense) + var(--open-n) * var(--tab-row-h) +
@@ -231,6 +233,11 @@ body.sidebar-resizing {
       (
         2 * var(--sp-1) + var(--row-tap-dense) + var(--pinned-n) * var(--tab-row-h) +
           max(0, var(--pinned-n) - 1) * var(--sp-05)
+      ) +
+      var(--bots-on) *
+      (
+        2 * var(--sp-1) + var(--row-tap-dense) + var(--bots-n) * var(--tab-row-h) +
+          max(0, var(--bots-n) - 1) * var(--sp-05)
       ) +
       var(--history-on) *
       (
@@ -318,6 +325,30 @@ body.sidebar-resizing {
 
   &:has([id="pinned-list"][data-folded] > .active) {
     --pinned-n: 1;
+  }
+
+  &:has([id="bot-section"]:not([hidden])) {
+    --bots-on: 1;
+  }
+
+  &:has([id="bot-list"] > .tab) {
+    --bots-n: 1;
+  }
+
+  &:has([id="bot-list"] > :nth-child(2 of .tab)) {
+    --bots-n: 2;
+  }
+
+  &:has([id="bot-list"] > :nth-child(3 of .tab)) {
+    --bots-n: 3;
+  }
+
+  &:has([id="bot-list"][data-folded] > .tab) {
+    --bots-n: 0;
+  }
+
+  &:has([id="bot-list"][data-folded] > .active) {
+    --bots-n: 1;
   }
 
   &:has([id="history-section"]:not([hidden])) {

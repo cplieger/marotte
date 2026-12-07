@@ -44,6 +44,18 @@ func maskedCopy(s *Server) *Server { return copyServer(s, true) }
 
 func rawCopy(s *Server) *Server { return copyServer(s, false) }
 
+// serverView is the record the HTTP API serves: masked, plus the references derived from the raw
+// values on every read. The derived field stays off Server, the on-disk schema.
+type serverView struct {
+	*Server
+	UnresolvedRefs []EnvRef `json:"unresolved_refs,omitempty"`
+}
+
+// publicView builds sv's served view. The caller holds sv steady (s.mu or the write turn).
+func (s *Store) publicView(sv *Server) *serverView {
+	return &serverView{Server: maskedCopy(sv), UnresolvedRefs: unresolvedRefs(sv, s.envProbe)}
+}
+
 func copyPairs(in []keyPair) []keyPair {
 	if in == nil {
 		return nil
@@ -133,30 +145,111 @@ func sortedPairNames(pairs []keyPair, fold bool) []string {
 	return out
 }
 
-// guardOriginChange refuses to re-attach a preserved secret to a new origin: mergeSecrets keys
-// masked headers by NAME, so a PUT changing `url` would hand the old origin's bearer to the new
-// one. It refuses rather than silently dropping the value; scheme+host is the comparison, so a
-// same-origin path edit passes.
+// guardOriginChange refuses to re-attach a preserved secret to a new recipient: mergeSecrets keys
+// masked rows by NAME, so a PUT changing who receives them would hand the old recipient's
+// credential to the new one. The recipient is the transport plus, for a remote server, its origin
+// (scheme+host, so a same-origin path edit passes), for a stdio server its command and arguments,
+// and for a registry server its catalog name. It refuses rather than silently dropping the value.
 func guardOriginChange(in, existing *Server) error {
-	if !changesOrigin(existing.URL, in.URL) {
+	if !changesRecipient(existing, in) {
 		return nil
 	}
-	for i, kv := range in.Headers {
-		if kv.Value != secretMask {
-			continue
-		}
-		// Exact-name lookup mirrors mergeSecrets: a name it would not match
-		// preserves nothing, so there is nothing to refuse.
-		if idx := slices.IndexFunc(existing.Headers, func(p keyPair) bool {
-			return p.Name == kv.Name && p.Value != ""
-		}); idx >= 0 {
-			return fmt.Errorf(
-				"url points at a new origin, so the stored value of header %d was not carried over: re-enter it",
-				i+1,
-			)
+	for _, rows := range []struct {
+		kind          string
+		patch, stored []keyPair
+	}{{"header", in.Headers, existing.Headers}, {"variable", in.Env, existing.Env}} {
+		for i, kv := range rows.patch {
+			if kv.Value != secretMask {
+				continue
+			}
+			// Exact-name lookup mirrors mergeSecrets: a name it would not match
+			// preserves nothing, so there is nothing to refuse.
+			if slices.ContainsFunc(rows.stored, func(p keyPair) bool { return p.Name == kv.Name && p.Value != "" }) {
+				return fmt.Errorf(
+					"the server now points at %s, so the stored value of %s %d was not carried over: re-enter it",
+					recipientLabel(in), rows.kind, i+1,
+				)
+			}
 		}
 	}
 	return nil
+}
+
+// changesRecipient reports whether next sends its secrets somewhere prev did not.
+func changesRecipient(prev, next *Server) bool {
+	if remoteClass(prev.Transport) != remoteClass(next.Transport) {
+		return true
+	}
+	switch next.Transport {
+	case TransportStdio:
+		return changesProgram(prev, next)
+	case transportRegistry:
+		return strings.TrimSpace(prev.Name) != strings.TrimSpace(next.Name)
+	}
+	return changesOrigin(prev.URL, next.URL)
+}
+
+// changesProgram reports whether next runs a different program than prev: the command and arguments as rendered, and
+// the value of each server variable they reference, PATH included for a bare command, since KAS expands them before
+// it spawns (envrefs.go). A masked value in next stands for prev's.
+func changesProgram(prev, next *Server) bool {
+	if prev.Command != next.Command || !slices.Equal(prev.Args, next.Args) {
+		return true
+	}
+	names := map[string]bool{}
+	for _, field := range append([]string{next.Command}, next.Args...) {
+		for _, m := range kasPlaceholder.FindAllStringSubmatch(field, -1) {
+			if m[1] == "" {
+				names[m[2]] = true
+			}
+		}
+	}
+	if !strings.ContainsRune(next.Command, '/') {
+		names["PATH"] = true
+	}
+	resolved := mergeSecrets(next.Env, prev.Env)
+	for name := range names {
+		was, wasSet := envValue(prev.Env, name)
+		now, nowSet := envValue(resolved, name)
+		if was != now || wasSet != nowSet {
+			return true
+		}
+	}
+	return false
+}
+
+// envValue is the value env declares for name, and whether it declares one.
+func envValue(env []keyPair, name string) (string, bool) {
+	for _, kv := range env {
+		if kv.Name == name {
+			return kv.Value, true
+		}
+	}
+	return "", false
+}
+
+// remoteClass folds http and sse into one: KAS's file names the same URL for both and negotiates which itself
+// (renderKASServers), so the header reaches the same origin either way.
+func remoteClass(t Transport) Transport {
+	if t == transportSSE {
+		return transportHTTP
+	}
+	return t
+}
+
+// recipientLabel names next's recipient for the refusal.
+func recipientLabel(next *Server) string {
+	switch next.Transport {
+	case TransportStdio:
+		return "a new command"
+	case transportRegistry:
+		return "another registry server"
+	}
+	u, err := url.Parse(strings.TrimSpace(next.URL))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "a new address"
+	}
+	return originLabel(next.URL)
 }
 
 // An unparseable or empty value counts as different: the conservative answer is the one that

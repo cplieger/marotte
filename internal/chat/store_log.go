@@ -5,6 +5,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -78,11 +79,9 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 	if err != nil {
 		return nil, false, err
 	}
-	sent := make(map[string]bool)
-	for i := range entries {
-		if open, ok := promptOf(&entries[i]); ok {
-			sent[open.Prompt.ID] = true
-		}
+	sent, steered := recordedSends(entries)
+	if rerr := s.recordHandedSteersLocked(ctx, chatID, l, c.Run, steered); rerr != nil {
+		return nil, false, rerr
 	}
 	_, settled, _, err := s.saveLocked(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
 		if !exists {
@@ -98,6 +97,64 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 		return nil, false, err
 	}
 	return settled, settled != nil, nil
+}
+
+// recordedSends is the message ids the log holds a prompt for, and the steer keys it holds a steer entry for. A
+// batch read entry sits under its probe's id and names its rows' keys in Resends, so those keys count too.
+func recordedSends(entries []marotte.Entry) (sent, steered map[string]bool) {
+	sent, steered = make(map[string]bool), make(map[string]bool)
+	for i := range entries {
+		if open, ok := promptOf(&entries[i]); ok {
+			sent[open.Prompt.ID] = true
+		}
+		if entries[i].Kind != marotte.EntryKindSteer {
+			continue
+		}
+		steered[entries[i].ID] = true
+		var steer marotte.EntrySteer
+		if json.Unmarshal(entries[i].Payload, &steer) == nil {
+			for _, key := range steer.Resends {
+				steered[key] = true
+			}
+		}
+	}
+	return sent, steered
+}
+
+// recordHandedSteersLocked writes a dropped/restart steer entry for each row the previous process handed kiro-cli as
+// a steer (offered or in its buffer) that the log holds no steer entry for: the process ended before the transcript's
+// read entry or the orderly shutdown note. SanitizeRun forgets those rows, so this entry is the only record of the
+// row's id, words, sender and typed bit; it carries the words because a replay may not hold them, and the merge pairs
+// a replayed copy with it by id. It runs before the run list is saved, so a failed write keeps the rows for the next
+// open. Caller holds the chat's mutex.
+func (s *Store) recordHandedSteersLocked(
+	ctx context.Context, chatID marotte.ChatID, l *EntryLog, run []marotte.RunEntry, steered map[string]bool,
+) error {
+	for i := range run {
+		e := &run[i]
+		id := marotte.SteerIDFor(e.ID)
+		if e.Kind != marotte.RunKindRow || e.Row == nil || e.Turn != "" || steered[id] ||
+			(e.State != marotte.RunOffered && e.State != marotte.RunInKAS) {
+			continue
+		}
+		payload, err := json.Marshal(marotte.EntrySteer{
+			Text: e.Row.Text, Origin: marotte.SteerOriginUser, State: marotte.SteerStateDropped,
+			Reason: marotte.SteerReasonRestart, Caller: e.Row.Caller, Typed: e.Row.Typed,
+		})
+		if err != nil {
+			return err
+		}
+		entry := &marotte.Entry{ID: id, Kind: marotte.EntryKindSteer, Payload: payload}
+		minted, err := l.appendBetweenTurns(ctx, entry)
+		if err != nil {
+			return fmt.Errorf("record a steer the previous process handed kiro-cli: %w", err)
+		}
+		for _, m := range minted {
+			s.index.extend(chatID, m)
+		}
+		s.index.extend(chatID, entry)
+	}
+	return nil
 }
 
 // OpenTurn appends a turn_open to the chat's log and answers the entry, whose ID is
@@ -160,6 +217,48 @@ func (s *Store) Sink(chatID marotte.ChatID) EntrySink {
 // Append persists one sealed entry into the chat's log.
 func (k EntrySink) Append(ctx context.Context, e *marotte.Entry) error {
 	return k.store.Append(ctx, k.chatID, e)
+}
+
+// NoteRan files execution evidence for a call of the chat's turn (EntryLog.NoteRan), folded into the search filter.
+func (k EntrySink) NoteRan(ctx context.Context, turn, callID, terminalID string) (e *marotte.Entry, err error) {
+	err = k.store.withLog(ctx, k.chatID, func(l *EntryLog) error {
+		if e, err = l.NoteRan(ctx, turn, callID, terminalID); e != nil {
+			k.store.index.extend(k.chatID, e)
+		}
+		return err
+	})
+	return e, err
+}
+
+// Ran reports execution evidence for a call of the chat's turn (EntryLog.Ran).
+func (k EntrySink) Ran(turn, callID string) (ran bool) {
+	_ = k.store.withLog(context.Background(), k.chatID, func(l *EntryLog) error {
+		ran = l.Ran(turn, callID)
+		return nil
+	})
+	return ran
+}
+
+// Owner is the chat's turn a frame for callID belongs to (EntryLog.Owner).
+func (k EntrySink) Owner(callID string) (turn string, final, ok bool) {
+	_ = k.store.withLog(context.Background(), k.chatID, func(l *EntryLog) error {
+		turn, final, ok = l.Owner(callID)
+		return nil
+	})
+	return turn, final, ok
+}
+
+// AppendLate files a call's late result in the chat's log (EntryLog.AppendLate), each filed entry folded into the
+// search filter.
+func (s *Store) AppendLate(ctx context.Context, chatID marotte.ChatID, late *LateResult) (filed []*marotte.Entry, err error) {
+	err = s.withLog(ctx, chatID, func(l *EntryLog) error {
+		filed, err = l.AppendLate(ctx, nil, late.Turn, late)
+		for _, e := range filed {
+			s.index.extend(chatID, e)
+		}
+		return err
+	})
+	return filed, err
 }
 
 // Append persists one sealed entry: seq assigned, ts stamped, written and synced,
@@ -279,6 +378,7 @@ type logPage struct {
 	Entries     []marotte.Entry
 	OpenEntries []marotte.OpenEntry
 	Subject     []*marotte.SubjectStamp
+	LiveRev     marotte.LiveRev
 	Chat        marotte.ChatHeader
 	HasMore     bool
 	Live        bool
@@ -302,7 +402,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	if ctx.Err() != nil {
 		return nil, false, ctx.Err()
 	}
-	live := s.isLiveChat(chatID)
+	live, liveRev := s.isLiveChat(chatID)
 	var tails []OpenTurnTail
 	if before == "" && s.openTurns != nil {
 		tails = s.openTurns(chatID)
@@ -337,6 +437,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 		OpenEntries: []marotte.OpenEntry{},
 		HasMore:     win.HasMore,
 		Live:        live,
+		LiveRev:     liveRev,
 		Subject:     []*marotte.SubjectStamp{s.restStamp(subject.KindChat, string(chatID), version)},
 	}
 	held := make(map[string]struct{}, 2)

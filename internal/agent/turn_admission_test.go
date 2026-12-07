@@ -135,7 +135,6 @@ func TestPromptTurn_MeteringAndModelStampAtStartTurn(t *testing.T) {
 	// Spend lands before StartTurn.
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Usage.Credits = 5
-		c.Usage.HasRealData = true
 		return true
 	}); err != nil {
 		t.Fatalf("stage spend: %v", err)

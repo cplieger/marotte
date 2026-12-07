@@ -1260,7 +1260,9 @@
             "th1"
           ],
           "texts": [
-            "weighing\nthe security\n\nfailure"
+            "weighing",
+            "the security",
+            "failure"
           ]
         },
         {

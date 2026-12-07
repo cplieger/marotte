@@ -14,6 +14,7 @@ type fileChangeRig struct {
 	events    []marotte.ServerEvent
 	follows   [][2]string
 	refreshes int
+	standings int
 }
 
 func (r *fileChangeRig) Broadcast(_ context.Context, evt marotte.ServerEvent) {
@@ -25,6 +26,8 @@ func (r *fileChangeRig) FollowRename(_ context.Context, from, to string) {
 }
 
 func (r *fileChangeRig) RefreshSlashCommands() { r.refreshes++ }
+
+func (r *fileChangeRig) RefreshConfigStanding() { r.standings++ }
 
 func (r *fileChangeRig) types() []marotte.EventType {
 	out := make([]marotte.EventType, 0, len(r.events))
@@ -50,7 +53,7 @@ func (r *fileChangeRig) dirs(t *testing.T) []string {
 
 func newFileChangeRig() (*fileChangeRig, *fileChanges) {
 	rig := &fileChangeRig{}
-	return rig, &fileChanges{workDir: "/work", kiroHome: "/home/u/.kiro", home: "/home/u", hub: rig, tabs: rig, slash: rig}
+	return rig, &fileChanges{workDir: "/work", kiroHome: "/home/u/.kiro", home: "/home/u", hub: rig, tabs: rig, slash: rig, standing: rig}
 }
 
 // A prompt renamed in the workspace's .kiro moves its tabs, re-lists its folder, refetches the docs and re-reads the
@@ -112,6 +115,30 @@ func TestFileChanges_KiroHomeAndRepoRoots(t *testing.T) {
 			docs := slices.Contains(rig.types(), marotte.EventKiroDocsChanged)
 			if docs != tc.wantDocs || (rig.refreshes == 1) != tc.wantRefresh {
 				t.Errorf("%s: kiro_docs_changed %v, refreshes %d; want %v, refresh %v", tc.path, docs, rig.refreshes, tc.wantDocs, tc.wantRefresh)
+			}
+		})
+	}
+}
+
+// Only the workspace .kiro's skills and agents feed the standing's loaded set; a repository's .kiro is not read by it.
+func TestFileChanges_ASkillOrAgentWriteRefreshesStanding(t *testing.T) {
+	cases := []struct {
+		desc, path string
+		want       int
+	}{
+		{"a workspace skill", "/work/.kiro/skills/x/SKILL.md", 1},
+		{"a workspace agent", "/work/.kiro/agents/a.json", 1},
+		{"the workspace .kiro itself", "/work/.kiro", 1},
+		{"a repository's skill", "/work/repo/.kiro/skills/x/SKILL.md", 0},
+		{"a workspace steering doc", "/work/.kiro/steering/a.md", 0},
+		{"a user skill", "/home/u/.kiro/skills/s/SKILL.md", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.desc, func(t *testing.T) {
+			rig, fc := newFileChangeRig()
+			fc.changed(t.Context(), filebrowse.Change{Paths: []string{tc.path}})
+			if rig.standings != tc.want {
+				t.Errorf("%s: standing refreshes = %d, want %d", tc.path, rig.standings, tc.want)
 			}
 		})
 	}

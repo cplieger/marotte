@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RevalidateContext, TabRevalidateContext, WorkerHost } from "@cplieger/sse";
 
-import { BUS_PAGE_RESUMED, BUS_RECONCILE, onBus } from "./bus.js";
+import { BUS_FRAME_GAP, BUS_PAGE_RESUMED, BUS_RECONCILE, onBus } from "./bus.js";
 import { queueFrame } from "./frame-dispatch.js";
+import { stamp, statementStamp } from "./turn-liveness.js";
 import { reopenReads, stopReads } from "./read-gate.js";
 import {
   adoptPushSubscription,
@@ -17,6 +18,7 @@ import {
   setPageScope,
   _resetForTest,
   _revalidateForTest,
+  _lifecycleForTest,
   _spawnWorkerForTest,
   _tabRevalidateForTest,
 } from "./sse-adapter.js";
@@ -98,13 +100,11 @@ function makeSession(id: string, over: Partial<Session> = {}): Session {
       context_size: 0,
       credits: 0,
       last_turn_ms: 0,
-      has_real_data: false,
     },
     turns: new Map(),
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
     ...over,
   };
@@ -403,6 +403,141 @@ describe("following the profile's persisted tag", () => {
   });
 });
 
+// Only a gap in this tab's own frame delivery draws the own-turn void line.
+describe("which lifecycle records are a frame-delivery gap", () => {
+  const connectedFrame = {
+    type: "connected",
+    chat_id: "",
+    payload: {
+      build: "",
+      busy: [],
+      busy_rev: { epoch: "test", n: 1 },
+      busy_stated: true,
+      live_runs_stated: true,
+      live_runs_version: "1",
+    },
+  };
+  let gaps: number[] = [];
+  let off: () => void = () => undefined;
+  beforeEach(() => {
+    gaps = [];
+    off = onBus(BUS_FRAME_GAP, ({ at }) => {
+      gaps.push(at);
+    });
+  });
+  afterEach(() => {
+    off();
+  });
+
+  it("draws the line at a non-resumed hello, before that connection's handshake", async () => {
+    let handshakeAt = 0;
+    init(
+      (evt) => {
+        if (evt.type === "connected") {
+          handshakeAt = statementStamp();
+        }
+      },
+      () => undefined,
+    );
+    await until(() => scripted.connections.length === 1, "the first connection");
+    const conn = scripted.connections[0];
+    conn?.hello();
+    markHydrated();
+    conn?.frame(connectedFrame);
+    await until(() => handshakeAt > 0, "the connected frame");
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toBeLessThan(handshakeAt);
+  });
+
+  it("draws none at a resumed hello, whose frames the server replays", async () => {
+    init(
+      (evt) => {
+        seen.push(evt);
+      },
+      () => undefined,
+    );
+    await until(() => scripted.connections.length === 1, "the first connection");
+    const conn = scripted.connections[0];
+    conn?.hello({ resumed: true, verdict: "resumed" });
+    markHydrated();
+    conn?.frame(connectedFrame);
+    await until(() => seen.some((e) => e.type === "connected"), "the connected frame");
+    expect(gaps).toEqual([]);
+  });
+
+  it("draws none at any revalidation run, whatever its cause, verdict or order", async () => {
+    await connect();
+    markHydrated();
+    gaps = [];
+    for (const over of [
+      { cause: "hello" as const, full: true },
+      { cause: "pageshow" as const, full: true },
+      { cause: "hello" as const, full: true, changed: [], removed: [] },
+      { cause: "online" as const, full: false, changed: [], removed: [] },
+    ]) {
+      await _tabRevalidateForTest(tabCtx(over));
+    }
+    expect(gaps).toEqual([]);
+  });
+
+  it.each([
+    { kind: "worker_spawned" },
+    { kind: "worker_recovered" },
+    { kind: "worker_unavailable", cause: "silent" },
+    { kind: "bad_cursor", id: "x" },
+  ] as const)("draws the line at $kind", (ev) => {
+    _lifecycleForTest(ev);
+    expect(gaps).toHaveLength(1);
+  });
+
+  it("draws none at a rejected frame, whose subject the stream re-reads", () => {
+    _lifecycleForTest({ kind: "frame_rejected", type: "entry_appended", error: new Error("bad") });
+    expect(gaps).toEqual([]);
+  });
+
+  // The host owns its stream and reconnects it on its own records (`sse-worker-host.ts`), so a tab only draws the line;
+  // N tabs asking would cost the profile N connections.
+  it("draws the line at port_repaired and leaves the reconnect to the host", async () => {
+    await connect();
+    markHydrated();
+    gaps = [];
+    _lifecycleForTest({ kind: "port_repaired" });
+    expect(gaps).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(scripted.connections).toHaveLength(1);
+  });
+
+  it("reconnects its own stream with no cursor at bad_cursor, holding the per-tab seat", async () => {
+    await connect();
+    markHydrated();
+    _lifecycleForTest({ kind: "bad_cursor", id: "x" });
+    await until(() => scripted.connections.length === 2, "the reconnect");
+    expect(scripted.connections[1]?.headers.get("Last-Event-ID")).toBeNull();
+  });
+
+  it("stamps a frame on arrival, before its handler runs", async () => {
+    let applied = 0;
+    init(
+      () => {
+        applied = statementStamp();
+      },
+      () => undefined,
+    );
+    await until(() => scripted.connections.length === 1, "the first connection");
+    const conn = scripted.connections[0];
+    conn?.hello();
+    conn?.frame(connectedFrame);
+    await until(() => scripted.connections[0] !== undefined, "the frame to arrive");
+    await new Promise((r) => setTimeout(r, 0));
+    const mid = stamp();
+    markHydrated();
+    await until(() => applied > 0, "the held frame to be applied");
+    expect(applied, "the frame's arrival predates a stamp taken while it was held").toBeLessThan(
+      mid,
+    );
+  });
+});
+
 describe("frames", () => {
   it("dispatches an applied frame and THEN observes its stamp", async () => {
     setSessions([makeSession("c1", { residency: "loaded" })]);
@@ -459,7 +594,6 @@ describe("frames", () => {
           context_size: 0,
           credits: 0,
           last_turn_ms: 0,
-          has_real_data: false,
         },
         created_at: 1,
         updated_at: 1,
@@ -587,7 +721,13 @@ describe("frames", () => {
     const conn = await connect();
     conn?.frame({
       type: "connected",
-      payload: { busy_stated: false, live_runs_stated: false, live_runs_version: "0", build: "" },
+      payload: {
+        busy_rev: { epoch: "test", n: 1 },
+        busy_stated: false,
+        live_runs_stated: false,
+        live_runs_version: "0",
+        build: "",
+      },
     });
     // `options` is required by the wire's own decoder, which runs here.
     conn?.frame({

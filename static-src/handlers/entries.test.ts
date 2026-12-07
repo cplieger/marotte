@@ -8,7 +8,6 @@ vi.mock("../store.js", () => ({
   applyDelta: vi.fn(),
   applyToolProgress: vi.fn(() => ({})),
   clearTurnDropped: vi.fn(),
-  get: vi.fn(() => ({ thinking: false })),
   markSteersCompacted: vi.fn(),
   openEntry: vi.fn(),
   openTurn: vi.fn(),
@@ -16,6 +15,7 @@ vi.mock("../store.js", () => ({
   setCodeReferences: vi.fn(),
   setLiveRefusal: vi.fn(),
   setThinking: vi.fn(),
+  stateTurnOpened: vi.fn(),
 }));
 vi.mock("../store-load.js", () => ({ requestTurnRange: vi.fn() }));
 vi.mock("../git.js", () => ({ markGitDirty: vi.fn() }));
@@ -29,7 +29,6 @@ import {
   applyDelta,
   applyToolProgress,
   clearTurnDropped,
-  get,
   markSteersCompacted,
   openEntry,
   openTurn,
@@ -37,6 +36,7 @@ import {
   setCodeReferences,
   setLiveRefusal,
   setThinking,
+  stateTurnOpened,
 } from "../store.js";
 import { requestTurnRange } from "../store-load.js";
 import { markGitDirty } from "../git.js";
@@ -53,7 +53,7 @@ const refs = vi.mocked(setCodeReferences);
 const refusal = vi.mocked(setLiveRefusal);
 const compacted = vi.mocked(markSteersCompacted);
 const thinking = vi.mocked(setThinking);
-const row = vi.mocked(get);
+const turnOpened = vi.mocked(stateTurnOpened);
 const rangeRead = vi.mocked(requestTurnRange);
 const gitDirty = vi.mocked(markGitDirty);
 const clearedFailure = vi.mocked(clearCompactionFailure);
@@ -74,6 +74,7 @@ const EVERY_OP = [
   refusal,
   compacted,
   thinking,
+  turnOpened,
   vi.mocked(clearTurnDropped),
 ];
 
@@ -88,7 +89,6 @@ function entry(kind: Entry["kind"], payload: unknown, over: Partial<Entry> = {})
 
 beforeEach(() => {
   vi.clearAllMocks();
-  row.mockReturnValue({ thinking: false } as never);
   progress.mockReturnValue({} as never);
 });
 
@@ -99,8 +99,7 @@ describe("each event is one call into one store operation", () => {
     send("turn_opened", { entry: e });
 
     expect(opened).toHaveBeenCalledWith(CHAT, e);
-    // No `thinking` latch here: a turn with no `turn_close` IS the liveness, and this frame
-    // is what puts one in the store.
+    // No `thinking` latch here: the turn's first entry latches it.
     expect(thinking).not.toHaveBeenCalled();
     // A new turn is running, so an earlier `/drop` no longer waives the chat's open turns.
     expect(vi.mocked(clearTurnDropped)).toHaveBeenCalledWith(CHAT);
@@ -168,22 +167,20 @@ describe("a RUN's frame belongs to the run store, not to a chat", () => {
   });
 });
 
-describe("the thinking latch", () => {
-  it("latches on an entry_opened, because a stream is arriving", () => {
+// Every entry frame latches the composer's `thinking` and states nothing of the chat's own turn; the store moves only
+// the stamps on a reaffirmation (store.test.ts "setThinking").
+describe("the own-turn statement", () => {
+  it("latches thinking on an entry_opened, because a stream is arriving", () => {
     send("entry_opened", { open: { turn: TURN, id: "e1", kind: "text", text: "hi", n: 1 } });
 
     expect(thinking).toHaveBeenCalledWith(CHAT, true);
   });
 
-  it("runs on the TRANSITION only, so a second frame re-clears nothing", () => {
-    // CARRIED from the deleted message suite. `setThinking(true)` clears the previous turn's
-    // verdicts and churns the session signal, so a latch per delta would do both per frame.
-    row.mockReturnValue({ thinking: true } as never);
-
+  it("latches on every delta, the stamp being the write's order", () => {
     send("entry_delta", { turn: TURN, entry_id: "e1", lane: "", n: 2, delta: "more" });
+    send("entry_delta", { turn: TURN, entry_id: "e1", lane: "", n: 3, delta: "more" });
 
-    expect(delta).toHaveBeenCalled();
-    expect(thinking).not.toHaveBeenCalled();
+    expect(thinking).toHaveBeenCalledTimes(2);
   });
 
   it("latches for a DELEGATE's lane too, because those entries are the parent's turn's", () => {
@@ -192,14 +189,17 @@ describe("the thinking latch", () => {
     expect(thinking).toHaveBeenCalledWith(CHAT, true);
   });
 
-  it("latches nothing for a chat this client does not hold", () => {
-    row.mockReturnValue(undefined);
+  it("states busy on a turn_opened at the revision it carries", () => {
+    const rev = { epoch: "e1", n: 4 };
+    send("turn_opened", { entry: entry("turn_open", {}, { seq: 0 }), live_rev: rev });
 
-    send("entry_delta", { turn: TURN, entry_id: "e1", lane: "", n: 2, delta: "more" });
+    expect(turnOpened).toHaveBeenCalledWith(CHAT, rev);
+  });
 
-    // The store applies the frame or reports its own hole; what must not happen is a latch
-    // written against a row that is not there.
-    expect(thinking).not.toHaveBeenCalled();
+  it("hands a revisionless turn_opened (a rewind's carrier) on with none", () => {
+    send("turn_opened", { entry: entry("turn_open", {}, { seq: 0 }) });
+
+    expect(turnOpened).toHaveBeenCalledWith(CHAT, undefined);
   });
 });
 

@@ -36,6 +36,7 @@ func TestComposeLocks(t *testing.T) {
 		profile *marotte.GovernanceStatePayload
 		want    map[string]marotte.GovernanceLock
 		name    string
+		envOff  string
 		rules   []marotte.PolicyRule
 	}{
 		{name: "personal_account_pins_nothing", profile: &personal},
@@ -88,10 +89,33 @@ func TestComposeLocks(t *testing.T) {
 			name:  "user_scope_deny_pins_nothing",
 			rules: []marotte.PolicyRule{{Capability: "subagent", Effect: "deny", Scope: "user"}},
 		},
+		{
+			name:   "environment_off_locks_telemetry",
+			envOff: "KIRO_DISABLE_TELEMETRY",
+			want: map[string]marotte.GovernanceLock{
+				marotte.LockTelemetry: {
+					Value: false, Source: marotte.LockSourceEnvironment,
+					Reason: "Turned off by KIRO_DISABLE_TELEMETRY in Marotte's environment",
+				},
+			},
+		},
+		{
+			name:    "environment_off_beats_the_organization",
+			profile: enterpriseProfile(),
+			envOff:  "Q_DISABLE_TELEMETRY",
+			want: map[string]marotte.GovernanceLock{
+				marotte.LockContentCollection: {Value: false, Source: marotte.LockSourceOrganization, Reason: lockReasonSet},
+				marotte.LockTelemetry: {
+					Value: false, Source: marotte.LockSourceEnvironment,
+					Reason: "Turned off by Q_DISABLE_TELEMETRY in Marotte's environment",
+				},
+				marotte.LockWebTools: {Value: false, Source: marotte.LockSourceOrganization, Reason: lockReasonWebTools},
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := composeLocks(tc.profile, reduceAdminRules(tc.rules))
+			got := composeLocks(tc.profile, reduceAdminRules(tc.rules), tc.envOff)
 			if !maps.Equal(got, tc.want) {
 				t.Errorf("composeLocks() = %+v, want %+v", got, tc.want)
 			}

@@ -190,6 +190,9 @@ class Elements {
   get pinnedList(): HTMLDivElement {
     return byId("pinned-list");
   }
+  get botList(): HTMLDivElement {
+    return byId("bot-list");
+  }
   /** The scroller holding every sidebar section. */
   get tabSections(): HTMLDivElement {
     return byId("tab-sections");

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,11 +13,39 @@ import (
 
 // recorder is a Sink that assigns seq per turn and keeps every line, so a test can read
 // back the seal order.
+// recorder is the sink a test turn files into, with a log's settlement (marotte.Settlement).
 type recorder struct {
 	t       *testing.T
 	seq     map[string]uint64
+	settle  *marotte.Settlement
 	fail    error
 	entries []marotte.Entry
+}
+
+func (r *recorder) NoteRan(ctx context.Context, turn, callID, terminalID string) (*marotte.Entry, error) {
+	e := &marotte.Entry{
+		ID: marotte.ToolRanID(callID), Turn: turn, Kind: marotte.EntryKindToolRan,
+		Payload: json.RawMessage(`{"terminal_id":"` + terminalID + `"}`),
+	}
+	if err := r.Append(ctx, e); err != nil {
+		if errors.Is(err, marotte.ErrSettled) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return e, nil
+}
+
+func (r *recorder) Ran(turn, callID string) bool { return r.settle.Ran(turn, callID) }
+
+func (r *recorder) Owner(callID string) (turn string, final, ok bool) {
+	var turns []string
+	for _, e := range r.entries {
+		if !slices.Contains(turns, e.Turn) {
+			turns = append(turns, e.Turn)
+		}
+	}
+	return r.settle.Owner(callID, turns)
 }
 
 // seal fails the test on an operation error and answers what it sealed; a method because
@@ -33,6 +62,11 @@ func (r *recorder) Append(_ context.Context, e *marotte.Entry) error {
 	if r.fail != nil {
 		return r.fail
 	}
+	commit, ok := r.settle.Settle(e)
+	if !ok {
+		return marotte.ErrSettled
+	}
+	commit()
 	e.Seq = r.seq[e.Turn]
 	r.seq[e.Turn]++
 	e.Ts = int64(len(r.entries) + 1)
@@ -68,7 +102,7 @@ func (r *recorder) text(k int) string {
 
 func open(t *testing.T) (*Turn, *recorder) {
 	t.Helper()
-	r := &recorder{t: t, seq: make(map[string]uint64)}
+	r := &recorder{t: t, seq: make(map[string]uint64), settle: marotte.NewSettlement()}
 	return Open("t-1", r), r
 }
 

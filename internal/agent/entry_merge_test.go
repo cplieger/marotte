@@ -1180,16 +1180,51 @@ func TestUnionToolResult_FillsAnOffloadOnlyTheReplayHolds(t *testing.T) {
 	}
 
 	rec := mk(marotte.EntryToolResult{Status: marotte.ToolCompleted})
-	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: off}), true)
+	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: off}), true, false)
 	if got := read(rec); got == nil || *got != *off {
 		t.Errorf("record offload after union = %+v, want the replay's %+v", got, off)
 	}
 
 	held := &marotte.ToolOffload{Path: "/k/held.txt", TotalChars: 1}
 	rec = mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: held})
-	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: off}), true)
+	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, Offload: off}), true, false)
 	if got := read(rec); got == nil || *got != *held {
 		t.Errorf("record offload after union = %+v, want the record's own %+v kept", got, held)
+	}
+}
+
+// A crash's aborted result for a call a hook refused takes the replay's refusal and its text; a call the record saw
+// reach a terminal ran, so it keeps no refusal.
+func TestUnionToolResult_TakesTheReplayedHookRefusal(t *testing.T) {
+	t.Parallel()
+	refused := marotte.EntryToolResult{
+		Status: marotte.ToolFailed, Output: "Tool \"execute_bash\" was intercepted", HookRefusal: &marotte.HookRefusal{Hook: "guard"},
+	}
+	for _, tt := range []struct {
+		name   string
+		record marotte.EntryToolResult
+		ran    bool
+		want   *marotte.HookRefusal
+	}{
+		{name: "an unwatched abort", record: marotte.ClosedResult(&marotte.ToolCall{}), want: refused.HookRefusal},
+		{name: "a call that ran", record: marotte.EntryToolResult{Status: marotte.ToolAborted, TerminalID: "T"}},
+		{name: "an abort beside the call's tool_ran", record: marotte.ClosedResult(&marotte.ToolCall{}), ran: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := toolResultEntry(tt.record)
+			unionToolResult(rec, toolResultEntry(refused), false, tt.ran)
+			var got marotte.EntryToolResult
+			decodePayload(t, *rec, &got)
+			if got.Status != marotte.ToolFailed || got.Provisional {
+				t.Errorf("status = %q provisional = %v, want failed and final", got.Status, got.Provisional)
+			}
+			if (got.HookRefusal == nil) != (tt.want == nil) || (tt.want != nil && *got.HookRefusal != *tt.want) {
+				t.Errorf("hook_refusal = %+v, want %+v", got.HookRefusal, tt.want)
+			}
+			if tt.want != nil && got.Output != refused.Output {
+				t.Errorf("output = %q, want the refusal text", got.Output)
+			}
+		})
 	}
 }
 
@@ -1208,7 +1243,7 @@ func TestUnionToolResult_FillsAnInteractionOnlyTheReplayHolds(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := toolResultEntry(marotte.EntryToolResult{Status: marotte.ToolCompleted, Interaction: tt.record})
-			unionToolResult(rec, toolResultEntry(marotte.EntryToolResult{Status: marotte.ToolCompleted, Interaction: &proj}), true)
+			unionToolResult(rec, toolResultEntry(marotte.EntryToolResult{Status: marotte.ToolCompleted, Interaction: &proj}), true, false)
 			var got marotte.EntryToolResult
 			decodePayload(t, *rec, &got)
 			if got.Interaction == nil || *got.Interaction != tt.want {
@@ -1549,6 +1584,43 @@ func TestMergeEntries_AJobEndIsAddedOnlyWhenTheRecordLacksIt(t *testing.T) {
 			t.Errorf("job_ended entries = %d, changed %v; want the replay's one added:\n%s", n, changed, dumpMerged(merged))
 		}
 	})
+}
+
+// The record saw a call reach a terminal through a tool_ran or a create carrying the terminal id, so a crash's abort
+// takes no replayed refusal for it.
+func TestIndexRecordEntries_ACallRanByItsToolRanOrItsCreate(t *testing.T) {
+	t.Parallel()
+	abort := func(id string) marotte.Entry {
+		e := toolResultEntry(marotte.ClosedResult(&marotte.ToolCall{}))
+		e.ID = marotte.ToolResultID(id)
+		return *e
+	}
+	create := func(id, terminal string) marotte.Entry {
+		e := marotte.Entry{Kind: marotte.EntryKindToolCall, ID: id}
+		setPayload(&e, marotte.EntryToolCall{ID: id, Status: marotte.ToolInProgress, TerminalID: terminal})
+		return e
+	}
+	ran := marotte.Entry{Kind: marotte.EntryKindToolRan, ID: marotte.ToolRanID("b"), Payload: json.RawMessage(`{"terminal_id":"T"}`)}
+	entries := []marotte.Entry{create("a", "T"), abort("a"), create("b", ""), ran, abort("b"), create("c", ""), abort("c")}
+	idx := indexRecordEntries(entries)
+	for i, want := range map[int]bool{1: true, 4: true, 6: false} {
+		if got := idx.callRan(&entries[i]); got != want {
+			t.Errorf("callRan(%s) = %v, want %v", entries[i].ID, got, want)
+		}
+	}
+}
+
+// A replay that ended before the call's engine result supplies its own close's abort: the record's provisional abort
+// stays provisional, so the call's genuine late result still replaces it after the rewrite.
+func TestUnionToolResult_AReplayedAbortLeavesTheRecordsAbortProvisional(t *testing.T) {
+	t.Parallel()
+	rec := toolResultEntry(marotte.ClosedResult(&marotte.ToolCall{}))
+	unionToolResult(rec, toolResultEntry(marotte.ClosedResult(&marotte.ToolCall{})), false, false)
+	var got marotte.EntryToolResult
+	decodePayload(t, *rec, &got)
+	if got.Status != marotte.ToolAborted || !got.Provisional {
+		t.Errorf("status = %q provisional = %v, want a provisional abort", got.Status, got.Provisional)
+	}
 }
 
 // A recorded job_ended the live path filed from the notice alone lacks the result's output and card: the replay's row

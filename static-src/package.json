@@ -36,10 +36,10 @@
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.16.0",
     "fast-check": "4.11.0",
-    "knip": "6.50.0",
+    "knip": "6.51.0",
     "msw": "3.0.8",
     "playwright": "1.65.2",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "stylelint": "18.2.0",
     "stylelint-config-standard": "41.1.0",
     "typescript": "npm:@typescript/typescript6@6.0.2",
@@ -48,11 +48,11 @@
   },
   "dependencies": {
     "@cplieger/keyenc": "1.3.0",
-    "@cplieger/reactive": "2.5.0-dev.2",
+    "@cplieger/reactive": "2.5.0-dev.3",
     "@cplieger/sse": "2.3.0-dev.9",
-    "@cplieger/ui": "1.3.0-dev.66",
-    "@cplieger/web-terminal-engine": "6.6.0-dev.15",
-    "@cplieger/web-terminal-ui": "9.1.0-dev.5",
+    "@cplieger/ui": "1.3.0-dev.70",
+    "@cplieger/web-terminal-engine": "6.6.0-dev.19",
+    "@cplieger/web-terminal-ui": "9.1.0-dev.6",
     "pele": "1.13.0"
   },
   "overrides": {

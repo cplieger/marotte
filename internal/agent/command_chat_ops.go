@@ -144,6 +144,7 @@ func (rt *Runtime) beginSteerTeardown(ctx context.Context, chatID marotte.ChatID
 		for _, e := range lc.takeEndedSteers() {
 			unread = append(unread, marotte.SteerQueuedPayload{
 				SteerID: marotte.SteerIDFor(e.ID), Text: e.Row.Text, Origin: marotte.SteerOriginUser, Caller: e.Row.Caller,
+				Typed: e.Row.Typed,
 			})
 		}
 	}
@@ -158,7 +159,7 @@ func (rt *Runtime) beginSteerTeardown(ctx context.Context, chatID marotte.ChatID
 		}
 		rt.coord.recordSteer(durable.Context(ctx), chatID, p.SteerID, &marotte.EntrySteer{
 			Text: p.Text, Origin: marotte.SteerOriginUser, State: marotte.SteerStateDropped, Reason: marotte.SteerReasonBoundary,
-			Caller: p.Caller,
+			Caller: p.Caller, Typed: p.Typed,
 		})
 	}
 	return lc, lived

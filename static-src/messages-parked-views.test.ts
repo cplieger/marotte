@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Describes that wait on real frames declare their bound in the harness's unit.
 import { FRAME_BUDGET_MS, testTimeoutFor } from "./__test-helpers__/frame-budget.js";
 import type { Session } from "./types.js";
-import { makeSession } from "./__test-helpers__/model.js";
+import { makeSession, stated, type LivenessSeed } from "./__test-helpers__/model.js";
 import type { Entry, OpenEntry } from "./wire/types.gen.js";
 
 // The graph reads the DOM registry at module scope; the transcript chain gets real, shipped geometry.
@@ -67,8 +67,8 @@ function freshID(prefix: string): string {
 
 // --- Fixtures -------------------------------------------------------------------------
 
-function session(id: string, over: Partial<Session> = {}): Session {
-  return { ...makeSession({ id, name: id }), ...over };
+function session(id: string, over: Partial<Session> & LivenessSeed = {}): Session {
+  return stated({ ...makeSession({ id, name: id }), ...over }, over);
 }
 
 function sealed(
@@ -128,7 +128,7 @@ function open(turnID: string, id: string, text: string): OpenEntry {
 function settled(
   id: string,
   turns: readonly (readonly Entry[])[],
-  over: Partial<Session> = {},
+  over: Partial<Session> & LivenessSeed = {},
 ): Session {
   const s = session(id, over);
   for (const entries of turns) {
@@ -928,7 +928,9 @@ describe("disposal", () => {
     await flushed();
     const first = ids[0] ?? "";
     // The first chat's card minted its composite-keyed signal at mount.
-    expect(sigs.toolCallSigs.get(sigs.toolCallSigKey(first, `t-of-${first}`))).toBeDefined();
+    expect(
+      sigs.toolCallSigs.get(sigs.toolCallSigKey(first, `${first}-t1`, `t-of-${first}`)),
+    ).toBeDefined();
     for (const id of ids.slice(1)) {
       switchTo(id);
       await flushed();
@@ -942,7 +944,9 @@ describe("disposal", () => {
       messages.PARKED_VIEWS + 1,
     );
     // Its tool signal space went with it (composite keys, per-view dispose).
-    expect(sigs.toolCallSigs.get(sigs.toolCallSigKey(first, `t-of-${first}`))).toBeUndefined();
+    expect(
+      sigs.toolCallSigs.get(sigs.toolCallSigKey(first, `${first}-t1`, `t-of-${first}`)),
+    ).toBeUndefined();
 
     // The surviving parked views are intact.
     for (const id of ids.slice(2, -1)) {
@@ -1067,7 +1071,7 @@ describe("disposal", () => {
     // ...per-entry signal clears (the parked streaming tail's included)...
     expect(sigs.entryTextSigs.get(sigs.entryKey(t, "say-1"))).toBeUndefined();
     // ...tool effect disposal through the composite keys, signal cleared...
-    expect(sigs.toolCallSigs.get(sigs.toolCallSigKey(a, "t-td"))).toBeUndefined();
+    expect(sigs.toolCallSigs.get(sigs.toolCallSigKey(a, t, "t-td"))).toBeUndefined();
     // ...scroll reset (Following, no stale reading state)...
     expect(scroll.readingState()).toBe("following");
     // ...and the next bump re-creates the active chat's view whole.

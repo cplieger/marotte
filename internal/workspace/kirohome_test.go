@@ -6,16 +6,18 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // With no resolver configured, KiroHome falls back to $HOME/.kiro on
-// every call (no caching), so a t.Setenv("HOME", ...) is reflected.
+// every call (no caching), so a testhome.SetVar(t, "HOME", ...) is reflected.
 func TestKiroHome_fallsBackToHomeDotKiro(t *testing.T) {
 	prev := kiroHomeResolver
 	kiroHomeResolver = nil // force the os.UserHomeDir fallback path
 	t.Cleanup(func() { kiroHomeResolver = prev })
 
-	t.Setenv("HOME", "/test-home")
+	testhome.SetVar(t, "HOME", "/test-home")
 	if got := KiroHome(); got != "/test-home/.kiro" {
 		t.Errorf("KiroHome() = %q, want %q", got, "/test-home/.kiro")
 	}
@@ -56,7 +58,7 @@ func TestKiroPathHelpers(t *testing.T) {
 	prev := kiroHomeResolver
 	kiroHomeResolver = nil
 	t.Cleanup(func() { kiroHomeResolver = prev })
-	t.Setenv("HOME", "/cfg") // KiroHome() => /cfg/.kiro via the fallback
+	testhome.SetVar(t, "HOME", "/cfg") // KiroHome() => /cfg/.kiro via the fallback
 
 	if got, want := KiroSteeringPath("custom.md"), "/cfg/.kiro/steering/custom.md"; got != want {
 		t.Errorf("KiroSteeringPath = %q, want %q", got, want)
@@ -76,14 +78,14 @@ func TestKiroHomeDir_RefusesARelativeHome(t *testing.T) {
 	t.Cleanup(func() { kiroHomeResolver = prev })
 
 	t.Run("no home", func(t *testing.T) {
-		t.Setenv("HOME", "")
+		testhome.SetVar(t, "HOME", "")
 		dir, err := KiroHomeDir()
 		if !errors.Is(err, errNoKiroHome) || dir != "" {
 			t.Errorf("KiroHomeDir() = %q, %v; want \"\", errNoKiroHome", dir, err)
 		}
 	})
 	t.Run("home set", func(t *testing.T) {
-		t.Setenv("HOME", "/cfg")
+		testhome.SetVar(t, "HOME", "/cfg")
 		dir, err := KiroHomeDir()
 		if err != nil || dir != "/cfg/.kiro" {
 			t.Errorf("KiroHomeDir() = %q, %v; want /cfg/.kiro, nil", dir, err)

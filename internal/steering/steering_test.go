@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 func TestWriteTools(t *testing.T) {
@@ -251,7 +252,7 @@ func TestWriteForges_PerProviderFields(t *testing.T) {
 // snapshots, the workDir scan, and the write of ~/.kiro/steering/environment.md.
 func TestGenerate_WritesCompleteSteeringFile(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -354,7 +355,7 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Git panel", "## UI guide", "## Images and attachments", "## Chat capabilities",
-		"the account the Sources tab holds",
+		"the account Settings → Integrations holds",
 	} {
 		if !strings.Contains(doc.Content, want) {
 			t.Errorf("ChatDocs content missing %q", want)
@@ -372,7 +373,7 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 // split exists to exclude.
 func TestChatDocs_WritesNothing(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()}).ChatDocs(t.Context())
 	entries, err := os.ReadDir(filepath.Join(home, ".kiro", "steering"))
 	if err == nil && len(entries) > 0 {
@@ -385,7 +386,7 @@ func TestChatDocs_WritesNothing(t *testing.T) {
 // absent (the generator has no reason to emit an empty section).
 func TestGenerate_NoMCPSnapshotOmitsSection(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -404,7 +405,7 @@ func TestGenerate_NoMCPSnapshotOmitsSection(t *testing.T) {
 // header with nothing under it is noise.
 func TestGenerate_EmptyMCPSnapshotOmitsSection(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -415,6 +416,25 @@ func TestGenerate_EmptyMCPSnapshotOmitsSection(t *testing.T) {
 	out, _ := os.ReadFile(filepath.Join(home, ".kiro", "steering", "environment.md"))
 	if strings.Contains(string(out), "Connected integrations") {
 		t.Error("MCP section emitted for empty snapshot")
+	}
+}
+
+// A wired SSH snapshot reaches the written file.
+func TestGenerate_RendersSSHHostsSection(t *testing.T) {
+	steeringPath := setupKiroHome(t)
+	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
+	g.SetSSHSnapshot(func() SSHSnapshot {
+		return SSHSnapshot{Hosts: []SSHHost{{Alias: "web1", User: "deploy", HostName: "10.0.0.5", Port: 22}}}
+	})
+	if err := g.Generate(t.Context()); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	out, err := os.ReadFile(steeringPath)
+	if err != nil {
+		t.Fatalf("steering file not written: %v", err)
+	}
+	if !strings.Contains(string(out), "## SSH hosts\n") || !strings.Contains(string(out), "\n- `web1`: deploy@10.0.0.5\n") {
+		t.Errorf("Generate with an SSH snapshot omitted the host:\n%s", out)
 	}
 }
 
@@ -446,9 +466,9 @@ func TestGenerate_RendersForgeSection(t *testing.T) {
 }
 
 // TestChatDocs_GitPanelFollowsTheForgeSnapshot pins the git panel's closing paragraph: the
-// connected-account one with a provider, the Sources pointer without.
+// connected-account one with a provider, the Settings → Integrations pointer without.
 func TestChatDocs_GitPanelFollowsTheForgeSnapshot(t *testing.T) {
-	const connected, none = "the account the Sources tab holds", "No forge account is connected"
+	const connected, none = "the account Settings → Integrations holds", "No forge account is connected"
 	for _, tc := range []struct {
 		name      string
 		providers []ForgeProvider
@@ -475,7 +495,7 @@ func TestChatDocs_GitPanelFollowsTheForgeSnapshot(t *testing.T) {
 // far-past mtime is stamped first so coarse mtime granularity cannot hide a rewrite.
 func TestGenerate_IdempotentSkipsRewrite(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -526,7 +546,7 @@ func TestGenerate_LogsWroteOnSuccess(t *testing.T) {
 // it fails if the locking is weakened, and the file must be one coherent document.
 func TestGenerate_ConcurrentCallsSerialise(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	workDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -565,7 +585,7 @@ func TestGenerate_ConcurrentCallsSerialise(t *testing.T) {
 
 func TestGenerate_AnOlderGenerationNeverOverwritesANewerOne(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir()})
 	entered, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
@@ -609,7 +629,7 @@ func TestGenerate_AnOlderGenerationNeverOverwritesANewerOne(t *testing.T) {
 
 func TestGenerate_ACancelledContextRunsNoSnapshot(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir()})
 	var calls atomic.Int32
 	g.SetMCPSnapshot(func() MCPSnapshot { calls.Add(1); return MCPSnapshot{} })
@@ -658,7 +678,7 @@ func (c *cancelAfterChecks) Done() <-chan struct{} { return c.done }
 // An unchanged file skips the write, so only the check after the render returns the ctx's error.
 func TestGenerate_CancelledDuringItsRenderReturnsTheCtxError(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir()})
 	if err := g.Generate(t.Context()); err != nil {
 		t.Fatal(err)
@@ -682,7 +702,7 @@ func TestGenerate_CancelledDuringItsRenderReturnsTheCtxError(t *testing.T) {
 
 func TestGenerate_ReturnsAFailedWriteWhileItsCtxIsLive(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	var buf bytes.Buffer
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	mustWriteFile(t, filepath.Join(home, ".kiro"), "not a folder")
@@ -719,7 +739,7 @@ func (c *cancelAfterTheWritesCheck) Err() error {
 
 func TestGenerate_ReturnsAFailedWriteThatRacesACancel(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	mustWriteFile(t, filepath.Join(home, ".kiro"), "not a folder")
 	g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir()})
 	ctx := &cancelAfterTheWritesCheck{Context: t.Context()}
@@ -736,7 +756,7 @@ func TestGenerate_ReturnsAFailedWriteThatRacesACancel(t *testing.T) {
 
 func TestCustomPath_UsesHome(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testhome.SetVar(t, "HOME", home)
 	g := New(Config{WorkDir: "/some/work", ConfigDir: "/some/config", ToolsDir: "/some/config/tools"})
 	got := g.CustomPath()
 	want := filepath.Join(home, ".kiro", "steering", "custom.md")
@@ -746,8 +766,8 @@ func TestCustomPath_UsesHome(t *testing.T) {
 }
 
 func TestCustomPath_HomeUnsetFallback(t *testing.T) {
-	t.Setenv("HOME", "")
-	t.Setenv("KIRO_HOME", "")
+	testhome.SetVar(t, "HOME", "")
+	testhome.SetVar(t, "KIRO_HOME", "")
 	os.Unsetenv("HOME")
 	os.Unsetenv("KIRO_HOME")
 	g := New(Config{WorkDir: "/some/work", ConfigDir: "/some/config", ToolsDir: "/some/config/tools"})
@@ -786,7 +806,7 @@ func TestWriteForges_RepoListTruncatesAtTwenty(t *testing.T) {
 			Kind: "github", Host: "github.com", User: "alice", Repos: mkRepos(21),
 		}}})
 		out := b.String()
-		if !strings.Contains(out, "\n  - … and at least 1 more (the Sources tab lists them)\n") {
+		if !strings.Contains(out, "\n  - … and at least 1 more (Settings → Integrations lists them)\n") {
 			t.Errorf("21 repos: want an \"… and at least 1 more\" overflow line:\n%s", out)
 		}
 		if strings.Contains(out, "acme/repo-20") {
@@ -831,6 +851,14 @@ func TestWriteForges_StatesSSHIsNotCovered(t *testing.T) {
 	if !strings.Contains(out, "SSH remotes are not covered") {
 		t.Errorf("writeForges(every kind) does not state that SSH remotes are not covered:\n%s", out)
 	}
+	for _, want := range []string{
+		"connecting the account in Settings → Integrations registers in `$HOME/.gitconfig`",
+		"authenticates with whatever key in `$HOME/.ssh` the user set up for that forge, if any",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("writeForges(every kind) output missing %q:\n%s", want, out)
+		}
+	}
 }
 
 // TestWriteForges_ARefusalIsTheConnectedCredentialsLimit pins the remedy the
@@ -843,8 +871,8 @@ func TestWriteForges_ARefusalIsTheConnectedCredentialsLimit(t *testing.T) {
 			var b strings.Builder
 			writeForges(&b, ForgeSnapshot{Providers: []ForgeProvider{p}})
 			out := b.String()
-			if !strings.Contains(out, "reconnecting the account in Sources") {
-				t.Errorf("writeForges(%s) does not name reconnecting in Sources as the remedy:\n%s", p.Kind, out)
+			if !strings.Contains(out, "reconnecting the account in Settings → Integrations") {
+				t.Errorf("writeForges(%s) does not name reconnecting in Settings → Integrations as the remedy:\n%s", p.Kind, out)
 			}
 			if strings.Contains(out, retired) {
 				t.Errorf("writeForges(%s) brought back %q:\n%s", p.Kind, retired, out)

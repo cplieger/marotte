@@ -89,8 +89,10 @@ type acpKiroBlock struct {
 	// Without them the replay projection fabricates ids and dates all history to now.
 	MessageID string `json:"messageId"`
 	Timestamp string `json:"timestamp"`
-	// TurnID is KAS's turn on a content frame, which a replay can send ahead of that turn's turn_start.
-	TurnID string `json:"turnId"`
+	// TurnID and ExecutionID name a replayed frame's KAS turn (turnId, else executionId); a live frame carries
+	// neither (kiro-cli 3.8.0).
+	TurnID      string `json:"turnId"`
+	ExecutionID string `json:"executionId"`
 	// Source marks the whole steering CHANNEL (progress rows, step notices, boundaries). The
 	// replay builder stamps it here, not on the update object.
 	Source string `json:"source"`
@@ -250,14 +252,13 @@ func (b *acpKiroBlock) UnmarshalJSON(data []byte) error {
 	}
 	// `preview` repeats the checkpoint URIs plus both file bodies: noise on every write.
 	// `replay` is already read on ACPSessionUpdateBase's own kiro block, its single owner.
-	// `executionId` names the frame's turn, as `turnId` does.
 	// `toolOrigin` names who provides the called tool; a deferred MCP call reads "default".
 	// `agentMode` rides only replayed frames; the chat's mode comes from its configuration state.
 	// `steeringClearedIds` lists read steers too, so it cannot mark a steer unread.
 	// `elicitation` repeats the _kiro/mcp/elicitation request that follows its tool_call_update.
 	// `callerLabel` is marotte's own prompt key echoed back; the turn's sender is PromptCommand.Caller.
 	censusMeta("_meta.kiro", data, reflect.TypeFor[acpKiroBlockShadow](),
-		"preview", "replay", "executionId", "toolOrigin", "agentMode", "steeringClearedIds",
+		"preview", "replay", "toolOrigin", "agentMode", "steeringClearedIds",
 		"elicitation", "callerLabel")
 	return nil
 }
@@ -431,6 +432,8 @@ func (b *acpPermissionKiroBlock) UnmarshalJSON(data []byte) error {
 // workflow step, its run and node.
 type acpAskRequester struct {
 	Workflow *ACPWorkflowMeta `json:"workflow"`
+	// SessionID is the session that asked.
+	SessionID string `json:"sessionId"`
 	// RootSessionID is the session at the root of the asker's launch chain, the one a
 	// launching-session rule is kept on.
 	RootSessionID string `json:"rootSessionId"`
@@ -438,16 +441,23 @@ type acpAskRequester struct {
 
 type acpAskRequesterShadow acpAskRequester
 
-// UnmarshalJSON decodes the block and reports any member it does not read. sessionId repeats
-// the request's own; launchingSessionId names a chat the lane the ask arrived on already files
+// UnmarshalJSON decodes the block and reports any member it does not read. launchingSessionId names a chat the lane the ask arrived on already files
 // it under; a subagent's calls render inside its subagent block.
 func (r *acpAskRequester) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, (*acpAskRequesterShadow)(r)); err != nil {
 		return err
 	}
 	censusMeta("_meta.kiro.requester", data, reflect.TypeFor[acpAskRequesterShadow](),
-		"sessionId", "launchingSessionId", "subagent")
+		"launchingSessionId", "subagent")
 	return nil
+}
+
+// sessionID is the session that asked, "" when no requester is named.
+func (r *acpAskRequester) sessionID() string {
+	if r == nil {
+		return ""
+	}
+	return r.SessionID
 }
 
 // step is the workflow step that asked, the zero stepRef when no step did.
@@ -588,31 +598,6 @@ func stringifiedRawOutputMessage(raw json.RawMessage, content string) string {
 		return ""
 	}
 	return strings.TrimSpace(out.Message)
-}
-
-// mcpEnvelopeResponse returns the tool text from KAS's MCP result envelope
-// {response, imageBase64Urls?} when content is that object stringified. Keys match
-// exactly, so no other tool's object is unwrapped.
-func mcpEnvelopeResponse(raw json.RawMessage, content string) string {
-	var rawObject map[string]any
-	var contentObject map[string]any
-	if json.Unmarshal(raw, &rawObject) != nil {
-		return ""
-	}
-	response, ok := rawObject["response"].(string)
-	if !ok {
-		return ""
-	}
-	for key := range rawObject {
-		if key != "response" && key != "imageBase64Urls" {
-			return ""
-		}
-	}
-	if json.Unmarshal([]byte(strings.TrimSpace(content)), &contentObject) != nil ||
-		!reflect.DeepEqual(rawObject, contentObject) {
-		return ""
-	}
-	return strings.TrimSpace(response)
 }
 
 func rawOutputFailureText(raw json.RawMessage) string {

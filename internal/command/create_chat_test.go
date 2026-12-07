@@ -282,3 +282,36 @@ func TestCreateLedger_ExpiresAndBounds(t *testing.T) {
 		}
 	})
 }
+
+// A create naming no model opens on kiro-cli's saved default; one naming a model keeps it.
+func TestCmdCreateChat_SeedsKiroDefaultModel(t *testing.T) {
+	cases := map[string]struct {
+		named, want string
+	}{
+		"no model names the default": {want: "claude-default"},
+		"a named model is kept":      {named: "model-a-5", want: "model-a-5"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			store := testsupport.NewInMemoryChatStore()
+			host := newTestHost(t, store)
+			mem := newMembership(&membershipDeps{
+				Teardown: &recordingTeardown{}, Chats: withKeep(host), Sessions: claimsOf(host), Runs: &fakeRunOwner{},
+				DefaultModel: func() string { return "claude-default" },
+			})
+
+			body, err := cmdCreateChat(t.Context(), mem,
+				createReq(t, "", marotte.CreateChatCommand{OpID: "op-seed", Model: tc.named}))
+			if statusOf(err) != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (%s)", statusOf(err), errText(err))
+			}
+			c, ok, _ := store.Lookup(t.Context(), chatIDOfResponse(t, body))
+			if !ok {
+				t.Fatal("the created chat is not in the store")
+			}
+			if c.Model != tc.want {
+				t.Errorf("stored model = %q, want %q", c.Model, tc.want)
+			}
+		})
+	}
+}

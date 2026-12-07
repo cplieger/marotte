@@ -2,6 +2,7 @@ package testsupport
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -58,7 +59,7 @@ func (s *InMemoryChatStore) Mutate(_ context.Context, id marotte.ChatID, mutate 
 	if exists {
 		c = *orig
 	} else {
-		c = marotte.Chat{ID: string(id), CreatedAt: time.Now().UnixMilli()}
+		c = marotte.Chat{ID: string(id), CreatedAt: time.Now().UnixMilli(), Record: marotte.RecordID("r-" + id)}
 	}
 	if !mutate(&c, exists) {
 		return "", nil
@@ -113,12 +114,19 @@ func (s *InMemoryChatStore) SetAttachments(_ context.Context, id marotte.ChatID,
 	return &state, nil
 }
 
-// Delete removes the chat with the given id, broadcasts a chat_deleted event and answers the
-// removed record's session chain.
-func (s *InMemoryChatStore) Delete(_ context.Context, id marotte.ChatID) ([]string, error) {
+// ErrRecordReplaced is Delete naming a record other than the one at the id, as chat.ErrRecordReplaced.
+var ErrRecordReplaced = errors.New("testsupport: another record holds the id")
+
+// Delete removes record at id, broadcasts a chat_deleted event and answers the removed record's session chain;
+// another record at id answers ErrRecordReplaced and removes nothing.
+func (s *InMemoryChatStore) Delete(_ context.Context, id marotte.ChatID, record marotte.RecordID) ([]string, error) {
 	s.mu.Lock()
 	var chain []string
 	if c, ok := s.chats[id]; ok {
+		if record == "" || c.Record != record {
+			s.mu.Unlock()
+			return nil, ErrRecordReplaced
+		}
 		chain = c.SessionChain()
 	}
 	delete(s.chats, id)

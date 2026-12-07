@@ -206,10 +206,10 @@ func TestIdempotency_completeDoesNotAliasTheCallerBody(t *testing.T) {
 	defer c.stop()
 
 	buf := []byte(`{"ok":true}`)
-	c.complete("k", http.StatusOK, "application/json", buf)
+	c.complete("k", [32]byte{}, http.StatusOK, "application/json", buf)
 	copy(buf, `{"ok":FALS`) // the caller reuses its buffer
 
-	e, inflight := c.begin("k")
+	e, inflight := c.begin("k", [32]byte{})
 	if e == nil || inflight {
 		t.Fatalf("begin returned entry=%v inflight=%v, want the cached entry", e, inflight)
 	}
@@ -421,7 +421,7 @@ func TestIdempotency_beginEvictsAtCapacity(t *testing.T) {
 	c.entries["old"] = &idempotencyEntry{ts: now.Add(-2 * time.Minute)}
 	c.entries["new"] = &idempotencyEntry{ts: now.Add(-1 * time.Minute)}
 
-	replay, inflight := c.begin("fresh")
+	replay, inflight := c.begin("fresh", [32]byte{})
 	if replay != nil || inflight {
 		t.Fatalf("begin(fresh) = (%v, %v), want (nil, false) for a new key", replay, inflight)
 	}
@@ -516,5 +516,68 @@ func TestIdempotency_commandRouteParticipates(t *testing.T) {
 	}
 	if first.Body.String() != second.Body.String() {
 		t.Errorf("replay body = %q, want the cached %q", second.Body.String(), first.Body.String())
+	}
+}
+
+// TestIdempotency_aChangedRequestUnderAKeyIsRefused: a key names one request. A retry carrying other words, or sent
+// by another kind of caller, is refused 422 and never answered with the first request's result; an identical retry
+// replays it.
+func TestIdempotency_aChangedRequestUnderAKeyIsRefused(t *testing.T) {
+	c := newIdempotencyCache(idempotencyTTL)
+	defer c.stop()
+	h, calls := idemHandler(http.StatusOK, "application/json", `{"ok":true}`)
+	mw := c.middleware(h)
+	post := func(body, origin string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://example.com/api/command", strings.NewReader(body))
+		req.Header.Set(idempotencyHeader, "k1")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		return serveIdem(mw, req)
+	}
+	const one = `{"type":"prompt","payload":{"message_id":"m1","text":"one"}}`
+	if rec := post(one, ""); rec.Code != http.StatusOK {
+		t.Fatalf("first = %d", rec.Code)
+	}
+	if rec := post(`{"type":"prompt","payload":{"message_id":"m1","text":"two"}}`, ""); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("changed words = %d %q, want 422", rec.Code, rec.Body.String())
+	}
+	if rec := post(one, "http://example.com"); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("same words from the page = %d %q, want 422: another caller", rec.Code, rec.Body.String())
+	}
+	if rec := post(one, ""); rec.Code != http.StatusOK || calls.Load() != 1 {
+		t.Errorf("identical retry = %d with %d handler calls, want the replay and 1 call", rec.Code, calls.Load())
+	}
+	// The handler still reads the whole body the middleware fingerprinted.
+	var got string
+	read := c.middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+	}))
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/api/command", strings.NewReader(one))
+	req.Header.Set(idempotencyHeader, "k2")
+	serveIdem(read, req)
+	if got != one {
+		t.Errorf("handler read %q, want the full body", got)
+	}
+}
+
+// TestIdempotency_aKeyedUploadOverTheFingerprintCapIsReplayed: only /api/command is fingerprinted, so a keyed upload
+// larger than the fingerprint read keeps the replay it had, and a retry never writes the file again.
+func TestIdempotency_aKeyedUploadOverTheFingerprintCapIsReplayed(t *testing.T) {
+	c := newIdempotencyCache(idempotencyTTL)
+	defer c.stop()
+	h, calls := idemHandler(http.StatusOK, "application/json", `{"ok":true}`)
+	mw := c.middleware(h)
+	big := strings.Repeat("x", idempotencyMaxFingerprint+1)
+	for range 2 {
+		req := httptest.NewRequest(http.MethodPost, "http://example.com/api/files/upload", strings.NewReader(big))
+		req.Header.Set(idempotencyHeader, "up-1")
+		if rec := serveIdem(mw, req); rec.Code != http.StatusOK {
+			t.Fatalf("upload = %d", rec.Code)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Errorf("handler ran %d times, want 1: the retry is the first upload's replay", calls.Load())
 	}
 }

@@ -3,8 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -28,12 +26,7 @@ func botRuntime(t *testing.T, bridges ...*fakeBridge) (*Runtime, *testChatStore)
 // botRuntimeWith is botRuntime built with opts.
 func botRuntimeWith(t *testing.T, opts []Option, bridges ...*fakeBridge) (*Runtime, *testChatStore) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	// KIRO_HOME exists as kiro-cli and marotte's boot steering leave it; a Bot's memory file is made below it.
-	if err := os.Mkdir(filepath.Join(home, ".kiro"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	tempHome(t)
 	var mu sync.Mutex
 	next := bridges
 	factory := func() engineSession {
@@ -580,7 +573,7 @@ func reportingCaptured(r capturedReport) *fakeBridge {
 }
 
 func catalogVersion(h *Runtime) string {
-	_, _, stamp := h.catalog.modesModelsStamped()
+	_, _, stamp, _ := h.catalog.liveStamped()
 	if stamp == nil {
 		return ""
 	}

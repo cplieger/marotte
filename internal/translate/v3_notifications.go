@@ -6,6 +6,8 @@ package translate
 import (
 	"context"
 	"log/slog"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -106,7 +108,8 @@ const credentialsRejectedReason = "the server rejected its credentials (check it
 // v3MCPServer is one entry in the _kiro/mcp/status servers list. connected carries the
 // tool, prompt and resource lists; failed carries errorMessage, failedAuthorization and,
 // for OAuth sign-in, authorizationUrl. KAS reports its internal "unavailable" as failed.
-// Every state may carry ignoredFields, the config keys KAS read and did not use.
+// Every state may carry ignoredFields, the config keys KAS read and did not use, and
+// authType, "oauth" on a server KAS signs in through OAuth.
 type v3MCPServer struct {
 	// EnterpriseAuthorization is present on a server signing in through the organization provider: empty when
 	// connected, {reason, serverDescription?} when failed.
@@ -117,6 +120,7 @@ type v3MCPServer struct {
 	ErrorMessage            string                     `json:"errorMessage"`
 	ErrorCode               string                     `json:"errorCode"`
 	AuthorizationURL        string                     `json:"authorizationUrl"`
+	AuthType                string                     `json:"authType"`
 	// AuthorizationServer is the issuer a client_secret_required failure names; OAuthClientSecret is "stored" when
 	// the sign-in used a stored client secret.
 	AuthorizationServer string `json:"authorizationServer"`
@@ -198,6 +202,38 @@ func (s *v3MCPServer) failureReason() string {
 	return s.ErrorMessage
 }
 
+// mcpAuthTypeOAuth is the authType of a server KAS signs in through OAuth.
+const mcpAuthTypeOAuth = "oauth"
+
+// KAS 3.5.0 words a refused refresh_token grant one of two ways: its own sentence, "could not be refreshed (token
+// endpoint answered <status>)" (describeAnswer, through describeConnectFailure), when the answer carries no OAuth
+// error or a passing one, or the endpoint's bare error code when it sent no description (OAuthError.fromResponse).
+// The kascap refresh-refusal census pins the sentence.
+var refreshRefusedRe = regexp.MustCompile(`could not be refreshed \(token endpoint answered (4\d\d)\)`)
+
+// retryableRefreshStatuses are the 4xx answers a later retry can clear.
+var retryableRefreshStatuses = []string{"408", "425", "429"}
+
+// savedSignInRefusals are the bare OAuth error codes that refuse the saved sign-in itself, which only signing in again
+// cures: a refused or expired grant (RFC 6749 section 5.2 invalid_grant), a rejected token (RFC 6750 section 3.1
+// invalid_token) and a denied authorization (RFC 6749 section 4.1.2.1 access_denied). Any other code names the
+// configuration or a passing outage, so the server stays failed with it as the reason.
+var savedSignInRefusals = []string{"invalid_grant", "invalid_token", "access_denied"}
+
+// waitsForSignIn reports whether KAS wants this failed server signed in again: it sent an authorization URL, or it
+// refused the saved sign-in of a server it signs in through OAuth, which no retry cures.
+func (s *v3MCPServer) waitsForSignIn() bool {
+	return s.AuthorizationURL != "" || (s.AuthType == mcpAuthTypeOAuth && s.refusedSavedSignIn())
+}
+
+func (s *v3MCPServer) refusedSavedSignIn() bool {
+	msg := strings.TrimSpace(s.ErrorMessage)
+	if m := refreshRefusedRe.FindStringSubmatch(msg); m != nil {
+		return !slices.Contains(retryableRefreshStatuses, m[1])
+	}
+	return slices.Contains(savedSignInRefusals, msg)
+}
+
 // v3MCPPrompt mirrors one prompt entry in a connected server's status. promptName is the MCP
 // prompt's own name; name is the display title.
 type v3MCPPrompt struct {
@@ -228,7 +264,8 @@ const (
 	MCPReportConnecting MCPReportState = iota
 	// MCPReportConnected is a running server, reported with the four lists it offers.
 	MCPReportConnected
-	// MCPReportNeedsAuth is a failed server carrying an authorization URL.
+	// MCPReportNeedsAuth is a failed server KAS wants signed in again: it sent an authorization URL, or it refused
+	// the server's saved sign-in.
 	MCPReportNeedsAuth
 	// MCPReportFailed is a server that failed for any other reason, carried in Error.
 	MCPReportFailed
@@ -239,15 +276,14 @@ const (
 )
 
 // MCPServerReport is one server as its session's frame reports it. Error is set for
-// MCPReportFailed and MCPReportNeedsOrgSignIn, AuthorizationURL for MCPReportNeedsAuth, the four lists for MCPReportConnected.
+// MCPReportFailed and MCPReportNeedsOrgSignIn, the four lists for MCPReportConnected.
 // Enterprise is set on a server signing in through the organization provider, empty when connected.
 // IgnoredFields, in any state, names the config keys KAS reported it did not use.
 type MCPServerReport struct {
-	Name             string
-	Source           marotte.MCPSource
-	Error            string
-	AuthorizationURL string
-	Enterprise       *marotte.MCPEnterpriseAuth
+	Name       string
+	Source     marotte.MCPSource
+	Error      string
+	Enterprise *marotte.MCPEnterpriseAuth
 	// AuthorizationServer is the issuer a ClientSecretRequired failure names, "" when kiro-cli named none.
 	AuthorizationServer string
 	Tools               []string
@@ -322,14 +358,14 @@ func (s *v3MCPServer) report() (MCPServerReport, bool) {
 		r.Resources, r.ResourceTemplates = mcpResources(s.Resources), mcpResourceTemplates(s.ResourceTemplates)
 		r.Skills, r.SkippedSkills, r.SkillsError = mcpSkills(s.Skills), mcpSkippedSkills(s.SkippedSkills), displayText(s.SkillsListError)
 	case "failed":
-		// The URL outranks failedAuthorization: an OAuth server needing sign-in carries both. A refused client
-		// outranks the URL, since a sign-in fails the same way until its secret is stored.
+		// Sign-in outranks failedAuthorization: an OAuth server needing sign-in carries both. A refused client
+		// outranks sign-in, since a sign-in fails the same way until its secret is stored.
 		switch {
 		case s.ErrorCode == "client_secret_required":
 			r.State, r.Error, r.ClientSecretRequired = MCPReportFailed, s.failureReason(), true
 			r.AuthorizationServer = s.AuthorizationServer
-		case s.AuthorizationURL != "":
-			r.State, r.AuthorizationURL = MCPReportNeedsAuth, s.AuthorizationURL
+		case s.waitsForSignIn():
+			r.State = MCPReportNeedsAuth
 		case s.EnterpriseAuthorization.needsOrgSignIn():
 			r.State, r.Error = MCPReportNeedsOrgSignIn, s.failureReason()
 		default:

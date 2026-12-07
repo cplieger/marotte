@@ -70,7 +70,7 @@ describe("patchSettings debounce coalescing", () => {
     fetchSpy = vi.fn(committed);
     vi.stubGlobal("fetch", fetchSpy);
     // Reset the settings state so tests don't bleed state between each other. Without this,
-    // patchSettings({last_model: "model-x"}) in test N+1 would be filtered out as a duplicate of
+    // patchSettings({last_merge_method: "model-x"}) in test N+1 would be filtered out as a duplicate of
     // test N's value.
     __testResetTracking();
   });
@@ -83,7 +83,7 @@ describe("patchSettings debounce coalescing", () => {
   it("coalesces multiple rapid calls into a single PATCH with merged body", async () => {
     patchSettings({ notifications_enabled: true });
     patchSettings({ debug_logs: true });
-    patchSettings({ last_model: "model-x" });
+    patchSettings({ last_merge_method: "model-x" });
 
     // Advance past debounce.
     await vi.advanceTimersByTimeAsync(350);
@@ -95,21 +95,21 @@ describe("patchSettings debounce coalescing", () => {
     expect(JSON.parse(init.body as string)).toEqual({
       notifications_enabled: true,
       debug_logs: true,
-      last_model: "model-x",
+      last_merge_method: "model-x",
     });
   });
 
   it("last-writer-wins for same key across rapid calls", async () => {
-    patchSettings({ last_model: "model-e-4" });
-    patchSettings({ last_model: "model-x" });
-    patchSettings({ last_model: "model-f" });
+    patchSettings({ last_merge_method: "model-e-4" });
+    patchSettings({ last_merge_method: "model-x" });
+    patchSettings({ last_merge_method: "model-f" });
 
     await vi.advanceTimersByTimeAsync(350);
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [, init] = fetchSpy.mock.calls[0]!;
     expect(JSON.parse(init.body as string)).toEqual({
-      last_model: "model-f",
+      last_merge_method: "model-f",
     });
   });
 
@@ -122,7 +122,7 @@ describe("patchSettings debounce coalescing", () => {
       // Each iteration is an independent batch; reset the settings state so values from prior
       // iterations don't filter out patches in this one.
       __testResetTracking();
-      const keys = ["notifications_enabled", "debug_logs", "last_model"] as const;
+      const keys = ["notifications_enabled", "debug_logs", "last_merge_method"] as const;
       const patches: Record<string, unknown>[] = [];
       const count = 1 + Math.floor(Math.random() * 5);
       for (let i = 0; i < count; i++) {
@@ -130,7 +130,7 @@ describe("patchSettings debounce coalescing", () => {
         for (const k of keys) {
           if (Math.random() > 0.5) {
             patch[k] =
-              k === "last_model"
+              k === "last_merge_method"
                 ? ["a", "b", "c"][Math.floor(Math.random() * 3)]
                 : Math.random() > 0.5;
           }
@@ -178,7 +178,7 @@ describe("patchSettings no-op dedup", () => {
   });
 
   it("skips PATCH when the value matches the seeded server state (page-reload bootstrap case)", async () => {
-    adoptSettings(settingsPayload({ supervised_default: false, last_model: "model-x" }));
+    adoptSettings(settingsPayload({ supervised_default: false, last_merge_method: "model-x" }));
     // Simulate the bootstrap fire from onSelectionChange: same supervised_default value the server
     // already has.
     patchSettings({ supervised_default: false });
@@ -187,38 +187,38 @@ describe("patchSettings no-op dedup", () => {
   });
 
   it("PATCHes only the changed key when bootstrap and a real change overlap", async () => {
-    adoptSettings(settingsPayload({ supervised_default: false, last_model: "model-x" }));
-    // supervised_default unchanged, last_model changed.
+    adoptSettings(settingsPayload({ supervised_default: false, last_merge_method: "model-x" }));
+    // supervised_default unchanged, last_merge_method changed.
     patchSettings({ supervised_default: false });
-    patchSettings({ last_model: "model-f" });
+    patchSettings({ last_merge_method: "model-f" });
     await vi.advanceTimersByTimeAsync(350);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(JSON.parse((fetchSpy.mock.calls[0]![1] as RequestInit).body as string)).toEqual({
-      last_model: "model-f",
+      last_merge_method: "model-f",
     });
   });
 
   it("the second identical patch in a session is also filtered", async () => {
-    patchSettings({ last_model: "model-x" });
+    patchSettings({ last_merge_method: "model-x" });
     await vi.advanceTimersByTimeAsync(350);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     fetchSpy.mockClear();
-    patchSettings({ last_model: "model-x" });
+    patchSettings({ last_merge_method: "model-x" });
     await vi.advanceTimersByTimeAsync(350);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("PATCHes again when the value changes back after a different value", async () => {
-    adoptSettings(settingsPayload({ last_model: "model-x" }));
-    patchSettings({ last_model: "model-f" });
+    adoptSettings(settingsPayload({ last_merge_method: "model-x" }));
+    patchSettings({ last_merge_method: "model-f" });
     await vi.advanceTimersByTimeAsync(350);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     fetchSpy.mockClear();
     // Round-tripping back to "model-x" IS a change (current is "model-f").
-    patchSettings({ last_model: "model-x" });
+    patchSettings({ last_merge_method: "model-x" });
     await vi.advanceTimersByTimeAsync(350);
     expect(JSON.parse((fetchSpy.mock.calls[0]![1] as RequestInit).body as string)).toEqual({
-      last_model: "model-x",
+      last_merge_method: "model-x",
     });
   });
 
@@ -249,7 +249,7 @@ describe("patchSettings no-op dedup", () => {
     vi.mocked(showSaved).mockImplementation(() => {
       throw new Error("indicator boom");
     });
-    const p = patchSettings({ last_model: "model-a" });
+    const p = patchSettings({ last_merge_method: "model-a" });
     await vi.advanceTimersByTimeAsync(350);
     // The promise should still resolve (resolvers fire in finally block).
     const result = await p;
@@ -277,7 +277,7 @@ describe("patchSettings unload flush", () => {
   });
 
   it("sends a still-debounced PATCH when the page is about to unload", async () => {
-    patchSettings({ last_model: "model-a" });
+    patchSettings({ last_merge_method: "model-a" });
     // Inside the 300ms debounce: nothing has gone out yet, so navigating away now is where a
     // setting gets silently lost.
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -287,12 +287,12 @@ describe("patchSettings unload flush", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(JSON.parse((fetchSpy.mock.calls[0]![1] as RequestInit).body as string)).toEqual({
-      last_model: "model-a",
+      last_merge_method: "model-a",
     });
   });
 
   it("sends nothing on unload when there is no pending write", async () => {
-    patchSettings({ last_model: "model-a" });
+    patchSettings({ last_merge_method: "model-a" });
     window.dispatchEvent(new Event("beforeunload"));
     await vi.advanceTimersByTimeAsync(0);
     fetchSpy.mockClear();
@@ -305,7 +305,7 @@ describe("patchSettings unload flush", () => {
   });
 
   it("does not fire a cancelled debounce after the tracking reset", async () => {
-    patchSettings({ last_model: "model-a" });
+    patchSettings({ last_merge_method: "model-a" });
     __testResetTracking();
     await vi.advanceTimersByTimeAsync(350);
     // A timer left running here would fire into whichever test came next.
@@ -332,7 +332,7 @@ describe("patchSettings failure handling", () => {
   it("shows the error indicator when the server rejects the write", async () => {
     const { showError } = await import("./save-indicator.js");
     fetchSpy.mockImplementation(() => Promise.resolve(new Response("nope", { status: 500 })));
-    patchSettings({ last_model: "model-a" });
+    patchSettings({ last_merge_method: "model-a" });
     // waitFor rather than a fixed advance: a real browser reads a failed response's body through a
     // stream, so the error path settles a macrotask or two after the debounce fires. The assertion
     // is unchanged; only the wait is event-driven instead of a guessed constant.
@@ -342,9 +342,9 @@ describe("patchSettings failure handling", () => {
   });
 
   it("re-sends a value the server rejected instead of filtering it as sent", async () => {
-    adoptSettings(settingsPayload({ last_model: "model-x" }));
+    adoptSettings(settingsPayload({ last_merge_method: "model-x" }));
     fetchSpy.mockImplementation(() => Promise.resolve(new Response("nope", { status: 500 })));
-    patchSettings({ last_model: "model-a" });
+    patchSettings({ last_merge_method: "model-a" });
     await vi.advanceTimersByTimeAsync(350);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
@@ -353,27 +353,27 @@ describe("patchSettings failure handling", () => {
     // never reaches the server.
     fetchSpy.mockClear();
     fetchSpy.mockImplementation(committed);
-    patchSettings({ last_model: "model-a" });
+    patchSettings({ last_merge_method: "model-a" });
     await vi.advanceTimersByTimeAsync(350);
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(JSON.parse((fetchSpy.mock.calls[0]![1] as RequestInit).body as string)).toEqual({
-      last_model: "model-a",
+      last_merge_method: "model-a",
     });
   });
 
   it("keeps the first pre-patch value when a key is written twice before flushing", async () => {
-    adoptSettings(settingsPayload({ last_model: "model-x" }));
+    adoptSettings(settingsPayload({ last_merge_method: "model-x" }));
     fetchSpy.mockImplementation(() => Promise.resolve(new Response("nope", { status: 500 })));
     // Two writes coalesce into one PATCH; after its failure the state shows the value the server
     // still holds ("model-x"), not the intermediate one.
-    patchSettings({ last_model: "model-a" });
-    patchSettings({ last_model: "model-b" });
+    patchSettings({ last_merge_method: "model-a" });
+    patchSettings({ last_merge_method: "model-b" });
     await vi.advanceTimersByTimeAsync(350);
 
     fetchSpy.mockClear();
     fetchSpy.mockImplementation(committed);
-    patchSettings({ last_model: "model-x" });
+    patchSettings({ last_merge_method: "model-x" });
     await vi.advanceTimersByTimeAsync(350);
 
     // "model-x" is what the server has, so this is a no-op. Had the failure left "model-a" shown, this
@@ -447,32 +447,32 @@ describe("patchSettings saving indicator", () => {
 
   it("announces each call's own keys, so a later change still raises its slot", async () => {
     const { showSaving } = await import("./save-indicator.js");
-    patchSettings({ last_model: "model-a" });
+    patchSettings({ last_merge_method: "model-a" });
     patchSettings({ debug_logs: true });
     await vi.advanceTimersByTimeAsync(350);
     // Per call rather than per batch: the two keys have separate slots, and the second one is
     // flipped inside the first's debounce window.
     expect(showSaving).toHaveBeenCalledTimes(2);
-    expect(showSaving).toHaveBeenNthCalledWith(1, ["last_model"]);
+    expect(showSaving).toHaveBeenNthCalledWith(1, ["last_merge_method"]);
     expect(showSaving).toHaveBeenNthCalledWith(2, ["debug_logs"]);
   });
 
   it("announces only the keys that survived the no-op filter", async () => {
     adoptSettings(settingsPayload({ debug_logs: true }));
     const { showSaving } = await import("./save-indicator.js");
-    patchSettings({ debug_logs: true, last_model: "model-a" });
+    patchSettings({ debug_logs: true, last_merge_method: "model-a" });
     await vi.advanceTimersByTimeAsync(350);
-    expect(showSaving).toHaveBeenCalledExactlyOnceWith(["last_model"]);
+    expect(showSaving).toHaveBeenCalledExactlyOnceWith(["last_merge_method"]);
   });
 
   it("reports the outcome against the keys the write carried", async () => {
     const { showSaved } = await import("./save-indicator.js");
-    patchSettings({ last_model: "model-a", debug_logs: true });
+    patchSettings({ last_merge_method: "model-a", debug_logs: true });
     await vi.advanceTimersByTimeAsync(350);
     await vi.waitFor(() => {
       expect(showSaved).toHaveBeenCalled();
     });
-    expect(showSaved).toHaveBeenCalledWith(["last_model", "debug_logs"]);
+    expect(showSaved).toHaveBeenCalledWith(["last_merge_method", "debug_logs"]);
   });
 });
 
@@ -487,7 +487,9 @@ describe("loadSettings", () => {
         // of EffectiveSettings is required, so a sparse body is a response the server cannot
         // produce and the decoder refuses.
         new Response(
-          JSON.stringify(settingsPayload({ last_model: "model-b", chat_retention_days: 30 })),
+          JSON.stringify(
+            settingsPayload({ last_merge_method: "model-b", chat_retention_days: 30 }),
+          ),
           {
             status: 200,
             headers: { "content-type": "application/json" },
@@ -505,7 +507,7 @@ describe("loadSettings", () => {
 
   it("returns the settings the server sent", async () => {
     await expect(loadSettings()).resolves.toEqual(
-      settingsPayload({ last_model: "model-b", chat_retention_days: 30 }),
+      settingsPayload({ last_merge_method: "model-b", chat_retention_days: 30 }),
     );
   });
 });
@@ -804,9 +806,9 @@ describe("patchSettings generation guard", () => {
   /** Send two writes: the first is on the wire, the second is queued behind it and has already
    *  claimed the newer generation. */
   async function firstOnTheWireSecondQueued(): Promise<void> {
-    patchSettings({ last_model: "first" });
+    patchSettings({ last_merge_method: "first" });
     await vi.advanceTimersByTimeAsync(350);
-    patchSettings({ last_model: "second" });
+    patchSettings({ last_merge_method: "second" });
     await vi.advanceTimersByTimeAsync(350);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   }
@@ -899,9 +901,9 @@ describe("patchSettings generation guard", () => {
     const { showSaved } = await import("./save-indicator.js");
     // The first write carries two settings; the second re-writes only one of them, so the other has
     // nothing left to answer it and must report now.
-    patchSettings({ last_model: "first", debug_logs: true });
+    patchSettings({ last_merge_method: "first", debug_logs: true });
     await vi.advanceTimersByTimeAsync(350);
-    patchSettings({ last_model: "second" });
+    patchSettings({ last_merge_method: "second" });
     await vi.advanceTimersByTimeAsync(350);
 
     pending[0]?.(Response.json(settingsPayload()));

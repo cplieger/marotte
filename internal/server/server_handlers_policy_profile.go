@@ -73,6 +73,9 @@ func (s *Server) savedGrants(ctx context.Context) bool {
 }
 
 func (s *Server) handleProfileSelect(w http.ResponseWriter, r *http.Request) {
+	if refuseProgram(w, r, "the security profile is chosen from marotte's page; a program cannot change it") {
+		return
+	}
 	var body profileBody
 	if !decodeBody(w, r, &body) {
 		return

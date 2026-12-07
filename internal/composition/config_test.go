@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 )
@@ -66,6 +67,17 @@ func TestConfigFromEnv_Overrides(t *testing.T) {
 	if cfg.KiroCLIVersion != "9.9.9" || cfg.KiroCLISHA256 != "abc" || cfg.KiroCLISHA256ARM64 != "def" {
 		t.Errorf("pins = %q/%q/%q, want the three exported literals verbatim",
 			cfg.KiroCLIVersion, cfg.KiroCLISHA256, cfg.KiroCLISHA256ARM64)
+	}
+}
+
+func TestConfigFromEnv_NamesTheTelemetryOptOut(t *testing.T) {
+	t.Setenv("KIRO_DISABLE_TELEMETRY", "")
+	if err := os.Unsetenv("KIRO_DISABLE_TELEMETRY"); err != nil {
+		t.Fatalf("Setup: unset KIRO_DISABLE_TELEMETRY: %v", err)
+	}
+	t.Setenv("Q_DISABLE_TELEMETRY", "")
+	if got := ConfigFromEnv().TelemetryOffVar; got != "Q_DISABLE_TELEMETRY" {
+		t.Errorf("TelemetryOffVar with an empty Q_DISABLE_TELEMETRY set = %q, want Q_DISABLE_TELEMETRY", got)
 	}
 }
 
@@ -629,7 +641,7 @@ func TestConfigFromEnv_KASLookupReadsKiroCLIsVariables(t *testing.T) {
 	t.Setenv("KIRO_KAS_NODE_PATH", "/opt/node")
 	t.Setenv("KIRO_RUNTIME_DIR", "/config/home/.cache/kiro-cli-runtime")
 	t.Setenv("XDG_DATA_HOME", "/data")
-	t.Setenv("HOME", "/home/u")
+	testhome.SetVar(t, "HOME", "/home/u")
 	want := workspace.KASLookup{
 		NodeOverride: "/opt/node",
 		RuntimeDir:   "/config/home/.cache/kiro-cli-runtime",

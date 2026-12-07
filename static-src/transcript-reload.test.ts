@@ -35,6 +35,7 @@ import { hasSubject, versionMap, _resetForTest as resetVersions } from "./subjec
 import { clearAllEntrySigs } from "./store-signals.js";
 import { createScriptedFetch, json, type ScriptedFetch } from "./__test-helpers__/sse-fetch.js";
 import { IDLE_RUN } from "./run-order.js";
+import { nextRev } from "./__test-helpers__/liveness.js";
 
 // The composer's controls, which the send button's effect repaints when the active chat's turn state moves.
 for (const [tag, id] of [
@@ -129,6 +130,7 @@ function serve(path: string): unknown {
     open_entries: tail === undefined ? [] : [tail],
     has_more: false,
     live: true,
+    live_rev: nextRev(),
     subject: pageStamps(chatID),
     draft: "",
   };
@@ -147,7 +149,6 @@ function session(chatID: string): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
 }

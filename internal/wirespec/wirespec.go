@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/server"
+	"github.com/cplieger/marotte/internal/sshhosts"
 )
 
 // wireTypes is every Go type the generator emits a TypeScript declaration for.
@@ -29,6 +30,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.LoadedResource](),
 	wiregen.TypeRef[marotte.ToolDenialRule](),
 	wiregen.TypeRef[marotte.ToolDenial](),
+	wiregen.TypeRef[marotte.HookRefusal](),
 	wiregen.TypeRef[marotte.ToolOffload](),
 	wiregen.TypeRef[marotte.ToolMcpApp](),
 	wiregen.TypeRef[marotte.ToolInteraction](),
@@ -41,6 +43,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.CodeReference](),
 	wiregen.TypeRef[marotte.RefusalInfo](),
 	wiregen.TypeRef[marotte.Attachment](),
+	wiregen.TypeRef[marotte.PromptPart](),
 	// The turn entry log: the envelope, the open-entry shape and the payloads. No `Payload` suffix.
 	wiregen.TypeRef[marotte.Entry](),
 	wiregen.TypeRef[marotte.OpenEntry](),
@@ -55,6 +58,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EntryThinking](),
 	wiregen.TypeRef[marotte.EntryToolCall](),
 	wiregen.TypeRef[marotte.EntryToolResult](),
+	wiregen.TypeRef[marotte.EntryToolRan](),
 	wiregen.TypeRef[marotte.EntrySteer](),
 	wiregen.TypeRef[marotte.EntrySteerAck](),
 	wiregen.TypeRef[marotte.EntrySteerDelivered](),
@@ -85,7 +89,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.RunEntryView](),
 	wiregen.TypeRef[marotte.RunView](),
 	wiregen.TypeRef[marotte.BotSummary](),
-	// GET /api/bots/{id} and /memory. No `Payload` suffix, so the SSE-binding test exempts them.
+	// GET /api/bots/{id}/setup and /memory. No `Payload` suffix, so the SSE-binding test exempts them.
 	wiregen.TypeRef[marotte.Bot](),
 	wiregen.TypeRef[marotte.BotSaveAnswer](),
 	wiregen.TypeRef[marotte.BotMemoryStat](),
@@ -139,6 +143,8 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.BackgroundJobEnd](),
 	wiregen.TypeRef[marotte.EntryJobEnded](),
 	wiregen.TypeRef[marotte.EntryCodeReviewNotice](),
+	wiregen.TypeRef[marotte.LiveRev](),
+	wiregen.TypeRef[marotte.BusyChat](),
 	wiregen.TypeRef[marotte.ConnectedPayload](),
 	wiregen.TypeRef[marotte.SubjectStamp](),
 	wiregen.TypeRef[marotte.PendingSnapshotPayload](),
@@ -151,6 +157,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EntryAppendedPayload](),
 	wiregen.TypeRef[marotte.ToolProgressPayload](),
 	wiregen.TypeRef[marotte.TurnClosedPayload](),
+	wiregen.TypeRef[marotte.TurnIdlePayload](),
 	wiregen.TypeRef[marotte.SteerQueuedPayload](),
 	wiregen.TypeRef[marotte.TangentMergedPayload](),
 	wiregen.TypeRef[marotte.SettingsUpdatedPayload](),
@@ -290,6 +297,10 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.RunExtendRequest](),
 	wiregen.TypeRef[marotte.RunFinishLoopRequest](),
 	wiregen.TypeRef[marotte.RunStepEndRequest](),
+	// The edit_context command's reply.
+	wiregen.TypeRef[marotte.ContextFileEntry](),
+	wiregen.TypeRef[marotte.ContextFileLine](),
+	wiregen.TypeRef[marotte.EditContextResult](),
 	wiregen.TypeRef[marotte.RunStartedPayload](),
 	wiregen.TypeRef[marotte.RunProgressPayload](),
 	wiregen.TypeRef[marotte.RunFinishedPayload](),
@@ -333,6 +344,7 @@ var wireTypes = []wiregen.Type{
 	// GET /api/config/standing.
 	wiregen.TypeRef[marotte.ConfigStanding](),
 	wiregen.TypeRef[marotte.AgentLoadError](),
+	wiregen.TypeRef[marotte.LoadedFiles](),
 	wiregen.TypeRef[marotte.ConfigStandingResponse](),
 	// GET /api/settings. No omitempty, so the client holds no defaults of its own.
 	wiregen.TypeRef[marotte.KiroDefault](),
@@ -421,6 +433,20 @@ var wireTypes = []wiregen.Type{
 	// GET /api/workspace/kiro-docs.
 	wiregen.TypeRef[server.KiroDoc](),
 	wiregen.TypeRef[server.KiroDocsResponse](),
+	// The /api/ssh answers, the host save body and the coded refusal.
+	wiregen.TypeRef[sshhosts.View](),
+	wiregen.TypeRef[sshhosts.Save](),
+	wiregen.TypeRef[sshhosts.Verification](),
+	wiregen.TypeRef[sshhosts.Key](),
+	wiregen.TypeRef[sshhosts.Host](),
+	wiregen.TypeRef[sshhosts.Problem](),
+	wiregen.TypeRef[sshhosts.Backup](),
+	wiregen.TypeRef[sshhosts.Scan](),
+	wiregen.TypeRef[sshhosts.HostKey](),
+	wiregen.TypeRef[sshhosts.CheckResult](),
+	wiregen.TypeRef[sshhosts.HostInput](),
+	wiregen.TypeRef[sshhosts.Refusal](),
+	wiregen.TypeRef[sshhosts.FieldError](),
 }
 
 // Members are the type's constants in its own package. Each is a vocabulary a client branch or
@@ -437,7 +463,7 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[marotte.StopReason](),
 	wiregen.StringEnum[marotte.ErrorCode](),
 	wiregen.StringEnum[forges.Kind](),
-	// Sources, the PR tab and the merge dialog each switch over it.
+	// Settings → Integrations, the PR tab and the merge dialog each switch over it.
 	wiregen.StringEnum[forges.ForgeStatus](),
 	// The rule producing it is implemented in BOTH languages.
 	wiregen.StringEnum[marotte.TurnOutcome](),
@@ -569,20 +595,38 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[filebrowse.ContentKind](),
 	// The diff view names the view a refused base gets from it.
 	wiregen.StringEnum[git.ShowRefusalCode](),
+	// The SSH hosts section words each state, code and refusal, so its tables must be total.
+	wiregen.StringEnum[sshhosts.ProblemCode](),
+	wiregen.StringEnum[sshhosts.ScanState](),
+	wiregen.StringEnum[sshhosts.CheckCode](),
+	wiregen.StringEnum[sshhosts.Reason](),
+	wiregen.StringEnum[sshhosts.KeyStatus](),
+	wiregen.StringEnum[sshhosts.BackupState](),
+	wiregen.StringEnum[sshhosts.VerificationState](),
+	wiregen.StringEnum[sshhosts.MappingState](),
+	wiregen.StringEnum[sshhosts.VerificationReason](),
 }
 
 var enumTSNames = map[string]string{
 	"Kind":   "ForgeKind", // forges.Kind → ForgeKind in TS
 	"Origin": "MCPOrigin", // a bare Origin reads ambiguously beside SteerOrigin
 	"Anchor": "RuleAnchor",
+	// sshhosts' bare names read ambiguously in TS's one namespace.
+	"ProblemCode": "SSHProblemCode", "ScanState": "SSHScanState", "CheckCode": "SSHCheckCode", "Reason": "SSHRefusalCode", "KeyStatus": "SSHKeyStatus",
+	"BackupState":       "SSHBackupState",
+	"VerificationState": "SSHVerificationState", "MappingState": "SSHMappingState", "VerificationReason": "SSHVerificationReason",
 }
 
-// typeTSNames prefixes the rule package's types, whose bare names read ambiguously in TypeScript's one namespace.
+// typeTSNames prefixes the rule and sshhosts packages' types, whose bare names read ambiguously in TypeScript's one
+// namespace.
 var typeTSNames = map[string]string{
 	"Spec": "RuleSpec", "Trigger": "RuleTrigger", "Cond": "RuleCond", "Leaf": "RuleLeaf", "Status": "RuleStatus",
 	"Mark": "RuleMark", "QueuedEvent": "RuleQueuedEvent", "DayCount": "RuleDayCount", "Catalog": "RuleCatalog",
 	"Words": "RuleWords", "Bounds": "RuleBounds", "Param": "RuleParam", "KindEntry": "RuleKindEntry",
 	"LeafEntry": "RuleLeafEntry", "OpEntry": "RuleOpEntry", "LimitBounds": "RuleLimitBounds",
+	"View": "SSHView", "Key": "SSHKey", "Host": "SSHHost", "Problem": "SSHProblem", "Scan": "SSHScan",
+	"HostKey": "SSHHostKey", "CheckResult": "SSHCheck", "HostInput": "SSHHostInput", "Refusal": "SSHRefusal",
+	"FieldError": "SSHFieldError", "Save": "SSHSave", "Verification": "SSHVerification", "Backup": "SSHBackup",
 }
 
 // pathNameOverrides pins the snake_case path for a name whose acronym cluster
@@ -648,6 +692,7 @@ var wireEvents = []wiregen.Event{
 	{Name: "entry_appended", Data: wiregen.TypeRef[marotte.EntryAppendedPayload]()},
 	{Name: "tool_progress", Data: wiregen.TypeRef[marotte.ToolProgressPayload]()},
 	{Name: "turn_closed", Data: wiregen.TypeRef[marotte.TurnClosedPayload]()},
+	{Name: "turn_idle", Data: wiregen.TypeRef[marotte.TurnIdlePayload]()},
 	{Name: "tabs_changed", Data: wiregen.TypeRef[marotte.TabsChangedPayload]()},
 	{Name: "spec_changed", Data: wiregen.TypeRef[marotte.SpecChangedPayload]()},
 	{Name: "files_changed", Data: wiregen.TypeRef[marotte.FilesChangedPayload]()},

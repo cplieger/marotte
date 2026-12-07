@@ -106,7 +106,11 @@ func (h *Handler) resolvePath(reqPath string) (loc, error) {
 	if err != nil {
 		return loc{}, err
 	}
-	return loc{m: m, abs: realPath}, nil
+	l := loc{m: m, abs: realPath}
+	if err := h.refuseProtectedObject(l); err != nil {
+		return loc{}, err
+	}
+	return l, nil
 }
 
 // resolveEntry is resolvePath for an action on the entry reqPath names rather than on its
@@ -130,7 +134,11 @@ func (h *Handler) resolveEntry(reqPath string) (loc, error) {
 	if m, err = h.enforce(abs); err != nil {
 		return loc{}, err
 	}
-	return loc{m: m, abs: abs}, nil
+	l := loc{m: m, abs: abs}
+	if err := h.refuseProtectedObject(l); err != nil {
+		return loc{}, err
+	}
+	return l, nil
 }
 
 // For a target that does not exist it walks up to the first ancestor that resolves and recomposes
@@ -169,7 +177,7 @@ func resolveRealPath(clean string) (string, error) {
 
 // ParseBrowseRoots normalises a colon-separated MAROTTE_BROWSE_ROOTS list (PATH-style) into
 // cleaned absolute directories, each labelled by its one-based position in raw; a duplicate
-// collapses into its first entry. Each relative entry and "/" is reported in invalid by its
+// collapses into its first entry. Each relative entry, "/" and kernel tree is reported in invalid by its
 // position and reason, never its text, so a caller can log it without echoing an operator value.
 func ParseBrowseRoots(raw string) (roots []Root, invalid []string) {
 	seen := make(map[string]bool)
@@ -187,6 +195,10 @@ func ParseBrowseRoots(raw string) (roots []Root, invalid []string) {
 			invalid = append(invalid, fmt.Sprintf("%d (root grant defeats the allow-list)", i+1))
 			continue
 		}
+		if underKernelTree(clean) {
+			invalid = append(invalid, fmt.Sprintf("%d (%s)", i+1, errKernelTree))
+			continue
+		}
 		if seen[clean] {
 			continue
 		}
@@ -194,6 +206,25 @@ func ParseBrowseRoots(raw string) (roots []Root, invalid []string) {
 		roots = append(roots, Root{Dir: clean, Label: fmt.Sprintf("MAROTTE_BROWSE_ROOTS entry %d", i+1)})
 	}
 	return roots, invalid
+}
+
+const errKernelTree = "kernel trees cannot be browsed"
+
+// underKernelTree reports whether clean is, or resolves to, /proc, /sys, /dev or a path under them: a
+// grant there exposes /proc/<pid>/fd and /proc/<pid>/environ of every process of this uid.
+func underKernelTree(clean string) bool {
+	paths := []string{clean}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		paths = append(paths, resolved)
+	}
+	for _, p := range paths {
+		for _, tree := range []string{"/proc", "/sys", "/dev"} {
+			if pathinside.Root(tree).Contains(p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // A directory that cannot be opened is skipped with its error recorded, naming it by its Label and
@@ -204,30 +235,11 @@ func openMounts(roots []Root) ([]mount, []error) {
 	seen := make(map[string]bool)
 	mounts := make([]mount, 0, len(roots))
 	for _, r := range roots {
-		clean := filepath.Clean(r.Dir)
-		if !filepath.IsAbs(clean) || clean == "/" {
-			errs = append(errs, fmt.Errorf("%s: must be an absolute path other than /", r.Label))
-			continue
-		}
-		// Paths reach the client as JSON strings, which carry only valid UTF-8.
-		if !utf8.ValidString(clean) {
-			errs = append(errs, fmt.Errorf("%s: must be valid UTF-8", r.Label))
-			continue
-		}
-		// A grant is the folder its path names, a link's target included: requests resolve their
-		// paths before matching a mount, and the deny list is checked on resolved paths, so a mount
-		// kept under a link's spelling would be reachable only through the "/" search, with the
-		// deny list missing its target.
-		resolved, err := filepath.EvalSymlinks(clean)
+		clean, err := resolveGrant(r)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", r.Label, pathless.Cause(err)))
+			errs = append(errs, err)
 			continue
 		}
-		if resolved == "/" || !utf8.ValidString(resolved) {
-			errs = append(errs, fmt.Errorf("%s: resolves to / or to a path that is not valid UTF-8, which cannot be a root", r.Label))
-			continue
-		}
-		clean = resolved
 		if seen[clean] {
 			continue
 		}
@@ -246,6 +258,34 @@ func openMounts(roots []Root) ([]mount, []error) {
 	}
 	sortMounts(mounts)
 	return mounts, errs
+}
+
+// resolveGrant is r's directory cleaned and resolved, or the reason it cannot be a root, named by
+// r's Label.
+func resolveGrant(r Root) (string, error) {
+	clean := filepath.Clean(r.Dir)
+	if !filepath.IsAbs(clean) || clean == "/" {
+		return "", fmt.Errorf("%s: must be an absolute path other than /", r.Label)
+	}
+	if underKernelTree(clean) {
+		return "", fmt.Errorf("%s: %s", r.Label, errKernelTree)
+	}
+	// Paths reach the client as JSON strings, which carry only valid UTF-8.
+	if !utf8.ValidString(clean) {
+		return "", fmt.Errorf("%s: must be valid UTF-8", r.Label)
+	}
+	// A grant is the folder its path names, a link's target included: requests resolve their
+	// paths before matching a mount, and the deny list is checked on resolved paths, so a mount
+	// kept under a link's spelling would be reachable only through the "/" search, with the
+	// deny list missing its target.
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", r.Label, pathless.Cause(err))
+	}
+	if resolved == "/" || !utf8.ValidString(resolved) {
+		return "", fmt.Errorf("%s: resolves to / or to a path that is not valid UTF-8, which cannot be a root", r.Label)
+	}
+	return resolved, nil
 }
 
 // mountResolved runs between a grant's resolution and its open. A var for tests, which swap a

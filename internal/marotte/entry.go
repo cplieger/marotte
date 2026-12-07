@@ -22,6 +22,7 @@ const (
 	EntryKindThinking         EntryKind = "thinking"
 	EntryKindToolCall         EntryKind = "tool_call"
 	EntryKindToolResult       EntryKind = "tool_result"
+	EntryKindToolRan          EntryKind = "tool_ran"
 	EntryKindSteer            EntryKind = "steer"
 	EntryKindSteerAck         EntryKind = "steer_ack"
 	EntryKindSteerDelivered   EntryKind = "steer_delivered"
@@ -122,9 +123,14 @@ type EntryPrompt struct {
 	Label       string       `json:"label,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Resends     []string     `json:"resends,omitempty"`
+	// Parts carries the prompt row's QueuedPrompt.Parts.
+	Parts []PromptPart `json:"parts,omitempty"`
 	// Instruction is set on the prompt of a replayed step session's first turn: the
 	// workflow's own instruction to the step, which nobody sent as a message.
 	Instruction bool `json:"instruction,omitempty"`
+	// Typed carries the prompt row's QueuedPrompt.Typed, which owns the rule; a prompt without it, a replay's or one
+	// recorded before the field, is not the reader's.
+	Typed bool `json:"typed,omitempty"`
 }
 
 // EntryTurnOpen is the turn_open payload. Prompt is present for a prompt or
@@ -190,6 +196,7 @@ type EntryToolCall struct {
 	Output         string           `json:"output,omitempty"`
 	CardTitle      string           `json:"card_title,omitempty"`
 	ToolName       string           `json:"tool_name,omitempty"`
+	ToolID         string           `json:"tool_id,omitempty"`
 	AgentSubtaskID string           `json:"agent_subtask_id,omitempty"`
 	WorkflowID     string           `json:"workflow_id,omitempty"`
 	TerminalID     string           `json:"terminal_id,omitempty"`
@@ -212,6 +219,7 @@ type EntryToolCall struct {
 	OutputBytes    int              `json:"output_bytes,omitempty"`
 	HasFull        bool             `json:"has_full,omitempty"`
 	Declined       bool             `json:"declined,omitempty"`
+	Printed        bool             `json:"printed,omitempty"`
 	// ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`
 }
@@ -228,6 +236,8 @@ type EntryToolResult struct {
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is ToolCall's. A result whose job has no End sealed the call while the job ran on.
 	Job *BackgroundJob `json:"job,omitempty"`
+	// HookRefusal is set on a call a hook refused, recorded when the result is filed.
+	HookRefusal *HookRefusal `json:"hook_refusal,omitempty"`
 	// Truncated is what the STORE dropped to bound this result on disk, nil when it
 	// fit; OutputBytes and HasFull mark the served PREVIEW, as on EntryToolCall.
 	Truncated *ToolTruncation `json:"truncated,omitempty"`
@@ -258,8 +268,13 @@ type EntryToolResult struct {
 	OutputBytes int             `json:"output_bytes,omitempty"`
 	HasFull     bool            `json:"has_full,omitempty"`
 	Declined    bool            `json:"declined,omitempty"`
+	// Printed is ToolCall's.
+	Printed bool `json:"printed,omitempty"`
 	// ClassifierApproved and ClassifierNote are ToolCall's.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`
+	// Provisional marks a close's aborted result for a call still in flight (ClosedResult), which the engine's own
+	// result for the call replaces (Settlement).
+	Provisional bool `json:"provisional,omitempty"`
 }
 
 // SteerReason is why a steer was never read. A closed enum because the client's
@@ -296,17 +311,21 @@ type EntrySteer struct {
 	// names it by; empty when KAS failed to persist the message.
 	KASID string `json:"kas_id,omitempty"`
 	// ToSession is the KAS session a workflow message was sent to, on the receiver's row only.
-	ToSession  string   `json:"to_session,omitempty"`
-	OriginRun  string   `json:"origin_run,omitempty"`
-	Step       string   `json:"step,omitempty"`
-	StepPath   string   `json:"step_path,omitempty"`
-	Chat       ChatID   `json:"chat,omitempty"`
-	Resends    []string `json:"resends,omitempty"`
-	ProducedTs int64    `json:"produced_ts,omitempty"`
-	ReadTs     int64    `json:"read_ts,omitempty"`
+	ToSession string   `json:"to_session,omitempty"`
+	OriginRun string   `json:"origin_run,omitempty"`
+	Step      string   `json:"step,omitempty"`
+	StepPath  string   `json:"step_path,omitempty"`
+	Chat      ChatID   `json:"chat,omitempty"`
+	Resends   []string `json:"resends,omitempty"`
+	// Parts are the rows a steer read as one batch carried, in order, which recall offers one by one instead of Text.
+	Parts      []PromptPart `json:"parts,omitempty"`
+	ProducedTs int64        `json:"produced_ts,omitempty"`
+	ReadTs     int64        `json:"read_ts,omitempty"`
 	// Cleared marks a workflow message its receiver's buffer was emptied of with no proof it was read
 	// or dropped; State stays absent, since which is not known.
 	Cleared bool `json:"cleared,omitempty"`
+	// Typed is set on a user-origin steer whose every row carried QueuedPrompt.Typed, which owns the rule.
+	Typed bool `json:"typed,omitempty"`
 }
 
 // EntrySteerAck is the steer_ack payload: KAS's acknowledgement of a steer,
@@ -434,6 +453,9 @@ const (
 	// ModelSwitchReasonRepinned is KAS moving the chat off a model it still offers,
 	// which states no cause: a model_fallback notice that follows names it.
 	ModelSwitchReasonRepinned ModelSwitchReason = "repinned"
+	// ModelSwitchReasonDefaultUnavailable is a new chat opening without the user's saved default model
+	// (kiro-cli's chat.defaultModel) because the account does not serve it.
+	ModelSwitchReasonDefaultUnavailable ModelSwitchReason = "default_unavailable"
 )
 
 // ModeSwitchSource says who applied a mode switch; a closed enum because the renderer
@@ -506,6 +528,12 @@ const (
 	// ContextResetEmptyRetry: a reply that came back empty was retried on a new session.
 	ContextResetEmptyRetry ContextResetCause = "empty_retry"
 )
+
+// EntryToolRan records that a frame showed its call reach TerminalID, so no hook refused the call; it draws nothing
+// and is filed at most once per (turn, call) (Settlement.Settle).
+type EntryToolRan struct {
+	TerminalID string `json:"terminal_id"`
+}
 
 // EntryReconciled records that a merge looked and had nothing to add, the only fact that
 // stops a reconcile signal. EXACTLY ONE field is set: Turn for a per-turn signal (a
@@ -709,6 +737,16 @@ func ToolCallIDOfResult(resultID string) string {
 	return strings.TrimSuffix(resultID, ":result")
 }
 
+// ToolRanID is the tool_ran entry id for a call: `<call>:ran`.
+func ToolRanID(callID string) string {
+	return callID + ":ran"
+}
+
+// ToolCallIDOfRan is ToolRanID's inverse.
+func ToolCallIDOfRan(ranID string) string {
+	return strings.TrimSuffix(ranID, ":ran")
+}
+
 // SteeringCallIDPrefix starts every steering card's id. KAS's steering_inclusion carries
 // no id, so the replay merge pairs these cards by ordinal per turn instead.
 const SteeringCallIDPrefix = "steering-"
@@ -744,6 +782,7 @@ func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 		Status:         tc.Status,
 		Output:         tc.Output,
 		ToolName:       tc.ToolName,
+		ToolID:         tc.ToolID,
 		AgentSubtaskID: tc.AgentSubtaskID,
 		WorkflowID:     tc.WorkflowID,
 		TerminalID:     tc.TerminalID,
@@ -764,6 +803,7 @@ func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 		OutputBytes:    tc.OutputBytes,
 		HasFull:        tc.HasFull,
 		Declined:       tc.Declined,
+		Printed:        tc.Printed,
 
 		ClassifierApproved: tc.ClassifierApproved,
 		ClassifierNote:     tc.ClassifierNote,
@@ -780,6 +820,7 @@ func ToolCallOfEntry(e *EntryToolCall) ToolCall {
 		Status:         e.Status,
 		Output:         e.Output,
 		ToolName:       e.ToolName,
+		ToolID:         e.ToolID,
 		AgentSubtaskID: e.AgentSubtaskID,
 		WorkflowID:     e.WorkflowID,
 		TerminalID:     e.TerminalID,
@@ -800,6 +841,7 @@ func ToolCallOfEntry(e *EntryToolCall) ToolCall {
 		OutputBytes:    e.OutputBytes,
 		HasFull:        e.HasFull,
 		Declined:       e.Declined,
+		Printed:        e.Printed,
 
 		ClassifierApproved: e.ClassifierApproved,
 		ClassifierNote:     e.ClassifierNote,
@@ -817,6 +859,7 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		McpApp:      tc.McpApp,
 		Interaction: tc.Interaction,
 		Job:         tc.Job,
+		HookRefusal: tc.HookRefusal,
 		Truncated:   tc.Truncated,
 		Title:       tc.Title,
 		Kind:        tc.Kind,
@@ -833,6 +876,7 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		OutputBytes:    tc.OutputBytes,
 		HasFull:        tc.HasFull,
 		Declined:       tc.Declined,
+		Printed:        tc.Printed,
 
 		ClassifierApproved: tc.ClassifierApproved,
 		ClassifierNote:     tc.ClassifierNote,

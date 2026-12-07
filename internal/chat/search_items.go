@@ -154,7 +154,7 @@ func (b *itemBuilder) observeRow(i int, e *marotte.Entry, k toolRunKey, t *searc
 			b.flush(k)
 		}
 		return
-	case marotte.EntryKindTurnBind, marotte.EntryKindRunNamed, marotte.EntryKindToolResult,
+	case marotte.EntryKindTurnBind, marotte.EntryKindRunNamed, marotte.EntryKindToolResult, marotte.EntryKindToolRan,
 		marotte.EntryKindReconciled, marotte.EntryKindSteerDelivered, marotte.EntryKindSteerCleared,
 		marotte.EntryKindStepGraded:
 		// Drawn nowhere of their own (a result joins its call's card), so they end nothing.
@@ -166,7 +166,23 @@ func (b *itemBuilder) observeRow(i int, e *marotte.Entry, k toolRunKey, t *searc
 		return
 	}
 	b.flush(k)
-	b.add(newItem(kind, i, e, t, e.Lane), entrySegments(e, t, b.names))
+	segs := entrySegments(e, t, b.names)
+	if kind == itemReasoning {
+		segs = reasoningLines(segs)
+	}
+	b.add(newItem(kind, i, e, t, e.Lane), segs)
+}
+
+// reasoningLines is a reasoning trace's text as the find engine reads its block: the trace renders through the
+// markdown renderer a reply does (reasoning.ts), so its lines are runs of their own, as proseLines reads a bubble.
+func reasoningLines(segs []segment) []segment {
+	var text strings.Builder
+	appendProse(&text, segs)
+	out := proseLines(text.String())
+	for j := range out {
+		out[j].kind = segmentReasoning
+	}
+	return out
 }
 
 func newItem(kind ItemKind, i int, e *marotte.Entry, t *searchTurn, lane string) *searchItem {

@@ -159,40 +159,34 @@ func TestClassifyHookMatcher(t *testing.T) {
 	}
 }
 
-// TestHookCallSeatOf pins, per trigger KAS loads, where its hook sits beside its tool call's card and
-// whether KAS runs only its command hooks. KAS runs a PermissionRequest hook inside its call's
-// permission check, after the card exists, and runs PermissionRequest, SessionEnd and SubagentStop
-// hooks through a command-only filter.
-func TestHookCallSeatOf(t *testing.T) {
+// TestHookTriggerRunsCommandsOnly pins, per trigger KAS loads, whether KAS runs only its command
+// hooks: PermissionRequest, SessionEnd and SubagentStop hooks pass through a command-only filter.
+func TestHookTriggerRunsCommandsOnly(t *testing.T) {
 	for _, tc := range []struct {
 		trigger     string
-		seat        HookCallSeat
 		commandOnly bool
 	}{
-		{"PreToolUse", HookCallSeatBefore, false},
-		{"PermissionRequest", HookCallSeatAfter, true},
-		{"PostToolUse", HookCallSeatAfter, false},
-		{"SessionStart", HookCallSeatNone, false},
-		{"SessionEnd", HookCallSeatNone, true},
-		{"Stop", HookCallSeatNone, false},
-		{"SubagentStop", HookCallSeatNone, true},
-		{"UserPromptSubmit", HookCallSeatNone, false},
-		{"PreTaskExec", HookCallSeatNone, false},
-		{"PostTaskExec", HookCallSeatNone, false},
-		{"PostFileCreate", HookCallSeatNone, false},
-		{"PostFileSave", HookCallSeatNone, false},
-		{"PostFileDelete", HookCallSeatNone, false},
-		{"PreCompact", HookCallSeatNone, false},
-		{"PostCompact", HookCallSeatNone, false},
-		{"Manual", HookCallSeatNone, false},
+		{"PreToolUse", false},
+		{"PermissionRequest", true},
+		{"PostToolUse", false},
+		{"SessionStart", false},
+		{"SessionEnd", true},
+		{"Stop", false},
+		{"SubagentStop", true},
+		{"UserPromptSubmit", false},
+		{"PreTaskExec", false},
+		{"PostTaskExec", false},
+		{"PostFileCreate", false},
+		{"PostFileSave", false},
+		{"PostFileDelete", false},
+		{"PreCompact", false},
+		{"PostCompact", false},
+		{"Manual", false},
 		// A spelling reaches its canonical trigger's facts; an unknown trigger has none.
-		{"permissionRequest", HookCallSeatAfter, true},
-		{"someFutureTrigger", HookCallSeatNone, false},
+		{"permissionRequest", true},
+		{"someFutureTrigger", false},
 	} {
 		t.Run(tc.trigger, func(t *testing.T) {
-			if got := HookCallSeatOf(tc.trigger); got != tc.seat {
-				t.Errorf("HookCallSeatOf(%q) = %q, want %q", tc.trigger, got, tc.seat)
-			}
 			if got := HookTriggerRunsCommandsOnly(tc.trigger); got != tc.commandOnly {
 				t.Errorf("HookTriggerRunsCommandsOnly(%q) = %v, want %v", tc.trigger, got, tc.commandOnly)
 			}

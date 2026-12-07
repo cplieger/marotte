@@ -44,6 +44,8 @@ type EngineOpts struct {
 	// initialize sends the answer anyway, a live sync keeps the value KAS holds. Nil sends
 	// disabled at initialize and nothing live.
 	ContentCollection func(context.Context) (enabled, readable bool)
+	// StateDir is marotte's own state directory, where the launcher keeps Node's compile cache; empty turns it off.
+	StateDir string
 	// ExtraArgs are the operator's kiro-cli flags (MAROTTE_KIRO_ACP_ARGS, bridge.ParseACPArgs),
 	// appended after marotte's own.
 	ExtraArgs []string
@@ -153,6 +155,9 @@ type SessionOpts struct {
 	// DisableAutoCompaction turns KAS's own compaction off for this session. KAS persists it per session, so every
 	// chat door sends it either way.
 	DisableAutoCompaction bool
+	// MemoryFromDevice withholds settings.memory, so KAS takes kiro-cli's device Memory choice; the zero value sends
+	// memory off. Each door's builder decides it.
+	MemoryFromDevice bool
 }
 
 // SessionFeatures are the Agent-capabilities settings KAS reads per session. WorkValidation is

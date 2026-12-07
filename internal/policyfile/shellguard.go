@@ -1,0 +1,151 @@
+package policyfile
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/cplieger/marotte/internal/systembin"
+)
+
+// ShellCommand is one agent terminal/create request, as GuardShellCommand reads it.
+type ShellCommand struct {
+	// Args is the argv tail; nil means Line runs through a shell.
+	Args *[]string
+	// Cwd is the directory the command runs in, resolved; one inside a Kiro folder counts as naming it, so a
+	// relative write there is seen.
+	Cwd string
+	// KiroHome is kiro-cli's state directory; an absolute one is matched as a spelling too.
+	KiroHome string
+	// Line is the command: a whole shell line when Args is nil, else the program of an argv.
+	Line string
+}
+
+// readCommands has no member with an in-place, script, log-file or program-running form, and none that is a
+// script finding another program on PATH: sed, yq, tee, cp, less, file, egrep and every interpreter are absent on
+// purpose.
+var readCommands = map[string]bool{
+	"cat": true, "head": true, "tail": true, "grep": true, "rg": true, "wc": true,
+	"diff": true, "cmp": true, "stat": true, "ls": true, "jq": true, "sha256sum": true, "md5sum": true,
+}
+
+// GuardShellCommand decides an agent command against the permission files KAS hot-reloads into every session:
+// one naming none runs as it is, one plain read runs with its program pinned to the system binary it was judged
+// as, and any other is refused. It is a text test aimed at an agent's mistake, which spells the path it was told
+// or was just refused; a write that never spells the path (a computed name, a glob) is evasion and passes.
+func GuardShellCommand(c ShellCommand) (run ShellCommand, refused bool) {
+	if !namesPermissionFile(c) {
+		return c, false
+	}
+	run, ok := pinnedRead(c)
+	return run, !ok
+}
+
+func namesPermissionFile(c ShellCommand) bool {
+	text := c.Line
+	if c.Args != nil {
+		text = strings.Join(append([]string{c.Line}, *c.Args...), " ")
+	}
+	if !strings.Contains(text, filename) && !strings.Contains(text, jsonFilename) {
+		return false
+	}
+	if namesKiroFolder(text, c.KiroHome) || namesKiroFolder(c.Cwd+"/", c.KiroHome) {
+		return true
+	}
+	return slices.ContainsFunc(operands(text), func(op string) bool {
+		return namesKiroFolder(resolveOperand(op, c), c.KiroHome)
+	})
+}
+
+// operands splits text at blanks, shell operators and quotes, so a quoted or redirected path is one operand.
+func operands(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("<>|;&()'\"=`", r)
+	})
+}
+
+// resolveOperand is op as the command's process would open it: KIRO_HOME expanded, a relative path joined to the
+// working directory, and dot segments removed, so settings/./permissions.yaml run from ~/.kiro is seen.
+func resolveOperand(op string, c ShellCommand) string {
+	if filepath.IsAbs(c.KiroHome) {
+		op = strings.NewReplacer("${KIRO_HOME}", c.KiroHome, "$KIRO_HOME", c.KiroHome).Replace(op)
+	}
+	if !filepath.IsAbs(op) && !strings.HasPrefix(op, "~") && c.Cwd != "" {
+		op = filepath.Join(c.Cwd, op)
+	}
+	return filepath.Clean(op)
+}
+
+func namesKiroFolder(text, kiroHome string) bool {
+	spellings := []string{"settings/permissions.", "workspace-roots/", ".kiro/settings", "$KIRO_HOME", "${KIRO_HOME}"}
+	if filepath.IsAbs(kiroHome) {
+		spellings = append(spellings, filepath.Join(kiroHome, "settings"), filepath.Join(kiroHome, "workspace-roots"))
+	}
+	for _, s := range spellings {
+		if strings.Contains(text, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// pinnedRead is c as one plain read whose program is the system binary of its name, ok false when c is not one.
+// An argv runs no shell, so only its program and arguments count; a shell line must also hold no redirect, pipe,
+// list, background, subshell or substitution.
+func pinnedRead(c ShellCommand) (ShellCommand, bool) {
+	if c.Args != nil {
+		prog, ok := readProgram(c.Line)
+		if !ok || runsAProgram(c.Line, *c.Args) {
+			return c, false
+		}
+		c.Line = prog
+		return c, true
+	}
+	if strings.ContainsAny(c.Line, "<>|;&`()\n") || strings.Contains(c.Line, "$(") {
+		return c, false
+	}
+	fields := strings.Fields(c.Line)
+	if len(fields) == 0 || runsAProgram(fields[0], fields[1:]) {
+		return c, false
+	}
+	prog, ok := readProgram(fields[0])
+	if !ok {
+		return c, false
+	}
+	rest := strings.TrimLeftFunc(c.Line, unicode.IsSpace)[len(fields[0]):]
+	c.Line = prog + rest
+	return c, true
+}
+
+// readProgram is the system binary a readCommands member names, bare or by its system path: PATH can hold a
+// directory the agent writes, so a bare name never runs from it.
+func readProgram(name string) (string, bool) {
+	base := filepath.Base(name)
+	if !readCommands[base] {
+		return "", false
+	}
+	if strings.Contains(name, "/") && filepath.Dir(name) != "/bin" && filepath.Dir(name) != "/usr/bin" {
+		return "", false
+	}
+	return systembin.Resolve(base)
+}
+
+// runsAProgram reports whether args give the reader prog an option that runs another program: rg's --pre and
+// --hostname-bin, and its -z/--search-zip, which runs the decompressor PATH finds. A short-flag cluster holding z
+// counts. rg takes no abbreviated long flags (16.0.0), so exact names cover them.
+func runsAProgram(prog string, args []string) bool {
+	if filepath.Base(prog) != "rg" {
+		return false
+	}
+	return slices.ContainsFunc(args, func(arg string) bool {
+		switch {
+		case arg == "--pre", strings.HasPrefix(arg, "--pre="), arg == "--search-zip",
+			arg == "--hostname-bin", strings.HasPrefix(arg, "--hostname-bin="):
+			return true
+		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--"):
+			return strings.ContainsRune(arg[1:], 'z')
+		}
+		return false
+	})
+}

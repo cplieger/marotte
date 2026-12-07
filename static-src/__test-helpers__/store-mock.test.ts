@@ -3,7 +3,7 @@
 import { describe, it, expect } from "vitest";
 
 import { storeMock } from "./store-mock.js";
-import { makeSession } from "./model.js";
+import { makeSession, stated, type LivenessSeed } from "./model.js";
 import * as store from "../store.js";
 import type { Session } from "../types.js";
 
@@ -27,8 +27,10 @@ describe("the store.js mock helper stays total", () => {
 // The helper cannot reach `importOriginal`, so its pure entries are hand copies of production
 // rules; presence says nothing about them, so this half checks their behaviour.
 describe("the mock's re-derived rules agree with the real ones", () => {
-  function session(fields: Partial<Session>): Session {
-    return { ...makeSession({ id: "c1" }), ...fields };
+  let next = 0;
+  function session(fields: Partial<Session> & LivenessSeed): Session {
+    next++;
+    return stated({ ...makeSession({ id: `c${String(next)}` }), ...fields }, fields);
   }
 
   it("derivedHasMore", () => {
@@ -53,12 +55,11 @@ describe("the mock's re-derived rules agree with the real ones", () => {
   it("turnLive", () => {
     for (const s of [
       session({ turns: turns() }),
-      // Liveness is the LOG: this term alone answers and `thinking` may not outrank it.
-      session({ turns: turns(undefined), thinking: false }),
+      // The server's statement answers: an open resident turn and `thinking` may not outrank it.
+      session({ turns: turns(undefined), turn_open: false }),
       session({ turns: turns(4), thinking: true }),
-      // The header's own `live`, for a chat whose window is not resident.
       session({ turns: turns(4), turn_open: true }),
-      // States neither input; without it this guard cannot see a drift in the third term.
+      // States no liveness, so it reads idle.
       session({ turns: turns(4), provisional: true }),
     ]) {
       expect(storeMock.turnLive(s)).toBe(store.turnLive(s));

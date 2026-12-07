@@ -13,7 +13,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/modeltext"
 )
 
 // sessionState is a Session's place in its life (design: opening, open, closing, closed).
@@ -299,21 +298,6 @@ func (s *Session) Catalog() []marotte.SessionModel {
 		return *p
 	}
 	return nil
-}
-
-// Models returns Catalog without [Deprecated] / [Legacy] entries (modeltext.Hidden).
-func (s *Session) Models() []marotte.SessionModel {
-	catalog := s.Catalog()
-	if catalog == nil {
-		return nil
-	}
-	models := make([]marotte.SessionModel, 0, len(catalog))
-	for _, model := range catalog {
-		if !modeltext.Hidden(model.Description) {
-			models = append(models, model)
-		}
-	}
-	return models
 }
 
 // SetModel swaps the model in-session via session/set_config_option (configId "model"). On failure the model id is

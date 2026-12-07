@@ -2,6 +2,7 @@
 // range read.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { forgetAllTurnSilence, startTurnSilence, turnSilenceMsFor } from "./silence.js";
 import type { Session, TurnState } from "./types.js";
 import { _resetForTest as resetVersions, hasSubject, versionMap } from "./subject-versions.js";
 import { _resetForTest as resetHeaderFrames, noteHeaderFrame } from "./header-frames.js";
@@ -14,6 +15,8 @@ import type * as StoreLoad from "./store-load.js";
 import type * as Store from "./store.js";
 import type { ChatHeader, Entry, OpenEntry, SubjectStamp, Usage } from "./wire/types.gen.js";
 import { orErrorOver } from "./__test-helpers__/api-result.js";
+import { drawGap, gapCount, isLive, latched } from "./turn-liveness.js";
+import { nextRev } from "./__test-helpers__/liveness.js";
 
 const {
   sessions,
@@ -65,9 +68,11 @@ vi.mock("./store.js", async (importOriginal) => {
   // `derivedHasMore` is the REAL one, and that is deliberate: it is the rule the `has_more` cases
   // below are ABOUT, so a hand-written copy here would assert the mock rather than the production
   // rule and would go stale silently the first time the rule moved.
-  const { derivedHasMore } = await importOriginal<typeof Store>();
+  const { derivedHasMore, thinkingOlderThan, livenessGap } = await importOriginal<typeof Store>();
   return {
     derivedHasMore,
+    thinkingOlderThan,
+    livenessGap,
     get: (id: string) => sessions.get(id),
     getSessions: () => [...sessions.values()],
     setSessions: mockSetSessions,
@@ -92,9 +97,11 @@ import {
   confirmChatExists,
   scheduleListRetry,
   requestTurnRange,
+  rereadLiveness,
 } from "./store-load.js";
 import { IDLE_RUN } from "./run-order.js";
 import { rowEntry, runAt } from "./__test-helpers__/run-order.js";
+import { stated, type LivenessSeed } from "./__test-helpers__/model.js";
 
 function usage(): Usage {
   return {
@@ -102,7 +109,6 @@ function usage(): Usage {
     context_size: 0,
     credits: 0,
     last_turn_ms: 0,
-    has_real_data: false,
   };
 }
 
@@ -172,7 +178,7 @@ function stamp(kind: string, ref: string, version: string, epoch?: string): Subj
   return epoch === undefined ? base : Object.assign(base, { epoch });
 }
 
-function seedSession(id: string, over: Partial<Session> = {}): Session {
+function seedSession(id: string, over: Partial<Session> & LivenessSeed = {}): Session {
   const base: Session = {
     id,
     name: id,
@@ -184,12 +190,11 @@ function seedSession(id: string, over: Partial<Session> = {}): Session {
     turn_order: [],
     turn_count: 0,
     has_more: false,
-    thinking: false,
     working_label: "Thinking",
   };
   const s = Object.assign(base, over);
   sessions.set(id, s);
-  return s;
+  return stated(s, over);
 }
 
 function seedTurn(session: Session, turnID: string, entries: Entry[], open: OpenEntry[] = []) {
@@ -224,7 +229,8 @@ function answerPage(chatID: string, o: PageAnswer = {}): void {
     entries: o.entries ?? [],
     open_entries: o.open ?? [],
     has_more: o.has_more ?? false,
-    live: o.live,
+    live: o.live ?? false,
+    live_rev: nextRev(),
     subject: o.subject ?? [],
     draft: o.draft ?? "",
   });
@@ -499,13 +505,31 @@ describe("loadList rebuilds each row from the header", () => {
     seedTurn(s, "t1", [turnOpen("t1", 1)]);
 
     const row = await rebuild(header("c1", { turn_count: 1 }));
-    expect(row.thinking).toBe(true);
+    expect(latched("c1"), "the latch is the chat's, not the row's").toBe(true);
     expect(row.working_label).toBe("Working");
     expect(row.agent_status).toBe("waiting_on_user");
     expect(row.residency).toBe("loaded");
     expect(row.effort_levels).toEqual([{ id: "max", name: "Max" }]);
     expect(row.effort_active).toBe("max");
     expect(row.steers).toEqual([{ id: "s1", text: "wait", origin: "user" }]);
+  });
+
+  // A header states no liveness, so the newest page's statement outlives a list rebuild.
+  it("keeps the newest page's turn_open across a header rebuild", async () => {
+    seedSession("c1", { turn_open: true });
+    await rebuild(header("c1"));
+    expect(isLive("c1")).toBe(true);
+  });
+
+  // A gap whose own list read failed: a page answered after it is newer, so the retry's rebuild keeps it.
+  it("keeps a page's turn_open stated after a gap across the next rebuild", async () => {
+    seedSession("c1", { turn_open: true });
+    drawGap([]);
+    mockApiGetTyped.mockResolvedValueOnce(null);
+    await loadList();
+    seedSession("c1", { turn_open: true });
+    await rebuild(header("c1"));
+    expect(isLive("c1")).toBe(true);
   });
 
   it("keeps the client's effort catalog when the header carries none", async () => {
@@ -663,7 +687,8 @@ describe("loadMessages walks a page's entries into whole turns", () => {
         entries: [],
         open_entries: [],
         has_more: false,
-        live: undefined,
+        live: false,
+        live_rev: nextRev(),
         subject: [],
         draft: "",
       });
@@ -681,7 +706,8 @@ describe("loadMessages walks a page's entries into whole turns", () => {
         entries: [],
         open_entries: [],
         has_more: false,
-        live: undefined,
+        live: false,
+        live_rev: nextRev(),
         subject: [],
         draft: "",
       });
@@ -835,6 +861,8 @@ describe("an undecodable entry is DROPPED, never the window", () => {
       ],
       open_entries: [],
       has_more: false,
+      live: false,
+      live_rev: { epoch: "e1", n: 1 },
       subject: [],
       draft: "",
     });
@@ -853,6 +881,8 @@ describe("an undecodable entry is DROPPED, never the window", () => {
       entries: [turnOpen("t1", 1)],
       open_entries: [{ turn: "t1", id: "o", kind: "text" }],
       has_more: false,
+      live: false,
+      live_rev: { epoch: "e1", n: 1 },
       subject: [],
       draft: "",
     });
@@ -869,6 +899,8 @@ describe("an undecodable entry is DROPPED, never the window", () => {
       entries: "nope",
       open_entries: [],
       has_more: false,
+      live: false,
+      live_rev: { epoch: "e1", n: 1 },
       subject: [],
       draft: "",
     });
@@ -886,6 +918,8 @@ describe("an undecodable entry is DROPPED, never the window", () => {
       entries: [turnOpen("t1", 1)],
       open_entries: [],
       has_more: false,
+      live: false,
+      live_rev: { epoch: "e1", n: 1 },
       draft: "",
     });
 
@@ -1346,21 +1380,66 @@ describe("loadMessages turn_open", () => {
     seedSession("c1");
     answerPage("c1", { live: true });
     await loadMessages("c1");
-    expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", true);
+    const rev = expect.objectContaining({ epoch: "test" }) as unknown;
+    expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", true, rev, expect.any(Number));
 
     answerPage("c1", { live: false });
     await loadMessages("c1");
-    expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", false);
+    expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", false, rev, expect.any(Number));
   });
 
-  it("FORGETS it when the answer carries no statement", async () => {
-    // An ABSENT field is not a statement, and a `true` left standing would keep `turnLive`
-    // answering live off an answer nothing restates.
-    seedSession("c1", { turn_open: true });
-    answerPage("c1");
+  /** Answer the next newest page for c1 with `live` once `during` has run while it is in flight. */
+  async function heldPage(live: boolean, during: () => void): Promise<void> {
+    let release = (): void => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    answerPage("c1", { live });
+    const answered = mockApiGetTyped.getMockImplementation();
+    mockApiGetTyped.mockImplementationOnce(async (...args: unknown[]) => {
+      await held;
+      return (answered as (...a: unknown[]) => unknown)(...args);
+    });
+    const page = loadMessages("c1");
+    during();
+    release();
+    await page;
+  }
 
+  // A gap drawn while the page was in flight may have hidden a newer statement, so the page does not discharge it.
+  it("hands on the gap count its GET started at", async () => {
+    seedSession("c1");
+    const before = gapCount();
+    await heldPage(true, () => drawGap([]));
+    expect(mockSetTurnOpen.mock.calls.at(-1)?.[3]).toBe(before);
+  });
+
+  it("leaves a thinking a newer statement latched while the page was in flight", async () => {
+    seedSession("c1", { thinking: true });
+    await heldPage(false, () => {
+      seedSession("c1", { thinking: true });
+    });
+    expect(mockClearTurnState).not.toHaveBeenCalled();
+  });
+
+  it("retracts a thinking older than the page", async () => {
+    seedSession("c1", { thinking: true });
+    answerPage("c1", { live: false });
     await loadMessages("c1");
-    expect(sessions.get("c1")?.turn_open).toBeUndefined();
+    expect(mockClearTurnState).toHaveBeenCalledWith("c1", expect.any(Number));
+  });
+
+  it("refuses a page that carries no revision", async () => {
+    seedSession("c1", { residency: "loaded" });
+    answerWire({
+      chat: header("c1"),
+      entries: [],
+      open_entries: [],
+      has_more: false,
+      live: true,
+      subject: [],
+      draft: "",
+    });
+
+    expect(await loadMessages("c1")).toMatchObject({ kind: "failed" });
     expect(mockSetTurnOpen).not.toHaveBeenCalled();
   });
 
@@ -1371,7 +1450,7 @@ describe("loadMessages turn_open", () => {
 
     await loadMessages("c1", "t2");
     expect(mockSetTurnOpen).not.toHaveBeenCalled();
-    expect(sessions.get("c1")?.turn_open).toBe(true);
+    expect(isLive("c1")).toBe(true);
   });
 
   it("runs the teardown on a stated live === false, after the repaint", async () => {
@@ -1381,19 +1460,37 @@ describe("loadMessages turn_open", () => {
     answerPage("c1", { live: false });
 
     await loadMessages("c1");
-    expect(mockClearTurnState).toHaveBeenCalledWith("c1");
+    expect(mockClearTurnState).toHaveBeenCalledWith("c1", expect.any(Number));
     const bumpAt = mockBumpMessages.mock.invocationCallOrder[0] ?? 0;
     const tearAt = mockClearTurnState.mock.invocationCallOrder[0] ?? 0;
     expect(bumpAt).toBeLessThan(tearAt);
   });
 
-  it("runs no teardown on a live turn or on a silent answer", async () => {
+  it("runs no teardown on a live turn", async () => {
     seedSession("c1");
     answerPage("c1", { live: true });
     await loadMessages("c1");
-    answerPage("c1");
-    await loadMessages("c1");
     expect(mockClearTurnState).not.toHaveBeenCalled();
+  });
+});
+
+describe("the restating read a gap owes", () => {
+  it("is not aborted by an older-page request for the same chat", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t2", [turnOpen("t2", 2)]);
+    let release = (): void => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    answerPage("c1", { live: true });
+    const answered = mockApiGetTyped.getMockImplementation();
+    mockApiGetTyped.mockImplementationOnce(async (...args: unknown[]) => {
+      await held;
+      return (answered as (...a: unknown[]) => unknown)(...args);
+    });
+    const restating = rereadLiveness("c1");
+    const older = loadOlderTurns("c1");
+    release();
+    await Promise.all([restating, older]);
+    expect(mockSetTurnOpen).toHaveBeenCalledWith("c1", true, expect.anything(), expect.any(Number));
   });
 });
 
@@ -1546,7 +1643,8 @@ describe("loadMessages announces a fetched window as a replay", () => {
         entries: [],
         open_entries: [],
         has_more: false,
-        live: undefined,
+        live: false,
+        live_rev: nextRev(),
         subject: [],
         draft: "",
       });
@@ -1681,6 +1779,18 @@ describe("the range read repairs one turn", () => {
     });
   }
 
+  it("applies the contiguous suffix of an answer that overlaps what the turn holds", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t1", [turnOpen("t1", 1)]);
+    answerRange({
+      entries: [turnOpen("t1", 1), entry("t1", 1, "turn_close", { outcome: "completed" })],
+    });
+
+    requestTurnRange("c1", "t1", 0);
+    await vi.waitFor(() => expect(seqsOf("c1", "t1")).toEqual([0, 1]));
+    expect(turnOf("c1", "t1").closeAt).toBe(1);
+  });
+
   it("asks past `after` when the store holds part of the turn", async () => {
     const s = seedSession("c1");
     seedTurn(s, "t1", [turnOpen("t1", 1)]);
@@ -1709,6 +1819,74 @@ describe("the range read repairs one turn", () => {
     requestTurnRange("c1", "t1", 0);
     await vi.waitFor(() => expect(seqsOf("c1", "t1")).toEqual([0, 1, 2]));
     expect(mockBumpMessages).toHaveBeenCalledWith("c1", "load");
+  });
+
+  // A same-epoch repair that lands output a gap kept from this client ends the turn's quiet: its clock restarts.
+  it("restarts the running turn's quiet clock when it seats unseen entries", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t1", [turnOpen("t1", 1)]);
+    const opened = Date.now() - 3 * 60_000;
+    startTurnSilence("c1", opened);
+    answerRange({ entries: [textEntry("t1", 1)] });
+
+    requestTurnRange("c1", "t1", 0);
+    await vi.waitFor(() => expect(seqsOf("c1", "t1")).toEqual([0, 1]));
+
+    expect(turnSilenceMsFor("c1")).toBeLessThan(60_000);
+    forgetAllTurnSilence();
+  });
+
+  // An open tail moving with no sealed entry is the running turn speaking too.
+  it("restarts the running turn's quiet clock when only its open tail moved", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t1", [turnOpen("t1", 1)], [openTail("t1", "o1", 1)]);
+    startTurnSilence("c1", Date.now() - 3 * 60_000);
+    answerRange({ entries: [], open: [openTail("t1", "o1", 2, { text: "so far, and more" })] });
+
+    requestTurnRange("c1", "t1", 0);
+    await vi.waitFor(() => expect(turnOf("c1", "t1").openEntries.get("")?.n).toBe(2));
+
+    expect(turnSilenceMsFor("c1")).toBeLessThan(60_000);
+    forgetAllTurnSilence();
+  });
+
+  // A settled turn's repair is history, not the running turn speaking: the running turn's clock keeps counting.
+  it("leaves the running turn's quiet clock when the repair seats a historical turn", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t0", [turnOpen("t0", 1)]);
+    seedTurn(s, "t1", [turnOpen("t1", 2)]);
+    s.turns.get("t0")!.closeAt = 2;
+    startTurnSilence("c1", Date.now() - 3 * 60_000);
+    answerRange({ entries: [textEntry("t0", 1), entry("t0", 2, "turn_close")] });
+
+    requestTurnRange("c1", "t0", 0);
+    await vi.waitFor(() => expect(seqsOf("c1", "t0")).toEqual([0, 1, 2]));
+
+    expect(turnSilenceMsFor("c1")).toBeGreaterThanOrEqual(3 * 60_000);
+    forgetAllTurnSilence();
+  });
+
+  // A running wire turn with a newer starting prompt's turn open beside it: the server's list names the running one,
+  // so a repair of the wire turn's tail restarts the clock though the newer turn did not move.
+  it("restarts the clock for the list's running turn when a newer turn is open beside it", async () => {
+    const s = seedSession("c1");
+    seedTurn(s, "t-w", [turnOpen("t-w", 1)], [openTail("t-w", "o1", 1)]);
+    seedTurn(s, "t-p", [turnOpen("t-p", 2)]);
+    s.run = {
+      version: 1,
+      entries: [
+        { id: "t-w", kind: "turn", state: "running", turn: "t-w" },
+        { id: "m-p", kind: "row", state: "starting", turn: "t-p" },
+      ],
+    } as unknown as NonNullable<Session["run"]>;
+    startTurnSilence("c1", Date.now() - 3 * 60_000);
+    answerRange({ entries: [], open: [openTail("t-w", "o1", 2, { text: "so far, and more" })] });
+
+    requestTurnRange("c1", "t-w", 0);
+    await vi.waitFor(() => expect(turnOf("c1", "t-w").openEntries.get("")?.n).toBe(2));
+
+    expect(turnSilenceMsFor("c1")).toBeLessThan(60_000);
+    forgetAllTurnSilence();
   });
 
   it("merges the turn's open tails by version: the answer's on a shared lane, a sealed one gone", async () => {

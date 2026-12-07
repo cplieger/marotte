@@ -127,6 +127,18 @@
             </h2>
             <div id="pinned-list" class="side-section-list" role="tablist" aria-label="Pinned" aria-orientation="vertical"></div>
           </section>
+          <section id="bot-section" class="side-section" aria-labelledby="bot-section-name" hidden>
+            <h2 class="side-section-h">
+              <button type="button" class="side-section-toggle" aria-expanded="true" aria-controls="bot-list" aria-labelledby="bot-section-name" aria-describedby="bot-section-desc">
+                <span class="disclosure-chevron side-section-chevron" aria-hidden="true"><svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+                <span class="side-section-name" id="bot-section-name">Bots</span>
+                <span class="side-section-dot tab-status-dot" aria-hidden="true"></span>
+                <span class="side-section-count" aria-hidden="true"></span>
+                <span class="sr-only" id="bot-section-desc"></span>
+              </button>
+            </h2>
+            <div id="bot-list" class="side-section-list" role="tablist" aria-label="Bots" aria-orientation="vertical"></div>
+          </section>
           <section id="history-section" class="side-section" aria-labelledby="history-section-name" hidden>
             <h2 class="side-section-h">
               <button type="button" class="side-section-toggle" aria-expanded="false" aria-controls="history-list" aria-labelledby="history-section-name" aria-describedby="history-section-desc">
@@ -409,10 +421,10 @@
                    interactive content inside a <button>. -->
               <span class="pill-slot">
                 <button id="context-indicator" class="pill pill-context pill-expandable" type="button" data-tooltip="Context usage: tokens, credits and turns for this chat. Compacts at 80%." aria-label="Context usage">
-                  <span id="context-label">0%</span>
+                  <span id="context-label">-</span>
                 </button>
                 <span id="context-card" class="pill-expand-content pill-context-content hidden">
-                  <span class="pill-ctx-row"><span class="pill-ctx-label">Tokens used</span><span id="ctx-tokens" class="pill-detail">0%</span></span>
+                  <span class="pill-ctx-row"><span class="pill-ctx-label">Tokens used</span><span id="ctx-tokens" class="pill-detail">-</span></span>
                   <span class="pill-ctx-row"><span class="pill-ctx-label">Credits this chat</span><span id="ctx-credits" class="pill-detail">0.00 cr</span></span>
                   <span class="pill-ctx-row"><span class="pill-ctx-label">Turns</span><span id="ctx-turns" class="pill-detail">0</span></span>
                   <span class="pill-ctx-row"><span class="pill-ctx-label">Last turn</span><span id="ctx-last-turn" class="pill-detail">-</span></span>
@@ -495,7 +507,7 @@
         </form>
       </div>
 
-      <!-- Settings view (tabbed: General / Tools / Permissions / Instructions / Git) -->
+      <!-- Settings view (tabbed: General / Tools / Permissions / Custom instructions / Integrations) -->
       <div id="settings-view" class="hidden" data-tab-view>
         <div class="page-shell">
           <header class="page-header">
@@ -516,6 +528,10 @@
               <button type="button" class="seg" role="tab" data-settings-tab="instructions" aria-label="Custom instructions">
                 <svg class="seg-icon ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
                 <span class="seg-label">Custom instructions</span>
+              </button>
+              <button type="button" class="seg" role="tab" data-settings-tab="integrations" aria-label="Integrations">
+                <svg class="seg-icon ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
+                <span class="seg-label">Integrations</span>
               </button>
             </nav>
           </header>
@@ -551,7 +567,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Push notifications</span>
-                    <span class="settings-save-status hidden" data-save-status="notifications_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="notifications_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">Get notified on your devices even when Marotte is closed. While this tab is in front, alerts appear inside the app instead.</p>
                   <p id="notify-hint" class="section-hint hidden"></p>
@@ -566,7 +582,7 @@
                   <div>
                     <div class="section-title-status-row">
                       <span class="section-option-label">Agent finished</span>
-                      <span class="settings-save-status hidden" data-save-status="notify_agent_finished" aria-live="polite"></span>
+                      <span class="settings-save-status sr-only" data-save-status="notify_agent_finished" aria-live="polite"></span>
                     </div>
                     <p class="section-hint">When the agent finishes a reply and you are not looking at Marotte on any device.</p>
                   </div>
@@ -579,7 +595,7 @@
                   <div>
                     <div class="section-title-status-row">
                       <span class="section-option-label">Pull request checks</span>
-                      <span class="settings-save-status hidden" data-save-status="notify_pr_status" aria-live="polite"></span>
+                      <span class="settings-save-status sr-only" data-save-status="notify_pr_status" aria-live="polite"></span>
                     </div>
                     <p class="section-hint">When CI on a pull request you opened passes or fails, on any forge you connect, once its CI reports a result.</p>
                   </div>
@@ -592,7 +608,7 @@
                   <div>
                     <div class="section-title-status-row">
                       <span class="section-option-label">Workflow runs</span>
-                      <span class="settings-save-status hidden" data-save-status="notify_run_outcome" aria-live="polite"></span>
+                      <span class="settings-save-status sr-only" data-save-status="notify_run_outcome" aria-live="polite"></span>
                     </div>
                     <p class="section-hint">When a workflow run finishes, fails or is stopped, whether you, the agent or a schedule started it.</p>
                   </div>
@@ -605,7 +621,7 @@
                   <div>
                     <div class="section-title-status-row">
                       <span class="section-option-label">Kiro sign-in</span>
-                      <span class="settings-save-status hidden" data-save-status="notify_sign_in" aria-live="polite"></span>
+                      <span class="settings-save-status sr-only" data-save-status="notify_sign_in" aria-live="polite"></span>
                     </div>
                     <p class="section-hint">When marotte cannot renew your Kiro sign-in for 2 minutes, or the sign-in ends. Once per problem, until it works again.</p>
                   </div>
@@ -635,13 +651,30 @@
               </div>
             </div>
 
+            <div class="page-section" id="general-chat-section">
+              <h2 class="section-title">Chat</h2>
+              <div class="section-option section-option-fixed" id="default-model-row">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="default-model">Default model</label>
+                    <span class="settings-save-status sr-only" data-save-status="chat.defaultModel" aria-live="polite"></span>
+                  </div>
+                  <select id="default-model" class="rf-select" aria-describedby="default-model-hint default-model-pin">
+                    <option value="" selected>Kiro default</option>
+                  </select>
+                  <p class="section-hint" id="default-model-hint">The model a new chat opens on, the same default the kiro-cli terminal app uses. Picking a model in a chat changes only that chat. Kiro default lets Kiro choose.</p>
+                  <p class="section-hint" id="default-model-pin" hidden></p>
+                </div>
+              </div>
+            </div>
+
             <div class="page-section" id="general-composer-section">
               <h2 class="section-title">Composer</h2>
               <div class="section-option section-option-fixed">
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="interrupt-mode">Sending while a turn runs</label>
-                    <span class="settings-save-status hidden" data-save-status="interrupt_mode" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="interrupt_mode" aria-live="polite"></span>
                   </div>
                   <select id="interrupt-mode" class="rf-select" aria-describedby="interrupt-mode-hint">
                     <option value="steer" selected>Steer the running turn</option>
@@ -655,7 +688,7 @@
             <div class="page-section" id="general-retention-section">
               <div class="section-title-status-row">
                 <h2 class="section-title">Chat retention</h2>
-                <span class="settings-save-status hidden" data-save-status="chat_retention_days" aria-live="polite"></span>
+                <span class="settings-save-status sr-only" data-save-status="chat_retention_days" aria-live="polite"></span>
               </div>
               <p class="section-hint">Closed chats stay in <strong>History</strong> for the <strong>Days kept</strong>, or for good with <strong>Keep forever</strong>. With <strong>Days kept</strong> above 0, finished workflow runs are deleted that many days after they last ran, even while their chat stays open. Set <strong>0</strong> to delete a chat as soon as you close it.</p>
               <div class="section-option">
@@ -677,7 +710,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="history-window-hours">History in the sidebar</label>
-                    <span class="settings-save-status hidden" data-save-status="history_window_hours" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="history_window_hours" aria-live="polite"></span>
                   </div>
                   <select id="history-window-hours" class="rf-select" aria-describedby="history-window-hours-hint history-window-hours-cap"></select>
                   <p class="section-hint" id="history-window-hours-hint">How long a chat you close stays in the sidebar's <strong>History</strong>, up to the 10 most recent. 24 hours is the default, and the History page keeps a closed chat for as long as <strong>Chat retention</strong> does.</p>
@@ -696,7 +729,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Guard links with encoded payloads</span>
-                    <span class="settings-save-status hidden" data-save-status="guard_payload_links" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="guard_payload_links" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">A link in the agent's replies whose address carries a lot of encoded data, a common way to leak information, becomes a button that copies the link instead of opening it. On by default, and unsafe links stay blocked either way.</p>
                 </div>
@@ -714,7 +747,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Knowledge base search</span>
-                    <span class="settings-save-status hidden" data-save-status="knowledge_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="knowledge_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">Lets the agent search the folders you have indexed in Custom instructions. On by default, and turning it off keeps the indexes.</p>
                 </div>
@@ -723,7 +756,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="knowledge-index-type">Knowledge index type</label>
-                    <span class="settings-save-status hidden" data-save-status="knowledge_index_type" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="knowledge_index_type" aria-live="polite"></span>
                   </div>
                   <select id="knowledge-index-type" class="rf-select" aria-describedby="knowledge-index-type-hint">
                     <option value="" selected>Default</option>
@@ -737,7 +770,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="knowledge-include-patterns">Knowledge files to include</label>
-                    <span class="settings-save-status hidden" data-save-status="knowledge_include_patterns" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="knowledge_include_patterns" aria-live="polite"></span>
                   </div>
                   <input type="text" id="knowledge-include-patterns" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="docs/**, **/*.md" aria-describedby="knowledge-include-patterns-hint">
                   <p class="section-hint" id="knowledge-include-patterns-hint">Indexes only the files whose path in the folder matches one of these patterns, separated by commas. Empty, the default, indexes every file Kiro can read, and a knowledge base keeps the patterns it was added with.</p>
@@ -747,7 +780,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="knowledge-exclude-patterns">Knowledge files to skip</label>
-                    <span class="settings-save-status hidden" data-save-status="knowledge_exclude_patterns" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="knowledge_exclude_patterns" aria-live="polite"></span>
                   </div>
                   <input type="text" id="knowledge-exclude-patterns" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="**/test/**" aria-describedby="knowledge-exclude-patterns-hint">
                   <p class="section-hint" id="knowledge-exclude-patterns-hint">Leaves out the files whose path in the folder matches one of these patterns, separated by commas. Hidden folders and folders such as node_modules and build are always left out, and a knowledge base keeps the patterns it was added with.</p>
@@ -757,7 +790,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="knowledge-max-files">Knowledge file limit</label>
-                    <span class="settings-save-status hidden" data-save-status="knowledge_max_files" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="knowledge_max_files" aria-live="polite"></span>
                   </div>
                   <input type="number" id="knowledge-max-files" class="rf-input rf-number" autocomplete="off" min="1" step="1" inputmode="numeric" placeholder="10000" aria-describedby="knowledge-max-files-hint">
                   <p class="section-hint" id="knowledge-max-files-hint">The most files Kiro indexes from one folder when you add or reindex a knowledge base; it skips the rest. 10000 by default; raise it for a larger folder.</p>
@@ -767,7 +800,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="knowledge-chunk-size">Knowledge passage size</label>
-                    <span class="settings-save-status hidden" data-save-status="knowledge_chunking" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="knowledge_chunking" aria-live="polite"></span>
                   </div>
                   <input type="number" id="knowledge-chunk-size" class="rf-input rf-number" autocomplete="off" min="64" step="1" inputmode="numeric" placeholder="512" aria-describedby="knowledge-chunking-hint">
                   <label class="section-option-label" for="knowledge-chunk-overlap">Overlap</label>
@@ -790,7 +823,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Model fallback</span>
-                    <span class="settings-save-status hidden" data-save-status="model_fallback_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="model_fallback_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="flag-model-fallback-hint">When a model declines a request or is unavailable, Kiro retries the turn on another model from its fallback chain, and the chat may move to that model unless you picked one. On by default, as in Kiro.</p>
                 </div>
@@ -817,7 +850,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Compact automatically</span>
-                    <span class="settings-save-status hidden" data-save-status="auto_compaction_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="auto_compaction_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">Summarizes a long chat's older messages before it runs out of context. Off, compaction happens only when you ask.</p>
                 </div>
@@ -827,7 +860,7 @@
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="auto-compact-pct">Compact at</label>
                     <output id="auto-compact-pct-value" for="auto-compact-pct">80%</output>
-                    <span class="settings-save-status hidden" data-save-status="auto_compact_pct" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="auto_compact_pct" aria-live="polite"></span>
                   </div>
                   <input type="range" id="auto-compact-pct" min="50" max="80" step="5" value="80" aria-describedby="auto-compact-hint auto-compact-rejected">
                   <p class="section-hint" id="auto-compact-hint">kiro-cli summarizes the older messages during the turn that reaches this point, and the turn goes on. An open chat takes a change at its next message.</p>
@@ -838,7 +871,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="spec-planning">Spec planning</label>
-                    <span class="settings-save-status hidden" data-save-status="spec_planning" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="spec_planning" aria-live="polite"></span>
                   </div>
                   <select id="spec-planning" class="rf-select" aria-describedby="spec-planning-hint">
                     <option value="off" selected>Off</option>
@@ -856,7 +889,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Ask clarifying questions first</span>
-                    <span class="settings-save-status hidden" data-save-status="spec_planning_ask_first" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="spec_planning_ask_first" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">The agent asks you about anything unclear before it writes the spec. Off by default.</p>
                 </div>
@@ -869,7 +902,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Steering reminders</span>
-                    <span class="settings-save-status hidden" data-save-status="steering_reminders_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="steering_reminders_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">In a long chat, reminds the agent of your steering docs so it keeps following them, at the cost of some context. Off by default.</p>
                 </div>
@@ -882,7 +915,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Kiro Code Analysis</span>
-                    <span class="settings-save-status hidden" data-save-status="code_analysis_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="code_analysis_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="flag-code-analysis-hint">Gives the agent a searchable index of the workspace's code. Adds about 3,000 tokens to every request in every chat while on.</p>
                 </div>
@@ -905,7 +938,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Background jobs</span>
-                    <span class="settings-save-status hidden" data-save-status="background_jobs" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="background_jobs" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="flag-background-jobs-hint">A command still running after a minute moves to the background, and the chat is woken when it ends. While on, commands run inside kiro-cli, not marotte's terminal: they get kiro-cli's screened environment and the process tools go away.</p>
                   <p class="section-hint" id="flag-background-jobs-note">Open chats switch at their next message.</p>
@@ -942,7 +975,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="work-validation">Work validation</label>
-                    <span class="settings-save-status hidden" data-save-status="work_validation" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="work_validation" aria-live="polite"></span>
                   </div>
                   <select id="work-validation" class="rf-select" aria-describedby="work-validation-hint work-validation-default">
                     <option value="" selected>Default</option>
@@ -984,7 +1017,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="auto-routing">Auto model routing</label>
-                    <span class="settings-save-status hidden" data-save-status="auto_routing" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="auto_routing" aria-live="polite"></span>
                   </div>
                   <select id="auto-routing" class="rf-select" aria-describedby="auto-routing-hint">
                     <option value="" selected>Default</option>
@@ -998,7 +1031,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="auto-delegation">Smart helper models</label>
-                    <span class="settings-save-status hidden" data-save-status="auto_delegation" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="auto_delegation" aria-live="polite"></span>
                   </div>
                   <select id="auto-delegation" class="rf-select" aria-describedby="auto-delegation-hint">
                     <option value="" selected>Default</option>
@@ -1012,7 +1045,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="cloudformation-safety">AWS CloudFormation safety check</label>
-                    <span class="settings-save-status hidden" data-save-status="cloudformation_safety_check" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="cloudformation_safety_check" aria-live="polite"></span>
                   </div>
                   <select id="cloudformation-safety" class="rf-select" aria-describedby="cloudformation-safety-hint">
                     <option value="" selected>Default</option>
@@ -1031,7 +1064,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Workflows</span>
-                    <span class="settings-save-status hidden" data-save-status="workflows_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="workflows_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="flag-workflows-hint">On: the agent can start workflows that run in the background while you keep chatting, and Workflow use says when. Off: it uses subagents instead and waits for each to finish before it continues. Runs you start from Docs &gt; Workflows work either way. On by default.</p>
                 </div>
@@ -1040,7 +1073,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="workflow-launch">Workflow use</label>
-                    <span class="settings-save-status hidden" data-save-status="workflow_launch" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="workflow_launch" aria-live="polite"></span>
                   </div>
                   <select id="workflow-launch" class="rf-select" aria-describedby="workflow-launch-hint">
                     <option value="when-asked" selected>Only when asked</option>
@@ -1054,7 +1087,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="workflow-creator-effort">Workflow planning effort</label>
-                    <span class="settings-save-status hidden" data-save-status="workflow_creator_effort" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="workflow_creator_effort" aria-live="polite"></span>
                   </div>
                   <select id="workflow-creator-effort" class="rf-select" aria-describedby="workflow-creator-effort-hint">
                     <option value="" selected>Default</option>
@@ -1071,7 +1104,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="trigger-max-live-runs">Triggered runs at once</label>
-                    <span class="settings-save-status hidden" data-save-status="trigger_max_live_runs" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="trigger_max_live_runs" aria-live="polite"></span>
                   </div>
                   <input type="number" id="trigger-max-live-runs" class="rf-input rf-number" autocomplete="off" min="1" max="100" step="1" inputmode="numeric" placeholder="3" aria-describedby="trigger-max-live-runs-hint">
                   <p class="section-hint" id="trigger-max-live-runs-hint">How many runs that forge events started may run at the same time, across every workflow, from 1 to 100. An event past the limit waits until one ends. 3 by default.</p>
@@ -1081,7 +1114,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="trigger-max-launches-per-hour">Triggered runs per hour</label>
-                    <span class="settings-save-status hidden" data-save-status="trigger_max_launches_per_hour" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="trigger_max_launches_per_hour" aria-live="polite"></span>
                   </div>
                   <input type="number" id="trigger-max-launches-per-hour" class="rf-input rf-number" autocomplete="off" min="1" max="100" step="1" inputmode="numeric" placeholder="6" aria-describedby="trigger-max-launches-per-hour-hint">
                   <p class="section-hint" id="trigger-max-launches-per-hour-hint">How many runs forge events may start in any hour, across every workflow, from 1 to 100. An event past the limit waits for the hour to make room. 6 by default.</p>
@@ -1095,7 +1128,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Messages between chats</span>
-                    <span class="settings-save-status hidden" data-save-status="chat_messaging_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="chat_messaging_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="flag-chat-messaging-hint">On: the agent in one chat can message another chat, for example to say an API changed, and that chat's agent replies; sending needs Workflows on and a mode other than Plan, Autonomous, Spec, Quick Spec or Bug Fix. Turn it on when your chats work on related tasks; off by default. While it is on, each chat can turn it off for itself in Chat options.</p>
                 </div>
@@ -1104,7 +1137,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="chat-message-delivery-limit">Messages per exchange</label>
-                    <span class="settings-save-status hidden" data-save-status="chat_message_delivery_limit" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="chat_message_delivery_limit" aria-live="polite"></span>
                   </div>
                   <input type="number" id="chat-message-delivery-limit" class="rf-input rf-number" autocomplete="off" min="1" max="500" step="1" inputmode="numeric" placeholder="50" aria-describedby="chat-message-delivery-limit-hint">
                   <p class="section-hint" id="chat-message-delivery-limit-hint">How many messages two chats' agents can pass back and forth in one exchange before Kiro stops delivering them, from 1 to 500. It keeps two agents from replying to each other forever. 50 by default.</p>
@@ -1118,7 +1151,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Search other chats</span>
-                    <span class="settings-save-status hidden" data-save-status="chat_awareness_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="chat_awareness_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="flag-chat-awareness-hint">On: the agent gets tools that list and search your other chats and read each one's saved summary, so it can build on earlier work or find a chat to message. It also gets a tool that asks a hidden helper a question about them, which spends extra model calls. Off by default.</p>
                 </div>
@@ -1127,7 +1160,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="output-style">Output style</label>
-                    <span class="settings-save-status hidden" data-save-status="output_style" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="output_style" aria-live="polite"></span>
                   </div>
                   <select id="output-style" class="rf-select" aria-describedby="output-style-hint">
                     <option value="default" selected>Default</option>
@@ -1139,7 +1172,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="shell-command-timeout">Shell command timeout</label>
-                    <span class="settings-save-status hidden" data-save-status="terminal_command_timeout_ms" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="terminal_command_timeout_ms" aria-live="polite"></span>
                   </div>
                   <input type="number" id="shell-command-timeout" class="rf-input rf-number" autocomplete="off" min="1" max="1800" step="1" inputmode="numeric" placeholder="120" aria-describedby="shell-command-timeout-hint">
                   <p class="section-hint" id="shell-command-timeout-hint">How many seconds a shell command may run when the agent sets no limit of its own: empty means 2 minutes, at most 30 minutes. Raise it if your builds or tests often take longer than 2 minutes.</p>
@@ -1161,7 +1194,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="engine-heap-mib">Agent engine memory limit</label>
-                    <span class="settings-save-status hidden" data-save-status="engine_heap_mib" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="engine_heap_mib" aria-live="polite"></span>
                   </div>
                   <input type="number" id="engine-heap-mib" class="rf-input rf-number" autocomplete="off" min="1024" max="65536" step="256" inputmode="numeric" placeholder="Default" aria-describedby="engine-heap-mib-hint">
                   <p class="section-hint" id="engine-heap-mib-hint">The most memory, in MiB, the agent engine's JavaScript heap may use, from 1024 to 65536 and at most the container's memory limit minus 512. Empty keeps kiro-cli's default, about 4 GB. It bounds the JavaScript heap only, not the engine's native memory.</p>
@@ -1180,7 +1213,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Share content with AWS for service improvement</span>
-                    <span class="settings-save-status hidden" data-save-status="content_collection_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="content_collection_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">Lets AWS use what Marotte sends the model to improve its service: your chats and workflow runs. On by default, as in kiro-cli. It covers what Marotte sends; kiro-cli run in the Shell panel follows its own setting. A change applies at the next model request.</p>
                 </div>
@@ -1193,7 +1226,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">kiro-cli telemetry</span>
-                    <span class="settings-save-status hidden" data-save-status="telemetry.enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="telemetry.enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">Covers both kinds of kiro-cli telemetry: its usage telemetry, which sends usage data from kiro-cli and the chats it runs to the Kiro team, linked to your signed-in account, and its legacy toolkit telemetry. On by default, as in kiro-cli.</p>
                 </div>
@@ -1211,7 +1244,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Show hook status in chat</span>
-                    <span class="settings-save-status hidden" data-save-status="hooks.showStatus" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="hooks.showStatus" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">Shows a card in the chat each time a hook runs. Hooks run either way.</p>
                 </div>
@@ -1224,7 +1257,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Exclude default resources from custom agents</span>
-                    <span class="settings-save-status hidden" data-save-status="chat.disableInheritingDefaultResources" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="chat.disableInheritingDefaultResources" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">When on, custom agents in kiro-cli's v2 engine stop loading the default steering docs, skills and <code>AGENTS.md</code>, and start with only what their own definition includes. The v2 engine runs <code>kiro-cli chat --v2</code> and non-interactive runs, which still default to it. kiro-cli's default terminal chat and Marotte chats do not read this setting.</p>
                 </div>
@@ -1237,7 +1270,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Debug logs</span>
-                    <span class="settings-save-status hidden" data-save-status="debug_logs" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="debug_logs" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">Writes more detailed logs for troubleshooting. marotte's own log, read with <code>docker logs marotte</code>, switches at once. The agent engine's log under <code>/config/home/.kiro/logs</code> switches when the engine restarts.</p>
                 </div>
@@ -1250,7 +1283,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">High throughput optimizations</span>
-                    <span class="settings-save-status hidden" data-save-status="high_throughput_optimizations" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="high_throughput_optimizations" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">Starts the agent engine with Node.js memory and async-context settings that let it carry many chats and workflow steps at once. Turn it off for kiro-cli's stock engine.</p>
                 </div>
@@ -1319,7 +1352,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Wait for MCP servers before a prompt</span>
-                    <span class="settings-save-status hidden" data-save-status="mcp_wait_for_ready" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="mcp_wait_for_ready" aria-live="polite"></span>
                   </div>
                   <p class="section-hint">When on, a message waits until your MCP servers have connected, so their tools work from the first message. Off by default. Each server gets its connect timeout, 60 seconds unless its config sets another, up to 10 minutes. A server still connecting after that makes the message fail and names the server. A Power's server is the exception, and the message goes on without its tools and shows a warning.</p>
                 </div>
@@ -1412,7 +1445,7 @@
             <div class="page-section">
               <div class="section-title-status-row">
                 <h2 class="section-title">Supervised mode, the default for new chats</h2>
-                <span class="settings-save-status hidden" data-save-status="supervised_default" aria-live="polite"></span>
+                <span class="settings-save-status sr-only" data-save-status="supervised_default" aria-live="polite"></span>
               </div>
               <p class="section-hint">Pauses each turn so you can review its file changes: every file starts ticked, and any you untick is undone. This sets the default for new chats, which you can change per chat from the chat-options menu, and the changes are already on disk during review, so a running dev server may pick them up.</p>
               <div class="section-option">
@@ -1429,7 +1462,7 @@
             <div class="page-section">
               <div class="section-title-status-row">
                 <h2 class="section-title">Unattended runs</h2>
-                <span class="settings-save-status hidden" data-save-status="scheduled_auto_approve" aria-live="polite"></span>
+                <span class="settings-save-status sr-only" data-save-status="scheduled_auto_approve" aria-live="polite"></span>
               </div>
               <p class="section-hint">Scheduled and triggered workflows run with nobody watching, so by default a request that needs approval is refused after 3 minutes and the run stops instead of waiting forever. Turn this on to approve those requests automatically, one at a time and never saved as rules. A triggered run can read text other people wrote, such as an issue body, and with this on a request that text leads it to make is approved too. A request your organization requires a person to approve, or that Kiro's safety check handed to a person, is still refused.</p>
               <div class="section-option">
@@ -1447,7 +1480,7 @@
               <div id="agent-ignore-section">
                 <div class="section-title-status-row">
                   <h2 class="section-title">Agent ignore files</h2>
-                  <span class="settings-save-status hidden" data-save-status="agent_ignore_files" aria-live="polite"></span>
+                  <span class="settings-save-status sr-only" data-save-status="agent_ignore_files" aria-live="polite"></span>
                 </div>
                 <p class="section-hint">Files the agent's file tools cannot read: <code>.kiroignore</code> is always used, and you can add others such as <code>.gitignore</code>. Shell commands can still read them, so this does not hide secrets.</p>
                 <div id="agent-ignore-floor" class="chip-list"></div>
@@ -1472,7 +1505,7 @@
               <div id="agent-dirs-section">
                 <div class="section-title-status-row">
                   <h2 class="section-title">Additional directories</h2>
-                  <span class="settings-save-status hidden" data-save-status="additional_directories" aria-live="polite"></span>
+                  <span class="settings-save-status sr-only" data-save-status="additional_directories" aria-live="polite"></span>
                 </div>
                 <p class="section-hint">Directories outside the workspace that the agent can read, write and start shell commands in; the workspace and marotte's config directory cannot be added. A change reaches the file tools, the folder a shell command may start in and the file browser at once, and kiro-cli whenever a chat's session opens or reloads: at its next message, or when you fork or rewind it. A running workflow keeps the list it started with.</p>
                 <div id="agent-dirs-chips" class="chip-list"></div>
@@ -1498,7 +1531,7 @@
             <div class="page-section">
               <div class="section-title-status-row">
                 <label for="steering-input" class="section-title">Global instructions</label>
-                <span class="settings-save-status hidden" data-save-status="steering" aria-live="polite"></span>
+                <span class="settings-save-status sr-only" data-save-status="steering" aria-live="polite"></span>
               </div>
               <p class="section-hint">Prepended to every conversation, on every device. Good for always-on preferences like "respond in French" or "prefer concise answers".</p>
               <div class="textarea-wrap">
@@ -1516,6 +1549,101 @@
               <p id="knowledge-hint" class="section-hint knowledge-hint" hidden>Knowledge is turned off. Enable it in <strong>General</strong> for the agent to use these bases during chats.</p>
               <div id="knowledge-list" class="list-container"><div class="list-empty">No knowledge bases yet. Add your own <code>docs/</code> folder, or a documentation repository cloned into the workspace, such as <code>refs/rust-book/src</code> from rust-lang/book.</div></div>
             </div>
+
+          </div>
+
+          <!-- Integrations: forge accounts and their repositories, then SSH hosts -->
+          <div class="settings-panel hidden" data-settings-panel="integrations">
+
+            <div class="page-section" id="integrations-forges-section">
+              <h2 class="section-title">Forge accounts</h2>
+              <p class="section-hint">GitHub, GitLab, Codeberg, Gitea and Forgejo accounts. Each signs in git over HTTPS and lists its repositories to clone.</p>
+              <div class="page-toolbar">
+                <button type="button" id="integrations-refresh-forges-btn" class="action-pill" data-tooltip="Refresh accounts and repositories" aria-label="Refresh accounts and repositories"></button>
+              </div>
+              <div id="integrations-forges-mount" class="integrations-forges-mount"></div>
+            </div>
+
+            <!-- SSH hosts: ssh-hosts.ts fills the lists and wires the forms -->
+            <div class="page-section" id="integrations-ssh-section">
+              <h2 class="section-title">SSH hosts</h2>
+              <p class="section-hint">Machines the agent reaches with plain <code>ssh &lt;alias&gt;</code>. An agent can use a host's key to run anything on that host with that user's rights.</p>
+              <ul id="ssh-problems" class="section-hint ssh-problems" hidden></ul>
+              <p id="ssh-read-error" class="section-hint ssh-read-error" role="status" hidden></p>
+              <ul id="ssh-backups" class="section-hint ssh-problems" aria-label="Copies of ~/.ssh/config marotte moved aside" hidden></ul>
+
+              <h3 class="section-subtitle">Keys</h3>
+              <div id="ssh-keys-list" class="ssh-list"></div>
+              <p id="ssh-keys-hint" class="section-hint">To remove a key made here, delete its folder in the shell: <code>rm -r ~/.ssh/marotte-keys/&lt;name&gt;</code>. A key made outside marotte is two files: <code>rm ~/.ssh/&lt;name&gt; ~/.ssh/&lt;name&gt;.pub</code>. Keys made outside marotte are listed from <code>~/.ssh</code> and removed the same way.</p>
+              <form id="ssh-generate-form" class="add-form" aria-label="Generate an SSH key">
+                <div class="add-form-fields">
+                  <label class="rf-field">
+                    <span class="rf-label">Name</span>
+                    <input id="ssh-generate-name" data-field="name" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" placeholder="web1_ed25519" required aria-describedby="ssh-generate-error">
+                  </label>
+                </div>
+                <button class="btn" type="submit" disabled>Generate key</button>
+                <output id="ssh-generate-error" class="rf-error"></output>
+              </form>
+              <details class="ssh-import">
+                <summary class="ssh-import-summary">Import a key</summary>
+                <form id="ssh-import-form" class="add-form" aria-label="Import an SSH key">
+                  <div class="add-form-fields">
+                    <label class="rf-field rf-grow">
+                      <span class="rf-label">Private key</span>
+                      <textarea id="ssh-import-key" data-field="private_key" class="rf-input rf-mono ssh-import-key" rows="6" autocomplete="off" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" required aria-describedby="ssh-import-error"></textarea>
+                    </label>
+                    <label class="rf-field rf-compact">
+                      <span class="rf-label">Name</span>
+                      <input id="ssh-import-name" data-field="name" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" required aria-describedby="ssh-import-error">
+                    </label>
+                  </div>
+                  <button class="btn" type="submit" disabled>Import key</button>
+                  <output id="ssh-import-error" class="rf-error"></output>
+                </form>
+              </details>
+
+              <h3 class="section-subtitle">Hosts</h3>
+              <div id="ssh-hosts-list" class="ssh-list"></div>
+              <form id="ssh-host-form" class="add-form ssh-host-form" aria-label="Add an SSH host">
+                <div class="add-form-fields">
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">Alias</span>
+                    <input id="ssh-host-alias" data-field="alias" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" placeholder="web1" required aria-describedby="ssh-host-error">
+                  </label>
+                  <label class="rf-field">
+                    <span class="rf-label">Host</span>
+                    <input id="ssh-host-hostname" data-field="hostname" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" placeholder="10.0.0.5" required aria-describedby="ssh-host-error">
+                  </label>
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">User</span>
+                    <input id="ssh-host-user" data-field="user" class="rf-input rf-mono" type="text" autocomplete="off" spellcheck="false" placeholder="deploy" required aria-describedby="ssh-host-error">
+                  </label>
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">Port</span>
+                    <input id="ssh-host-port" data-field="port" class="rf-input rf-number" type="number" min="1" max="65535" value="22" autocomplete="off" required aria-describedby="ssh-host-error">
+                  </label>
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">Key</span>
+                    <select id="ssh-host-key" data-field="key" class="rf-select" required aria-describedby="ssh-host-error"></select>
+                  </label>
+                  <label class="rf-field rf-compact">
+                    <span class="rf-label">Jump host <span class="rf-optional">(optional)</span></span>
+                    <select id="ssh-host-jump" data-field="proxy_jump" class="rf-select"><option value="">None</option></select>
+                  </label>
+                  <label class="rf-field rf-grow">
+                    <span class="rf-label">Note <span class="rf-optional">(optional)</span></span>
+                    <input id="ssh-host-note" data-field="note" class="rf-input" type="text" autocomplete="off" maxlength="200" placeholder="Staging box">
+                  </label>
+                </div>
+                <button class="btn" type="submit" disabled>Add host</button>
+                <output id="ssh-host-error" class="rf-error"></output>
+              </form>
+              <button id="ssh-host-cancel" class="btn-small ssh-host-cancel" type="button" hidden>Cancel</button>
+            </div>
+
+            <!-- Remote environments: settings-environments.ts fills it from kiro-cli's sandbox list, hidden while that is unavailable -->
+            <div class="page-section" id="environments-mount" hidden></div>
 
           </div>
 
@@ -1586,7 +1714,7 @@
       <!-- Git view: tabbed multi-repo dashboard.
            Tab 1 (Changes): per-repo collapsible sections of pending file changes.
            Tab 2 (Pull requests): per-repo collapsible PR lists.
-           Tab 3 (Sources): forge accounts + cloneable repos per forge. -->
+           Tab 3 (Sources): a link to Settings -> Integrations, which holds the forge accounts. -->
       <div id="git-view" class="hidden" data-tab-view>
         <div class="page-shell">
           <header class="page-header">
@@ -1635,13 +1763,10 @@
             <div id="git-reviews-mount" class="git-multirepo-mount" aria-live="polite"></div>
           </div>
 
-          <!-- Sources tab: forge accounts + per-forge cloneable repos -->
+          <!-- Sources tab: the empty toolbar keeps the panels level across a sub-tab switch -->
           <div data-git-panel="sources" class="git-panel hidden">
-            <div class="page-toolbar">
-              <button type="button" id="git-refresh-sources-btn" class="action-pill" data-tooltip="Refresh accounts and repositories" aria-label="Refresh accounts and repositories"></button>
-            </div>
-            <div id="git-sources-mount" class="git-sources-mount"></div>
-            <div id="environments-mount" class="environments-mount"></div>
+            <div class="page-toolbar"></div>
+            <p class="section-hint">Forge accounts and their repositories moved to <a id="git-sources-link" href="/settings/integrations">Settings → Integrations</a>.</p>
           </div>
         </div>
       </div>

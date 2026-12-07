@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // newTestMembership builds a coordinator over a chat store and NO tab store, bus or teardown seams,
@@ -109,6 +111,7 @@ func withKeep(c chatStore) membershipChats {
 
 type keepingStore struct {
 	chatStore
+	fenced map[marotte.ChatID]bool
 	tokens int
 	mu     sync.Mutex
 }
@@ -222,15 +225,89 @@ func (h headerClaims) SessionOwners(ctx context.Context) chat.OwnerScan {
 	return chat.OwnerScan{Owners: owners, Listed: true, Complete: true}
 }
 
-// DeleteIf decides on the store's own record, then deletes; the fakes it wraps run one test goroutine at a time.
-func (k *keepingStore) DeleteIf(ctx context.Context, id marotte.ChatID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
+// DeleteIf decides on the store's own record, then deletes it and fences the id until EndTeardown; the fakes it wraps
+// run one test goroutine at a time.
+func (k *keepingStore) DeleteIf(ctx context.Context, id marotte.ChatID, record marotte.RecordID, doomed func(*marotte.Chat) bool) ([]string, bool, error) {
 	c, found, err := k.Lookup(ctx, id)
 	if err != nil {
 		return nil, false, err
 	}
-	if found && doomed != nil && !doomed(c) {
+	if !found {
+		return nil, false, os.ErrNotExist
+	}
+	if record == "" || c.Record != record {
+		return nil, false, chat.ErrRecordReplaced
+	}
+	if doomed != nil && !doomed(c) {
 		return nil, false, nil
 	}
-	chain, err := k.Delete(ctx, id)
+	chain, err := k.Delete(ctx, id, record)
 	return chain, err == nil, err
+}
+
+// Delete is the wrapped store's Delete, fencing the id until EndTeardown as chat.Store's does.
+func (k *keepingStore) Delete(ctx context.Context, id marotte.ChatID, record marotte.RecordID) ([]string, error) {
+	chain, err := k.chatStore.(testsupport.RecordStore).Delete(ctx, id, record)
+	if err == nil {
+		k.fence(id)
+	}
+	return chain, err
+}
+
+// DeleteDoomed is DeleteIf for a close's sample: a missing record is swept with the sample's chain, another record at
+// the id is replaced.
+func (k *keepingStore) DeleteDoomed(ctx context.Context, sample chat.DoomedSample, doomed func(*marotte.Chat) bool) (chat.DoomedOutcome, []string, error) {
+	c, found, err := k.Lookup(ctx, sample.Chat)
+	switch {
+	case err != nil:
+		return chat.DoomedKept, nil, err
+	case !found:
+		k.fence(sample.Chat)
+		return chat.DoomedSwept, sample.Chain, nil
+	case sample.Record == "" || c.Record != sample.Record:
+		return chat.DoomedReplaced, nil, nil
+	}
+	chain, deleted, err := k.DeleteIf(ctx, sample.Chat, sample.Record, doomed)
+	if err != nil || !deleted {
+		return chat.DoomedKept, nil, err
+	}
+	return chat.DoomedDeleted, chain, nil
+}
+
+func (k *keepingStore) fence(id marotte.ChatID) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.fenced == nil {
+		k.fenced = map[marotte.ChatID]bool{}
+	}
+	k.fenced[id] = true
+}
+
+func (k *keepingStore) InTeardown(id marotte.ChatID) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.fenced[id]
+}
+
+func (k *keepingStore) EndTeardown(id marotte.ChatID, _ []string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.fenced, id)
+}
+
+// pressAt is the check a delete press makes of whatever record holds id now: its identity and its kind.
+func pressAt(ctx context.Context, m *Membership, id marotte.ChatID) DeleteCheck {
+	c, found, err := m.chats.Lookup(ctx, id)
+	if err != nil || !found {
+		return DeleteCheck{}
+	}
+	return DeleteCheck{Record: c.Record, Bot: c.Bot != nil}
+}
+
+// purgeAt removes whatever record holds id now through the coordinator's store, as the retention purge does, leaving
+// the id fenced for RetentionClose; it answers the removed record and its session chain.
+func purgeAt(ctx context.Context, m *Membership, id marotte.ChatID) (marotte.RecordID, []string, error) {
+	record := testsupport.RecordAt(ctx, m.chats, id)
+	chain, err := m.chats.(testsupport.RecordStore).Delete(ctx, id, record)
+	return record, chain, err
 }

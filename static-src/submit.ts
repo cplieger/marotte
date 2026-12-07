@@ -37,21 +37,28 @@ const CLOSED_FACE = "This chat was closed, so the message was not sent.";
 /** The 409 reason:"full" face: the queue holds as many messages as it takes. */
 const FULL_FACE = "The queue is full until a queued message is sent.";
 
-/** Each chat's last failed TYPED attempt, so a retry of the same text reuses its message id:
+/** Each chat's last failed TYPED attempt, so a retry of the same text and files reuses its message id:
  *  `hasMessage` reads the id (`turn_open`'s `prompt.id`) to tell a taken send from a refused one,
  *  so a fresh id would hand the text back twice. Per chat, because drafts are; only a typed send
  *  on that chat writes or clears its record, and the chat's deletion drops it. */
-const typedRetries = new Map<string, { text: string; messageID: string }>();
+const typedRetries = new Map<string, { text: string; paths: string; messageID: string }>();
 
 /** The typed sends still in flight, by chat, so a deletion can reach them; each leaves when it
  *  settles. Not store presence: a tab close removes the store row too, and a closed chat keeps
  *  its retry record. */
 const inFlightTyped = new Map<string, Set<TypedSend>>();
 
-/** The id to send under: the failed attempt's when this is a retry of it. */
-function messageIDFor(chatID: string, text: string): string {
+/** The attachment paths a submission carries, as the server's fingerprint compares them. */
+function pathsOf(attachments: readonly AttachedFile[]): string {
+  return JSON.stringify(attachments.map((a) => a.path));
+}
+
+/** The id to send under: the failed attempt's when this is a retry of it, one id naming one submission. */
+function messageIDFor(chatID: string, text: string, attachments: readonly AttachedFile[]): string {
   const failed = typedRetries.get(chatID);
-  return failed?.text === text ? failed.messageID : newMessageID();
+  return failed?.text === text && failed.paths === pathsOf(attachments)
+    ? failed.messageID
+    : newMessageID();
 }
 
 /** The server deleted `chatID`: drop its retry record and mark its in-flight sends so their
@@ -124,12 +131,13 @@ export async function submitPrompt(
     chatNotice(chatID, refusal.notice);
     return refusal.keepText ? holdText(chatID, text) : "sent";
   }
+  const attachments = named ?? takeAttachments();
   const send: TypedSend = {
     kind: "typed",
     chatID,
     text,
-    messageID: messageIDFor(chatID, text),
-    attachments: named ?? takeAttachments(),
+    messageID: messageIDFor(chatID, text, attachments),
+    attachments,
     // Read BEFORE the await: this is the attachment state the send is taking with
     // it, and recordFailure hands the token back so a restore into a state that was
     // dropped meanwhile (the chat was closed) is refused rather than recreating it.
@@ -265,11 +273,18 @@ async function post(send: Send): Promise<SubmitResult> {
 
 /** What rides a prompt or a queued row beside its text: a typed send's attachments, a labelled
  *  send's label. */
-function extras(send: Send): { attachments?: readonly AttachedFile[]; displayText?: string } {
+function extras(send: Send): {
+  attachments?: readonly AttachedFile[];
+  displayText?: string;
+  composer?: true;
+} {
   if (send.kind === "labelled") {
     return { displayText: send.displayText };
   }
-  return send.attachments.length > 0 ? { attachments: send.attachments } : {};
+  return {
+    composer: true,
+    ...(send.attachments.length > 0 ? { attachments: send.attachments } : {}),
+  };
 }
 
 /** Nothing goes back when the server already holds it (a persisted `turn_open` or a queued row);
@@ -279,7 +294,7 @@ function recordFailure(send: Send): void {
     return;
   }
   const { chatID, text, messageID, attachments, attachGen } = send;
-  typedRetries.set(chatID, { text, messageID });
+  typedRetries.set(chatID, { text, paths: pathsOf(attachments), messageID });
   if (hasMessage(chatID, messageID) || hasQueued(chatID, messageID)) {
     return;
   }

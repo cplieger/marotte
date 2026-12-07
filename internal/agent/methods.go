@@ -83,8 +83,9 @@ const (
 )
 
 // KAS credential-storage requests, A→C only (client→agent returns -32603), built only when
-// initialize declares `_meta.kiro.secretStorage`. KAS swallows a get failure as absent but rethrows
-// a store or delete failure into MCP connect.
+// initialize declares `_meta.kiro.secretStorage`. KAS fails that MCP connect on any get, store or
+// delete error (a get error reads "Sign-in for <server> could not be read from the secret store"),
+// so a miss answers null, KAS's "no credential yet", never an error.
 const (
 	methodKiroSecretGet    = "_kiro/secret/get"
 	methodKiroSecretStore  = "_kiro/secret/store"  //nolint:gosec // G101: ACP method name, not a credential

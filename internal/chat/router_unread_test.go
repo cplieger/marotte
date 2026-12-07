@@ -44,7 +44,7 @@ func TestChatRoutes_AnUnreadableHeaderIsAServerErrorNeverNotFound(t *testing.T) 
 		{"export", "/export"},
 		{"rail", "/turns"},
 		{"search", "/search?q=thing"},
-		{"tool call", "/tools/call-1"},
+		{"tool call", "/tools/call-1?turn=t-1"},
 	}
 	for _, rc := range routes {
 		t.Run(rc.name, func(t *testing.T) {

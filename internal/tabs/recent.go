@@ -21,8 +21,9 @@ const maxRecent = 10
 
 // RecentFacts is what a closed chat's entry carries from its record, which the store cannot read.
 type RecentFacts struct {
-	Name string
-	Bot  bool
+	Name   string
+	Record marotte.RecordID
+	Bot    bool
 }
 
 // now and ClosedAt are Unix milliseconds.
@@ -60,7 +61,9 @@ func listClosed(recent []marotte.RecentClose, closed []marotte.TabSubject, owed 
 			continue
 		}
 		f := facts[t.Ref]
-		head = append(head, marotte.RecentClose{Ref: t.Ref, Name: f.Name, ClosedAt: owed[i].ClosedAt, Pinned: t.Pinned, Bot: f.Bot})
+		head = append(head, marotte.RecentClose{
+			Ref: t.Ref, Name: f.Name, ClosedAt: owed[i].ClosedAt, Pinned: t.Pinned, Bot: f.Bot, Record: f.Record,
+		})
 	}
 	if len(head) == 0 {
 		return recent
@@ -185,6 +188,51 @@ func (s *Store) RecentExpiry() (time.Time, bool) {
 	}
 	oldest := slices.MinFunc(s.shown, func(a, b marotte.RecentClose) int { return cmp.Compare(a.ClosedAt, b.ClosedAt) })
 	return time.UnixMilli(oldest.ClosedAt + s.window.Milliseconds()), true
+}
+
+// FillRecentRecords gives each held row written before RecentClose.Record existed its chat's record through lookup,
+// drops a row whose chat is absent or unreadable, and writes the list back once; with no such row it writes nothing.
+// Boot runs it before the store serves a row. lookup runs outside the store's locks.
+func (s *Store) FillRecentRecords(ctx context.Context, lookup func(ctx context.Context, ref string) (marotte.RecordID, bool, error)) error {
+	filled := legacyRecords(ctx, s.snapshot().recent, lookup)
+	if len(filled) == 0 {
+		return nil
+	}
+	_, err := s.mutate(ctx, func(st *state, _ int64) (bool, error) {
+		next := make([]marotte.RecentClose, 0, len(st.recent))
+		for _, e := range st.recent {
+			if r, legacy := filled[e.Ref]; legacy && e.Record == "" {
+				if r == "" {
+					continue
+				}
+				e.Record = r
+			}
+			next = append(next, e)
+		}
+		st.recent = next
+		return true, nil
+	})
+	return err
+}
+
+// legacyRecords maps each row with no record to its chat's record, or to "" when the chat is
+// absent or unreadable.
+func legacyRecords(ctx context.Context, rows []marotte.RecentClose, lookup func(ctx context.Context, ref string) (marotte.RecordID, bool, error)) map[string]marotte.RecordID {
+	filled := map[string]marotte.RecordID{}
+	for _, e := range rows {
+		if e.Record != "" {
+			continue
+		}
+		record, found, err := lookup(ctx, e.Ref)
+		if err != nil {
+			slog.Warn("tabs: a recently closed row's chat could not be read; dropped", "ref", e.Ref, "error", err)
+		}
+		if err != nil || !found {
+			record = ""
+		}
+		filled[e.Ref] = record
+	}
+	return filled
 }
 
 // Recent returns a copy of the Recently closed list the sidebar shows, newest first.

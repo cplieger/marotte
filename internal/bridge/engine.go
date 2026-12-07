@@ -32,8 +32,8 @@ const scannerLineCap = 16 << 20
 // stdoutBufSize is the ReadSlice window, not the frame cap: a larger frame is assembled across ErrBufferFull reads.
 const stdoutBufSize = 64 * 1024
 
-// stderrLineCap bounds one forwarded kiro-cli stderr line; a longer one is marked truncated and drained through its
-// newline so later diagnostics still reach the log.
+// stderrLineCap bounds how much of one kiro-cli stderr line is classified; a longer one is drained through its newline
+// so later lines still reach the log.
 const stderrLineCap = 64 * 1024
 
 // Aliases, so errors.Is holds at the call sites.
@@ -91,6 +91,8 @@ type ExitInfo struct {
 	// SidecarExit is the kiro-cli acp process's own status ("exit_code=N" or "signal=NAME"). A node child's exit code
 	// passes through; a node child killed by a signal shows as exit_code=1, the code the relay's own errors exit with.
 	SidecarExit string
+	// StderrCause is the cause kiro-cli's last stderrWindow stderr lines name, "" for none (stderrCausePriority).
+	StderrCause stderrCause
 	// SidecarSignal is the signal that ended the kiro-cli process before marotte signalled it, from a signalled wait
 	// status or the 128+N exit kiro-cli makes of a signal it catches (SIGTERM is 143); 0 when none did.
 	SidecarSignal syscall.Signal
@@ -99,11 +101,6 @@ type ExitInfo struct {
 	RSSPeakMiB int
 	// HeapLimitMiB is the engine's effective JavaScript heap limit, 0 when unknown.
 	HeapLimitMiB int
-	// JSHeapOOM: the engine's stderr carried Node's "JavaScript heap out of memory" line.
-	JSHeapOOM bool
-	// RelayWriteTimeout: the engine's stderr carried the relay's line for ending the session on a write to the node
-	// engine that stopped making progress.
-	RelayWriteTimeout bool
 }
 
 // DetachedSession is a session lane the engine cut loose because its consumer stopped reading: Requests are the
@@ -144,18 +141,22 @@ type Engine struct {
 	done     chan struct{}
 	stopping chan struct{}
 	exited   chan struct{}
-	onExit   func(ExitInfo)
+	// stderrDrained closes when forwardStderr returns, so the reap can wait for the pipe's last lines.
+	stderrDrained chan struct{}
+	onExit        func(ExitInfo)
 	// stderrPipe is the read end of kiro-cli's stderr, which marotte owns through the final drain. Guarded by mu.
-	stderrPipe *os.File
-	// stderrRedactor is set before forwardStderr starts and read only by it.
-	stderrRedactor *operandRedactor
-	sidecarExit    string
+	stderrPipe  *os.File
+	sidecarExit string
+	// stderrTail is the record ExitInfo's stderr fields come from. Guarded by mu.
+	stderrTail stderrTail
 	// exitReason is the first engine-scoped evidence recorded. Guarded by mu.
 	exitReason exitReason
 	workDir    string
 	cliPath    string
-	extraArgs  []string
-	authArgs   []string
+	// stateDir is EngineOpts.StateDir, where the launcher keeps Node's compile cache.
+	stateDir  string
+	extraArgs []string
+	authArgs  []string
 	// extraEnv is appended to the engine's environment so the active install directory leads PATH. Empty leaves the
 	// screened inherited env.
 	extraEnv []string
@@ -193,10 +194,8 @@ type Engine struct {
 	readerExited atomic.Bool
 	// stdinClosed is set by teardown just before it closes stdin: a frame written in the EOF window would hit the
 	// closed pipe and log a false write failure.
-	stdinClosed       atomic.Bool
-	readLoopStarted   atomic.Bool
-	jsHeapOOM         atomic.Bool
-	relayWriteTimeout atomic.Bool
+	stdinClosed     atomic.Bool
+	readLoopStarted atomic.Bool
 	// contentCollectionApplied is the value KAS last took, at initialize or by notification; contentCollectionKnown is
 	// false until initialize lands and again after a notification fails, which may or may not have reached KAS.
 	// Guarded by mu.
@@ -243,6 +242,8 @@ func NewEngine(cliPath, workDir string, opts ...Option) *Engine {
 		done:       make(chan struct{}),
 		stopping:   make(chan struct{}),
 		exited:     make(chan struct{}),
+
+		stderrDrained: make(chan struct{}),
 	}
 	e.cpuTicks = e.engineCPU
 	for _, o := range opts {
@@ -267,13 +268,12 @@ func (e *Engine) Exit() ExitInfo {
 
 func (e *Engine) exitInfoLocked() ExitInfo {
 	info := ExitInfo{
-		Reason:            e.exitReason,
-		SidecarExit:       e.sidecarExit,
-		SidecarSignal:     e.sidecarSignal,
-		RSSPeakMiB:        e.rssPeakMiB,
-		HeapLimitMiB:      e.heapLimitMiB,
-		JSHeapOOM:         e.jsHeapOOM.Load(),
-		RelayWriteTimeout: e.relayWriteTimeout.Load(),
+		Reason:        e.exitReason,
+		SidecarExit:   e.sidecarExit,
+		SidecarSignal: e.sidecarSignal,
+		RSSPeakMiB:    e.rssPeakMiB,
+		HeapLimitMiB:  e.heapLimitMiB,
+		StderrCause:   e.stderrTail.cause(),
 	}
 	if !e.startedAt.IsZero() {
 		info.Uptime = time.Since(e.startedAt)
@@ -343,6 +343,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	e.heapMiB = o.HeapMiB
 	e.debugLogs = o.DebugLogs
 	e.highThroughput = o.HighThroughput
+	e.stateDir = o.StateDir
 	e.spawn = kascap.EngineSpawn{
 		InfraSafety:              o.Features.InfraSafety,
 		AutoRouting:              o.Features.AutoRouting,

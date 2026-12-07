@@ -49,12 +49,13 @@ func cmdCreateChat(ctx context.Context, mem *Membership, cmd *marotte.ClientComm
 	if !validIdent(p.Model) || !validIdent(p.OpID) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
+	model := mem.newModel.or(p.Model)
 	opened, err := mem.CreateChatAndOpen(ctx, &ChatCreate{
 		OpID:   p.OpID,
 		ChatID: cmd.ChatID,
 		Init: func(c *marotte.Chat) {
 			c.Name = name
-			c.Model = p.Model
+			c.Model = model
 			if p.Bot {
 				c.Bot = newBotBlock()
 				c.Name, c.NameSetByUser = marotte.DefaultBotName, true
@@ -87,9 +88,11 @@ func openedResponse(opened *ChatOpened, extra map[string]any) any {
 // a payload impact against the chats under the deleted chat's tabs.
 func cmdDeleteChat(ctx context.Context, mem *Membership, cmd *marotte.ClientCommand) (any, error) {
 	var p marotte.CloseTabCommand
-	if len(cmd.Payload) > 0 && json.Unmarshal(cmd.Payload, &p) != nil {
-		// Optional; an unreadable one is ignored rather than refused, since the subject is the envelope's chat id.
-		p = marotte.CloseTabCommand{}
+	if len(cmd.Payload) > 0 && (json.Unmarshal(cmd.Payload, &p) != nil || namesNullCheck(cmd.Payload)) {
+		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
+	}
+	if p.Record == nil || *p.Record == "" || p.Bot == nil {
+		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
 	if !validCloseImpact(p.Impact) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
@@ -97,10 +100,26 @@ func cmdDeleteChat(ctx context.Context, mem *Membership, cmd *marotte.ClientComm
 	if !validIdent(p.OpID) {
 		p.OpID = ""
 	}
-	if err := mem.DeleteChatAndCloseTabs(ctx, cmd.ChatID, p.OpID, p.Impact); err != nil {
+	check := DeleteCheck{Record: *p.Record, Bot: *p.Bot, Version: p.SpecVersion}
+	if err := mem.DeleteChatAndCloseTabs(ctx, cmd.ChatID, p.OpID, p.Impact, check); err != nil {
 		return nil, err
 	}
 	return responseOK, nil
+}
+
+// namesNullCheck reports whether a delete_chat payload names a Bot precondition key as null, which decodes as absent:
+// encoding/json binds a key whatever its case, so the match ignores case as the decode does.
+func namesNullCheck(payload json.RawMessage) bool {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(payload, &keys) != nil {
+		return false
+	}
+	for key, value := range keys {
+		if (strings.EqualFold(key, "spec_version") || strings.EqualFold(key, "record")) && string(value) == "null" {
+			return true
+		}
+	}
+	return false
 }
 
 // cmdCancel stops the run entry its target names (RunView.Cancel when absent): a live turn starting or running,

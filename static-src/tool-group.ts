@@ -53,11 +53,10 @@ export function setLaneHoldsWork(container: HTMLElement, holds: boolean): void {
   laneWork.set(container, holds);
 }
 
-/** The delegate's or run's card a tool-trigger hook belongs to, and whether the call that opened it was refused. */
+/** The delegate's or run's card a tool-trigger hook belongs to. */
 export interface HookHost {
   /** Null while the card is not mounted: its hooks keep the fate they would have beside it, and no badge lists them. */
   readonly card: HTMLElement | null;
-  readonly refused: boolean;
 }
 
 /** Each container's hook cards bound to a card host, as its renderer last said. */
@@ -199,7 +198,7 @@ function placeStrays(container: HTMLElement): Map<HTMLElement, HookFold> {
   for (const [g, f] of groups) {
     for (const c of f.gated) {
       const h = bound?.get(c);
-      if (placeGated(c, h, h !== undefined && !h.refused && shown, shown)) {
+      if (placeGated(c, h !== undefined && shown, shown)) {
         gatedMoved.add(g);
       }
     }
@@ -253,15 +252,10 @@ function placeStrays(container: HTMLElement): Map<HTMLElement, HookFold> {
   return moved;
 }
 
-/** Give a gated hook its fate: folded into its card host's badge, a row beside a refused one, else what
- *  `foldGroupHooks` gave it. Returns whether it moved. */
-function placeGated(
-  c: HTMLElement,
-  h: HookHost | undefined,
-  folded: boolean,
-  shown: boolean,
-): boolean {
-  const hidden = folded || (h?.refused !== true && !shown);
+/** Give a gated hook its fate: folded into its card host's badge, else what `foldGroupHooks` gave it. Returns whether
+ *  it moved. */
+function placeGated(c: HTMLElement, folded: boolean, shown: boolean): boolean {
+  const hidden = folded || !shown;
   if (c.hidden === hidden && c.hasAttribute("data-hook-folded") === folded) {
     return false;
   }

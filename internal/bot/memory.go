@@ -115,32 +115,11 @@ type MemoryRead struct {
 // ReadMemory reads the Bot rec's memory file, found false with no error when there is none. A link at bots/, the
 // Bot's directory or the file is refused.
 func ReadMemory(rec *marotte.Chat, paths Paths) (MemoryRead, bool, error) {
-	if _, ok := Dir(rec.ID, paths); !ok {
-		return MemoryRead{}, false, fmt.Errorf("bot %q: no directory under an absolute KIRO_HOME", rec.ID)
-	}
-	root, err := os.OpenRoot(paths.KiroHome)
-	if errors.Is(err, fs.ErrNotExist) {
-		return MemoryRead{}, false, nil
-	}
-	if err != nil {
+	root, file, linked, err := lstatMemory(rec, paths)
+	if root == nil || err != nil {
 		return MemoryRead{}, false, err
 	}
 	defer func() { _ = root.Close() }()
-	dir := filepath.Join(botsDir, rec.ID)
-	file := filepath.Join(dir, memoryName)
-	var linked fs.FileInfo
-	for _, name := range []string{botsDir, dir, file} {
-		info, statErr := root.Lstat(name)
-		linked = info
-		switch {
-		case errors.Is(statErr, fs.ErrNotExist):
-			return MemoryRead{}, false, nil
-		case statErr != nil:
-			return MemoryRead{}, false, statErr
-		case name == file && !info.Mode().IsRegular(), name != file && !info.IsDir():
-			return MemoryRead{}, false, fmt.Errorf("%s: %w", name, errLinked)
-		}
-	}
 	f, err := root.Open(file)
 	if err != nil {
 		return MemoryRead{}, false, err
@@ -159,6 +138,49 @@ func ReadMemory(rec *marotte.Chat, paths Paths) (MemoryRead, bool, error) {
 		return MemoryRead{}, false, err
 	}
 	return MemoryRead{UpdatedAt: info.ModTime(), Text: string(text), Bytes: info.Size()}, true, nil
+}
+
+// StatMemory is the Bot rec's memory file's size and last write, found false with no error when there is none, with
+// ReadMemory's link refusals. It reads no content, so a file it can stat but not read still answers.
+func StatMemory(rec *marotte.Chat, paths Paths) (MemoryRead, bool, error) {
+	root, _, info, err := lstatMemory(rec, paths)
+	if root == nil || err != nil {
+		return MemoryRead{}, false, err
+	}
+	_ = root.Close()
+	return MemoryRead{UpdatedAt: info.ModTime(), Bytes: info.Size()}, true, nil
+}
+
+// lstatMemory opens KiroHome as a root and Lstats bots/, the Bot rec's directory and its memory file in it, refusing
+// a link at any of them; the root is nil, with no error, when one of them is missing, and the caller closes it.
+func lstatMemory(rec *marotte.Chat, paths Paths) (root *os.Root, file string, info fs.FileInfo, err error) {
+	if _, ok := Dir(rec.ID, paths); !ok {
+		return nil, "", nil, fmt.Errorf("bot %q: no directory under an absolute KIRO_HOME", rec.ID)
+	}
+	root, err = os.OpenRoot(paths.KiroHome)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, "", nil, nil
+	}
+	if err != nil {
+		return nil, "", nil, err
+	}
+	dir := filepath.Join(botsDir, rec.ID)
+	file = filepath.Join(dir, memoryName)
+	for _, name := range []string{botsDir, dir, file} {
+		info, err = root.Lstat(name)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			_ = root.Close()
+			return nil, "", nil, nil
+		case err != nil:
+			_ = root.Close()
+			return nil, "", nil, err
+		case name == file && !info.Mode().IsRegular(), name != file && !info.IsDir():
+			_ = root.Close()
+			return nil, "", nil, fmt.Errorf("%s: %w", name, errLinked)
+		}
+	}
+	return root, file, info, nil
 }
 
 // openMemoryDir opens KiroHome as a root and makes bots/ and the Bot id's directory in it, answering the memory

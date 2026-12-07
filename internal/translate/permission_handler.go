@@ -35,7 +35,8 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 	}
 	// Field order is fieldalignment's rather than the wire's.
 	type permReq struct {
-		ToolCall struct {
+		SessionID string `json:"sessionId"`
+		ToolCall  struct {
 			ToolCallID string           `json:"toolCallId"`
 			Title      string           `json:"title"`
 			Kind       marotte.ToolKind `json:"kind"`
@@ -100,6 +101,8 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 		Kind:               toolKindFromWire(req.ToolCall.Kind),
 		RunID:              step.WorkflowID,
 		NodeID:             step.NodeID,
+		SessionID:          req.SessionID,
+		TurnApproval:       req.Meta.Kiro.AskKind == askKindTurnApproval,
 		Watch:              watch,
 		Locations:          locations,
 		ConsentRound:       req.Meta.Kiro.ConsentRound,

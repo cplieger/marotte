@@ -1,4 +1,5 @@
-// The rewind's second press: one Confirm button in a popover above the Rewind control that opened it.
+// The rewind's second press: a question and one destructive Rewind button in a popover above the Rewind control
+// that opened it.
 
 import { el } from "@cplieger/reactive";
 import { createPopover } from "./legacy-ui/popover.js";
@@ -6,8 +7,8 @@ import { createPopover } from "./legacy-ui/popover.js";
 let open: { anchor: HTMLElement; hide: () => void } | null = null;
 
 /**
- * Ask above `anchor` for a rewind: true on Confirm; false on Escape, a click outside, a second ask on the same
- * anchor (the toggle) or an ask on another anchor. Focus moves to Confirm and goes back to `returnTo` on close.
+ * Ask above `anchor` for a rewind: true on its Rewind button; false on Escape, a click outside, a second ask on the same
+ * anchor (the toggle) or an ask on another anchor. Focus moves to that button and goes back to `returnTo` on close.
  */
 export function confirmRewind(
   anchor: HTMLElement,
@@ -20,15 +21,28 @@ export function confirmRewind(
   }
   return new Promise((resolve) => {
     let confirmed = false;
+    // The modal destructive confirm's markup and classes (legacy-ui/ask.ts); the ids are unique because one
+    // confirm is open at a time and a closing one leaves the DOM before the next is built.
     const ok = el(
       "button",
-      { type: "button", className: "btn-small btn-danger" },
-      "Confirm",
+      { type: "button", className: "uip-ask-ok is-destructive" },
+      "Rewind",
     ) as HTMLButtonElement;
     const panel = el(
       "div",
-      { className: "rewind-confirm", role: "dialog", "aria-label": "Confirm rewind" },
-      ok,
+      {
+        className: "rewind-confirm",
+        role: "dialog",
+        "aria-labelledby": "rewind-confirm-title",
+        "aria-describedby": "rewind-confirm-msg",
+      },
+      el("h2", { className: "uip-ask-title", id: "rewind-confirm-title" }, "Rewind to this turn?"),
+      el(
+        "p",
+        { className: "uip-ask-msg", id: "rewind-confirm-msg" },
+        "Removes every message after this turn and undoes the edits Kiro's file tool made in them.",
+      ),
+      el("div", { className: "uip-ask-actions" }, ok),
     );
     const pop = createPopover(anchor, panel, {
       placement: "top",

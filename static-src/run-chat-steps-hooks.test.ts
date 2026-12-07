@@ -167,7 +167,7 @@ describe("a step's hooks in the run pane", () => {
     expect(badgeText(root)).toContain("3");
   });
 
-  it("unfolds the hooks of a denied command, which its badge still lists", () => {
+  it("folds the quiet hook of a denied command into its badge", () => {
     const root = paintStep((t) => [
       call(t, 1, {
         id: "cmd-d",
@@ -177,7 +177,7 @@ describe("a step's hooks in the run pane", () => {
       } as Partial<EntryToolCall>),
       hook(t, 2, "seat guard"),
     ]);
-    expect(shownHookTitles(root)).toEqual(["Hook fired: seat guard"]);
+    expect(shownHookTitles(root)).toEqual([]);
     expect(badgeText(root)).toContain("1");
   });
 

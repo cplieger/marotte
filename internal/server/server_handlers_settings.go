@@ -242,14 +242,15 @@ func effectiveOf(stored map[string]json.RawMessage, path string, dirs settings.A
 	return effective
 }
 
-// fillKiroDefaults reports kiro-cli's hooks.showStatus, its fallback per model, the account's model picker lists, its
-// device Memory choice and its resolution for the three-state settings left unset; a chosen value is never shadowed
-// by one.
+// fillKiroDefaults reports kiro-cli's hooks.showStatus, its saved effort level and fallback per model, the account's
+// model picker lists, its device Memory choice and its resolution for the three-state settings left unset; a chosen
+// value is never shadowed by one.
 func fillKiroDefaults(e *marotte.EffectiveSettings, defaults kiroDefaultsReader) {
 	if defaults == nil {
 		return
 	}
 	e.HookStatusShown = defaults.HookStatusShown()
+	e.EffortDefaults = defaults.EffortDefaults()
 	e.ModelFallbacks = defaults.ModelFallbacks()
 	e.ModelPicker = defaults.ModelPicker()
 	e.Memory = defaults.DeviceMemory()
@@ -281,6 +282,18 @@ func mergeSettingsPatch(dirs settings.AgentDirs, patch map[string]json.RawMessag
 	}
 }
 
+// ownerKeysIn lists the settings.OwnerKeys patch names, sorted.
+func ownerKeysIn(patch map[string]json.RawMessage) []string {
+	var owned []string
+	for k := range patch {
+		if _, ok := settings.OwnerKeys[k]; ok {
+			owned = append(owned, k)
+		}
+	}
+	slices.Sort(owned)
+	return owned
+}
+
 // handleSettingsWrite merges the patch into config.json and answers the effective settings of
 // the document it committed, resolved as a GET resolves it.
 func (s *Server) handleSettingsWrite(w http.ResponseWriter, r *http.Request) {
@@ -299,6 +312,10 @@ func (s *Server) handleSettingsWrite(w http.ResponseWriter, r *http.Request) {
 			httpreply.BadRequest(w, key+" is counted by the server and cannot be written")
 			return
 		}
+	}
+	if owned := ownerKeysIn(patch); len(owned) > 0 &&
+		refuseProgram(w, r, strings.Join(owned, ", ")+" can be changed only from marotte's page; a program cannot change them") {
+		return
 	}
 	if r.Context().Err() != nil {
 		return

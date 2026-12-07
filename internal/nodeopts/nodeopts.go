@@ -80,20 +80,6 @@ func SetsHeapPercentage(inherited string) (bool, error) {
 	return found, nil
 }
 
-// Tokens lexes inherited as Node does and returns each argument's decoded text and its bytes as written, which
-// differ when the argument is quoted or escaped. A value Node itself would refuse is an error.
-func Tokens(inherited string) (decoded, written []string, err error) {
-	tokens, err := lex(inherited)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, tk := range tokens {
-		decoded = append(decoded, tk.text)
-		written = append(written, inherited[tk.start:tk.end])
-	}
-	return decoded, written, nil
-}
-
 // lex splits s as Node does: only an ASCII space outside double quotes separates; a quote toggles quoting and is not
 // part of the token; inside quotes a backslash takes the next byte literally.
 func lex(s string) ([]token, error) {

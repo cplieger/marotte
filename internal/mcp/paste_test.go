@@ -143,7 +143,7 @@ func TestImport_MultiServerBlockInstallsEveryEntry(t *testing.T) {
 
 	byName := map[string]*Server{}
 	for _, sv := range s.list(t.Context()) {
-		byName[sv.Name] = sv
+		byName[sv.Name] = sv.Server
 	}
 	if len(byName) != 3 {
 		t.Fatalf("stored = %#v", byName)

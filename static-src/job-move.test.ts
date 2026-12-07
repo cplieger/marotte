@@ -102,7 +102,7 @@ describe("the gate", () => {
     const tc = running();
     const c = card(tc);
 
-    syncMoveAction(c, tc, "c1");
+    syncMoveAction(c, tc, "c1", "t1");
 
     const btn = control(c);
     expect(btn?.textContent).toBe("Move to background");
@@ -139,11 +139,11 @@ describe("the gate", () => {
     it(`is hidden: ${name}`, () => {
       const tc = running(over);
       const c = card(running());
-      syncMoveAction(c, running(), "c1");
+      syncMoveAction(c, running(), "c1", "t1");
       expect(control(c)).not.toBeNull();
       arrange();
 
-      syncMoveAction(c, tc, chatID);
+      syncMoveAction(c, tc, chatID, "t1");
 
       expect(control(c)).toBeNull();
     });
@@ -160,7 +160,7 @@ describe("a press", () => {
       answer = res;
       const tc = running();
       const c = card(tc);
-      syncMoveAction(c, tc, "c1");
+      syncMoveAction(c, tc, "c1", "t1");
 
       control(c)?.click();
 
@@ -173,7 +173,7 @@ describe("a press", () => {
       expect(posts).toEqual([{ path: "/api/chats/c1/jobs", body: want }]);
       expect(actionNotice).not.toHaveBeenCalled();
       // Answered: the next snapshot of the still running call does not bring it back.
-      syncMoveAction(c, tc, "c1");
+      syncMoveAction(c, tc, "c1", "t1");
       expect(control(c)).toBeNull();
     });
   }
@@ -186,7 +186,7 @@ describe("a press", () => {
       answer = () => Response.json({ error: message }, { status });
       const tc = running();
       const c = card(tc);
-      syncMoveAction(c, tc, "c1");
+      syncMoveAction(c, tc, "c1", "t1");
 
       control(c)?.click();
 
@@ -209,7 +209,7 @@ describe("a press", () => {
     );
     const tc = running();
     const c = card(tc);
-    syncMoveAction(c, tc, "c1");
+    syncMoveAction(c, tc, "c1", "t1");
 
     control(c)?.click();
 
@@ -217,7 +217,7 @@ describe("a press", () => {
       expect(control(c)?.disabled).toBe(false);
     });
     expect(control(c)?.hasAttribute("aria-busy")).toBe(false);
-    syncMoveAction(c, tc, "c1");
+    syncMoveAction(c, tc, "c1", "t1");
     expect(control(c)).not.toBeNull();
 
     fail = false;
@@ -231,7 +231,7 @@ describe("a press", () => {
   it("does not toggle the card's details", () => {
     const tc = running();
     const c = card(tc);
-    syncMoveAction(c, tc, "c1");
+    syncMoveAction(c, tc, "c1", "t1");
     const toggle = c.querySelector(".tool-disclosure");
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
 
@@ -244,7 +244,7 @@ describe("a press", () => {
 describe("on a mounted card", () => {
   it("appears when the setting turns on with no tool frame", () => {
     jobsOn(false);
-    const c = mountToolCallCard("c-on", running());
+    const c = mountToolCallCard("c-on", "t1", running());
     document.body.appendChild(c);
     expect(control(c)).toBeNull();
 
@@ -254,22 +254,22 @@ describe("on a mounted card", () => {
   });
 
   it("goes when the job mark lands", () => {
-    const c = mountToolCallCard("c-job", running());
+    const c = mountToolCallCard("c-job", "t1", running());
     document.body.appendChild(c);
     expect(control(c)).not.toBeNull();
 
-    ensureToolCallSig("c-job", "tc-1", running()).value = running({ job: { id: "7" } });
+    ensureToolCallSig("c-job", "t1", "tc-1", running()).value = running({ job: { id: "7" } });
 
     expect(control(c)).toBeNull();
     expect(c.querySelector(".tool-job")).not.toBeNull();
   });
 
   it("goes when the call settles", () => {
-    const c = mountToolCallCard("c-done", running());
+    const c = mountToolCallCard("c-done", "t1", running());
     document.body.appendChild(c);
     expect(control(c)).not.toBeNull();
 
-    ensureToolCallSig("c-done", "tc-1", running()).value = running({ status: "completed" });
+    ensureToolCallSig("c-done", "t1", "tc-1", running()).value = running({ status: "completed" });
 
     expect(control(c)).toBeNull();
   });

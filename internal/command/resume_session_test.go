@@ -62,10 +62,6 @@ func (d *storeDeps) List(ctx context.Context) ([]marotte.ChatHeader, error) {
 	return nil, nil
 }
 
-func (d *storeDeps) Delete(ctx context.Context, id marotte.ChatID) ([]string, error) {
-	return d.store.Delete(ctx, id)
-}
-
 func newTestHost(t *testing.T, store chatStore) hostDouble {
 	t.Helper()
 	return &storeDeps{benchDeps: newBenchDeps(), store: store}

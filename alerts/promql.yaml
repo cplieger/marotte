@@ -36,7 +36,8 @@ groups:
           description: >
             No chat or workflow can run. If /healthz reports a kiro-cli
             install problem, fix that first. Otherwise the engine keeps failing
-            to start, and the engine start failed log lines say why.
+            to start. marotte's warning banner names the cause when kiro-cli's
+            output proves one, and shows a failed start's last output line.
 
       # The first matcher drops the stops marotte asked for. A stop from
       # outside has its own rule, MarotteEngineStoppedExternally.
@@ -340,8 +341,9 @@ groups:
           summary: "A marotte event rule cannot read its repository"
           description: >
             An event rule's reads of its repository failed 3 or more polls in
-            a row, so it sees no new events. Check the forge account on the
-            Sources tab. The trigger poll failing log line names the error.
+            a row, so it sees no new events. Check the forge account under
+            Forge accounts on the Integrations tab in Settings. The trigger
+            poll failing log line names the error.
 
       # The series counts the gaps saved in the rule's state, so a gap found
       # before the first scrape after a restart still fires, until dismissed.

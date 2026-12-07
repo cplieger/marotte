@@ -1,8 +1,8 @@
 // The tool card's SILENCE MARKER: an in-flight card's alone, cleared by the next PROGRESS frame, and
-// left standing by a status change. The value itself is `tool-silence.test.ts`'s.
+// left standing by a status change. The value itself is `silence.test.ts`'s.
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 
-import { clearToolSilence, noteToolActivity, silenceMsFor } from "./tool-silence.js";
+import { clearSilence, noteToolActivity, silenceMsFor } from "./silence.js";
 import { buildToolCard, syncSilenceMarker } from "./tool-card.js";
 import {
   setSessions,
@@ -96,12 +96,12 @@ function liveCard(): HTMLElement {
 }
 
 beforeEach(() => {
-  clearToolSilence();
+  clearSilence();
   toolCallSigs.clearAll();
 });
 
 afterEach(() => {
-  clearToolSilence();
+  clearSilence();
 });
 
 describe("the card's marker", () => {

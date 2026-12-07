@@ -17,6 +17,8 @@ var (
 	errElicitationType         = errors.New("value has the wrong type")
 	errElicitationRange        = errors.New("value is out of range")
 	errElicitationChoice       = errors.New("value is not one of the choices")
+	// errElicitationLinkWithheld refuses accepting a link the card withheld: the person never saw it to open it.
+	errElicitationLinkWithheld = errors.New("the link was withheld, so it cannot be accepted")
 )
 
 // elicitationContent is the content an accept on ask forwards: nil for a URL-mode ask, else
@@ -25,6 +27,9 @@ var (
 // RE2 cannot compile an ECMAScript one in general. Lengths count code points, as JSON Schema does.
 func elicitationContent(ask *marotte.ElicitationNeededPayload, content map[string]any) (map[string]any, error) {
 	if ask.Mode == marotte.ElicitationModeURL {
+		if ask.URL == "" {
+			return nil, errElicitationLinkWithheld
+		}
 		return nil, nil
 	}
 	var props map[string]marotte.ElicitationPropertySchema

@@ -1,4 +1,4 @@
-// The Remote environments section in the git panel's Sources tab: the account's persistent Kiro sandboxes, their
+// The Remote environments section in Settings → Integrations: the account's persistent Kiro sandboxes, their
 // lifecycle verbs and Open shell. kiro-cli pushes the list (environments_changed), so a verb's effect arrives as the
 // next push and the section only repaints from it. Hidden while kiro-cli reports the list unavailable.
 
@@ -236,13 +236,14 @@ export function renderEnvironments(root: HTMLElement, v: EnvironmentsView): void
   root.hidden = false;
   const list = el("ul", { className: "forge-account-list" }, ...v.sandboxes.map(sandboxRow));
   root.replaceChildren(
+    el("h2", { className: "section-title" }, "Remote environments"),
     el(
-      "section",
-      { className: "forge-kind-section", "aria-label": "Remote environments" },
-      el("div", { className: "forge-kind-header" }, el("h3", { className: "forge-kind-title" }, "Remote environments")),
-      v.sandboxes.length === 0 ? el("p", { className: "forge-account-meta" }, "No sandboxes yet.") : list,
-      createForm(),
+      "p",
+      { className: "section-hint" },
+      "Your Kiro account's persistent sandboxes. Open shell opens one in the Shell panel.",
     ),
+    v.sandboxes.length === 0 ? el("p", { className: "section-hint" }, "No sandboxes yet.") : list,
+    createForm(),
   );
   const waiting = v.sandboxes.find((s) => s.id === waitingToOpen);
   if (waiting?.status === "RUNNING") {

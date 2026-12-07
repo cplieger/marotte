@@ -31,7 +31,7 @@ vi.mock(import("./actions/index.js"), async (importOriginal) => {
   };
 });
 
-import { credentialSummary, ignoredText, mountRow, renderMeta } from "./mcp-ui.js";
+import { credentialSummary, ignoredText, mountRow, refsPhrase, renderMeta } from "./mcp-ui.js";
 import type { KeyPair, RuntimeStatus, Server } from "./mcp-state.js";
 import { SECRET_MASK, clientSecretsAvailable, mcpState } from "./mcp-state.js";
 import type { MCPIdentityProviderStatus, MCPServerStatus } from "./wire/types.gen.js";
@@ -177,6 +177,46 @@ describe("the row's meta line", () => {
       updated_at: 0,
     };
     expect(renderMeta(stdio, status())).toBe("no credentials · npx");
+  });
+});
+
+describe("the unfilled-reference phrase", () => {
+  it("names each reference by its cause", () => {
+    expect(
+      refsPhrase(server({ unresolved_refs: [{ name: "GITHUB_TOKEN", cause: "withheld" }] })),
+    ).toBe("${GITHUB_TOKEN} is withheld from kiro-cli");
+    expect(refsPhrase(server({ unresolved_refs: [{ name: "WORK_DIR", cause: "unset" }] }))).toBe(
+      "${WORK_DIR} is not set",
+    );
+    expect(
+      refsPhrase(server({ unresolved_refs: [{ name: "env:API_KEY", cause: "unsupported" }] })),
+    ).toBe("${env:API_KEY} is not Kiro syntax");
+  });
+
+  it("names two references and counts the rest", () => {
+    const s = server({
+      unresolved_refs: [
+        { name: "A", cause: "unset" },
+        { name: "B", cause: "withheld" },
+        { name: "C", cause: "unset" },
+      ],
+    });
+    expect(refsPhrase(s)).toBe("${A} is not set, ${B} is withheld from kiro-cli, +1 more");
+  });
+
+  it("is empty for a server with none", () => {
+    expect(refsPhrase(server())).toBe("");
+    expect(refsPhrase(server({ unresolved_refs: [] }))).toBe("");
+  });
+
+  it("sits between the state phrase and the credential summary", () => {
+    const s = server({
+      headers: pairs("Authorization"),
+      unresolved_refs: [{ name: "GITHUB_TOKEN", cause: "withheld" }],
+    });
+    expect(renderMeta(s, status({ state: "failed", error: "401" }))).toBe(
+      "Failed to start. 401 · ${GITHUB_TOKEN} is withheld from kiro-cli · 1 header · https://ex/mcp",
+    );
   });
 });
 
