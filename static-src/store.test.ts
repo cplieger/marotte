@@ -1782,6 +1782,21 @@ describe("foldToolCallDelta", () => {
     expect(foldToolCallDelta(toolCall("c1", { input }), delta({ title: "x" })).input).toBe(input);
   });
 
+  it("drops the input cut mark when the frame carries an input, which no read cut", () => {
+    const prev = toolCall("c1", {
+      input: { path: "a" },
+      truncated: { input_bytes: 9, output_bytes: 7 },
+    });
+    const next = foldToolCallDelta(prev, delta({ input: { path: "abc" } }));
+    expect(next.truncated).toEqual({ output_bytes: 7 });
+  });
+
+  it("keeps the input cut mark when the frame carries no input", () => {
+    const truncated = { input_bytes: 9 };
+    const next = foldToolCallDelta(toolCall("c1", { truncated }), delta({ title: "x" }));
+    expect(next.truncated).toBe(truncated);
+  });
+
   it("latches declined one way", () => {
     const next = foldToolCallDelta(toolCall("c1", { declined: true }), delta({ status: "failed" }));
     expect(next.declined).toBe(true);

@@ -78,8 +78,8 @@ function openTurnIn(chatID: string, turnID: string, n = 1): string {
 }
 
 /** A chat holding one SETTLED call (its `tool_result` carries only the call's own status), with a
- *  card MOUNTED against `shown`; a running call's card is never republished. Returns the turn id,
- *  so a case reads as one line of arrange. */
+ *  card MOUNTED against `shown`; a mounted running call is republished only to heal a snapshot-cut
+ *  input. Returns the turn id, so a case reads as one line of arrange. */
 function mountedCall(chatID: string, entry: EntryToolCall, shown: ToolCall): string {
   resetStore(chatID);
   const turn = openTurnIn(chatID, "t1");

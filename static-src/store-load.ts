@@ -828,8 +828,8 @@ async function fetchPage(
       noteTurnActivity(chatID);
     }
     // A card already on screen has one refresh channel, the per-call signal, and the repaint below
-    // writes none — so the page's own tool calls go through that channel. Only the turns the PAGE
-    // landed: a prepended older page mounts its cards fresh.
+    // writes none, so the page's tool calls go through it (`republishWindowToolCalls` owns which).
+    // Only the turns the PAGE landed: a prepended older page mounts its cards fresh.
     republishWindowToolCalls(chatID, page.order);
   }
   // Before the read below, so it sees the server's own count. The header is as old as the page, so

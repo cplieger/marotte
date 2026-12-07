@@ -318,3 +318,94 @@ describe("tool_progress for a call the window does not hold yet", () => {
     expect(mountedOutput() ?? "").not.toContain("late");
   });
 });
+
+describe("a running call's card painted from the boot snapshot", () => {
+  const command = `echo ${"x".repeat(600)}`;
+
+  /** The running create as `boot-snapshot.ts` stores it: top-level input strings cut to 256
+   *  characters, with the cut marked. */
+  function snapshotCall(truncated: { input_bytes: number }): Entry {
+    return entry(
+      3,
+      "tool_call",
+      {
+        id: CALL,
+        title: "shell",
+        kind: "execute",
+        status: "in_progress",
+        input: { command: `${command.slice(0, 256)}…` },
+        truncated,
+      },
+      CALL,
+    );
+  }
+
+  function pageCall(input: unknown, truncated?: { input_bytes: number }): Entry {
+    return entry(
+      3,
+      "tool_call",
+      {
+        id: CALL,
+        title: "shell",
+        kind: "execute",
+        status: "in_progress",
+        input,
+        ...(truncated !== undefined && { truncated }),
+      },
+      CALL,
+    );
+  }
+
+  function mountFromSnapshot(truncated: { input_bytes: number }): void {
+    const call = snapshotCall(truncated);
+    setSessions([session([OPEN, text(1), text(2), call])]);
+    setActive(CHAT);
+    const payload = payloadOf(call, "tool_call");
+    if (payload === undefined) {
+      throw new Error("no tool_call payload");
+    }
+    ensureToolCallSig(CHAT, TURN, CALL, payload);
+  }
+
+  async function landPage(call: Entry): Promise<void> {
+    const page = loadMessages(CHAT);
+    take("page").answer(pageBody([OPEN, text(1), text(2), call]));
+    await page;
+  }
+
+  it("shows the page's whole input and keeps the output folded before the page", async () => {
+    mountFromSnapshot({ input_bytes: command.length + 15 });
+    send("tool_progress", progress("one\n"));
+
+    await landPage(pageCall({ command }));
+
+    const shown = peekToolCallSig(CHAT, TURN, CALL);
+    expect(shown?.input).toEqual({ command });
+    expect(shown?.truncated).toBeUndefined();
+    expect(shown?.output).toBe("one\n");
+  });
+
+  it("shows the page's input when the server had already cut the create", async () => {
+    const stored = { command: command.slice(0, 400) };
+    mountFromSnapshot({ input_bytes: 9000 });
+
+    await landPage(pageCall(stored, { input_bytes: 9000 }));
+
+    const shown = peekToolCallSig(CHAT, TURN, CALL);
+    expect(shown?.input).toEqual(stored);
+    expect(shown?.truncated).toEqual({ input_bytes: 9000 });
+  });
+
+  it("keeps an input a frame revised over the page's create", async () => {
+    mountFromSnapshot({ input_bytes: command.length + 15 });
+    const revised = { command: "echo revised" };
+    send("tool_progress", { ...progress("one\n"), input: revised });
+
+    await landPage(pageCall({ command }));
+
+    const shown = peekToolCallSig(CHAT, TURN, CALL);
+    expect(shown?.input).toEqual(revised);
+    expect(shown?.truncated).toBeUndefined();
+    expect(shown?.output).toBe("one\n");
+  });
+});

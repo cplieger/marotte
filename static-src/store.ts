@@ -1683,7 +1683,7 @@ export function foldToolCallDelta(prev: ToolCall, d: ToolProgressPayload): ToolC
         : (prev.output ?? "") + d.output_delta;
   const diffs =
     d.diffs_appended === undefined ? prev.diffs : [...(prev.diffs ?? []), ...d.diffs_appended];
-  return {
+  const next: ToolCall = {
     ...prev,
     ...(d.title !== undefined && { title: d.title }),
     ...(d.card_title !== undefined && { card_title: d.card_title }),
@@ -1710,10 +1710,21 @@ export function foldToolCallDelta(prev: ToolCall, d: ToolProgressPayload): ToolC
     ...(d.classifier_approved === true && { classifier_approved: true }),
     ...(d.classifier_note !== undefined && { classifier_note: d.classifier_note }),
   };
+  // A frame's input is whole (only a disk or snapshot read cuts one), so its cut mark goes.
+  if (d.input !== undefined && next.truncated?.input_bytes !== undefined) {
+    const { input_bytes: _whole, ...rest } = next.truncated;
+    if (Object.keys(rest).length === 0) {
+      delete next.truncated;
+    } else {
+      next.truncated = rest;
+    }
+  }
+  return next;
 }
 
-/** Publish a FETCHED window's tool calls at the cards already mounted for them. A call the card
- *  is ALREADY showing is skipped, and that guard is load-bearing rather than a saving: the
+/** Publish a FETCHED window's settled tool calls at the cards already mounted for them; a mounted
+ *  running call only gets the page's input when its card shows a snapshot-cut one. A call the
+ *  card is ALREADY showing is skipped, and that guard is load-bearing rather than a saving: the
  *  card's own effect guards on OBJECT IDENTITY (`messages-tools.ts` `mountToolCallCard`), and
  *  this publishes the freshly decoded object, which is never the one the card mounted with. */
 export function republishWindowToolCalls(chatID: string, turnIDs: readonly string[]): void {
@@ -1742,8 +1753,12 @@ export function republishWindowToolCalls(chatID: string, turnIDs: readonly strin
       const result = settled.get(e.id);
       const shown = peekToolCallSig(chatID, turnID, call.id);
       // A running call's fetched value is its create (no read serves a call's live state), so a
-      // shown card already holds it plus every frame folded since; republishing would wipe those.
+      // shown card holds it plus every frame folded since; only a snapshot-cut input is healed.
       if (shown !== undefined && result === undefined) {
+        const healed = healedInput(shown, call);
+        if (healed !== undefined) {
+          republishToolCall(chatID, turnID, healed);
+        }
         continue;
       }
       const next = settledToolCall(call, result);
@@ -1754,6 +1769,23 @@ export function republishWindowToolCalls(chatID: string, turnIDs: readonly strin
     }
     foldHeldProgress(chatID, turnID);
   }
+}
+
+/** `shown` with the page create's input and cut mark, keeping every folded frame; undefined when
+ *  `shown` carries no input cut (a frame's input already replaced it) or already shows the input. */
+function healedInput(shown: ToolCall, call: EntryToolCall): ToolCall | undefined {
+  if (
+    shown.truncated?.input_bytes === undefined ||
+    JSON.stringify(shown.input) === JSON.stringify(call.input)
+  ) {
+    return undefined;
+  }
+  const { truncated: _cut, ...rest } = shown;
+  return {
+    ...rest,
+    input: call.input,
+    ...(call.truncated !== undefined && { truncated: call.truncated }),
+  };
 }
 
 /** A tool call as the card should paint it: the call as created, with its `tool_result`'s
