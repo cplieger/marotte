@@ -8,6 +8,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 
+import { emulateA11yMedia, resetA11yMedia } from "./__test-helpers__/a11y-media.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { restoreDeviceScale, setDeviceScale } from "./__test-helpers__/device-scale.js";
 import { createMarkdownStream, releaseMarkdownIn } from "./markdown.js";
@@ -269,16 +270,14 @@ describe("the streaming caret", () => {
             expect
               .soft(Math.abs(caret.end - glyph.bottom), "bottom on the descender line")
               .toBeLessThanOrEqual(tol);
-            // Blink floors a border width to whole device pixels where it spans at least one
-            // (ConvertBorderWidth, style_builder_converter.cc), so the bar stays crisp under zoom.
-            const width = parseFloat(getComputedStyle(holder, "::after").borderInlineStartWidth);
+            // The capture is at the page's scale, so the device-pixel width is read from the
+            // declared one: 13-messages.css owns its value at each ratio.
+            const devicePx =
+              parseFloat(getComputedStyle(holder, "::after").paddingInlineStart) *
+              window.devicePixelRatio;
+            expect.soft(devicePx, "at least one device pixel wide").toBeGreaterThanOrEqual(1);
             expect
-              .soft(
-                Math.abs(
-                  width * window.devicePixelRatio - Math.round(width * window.devicePixelRatio),
-                ),
-                "a width of whole device pixels",
-              )
+              .soft(Math.abs(devicePx - Math.round(devicePx)), "a width of whole device pixels")
               .toBeLessThanOrEqual(0.01);
 
             const withCaret = host.getBoundingClientRect().height;
@@ -293,4 +292,32 @@ describe("the streaming caret", () => {
       }
     }
   }
+});
+
+describe("the streaming caret under forced colors", () => {
+  afterEach(async () => {
+    await resetA11yMedia();
+  });
+
+  it("paints in the text's system colour, not the forced Canvas", async () => {
+    await emulateA11yMedia({ forcedColors: "active" });
+    host = document.createElement("div");
+    host.className = "message assistant streaming";
+    document.body.append(host);
+    createMarkdownStream(host, { flushIntervalMs: 0 }).write(CONTEXTS[0].md);
+    const holder = host.querySelector("[data-vk-caret]");
+    expect(holder, "the premise: the stream marked its insertion point").not.toBeNull();
+    if (holder === null) {
+      return;
+    }
+    const canvas = document.createElement("div");
+    canvas.style.backgroundColor = "Canvas";
+    document.body.append(canvas);
+    const canvasColor = getComputedStyle(canvas).backgroundColor;
+    canvas.remove();
+
+    const paint = getComputedStyle(holder, "::after").backgroundColor;
+    expect(paint).toBe(getComputedStyle(holder).color);
+    expect(paint).not.toBe(canvasColor);
+  });
 });
