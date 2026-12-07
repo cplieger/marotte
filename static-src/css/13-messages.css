@@ -326,20 +326,21 @@
      * attribute yet. Gated on .streaming, so a stale attribute costs nothing. */
     &.streaming:empty::after,
     &.streaming [data-vk-caret]::after {
-      /* Sized to the text's cap band, cap line to baseline, so it reads as level with the
-       * glyphs in any font: an empty inline-block's baseline is its bottom edge. A box of
-       * the font's ascender-to-descender area hangs below text with no descenders.
-       * 0.62em is web-terminal-glyphs' cell advance (cell.json companion 1240/2000 em):
-       * one terminal cell, not a `▌` glyph whose advance came from whatever face
-       * `system-ui` resolved to. */
+      /* A terminal bar cursor. An empty inline box paints its background over its
+       * padding and its font's content area, ascender to descender, so the bar spans
+       * that band in whatever text it follows and adds no height to the line box. Not
+       * a border: that is a coloured leading edge (notice-edge-css.test.ts). */
       content: "";
-      display: inline-block;
-      inline-size: 0.62em;
-      block-size: 1cap;
-      vertical-align: baseline;
       margin-inline-start: 0.125rem;
+      padding-inline-start: 2px;
       background: var(--c-accent);
       animation: vk-stream-caret 1.1s steps(2, jump-none) infinite;
+
+      /* At 1.25 (125% zoom) 2px is 2.5 device pixels, painted with a half-covered
+       * column. 1.6px is two whole ones. */
+      @media (resolution: 1.25dppx) {
+        padding-inline-start: 1.6px;
+      }
     }
 
     /* Per-chunk fade-in: markdown.ts wraps each text emission outside code in
