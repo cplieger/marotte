@@ -14,6 +14,14 @@ import (
 
 const testSSMToken = "tok-ssm-0001"
 
+// stubSSMPlugin makes bin the plugin the route resolves; ok false stands for an image without it.
+func stubSSMPlugin(t *testing.T, bin string, ok bool) {
+	t.Helper()
+	prev := resolveSSMPlugin
+	resolveSSMPlugin = func() (string, bool) { return bin, ok }
+	t.Cleanup(func() { resolveSSMPlugin = prev })
+}
+
 func readySSH(stream string) json.RawMessage {
 	return json.RawMessage(`{"outcome":"ready","ssmSessionId":"sess-1","streamUrl":"` + stream + `","tokenValue":"` + testSSMToken + `"}`)
 }
@@ -23,11 +31,11 @@ func readySSH(stream string) json.RawMessage {
 func TestStartShell_ReadyBuildsPluginArgv(t *testing.T) {
 	t.Parallel()
 	stream := "wss://ssmmessages.eu-west-1.amazonaws.com/v1/data-channel/sess-1?role=publish_subscribe"
-	argv, env, err := ssmPluginCommand("env-1", &ssmSession{SessionID: "sess-1", StreamURL: stream, TokenValue: testSSMToken})
+	argv, env, err := ssmPluginCommand("/usr/bin/session-manager-plugin", "env-1", &ssmSession{SessionID: "sess-1", StreamURL: stream, TokenValue: testSSMToken})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{ssmPluginBinary, "AWS_SSM_START_SESSION_RESPONSE", "eu-west-1", "StartSession", "", `{"Target":"env-1"}`, "https://ssm.eu-west-1.amazonaws.com"}
+	want := []string{"/usr/bin/session-manager-plugin", "AWS_SSM_START_SESSION_RESPONSE", "eu-west-1", "StartSession", "", `{"Target":"env-1"}`, "https://ssm.eu-west-1.amazonaws.com"}
 	if !slices.Equal(argv, want) {
 		t.Errorf("argv = %q, want %q", argv, want)
 	}
@@ -42,7 +50,7 @@ func TestStartShell_ReadyBuildsPluginArgv(t *testing.T) {
 		t.Errorf("response = %v, want the session id, stream URL and token", resp)
 	}
 	for _, bad := range []string{"wss://evil.example/v1", "https://ssmmessages.eu-west-1.amazonaws.com/v1", "wss://ssmmessages.eu-west-1.amazonaws.com.evil.example/v1"} {
-		if _, _, err := ssmPluginCommand("env-1", &ssmSession{SessionID: "s", StreamURL: bad, TokenValue: "t"}); err == nil {
+		if _, _, err := ssmPluginCommand("/usr/bin/session-manager-plugin", "env-1", &ssmSession{SessionID: "s", StreamURL: bad, TokenValue: "t"}); err == nil {
 			t.Errorf("ssmPluginCommand(%q) took a stream URL that is not an SSM data channel", bad)
 		}
 	}
@@ -51,9 +59,7 @@ func TestStartShell_ReadyBuildsPluginArgv(t *testing.T) {
 // The session credential reaches no log line and no frame, the shell's own start included.
 func TestStartShell_TokenNeverLogged(t *testing.T) {
 	logs := captureLogs(t)
-	prev := ssmPluginBinary
-	ssmPluginBinary = "true"
-	t.Cleanup(func() { ssmPluginBinary = prev })
+	stubSSMPlugin(t, "true", true)
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroEnvironmentStartSSH, readySSH("wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/sess-1"))
@@ -84,7 +90,7 @@ func TestStartShell_TokenNeverLogged(t *testing.T) {
 
 // A sandbox that is not running yet answers 409 with KAS's text and opens no target.
 func TestStartShell_NotReadyIs409(t *testing.T) {
-	t.Parallel()
+	stubSSMPlugin(t, "true", true)
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroEnvironmentStartSSH, json.RawMessage(`{"outcome":"environmentNotReady","message":"The sandbox is starting."}`))
@@ -92,6 +98,27 @@ func TestStartShell_NotReadyIs409(t *testing.T) {
 	rec := environmentRequest(t, h, http.MethodPost, "/api/environments/env-1/shell", "")
 	if rec.Code != http.StatusConflict || errorOf(t, rec) != "The sandbox is starting." {
 		t.Errorf("open shell = %d %s, want 409 with KAS's message", rec.Code, rec.Body.String())
+	}
+	h.shellMgr.mu.Lock()
+	defer h.shellMgr.mu.Unlock()
+	if len(h.shellMgr.remotes) != 0 {
+		t.Errorf("remotes = %v, want none", h.shellMgr.remotes)
+	}
+}
+
+// An image without the plugin answers 502 before asking KAS for a session, and never falls back to PATH.
+func TestStartShell_MissingPluginIs502(t *testing.T) {
+	stubSSMPlugin(t, "", false)
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.setCallResult(methodKiroEnvironmentStartSSH, readySSH("wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/sess-1"))
+
+	rec := environmentRequest(t, h, http.MethodPost, "/api/environments/env-1/shell", "")
+	if rec.Code != http.StatusBadGateway || errorOf(t, rec) != "The Session Manager plugin is not installed." {
+		t.Errorf("open shell = %d %s, want 502 naming the missing plugin", rec.Code, rec.Body.String())
+	}
+	if n := br.callCount(methodKiroEnvironmentStartSSH); n != 0 {
+		t.Errorf("start_ssh_session calls = %d, want 0", n)
 	}
 	h.shellMgr.mu.Lock()
 	defer h.shellMgr.mu.Unlock()

@@ -219,14 +219,12 @@ type EffectiveSettings struct {
 	NotifyRunOutcome     bool `json:"notify_run_outcome"`
 	NotifySignIn         bool `json:"notify_sign_in"`
 	NotifyBotRule        bool `json:"notify_bot_rule"`
-	// SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an
-	// unattended run's permission ask at its deadline and BotAutoApprove an automatic
-	// Bot turn's, both fail-closed by decision. DebugLogs raises the log level. All
-	// four default off.
-	// SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled, BackgroundJobs, ChatMessaging and
-	// ChatAwareness default off, matching kiro-cli. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
-	// BackgroundJobsAutoMove defaults on, as kiro-cli's does. DefaultV2Enabled defaults off, which leaves Default v2 to
-	// Kiro's own rollout.
+	// SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an unattended run's permission ask at
+	// its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
+	// level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
+	// BackgroundJobs, ChatMessaging, ChatAwareness and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled off
+	// leaves Default v2 to Kiro's rollout); BackgroundJobsAutoMove defaults on, as kiro-cli's does. WorkflowsEnabled
+	// defaults ON (user's choice, where the TUI's default is off).
 	SpecPlanningAskFirst   bool `json:"spec_planning_ask_first"`
 	SteeringReminders      bool `json:"steering_reminders_enabled"`
 	CodeAnalysis           bool `json:"code_analysis_enabled"`

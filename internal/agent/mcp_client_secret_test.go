@@ -50,8 +50,8 @@ func TestClientSecret_PutSendsURLAndClientIDToTheEngine(t *testing.T) {
 		t.Fatalf("PUT = %d, want 204; body %s", rec.Code, rec.Body.String())
 	}
 	p := lane.paramsFor(methodKiroMCPSetClientSecret)
-	if p["url"] != "https://mcp.linear.example/mcp" || p["clientId"] != "marotte-client" || p["clientSecret"] != testClientSecret {
-		t.Errorf("setClientSecret params = %v, want the stored url and client id with the trimmed secret", p)
+	if p["url"] != "https://mcp.linear.example/mcp" || p["clientId"] != "marotte-client" || p["clientSecret"] != " "+testClientSecret+" " {
+		t.Errorf("setClientSecret params = %v, want the stored url and client id with the secret as sent", p)
 	}
 	if _, ok := p["serverName"]; ok {
 		t.Errorf("setClientSecret params = %v, want no serverName: a server no session runs yet must still take it", p)

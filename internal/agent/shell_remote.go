@@ -14,11 +14,12 @@ import (
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/systembin"
 	"github.com/cplieger/web-terminal-engine/v6/terminal"
 )
 
-// ssmPluginBinary is the plugin's name on PATH; a test points it at a stand-in.
-var ssmPluginBinary = "session-manager-plugin"
+// resolveSSMPlugin is the image's /usr/bin plugin, never a tools-engine copy an agent can replace; a test swaps it.
+var resolveSSMPlugin = func() (string, bool) { return systembin.Resolve("session-manager-plugin") }
 
 // ssmResponseEnv carries the session credential to the plugin, which reads the variable its first argument names
 // when that name starts with this prefix and then unsets it (session-manager-plugin session.go,
@@ -36,7 +37,7 @@ type ssmSession struct {
 
 // ssmPluginCommand is the plugin's argv and env for one session, in the AWS CLI's order: response, region,
 // operation, profile, the StartSession parameters (the plugin requires their Target) and the SSM endpoint.
-func ssmPluginCommand(target string, s *ssmSession) (argv, env []string, err error) {
+func ssmPluginCommand(bin, target string, s *ssmSession) (argv, env []string, err error) {
 	u, err := url.Parse(s.StreamURL)
 	if err != nil || u.Scheme != "wss" {
 		return nil, nil, errors.New("the stream URL is not an SSM data channel")
@@ -55,7 +56,7 @@ func ssmPluginCommand(target string, s *ssmSession) (argv, env []string, err err
 		return nil, nil, err
 	}
 	endpoint := "https://ssm." + region + ".amazonaws.com" + m[3]
-	return []string{ssmPluginBinary, ssmResponseEnv, region, "StartSession", "", string(params), endpoint},
+	return []string{bin, ssmResponseEnv, region, "StartSession", "", string(params), endpoint},
 		[]string{ssmResponseEnv + "=" + string(response)}, nil
 }
 
@@ -65,6 +66,11 @@ func ssmPluginCommand(target string, s *ssmSession) (argv, env []string, err err
 func (rt *Runtime) handleEnvironmentShell(w http.ResponseWriter, r *http.Request) {
 	id, ok := environmentID(w, r)
 	if !ok {
+		return
+	}
+	bin, ok := resolveSSMPlugin()
+	if !ok {
+		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("The Session Manager plugin is not installed."))
 		return
 	}
 	raw, err := rt.environmentCall(r.Context(), methodKiroEnvironmentStartSSH, map[string]any{keyExecutionEnvironmentID: id})
@@ -85,7 +91,7 @@ func (rt *Runtime) handleEnvironmentShell(w http.ResponseWriter, r *http.Request
 		httpserver.WriteJSONStatus(w, environmentOutcomeStatus(res.Outcome), httpreply.ErrorJSON(res.Message))
 		return
 	}
-	argv, env, err := ssmPluginCommand(id, &res.ssmSession)
+	argv, env, err := ssmPluginCommand(bin, id, &res.ssmSession)
 	if err != nil {
 		slog.Warn("sandbox shell: unusable SSM session", "error", err)
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("Kiro sent a shell session marotte cannot open."))

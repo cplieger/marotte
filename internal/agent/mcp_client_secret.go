@@ -95,7 +95,7 @@ func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Reques
 	}
 	if r.Method == http.MethodDelete {
 		body.Secret = ""
-	} else if body.Secret = strings.TrimSpace(body.Secret); body.Secret == "" {
+	} else if strings.TrimSpace(body.Secret) == "" {
 		httpreply.BadRequest(w, "secret required")
 		return
 	}

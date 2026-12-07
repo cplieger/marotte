@@ -114,6 +114,22 @@ describe("the MCP App frame", () => {
     expect(frame.style.height).toBe("5000px");
   });
 
+  it("drops the bridge once the frame loads a second document", async () => {
+    const { frame } = mountCard(
+      viewDoc(`send({ method: "ui/notifications/size-changed", params: { height: 40 } });`),
+    );
+    await vi.waitFor(() => expect(frame.style.height).toBe("40px"));
+    const reloaded = new Promise((resolve) =>
+      frame.addEventListener("load", resolve, { once: true }),
+    );
+    frame.srcdoc = viewDoc(
+      `setTimeout(() => send({ method: "ui/notifications/size-changed", params: { height: 90 } }), 50);`,
+    );
+    await reloaded;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(frame.style.height).toBe("40px");
+  });
+
   it("drops a view that never reports a size for one muted line, keeping the card", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     const { card, frame } = mountCard(viewDoc(""));

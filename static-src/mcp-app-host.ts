@@ -132,6 +132,14 @@ export function syncMcpApp(card: HTMLElement, view: McpAppView | null): void {
     },
     { once: true },
   );
+  // A second load is a document the view navigated to, so it loses the view's bridge.
+  let loads = 0;
+  frame.addEventListener("load", () => {
+    loads += 1;
+    if (loads > 1) {
+      bridges.delete(frame);
+    }
+  });
 
   bridges.set(frame, (method, id, params) => {
     switch (method) {

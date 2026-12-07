@@ -396,7 +396,7 @@ func fillRemote(sv *Server, spec *pasteServer, where string, oauthScope noteScop
 		sv.OAuthRedirectURI = strings.TrimSpace(spec.OAuth.RedirectURI)
 		sv.OAuthMode = oauthMode(spec.OAuth.Mode)
 		scopes = nestedScopes(spec, oauthScope, req)
-		noteOrKeepClientSecret(sv, strings.TrimSpace(spec.OAuth.ClientSecret), oauthScope, req)
+		noteOrKeepClientSecret(sv, spec.OAuth.ClientSecret, oauthScope, req)
 	}
 	sv.OAuthScopes = trimmedScopes(scopes)
 	return nil
@@ -406,7 +406,7 @@ func fillRemote(sv *Server, spec *pasteServer, where string, oauthScope noteScop
 // under the server's url and client ID.
 func noteOrKeepClientSecret(sv *Server, secret string, oauthScope noteScope, req *importRequest) {
 	switch {
-	case secret == "":
+	case strings.TrimSpace(secret) == "":
 	case sv.OAuthClientID == "":
 		req.note(oauthScope, "clientSecret", `Not stored: a client secret needs the "clientId" it belongs to.`)
 	default:

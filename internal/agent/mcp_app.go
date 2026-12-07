@@ -171,6 +171,7 @@ func mcpAppView(res *mcpAppResource) ([]byte, mcpAppCSP, bool) {
 
 // mcpAppPolicy is the view's CSP: the sandbox keeps its origin opaque, so it reaches none of marotte's cookies,
 // storage or API, and each list holds only what the server declared, with the extension's defaults otherwise.
+// connect-src bounds script connections only: a navigation of the frame or an open-link request reaches any host.
 func mcpAppPolicy(csp *mcpAppCSP) string {
 	res := strings.Join(mcpAppSources(csp.ResourceDomains), " ")
 	declared := func(srcs []string, fallback string) string {

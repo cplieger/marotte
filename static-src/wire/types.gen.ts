@@ -1292,14 +1292,12 @@ export interface EffectiveSettings {
   notify_sign_in: boolean;
   notify_bot_rule: boolean;
   /**
-   * SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an
-   * unattended run's permission ask at its deadline and BotAutoApprove an automatic
-   * Bot turn's, both fail-closed by decision. DebugLogs raises the log level. All
-   * four default off.
-   * SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled, BackgroundJobs, ChatMessaging and
-   * ChatAwareness default off, matching kiro-cli. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
-   * BackgroundJobsAutoMove defaults on, as kiro-cli's does. DefaultV2Enabled defaults off, which leaves Default v2 to
-   * Kiro's own rollout.
+   * SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an unattended run's permission ask at
+   * its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
+   * level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
+   * BackgroundJobs, ChatMessaging, ChatAwareness and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled off
+   * leaves Default v2 to Kiro's rollout); BackgroundJobsAutoMove defaults on, as kiro-cli's does. WorkflowsEnabled
+   * defaults ON (user's choice, where the TUI's default is off).
    */
   spec_planning_ask_first: boolean;
   steering_reminders_enabled: boolean;

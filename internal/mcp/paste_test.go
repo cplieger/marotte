@@ -519,7 +519,7 @@ func TestImport_ClientSecretIsHandedToTheEngine(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body %s", rec.Code, rec.Body.String())
 	}
-	want := []fakeSecretCall{{client: OAuthClient{URL: "https://mcp.slack.com/mcp", ClientID: "cid-1"}, secret: "csecret-1"}}
+	want := []fakeSecretCall{{client: OAuthClient{URL: "https://mcp.slack.com/mcp", ClientID: "cid-1"}, secret: " csecret-1 "}}
 	if !slices.Equal(setter.calls, want) {
 		t.Errorf("hand-offs = %+v, want %+v", setter.calls, want)
 	}
