@@ -453,6 +453,12 @@ describe("update() removing the focused item", () => {
     list.update(without("ev:pr"));
     expect(document.activeElement).toBe(handle(next));
   });
+
+  it("with every old root item replaced, focuses the first new handle", () => {
+    handle("ev:pr").focus();
+    list.update(group("and:root", [row("st:new1"), row("st:new2")]));
+    expect(document.activeElement).toBe(handle("st:new1"));
+  });
 });
 
 describe("cancelling a drag", () => {

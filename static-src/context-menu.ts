@@ -29,7 +29,8 @@ const MENU_EDGE_PX = 8;
 let dismissOpen: (() => void) | null = null;
 
 /** Show a menu at a viewport point, closing any menu already open; dismisses on outside click, Escape,
- *  a key moving focus outside it (WAI-ARIA menu pattern) or a viewport resize. Returns a dismiss function.
+ *  a key moving focus outside it (WAI-ARIA menu pattern) or a viewport resize that shrinks it or changes
+ *  its width or scale. Returns a dismiss function.
  *  `returnFocus`, the element the menu acts on, carries `data-menu-open` while the menu shows and takes
  *  focus back when the menu closes with focus inside it (Escape, an item). `label` names the menu. */
 export function showContextMenu(
@@ -51,7 +52,6 @@ export function showContextMenu(
   const vpBottom = vpTop + (vp?.height ?? window.innerHeight);
   const y = Math.min(Math.max(position.y, vpTop + MENU_EDGE_PX), vpBottom - MENU_EDGE_PX);
 
-  let onResize = (): void => undefined;
   // Created before the item handlers so they can close it.
   const pop = createPopover(pointAnchor(position.x, y), menu, {
     placement: "bottom",
@@ -112,11 +112,14 @@ export function showContextMenu(
     }
   });
   dismissOpen = dismiss;
-  // Its bounds are the viewport's at opening, so a rotation or a zoom closes it. An on-screen
-  // keyboard changes only the height, and the menu's own focus can hide one.
-  const opened = { width: vp?.width, scale: vp?.scale };
-  onResize = (): void => {
-    if (vp?.width !== opened.width || vp?.scale !== opened.scale) {
+  // Its bounds are the viewport's at opening, so a rotation, a zoom or a shorter viewport closes it.
+  // An on-screen keyboard the menu's own focus hides only makes the viewport taller.
+  const opened = { width: vp?.width, height: vp?.height ?? 0, scale: vp?.scale };
+  const onResize = (): void => {
+    if (
+      vp !== null &&
+      (vp.width !== opened.width || vp.scale !== opened.scale || vp.height < opened.height)
+    ) {
       dismiss();
     }
   };

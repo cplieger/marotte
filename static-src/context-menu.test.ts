@@ -183,6 +183,7 @@ describe("a menu on a viewport that changes", () => {
   it.each([
     ["rotated", { width: 300 }],
     ["zoomed", { scale: 2 }],
+    ["made shorter", { height: 200 }],
   ])("closes when the viewport is %s, and gives focus back", (_how, change) => {
     const owner = openWithOwner();
     resizeTo(change);
@@ -191,9 +192,9 @@ describe("a menu on a viewport that changes", () => {
     owner.remove();
   });
 
-  it("stays open when only the viewport's height changes, as an on-screen keyboard does", () => {
+  it("stays open when the viewport only grows taller, as when an on-screen keyboard hides", () => {
     const owner = openWithOwner();
-    resizeTo({ height: 200 });
+    resizeTo({ height: (window.visualViewport?.height ?? 0) + 300 });
     expect(items()).toHaveLength(1);
     expect(document.activeElement).toBe(items()[0]);
     owner.remove();

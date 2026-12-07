@@ -406,7 +406,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
 
   /** Focus for `id`, gone from the tree since `old`: the previous item's handle, else the first
    *  control of its group's end, else the group's handle, its parent's in turn when it went too.
-   *  The root has no handle, so there it is the next item's. */
+   *  The root has no handle, so there it is the next item's, else the first handle the new tree drew. */
   const focusNear = (old: Tree, id: string): void => {
     const p = parentOf(old, id);
     if (p === null) {
@@ -429,7 +429,10 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     if (control instanceof HTMLElement) {
       control.focus(focusOptions(control));
     } else if (g === root) {
-      p.children.slice(at + 1).some((c) => focusHandle(c.id));
+      if (!p.children.slice(at + 1).some((c) => focusHandle(c.id))) {
+        const first = root.querySelector<HTMLElement>(".uip-sortable-handle");
+        first?.focus(focusOptions(first));
+      }
     } else if (!focusHandle(p.id)) {
       focusNear(old, p.id);
     }
