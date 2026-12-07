@@ -33,7 +33,7 @@ RUN set -e; \
     esac; \
     name="ripgrep-${RIPGREP_VERSION}-${rg_target}"; \
     url="https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/${name}.tar.gz"; \
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 -fsSL \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
       -o /tmp/rg.tar.gz "$url"; \
     printf '%s  /tmp/rg.tar.gz\n' "$rg_sha" | sha256sum -c -; \
     tar -xzf /tmp/rg.tar.gz -C /tmp; \
@@ -57,8 +57,9 @@ COPY --from=ripgrep /out/usr/bin/rg /usr/bin/rg
 # renovate: datasource=golang-version depName=golang
 ARG GO_VERSION=1.27.4
 RUN ARCH=$(dpkg --print-architecture) && \
-    curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" \
-    | tar -C /usr/local -xz
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+      -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" && \
+    tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
 ENV PATH="/usr/local/go/bin:${PATH}"
 
 # tsc is TypeScript 7's native compiler, shipped per platform as
@@ -68,9 +69,9 @@ ARG TS_VERSION=7.0.2
 # dpkg says amd64/arm64, the npm package says x64/arm64; a hardcoded x64
 # fails the native arm64 build with "Exec format error".
 RUN TS_ARCH=$([ "$(dpkg --print-architecture)" = "arm64" ] && echo "arm64" || echo "x64") && \
-    curl -fsSL \
-    "https://registry.npmjs.org/@typescript/typescript-linux-${TS_ARCH}/-/typescript-linux-${TS_ARCH}-${TS_VERSION}.tgz" \
-    | tar -xz -C /tmp
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL -o /tmp/tsc.tgz \
+      "https://registry.npmjs.org/@typescript/typescript-linux-${TS_ARCH}/-/typescript-linux-${TS_ARCH}-${TS_VERSION}.tgz" && \
+    tar -xzf /tmp/tsc.tgz -C /tmp && rm /tmp/tsc.tgz
 
 WORKDIR /build
 COPY go.mod go.sum ./
@@ -89,7 +90,7 @@ ARG TOOL_CATALOG_URL=https://github.com/cplieger/tool-catalog/releases/latest/do
 # `go tool`, not `go run <pkg>@<version>`: the latter resolves outside the
 # module and can fall through to GOPROXY=direct, which needs git this stage lacks.
 # GOPROXY=off keeps the step offline.
-RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 -fsSL -o /tmp/tool-catalog.json "${TOOL_CATALOG_URL}" && \
+RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL -o /tmp/tool-catalog.json "${TOOL_CATALOG_URL}" && \
     GOFLAGS=-mod=readonly GOPROXY=off go tool toolcatalog \
       verify -catalog /tmp/tool-catalog.json -require required-tools.txt \
       -overlay bundled-tools.json
@@ -99,44 +100,44 @@ RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=@cplieger/reactive
 ARG CPLIEGER_REACTIVE_VERSION=2.5.0-dev.4
-RUN mkdir -p static-src/node_modules/@cplieger/reactive && \
-    curl -fsSL "https://registry.npmjs.org/@cplieger/reactive/-/reactive-${CPLIEGER_REACTIVE_VERSION}.tgz" \
-      | tar -xz -C static-src/node_modules/@cplieger/reactive --strip-components=1
+RUN sh scripts/fetch-npm-tarball.sh \
+      "https://registry.npmjs.org/@cplieger/reactive/-/reactive-${CPLIEGER_REACTIVE_VERSION}.tgz" \
+      static-src/node_modules/@cplieger/reactive
 
 # Only ./markdown, ./highlight and css/system.css are used; cmd/bundle copies the
 # fonts and icons the stylesheet names, with their notices, into static/vendor/ui/.
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=@cplieger/ui
 ARG CPLIEGER_UI_VERSION=1.3.0-dev.70
-RUN mkdir -p static-src/node_modules/@cplieger/ui && \
-    curl -fsSL "https://registry.npmjs.org/@cplieger/ui/-/ui-${CPLIEGER_UI_VERSION}.tgz" \
-      | tar -xz -C static-src/node_modules/@cplieger/ui --strip-components=1
+RUN sh scripts/fetch-npm-tarball.sh \
+      "https://registry.npmjs.org/@cplieger/ui/-/ui-${CPLIEGER_UI_VERSION}.tgz" \
+      static-src/node_modules/@cplieger/ui
 
 # renovate: datasource=npm depName=@cplieger/web-terminal-engine
 ARG CPLIEGER_WEB_TERMINAL_ENGINE_VERSION=6.6.0-dev.19
-RUN mkdir -p static-src/node_modules/@cplieger/web-terminal-engine && \
-    curl -fsSL "https://registry.npmjs.org/@cplieger/web-terminal-engine/-/web-terminal-engine-${CPLIEGER_WEB_TERMINAL_ENGINE_VERSION}.tgz" \
-      | tar -xz -C static-src/node_modules/@cplieger/web-terminal-engine --strip-components=1
+RUN sh scripts/fetch-npm-tarball.sh \
+      "https://registry.npmjs.org/@cplieger/web-terminal-engine/-/web-terminal-engine-${CPLIEGER_WEB_TERMINAL_ENGINE_VERSION}.tgz" \
+      static-src/node_modules/@cplieger/web-terminal-engine
 
 # renovate: datasource=npm depName=@cplieger/web-terminal-ui
 ARG CPLIEGER_WEB_TERMINAL_UI_VERSION=9.1.0-dev.6
-RUN mkdir -p static-src/node_modules/@cplieger/web-terminal-ui && \
-    curl -fsSL "https://registry.npmjs.org/@cplieger/web-terminal-ui/-/web-terminal-ui-${CPLIEGER_WEB_TERMINAL_UI_VERSION}.tgz" \
-      | tar -xz -C static-src/node_modules/@cplieger/web-terminal-ui --strip-components=1
+RUN sh scripts/fetch-npm-tarball.sh \
+      "https://registry.npmjs.org/@cplieger/web-terminal-ui/-/web-terminal-ui-${CPLIEGER_WEB_TERMINAL_UI_VERSION}.tgz" \
+      static-src/node_modules/@cplieger/web-terminal-ui
 
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=@cplieger/keyenc
 ARG CPLIEGER_KEYENC_VERSION=1.3.0
-RUN mkdir -p static-src/node_modules/@cplieger/keyenc && \
-    curl -fsSL "https://registry.npmjs.org/@cplieger/keyenc/-/keyenc-${CPLIEGER_KEYENC_VERSION}.tgz" \
-      | tar -xz -C static-src/node_modules/@cplieger/keyenc --strip-components=1
+RUN sh scripts/fetch-npm-tarball.sh \
+      "https://registry.npmjs.org/@cplieger/keyenc/-/keyenc-${CPLIEGER_KEYENC_VERSION}.tgz" \
+      static-src/node_modules/@cplieger/keyenc
 
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=@cplieger/sse
 ARG CPLIEGER_SSE_VERSION=2.3.0-dev.9
-RUN mkdir -p static-src/node_modules/@cplieger/sse && \
-    curl -fsSL "https://registry.npmjs.org/@cplieger/sse/-/sse-${CPLIEGER_SSE_VERSION}.tgz" \
-      | tar -xz -C static-src/node_modules/@cplieger/sse --strip-components=1
+RUN sh scripts/fetch-npm-tarball.sh \
+      "https://registry.npmjs.org/@cplieger/sse/-/sse-${CPLIEGER_SSE_VERSION}.tgz" \
+      static-src/node_modules/@cplieger/sse
 
 # pele draws the chat's Mermaid diagrams; it publishes built JS, which cmd/bundle
 # splits into chunks the page fetches on its first diagram. MIT: its licence
@@ -144,9 +145,10 @@ RUN mkdir -p static-src/node_modules/@cplieger/sse && \
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=pele
 ARG PELE_VERSION=1.13.0
-RUN mkdir -p static-src/node_modules/pele static/vendor/pele && \
-    curl -fsSL "https://registry.npmjs.org/pele/-/pele-${PELE_VERSION}.tgz" \
-      | tar -xz -C static-src/node_modules/pele --strip-components=1 && \
+RUN mkdir -p static/vendor/pele && \
+    sh scripts/fetch-npm-tarball.sh \
+      "https://registry.npmjs.org/pele/-/pele-${PELE_VERSION}.tgz" \
+      static-src/node_modules/pele && \
     cp static-src/node_modules/pele/LICENSE static/vendor/pele/LICENSE
 
 # Every font URL is tag-pinned: releases/latest/download is mutable, so a sha
@@ -191,12 +193,12 @@ RUN set -e; mkdir -p static/vendor/fonts; \
         BoldItalic) face_sha="$MONASPACE_BOLDITALIC_SHA256" ;; \
         *) echo "ERROR font-sha-missing: no sha256 ARG for Monaspace face $face" >&2; exit 1 ;; \
       esac; \
-      curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 -fsSL \
+      curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
         -o "static/vendor/fonts/MonaspaceNeonNF-${face}.woff2" \
         "https://raw.githubusercontent.com/githubnext/monaspace/${MONASPACE_VERSION}/fonts/Web%20Fonts/NerdFonts%20Web%20Fonts/Monaspace%20Neon/MonaspaceNeonNF-${face}.woff2"; \
       printf '%s  static/vendor/fonts/MonaspaceNeonNF-%s.woff2\n' "$face_sha" "$face" | sha256sum -c -; \
     done; \
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 -fsSL \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
       -o static/vendor/fonts/MonaspaceNeonNF-LICENSE \
       "https://raw.githubusercontent.com/githubnext/monaspace/${MONASPACE_VERSION}/LICENSE"; \
     printf '%s  static/vendor/fonts/MonaspaceNeonNF-LICENSE\n' "$MONASPACE_LICENSE_SHA256" | sha256sum -c -; \
@@ -207,7 +209,7 @@ RUN set -e; mkdir -p static/vendor/fonts; \
         NOTICE) asset_sha="$WEB_TERMINAL_GLYPHS_NOTICE_SHA256"; dest=WebTerminalGlyphs-NOTICE ;; \
         *) echo "ERROR font-sha-missing: no sha256 ARG for glyph asset $asset" >&2; exit 1 ;; \
       esac; \
-      curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 -fsSL \
+      curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
         -o "static/vendor/fonts/${dest}" \
         "https://github.com/cplieger/web-terminal-glyphs/releases/download/${WEB_TERMINAL_GLYPHS_VERSION}/${asset}"; \
       printf '%s  static/vendor/fonts/%s\n' "$asset_sha" "$dest" | sha256sum -c -; \

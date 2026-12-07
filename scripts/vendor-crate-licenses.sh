@@ -47,7 +47,7 @@ stage="$work/out"
 mkdir -p "$stage"
 
 fetch() {
-  curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 10 --max-time 120 --retry 3 --retry-delay 5 -o "$1" "$2"
+  curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 10 --max-time 120 --retry 3 --retry-delay 5 --retry-all-errors -o "$1" "$2"
 }
 
 # copy_text SRC DEST_DIR: SRC into DEST_DIR with LF line ends, so the committed tree is the same
