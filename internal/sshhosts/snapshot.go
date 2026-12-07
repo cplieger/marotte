@@ -101,7 +101,7 @@ func (e *unreadableFileError) Error() string {
 func (*unreadableFileError) Unwrap() error { return errConfigUnreadable }
 
 // snapFile is one file of the closure as read. Target is the regular file a symlinked Path resolved to, empty when
-// Path is the file itself; Overlay marks the proposed bytes of a Save, which are not on disk yet.
+// Path is the file itself; a Save's proposed bytes carry no Dev or Ino.
 type snapFile struct {
 	Path    string
 	Target  string
