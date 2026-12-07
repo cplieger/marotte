@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/go/masked"
 )
 
 // refusalLeg is one forge refusing a signed-in account's identity read.
@@ -56,7 +57,7 @@ func refusalSurvives(t *testing.T, leg *refusalLeg) {
 	host := viewFor(t, h.m, id).Host
 	leg.refuse(stub)
 	if leg.name == "a bare 401" {
-		core, err := verifier(h.m, &connectionSpec{ID: id, Kind: leg.kind, Host: host}, "pat-secret")
+		core, err := verifier(h.m, &connectionSpec{ID: id, Kind: leg.kind, Host: host}, masked.NewSecret("pat-secret"))
 		if err != nil {
 			t.Fatal(err)
 		}

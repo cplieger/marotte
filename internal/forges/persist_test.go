@@ -226,7 +226,7 @@ func TestManager_SignOutThenSignInOnOneIDEndsSignedIn(t *testing.T) {
 		t.Errorf("store calls = %q, want %q: the sign-in saves only after both of the sign-out's deletes", got, want)
 	}
 	cred, ok, err := openTestStore(t, m.configDir).Load(k0)
-	if err != nil || !ok || cred.Token != "token-b" {
+	if err != nil || !ok || cred.Token.Reveal() != "token-b" {
 		t.Errorf("credential after the sign-out then the sign-in = %+v (%v, %v), want token-b", cred, ok, err)
 	}
 	if _, ok := m.view(spec.ID); !ok {

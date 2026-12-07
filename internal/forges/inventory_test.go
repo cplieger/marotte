@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/masked"
 )
 
 // scopeCore serves ListMyPRs per owner ("" is the authored list), from walks
@@ -465,8 +466,8 @@ func TestInventory_CredentialStateIsCarried(t *testing.T) {
 	p, _, _, m := inventoryPoller(t, map[string]forgeapi.Core{ghRec.ID: gh, glRec.ID: gl}, nil, ghRec, glRec)
 	refresh := creds.Record{
 		Family: forgeapi.FamilyGitHub, WebBaseURL: "https://github.com", Kind: forgeapi.CredKindRotatingOAuth,
-		Token: "test-token", Issued: time.Now().Add(-time.Hour), Expiry: time.Now().Add(time.Minute),
-		RefreshToken: "refresh", ClientID: "client", Account: "bob",
+		Token: masked.NewSecret("test-token"), Issued: time.Now().Add(-time.Hour), Expiry: time.Now().Add(time.Minute),
+		RefreshToken: masked.NewSecret("refresh"), ClientID: "client", Account: "bob",
 	}
 	if err := openTestStore(t, m.configDir).Save(slotKey(ghRec.ID, 0), refresh); err != nil {
 		t.Fatalf("Setup: make the GitHub credential due: %v", err)

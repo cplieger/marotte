@@ -16,6 +16,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/masked"
 )
 
 // testSignIn is the sign-in id every seeded connection carries.
@@ -64,7 +65,7 @@ func openTestStore(t *testing.T, configDir string) *creds.FileStore {
 func staticCredential(spec *connectionSpec, account, token string) creds.Record {
 	return creds.Record{
 		Family: spec.Kind.family(), WebBaseURL: spec.webBase(), Kind: forgeapi.CredKindStaticPAT,
-		Token: token, Issued: time.Now().Truncate(time.Second), Account: account,
+		Token: masked.NewSecret(token), Issued: time.Now().Truncate(time.Second), Account: account,
 	}
 }
 

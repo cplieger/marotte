@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
@@ -387,7 +388,7 @@ func (h *HTTPHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := h.manager.signIn(r.Context(), deadline, &spec,
-		&creds.Record{Kind: forgeapi.CredKindStaticPAT, Token: body.Token, Issued: time.Now()})
+		&creds.Record{Kind: forgeapi.CredKindStaticPAT, Token: masked.NewSecret(body.Token), Issued: time.Now()})
 	if err != nil {
 		writeLoginError(w, r, err)
 		return
@@ -433,6 +434,7 @@ const codeWebBaseInvalid = "web_base_url_invalid"
 var (
 	errWebBaseInvalid = errors.New("forges: web_base_url must be the scheme and host:port of the host")
 	errHostInvalid    = errors.New("forges: the host is not a host[:port]")
+	errProxyInvalid   = errors.New("forges: the proxy address cannot carry a username or password")
 )
 
 // maxHostBytes bounds a host: a DNS name is at most 253 octets (RFC 1035
@@ -456,7 +458,10 @@ func (b *connectionFields) record(kind Kind, host string) (connectionSpec, error
 	if !validHost(host) {
 		return connectionSpec{}, errHostInvalid
 	}
-	spec := b.specOn(host)
+	spec, err := b.specOn(host)
+	if err != nil {
+		return connectionSpec{}, err
+	}
 	spec.ID, spec.Kind, spec.APIBaseURL = MakeID(kind, host), kind, b.APIBaseURL
 	if b.WebBaseURL == "" {
 		return spec, nil
@@ -479,11 +484,17 @@ func canonicalWebBase(raw, host string) (string, error) {
 	return u.Scheme + "://" + host, nil
 }
 
-func (f *trustFields) specOn(host string) connectionSpec {
+// specOn refuses a proxy URL with userinfo: forgeapi refuses it too, naming
+// Connection.ProxyUsername and ProxyPassword, which marotte never sets
+// (forgeapi v3.0.0-dev.13 docs/connecting.md).
+func (f *trustFields) specOn(host string) (connectionSpec, error) {
+	if u, err := url.Parse(f.Proxy); err == nil && u.User != nil {
+		return connectionSpec{}, errProxyInvalid
+	}
 	return connectionSpec{
 		Host: host, CAPEM: f.CAPEM, ClientCertPEM: f.ClientCertPEM, ClientKeyPEM: f.ClientKeyPEM, Proxy: f.Proxy,
 		PrivateAddresses: f.PrivateAddresses, PlaintextHTTP: f.PlaintextHTTP,
-	}
+	}, nil
 }
 
 // originOn reports whether raw is a scheme and host:port, the host being host,
