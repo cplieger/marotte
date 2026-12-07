@@ -698,10 +698,10 @@ function openRow(row: HistoryRow, onGone: () => void): void {
   }
 }
 
-/** A run runs `_kiro/workflow/delete` (cancels if moving, then the run directory, lease, timer, end
- *  reason); a chat goes through `confirmDeleteChat`. Neither is recoverable. True when gone; `refresh`
- *  also runs when a later Retry deletes the chat. Every press begins a History delete, so a late read
- *  of an earlier press never takes this one's confirm. */
+/** A run goes through `deleteRun` (the server cancels it if moving, then removes its run directory,
+ *  step sessions, lease, timer and end reason); a chat goes through `confirmDeleteChat`. Neither is
+ *  recoverable. True when gone; `refresh` also runs when a later Retry deletes the chat. Every press
+ *  begins a History delete, so a late read of an earlier press never takes this one's confirm. */
 async function deleteRow(row: HistoryRow, refresh: () => void): Promise<boolean> {
   if (row.kind === "chat") {
     const chatID = row.session?.chat_id ?? "";

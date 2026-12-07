@@ -84,16 +84,16 @@ type Runs struct {
 	// owners serializes, per run, an abandoned run's cancel and release against a retry and a triggered launch's
 	// lease grant (run_abandon.go).
 	owners runOwners
-	// purgeFailed holds the runs whose finished-run purge delete failed recently (run_purge.go).
+	// purgeFailed holds the runs whose retention removal failed recently (run_purge.go).
 	purgeFailed purgeFailures
-	// purgePace is when the finished-run purge last reached a delete (run_purge.go).
-	purgePace deletePacer
+	// warned holds the retention WARNs logged once per process (run_purge.go).
+	warned warnedOnce
 	// logSweep is the orphaned run-log sweep's poison set and pace (run_log_sweep.go).
 	logSweep logSweepState
 	// recorded is the keep-state reconcile's runs/ attribution, which RunsParentedBy reads (run_owner.go).
 	recorded recordedRuns
-	// runsOnDisk reads the run state KAS keeps on disk (kirosession.Reaper.RunsOnDisk); nil with no reaper.
-	runsOnDisk func() ([]kirosession.RunState, error) `wiring:"optional"`
+	// store is kiro-cli's run store on disk (kirosession.Reaper); nil with no reaper.
+	store runDiskStore `wiring:"optional"`
 	// marks throttles the run keep marks' progress refresh and keeps ended unattributed runs (run_keepstate.go).
 	marks runMarks
 	// retries marks each run whose retry KAS has not shown taking effect, the purge's retry in flight (run_purge.go).
@@ -129,10 +129,30 @@ type Runs struct {
 	healBaseDelay         time.Duration
 	unattendedAskBudget   time.Duration
 	unattendedPauseBudget time.Duration
+	// deleteStopWindow and deleteRetryBase are awaitRemoval's window and first wait (runStopWindow,
+	// defaultDeleteRetryBase when zero), per runtime as the gaps above.
+	deleteStopWindow time.Duration
+	deleteRetryBase  time.Duration
 	// revs mints every run read's revision (run_rev.go).
 	revs revMint
 	mu   sync.Mutex
 }
+
+// runDiskStore is kiro-cli's run store on disk as the run surface reads and removes it.
+type runDiskStore interface {
+	RunsOnDisk() ([]kirosession.RunState, error)
+	RunCandidates(window time.Duration) (kirosession.RunCandidates, error)
+	RemoveFinishedRun(workflowID string, endedBefore kirosession.R, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error)
+	TrimRunSteps(workflowID string, endedBefore kirosession.R, opts kirosession.RemoveOptions) (kirosession.RunRemoval, error)
+	Clock() (kirosession.R, bool)
+	Settle() (kirosession.SettleReport, error)
+	FreeRunLog(workflowID string) (bool, error)
+	Resolve(workflowID string) kirosession.RunPresence
+	FinishedRunSteps() (kirosession.StepInventory, error)
+	SessionFolders() (map[string]int, error)
+}
+
+var _ runDiskStore = (*kirosession.Reaper)(nil)
 
 // runChatReader is the chat store as the run surface uses it: session chains, the chat owning a run's parent session,
 // and the run keep facts.
@@ -150,6 +170,7 @@ type runChatReader interface {
 
 // useLog installs the run record.
 func (rs *Runs) useLog(l *runLog) {
+	l.admit = rs.admitLog
 	rs.log = l
 }
 

@@ -69,8 +69,8 @@ func TestStateUpdatedAt_FollowsKASsListDerivation(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.state), &s); err != nil {
 				t.Fatal(err)
 			}
-			if got := s.UpdatedAt(); got != tc.want {
-				t.Errorf("UpdatedAt() = %q, want %q", got, tc.want)
+			if got := s.updatedAt(); got != tc.want {
+				t.Errorf("updatedAt() = %q, want %q", got, tc.want)
 			}
 		})
 	}

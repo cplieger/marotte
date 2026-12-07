@@ -1183,6 +1183,11 @@ export interface EffectiveSettings {
   additional_directories: string[];
   /** RejectedKeys are the stored keys whose value did not fit, each served as its default; never stored. */
   rejected_keys: string[];
+  /**
+   * RejectedValues maps each of RejectedKeys to why its stored value was refused, never the
+   * value itself; never stored.
+   */
+  rejected_values: { [key: string]: string };
   /** ModelFallbacks is kiro-cli's fallback for each model it serves, empty until the engine reported a view. */
   model_fallbacks: ModelFallback[];
   /** HistoryWindowChoices are the hours HistoryWindowHours accepts, ascending; never stored. */
@@ -1258,6 +1263,11 @@ export interface EffectiveSettings {
    * reads it.
    */
   guard_payload_links: boolean;
+  /**
+   * PruneStepLogs defaults to settings.DefaultPruneStepLogs: the step-log prune may remove the oldest finished
+   * runs' step sessions while the engine's index writes are slow.
+   */
+  prune_step_logs: boolean;
   /**
    * MCPWaitForReady renders waitForReady on every server in KAS's MCP file, so
    * a prompt waits for the servers to settle. Default off.

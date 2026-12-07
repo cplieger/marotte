@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 )
@@ -105,7 +104,7 @@ func passFixture(t *testing.T, sessionsDir, sessionID string) (*Runtime, *fakeBr
 	t.Helper()
 	cs := newTestChatStore()
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
-		WithSessionReaper(kirosession.New(sessionsDir, testReaperWorkDir)))
+		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	awaitBoot(h)
@@ -136,7 +135,7 @@ func observeWritingState(t *testing.T, h *Runtime, dir string) {
 // chat names, which the orphan sweep refuses to judge on an install that has no chat yet.
 func TestObserverPass_RemovesItsSessionStateOnceClosed(t *testing.T) {
 	t.Parallel()
-	sessionsDir := t.TempDir()
+	sessionsDir := testSessionsDir(t)
 	h, o := passFixture(t, sessionsDir, "sess_pass1")
 	dir := filepath.Join(sessionsDir, "hash01", "sess_pass1")
 
@@ -153,7 +152,7 @@ func TestObserverPass_RemovesItsSessionStateOnceClosed(t *testing.T) {
 // A pass whose session neither closes nor deletes is still live in KAS, so its state stays.
 func TestObserverPass_KeepsTheStateOfASessionItCouldNotEnd(t *testing.T) {
 	t.Parallel()
-	sessionsDir := t.TempDir()
+	sessionsDir := testSessionsDir(t)
 	h, o := passFixture(t, sessionsDir, "sess_pass2")
 	o.mu.Lock()
 	o.closeErr = fmt.Errorf("ACP error -32603: %w", &marotte.RPCError{Code: marotte.RPCCodeInternal, Message: "a lifecycle operation is in progress"})

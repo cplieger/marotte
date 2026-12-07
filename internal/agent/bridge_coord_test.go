@@ -16,7 +16,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/translate"
@@ -832,10 +831,10 @@ func TestAdoptKASTitle_LogsTheSanitizedTitleWithItsReason(t *testing.T) {
 // the reaper reaps only for its own workspace.
 const testReaperWorkDir = "/tmp/work"
 
-// Without one the reaper retains (doubt).
+// Without one the reaper retains (doubt). The record names its own id, as kiro-cli's does.
 func writeSessionRecord(t *testing.T, sessionDir, workspaceRoot string) {
 	t.Helper()
-	body := `{"workspacePaths":["` + workspaceRoot + `"]}`
+	body := `{"id":"` + filepath.Base(sessionDir) + `","workspacePaths":["` + workspaceRoot + `"]}`
 	if err := os.WriteFile(filepath.Join(sessionDir, "session.json"), []byte(body), 0o600); err != nil {
 		t.Fatalf("write session record in %s: %v", sessionDir, err)
 	}
@@ -1032,7 +1031,7 @@ func TestChatTeardown_CloseKeepsSessionDeleteReapsIt(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sessionsDir := t.TempDir()
+			sessionsDir := testSessionsDir(t)
 			sessDir := filepath.Join(sessionsDir, "hash01", "sess_owned")
 			if err := os.MkdirAll(sessDir, 0o700); err != nil {
 				t.Fatalf("mkdir session: %v", err)
@@ -1041,7 +1040,7 @@ func TestChatTeardown_CloseKeepsSessionDeleteReapsIt(t *testing.T) {
 
 			cs := newTestChatStore()
 			h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
-				WithSessionReaper(kirosession.New(sessionsDir, testReaperWorkDir)))
+				WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
 
@@ -1069,7 +1068,7 @@ func TestChatTeardown_CloseKeepsSessionDeleteReapsIt(t *testing.T) {
 // captured before the record went.
 func TestChatTeardown_DeleteByChainReapsWithoutTheRecord(t *testing.T) {
 	t.Parallel()
-	sessionsDir := t.TempDir()
+	sessionsDir := testSessionsDir(t)
 	sessDir := filepath.Join(sessionsDir, "hash01", "sess_owned")
 	if err := os.MkdirAll(sessDir, 0o700); err != nil {
 		t.Fatalf("mkdir session: %v", err)
@@ -1078,7 +1077,7 @@ func TestChatTeardown_DeleteByChainReapsWithoutTheRecord(t *testing.T) {
 
 	cs := newTestChatStore()
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
-		WithSessionReaper(kirosession.New(sessionsDir, testReaperWorkDir)))
+		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 

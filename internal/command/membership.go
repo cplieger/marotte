@@ -52,8 +52,7 @@ var (
 	errChatPurging = errors.New("this chat is being deleted")
 	// errSessionClaimed is the 409 for a resume of a session another chat's chain holds.
 	errSessionClaimed = errors.New("this session already belongs to a chat")
-	// errRunPurging is the 409 for an open_tab naming a run the retention purge is
-	// deleting, and for a create that would bind the session that run belongs to.
+	// errRunPurging is the 409 for an open_tab naming a run the retention purge or its launcher's teardown is deleting.
 	errRunPurging = errors.New("that workflow run is being deleted")
 	// errRunLauncherUnread is the 503 for a new run tab whose launching chat
 	// could not be read: open_tab never re-parents an open tab, so guessing top level would stick.
@@ -222,14 +221,11 @@ type Membership struct {
 	// its first attempt made. Here rather than in the handlers because resolving
 	// an op and reserving a tab slot must happen in the same critical section.
 	ops *createLedger
-	// sessions is the fresh session-chain read AdmitRunPurge decides on. Nil spares
-	// every run that names a parent session.
+	// sessions is the fresh session-chain read a session bind decides on.
 	sessions sessionClaims
-	// purgingRuns holds the runs AdmitRunPurge admitted and whose delete has not
-	// returned; OpenTab refuses them. purgingSessions counts the parent sessions of
-	// those no chat claimed; CreateChatAndOpen refuses to bind one. Both guarded by mu.
-	purgingRuns     map[string]struct{}
-	purgingSessions map[string]int
+	// purgingRuns holds the runs AdmitRunPurge admitted and whose removal has not
+	// returned; OpenTab refuses them. Guarded by mu.
+	purgingRuns map[string]struct{}
 	// failedCloses counts, per deleted chat, the retries already scheduled for a tab close that failed. Guarded by mu.
 	failedCloses map[marotte.ChatID]int
 	// pendingCloses marks a chat whose close retry is scheduled and not yet run: a second delete of the chat joins
@@ -303,7 +299,6 @@ func newMembership(deps *membershipDeps) *Membership {
 		newModel:          deps.DefaultModel,
 		ops:               newCreateLedger(),
 		purgingRuns:       map[string]struct{}{},
-		purgingSessions:   map[string]int{},
 		failedCloses:      map[marotte.ChatID]int{},
 		pendingCloses:     map[marotte.ChatID]bool{},
 		closeRetries:      failedCloseRetries,
@@ -453,7 +448,6 @@ func (m *Membership) CreateChatAndOpen(ctx context.Context, req *ChatCreate) (Ch
 	}
 
 	// The record leads.
-	purging := false
 	_, err := m.chats.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
 		if exists {
 			return false
@@ -462,12 +456,9 @@ func (m *Membership) CreateChatAndOpen(ctx context.Context, req *ChatCreate) (Ch
 		// inherits its parent's posture on top of this.
 		c.SupervisedMode = supervisedDefault
 		req.Init(c)
-		// After Init, whatever it bound: a chat claiming a session whose run the
-		// purge is deleting would claim a run that is about to be gone.
-		purging = slices.ContainsFunc(c.SessionChain(), m.sessionPurging)
-		return !purging
+		return true
 	})
-	if refused := createRefusal(err, purging); refused != nil {
+	if refused := createRefusal(err); refused != nil {
 		return ChatOpened{}, refused
 	}
 	c, found, err := m.chats.Lookup(ctx, chatID)
@@ -504,7 +495,7 @@ func (m *Membership) CreateChatAndOpen(ctx context.Context, req *ChatCreate) (Ch
 
 // createRefusal maps the record write's outcome: an id or a bound session whose purge teardown is running, then a
 // recently deleted id, are the client's to retry later, not server faults.
-func createRefusal(err error, purging bool) error {
+func createRefusal(err error) error {
 	switch {
 	case errors.Is(err, chat.ErrInTeardown):
 		return StatusError(http.StatusConflict, errChatPurging)
@@ -512,8 +503,6 @@ func createRefusal(err error, purging bool) error {
 		return StatusError(http.StatusConflict, err)
 	case err != nil:
 		return StatusError(http.StatusInternalServerError, err)
-	case purging:
-		return StatusError(http.StatusConflict, errRunPurging)
 	}
 	return nil
 }
@@ -1401,16 +1390,14 @@ func (e *ArrangementUnreadError) Error() string {
 }
 
 // errRunPurgeKept is AdmitRunPurge's refusal of a run something still keeps.
-var errRunPurgeKept = errors.New("the run is shown, claimed or in a chat's teardown")
+var errRunPurgeKept = errors.New("the run is shown in a tab or its launching chat's teardown still runs")
 
-// AdmitRunPurge answers whether the run purge may delete workflowID, launched from parentSessionID,
-// refusing with *ArrangementUnreadError while the tab arrangement is unread, and otherwise while a tab
-// shows the run or its session is in a chat's retention teardown. Unless owned (the purge ages out a
-// chat's runs too), it also refuses while any chat's chain holds that session or the chats cannot all
-// be read. On nil the run, and an unowned run's session, are marked purging until the caller runs
-// done, so OpenTab and CreateChatAndOpen refuse them. Checks and marks share mu, so nothing commits
-// between the decision and the delete.
-func (m *Membership) AdmitRunPurge(ctx context.Context, workflowID, parentSessionID string, owned bool) (done func(), refused error) {
+// AdmitRunPurge answers whether retention may remove workflowID, launched from parentSessionID, refusing with
+// *ArrangementUnreadError while the tab arrangement is unread, and otherwise while a tab shows the run or its
+// session is in a chat's retention teardown. A chat holding that session does not keep the run: the launching
+// session is never removed with it. On nil the run is marked purging until the caller runs done, so OpenTab refuses
+// it. The checks and the mark share mu, so no tab opens between the decision and the removal.
+func (m *Membership) AdmitRunPurge(_ context.Context, workflowID, parentSessionID string) (done func(), refused error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.tabs != nil {
@@ -1418,28 +1405,14 @@ func (m *Membership) AdmitRunPurge(ctx context.Context, workflowID, parentSessio
 			return nil, &ArrangementUnreadError{Aside: aside}
 		}
 	}
-	if m.runTabOpen(workflowID) || (!owned && !m.sessionUnclaimed(ctx, parentSessionID)) ||
-		(parentSessionID != "" && m.chats.SessionInTeardown(parentSessionID)) {
+	if m.runTabOpen(workflowID) || (parentSessionID != "" && m.chats.SessionInTeardown(parentSessionID)) {
 		return nil, errRunPurgeKept
 	}
 	m.purgingRuns[workflowID] = struct{}{}
-	// A claimed session is already bound, so a create binding it cannot make the run look claimed; marking it would
-	// only refuse a living chat's fork or resume.
-	markSession := !owned && parentSessionID != ""
-	if markSession {
-		m.purgingSessions[parentSessionID]++
-	}
 	return func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		delete(m.purgingRuns, workflowID)
-		if !markSession {
-			return
-		}
-		m.purgingSessions[parentSessionID]--
-		if m.purgingSessions[parentSessionID] <= 0 {
-			delete(m.purgingSessions, parentSessionID)
-		}
 	}, nil
 }
 
@@ -1774,24 +1747,6 @@ func (m *Membership) runTabOpen(workflowID string) bool {
 	return slices.ContainsFunc(open, func(t marotte.TabSubject) bool {
 		return t.Kind == marotte.TabKindRun && t.Ref == workflowID
 	})
-}
-
-// sessionUnclaimed reports whether no chat's session chain holds sessionID, true
-// only when every chat was read. An empty id names no session. Caller holds mu.
-func (m *Membership) sessionUnclaimed(ctx context.Context, sessionID string) bool {
-	if sessionID == "" {
-		return true
-	}
-	if m.sessions == nil {
-		return false
-	}
-	scan := m.sessions.SessionOwners(ctx)
-	return len(scan.Owners.Of(sessionID)) == 0 && scan.Complete
-}
-
-// Caller holds mu.
-func (m *Membership) sessionPurging(sessionID string) bool {
-	return m.purgingSessions[sessionID] > 0
 }
 
 // openTab opens and, when something was committed, emits. A chat tab's Bot fact and a Bot's top-level place come

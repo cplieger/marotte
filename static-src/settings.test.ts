@@ -1357,6 +1357,32 @@ describe("the payload-link guard switch", () => {
   });
 });
 
+describe("the step-log prune switch", () => {
+  const box = (): HTMLInputElement =>
+    document.getElementById("flag-prune-step-logs") as HTMLInputElement;
+
+  beforeEach(() => {
+    document.body.innerHTML = `<input type="checkbox" id="flag-prune-step-logs">`;
+  });
+
+  it.each([true, false])("seeds the switch from prune_step_logs = %s", (on) => {
+    box().checked = !on;
+    applyGeneralPanel(settingsPayload({ prune_step_logs: on }));
+    expect(box().checked).toBe(on);
+  });
+
+  it("writes prune_step_logs when the reader flips it", async () => {
+    const { patchSettings } = await import("./persist.js");
+    initRetention(settingsPayload({ prune_step_logs: true }));
+    box().checked = false;
+    box().dispatchEvent(new Event("change"));
+    expect(patchSettings).toHaveBeenCalledExactlyOnceWith(
+      { prune_step_logs: false },
+      { el: box(), key: "prune_step_logs", on: true },
+    );
+  });
+});
+
 describe("the wait-for-MCP-servers switch", () => {
   const box = (): HTMLInputElement =>
     document.getElementById("mcp-wait-for-ready") as HTMLInputElement;

@@ -1,0 +1,80 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/cplieger/marotte/internal/kirosession"
+	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/translate"
+)
+
+// lateWriteCase is a run's state when a late write arrives; record is whether the write may create its log.
+type lateWriteCase struct {
+	setup  func(t *testing.T, d *diskRig) (done func())
+	name   string
+	record bool
+}
+
+func lateWriteCases() []lateWriteCase {
+	return []lateWriteCase{
+		{name: "a run on disk", record: true, setup: func(*testing.T, *diskRig) func() { return func() {} }},
+		{name: "a run gone from disk", setup: func(t *testing.T, d *diskRig) func() {
+			if err := os.RemoveAll(d.runDir("wf_1")); err != nil {
+				t.Fatal(err)
+			}
+			return func() {}
+		}},
+		{name: "a removed run", setup: func(t *testing.T, d *diskRig) func() {
+			if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
+				t.Fatalf("Setup: RemoveFinishedRun = %v", err)
+			}
+			return func() {}
+		}},
+		{name: "a delete holding the run", setup: func(t *testing.T, d *diskRig) func() {
+			del, err := d.h.runs.life.beginDelete(t.Context(), "wf_1")
+			if err != nil {
+				t.Fatalf("Setup: beginDelete = %v", err)
+			}
+			return del.settle
+		}},
+	}
+}
+
+// runLateWrite runs write against each late-write case and checks whether the run's log directory was created.
+func runLateWrite(t *testing.T, write func(t *testing.T, d *diskRig)) {
+	t.Helper()
+	for _, tc := range lateWriteCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := newDiskRig(t, WithConfigDir(t.TempDir()))
+			d.write(t, diskRun{id: "wf_1", status: "completed", parent: testLaunchSession, ended: daysAgo(8)})
+			done := tc.setup(t, d)
+			defer done()
+
+			write(t, d)
+
+			_, err := os.Stat(filepath.Join(d.h.runs.log.root, "wf_1"))
+			if got := err == nil; got != tc.record {
+				t.Errorf("run log dir exists = %v (stat %v), want %v", got, err, tc.record)
+			}
+		})
+	}
+}
+
+// A host record or step frame arriving after the run's removal was decided, for a run gone from disk, or while a
+// delete holds the run, creates no run log directory, so no log outlives its run. A run still on disk is recorded.
+func TestRecordHost_ALateCallCreatesNoLog(t *testing.T) {
+	t.Parallel()
+	runLateWrite(t, func(t *testing.T, d *diskRig) {
+		d.h.runs.recordHost(t.Context(), "wf_1", testLaunchSession, &runlease.HostSecurity{Presets: []string{}})
+	})
+}
+
+func TestRunNodeStart_ALateFrameCreatesNoLog(t *testing.T) {
+	t.Parallel()
+	runLateWrite(t, func(t *testing.T, d *diskRig) {
+		d.h.runs.RunNodeStart(t.Context(), &translate.RunStep{RunID: "wf_1", NodePath: "wf_1/review", SessionID: "sess_s"}, "c1")
+	})
+}

@@ -780,3 +780,45 @@ func TestLease_HostPresetsRefusesAnUnrecordedLaunch(t *testing.T) {
 		}
 	})
 }
+
+func TestStore_ReleaseIfReleasesOnlyThatStart(t *testing.T) {
+	t.Parallel()
+	first := time.Date(2026, 8, 1, 3, 0, 0, 0, time.UTC)
+	later := first.Add(time.Hour)
+	for _, tc := range []struct {
+		name    string
+		stored  time.Time
+		release time.Time
+		kept    bool
+	}{
+		{name: "the same start is released", stored: first, release: first.In(time.FixedZone("x", 3600))},
+		{name: "a newer start is kept", stored: later, release: first, kept: true},
+		{name: "an older start is kept", stored: first, release: later, kept: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			s, err := NewStore(dir)
+			if err != nil {
+				t.Fatalf("NewStore: %v", err)
+			}
+			if err := s.Put(t.Context(), &Lease{StartedAt: tc.stored, WorkflowID: "wf_1", Origin: OriginManual}); err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+			if err := s.ReleaseIf(t.Context(), "wf_1", tc.release); err != nil {
+				t.Fatalf("ReleaseIf: %v", err)
+			}
+			if err := s.ReleaseIf(t.Context(), "wf_2", tc.release); err != nil {
+				t.Errorf("ReleaseIf of a run with no lease: %v", err)
+			}
+			reopened, err := NewStore(dir)
+			if err != nil {
+				t.Fatalf("reopen: %v", err)
+			}
+			_, held := reopened.Get("wf_1")
+			if held != tc.kept {
+				t.Errorf("lease held after a restart %v, want %v", held, tc.kept)
+			}
+		})
+	}
+}

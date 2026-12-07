@@ -1330,20 +1330,30 @@ describe("the touch hold on a closed row", () => {
   });
 });
 
-/** What `/api/sessions` answers, at the network seam: the runs each chat launched, which its
- *  delete deletes too; null answers 503. `bots` is what `GET /api/bots/{id}/setup` answers per Bot,
- *  404 for any other, each after its `holds` promise settles. */
 /** The Bot ids `GET /api/bots/{id}/setup` was asked for since the last `stubSessions`. */
 const botReads: string[] = [];
+/** How many `/api/sessions` reads were asked for since the last `stubSessions`; the closed row's delete makes none. */
+let sessionReads = 0;
+/** Whether `/api/sessions` never answers, as a busy engine serves it. */
+let sessionsStall = false;
 
+/** `/api/sessions` as a busy engine serves it: it never answers. Answers how many reads it was asked for. */
+function stallSessions(): () => number {
+  stubSessions([]);
+  sessionsStall = true;
+  return () => sessionReads;
+}
+
+/** What `/api/sessions` answers, at the network seam: the runs each chat launched; null answers 503. `bots` is
+ *  what `GET /api/bots/{id}/setup` answers per Bot, 500 for any other, each after its `holds` promise settles. */
 function stubSessions(
   runs: { chat: string; id: string }[] | null,
   bots: Readonly<Record<string, BotSetup>> = {},
   holds: Readonly<Record<string, Promise<void>>> = {},
-  runsState: "ready" | "unavailable" = "ready",
-  listed: Readonly<Record<string, string | { record: string; bot: boolean }>> = {},
 ): void {
   botReads.length = 0;
+  sessionReads = 0;
+  sessionsStall = false;
   configureApi({
     fetchFn: async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -1358,21 +1368,20 @@ function stubSessions(
             })
           : new Response("{}", { status: 500 });
       }
-      if (!url.includes("/api/sessions") || runs === null) {
+      if (!url.includes("/api/sessions")) {
+        return Promise.resolve(new Response("{}", { status: 503 }));
+      }
+      sessionReads++;
+      if (sessionsStall) {
+        return new Promise<Response>(() => undefined);
+      }
+      if (runs === null) {
         return Promise.resolve(new Response("{}", { status: 503 }));
       }
       const body = {
         sessions_state: "ready",
-        runs_state: runsState,
-        // Every Bot this case serves a setup for is listed with its record, as the server lists a Bot's row.
-        // The list names each Bot row's record: `listed`'s, else its setup's.
-        sessions: [...new Set([...Object.keys(bots), ...Object.keys(listed)])].map((id) => ({
-          session_id: "",
-          chat_id: id,
-          title: bots[id]?.name ?? id,
-          updated_at: 1,
-          ...listedRow(listed[id], bots[id]),
-        })),
+        runs_state: "ready",
+        sessions: [],
         runs: runs.map((r) => ({
           workflow_id: r.id,
           name: r.id,
@@ -1385,17 +1394,6 @@ function stubSessions(
       );
     },
   });
-}
-
-/** A listed row's record and kind: `listed`'s (a bare string is a Bot's record), else the setup's Bot. */
-function listedRow(
-  listed: string | { record: string; bot: boolean } | undefined,
-  setup: BotSetup | undefined,
-): { record: string; bot: boolean } {
-  if (typeof listed === "object") {
-    return listed;
-  }
-  return { record: listed ?? setup?.record ?? BOT_RECORD, bot: true };
 }
 
 const ask = (): HTMLDialogElement | null =>
@@ -1456,12 +1454,8 @@ describe("deleting a closed chat from the History section", () => {
     }
   });
 
-  it("asks with the History page's words, then deletes the chat for good and drops the row", async () => {
-    stubSessions([
-      { chat: "c-a", id: "w-1" },
-      { chat: "c-a", id: "w-2" },
-      { chat: "c-x", id: "w-3" },
-    ]);
+  it("asks at once while the session list never answers, then deletes the chat for good and drops the row", async () => {
+    const reads = stallSessions();
     tabServer.trackRecent({ "c-a": "Alpha", "c-b": "Beta" });
     await tabServer.seed({ kind: "chat", ref: "c-a" }, { kind: "chat", ref: "c-b" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-b"));
@@ -1469,11 +1463,12 @@ describe("deleting a closed chat from the History section", () => {
     await settle();
     unfold();
     deleteFor("Alpha").click();
-    const d = await askShown();
-    expect(d.getAttribute("role")).toBe("alertdialog");
-    expect(d.querySelector(".uip-ask-title")?.textContent).toBe("Delete this conversation?");
-    expect(d.querySelector(".uip-ask-msg")?.textContent).toBe(
-      '"Alpha" and its stored history are removed for good. It also deletes every workflow run it started, 2 when last listed.',
+    const d = ask();
+    expect(d, "the confirm is open in the click's own task").not.toBeNull();
+    expect(d?.getAttribute("role")).toBe("alertdialog");
+    expect(d?.querySelector(".uip-ask-title")?.textContent).toBe("Delete this conversation?");
+    expect(d?.querySelector(".uip-ask-msg")?.textContent).toBe(
+      '"Alpha" and its stored history are removed for good. It also deletes every workflow run it started.',
     );
     expect(opens(), "the press reopens nothing").toHaveLength(0);
     await answer("Delete");
@@ -1482,10 +1477,10 @@ describe("deleting a closed chat from the History section", () => {
     ]);
     expect(rowNames()).toEqual(["Beta"]);
     expect(section().hidden).toBe(false);
+    expect(reads(), "no /api/sessions read").toBe(0);
   });
 
   it("deletes nothing when the confirm is cancelled", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha" });
     await tabServer.seed({ kind: "chat", ref: "c-a" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
@@ -1498,56 +1493,25 @@ describe("deleting a closed chat from the History section", () => {
     expect(opens()).toHaveLength(0);
   });
 
-  it("says the run count is unknown when the run list was answered unavailable, never none", async () => {
-    stubSessions([], {}, {}, "unavailable");
+  it("opens the confirm from the row menu's Delete in the same task, reading no session list", async () => {
+    const reads = stallSessions();
     tabServer.trackRecent({ "c-a": "Alpha" });
     await tabServer.seed({ kind: "chat", ref: "c-a" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
     await settle();
     unfold();
-    deleteFor("Alpha").click();
-    const d = await askShown();
-    expect(d.querySelector(".uip-ask-msg")?.textContent).toBe(
-      '"Alpha" and its stored history are removed for good. It also deletes every workflow run it started, which marotte could not list.',
-    );
-    await answer("Cancel");
-    expect(deletes()).toHaveLength(0);
-  });
-
-  it("asks nothing and deletes nothing when the run list cannot be read", async () => {
-    stubSessions(null);
-    await listed(entry("c-a", "Alpha"));
-    unfold();
-    const del = deleteFor("Alpha");
-    del.click();
-    // The read retries before it gives up: asserting earlier passes before a confirm could open,
-    // and leaves the row busy into the next case, whose Delete on it then does nothing.
-    await until(() => !del.hasAttribute("aria-busy"), "the delete to give up", { timeout: 15_000 });
-    expect(ask()).toBeNull();
-    expect(deletes()).toHaveLength(0);
-    expect(rowNames()).toEqual(["Alpha"]);
-  });
-
-  // The press pins the row's record and kind; a list that now names another at the id asks and sends nothing.
-  it.each([
-    ["another record", { record: "r-other", bot: false }],
-    ["a Bot", { record: "r-c-a", bot: true }],
-  ])("deletes nothing when the run list names %s at the chat's id", async (_what, row) => {
-    stubSessions([], {}, {}, "ready", { "c-a": row });
-    tabServer.trackRecent({ "c-a": "Alpha" });
-    await tabServer.seed({ kind: "chat", ref: "c-a" });
-    tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
+    rowFor("Alpha").focus();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
     await settle();
-    unfold();
-    deleteFor("Alpha").click();
-    for (let i = 0; i < 10; i++) {
-      await settle();
-    }
-    expect(ask(), "no confirm for a record the person did not press").toBeNull();
-    expect(deletes()).toHaveLength(0);
-    expect(vi.mocked(toastError).mock.calls.map((c) => c[0])).toEqual([
-      "Another chat now holds this conversation's place, so nothing was deleted.",
+    const item = menus()[0]?.querySelectorAll<HTMLElement>("[role='menuitem']")[1];
+    expect(item?.textContent.trim()).toBe("Delete");
+    item?.click();
+    expect(ask(), "the confirm is open in the click's own task").not.toBeNull();
+    await answer("Delete");
+    expect(deletes().map((c) => c.payload)).toEqual([
+      { impact: { chats: [] }, record: "r-c-a", bot: false },
     ]);
+    expect(reads(), "no /api/sessions read").toBe(0);
   });
 
   it("sends the record the row was closed with, not one the run list reads later", async () => {
@@ -1583,7 +1547,6 @@ describe("deleting a closed chat from the History section", () => {
   });
 
   it("hides the section once its last row is deleted", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha" });
     await tabServer.seed({ kind: "chat", ref: "c-a" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-a"));
@@ -1596,7 +1559,6 @@ describe("deleting a closed chat from the History section", () => {
   });
 
   it("deletes from Delete in the row menu", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha", "c-b": "Beta" });
     await tabServer.seed({ kind: "chat", ref: "c-a" }, { kind: "chat", ref: "c-b" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-b"));
@@ -1615,7 +1577,6 @@ describe("deleting a closed chat from the History section", () => {
   });
 
   it("moves focus to the next row after a delete from the keyboard", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha", "c-b": "Beta" });
     await tabServer.seed({ kind: "chat", ref: "c-a" }, { kind: "chat", ref: "c-b" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-b"));
@@ -1630,7 +1591,6 @@ describe("deleting a closed chat from the History section", () => {
   });
 
   it("moves focus to the row before after a delete of the last row from the keyboard", async () => {
-    stubSessions([]);
     tabServer.trackRecent({ "c-a": "Alpha", "c-b": "Beta" });
     await tabServer.seed({ kind: "chat", ref: "c-a" }, { kind: "chat", ref: "c-b" });
     tabServer.closeRemotely(tabServer.idFor("chat", "c-b"));
@@ -1645,7 +1605,6 @@ describe("deleting a closed chat from the History section", () => {
   });
 
   it("opens the confirm from the keyboard on its Delete", async () => {
-    stubSessions([]);
     await listed(entry("c-a", "Alpha"));
     unfold();
     rowFor("Alpha").focus();
@@ -1838,7 +1797,7 @@ describe("deleting a closed Bot from the History section", () => {
     const d = await askShown();
     expect(d.querySelector(".uip-ask-title")?.textContent).toBe("Delete this Bot?");
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes every workflow run it started, 1 when last listed.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 3 rules and anything in its memory folder, including a memory file of 12.5 KB when last read. It also deletes every workflow run it started.',
     );
     expect(opens(), "the press reopens nothing").toHaveLength(0);
     await answer("Delete");
@@ -1855,7 +1814,7 @@ describe("deleting a closed Bot from the History section", () => {
     deleteFor("Inbox").click();
     await askShown();
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started.',
     );
     const changed = botSetup(2, null);
     bots["c-bot"] = {
@@ -1881,22 +1840,22 @@ describe("deleting a closed Bot from the History section", () => {
     [
       1,
       null,
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started.',
     ],
     [
       0,
       2048,
-      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder, including a memory file of 2.0 KB when last read. It also deletes every workflow run it started, none when last listed.',
+      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder, including a memory file of 2.0 KB when last read. It also deletes every workflow run it started.',
     ],
     [
       2,
       0,
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 0 B when last read. It also deletes every workflow run it started, none when last listed.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder, including a memory file of 0 B when last read. It also deletes every workflow run it started.',
     ],
     [
       0,
       null,
-      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder. It also deletes every workflow run it started, none when last listed.',
+      '"Inbox" and its stored history are removed for good. Deleting removes anything in this Bot\'s memory folder. It also deletes every workflow run it started.',
     ],
   ])("with %i rules and memory %s, asks %j", async (rules, memory, want) => {
     stubSessions([], { "c-bot": botSetup(rules, memory) });
@@ -1917,7 +1876,7 @@ describe("deleting a closed Bot from the History section", () => {
     deleteFor("Inbox").click();
     await askShown();
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder, including a memory file of 4.0 KB when last read. It also deletes every workflow run it started, none when last listed.',
+      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder, including a memory file of 4.0 KB when last read. It also deletes every workflow run it started.',
     );
     await answer("Cancel");
     expect(deletes()).toHaveLength(0);
@@ -1946,13 +1905,13 @@ describe("deleting a closed Bot from the History section", () => {
     releaseDigest();
     await askShown();
     expect(body()).toBe(
-      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder. It also deletes every workflow run it started.',
     );
     releaseInbox();
     await settle();
     await settle();
     expect(body(), "Inbox's late read leaves Digest's question").toBe(
-      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+      '"Digest" and its stored history are removed for good. Deleting removes this Bot\'s 2 rules and anything in its memory folder. It also deletes every workflow run it started.',
     );
     await answer("Delete");
     await settle();
@@ -1961,20 +1920,8 @@ describe("deleting a closed Bot from the History section", () => {
     expect(rowNames()).toEqual(["Inbox"]);
   });
 
-  it("says the runs it deletes could not be listed when the run inventory was unavailable", async () => {
-    stubSessions([], { "c-bot": botSetup(1, null) }, {}, "unavailable");
-    await closedBot("c-bot", "Inbox");
-    deleteFor("Inbox").click();
-    await askShown();
-    expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting removes this Bot\'s 1 rule and anything in its memory folder. It also deletes every workflow run it started, which marotte could not list.',
-    );
-    await answer("Cancel");
-    expect(deletes()).toHaveLength(0);
-  });
-
   it("still asks when the Bot cannot be read, naming what goes without numbers, then deletes it", async () => {
-    stubSessions([], {}, {}, "ready", { "c-bot": BOT_RECORD });
+    stubSessions([]);
     await closedBot("c-bot", "Inbox");
     deleteFor("Inbox").click();
     await askShown();
@@ -1984,41 +1931,19 @@ describe("deleting a closed Bot from the History section", () => {
       "the failed read says so once",
     ).toEqual([true]);
     expect(body()).toBe(
-      '"Inbox" and its stored history are removed for good. Deleting also removes this Bot\'s rules and anything in its memory folder. It also deletes every workflow run it started, none when last listed.',
+      '"Inbox" and its stored history are removed for good. Deleting also removes this Bot\'s rules and anything in its memory folder. It also deletes every workflow run it started.',
     );
     await answer("Delete");
     expect(
       deletes().map((c) => c.payload),
-      "the record the list named, with no version it did not read",
+      "the record the row was closed with, with no version it did not read",
     ).toEqual([{ impact: { chats: [] }, record: BOT_RECORD, bot: true }]);
     expect(rowNames()).toEqual(["Alpha"]);
   });
 
-  it("deletes nothing when the run list names an ordinary chat at the Bot's id", async () => {
-    stubSessions([], { "c-bot": botSetup(1, null) }, {}, "ready", {
-      "c-bot": { record: BOT_RECORD, bot: false },
-    });
-    await closedBot("c-bot", "Inbox");
-    deleteFor("Inbox").click();
-    for (let i = 0; i < 10; i++) {
-      await settle();
-    }
-    expect(ask(), "no confirm for a kind the person did not press").toBeNull();
-    expect(deletes()).toHaveLength(0);
-    expect(vi.mocked(toastError).mock.calls.map((c) => c[0])).toEqual([
-      "Another chat now holds this Bot's place, so nothing was deleted.",
-    ]);
-  });
-
   it("deletes nothing when the Bot's setup names another record than the row's", async () => {
-    // The list still names the record the person saw; the id now holds another.
-    stubSessions(
-      [],
-      { "c-bot": { ...botSetup(1, null), record: "r-ffffffffffffffffffffffff" } },
-      {},
-      "ready",
-      { "c-bot": BOT_RECORD },
-    );
+    // The row names the record the person saw; the id now holds another.
+    stubSessions([], { "c-bot": { ...botSetup(1, null), record: "r-ffffffffffffffffffffffff" } });
     await closedBot("c-bot", "Inbox");
     deleteFor("Inbox").click();
     for (let i = 0; i < 10; i++) {
@@ -2190,23 +2115,6 @@ describe("focus when the History section changes under it", () => {
   let openRef = "";
   let opened = 0;
   const openRow = (): HTMLElement | null => tabRow(openRef);
-  /** `/api/sessions` held until `answer()` replies 503, so a frame can land while the delete reads it. */
-  const holdSessions = (): { answer: () => void } => {
-    let reply = (): void => undefined;
-    configureApi({
-      fetchFn: () =>
-        new Promise<Response>((resolve) => {
-          reply = () => {
-            resolve(new Response("{}", { status: 503 }));
-          };
-        }),
-    });
-    return {
-      answer: () => {
-        reply();
-      },
-    };
-  };
 
   const causes: {
     cause: string;
@@ -2290,26 +2198,11 @@ describe("focus when the History section changes under it", () => {
       },
       want: () => rowFor("Gamma"),
     },
-    {
-      cause: "a frame dropping its chat while the delete reads the run list",
-      on: "delete",
-      run: async () => {
-        const sessions = holdSessions();
-        await userEvent.keyboard("{Enter}");
-        await framed(A, C);
-        sessions.answer();
-        for (let i = 0; i < 10; i++) {
-          await settle();
-        }
-      },
-      want: () => rowFor("Gamma"),
-    },
   ];
 
   it.each(causes)(
     "lands as the rule says after $cause, from its $on",
     async ({ on, run, want }) => {
-      stubSessions([]);
       openRef = `c-o${String(++opened)}`;
       await tabServer.seed({ kind: "chat", ref: openRef });
       // The strip paints on an animation frame, which a loaded runner can hold past `settle()`.

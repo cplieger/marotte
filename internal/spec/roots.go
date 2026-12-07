@@ -25,25 +25,25 @@ type Root struct {
 
 var specDirRe = regexp.MustCompile(`^(?:([^/.][^/]*)/)?\.kiro/specs/([^/]+)(?:/|$)`)
 
-// RootsError is Roots' error: the trees it could not inspect, by Rel, and whether the
+// rootsError is Roots' error: the trees it could not inspect, by Rel, and whether the
 // workspace listing itself failed, which leaves every repository tree uninspected.
-type RootsError struct {
+type rootsError struct {
 	Rels    []string
 	errs    []error
 	Listing bool
 }
 
-func (e *RootsError) Error() string   { return errors.Join(e.errs...).Error() }
-func (e *RootsError) Unwrap() []error { return e.errs }
+func (e *rootsError) Error() string   { return errors.Join(e.errs...).Error() }
+func (e *rootsError) Unwrap() []error { return e.errs }
 
 // Roots enumerates the .kiro trees under workDir: the workspace's own first,
 // then one per non-dot first-level subdirectory that holds a .kiro directory,
-// in directory order. A tree it could not inspect is a *RootsError beside the
+// in directory order. A tree it could not inspect is a *rootsError beside the
 // roots it did read; Unread says which spec directories that leaves unknown.
 // A missing workDir holds no roots.
 func Roots(workDir string) ([]Root, error) {
 	var roots []Root
-	var re RootsError
+	var re rootsError
 	if ok, err := isDir(filepath.Join(workDir, ".kiro")); err != nil {
 		re.Rels, re.errs = append(re.Rels, ".kiro"), append(re.errs, err)
 	} else if ok {
@@ -83,7 +83,7 @@ func Unread(err error, dir string) bool {
 	if err == nil {
 		return false
 	}
-	var re *RootsError
+	var re *rootsError
 	if !errors.As(err, &re) {
 		return true
 	}

@@ -707,3 +707,107 @@ tests:
       - eval_time: 25h
         alertname: MarotteBotTurnSelfApproved
         exp_alerts: []
+
+  - name: MarotteRunRetentionFailing fires for an hour after a removal fails
+    interval: 1m
+    input_series:
+      - series: 'marotte_retention_removal_failures_total{job="marotte",instance="a:9847"}'
+        values: "0x5 1x90"
+      - series: 'marotte_retention_removal_failures_total{job="marotte",instance="b:9847"}'
+        values: "0x95"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteRunRetentionFailing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MarotteRunRetentionFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
+            exp_annotations:
+              summary: "marotte could not remove a finished workflow run's files"
+              description: >
+                In the last hour marotte failed to remove a finished workflow run
+                or its step logs from the agent engine's store. They stay on disk,
+                and enough of them slow the whole app down. The run retention
+                warning log lines name the path and the error; check the volume's
+                free space and permissions.
+      - eval_time: 67m
+        alertname: MarotteRunRetentionFailing
+        exp_alerts: []
+
+  - name: MarotteRetentionStalled fires once a deadline is two hours past, not before
+    interval: 1m
+    input_series:
+      # Due at 60s and never re-armed: 7200s past from 2h1m, so pending until 2h11m.
+      - series: 'marotte_retention_deadline_timestamp_seconds{job="marotte",instance="a:9847"}'
+        values: "60x200"
+      # Re-armed on the hour ceiling: always ahead.
+      - series: 'marotte_retention_deadline_timestamp_seconds{job="marotte",instance="b:9847"}'
+        values: "3600+60x200"
+    alert_rule_test:
+      - eval_time: 2h10m
+        alertname: MarotteRetentionStalled
+        exp_alerts: []
+      - eval_time: 2h12m
+        alertname: MarotteRetentionStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
+            exp_annotations:
+              summary: "marotte's retention passes have stopped"
+              description: >
+                marotte's retention scheduler, which removes old chats and finished
+                workflow runs, has not run when it was due. Old runs and their step
+                logs pile up in the agent engine's store until it runs again.
+                Restart marotte, and check its log for a retention pass that never
+                completed.
+
+  - name: MarotteRetentionStalled fires when the scheduler never armed
+    interval: 1m
+    input_series:
+      - series: 'marotte_retention_deadline_timestamp_seconds{job="marotte",instance="a:9847"}'
+        values: "0x20"
+      # Armed at its boot pass, within the first minute.
+      - series: 'marotte_retention_deadline_timestamp_seconds{job="marotte",instance="b:9847"}'
+        values: "0 3600x19"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: MarotteRetentionStalled
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: MarotteRetentionStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
+            exp_annotations:
+              summary: "marotte's retention passes have stopped"
+              description: >
+                marotte's retention scheduler, which removes old chats and finished
+                workflow runs, has not run when it was due. Old runs and their step
+                logs pile up in the agent engine's store until it runs again.
+                Restart marotte, and check its log for a retention pass that never
+                completed.
+
+  - name: MarotteStepIndexSignalMissing fires after 30 minutes without the engine's cost
+    interval: 1m
+    input_series:
+      - series: 'marotte_retention_index_signal_missing{job="marotte",instance="a:9847"}'
+        values: "0x5 1x40"
+      # Blind for 20 minutes only, then the lines come back.
+      - series: 'marotte_retention_index_signal_missing{job="marotte",instance="b:9847"}'
+        values: "0x5 1x20 0x20"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: MarotteStepIndexSignalMissing
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: MarotteStepIndexSignalMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
+            exp_annotations:
+              summary: "marotte cannot see how slow the agent engine's session writes are"
+              description: >
+                The agent engine keeps creating sessions, but for 15 minutes its log
+                has shown none of the index-write lines marotte reads to decide when
+                to prune old workflow step logs. Until it sees them again, those logs
+                are pruned only by Days kept, and a busy store can slow the whole app
+                down. A kiro-cli upgrade that changed its log line is the likely
+                cause; check marotte's known upstream issues for that version.

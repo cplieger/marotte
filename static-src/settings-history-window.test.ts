@@ -60,7 +60,7 @@ const noteText = (): string =>
   note().hidden ? "" : note().textContent.replace(/\s+/g, " ").trim();
 
 describe("History in the sidebar", () => {
-  it("sits in the Chat retention section, under Days kept", () => {
+  it("sits in the Chat and run retention section, under Days kept", () => {
     const row = select().closest(".section-option");
     expect(row?.closest("#general-retention-section")).not.toBeNull();
     expect(row?.previousElementSibling?.id).toBe("chat-retention-days-row");
@@ -95,7 +95,7 @@ describe("History in the sidebar", () => {
     applyGeneralPanel(settingsPayload({ chat_retention_days: 2 }));
     expect(disabledChoices()).toEqual(["72", "168"]);
     expect(noteText()).toBe(
-      "Chat retention keeps closed chats 2 days, so the sidebar's History goes back 2 days at most.",
+      "Chat and run retention keeps closed chats 2 days, so the sidebar's History goes back 2 days at most.",
     );
   });
 
@@ -120,7 +120,7 @@ describe("History in the sidebar", () => {
     expect(select().value).toBe("168");
     expect(disabledChoices()).toEqual(["48", "72", "168"]);
     expect(noteText()).toBe(
-      "Chat retention keeps closed chats 1 day, so the sidebar's History goes back 1 day at most.",
+      "Chat and run retention keeps closed chats 1 day, so the sidebar's History goes back 1 day at most.",
     );
   });
 

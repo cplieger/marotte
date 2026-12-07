@@ -75,7 +75,7 @@ Each marotte chat works on its own. To let your chats message each other, and ag
 
 ## Configuration reference
 
-Settings in the compose `environment:` block are read at start, so recreate the container after a change. Models, permissions, tools, notifications and chat retention are set on the page under **Settings** instead. No variable is required.
+Settings in the compose `environment:` block are read at start, so recreate the container after a change. Models, permissions, tools, notifications and chat and run retention are set on the page under **Settings** instead. No variable is required.
 
 | Variable | Description | Default |
 | --- | --- | --- |

@@ -136,12 +136,14 @@ func newDeleteRig(t *testing.T, runs json.RawMessage, opts ...Option) (*Runtime,
 	return h, cs, rig
 }
 
-// writeKASRunState writes the state file KAS persists for a run, under sessionsDir's one bucket.
+// writeKASRunState writes the state file KAS persists for a run of testReaperWorkDir, under sessionsDir's one bucket.
 func writeKASRunState(t *testing.T, sessionsDir, workflowID string, status marotte.RunStatus, parent string) {
 	t.Helper()
 	dir := filepath.Join(sessionsDir, "hash01", "workflows", workflowID)
 	mkdirAll(t, dir)
-	raw, err := json.Marshal(map[string]any{"workflowId": workflowID, "status": status, "parentSessionId": parent})
+	raw, err := json.Marshal(map[string]any{
+		"workflowId": workflowID, "status": status, "parentSessionId": parent, "workspacePath": testReaperWorkDir,
+	})
 	if err != nil {
 		t.Fatalf("Setup: marshal run state: %v", err)
 	}
@@ -262,17 +264,60 @@ func TestDeleteForSessions_DeletesEveryOwnedRunWhateverItsStatus(t *testing.T) {
 // keeps on disk: an unanswered list is not a chat that launched nothing.
 func TestDeleteForSessions_AnUnansweredRunListDeletesTheRunsKASKeepsOnDisk(t *testing.T) {
 	t.Parallel()
-	sessionsDir := t.TempDir()
+	sessionsDir := testSessionsDir(t)
 	writeKASRunState(t, sessionsDir, "wf_done", marotte.RunStatusCompleted, "sess_cur")
 	writeKASRunState(t, sessionsDir, "wf_live", marotte.RunStatusRunning, "sess_old")
 	writeKASRunState(t, sessionsDir, "wf_foreign", marotte.RunStatusCompleted, "sess_x")
-	h, _, rig := newDeleteRig(t, noRuns(t), WithSessionReaper(kirosession.New(sessionsDir, testReaperWorkDir)))
+	h, _, rig := newDeleteRig(t, noRuns(t), WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
+	h.runs.deleteStopWindow, h.runs.deleteRetryBase = 100*time.Millisecond, 20*time.Millisecond
 	failList(rig)
 
 	h.runs.deleteForSessions(t.Context(), "c1", []string{"sess_old", "sess_cur"}, runStop{})
 
-	if got, want := deletedRunIDs(rig), []string{"wf_done", "wf_live"}; !slices.Equal(got, want) {
-		t.Errorf("deleteForSessions deleted %v, want %v: the chain's runs as KAS's own state records them", got, want)
+	if _, err := os.Stat(filepath.Join(sessionsDir, "hash01", "workflows", "wf_done", "workflow-state.json")); err == nil {
+		t.Error("the finished run's state is still on disk, want it removed")
+	}
+	if _, err := os.Stat(filepath.Join(sessionsDir, "hash01", "workflows", "wf_foreign")); err != nil {
+		t.Errorf("another chain's run: stat = %v, want it kept", err)
+	}
+	if got, want := deletedRunIDs(rig), []string{"wf_live"}; !slices.Equal(got, want) {
+		t.Errorf("deleteForSessions sent the engine's delete for %v, want %v: the live run its cancel did not end", got, want)
+	}
+}
+
+// For about a minute after a removal kiro-cli's run list still names the run. A chat delete in that window drops
+// marotte's record of it and sends no engine delete, whose per-step walk the removal exists to spare.
+func TestDeleteForSessions_ARunTheListStillNamesAfterItsRemovalGetsNoEngineDelete(t *testing.T) {
+	t.Parallel()
+	d := newDiskRig(t)
+	d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
+	if _, err := d.h.sessionReaper.RemoveFinishedRun("wf_1", kirosession.AnyEnd, kirosession.RemoveOptions{ScanComplete: true}); err != nil {
+		t.Fatalf("Setup: RemoveFinishedRun = %v", err)
+	}
+	d.h.runs.useLog(newRunLog(reaperConfig(d.sessions)))
+	logDir, err := d.h.runs.log.dir("wf_1")
+	if err != nil {
+		t.Fatalf("Setup: run log dir: %v", err)
+	}
+	mkdirAll(t, logDir)
+	stale := kasRuns(t, map[string]any{"workflowId": "wf_1", "name": "r", "status": "completed", "parentSessionId": "sess_host"})
+	d.rig.setAnswer(func(method string, _ map[string]any) (json.RawMessage, bool, error) {
+		if method == methodKiroWorkflowList {
+			return stale, true, nil
+		}
+		return nil, false, nil
+	})
+
+	d.h.runs.deleteForSessions(t.Context(), "c1", []string{"sess_host"}, runStop{})
+
+	if n := len(d.rig.of(methodKiroWorkflowList)); n != 1 {
+		t.Fatalf("deleteForSessions read the run list %d times, want 1: the stale row is never reached otherwise", n)
+	}
+	if got := deletedRunIDs(d.rig); len(got) != 0 {
+		t.Errorf("deleteForSessions sent the engine's delete for %v, want none: the run is already removed", got)
+	}
+	if _, err := os.Stat(logDir); !os.IsNotExist(err) {
+		t.Errorf("the run's log directory: stat = %v, want marotte's record torn down", err)
 	}
 }
 
@@ -298,7 +343,7 @@ func TestDeleteChatStateByChain_DeletesRunsBeforeSessions(t *testing.T) {
 
 func TestDeleteChatStateByChain_ReapsWhenTheDeleteIsRefused(t *testing.T) {
 	t.Parallel()
-	sessionsDir := t.TempDir()
+	sessionsDir := testSessionsDir(t)
 	sessDir := filepath.Join(sessionsDir, "hash01", "sess_cur")
 	if err := os.MkdirAll(sessDir, 0o700); err != nil {
 		t.Fatalf("Setup: mkdir session: %v", err)
@@ -312,7 +357,7 @@ func TestDeleteChatStateByChain_ReapsWhenTheDeleteIsRefused(t *testing.T) {
 	}
 	cs := newTestChatStore()
 	h := newRuntimeOn(t.Context(), testReaperWorkDir, fakeEngineOf(rig.factory, nil), cs,
-		WithSessionReaper(kirosession.New(sessionsDir, testReaperWorkDir)))
+		WithSessionReaper(attachedReaper(t, sessionsDir, testReaperWorkDir, nil)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 

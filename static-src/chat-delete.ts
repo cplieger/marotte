@@ -2,7 +2,7 @@
 // sidebar History section's closed rows share, so both ask the same question and send the same delete.
 
 import { loadBotSetup } from "./actions/bots.js";
-import { type DeleteGuard, deleteChat as deleteChatAction, loadSessions } from "./actions/chat.js";
+import { type DeleteGuard, deleteChat as deleteChatAction } from "./actions/chat.js";
 import { retryNetwork } from "./actions/index.js";
 import { serverImpactOf } from "./actions/close-impact.js";
 import { deleteStopsWork } from "./close-busy.js";
@@ -15,7 +15,7 @@ import type { WorkflowRun } from "./types.js";
 import type { BotSetup, CloseImpact, SessionListResponse } from "./wire/types.gen.js";
 
 /** How many of `runs` each chat launched, by chat id; deleting a chat deletes them too. */
-export function runsLaunched(runs: readonly WorkflowRun[]): Map<string, number> {
+function runsLaunched(runs: readonly WorkflowRun[]): Map<string, number> {
   const launched = new Map<string, number>();
   for (const r of runs) {
     const parent = r.parent_chat_id ?? "";
@@ -50,8 +50,11 @@ function botHoldings(setup: BotSetup | null): string {
 }
 
 /** What the confirm says about the runs the chat launched: every one, a later launch included, with the count the
- *  inventory read as observed; `null` is an inventory that could not be read. */
-function runsLine(runCount: number | null): string {
+ *  inventory read as observed; `null` is an inventory that could not be read, undefined one never read. */
+function runsLine(runCount: number | null | undefined): string {
+  if (runCount === undefined) {
+    return " It also deletes every workflow run it started.";
+  }
   if (runCount === null) {
     return " It also deletes every workflow run it started, which marotte could not list.";
   }
@@ -123,27 +126,17 @@ export function confirmDeleteChat(
   return askDelete(beginHistoryDelete(), { chatID, title, bot, record, onGone }, runCount);
 }
 
-/** `confirmDeleteChat` for a caller holding no run list, pinned to the `record` and kind its row was closed with:
- *  reads `/api/sessions` for the runs the confirm names, and asks nothing when that read fails, since the confirm
- *  could not say them, or when it lists another record or kind at the id. */
-export async function deleteClosedChat(
+/** `confirmDeleteChat` for a caller holding no run list, pinned to the `record` and kind its row was closed with. It
+ *  reads no session list, so the confirm opens at once: `/api/sessions` waits on the engine's session list, which a
+ *  busy engine can hold for minutes. The delete's guard refuses a record replaced or gone since. */
+export function deleteClosedChat(
   chatID: string,
   title: string,
   bot: boolean,
   record: string,
   onGone: () => void = () => undefined,
 ): Promise<boolean> {
-  const intent = beginHistoryDelete();
-  const target: Target = { chatID, title, bot, record, onGone };
-  const listed = await loadSessions.dispatch(undefined);
-  if (listed === null || !intent.current()) {
-    return false;
-  }
-  const row = listed.sessions.find((s) => s.chat_id === chatID);
-  if (row !== undefined && (row.record !== record || (row.bot === true) !== bot)) {
-    return replacedElsewhere(target);
-  }
-  return askDelete(intent, target, runCountIn(runsLaunchedIn(listed), chatID));
+  return askDelete(beginHistoryDelete(), { chatID, title, bot, record, onGone }, undefined);
 }
 
 /** The chat a Delete press is about. */
@@ -174,7 +167,7 @@ function guardOf(target: Target, setup: BotSetup | null): DeleteGuard {
 async function askDelete(
   intent: DeleteIntent,
   target: Target,
-  runCount: number | null,
+  runCount: number | null | undefined,
 ): Promise<boolean> {
   const read = target.bot ? await readSetup(target.chatID) : null;
   if (!intent.current()) {
@@ -211,7 +204,7 @@ export function runsLaunchedIn(
   return listed.runs_state === "unavailable" ? null : runsLaunched(listed.runs);
 }
 
-/** A chat's count from `runsLaunchedIn`: null (unknown) when the run list was not read. */
+/** A chat's count from `runsLaunchedIn`: null (unknown) when the run list was answered unavailable. */
 export function runCountIn(
   launched: ReadonlyMap<string, number> | null,
   chatID: string,

@@ -699,6 +699,16 @@ func (o *engineOwner) callAt(ctx context.Context, method string, params any) (*m
 	return resp, drainPoint{gen: gen, seq: seq}, err
 }
 
+// readyLog is the ready engine's log dir and when it became ready; ready is false while none is.
+func (o *engineOwner) readyLog() (logDir string, since time.Time, ready bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.state != marotte.EngineReady || o.engine == nil {
+		return "", time.Time{}, false
+	}
+	return o.engine.KASLogDir(), o.since, true
+}
+
 // current is the ready engine and its generation, or nil when none is.
 func (o *engineOwner) current() (h engineHandle, gen uint64) {
 	o.mu.Lock()

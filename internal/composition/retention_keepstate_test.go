@@ -710,6 +710,7 @@ func TestRetention_KeepState(t *testing.T) {
 			b.create(t, "c-1", sess("c-1"))
 			eng.list(t, seamRow("wf_1", "failed", sess("c-1")))
 			eng.inspected(t, "wf_1", "failed", sess("c-1"))
+			b.onDisk(t, "wf_1", "failed", sess("c-1"))
 			if _, body := b.serve(t, http.MethodPost, "/api/runs/wf_1/retry", nil); fmt.Sprint(body) != "" &&
 				strings.Contains(fmt.Sprint(body), "is closed") {
 				t.Errorf("a retry with the launching chat's tab open was refused as closed: %v", body)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,7 +27,8 @@ func validHistoryWindowHours(h int) bool {
 
 // HistoryWindow answers how long a closed chat stays in the sidebar's History: the stored hours,
 // capped at Days kept when that is above 0. A config.json that cannot be read, or an hours value
-// off the choices, reads as DefaultHistoryWindow.
+// off the choices, reads as DefaultHistoryWindow; a Days kept RetentionDays refuses caps at
+// DefaultChatRetentionDays.
 func HistoryWindow(ctx context.Context, configDir string) time.Duration {
 	d, _, err := Read(ctx, configDir)
 	if err != nil {
@@ -38,8 +38,8 @@ func HistoryWindow(ctx context.Context, configDir string) time.Duration {
 	if err != nil || !found || !validHistoryWindowHours(hours) {
 		hours = defaultHistoryWindowHours
 	}
-	days, found, err := Lookup[int](d, KeyChatRetentionDays)
-	if err != nil || !found {
+	days, refused := retentionDaysOf(d)
+	if refused != "" {
 		days = DefaultChatRetentionDays
 	}
 	return historyWindowFor(hours, days)
@@ -48,7 +48,7 @@ func HistoryWindow(ctx context.Context, configDir string) time.Duration {
 // historyWindowFor caps hours at days when days is above 0. Days 0 caps nothing, since the client
 // hides the section there.
 func historyWindowFor(hours, days int) time.Duration {
-	if days > 0 && days <= MaxChatRetentionDays {
+	if days > 0 {
 		hours = min(hours, days*24)
 	}
 	return time.Duration(hours) * time.Hour
@@ -66,35 +66,6 @@ func validateHistoryWindowPatch(patch map[string]json.RawMessage) error {
 		return errHistoryWindowChoice
 	}
 	return nil
-}
-
-// validateRetentionPatch refuses a chat_retention_days that is not a whole number; a null would
-// otherwise be stored and read by the effective view as the default but elsewhere as 0.
-func validateRetentionPatch(patch map[string]json.RawMessage) error {
-	raw, ok := patch[KeyChatRetentionDays]
-	if !ok {
-		return nil
-	}
-	var days int
-	if decodeInto(&days, raw) != nil {
-		return fmt.Errorf("%s must be a whole number of days", KeyChatRetentionDays)
-	}
-	if days > MaxChatRetentionDays {
-		return fmt.Errorf("%s must be at most %d days", KeyChatRetentionDays, MaxChatRetentionDays)
-	}
-	return nil
-}
-
-// MaxChatRetentionDays is the largest chat_retention_days whose window fits a time.Duration.
-const MaxChatRetentionDays = int(math.MaxInt64 / int64(24*time.Hour))
-
-// RetentionWindow is days as a duration; ok is false for a negative (keep-forever) count, which has no window, and
-// for a count past MaxChatRetentionDays, which would wrap.
-func RetentionWindow(days int) (window time.Duration, ok bool) {
-	if days < 0 || days > MaxChatRetentionDays {
-		return 0, false
-	}
-	return time.Duration(days) * 24 * time.Hour, true
 }
 
 var errHistoryWindowChoice = fmt.Errorf("%s must be one of %s", KeyHistoryWindowHours, choiceList(historyWindowChoices))

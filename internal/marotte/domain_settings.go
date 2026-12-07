@@ -125,6 +125,9 @@ type EffectiveSettings struct {
 	AdditionalDirectories []string `json:"additional_directories"`
 	// RejectedKeys are the stored keys whose value did not fit, each served as its default; never stored.
 	RejectedKeys []string `json:"rejected_keys"`
+	// RejectedValues maps each of RejectedKeys to why its stored value was refused, never the
+	// value itself; never stored.
+	RejectedValues map[string]string `json:"rejected_values"`
 	// ModelFallbacks is kiro-cli's fallback for each model it serves, empty until the engine reported a view.
 	ModelFallbacks []ModelFallback `json:"model_fallbacks"`
 	// HistoryWindowChoices are the hours HistoryWindowHours accepts, ascending; never stored.
@@ -178,6 +181,9 @@ type EffectiveSettings struct {
 	// GuardPayloadLinks defaults to settings.defaultGuardPayloadLinks; no server path
 	// reads it.
 	GuardPayloadLinks bool `json:"guard_payload_links"`
+	// PruneStepLogs defaults to settings.DefaultPruneStepLogs: the step-log prune may remove the oldest finished
+	// runs' step sessions while the engine's index writes are slow.
+	PruneStepLogs bool `json:"prune_step_logs"`
 	// MCPWaitForReady renders waitForReady on every server in KAS's MCP file, so
 	// a prompt waits for the servers to settle. Default off.
 	MCPWaitForReady bool `json:"mcp_wait_for_ready"`

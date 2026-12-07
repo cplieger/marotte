@@ -47,6 +47,15 @@ Labels carry fixed values only, with one exception. `rule_id` is the random id m
 | `marotte_rule_deliveries_total` | counter | `outcome` | Tries at sending a Bot rule's prompt, by `delivered` (the prompt's turn opened), `retry` (the chat refused the prompt or its turn failed to start, so it goes again later), `failed` (given up after 10 tries, refused in a way no retry fixes, or the rule could not be evaluated or rendered) or `dropped` (the Bot was closed or deleted first, or the queued prompt was removed before its turn) |
 | `marotte_rule_queue_events` | gauge | none | Events waiting in the queues of every Bot's rules |
 | `marotte_rule_engine_write_failing` | gauge | none | 1 while marotte cannot write a Bot's record, so every Bot's rules are stopped, else 0 |
+| `marotte_retention_removed_total` | counter | `kind`, `reason` | Finished workflow runs (`run`) and their step logs (`step_session`) removed from the agent engine's store. `reason` is `age` (**Days kept**), `cost` (the step-log prune) or `delete` (a person's delete, a chat delete or a tab close's stop) |
+| `marotte_retention_removal_failures_total` | counter | none | Removals of a finished run, a step log or a leftover of an interrupted removal that failed, so their files stay on disk |
+| `marotte_retention_deadline_timestamp_seconds` | gauge | none | When the retention scheduler's next pass is due, in Unix seconds. 0 before its first schedule |
+| `marotte_retention_last_success_timestamp_seconds` | gauge | none | When the last retention pass whose run retention completed without error ended, in Unix seconds. 0 before one |
+| `marotte_engine_index_write_seconds` | gauge | none | The highest median time the agent engine took to rewrite a workspace's session index, over the last 15 minutes of its own log that the step-log prune could judge. 0 before one |
+| `marotte_retention_last_prune_timestamp_seconds` | gauge | none | When the step-log prune last removed step logs, in Unix seconds. 0 until it does after marotte starts |
+| `marotte_retention_last_prune_step_sessions` | gauge | none | How many step logs that last removing batch took. 0 until one after marotte starts |
+| `marotte_retention_index_signal_missing` | gauge | none | 1 while the agent engine keeps creating sessions and its log has shown no index write for 15 minutes, so the step-log prune cannot see its cost, else 0 |
+| `marotte_retention_index_signal_parse_failures_total` | counter | none | Index-write lines in the agent engine's log that marotte could not read |
 
 An engine exit's `cause` is one of these. marotte asked for `restart_confirmed`, `restart_auto`, `shutdown` and `stopped`. Another process sent `external_stop`. The engine ended by itself in `crash`, `stdin_stalled`, `parse_breaker` and `lane_overflow`.
 
@@ -57,10 +66,12 @@ The page also carries the Go runtime and process families (`go_*`, `process_*`) 
 - `marotte_engine_up` shows when the engine was ready.
 - `sum by (cause) (increase(marotte_engine_exits_total[1d]))` shows each day's engine exits by cause.
 - `marotte_engine_resident_memory_bytes / marotte_engine_heap_limit_bytes` shows how close the engine runs to its limit.
+- `marotte_engine_index_write_seconds` shows how long the engine's session index takes to rewrite, and the step-log prune acts once writes stay over half a second through 15 minutes.
+- `sum by (kind, reason) (increase(marotte_retention_removed_total[1d]))` shows each day's removed runs and step logs by cause.
 
 ## Logs
 
-marotte writes logfmt lines to the container's output at INFO, or at DEBUG when **Debug logs** on the **General** tab in **Settings** is on. No alert rule reads the log. The engine, prompt and sign-in alerts name the log line that says more.
+marotte writes logfmt lines to the container's output at INFO, or at DEBUG when **Debug logs** on the **General** tab in **Settings** is on. No alert rule reads the log. The engine, prompt and sign-in alerts name the log line that says more. Each run retention pass logs `run retention: pass complete` with the runs and step logs it removed and how long it took, and each step-log prune logs `step-log prune: removed the step logs of the oldest finished runs` with the cost that triggered it, followed at the next judged window by `step-log prune: index write cost after the last prune`.
 
 ## Alerting
 
@@ -93,6 +104,9 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteTriggerPollFailing` | An event rule's read of its repository failed 3 or more polls in a row | warning |
 | `MarotteTriggerCatchUpGap` | An event rule could not read back over a time range, so events in it may never launch. It fires until you dismiss the gap on the rule's row | warning |
 | `MarotteRuleEngineWriteFailing` | marotte could not write a Bot's record for 5 minutes, so every Bot's rules are stopped until a write works | critical |
+| `MarotteRunRetentionFailing` | marotte failed to remove a finished workflow run or its step logs in the last hour | warning |
+| `MarotteRetentionStalled` | The retention scheduler's next pass has been more than 2 hours overdue, or never scheduled, for 10 minutes | warning |
+| `MarotteStepIndexSignalMissing` | For 30 minutes the agent engine kept creating sessions while its log showed no index write, so the step-log prune cannot see how slow they are | warning |
 | `MarotteRuleDeliveryFailing` | marotte gave up on a Bot rule's prompt in the last 30 minutes: 10 tries failed, or the rule could not be evaluated or rendered, or its text was refused | warning |
 
 Thresholds and the `severity` labels are starting points. Keep the scrape job name `marotte`, which `MarotteDown` reads, or change the rule to your job name.

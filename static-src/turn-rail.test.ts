@@ -152,12 +152,24 @@ const MINUTE = 60_000;
 
 // Browser Mode serves no CSS, and the map lays no rows until its track has measured a height. The
 // track gets the height the stylesheet would give it, and one boot mount takes its first
-// ResizeObserver delivery, so every case renders on its first paint as a measured map does.
+// ResizeObserver delivery, so every case renders on its first paint as a measured map does. The boot
+// waits for a painted row rather than a frame count: the gate opens in a pick that delivery
+// schedules, and `resetTurnRail` in the first case's `beforeEach` cancels a pick still pending,
+// which leaves that case's map shut.
 const trackCSS = document.createElement("style");
 trackCSS.textContent = ".turn-map-track{display:block;block-size:2000px}";
 document.head.appendChild(trackCSS);
 mountRail(document.createElement("div"));
-await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+vi.mocked(apiGet).mockResolvedValue({ turns: [turn(1)] });
+await loadTurnRail("c-boot");
+for (let i = 0; rowLinks(document).length === 0; i++) {
+  if (i === 600) {
+    throw new Error("the boot map never painted a row");
+  }
+  await new Promise((r) => requestAnimationFrame(r));
+}
+resetTurnRail();
+vi.mocked(apiGet).mockReset();
 
 // The gate is measured in the map's frame-coalesced pick, so a case that shut it reopens it here
 // rather than leaving the next case's first paint behind a stale verdict.

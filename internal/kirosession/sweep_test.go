@@ -1,8 +1,12 @@
+//go:build linux
+
 package kirosession
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -27,13 +31,13 @@ func failing(err error) Holder {
 const oldAge = 24 * time.Hour
 
 func TestOrphanSweep_KeepsTheUnionOfItsHolders(t *testing.T) {
-	root := t.TempDir()
+	_, root := store(t)
 	for _, id := range []string{"sess_a", "sess_b", "sess_c", "sess_orphan"} {
 		makeSession(t, root, "h", id, oldAge)
 	}
 	writeRunState(t, filepath.Join(root, "h2"), "wf_c", parentState("sess_c"))
 
-	NewOrphanSweep(New(root, testWorkspace), Holders{
+	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{
 		Records: []Holder{holding("sess_a")},
 		Live:    []Holder{holding("sess_b")},
 	}).once(t.Context())
@@ -64,7 +68,7 @@ func TestOrphanSweep_AHolderThatCannotAnswerReapsNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t)
-			root := t.TempDir()
+			_, root := store(t)
 			makeSession(t, root, "h", "sess_a", oldAge)
 			makeSession(t, root, "h", "sess_orphan", oldAge)
 			want := cause.Error()
@@ -73,7 +77,7 @@ func TestOrphanSweep_AHolderThatCannotAnswerReapsNothing(t *testing.T) {
 				selfLoop(t, want)
 			}
 
-			NewOrphanSweep(New(root, testWorkspace), Holders{Records: []Holder{tc.records}, Live: []Holder{tc.live}}).
+			NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{tc.records}, Live: []Holder{tc.live}}).
 				once(t.Context())
 
 			if survived := exists(t, filepath.Join(root, "h", "sess_orphan")); survived != tc.wantSkip {
@@ -89,12 +93,12 @@ func TestOrphanSweep_AHolderThatCannotAnswerReapsNothing(t *testing.T) {
 
 func TestOrphanSweep_ACorruptRunStateHoldsNothing(t *testing.T) {
 	logs := captureLogs(t)
-	root := t.TempDir()
+	_, root := store(t)
 	makeSession(t, root, "h", "sess_anchor", oldAge)
 	makeSession(t, root, "h", "sess_orphan", oldAge)
 	bad := writeRunState(t, filepath.Join(root, "h"), "wf_bad", "not json")
 
-	NewOrphanSweep(New(root, testWorkspace), Holders{Records: []Holder{holding("sess_anchor")}}).once(t.Context())
+	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{Records: []Holder{holding("sess_anchor")}}).once(t.Context())
 
 	if exists(t, filepath.Join(root, "h", "sess_orphan")) {
 		t.Error("sess_orphan survived: a corrupt run state stopped the round")
@@ -112,13 +116,13 @@ func TestOrphanSweep_ACorruptRunStateHoldsNothing(t *testing.T) {
 // $KIRO_HOME's side, so their answers cannot lift it.
 func TestOrphanSweep_RefusesWhenNoRecordHoldsASession(t *testing.T) {
 	logs := captureLogs(t)
-	root := t.TempDir()
+	_, root := store(t)
 	for _, id := range []string{"sess_b", "sess_c", "sess_orphan"} {
 		makeSession(t, root, "h", id, oldAge)
 	}
 	writeRunState(t, filepath.Join(root, "h"), "wf_c", parentState("sess_c"))
 
-	NewOrphanSweep(New(root, testWorkspace), Holders{
+	NewOrphanSweep(testReaper(t, root, testWorkspace), Holders{
 		Records: []Holder{holding()},
 		Live:    []Holder{holding("sess_b")},
 	}).once(t.Context())
@@ -187,5 +191,63 @@ func TestOrphanSweepRun_ReturnsWhenItsContextEnds(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return within 5s of its context ending")
+	}
+}
+
+// TestOrphanSweep_ReapsStepFoldersOfARemovedRun runs the sweep with a nonempty keep-list over a step folder in the
+// steps bucket whose run's state sits elsewhere: another bucket, or the workspace's own .kiro/workflows. Only a run
+// gone from every location, or a finished one naming the step nowhere, leaves the step to the sweep.
+func TestOrphanSweep_ReapsStepFoldersOfARemovedRun(t *testing.T) {
+	naming := `{"workflowId":"wf_x","status":"%s","root":{"nodeId":"wf_x","status":"%[1]s",` +
+		`"children":[{"nodeId":"a","type":"step","sessionId":"sess_step"}]}}`
+	silent := `{"workflowId":"wf_x","status":"%s","root":{"nodeId":"wf_x","status":"%[1]s","children":[]}}`
+	for _, tc := range []struct {
+		desc  string
+		state string
+		where string // "bucket" (b1/workflows), "work" (<ws>/.kiro/workflows) or "" for no run anywhere
+		list  string // the run's sessions.json, none when empty
+		kept  bool
+	}{
+		{desc: "a completed run in another bucket keeps its step", state: fmt.Sprintf(naming, "completed"), where: "bucket", kept: true},
+		{desc: "a paused run in another bucket keeps its step", state: fmt.Sprintf(naming, "paused"), where: "bucket", kept: true},
+		{desc: "a running run that names no step yet keeps it", state: fmt.Sprintf(silent, "running"), where: "bucket", kept: true},
+		{desc: "a run state that cannot be decoded keeps it", state: "{", where: "bucket", kept: true},
+		{desc: "a completed legacy work-dir run keeps its step", state: fmt.Sprintf(naming, "completed"), where: "work", kept: true},
+		{desc: "a paused legacy work-dir run keeps its step", state: fmt.Sprintf(naming, "paused"), where: "work", kept: true},
+		{desc: "a finished run naming the step in sessions.json keeps it", state: fmt.Sprintf(silent, "failed"), where: "bucket", list: `{"sessions":[{"sessionId":"sess_step"}]}`, kept: true},
+		{desc: "a finished run whose sessions.json cannot be decoded keeps it", state: fmt.Sprintf(silent, "failed"), where: "bucket", list: "{", kept: true},
+		{desc: "a finished run naming the step nowhere leaves it", state: fmt.Sprintf(silent, "failed"), where: "bucket", kept: false},
+		{desc: "a run removed from every location leaves its step", kept: false},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			ws := t.TempDir()
+			_, root := store(t)
+			makeSessionIn(t, root, "h", "sess_anchor", 30*time.Minute, `{"workspacePaths":["`+ws+`"]}`)
+			makeSessionIn(t, root, "steps", "sess_step", 30*time.Minute, stepRecordIn(ws, "wf_x"))
+			var state string
+			switch tc.where {
+			case "bucket":
+				state = writeRunState(t, filepath.Join(root, "b1"), "wf_x", tc.state)
+			case "work":
+				state = writeRunState(t, filepath.Join(ws, ".kiro"), "wf_x", tc.state)
+			}
+			if tc.list != "" {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(state), sessionsListName), []byte(tc.list), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			NewOrphanSweep(testReaper(t, root, ws), Holders{Records: []Holder{holding("sess_anchor")}}).once(t.Context())
+
+			if got := exists(t, filepath.Join(root, "steps", "sess_step")); got != tc.kept {
+				t.Errorf("step folder present = %v, want %v", got, tc.kept)
+			}
+			if got := exists(t, filepath.Join(root, cliDirName, "sess_step.history")); got != tc.kept {
+				t.Errorf("step sidecar present = %v, want %v", got, tc.kept)
+			}
+			if !exists(t, filepath.Join(root, "h", "sess_anchor")) {
+				t.Error("the held session was reaped")
+			}
+		})
 	}
 }
