@@ -136,7 +136,11 @@ describe("the Memory row", () => {
   it("offers kiro-cli's three choices, and Use and create when asked only while the device is in it", async () => {
     const offered = (): string[] => [...select().options].map((o) => `${o.value}: ${o.text}`);
     await announced({ mode: "off", lock: null });
-    expect(offered()).toEqual(["learn: Use and create new memories", "read_only: Use but don't create", "off: Off"]);
+    expect(offered()).toEqual([
+      "learn: Use and create new memories",
+      "read_only: Use but don't create",
+      "off: Off",
+    ]);
 
     await announced({ mode: "read_write", lock: null });
     expect(offered()).toEqual([

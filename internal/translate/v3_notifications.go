@@ -115,27 +115,27 @@ type v3MCPServer struct {
 	// connected, {reason, serverDescription?} when failed.
 	EnterpriseAuthorization *v3EnterpriseAuthorization `json:"enterpriseAuthorization"`
 	Meta                    v3MCPServerMeta            `json:"_meta"`
-	Name                    string                     `json:"name"`
-	Status                  string                     `json:"status"`
-	ErrorMessage            string                     `json:"errorMessage"`
-	ErrorCode               string                     `json:"errorCode"`
-	AuthorizationURL        string                     `json:"authorizationUrl"`
-	AuthType                string                     `json:"authType"`
 	// AuthorizationServer is the issuer a client_secret_required failure names; OAuthClientSecret is "stored" when
 	// the sign-in used a stored client secret.
-	AuthorizationServer string `json:"authorizationServer"`
-	OAuthClientSecret   string `json:"oauthClientSecret"`
-	Tools               []struct {
-		Name string `json:"name"`
-	} `json:"tools"`
+	AuthorizationServer string                  `json:"authorizationServer"`
+	Status              string                  `json:"status"`
+	ErrorMessage        string                  `json:"errorMessage"`
+	ErrorCode           string                  `json:"errorCode"`
+	AuthorizationURL    string                  `json:"authorizationUrl"`
+	AuthType            string                  `json:"authType"`
+	Name                string                  `json:"name"`
+	OAuthClientSecret   string                  `json:"oauthClientSecret"`
+	SkillsListError     string                  `json:"skillsListError"`
 	IgnoredFields       []string                `json:"ignoredFields"`
 	Prompts             []v3MCPPrompt           `json:"prompts"`
 	Resources           []v3MCPResource         `json:"resources"`
 	ResourceTemplates   []v3MCPResourceTemplate `json:"resourceTemplates"`
 	Skills              []v3MCPSkill            `json:"skills"`
 	SkippedSkills       []v3MCPSkippedSkill     `json:"skippedSkills"`
-	SkillsListError     string                  `json:"skillsListError"`
-	FailedAuthorization bool                    `json:"failedAuthorization"`
+	Tools               []struct {
+		Name string `json:"name"`
+	} `json:"tools"`
+	FailedAuthorization bool `json:"failedAuthorization"`
 }
 
 type v3MCPSkill struct {
@@ -280,20 +280,20 @@ const (
 // Enterprise is set on a server signing in through the organization provider, empty when connected.
 // IgnoredFields, in any state, names the config keys KAS reported it did not use.
 type MCPServerReport struct {
-	Name       string
-	Source     marotte.MCPSource
-	Error      string
-	Enterprise *marotte.MCPEnterpriseAuth
+	Enterprise  *marotte.MCPEnterpriseAuth
+	Source      marotte.MCPSource
+	SkillsError string
+	Error       string
 	// AuthorizationServer is the issuer a ClientSecretRequired failure names, "" when kiro-cli named none.
 	AuthorizationServer string
-	Tools               []string
+	Name                string
 	IgnoredFields       []string
 	Prompts             []marotte.MCPPromptInfo
 	Resources           []marotte.MCPResourceInfo
 	ResourceTemplates   []marotte.MCPResourceTemplateInfo
 	Skills              []marotte.MCPSkillInfo
 	SkippedSkills       []marotte.MCPSkippedSkill
-	SkillsError         string
+	Tools               []string
 	State               MCPReportState
 	// ClientSecretRequired marks a failure whose remedy is storing the OAuth client's secret, not a sign-in.
 	ClientSecretRequired bool
@@ -452,7 +452,10 @@ func mcpSkills(in []v3MCPSkill) []marotte.MCPSkillInfo {
 }
 
 func mcpSkippedSkills(in []v3MCPSkippedSkill) []marotte.MCPSkippedSkill {
-	var out []marotte.MCPSkippedSkill
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]marotte.MCPSkippedSkill, 0, len(in))
 	for _, sk := range in {
 		out = append(out, marotte.MCPSkippedSkill{Reason: displayText(sk.Reason), Name: displayText(sk.Name), URI: displayText(sk.URI)})
 	}

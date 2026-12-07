@@ -325,7 +325,7 @@ func (rt *Runtime) registerSubagentRoutes(mux *http.ServeMux) {
 }
 
 // subagentTarget validates the path and answers the chat and child it names; false once it answered.
-func (rt *Runtime) subagentTarget(w http.ResponseWriter, r *http.Request) (marotte.ChatID, string, bool) {
+func subagentTarget(w http.ResponseWriter, r *http.Request) (marotte.ChatID, string, bool) {
 	id, session := r.PathValue("id"), r.PathValue("session")
 	if !ids.ValidChatID(id) || !ids.ValidChatID(session) {
 		httpreply.BadRequest(w, "The chat or sub-agent id is not valid.")
@@ -336,7 +336,7 @@ func (rt *Runtime) subagentTarget(w http.ResponseWriter, r *http.Request) (marot
 
 // handleSubagentLog answers a child's log under its chat: every entry, with its open turn's open entries.
 func (rt *Runtime) handleSubagentLog(w http.ResponseWriter, r *http.Request) {
-	chatID, session, ok := rt.subagentTarget(w, r)
+	chatID, session, ok := subagentTarget(w, r)
 	if !ok {
 		return
 	}
@@ -365,7 +365,7 @@ func (rt *Runtime) handleSubagentLog(w http.ResponseWriter, r *http.Request) {
 // running turn and runs one on them. 202 once kiro-cli took it; 404 for a session that is not this chat's running
 // child; 409 with kiro-cli's sentence when it refused; 503 with the chat's session closed.
 func (rt *Runtime) handleSubagentPrompt(w http.ResponseWriter, r *http.Request) {
-	chatID, session, ok := rt.subagentTarget(w, r)
+	chatID, session, ok := subagentTarget(w, r)
 	if !ok {
 		return
 	}
@@ -398,7 +398,7 @@ func (rt *Runtime) handleSubagentPrompt(w http.ResponseWriter, r *http.Request) 
 			// The child's words commit nothing of the parent's turn, as a step's do (run_hosts.go).
 			_, _, err := s.PromptAt(ctx, map[string]any{
 				marotte.KeySessionID: session,
-				"prompt":             []map[string]string{{"type": marotte.ContentTypeText, "text": text}},
+				marotte.KeyPrompt:    []any{marotte.TextBlock(text)},
 			}, nil)
 			return err
 		})
@@ -412,7 +412,7 @@ func (rt *Runtime) handleSubagentPrompt(w http.ResponseWriter, r *http.Request) 
 	select {
 	case err := <-done:
 		if err != nil {
-			rt.answerSubagentPromptError(w, chatID, session, err)
+			answerSubagentPromptError(w, chatID, session, err)
 			return
 		}
 	case <-timer.C:
@@ -420,7 +420,7 @@ func (rt *Runtime) handleSubagentPrompt(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusAccepted)
 }
 
-func (rt *Runtime) answerSubagentPromptError(w http.ResponseWriter, chatID marotte.ChatID, session string, err error) {
+func answerSubagentPromptError(w http.ResponseWriter, chatID marotte.ChatID, session string, err error) {
 	if rpc, ok := errors.AsType[*marotte.RPCError](err); ok {
 		httpreply.Conflict(w, rpcerr.Text(rpc))
 		return

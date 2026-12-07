@@ -35,15 +35,17 @@ vi.mock("./modals.js", () => ({
   },
 }));
 // vi.hoisted: a vi.mock factory is hoisted above top-level consts.
-const { provider, saveDispatch, secrets, setSecretDispatch, clearSecretDispatch } = vi.hoisted(() => ({
-  provider: { set: false },
-  saveDispatch: vi.fn((_args: { id: string; body: Record<string, unknown> }) => ({
-    outcome: Promise.resolve({ status: "success" }),
-  })),
-  secrets: { available: false, stored: false },
-  setSecretDispatch: vi.fn((_args: { server: string; secret: string }) => Promise.resolve(null)),
-  clearSecretDispatch: vi.fn((_args: { server: string }) => Promise.resolve(null)),
-}));
+const { provider, saveDispatch, secrets, setSecretDispatch, clearSecretDispatch } = vi.hoisted(
+  () => ({
+    provider: { set: false },
+    saveDispatch: vi.fn((_args: { id: string; body: Record<string, unknown> }) => ({
+      outcome: Promise.resolve({ status: "success" }),
+    })),
+    secrets: { available: false, stored: false },
+    setSecretDispatch: vi.fn((_args: { server: string; secret: string }) => Promise.resolve(null)),
+    clearSecretDispatch: vi.fn((_args: { server: string }) => Promise.resolve(null)),
+  }),
+);
 vi.mock("./mcp-state.js", () => ({
   discoverySignalFor: () => ({ peek: () => ({ tools: [] }) }),
   identityProviderConfigured: () => provider.set,
@@ -314,7 +316,10 @@ describe("the remote form's client secret", () => {
     await vi.waitFor(() => {
       expect(setSecretDispatch).toHaveBeenCalledTimes(1);
     });
-    expect(setSecretDispatch.mock.calls[0]?.[0]).toStrictEqual({ server: "slack", secret: "csecret-1" });
+    expect(setSecretDispatch.mock.calls[0]?.[0]).toStrictEqual({
+      server: "slack",
+      secret: "csecret-1",
+    });
     expect(JSON.stringify(saveDispatch.mock.calls[0]?.[0].body)).not.toContain("csecret-1");
   });
 

@@ -1,7 +1,13 @@
-// The Shell panel's target choice: a sandbox's shell connects with ?target=<id>, its Restart is a fresh session from
+// The Shell panel's target choice, driven over the bus as Settings drives it: a sandbox's shell connects with ?target=<id>, its Restart is a fresh session from
 // the sandbox route rather than the local PTY's restart, and dropping it returns the panel to the local shell.
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { FakeShellSocket, buildShellPanel, mountShellCSS, resumedSocket } from "./__test-helpers__/shell-socket.js";
+import {
+  FakeShellSocket,
+  buildShellPanel,
+  mountShellCSS,
+  resumedSocket,
+} from "./__test-helpers__/shell-socket.js";
+import { BUS_SHELL_TARGET, emitBus } from "./bus.js";
 import type * as Dom from "./dom.js";
 import type * as Messages from "./messages.js";
 import type * as Scroll from "./scroll.js";
@@ -14,7 +20,10 @@ const live = vi.hoisted(() => ({
 
 vi.mock("./dom.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Dom>()),
-  $: new Proxy({}, { get: (_t, prop: string) => (live.els[prop] ??= document.createElement("div")) }),
+  $: new Proxy(
+    {},
+    { get: (_t, prop: string) => (live.els[prop] ??= document.createElement("div")) },
+  ),
 }));
 vi.mock("./messages.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Messages>()),
@@ -60,21 +69,22 @@ describe("the Shell panel's target", () => {
   it("connects a sandbox's shell, restarts it from the sandbox route, and returns to the local shell", async () => {
     vi.stubGlobal("WebSocket", FakeShellSocket);
     live.els = buildShellPanel();
-    const select = document.createElement("select");
-    select.append(Object.assign(document.createElement("option"), { value: "local", textContent: "Local" }));
-    select.classList.add("hidden");
-    live.els["shellTarget"] = select;
+    const header = document.createElement("div");
+    header.append(live.els["shellKeysBtn"]!);
+    document.body.append(header);
+    const select = (): HTMLSelectElement | null => header.querySelector("select");
+    expect(select(), "no target choice before a sandbox shell opens").toBeNull();
     const shell = await import("./shell.js");
     shell.initShellPanel();
     live.els["shellBtn"]?.click();
     const local = await resumedSocket();
     expect(new URL(local.url).search).toBe("");
 
-    shell.showShellTarget("env-1", "dev box");
+    emitBus(BUS_SHELL_TARGET, { id: "env-1", label: "dev box" });
     const remote = await resumedSocket(local);
     expect(new URL(remote.url).searchParams.get("target")).toBe("env-1");
-    expect(select.value).toBe("env-1");
-    expect(select.classList.contains("hidden")).toBe(false);
+    expect(select()?.value).toBe("env-1");
+    expect([...(select()?.options ?? [])].map((o) => o.textContent)).toEqual(["Local", "dev box"]);
 
     live.els["shellRestartBtn"]?.click();
     await vi.waitFor(() => expect(live.reopened).toEqual(["env-1"]));
@@ -82,10 +92,9 @@ describe("the Shell panel's target", () => {
     expect(new URL(reopened.url).searchParams.get("target")).toBe("env-1");
     expect(live.restarts).toBe(0);
 
-    shell.forgetShellTarget("env-1");
+    emitBus(BUS_SHELL_TARGET, { id: "env-1", label: null });
     const back = await resumedSocket(reopened);
     expect(new URL(back.url).search).toBe("");
-    expect(select.options).toHaveLength(1);
-    expect(select.classList.contains("hidden")).toBe(true);
+    expect(select(), "the choice leaves with the last sandbox shell").toBeNull();
   });
 });

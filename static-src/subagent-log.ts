@@ -20,15 +20,15 @@ interface ChildLog {
 const logs = new Map<string, ChildLog>();
 
 /** A sub-agent's delegate is session-backed when its card's job is the child session itself. */
-export function sessionBacked(subtaskID: string, job: { readonly id: string } | undefined): boolean {
+export function sessionBacked(
+  subtaskID: string,
+  job: { readonly id: string } | undefined,
+): boolean {
   return subtaskID !== "" && job?.id === subtaskID;
 }
 
 /** The log's entries grouped into turns in file order, each lane's open entry beside its turn. */
-export function childSource(
-  entries: readonly Entry[],
-  open: readonly OpenEntry[],
-): TurnSource {
+function childSource(entries: readonly Entry[], open: readonly OpenEntry[]): TurnSource {
   const turns = new Map<string, TurnState>();
   const order: string[] = [];
   for (const e of entries) {
@@ -56,6 +56,8 @@ async function fetchLog(chatID: string, session: string, log: ChildLog): Promise
   }
   log.inFlight = true;
   try {
+    // log.again is set by a fetch that landed while this one awaited, which the loop condition re-reads.
+    const again = (): boolean => log.again;
     do {
       log.again = false;
       const v = await apiGetTyped(
@@ -65,7 +67,7 @@ async function fetchLog(chatID: string, session: string, log: ChildLog): Promise
       if (v !== null) {
         log.source.value = childSource(v.entries, v.open_entries);
       }
-    } while (log.again);
+    } while (again());
   } finally {
     log.inFlight = false;
   }

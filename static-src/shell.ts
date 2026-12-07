@@ -15,6 +15,7 @@ import type {
 } from "@cplieger/web-terminal-ui";
 import { el } from "@cplieger/reactive";
 import { $ } from "./dom.js";
+import { BUS_SHELL_TARGET, onBus } from "./bus.js";
 import { getScrollEl } from "./messages.js";
 import { shiftScroll } from "./scroll.js";
 import { setShellRunCallback } from "./code-blocks.js";
@@ -329,8 +330,12 @@ export function initShellPanel(): void {
   });
 
   wireFullscreenToggle();
-  $.shellTarget.addEventListener("change", () => {
-    switchTarget($.shellTarget.value);
+  onBus(BUS_SHELL_TARGET, ({ id, label }) => {
+    if (label === null) {
+      forgetShellTarget(id);
+    } else {
+      showShellTarget(id, label);
+    }
   });
 
   setShellRunCallback((cmd: string) => {
@@ -453,18 +458,40 @@ function switchTarget(t: string): void {
     return;
   }
   target = t;
-  $.shellTarget.value = t;
+  if (targetSelect !== null) {
+    targetSelect.value = t;
+  }
   rebuildTerminal();
 }
 
+/** The target choice, built with the first sandbox shell and removed with the last: while the chat is shown the
+ *  page holds no field outside its view (surface-parking.test.ts). */
+let targetSelect: HTMLSelectElement | null = null;
+
+function ensureTargetSelect(): HTMLSelectElement {
+  if (targetSelect !== null) {
+    return targetSelect;
+  }
+  const select = el(
+    "select",
+    { id: "shell-target", className: "rf-select shell-target", "aria-label": "Shell target" },
+    el("option", { value: LOCAL_SHELL }, "Local"),
+  ) as HTMLSelectElement;
+  select.addEventListener("change", () => {
+    switchTarget(select.value);
+  });
+  $.shellKeysBtn.before(select);
+  targetSelect = select;
+  return select;
+}
+
 /** Show a sandbox's freshly opened shell in the panel, adding it to the target choice. */
-export function showShellTarget(id: string, label: string): void {
-  const select = $.shellTarget;
+function showShellTarget(id: string, label: string): void {
+  const select = ensureTargetSelect();
   const option =
     Array.from(select.options).find((o) => o.value === id) ??
     select.appendChild(el("option", { value: id }) as HTMLOptionElement);
   option.textContent = label;
-  select.classList.remove("hidden");
   if (target === id) {
     rebuildTerminal();
   } else {
@@ -474,10 +501,18 @@ export function showShellTarget(id: string, label: string): void {
 }
 
 /** Drop a sandbox the list no longer holds from the target choice, back to the local shell if it was shown. */
-export function forgetShellTarget(id: string): void {
-  const select = $.shellTarget;
-  Array.from(select.options).find((o) => o.value === id)?.remove();
-  select.classList.toggle("hidden", select.options.length <= 1);
+function forgetShellTarget(id: string): void {
+  const select = targetSelect;
+  if (select === null) {
+    return;
+  }
+  Array.from(select.options)
+    .find((o) => o.value === id)
+    ?.remove();
+  if (select.options.length <= 1) {
+    select.remove();
+    targetSelect = null;
+  }
   if (target === id) {
     switchTarget(LOCAL_SHELL);
   }

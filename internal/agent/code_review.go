@@ -161,13 +161,13 @@ func (st *Settings) codeReviewList(ctx context.Context) ([]codeReviewRow, error)
 func decodeCodeReview(raw json.RawMessage) (codeReviewOneResponse, error) {
 	var res struct {
 		Review *struct {
-			kasCodeReviewSummary
 			Iterations []struct {
 				Status string `json:"status"`
 			} `json:"iterations"`
+			kasCodeReviewSummary
 		} `json:"review"`
-		Iteration codeReviewIteration    `json:"iteration"`
 		Findings  []kasCodeReviewFinding `json:"findings"`
+		Iteration codeReviewIteration    `json:"iteration"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return codeReviewOneResponse{}, err
@@ -178,8 +178,8 @@ func decodeCodeReview(raw json.RawMessage) (codeReviewOneResponse, error) {
 	row := codeReviewRowOf(&res.Review.kasCodeReviewSummary)
 	row.Status = res.Iteration.Status
 	out := codeReviewOneResponse{Review: row, Iteration: res.Iteration, Findings: []codeReviewFinding{}}
-	for _, f := range res.Findings {
-		out.Findings = append(out.Findings, codeReviewFinding(f))
+	for i := range res.Findings {
+		out.Findings = append(out.Findings, codeReviewFinding(res.Findings[i]))
 	}
 	return out, nil
 }

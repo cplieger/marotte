@@ -4,6 +4,7 @@
 // cross-language statement; this adds both directions and the reconcile (a `busy_chats` clear must
 // settle cards in the SAME pass). Production imports are DYNAMIC: `scroll.ts` builds at import.
 
+import type * as Store from "./store.js";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import type * as ModBlocks from "./messages-blocks.js";
 import type { Turn } from "./turns.js";
@@ -28,8 +29,8 @@ for (const id of [
 const CHAT_ID = "c-stale";
 const SUBTASK = "sa-stale";
 
-let delegateStatusFor: (status: ToolStatus, turnLive: boolean) => ToolStatus;
-let subagentStatusFor: (status: ToolStatus | undefined, turnLive?: boolean) => string;
+let delegateStatusFor: typeof Store.delegateStatusFor;
+let subagentStatusFor: typeof Store.subagentStatusFor;
 let buildAssistantBody: (bodyEl: HTMLElement, turn: Turn, chatID: string, live: boolean) => void;
 let resetBlockRenders: () => void;
 // The callback record is `messages-blocks.ts`'s own `BlockCbs`, which that module does not

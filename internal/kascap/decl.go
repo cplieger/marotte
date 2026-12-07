@@ -225,5 +225,6 @@ type decl struct {
 
 	// bothDoors marks a key KAS reads at the connection and the session door: its two rows are one gate and share
 	// one because. Unmarked, a key on two doors is a move that only half happened (doorCollisions).
+	//deadset:ignore DS1301 -- a table marker the door-collision test reads; no production path branches on it
 	bothDoors bool
 }

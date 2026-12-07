@@ -20,7 +20,9 @@ vi.mock("./api-client.js", () => ({
     start(): AbortSignal {
       return new AbortController().signal;
     }
-    abort(): void {}
+    abort(): void {
+      // Nothing is in flight to abort.
+    }
   },
 }));
 vi.mock("./editor-openers.js", () => ({

@@ -100,7 +100,7 @@ type assertedOption struct {
 	offered, refused bool
 }
 
-func assertedOptionsOf(f marotte.SessionFeatures) map[string]*assertedOption {
+func assertedOptionsOf(f *marotte.SessionFeatures) map[string]*assertedOption {
 	out := make(map[string]*assertedOption)
 	for id, want := range f.AssertedOptions() {
 		out[id] = &assertedOption{want: want}

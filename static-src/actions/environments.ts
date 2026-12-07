@@ -32,7 +32,11 @@ export const createEnvironment = apiAction<EnvironmentCreateRequest>({
 export const updateEnvironment = apiAction<{ id: string; changes: EnvironmentUpdateRequest }>({
   name: "environments.update",
   effect: "write",
-  request: ({ id, changes }) => ({ method: "PATCH", path: `/api/environments/${seg(id)}`, body: changes }),
+  request: ({ id, changes }) => ({
+    method: "PATCH",
+    path: `/api/environments/${seg(id)}`,
+    body: changes,
+  }),
   error: kiroSays,
 });
 
@@ -71,5 +75,6 @@ export const openEnvironmentShell = apiAction<{ id: string }>({
   name: "environments.shell",
   effect: "write",
   request: ({ id }) => ({ method: "POST", path: `/api/environments/${seg(id)}/shell`, body: {} }),
-  error: (_args, e) => (e.status === 409 ? "The sandbox is starting. Its shell opens once it is running." : e.message),
+  error: (_args, e) =>
+    e.status === 409 ? "The sandbox is starting. Its shell opens once it is running." : e.message,
 });

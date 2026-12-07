@@ -342,7 +342,11 @@ describe("a row whose authorization server refused its OAuth client", () => {
   let version = 1000;
   function report(row: MCPServerStatus): void {
     version++;
-    mcpState.applyStatusFrame(row.name, row, { kind: "mcp_status", ref: "", version: String(version) });
+    mcpState.applyStatusFrame(row.name, row, {
+      kind: "mcp_status",
+      ref: "",
+      version: String(version),
+    });
   }
   const addSecret = (row: HTMLElement): HTMLButtonElement | undefined =>
     [...row.querySelectorAll<HTMLButtonElement>("button")].find(

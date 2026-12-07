@@ -21,11 +21,7 @@ export function subagentPath(subtaskID: string): string {
 }
 
 /** A delegate's state as `delegateStatusFor` reads it, so page, dot and card agree. */
-function toolState(
-  invocation: ToolCall | undefined,
-  turnLive: boolean,
-  chatID: string,
-): ExecState {
+function toolState(invocation: ToolCall | undefined, turnLive: boolean, chatID: string): ExecState {
   switch (invocation === undefined ? undefined : delegateStatusFor(invocation, turnLive, chatID)) {
     // No invocation resident: `unknown`, not `pending` ("not started" is wrong for a delegate whose turn
     // died after it finished). The run adapter folds an unrecognised status the same way.

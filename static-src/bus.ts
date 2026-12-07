@@ -327,6 +327,10 @@ export const BUS_ENGINE_READY = "engine:ready" as const;
  */
 export const BUS_FILES_REVEAL = "files:reveal" as const;
 
+/** Show a sandbox's freshly opened shell in the Shell panel (`id` set, with its `label`), or drop a sandbox the list no
+ *  longer holds (`label` null). On the bus so Settings does not import the Shell panel. */
+export const BUS_SHELL_TARGET = "shell:target" as const;
+
 /** Payload shape per bus event. Events with no payload use `undefined`. */
 interface BusPayloads {
   readonly [BUS_RECONCILE]: { readonly cause: string; readonly signal: AbortSignal };
@@ -346,6 +350,7 @@ interface BusPayloads {
   readonly [BUS_FOLDS_CHANGED]: undefined;
   readonly [BUS_ENGINE_READY]: undefined;
   readonly [BUS_FILES_REVEAL]: { readonly path: string };
+  readonly [BUS_SHELL_TARGET]: { readonly id: string; readonly label: string | null };
 }
 
 // The generic bus is @cplieger/reactive's createBus; the SSE surface stays bespoke

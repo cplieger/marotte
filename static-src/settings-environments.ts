@@ -3,10 +3,9 @@
 // next push and the section only repaints from it. Hidden while kiro-cli reports the list unavailable.
 
 import { el } from "@cplieger/reactive";
-import { onSSE } from "./bus.js";
 import { confirm as confirmDialog } from "./confirm.js";
 import { maybeEl } from "./dom.js";
-import { forgetShellTarget, showShellTarget } from "./shell.js";
+import { BUS_SHELL_TARGET, emitBus, onSSE } from "./bus.js";
 import {
   createEnvironment,
   deleteEnvironment,
@@ -18,6 +17,7 @@ import {
   updateEnvironment,
 } from "./actions/environments.js";
 import type { EnvironmentNetwork, EnvironmentSandbox, EnvironmentsView } from "./wire/types.gen.js";
+import { holdFields } from "./unsaved.js";
 
 const NETWORK_WORDS: Readonly<Record<string, string>> = {
   open_internet: "Open internet",
@@ -38,7 +38,7 @@ function wholeNumber(input: HTMLInputElement): number | undefined {
 async function openShell(s: EnvironmentSandbox, wait: boolean): Promise<void> {
   const res = await openEnvironmentShell.dispatch({ id: s.id });
   if (res !== null) {
-    showShellTarget(s.id, s.display_name);
+    emitBus(BUS_SHELL_TARGET, { id: s.id, label: s.display_name });
     return;
   }
   if (wait) {
@@ -84,6 +84,7 @@ function renameForm(s: EnvironmentSandbox, row: HTMLElement): HTMLFormElement {
     idle,
     el("button", { type: "submit", className: "btn-small btn-primary" }, "Save"),
   ) as HTMLFormElement;
+  holdFields(`changes to ${s.display_name}`, [name, idle]);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const minutes = wholeNumber(idle);
@@ -92,7 +93,8 @@ function renameForm(s: EnvironmentSandbox, row: HTMLElement): HTMLFormElement {
         id: s.id,
         changes: {
           ...(name.value !== s.display_name && { display_name: name.value }),
-          ...(minutes !== undefined && minutes !== s.idle_timeout_minutes && { idle_timeout_minutes: minutes }),
+          ...(minutes !== undefined &&
+            minutes !== s.idle_timeout_minutes && { idle_timeout_minutes: minutes }),
         },
       })
       .then((res) => {
@@ -107,7 +109,11 @@ function renameForm(s: EnvironmentSandbox, row: HTMLElement): HTMLFormElement {
 
 function sandboxRow(s: EnvironmentSandbox): HTMLElement {
   const button = (label: string, onClick: () => void, extra = ""): HTMLButtonElement => {
-    const b = el("button", { type: "button", className: `btn-small ${extra}`.trim() }, label) as HTMLButtonElement;
+    const b = el(
+      "button",
+      { type: "button", className: `btn-small ${extra}`.trim() },
+      label,
+    ) as HTMLButtonElement;
     b.addEventListener("click", onClick);
     return b;
   };
@@ -116,7 +122,9 @@ function sandboxRow(s: EnvironmentSandbox): HTMLElement {
     "toggle",
     () => {
       void loadEnvironmentNetwork.dispatch({ id: s.id }).then((n) => {
-        network.appendChild(el("p", {}, n === null ? "The network settings could not be read." : networkLine(n)));
+        network.appendChild(
+          el("p", {}, n === null ? "The network settings could not be read." : networkLine(n)),
+        );
       });
     },
     { once: true },
@@ -203,6 +211,7 @@ function createForm(): HTMLFormElement {
     disk,
     el("button", { type: "submit", className: "btn-small btn-primary" }, "Create"),
   ) as HTMLFormElement;
+  holdFields("a new sandbox", [name, idle, disk]);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const minutes = wholeNumber(idle);
@@ -225,7 +234,7 @@ function createForm(): HTMLFormElement {
 /** Paint the section from a view. Exported for the test, which drives it without a server. */
 export function renderEnvironments(root: HTMLElement, v: EnvironmentsView): void {
   for (const gone of shown.filter((s) => !v.sandboxes.some((n) => n.id === s.id))) {
-    forgetShellTarget(gone.id);
+    emitBus(BUS_SHELL_TARGET, { id: gone.id, label: null });
   }
   shown = v.sandboxes;
   if (v.availability !== "available") {
@@ -252,6 +261,7 @@ export function renderEnvironments(root: HTMLElement, v: EnvironmentsView): void
   }
 }
 
+/** Repaint the section on each pushed list. Reads nothing: the Integrations panel's loader does. */
 export function initEnvironmentsSection(): void {
   const root = maybeEl("environments-mount");
   if (root === null) {
@@ -261,9 +271,13 @@ export function initEnvironmentsSection(): void {
   onSSE("environments_changed", (_chat, v) => {
     renderEnvironments(root, v);
   });
-  void loadEnvironments.dispatch().then((v) => {
-    if (v !== null) {
-      renderEnvironments(root, v);
-    }
-  });
+}
+
+/** Read the list again, on each activation of the Integrations tab. */
+export async function refreshEnvironments(): Promise<void> {
+  const root = maybeEl("environments-mount");
+  const v = root === null ? null : await loadEnvironments.dispatch();
+  if (root !== null && v !== null) {
+    renderEnvironments(root, v);
+  }
 }

@@ -552,7 +552,7 @@ export const unconfiguredNames: ReadonlySignal<readonly string[]> = computed(
 );
 
 /** One skill a connected MCP server serves, with its server's name. */
-export interface ServedSkill {
+interface ServedSkill {
   readonly server: string;
   readonly skill: MCPSkillInfo;
 }

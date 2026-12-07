@@ -1282,9 +1282,9 @@ function syncReadWriteOption(memory: HTMLSelectElement, current: string | undefi
   if (current !== "read_write") {
     existing?.remove();
   } else if (existing === null) {
-    memory.querySelector('option[value="learn"]')?.after(
-      el("option", { value: "read_write" }, "Use and create when asked"),
-    );
+    memory
+      .querySelector('option[value="learn"]')
+      ?.after(el("option", { value: "read_write" }, "Use and create when asked"));
   }
 }
 

@@ -43,7 +43,7 @@ export interface CodeReview {
 }
 
 /** A read's outcome: `off` is the server's 409 code_review_off, the switch's off state. */
-export type CodeReviewRead<T> =
+type CodeReviewRead<T> =
   | { readonly kind: "ready"; readonly data: T }
   | { readonly kind: "off" }
   | { readonly kind: "failed"; readonly message: string };

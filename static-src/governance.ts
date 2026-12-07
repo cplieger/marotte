@@ -11,12 +11,12 @@ import { apiAction } from "./actions/index.js";
 import { buildAddForm, wireAddForm } from "./add-form.js";
 import { formatShortDate } from "./locale-time.js";
 import type { GovernanceGateway } from "./wire/types.gen.js";
+import { holdFields } from "./unsaved.js";
 
 let current: GovernanceStatePayload | null = null;
 const listeners = new Set<(g: GovernanceStatePayload) => void>();
 
 /** The latest known governance state, or null before the first read. */
-// deadset:ignore DS1102 -- test seam: observes the held governance snapshot
 export function currentGovernance(): GovernanceStatePayload | null {
   return current;
 }
@@ -276,11 +276,16 @@ function gatewayBlock(gw: GovernanceGateway): HTMLElement[] {
     ariaLabel: "Organization gateway key",
     errorId: "governance-gateway-error",
   });
+  holdFields("a gateway key", [input]);
   const control = wireAddForm(form, {
     onSubmit: () =>
       setGatewayKey.dispatch(
         { url: gw.url, key: input.value },
-        { onError: (e) => control.setError(e.message, input) },
+        {
+          onError: (e) => {
+            control.setError(e.message, input);
+          },
+        },
       ),
   });
   const out: HTMLElement[] = [

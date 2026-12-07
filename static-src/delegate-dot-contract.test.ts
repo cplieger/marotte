@@ -1,11 +1,12 @@
 // Client half of the delegate DOT oracle: testdata/delegate_dot.json is the contract, TestDelegateDotContract the Go
 // reader. Three surfaces render one status differently on purpose (wire `aborted`, card "cancelled").
 
+import type * as ExecSource from "./subagent-exec-source.js";
+import type * as Store from "./store.js";
 import { describe, it, expect, beforeAll } from "vitest";
 import goldenRaw from "../internal/chat/testdata/delegate_dot.json?raw";
 import type { SubagentSlice } from "./subagent-slice.js";
 import type { ExecState } from "./exec-view/status.js";
-import type { ExecRun } from "./exec-view/model.js";
 import type { SubagentCard } from "./fundamentals/subagent-block.js";
 import type { ToolCall, ToolStatus } from "./wire/types.gen.js";
 
@@ -43,10 +44,10 @@ const fixture = JSON.parse(goldenRaw) as DotFixture;
 /** One delegate at different statuses is enough. */
 const SUBTASK = "sa-1";
 
-let subagentStatusFor: (status: ToolStatus | undefined, turnLive?: boolean) => string;
-let delegateStatusFor: (status: ToolStatus, turnLive: boolean) => ToolStatus;
+let subagentStatusFor: typeof Store.subagentStatusFor;
+let delegateStatusFor: typeof Store.delegateStatusFor;
 let buildSubagentCard: (name: string, status: ToolStatus) => SubagentCard;
-let subagentToExec: (subtaskID: string, slice: SubagentSlice, turnLive?: boolean) => ExecRun;
+let subagentToExec: typeof ExecSource.subagentToExec;
 let stateWordOf: Readonly<Record<ExecState, string>>;
 let isToolActive: (s: ToolStatus) => boolean;
 let isToolDone: (s: ToolStatus) => boolean;

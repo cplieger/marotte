@@ -88,7 +88,7 @@ function findingNode(repo: string, f: CodeReviewFinding): HTMLElement {
 }
 
 /** A loaded review's body. */
-export function codeReviewBody(r: CodeReview): HTMLElement {
+function codeReviewBody(r: CodeReview): HTMLElement {
   const s = r.summary;
   const head = [reviewStatusWords(s.status)];
   if (s.counts !== null) {

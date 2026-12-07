@@ -49,8 +49,8 @@ func (s *Store) SubagentLog(ctx context.Context, chatID marotte.ChatID, session 
 			return l, nil
 		}
 	}
-	if _, err := s.openedLog(ctx, chatID); err != nil {
-		return nil, err
+	if _, openErr := s.openedLog(ctx, chatID); openErr != nil {
+		return nil, openErr
 	}
 	l, err := OpenEntryLog(ctx, dir, NoHeader(), withEntryFileCap(int64(s.fileCap)))
 	if err != nil {
@@ -66,7 +66,7 @@ func (s *Store) SubagentEntries(ctx context.Context, chatID marotte.ChatID, sess
 	if err != nil {
 		return nil, false, err
 	}
-	if _, err := os.Stat(filepath.Join(dir, EntriesFileName)); errors.Is(err, os.ErrNotExist) {
+	if _, statErr := os.Stat(filepath.Join(dir, EntriesFileName)); errors.Is(statErr, os.ErrNotExist) {
 		return nil, false, nil
 	}
 	l, err := s.SubagentLog(ctx, chatID, session)

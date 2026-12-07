@@ -171,6 +171,9 @@ type SessionFeatures struct {
 	WorkflowLaunch string
 	// WorkflowCreatorEffort is the effort level of the step KAS runs to draft a workflow; empty sends none.
 	WorkflowCreatorEffort string
+	// CodeReviewLaunch is the codeReviewLaunch value the session doors assert where KAS offers the option, empty
+	// while CodeReview is off.
+	CodeReviewLaunch string
 	// Workflows gives the agent its workflow tools; the zero value withholds them.
 	Workflows bool
 	// Messaging is KAS's sessionToolsMessaging switch; KAS delivers only between sessions that both have it on. It
@@ -187,15 +190,13 @@ type SessionFeatures struct {
 	BackgroundJobsAutoMove bool
 	// DefaultV2 is KAS's vibeToDefaultV2Routing: on, a session asking for Default runs Default v2.
 	DefaultV2 bool
-	// CodeReview is the session half of KAS's codeReview gate. CodeReviewLaunch is the codeReviewLaunch value the
-	// session doors assert where KAS offers the option, empty while CodeReview is off.
-	CodeReview       bool
-	CodeReviewLaunch string
+	// CodeReview is the session half of KAS's codeReview gate.
+	CodeReview bool
 }
 
 // AssertedOptions are the session config options the doors assert, by configId, each with its wanted value; an empty
 // value asserts nothing. The key set is the same for every SessionFeatures.
-func (f SessionFeatures) AssertedOptions() map[string]string {
+func (f *SessionFeatures) AssertedOptions() map[string]string {
 	return map[string]string{
 		ConfigOptionWorkflowLaunch:   f.WorkflowLaunch,
 		ConfigOptionCodeReviewLaunch: f.CodeReviewLaunch,

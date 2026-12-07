@@ -399,9 +399,6 @@ class Elements {
   get shellToggleBtn(): HTMLButtonElement {
     return byId("shell-toggle-btn");
   }
-  get shellTarget(): HTMLSelectElement {
-    return byId("shell-target");
-  }
   get shellRestartBtn(): HTMLButtonElement {
     return byId("shell-restart-btn");
   }

@@ -232,7 +232,12 @@ describe("adaptStatus", () => {
     },
     {
       name: "false client-secret flags are dropped",
-      input: { name: "slack", state: "connected", client_secret_required: false, client_secret_stored: false },
+      input: {
+        name: "slack",
+        state: "connected",
+        client_secret_required: false,
+        client_secret_stored: false,
+      },
       expected: { name: "slack", origin: "user", state: "connected" },
     },
     {

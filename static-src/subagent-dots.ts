@@ -28,7 +28,10 @@ function repaint(): void {
     const invocation =
       session === undefined ? undefined : findSubagentInvocation(session, subtaskID);
     // The second input: the chat's turn liveness tells a stale spinner from work (`delegateStatusFor`).
-    setTabStatus(id, subagentStatusFor(invocation, chatID, session === undefined || turnLive(session)));
+    setTabStatus(
+      id,
+      subagentStatusFor(invocation, chatID, session === undefined || turnLive(session)),
+    );
   }
 }
 

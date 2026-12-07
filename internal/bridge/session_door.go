@@ -149,7 +149,7 @@ func (e *Engine) newSessionHandle(ctx context.Context, id marotte.SessionID, o *
 				role:      o.Role,
 				spawn:     sessionSpawnOf(o),
 				state:     stateOpening,
-				asserted:  assertedOptionsOf(o.Features),
+				asserted:  assertedOptionsOf(&o.Features),
 			}
 			e.sessions[id] = s
 			e.lanesMu.Unlock()

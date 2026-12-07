@@ -1705,7 +1705,7 @@ func (bc *bridgeCoordinator) healConfigOptions(next sessionUpdateHandler) sessio
 			return
 		}
 		offered := map[string]string{}
-		for id := range (marotte.SessionFeatures{}).AssertedOptions() {
+		for id := range (&marotte.SessionFeatures{}).AssertedOptions() {
 			if reported, ok := marotte.ConfigOptionValue(raw, id); ok {
 				offered[id] = reported
 			}
@@ -1717,22 +1717,25 @@ func (bc *bridgeCoordinator) healConfigOptions(next sessionUpdateHandler) sessio
 		if sb == nil {
 			return
 		}
-		bc.lifecycle.inflight.Go(func() {
-			hctx, cancel := bc.lifecycle.derivedContext()
-			defer cancel()
-			for _, id := range slices.Sorted(maps.Keys(offered)) {
-				reported := offered[id]
-				err := sb.use(hctx, func(ctx context.Context, s engineSession) error { return s.HealConfigOption(ctx, id, reported) })
-				switch {
-				case errors.Is(err, marotte.ErrChatClosedDuringCall):
-					slog.Debug("session option heal stood down: the chat closed", "chat_id", chatID, "option", id)
-					return
-				case err != nil:
-					slog.Warn("session option not re-applied after the session reported another value",
-						"chat_id", chatID, "option", id, "reported", logsafe.Field(reported), "error", err)
-				}
-			}
-		})
+		bc.lifecycle.inflight.Go(func() { bc.healOffered(chatID, sb, offered) })
+	}
+}
+
+// healOffered re-asserts each offered option in id order, standing down once the chat closes.
+func (bc *bridgeCoordinator) healOffered(chatID marotte.ChatID, sb *sharedBridge, offered map[string]string) {
+	hctx, cancel := bc.lifecycle.derivedContext()
+	defer cancel()
+	for _, id := range slices.Sorted(maps.Keys(offered)) {
+		reported := offered[id]
+		err := sb.use(hctx, func(ctx context.Context, s engineSession) error { return s.HealConfigOption(ctx, id, reported) })
+		switch {
+		case errors.Is(err, marotte.ErrChatClosedDuringCall):
+			slog.Debug("session option heal stood down: the chat closed", "chat_id", chatID, "option", id)
+			return
+		case err != nil:
+			slog.Warn("session option not re-applied after the session reported another value",
+				"chat_id", chatID, "option", id, "reported", logsafe.Field(reported), "error", err)
+		}
 	}
 }
 

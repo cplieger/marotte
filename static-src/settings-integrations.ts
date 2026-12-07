@@ -10,7 +10,7 @@ import { ICON_REFRESH } from "./icons.js";
 import { renderForgesPanel } from "./forge-auth.js";
 import { maybeEl } from "./dom.js";
 import { initSSHSection, refreshSSH } from "./ssh-hosts.js";
-import { initEnvironmentsSection } from "./settings-environments.js";
+import { initEnvironmentsSection, refreshEnvironments } from "./settings-environments.js";
 
 /** Wire the panel's controls. Reads nothing: the panel's loader does. */
 export function initIntegrationsPanel(): void {
@@ -34,6 +34,7 @@ export function initIntegrationsPanel(): void {
 export function loadIntegrationsPanel(): void {
   void refreshForges();
   void refreshSSH();
+  void refreshEnvironments();
 }
 
 /** Mount the forge accounts and read their data again. `fresh` re-reads every repository list from its forge. False

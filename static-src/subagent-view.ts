@@ -45,6 +45,7 @@ import {
 } from "./block-window.js";
 import type { Turn } from "./turns.js";
 import { onViewHidden } from "./view-swap.js";
+import { holdUnsaved } from "./unsaved.js";
 
 /** A detached render is addressed `(turn, lane)`, `messages-blocks.ts`'s render key; the
  *  transcript holds the same turn under the EMPTY lane, so the two cannot clobber each other. */
@@ -565,6 +566,10 @@ function paintComposer(next: { chatID: string; subtaskID: string } | undefined):
   }
   composerWired = true;
   const input = maybeEl<HTMLTextAreaElement>("subagent-composer-input");
+  holdUnsaved(
+    "a message to a sub-agent",
+    () => input !== null && input.isConnected && input.value.trim() !== "",
+  );
   form.querySelector(".send-btn")?.replaceChildren(iconEl(ICON_SEND));
   form.addEventListener("submit", (e) => {
     e.preventDefault();

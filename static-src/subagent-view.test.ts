@@ -870,9 +870,15 @@ describe("a session-backed delegate", () => {
 
   function backed(chat: string, turn: string): void {
     seedChats({ chat, turn });
-    push(chat, turn, "tool_call", { ...invocation(`tc-${child}`, child, "in_progress"), job: { id: child } }, {
-      id: `tc-${child}`,
-    });
+    push(
+      chat,
+      turn,
+      "tool_call",
+      { ...invocation(`tc-${child}`, child, "in_progress"), job: { id: child } },
+      {
+        id: `tc-${child}`,
+      },
+    );
   }
 
   beforeEach(() => {
@@ -887,13 +893,30 @@ describe("a session-backed delegate", () => {
         const log = {
           session: child,
           entries: [
-            { id: childTurn, turn: childTurn, kind: "turn_open", seq: 0, ts: 1, payload: { n: 1, source: "wire_turn_start" } },
-            { id: `${childTurn}-e1`, turn: childTurn, kind: "text", seq: 1, ts: 2, payload: { text: "the child's own words\n\n" } },
+            {
+              id: childTurn,
+              turn: childTurn,
+              kind: "turn_open",
+              seq: 0,
+              ts: 1,
+              payload: { n: 1, source: "wire_turn_start" },
+            },
+            {
+              id: `${childTurn}-e1`,
+              turn: childTurn,
+              kind: "text",
+              seq: 1,
+              ts: 2,
+              payload: { text: "the child's own words\n\n" },
+            },
           ],
           open_entries: [],
         };
         return Promise.resolve(
-          new Response(JSON.stringify(log), { status: 200, headers: { "content-type": "application/json" } }),
+          new Response(JSON.stringify(log), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
         );
       }),
     );

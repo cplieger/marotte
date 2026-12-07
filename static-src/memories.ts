@@ -56,9 +56,7 @@ interface MemoryList {
 }
 
 type LoadState =
-  | { readonly kind: "loading" }
-  | { readonly kind: "ready" }
-  | { readonly kind: "failed" };
+  { readonly kind: "loading" } | { readonly kind: "ready" } | { readonly kind: "failed" };
 
 /** Whether kiro-cli serves Import and Export for this account, learned from GET /api/memory/import-prompt. */
 type Transfer =

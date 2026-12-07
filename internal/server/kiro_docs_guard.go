@@ -53,8 +53,6 @@ func (g pathGuard) verdict(rel string) docVerdict {
 }
 
 type rootGuard struct {
-	// sensitive is the file browser's own deny list.
-	sensitive filebrowse.Sensitive
 	// base is the root as EvalSymlinks resolved it (an operator may symlink `.kiro` in); entries
 	// are relative to it.
 	base string
@@ -63,6 +61,8 @@ type rootGuard struct {
 	// category names the tree in the log line, so a refusal is attributable
 	// without the operator having to guess which walk produced it.
 	category string
+	// sensitive is the file browser's own deny list.
+	sensitive filebrowse.Sensitive
 	// skipSensitive is set for a home skills source only (newSkillsGuard).
 	skipSensitive bool
 }

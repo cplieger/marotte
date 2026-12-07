@@ -16,7 +16,9 @@ vi.mock("./api-client.js", () => ({
     start(): AbortSignal {
       return new AbortController().signal;
     }
-    abort(): void {}
+    abort(): void {
+      // Nothing is in flight to abort.
+    }
   },
 }));
 // Browser Mode links for real, so a name no case calls must still be present.

@@ -772,7 +772,11 @@ function clientSecretControl(body: HTMLElement, id: string): (shown: boolean) =>
       return;
     }
     if (btn === null) {
-      btn = el("button", { type: "button", className: "btn-small mcp-sign-in-btn" }, "Add client secret") as HTMLButtonElement;
+      btn = el(
+        "button",
+        { type: "button", className: "btn-small mcp-sign-in-btn" },
+        "Add client secret",
+      ) as HTMLButtonElement;
       btn.addEventListener("click", () => {
         void openEditModal(id, CLIENT_SECRET_ID);
       });
@@ -1271,7 +1275,7 @@ function orFallback(primary: string, fallback: string): string {
 }
 
 /** The served skills kiro-cli does not load, and why, or "" when none. Exported for its test. */
-export function skippedSkillsText(disc: ServerDiscovery): string {
+function skippedSkillsText(disc: ServerDiscovery): string {
   const parts = disc.skipped_skills.map((s) => {
     const name = s.name ?? s.uri ?? "";
     return name === "" ? s.reason : `${name} (${s.reason})`;
@@ -1297,7 +1301,10 @@ function renderDiscovery(
   }
   box.replaceChildren();
   const count =
-    disc.prompts.length + disc.resources.length + disc.resource_templates.length + disc.skills.length;
+    disc.prompts.length +
+    disc.resources.length +
+    disc.resource_templates.length +
+    disc.skills.length;
   const skipped = skippedSkillsText(disc);
   if (!enabled || (count === 0 && skipped === "")) {
     box.hidden = true;
@@ -1381,7 +1388,7 @@ async function openEditModal(id: string, focusId?: string): Promise<void> {
   initModal({ mode: editModeFor(s), server: s });
   openModal($.mcpModal);
   if (focusId !== undefined) {
-    document.getElementById(focusId)?.focus();
+    maybeEl(focusId)?.focus();
   }
 }
 

@@ -1984,7 +1984,13 @@ select.native-rule-effect:focus-visible {
 }
 
 .environment-network {
-  margin-block-start: var(--sp-1);
+  padding: 0 var(--sp-3) var(--sp-2);
   font-size: var(--fs-xs);
   color: var(--c-text-secondary);
+}
+
+/* A rename form sits inside its row, under the row's own inset. */
+.environment-row > .environment-form {
+  margin-block-start: 0;
+  padding: 0 var(--sp-3) var(--sp-2);
 }

@@ -4,16 +4,17 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
 
-const opened = vi.hoisted(() => [] as string[]);
-vi.mock("./shell.js", () => ({
-  showShellTarget: (id: string): void => {
-    opened.push(id);
-  },
-  forgetShellTarget: (): void => undefined,
-}));
+const opened: string[] = [];
 vi.mock("./confirm.js", () => ({ confirm: (): Promise<boolean> => Promise.resolve(true) }));
 
 import { renderEnvironments } from "./settings-environments.js";
+import { BUS_SHELL_TARGET, onBus } from "./bus.js";
+
+onBus(BUS_SHELL_TARGET, ({ id, label }) => {
+  if (label !== null) {
+    opened.push(id);
+  }
+});
 import type { EnvironmentsView } from "./wire/types.gen.js";
 
 const calls: string[] = [];
@@ -31,13 +32,19 @@ const worker = setupWorker(
 const listed: EnvironmentsView = {
   availability: "available",
   sandboxes: [
-    { id: "env-1", display_name: "dev box", status: "RUNNING", created_at: "2026-12-01T10:00:00Z", idle_timeout_minutes: 60 },
+    {
+      id: "env-1",
+      display_name: "dev box",
+      status: "RUNNING",
+      created_at: "2026-12-01T10:00:00Z",
+      idle_timeout_minutes: 60,
+    },
     { id: "env-2", display_name: "spare", status: "STOPPED", created_at: "2026-12-02T10:00:00Z" },
   ],
 };
 
 beforeAll(async () => {
-  await worker.start({ quiet: true, onUnhandledRequest: "error" });
+  await worker.start({ quiet: true, onUnhandledFrame: "error" });
 });
 afterAll(() => {
   worker.stop();
@@ -76,7 +83,12 @@ describe("the Remote environments section", () => {
 
   it("is hidden while kiro-cli reports the list unavailable", () => {
     const root = mount(listed);
-    renderEnvironments(root, { availability: "unavailable", reason: "signedOut", message: "No one is signed in.", sandboxes: [] });
+    renderEnvironments(root, {
+      availability: "unavailable",
+      reason: "signedOut",
+      message: "No one is signed in.",
+      sandboxes: [],
+    });
     expect(root.hidden).toBe(true);
     expect(root.childElementCount).toBe(0);
   });
@@ -88,7 +100,14 @@ describe("the Remote environments section", () => {
     buttonOf(root, "env-2", "Delete").click();
     buttonOf(root, "env-1", "Open shell").click();
     await vi.waitFor(() => expect(calls).toHaveLength(4));
-    expect(calls).toEqual(expect.arrayContaining(["POST env-1/stop", "POST env-2/resume", "DELETE env-2", "POST env-1/shell"]));
+    expect(calls).toEqual(
+      expect.arrayContaining([
+        "POST env-1/stop",
+        "POST env-2/resume",
+        "DELETE env-2",
+        "POST env-1/shell",
+      ]),
+    );
     await vi.waitFor(() => expect(opened).toEqual(["env-1"]));
   });
 });

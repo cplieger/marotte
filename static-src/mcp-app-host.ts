@@ -3,6 +3,7 @@
 // requests (tools/call, resources/read, ui/message), so the bridge refuses them.
 
 import { el } from "@cplieger/reactive";
+import { queryAll } from "./dom.js";
 import { seg } from "./path-segment.js";
 import { isHttpURL } from "./url-safety.js";
 import { THEME_ATTRIBUTE } from "./ls-keys.js";
@@ -12,14 +13,14 @@ import type { ToolMcpApp } from "./wire/types.gen.js";
 export const MCP_APP_LOAD_MS = 10_000;
 
 /** The frame's height cap; a taller view scrolls inside it. */
-export const MCP_APP_MAX_HEIGHT = "60vh";
+const MCP_APP_MAX_HEIGHT = "60vh";
 
 /** JSON-RPC's method-not-found code, the answer to every view request the host does not serve. */
 export const METHOD_NOT_FOUND = -32601;
 
 const PROTOCOL_VERSION = "2025-06-18";
 
-export interface McpAppView {
+interface McpAppView {
   chatID: string;
   toolCallID: string;
   app: ToolMcpApp;
@@ -41,15 +42,29 @@ export function mcpAppViewFor(
   return { chatID, toolCallID, app, input };
 }
 
-type Handler = (method: string, id: string | number | undefined, params: Record<string, unknown>) => void;
+type Handler = (
+  method: string,
+  id: string | number | undefined,
+  params: Record<string, unknown>,
+) => void;
 
-/** Each mounted view's bridge, keyed by its frame's window: a message from any other window finds none, and a
- *  removed card's entry goes with its frame. */
-const bridges = new WeakMap<object, Handler>();
+/** Each mounted view's bridge, keyed by its frame. The frame's window is looked up when a message lands, since a card
+ *  is built off the page, where a frame has no window yet; a message from any other window finds none. */
+const bridges = new WeakMap<HTMLIFrameElement, Handler>();
 let listening = false;
 
+function bridgeOf(source: MessageEventSource | null): Handler | undefined {
+  if (source === null) {
+    return undefined;
+  }
+  const frame = queryAll<HTMLIFrameElement>("iframe.tool-mcp-app").find(
+    (f) => f.contentWindow === source,
+  );
+  return frame === undefined ? undefined : bridges.get(frame);
+}
+
 function onMessage(e: MessageEvent): void {
-  const handler = e.source === null ? undefined : bridges.get(e.source);
+  const handler = bridgeOf(e.source);
   const data: unknown = e.data;
   if (handler === undefined || data === null || typeof data !== "object") {
     return;
@@ -64,7 +79,10 @@ function onMessage(e: MessageEvent): void {
   handler(
     method,
     typeof rawID === "string" || typeof rawID === "number" ? rawID : undefined,
-    (rawParams !== null && typeof rawParams === "object" ? rawParams : {}) as Record<string, unknown>,
+    (rawParams !== null && typeof rawParams === "object" ? rawParams : {}) as Record<
+      string,
+      unknown
+    >,
   );
 }
 
@@ -90,15 +108,13 @@ export function syncMcpApp(card: HTMLElement, view: McpAppView | null): void {
   frame.style.height = "0px";
   frame.style.maxHeight = MCP_APP_MAX_HEIGHT;
   summary.after(frame);
-  const win = frame.contentWindow;
-  if (win === null) {
-    return;
-  }
 
   const post = (msg: Record<string, unknown>): void => {
-    win.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+    frame.contentWindow?.postMessage({ jsonrpc: "2.0", ...msg }, "*");
   };
-  const refuse = (id: string | number, code: number, message: string): void => post({ id, error: { code, message } });
+  const refuse = (id: string | number, code: number, message: string): void => {
+    post({ id, error: { code, message } });
+  };
 
   let sized = false;
   // From the load, not the mount: a lazy frame below the fold has not been fetched yet.
@@ -107,26 +123,34 @@ export function syncMcpApp(card: HTMLElement, view: McpAppView | null): void {
     () => {
       setTimeout(() => {
         if (!sized) {
-          bridges.delete(win);
-          frame.replaceWith(el("div", { className: "tool-mcp-app-failed" }, "The app view could not load."));
+          bridges.delete(frame);
+          frame.replaceWith(
+            el("div", { className: "tool-mcp-app-failed" }, "The app view could not load."),
+          );
         }
       }, MCP_APP_LOAD_MS);
     },
     { once: true },
   );
 
-  bridges.set(win, (method, id, params) => {
+  bridges.set(frame, (method, id, params) => {
     switch (method) {
       case "ui/initialize":
         if (id !== undefined) {
           post({
             id,
             result: {
-              protocolVersion: typeof params["protocolVersion"] === "string" ? params["protocolVersion"] : PROTOCOL_VERSION,
+              protocolVersion:
+                typeof params["protocolVersion"] === "string"
+                  ? params["protocolVersion"]
+                  : PROTOCOL_VERSION,
               hostInfo: { name: "marotte", version: "1" },
               hostCapabilities: { openLinks: {} },
               hostContext: {
-                theme: document.documentElement.getAttribute(THEME_ATTRIBUTE) === "light" ? "light" : "dark",
+                theme:
+                  document.documentElement.getAttribute(THEME_ATTRIBUTE) === "light"
+                    ? "light"
+                    : "dark",
                 displayMode: "inline",
                 availableDisplayModes: ["inline"],
               },

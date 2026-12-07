@@ -24,7 +24,12 @@ func gatewayHub(t *testing.T) (*Runtime, *fakeBridge) {
 		Known: true, IsEnterprise: true,
 		Gateway: &marotte.GovernanceGateway{State: marotte.GatewayStateGrace, URL: testGatewayURL},
 	})
-	return h, fakeSourceOf(t, h).lane
+	// An enterprise account moves the engine's spawn inputs, so the engine restarts once; a call before it lands
+	// finds no engine.
+	src := fakeSourceOf(t, h)
+	waitGenerations(t, src, 2)
+	waitReady(t, h.engine, 2)
+	return h, src.lane
 }
 
 func sendGatewayKey(h *Runtime, method, body string) *httptest.ResponseRecorder {

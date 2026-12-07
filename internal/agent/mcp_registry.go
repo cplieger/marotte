@@ -137,12 +137,13 @@ type ignoredFieldsDrift struct {
 type mcpRegistry struct {
 	// config is the name sets marotte configured. Optional: without it every server is unconfigured.
 	config mcpNameSets `wiring:"optional"`
-	// engine is the one engine every session's MCP instances live in; live control is an engine call.
-	engine *engineOwner
-	// bus publishes the MCP lifecycle events.
-	bus *bus
-	// versions mints the `mcp_status` version commitLocked stamps rows with.
-	versions *subject.Versions
+	// oauthClients reads a configured server's url and OAuth client id, the key kiro-cli files its client secret
+	// under.
+	oauthClients mcpOAuthClients `wiring:"optional"`
+	// onChange is installed later by SetMCPOnChange.
+	onChange func() `wiring:"optional"`
+	// ignoredDrift is, per marotte-owned server, the ignored keys last logged and since when.
+	ignoredDrift map[string]ignoredFieldsDrift
 	// epoch is the hub epoch GET /api/mcp/status stamps.
 	epoch func() string
 	// lifetime supplies the done channel the debounce loop exits on.
@@ -155,28 +156,27 @@ type mcpRegistry struct {
 	servers map[string]*mcpServerRuntime
 	// rows is the last committed projection, the one GET /api/mcp/status serves and mcp_status announced.
 	rows map[string]*marotte.MCPServerStatus
-	// onChange is installed later by SetMCPOnChange.
-	onChange func() `wiring:"optional"`
+	// bus publishes the MCP lifecycle events.
+	bus *bus
 	// notifyCh coalesces onChange signals within the debounce window (capacity 1).
 	notifyCh chan struct{}
 	// launchResets counts each server's automatic resets since it last connected (resetFailedForLaunch).
 	launchResets map[string]int
-	// ignoredDrift is, per marotte-owned server, the ignored keys last logged and since when.
-	ignoredDrift map[string]ignoredFieldsDrift
+	// versions mints the `mcp_status` version commitLocked stamps rows with.
+	versions *subject.Versions
 	// now reads the clock for the sign-ins' and the anchors' deadlines.
 	now func() time.Time
-	// views is in recording order; resolveServers picks the view that represents each name.
-	views []mcpView
+	// engine is the one engine every session's MCP instances live in; live control is an engine call.
+	engine *engineOwner
+	// observe runs fn on an observer pass, the identity provider status's warm.
+	observe func(ctx context.Context, fn func(ctx context.Context, s engineSession) error) error
 	// anchors are engine-wide, oldest first, each added by anchorConsentURL: a consent URL names no session to
 	// file it under.
 	anchors []*signInAnchor
-	// observe runs fn on an observer pass, the identity provider status's warm.
-	observe func(ctx context.Context, fn func(ctx context.Context, s engineSession) error) error
+	// views is in recording order; resolveServers picks the view that represents each name.
+	views []mcpView
 	// idp is the engine's one organization sign-in (mcp_identity_provider.go).
 	idp idpState
-	// oauthClients reads a configured server's url and OAuth client id, the key kiro-cli files its client secret
-	// under.
-	oauthClients mcpOAuthClients `wiring:"optional"`
 	// signIns counts the sign-ins claimed, minting viewSignIn.attempt and the organization sign-in's.
 	signIns uint64
 	mu      sync.RWMutex
@@ -590,11 +590,16 @@ func (d *mcpDerived) then(n mcpDerived) {
 func sameRecord(a, b *mcpServerRuntime) bool {
 	return a.Name == b.Name && a.State == b.State && a.Origin == b.Origin && a.OriginRoot == b.OriginRoot &&
 		a.OriginPower == b.OriginPower && a.OAuthURL == b.OAuthURL && a.Error == b.Error && a.Shadows == b.Shadows &&
-		a.Relayed == b.Relayed && slices.Equal(a.Tools, b.Tools) && slices.Equal(a.Prompts, b.Prompts) &&
+		a.Relayed == b.Relayed && sameOffer(a, b) && samePtr(a.Enterprise, b.Enterprise) &&
+		a.ClientSecretRequired == b.ClientSecretRequired && a.ClientSecretStored == b.ClientSecretStored
+}
+
+// sameOffer reports whether two records list the same tools, prompts, resources, skills and ignored keys.
+func sameOffer(a, b *mcpServerRuntime) bool {
+	return slices.Equal(a.Tools, b.Tools) && slices.Equal(a.Prompts, b.Prompts) &&
 		slices.Equal(a.Resources, b.Resources) && slices.Equal(a.ResourceTemplates, b.ResourceTemplates) &&
 		slices.Equal(a.Skills, b.Skills) && slices.Equal(a.SkippedSkills, b.SkippedSkills) && a.SkillsError == b.SkillsError &&
-		slices.Equal(a.IgnoredFields, b.IgnoredFields) && samePtr(a.Enterprise, b.Enterprise) &&
-		a.ClientSecretRequired == b.ClientSecretRequired && a.ClientSecretStored == b.ClientSecretStored
+		slices.Equal(a.IgnoredFields, b.IgnoredFields)
 }
 
 // samePtr reports whether two optional values are both absent or equal.
