@@ -123,6 +123,19 @@ describe("a menu taller than the room beside its point", () => {
     css.remove();
   });
 
+  it("opened at the viewport's last pixel keeps the edge margin at both ends", () => {
+    const css = mountAppCSS();
+    const many = Array.from({ length: 60 }, (_, i) => ({
+      label: `Slot ${String(i)}`,
+      action: vi.fn(),
+    }));
+    dismiss = showContextMenu(many, { x: 10, y: window.innerHeight });
+    const box = document.querySelector(".tab-context-menu")?.getBoundingClientRect();
+    expect(box?.top).toBeGreaterThanOrEqual(8);
+    expect(box?.bottom).toBeLessThanOrEqual(window.innerHeight - 8);
+    css.remove();
+  });
+
   it("near the top fills the roomier side below its point", () => {
     const css = mountAppCSS();
     const many = Array.from({ length: 60 }, (_, i) => ({

@@ -103,13 +103,12 @@ function contains(node: TreeNode, id: string): boolean {
 
 /** The tree with each group rebuilt by `edit`, which answers the group's new children or null
  *  to keep them. A group's children are rebuilt before the group, so the nodes `edit` adds are
- *  not edited again. */
+ *  not edited again. A group nothing changed in stays the same object. */
 function rebuild(g: TreeGroup, edit: (g: TreeGroup) => readonly TreeNode[] | null): TreeGroup {
-  const inner = {
-    ...g,
-    children: g.children.map((c) => (c.kind === "group" ? rebuild(c, edit) : c)),
-  };
-  return { ...inner, children: edit(inner) ?? inner.children };
+  const kids = g.children.map((c) => (c.kind === "group" ? rebuild(c, edit) : c));
+  const inner = kids.every((c, i) => c === g.children[i]) ? g : { ...g, children: kids };
+  const edited = edit(inner);
+  return edited === null ? inner : { ...inner, children: edited };
 }
 
 function without(tree: Tree, id: string): Tree {

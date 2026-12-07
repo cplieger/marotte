@@ -492,6 +492,11 @@
    Sortable tree (legacy-ui/sortable-tree.ts)
    ========================================================================== */
 
+/* Room under the last row for one line of the reason a refused slot draws below its line. */
+.uip-sortable {
+  padding-block-end: calc(max(var(--icon-ui), var(--fs-xs) * 1.4) + 3 * var(--sp-1) + 2px);
+}
+
 .uip-sortable-head {
   position: relative;
   display: flex;
@@ -511,6 +516,8 @@
   background: none;
   color: var(--c-text-tertiary);
   cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .uip-sortable-handle:hover {
@@ -548,7 +555,7 @@
 .uip-sortable-reason {
   position: absolute;
   z-index: 1;
-  inset: auto 0 var(--sp-1);
+  inset: var(--sp-1) 0 auto;
   display: flex;
   align-items: center;
   gap: var(--sp-1);
@@ -558,6 +565,7 @@
   background: color-mix(in srgb, var(--c-red) 8%, var(--c-bg-primary));
   color: var(--c-red);
   font-size: var(--fs-xs);
+  line-height: 1.4;
 }
 
 .uip-sortable-head > .uip-sortable-reason {
@@ -569,7 +577,11 @@
   outline: 1px dashed var(--c-accent);
 }
 
-[data-sortable-node].uip-sortable-dragging {
+.uip-sortable-dragging > .uip-sortable-head {
+  color: var(--c-text-secondary);
+}
+
+.uip-sortable-dragging > .uip-sortable-head > .uip-sortable-handle {
   opacity: 0.45;
 }
 
@@ -585,6 +597,12 @@
   box-shadow: 0 6px 18px oklch(0% 0 none / 35%);
   font-size: var(--fs-sm);
   pointer-events: none;
+}
+
+/* Over a refused target the chip rises above the pointer, clear of the reason below the line. */
+.uip-sortable-lifted[data-refused] {
+  margin: 0;
+  transform: translate(var(--sp-3), calc(-100% - var(--sp-3)));
 }
 
 :root[data-pointer="coarse"] .uip-sortable-lifted {

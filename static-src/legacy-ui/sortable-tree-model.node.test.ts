@@ -81,6 +81,15 @@ describe("moving a row or a group", () => {
     expect(tree).toEqual(before);
   });
 
+  it("keeps every group the move does not change as the same object", () => {
+    const tree = fixture();
+    const after = moved(moveTo(tree, "st:a", "or:1", 1, refuse));
+    const same = (t: Tree, id: string): TreeGroup | undefined => groups(t).find((g) => g.id === id);
+    expect(same(after, "and:2")).toBe(same(tree, "and:2"));
+    expect(same(after, "or:ev")).toBe(same(tree, "or:ev"));
+    expect(same(after, "or:1")).not.toBe(same(tree, "or:1"));
+  });
+
   it("refuses a group moved into itself or a group inside it", () => {
     const inside = { kind: "refused", reason: "A group can't go inside itself" };
     expect(moveTo(fixture(), "or:1", "or:3", 0, refuse)).toEqual(inside);

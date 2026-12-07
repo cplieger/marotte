@@ -21,7 +21,7 @@ interface ContextMenuPosition {
 
 let nextDescId = 0;
 
-/** The popover's default viewport margin. */
+/** The menu's viewport margin: the popover's flip and clamp margin, and the inset its point keeps. */
 const MENU_EDGE_PX = 8;
 
 // One menu shows at a time: a right-click sends no click, so the open menu's outside dismissal never sees it.
@@ -40,12 +40,18 @@ export function showContextMenu(
   dismissOpen = null;
   open?.();
   const menu = el("div", { className: "tab-context-menu", role: "menu" });
+  // The point stays a margin inside the viewport, so a menu flipped above it keeps one there too.
+  const vp = window.visualViewport;
+  const vpTop = vp?.offsetTop ?? 0;
+  const vpBottom = vpTop + (vp?.height ?? window.innerHeight);
+  const y = Math.min(Math.max(position.y, vpTop + MENU_EDGE_PX), vpBottom - MENU_EDGE_PX);
 
   // Created before the item handlers so they can close it.
-  const pop = createPopover(pointAnchor(position.x, position.y), menu, {
+  const pop = createPopover(pointAnchor(position.x, y), menu, {
     placement: "bottom",
     align: "start",
     offset: 0,
+    margin: MENU_EDGE_PX,
     ...(opts?.returnFocus === undefined ? {} : { returnFocus: opts.returnFocus }),
     onClose: () => {
       menu.remove();
@@ -90,10 +96,7 @@ export function showContextMenu(
   dismissOpen = dismiss;
   opts?.returnFocus?.setAttribute("data-menu-open", "");
   // Bounded by the roomier side of the point, the side the popover flips to when the menu overflows.
-  const vp = window.visualViewport;
-  const vpTop = vp?.offsetTop ?? 0;
-  const vpBottom = vpTop + (vp?.height ?? window.innerHeight);
-  const room = Math.max(position.y - vpTop, vpBottom - position.y) - 2 * MENU_EDGE_PX;
+  const room = Math.max(y - vpTop, vpBottom - y) - MENU_EDGE_PX;
   menu.style.maxBlockSize = `${String(Math.max(room, 0))}px`;
   pop.show();
 

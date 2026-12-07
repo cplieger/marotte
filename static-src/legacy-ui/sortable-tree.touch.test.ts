@@ -129,6 +129,15 @@ describe("a touch on a handle", () => {
     expect(onChange).toHaveBeenCalledOnce();
   });
 
+  it("is no drag when it stops a fling, however long it rests", () => {
+    host.dispatchEvent(new Event("scroll"));
+    const at = pressHandle("st:a");
+    vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
+    expect(touchMove().defaultPrevented).toBe(false);
+    document.dispatchEvent(ptr("pointermove", at.x, at.y + 30));
+    expect(dragging()).toBeNull();
+  });
+
   it("keeps the page from scrolling once held, and not before", () => {
     pressHandle("st:a");
     expect(touchMove().defaultPrevented).toBe(false);

@@ -12,9 +12,7 @@ export const group = (id: string, children: TreeNode[]): TreeGroup => ({
 });
 
 /** An AND root holding an event, states, an OR of states nesting down to a group at depth 4, an
- *  OR of two events and a group of 12. Ids name what each node is. Groups below the root, in
- *  document order, are or:1 (group 1), and:2 (2), or:3 (3), and:4 (4), or:ev (5) and
- *  and:twelve (6). */
+ *  OR of two events and a group of 12. */
 export function fixture(): Tree {
   return group("and:root", [
     row("ev:pr"),
@@ -34,6 +32,8 @@ export function fixture(): Tree {
 }
 
 export const TWO_EVENTS = "These two never happen at the same moment";
+/** `TWO_EVENTS` as the list words it after a lead such as "Can't drop here: ". */
+export const TWO_EVENTS_AFTER_LEAD = "these two never happen at the same moment";
 export const TOO_DEEP = "Groups go 4 levels deep at most";
 export const TOO_MANY = "A group holds at most 12 items";
 

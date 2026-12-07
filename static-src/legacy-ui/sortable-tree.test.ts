@@ -1,3 +1,4 @@
+import { el } from "@cplieger/reactive";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountAppCSS } from "../__test-helpers__/css-rules.js";
@@ -8,7 +9,13 @@ import { mountSortableTree } from "./sortable-tree.js";
 import type { SortableTree } from "./sortable-tree.js";
 import type { Tree } from "./sortable-tree-model.js";
 
-import { TWO_EVENTS, fixture, make, refuse } from "./__test-helpers__/sortable-tree-fixture.js";
+import {
+  TWO_EVENTS,
+  TWO_EVENTS_AFTER_LEAD,
+  fixture,
+  make,
+  refuse,
+} from "./__test-helpers__/sortable-tree-fixture.js";
 
 let host: HTMLElement;
 let list: SortableTree;
@@ -92,11 +99,17 @@ describe("the move keys on a handle", () => {
     await expectAnnounced("st:a moved after “st:b”, level 2 of 5");
   });
 
-  it("Alt+ArrowRight indents into the group above and names its level", async () => {
+  it("Alt+ArrowRight under a row groups the two and names the level", async () => {
     press("st:overage", "ArrowRight");
     expect(childIds("and:root")).not.toContain("st:overage");
     expect(document.activeElement).toBe(handle("st:overage"));
-    await expectAnnounced("st:overage moved after “ev:pr”, level 2 of 5");
+    await expectAnnounced("st:overage grouped with “ev:pr”, level 2 of 5");
+  });
+
+  it("Alt+ArrowRight under a group moves into it and names the row it follows", async () => {
+    press("st:z", "ArrowRight");
+    expect(childIds("or:1")).toEqual(["st:a", "st:b", "and:2", "st:z"]);
+    await expectAnnounced("st:z moved after “and:2”, level 2 of 5");
   });
 
   it("Alt+ArrowLeft outdents to the level above", async () => {
@@ -117,7 +130,20 @@ describe("the move keys on a handle", () => {
     expect(childIds("or:ev")).toEqual(["ev:ci", "ev:rel"]);
     expect(onChange).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(handle("ev:ci"));
-    await expectAnnounced(`Can't move here: ${TWO_EVENTS}`);
+    await expectAnnounced(`Can't move here: ${TWO_EVENTS_AFTER_LEAD}`);
+  });
+
+  it("a refusal that starts with a name keeps its capital after the lead", async () => {
+    list.dispose();
+    list = mountSortableTree(host, {
+      tree: fixture(),
+      refuse: () => "CI runs one at a time",
+      makeGroup: make,
+      maxDepth: 4,
+      onChange,
+    });
+    press("st:a", "ArrowDown");
+    await expectAnnounced("Can't move here: CI runs one at a time");
   });
 
   it("an arrow without Alt moves nothing", () => {
@@ -153,6 +179,23 @@ describe("Move to…", () => {
     expect(childIds("and:2")).toEqual(["st:z", "st:c", "or:3"]);
     expect(document.activeElement).toBe(handle("st:z"));
     await expectAnnounced("st:z moved to the top of “and:2”, level 3 of 5");
+  });
+});
+
+describe("an open Move to… menu", () => {
+  const menu = (): Element | null => document.querySelector('[role="menu"]');
+
+  it("closes on update()", () => {
+    list.openMoveTo("st:z", { x: 10, y: 10 });
+    expect(menu()).not.toBeNull();
+    list.update(fixture());
+    expect(menu()).toBeNull();
+  });
+
+  it("closes on dispose()", () => {
+    list.openMoveTo("st:z", { x: 10, y: 10 });
+    list.dispose();
+    expect(menu()).toBeNull();
   });
 });
 
@@ -241,11 +284,114 @@ describe("the consumer's hooks", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  function remount(extra: Partial<Parameters<typeof mountSortableTree>[1]>): void {
+    list.dispose();
+    list = mountSortableTree(host, {
+      tree: fixture(),
+      refuse,
+      makeGroup: make,
+      maxDepth: 4,
+      onChange,
+      ...extra,
+    });
+  }
+
+  it("update() keeps focus on a control the consumer drew, patched to the new tree", () => {
+    remount({
+      renderContent: (node) => el("button", { type: "button", "data-content": "" }, node.label),
+    });
+    const button = host.querySelector<HTMLElement>('[data-sortable-node="or:1"] [data-content]');
+    button?.focus();
+    const next = fixture();
+    const or1 = next.children[2];
+    if (or1?.kind !== "group") {
+      throw new Error("fixture changed");
+    }
+    list.update({ ...next, children: next.children.with(2, { ...or1, label: "OR" }) });
+    expect(document.activeElement).toBe(button);
+    expect(button?.textContent).toBe("OR");
+  });
+
+  it("an open disclosure in another item survives a move as the same element", () => {
+    remount({
+      renderContent: (node) => el("details", null, el("summary", null, node.label), "limits"),
+    });
+    const details = (id: string): HTMLDetailsElement | null =>
+      host.querySelector<HTMLDetailsElement>(`[data-sortable-node="${id}"] details`);
+    const before = details("st:z");
+    if (before === null) {
+      throw new Error("no details drawn");
+    }
+    before.open = true;
+    press("st:a", "ArrowDown");
+    expect(childIds("or:1")).toEqual(["st:b", "st:a", "and:2"]);
+    expect(details("st:z")).toBe(before);
+    expect(before.open).toBe(true);
+  });
+
+  it("update() keeps focus on a control the consumer drew when its row moves to another group", () => {
+    remount({
+      renderContent: (node) => el("button", { type: "button", "data-content": "" }, node.label),
+    });
+    const button = host.querySelector<HTMLElement>('[data-sortable-node="st:a"] [data-content]');
+    button?.focus();
+    const next = fixture();
+    const or1 = next.children[2];
+    if (or1?.kind !== "group") {
+      throw new Error("fixture changed");
+    }
+    const [stA, ...rest] = or1.children;
+    if (stA === undefined) {
+      throw new Error("fixture changed");
+    }
+    list.update({ ...next, children: [...next.children.with(2, { ...or1, children: rest }), stA] });
+    expect(childIds("and:root").at(-1)).toBe("st:a");
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("a group moved a level keeps its element and names its new level", () => {
+    const before = host.querySelector('[data-sortable-group="and:4"]');
+    expect(before?.getAttribute("aria-label")).toBe("and:4, level 5 of 5, 1 item");
+    press("and:4", "ArrowLeft");
+    expect(childIds("and:2")).toEqual(["st:c", "or:3", "and:4"]);
+    const after = host.querySelector('[data-sortable-group="and:4"]');
+    expect(after).toBe(before);
+    expect(after?.getAttribute("aria-label")).toBe("and:4, level 4 of 5, 1 item");
+  });
+
+  it("renderGroupEnd draws after a group's last member, kept across a move, with no slot", () => {
+    remount({
+      renderGroupEnd: (g, depth) =>
+        el("button", { type: "button", "data-end": `${g.id}@${String(depth)}` }, "Add"),
+    });
+    const end = (id: string): Element | null | undefined =>
+      host.querySelector(`[data-sortable-group="${id}"]`)?.lastElementChild;
+    const or1End = end("or:1");
+    expect(or1End?.getAttribute("data-end")).toBe("or:1@1");
+    expect(or1End?.previousElementSibling?.hasAttribute("data-sortable-children")).toBe(true);
+    expect(end("and:root")?.getAttribute("data-end")).toBe("and:root@0");
+    press("st:a", "ArrowDown");
+    expect(end("or:1")).toBe(or1End);
+    const h = handle("st:z");
+    const box = h.getBoundingClientRect();
+    const at = { clientX: box.x + 2, clientY: box.y + 2, pointerId: 1, pointerType: "mouse" };
+    h.dispatchEvent(
+      new PointerEvent("pointerdown", { ...at, button: 0, buttons: 1, bubbles: true }),
+    );
+    document.dispatchEvent(
+      new PointerEvent("pointermove", { ...at, clientY: at.clientY + 40, buttons: 1 }),
+    );
+    const slots = [...host.querySelectorAll("[data-sortable-slot]")];
+    expect(slots.length).toBeGreaterThan(0);
+    expect(slots.every((s) => s.parentElement?.hasAttribute("data-sortable-children"))).toBe(true);
+    expect(end("or:1")).toBe(or1End);
+  });
+
   it("move() runs a menu move with the move keys' focus and announcement", async () => {
     list.move("st:overage", "indent");
     expect(childIds("and:root")).not.toContain("st:overage");
     expect(document.activeElement).toBe(handle("st:overage"));
     expect(onChange).toHaveBeenCalledOnce();
-    await expectAnnounced("st:overage moved after “ev:pr”, level 2 of 5");
+    await expectAnnounced("st:overage grouped with “ev:pr”, level 2 of 5");
   });
 });

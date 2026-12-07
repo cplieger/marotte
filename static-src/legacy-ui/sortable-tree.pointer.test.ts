@@ -10,7 +10,12 @@ import { mountSortableTree } from "./sortable-tree.js";
 import type { SortableTree } from "./sortable-tree.js";
 import type { Tree } from "./sortable-tree-model.js";
 
-import { TWO_EVENTS, fixture, make, refuse } from "./__test-helpers__/sortable-tree-fixture.js";
+import {
+  TWO_EVENTS_AFTER_LEAD,
+  fixture,
+  make,
+  refuse,
+} from "./__test-helpers__/sortable-tree-fixture.js";
 
 let host: HTMLElement;
 let list: SortableTree;
@@ -169,13 +174,13 @@ describe("the drop slots", () => {
     const target = centre(refused);
     moveTo(target.x, target.y);
     expect(refused.hasAttribute("data-refused")).toBe(true);
-    expect(refused.textContent).toContain(TWO_EVENTS);
+    expect(refused.textContent).toContain(TWO_EVENTS_AFTER_LEAD);
     expect(refused.querySelector("svg")).not.toBeNull();
     release(target.x, target.y);
     expect(childIds("or:ev")).toEqual(["ev:ci", "ev:rel"]);
     expect(onChange).not.toHaveBeenCalled();
     expect(dragging()).toBeNull();
-    await expectAnnounced(`Move cancelled. Can't move here: ${TWO_EVENTS}`);
+    await expectAnnounced(`Move cancelled. Can't move here: ${TWO_EVENTS_AFTER_LEAD}`);
   });
 });
 
@@ -200,8 +205,60 @@ describe("the layout while dragging", () => {
     const refused = slot("and:root", 0);
     const target = centre(refused);
     moveTo(target.x, target.y);
-    expect(refused.textContent).toBe(`Can't drop here: ${TWO_EVENTS}`);
+    expect(refused.textContent).toBe(`Can't drop here: ${TWO_EVENTS_AFTER_LEAD}`);
     expect(top("st:overage")).toBe(below);
+  });
+
+  it("a refused slot's reason lies below its line, clear of the row before it and of the chip", () => {
+    const at = press("ev:ci");
+    moveTo(at.x, at.y - 20);
+    const refused = slot("and:root", 1);
+    const target = centre(refused);
+    moveTo(target.x, target.y);
+    const line = refused.getBoundingClientRect();
+    const reason = refused.querySelector(".uip-sortable-reason")?.getBoundingClientRect();
+    const before = host
+      .querySelector('[data-sortable-node="ev:pr"] > .uip-sortable-head')
+      ?.getBoundingClientRect();
+    const chip = document.querySelector(".uip-sortable-lifted")?.getBoundingClientRect();
+    if (reason === undefined || before === undefined || chip === undefined) {
+      throw new Error("no reason, row or chip drawn");
+    }
+    expect(reason.top).toBeGreaterThanOrEqual(line.top);
+    expect(reason.top).toBeGreaterThanOrEqual(before.bottom);
+    expect(chip.bottom <= reason.top || chip.top >= reason.bottom).toBe(true);
+  });
+
+  it("the root's last slot keeps its reason inside the list", () => {
+    const at = press("ev:ci");
+    moveTo(at.x, at.y + 20);
+    const last = slot("and:root", 6).getBoundingClientRect();
+    moveTo(last.left + 2, last.top - 1);
+    const reason = slot("and:root", 6).querySelector(".uip-sortable-reason");
+    expect(reason).not.toBeNull();
+    expect(reason?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      host.getBoundingClientRect().bottom,
+    );
+  });
+
+  it("the dragged row keeps full opacity and draws its label in secondary ink", () => {
+    const at = press("st:z");
+    moveTo(at.x, at.y + 20);
+    const row = dragging();
+    if (!(row instanceof HTMLElement)) {
+      throw new Error("no dragged row");
+    }
+    const ink = document.createElement("span");
+    ink.style.color = "var(--c-text-secondary)";
+    document.body.append(ink);
+    const head = row.querySelector(".uip-sortable-head");
+    expect(getComputedStyle(row).opacity).toBe("1");
+    expect(head === null ? "" : getComputedStyle(head).color).toBe(getComputedStyle(ink).color);
+    ink.remove();
+  });
+
+  it("a mouse drag across the handle selects no text", () => {
+    expect(getComputedStyle(handle("st:a")).userSelect).toBe("none");
   });
 
   it("at a group's closing edge the pointer's x picks the level", () => {
@@ -238,7 +295,7 @@ describe("a drop on a row's centre", () => {
     return h.getBoundingClientRect();
   }
 
-  it("makes a group of the two and keeps focus on the moved handle", () => {
+  it("makes a group of the two, keeps focus on the moved handle and says so", async () => {
     const at = press("st:z");
     moveTo(at.x, at.y - 20);
     const box = head("st:overage");
@@ -251,6 +308,7 @@ describe("a drop on a row's centre", () => {
     expect(childIds("and:new-st:overage-st:z")).toEqual(["st:overage", "st:z"]);
     expect(onChange).toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(handle("st:z"));
+    await expectAnnounced("st:z grouped with “st:overage”, level 2 of 5");
   });
 
   it("a point in the head's top quarter is a slot, not the centre", () => {
@@ -294,6 +352,60 @@ describe("an update during a drag", () => {
   });
 });
 
+describe("a move() during a drag", () => {
+  it("cancels the drag first, then moves the row", () => {
+    const at = press("st:a");
+    moveTo(at.x, at.y + 60);
+    list.move("st:a", "down");
+    expect(dragging()).toBeNull();
+    expect(document.querySelector("[data-sortable-slot], .uip-sortable-lifted")).toBeNull();
+    expect(childIds("or:1")).toEqual(["st:b", "st:a", "and:2"]);
+    release(at.x, at.y + 60);
+    expect(onChange).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a release the list never sees", () => {
+  it("a move with no button held cancels the drag, and the next release moves nothing", async () => {
+    const at = press("st:a");
+    moveTo(at.x, at.y + 60);
+    document.dispatchEvent(ptr("pointermove", at.x, at.y + 60, 0));
+    expect(dragging()).toBeNull();
+    release(at.x, at.y + 60);
+    expect(childIds("or:1")).toEqual(["st:a", "st:b", "and:2"]);
+    expect(onChange).not.toHaveBeenCalled();
+    await expectAnnounced("Move cancelled");
+  });
+
+  it("a move with no button held ends the press, so a later move starts no drag", () => {
+    const at = press("st:a");
+    document.dispatchEvent(ptr("pointermove", at.x + 2, at.y, 0));
+    moveTo(at.x, at.y + 60);
+    expect(dragging()).toBeNull();
+  });
+
+  it("a window blur cancels the drag", async () => {
+    const at = press("st:a");
+    moveTo(at.x, at.y + 60);
+    window.dispatchEvent(new Event("blur"));
+    expect(dragging()).toBeNull();
+    expect(document.querySelector("[data-sortable-slot], .uip-sortable-lifted")).toBeNull();
+    await expectAnnounced("Move cancelled");
+  });
+
+  it("the page going hidden ends the press", () => {
+    const at = press("st:a");
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      Reflect.deleteProperty(document, "visibilityState");
+    }
+    moveTo(at.x, at.y + 60);
+    expect(dragging()).toBeNull();
+  });
+});
+
 describe("a release outside the list", () => {
   it("cancels and puts the row back", async () => {
     const at = press("st:a");
@@ -305,5 +417,97 @@ describe("a release outside the list", () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(dragging()).toBeNull();
     await expectAnnounced("Move cancelled");
+  });
+});
+
+describe("a drag near the edge of the box the list scrolls in", () => {
+  let box: HTMLElement;
+  beforeEach(() => {
+    box = document.createElement("div");
+    box.style.cssText = "position:absolute;top:0;left:0;block-size:240px;overflow-y:auto";
+    document.body.append(box);
+    box.append(host);
+  });
+  afterEach(() => {
+    box.remove();
+  });
+
+  const target = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>("[data-sortable-slot][data-active], [data-drop-centre]");
+  const frames = async (n: number): Promise<void> => {
+    for (let i = 0; i < n; i++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  };
+
+  it("held at the bottom edge scrolls the box and targets the slot now under the pointer", async () => {
+    const at = press("st:a");
+    moveTo(at.x, at.y + 20);
+    const edge = box.getBoundingClientRect().bottom - 4;
+    moveTo(at.x, edge);
+    const first = target();
+    await until(() => box.scrollTop > 80, "the box to scroll", {
+      detail: () => `scrollTop ${String(box.scrollTop)}`,
+    });
+    expect(target()).not.toBeNull();
+    expect(target()).not.toBe(first);
+  });
+
+  it("held at the top edge scrolls the box back", async () => {
+    box.scrollTop = 200;
+    const at = press("st:z");
+    moveTo(at.x, at.y - 20);
+    moveTo(at.x, box.getBoundingClientRect().top + 4);
+    await until(() => box.scrollTop < 120, "the box to scroll up", {
+      detail: () => `scrollTop ${String(box.scrollTop)}`,
+    });
+    expect(box.scrollTop).toBeLessThan(120);
+  });
+
+  it("away from the edges scrolls nothing", async () => {
+    const at = press("st:a");
+    moveTo(at.x, box.getBoundingClientRect().top + 120);
+    await frames(5);
+    expect(box.scrollTop).toBe(0);
+  });
+
+  it("stops scrolling once the drag ends", async () => {
+    const at = press("st:a");
+    moveTo(at.x, at.y + 20);
+    const edge = box.getBoundingClientRect().bottom - 4;
+    moveTo(at.x, edge);
+    await until(() => box.scrollTop > 0, "the box to scroll");
+    release(at.x, edge);
+    const stopped = box.scrollTop;
+    await frames(5);
+    expect(box.scrollTop).toBe(stopped);
+  });
+
+  it("a drag started in the frame the last one ended steps the box once a frame", async () => {
+    let at = press("st:a");
+    moveTo(at.x, at.y + 20);
+    const edge = box.getBoundingClientRect().bottom - 4;
+    moveTo(at.x, edge);
+    await until(() => box.scrollTop > 0, "the box to scroll");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    at = press("st:a");
+    moveTo(at.x, at.y + 20);
+    moveTo(at.x, edge);
+    const from = box.scrollTop;
+    await frames(1);
+    expect(box.scrollTop - from).toBeGreaterThan(0);
+    expect(box.scrollTop - from).toBeLessThanOrEqual(14);
+  });
+
+  it("held at the bottom edge of a list that scrolls itself scrolls the list", async () => {
+    box.style.blockSize = "auto";
+    host.style.cssText = "block-size:240px;overflow-y:auto";
+    const at = press("st:a");
+    moveTo(at.x, at.y + 20);
+    moveTo(at.x, host.getBoundingClientRect().bottom - 4);
+    await until(() => host.scrollTop > 80, "the list to scroll", {
+      detail: () => `scrollTop ${String(host.scrollTop)}`,
+    });
+    expect(host.scrollTop).toBeGreaterThan(80);
   });
 });
