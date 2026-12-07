@@ -73,10 +73,18 @@ class EditSession {
 
 const session = new EditSession();
 
-/** Cancel in-flight work and tear down the search subscription when the modal is dismissed. */
+/** Cancel in-flight work, tear down the search subscription and drop what a secret may sit in (the client secret, a
+ *  raw paste and their opening snapshot) on every dismissal, since the parked modal is reused by every mode. */
 export function cleanupModal(): void {
   cleanupSearch();
   searchRegistry.cancel();
+  for (const id of [CLIENT_SECRET_ID, "mcp-raw-input"]) {
+    const f = maybeEl<HTMLInputElement | HTMLTextAreaElement>(id);
+    if (f !== null) {
+      f.value = "";
+    }
+  }
+  openedFields = [];
 }
 
 export function setEditing(ctx: EditingContext): void {
@@ -606,7 +614,7 @@ function initRemotePanel(existing: Server | null): void {
       return;
     }
     void clearClientSecret.dispatch(
-      { server: existing.name },
+      { server: existing.name, url: existing.url ?? "", clientId: existing.oauth_client_id ?? "" },
       {
         onSuccess: () => {
           stored.classList.add("hidden");
@@ -659,10 +667,11 @@ function initRemotePanel(existing: Server | null): void {
       }
     }
     void submitServer(body, errEl, byId<HTMLButtonElement>("mcp-remote-save")).then((saved) => {
-      // After the save: kiro-cli files the secret under the url and client ID the record now holds.
+      // After the save: kiro-cli files the secret under the url and client ID the record now holds, which the
+      // server checks are still the ones sent here.
       if (saved && secret !== "") {
         void setClientSecret.dispatch(
-          { server: body.name ?? "", secret },
+          { server: body.name ?? "", url: body.url ?? "", clientId: oauthID, secret },
           { onSuccess: () => void mcpState.refetchStatus() },
         );
       }

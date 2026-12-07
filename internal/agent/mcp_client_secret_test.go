@@ -44,7 +44,7 @@ func sendClientSecret(h *Runtime, method, body string) *httptest.ResponseRecorde
 func TestClientSecret_PutSendsURLAndClientIDToTheEngine(t *testing.T) {
 	h, lane := clientSecretHub(t)
 
-	rec := sendClientSecret(h, http.MethodPut, `{"server":"linear","secret":" `+testClientSecret+` "}`)
+	rec := sendClientSecret(h, http.MethodPut, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":" `+testClientSecret+` "}`)
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("PUT = %d, want 204; body %s", rec.Code, rec.Body.String())
@@ -62,11 +62,11 @@ func TestClientSecret_PutSendsURLAndClientIDToTheEngine(t *testing.T) {
 	if code := sendClientSecret(h, http.MethodPut, `{"server":"local","secret":"x"}`).Code; code != http.StatusBadRequest {
 		t.Errorf("server with no OAuth client = %d, want 400", code)
 	}
-	if code := sendClientSecret(h, http.MethodPut, `{"server":"linear","secret":"  "}`).Code; code != http.StatusBadRequest {
+	if code := sendClientSecret(h, http.MethodPut, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"  "}`).Code; code != http.StatusBadRequest {
 		t.Errorf("blank secret = %d, want 400", code)
 	}
 	h.mcpRegistry.clientSecrets = false
-	if code := sendClientSecret(h, http.MethodPut, `{"server":"linear","secret":"x"}`).Code; code != http.StatusConflict {
+	if code := sendClientSecret(h, http.MethodPut, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"x"}`).Code; code != http.StatusConflict {
 		t.Errorf("no credential store = %d, want 409", code)
 	}
 }
@@ -74,7 +74,7 @@ func TestClientSecret_PutSendsURLAndClientIDToTheEngine(t *testing.T) {
 func TestClientSecret_DeleteSendsClear(t *testing.T) {
 	h, lane := clientSecretHub(t)
 
-	rec := sendClientSecret(h, http.MethodDelete, `{"server":"linear"}`)
+	rec := sendClientSecret(h, http.MethodDelete, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client"}`)
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE = %d, want 204; body %s", rec.Code, rec.Body.String())
@@ -102,7 +102,7 @@ func TestClientSecret_MismatchAnswers409WithTheIssuer(t *testing.T) {
 		Data:    []byte(`{"errorType":"McpAuthorizationServerMismatchError","errorCode":"authorization_server_mismatch","authorizationServer":"https://auth.linear.example"}`),
 	})
 
-	rec := sendClientSecret(h, http.MethodPut, `{"server":"linear","secret":"`+testClientSecret+`"}`)
+	rec := sendClientSecret(h, http.MethodPut, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"`+testClientSecret+`"}`)
 
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("mismatch = %d, want 409; body %s", rec.Code, rec.Body.String())
@@ -112,7 +112,7 @@ func TestClientSecret_MismatchAnswers409WithTheIssuer(t *testing.T) {
 	}
 
 	lane.setCallRPCErr(methodKiroMCPSetClientSecret, &marotte.RPCError{Code: -32603, Message: "boom"})
-	if code := sendClientSecret(h, http.MethodPut, `{"server":"linear","secret":"x"}`).Code; code != http.StatusBadGateway {
+	if code := sendClientSecret(h, http.MethodPut, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"x"}`).Code; code != http.StatusBadGateway {
 		t.Errorf("other refusal = %d, want 502", code)
 	}
 }
@@ -122,9 +122,9 @@ func TestClientSecret_NeverLogged(t *testing.T) {
 	logs := captureLogs(t)
 	h, lane := clientSecretHub(t)
 
-	ok := sendClientSecret(h, http.MethodPut, `{"server":"linear","secret":"`+testClientSecret+`"}`)
+	ok := sendClientSecret(h, http.MethodPut, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"`+testClientSecret+`"}`)
 	lane.setCallRPCErr(methodKiroMCPSetClientSecret, &marotte.RPCError{Code: -32603, Message: "boom"})
-	refused := sendClientSecret(h, http.MethodPut, `{"server":"linear","secret":"`+testClientSecret+`"}`)
+	refused := sendClientSecret(h, http.MethodPut, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"`+testClientSecret+`"}`)
 	status := httptest.NewRecorder()
 	h.mcpRegistry.handleStatus(status, httptest.NewRequest(http.MethodGet, "/api/mcp/status", nil))
 
@@ -137,5 +137,32 @@ func TestClientSecret_NeverLogged(t *testing.T) {
 	}
 	if !strings.Contains(status.Body.String(), `"client_secrets":true`) {
 		t.Errorf("status = %s, want client_secrets true while a store is held", status.Body.String())
+	}
+}
+
+// A form that opened or saved one client sends its secret for that client only: after another device repoints the
+// name, neither set nor clear reaches kiro-cli.
+func TestClientSecret_RepointedServerAnswers409(t *testing.T) {
+	for _, tc := range []struct{ name, method, body string }{
+		{"set for the old url", http.MethodPut,
+			`{"server":"linear","url":"https://old.linear.example/mcp","clientId":"marotte-client","secret":"x"}`},
+		{"set for the old client", http.MethodPut,
+			`{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"old-client","secret":"x"}`},
+		{"set naming no client", http.MethodPut, `{"server":"linear","secret":"x"}`},
+		{"clear for the old url", http.MethodDelete,
+			`{"server":"linear","url":"https://old.linear.example/mcp","clientId":"marotte-client"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, lane := clientSecretHub(t)
+
+			rec := sendClientSecret(h, tc.method, tc.body)
+
+			if rec.Code != http.StatusConflict {
+				t.Errorf("%s = %d, want 409; body %s", tc.method, rec.Code, rec.Body.String())
+			}
+			if n := countCalls(lane, methodKiroMCPSetClientSecret) + countCalls(lane, methodKiroMCPClearClientSecret); n != 0 {
+				t.Errorf("kiro-cli calls = %d, want 0", n)
+			}
+		})
 	}
 }

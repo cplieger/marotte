@@ -63,7 +63,7 @@ type rootGuard struct {
 	category string
 	// sensitive is the file browser's own deny list.
 	sensitive filebrowse.Sensitive
-	// skipSensitive is set for a home skills source only (newSkillsGuard).
+	// skipSensitive is set for a home skills source's own skills/ only (newSkillsGuard).
 	skipSensitive bool
 }
 
@@ -78,9 +78,10 @@ func newRootGuard(dir, category string, sensitive filebrowse.Sensitive) pathGuar
 	return g.allow
 }
 
-// newSkillsGuard confines a skills-only source to its skills/ directory. A home source skips the
-// sensitive list, which denies the whole container HOME: the confinement keeps its credential
-// files out, and its rows are read-only.
+// newSkillsGuard confines a skills-only source to its skills/ directory. A home source whose skills/ is its own skips
+// the sensitive list, which denies the whole container HOME: the confinement keeps its credential files out, and its
+// rows are read-only. A skills/ linked elsewhere is judged by the list, and refused whole when it lies in or holds a
+// protected tree, so not even a directory name is listed.
 func newSkillsGuard(root kiroRoot, sensitive filebrowse.Sensitive) pathGuard {
 	base, bErr := filepath.EvalSymlinks(root.fsPath)
 	bound, err := filepath.EvalSymlinks(filepath.Join(root.fsPath, skillsDir))
@@ -88,7 +89,12 @@ func newSkillsGuard(root kiroRoot, sensitive filebrowse.Sensitive) pathGuard {
 		slog.Warn("kiro docs: root not resolvable, skipping", "dir", root.fsPath, "error", logsafe.Field(err.Error()))
 		return func(string) docVerdict { return docVerdict{} }
 	}
-	g := &rootGuard{base: base, dir: bound, category: root.prefix, sensitive: sensitive, skipSensitive: root.scope == scopeHome}
+	own := root.scope == scopeHome && bound == filepath.Join(base, skillsDir)
+	if !own && sensitive.ExposedBy(bound) {
+		slog.Warn("kiro docs: refusing a skills source linked into a protected tree", "category", root.prefix)
+		return func(string) docVerdict { return docVerdict{} }
+	}
+	g := &rootGuard{base: base, dir: bound, category: root.prefix, sensitive: sensitive, skipSensitive: own}
 	return g.allow
 }
 

@@ -2,7 +2,8 @@ package agent
 
 // A confidential OAuth client's secret for a remote MCP server: kiro-cli keeps it (through _kiro/secret/store), pins
 // it to its authorization server and reconnects the servers that use it; marotte only hands it over or clears it,
-// keyed by the stored server's url and client ID, and never logs, echoes or writes it.
+// keyed by the stored server's url and client ID when they are the ones the form named, and never logs, echoes or
+// writes it.
 
 import (
 	"context"
@@ -70,15 +71,19 @@ func (reg *mcpRegistry) callClientSecret(ctx context.Context, method string, cli
 	return err
 }
 
+// clientSecretReq names the url and client ID the form saved or opened, so a secret never reaches a client the
+// server was repointed to since.
 type clientSecretReq struct {
-	Server string `json:"server"`
-	Secret string `json:"secret"`
+	Server   string `json:"server"`
+	URL      string `json:"url"`
+	ClientID string `json:"clientId"`
+	Secret   string `json:"secret"`
 }
 
-// handleClientSecret serves PUT (store {server, secret}) and DELETE (clear {server}) on /api/mcp/client-secret: 204
-// once kiro-cli did it, 404 for a server marotte does not configure, 400 for one with no url or OAuth client ID,
-// 409 without a credential store or when kiro-cli pins the client to another authorization server, 503 while no
-// engine runs, 502 for any other refusal.
+// handleClientSecret serves PUT (store {server, url, clientId, secret}) and DELETE (clear {server, url, clientId}) on
+// /api/mcp/client-secret: 204 once kiro-cli did it, 404 for a server marotte does not configure, 400 for one with no
+// url or OAuth client ID, 409 when the server now holds another url or client ID, without a credential store or when
+// kiro-cli pins the client to another authorization server, 503 while no engine runs, 502 for any other refusal.
 func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Request) {
 	method := methodKiroMCPSetClientSecret
 	switch r.Method {
@@ -113,6 +118,9 @@ func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Reques
 		return
 	case client.URL == "" || client.ClientID == "":
 		httpreply.BadRequest(w, "Only a remote server with an OAuth client ID takes a client secret.")
+		return
+	case client != mcp.OAuthClient{URL: body.URL, ClientID: body.ClientID}:
+		httpreply.Conflict(w, "This server's address or OAuth client ID changed. Reopen it, then try again.")
 		return
 	}
 	err := reg.callClientSecret(r.Context(), method, client, body.Secret)

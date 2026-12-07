@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -320,7 +321,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	home := os.Getenv("HOME")
 	sshDir := openSSHDir(appCtx, home, os.Getuid(), nil, sshhosts.DirSeams{})
 	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
-	sensitive := filebrowse.NewSensitive(cfg.ConfigDir).WithProtectedDirs(sshDirs...).WithProtectedFiles(sshFiles...)
+	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
 	userHome, _ := os.UserHomeDir()
@@ -459,6 +460,13 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		sshHosts:              sshSvc,
 		sshDir:                sshDir,
 	}, nil
+}
+
+// browseSensitive is the deny list the file browser, its search and exports, the preview and the docs scanner share:
+// the config dir's entries, SSH's paths, and kiro-cli's key folder (the gateway key) wherever KIRO_HOME points.
+func browseSensitive(configDir, kiroHome string, dirs, files []string) filebrowse.Sensitive {
+	dirs = append(slices.Clone(dirs), filepath.Join(kiroHome, "keys"))
+	return filebrowse.NewSensitive(configDir).WithProtectedDirs(dirs...).WithProtectedFiles(files...)
 }
 
 // Run starts the HTTP server and blocks until shutdown, which the server handles itself.

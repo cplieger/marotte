@@ -361,13 +361,14 @@ export const relayOAuthCallback = apiAction<{ server: string; redirect_url: stri
   error: false,
 });
 
-// A remote server's OAuth client secret, handed to kiro-cli and never returned: 204 once stored or cleared, 409 when
-// marotte has no credential store or kiro-cli pins the client to another authorization server, 503 while the engine
+// A remote server's OAuth client secret for the url and client ID the form named, handed to kiro-cli and never
+// returned: 204 once stored or cleared, 409 when the server now holds another url or client ID, when marotte has no
+// credential store or kiro-cli pins the client to another authorization server, 503 while the engine
 // is down. The Stored mark arrives on the server's status row.
 const CLIENT_SECRET_API = `${MCP_API}/client-secret`;
 
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
-export const setClientSecret = apiAction<{ server: string; secret: string }, void>({
+export const setClientSecret = apiAction<{ server: string; url: string; clientId: string; secret: string }, void>({
   name: "mcp.set_client_secret",
   effect: "write",
   scope: (args) => "mcp-client-secret:" + args.server,
@@ -376,7 +377,7 @@ export const setClientSecret = apiAction<{ server: string; secret: string }, voi
 });
 
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
-export const clearClientSecret = apiAction<{ server: string }, void>({
+export const clearClientSecret = apiAction<{ server: string; url: string; clientId: string }, void>({
   name: "mcp.clear_client_secret",
   effect: "write",
   retryable: retryNetwork,
