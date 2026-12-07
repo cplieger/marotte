@@ -2,15 +2,18 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountAppCSS } from "../__test-helpers__/css-rules.js";
+import { TOUCH_SLOP_PX } from "../context-hold.js";
 import { TOUCH_DRAG } from "../tabs-drag.js";
 
 import { mountSortableTree } from "./sortable-tree.js";
 import type { SortableTree } from "./sortable-tree.js";
+import type { Tree } from "./sortable-tree-model.js";
 
 import { fixture, make, refuse } from "./__test-helpers__/sortable-tree-fixture.js";
 
 let host: HTMLElement;
 let list: SortableTree;
+const onChange = vi.fn<(tree: Tree) => void>();
 
 let appCSS: HTMLStyleElement;
 beforeAll(() => {
@@ -27,12 +30,13 @@ beforeEach(() => {
   host = document.createElement("div");
   host.style.cssText = "position:absolute;top:0;left:0;inline-size:22rem";
   document.body.append(host);
+  onChange.mockReset();
   list = mountSortableTree(host, {
     tree: fixture(),
     refuse,
     makeGroup: make,
     maxDepth: 4,
-    onChange: () => undefined,
+    onChange,
   });
 });
 
@@ -70,6 +74,19 @@ function pressHandle(id: string): { x: number; y: number } {
 const dragging = (): Element | null =>
   host.querySelector("[data-sortable-node].uip-sortable-dragging");
 
+function childIds(groupId: string): string[] {
+  const g = host.querySelector(`[data-sortable-group="${groupId}"]`);
+  return [
+    ...(g?.querySelectorAll(":scope > [data-sortable-children] > [data-sortable-node]") ?? []),
+  ].map((n) => (n as HTMLElement).dataset["sortableNode"] ?? "");
+}
+
+function touchMove(): TouchEvent {
+  const e = new TouchEvent("touchmove", { bubbles: true, cancelable: true });
+  host.querySelector('[data-sortable-handle="st:a"]')?.dispatchEvent(e);
+  return e;
+}
+
 describe("a touch on a handle", () => {
   it("is a scroll when it travels before the hold", () => {
     const at = pressHandle("st:a");
@@ -85,6 +102,47 @@ describe("a touch on a handle", () => {
     vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
     document.dispatchEvent(ptr("pointermove", at.x, at.y + 30));
     expect(dragging()?.getAttribute("data-sortable-node")).toBe("st:a");
+  });
+
+  it("a tremor after the hold is no drag, and lifting leaves the list as it was", () => {
+    const at = pressHandle("st:a");
+    vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
+    document.dispatchEvent(ptr("pointermove", at.x + 1, at.y));
+    expect(dragging()).toBeNull();
+    document.dispatchEvent(ptr("pointerup", at.x + 1, at.y));
+    expect(childIds("or:1")).toEqual(["st:a", "st:b", "and:2"]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("a hold then a move past the slop onto an allowed slot moves the row", () => {
+    const at = pressHandle("st:z");
+    vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
+    document.dispatchEvent(ptr("pointermove", at.x, at.y - TOUCH_SLOP_PX - 1));
+    const s = document.querySelector<HTMLElement>(
+      '[data-sortable-slot][data-slot-parent="and:2"][data-slot-index="0"]',
+    );
+    const box = s?.getBoundingClientRect();
+    const y = (box?.top ?? 0) + (box?.height ?? 0) / 2;
+    document.dispatchEvent(ptr("pointermove", at.x, y));
+    document.dispatchEvent(ptr("pointerup", at.x, y));
+    expect(childIds("and:2")).toEqual(["st:z", "st:c", "or:3"]);
+    expect(onChange).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the page from scrolling once held, and not before", () => {
+    pressHandle("st:a");
+    expect(touchMove().defaultPrevented).toBe(false);
+    vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
+    expect(touchMove().defaultPrevented).toBe(true);
+  });
+
+  it("lifts the chip above the finger", () => {
+    const at = pressHandle("st:z");
+    vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
+    const point = { x: at.x + 40, y: at.y - 30 };
+    document.dispatchEvent(ptr("pointermove", point.x, point.y));
+    const chip = document.querySelector(".uip-sortable-lifted")?.getBoundingClientRect();
+    expect(chip?.bottom).toBeLessThan(point.y);
   });
 
   it("is at least 44 px square on a touch screen", () => {

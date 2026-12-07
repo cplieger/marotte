@@ -951,6 +951,8 @@
 .tab-context-menu {
   position: fixed;
   z-index: 999;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* THE ANCHORED MENU SURFACE, the tab menu's, the tool group hooks list's (14-tools.css), the selection quote's
@@ -1015,7 +1017,7 @@
 
 .tab-context-desc {
   font-size: var(--fs-xs);
-  color: var(--c-text-tertiary);
+  color: var(--c-text-secondary);
 }
 
 /* THE SIDEBAR'S SECTIONS (Open, Pinned, Runs, History): a disclosure header over each list. */

@@ -49,7 +49,8 @@ export type Outcome =
   | { readonly kind: "refused"; readonly reason: string };
 
 export interface Slot extends Landing {
-  /** The slot's plain name, unique in the list: "Top of “…”" or "After “…”". */
+  /** The slot's plain name, "Top of “…”" or "After “…”". A name two slots share adds the name of
+   *  the group it is in ("… in “…”"), then a number when that is shared too. */
   readonly name: string;
   /** The consumer's reason, or null when the move is allowed. */
   readonly refused: string | null;
@@ -224,31 +225,62 @@ export function outdent(tree: Tree, id: string, refuse: Refuse): Outcome {
   return moveTo(tree, id, grand.id, index + 1, refuse);
 }
 
+/** Each name as it is when no other shares it, else its qualified form, numbered when that is
+ *  shared too. */
+function distinct(names: readonly (readonly [string, string])[]): string[] {
+  const tally = (list: readonly string[]): Map<string, number> => {
+    const seen = new Map<string, number>();
+    for (const n of list) {
+      seen.set(n, (seen.get(n) ?? 0) + 1);
+    }
+    return seen;
+  };
+  const bases = tally(names.map(([base]) => base));
+  const picked = names.map(([base, qualified]) => (bases.get(base) === 1 ? base : qualified));
+  const counts = tally(picked);
+  const nth = new Map<string, number>();
+  return picked.map((n) => {
+    if (counts.get(n) === 1) {
+      return n;
+    }
+    const i = (nth.get(n) ?? 0) + 1;
+    nth.set(n, i);
+    return `${n} (${String(i)})`;
+  });
+}
+
 /** Every place the node `movingId` can be dropped, in document order, without its current place
  *  and anything inside it, each with the consumer's verdict. */
 export function slotsFor(tree: Tree, movingId: string, refuse: Refuse): Slot[] {
   const { node, parent: home, index: homeIndex } = nodePlace(tree, movingId);
   const rest = without(tree, movingId);
-  const slots: Slot[] = [];
-  const walk = (g: TreeGroup, depth: number): void => {
+  const slots: Omit<Slot, "name">[] = [];
+  const names: (readonly [string, string])[] = [];
+  const walk = (g: TreeGroup, outer: TreeGroup | null, depth: number): void => {
     for (let index = 0; index <= g.children.length; index++) {
       if (g.id !== home.id || index !== homeIndex) {
         const move = { id: movingId, parentId: g.id, index };
         const before = g.children[index - 1];
+        const top = `Top of “${g.label}”`;
+        names.push(
+          before === undefined
+            ? [top, outer === null ? top : `${top} in “${outer.label}”`]
+            : [`After “${before.label}”`, `After “${before.label}” in “${g.label}”`],
+        );
         slots.push({
           parentId: g.id,
           index,
           depth,
-          name: before === undefined ? `Top of “${g.label}”` : `After “${before.label}”`,
           refused: refuse(insert(rest, node, g.id, index), move),
         });
       }
       const child = g.children[index];
       if (child?.kind === "group") {
-        walk(child, depth + 1);
+        walk(child, g, depth + 1);
       }
     }
   };
-  walk(rest, 0);
-  return slots;
+  walk(rest, null, 0);
+  const unique = distinct(names);
+  return slots.map((s, i) => ({ ...s, name: unique[i] ?? "" }));
 }

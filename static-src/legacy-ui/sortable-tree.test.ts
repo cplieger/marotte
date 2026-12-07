@@ -89,27 +89,27 @@ describe("the move keys on a handle", () => {
     expect(childIds("or:1")).toEqual(["st:b", "st:a", "and:2"]);
     expect(document.activeElement).toBe(handle("st:a"));
     expect(onChange).toHaveBeenCalledOnce();
-    await expectAnnounced("st:a moved into group 1, level 1 of 4");
+    await expectAnnounced("st:a moved after “st:b”, level 2 of 5");
   });
 
   it("Alt+ArrowRight indents into the group above and names its level", async () => {
     press("st:overage", "ArrowRight");
     expect(childIds("and:root")).not.toContain("st:overage");
     expect(document.activeElement).toBe(handle("st:overage"));
-    await expectAnnounced("st:overage moved into group 1, level 1 of 4");
+    await expectAnnounced("st:overage moved after “ev:pr”, level 2 of 5");
   });
 
   it("Alt+ArrowLeft outdents to the level above", async () => {
     press("st:c", "ArrowLeft");
     expect(childIds("or:1")).toEqual(["st:a", "st:b", "and:2", "st:c"]);
     expect(document.activeElement).toBe(handle("st:c"));
-    await expectAnnounced("st:c moved into group 1, level 1 of 4");
+    await expectAnnounced("st:c moved after “and:2”, level 2 of 5");
   });
 
-  it("a move out to the root announces the top level", async () => {
+  it("a move out to the root names the root's level", async () => {
     press("st:a", "ArrowLeft");
     expect(childIds("and:root")).toContain("st:a");
-    await expectAnnounced("st:a moved to the top level");
+    await expectAnnounced("st:a moved after “or:1”, level 1 of 5");
   });
 
   it("a refused move moves nothing and says why", async () => {
@@ -152,7 +152,7 @@ describe("Move to…", () => {
     target?.click();
     expect(childIds("and:2")).toEqual(["st:z", "st:c", "or:3"]);
     expect(document.activeElement).toBe(handle("st:z"));
-    await expectAnnounced("st:z moved into group 2, level 2 of 4");
+    await expectAnnounced("st:z moved to the top of “and:2”, level 3 of 5");
   });
 });
 
@@ -198,5 +198,54 @@ describe("the settle motion", () => {
     press("st:a", "ArrowDown");
     expect(childIds("or:1")).toEqual(["st:b", "st:a", "and:2"]);
     expect(transformTransitions("st:a")).toEqual([]);
+  });
+});
+
+describe("the consumer's hooks", () => {
+  it("renderContent draws each item's content beside its handle, kept across a move", () => {
+    list.dispose();
+    list = mountSortableTree(host, {
+      tree: fixture(),
+      refuse,
+      makeGroup: make,
+      maxDepth: 4,
+      onChange,
+      renderContent: (node, depth) => {
+        const s = document.createElement("span");
+        s.dataset["content"] = `${node.id}@${String(depth)}`;
+        return s;
+      },
+    });
+    const content = (id: string): string | undefined =>
+      host.querySelector<HTMLElement>(`[data-sortable-node="${id}"] [data-content]`)?.dataset[
+        "content"
+      ];
+    expect(content("st:a")).toBe("st:a@2");
+    expect(content("or:1")).toBe("or:1@1");
+    press("st:a", "ArrowDown");
+    expect(content("st:a")).toBe("st:a@2");
+    expect(handle("st:a").getAttribute("aria-label")).toBe("Move st:a");
+  });
+
+  it("update() draws an outside change and keeps focus on the focused handle", () => {
+    handle("st:b").focus();
+    const next = fixture();
+    const or1 = next.children[2];
+    if (or1?.kind !== "group") {
+      throw new Error("fixture changed");
+    }
+    list.update({ ...next, children: next.children.with(2, { ...or1, label: "OR" }) });
+    const g = host.querySelector('[data-sortable-group="or:1"]');
+    expect(g?.getAttribute("aria-label")).toBe("OR, level 2 of 5, 3 items");
+    expect(document.activeElement).toBe(handle("st:b"));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("move() runs a menu move with the move keys' focus and announcement", async () => {
+    list.move("st:overage", "indent");
+    expect(childIds("and:root")).not.toContain("st:overage");
+    expect(document.activeElement).toBe(handle("st:overage"));
+    expect(onChange).toHaveBeenCalledOnce();
+    await expectAnnounced("st:overage moved after “ev:pr”, level 2 of 5");
   });
 });

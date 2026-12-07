@@ -16,8 +16,10 @@ import {
   TOO_MANY,
   TWO_EVENTS,
   fixture,
+  group,
   make,
   refuse,
+  row,
 } from "./__test-helpers__/sortable-tree-fixture.js";
 
 function groups(g: TreeGroup): TreeGroup[] {
@@ -80,8 +82,9 @@ describe("moving a row or a group", () => {
   });
 
   it("refuses a group moved into itself or a group inside it", () => {
-    expect(moveTo(fixture(), "or:1", "or:3", 0, refuse)).toMatchObject({ kind: "refused" });
-    expect(moveTo(fixture(), "or:1", "or:1", 0, refuse)).toMatchObject({ kind: "refused" });
+    const inside = { kind: "refused", reason: "A group can't go inside itself" };
+    expect(moveTo(fixture(), "or:1", "or:3", 0, refuse)).toEqual(inside);
+    expect(moveTo(fixture(), "or:1", "or:1", 0, refuse)).toEqual(inside);
   });
 
   it("hands the consumer the candidate tree and the move", () => {
@@ -95,6 +98,12 @@ describe("moving a row or a group", () => {
 });
 
 describe("a drop on a row's centre", () => {
+  it("refuses a node grouped with itself or with a node inside it", () => {
+    const itself = { kind: "refused", reason: "Can't group an item with itself" };
+    expect(makeGroup(fixture(), "st:a", "st:a", refuse, make)).toEqual(itself);
+    expect(makeGroup(fixture(), "or:1", "st:c", refuse, make)).toEqual(itself);
+  });
+
   it("makes a group of the two at the target's place, target first", () => {
     const out = makeGroup(fixture(), "st:overage", "st:a", refuse, make);
     const tree = moved(out);
@@ -193,6 +202,22 @@ describe("the drop slots", () => {
     expect(slots.find((s) => s.parentId === "or:1" && s.index === 2)?.name).toBe("After “st:b”");
     expect(slots.some((s) => s.parentId === "and:root" && s.index === 3)).toBe(false);
     expect(new Set(slots.map((s) => s.name)).size).toBe(slots.length);
+  });
+
+  it("tells apart slots whose plain names are shared", () => {
+    const tree = group("and:root", [
+      { ...group("g:1", [{ ...row("a"), label: "x" }]), label: "AND" },
+      { ...group("g:2", [{ ...row("b"), label: "x" }]), label: "AND" },
+      { ...group("g:3", [{ ...group("g:4", []), label: "AND" }]), label: "AND" },
+      row("m"),
+    ]);
+    const names = slotsFor(tree, "m", refuse).map((s) => s.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).toContain("Top of “and:root”");
+    expect(names).toContain("After “x” in “AND” (1)");
+    expect(names).toContain("After “x” in “AND” (2)");
+    expect(names).toContain("Top of “AND” in “and:root” (1)");
+    expect(names).toContain("Top of “AND” in “AND”");
   });
 
   it("offers no slot inside the group being moved", () => {

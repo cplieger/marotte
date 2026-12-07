@@ -1,6 +1,7 @@
 // A disabled item stays in the menu and its roving focus (WAI-ARIA menu pattern), and a click on it keeps the menu open.
 import { describe, it, expect, vi, afterEach } from "vitest";
 
+import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { showContextMenu } from "./context-menu.js";
 
 let dismiss: (() => void) | null = null;
@@ -103,5 +104,35 @@ describe("a second context menu", () => {
     );
     expect(open).toHaveLength(1);
     expect(items().map((b) => b.textContent)).toEqual(["Reopen"]);
+  });
+});
+
+describe("a menu taller than the room beside its point", () => {
+  it("stays on screen and scrolls", () => {
+    const css = mountAppCSS();
+    const many = Array.from({ length: 60 }, (_, i) => ({
+      label: `Slot ${String(i)}`,
+      action: vi.fn(),
+    }));
+    dismiss = showContextMenu(many, { x: 10, y: Math.round(window.innerHeight / 2) });
+    const menu = document.querySelector<HTMLElement>(".tab-context-menu");
+    const box = menu?.getBoundingClientRect();
+    expect(box?.top).toBeGreaterThanOrEqual(0);
+    expect(box?.bottom).toBeLessThanOrEqual(window.innerHeight);
+    expect(menu?.scrollHeight).toBeGreaterThan(menu?.clientHeight ?? Infinity);
+    css.remove();
+  });
+
+  it("near the top fills the roomier side below its point", () => {
+    const css = mountAppCSS();
+    const many = Array.from({ length: 60 }, (_, i) => ({
+      label: `Slot ${String(i)}`,
+      action: vi.fn(),
+    }));
+    dismiss = showContextMenu(many, { x: 10, y: 40 });
+    const box = document.querySelector(".tab-context-menu")?.getBoundingClientRect();
+    expect(box?.height).toBeGreaterThan(window.innerHeight / 2);
+    expect(box?.bottom).toBeLessThanOrEqual(window.innerHeight);
+    css.remove();
   });
 });

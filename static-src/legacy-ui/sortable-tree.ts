@@ -5,6 +5,7 @@
 import { el } from "@cplieger/reactive";
 
 import { showContextMenu } from "../context-menu.js";
+import { iconEl } from "../icon-el.js";
 import { ICON_CIRCLE_X_UI, ICON_GRIP_UI } from "../icons.js";
 import { exceedsSlop, pointerDragActivation } from "../tabs-drag.js";
 
@@ -34,15 +35,25 @@ export interface SortableTreeOptions {
   readonly tree: Tree;
   readonly refuse: Refuse;
   readonly makeGroup: MakeGroup;
-  /** The deepest group's level, the root at 0, as slot tooltips and announcements name it. */
+  /** The deepest group's depth, the root at 0. Tooltips, group names and announcements count
+   *  levels from 1, the root's, to `maxDepth + 1`. */
   readonly maxDepth: number;
   /** Called with the new tree after every accepted move. */
   readonly onChange: (tree: Tree) => void;
+  /** Draws a node's content beside its handle, the root's children at depth 1; the label by
+   *  default. The handle keeps the label as its name. */
+  readonly renderContent?: (node: TreeNode, depth: number) => Node;
 }
+
+type MoveDirection = "up" | "down" | "indent" | "outdent";
 
 export interface SortableTree {
   /** Opens the Move to… menu for the node `id` at a viewport point. */
   openMoveTo(id: string, at: { readonly x: number; readonly y: number }): void;
+  /** Moves the node `id` as its move key does, with the same focus and announcement. */
+  move(id: string, direction: MoveDirection): void;
+  /** Draws a tree changed outside the list, keeping focus on the focused handle. */
+  update(tree: Tree): void;
   dispose(): void;
 }
 
@@ -70,21 +81,14 @@ interface Drag {
 
 const MOVE_KEYS = "Alt+ArrowUp Alt+ArrowDown Alt+ArrowRight Alt+ArrowLeft";
 
-const reducedMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const KEY_DIRECTIONS: Readonly<Record<string, MoveDirection>> = {
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowRight: "indent",
+  ArrowLeft: "outdent",
+};
 
-function groupsInOrder(tree: Tree): string[] {
-  const order: string[] = [];
-  const walk = (g: TreeGroup): void => {
-    for (const c of g.children) {
-      if (c.kind === "group") {
-        order.push(c.id);
-        walk(c);
-      }
-    }
-  };
-  walk(tree);
-  return order;
-}
+const reducedMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function findNode(g: TreeGroup, id: string): TreeNode | null {
   for (const c of g.children) {
@@ -104,10 +108,12 @@ function count(n: number): string {
 }
 
 function reason(text: string): HTMLElement {
-  const note = el("span", { className: "uip-sortable-reason" });
-  note.innerHTML = ICON_CIRCLE_X_UI;
-  note.append(text);
-  return note;
+  return el(
+    "span",
+    { className: "uip-sortable-reason" },
+    iconEl(ICON_CIRCLE_X_UI),
+    `Can't drop here: ${text}`,
+  );
 }
 
 export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions): SortableTree {
@@ -121,6 +127,9 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     q(`[data-sortable-handle="${CSS.escape(id)}"]`);
   const childrenOf = (groupId: string): HTMLElement | null =>
     q(`[data-sortable-group="${CSS.escape(groupId)}"] > [data-sortable-children]`);
+
+  const level = (depth: number): string =>
+    `level ${String(depth + 1)} of ${String(opts.maxDepth + 1)}`;
 
   const renderChildren = (g: TreeGroup, depth: number): HTMLElement => {
     const list = el("div", { "data-sortable-children": "" });
@@ -140,16 +149,21 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
       "aria-label": `Move ${node.label}`,
       "aria-keyshortcuts": MOVE_KEYS,
     });
-    handle.innerHTML = ICON_GRIP_UI;
+    handle.append(iconEl(ICON_GRIP_UI));
     item.append(
-      el("div", { className: "uip-sortable-head" }, handle, el("span", null, node.label)),
+      el(
+        "div",
+        { className: "uip-sortable-head" },
+        handle,
+        opts.renderContent?.(node, depth) ?? el("span", null, node.label),
+      ),
     );
     if (node.kind === "group") {
       item.dataset["sortableGroup"] = node.id;
       item.setAttribute("role", "group");
       item.setAttribute(
         "aria-label",
-        `${node.label}, level ${String(depth)}, ${count(node.children.length)}`,
+        `${node.label}, ${level(depth)}, ${count(node.children.length)}`,
       );
       item.append(renderChildren(node, depth));
     }
@@ -167,10 +181,15 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     host.replaceChildren(root);
   };
 
-  const where = (label: string, at: Landing): string =>
-    at.parentId === tree.id
-      ? `${label} moved to the top level`
-      : `${label} moved into group ${String(groupsInOrder(tree).indexOf(at.parentId) + 1)}, level ${String(at.depth)} of ${String(opts.maxDepth)}`;
+  const where = (label: string, at: Landing): string => {
+    const g = at.parentId === tree.id ? tree : findNode(tree, at.parentId);
+    const before = g?.kind === "group" ? g.children[at.index - 1] : undefined;
+    const spot =
+      before === undefined
+        ? `to the top of “${g?.label ?? at.parentId}”`
+        : `after “${before.label}”`;
+    return `${label} moved ${spot}, ${level(at.depth)}`;
+  };
 
   const focusHandle = (id: string): void => {
     const h = handleEl(id);
@@ -215,18 +234,16 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     announce(where(label, outcome.at));
   };
 
-  const keyMove = (id: string, key: string): Outcome | null => {
-    switch (key) {
-      case "ArrowUp":
+  const directed = (id: string, direction: MoveDirection): Outcome => {
+    switch (direction) {
+      case "up":
         return moveUp(tree, id, opts.refuse);
-      case "ArrowDown":
+      case "down":
         return moveDown(tree, id, opts.refuse);
-      case "ArrowRight":
+      case "indent":
         return indent(tree, id, opts.refuse, opts.makeGroup);
-      case "ArrowLeft":
+      case "outdent":
         return outdent(tree, id, opts.refuse);
-      default:
-        return null;
     }
   };
 
@@ -239,10 +256,10 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     if (!e.altKey || drag !== null || id === undefined) {
       return;
     }
-    const outcome = keyMove(id, e.key);
-    if (outcome !== null) {
+    const direction = KEY_DIRECTIONS[e.key];
+    if (direction !== undefined) {
       e.preventDefault();
-      land(id, outcome);
+      land(id, directed(id, direction));
     }
   };
 
@@ -254,7 +271,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
         "data-sortable-slot": "",
         "data-slot-parent": slot.parentId,
         "data-slot-index": String(slot.index),
-        "data-uip-tooltip": `level ${String(slot.depth)} of ${String(opts.maxDepth)}`,
+        "data-uip-tooltip": level(slot.depth),
       });
       const list = childrenOf(slot.parentId);
       // `slot.index` counts the group's children without the moving node, which is still drawn.
@@ -299,26 +316,26 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     return null;
   };
 
-  const nearestSlot = (d: Drag, y: number): Drag["slots"][number] | null => {
-    let best: Drag["slots"][number] | null = null;
-    let bestGap = Infinity;
-    for (const s of d.slots) {
-      const box = s.el.getBoundingClientRect();
-      const gap = y < box.top ? box.top - y : y > box.bottom ? y - box.bottom : 0;
-      if (gap < bestGap) {
-        best = s;
-        bestGap = gap;
-      }
-    }
-    return best;
+  /** The slot nearest the point's y. Slots take no height, so a group's last slot and its
+   *  parents' next ones share a y; among those the deepest one starting left of x wins. */
+  const nearestSlot = (d: Drag, x: number, y: number): Drag["slots"][number] | null => {
+    const measured = d.slots.map((s) => ({ s, box: s.el.getBoundingClientRect() }));
+    const least = Math.min(...measured.map((m) => Math.abs(y - m.box.top)));
+    const level = measured.filter((m) => Math.abs(y - m.box.top) <= least + 1);
+    const under = level.filter((m) => m.box.left <= x);
+    const byLeft = (under.length > 0 ? under : level).sort((p, q) => p.box.left - q.box.left);
+    return (under.length > 0 ? byLeft.at(-1) : byLeft[0])?.s ?? null;
   };
 
   const track = (d: Drag, x: number, y: number): void => {
     d.lifted.style.translate = `${String(x)}px ${String(y)}px`;
     const box = host.getBoundingClientRect();
-    const inside = x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+    const own = nodeEl(d.id)?.getBoundingClientRect();
+    const overOwn =
+      own !== undefined && x >= own.left && x <= own.right && y >= own.top && y <= own.bottom;
+    const inside = !overOwn && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
     const row = inside ? centreUnder(d, x, y) : null;
-    const near = inside && row === null ? nearestSlot(d, y) : null;
+    const near = inside && row === null ? nearestSlot(d, x, y) : null;
     if ((row ?? near?.el ?? null) === (d.target?.el ?? null)) {
       return;
     }
@@ -392,7 +409,9 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
           : moveTo(tree, d.id, t.slot.parentId, t.slot.index, opts.refuse);
     if (outcome === null || outcome.kind === "refused") {
       focusHandle(d.id);
-      announce("Move cancelled");
+      announce(
+        outcome === null ? "Move cancelled" : `Move cancelled. Can't move here: ${outcome.reason}`,
+      );
       return;
     }
     land(d.id, outcome);
@@ -438,12 +457,12 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     if (press?.pointerId !== e.pointerId) {
       return;
     }
-    const far = exceedsSlop(e.clientX - press.x, e.clientY - press.y, press.rule);
-    // A touch that travels before its hold is the page's scroll; once held, any move drags.
-    if (press.rule.holdMs === 0 ? !far : !press.held) {
-      if (far) {
-        endPress();
-      }
+    if (!exceedsSlop(e.clientX - press.x, e.clientY - press.y, press.rule)) {
+      return;
+    }
+    // A touch that travels before its hold is the page's scroll.
+    if (press.rule.holdMs > 0 && !press.held) {
+      endPress();
       return;
     }
     const p = press;
@@ -490,7 +509,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
   host.addEventListener("keydown", onKeyDown);
   host.addEventListener("pointerdown", onPointerDown);
   host.addEventListener("touchmove", onTouchMove, { passive: false });
-  document.addEventListener("pointermove", onPointerMove);
+  document.addEventListener("pointermove", onPointerMove, { passive: true });
   document.addEventListener("pointerup", onPointerUp);
   document.addEventListener("pointercancel", onPointerCancel);
   document.addEventListener("keydown", onDocKeyDown, true);
@@ -506,6 +525,25 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
       }));
       const handle = handleEl(id);
       showContextMenu(items, at, handle === null ? undefined : { returnFocus: handle });
+    },
+    move(id, direction) {
+      land(id, directed(id, direction));
+    },
+    update(next) {
+      const active = document.activeElement;
+      const focused =
+        active instanceof HTMLElement && host.contains(active)
+          ? active.dataset["sortableHandle"]
+          : undefined;
+      endPress();
+      if (drag !== null) {
+        cancel();
+      }
+      tree = next;
+      draw();
+      if (focused !== undefined) {
+        focusHandle(focused);
+      }
     },
     dispose() {
       endPress();

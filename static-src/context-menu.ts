@@ -21,6 +21,9 @@ interface ContextMenuPosition {
 
 let nextDescId = 0;
 
+/** The popover's default viewport margin. */
+const MENU_EDGE_PX = 8;
+
 // One menu shows at a time: a right-click sends no click, so the open menu's outside dismissal never sees it.
 let dismissOpen: (() => void) | null = null;
 
@@ -86,6 +89,12 @@ export function showContextMenu(
   };
   dismissOpen = dismiss;
   opts?.returnFocus?.setAttribute("data-menu-open", "");
+  // Bounded by the roomier side of the point, the side the popover flips to when the menu overflows.
+  const vp = window.visualViewport;
+  const vpTop = vp?.offsetTop ?? 0;
+  const vpBottom = vpTop + (vp?.height ?? window.innerHeight);
+  const room = Math.max(position.y - vpTop, vpBottom - position.y) - 2 * MENU_EDGE_PX;
+  menu.style.maxBlockSize = `${String(Math.max(room, 0))}px`;
   pop.show();
 
   // The popover leaves focus to the caller.
