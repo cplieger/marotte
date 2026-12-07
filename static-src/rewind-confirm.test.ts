@@ -1,9 +1,23 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 
+import { expectAnchored, resizeViewport } from "./__test-helpers__/anchored-panel.js";
+import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { confirmRewind } from "./rewind-confirm.js";
 
 let anchor: HTMLButtonElement;
 let other: HTMLButtonElement;
+let style: HTMLStyleElement;
+let entry: { readonly width: number; readonly height: number };
+
+beforeAll(() => {
+  style = mountAppCSS();
+  entry = { width: window.innerWidth, height: window.innerHeight };
+});
+
+afterAll(async () => {
+  style.remove();
+  await resizeViewport(entry.width, entry.height);
+});
 
 function panel(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".rewind-confirm");
@@ -19,6 +33,7 @@ function confirmButton(): HTMLButtonElement {
 
 beforeEach(() => {
   anchor = document.createElement("button");
+  anchor.className = "turn-rewind";
   anchor.textContent = "Rewind";
   anchor.style.cssText = "position:fixed;top:300px;left:300px";
   other = document.createElement("button");
@@ -33,17 +48,80 @@ afterEach(() => {
 });
 
 describe("confirmRewind", () => {
-  it("opens one destructive Confirm button above the anchor, focused", () => {
+  it("opens one destructive Rewind button above the anchor, focused", () => {
     void confirmRewind(anchor);
 
     const buttons = panel()?.querySelectorAll("button") ?? [];
-    expect([...buttons].map((b) => b.textContent)).toEqual(["Confirm"]);
-    expect(confirmButton().classList.contains("btn-danger")).toBe(true);
+    expect([...buttons].map((b) => b.textContent)).toEqual(["Rewind"]);
+    // The app's destructive confirm, the modal's filled OK.
+    expect([...confirmButton().classList]).toEqual(["uip-ask-ok", "is-destructive"]);
     expect(document.activeElement).toBe(confirmButton());
     expect(confirmButton().getBoundingClientRect().bottom).toBeLessThanOrEqual(
       anchor.getBoundingClientRect().top,
     );
     expect(anchor.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("asks its question and says what a rewind does, named and described by them", () => {
+    void confirmRewind(anchor);
+    const dialog = panel()!;
+    const text = (attr: string): string | null | undefined =>
+      document.getElementById(dialog.getAttribute(attr) ?? "")?.textContent;
+
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(dialog.hasAttribute("aria-label")).toBe(false);
+    expect(text("aria-labelledby")).toBe("Rewind to this turn?");
+    expect(text("aria-describedby")).toBe(
+      "Removes every message after this turn and undoes the edits Kiro's file tool made in them.",
+    );
+    expect(dialog.querySelector(".uip-ask-title")?.textContent).toBe("Rewind to this turn?");
+  });
+
+  it("paints Rewind pressed while its confirm is open, as an open trigger does", async () => {
+    const pressed = document.createElement("button");
+    pressed.className = "turn-action-btn";
+    pressed.setAttribute("aria-pressed", "true");
+    document.body.append(pressed);
+    // The paint, not its fade: `.turn-rewind` eases its fill over --dur-micro.
+    anchor.style.transition = "none";
+    const resting = getComputedStyle(anchor).backgroundColor;
+    const answer = confirmRewind(anchor);
+
+    expect(getComputedStyle(anchor).backgroundColor).toBe(
+      getComputedStyle(pressed).backgroundColor,
+    );
+    expect(getComputedStyle(anchor).color).toBe(getComputedStyle(pressed).color);
+    pressed.remove();
+    confirmButton().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await answer;
+    await Promise.resolve();
+    expect(getComputedStyle(anchor).backgroundColor).toBe(resting);
+  });
+
+  describe("anchored to Rewind, inside the viewport", () => {
+    afterEach(async () => {
+      await resizeViewport(entry.width, entry.height);
+    });
+
+    for (const [name, width, height, place] of [
+      ["on a desktop", 1280, 800, "right:249px;bottom:400px"],
+      ["on a 390px phone", 390, 844, "right:25px;bottom:400px"],
+      ["on a 390px phone with Rewind at the bottom", 390, 844, "right:25px;bottom:12px"],
+      ["on a 390px phone with Rewind at the top", 390, 844, "right:25px;top:8px"],
+      ["on a 390px phone with Rewind at the start edge", 390, 844, "left:12px;bottom:12px"],
+    ] as const) {
+      it(name, async () => {
+        await resizeViewport(width, height);
+        anchor.style.cssText = `position:fixed;${place}`;
+        void confirmRewind(anchor);
+
+        expectAnchored(panel()!, anchor);
+        const p = panel()!.getBoundingClientRect();
+        const t = anchor.getBoundingClientRect();
+        // The popover's own offset, the gap every createPopover surface keeps from its trigger.
+        expect(Math.min(Math.abs(t.top - p.bottom), Math.abs(p.top - t.bottom))).toBeCloseTo(4, 0);
+      });
+    }
   });
 
   it("answers true on Confirm and gives focus back to the anchor", async () => {
@@ -98,6 +176,8 @@ describe("confirmRewind", () => {
     const first = confirmRewind(anchor);
     const second = confirmRewind(other);
 
+    // The first confirm left the DOM synchronously, so its title and message ids stay unique.
+    expect(document.querySelectorAll(".rewind-confirm")).toHaveLength(1);
     expect(await first).toBe(false);
     confirmButton().click();
     expect(await second).toBe(true);
