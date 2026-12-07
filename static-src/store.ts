@@ -2022,9 +2022,6 @@ function sameDiffs(a: ToolCall["diffs"], b: ToolCall["diffs"]): boolean {
   );
 }
 
-/** Push a tool call's new value at whatever is rendering it, and schedule the narrowest pass
- *  that can show it. Shared by the live progress path and the fetched window so the two cannot
- *  disagree about which pass a tool update needs. */
 /** Note the bulk read's input on the call's record and, when that changed it, publish a fresh copy
  *  of the call so a mounted card re-reads the record: its effect guards on object identity. */
 export function noteBulkInput(
@@ -2041,6 +2038,9 @@ export function noteBulkInput(
   }
 }
 
+/** Push a tool call's new value at whatever is rendering it, and schedule the narrowest pass
+ *  that can show it. Shared by the live progress path and the fetched window so the two cannot
+ *  disagree about which pass a tool update needs. */
 function republishToolCall(chatID: string, turnID: string, call: ToolCall): void {
   const state = get(chatID)?.turns.get(turnID);
   if (state !== undefined) {
