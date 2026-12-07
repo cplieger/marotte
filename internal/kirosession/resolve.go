@@ -23,10 +23,11 @@ const (
 	PresenceRemoved
 )
 
-// Resolve answers the run's presence. A directory whose state proves a new execution against every removed fact
-// of the id is Real; with no removed fact, any directory is Real, and a non-directory or an undecodable state is
-// Unknown. With a removed fact, a write-back of the removed execution, an undecodable state or no location at all
-// is Removed. Every by-id reader takes Removed and Absent as gone.
+// Resolve answers the run's presence. With no removed fact of the id, any directory is Real and a non-directory
+// Unknown, read with no state decode: every run read asks this, and a state can be megabytes. With a removed fact, a
+// directory whose state proves a new execution against every fact is Real, and a write-back of the removed
+// execution, an undecodable state or no location at all is Removed. Every by-id reader takes Removed and Absent as
+// gone.
 func (r *Reaper) Resolve(workflowID string) RunPresence {
 	if r == nil || !ids.ValidChatID(workflowID) {
 		return PresenceAbsent
@@ -46,12 +47,10 @@ func (r *Reaper) Resolve(workflowID string) RunPresence {
 		case lErr != nil, !info.IsDir():
 			unknown = true
 			continue
+		case len(facts) == 0:
+			return presenceReal
 		}
-		s, _, _, sErr := readState(path)
-		switch {
-		case sErr != nil:
-			unknown = unknown || len(facts) == 0
-		case len(facts) == 0 || newAgainstAll(facts, &s):
+		if s, _, _, sErr := readState(path); sErr == nil && newAgainstAll(facts, &s) {
 			return presenceReal
 		}
 	}

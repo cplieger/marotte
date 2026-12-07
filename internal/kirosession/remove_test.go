@@ -577,6 +577,18 @@ func TestRemoveFinishedRun_ARemovedRunReadsAsRemoved(t *testing.T) {
 	})
 }
 
+// Every run read asks Resolve, so with no removal of the id a run directory answers Real without its state being
+// read: one that does not decode proves the state was never parsed.
+func TestResolve_ARunNoRemovalNamesIsRealWithoutReadingItsState(t *testing.T) {
+	_, sessions := store(t)
+	writeFile(t, filepath.Join(sessions, "b1", workflowsDirName, "wf_a", runStateFileName), "{not json")
+	r := testReaper(t, sessions, testWorkspace)
+
+	if got := r.Resolve("wf_a"); got != presenceReal {
+		t.Errorf("Resolve() = %v, want presenceReal", got)
+	}
+}
+
 func TestRemoveFinishedRun_ANonDirectoryAtTheNameIsUnproved(t *testing.T) {
 	_, sessions := store(t)
 	writeFile(t, filepath.Join(sessions, "b1", workflowsDirName, "wf_a"), "something else")
