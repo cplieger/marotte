@@ -118,6 +118,7 @@ export const storeMock = {
   foldToolCallDelta: vi.fn((prev: unknown) => prev),
   applyToolProgress: vi.fn((): undefined => undefined),
   republishWindowToolCalls: vi.fn(),
+  foldHeldProgress: vi.fn(),
 
   // The empty case: one claiming a refusal would paint a callout the turn never carried.
   setCodeReferences: vi.fn(),

@@ -1847,6 +1847,37 @@ describe("applyToolProgress", () => {
   });
 });
 
+describe("tool_progress held for a call the window does not hold", () => {
+  it("refuses a call's later frames once the cap dropped its queue, so no card paints output without its head", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    applyToolProgress("a", turn, { turn, tool_call_id: "c0", output_delta: "head" });
+    // 511 frames fill the cap beside c0's one; the 512th drops the oldest queue, c0's.
+    for (let i = 0; i < 512; i++) {
+      applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "x" });
+    }
+    applyToolProgress("a", turn, { turn, tool_call_id: "c0", output_delta: "tail" });
+
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c0"), { id: "c0" }));
+    appendEntry("a", sealed(turn, 2, "tool_call", toolCall("c1"), { id: "c1" }));
+
+    expect(peekToolCallSig("a", turn, "c0")).toBeUndefined();
+    expect(peekToolCallSig("a", turn, "c1")?.output).toBe("x".repeat(512));
+  });
+
+  it("drops the frames with the window, so a refetched call does not fold them twice", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "one" });
+    evictChatMessages("a");
+    openTurnIn("a", "t1");
+
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+
+    expect(peekToolCallSig("a", turn, "c1")).toBeUndefined();
+  });
+});
+
 describe("republishWindowToolCalls", () => {
   it("replaces a mounted card's value with the fetched call", () => {
     resetStore("a");

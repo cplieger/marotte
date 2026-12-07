@@ -30,6 +30,7 @@ import {
   bumpMessages,
   upsertHeader,
   republishWindowToolCalls,
+  foldHeldProgress,
   markWindowStale,
   setTurnOpen,
   thinkingOlderThan,
@@ -1102,6 +1103,7 @@ function applyTurnRange(
     insertTurnByOrdinal(session, turnID, state);
   }
   settleWorkflowMessages(turnsInOrder(session.turn_order, session.turns));
+  foldHeldProgress(chatID, turnID);
   const running = snapshotRunningTurn(session);
   if (running !== "" && running !== runningBefore) {
     // Output the gap kept from this client, sealed or in an open tail, on the running turn: its clock restarts.

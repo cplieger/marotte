@@ -79,6 +79,7 @@ vi.mock("./store.js", async (importOriginal) => {
     upsertHeader: mockUpsertHeader,
     bumpMessages: mockBumpMessages,
     republishWindowToolCalls: mockRepublishToolCalls,
+    foldHeldProgress: vi.fn(),
     markWindowStale: mockMarkWindowStale,
     setTurnOpen: mockSetTurnOpen,
     // Present-but-inert so real-ESM linking succeeds: this graph reaches these names from

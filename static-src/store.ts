@@ -68,6 +68,7 @@ import {
   clearEntryTextSig,
   clearTurnSigs,
   ensureEntryTextSig,
+  ensureToolCallSig,
   peekToolCallSig,
   toolCallSigs,
   toolCallSigKey,
@@ -438,6 +439,7 @@ export function derivedHasMore(turnCount: number, residentCount: number): boolea
 function clearEntrySignals(chatID: string, turns: ReadonlyMap<string, TurnState>): void {
   for (const [turnID, state] of turns) {
     clearTurnSigs(turnID);
+    dropHeldProgress(chatID, turnID);
     for (const e of state.entries) {
       const call = payloadOf(e, "tool_call");
       if (call !== undefined) {
@@ -1232,6 +1234,9 @@ export function appendEntry(chatID: string, entry: Entry): void {
   if (entry.kind === "tool_result") {
     publishSettledCall(chatID, state, entry);
   }
+  if (entry.kind === "tool_call") {
+    foldHeldProgress(chatID, entry.turn);
+  }
   if (entry.kind === "turn_revert") {
     // AFTER the push: the record is the carrier's own entry at its own `seq`, and the drop is what
     // the record MEANS rather than part of seating it.
@@ -1528,9 +1533,104 @@ export function liveRefusalFor(chatID: string, turnID: string): RefusalInfo | un
 export function clearLiveTurnFacts(chatID: string): void {
   liveCodeRefs.delete(chatID);
   liveRefusals.delete(chatID);
+  heldProgress.delete(chatID);
 }
 
-/** Fold one `tool_progress` frame onto the call a card is showing. */
+/** `tool_progress` frames per chat for a call whose `tool_call` the window does not hold yet,
+ *  keyed by (turn, call), in arrival order. The server serves a running call's live state in no
+ *  read (a range or page answers the call as created), so a frame dropped here is output the card
+ *  never shows until its result. `overflowed` is set when the cap dropped a call's queue: its
+ *  later frames are refused, since folding them would paint output without its head. */
+interface HeldProgress {
+  readonly frames: Map<string, ToolProgressPayload[]>;
+  readonly overflowed: Set<string>;
+  count: number;
+}
+
+const heldProgress = new Map<string, HeldProgress>();
+
+/** The frames one chat holds at most; past it the oldest call's queue goes. A cap rather than a
+ *  timeout: the queue only outlives its range read when that read fails, and eviction clears it. */
+const HELD_PROGRESS_CAP = 512;
+
+function holdProgress(chatID: string, turnID: string, p: ToolProgressPayload): void {
+  const held: HeldProgress = heldProgress.get(chatID) ?? {
+    frames: new Map<string, ToolProgressPayload[]>(),
+    overflowed: new Set<string>(),
+    count: 0,
+  };
+  heldProgress.set(chatID, held);
+  const key = toolCallSigKey(chatID, turnID, p.tool_call_id);
+  if (held.overflowed.has(key)) {
+    return;
+  }
+  while (held.count >= HELD_PROGRESS_CAP) {
+    const oldest = held.frames.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    held.count -= held.frames.get(oldest)?.length ?? 0;
+    held.frames.delete(oldest);
+    held.overflowed.add(oldest);
+  }
+  if (held.overflowed.has(key)) {
+    return;
+  }
+  const frames = held.frames.get(key) ?? [];
+  frames.push(p);
+  held.frames.set(key, frames);
+  held.count++;
+}
+
+/** Drop the held frames of a turn leaving the window (a revert's drop); a chat leaving whole goes
+ *  through `clearLiveTurnFacts`. */
+function dropHeldProgress(chatID: string, turnID: string): void {
+  const held = heldProgress.get(chatID);
+  if (held === undefined) {
+    return;
+  }
+  for (const [key, frames] of held.frames) {
+    if (frames[0]?.turn === turnID) {
+      held.frames.delete(key);
+      held.count -= frames.length;
+    }
+  }
+}
+
+/** Fold the held frames of every call the turn now holds onto that call's card. A call whose
+ *  result is held drops its frames unfolded: the result is the settled value. The signal is
+ *  minted here when no card has one yet, because a card mounting later seeds from an existing
+ *  signal (`ensureToolCallSig`) and would otherwise paint the bare create. */
+export function foldHeldProgress(chatID: string, turnID: string): void {
+  const held = heldProgress.get(chatID);
+  const state = get(chatID)?.turns.get(turnID);
+  if (held === undefined || state === undefined) {
+    return;
+  }
+  for (const [key, frames] of held.frames) {
+    const callID = frames[0]?.tool_call_id;
+    if (callID === undefined || frames[0]?.turn !== turnID) {
+      continue;
+    }
+    const call = peekToolCallSig(chatID, turnID, callID) ?? heldToolCall(state, callID);
+    if (call === undefined) {
+      continue;
+    }
+    held.frames.delete(key);
+    held.count -= frames.length;
+    if (holdsResult(state, callID)) {
+      continue;
+    }
+    const next = frames.reduce(foldToolCallDelta, call);
+    ensureToolCallSig(chatID, turnID, callID, next);
+    republishToolCall(chatID, turnID, next);
+    noteToolActivity(chatID, callID);
+  }
+}
+
+/** Fold one `tool_progress` frame onto the call a card is showing. `undefined` means the window
+ *  holds no such call: the frame is held for `foldHeldProgress`, and the caller owes the turn's
+ *  range read that seats the call. */
 export function applyToolProgress(
   chatID: string,
   turnID: string,
@@ -1541,12 +1641,12 @@ export function applyToolProgress(
     return undefined;
   }
   const state = s.turns.get(turnID);
-  if (state === undefined) {
-    return undefined;
-  }
   const prev =
-    peekToolCallSig(chatID, turnID, p.tool_call_id) ?? heldToolCall(state, p.tool_call_id);
-  if (prev === undefined) {
+    state === undefined
+      ? undefined
+      : (peekToolCallSig(chatID, turnID, p.tool_call_id) ?? heldToolCall(state, p.tool_call_id));
+  if (state === undefined || prev === undefined) {
+    holdProgress(chatID, turnID, p);
     return undefined;
   }
   // A frame delayed past the call's result describes a call the result settled: folding it would repaint a running card.
@@ -1656,6 +1756,7 @@ export function republishWindowToolCalls(chatID: string, turnIDs: readonly strin
       }
       republishToolCall(chatID, turnID, next);
     }
+    foldHeldProgress(chatID, turnID);
   }
 }
 
