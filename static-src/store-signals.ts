@@ -4,6 +4,7 @@
 import type { ToolCall } from "./types.js";
 import { SignalMap, type Signal } from "@cplieger/reactive";
 import { join } from "@cplieger/keyenc";
+import { isToolDone } from "./tool-schema.js";
 
 /** One per-entry streaming write: the open entry's accumulated text plus the growth this write
  *  carries, so a consumer can append `delta` instead of re-deriving the tail from an ever-longer
@@ -39,13 +40,49 @@ export function toolCallSigKey(chatID: string, turnID: string, toolID: string): 
   return join(chatID, turnID, toolID);
 }
 
+/** A running call's folded value per chat, keyed `(turn, call)`, from its first applied
+ *  `tool_progress` to its result, its turn's drop or its chat's exit (`store.ts`). A card's signal
+ *  dies with its last card, and no read serves a running call's live state, so without this a
+ *  card mounting later paints the bare create. */
+const runningToolCalls = new Map<string, Map<string, ToolCall>>();
+
+export function holdRunningToolCall(chatID: string, turnID: string, call: ToolCall): void {
+  const calls = runningToolCalls.get(chatID) ?? new Map<string, ToolCall>();
+  runningToolCalls.set(chatID, calls);
+  calls.set(join(turnID, call.id), call);
+}
+
+export function runningToolCall(
+  chatID: string,
+  turnID: string,
+  toolID: string,
+): ToolCall | undefined {
+  return runningToolCalls.get(chatID)?.get(join(turnID, toolID));
+}
+
+export function forgetRunningToolCall(chatID: string, turnID: string, toolID: string): void {
+  const calls = runningToolCalls.get(chatID);
+  calls?.delete(join(turnID, toolID));
+  if (calls?.size === 0) {
+    runningToolCalls.delete(chatID);
+  }
+}
+
+export function forgetRunningToolCalls(chatID: string): void {
+  runningToolCalls.delete(chatID);
+}
+
+/** A mount seeds from the running value over `initial` (the entry's create) unless `initial`
+ *  carries the call's result, which is the settled value. */
 export function ensureToolCallSig(
   chatID: string,
   turnID: string,
   toolID: string,
   initial: ToolCall,
 ): Signal<ToolCall> {
-  return toolCallSigs.ensure(toolCallSigKey(chatID, turnID, toolID), initial);
+  const running = runningToolCall(chatID, turnID, toolID);
+  const seed = running !== undefined && !isToolDone(initial.status) ? running : initial;
+  return toolCallSigs.ensure(toolCallSigKey(chatID, turnID, toolID), seed);
 }
 
 /** The current value of a tool call's signal, untracked, or undefined when no signal exists. For

@@ -315,13 +315,14 @@ function bindToolInput(
   toolCallID: string,
   withCommand: boolean,
 ): () => void {
-  let whole: { input: unknown } | null = null;
+  // `of` is the input the bulk was asked about: a frame's later input is whole, and wins.
+  let whole: { input: unknown; of: unknown } | null = null;
   let fetched = false;
   let shown: { input: unknown; gap: boolean } | null = null;
   const refill = (): void => {
     const found = lookupToolCall(chatID, toolCallID);
     const call = found?.call;
-    const input = whole === null ? call?.input : whole.input;
+    const input = whole === null || whole.of !== call?.input ? call?.input : whole.input;
     const gap =
       !withCommand &&
       (call?.truncated?.input_bytes !== undefined || (call?.has_full === true && whole === null));
@@ -339,10 +340,11 @@ function bindToolInput(
       isSegment(toolCallID)
     ) {
       fetched = true;
+      const of = call.input;
       void apiGetTyped(toolCallBulkPath(chatID, found.turnID, toolCallID), decodeToolCallBulk).then(
         (bulk) => {
           if (bulk !== null) {
-            whole = { input: bulk.input };
+            whole = { input: bulk.input, of };
             refill();
           }
         },

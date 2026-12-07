@@ -68,13 +68,16 @@ import {
   clearEntryTextSig,
   clearTurnSigs,
   ensureEntryTextSig,
-  ensureToolCallSig,
   peekToolCallSig,
   toolCallSigs,
+  holdRunningToolCall,
+  runningToolCall,
+  forgetRunningToolCall,
+  forgetRunningToolCalls,
   toolCallSigKey,
   writeEntryText,
 } from "./store-signals.js";
-import { noteToolActivity } from "./silence.js";
+import { forgetToolSilence, noteToolActivity } from "./silence.js";
 import {
   releaseWorkflowTakeUps,
   settleWorkflowMessages,
@@ -318,6 +321,13 @@ export function setSessions(v: Session[]): void {
     }
     sessions.setAll(v);
   });
+  // The list is the chat's membership: a chat it does not name holds no pending progress, whether
+  // its row just left or never arrived.
+  for (const id of [...heldProgress.keys(), ...held]) {
+    if (!kept.has(id)) {
+      dropPendingProgress(id);
+    }
+  }
   for (const id of kept) {
     if (!held.has(id)) {
       rereadIfOwed(id);
@@ -443,6 +453,8 @@ function clearEntrySignals(chatID: string, turns: ReadonlyMap<string, TurnState>
       const call = payloadOf(e, "tool_call");
       if (call !== undefined) {
         toolCallSigs.clear(toolCallSigKey(chatID, turnID, call.id));
+        forgetRunningToolCall(chatID, turnID, call.id);
+        forgetToolSilence(chatID, call.id);
       }
     }
   }
@@ -1035,13 +1047,14 @@ export function removeChat(id: string): void {
     if (paintedId.peek() === id) {
       paintedId.value = "";
     }
+    // Before the row check too: progress is held for a chat whose row has not arrived.
+    clearLiveTurnFacts(id);
     const doomed = get(id);
     if (doomed === undefined) {
       return;
     }
     sessions.remove(id);
     forgetRow(id);
-    clearLiveTurnFacts(id);
     // Every signal the chat's window minted: the renderer's own dispose only reaches rows a
     // reconcile removes, and a background chat's never see one.
     clearEntrySignals(id, doomed.turns);
@@ -1071,10 +1084,11 @@ export function reinsertSession(session: Session, atIndex?: number): void {
 
 /** The range read a hole needs, injected because this module never fetches: `store-load.ts` owns
  *  the read and this module owns the detection. */
-let repairTurn: ((chatID: string, turnID: string, afterSeq?: number) => void) | undefined;
+let repairTurn:
+  ((chatID: string, turnID: string, afterSeq?: number, need?: number) => void) | undefined;
 
 export function registerTurnRepair(
-  fn: (chatID: string, turnID: string, afterSeq?: number) => void,
+  fn: (chatID: string, turnID: string, afterSeq?: number, need?: number) => void,
 ): void {
   repairTurn = fn;
 }
@@ -1102,10 +1116,12 @@ export function markWindowStale(chatID: string): void {
   }
 }
 
-/** `afterSeq` is omitted for a turn the store does not hold at all, which asks for the whole turn. */
-function markHole(chatID: string, turnID: string, afterSeq?: number): void {
+/** `afterSeq` is omitted for a turn the store does not hold at all, which asks for the whole turn.
+ *  `need` is the `seq` of the entry the hole refused, for a repair already out to check its answer
+ *  against. */
+function markHole(chatID: string, turnID: string, afterSeq?: number, need?: number): void {
   markWindowStale(chatID);
-  repairTurn?.(chatID, turnID, afterSeq);
+  repairTurn?.(chatID, turnID, afterSeq, need);
 }
 
 /** Bump the narrowest pass that can show an entry event, and choose SYNCHRONOUS versus microtask
@@ -1202,14 +1218,14 @@ export function appendEntry(chatID: string, entry: Entry): void {
       publishEntry(chatID, "shape");
       return;
     }
-    markHole(chatID, entry.turn);
+    markHole(chatID, entry.turn, undefined, entry.seq);
     return;
   }
   if (entry.seq !== state.entries.length) {
     if (state.entries[entry.seq]?.id === entry.id) {
       return;
     }
-    markHole(chatID, entry.turn, state.entries.length - 1);
+    markHole(chatID, entry.turn, state.entries.length - 1, entry.seq);
     return;
   }
   stampActivity(chatID);
@@ -1217,6 +1233,7 @@ export function appendEntry(chatID: string, entry: Entry): void {
   state.entries.push(entry);
   if (entry.kind === "turn_close") {
     state.closeAt = entry.seq;
+    dropHeldProgress(chatID, entry.turn);
   }
   if (entry.kind === "steer") {
     // The dock rows leave HERE, in the same store update that seats the note, so no render frame
@@ -1232,7 +1249,7 @@ export function appendEntry(chatID: string, entry: Entry): void {
     settleWorkflowMessages(turnsInOrder(s.turn_order, s.turns));
   }
   if (entry.kind === "tool_result") {
-    publishSettledCall(chatID, state, entry);
+    settleToolResult(chatID, state, entry);
   }
   if (entry.kind === "tool_call") {
     foldHeldProgress(chatID, entry.turn);
@@ -1246,11 +1263,11 @@ export function appendEntry(chatID: string, entry: Entry): void {
   publishEntry(chatID, entryCause(entry.lane));
 }
 
-/** Publish a `tool_result`'s settled value at the card its `tool_call` mounted. A mounted card's
- *  ONE refresh channel is its own signal, so without this it keeps painting the state the create
- *  was built with — the spinner — for the life of the document. The pairing is the entry id
- *  (`entry-ids.ts`), so there is no join table to consult. */
-function publishSettledCall(chatID: string, state: TurnState, entry: Entry): void {
+/** Publish a `tool_result`'s settled value at the card its `tool_call` mounted, for every path that
+ *  seats one (a live append, a range read). A mounted card's ONE refresh channel is its own
+ *  signal, so without this it keeps painting the state the create was built with — the spinner —
+ *  for the life of the document. The pairing is the entry id (`entry-ids.ts`). */
+export function settleToolResult(chatID: string, state: TurnState, entry: Entry): void {
   const callID = callIDOfToolResult(entry.id);
   const result = payloadOf(entry, "tool_result");
   if (callID === null || result === undefined) {
@@ -1260,6 +1277,9 @@ function publishSettledCall(chatID: string, state: TurnState, entry: Entry): voi
   if (call === undefined) {
     return;
   }
+  forgetRunningToolCall(chatID, entry.turn, call.id);
+  // The card's own settle forgets the stamp too, but a call no card mounted has none to run it.
+  forgetToolSilence(chatID, call.id);
   republishToolCall(chatID, entry.turn, settledToolCall(call, result));
 }
 
@@ -1373,7 +1393,7 @@ export function sealEntry(
   }
   const state = s.turns.get(turn);
   if (state === undefined) {
-    markHole(chatID, turn);
+    markHole(chatID, turn, undefined, seq);
     return;
   }
   const open = state.openEntries.get(lane);
@@ -1381,7 +1401,7 @@ export function sealEntry(
     return;
   }
   if (open?.id !== entryID || n !== open.n) {
-    markHole(chatID, turn, state.entries.length - 1);
+    markHole(chatID, turn, state.entries.length - 1, seq);
     return;
   }
   state.openEntries.delete(lane);
@@ -1533,21 +1553,30 @@ export function liveRefusalFor(chatID: string, turnID: string): RefusalInfo | un
 export function clearLiveTurnFacts(chatID: string): void {
   liveCodeRefs.delete(chatID);
   liveRefusals.delete(chatID);
+  dropPendingProgress(chatID);
+}
+
+/** Drop a chat's held frames and running calls' folded values: the chat left the list or the store. */
+function dropPendingProgress(chatID: string): void {
   heldProgress.delete(chatID);
+  forgetRunningToolCalls(chatID);
 }
 
 /** `tool_progress` frames per chat for a call whose `tool_call` the window does not hold yet,
  *  keyed by (turn, call), in arrival order. The server serves a running call's live state in no
  *  read (a range or page answers the call as created), so a frame dropped here is output the card
- *  never shows until its result. */
+ *  never shows until its result. `warned` keeps the cap's console notice to one per chat. */
 interface HeldProgress {
   readonly frames: Map<string, ToolProgressPayload[]>;
   count: number;
+  warned: boolean;
 }
 
+/** Keyed by chat id whether or not its row has arrived: the list names it later
+ *  (`setSessions`), or drops it with its frames. */
 const heldProgress = new Map<string, HeldProgress>();
 
-/** The frames one chat holds at most; past it the oldest call's queue goes. A cap rather than a
+/** The frames one chat holds at most; past it the oldest held frame goes. A cap rather than a
  *  timeout: the queue only outlives its range read when that read fails, and eviction clears it. */
 const HELD_PROGRESS_CAP = 512;
 
@@ -1555,26 +1584,36 @@ function holdProgress(chatID: string, turnID: string, p: ToolProgressPayload): v
   const held: HeldProgress = heldProgress.get(chatID) ?? {
     frames: new Map<string, ToolProgressPayload[]>(),
     count: 0,
+    warned: false,
   };
   heldProgress.set(chatID, held);
-  const key = toolCallSigKey(chatID, turnID, p.tool_call_id);
   while (held.count >= HELD_PROGRESS_CAP) {
-    const oldest = held.frames.keys().next().value;
-    if (oldest === undefined) {
+    const [oldest, frames] = held.frames.entries().next().value ?? [];
+    if (oldest === undefined || frames === undefined) {
       break;
     }
-    held.count -= held.frames.get(oldest)?.length ?? 0;
-    held.frames.delete(oldest);
+    frames.shift();
+    held.count--;
+    if (frames.length === 0) {
+      held.frames.delete(oldest);
+    }
+    if (!held.warned) {
+      held.warned = true;
+      console.warn(
+        `tool progress: ${chatID} held ${String(HELD_PROGRESS_CAP)} frames; a card's output is incomplete`,
+      );
+    }
   }
+  const key = toolCallSigKey(chatID, turnID, p.tool_call_id);
   const frames = held.frames.get(key) ?? [];
   frames.push(p);
   held.frames.set(key, frames);
   held.count++;
 }
 
-/** Drop the held frames of a turn leaving the window (a revert's drop); a chat leaving whole goes
- *  through `clearLiveTurnFacts`. */
-function dropHeldProgress(chatID: string, turnID: string): void {
+/** Drop the held frames of a turn leaving the window (a revert's drop) or closed (a call it never
+ *  seated never will be); a chat leaving whole goes through `clearLiveTurnFacts`. */
+export function dropHeldProgress(chatID: string, turnID: string): void {
   const held = heldProgress.get(chatID);
   if (held === undefined) {
     return;
@@ -1585,12 +1624,13 @@ function dropHeldProgress(chatID: string, turnID: string): void {
       held.count -= frames.length;
     }
   }
+  if (held.frames.size === 0) {
+    heldProgress.delete(chatID);
+  }
 }
 
-/** Fold the held frames of every call the turn now holds onto that call's card. A call whose
- *  result is held drops its frames unfolded: the result is the settled value. The signal is
- *  minted here when no card has one yet, because a card mounting later seeds from an existing
- *  signal (`ensureToolCallSig`) and would otherwise paint the bare create. */
+/** Fold the held frames of every call the turn now holds onto that call's running value. A call
+ *  whose result is held drops its frames unfolded: the result is the settled value. */
 export function foldHeldProgress(chatID: string, turnID: string): void {
   const held = heldProgress.get(chatID);
   const state = get(chatID)?.turns.get(turnID);
@@ -1602,7 +1642,7 @@ export function foldHeldProgress(chatID: string, turnID: string): void {
     if (callID === undefined || frames[0]?.turn !== turnID) {
       continue;
     }
-    const call = peekToolCallSig(chatID, turnID, callID) ?? heldToolCall(state, callID);
+    const call = shownToolCall(chatID, turnID, state, callID);
     if (call === undefined) {
       continue;
     }
@@ -1611,11 +1651,33 @@ export function foldHeldProgress(chatID: string, turnID: string): void {
     if (holdsResult(state, callID)) {
       continue;
     }
-    const next = frames.reduce(foldToolCallDelta, call);
-    ensureToolCallSig(chatID, turnID, callID, next);
-    republishToolCall(chatID, turnID, next);
+    publishRunningToolCall(chatID, turnID, frames.reduce(foldToolCallDelta, call));
     noteToolActivity(chatID, callID);
   }
+  if (held.frames.size === 0) {
+    heldProgress.delete(chatID);
+  }
+}
+
+/** The value a running call's card shows: its signal's, else the store's folded value, else the
+ *  held create. A folded value without its create held is a window since replaced. */
+function shownToolCall(
+  chatID: string,
+  turnID: string,
+  state: TurnState,
+  callID: string,
+): ToolCall | undefined {
+  const created = heldToolCall(state, callID);
+  return (
+    peekToolCallSig(chatID, turnID, callID) ??
+    (created === undefined ? undefined : (runningToolCall(chatID, turnID, callID) ?? created))
+  );
+}
+
+/** Keep a running call's new value for a card mounting later, and push it at a mounted one. */
+function publishRunningToolCall(chatID: string, turnID: string, call: ToolCall): void {
+  holdRunningToolCall(chatID, turnID, call);
+  republishToolCall(chatID, turnID, call);
 }
 
 /** Fold one `tool_progress` frame onto the call a card is showing. `undefined` means the window
@@ -1626,15 +1688,9 @@ export function applyToolProgress(
   turnID: string,
   p: ToolProgressPayload,
 ): ToolCall | undefined {
-  const s = get(chatID);
-  if (s === undefined) {
-    return undefined;
-  }
-  const state = s.turns.get(turnID);
+  const state = get(chatID)?.turns.get(turnID);
   const prev =
-    state === undefined
-      ? undefined
-      : (peekToolCallSig(chatID, turnID, p.tool_call_id) ?? heldToolCall(state, p.tool_call_id));
+    state === undefined ? undefined : shownToolCall(chatID, turnID, state, p.tool_call_id);
   if (state === undefined || prev === undefined) {
     holdProgress(chatID, turnID, p);
     return undefined;
@@ -1644,7 +1700,7 @@ export function applyToolProgress(
     return prev;
   }
   const next = foldToolCallDelta(prev, p);
-  republishToolCall(chatID, turnID, next);
+  publishRunningToolCall(chatID, turnID, next);
   // The SILENCE marker's one input on this path: the wall clock at which this client applied a
   // frame for that call. A display value in `elapsed_ms`'s class — no entry `ts` is read here and
   // nothing about the fold's ORDER depends on it.
@@ -1751,15 +1807,20 @@ export function republishWindowToolCalls(chatID: string, turnIDs: readonly strin
         continue;
       }
       const result = settled.get(e.id);
-      const shown = peekToolCallSig(chatID, turnID, call.id);
+      const shown =
+        peekToolCallSig(chatID, turnID, call.id) ?? runningToolCall(chatID, turnID, call.id);
       // A running call's fetched value is its create (no read serves a call's live state), so a
       // shown card holds it plus every frame folded since; only a snapshot-cut input is healed.
       if (shown !== undefined && result === undefined) {
         const healed = healedInput(shown, call);
         if (healed !== undefined) {
-          republishToolCall(chatID, turnID, healed);
+          publishRunningToolCall(chatID, turnID, healed);
         }
         continue;
+      }
+      if (result !== undefined) {
+        forgetRunningToolCall(chatID, turnID, call.id);
+        forgetToolSilence(chatID, call.id);
       }
       const next = settledToolCall(call, result);
       if (shown !== undefined && paintsTheSame(shown, next)) {
@@ -1771,7 +1832,7 @@ export function republishWindowToolCalls(chatID: string, turnIDs: readonly strin
   }
 }
 
-/** `shown` with the page create's input and cut mark, keeping every folded frame; undefined when
+/** `shown` with the page create's input and preview marks, keeping every folded frame; undefined when
  *  `shown` carries no input cut (a frame's input already replaced it) or already shows the input. */
 function healedInput(shown: ToolCall, call: EntryToolCall): ToolCall | undefined {
   if (
@@ -1780,11 +1841,14 @@ function healedInput(shown: ToolCall, call: EntryToolCall): ToolCall | undefined
   ) {
     return undefined;
   }
-  const { truncated: _cut, ...rest } = shown;
+  const { truncated: _cut, has_full: _preview, ...rest } = shown;
   return {
     ...rest,
     input: call.input,
     ...(call.truncated !== undefined && { truncated: call.truncated }),
+    // A page preview drops a member past its limit and says so only here; without it an approval
+    // shows the cut input as whole (`permission.ts` `bindToolInput`).
+    ...(call.has_full === true && { has_full: true }),
   };
 }
 

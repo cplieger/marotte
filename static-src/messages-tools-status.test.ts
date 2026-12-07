@@ -482,3 +482,41 @@ describe("a call kiro-cli moved into a background job", () => {
     disposeAllToolEffects();
   });
 });
+
+describe("a card whose input a later value revised", () => {
+  const cut = { command: `echo ${"x".repeat(250)}…` };
+  const whole = { command: `echo ${"x".repeat(600)}` };
+
+  function running(input: unknown): ToolCall {
+    return { id: "st-input", title: "shell", kind: "execute", status: "in_progress", input, ts: 0 };
+  }
+
+  function inputText(card: HTMLElement): string | undefined {
+    return card.querySelector(".tool-input")?.textContent ?? undefined;
+  }
+
+  it("shows the revised input in a details region already open", () => {
+    const card = mountToolCallCard("c1", "t1", running(cut));
+    document.body.appendChild(card);
+    card.querySelector<HTMLElement>(".tool-disclosure")?.click();
+    expect(inputText(card)).toBe(JSON.stringify(cut, null, 2));
+
+    applyToolCallUpdate(card, running(whole), "c1", "t1");
+
+    expect(inputText(card)).toBe(JSON.stringify(whole, null, 2));
+    disposeAllToolEffects();
+    card.remove();
+  });
+
+  it("shows the revised input when the reader first opens the card after it", () => {
+    const card = mountToolCallCard("c1", "t1", running(cut));
+    document.body.appendChild(card);
+
+    applyToolCallUpdate(card, running(whole), "c1", "t1");
+    card.querySelector<HTMLElement>(".tool-disclosure")?.click();
+
+    expect(inputText(card)).toBe(JSON.stringify(whole, null, 2));
+    disposeAllToolEffects();
+    card.remove();
+  });
+});

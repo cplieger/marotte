@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 import type * as ApiClient from "./api-client.js";
 import type { Entry, ToolProgressPayload } from "./wire/types.gen.js";
-import type { ChatHeader, Session, TurnState } from "./types.js";
+import type { ChatHeader, PermissionNeededPayload, Session, TurnState } from "./types.js";
 
 const api = vi.hoisted(() => ({ getTyped: vi.fn() }));
 
@@ -18,8 +18,16 @@ vi.mock("./api-client.js", async (importOriginal) => {
 
 import "./handlers/entries.js";
 import { dispatch } from "./bus.js";
-import { setSessions, setActive, get, defaultUsage, registerTurnRepair } from "./store.js";
-import { loadMessages, requestTurnRange } from "./store-load.js";
+import {
+  setSessions,
+  setActive,
+  get,
+  defaultUsage,
+  registerTurnRepair,
+  removeChat,
+} from "./store.js";
+import { loadMessages, loadOlderTurns, requestTurnRange } from "./store-load.js";
+import { buildPermissionCard, refreshPermissionCard } from "./permission.js";
 import {
   ensureToolCallSig,
   peekToolCallSig,
@@ -32,6 +40,7 @@ import { toolResultID } from "./entry-ids.js";
 import { _resetForTest as resetVersions } from "./subject-versions.js";
 import { IDLE_RUN } from "./run-order.js";
 import { nextRev } from "./__test-helpers__/liveness.js";
+import { clearSilence, silenceMsFor } from "./silence.js";
 
 const CHAT = "c";
 const TURN = "t1";
@@ -188,6 +197,7 @@ afterEach(async () => {
   warn.mockRestore();
   registerTurnRepair(() => undefined);
   setSessions([]);
+  clearSilence();
 });
 
 describe("a range answer that races the page and the live appends", () => {
@@ -214,6 +224,54 @@ describe("a range answer that races the page and the live appends", () => {
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("left a gap"));
     expect(get(CHAT)?.residency).toBe("loaded");
     expect(rangeReads()).toEqual([]);
+  });
+
+  it("asks again for an entry that arrived while the repair was out and its answer did not cover", async () => {
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+    const log = [OPEN, ...[1, 2, 3, 4, 5, 6].map(text)];
+
+    send("entry_appended", { entry: log[5] });
+    expect(rangeReads()).toEqual([`/api/chats/${CHAT}/turns/${TURN}?after=2`]);
+    // The server sampled the answer at 5; 6 lands before that answer does.
+    send("entry_appended", { entry: log[6] });
+    take("range").answer(rangeBody(log.slice(3, 6)));
+
+    await vi.waitFor(() => {
+      expect(rangeReads()).toEqual([`/api/chats/${CHAT}/turns/${TURN}?after=5`]);
+    });
+    expect(heldSeqs()).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(get(CHAT)?.residency).toBe("partial");
+
+    take("range").answer(rangeBody(log.slice(6)));
+    await vi.waitFor(() => {
+      expect(heldSeqs()).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    });
+    expect(get(CHAT)?.residency).toBe("loaded");
+  });
+
+  it("settles a running card whose result the range read recovered", async () => {
+    setSessions([session([OPEN, text(1), text(2), runningCall()])]);
+    setActive(CHAT);
+    expect(mountedOutput()).toBeUndefined();
+    send("tool_progress", progress("one\n"));
+    expect(peekToolCallSig(CHAT, TURN, CALL)?.output).toBe("one\n");
+    const result = entry(
+      4,
+      "tool_result",
+      { status: "completed", output: "one\ndone\n" },
+      toolResultID(CALL),
+    );
+
+    send("entry_appended", { entry: text(6) });
+    take("range").answer(rangeBody([result, text(5), text(6)]));
+
+    await vi.waitFor(() => {
+      expect(heldSeqs()).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    });
+    const shown = peekToolCallSig(CHAT, TURN, CALL);
+    expect(shown?.status).toBe("completed");
+    expect(shown?.output).toBe("one\ndone\n");
   });
 });
 
@@ -407,5 +465,295 @@ describe("a running call's card painted from the boot snapshot", () => {
     expect(shown?.input).toEqual(revised);
     expect(shown?.truncated).toBeUndefined();
     expect(shown?.output).toBe("one\n");
+  });
+});
+
+describe("an approval asked about a call painted from the boot snapshot", () => {
+  const GAP =
+    "Part of this tool's input is too large to show. Deny it unless you can vouch for all of it.";
+  const whole = { path: "a.md", text: "z".repeat(6 * 1024) };
+  const bulkPath = `/api/chats/${CHAT}/tools/${CALL}?turn=${TURN}`;
+
+  function writeCall(input: unknown, marks: object): Entry {
+    return entry(
+      3,
+      "tool_call",
+      { id: CALL, title: "Write a.md", kind: "edit", status: "pending", input, ...marks },
+      CALL,
+    );
+  }
+
+  const writeAsk: PermissionNeededPayload = {
+    request_id: 1,
+    title: "Write a.md",
+    kind: "edit",
+    tool_call_id: CALL,
+    options: [{ option_id: "a", name: "Allow", kind: "allow_once" }],
+  };
+
+  /** The live create cut to 256 characters by the boot snapshot, an approval card on it, then the
+   *  page's create with `text` dropped at its member limit. */
+  async function cardAfterPage(): Promise<HTMLElement> {
+    const cut = { path: "a.md", text: `${whole.text.slice(0, 256)}…` };
+    setSessions([
+      session([
+        OPEN,
+        text(1),
+        text(2),
+        writeCall(cut, { truncated: { input_bytes: JSON.stringify(whole).length } }),
+      ]),
+    ]);
+    setActive(CHAT);
+    const card = buildPermissionCard(CHAT, writeAsk, vi.fn());
+    expect(card.querySelector(".approval-input-gap")?.textContent).toBe(GAP);
+
+    const page = loadMessages(CHAT);
+    take("page").answer(
+      pageBody([OPEN, text(1), text(2), writeCall({ path: "a.md" }, { has_full: true })]),
+    );
+    await page;
+    refreshPermissionCard(card);
+    return card;
+  }
+
+  function bulkRead(): Read {
+    const read = reads.find((r) => r.path === bulkPath);
+    if (read === undefined) {
+      throw new Error(`no bulk read: ${reads.map((r) => r.path).join(", ")}`);
+    }
+    reads.splice(reads.indexOf(read), 1);
+    return read;
+  }
+
+  it("keeps saying part of the input is missing until the whole input lands", async () => {
+    const card = await cardAfterPage();
+
+    expect(card.querySelector(".approval-input")?.textContent).toBe('{\n  "path": "a.md"\n}');
+    expect(card.querySelector(".approval-input-gap")?.textContent).toBe(GAP);
+
+    bulkRead().answer({ id: CALL, input: whole });
+    await vi.waitFor(() => {
+      expect(card.querySelector(".approval-input")?.textContent).toBe(
+        JSON.stringify(whole, null, 2),
+      );
+    });
+    expect(card.querySelector(".approval-input-gap")).toBeNull();
+  });
+
+  it("shows a frame's input revised while the whole input was being read", async () => {
+    const card = await cardAfterPage();
+    const read = bulkRead();
+    const revised = { path: "a.md", text: "revised" };
+
+    send("tool_progress", { turn: TURN, tool_call_id: CALL, input: revised });
+    refreshPermissionCard(card);
+    read.answer({ id: CALL, input: whole });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    refreshPermissionCard(card);
+
+    expect(card.querySelector(".approval-input")?.textContent).toBe(
+      JSON.stringify(revised, null, 2),
+    );
+    expect(card.querySelector(".approval-input-gap")).toBeNull();
+  });
+});
+
+describe("tool_progress for a held call no card has mounted yet", () => {
+  it("shows every frame on the card that mounts after them", () => {
+    setSessions([session([OPEN, text(1), text(2), runningCall()])]);
+    setActive(CHAT);
+
+    send("tool_progress", progress("one\n"));
+    send("tool_progress", progress("two\n"));
+
+    expect(mountedOutput()).toBe("one\ntwo\n");
+  });
+
+  it("keeps the folded output when the last card showing it is disposed and mounts again", () => {
+    setSessions([session([OPEN, text(1), text(2), runningCall()])]);
+    setActive(CHAT);
+    expect(mountedOutput()).toBeUndefined();
+    send("tool_progress", progress("one\n"));
+    // The parked view's eviction disposes the call's last card, which clears its signal.
+    toolCallSigs.clear(toolCallSigKey(CHAT, TURN, CALL));
+
+    expect(mountedOutput()).toBe("one\n");
+    send("tool_progress", progress("two\n"));
+    expect(peekToolCallSig(CHAT, TURN, CALL)?.output).toBe("one\ntwo\n");
+  });
+
+  it("settles to the result alone once the result is held", () => {
+    setSessions([session([OPEN, text(1), text(2), runningCall()])]);
+    setActive(CHAT);
+    send("tool_progress", progress("one\n"));
+    send("entry_appended", {
+      entry: entry(4, "tool_result", { status: "completed", output: "done\n" }, toolResultID(CALL)),
+    });
+    toolCallSigs.clear(toolCallSigKey(CHAT, TURN, CALL));
+
+    expect(mountedOutput()).toBeUndefined();
+  });
+});
+
+describe("tool_progress that arrives before its chat's row", () => {
+  it("folds the frames once the row arrives holding the call", () => {
+    setSessions([]);
+    send("tool_progress", progress("one\n"));
+
+    setSessions([session([OPEN, text(1), text(2), runningCall()])]);
+    setActive(CHAT);
+    const page = loadMessages(CHAT);
+    take("page").answer(pageBody([OPEN, text(1), text(2), runningCall()]));
+
+    return page.then(() => {
+      expect(mountedOutput()).toBe("one\n");
+    });
+  });
+
+  it("folds the frames once the range read seats the call after the row arrives", async () => {
+    setSessions([]);
+    send("tool_progress", progress("one\n"));
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+
+    take("range").answer(rangeBody([OPEN, text(1), text(2), runningCall()]));
+
+    await vi.waitFor(() => {
+      expect(heldSeqs()).toEqual([0, 1, 2, 3]);
+    });
+    expect(mountedOutput()).toBe("one\n");
+  });
+});
+
+describe("held tool_progress when its chat leaves", () => {
+  async function seatCallByPage(): Promise<void> {
+    const page = loadMessages(CHAT);
+    take("page").answer(pageBody([OPEN, text(1), text(2), runningCall()]));
+    await page;
+  }
+
+  it("drops the frames when the list no longer names the chat", async () => {
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+    send("tool_progress", progress("one\n"));
+
+    setSessions([]);
+    setSessions([session([OPEN, text(1), text(2)])]);
+    await seatCallByPage();
+
+    expect(mountedOutput()).toBeUndefined();
+  });
+
+  it("drops the frames of a chat removed before its row arrived", async () => {
+    setSessions([]);
+    send("tool_progress", progress("one\n"));
+
+    removeChat(CHAT);
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+    await seatCallByPage();
+
+    expect(mountedOutput()).toBeUndefined();
+  });
+});
+
+describe("a call's silence stamp when no card ever mounted it", () => {
+  it("is forgotten when a live append settles the call", () => {
+    setSessions([session([OPEN, text(1), text(2), runningCall()])]);
+    setActive(CHAT);
+    send("tool_progress", progress("one\n"));
+    expect(silenceMsFor(CHAT, CALL)).toBeDefined();
+
+    send("entry_appended", {
+      entry: entry(4, "tool_result", { status: "completed" }, toolResultID(CALL)),
+    });
+
+    expect(silenceMsFor(CHAT, CALL)).toBeUndefined();
+  });
+
+  it("is forgotten when a range read settles the call", async () => {
+    setSessions([session([OPEN, text(1), text(2), runningCall()])]);
+    setActive(CHAT);
+    send("tool_progress", progress("one\n"));
+    send("entry_appended", { entry: text(6) });
+
+    take("range").answer(
+      rangeBody([
+        entry(4, "tool_result", { status: "completed" }, toolResultID(CALL)),
+        text(5),
+        text(6),
+      ]),
+    );
+
+    await vi.waitFor(() => {
+      expect(heldSeqs()).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    });
+    expect(silenceMsFor(CHAT, CALL)).toBeUndefined();
+  });
+});
+
+describe("tool_progress for a call an older page seats", () => {
+  const OLD = "t0";
+
+  function old(seq: number, kind: Entry["kind"], payload: unknown, id?: string): Entry {
+    return { id: id ?? `${OLD}-e${String(seq)}`, turn: OLD, kind, seq, ts: seq + 1, payload };
+  }
+
+  it("folds the frames before a later one, so the delayed range read appends nothing", async () => {
+    const oldTurn = [
+      old(0, "turn_open", { source: "prompt", n: 1 }),
+      old(1, "tool_call", { id: CALL, title: "ls", kind: "execute", status: "in_progress" }, CALL),
+    ];
+    const newest = session([{ ...OPEN, payload: { source: "prompt", n: 2 } }]);
+    setSessions([{ ...newest, turn_count: 2, has_more: true }]);
+    setActive(CHAT);
+    const frame = (delta: string): ToolProgressPayload => ({
+      turn: OLD,
+      tool_call_id: CALL,
+      output_delta: delta,
+    });
+
+    send("tool_progress", frame("one\n"));
+    expect(rangeReads()).toEqual([`/api/chats/${CHAT}/turns/${OLD}`]);
+    const older = loadOlderTurns(CHAT);
+    take("page").answer(pageBody(oldTurn));
+    await older;
+    send("tool_progress", frame("two\n"));
+    take("range").answer(rangeBody(oldTurn));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const call = payloadOf(oldTurn[1] as Entry, "tool_call");
+    if (call === undefined) {
+      throw new Error("no tool_call");
+    }
+    expect(ensureToolCallSig(CHAT, OLD, CALL, call).peek().output).toBe("one\ntwo\n");
+  });
+});
+
+describe("a page hole the live appends already filled", () => {
+  it("asks no range read and keeps the window trusted when the merged turn holds every refused entry", async () => {
+    setSessions([session([OPEN, text(1), text(2), text(3)])]);
+    setActive(CHAT);
+
+    const page = loadMessages(CHAT);
+    take("page").answer(pageBody([OPEN, text(1), text(3)]));
+    await page;
+
+    expect(heldSeqs()).toEqual([0, 1, 2, 3]);
+    expect(rangeReads()).toEqual([]);
+    expect(get(CHAT)?.residency).toBe("loaded");
+  });
+
+  it("asks only for the suffix the merged turn still lacks", async () => {
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+
+    const page = loadMessages(CHAT);
+    take("page").answer(pageBody([OPEN, text(1), text(3), text(4)]));
+    await page;
+
+    expect(heldSeqs()).toEqual([0, 1, 2]);
+    expect(rangeReads()).toEqual([`/api/chats/${CHAT}/turns/${TURN}?after=2`]);
+    expect(get(CHAT)?.residency).toBe("partial");
   });
 });

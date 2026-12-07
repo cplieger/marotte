@@ -81,6 +81,8 @@ import {
 import {
   ensureToolCallSig,
   peekToolCallSig,
+  runningToolCall,
+  forgetRunningToolCalls,
   toolCallSigs,
   toolCallSigKey,
   entryTextSig,
@@ -113,6 +115,8 @@ function makeSession(chatID: string): Session {
 }
 
 function resetStore(chatID: string): void {
+  // A fresh window under the same id: the app replaces a window only through its eviction.
+  forgetRunningToolCalls(chatID);
   setSessions([makeSession(chatID)]);
   setActive(chatID);
 }
@@ -1863,6 +1867,22 @@ describe("applyToolProgress", () => {
 });
 
 describe("tool_progress held for a call the window does not hold", () => {
+  it("drops the oldest held frame once the chat holds the cap, and says so once", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "head" });
+    for (let i = 0; i < 520; i++) {
+      applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "x" });
+    }
+
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+
+    expect(runningToolCall("a", turn, "c1")?.output).toBe("x".repeat(512));
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it("drops the oldest call's queue once the chat holds the cap", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
@@ -1874,8 +1894,8 @@ describe("tool_progress held for a call the window does not hold", () => {
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c0"), { id: "c0" }));
     appendEntry("a", sealed(turn, 2, "tool_call", toolCall("c1"), { id: "c1" }));
 
-    expect(peekToolCallSig("a", turn, "c0")).toBeUndefined();
-    expect(peekToolCallSig("a", turn, "c1")?.output).toBe("x".repeat(512));
+    expect(runningToolCall("a", turn, "c0")).toBeUndefined();
+    expect(runningToolCall("a", turn, "c1")?.output).toBe("x".repeat(512));
   });
 
   it("drops the frames with the window, so a refetched call does not fold them twice", () => {
@@ -1887,7 +1907,7 @@ describe("tool_progress held for a call the window does not hold", () => {
 
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
 
-    expect(peekToolCallSig("a", turn, "c1")).toBeUndefined();
+    expect(runningToolCall("a", turn, "c1")).toBeUndefined();
   });
 
   it("drops a reverted turn's frames, so a turn seated again later does not fold them", () => {
@@ -1902,7 +1922,7 @@ describe("tool_progress held for a call the window does not hold", () => {
 
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
 
-    expect(peekToolCallSig("a", turn, "c1")).toBeUndefined();
+    expect(runningToolCall("a", turn, "c1")).toBeUndefined();
   });
 });
 

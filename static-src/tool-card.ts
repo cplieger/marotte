@@ -875,9 +875,10 @@ function detailsBody(node: HTMLDivElement, ctx: DeferredCtx): () => void {
     }
     // The command this prints is ALSO in `.tool-subtitle`, so a reader of both (a
     // rolling tail) has to dedupe them.
+    const input = revisedInputs.get(node) ?? opts.input;
     const inputBlock =
-      opts.live && opts.input !== undefined
-        ? `<pre class="tool-input">${escText(JSON.stringify(opts.input, null, 2))}</pre>`
+      opts.live && input !== undefined
+        ? `<pre class="tool-input">${escText(JSON.stringify(input, null, 2))}</pre>`
         : "";
     const head =
       denialBlock(opts.denial ?? heldDenials.get(node)) +
@@ -912,6 +913,22 @@ function loadedBlock(info: ToolRenderInfo): string {
   }
   const rows = info.loaded.map((r) => `<li><code>${escText(r.id)}</code></li>`).join("");
   return `<ul class="tool-loaded">${rows}</ul>`;
+}
+
+/** A live card's input as a later value revised it (a frame, a page's whole input over a
+ *  snapshot cut), read by `detailsBody` in place of the build's. */
+const revisedInputs = new WeakMap<HTMLElement, Record<string, unknown>>();
+
+/** Show a live card's current input in its details region, open now or on first open. */
+export function syncToolInput(card: HTMLElement, input: Record<string, unknown> | undefined): void {
+  if (input === undefined) {
+    return;
+  }
+  revisedInputs.set(card, input);
+  const pre = card.querySelector(".tool-details > .tool-input");
+  if (pre !== null) {
+    pre.textContent = JSON.stringify(input, null, 2);
+  }
 }
 
 /** Cards whose details region `detailsBody` has filled. */

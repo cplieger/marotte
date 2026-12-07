@@ -384,7 +384,7 @@ describe("turn_closed appends the close", () => {
     // which is why nothing here pads or re-indexes.
     seedLive();
     fireClose("chat-1", { seq: 4 });
-    expect(mockRepairTurn).toHaveBeenCalledWith("chat-1", "t1", 0);
+    expect(mockRepairTurn).toHaveBeenCalledWith("chat-1", "t1", 0, 4);
     expect(get("chat-1")?.turns.get("t1")?.closeAt).toBeUndefined();
     // The chat still SETTLES on the frame, and the close's absence from the log is what makes the
     // settle test's `id !== closedTurn` term load-bearing.
@@ -397,7 +397,7 @@ describe("turn_closed appends the close", () => {
     setSessions([makeSession("chat-1")]);
     setActive("chat-1");
     fireClose("chat-1", { turnID: "unseen" });
-    expect(mockRepairTurn).toHaveBeenCalledWith("chat-1", "unseen", undefined);
+    expect(mockRepairTurn).toHaveBeenCalledWith("chat-1", "unseen", undefined, 1);
   });
 });
 
