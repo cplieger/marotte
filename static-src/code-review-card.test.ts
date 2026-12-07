@@ -30,7 +30,23 @@ vi.mock("./navigate.js", async (importOriginal) => ({
 
 import { codeReviewHost, syncToolReview } from "./code-review-card.js";
 import { dispatch } from "./bus.js";
+import { _setReposForTest } from "./git-status-store.js";
 import { openAtLine } from "./navigate.js";
+import { setWorkspaceRoot, _resetForTest as resetWorkspace } from "./workspace.js";
+import type { GitRepoStatus } from "./wire/types.gen.js";
+
+function repoAt(dir: string): GitRepoStatus {
+  return {
+    repo: dir,
+    is_repo: true,
+    branch: "main",
+    ahead: 0,
+    behind: 0,
+    has_dirty: false,
+    stashes: 0,
+    files: [],
+  };
+}
 
 const ID = "rev-0123456789abcdef01234567";
 
@@ -78,6 +94,8 @@ async function mounted(): Promise<HTMLElement> {
 beforeEach(() => {
   paths.length = 0;
   vi.mocked(openAtLine).mockClear();
+  resetWorkspace();
+  _setReposForTest([]);
   reply = review("COMPLETED", [FINDING, CLOSED]);
 });
 
@@ -91,17 +109,40 @@ describe("the review card", () => {
     const items = host.querySelectorAll(".code-review-finding");
     expect(items, "the suppressed finding is left out").toHaveLength(1);
     const item = items[0]!;
-    expect(item.querySelector(".code-review-loc")?.textContent).toBe("src/main.go:12-14");
+    expect(item.querySelector(".code-review-loc")?.textContent).toContain("src/main.go:12-14");
     expect(item.querySelector(".code-review-finding-title")?.textContent).toBe("Unchecked error");
     expect(item.textContent).toContain("The write's error is dropped.");
     expect(item.textContent).toContain("Suggestion: Return it.");
     expect(item.textContent).toContain("Blocking");
   });
 
-  it("opens the finding's file at its first line", async () => {
+  // The review names repository "app" and src/main.go inside it.
+  it("opens the finding's file at its first line in the review's own repository", async () => {
+    setWorkspaceRoot("/srv/work");
+    _setReposForTest([repoAt("."), repoAt("tools/app")]);
+    const host = await mounted();
+    host.querySelector<HTMLButtonElement>(".code-review-loc")?.click();
+    expect(openAtLine).toHaveBeenCalledWith("tools/app/src/main.go", 12);
+  });
+
+  it("opens the workspace's own file when the workspace is the review's repository", async () => {
+    setWorkspaceRoot("/srv/app");
+    _setReposForTest([repoAt(".")]);
     const host = await mounted();
     host.querySelector<HTMLButtonElement>(".code-review-loc")?.click();
     expect(openAtLine).toHaveBeenCalledWith("src/main.go", 12);
+  });
+
+  it("shows the location as text when the review's repository is not in this workspace", async () => {
+    setWorkspaceRoot("/srv/work");
+    _setReposForTest([repoAt("."), repoAt("other")]);
+    const host = await mounted();
+    expect(host.querySelector("button.code-review-loc")).toBeNull();
+    expect(host.querySelector(".code-review-loc")?.textContent).toBe("src/main.go:12-14");
+    expect(host.querySelector(".code-review-finding")?.textContent).toContain(
+      "not in this workspace",
+    );
+    expect(openAtLine).not.toHaveBeenCalled();
   });
 
   it("reads the review again when code_review_changed names it, and only then", async () => {

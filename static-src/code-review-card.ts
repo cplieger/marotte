@@ -40,13 +40,18 @@ export function reviewCountsWords(c: CodeReviewCounts): string {
   return parts.join(" \u00b7 ");
 }
 
-/** KAS names a finding's file relative to the reviewed repository, which can be a folder under the workspace. */
-function workspacePath(repo: string, file: string): string {
+/** KAS names a finding's file relative to the reviewed repository, which can be the workspace or a folder under it;
+ *  null unless exactly one local repository has that name, so a common filename never opens another repo's file. */
+function workspacePath(repo: string, file: string): string | null {
   const root = workspaceRoot();
-  const owner = currentRepos().find(
+  const owners = currentRepos().filter(
     (r) => r.is_repo && (r.repo === "." ? root.split("/").pop() : r.repo.split("/").pop()) === repo,
   );
-  return owner === undefined || owner.repo === "." ? file : `${owner.repo}/${file}`;
+  const owner = owners.length === 1 ? owners[0] : undefined;
+  if (owner === undefined) {
+    return null;
+  }
+  return owner.repo === "." ? file : `${owner.repo}/${file}`;
 }
 
 function lineLabel(f: CodeReviewFinding): string {
@@ -55,7 +60,17 @@ function lineLabel(f: CodeReviewFinding): string {
     : `${f.file}:${String(f.startLine)}`;
 }
 
-function findingNode(repo: string, f: CodeReviewFinding): HTMLElement {
+/** The finding's file:line, a button opening it when its repository is checked out here, else text saying so. */
+function locationNode(repo: string, f: CodeReviewFinding): HTMLElement {
+  const path = workspacePath(repo, f.file);
+  if (path === null) {
+    return el(
+      "span",
+      {},
+      el("span", { className: "code-review-loc" }, lineLabel(f)),
+      " (not in this workspace)",
+    );
+  }
   const loc = el(
     "button",
     { type: "button", className: "code-review-loc", [CHROME_ATTR]: "" },
@@ -63,8 +78,13 @@ function findingNode(repo: string, f: CodeReviewFinding): HTMLElement {
   );
   loc.addEventListener("click", (e: Event) => {
     e.stopPropagation();
-    openAtLine(workspacePath(repo, f.file), f.startLine > 0 ? f.startLine : undefined);
+    openAtLine(path, f.startLine > 0 ? f.startLine : undefined);
   });
+  return loc;
+}
+
+function findingNode(repo: string, f: CodeReviewFinding): HTMLElement {
+  const loc = locationNode(repo, f);
   return el(
     "li",
     { className: "code-review-finding", "data-finding-id": f.id },

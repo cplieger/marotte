@@ -110,6 +110,22 @@ describe("the Manage models panel", () => {
     expect(sent).toEqual([{ order: ["model-a", "model-c", "model-b"] }]);
   });
 
+  // model-x is in the account's order but not this client's catalog, and the pinned model-k is never movable here.
+  it("keeps each saved id this client cannot move at its place in the order", async () => {
+    echo();
+    const { settled } = mount({
+      hidden: [],
+      order: ["model-c", "model-x", "model-a", "model-k", "model-b"],
+    });
+    row("model-c")
+      .querySelector<HTMLButtonElement>('button[aria-label="Move Charlie down"]')
+      ?.click();
+    await vi.waitFor(() => {
+      expect(settled).toHaveBeenCalled();
+    });
+    expect(sent).toEqual([{ order: ["model-a", "model-x", "model-c", "model-k", "model-b"] }]);
+  });
+
   it("fixes Kiro's default and Auto in place, always shown", () => {
     mount({ hidden: [], order: [] });
     for (const id of ["auto", "model-k"]) {

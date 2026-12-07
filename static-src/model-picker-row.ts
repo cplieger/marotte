@@ -40,6 +40,19 @@ export function arrangeModels(
   return [...models.filter((m) => pinned(m) || !ordered.has(m.model_id)), ...tail];
 }
 
+/** order with each id of the saved order it lacks (one this client does not serve, or a pinned one) put back at
+ *  its saved index, since the account's order is every client's. */
+function keepUnmovable(saved: readonly string[], order: readonly string[]): string[] {
+  const out = [...order];
+  const moved = new Set(order);
+  saved.forEach((id, i) => {
+    if (!moved.has(id)) {
+      out.splice(Math.min(i, out.length), 0, id);
+    }
+  });
+  return out;
+}
+
 /** The model list the card shows: arranged, less the hidden models other than the chat's own and the pinned ones. */
 export function shownModels(
   models: readonly ModelInfo[],
@@ -252,7 +265,7 @@ export class ManageModelsSlot {
           return;
         }
         [order[i], order[j]] = [order[j] ?? "", order[i] ?? ""];
-        this.write({ order });
+        this.write({ order: keepUnmovable(this.shown?.order ?? [], order) });
       });
       return btn;
     };
