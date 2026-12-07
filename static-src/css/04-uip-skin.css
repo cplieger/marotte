@@ -487,3 +487,97 @@
     opacity: 0;
   }
 }
+
+/* ==========================================================================
+   Sortable tree (legacy-ui/sortable-tree.ts)
+   ========================================================================== */
+
+.uip-sortable-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.uip-sortable-handle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--hit-floor);
+  block-size: var(--hit-floor);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--c-text-tertiary);
+  cursor: grab;
+}
+
+.uip-sortable-handle:hover {
+  color: var(--c-text-secondary);
+}
+
+.uip-sortable-group > [data-sortable-children] {
+  padding-inline-start: 1.25rem;
+  border-inline-start: 1px solid var(--c-border);
+}
+
+@media (width < 48rem) {
+  .uip-sortable-group > [data-sortable-children] {
+    padding-inline-start: 0.75rem;
+  }
+}
+
+/* The accent bar is drawn only on the slot under the pointer; the others keep the space it
+ * takes, so the list does not shift as the pointer crosses them. */
+.uip-sortable-slot {
+  block-size: var(--sp-2);
+  margin-inline-start: var(--hit-floor);
+  border-radius: var(--r-pill);
+}
+
+.uip-sortable-slot[data-active] {
+  background: linear-gradient(var(--c-accent), var(--c-accent)) center / 100% 0.25rem no-repeat;
+}
+
+.uip-sortable-slot[data-refused] {
+  block-size: auto;
+  background: none;
+}
+
+.uip-sortable-reason {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px dashed var(--c-red);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--c-red) 8%, var(--c-bg-primary));
+  color: var(--c-red);
+  font-size: var(--fs-xs);
+}
+
+[data-drop-centre]:not([data-refused]) > .uip-sortable-head {
+  border-radius: var(--r);
+  outline: 1px dashed var(--c-accent);
+}
+
+[data-sortable-node].uip-sortable-dragging {
+  opacity: 0.45;
+}
+
+.uip-sortable-lifted {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 999;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r);
+  background: var(--c-bg-secondary);
+  box-shadow: 0 6px 18px oklch(0% 0 none / 35%);
+  font-size: var(--fs-sm);
+  pointer-events: none;
+}
+
+.uip-sortable-settling {
+  transition: transform var(--dur-micro) var(--ease-standard);
+}

@@ -10,12 +10,16 @@ export interface ContextMenuItem {
   action: () => void;
   /** A disabled item stays in the menu and its roving focus (WAI-ARIA menu pattern); a click on it leaves the menu open. */
   disabled?: boolean;
+  /** A second line under the label, read as the item's description: why a disabled item is disabled. */
+  description?: string;
 }
 
 interface ContextMenuPosition {
   x: number;
   y: number;
 }
+
+let nextDescId = 0;
 
 // One menu shows at a time: a right-click sends no click, so the open menu's outside dismissal never sees it.
 let dismissOpen: (() => void) | null = null;
@@ -51,6 +55,17 @@ export function showContextMenu(
 
   for (const item of items) {
     const btn = el("button", { className: "tab-context-item", role: "menuitem" }, item.label);
+    if (item.description !== undefined) {
+      const label = el("span", { id: `ctx-label-${String(++nextDescId)}` }, item.label);
+      const desc = el(
+        "span",
+        { className: "tab-context-desc", id: `ctx-desc-${String(nextDescId)}` },
+        item.description,
+      );
+      btn.replaceChildren(label, desc);
+      btn.setAttribute("aria-labelledby", label.id);
+      btn.setAttribute("aria-describedby", desc.id);
+    }
     if (item.disabled === true) {
       btn.setAttribute("aria-disabled", "true");
     }

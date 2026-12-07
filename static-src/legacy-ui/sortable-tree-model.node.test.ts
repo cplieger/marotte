@@ -1,0 +1,236 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  indent,
+  makeGroup,
+  moveDown,
+  moveTo,
+  moveUp,
+  outdent,
+  slotsFor,
+} from "./sortable-tree-model.js";
+import type { Refuse, Tree, TreeGroup } from "./sortable-tree-model.js";
+
+import {
+  TOO_DEEP,
+  TOO_MANY,
+  TWO_EVENTS,
+  fixture,
+  make,
+  refuse,
+} from "./__test-helpers__/sortable-tree-fixture.js";
+
+function groups(g: TreeGroup): TreeGroup[] {
+  return [g, ...g.children.flatMap((c) => (c.kind === "group" ? groups(c) : []))];
+}
+
+function ids(tree: Tree, groupId: string): string[] {
+  const g = groups(tree).find((x) => x.id === groupId);
+  if (g === undefined) {
+    throw new Error(`no group ${groupId}`);
+  }
+  return g.children.map((c) => c.id);
+}
+
+function moved(outcome: ReturnType<typeof moveTo>): Tree {
+  if (outcome.kind !== "moved") {
+    throw new Error(`refused: ${outcome.reason}`);
+  }
+  return outcome.tree;
+}
+
+describe("moving a row or a group", () => {
+  it("reorders inside a group", () => {
+    const tree = moved(moveTo(fixture(), "st:a", "or:1", 1, refuse));
+    expect(ids(tree, "or:1")).toEqual(["st:b", "st:a", "and:2"]);
+  });
+
+  it("moves into a nested group and reports the landing depth", () => {
+    const out = moveTo(fixture(), "st:overage", "and:2", 0, refuse);
+    expect(out).toMatchObject({ kind: "moved", at: { parentId: "and:2", index: 0, depth: 2 } });
+    const tree = moved(out);
+    expect(ids(tree, "and:2")).toEqual(["st:overage", "st:c", "or:3"]);
+    expect(ids(tree, "and:root")).not.toContain("st:overage");
+  });
+
+  it("moves out of a nested group", () => {
+    const tree = moved(moveTo(fixture(), "st:c", "and:root", 1, refuse));
+    expect(ids(tree, "and:root").slice(0, 3)).toEqual(["ev:pr", "st:c", "st:overage"]);
+    expect(ids(tree, "and:2")).toEqual(["or:3"]);
+  });
+
+  it("moves between nested groups", () => {
+    const tree = moved(moveTo(fixture(), "st:d", "or:1", 0, refuse));
+    expect(ids(tree, "or:1")[0]).toBe("st:d");
+    expect(ids(tree, "or:3")).toEqual(["and:4"]);
+  });
+
+  it("nests a whole group, its members with it", () => {
+    const tree = moved(moveTo(fixture(), "or:3", "or:1", 0, refuse));
+    expect(ids(tree, "or:1")).toEqual(["or:3", "st:a", "st:b", "and:2"]);
+    expect(ids(tree, "or:3")).toEqual(["st:d", "and:4"]);
+    expect(ids(tree, "and:2")).toEqual(["st:c"]);
+  });
+
+  it("leaves the tree it was given unchanged", () => {
+    const tree = fixture();
+    const before = structuredClone(tree);
+    moved(moveTo(tree, "st:d", "or:1", 0, refuse));
+    expect(tree).toEqual(before);
+  });
+
+  it("refuses a group moved into itself or a group inside it", () => {
+    expect(moveTo(fixture(), "or:1", "or:3", 0, refuse)).toMatchObject({ kind: "refused" });
+    expect(moveTo(fixture(), "or:1", "or:1", 0, refuse)).toMatchObject({ kind: "refused" });
+  });
+
+  it("hands the consumer the candidate tree and the move", () => {
+    const spy = vi.fn<Refuse>(() => null);
+    moveTo(fixture(), "st:a", "or:1", 1, spy);
+    expect(spy).toHaveBeenCalledOnce();
+    const [candidate, move] = spy.mock.calls[0] ?? [];
+    expect(ids(candidate as Tree, "or:1")).toEqual(["st:b", "st:a", "and:2"]);
+    expect(move).toEqual({ id: "st:a", parentId: "or:1", index: 1 });
+  });
+});
+
+describe("a drop on a row's centre", () => {
+  it("makes a group of the two at the target's place, target first", () => {
+    const out = makeGroup(fixture(), "st:overage", "st:a", refuse, make);
+    const tree = moved(out);
+    const made = "and:new-st:a-st:overage";
+    expect(ids(tree, "or:1")).toEqual([made, "st:b", "and:2"]);
+    expect(ids(tree, made)).toEqual(["st:a", "st:overage"]);
+    expect(out).toMatchObject({ at: { parentId: made, index: 1, depth: 2 } });
+  });
+
+  it("refuses a row dropped on itself", () => {
+    expect(makeGroup(fixture(), "st:a", "st:a", refuse, make)).toMatchObject({ kind: "refused" });
+  });
+});
+
+describe("the keyboard moves", () => {
+  it("Move up and Move down swap with the neighbour", () => {
+    expect(ids(moved(moveUp(fixture(), "st:b", refuse)), "or:1")).toEqual([
+      "st:b",
+      "st:a",
+      "and:2",
+    ]);
+    expect(ids(moved(moveDown(fixture(), "st:a", refuse)), "or:1")).toEqual([
+      "st:b",
+      "st:a",
+      "and:2",
+    ]);
+  });
+
+  it("Move up at the top and Move down at the bottom move nothing and say why", () => {
+    expect(moveUp(fixture(), "st:a", refuse)).toEqual({
+      kind: "refused",
+      reason: "Already at the top",
+    });
+    expect(moveDown(fixture(), "and:2", refuse)).toEqual({
+      kind: "refused",
+      reason: "Already at the bottom",
+    });
+  });
+
+  it("Indent goes into the group just above, at its end", () => {
+    const out = indent(fixture(), "st:z", refuse, make);
+    expect(out).toMatchObject({ kind: "moved", at: { parentId: "or:1", index: 3, depth: 1 } });
+    expect(ids(moved(out), "or:1")).toEqual(["st:a", "st:b", "and:2", "st:z"]);
+  });
+
+  it("Indent under a row makes a new group with the row above", () => {
+    const tree = moved(indent(fixture(), "st:b", refuse, make));
+    const made = "and:new-st:a-st:b";
+    expect(ids(tree, "or:1")).toEqual([made, "and:2"]);
+    expect(ids(tree, made)).toEqual(["st:a", "st:b"]);
+  });
+
+  it("Indent with nothing above moves nothing", () => {
+    expect(indent(fixture(), "ev:pr", refuse, make)).toEqual({
+      kind: "refused",
+      reason: "Nothing above to indent into",
+    });
+  });
+
+  it("Outdent goes out of its group to just after it", () => {
+    const out = outdent(fixture(), "st:c", refuse);
+    expect(out).toMatchObject({ kind: "moved", at: { parentId: "or:1", index: 3, depth: 1 } });
+    expect(ids(moved(out), "or:1")).toEqual(["st:a", "st:b", "and:2", "st:c"]);
+  });
+
+  it("Outdent at the top level moves nothing", () => {
+    expect(outdent(fixture(), "st:z", refuse)).toEqual({
+      kind: "refused",
+      reason: "Already at the top level",
+    });
+  });
+});
+
+describe("the drop slots", () => {
+  it("names every slot, counts its depth from the root at 0 and leaves out the current place", () => {
+    const tree = fixture();
+    const slots = slotsFor(tree, "st:z", refuse);
+    for (const s of slots) {
+      expect(s.depth, s.name).toBe(
+        {
+          "and:root": 0,
+          "or:1": 1,
+          "and:2": 2,
+          "or:3": 3,
+          "and:4": 4,
+          "or:ev": 1,
+          "and:twelve": 1,
+        }[s.parentId],
+      );
+      expect(s.name).not.toBe("");
+    }
+    expect(slots.find((s) => s.parentId === "and:4" && s.index === 0)).toMatchObject({
+      depth: 4,
+      name: "Top of “and:4”",
+    });
+    expect(slots.find((s) => s.parentId === "or:1" && s.index === 2)?.name).toBe("After “st:b”");
+    expect(slots.some((s) => s.parentId === "and:root" && s.index === 3)).toBe(false);
+    expect(new Set(slots.map((s) => s.name)).size).toBe(slots.length);
+  });
+
+  it("offers no slot inside the group being moved", () => {
+    const slots = slotsFor(fixture(), "or:1", refuse);
+    expect(slots.filter((s) => ["or:1", "and:2", "or:3", "and:4"].includes(s.parentId))).toEqual(
+      [],
+    );
+  });
+});
+
+describe("a move the consumer refuses", () => {
+  it("two events in one AND: the reason comes back and nothing moves", () => {
+    expect(moveTo(fixture(), "ev:ci", "and:root", 0, refuse)).toEqual({
+      kind: "refused",
+      reason: TWO_EVENTS,
+    });
+    const slots = slotsFor(fixture(), "ev:ci", refuse);
+    expect(slots.filter((s) => s.parentId === "and:root").map((s) => s.refused)).toSatisfy(
+      (r: unknown[]) => r.length > 0 && r.every((x) => x === TWO_EVENTS),
+    );
+    expect(slots.find((s) => s.parentId === "or:ev")?.refused).toBeNull();
+  });
+
+  it("a group landing at depth 5 is refused", () => {
+    expect(moveTo(fixture(), "or:ev", "and:4", 0, refuse)).toEqual({
+      kind: "refused",
+      reason: TOO_DEEP,
+    });
+    expect(slotsFor(fixture(), "or:ev", refuse).find((s) => s.parentId === "and:4")?.refused).toBe(
+      TOO_DEEP,
+    );
+  });
+
+  it("a thirteenth item in a group is refused", () => {
+    expect(moveTo(fixture(), "st:z", "and:twelve", 0, refuse)).toEqual({
+      kind: "refused",
+      reason: TOO_MANY,
+    });
+    expect(indent(fixture(), "st:z", refuse, make)).toMatchObject({ kind: "moved" });
+  });
+});
