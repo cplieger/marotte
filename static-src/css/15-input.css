@@ -2340,7 +2340,6 @@
 
 /* A `#` item names a path or URI, so it yields width instead of overflowing. */
 .slash-opt-ref {
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2352,7 +2351,6 @@
 }
 
 .slash-opt-desc {
-  min-width: 0;
   overflow: hidden;
   font-size: var(--fs-sm);
   color: var(--c-text-tertiary);

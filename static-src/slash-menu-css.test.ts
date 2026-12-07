@@ -1,7 +1,7 @@
 // A `/` menu row's runs (the mono command and args, the smaller proportional description) share
 // one baseline, and that line sits on the row's centre: as much room above the text as below it,
 // on both pointer tiers' row heights, in both themes, at a desktop and a phone width. A long
-// description stays on the row's one line.
+// description stays on the row's one line and ellipsises inside it; the name and hint show whole.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
@@ -117,6 +117,14 @@ describe("a slash menu row", () => {
             expect(runs.length, `the premise: ${name} shows its args and description`).toBe(3);
             const box = row.getBoundingClientRect();
             expect(box.height, `${name} stays one line at its row height`).toBeCloseTo(rowH, 1);
+            expect
+              .soft(row.scrollWidth, `${name}: its runs fit inside the row`)
+              .toBeLessThanOrEqual(row.clientWidth);
+            for (const run of runs.slice(0, 2)) {
+              expect
+                .soft(run.scrollWidth, `${name}: ${run.className} shows whole`)
+                .toBe(run.clientWidth);
+            }
             const texts = runs.map(textBox);
             const above = Math.min(...texts.map((t) => t.top)) - box.top;
             const below = box.bottom - Math.max(...texts.map((t) => t.bottom));
@@ -130,6 +138,16 @@ describe("a slash menu row", () => {
             expect
               .soft(Math.max(...lines) - Math.min(...lines), `${name}: one baseline`)
               .toBeLessThanOrEqual(BASELINE_PX);
+          }
+          if (vp.name === "phone") {
+            const desc = rows
+              .find((r) => r.querySelector(".slash-opt-name")?.textContent?.endsWith("remove"))
+              ?.querySelector(".slash-opt-desc");
+            expect(desc, "the premise: /remove shows its long description").toBeTruthy();
+            expect(desc!.scrollWidth, "/remove's description ellipsises").toBeGreaterThan(
+              desc!.clientWidth,
+            );
+            expect(getComputedStyle(desc!).textOverflow).toBe("ellipsis");
           }
         });
       }
