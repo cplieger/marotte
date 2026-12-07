@@ -772,6 +772,10 @@ type MCPPoolChangedPayload struct{}
 // Sent after a forge is connected, disconnected, or re-probed.
 type ForgesChangedPayload struct{}
 
+// SSHHostsChangedPayload is the payload for type="ssh_hosts_changed", workspace-global and empty: a key or host
+// changed in Settings → Integrations → SSH hosts, so the list refetches.
+type SSHHostsChangedPayload struct{}
+
 // HooksChangedPayload is the payload for type="hooks_changed", workspace-global and empty.
 // The client refetches GET /api/hooks on receipt.
 type HooksChangedPayload struct{}

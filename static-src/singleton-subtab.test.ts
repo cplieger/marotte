@@ -13,6 +13,7 @@ const spies = vi.hoisted(() => ({
     tools: vi.fn(),
     permissions: vi.fn(),
     instructions: vi.fn(),
+    integrations: vi.fn(),
   },
   loadGitRepos: vi.fn(),
   refreshGitView: vi.fn(),
@@ -365,6 +366,19 @@ describe("a door's sub-tab", () => {
     expect(vi.mocked(pushRoute).mock.calls).not.toContainEqual([
       { kind: "settings", tab: "general" },
     ]);
+  });
+
+  it("a door into Integrations shows its panel and runs its loader once", async () => {
+    await openSettingsView("integrations");
+    flushActivationForTest();
+    await settled(() => loaded().length > 0, "the door's load");
+    await quiet();
+
+    expect(shownPanel("settings")).toBe("integrations");
+    expect(selectedPill("settings")).toBe("integrations");
+    expect(loaded()).toEqual(["integrations"]);
+    expect(spies.loaders.integrations).toHaveBeenCalledTimes(1);
+    expect(lastPush()).toEqual({ kind: "settings", tab: "integrations" });
   });
 
   it("Back onto a background Settings shows and loads the panel the URL names", async () => {

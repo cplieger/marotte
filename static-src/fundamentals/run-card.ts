@@ -30,6 +30,7 @@ import {
 import { buildProgress } from "../exec-view/summary.js";
 import { reconcile } from "../reconcile.js";
 import { kindGlyph } from "../exec-view/tree.js";
+import { releaseMarkdownIn, renderMarkdownInto } from "../markdown.js";
 import { paintLabel } from "../exec-view/label.js";
 import { chevronEl } from "../chevron.js";
 import { iconEl } from "../icon-el.js";
@@ -441,6 +442,7 @@ export function buildRunCard(
     }
     if (merged.size === 0) {
       outputs.classList.add("hidden");
+      releaseMarkdownIn(outputs);
       outputs.replaceChildren();
       delete outputs.dataset["sig"];
       return;
@@ -454,18 +456,29 @@ export function buildRunCard(
     }
     outputs.dataset["sig"] = sig;
     outputs.classList.remove("hidden");
+    releaseMarkdownIn(outputs);
     outputs.replaceChildren(
       ...[...merged.entries()].flatMap(([k, v]) => [
         el("dt", { className: "run-output-key" }, k),
-        // Rendered when EMPTY: KAS writes a key only for a step that captured, so empty means it said
-        // nothing, which differs from "never ran".
-        el(
-          "dd",
-          { className: v.trim() === "" ? "run-output-val run-output-val-empty" : "run-output-val" },
-          v.trim() === "" ? "This step's last message carried no text." : truncate(v, 300),
-        ),
+        outputValue(v),
       ]),
     );
+  }
+
+  /** A value as markdown, cut in its source; an unclosed marker the cut leaves shows literally. */
+  function outputValue(v: string): HTMLElement {
+    // Rendered when EMPTY: KAS writes a key only for a step that captured, so empty means it said
+    // nothing, which differs from "never ran".
+    if (v.trim() === "") {
+      return el(
+        "dd",
+        { className: "run-output-val run-output-val-empty" },
+        "This step's last message carried no text.",
+      );
+    }
+    const dd = el("dd", { className: "run-output-val" });
+    renderMarkdownInto(dd, truncate(v, 300));
+    return dd;
   }
 
   /** The foot's words but its clock, and the window the clock reads, from the last render: the

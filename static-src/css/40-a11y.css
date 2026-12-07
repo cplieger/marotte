@@ -272,9 +272,8 @@ a.subagent-header:focus-visible,
     border: 1px solid CanvasText;
   }
 
-  /* The streaming caret is a drawn box (13-messages.css), so its background is
-   * forced to Canvas and it paints invisibly against it — measured white-on-white.
-   * The glyph it replaced survived on `color`, which is forced to CanvasText. */
+  /* The streaming caret is a background (13-messages.css), which forced colors
+   * repaint as Canvas, invisible against the page. */
   .message.assistant.streaming:empty::after,
   .message.assistant.streaming [data-vk-caret]::after {
     background: CanvasText;

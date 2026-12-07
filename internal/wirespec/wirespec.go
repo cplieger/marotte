@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/server"
+	"github.com/cplieger/marotte/internal/sshhosts"
 )
 
 // wireTypes is every Go type the generator emits a TypeScript declaration for.
@@ -418,6 +419,20 @@ var wireTypes = []wiregen.Type{
 	// GET /api/workspace/kiro-docs.
 	wiregen.TypeRef[server.KiroDoc](),
 	wiregen.TypeRef[server.KiroDocsResponse](),
+	// The /api/ssh answers, the host save body and the coded refusal.
+	wiregen.TypeRef[sshhosts.View](),
+	wiregen.TypeRef[sshhosts.Save](),
+	wiregen.TypeRef[sshhosts.Verification](),
+	wiregen.TypeRef[sshhosts.Key](),
+	wiregen.TypeRef[sshhosts.Host](),
+	wiregen.TypeRef[sshhosts.Problem](),
+	wiregen.TypeRef[sshhosts.Backup](),
+	wiregen.TypeRef[sshhosts.Scan](),
+	wiregen.TypeRef[sshhosts.HostKey](),
+	wiregen.TypeRef[sshhosts.CheckResult](),
+	wiregen.TypeRef[sshhosts.HostInput](),
+	wiregen.TypeRef[sshhosts.Refusal](),
+	wiregen.TypeRef[sshhosts.FieldError](),
 }
 
 // Members are the type's constants in its own package. Each is a vocabulary a client branch or
@@ -434,7 +449,7 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[marotte.StopReason](),
 	wiregen.StringEnum[marotte.ErrorCode](),
 	wiregen.StringEnum[forges.Kind](),
-	// Sources, the PR tab and the merge dialog each switch over it.
+	// Settings → Integrations, the PR tab and the merge dialog each switch over it.
 	wiregen.StringEnum[forges.ForgeStatus](),
 	// The rule producing it is implemented in BOTH languages.
 	wiregen.StringEnum[marotte.TurnOutcome](),
@@ -566,20 +581,38 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[filebrowse.ContentKind](),
 	// The diff view names the view a refused base gets from it.
 	wiregen.StringEnum[git.ShowRefusalCode](),
+	// The SSH hosts section words each state, code and refusal, so its tables must be total.
+	wiregen.StringEnum[sshhosts.ProblemCode](),
+	wiregen.StringEnum[sshhosts.ScanState](),
+	wiregen.StringEnum[sshhosts.CheckCode](),
+	wiregen.StringEnum[sshhosts.Reason](),
+	wiregen.StringEnum[sshhosts.KeyStatus](),
+	wiregen.StringEnum[sshhosts.BackupState](),
+	wiregen.StringEnum[sshhosts.VerificationState](),
+	wiregen.StringEnum[sshhosts.MappingState](),
+	wiregen.StringEnum[sshhosts.VerificationReason](),
 }
 
 var enumTSNames = map[string]string{
 	"Kind":   "ForgeKind", // forges.Kind → ForgeKind in TS
 	"Origin": "MCPOrigin", // a bare Origin reads ambiguously beside SteerOrigin
 	"Anchor": "RuleAnchor",
+	// sshhosts' bare names read ambiguously in TS's one namespace.
+	"ProblemCode": "SSHProblemCode", "ScanState": "SSHScanState", "CheckCode": "SSHCheckCode", "Reason": "SSHRefusalCode", "KeyStatus": "SSHKeyStatus",
+	"BackupState":       "SSHBackupState",
+	"VerificationState": "SSHVerificationState", "MappingState": "SSHMappingState", "VerificationReason": "SSHVerificationReason",
 }
 
-// typeTSNames prefixes the rule package's types, whose bare names read ambiguously in TypeScript's one namespace.
+// typeTSNames prefixes the rule and sshhosts packages' types, whose bare names read ambiguously in TypeScript's one
+// namespace.
 var typeTSNames = map[string]string{
 	"Spec": "RuleSpec", "Trigger": "RuleTrigger", "Cond": "RuleCond", "Leaf": "RuleLeaf", "Status": "RuleStatus",
 	"Mark": "RuleMark", "QueuedEvent": "RuleQueuedEvent", "DayCount": "RuleDayCount", "Catalog": "RuleCatalog",
 	"Words": "RuleWords", "Bounds": "RuleBounds", "Param": "RuleParam", "KindEntry": "RuleKindEntry",
 	"LeafEntry": "RuleLeafEntry", "OpEntry": "RuleOpEntry", "LimitBounds": "RuleLimitBounds",
+	"View": "SSHView", "Key": "SSHKey", "Host": "SSHHost", "Problem": "SSHProblem", "Scan": "SSHScan",
+	"HostKey": "SSHHostKey", "CheckResult": "SSHCheck", "HostInput": "SSHHostInput", "Refusal": "SSHRefusal",
+	"FieldError": "SSHFieldError", "Save": "SSHSave", "Verification": "SSHVerification", "Backup": "SSHBackup",
 }
 
 // pathNameOverrides pins the snake_case path for a name whose acronym cluster

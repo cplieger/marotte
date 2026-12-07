@@ -336,7 +336,7 @@ interface EventRuleDraft {
 interface EventFormOptions {
   /** The rule being edited; absent for a new one. */
   rule?: LaunchRuleView;
-  /** The Sources tab's connections. */
+  /** The connections Settings → Integrations lists. */
   forges: readonly ConfiguredForge[];
   declared: Readonly<Record<string, string>> | undefined;
   autoApprove: boolean;
@@ -346,22 +346,22 @@ interface EventFormOptions {
   onSave: (draft: EventRuleDraft, defaults: RunDefaults) => Promise<string | null>;
   onClose: () => void;
   onOpenPermissions: () => void;
-  onOpenSources: () => void;
+  onOpenIntegrations: () => void;
 }
 
 function connLabel(f: ConfiguredForge): string {
   return `${f.host} · ${f.username ?? f.account}`;
 }
 
-/** Why a connection the Sources tab lists cannot back a rule, as a sentence. */
+/** Why a listed connection cannot back a rule, as a sentence. */
 function lapsedText(f: ConfiguredForge): string {
   return f.status === "reconnect"
-    ? `${connLabel(f)} needs a new sign-in. Reconnect it in Sources.`
-    : `${connLabel(f)} cannot read the forge now. Sources says why.`;
+    ? `${connLabel(f)} needs a new sign-in. Reconnect it in Settings → Integrations.`
+    : `${connLabel(f)} cannot read the forge now. Settings → Integrations says why.`;
 }
 
 function lapsedNote(f: ConfiguredForge): string {
-  return f.status === "reconnect" ? "sign in again in Sources" : "see Sources";
+  return f.status === "reconnect" ? "sign in again in Integrations" : "see Integrations";
 }
 
 function trustText(kind: EventKind): string {
@@ -416,10 +416,10 @@ function numberField(
   }) as HTMLInputElement;
 }
 
-/** The lapsed connections' sentences and the way to Sources, or null when none is lapsed. */
+/** The lapsed connections' sentences and the way to Integrations, or null when none is lapsed. */
 function lapsedBlock(
   lapsed: readonly ConfiguredForge[],
-  onOpenSources: () => void,
+  onOpenIntegrations: () => void,
 ): HTMLElement | null {
   if (lapsed.length === 0) {
     return null;
@@ -428,19 +428,19 @@ function lapsedBlock(
     "div",
     { className: "rw-lapsed" },
     ...lapsed.map((f) => el("div", { className: "sched-hint" }, lapsedText(f))),
-    sourcesButton(onOpenSources),
+    integrationsButton(onOpenIntegrations),
   );
 }
 
-function sourcesButton(onOpenSources: () => void): HTMLButtonElement {
+function integrationsButton(onOpenIntegrations: () => void): HTMLButtonElement {
   const b = el(
     "button",
-    { type: "button", className: "btn-small rw-open-sources" },
-    "Open Sources",
+    { type: "button", className: "btn-small rw-open-integrations" },
+    "Open Integrations",
   ) as HTMLButtonElement;
   b.addEventListener("click", (e: MouseEvent) => {
     e.stopPropagation();
-    onOpenSources();
+    onOpenIntegrations();
   });
   return b;
 }
@@ -456,12 +456,16 @@ export function buildEventForm(opts: EventFormOptions): HTMLElement {
     return el(
       "div",
       { className: "sched-picker rw-form" },
-      lapsedBlock(lapsed, opts.onOpenSources) ??
+      lapsedBlock(lapsed, opts.onOpenIntegrations) ??
         el(
           "div",
           { className: "rw-lapsed" },
-          el("div", { className: "sched-hint" }, "Connect a forge in Sources first"),
-          sourcesButton(opts.onOpenSources),
+          el(
+            "div",
+            { className: "sched-hint" },
+            "Connect a forge in Settings → Integrations first",
+          ),
+          integrationsButton(opts.onOpenIntegrations),
         ),
       el("div", { className: "sched-actions" }, cancel),
     );
@@ -729,7 +733,7 @@ export function buildEventForm(opts: EventFormOptions): HTMLElement {
       el("span", { className: "sched-label" }, "Connection"),
       connSel,
     ),
-    lapsedBlock(lapsed, opts.onOpenSources),
+    lapsedBlock(lapsed, opts.onOpenIntegrations),
     el(
       "div",
       { className: "sched-row" },

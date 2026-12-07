@@ -536,7 +536,7 @@ describe("merge method dialog across a sign-in", () => {
 
     showRows([forgeRow({ status: "refused", error: { message: "no access" } })]);
     expect(status().textContent).toBe(
-      "This forge account can no longer be used. Check it in Sources.",
+      "This forge account can no longer be used. Check it in Settings → Integrations.",
     );
     expect(values()).toEqual([]);
     expect(confirmBtn().disabled).toBe(true);
@@ -558,7 +558,7 @@ describe("merge method dialog across a sign-in", () => {
     answerA();
     await vi.waitFor(() => {
       expect(status().textContent).toBe(
-        "This forge account can no longer be used. Check it in Sources.",
+        "This forge account can no longer be used. Check it in Settings → Integrations.",
       );
     });
     expect(values()).toEqual([]);

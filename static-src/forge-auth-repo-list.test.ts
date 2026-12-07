@@ -456,10 +456,10 @@ describe("forge-auth: the repository list", () => {
     try {
       // The app's own scroller and panel; a real pointer press, so the pressed button takes focus.
       document.body.innerHTML = `
-        <div id="git-view"><div data-git-panel="sources" class="git-panel">
-          <div id="git-sources-mount"><div id="forges-panel"></div></div>
+        <div id="settings-view"><div data-settings-panel="integrations" class="settings-panel">
+          <div id="integrations-forges-mount" class="integrations-forges-mount"><div id="forges-panel"></div></div>
         </div></div>`;
-      const scroller = document.getElementById("git-view")!;
+      const scroller = document.getElementById("settings-view")!;
       scroller.style.cssText = "position: relative; height: 300px";
       const many = Array.from({ length: 40 }, (_, i) => repo(`r${String(i).padStart(2, "0")}`));
       const details = await showList({ repos: many });

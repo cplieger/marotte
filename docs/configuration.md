@@ -67,7 +67,7 @@ environment:
   MAROTTE_BROWSE_ROOTS: "/tmp:/data"
 ```
 
-Mount each folder with `volumes:` first. Credential and internal files under `/config` stay hidden whatever you add. That covers SSH keys, cloud tokens, forge credentials, the chat store and the MCP configuration.
+Mount each folder with `volumes:` first. `/proc`, `/sys` and `/dev`, and any path under them or leading to them through a symlink, are refused, because they would show every process's open files and environment. Credential and internal files under `/config` stay hidden whatever you add. That covers SSH keys, cloud tokens, forge credentials, the chat store and the MCP configuration, and `~/.ssh` stays hidden even when it is moved or renamed under a folder you add.
 
 ## Folders the agent can use beyond `/workspace`
 
@@ -203,7 +203,7 @@ marotte drops credential-looking names from the kiro-cli process and logs which 
 
 An MCP server's settings can name a variable as `${NAME}`, which kiro-cli fills from the screened copy. A dropped name, or one that is not set, reaches the server as literal text. [MCP servers](features.md#mcp-servers) describes how the server's row names each such reference.
 
-Keep credentials out of the container environment anyway. Forge credentials belong in the git panel's Sources tab, which keeps them in marotte's own store. If a variable only looks like a credential, name it:
+Keep credentials out of the container environment anyway. Forge credentials belong under **Forge accounts** on the **Integrations** tab in **Settings**, which keeps them in marotte's own store. If a variable only looks like a credential, name it:
 
 ```yaml
 environment:
@@ -280,6 +280,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 | `/config/chats/` | Chat history, one folder per chat |
 | `/config/signin.json` | marotte's Kiro sign-in, readable only by the container's user |
 | `/config/home/` | The container's home folder: SSH keys, git settings, build caches, and the separate sign-in of a `kiro-cli` you run in the terminal |
+| `/config/home/.ssh/` | SSH keys and client files. `marotte-keys/` holds the keys made in **SSH hosts** on the **Integrations** tab in **Settings**, one folder per key, and the keys you made yourself sit beside it. `config` is yours, and marotte only adds `Include config.d/*.conf` at its top when the file's first option is not already that line. `config.d/marotte.conf` is marotte's, rewritten whole on each change. marotte only appends to `known_hosts`. `.marotte/` is marotte's private folder: staging for its changes and the copies of `config` it kept |
 | `/config/home/.kiro/` | kiro-cli's sessions, settings, steering, agents and logs |
 | `/config/runs/` | marotte's own log of each workflow run's step turns, removed with the run |
 | `/config/run-ends.json` | When each finished workflow run ended, on the clock **Days kept** counts from |

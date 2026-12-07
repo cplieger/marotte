@@ -662,13 +662,17 @@ export function blockElement(turnID: string, seq: number): HTMLElement | undefin
 }
 
 /**
- * Ids of renders still carrying live text: an unsealed bubble or an undrained caret (`.streaming` is the caret
- * test). Detached renders report too.
+ * Ids of renders still carrying live text: an unsealed bubble, an undrained caret or an unsettled reasoning trace
+ * (`.streaming` is the test). Detached renders report too.
  */
 export function liveRenderIDs(): string[] {
   const out: string[] = [];
   for (const [id, st] of renders) {
-    if (st.liveBubble !== null || st.bubbles.some((b) => b.root.classList.contains("streaming"))) {
+    if (
+      st.liveBubble !== null ||
+      st.bubbles.some((b) => b.root.classList.contains("streaming")) ||
+      st.reasonings.some((r) => r.root.classList.contains("streaming"))
+    ) {
       out.push(id);
     }
   }
@@ -1292,6 +1296,7 @@ function resolveRunCardFate(st: TurnRender, runID: string, card: RunCardView): v
     // Nothing mounted inside, so release the run's state, or `runCardFor` hands out a detached node.
     st.runs.delete(runID);
     releaseRunCard(st, runID, card);
+    releaseMarkdownIn(card.root);
     card.root.remove();
     return;
   }
@@ -2393,6 +2398,7 @@ function dropOpenSurface(st: TurnRender, tail: OpenTail): void {
         st.openReasoning.delete(container);
       }
     }
+    releaseMarkdownIn(tail.view.root);
     tail.view.root.remove();
     return;
   }
@@ -2409,6 +2415,7 @@ function dropOpenSurface(st: TurnRender, tail: OpenTail): void {
     clearLiveAnchor(bubble.root);
     st.topLiveEl = null;
   }
+  releaseMarkdownIn(row);
   row.remove();
 }
 

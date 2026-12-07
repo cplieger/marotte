@@ -765,6 +765,14 @@ describe("the lane's OPEN entry is what streams, at the tail of its view", () =>
     expect(shape(r.body)).toEqual([]);
   });
 
+  it("releases the dropped open surface's render", () => {
+    const before = liveRenderCount();
+    const r = renderLive([], [openText("t", "open-1", "lead\n\n```\ncode\n```\n\ntail")]);
+    expect(liveRenderCount() - before).toBe(1);
+    updateAssistantBody(r.body, turnOf(r.turnID, [], { open: [] }), CHAT_ID, true);
+    expect(liveRenderCount() - before).toBe(0);
+  });
+
   it("ignores an open entry of another LANE", () => {
     const r = renderLive([text("t", 1, "root")], [openText("t", "open-A", "delegate", "sub-A")]);
     const rows = r.body.querySelectorAll(".msg-row");

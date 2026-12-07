@@ -2,6 +2,7 @@ package filebrowse
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cplieger/go/filesafe"
@@ -55,7 +56,8 @@ var sensitiveEntries = []sensitivePath{
 // disagree about what is off limits. The zero value is the list rooted at
 // defaultConfigDir.
 type Sensitive struct {
-	list []sensitivePath
+	list    []sensitivePath
+	objects []dirID
 }
 
 // NewSensitive builds the deny list under configDir. When configDir is a
@@ -87,6 +89,37 @@ func rootedAt(root string) []sensitivePath {
 		out = append(out, sensitivePath{Path: p, IsDir: e.IsDir, Family: e.Family})
 	}
 	return out
+}
+
+// WithProtectedDirs returns s with each dir blocked as a directory under its clean and its
+// symlink-resolved spelling, and by the object it names now, so the directory stays blocked after a
+// move. s is unchanged.
+func (s Sensitive) WithProtectedDirs(dirs ...string) Sensitive {
+	list := slices.Clone(s.entries())
+	objects := slices.Clone(s.objects)
+	for _, d := range dirs {
+		clean := filepath.Clean(d)
+		list = append(list, sensitivePath{Path: clean + "/", IsDir: true})
+		if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
+			list = append(list, sensitivePath{Path: resolved + "/", IsDir: true})
+		}
+		objects = withObject(objects, clean)
+	}
+	return Sensitive{list: list, objects: objects}
+}
+
+// WithProtectedFiles returns s with each file blocked by exact match under its clean and its
+// symlink-resolved spelling. s is unchanged.
+func (s Sensitive) WithProtectedFiles(files ...string) Sensitive {
+	list := slices.Clone(s.entries())
+	for _, f := range files {
+		clean := filepath.Clean(f)
+		list = append(list, sensitivePath{Path: clean})
+		if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
+			list = append(list, sensitivePath{Path: resolved})
+		}
+	}
+	return Sensitive{list: list, objects: slices.Clone(s.objects)}
 }
 
 func (s Sensitive) entries() []sensitivePath {

@@ -1,15 +1,15 @@
 // Git view orchestrator: a tabbed dashboard across every cloned repo (Changes, Pull requests, Sources). Each tab module
-// owns its fetch, render and wiring; this wires the tab nav and the initial loads.
+// owns its fetch, render and wiring; this wires the tab nav, the Sources tab's link and the initial loads.
 
 import { initGitTabs, onGitTabChange, getGitTab, readGitTab, type GitTab } from "./git-tabs.js";
 import { initChangesTab, refreshChanges, changesFind } from "./git-changes-tab.js";
 import { initPRsTab, prsFind } from "./git-prs-tab.js";
 import { refreshPRs } from "./actions/git-prs.js";
-import { initSourcesTab, refreshSources } from "./git-sources-tab.js";
 import { initGitBadge, refreshGitBadge as refreshBadgeImpl } from "./git-badge.js";
 import { refreshGitStatus } from "./git-status-store.js";
 import { registerFind } from "./find-registry.js";
-import { getActiveTabRoute } from "./tabs.js";
+import { getActiveTabRoute, openSettingsView } from "./tabs.js";
+import { maybeEl } from "./dom.js";
 import type { PageFind } from "./find-registry.js";
 import type { SearchPopup } from "./search-popup.js";
 
@@ -49,7 +49,7 @@ export function initGitPanel(): void {
     initGitTabs();
     initChangesTab();
     initPRsTab();
-    initSourcesTab();
+    initSourcesLink();
     initGitBadge();
     // Through the leaf registry: importing find-dispatch would drag find-in-chat and scroll.ts's self-initialising
     // singleton into the git view.
@@ -87,9 +87,21 @@ function refreshGitTab(tab: GitTab): void {
       void refreshPRs.dispatch();
       break;
     case "sources":
-      void refreshSources();
       break;
   }
+}
+
+/** The Sources tab's one line: a plain click opens Settings → Integrations in the app, and a modified or middle click
+ *  is left to the browser's own handling of the href. */
+function initSourcesLink(): void {
+  const link = maybeEl<HTMLAnchorElement>("git-sources-link");
+  link?.addEventListener("click", (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    e.preventDefault();
+    void openSettingsView("integrations");
+  });
 }
 
 /**

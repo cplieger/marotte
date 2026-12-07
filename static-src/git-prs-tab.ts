@@ -732,7 +732,8 @@ function renderConnectionState(s: ConnectionState): HTMLElement {
   return box;
 }
 
-const RECONNECT_WORDS = "this account needs a new sign-in. Reconnect it in Sources.";
+const RECONNECT_WORDS =
+  "this account needs a new sign-in. Reconnect it in Settings → Integrations.";
 
 function lapsedText(f: ConfiguredForge, lapsed: Lapsed): string {
   const reason = (f.error?.message ?? "").replace(/\.$/, "");
@@ -740,7 +741,7 @@ function lapsedText(f: ConfiguredForge, lapsed: Lapsed): string {
     case "reconnect":
       return `Could not list pull requests on ${f.host}. ${capitalise(RECONNECT_WORDS)}`;
     case "refused":
-      return `Could not list pull requests on ${f.host}: ${reason}. Check it in Sources once it is fixed on the forge.`;
+      return `Could not list pull requests on ${f.host}: ${reason}. Check it in Settings → Integrations once it is fixed on the forge.`;
     case "unusable":
       return `Could not list pull requests on ${f.host}: marotte cannot use its forge store right now (${reason}).`;
   }
@@ -760,7 +761,7 @@ function inventoryErrorText(e: InventoryEntry): string {
     case "rate_limited":
       return `the forge is rate limiting this account. ${waitWords(e)}`;
     case "unauthorized":
-      return "the forge refused the credential. Check the account in Sources.";
+      return "the forge refused the credential. Check the account in Settings → Integrations.";
     case "forbidden":
     case "not_found":
       return "the forge refused the list for this account.";
@@ -824,7 +825,7 @@ function paintInner(): void {
     root.innerHTML = renderEmptyState({
       icon: ICON_PR_EMPTY,
       title: "No connected forges",
-      hint: "Open the <strong>Sources</strong> tab to add a forge account.",
+      hint: "Add a forge account in <strong>Settings → Integrations</strong>.",
     });
     return;
   }
@@ -1090,7 +1091,7 @@ function renderElsewhere(): HTMLElement {
       el(
         "p",
         { className: "section-hint" },
-        "Pull requests you opened in repositories outside your owners. They open on their forge. Add an owner in Sources to act on its pull requests here.",
+        "Pull requests you opened in repositories outside your owners. They open on their forge. Add an owner in Settings → Integrations to act on its pull requests here.",
       ),
       el("ul", { className: "git-pr-list" }),
     ),
@@ -1976,7 +1977,7 @@ export async function openNewPRForRepo(repoName: string, sourceBranch: string): 
           { className: "git-multirepo-error" },
           "No connected forge knows about ",
           el("strong", null, repoName),
-          ". Connect one in Sources.",
+          ". Connect one in Settings → Integrations.",
         ),
       );
     }

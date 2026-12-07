@@ -735,7 +735,7 @@ func underNodeModules(l loc, isDir bool) bool {
 // nameVisitor's depth rank and the contents reply's shallowest-first order rest on it. It closes
 // every root.
 func (w *searchWalk) walkDirs(roots []*walkDir) {
-	c := &dirCursor{}
+	c := &dirCursor{protects: w.sensitive}
 	defer func() {
 		c.close()
 		for _, r := range roots {
@@ -777,9 +777,9 @@ func (w *searchWalk) drain(c *dirCursor, queue []queuedDir) {
 }
 
 // enter has the cursor open q's directory. One that vanished, became a symlink or a non-directory,
-// or whose inode changed between two of the cursor's opens, is skipped, the refusal being the
-// guarantee; any other failure lost its subtree and is reported once, the directories queued below
-// it skipping silently.
+// whose inode changed between two of the cursor's opens, or that is a protected directory, is
+// skipped, the refusal being the guarantee; any other failure lost its subtree and is reported
+// once, the directories queued below it skipping silently.
 func (w *searchWalk) enter(c *dirCursor, q queuedDir) (*walkDir, bool) {
 	d := q.dir()
 	if d.parent == nil {
@@ -789,7 +789,8 @@ func (w *searchWalk) enter(c *dirCursor, q queuedDir) (*walkDir, bool) {
 	switch {
 	case err == nil:
 		return d, true
-	case errors.Is(err, fs.ErrNotExist), isSwapRefusal(err), errors.Is(err, errDirReplaced), errors.Is(err, errAncestorLost):
+	case errors.Is(err, fs.ErrNotExist), isSwapRefusal(err), errors.Is(err, errDirReplaced), errors.Is(err, errAncestorLost),
+		errors.Is(err, errProtectedObject):
 	default:
 		w.truncated = true
 		slog.Warn("filebrowse: search opendir failed", "path", logsafe.Field(failed), "error", logsafe.Field(err.Error()))
@@ -870,7 +871,8 @@ func (w *searchWalk) child(d *walkDir, e *walkEntry, queued int) (queuedDir, boo
 // each by name against its parent's handle with O_NOFOLLOW. chain[0] is a root, which the cursor
 // never closes.
 type dirCursor struct {
-	chain []*walkDir
+	chain    []*walkDir
+	protects Sensitive
 }
 
 // errDirReplaced is a directory whose inode changed between two of the cursor's opens.
@@ -899,7 +901,7 @@ func (c *dirCursor) open(d *walkDir) (failed string, err error) {
 		if next.lost {
 			return next.abs, errAncestorLost
 		}
-		if openErr := reopen(c.chain[len(c.chain)-1].f, next); openErr != nil {
+		if openErr := reopen(c.chain[len(c.chain)-1].f, next, c.protects); openErr != nil {
 			next.lost = true
 			return next.abs, openErr
 		}
@@ -911,7 +913,7 @@ func (c *dirCursor) open(d *walkDir) (failed string, err error) {
 // reopen opens d by name against its parent's handle and, from the second open on, refuses a
 // directory whose inode differs from the first open's: the cursor lets go of a directory between
 // its listing and its children's visit, and their names were read from the first one.
-func reopen(parent *os.File, d *walkDir) error {
+func reopen(parent *os.File, d *walkDir, protects Sensitive) error {
 	f, err := openChild(parent, d.name, d.abs, pinnedDirFlags)
 	if err != nil {
 		return err
@@ -921,6 +923,9 @@ func reopen(parent *os.File, d *walkDir) error {
 	case idErr != nil:
 		_ = f.Close()
 		return idErr
+	case !d.opened && protects.protectsObject(id):
+		_ = f.Close()
+		return fmt.Errorf("%w: %s", errProtectedObject, d.abs)
 	case !d.opened:
 		d.id, d.opened = id, true
 	case id != d.id:

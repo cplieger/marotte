@@ -26,7 +26,7 @@ import { getCachedModels } from "./model-list.js";
 import type { LaunchRuleView } from "./launch-rule-types.js";
 import { loadSettings, refreshSettings } from "./persist.js";
 import type { EffectiveSettings } from "./persist.js";
-import { openGitView, openSettingsView } from "./tabs.js";
+import { openSettingsView } from "./tabs.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_RUN_WHEN_UI } from "./icons.js";
 import type { Recipe } from "./types.js";
@@ -448,9 +448,9 @@ function rulesPopup(btn: HTMLButtonElement, source: string): () => void {
     close();
     void openSettingsView("permissions");
   };
-  const openSources = (): void => {
+  const openIntegrations = (): void => {
     close();
-    void openGitView("sources");
+    void openSettingsView("integrations");
   };
   const saved = async (v: LaunchRuleView): Promise<void> => {
     close();
@@ -509,7 +509,7 @@ function rulesPopup(btn: HTMLButtonElement, source: string): () => void {
         return;
       }
       if (d === null) {
-        view(el("div", { className: "sched-hint" }, "Could not read the connections in Sources."));
+        view(el("div", { className: "sched-hint" }, "Could not read the forge connections."));
         return;
       }
       view(
@@ -520,7 +520,7 @@ function rulesPopup(btn: HTMLButtonElement, source: string): () => void {
           autoApprove,
           picks: picksFor(v),
           onOpenPermissions: openPermissions,
-          onOpenSources: openSources,
+          onOpenIntegrations: openIntegrations,
           onClose: close,
           onSave: async (draft, defaults) => {
             const body: LaunchRuleBody = {

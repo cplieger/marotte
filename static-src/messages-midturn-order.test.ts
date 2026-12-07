@@ -363,8 +363,9 @@ describe("an entry arriving mid-stream does not cut the stream", () => {
     });
     const trace = viewRoot().querySelector<HTMLElement>(".turn-body > .reasoning-block");
     expect(trace).not.toBeNull();
+    // Until the trace settles, the markdown stream holds back a last character that could still open a marker.
     await vi.waitFor(() => {
-      expect(trace?.textContent).toContain("arrapi agent on Agent Mail, register");
+      expect(trace?.textContent).toContain("arrapi agent on Agent Mail, registe");
     });
 
     store.sealEntry(chat, TURN, "say-1", "", 2, 3, 2);
@@ -386,6 +387,8 @@ describe("an entry arriving mid-stream does not cut the stream", () => {
     });
     expect(viewRoot().querySelectorAll(".turn-body > .reasoning-block").length).toBe(1);
     expect(reasoningTexts()[0]).toContain("arrapi agent on Agent Mail, register");
+    // The closed turn settles the trace it kept live.
+    expect(streamingRows()).toEqual([]);
   });
 
   it("keeps one reply bubble around a step message, with the caret on it, live and on reload", async () => {

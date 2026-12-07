@@ -580,3 +580,17 @@ func mustProcessEnv(t *testing.T, e *Engine) []string {
 	}
 	return env
 }
+
+// ssh resolves the uid's home through nss_wrapper, so the three variables ensure_identity exports reach kiro-cli and
+// every ssh it runs.
+func TestScreenBridgeEnv_KeepsTheIdentityMapping(t *testing.T) {
+	inherited := []string{
+		"LD_PRELOAD=/opt/marotte/libnss_wrapper.so",
+		"NSS_WRAPPER_PASSWD=/data/home/.cache/marotte/nss/passwd",
+		"NSS_WRAPPER_GROUP=/data/home/.cache/marotte/nss/group",
+	}
+	env, dropped := screenBridgeEnv(inherited, nil, nil)
+	if !slices.Equal(env, inherited) || len(dropped) != 0 {
+		t.Errorf("screenBridgeEnv = %q dropped %q, want %q kept", env, dropped, inherited)
+	}
+}

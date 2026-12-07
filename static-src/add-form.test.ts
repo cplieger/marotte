@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { fill } from "./__test-helpers__/add-forms.js";
+import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { buildAddForm, wireAddForm } from "./add-form.js";
+import { WALKERS } from "./audit/walkers.js";
 
 function row(
   opts: {
@@ -174,5 +176,32 @@ describe("setError", () => {
     const retry = document.createElement("button");
     ctl.setError(["Saved, but not reloaded. ", retry]);
     expect(error.lastChild).toBe(retry);
+  });
+});
+
+describe("add form under the app stylesheet", () => {
+  afterEach(() => {
+    document.head.querySelectorAll("style").forEach((s) => {
+      s.remove();
+    });
+    delete document.documentElement.dataset["theme"];
+    document.body.removeAttribute("style");
+  });
+
+  it.each(["dark", "light"] as const)("keeps the (optional) mark legible, %s", (theme) => {
+    document.documentElement.dataset["theme"] = theme;
+    // The test page's body paints nothing; the app's body paints --c-bg-primary.
+    document.body.style.background = "var(--c-bg-primary)";
+    mountAppCSS();
+    row();
+    const contrast = WALKERS["contrast"] as unknown as (o: object) => {
+      findings: { sel: string }[];
+      dimmed: { sel: string }[];
+      passes: { sel: string }[];
+    };
+    const out = contrast({});
+    const judged = [...out.findings, ...out.dimmed, ...out.passes].map((f) => f.sel);
+    expect(judged).toContain("span.rf-optional");
+    expect(out.findings.filter((f) => f.sel.includes("rf-optional"))).toEqual([]);
   });
 });

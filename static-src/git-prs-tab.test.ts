@@ -662,7 +662,7 @@ describe("an inventory that is not whole", () => {
     const lapsed = { ...gitlabForge, status: "reconnect" as const };
     await shown([githubForge, lapsed], entry(githubForge, "1", [pr(7)]));
     expect(mount().querySelector(".git-multirepo-error")?.textContent).toBe(
-      "Could not list pull requests on gitlab.com. This account needs a new sign-in. Reconnect it in Sources.",
+      "Could not list pull requests on gitlab.com. This account needs a new sign-in. Reconnect it in Settings → Integrations.",
     );
     expect(mount().querySelectorAll(".git-pr-row")).toHaveLength(1);
   });
@@ -671,7 +671,7 @@ describe("an inventory that is not whole", () => {
     const lapsed = { ...gitlabForge, status: "reconnect" as const };
     await shown([lapsed]);
     expect(mount().querySelector(".git-multirepo-error")?.textContent).toBe(
-      "Could not list pull requests on gitlab.com. This account needs a new sign-in. Reconnect it in Sources.",
+      "Could not list pull requests on gitlab.com. This account needs a new sign-in. Reconnect it in Settings → Integrations.",
     );
   });
 
@@ -771,7 +771,7 @@ describe("PRs tab over the store's rows", () => {
     );
   }
 
-  const RECONNECT = "This account needs a new sign-in. Reconnect it in Sources.";
+  const RECONNECT = "This account needs a new sign-in. Reconnect it in Settings → Integrations.";
   const refusedReason = "the forge refused this account at its last check";
 
   it("names a refused and a reconnect account, each in its own words", async () => {
@@ -782,18 +782,19 @@ describe("PRs tab over the store's rows", () => {
 
     expect(boxes()).toEqual([
       `Could not list pull requests on gitea.example. ${RECONNECT}`,
-      `Could not list pull requests on gitlab.com: ${refusedReason}. Check it in Sources once it is fixed on the forge.`,
+      `Could not list pull requests on gitlab.com: ${refusedReason}. Check it in Settings → Integrations once it is fixed on the forge.`,
     ]);
   });
 
   it("names an account that appears refused after the tab listed none", async () => {
     await shown([]);
     expect(mount().textContent).toContain("No connected forges");
+    expect(mount().textContent).toContain("Add a forge account in Settings → Integrations.");
 
     applyRows([{ ...gitlabForge, status: "refused", error: { message: refusedReason } }]);
 
     expect(boxes()).toEqual([
-      `Could not list pull requests on gitlab.com: ${refusedReason}. Check it in Sources once it is fixed on the forge.`,
+      `Could not list pull requests on gitlab.com: ${refusedReason}. Check it in Settings → Integrations once it is fixed on the forge.`,
     ]);
     expect(mount().textContent).not.toContain("No connected forges");
   });
@@ -806,7 +807,7 @@ describe("PRs tab over the store's rows", () => {
 
     applyRows([githubForge, { ...giteaForge, status: "refused", error: { message } }]);
     expect(boxes()).toEqual([
-      `Could not list pull requests on gitea.example: ${message}. Check it in Sources once it is fixed on the forge.`,
+      `Could not list pull requests on gitea.example: ${message}. Check it in Settings → Integrations once it is fixed on the forge.`,
     ]);
 
     applyRows([
@@ -814,7 +815,7 @@ describe("PRs tab over the store's rows", () => {
       { ...giteaForge, status: "refused", error: { message: "IP not allowed" } },
     ]);
     expect(boxes()).toEqual([
-      "Could not list pull requests on gitea.example: IP not allowed. Check it in Sources once it is fixed on the forge.",
+      "Could not list pull requests on gitea.example: IP not allowed. Check it in Settings → Integrations once it is fixed on the forge.",
     ]);
   });
 

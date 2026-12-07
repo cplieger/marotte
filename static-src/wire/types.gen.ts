@@ -132,6 +132,24 @@ export type RunWaitAfter = "running" | "starting" | "next" | "turns" | "held" | 
 
 export type RunWant = "either" | "prompt";
 
+export type SSHBackupState = "verified" | "pending" | "differs" | "unrecorded";
+
+export type SSHCheckCode = "ok" | "auth_refused" | "host_key_unknown" | "host_key_changed" | "unreachable" | "failed";
+
+export type SSHKeyStatus = "usable" | "missing" | "mismatched" | "unreadable";
+
+export type SSHMappingState = "verified" | "overridden" | "unverified";
+
+export type SSHProblemCode = "config_unreadable" | "managed_block_skipped" | "recovery_needed" | "key_storage_unsupported" | "displaced_full" | "config_backup";
+
+export type SSHRefusalCode = "alias_taken" | "hand_written" | "unknown_alias" | "jump_in_use" | "host_moved" | "remove_unverified" | "key_exists" | "key_storage_unsupported" | "key_write_failed" | "key_write_uncertain" | "key_unusable" | "config_unreadable" | "overridden" | "config_unsupported" | "config_too_large" | "config_changed" | "config_conflict" | "include_missing" | "config_write_failed" | "ssh_unavailable" | "resolve_failed" | "key_moved" | "state_moved" | "target_moved" | "not_pinned" | "config_mismatch" | "ssh_dir_moved" | "config_changed_during_check" | "lookup_incomplete";
+
+export type SSHScanState = "new" | "pinned" | "changed" | "revoked" | "unreachable";
+
+export type SSHVerificationReason = "interference" | "unreadable" | "unevaluated";
+
+export type SSHVerificationState = "verified" | "unverified";
+
 export type SafetyStatus = "idle" | "formalizing" | "evaluating" | "blocked" | "error";
 
 export type SegmentKind = "content" | "reasoning" | "tool_title" | "tool_diff" | "tool_denial" | "tool_input" | "tool_output" | "steer" | "prompt" | "plan" | "attachment" | "turn_failure" | "wake";
@@ -843,7 +861,7 @@ export interface ConfigTemplateResponse {
 }
 
 /**
- * ConfiguredForge is one connection as Sources lists it. Error is present
+ * ConfiguredForge is one connection as Settings → Integrations lists it. Error is present
  * exactly when Status is not connected.
  */
 export interface ConfiguredForge {
@@ -4612,6 +4630,197 @@ export interface RunsHealthResponse {
   summary: string;
   lines: string[];
   runs: RunHealthRow[];
+}
+
+/**
+ * Backup is one displaced copy of config. Size and Origin are its manifest row's, zero for a slot with no row;
+ * Observed is the slot's size now.
+ */
+export interface SSHBackup {
+  path: string;
+  origin: string;
+  state: SSHBackupState;
+  size: number;
+  observed: number;
+}
+
+/** CheckResult is the result of a test login; Detail is ssh's last stderr line. */
+export interface SSHCheck {
+  code: SSHCheckCode;
+  detail: string;
+}
+
+/** FieldError is one field a refusal names, with the sentence saying why. */
+export interface SSHFieldError {
+  field: string;
+  error: string;
+}
+
+/**
+ * Host is one alias ssh resolves. A managed host has Key set to a key's ref and IdentityFile is that key's path,
+ * with KeyStatus that key's status, and Revision names its stored block; a hand-written one has Key "", no
+ * Revision and IdentityFile as its config line spells it.
+ */
+export interface SSHHost {
+  alias: string;
+  revision?: string;
+  hostname: string;
+  user: string;
+  key: string;
+  key_status?: SSHKeyStatus;
+  identity_file: string;
+  proxy_jump: string;
+  note: string;
+  /**
+   * Mapping is, for a managed host, whether the current tree maps its alias to its row; MappingDetail says why
+   * it does not. Both are empty on a hand-written host, which has no row to compare.
+   */
+  mapping?: SSHMappingState;
+  mapping_detail?: string;
+  port: number;
+  hand_written: boolean;
+}
+
+/**
+ * HostInput is a request to add a managed host, or with Replace to change an existing one; a replacing request
+ * carries the Revision of the row the person edited.
+ */
+export interface SSHHostInput {
+  alias: string;
+  revision?: string;
+  hostname: string;
+  user: string;
+  key: string;
+  proxy_jump: string;
+  note: string;
+  port: number;
+  replace: boolean;
+}
+
+/** HostKey is one host key, by type and SHA256 fingerprint. */
+export interface SSHHostKey {
+  type: string;
+  fingerprint: string;
+}
+
+/**
+ * Key is one key pair in the SSH directory, described by its public half only. Ref is the private half's path
+ * relative to the SSH directory, "marotte-keys/<name>/id" for a managed pair or "<name>" for a legacy flat one;
+ * Location is "managed" or "legacy".
+ */
+export interface SSHKey {
+  name: string;
+  ref: string;
+  location: string;
+  type: string;
+  fingerprint: string;
+  /** PublicKey is the .pub file's line. */
+  public_key: string;
+  status: SSHKeyStatus;
+  used_by: string[];
+}
+
+/** Problem is one part of the SSH directory a View leaves out. */
+export interface SSHProblem {
+  code: SSHProblemCode;
+  subject: string;
+  detail?: string;
+  bytes?: number;
+  count?: number;
+}
+
+/**
+ * Refusal is the body of a coded /api/ssh refusal; each field is set only for the codes its own comment names, and
+ * every path is relative to ~/.ssh.
+ */
+export interface SSHRefusal {
+  /** Scan is the fresh scan behind a state_moved trust. */
+  scan?: SSHScan;
+  error: string;
+  code: SSHRefusalCode;
+  /** Visible is which of a key's names exist after key_write_uncertain: "published", "staging", "both" or "neither". */
+  visible?: string;
+  /** Ref names key_unusable's key. */
+  ref?: string;
+  /** Status is key_unusable's key status. */
+  status?: SSHKeyStatus;
+  /**
+   * File is config_too_large's, remove_unverified's, config_unsupported's, config_unreadable's and
+   * config_changed_during_check's file.
+   */
+  file?: string;
+  /** Revision is host_moved's stored revision, empty when the alias is gone. */
+  revision?: string;
+  /**
+   * Step is the last step an Include write refusal completed, or "published" when config_changed_during_check
+   * stopped a change already published.
+   */
+  step?: string;
+  /** ConflictFile is the version of config an Include write refusal asks the person to compare. */
+  conflict_file?: string;
+  /** Observed is what config held when an Include write stopped. */
+  observed?: string;
+  /** Mapping is the alias's mapping after race_stopped, in the tree the editor left, as on SSHHost. */
+  mapping?: SSHMappingState;
+  /** MappingDetail explains Mapping after race_stopped, as on SSHHost. */
+  mapping_detail?: string;
+  /** Alias is config_unsupported's alias when one host's resolution, not the config tree, is the cause. */
+  alias?: string;
+  /** Directive is config_unsupported's directive. */
+  directive?: string;
+  /** Criterion is config_unsupported's Match criterion. */
+  criterion?: string;
+  /**
+   * Detail is config_unsupported's reason (too_large, unresolved, depth, relative_path or personal_shared) and
+   * lookup_incomplete's.
+   */
+  detail?: string;
+  /** Source is lookup_incomplete's source. */
+  source?: string;
+  /** HostPattern is target_moved's pattern, the host the alias names now. */
+  host_pattern?: string;
+  /** UsedBy names the aliases blocking a host removal (jump_in_use). */
+  used_by?: string[];
+  /** Surviving is every place a version of config an Include write refusal touched now lies. */
+  surviving?: string[];
+  /** Fields are overridden's and config_mismatch's fields. */
+  fields?: SSHFieldError[];
+  /** Line is config_unsupported's line. */
+  line?: number;
+}
+
+/** Save is a host Save's answer: the View after it and whether ssh was seen to use the saved mapping. */
+export interface SSHSave {
+  verification: SSHVerification;
+  view: SSHView;
+}
+
+/** Scan is the host keys one alias presented. HostPattern is the name ssh looks the host up by in known_hosts. */
+export interface SSHScan {
+  state: SSHScanState;
+  host_pattern: string;
+  /** Detail is ssh's last stderr line when no key was read. */
+  detail: string;
+  keys: SSHHostKey[];
+}
+
+/**
+ * Verification is Save step 5's walk of the published tree. File is the file, relative to the SSH directory when
+ * it lies there, whose value won or that could not be read.
+ */
+export interface SSHVerification {
+  state: SSHVerificationState;
+  file?: string;
+  reason?: SSHVerificationReason;
+}
+
+/** View is everything Settings → Integrations → SSH hosts shows. No field carries private key bytes. */
+export interface SSHView {
+  keys: SSHKey[];
+  hosts: SSHHost[];
+  problems: SSHProblem[];
+  /** Backups lists the displaced copies of config under .marotte/displaced, metadata only. */
+  backups: SSHBackup[];
 }
 
 /**
