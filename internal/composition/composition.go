@@ -113,7 +113,9 @@ type App struct {
 	waitSignIn func()
 	// roots is never closed: the claims last until the process exits (heldRoots).
 	roots *heldRoots
-	// sshDir is never closed: its lock is the one-writer claim on ~/.ssh for the process lifetime.
+	// sshHosts is the SSH hosts service, nil when the SSH directory was refused.
+	sshHosts *sshhosts.Service
+	// sshDir's lock is the one-writer claim on ~/.ssh; Shutdown releases it last, after sshHosts.
 	sshDir *sshhosts.Dir
 }
 
@@ -362,6 +364,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("preview signer: %w", err)
 	}
+	// After the last failing step, so a refused Build leaves no service to close.
+	sshOpt, sshSvc := wireSSHHosts(appCtx, sshDir, h, steer)
 
 	srv := server.New(
 		server.WithSteering(steer),
@@ -377,7 +381,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithMCPStatus(h.MCPRegistry()),
 		server.WithMCPRegistry(mcpRegistry),
 		server.WithForges(forgesHTTP),
-		wireSSHHosts(appCtx, sshDir, h, steer),
+		sshOpt,
 		server.WithPreview(preview.New(cfg.WorkDir, sensitive, previewSigner, slog.Default())),
 		server.WithMetrics(obs.Handler()),
 		server.WithTools(tools),
@@ -449,6 +453,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopApp:               stopApp,
 		waitSignIn:            vault.Wait,
 		roots:                 roots,
+		sshHosts:              sshSvc,
 		sshDir:                sshDir,
 	}, nil
 }
@@ -527,8 +532,15 @@ func (a *App) Shutdown() {
 	if a.tools != nil {
 		a.tools.Close()
 	}
+	// After stopToolsSteering: a steering regeneration reads the SSH hosts. Close waits for the running
+	// verification jobs, then the directory's lock goes.
+	if a.sshHosts != nil {
+		_ = a.sshHosts.Close()
+	}
+	if a.sshDir != nil {
+		_ = a.sshDir.Close()
+	}
 	runtime.KeepAlive(a.roots)
-	runtime.KeepAlive(a.sshDir)
 }
 
 // hubStopGrace bounds the runtime teardown App.Shutdown owns: the signal context is already

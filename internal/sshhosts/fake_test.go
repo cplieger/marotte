@@ -13,7 +13,7 @@ import (
 // binary. A call to an unscripted ssh or ssh-keyscan fails the test, so no test reaches a real host.
 type fakeRunner struct {
 	t      *testing.T
-	script map[Bin]func(args []string) (Output, error)
+	script map[clientBin]func(args []string) (Output, error)
 	// allowed are the directories a real ssh-keygen call may name in a path argument.
 	allowed []string
 	mu      sync.Mutex
@@ -24,7 +24,7 @@ type fakeRunner struct {
 }
 
 type fakeCall struct {
-	bin  Bin
+	bin  clientBin
 	args []string
 }
 
@@ -33,7 +33,7 @@ func newFakeRunner(t *testing.T, allowed ...string) *fakeRunner {
 	for _, dir := range allowed {
 		assertUnderTemp(t, dir)
 	}
-	return &fakeRunner{t: t, script: map[Bin]func([]string) (Output, error){}, allowed: allowed}
+	return &fakeRunner{t: t, script: map[clientBin]func([]string) (Output, error){}, allowed: allowed}
 }
 
 func (f *fakeRunner) Run(ctx context.Context, cmd *Cmd) (Output, error) {
@@ -92,7 +92,7 @@ func (f *fakeRunner) evalCalls() [][]string {
 }
 
 // callsOf are the calls of bin other than snapshot evaluations.
-func (f *fakeRunner) callsOf(bin Bin) [][]string {
+func (f *fakeRunner) callsOf(bin clientBin) [][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out [][]string

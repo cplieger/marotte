@@ -20,19 +20,19 @@ import (
 // errSSHUnavailable is an OpenSSH client binary missing from the image's system directories.
 var errSSHUnavailable = errors.New("the OpenSSH client is not installed")
 
-// Bin names one OpenSSH client binary.
-type Bin string
+// clientBin names one OpenSSH client binary.
+type clientBin string
 
 // The binaries a Runner runs.
 const (
-	binSSH     Bin = "ssh"
-	binKeygen  Bin = "ssh-keygen"
-	binKeyscan Bin = "ssh-keyscan"
+	binSSH     clientBin = "ssh"
+	binKeygen  clientBin = "ssh-keygen"
+	binKeyscan clientBin = "ssh-keyscan"
 )
 
 // Cmd is one run of an OpenSSH client binary.
 type Cmd struct {
-	Bin  Bin
+	Bin  clientBin
 	Args []string
 	// Dir is the operation directory the child starts in, reached through its descriptor so a moved ~/.ssh name
 	// cannot redirect it. Nil leaves the child in the server's working directory.

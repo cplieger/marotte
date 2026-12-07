@@ -315,7 +315,7 @@ func (e *configTooLargeError) Error() string {
 	return fmt.Sprintf("%s would be over %d bytes", e.File, maxConfigBytes)
 }
 
-func (e *configTooLargeError) Unwrap() error { return errConfigTooLarge }
+func (*configTooLargeError) Unwrap() error { return errConfigTooLarge }
 
 // renderManaged is marotte.conf for hosts, in the grammar parseManaged reads. It stops at the first block that
 // takes the output past maxConfigBytes, so the buffer never holds more than one block beyond the cap.

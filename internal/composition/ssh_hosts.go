@@ -50,17 +50,18 @@ func sshProtected(home string, dir *sshhosts.Dir, browseRoots []filebrowse.Root)
 	return dirs, []string{filepath.Join(home, ".gitconfig"), filepath.Join(home, ".git-credentials")}
 }
 
-// wireSSHHosts mounts /api/ssh over dir; with no dir the routes stay unmounted.
-func wireSSHHosts(appCtx context.Context, dir *sshhosts.Dir, hub eventHub, steer *steering.Generator) server.Option {
+// wireSSHHosts mounts /api/ssh over dir and returns the service for Shutdown to close; with no dir the routes stay
+// unmounted and the service is nil.
+func wireSSHHosts(appCtx context.Context, dir *sshhosts.Dir, hub eventHub, steer *steering.Generator) (server.Option, *sshhosts.Service) {
 	if dir == nil {
-		return server.WithSSH(nil)
+		return server.WithSSH(nil), nil
 	}
 	svc, err := newSSHHosts(appCtx, dir, hub, steer)
 	if err != nil {
 		slog.Warn("ssh hosts disabled", "error", err)
-		return server.WithSSH(nil)
+		return server.WithSSH(nil), nil
 	}
-	return server.WithSSH(sshhosts.NewHTTPHandler(svc))
+	return server.WithSSH(sshhosts.NewHTTPHandler(svc)), svc
 }
 
 // newSSHHosts is the SSH hosts service on dir, whose aliases steer lists from now on, telling every tab and the

@@ -209,7 +209,7 @@ func (c *crashFS) Unlinkat(dirfd int, name string, flags int) error {
 	return nil
 }
 
-func (c *crashFS) Close(fd int) error { return (osFS{}).Close(fd) }
+func (*crashFS) Close(fd int) error { return (osFS{}).Close(fd) }
 
 // External runs another program's durable change (an editor's synced save) on the real tree now, and replays it
 // in its place in every PowerLoss tree.

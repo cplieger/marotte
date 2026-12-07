@@ -41,7 +41,7 @@ func (p *namePager) ReadDir(n int) ([]os.DirEntry, error) {
 
 func TestBoundCountsEverySlot(t *testing.T) {
 	t.Run("slots past the first page are counted", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		for i := range 300 {
 			mustMkdir(t, displacedPath(dir, "zz"+strconv.Itoa(i)), 0o700)
 		}
@@ -57,7 +57,7 @@ func TestBoundCountsEverySlot(t *testing.T) {
 		}
 	})
 	t.Run("a non-EOF read error refuses", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{".marotte/displaced/config." + txID + ".1": "B1\n"})
 		names := make([]string, 0, 300)
 		for i := range 299 {
@@ -70,14 +70,14 @@ func TestBoundCountsEverySlot(t *testing.T) {
 		}
 	})
 	t.Run("a slot gone between listing and open is not counted", func(t *testing.T) {
-		_, _, p := recoveryFixture(t, PrivSeams{})
+		_, _, p := recoveryFixture(t, privSeams{})
 		got, err := p.slotUsage(&namePager{names: []string{"config." + txID + ".7"}})
 		if err != nil || got != (slotUsage{}) {
 			t.Errorf("usage = %+v, %v; want none", got, err)
 		}
 	})
 	t.Run("a directory or a symlink at a slot name is not counted", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		mustMkdir(t, displacedPath(dir, "config."+txID+".1"), 0o700)
 		writeTree(t, dir, map[string]string{"config": strings.Repeat("c", 100)})
 		if err := os.Symlink("../../config", displacedPath(dir, "config."+txID+".2")); err != nil {
@@ -90,7 +90,7 @@ func TestBoundCountsEverySlot(t *testing.T) {
 		}
 	})
 	t.Run("manifest rows and other names are not counted", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		writeManifestRows(t, dir, []slotRow{rowFor(txID, 9, "gone\n", originInclude)})
 		writeTree(t, dir, map[string]string{
 			".marotte/displaced/copy." + txID + ".1": "partial",
@@ -102,7 +102,7 @@ func TestBoundCountsEverySlot(t *testing.T) {
 		}
 	})
 	t.Run("each pass lists afresh", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{".marotte/displaced/config." + txID + ".1": "B1\n"})
 		for range 2 {
 			if got, err := p.slotUsage(nil); err != nil || got.Count != 1 {

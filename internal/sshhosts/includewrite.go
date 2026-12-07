@@ -84,8 +84,6 @@ type includeWrite struct {
 	kept    []string
 	mode    uint32
 	present bool
-	// exchanged is set once the first exchange returned; from then on config.out can hold an editor's save.
-	exchanged bool
 }
 
 func sha256Hex(b []byte) string {
@@ -299,11 +297,10 @@ func (w *includeWrite) exchange() error {
 			return w.fail(errIncludeMissing, err)
 		}
 		// The exchange may have happened: keep both names.
-		w.exchanged = true
 		w.kept = []string{configName, w.txRel(txConfigNew)}
 		return w.fail(errConfigWriteFailed, err)
 	}
-	w.exchanged, w.step = true, stepExchanged
+	w.step = stepExchanged
 	if err := w.fs.Renameat2(txfd, txConfigNew, txfd, txConfigOut, unix.RENAME_NOREPLACE); err != nil {
 		return w.afterExchange(txConfigNew, err)
 	}

@@ -287,7 +287,7 @@ func TestSnapshotOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.files) != 2 || !s.files[1].Overlay || string(s.files[1].Data) != "Host web1\n  User deploy\n" {
+	if len(s.files) != 2 || s.files[1].Ino != 0 || string(s.files[1].Data) != "Host web1\n  User deploy\n" {
 		t.Fatalf("files = %+v", s.files)
 	}
 }

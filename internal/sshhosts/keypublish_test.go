@@ -35,7 +35,7 @@ func (h *hookFS) Fsync(fd int) error {
 
 func publishFixture(t *testing.T) (dir string, d *Dir, p *privDir, runner *fakeRunner) {
 	t.Helper()
-	dir, d, p = recoveryFixture(t, PrivSeams{})
+	dir, d, p = recoveryFixture(t, privSeams{})
 	return dir, d, p, newFakeRunner(t, dir)
 }
 

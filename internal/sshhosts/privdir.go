@@ -11,8 +11,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ReasonTxDirForeign refuses a ~/.ssh/.marotte that marotte did not make for this directory.
-const ReasonTxDirForeign = "tx_dir_foreign"
+// reasonTxDirForeign refuses a ~/.ssh/.marotte that marotte did not make for this directory.
+const reasonTxDirForeign = "tx_dir_foreign"
 
 // Names inside ~/.ssh/.marotte.
 const (
@@ -32,8 +32,8 @@ func ownerText(uid int) []byte {
 	return fmt.Appendf(nil, "marotte transaction directory, uid %d; files here are recovery copies, see Settings → Integrations\n", uid)
 }
 
-// PrivSeams replaces the kernel calls a test cannot make fail otherwise. Nil fields use unix.Openat2 and statx.
-type PrivSeams struct {
+// privSeams replaces the kernel calls a test cannot make fail otherwise. Nil fields use unix.Openat2 and statx.
+type privSeams struct {
 	Openat2 func(dirfd int, path string, how *unix.OpenHow) (int, error)
 	MountID func(fd int) (uint64, error)
 }
@@ -55,7 +55,7 @@ func statxMountID(fd int) (uint64, error) {
 // privDir is ~/.ssh/.marotte and its subdirectories, each opened once from its parent's descriptor.
 type privDir struct {
 	root, tx, run, displaced, recovered *os.File
-	seams                               PrivSeams
+	seams                               privSeams
 	// mountChecked is false on a kernel without openat2 or a statx mount ID: nothing proves the tree is not
 	// another mount, so recovery removes nothing under it.
 	mountChecked bool
@@ -74,13 +74,13 @@ func (p *privDir) Close() error {
 }
 
 func foreign(detail string) error {
-	return &DirError{Reason: ReasonTxDirForeign, Detail: detail}
+	return &dirError{Reason: reasonTxDirForeign, Detail: detail}
 }
 
 // openPrivate establishes ~/.ssh/.marotte under the locked d and opens its subdirectories. The private tree is
 // reached from d's descriptor with no symlink and no mount crossing, and its mount ID must equal Dir's, so a
 // .marotte bind-mounted from another deployment is refused before any owner read or write touches it.
-func openPrivate(d *Dir, uid int, seams PrivSeams) (*privDir, error) {
+func openPrivate(d *Dir, uid int, seams privSeams) (*privDir, error) {
 	if seams.Openat2 == nil {
 		seams.Openat2 = unix.Openat2
 	}
@@ -95,12 +95,12 @@ func openPrivate(d *Dir, uid int, seams PrivSeams) (*privDir, error) {
 	case errors.Is(err, errNoMountID), errors.Is(err, unix.ENOSYS), errors.Is(err, unix.EINVAL):
 		p.mountChecked = false
 	default:
-		return nil, &DirError{Reason: "statx " + d.Path, Detail: err.Error()}
+		return nil, &dirError{Reason: "statx " + d.Path, Detail: err.Error()}
 	}
 	created := true
 	if err := unix.Mkdirat(dirfd, privDirName, 0o700); err != nil {
 		if !errors.Is(err, unix.EEXIST) {
-			return nil, &DirError{Reason: "mkdir " + privDirName, Detail: err.Error()}
+			return nil, &dirError{Reason: "mkdir " + privDirName, Detail: err.Error()}
 		}
 		created = false
 	}
@@ -150,13 +150,13 @@ func (p *privDir) adopt(dir *os.File, uid int, created bool) error {
 		}
 	}
 	if err := writeExcl(p.root, privOwnerName, want, 0o600); err != nil {
-		return &DirError{Reason: "write " + privDirName + "/" + privOwnerName, Detail: err.Error()}
+		return &dirError{Reason: "write " + privDirName + "/" + privOwnerName, Detail: err.Error()}
 	}
 	if err := p.root.Sync(); err != nil {
-		return &DirError{Reason: "sync " + privDirName, Detail: err.Error()}
+		return &dirError{Reason: "sync " + privDirName, Detail: err.Error()}
 	}
 	if err := dir.Sync(); err != nil {
-		return &DirError{Reason: "sync ~/.ssh", Detail: err.Error()}
+		return &dirError{Reason: "sync ~/.ssh", Detail: err.Error()}
 	}
 	return nil
 }
@@ -183,10 +183,10 @@ func (p *privDir) establishSub(name string, uid int) (*os.File, error) {
 	switch err := unix.Mkdirat(int(p.root.Fd()), name, 0o700); {
 	case err == nil:
 		if serr := p.root.Sync(); serr != nil {
-			return nil, &DirError{Reason: "sync " + privDirName, Detail: serr.Error()}
+			return nil, &dirError{Reason: "sync " + privDirName, Detail: serr.Error()}
 		}
 	case !errors.Is(err, unix.EEXIST):
-		return nil, &DirError{Reason: "mkdir " + privDirName + "/" + name, Detail: err.Error()}
+		return nil, &dirError{Reason: "mkdir " + privDirName + "/" + name, Detail: err.Error()}
 	}
 	return p.openSub(p.root, name, uid)
 }

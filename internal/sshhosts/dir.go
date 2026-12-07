@@ -43,14 +43,14 @@ var remoteFSTypes = map[int64]string{
 	0x47504653: "gpfs",
 }
 
-// DirError is a refused SSH directory: Reason is one of the Reason constants or, for a failed config dump, ssh's
+// dirError is a refused SSH directory: Reason is one of the Reason constants or, for a failed config dump, ssh's
 // own line.
-type DirError struct {
+type dirError struct {
 	Reason string
 	Detail string
 }
 
-func (e *DirError) Error() string {
+func (e *dirError) Error() string {
 	if e.Detail == "" {
 		return e.Reason
 	}
@@ -87,18 +87,18 @@ func OpenDir(ctx context.Context, runner Runner, home string, uid int, seams Dir
 		seams.Flock = unix.Flock
 	}
 	if uid == 0 && filepath.Clean(home) != rootHome {
-		return nil, &DirError{Reason: ReasonRootHomeMismatch, Detail: fmt.Sprintf("HOME is %s, root's home is %s", home, rootHome)}
+		return nil, &dirError{Reason: ReasonRootHomeMismatch, Detail: fmt.Sprintf("HOME is %s, root's home is %s", home, rootHome)}
 	}
 	path, err := sshReadsDir(ctx, runner)
 	if err != nil {
 		return nil, err
 	}
 	if want := filepath.Join(home, ".ssh"); filepath.Clean(path) != want {
-		return nil, &DirError{Reason: fmt.Sprintf("ssh reads %s but HOME is %s", path, home)}
+		return nil, &dirError{Reason: fmt.Sprintf("ssh reads %s but HOME is %s", path, home)}
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, &DirError{Reason: "open " + path, Detail: err.Error()}
+		return nil, &dirError{Reason: "open " + path, Detail: err.Error()}
 	}
 	if err := checkDirObject(f, seams); err != nil {
 		_ = f.Close()
@@ -112,27 +112,27 @@ func OpenDir(ctx context.Context, runner Runner, home string, uid int, seams Dir
 func checkDirObject(f *os.File, seams DirSeams) error {
 	var st unix.Statfs_t
 	if err := seams.Fstatfs(int(f.Fd()), &st); err != nil {
-		return &DirError{Reason: "statfs " + f.Name(), Detail: err.Error()}
+		return &dirError{Reason: "statfs " + f.Name(), Detail: err.Error()}
 	}
 	if name, ok := remoteFSTypes[st.Type]; ok {
-		return &DirError{Reason: ReasonDirRemote, Detail: "~/.ssh is on a network filesystem (" + name + "); SSH hosts need single-host local storage"}
+		return &dirError{Reason: ReasonDirRemote, Detail: "~/.ssh is on a network filesystem (" + name + "); SSH hosts need single-host local storage"}
 	}
 	if err := seams.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		if errors.Is(err, unix.EWOULDBLOCK) {
-			return &DirError{Reason: ReasonDirBusy, Detail: "another marotte holds " + f.Name()}
+			return &dirError{Reason: ReasonDirBusy, Detail: "another marotte holds " + f.Name()}
 		}
-		return &DirError{Reason: "lock " + f.Name(), Detail: err.Error()}
+		return &dirError{Reason: "lock " + f.Name(), Detail: err.Error()}
 	}
 	probe, err := os.OpenFile(f.Name(), os.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return &DirError{Reason: "open " + f.Name(), Detail: err.Error()}
+		return &dirError{Reason: "open " + f.Name(), Detail: err.Error()}
 	}
 	defer func() { _ = probe.Close() }()
 	switch err := seams.Flock(int(probe.Fd()), unix.LOCK_EX|unix.LOCK_NB); {
 	case err == nil:
-		return &DirError{Reason: ReasonDirUnlockable, Detail: "a second lock on " + f.Name() + " was granted"}
+		return &dirError{Reason: ReasonDirUnlockable, Detail: "a second lock on " + f.Name() + " was granted"}
 	case !errors.Is(err, unix.EWOULDBLOCK):
-		return &DirError{Reason: ReasonDirUnlockable, Detail: err.Error()}
+		return &dirError{Reason: ReasonDirUnlockable, Detail: err.Error()}
 	}
 	return nil
 }
@@ -144,13 +144,13 @@ func sshReadsDir(ctx context.Context, runner Runner) (string, error) {
 	defer cancel()
 	out, err := runner.Run(ctx, &Cmd{Bin: binSSH, Args: []string{"-G", "-F", sshNone, "--", probeHost}})
 	if err != nil {
-		return "", &DirError{Reason: "ssh -G", Detail: err.Error()}
+		return "", &dirError{Reason: "ssh -G", Detail: err.Error()}
 	}
 	if out.Exit != 0 {
 		if line := lastLine(out.Stderr); line != "" {
-			return "", &DirError{Reason: line}
+			return "", &dirError{Reason: line}
 		}
-		return "", &DirError{Reason: fmt.Sprintf("ssh -G exited %d", out.Exit)}
+		return "", &dirError{Reason: fmt.Sprintf("ssh -G exited %d", out.Exit)}
 	}
 	sc := bufio.NewScanner(bytes.NewReader(out.Stdout))
 	for sc.Scan() {
@@ -164,5 +164,5 @@ func sshReadsDir(ctx context.Context, runner Runner) (string, error) {
 		}
 		return filepath.Dir(first), nil
 	}
-	return "", &DirError{Reason: "ssh -G named no absolute userknownhostsfile"}
+	return "", &dirError{Reason: "ssh -G named no absolute userknownhostsfile"}
 }

@@ -29,7 +29,7 @@ func (e *overriddenError) Error() string {
 	return errOverridden.Error() + ": " + strings.Join(parts, "; ")
 }
 
-func (e *overriddenError) Unwrap() error { return errOverridden }
+func (*overriddenError) Unwrap() error { return errOverridden }
 
 // walkInput is the walk of this Service's tree with overlay standing in for files not yet published.
 func (s *Service) walkInput(overlay map[string][]byte) *walkInput {

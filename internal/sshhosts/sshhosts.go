@@ -68,7 +68,7 @@ type hostMovedError struct {
 
 func (e *hostMovedError) Error() string { return errHostMoved.Error() + ": now " + e.Revision }
 
-func (e *hostMovedError) Unwrap() error { return errHostMoved }
+func (*hostMovedError) Unwrap() error { return errHostMoved }
 
 // removeUnverifiedError is a published removal whose postcondition failed on the re-read File.
 type removeUnverifiedError struct {
@@ -77,7 +77,7 @@ type removeUnverifiedError struct {
 
 func (e *removeUnverifiedError) Error() string { return errRemoveUnverified.Error() + ": " + e.File }
 
-func (e *removeUnverifiedError) Unwrap() error { return errRemoveUnverified }
+func (*removeUnverifiedError) Unwrap() error { return errRemoveUnverified }
 
 // validRevision refuses anything but a block revision's 16 lowercase hex digits.
 func validRevision(r string) error {
@@ -97,8 +97,8 @@ type Config struct {
 	Runner Runner
 	// Dir is the SSH directory object OpenDir opened and locked; the Service does not close it.
 	Dir *Dir
-	// PrivSeams replaces kernel calls of the private directory in tests.
-	PrivSeams PrivSeams
+	// privSeams replaces kernel calls of the private directory in tests.
+	privSeams privSeams
 	// fs defaults to osFS.
 	fs fsx
 	// system is the system ssh_config the walk reads, systemConfig by default; tests name a fixture.
@@ -166,7 +166,7 @@ func New(cfg *Config) (*Service, error) {
 	if fsys == nil {
 		fsys = osFS{}
 	}
-	priv, err := openPrivate(cfg.Dir, os.Getuid(), cfg.PrivSeams)
+	priv, err := openPrivate(cfg.Dir, os.Getuid(), cfg.privSeams)
 	if err != nil {
 		return nil, err
 	}

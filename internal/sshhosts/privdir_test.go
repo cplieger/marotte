@@ -60,9 +60,9 @@ func treeOf(t *testing.T, root string) map[string]string {
 
 func wantForeign(t *testing.T, err error) {
 	t.Helper()
-	var de *DirError
-	if !errors.As(err, &de) || de.Reason != ReasonTxDirForeign {
-		t.Fatalf("err = %v, want %s", err, ReasonTxDirForeign)
+	var de *dirError
+	if !errors.As(err, &de) || de.Reason != reasonTxDirForeign {
+		t.Fatalf("err = %v, want %s", err, reasonTxDirForeign)
 	}
 }
 
@@ -117,7 +117,7 @@ func TestTxDirRefusesForeign(t *testing.T) {
 			mustWrite(t, filepath.Join(outside, "keep"), "outside bytes")
 			setup(t, dir, outside)
 			before, beforeOut := treeOf(t, dir), treeOf(t, outside)
-			p, err := openPrivate(openTestDir(t, dir), uid, PrivSeams{})
+			p, err := openPrivate(openTestDir(t, dir), uid, privSeams{})
 			if err == nil {
 				_ = p.Close()
 			}
@@ -140,7 +140,7 @@ func TestEmptyMarotteDirAdopted(t *testing.T) {
 			if pre {
 				mustMkdir(t, filepath.Join(dir, privDirName), 0o700)
 			}
-			p, err := openPrivate(openTestDir(t, dir), uid, PrivSeams{})
+			p, err := openPrivate(openTestDir(t, dir), uid, privSeams{})
 			if err != nil {
 				t.Fatalf("openPrivate: %v", err)
 			}
@@ -155,7 +155,7 @@ func TestEmptyMarotteDirAdopted(t *testing.T) {
 					t.Errorf("%s: %v %v", sub, fi, err)
 				}
 			}
-			again, err := openPrivate(openTestDir(t, dir), uid, PrivSeams{})
+			again, err := openPrivate(openTestDir(t, dir), uid, privSeams{})
 			if err != nil {
 				t.Fatalf("second openPrivate: %v", err)
 			}
@@ -173,7 +173,7 @@ func TestPrivateDirRefusesOtherMount(t *testing.T) {
 		mustMkdir(t, filepath.Join(dir, privDirName), 0o700)
 		d := openTestDir(t, dir)
 		dirfd := int(d.f.Fd())
-		seams := PrivSeams{MountID: func(fd int) (uint64, error) {
+		seams := privSeams{MountID: func(fd int) (uint64, error) {
 			if fd == dirfd {
 				return 1, nil
 			}
@@ -192,7 +192,7 @@ func TestPrivateDirRefusesOtherMount(t *testing.T) {
 	t.Run("openat2 EXDEV", func(t *testing.T) {
 		dir := newTestDir(t)
 		mustMkdir(t, filepath.Join(dir, privDirName), 0o700)
-		seams := PrivSeams{Openat2: func(int, string, *unix.OpenHow) (int, error) { return -1, unix.EXDEV }}
+		seams := privSeams{Openat2: func(int, string, *unix.OpenHow) (int, error) { return -1, unix.EXDEV }}
 		before := treeOf(t, dir)
 		p, err := openPrivate(openTestDir(t, dir), uid, seams)
 		if err == nil {
@@ -205,7 +205,7 @@ func TestPrivateDirRefusesOtherMount(t *testing.T) {
 	})
 	t.Run("no mount id leaves the tree unchecked", func(t *testing.T) {
 		dir := newTestDir(t)
-		seams := PrivSeams{MountID: func(int) (uint64, error) { return 0, errNoMountID }}
+		seams := privSeams{MountID: func(int) (uint64, error) { return 0, errNoMountID }}
 		p, err := openPrivate(openTestDir(t, dir), uid, seams)
 		if err != nil {
 			t.Fatalf("openPrivate: %v", err)

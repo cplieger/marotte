@@ -26,7 +26,7 @@ func (e *changedDuringCheckError) Error() string {
 	return errChangedDuringCheck.Error() + ": " + e.File
 }
 
-func (e *changedDuringCheckError) Unwrap() error { return errChangedDuringCheck }
+func (*changedDuringCheckError) Unwrap() error { return errChangedDuringCheck }
 
 // recheck runs just before a publication: the pathname ~/.ssh must still name the directory marotte holds, and
 // a fresh walk with the same overlay must record the same files and Include matches as snap, CHECKPERM included.

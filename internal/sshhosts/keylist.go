@@ -28,7 +28,7 @@ func (e *keyUnusableError) Error() string {
 	return fmt.Sprintf("%v: %s is %s", errKeyUnusable, e.Ref, e.Status)
 }
 
-func (e *keyUnusableError) Unwrap() error { return errKeyUnusable }
+func (*keyUnusableError) Unwrap() error { return errKeyUnusable }
 
 // Where a listed key lives.
 const (

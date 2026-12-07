@@ -82,7 +82,7 @@ func (r *exposureRig) do(t *testing.T, method, target, body string) *httptest.Re
 	return rec
 }
 
-func (r *exposureRig) rel(abs string) string { return strings.TrimPrefix(abs, "/") }
+func (*exposureRig) rel(abs string) string { return strings.TrimPrefix(abs, "/") }
 
 // assertHidden checks every file-browser route and the preview against the key at key, whose directory is keyDir.
 func (r *exposureRig) assertHidden(t *testing.T, keyDir, key string) {

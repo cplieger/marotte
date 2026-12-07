@@ -86,7 +86,7 @@ func (e *unsupportedError) Error() string {
 	return b.String()
 }
 
-func (e *unsupportedError) Unwrap() error { return errConfigUnsupported }
+func (*unsupportedError) Unwrap() error { return errConfigUnsupported }
 
 // unreadableFileError is a file of the closure that cannot be read, or that ssh's mode rule refuses.
 type unreadableFileError struct {
@@ -98,7 +98,7 @@ func (e *unreadableFileError) Error() string {
 	return errConfigUnreadable.Error() + ": " + e.File + ": " + e.Cause.Error()
 }
 
-func (e *unreadableFileError) Unwrap() error { return errConfigUnreadable }
+func (*unreadableFileError) Unwrap() error { return errConfigUnreadable }
 
 // snapFile is one file of the closure as read. Target is the regular file a symlinked Path resolved to, empty when
 // Path is the file itself; Overlay marks the proposed bytes of a Save, which are not on disk yet.
@@ -111,11 +111,9 @@ type snapFile struct {
 	Dev     uint64
 	Ino     uint64
 	UID     uint32
-	GID     uint32
 	Mode    uint32
 	Sum     [sha256.Size]byte
 	Context configContext
-	Overlay bool
 }
 
 // snapDir is a directory an Include's glob read.
@@ -224,7 +222,7 @@ func walkSnapshot(ctx context.Context, in *walkInput) (*snapshot, error) {
 	return w.snap, nil
 }
 
-func (w *walker) tooLarge(what string) error {
+func (*walker) tooLarge(what string) error {
 	return &unsupportedError{Directive: kwInclude, Reason: unsupportedTooLarge, Criterion: what}
 }
 
@@ -293,7 +291,7 @@ func (w *walker) read(path string, checkPerm bool) (snapFile, error) {
 			return snapFile{}, err
 		}
 		return snapFile{
-			Path: path, Data: data, Size: int64(len(data)), Sum: sha256.Sum256(data), Overlay: true,
+			Path: path, Data: data, Size: int64(len(data)), Sum: sha256.Sum256(data),
 			UID: uint32(w.in.UID), Mode: 0o600, //nolint:gosec // a uid fits uint32
 		}, nil
 	}
@@ -348,13 +346,13 @@ func (w *walker) readDisk(path string) (snapFile, *syscall.Stat_t, error) {
 	}
 	rec.Data, rec.Size, rec.Sum = data, int64(len(data)), sha256.Sum256(data)
 	rec.Dev, rec.Ino, rec.Mtime = st.Dev, st.Ino, st.Mtim
-	rec.UID, rec.GID, rec.Mode = st.Uid, st.Gid, st.Mode&0o7777
+	rec.UID, rec.Mode = st.Uid, st.Mode&0o7777
 	return rec, st, nil
 }
 
 // openErr keeps a missing file (a dangling link included) as fs.ErrNotExist and makes any other failure the
 // file's refusal.
-func (w *walker) openErr(path string, err error) error {
+func (*walker) openErr(path string, err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return fs.ErrNotExist
 	}
