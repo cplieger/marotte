@@ -61,7 +61,8 @@ export interface SortableTree {
   openMoveTo(id: string, at: { readonly x: number; readonly y: number }): void;
   /** Moves the node `id` as its move key does, with the same focus and announcement. */
   move(id: string, direction: MoveDirection): void;
-  /** Draws a tree changed outside the list, keeping focus on the focused handle. */
+  /** Draws a tree changed outside the list. Focus stays on the focused handle, or goes to the
+   *  nearest surviving control when that node was removed. */
   update(tree: Tree): void;
   dispose(): void;
 }
@@ -404,19 +405,20 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
   };
 
   /** Focus for `id`, gone from the tree since `old`: the previous item's handle, else the first
-   *  control of its group's end, else the group's handle, its parent's in turn when it went too. */
+   *  control of its group's end, else the group's handle, its parent's in turn when it went too.
+   *  The root has no handle, so there it is the next item's. */
   const focusNear = (old: Tree, id: string): void => {
     const p = parentOf(old, id);
     if (p === null) {
       return;
     }
-    const before = p.children
-      .slice(
-        0,
-        p.children.findIndex((c) => c.id === id),
-      )
-      .reverse();
-    if (before.some((c) => focusHandle(c.id))) {
+    const at = p.children.findIndex((c) => c.id === id);
+    if (
+      p.children
+        .slice(0, at)
+        .reverse()
+        .some((c) => focusHandle(c.id))
+    ) {
       return;
     }
     const g = q(`[data-sortable-group="${CSS.escape(p.id)}"]`);
@@ -426,7 +428,9 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     const control = end?.matches(FOCUSABLE) === true ? end : end?.querySelector(FOCUSABLE);
     if (control instanceof HTMLElement) {
       control.focus(focusOptions(control));
-    } else if (g !== root && !focusHandle(p.id)) {
+    } else if (g === root) {
+      p.children.slice(at + 1).some((c) => focusHandle(c.id));
+    } else if (!focusHandle(p.id)) {
       focusNear(old, p.id);
     }
   };
@@ -448,7 +452,6 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     node.classList.remove("uip-sortable-settling");
   };
 
-  /** Slides the node from where it was drawn before the move to where it is now. */
   const settle = (node: HTMLElement, from: DOMRect): void => {
     unsettle(node);
     const to = node.getBoundingClientRect();
@@ -549,9 +552,6 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     const t = d.target;
     d.target = null;
     if (t === null) {
-      return;
-    }
-    if (t.kind === "inside") {
       return;
     }
     t.el.removeAttribute("data-active");

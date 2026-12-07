@@ -51,6 +51,7 @@ export function showContextMenu(
   const vpBottom = vpTop + (vp?.height ?? window.innerHeight);
   const y = Math.min(Math.max(position.y, vpTop + MENU_EDGE_PX), vpBottom - MENU_EDGE_PX);
 
+  let onResize = (): void => undefined;
   // Created before the item handlers so they can close it.
   const pop = createPopover(pointAnchor(position.x, y), menu, {
     placement: "bottom",
@@ -59,7 +60,7 @@ export function showContextMenu(
     margin: MENU_EDGE_PX,
     ...(opts?.returnFocus === undefined ? {} : { returnFocus: opts.returnFocus }),
     onClose: () => {
-      window.visualViewport?.removeEventListener("resize", dismiss);
+      vp?.removeEventListener("resize", onResize);
       menu.remove();
       opts?.returnFocus?.removeAttribute("data-menu-open");
       if (dismissOpen === dismiss) {
@@ -111,8 +112,15 @@ export function showContextMenu(
     }
   });
   dismissOpen = dismiss;
-  // Its height budget is the viewport's at opening, so a rotation or a zoom closes it.
-  window.visualViewport?.addEventListener("resize", dismiss);
+  // Its bounds are the viewport's at opening, so a rotation or a zoom closes it. An on-screen
+  // keyboard changes only the height, and the menu's own focus can hide one.
+  const opened = { width: vp?.width, scale: vp?.scale };
+  onResize = (): void => {
+    if (vp?.width !== opened.width || vp?.scale !== opened.scale) {
+      dismiss();
+    }
+  };
+  vp?.addEventListener("resize", onResize);
   opts?.returnFocus?.setAttribute("data-menu-open", "");
   // Bounded by the roomier side of the point, the side the popover flips to when the menu overflows.
   const room = Math.max(y - vpTop, vpBottom - y) - MENU_EDGE_PX;

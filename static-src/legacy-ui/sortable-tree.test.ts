@@ -446,6 +446,13 @@ describe("update() removing the focused item", () => {
     list.update(without("st:a"));
     expect(document.activeElement).toBe(handle("or:1"));
   });
+
+  it("first in the list, with no group end, focuses the next item's handle", () => {
+    const next = fixture().children[1]?.id ?? "";
+    handle("ev:pr").focus();
+    list.update(without("ev:pr"));
+    expect(document.activeElement).toBe(handle(next));
+  });
 });
 
 describe("cancelling a drag", () => {

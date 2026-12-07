@@ -151,7 +151,11 @@ describe("a menu taller than the room beside its point", () => {
 });
 
 describe("a menu on a viewport that changes", () => {
-  it("closes when the viewport is resized or zoomed, and gives focus back", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function openWithOwner(): HTMLButtonElement {
     const owner = document.createElement("button");
     document.body.append(owner);
     dismiss = showContextMenu(
@@ -162,9 +166,36 @@ describe("a menu on a viewport that changes", () => {
       },
     );
     expect(document.activeElement).toBe(items()[0]);
-    window.visualViewport?.dispatchEvent(new Event("resize"));
+    return owner;
+  }
+
+  function resizeTo(change: { width?: number; height?: number; scale?: number }): void {
+    const vp = window.visualViewport;
+    if (vp === null) {
+      throw new Error("no visualViewport");
+    }
+    for (const [key, value] of Object.entries(change)) {
+      vi.spyOn(vp, key as "width" | "height" | "scale", "get").mockReturnValue(value);
+    }
+    vp.dispatchEvent(new Event("resize"));
+  }
+
+  it.each([
+    ["rotated", { width: 300 }],
+    ["zoomed", { scale: 2 }],
+  ])("closes when the viewport is %s, and gives focus back", (_how, change) => {
+    const owner = openWithOwner();
+    resizeTo(change);
     expect(items()).toHaveLength(0);
     expect(document.activeElement).toBe(owner);
+    owner.remove();
+  });
+
+  it("stays open when only the viewport's height changes, as an on-screen keyboard does", () => {
+    const owner = openWithOwner();
+    resizeTo({ height: 200 });
+    expect(items()).toHaveLength(1);
+    expect(document.activeElement).toBe(items()[0]);
     owner.remove();
   });
 
