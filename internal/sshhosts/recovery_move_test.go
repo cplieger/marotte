@@ -45,7 +45,7 @@ func indexOf(log []string, entry string) int {
 func TestRecoveryMoveSyncsData(t *testing.T) {
 	for _, name := range []string{txConfigOut, txConfigNew} {
 		t.Run(name+" synced before the slot rename", func(t *testing.T) {
-			dir, d, p := recoveryFixture(t, PrivSeams{})
+			dir, d, p := recoveryFixture(t, privSeams{})
 			writeTree(t, dir, map[string]string{".marotte/tx/" + txID + "/" + name: "Host editor\n"})
 			src, err := filepath.EvalSymlinks(filepath.Join(dir, ".marotte/tx", txID, name))
 			if err != nil {
@@ -60,7 +60,7 @@ func TestRecoveryMoveSyncsData(t *testing.T) {
 		})
 	}
 	t.Run("a failed data sync keeps the file in its transaction", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{".marotte/tx/" + txID + "/" + txConfigOut: "Host editor\n"})
 		src, err := filepath.EvalSymlinks(filepath.Join(dir, ".marotte/tx", txID, txConfigOut))
 		if err != nil {

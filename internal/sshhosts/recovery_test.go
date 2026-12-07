@@ -58,7 +58,7 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 }
 
 // recoveryFixture is an established .marotte under a temp SSH directory.
-func recoveryFixture(t *testing.T, seams PrivSeams) (dir string, d *Dir, p *privDir) {
+func recoveryFixture(t *testing.T, seams privSeams) (dir string, d *Dir, p *privDir) {
 	t.Helper()
 	dir = t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
@@ -89,7 +89,7 @@ const (
 
 func TestRecoveryRunAndTx(t *testing.T) {
 	t.Run("valid run directory removed", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{
 			".marotte/run/" + runID + "/ssh-0.log": "a", ".marotte/run/" + runID + "/ssh-1.log": "b",
 			".marotte/run/" + runID + "/captured": "c",
@@ -106,7 +106,7 @@ func TestRecoveryRunAndTx(t *testing.T) {
 		{"foo", "foo"}, {"op.conf", "op.conf"}, {"snap dir", "snap/x"}, {"leading zero log", "ssh-00.log"},
 	} {
 		t.Run("run holding "+tc.name+" quarantined", func(t *testing.T) {
-			dir, d, p := recoveryFixture(t, PrivSeams{})
+			dir, d, p := recoveryFixture(t, privSeams{})
 			writeTree(t, dir, map[string]string{".marotte/run/" + runID + "/" + tc.entry: "x"})
 			issues := p.recoverPrivate(d, osFS{})
 			if !exists(filepath.Join(dir, ".marotte/recovered", runID, tc.entry)) {
@@ -118,7 +118,7 @@ func TestRecoveryRunAndTx(t *testing.T) {
 		})
 	}
 	t.Run("run symlink quarantined, target untouched", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{"id_ed25519": "PRIVATE"})
 		run := filepath.Join(dir, ".marotte/run", runID)
 		if err := os.Mkdir(run, 0o700); err != nil {
@@ -136,7 +136,7 @@ func TestRecoveryRunAndTx(t *testing.T) {
 		}
 	})
 	t.Run("key staging removed, nothing published", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{".marotte/tx/" + txID + "/k/id": "k", ".marotte/tx/" + txID + "/k/id.pub": "p"})
 		issues := p.recoverPrivate(d, osFS{})
 		if exists(filepath.Join(dir, ".marotte/tx", txID)) {
@@ -150,7 +150,7 @@ func TestRecoveryRunAndTx(t *testing.T) {
 		}
 	})
 	t.Run("config.out moved into slot 1 and reported", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{".marotte/tx/" + txID + "/config.out": "Host editor\n"})
 		issues := p.recoverPrivate(d, osFS{})
 		slot := "config." + txID + ".1"
@@ -165,7 +165,7 @@ func TestRecoveryRunAndTx(t *testing.T) {
 		}
 	})
 	t.Run("config.new after a deleted slot takes the next number", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{
 			".marotte/tx/" + txID + "/config.new": "T\n", ".marotte/displaced/config." + txID + ".2": "B1\n",
 		})
@@ -175,7 +175,7 @@ func TestRecoveryRunAndTx(t *testing.T) {
 		}
 	})
 	t.Run("stray tx entry quarantined", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{".marotte/tx/" + txID + "/stray": "s"})
 		issues := p.recoverPrivate(d, osFS{})
 		if !exists(filepath.Join(dir, ".marotte/recovered", txID, "stray")) {
@@ -188,7 +188,7 @@ func TestRecoveryRunAndTx(t *testing.T) {
 }
 
 func TestRecoveryLeavesUserFiles(t *testing.T) {
-	dir, d, p := recoveryFixture(t, PrivSeams{})
+	dir, d, p := recoveryFixture(t, privSeams{})
 	outside := filepath.Join(t.TempDir(), "outside")
 	writeTree(t, dir, map[string]string{
 		".del-personal": "a", ".deleted-backup/f": "b", ".import-y": "c", "config.marotte-z": "d",
@@ -214,7 +214,7 @@ func TestRecoveryLeavesUserFiles(t *testing.T) {
 
 func TestRecoveryRefusesMountCrossing(t *testing.T) {
 	const siblingID = "aaaaaaaaaaaaaaaa"
-	seams := PrivSeams{
+	seams := privSeams{
 		Openat2: func(dirfd int, name string, how *unix.OpenHow) (int, error) {
 			if name == runID && strings.HasSuffix(readlinkFD(dirfd), "/.marotte/run") {
 				return -1, unix.EXDEV
@@ -256,7 +256,7 @@ func TestRecoveryRefusesMountCrossing(t *testing.T) {
 	}
 
 	t.Run("no openat2 removes nothing", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{Openat2: func(int, string, *unix.OpenHow) (int, error) { return -1, unix.ENOSYS }})
+		dir, d, p := recoveryFixture(t, privSeams{Openat2: func(int, string, *unix.OpenHow) (int, error) { return -1, unix.ENOSYS }})
 		writeTree(t, dir, map[string]string{".marotte/run/" + runID + "/ssh-0.log": "a"})
 		fs := &countingFS{t: t}
 		issues := p.recoverPrivate(d, fs)
@@ -275,7 +275,7 @@ func readlinkFD(fd int) string {
 }
 
 func TestRecoveryIgnoresRestoredTx(t *testing.T) {
-	src, _, _ := recoveryFixture(t, PrivSeams{})
+	src, _, _ := recoveryFixture(t, privSeams{})
 	writeTree(t, src, map[string]string{".marotte/tx/" + txID + "/k/id": "k", ".marotte/tx/" + txID + "/k/id.pub": "p"})
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
@@ -289,7 +289,7 @@ func TestRecoveryIgnoresRestoredTx(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := openTestDir(t, dir)
-	p, err := openPrivate(d, os.Getuid(), PrivSeams{})
+	p, err := openPrivate(d, os.Getuid(), privSeams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestRecoveryIgnoresRestoredTx(t *testing.T) {
 }
 
 func TestRecoverySyncsBeforeRemoving(t *testing.T) {
-	dir, d, p := recoveryFixture(t, PrivSeams{})
+	dir, d, p := recoveryFixture(t, privSeams{})
 	writeTree(t, dir, map[string]string{
 		keysDirName + "/work/id": "k", keysDirName + "/work/id.pub": "p",
 		".marotte/tx/" + txID + "/k/id": "k2",

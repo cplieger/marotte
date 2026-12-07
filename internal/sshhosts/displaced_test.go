@@ -93,14 +93,14 @@ func rowNames(rows []slotRow) []string {
 func TestManifestValidation(t *testing.T) {
 	good := rowFor(txID, 1, "B1\n", originInclude)
 	t.Run("absent is empty", func(t *testing.T) {
-		_, _, p := recoveryFixture(t, PrivSeams{})
+		_, _, p := recoveryFixture(t, privSeams{})
 		m, err := p.loadManifest()
 		if err != nil || len(m.Rows) != 0 {
 			t.Errorf("loadManifest = %+v, %v", m, err)
 		}
 	})
 	t.Run("valid rows load", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		writeManifestRows(t, dir, []slotRow{good, rowFor(txID, 2, "B2\n", originRecovery)})
 		m, err := p.loadManifest()
 		if err != nil || len(m.Rows) != 2 || m.Rows[0] != good {
@@ -146,7 +146,7 @@ func TestManifestValidation(t *testing.T) {
 	}
 	for name, body := range bad {
 		t.Run(name+" is corrupt and left as it is", func(t *testing.T) {
-			dir, _, p := recoveryFixture(t, PrivSeams{})
+			dir, _, p := recoveryFixture(t, privSeams{})
 			writeTree(t, dir, map[string]string{".marotte/displaced/manifest.json": body})
 			if _, err := p.loadManifest(); !errors.Is(err, errManifestInvalid) {
 				t.Errorf("loadManifest error = %v, want errManifestInvalid", err)
@@ -157,7 +157,7 @@ func TestManifestValidation(t *testing.T) {
 		})
 	}
 	t.Run("a symlink is corrupt", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		outside := filepath.Join(t.TempDir(), "m.json")
 		if err := os.WriteFile(outside, []byte(`{"rows":[]}`), 0o600); err != nil {
 			t.Fatal(err)
@@ -170,7 +170,7 @@ func TestManifestValidation(t *testing.T) {
 		}
 	})
 	t.Run("a directory is corrupt", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		if err := os.Mkdir(displacedPath(dir, manifestName), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +190,7 @@ func mustJSON(t *testing.T, v any) string {
 }
 
 func TestMoveSlotSyncsHashesAndNumbers(t *testing.T) {
-	dir, _, p := recoveryFixture(t, PrivSeams{})
+	dir, _, p := recoveryFixture(t, privSeams{})
 	writeTree(t, dir, map[string]string{
 		".marotte/tx/" + txID + "/config.out":      "Host editor\n",
 		".marotte/displaced/config." + txID + ".1": "B1\n",
@@ -222,7 +222,7 @@ func TestMoveSlotSyncsHashesAndNumbers(t *testing.T) {
 
 func TestCopySlot(t *testing.T) {
 	t.Run("publishes whole bytes and leaves no temp", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		body := strings.Repeat("B1 line\n", 40000)
 		writeTree(t, dir, map[string]string{".marotte/tx/" + txID + "/config.out": body})
 		src := openRO(t, filepath.Join(dir, ".marotte/tx", txID, txConfigOut))
@@ -243,7 +243,7 @@ func TestCopySlot(t *testing.T) {
 	})
 	for _, op := range []string{"write", "fsync", "rename"} {
 		t.Run("a failed "+op+" removes the temp and publishes nothing", func(t *testing.T) {
-			dir, _, p := recoveryFixture(t, PrivSeams{})
+			dir, _, p := recoveryFixture(t, privSeams{})
 			writeTree(t, dir, map[string]string{".marotte/tx/" + txID + "/config.out": "B1\n"})
 			src := openRO(t, filepath.Join(dir, ".marotte/tx", txID, txConfigOut))
 			fs := &failFS{t: t, fail: func(o, path string) error {
@@ -279,7 +279,7 @@ func TestRecordRetriesAfterENOSPC(t *testing.T) {
 	next := append(slices.Clone(old), rowFor(txID, 2, "B2\n", originInclude))
 	for _, op := range []string{"write", "fsync", "rename"} {
 		t.Run(op, func(t *testing.T) {
-			dir, _, p := recoveryFixture(t, PrivSeams{})
+			dir, _, p := recoveryFixture(t, privSeams{})
 			writeManifestRows(t, dir, old)
 			before, _ := os.ReadFile(displacedPath(dir, manifestName))
 			fs := &failFS{t: t, fail: func(o, path string) error {
@@ -307,7 +307,7 @@ func TestRecordRetriesAfterENOSPC(t *testing.T) {
 		})
 	}
 	t.Run("a failed directory sync after the rename reports the error with the new manifest in place", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		writeManifestRows(t, dir, old)
 		fs := &failFS{t: t, fail: func(o, path string) error {
 			if o == "fsync" && strings.HasSuffix(path, privDisplaced) {
@@ -326,7 +326,7 @@ func TestRecordRetriesAfterENOSPC(t *testing.T) {
 		}
 	})
 	t.Run("a temp this process did not create refuses", func(t *testing.T) {
-		dir, _, p := recoveryFixture(t, PrivSeams{})
+		dir, _, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{".marotte/displaced/" + manifestTempName: "partial"})
 		if err := p.record(osFS{}, next); err == nil {
 			t.Error("record over a foreign temp succeeded")
@@ -339,7 +339,7 @@ func TestRecordRetriesAfterENOSPC(t *testing.T) {
 
 func TestReconcile(t *testing.T) {
 	t.Run("exact temps removed, other names kept and reported", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{
 			".marotte/displaced/copy." + txID + ".1": "partial",
 			".marotte/displaced/" + manifestTempName: "partial",
@@ -363,7 +363,7 @@ func TestReconcile(t *testing.T) {
 		}
 	})
 	t.Run("rowless slot gets a recovery row, an absent slot's row is dropped", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{".marotte/displaced/config." + txID + ".2": "B2\n"})
 		writeManifestRows(t, dir, []slotRow{rowFor(txID, 1, "B1\n", originInclude)})
 		issues := p.recoverPrivate(d, osFS{})
@@ -387,7 +387,7 @@ func TestReconcile(t *testing.T) {
 		}
 	})
 	t.Run("a non-regular slot name is reported unknown and kept", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		if err := os.Mkdir(displacedPath(dir, slotName(txID, 1)), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -405,7 +405,7 @@ func TestReconcile(t *testing.T) {
 		}
 	})
 	t.Run("recovery moves get rows equal to their bytes", func(t *testing.T) {
-		dir, d, p := recoveryFixture(t, PrivSeams{})
+		dir, d, p := recoveryFixture(t, privSeams{})
 		writeTree(t, dir, map[string]string{
 			".marotte/tx/" + txID + "/config.new": "T\n", ".marotte/tx/" + txID + "/config.out": "B1\n",
 		})
@@ -429,7 +429,7 @@ func TestReconcile(t *testing.T) {
 // TestCorruptManifestSuspendsBackupMutation: unreadable metadata keeps the
 // manifest, every slot, every temp and the pending transaction, and is reported.
 func TestCorruptManifestSuspendsBackupMutation(t *testing.T) {
-	dir, d, p := recoveryFixture(t, PrivSeams{})
+	dir, d, p := recoveryFixture(t, privSeams{})
 	writeTree(t, dir, map[string]string{
 		".marotte/displaced/manifest.json":         `{"rows":[`,
 		".marotte/displaced/copy." + txID + ".1":   "partial",
