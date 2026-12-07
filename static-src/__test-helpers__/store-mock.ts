@@ -120,6 +120,8 @@ export const storeMock = {
   republishWindowToolCalls: vi.fn(),
   foldHeldProgress: vi.fn(),
   dropHeldProgress: vi.fn(),
+  noteEntryInput: vi.fn(),
+  noteTurnInputs: vi.fn(),
   settleToolResult: vi.fn(),
 
   // The empty case: one claiming a refusal would paint a callout the turn never carried.

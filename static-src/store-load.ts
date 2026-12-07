@@ -32,6 +32,8 @@ import {
   republishWindowToolCalls,
   foldHeldProgress,
   dropHeldProgress,
+  noteEntryInput,
+  noteTurnInputs,
   settleToolResult,
   markWindowStale,
   setTurnOpen,
@@ -829,6 +831,11 @@ async function fetchPage(
     // Before any later frame lands: a prepended turn can seat a call whose frames are held, and
     // folding them after a newer frame would put that call's output out of order.
     for (const turnID of page.order) {
+      const state = page.turns.get(turnID);
+      // Only a turn this page seated: a held one keeps what its own reads noted.
+      if (state !== undefined && session.turns.get(turnID) === state) {
+        noteTurnInputs(chatID, state);
+      }
       foldHeldProgress(chatID, turnID);
     }
   }
@@ -866,9 +873,16 @@ async function fetchPage(
   );
   if (gaps.length > 0) {
     markWindowStale(chatID);
-    for (const [turnID] of gaps) {
+    for (const [turnID, refused] of gaps) {
       const held = session.turns.get(turnID)?.entries.length ?? 0;
-      requestTurnRange(chatID, turnID, held === 0 ? undefined : held - 1);
+      // The refused seq rides as `need`, so a repair already out asks again for what its answer
+      // misses; an open tail's turn (Infinity) has no seq to ask for.
+      requestTurnRange(
+        chatID,
+        turnID,
+        held === 0 ? undefined : held - 1,
+        Number.isFinite(refused) ? refused : undefined,
+      );
     }
   }
   // `load`, not `shape`: both branches above REPLACED or EXTENDED the window with the server's own
@@ -1114,6 +1128,7 @@ function applyTurnRange(
     }
     state.entries.push(e);
     applied++;
+    noteEntryInput(chatID, e);
     if (e.kind === "turn_close") {
       state.closeAt = e.seq;
     }

@@ -25,6 +25,7 @@ import {
   defaultUsage,
   registerTurnRepair,
   removeChat,
+  evictChatMessages,
 } from "./store.js";
 import { loadMessages, loadOlderTurns, requestTurnRange } from "./store-load.js";
 import { buildPermissionCard, refreshPermissionCard } from "./permission.js";
@@ -34,6 +35,7 @@ import {
   clearAllEntrySigs,
   toolCallSigs,
   toolCallSigKey,
+  forgetRunningToolCall,
 } from "./store-signals.js";
 import { payloadOf } from "./turns.js";
 import { toolResultID } from "./entry-ids.js";
@@ -556,6 +558,93 @@ describe("an approval asked about a call painted from the boot snapshot", () => 
     );
     expect(card.querySelector(".approval-input-gap")).toBeNull();
   });
+
+  function allowLabel(card: HTMLElement): string | null | undefined {
+    return card.querySelector(".approval-actions .confirm-allow")?.textContent;
+  }
+
+  function expectWhole(card: HTMLElement): void {
+    expect(card.querySelector(".approval-input")?.textContent).toBe(JSON.stringify(whole, null, 2));
+    expect(card.querySelector(".approval-input-gap")).toBeNull();
+    expect(allowLabel(card)).toBe("Allow");
+  }
+
+  /** The whole input lands, then the call's last view disposes (its signal and running value
+   *  go) and a page reads the call's preview again. */
+  async function rereadAfterWhole(card: HTMLElement): Promise<void> {
+    bulkRead().answer({ id: CALL, input: whole });
+    await vi.waitFor(() => {
+      expectWhole(card);
+    });
+    toolCallSigs.clear(toolCallSigKey(CHAT, TURN, CALL));
+    forgetRunningToolCall(CHAT, TURN, CALL);
+    const page = loadMessages(CHAT);
+    take("page").answer(
+      pageBody([OPEN, text(1), text(2), writeCall({ path: "a.md" }, { has_full: true })]),
+    );
+    await page;
+    refreshPermissionCard(card);
+  }
+
+  it("says its allow lacks the whole input until the whole input lands", async () => {
+    const card = await cardAfterPage();
+    expect(allowLabel(card)).toBe("Allow anyway");
+
+    bulkRead().answer({ id: CALL, input: whole });
+    await vi.waitFor(() => {
+      expectWhole(card);
+    });
+  });
+
+  it("keeps the whole input once a page reads the call's preview again", async () => {
+    const card = await cardAfterPage();
+
+    await rereadAfterWhole(card);
+
+    expectWhole(card);
+    expect(reads.map((r) => r.path)).not.toContain(bulkPath);
+  });
+
+  it("keeps the whole input of a page-loaded call once a page reads its preview again", async () => {
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+    const first = loadMessages(CHAT);
+    take("page").answer(
+      pageBody([OPEN, text(1), text(2), writeCall({ path: "a.md" }, { has_full: true })]),
+    );
+    await first;
+    const card = buildPermissionCard(CHAT, writeAsk, vi.fn());
+    expect(card.querySelector(".approval-input-gap")?.textContent).toBe(GAP);
+
+    await rereadAfterWhole(card);
+
+    expectWhole(card);
+    expect(reads.map((r) => r.path)).not.toContain(bulkPath);
+  });
+
+  it("states the gap and asks for the whole input again once the window is evicted and read again", async () => {
+    const card = await cardAfterPage();
+    bulkRead().answer({ id: CALL, input: whole });
+    await vi.waitFor(() => {
+      expectWhole(card);
+    });
+
+    evictChatMessages(CHAT);
+    const page = loadMessages(CHAT);
+    take("page").answer(
+      pageBody([OPEN, text(1), text(2), writeCall({ path: "a.md" }, { has_full: true })]),
+    );
+    await page;
+    refreshPermissionCard(card);
+
+    expect(card.querySelector(".approval-input")?.textContent).toBe('{\n  "path": "a.md"\n}');
+    expect(card.querySelector(".approval-input-gap")?.textContent).toBe(GAP);
+    expect(allowLabel(card)).toBe("Allow anyway");
+    bulkRead().answer({ id: CALL, input: whole });
+    await vi.waitFor(() => {
+      expectWhole(card);
+    });
+  });
 });
 
 describe("tool_progress for a held call no card has mounted yet", () => {
@@ -755,5 +844,29 @@ describe("a page hole the live appends already filled", () => {
     expect(heldSeqs()).toEqual([0, 1, 2]);
     expect(rangeReads()).toEqual([`/api/chats/${CHAT}/turns/${TURN}?after=2`]);
     expect(get(CHAT)?.residency).toBe("partial");
+  });
+});
+
+describe("a page hole on a turn whose repair is out", () => {
+  it("asks again for the refused entry the out repair's answer did not reach", async () => {
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+    send("entry_appended", { entry: text(5) });
+    expect(rangeReads()).toEqual([`/api/chats/${CHAT}/turns/${TURN}?after=2`]);
+
+    // The page holds 6; the repair's answer was sampled before 6 sealed.
+    const page = loadMessages(CHAT);
+    take("page").answer(pageBody([OPEN, text(1), text(2), text(4), text(5), text(6)]));
+    await page;
+    take("range").answer(rangeBody([3, 4, 5].map(text)));
+
+    await vi.waitFor(() => {
+      expect(rangeReads()).toEqual([`/api/chats/${CHAT}/turns/${TURN}?after=5`]);
+    });
+    take("range").answer(rangeBody([text(6)]));
+    await vi.waitFor(() => {
+      expect(heldSeqs()).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    });
+    expect(get(CHAT)?.residency).toBe("loaded");
   });
 });

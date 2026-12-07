@@ -660,7 +660,7 @@ export function applyToolCallUpdate(
   }
   const opts = toolCardOptsFor(tc, true, chatID, turnID);
   syncRestingDiff(el, opts);
-  syncToolInput(el, opts.input);
+  syncToolInput(el, opts);
   syncOffloadLink(el, tc.offload);
   syncInteractionFact(el, tc.interaction);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");

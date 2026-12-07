@@ -19,6 +19,7 @@ import { renderDiffPane } from "./diff-pane.js";
 import { pressHold } from "./scroll.js";
 import { wireRowToggle } from "./disclosure-row.js";
 import { toolCallBulk, type ToolBulk } from "./tool-bulk.js";
+import { toolInputRecord } from "./store-signals.js";
 import { SILENCE_THRESHOLD_MS, noteToolActivity, silenceLabel, silenceMsFor } from "./silence.js";
 import { createDisclosure, type DisclosureController } from "./legacy-ui/disclosure.js";
 import {
@@ -875,7 +876,7 @@ function detailsBody(node: HTMLDivElement, ctx: DeferredCtx): () => void {
     }
     // The command this prints is ALSO in `.tool-subtitle`, so a reader of both (a
     // rolling tail) has to dedupe them.
-    const input = revisedInputs.get(node) ?? opts.input;
+    const input = recordedInput(opts) ?? revisedInputs.get(node) ?? opts.input;
     const inputBlock =
       opts.live && input !== undefined
         ? `<pre class="tool-input">${escText(JSON.stringify(input, null, 2))}</pre>`
@@ -915,12 +916,25 @@ function loadedBlock(info: ToolRenderInfo): string {
   return `<ul class="tool-loaded">${rows}</ul>`;
 }
 
-/** A live card's input as a later value revised it (a frame, a page's whole input over a
- *  snapshot cut), read by `detailsBody` in place of the build's. */
+/** A live card's input as a later value revised it, for a card whose call the store keeps no
+ *  record of (no chat owns it), read by `detailsBody` in place of the build's. */
 const revisedInputs = new WeakMap<HTMLElement, Record<string, unknown>>();
 
+/** The call's input as the store's record holds it, which a later read of its preview cannot
+ *  replace with the preview. */
+function recordedInput(opts: BuildToolCardOpts): Record<string, unknown> | undefined {
+  const input =
+    opts.chatID === undefined || opts.turnID === undefined
+      ? undefined
+      : toolInputRecord(opts.chatID, opts.turnID, opts.id)?.input;
+  return typeof input === "object" && input !== null && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : undefined;
+}
+
 /** Show a live card's current input in its details region, open now or on first open. */
-export function syncToolInput(card: HTMLElement, input: Record<string, unknown> | undefined): void {
+export function syncToolInput(card: HTMLElement, opts: BuildToolCardOpts): void {
+  const input = recordedInput(opts) ?? opts.input;
   if (input === undefined) {
     return;
   }

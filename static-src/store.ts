@@ -74,6 +74,10 @@ import {
   runningToolCall,
   forgetRunningToolCall,
   forgetRunningToolCalls,
+  noteToolInput,
+  inputNoteOf,
+  forgetToolInput,
+  forgetToolInputs,
   toolCallSigKey,
   writeEntryText,
 } from "./store-signals.js";
@@ -454,6 +458,7 @@ function clearEntrySignals(chatID: string, turns: ReadonlyMap<string, TurnState>
       if (call !== undefined) {
         toolCallSigs.clear(toolCallSigKey(chatID, turnID, call.id));
         forgetRunningToolCall(chatID, turnID, call.id);
+        forgetToolInput(chatID, turnID, call.id);
         forgetToolSilence(chatID, call.id);
       }
     }
@@ -1231,6 +1236,7 @@ export function appendEntry(chatID: string, entry: Entry): void {
   stampActivity(chatID);
   noteResidentMutation(s);
   state.entries.push(entry);
+  noteEntryInput(chatID, entry);
   if (entry.kind === "turn_close") {
     state.closeAt = entry.seq;
     dropHeldProgress(chatID, entry.turn);
@@ -1556,10 +1562,34 @@ export function clearLiveTurnFacts(chatID: string): void {
   dropPendingProgress(chatID);
 }
 
-/** Drop a chat's held frames and running calls' folded values: the chat left the list or the store. */
+/** Drop a chat's held frames, running calls' folded values and input records: the chat left the
+ *  list or the store, or its window went. */
 function dropPendingProgress(chatID: string): void {
   heldProgress.delete(chatID);
   forgetRunningToolCalls(chatID);
+  forgetToolInputs(chatID);
+}
+
+/** Note a seated `tool_call` or `tool_result`'s input in the store's record, before anything
+ *  publishes the call: a card and an approval read the input only from there. */
+export function noteEntryInput(chatID: string, entry: Entry): void {
+  const call = payloadOf(entry, "tool_call");
+  if (call !== undefined) {
+    noteToolInput(chatID, entry.turn, call.id, inputNoteOf("create", call));
+    return;
+  }
+  const result = payloadOf(entry, "tool_result");
+  const callID = result === undefined ? null : callIDOfToolResult(entry.id);
+  if (result?.input !== undefined && callID !== null) {
+    noteToolInput(chatID, entry.turn, callID, inputNoteOf("result", result));
+  }
+}
+
+/** `noteEntryInput` over a turn's entries in `seq` order, for a read that seated the turn whole. */
+export function noteTurnInputs(chatID: string, state: TurnState): void {
+  for (const e of state.entries) {
+    noteEntryInput(chatID, e);
+  }
 }
 
 /** `tool_progress` frames per chat for a call whose `tool_call` the window does not hold yet,
@@ -1651,6 +1681,9 @@ export function foldHeldProgress(chatID: string, turnID: string): void {
     if (holdsResult(state, callID)) {
       continue;
     }
+    for (const p of frames) {
+      noteFrameInput(chatID, turnID, p);
+    }
     publishRunningToolCall(chatID, turnID, frames.reduce(foldToolCallDelta, call));
     noteToolActivity(chatID, callID);
   }
@@ -1700,12 +1733,19 @@ export function applyToolProgress(
     return prev;
   }
   const next = foldToolCallDelta(prev, p);
+  noteFrameInput(chatID, turnID, p);
   publishRunningToolCall(chatID, turnID, next);
   // The SILENCE marker's one input on this path: the wall clock at which this client applied a
   // frame for that call. A display value in `elapsed_ms`'s class — no entry `ts` is read here and
   // nothing about the fold's ORDER depends on it.
   noteToolActivity(chatID, p.tool_call_id);
   return next;
+}
+
+function noteFrameInput(chatID: string, turnID: string, p: ToolProgressPayload): void {
+  if (p.input !== undefined) {
+    noteToolInput(chatID, turnID, p.tool_call_id, { from: "frame", input: p.input });
+  }
 }
 
 /** Whether the turn holds the call's `tool_result` entry. */
@@ -1793,6 +1833,7 @@ export function republishWindowToolCalls(chatID: string, turnIDs: readonly strin
     if (state === undefined) {
       continue;
     }
+    noteTurnInputs(chatID, state);
     const settled = new Map<string, EntryToolResult>();
     for (const e of state.entries) {
       const result = payloadOf(e, "tool_result");
@@ -1846,8 +1887,7 @@ function healedInput(shown: ToolCall, call: EntryToolCall): ToolCall | undefined
     ...rest,
     input: call.input,
     ...(call.truncated !== undefined && { truncated: call.truncated }),
-    // A page preview drops a member past its limit and says so only here; without it an approval
-    // shows the cut input as whole (`permission.ts` `bindToolInput`).
+    // The marks describe the input they came with; what the input lacks is the store's record.
     ...(call.has_full === true && { has_full: true }),
   };
 }

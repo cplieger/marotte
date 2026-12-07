@@ -72,6 +72,143 @@ export function forgetRunningToolCalls(chatID: string): void {
   runningToolCalls.delete(chatID);
 }
 
+/** One source's statement of a tool call's input. A create or result says what its copy lacks:
+ *  `preview`, a page preview that may have dropped members (`has_full`, the bulk read restores
+ *  them), and `cut`, cut strings no read restores (`truncated.input_bytes`: the disk's cut, or the
+ *  boot snapshot's, which a page read replaces). A frame's input and the bulk read's are whole. */
+export type ToolInputNote =
+  | {
+      readonly from: "create" | "result";
+      readonly input: unknown;
+      readonly preview: boolean;
+      readonly cut: boolean;
+    }
+  | { readonly from: "frame" | "bulk"; readonly input: unknown };
+
+/** A tool call's input as the store holds it, with what it lacks; whole when neither `preview`
+ *  nor `cut`. `revised`: a frame or the call's result replaced the create's input. */
+export interface ToolInputRecord {
+  readonly input: unknown;
+  readonly preview: boolean;
+  readonly cut: boolean;
+  readonly revised: boolean;
+}
+
+/** Per chat, keyed `(turn, call)`. Outlives the call's signal and running value, so a later read
+ *  of the call's preview cannot present a whole input as the preview, or the preview as whole;
+ *  dropped with the window (`store.ts` `clearEntrySignals`) or the chat. */
+const toolInputs = new Map<string, Map<string, ToolInputRecord>>();
+
+export function isWholeInput(r: ToolInputRecord): boolean {
+  return !r.preview && !r.cut;
+}
+
+/** Merge one source's input into the call's record. A create never replaces a whole input or a
+ *  revision; a frame always does; a result does unless it is partial over a whole revision; the
+ *  bulk read only fills a preview, keeping its cut, since it serves the persisted bytes. */
+export function noteToolInput(
+  chatID: string,
+  turnID: string,
+  toolID: string,
+  note: ToolInputNote,
+): void {
+  const key = join(turnID, toolID);
+  const held = toolInputs.get(chatID)?.get(key);
+  const next = mergeToolInput(held, note);
+  if (next !== undefined && (held === undefined || !sameRecord(held, next))) {
+    keepToolInput(chatID, key, next);
+  }
+}
+
+function keepToolInput(chatID: string, key: string, rec: ToolInputRecord): void {
+  const calls = toolInputs.get(chatID) ?? new Map<string, ToolInputRecord>();
+  toolInputs.set(chatID, calls);
+  calls.set(key, rec);
+}
+
+function mergeToolInput(
+  held: ToolInputRecord | undefined,
+  note: ToolInputNote,
+): ToolInputRecord | undefined {
+  switch (note.from) {
+    case "frame":
+      return { input: note.input, preview: false, cut: false, revised: true };
+    case "bulk":
+      return held?.preview === true ? { ...held, input: note.input, preview: false } : held;
+    case "create":
+      if (held !== undefined && (held.revised || isWholeInput(held))) {
+        return held;
+      }
+      return { input: note.input, preview: note.preview, cut: note.cut, revised: false };
+    case "result":
+      if (held?.revised === true && isWholeInput(held) && (note.preview || note.cut)) {
+        return held;
+      }
+      return { input: note.input, preview: note.preview, cut: note.cut, revised: true };
+  }
+}
+
+/** By value: a re-read decodes a fresh input, and an unchanged record stays the same object, which
+ *  is what a reader keys its one bulk read on (`permission.ts` `bindToolInput`). */
+function sameRecord(a: ToolInputRecord, b: ToolInputRecord): boolean {
+  return (
+    a.preview === b.preview &&
+    a.cut === b.cut &&
+    a.revised === b.revised &&
+    (a.input === b.input || JSON.stringify(a.input) === JSON.stringify(b.input))
+  );
+}
+
+export function toolInputRecord(
+  chatID: string,
+  turnID: string,
+  toolID: string,
+): ToolInputRecord | undefined {
+  return toolInputs.get(chatID)?.get(join(turnID, toolID));
+}
+
+/** The note a create or result's own marks make. */
+export function inputNoteOf(
+  from: "create" | "result",
+  payload: {
+    readonly input?: unknown;
+    readonly has_full?: boolean;
+    readonly truncated?: { readonly input_bytes?: number };
+  },
+): Extract<ToolInputNote, { readonly preview: boolean }> {
+  return {
+    from,
+    input: payload.input,
+    preview: payload.has_full === true,
+    cut: payload.truncated?.input_bytes !== undefined,
+  };
+}
+
+/** The call's record; a call no source noted (a boot snapshot row) is noted from its own marks
+ *  first, so a later bulk read has a preview to fill. */
+export function toolInputOf(chatID: string, turnID: string, call: ToolCall): ToolInputRecord {
+  const held = toolInputRecord(chatID, turnID, call.id);
+  if (held !== undefined) {
+    return held;
+  }
+  const own = inputNoteOf("create", call);
+  const rec = { input: call.input, preview: own.preview, cut: own.cut, revised: false };
+  keepToolInput(chatID, join(turnID, call.id), rec);
+  return rec;
+}
+
+export function forgetToolInput(chatID: string, turnID: string, toolID: string): void {
+  const calls = toolInputs.get(chatID);
+  calls?.delete(join(turnID, toolID));
+  if (calls?.size === 0) {
+    toolInputs.delete(chatID);
+  }
+}
+
+export function forgetToolInputs(chatID: string): void {
+  toolInputs.delete(chatID);
+}
+
 /** A mount seeds from the running value over `initial` (the entry's create) unless `initial`
  *  carries the call's result, which is the settled value. */
 export function ensureToolCallSig(
