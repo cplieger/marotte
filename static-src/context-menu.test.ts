@@ -149,3 +149,62 @@ describe("a menu taller than the room beside its point", () => {
     css.remove();
   });
 });
+
+describe("a menu on a viewport that changes", () => {
+  it("closes when the viewport is resized or zoomed, and gives focus back", () => {
+    const owner = document.createElement("button");
+    document.body.append(owner);
+    dismiss = showContextMenu(
+      [{ label: "Move down", action: vi.fn() }],
+      { x: 10, y: 10 },
+      {
+        returnFocus: owner,
+      },
+    );
+    expect(document.activeElement).toBe(items()[0]);
+    window.visualViewport?.dispatchEvent(new Event("resize"));
+    expect(items()).toHaveLength(0);
+    expect(document.activeElement).toBe(owner);
+    owner.remove();
+  });
+
+  it("keeps a long label inside a bounded width, wrapped", () => {
+    const css = mountAppCSS();
+    dismiss = showContextMenu(
+      [{ label: `After “${"x".repeat(300)}” in “${"long words ".repeat(30)}”`, action: vi.fn() }],
+      { x: 10, y: 10 },
+    );
+    const menu = document.querySelector<HTMLElement>(".tab-context-menu");
+    const box = menu?.getBoundingClientRect();
+    expect(box?.width).toBeLessThanOrEqual(384);
+    expect(menu?.scrollWidth).toBeLessThanOrEqual(menu?.clientWidth ?? 0);
+    css.remove();
+  });
+});
+
+describe("a context menu's focus and name", () => {
+  it("closes when a key moves focus to something outside it", () => {
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    dismiss = showContextMenu([{ label: "Move down", action: vi.fn() }], { x: 10, y: 10 });
+    expect(items()).toHaveLength(1);
+    items()[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    outside.focus();
+    expect(items()).toHaveLength(0);
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it("is named by its label", () => {
+    dismiss = showContextMenu(
+      [{ label: "Move down", action: vi.fn() }],
+      { x: 10, y: 10 },
+      {
+        label: "Move st:a to",
+      },
+    );
+    expect(document.querySelector('[role="menu"]')?.getAttribute("aria-label")).toBe(
+      "Move st:a to",
+    );
+  });
+});

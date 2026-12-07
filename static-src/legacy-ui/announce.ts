@@ -14,7 +14,7 @@ import { trackedModals, whenUncovered } from "./modal-host.js";
 /** Gap (ms) between clearing the region and setting the new text: the
  *  empty-then-text change is what makes assistive tech re-announce identical
  *  text, and a microtask gap is too short for it to see two mutations. */
-const ANNOUNCE_DELAY_MS = 100;
+export const ANNOUNCE_DELAY_MS = 100;
 
 interface RootMount {
   readonly host: HTMLElement;

@@ -67,7 +67,8 @@ export function focusAs(el: HTMLElement, press?: Press | null): void {
   }
 }
 
-const FOCUSABLE =
+/** The controls a keyboard reaches. */
+export const FOCUSABLE =
   "button:not(:disabled), a[href], input:not(:disabled, [type='hidden']), select:not(:disabled), " +
   "textarea:not(:disabled), summary, [tabindex]:not([tabindex='-1'])";
 

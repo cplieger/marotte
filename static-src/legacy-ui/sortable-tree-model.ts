@@ -31,10 +31,12 @@ export interface Move {
 /** The consumer's verdict on a candidate tree: the reason it is refused, or null. */
 export type Refuse = (candidate: Tree, move: Move) => string | null;
 
-/** The id and label of the group a drop on a row's centre makes of `target` and `moving`. */
+/** The id and label of the group a drop on a row's centre makes of `target` and `moving`, the
+ *  id one no node in `tree`, the tree before the move, has; a taken id throws. */
 export type MakeGroup = (
   target: TreeNode,
   moving: TreeNode,
+  tree: Tree,
 ) => { readonly id: string; readonly label: string };
 
 export interface Landing {
@@ -135,6 +137,8 @@ function judge(candidate: Tree, move: Move, depth: number, refuse: Refuse): Outc
   };
 }
 
+export const INSIDE_ITSELF = "A group can't go inside itself";
+
 /** Moves the node `id` to `index` in the group `parentId`, its members with it when it is a
  *  group. */
 export function moveTo(
@@ -146,7 +150,7 @@ export function moveTo(
 ): Outcome {
   const { node } = nodePlace(tree, id);
   if (contains(node, parentId)) {
-    return { kind: "refused", reason: "A group can't go inside itself" };
+    return { kind: "refused", reason: INSIDE_ITSELF };
   }
   const rest = without(tree, id);
   const depth = groupDepth(rest, parentId);
@@ -170,7 +174,10 @@ export function makeGroup(
   }
   const rest = without(tree, movingId);
   const { node: target, depth } = nodePlace(rest, targetId);
-  const made = make(target, moving);
+  const made = make(target, moving, tree);
+  if (made.id === tree.id || placeOf(tree, made.id) !== null) {
+    throw new Error(`sortable-tree: group id ${made.id} is taken`);
+  }
   const grouped: TreeGroup = {
     kind: "group",
     id: made.id,
@@ -246,6 +253,45 @@ function distinct(names: readonly (readonly [string, string])[]): string[] {
     nth.set(n, i);
     return `${n} (${String(i)})`;
   });
+}
+
+export interface Grouping {
+  readonly targetId: string;
+  /** "Group with “…”", qualified and numbered as a slot's name is when shared. */
+  readonly name: string;
+  /** The consumer's reason, or null when the grouping is allowed. */
+  readonly refused: string | null;
+}
+
+/** Every row the node `movingId` can be grouped with by `makeGroup`, in document order, without
+ *  anything inside it, each with the consumer's verdict. */
+export function groupingsFor(
+  tree: Tree,
+  movingId: string,
+  refuse: Refuse,
+  make: MakeGroup,
+): Grouping[] {
+  const { node } = nodePlace(tree, movingId);
+  const found: { readonly targetId: string; readonly refused: string | null }[] = [];
+  const names: (readonly [string, string])[] = [];
+  const walk = (g: TreeGroup): void => {
+    for (const c of g.children) {
+      if (contains(node, c.id)) {
+        continue;
+      }
+      if (c.kind === "group") {
+        walk(c);
+        continue;
+      }
+      const base = `Group with “${c.label}”`;
+      names.push([base, `${base} in “${g.label}”`]);
+      const outcome = makeGroup(tree, movingId, c.id, refuse, make);
+      found.push({ targetId: c.id, refused: outcome.kind === "refused" ? outcome.reason : null });
+    }
+  };
+  walk(tree);
+  const unique = distinct(names);
+  return found.map((f, i) => ({ ...f, name: unique[i] ?? "" }));
 }
 
 /** Every place the node `movingId` can be dropped, in document order, without its current place

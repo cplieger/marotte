@@ -951,8 +951,10 @@
 .tab-context-menu {
   position: fixed;
   z-index: 999;
+  max-inline-size: min(24rem, 100vw - 2 * var(--sp-2));
   overflow-y: auto;
   overscroll-behavior: contain;
+  overflow-wrap: anywhere;
 }
 
 /* THE ANCHORED MENU SURFACE, the tab menu's, the tool group hooks list's (14-tools.css), the selection quote's

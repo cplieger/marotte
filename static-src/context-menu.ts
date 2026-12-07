@@ -4,6 +4,7 @@
 import { el } from "@cplieger/reactive";
 import { createPopover, pointAnchor } from "./legacy-ui/popover.js";
 import { rovingFocus } from "./legacy-ui/roving-focus.js";
+import { lastPress } from "./legacy-ui/scripted-focus.js";
 
 export interface ContextMenuItem {
   label: string;
@@ -27,19 +28,23 @@ const MENU_EDGE_PX = 8;
 // One menu shows at a time: a right-click sends no click, so the open menu's outside dismissal never sees it.
 let dismissOpen: (() => void) | null = null;
 
-/** Show a menu at a viewport point, closing any menu already open; dismisses on outside click or Escape.
- *  Returns a dismiss function.
+/** Show a menu at a viewport point, closing any menu already open; dismisses on outside click, Escape,
+ *  a key moving focus outside it (WAI-ARIA menu pattern) or a viewport resize. Returns a dismiss function.
  *  `returnFocus`, the element the menu acts on, carries `data-menu-open` while the menu shows and takes
- *  focus back when the menu closes with focus inside it (Escape, an item). */
+ *  focus back when the menu closes with focus inside it (Escape, an item). `label` names the menu. */
 export function showContextMenu(
   items: ContextMenuItem[],
   position: ContextMenuPosition,
-  opts?: { returnFocus?: HTMLElement },
+  opts?: { returnFocus?: HTMLElement; label?: string },
 ): () => void {
   const open = dismissOpen;
   dismissOpen = null;
   open?.();
-  const menu = el("div", { className: "tab-context-menu", role: "menu" });
+  const menu = el("div", {
+    className: "tab-context-menu",
+    role: "menu",
+    ...(opts?.label === undefined ? {} : { "aria-label": opts.label }),
+  });
   // The point stays a margin inside the viewport, so a menu flipped above it keeps one there too.
   const vp = window.visualViewport;
   const vpTop = vp?.offsetTop ?? 0;
@@ -54,6 +59,7 @@ export function showContextMenu(
     margin: MENU_EDGE_PX,
     ...(opts?.returnFocus === undefined ? {} : { returnFocus: opts.returnFocus }),
     onClose: () => {
+      window.visualViewport?.removeEventListener("resize", dismiss);
       menu.remove();
       opts?.returnFocus?.removeAttribute("data-menu-open");
       if (dismissOpen === dismiss) {
@@ -93,7 +99,20 @@ export function showContextMenu(
   const dismiss = (): void => {
     pop.hide();
   };
+  // A pointer press outside closes the menu on its click; a press's focus move lands before a menu
+  // opened on that press (a macOS Control-click) and must not close it.
+  menu.addEventListener("focusout", (e) => {
+    if (
+      lastPress() === "key" &&
+      e.relatedTarget instanceof Node &&
+      !menu.contains(e.relatedTarget)
+    ) {
+      dismiss();
+    }
+  });
   dismissOpen = dismiss;
+  // Its height budget is the viewport's at opening, so a rotation or a zoom closes it.
+  window.visualViewport?.addEventListener("resize", dismiss);
   opts?.returnFocus?.setAttribute("data-menu-open", "");
   // Bounded by the roomier side of the point, the side the popover flips to when the menu overflows.
   const room = Math.max(y - vpTop, vpBottom - y) - MENU_EDGE_PX;

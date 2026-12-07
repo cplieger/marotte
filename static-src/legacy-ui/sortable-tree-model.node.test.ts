@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   indent,
+  groupingsFor,
   makeGroup,
   moveDown,
   moveTo,
@@ -16,6 +17,7 @@ import {
   TOO_MANY,
   TWO_EVENTS,
   fixture,
+  stateAlone,
   group,
   make,
   refuse,
@@ -124,6 +126,77 @@ describe("a drop on a row's centre", () => {
 
   it("refuses a row dropped on itself", () => {
     expect(makeGroup(fixture(), "st:a", "st:a", refuse, make)).toMatchObject({ kind: "refused" });
+  });
+
+  it("is offered for every other row outside the moving node, each with the consumer's verdict", () => {
+    expect(groupingsFor(fixture(), "or:1", refuse, make).map((g) => g.targetId)).toEqual([
+      "ev:pr",
+      "st:overage",
+      "st:z",
+      "ev:ci",
+      "ev:rel",
+      ...Array.from({ length: 12 }, (_, i) => `st:t${String(i)}`),
+    ]);
+    const offered = groupingsFor(fixture(), "st:overage", refuse, make);
+    expect(offered.find((g) => g.targetId === "st:z")).toEqual({
+      targetId: "st:z",
+      name: "Group with “st:z”",
+      refused: null,
+    });
+    expect(offered.find((g) => g.targetId === "st:e")?.refused).toBe(TOO_DEEP);
+    expect(
+      groupingsFor(fixture(), "ev:ci", refuse, make).find((g) => g.targetId === "ev:pr")?.refused,
+    ).toBeNull();
+  });
+
+  it("throws on a group id the tree already has", () => {
+    expect(() =>
+      makeGroup(fixture(), "st:z", "st:a", refuse, () => ({ id: "or:1", label: "x" })),
+    ).toThrow(/or:1/);
+    expect(() =>
+      makeGroup(fixture(), "or:1", "st:z", refuse, () => ({ id: "and:2", label: "x" })),
+    ).toThrow(/and:2/);
+  });
+
+  it("the same pair grouped, ungrouped and grouped again gets a fresh id", () => {
+    const once = moved(makeGroup(fixture(), "st:b", "st:a", refuse, make));
+    const out = moved(outdent(once, "st:b", refuse));
+    const again = moved(makeGroup(out, "st:b", "st:a", refuse, make));
+    const all = groups(again).flatMap((g) => [g.id, ...g.children.map((c) => c.id)]);
+    expect(new Set(all).size).toBe(all.length - groups(again).length + 1);
+  });
+
+  it("the new group's id is free of the moving group's members too", () => {
+    const tree = group("and:root", [
+      row("st:a"),
+      group("or:g", [group("and:new-st:a-or:g", [row("st:b")])]),
+    ]);
+    const out = moved(makeGroup(tree, "or:g", "st:a", refuse, make));
+    expect(out.children[0]?.id).toBe("and:new-st:a-or:g-2");
+  });
+
+  it("two events make an OR, anything else an AND", () => {
+    expect(moved(makeGroup(fixture(), "ev:rel", "ev:pr", refuse, make)).children[0]?.id).toBe(
+      "or:new-ev:pr-ev:rel",
+    );
+    expect(moved(makeGroup(fixture(), "st:z", "ev:pr", refuse, make)).children[0]?.id).toBe(
+      "and:new-ev:pr-st:z",
+    );
+  });
+
+  it("names a row by its group when another row shares its label", () => {
+    const x = (id: string) => ({ kind: "row" as const, id, label: "x" });
+    const tree = group("and:root", [
+      { kind: "group", id: "g1", label: "A", children: [x("a"), row("p")] },
+      { kind: "group", id: "g2", label: "B", children: [x("b"), row("q")] },
+      row("m"),
+    ]);
+    expect(groupingsFor(tree, "m", refuse, make).map((g) => g.name)).toEqual([
+      "Group with “x” in “A”",
+      "Group with “p”",
+      "Group with “x” in “B”",
+      "Group with “q”",
+    ]);
   });
 });
 
@@ -248,6 +321,13 @@ describe("a move the consumer refuses", () => {
       (r: unknown[]) => r.length > 0 && r.every((x) => x === TWO_EVENTS),
     );
     expect(slots.find((s) => s.parentId === "or:ev")?.refused).toBeNull();
+  });
+
+  it("a state in an OR with an event is refused with the state's name", () => {
+    expect(moveTo(fixture(), "st:z", "or:ev", 0, refuse)).toEqual({
+      kind: "refused",
+      reason: stateAlone("st:z"),
+    });
   });
 
   it("a group landing at depth 5 is refused", () => {

@@ -1,6 +1,7 @@
 // A tree of rows and groups the user reorders and nests: a pointer drag on a row's handle, the
-// Alt+Arrow keys on it, or the Move to… menu of every drop slot (WCAG 2.2 SC 2.5.7). The model in
-// `sortable-tree-model.ts` decides each move, the consumer's `refuse` its shape rules.
+// Alt+Arrow keys on it, or the Move to… menu of every drop slot and row centre (WCAG 2.2 SC
+// 2.5.7). The model in `sortable-tree-model.ts` decides each move, the consumer's `refuse` its
+// shape rules.
 
 import { el, patch, reconcile } from "@cplieger/reactive";
 
@@ -10,9 +11,11 @@ import { iconEl } from "../icon-el.js";
 import { ICON_CIRCLE_X_UI, ICON_GRIP_UI } from "../icons.js";
 import { exceedsSlop, pointerDragActivation } from "../tabs-drag.js";
 
-import { announce } from "./announce.js";
-import { focusOptions } from "./scripted-focus.js";
+import { ANNOUNCE_DELAY_MS, announce } from "./announce.js";
+import { FOCUSABLE, focusOptions } from "./scripted-focus.js";
 import {
+  INSIDE_ITSELF,
+  groupingsFor,
   indent,
   makeGroup,
   moveDown,
@@ -74,6 +77,7 @@ interface Drawn {
 interface Press {
   readonly id: string;
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly x: number;
   readonly y: number;
   readonly rule: ReturnType<typeof pointerDragActivation>;
@@ -83,11 +87,13 @@ interface Press {
 
 type Target =
   | { readonly kind: "slot"; readonly el: HTMLElement; readonly slot: Slot }
-  | { readonly kind: "centre"; readonly el: HTMLElement; readonly outcome: Outcome };
+  | { readonly kind: "centre"; readonly el: HTMLElement; readonly outcome: Outcome }
+  | { readonly kind: "inside"; readonly el: HTMLElement };
 
 interface Drag {
   readonly id: string;
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly slots: readonly { readonly el: HTMLElement; readonly slot: Slot }[];
   readonly lifted: HTMLElement;
   readonly scroller: HTMLElement;
@@ -110,6 +116,8 @@ const KEY_DIRECTIONS: Readonly<Record<string, MoveDirection>> = {
 const EDGE_PX = 32;
 /** The scroll per frame, in px, with the pointer at or past that edge. */
 const EDGE_SPEED = 14;
+
+let nextPlaceId = 0;
 
 const reducedMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -142,16 +150,58 @@ function scrollerOf(el: Element): HTMLElement {
   return page instanceof HTMLElement ? page : document.documentElement;
 }
 
-/** The band of the viewport where `scroller`'s content is seen, cut to the visual viewport. */
-function seenOf(scroller: HTMLElement): { readonly top: number; readonly bottom: number } {
+interface Seen {
+  readonly top: number;
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+}
+
+/** The part of the viewport where `scroller`'s content is seen, cut to the visual viewport. */
+function seenOf(scroller: HTMLElement): Seen {
   const vv = window.visualViewport;
   const top = vv?.offsetTop ?? 0;
-  const bottom = top + (vv?.height ?? innerHeight);
+  const left = vv?.offsetLeft ?? 0;
+  const page = {
+    top,
+    bottom: top + (vv?.height ?? innerHeight),
+    left,
+    right: left + (vv?.width ?? innerWidth),
+  };
   if (scroller === document.scrollingElement) {
-    return { top, bottom };
+    return page;
   }
-  const box = scroller.getBoundingClientRect().top + scroller.clientTop;
-  return { top: Math.max(top, box), bottom: Math.min(bottom, box + scroller.clientHeight) };
+  const box = scroller.getBoundingClientRect();
+  const y = box.top + scroller.clientTop;
+  const x = box.left + scroller.clientLeft;
+  return {
+    top: Math.max(page.top, y),
+    bottom: Math.min(page.bottom, y + scroller.clientHeight),
+    left: Math.max(page.left, x),
+    right: Math.min(page.right, x + scroller.clientWidth),
+  };
+}
+
+function within(box: DOMRect | undefined, x: number, y: number): boolean {
+  return box !== undefined && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
+
+/** Messages joined into one sentence run. */
+function joined(texts: readonly string[]): string {
+  return texts.reduce(
+    (all, t) => (all === "" ? t : `${all}${/[.!?]$/.test(all) ? " " : ". "}${t}`),
+    "",
+  );
+}
+
+function parentOf(g: TreeGroup, id: string): TreeGroup | null {
+  for (const c of g.children) {
+    const found = c.id === id ? g : c.kind === "group" ? parentOf(c, id) : null;
+    if (found !== null) {
+      return found;
+    }
+  }
+  return null;
 }
 
 function ids(g: TreeGroup): string[] {
@@ -204,6 +254,8 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
   let drag: Drag | null = null;
   let closeMenu: (() => void) | null = null;
   let edgeStepAt = -Infinity;
+  let said: { readonly key: string; readonly text: string }[] = [];
+  let saidTimer: ReturnType<typeof setTimeout> | undefined;
 
   const q = (selector: string): HTMLElement | null => host.querySelector<HTMLElement>(selector);
   const nodeEl = (id: string): HTMLElement | null => q(`[data-sortable-node="${CSS.escape(id)}"]`);
@@ -218,6 +270,19 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
   const drawn = new Map<string, Drawn>();
   const rootList = el("div", { "data-sortable-children": "" });
   const root = el("div", { className: "uip-sortable", role: "group" }, rootList);
+  // Outside every patched element, so a repaint never clears what a handle's description says.
+  const places = el("div", { hidden: true });
+  const placeSpans = new Map<string, HTMLElement>();
+  const placeEl = (id: string): HTMLElement => {
+    let s = placeSpans.get(id);
+    if (s === undefined) {
+      nextPlaceId++;
+      s = el("span", { id: `uip-sortable-place-${String(nextPlaceId)}` });
+      placeSpans.set(id, s);
+      places.append(s);
+    }
+    return s;
+  };
 
   const paint = (d: Drawn, node: TreeNode, depth: number): void => {
     d.node = node;
@@ -227,6 +292,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
       className: "uip-sortable-handle",
       "data-sortable-handle": node.id,
       "aria-label": `Move ${node.label}`,
+      "aria-describedby": placeEl(node.id).id,
       "aria-keyshortcuts": MOVE_KEYS,
     });
     handle.append(iconEl(ICON_GRIP_UI));
@@ -277,6 +343,10 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
         drawNode(c, depth + 1);
       },
     });
+    const of = ` of ${String(g.children.length)} in “${g.label}”, ${level(depth)}`;
+    for (const [i, c] of g.children.entries()) {
+      placeEl(c.id).textContent = `item ${String(i + 1)}${of}`;
+    }
   };
 
   const draw = (): void => {
@@ -288,35 +358,99 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     for (const id of drawn.keys()) {
       if (!live.has(id)) {
         drawn.delete(id);
+        placeSpans.get(id)?.remove();
+        placeSpans.delete(id);
       }
     }
   };
 
-  /** Where `id` landed in `tree`, the tree before the move being `old`. */
+  /** Where `id` landed in `tree`, the tree before the move being `old`, by the name its Move to…
+   *  choice had there. */
   const where = (id: string, old: Tree, at: Landing): string => {
     const label = findNode(old, id)?.label ?? id;
-    const g = at.parentId === tree.id ? tree : findNode(tree, at.parentId);
-    const members = g?.kind === "group" ? g.children : [];
-    const isNew = at.parentId !== old.id && findNode(old, at.parentId) === null;
-    const other = members.find((c) => c.id !== id);
-    if (isNew && other !== undefined) {
-      return `${label} grouped with “${other.label}”, ${level(at.depth)}`;
+    const made = findNode(old, at.parentId) === null && at.parentId !== old.id;
+    const g = made ? findNode(tree, at.parentId) : null;
+    const target = g?.kind === "group" ? g.children[0] : undefined;
+    if (target !== undefined) {
+      const name =
+        groupingsFor(old, id, opts.refuse, opts.makeGroup).find((x) => x.targetId === target.id)
+          ?.name ?? "";
+      return `${label} grouped${name.slice("Group".length)}, ${level(at.depth)}`;
     }
-    const before = members[at.index - 1];
-    const spot =
-      before === undefined
-        ? `to the top of “${g?.label ?? at.parentId}”`
-        : `after “${before.label}”`;
+    const name =
+      slotsFor(old, id, opts.refuse).find((x) => x.parentId === at.parentId && x.index === at.index)
+        ?.name ?? "";
+    const spot = name.startsWith("Top of")
+      ? `to the top of${name.slice("Top of".length)}`
+      : afterLead("", name);
     return `${label} moved ${spot}, ${level(at.depth)}`;
   };
 
-  const focusHandle = (id: string): void => {
+  // `announce` keeps only its newest message until the region writes, so the list joins its own: a
+  // newer message with the same key replaces the older one, and the rest stay in order.
+  const say = (key: string, text: string): void => {
+    said = [...said.filter((m) => m.key !== key), { key, text }];
+    announce(joined(said.map((m) => m.text)));
+    clearTimeout(saidTimer);
+    saidTimer = setTimeout(() => {
+      said = [];
+    }, ANNOUNCE_DELAY_MS);
+  };
+
+  const focusHandle = (id: string): boolean => {
     const h = handleEl(id);
     h?.focus(focusOptions(h));
+    return h !== null;
+  };
+
+  /** Focus for `id`, gone from the tree since `old`: the previous item's handle, else the first
+   *  control of its group's end, else the group's handle, its parent's in turn when it went too. */
+  const focusNear = (old: Tree, id: string): void => {
+    const p = parentOf(old, id);
+    if (p === null) {
+      return;
+    }
+    const before = p.children
+      .slice(
+        0,
+        p.children.findIndex((c) => c.id === id),
+      )
+      .reverse();
+    if (before.some((c) => focusHandle(c.id))) {
+      return;
+    }
+    const g = q(`[data-sortable-group="${CSS.escape(p.id)}"]`);
+    const end = [...(g?.children ?? [])].find(
+      (c) => !c.matches(".uip-sortable-head, [data-sortable-children]"),
+    );
+    const control = end?.matches(FOCUSABLE) === true ? end : end?.querySelector(FOCUSABLE);
+    if (control instanceof HTMLElement) {
+      control.focus(focusOptions(control));
+    } else if (g !== root && !focusHandle(p.id)) {
+      focusNear(old, p.id);
+    }
+  };
+
+  const closeMoveTo = (): void => {
+    const close = closeMenu;
+    closeMenu = null;
+    close?.();
+  };
+
+  const settling = new WeakMap<HTMLElement, (e: TransitionEvent) => void>();
+  const unsettle = (node: HTMLElement): void => {
+    const done = settling.get(node);
+    if (done !== undefined) {
+      node.removeEventListener("transitionend", done);
+      node.removeEventListener("transitioncancel", done);
+      settling.delete(node);
+    }
+    node.classList.remove("uip-sortable-settling");
   };
 
   /** Slides the node from where it was drawn before the move to where it is now. */
   const settle = (node: HTMLElement, from: DOMRect): void => {
+    unsettle(node);
     const to = node.getBoundingClientRect();
     const dx = from.left - to.left;
     const dy = from.top - to.top;
@@ -327,17 +461,22 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     node.getBoundingClientRect();
     node.classList.add("uip-sortable-settling");
     node.style.transform = "";
-    const done = (): void => {
-      node.classList.remove("uip-sortable-settling");
+    // A member's own transition bubbles here too.
+    const done = (e: TransitionEvent): void => {
+      if (e.target === node && e.propertyName === "transform") {
+        unsettle(node);
+      }
     };
-    node.addEventListener("transitionend", done, { once: true });
-    node.addEventListener("transitioncancel", done, { once: true });
+    settling.set(node, done);
+    node.addEventListener("transitionend", done);
+    node.addEventListener("transitioncancel", done);
   };
 
   const land = (id: string, outcome: Outcome): void => {
+    closeMoveTo();
     if (outcome.kind === "refused") {
       focusHandle(id);
-      announce(afterLead("Can't move here: ", outcome.reason));
+      say(`refused:${id}`, afterLead("Can't move here: ", outcome.reason));
       return;
     }
     const old = tree;
@@ -350,7 +489,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     }
     focusHandle(id);
     opts.onChange(tree);
-    announce(where(id, old, outcome.at));
+    say(`moved:${id}`, where(id, old, outcome.at));
   };
 
   const directed = (id: string, direction: MoveDirection): Outcome => {
@@ -372,7 +511,8 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
         ? e.target.closest<HTMLElement>("[data-sortable-handle]")
         : null;
     const id = h?.dataset["sortableHandle"];
-    if (!e.altKey || drag !== null || id === undefined) {
+    const onlyAlt = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+    if (!onlyAlt || e.defaultPrevented || drag !== null || id === undefined) {
       return;
     }
     const direction = KEY_DIRECTIONS[e.key];
@@ -409,6 +549,9 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     const t = d.target;
     d.target = null;
     if (t === null) {
+      return;
+    }
+    if (t.kind === "inside") {
       return;
     }
     t.el.removeAttribute("data-active");
@@ -450,18 +593,36 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     placeChip(d.lifted, x, y);
   };
 
+  /** Whether the list's own rows or slots are what shows at the point: not whatever covers or
+   *  clips them there, nor a group end the consumer drew. */
+  const showsList = (x: number, y: number): boolean => {
+    let at = document.elementFromPoint(x, y);
+    for (; at !== null && at !== host; at = at.parentElement) {
+      const inGroup = at.parentElement?.hasAttribute("data-sortable-group") === true;
+      if (inGroup && !at.matches(".uip-sortable-head, [data-sortable-children]")) {
+        return false;
+      }
+    }
+    return at === host;
+  };
+
   const retarget = (d: Drag, x: number, y: number): void => {
-    const box = host.getBoundingClientRect();
-    const own = nodeEl(d.id)?.getBoundingClientRect();
-    const overOwn =
-      own !== undefined && x >= own.left && x <= own.right && y >= own.top && y <= own.bottom;
-    const inside = !overOwn && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-    const row = inside ? centreUnder(d, x, y) : null;
-    const near = inside && row === null ? nearestSlot(d, x, y) : null;
-    if ((row ?? near?.el ?? null) === (d.target?.el ?? null)) {
+    const own = nodeEl(d.id);
+    const overOwn = within(own?.getBoundingClientRect(), x, y);
+    const shown = showsList(x, y);
+    const ownHead = own?.querySelector(":scope > .uip-sortable-head")?.getBoundingClientRect();
+    const intoSelf = overOwn && shown && !within(ownHead, x, y) ? own : null;
+    const row = !overOwn && shown ? centreUnder(d, x, y) : null;
+    const near = !overOwn && shown && row === null ? nearestSlot(d, x, y) : null;
+    if ((intoSelf ?? row ?? near?.el ?? null) === (d.target?.el ?? null)) {
       return;
     }
     clearTarget(d);
+    if (intoSelf !== null) {
+      d.target = { kind: "inside", el: intoSelf };
+      d.lifted.append(reason(INSIDE_ITSELF));
+      return;
+    }
     if (row !== null) {
       const targetId = row.dataset["sortableNode"] ?? "";
       const outcome = makeGroup(tree, d.id, targetId, opts.refuse, opts.makeGroup);
@@ -508,7 +669,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
 
   const cancel = (): void => {
     endDrag();
-    announce("Move cancelled");
+    say("cancelled", "Move cancelled");
   };
 
   const startDrag = (p: Press, x: number, y: number): void => {
@@ -520,6 +681,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     drag = {
       id: p.id,
       pointerId: p.pointerId,
+      pointerType: p.pointerType,
       slots: drawSlots(p.id),
       lifted,
       scroller: scrollerOf(host),
@@ -538,8 +700,13 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     if (d === null) {
       return;
     }
-    const { top, bottom } = seenOf(d.scroller);
-    const into = d.y < top + EDGE_PX ? d.y - top - EDGE_PX : Math.max(0, d.y - bottom + EDGE_PX);
+    const { top, bottom, left, right } = seenOf(d.scroller);
+    const beside = d.x < left || d.x > right;
+    const into = beside
+      ? 0
+      : d.y < top + EDGE_PX
+        ? d.y - top - EDGE_PX
+        : Math.max(0, d.y - bottom + EDGE_PX);
     if (into !== 0) {
       const before = d.scroller.scrollTop;
       const step = Math.max(-1, Math.min(1, into / EDGE_PX)) * EDGE_SPEED;
@@ -558,12 +725,15 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     const outcome: Outcome | null =
       t === null
         ? null
-        : t.kind === "centre"
-          ? t.outcome
-          : moveTo(tree, d.id, t.slot.parentId, t.slot.index, opts.refuse);
+        : t.kind === "inside"
+          ? { kind: "refused", reason: INSIDE_ITSELF }
+          : t.kind === "centre"
+            ? t.outcome
+            : moveTo(tree, d.id, t.slot.parentId, t.slot.index, opts.refuse);
     if (outcome === null || outcome.kind === "refused") {
       focusHandle(d.id);
-      announce(
+      say(
+        "cancelled",
         outcome === null
           ? "Move cancelled"
           : afterLead("Move cancelled. Can't move here: ", outcome.reason),
@@ -577,6 +747,11 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     const h =
       e.target instanceof Element ? e.target.closest<HTMLElement>("[data-sortable-handle]") : null;
     const id = h?.dataset["sortableHandle"];
+    const held = drag ?? press;
+    // A new primary pointer of the same type means the old one's release never reached the list.
+    if (held !== null && e.isPrimary && e.pointerType === held.pointerType) {
+      abandon();
+    }
     if (
       press !== null ||
       drag !== null ||
@@ -595,6 +770,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     const p: Press = {
       id,
       pointerId: e.pointerId,
+      pointerType: e.pointerType,
       x: e.clientX,
       y: e.clientY,
       rule,
@@ -643,6 +819,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
 
   const onPointerUp = (e: PointerEvent): void => {
     if (drag?.pointerId === e.pointerId) {
+      track(drag, e.clientX, e.clientY);
       drop(drag);
     } else if (press?.pointerId === e.pointerId) {
       endPress();
@@ -682,6 +859,13 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
     }
   };
 
+  // A scroll under a still pointer moves another slot or row under it.
+  const onScroll = (): void => {
+    if (drag !== null) {
+      track(drag, drag.x, drag.y);
+    }
+  };
+
   // A held touch drags rather than scrolls the page.
   const onTouchMove = (e: TouchEvent): void => {
     if (drag !== null || press?.held === true) {
@@ -691,7 +875,7 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
 
   watchForFlings();
   draw();
-  host.replaceChildren(root);
+  host.replaceChildren(root, places);
   host.addEventListener("keydown", onKeyDown);
   host.addEventListener("pointerdown", onPointerDown);
   host.addEventListener("touchmove", onTouchMove, { passive: false });
@@ -700,19 +884,40 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
   document.addEventListener("pointercancel", onPointerCancel);
   document.addEventListener("keydown", onDocKeyDown, true);
   document.addEventListener("visibilitychange", onVisibilityChange);
+  document.addEventListener("scroll", onScroll, { capture: true, passive: true });
   window.addEventListener("blur", abandon);
 
   return {
     openMoveTo(id, at) {
-      const items = slotsFor(tree, id, opts.refuse).map((slot) => ({
-        label: slot.name,
-        ...(slot.refused === null ? {} : { disabled: true, description: slot.refused }),
+      closeMoveTo();
+      const label = findNode(tree, id)?.label ?? id;
+      const choice = (name: string, refused: string | null, outcome: () => Outcome) => ({
+        label: name,
+        ...(refused === null ? {} : { disabled: true, description: refused }),
         action: () => {
-          land(id, moveTo(tree, id, slot.parentId, slot.index, opts.refuse));
+          land(id, outcome());
         },
-      }));
+      });
+      const items = [
+        ...slotsFor(tree, id, opts.refuse).map((s) =>
+          choice(s.name, s.refused, () => moveTo(tree, id, s.parentId, s.index, opts.refuse)),
+        ),
+        ...groupingsFor(tree, id, opts.refuse, opts.makeGroup).map((g) =>
+          choice(g.name, g.refused, () =>
+            makeGroup(tree, id, g.targetId, opts.refuse, opts.makeGroup),
+          ),
+        ),
+      ];
+      if (items.length === 0) {
+        focusHandle(id);
+        say(`nowhere:${id}`, `Nowhere else to move ${label}`);
+        return;
+      }
       const handle = handleEl(id);
-      closeMenu = showContextMenu(items, at, handle === null ? undefined : { returnFocus: handle });
+      closeMenu = showContextMenu(items, at, {
+        label: `Move ${label} to`,
+        ...(handle === null ? {} : { returnFocus: handle }),
+      });
     },
     move(id, direction) {
       if (drag !== null) {
@@ -721,19 +926,25 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
       land(id, directed(id, direction));
     },
     update(next) {
+      closeMoveTo();
       const active = document.activeElement;
       const held = active instanceof HTMLElement && host.contains(active) ? active : null;
-      closeMenu?.();
+      const heldId = held?.closest<HTMLElement>("[data-sortable-node]")?.dataset["sortableNode"];
+      const old = tree;
       abandon();
       tree = next;
       draw();
       // A kept element moved to another group lost focus on the way.
-      if (held !== null && host.contains(held) && document.activeElement !== held) {
-        held.focus(focusOptions(held));
+      if (held !== null && host.contains(held)) {
+        if (document.activeElement !== held) {
+          held.focus(focusOptions(held));
+        }
+      } else if (heldId !== undefined && !focusHandle(heldId)) {
+        focusNear(old, heldId);
       }
     },
     dispose() {
-      closeMenu?.();
+      closeMoveTo();
       endPress();
       endDrag();
       host.removeEventListener("keydown", onKeyDown);
@@ -744,7 +955,9 @@ export function mountSortableTree(host: HTMLElement, opts: SortableTreeOptions):
       document.removeEventListener("pointercancel", onPointerCancel);
       document.removeEventListener("keydown", onDocKeyDown, true);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("blur", abandon);
+      clearTimeout(saidTimer);
       drawn.clear();
       host.replaceChildren();
     },
