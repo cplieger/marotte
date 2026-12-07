@@ -309,7 +309,7 @@ func parseAllowedHosts(raw string) *httpserver.HostPolicy {
 }
 
 // notifyGateFromEnv reads notify.TokenEnv through envx's file convention. Unset is the door off
-// with no error; a configured but unusable token is an error, which validateConfig makes fatal.
+// with no error; a configured but unusable token is an error.
 func notifyGateFromEnv() (notify.Gate, error) {
 	value, err := envx.Secret(notify.TokenEnv)
 	if _, missing := errors.AsType[*envx.MissingError](err); missing {

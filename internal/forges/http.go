@@ -485,7 +485,8 @@ func canonicalWebBase(raw, host string) (string, error) {
 }
 
 // specOn refuses a proxy URL with userinfo: forgeapi refuses it too, naming
-// Connection.ProxyUsername and ProxyPassword, which marotte never sets.
+// Connection.ProxyUsername and ProxyPassword, which marotte never sets
+// (forgeapi v3.0.0-dev.13 docs/connecting.md).
 func (f *trustFields) specOn(host string) (connectionSpec, error) {
 	if u, err := url.Parse(f.Proxy); err == nil && u.User != nil {
 		return connectionSpec{}, errProxyInvalid

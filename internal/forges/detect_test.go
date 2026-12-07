@@ -158,8 +158,6 @@ func TestDetect_WebBaseMustBeAnOrigin(t *testing.T) {
 	}
 }
 
-// forgeapi refuses a proxy URL with userinfo naming fields the form has none
-// of, so marotte refuses it first, naming the proxy field.
 func TestDetect_ProxyWithUserinfoIsRefused(t *testing.T) {
 	wire := &pathWire{bodies: giteaReads}
 	h := newConnectHarness(t, wire)
