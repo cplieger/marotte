@@ -439,7 +439,6 @@ export function derivedHasMore(turnCount: number, residentCount: number): boolea
 function clearEntrySignals(chatID: string, turns: ReadonlyMap<string, TurnState>): void {
   for (const [turnID, state] of turns) {
     clearTurnSigs(turnID);
-    dropHeldProgress(chatID, turnID);
     for (const e of state.entries) {
       const call = payloadOf(e, "tool_call");
       if (call !== undefined) {
@@ -1173,6 +1172,7 @@ function applyRevert(chatID: string, s: Session, entry: Entry): void {
     clearEntrySignals(chatID, dropped);
     for (const id of dropped.keys()) {
       s.turns.delete(id);
+      dropHeldProgress(chatID, id);
     }
     releaseWorkflowTakeUps(dropped.values(), turnsInOrder(s.turn_order, s.turns));
     s.turn_order = s.turn_order.filter((id) => !dropped.has(id));
@@ -1539,11 +1539,9 @@ export function clearLiveTurnFacts(chatID: string): void {
 /** `tool_progress` frames per chat for a call whose `tool_call` the window does not hold yet,
  *  keyed by (turn, call), in arrival order. The server serves a running call's live state in no
  *  read (a range or page answers the call as created), so a frame dropped here is output the card
- *  never shows until its result. `overflowed` is set when the cap dropped a call's queue: its
- *  later frames are refused, since folding them would paint output without its head. */
+ *  never shows until its result. */
 interface HeldProgress {
   readonly frames: Map<string, ToolProgressPayload[]>;
-  readonly overflowed: Set<string>;
   count: number;
 }
 
@@ -1556,14 +1554,10 @@ const HELD_PROGRESS_CAP = 512;
 function holdProgress(chatID: string, turnID: string, p: ToolProgressPayload): void {
   const held: HeldProgress = heldProgress.get(chatID) ?? {
     frames: new Map<string, ToolProgressPayload[]>(),
-    overflowed: new Set<string>(),
     count: 0,
   };
   heldProgress.set(chatID, held);
   const key = toolCallSigKey(chatID, turnID, p.tool_call_id);
-  if (held.overflowed.has(key)) {
-    return;
-  }
   while (held.count >= HELD_PROGRESS_CAP) {
     const oldest = held.frames.keys().next().value;
     if (oldest === undefined) {
@@ -1571,10 +1565,6 @@ function holdProgress(chatID: string, turnID: string, p: ToolProgressPayload): v
     }
     held.count -= held.frames.get(oldest)?.length ?? 0;
     held.frames.delete(oldest);
-    held.overflowed.add(oldest);
-  }
-  if (held.overflowed.has(key)) {
-    return;
   }
   const frames = held.frames.get(key) ?? [];
   frames.push(p);
@@ -1749,8 +1739,14 @@ export function republishWindowToolCalls(chatID: string, turnIDs: readonly strin
       if (call === undefined) {
         continue;
       }
-      const next = settledToolCall(call, settled.get(e.id));
-      const shown = peekToolCallSig(chatID, turnID, next.id);
+      const result = settled.get(e.id);
+      const shown = peekToolCallSig(chatID, turnID, call.id);
+      // A running call's fetched value is its create (no read serves a call's live state), so a
+      // shown card already holds it plus every frame folded since; republishing would wipe those.
+      if (shown !== undefined && result === undefined) {
+        continue;
+      }
+      const next = settledToolCall(call, result);
       if (shown !== undefined && paintsTheSame(shown, next)) {
         continue;
       }

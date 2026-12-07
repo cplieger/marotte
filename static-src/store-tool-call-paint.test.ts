@@ -77,12 +77,15 @@ function openTurnIn(chatID: string, turnID: string, n = 1): string {
   return turnID;
 }
 
-/** A chat holding one `tool_call` entry, with a card MOUNTED against `shown`. Returns the turn
- *  id, so a case reads as one line of arrange. */
+/** A chat holding one SETTLED call (its `tool_result` carries only the call's own status), with a
+ *  card MOUNTED against `shown`; a running call's card is never republished. Returns the turn id,
+ *  so a case reads as one line of arrange. */
 function mountedCall(chatID: string, entry: EntryToolCall, shown: ToolCall): string {
   resetStore(chatID);
   const turn = openTurnIn(chatID, "t1");
   appendEntry(chatID, sealed(turn, 1, "tool_call", entry, entry.id));
+  const result = toolResult({ status: entry.status });
+  appendEntry(chatID, sealed(turn, 2, "tool_result", result, `${entry.id}:result`));
   ensureToolCallSig(chatID, "t1", entry.id, shown);
   return turn;
 }

@@ -78,8 +78,6 @@ onSSE("entry_appended", (chatID, p) => {
 // Never a run step's: the server announces no tool_progress for one.
 onSSE("tool_progress", (chatID, p) => {
   noteTurnActivity(chatID);
-  // `undefined` means the window holds no such call yet, the ordinary race of a reconnect onto a
-  // running turn: the store holds the frame, and the range read seats the call it folds onto.
   if (applyToolProgress(chatID, p.turn, p) === undefined) {
     requestTurnRange(chatID, p.turn);
   }

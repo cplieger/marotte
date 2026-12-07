@@ -1848,15 +1848,13 @@ describe("applyToolProgress", () => {
 });
 
 describe("tool_progress held for a call the window does not hold", () => {
-  it("refuses a call's later frames once the cap dropped its queue, so no card paints output without its head", () => {
+  it("drops the oldest call's queue once the chat holds the cap", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     applyToolProgress("a", turn, { turn, tool_call_id: "c0", output_delta: "head" });
-    // 511 frames fill the cap beside c0's one; the 512th drops the oldest queue, c0's.
     for (let i = 0; i < 512; i++) {
       applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "x" });
     }
-    applyToolProgress("a", turn, { turn, tool_call_id: "c0", output_delta: "tail" });
 
     appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c0"), { id: "c0" }));
     appendEntry("a", sealed(turn, 2, "tool_call", toolCall("c1"), { id: "c1" }));
@@ -1876,17 +1874,43 @@ describe("tool_progress held for a call the window does not hold", () => {
 
     expect(peekToolCallSig("a", turn, "c1")).toBeUndefined();
   });
+
+  it("drops a reverted turn's frames, so a turn seated again later does not fold them", () => {
+    resetStore("a");
+    openTurnIn("a", "t1", 1);
+    const turn = openTurnIn("a", "t2", 2);
+    applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "one" });
+    const revert = { from: "t2", from_n: 2, through: "t2", kas_message_id: "m-2", cause: "rewind" };
+    appendEntry("a", sealed("t3", 0, "turn_revert", revert, { id: "t2:revert" }));
+    expect(get("a")?.turns.has(turn)).toBe(false);
+    openTurnIn("a", "t2", 2);
+
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+
+    expect(peekToolCallSig("a", turn, "c1")).toBeUndefined();
+  });
 });
 
 describe("republishWindowToolCalls", () => {
-  it("replaces a mounted card's value with the fetched call", () => {
+  it("keeps a running call's card, whose live frames the fetched create lacks", () => {
+    resetStore("a");
+    const turn = openTurnIn("a", "t1");
+    appendEntry("a", sealed(turn, 1, "tool_call", toolCall("c1"), { id: "c1" }));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1"));
+    applyToolProgress("a", turn, { turn, tool_call_id: "c1", output_delta: "live" });
+    republishWindowToolCalls("a", [turn]);
+    expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("live");
+  });
+
+  it("replaces a mounted card's value with the fetched settled call", () => {
     resetStore("a");
     const turn = openTurnIn("a", "t1");
     appendEntry(
       "a",
       sealed(turn, 1, "tool_call", toolCall("c1", { output: "full" }), { id: "c1" }),
     );
-    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "trunc" }));
+    appendEntry("a", sealed(turn, 2, "tool_result", toolResult(), { id: "c1:result" }));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "trunc", status: "completed" }));
     republishWindowToolCalls("a", [turn]);
     expect(peekToolCallSig("a", "t1", "c1")?.output).toBe("full");
   });
@@ -1911,7 +1935,8 @@ describe("republishWindowToolCalls", () => {
       "a",
       sealed(turn, 1, "tool_call", toolCall("c1", { output: "same" }), { id: "c1" }),
     );
-    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "same" }));
+    appendEntry("a", sealed(turn, 2, "tool_result", toolResult(), { id: "c1:result" }));
+    ensureToolCallSig("a", "t1", "c1", toolCall("c1", { output: "same", status: "completed" }));
     const shown = peekToolCallSig("a", "t1", "c1");
     republishWindowToolCalls("a", [turn]);
     expect(peekToolCallSig("a", "t1", "c1")).toBe(shown);

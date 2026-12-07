@@ -131,6 +131,16 @@ function mountedOutput(): string | undefined {
   return ensureToolCallSig(CHAT, TURN, CALL, call).peek().output;
 }
 
+/** The call as the server's reads answer it while it runs: the create, with no live progress. */
+function runningCall(): Entry {
+  return entry(
+    3,
+    "tool_call",
+    { id: CALL, title: "ls", kind: "execute", status: "in_progress" },
+    CALL,
+  );
+}
+
 function send(type: "entry_appended" | "tool_progress", payload: unknown): void {
   dispatch({ type, chat_id: CHAT, payload });
 }
@@ -211,18 +221,12 @@ describe("tool_progress for a call the window does not hold yet", () => {
   it("keeps the frames and folds them once the call's tool_call seats", async () => {
     setSessions([session([OPEN, text(1), text(2)])]);
     setActive(CHAT);
-    const call = entry(
-      3,
-      "tool_call",
-      { id: CALL, title: "ls", kind: "execute", status: "in_progress" },
-      CALL,
-    );
 
     send("tool_progress", progress("one\n"));
     send("tool_progress", progress("two\n"));
     expect(rangeReads()).toEqual([`/api/chats/${CHAT}/turns/${TURN}`]);
 
-    take("range").answer(rangeBody([OPEN, text(1), text(2), call]));
+    take("range").answer(rangeBody([OPEN, text(1), text(2), runningCall()]));
 
     await vi.waitFor(() => {
       expect(heldSeqs()).toEqual([0, 1, 2, 3]);
@@ -237,28 +241,64 @@ describe("tool_progress for a call the window does not hold yet", () => {
   it("folds them when the tool_call arrives as a live append", () => {
     setSessions([session([OPEN, text(1), text(2)])]);
     setActive(CHAT);
-    const call = entry(
-      3,
-      "tool_call",
-      { id: CALL, title: "ls", kind: "execute", status: "in_progress" },
-      CALL,
-    );
 
     send("tool_progress", progress("one\n"));
-    send("entry_appended", { entry: call });
+    send("entry_appended", { entry: runningCall() });
 
     expect(mountedOutput()).toBe("one\n");
+  });
+
+  it("folds them when the page seats the call", async () => {
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+
+    send("tool_progress", progress("one\n"));
+    const page = loadMessages(CHAT);
+    take("page").answer(pageBody([OPEN, text(1), text(2), runningCall()]));
+    await page;
+    take("range").answer(null);
+
+    expect(mountedOutput()).toBe("one\n");
+  });
+
+  it("keeps the folded output when the page answers after the range read seated the call", async () => {
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+
+    send("tool_progress", progress("one\n"));
+    send("tool_progress", progress("two\n"));
+    take("range").answer(rangeBody([OPEN, text(1), text(2), runningCall()]));
+    await vi.waitFor(() => {
+      expect(heldSeqs()).toEqual([0, 1, 2, 3]);
+    });
+    expect(mountedOutput()).toBe("one\ntwo\n");
+
+    const page = loadMessages(CHAT);
+    take("page").answer(pageBody([OPEN, text(1), text(2), runningCall()]));
+    await page;
+
+    expect(mountedOutput()).toBe("one\ntwo\n");
+  });
+
+  it("keeps the folded output when the page answers after a live append seated the call", async () => {
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+
+    send("tool_progress", progress("one\n"));
+    send("entry_appended", { entry: runningCall() });
+    send("tool_progress", progress("two\n"));
+    expect(mountedOutput()).toBe("one\ntwo\n");
+
+    const page = loadMessages(CHAT);
+    take("page").answer(pageBody([OPEN, text(1), text(2), runningCall()]));
+    await page;
+
+    expect(mountedOutput()).toBe("one\ntwo\n");
   });
 
   it("drops the frames once the call's result is held, so a settled card is not repainted", async () => {
     setSessions([session([OPEN, text(1), text(2)])]);
     setActive(CHAT);
-    const call = entry(
-      3,
-      "tool_call",
-      { id: CALL, title: "ls", kind: "execute", status: "in_progress" },
-      CALL,
-    );
     const result = entry(
       4,
       "tool_result",
@@ -267,7 +307,7 @@ describe("tool_progress for a call the window does not hold yet", () => {
     );
 
     send("tool_progress", progress("one\n"));
-    take("range").answer(rangeBody([OPEN, text(1), text(2), call, result]));
+    take("range").answer(rangeBody([OPEN, text(1), text(2), runningCall(), result]));
 
     await vi.waitFor(() => {
       expect(heldSeqs()).toEqual([0, 1, 2, 3, 4]);
