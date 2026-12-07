@@ -17,11 +17,10 @@ import { el } from "@cplieger/reactive";
 import { formatMCPToolName } from "./tool-schema.js";
 import { openChange } from "./navigate.js";
 import { openSetting } from "./settings-highlight.js";
-import { get } from "./store.js";
+import { get, noteBulkInput } from "./store.js";
 import {
   ensureToolCallSig,
   isWholeInput,
-  noteToolInput,
   toolInputOf,
   type ToolInputRecord,
 } from "./store-signals.js";
@@ -297,7 +296,8 @@ function buildToolPermissionCard(
     actions.appendChild(btn);
   }
 
-  const refill = bindToolInput(inputSlot, chatID, toolCallID, command !== undefined, (partial) => {
+  const asks = command !== undefined ? "command" : isModeSwitch ? "mode" : "input";
+  const refill = bindToolInput(inputSlot, chatID, toolCallID, asks, (partial) => {
     for (const { btn, label } of allows) {
       btn.textContent = partial ? `${label} anyway` : label;
     }
@@ -322,29 +322,44 @@ function buildToolPermissionCard(
   return card;
 }
 
+/** What an input gap statement says: `absent` while the ask names a call the store holds no
+ *  record of, `partial` while its record lacks part of the input. */
+type InputGap = "none" | "partial" | "absent";
+
 /** Fill `slot` with the ask's input as the store's record holds it, and return the refill that
  *  redoes it only when that changed: the cwd line beside a command, or else the input and, while
- *  the record says part of it is missing, a statement and `onPartial(true)` for the allow labels.
- *  A preview is fetched whole from the bulk read, once per record the store notes. */
+ *  an `input` ask's record is missing or partial, a statement and `onPartial(true)` for the allow
+ *  labels. A preview is fetched whole from the bulk read, once per record; a failed read is asked
+ *  again on the next refill. */
 function bindToolInput(
   slot: HTMLElement,
   chatID: string,
   toolCallID: string,
-  withCommand: boolean,
+  asks: "command" | "mode" | "input",
   onPartial: (partial: boolean) => void,
 ): () => void {
+  const withCommand = asks === "command";
   let asked: ToolInputRecord | null = null;
   let out = false;
-  let shown: { input: unknown; partial: boolean } | null = null;
+  let shown: { input: unknown; gap: InputGap } | null = null;
   const refill = (): void => {
     const found = lookupToolCall(chatID, toolCallID);
     const rec = found === undefined ? undefined : toolInputOf(chatID, found.turnID, found.call);
     const input = rec?.input;
-    const partial = !withCommand && rec !== undefined && !isWholeInput(rec);
-    if (shown === null || shown.input !== input || shown.partial !== partial) {
-      shown = { input, partial };
-      slot.replaceChildren(...toolInputNodes(input, partial, withCommand));
-      onPartial(partial);
+    const gap: InputGap =
+      asks !== "input"
+        ? "none"
+        : rec === undefined
+          ? toolCallID === ""
+            ? "none"
+            : "absent"
+          : isWholeInput(rec)
+            ? "none"
+            : "partial";
+    if (shown === null || shown.input !== input || shown.gap !== gap) {
+      shown = { input, gap };
+      slot.replaceChildren(...toolInputNodes(input, gap, withCommand));
+      onPartial(gap !== "none");
     }
     if (
       rec?.preview !== true ||
@@ -363,9 +378,12 @@ function bindToolInput(
     void apiGetTyped(toolCallBulkPath(chatID, turnID, toolCallID), decodeToolCallBulk).then(
       (bulk) => {
         out = false;
-        if (bulk !== null) {
-          noteToolInput(chatID, turnID, toolCallID, { from: "bulk", input: bulk.input });
+        if (bulk === null) {
+          // Not refilled here: a refill would ask again at once, a loop while the read keeps failing.
+          asked = null;
+          return;
         }
+        noteBulkInput(chatID, turnID, toolCallID, bulk.input);
         refill();
       },
     );
@@ -374,7 +392,13 @@ function bindToolInput(
   return refill;
 }
 
-function toolInputNodes(input: unknown, partial: boolean, withCommand: boolean): HTMLElement[] {
+const GAP_STATEMENTS: Record<Exclude<InputGap, "none">, string> = {
+  partial:
+    "Part of this tool's input is too large to show. Deny it unless you can vouch for all of it.",
+  absent: "This tool's input has not loaded. Deny it unless you can vouch for it.",
+};
+
+function toolInputNodes(input: unknown, gap: InputGap, withCommand: boolean): HTMLElement[] {
   if (withCommand) {
     const cwd = commandCwd(input);
     return cwd === ""
@@ -386,14 +410,8 @@ function toolInputNodes(input: unknown, partial: boolean, withCommand: boolean):
   if (preview !== "") {
     nodes.push(el("pre", { className: "approval-input" }, preview));
   }
-  if (partial) {
-    nodes.push(
-      el(
-        "p",
-        { className: "approval-hint approval-input-gap" },
-        "Part of this tool's input is too large to show. Deny it unless you can vouch for all of it.",
-      ),
-    );
+  if (gap !== "none") {
+    nodes.push(el("p", { className: "approval-hint approval-input-gap" }, GAP_STATEMENTS[gap]));
   }
   return nodes;
 }

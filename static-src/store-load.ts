@@ -28,6 +28,7 @@ import {
   get,
   getSessions,
   bumpMessages,
+  clearEntrySignals,
   upsertHeader,
   republishWindowToolCalls,
   foldHeldProgress,
@@ -236,7 +237,8 @@ function mergeTurn(page: TurnState, held: TurnState): TurnState {
  *  window's LEFT EDGE, which decides whose `has_more` is the answer. A newest page keeps the
  *  resident turns older than its own oldest — pages already fetched that the answer says nothing
  *  about — anchored on that turn id rather than on a count, so no overlap replaces. It also keeps
- *  every turn seated during the flight that it does not carry: those opened after the read. */
+ *  every turn seated during the flight that it does not carry: those opened after the read. The
+ *  held turns it drops lose their signals and input records with them. */
 function applyPage(
   session: Session,
   page: PageTurns,
@@ -282,6 +284,8 @@ function applyPage(
       turns.set(id, state);
     }
   }
+  const dropped = new Map([...held].filter(([id]) => !turns.has(id)));
+  clearEntrySignals(session.id, dropped);
   session.turns = turns;
   session.turn_order = [...kept, ...page.order, ...arrived].filter((id) => turns.has(id));
   settleWorkflowMessages(turnsInOrder(session.turn_order, turns));

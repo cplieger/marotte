@@ -75,6 +75,7 @@ import {
   forgetRunningToolCall,
   forgetRunningToolCalls,
   noteToolInput,
+  toolInputRecord,
   inputNoteOf,
   forgetToolInput,
   forgetToolInputs,
@@ -449,8 +450,9 @@ export function derivedHasMore(turnCount: number, residentCount: number): boolea
 }
 
 /** Covers a chat leaving WHOLE (removal, eviction), where no reconcile ever runs for background
- *  rows; the renderer's own dispose covers rows that unmount. */
-function clearEntrySignals(chatID: string, turns: ReadonlyMap<string, TurnState>): void {
+ *  rows, and the turns a newest page drops from the window; the renderer's own dispose covers rows
+ *  that unmount, but not the input records, which outlive the signals. */
+export function clearEntrySignals(chatID: string, turns: ReadonlyMap<string, TurnState>): void {
   for (const [turnID, state] of turns) {
     clearTurnSigs(turnID);
     for (const e of state.entries) {
@@ -2023,6 +2025,22 @@ function sameDiffs(a: ToolCall["diffs"], b: ToolCall["diffs"]): boolean {
 /** Push a tool call's new value at whatever is rendering it, and schedule the narrowest pass
  *  that can show it. Shared by the live progress path and the fetched window so the two cannot
  *  disagree about which pass a tool update needs. */
+/** Note the bulk read's input on the call's record and, when that changed it, publish a fresh copy
+ *  of the call so a mounted card re-reads the record: its effect guards on object identity. */
+export function noteBulkInput(
+  chatID: string,
+  turnID: string,
+  toolID: string,
+  input: unknown,
+): void {
+  const before = toolInputRecord(chatID, turnID, toolID);
+  noteToolInput(chatID, turnID, toolID, { from: "bulk", input });
+  const shown = peekToolCallSig(chatID, turnID, toolID);
+  if (shown !== undefined && toolInputRecord(chatID, turnID, toolID) !== before) {
+    republishToolCall(chatID, turnID, { ...shown });
+  }
+}
+
 function republishToolCall(chatID: string, turnID: string, call: ToolCall): void {
   const state = get(chatID)?.turns.get(turnID);
   if (state !== undefined) {

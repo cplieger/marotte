@@ -19,7 +19,7 @@ import { renderDiffPane } from "./diff-pane.js";
 import { pressHold } from "./scroll.js";
 import { wireRowToggle } from "./disclosure-row.js";
 import { toolCallBulk, type ToolBulk } from "./tool-bulk.js";
-import { toolInputRecord } from "./store-signals.js";
+import { isWholeInput, toolInputRecord } from "./store-signals.js";
 import { SILENCE_THRESHOLD_MS, noteToolActivity, silenceLabel, silenceMsFor } from "./silence.js";
 import { createDisclosure, type DisclosureController } from "./legacy-ui/disclosure.js";
 import {
@@ -879,7 +879,8 @@ function detailsBody(node: HTMLDivElement, ctx: DeferredCtx): () => void {
     const input = recordedInput(opts) ?? revisedInputs.get(node) ?? opts.input;
     const inputBlock =
       opts.live && input !== undefined
-        ? `<pre class="tool-input">${escText(JSON.stringify(input, null, 2))}</pre>`
+        ? `<pre class="tool-input">${escText(JSON.stringify(input, null, 2))}</pre>` +
+          (inputPartial(opts) ? `<p class="tool-input-partial">${INPUT_GAP}</p>` : "")
         : "";
     const head =
       denialBlock(opts.denial ?? heldDenials.get(node)) +
@@ -932,7 +933,19 @@ function recordedInput(opts: BuildToolCardOpts): Record<string, unknown> | undef
     : undefined;
 }
 
-/** Show a live card's current input in its details region, open now or on first open. */
+/** Whether the store's record of the call's input says part of it is missing. */
+function inputPartial(opts: BuildToolCardOpts): boolean {
+  const rec =
+    opts.chatID === undefined || opts.turnID === undefined
+      ? undefined
+      : toolInputRecord(opts.chatID, opts.turnID, opts.id);
+  return rec !== undefined && !isWholeInput(rec);
+}
+
+const INPUT_GAP = "Part of this input is not shown.";
+
+/** Show a live card's current input in its details region, open now or on first open, with the
+ *  gap note while the record is partial. */
 export function syncToolInput(card: HTMLElement, opts: BuildToolCardOpts): void {
   const input = recordedInput(opts) ?? opts.input;
   if (input === undefined) {
@@ -940,8 +953,15 @@ export function syncToolInput(card: HTMLElement, opts: BuildToolCardOpts): void 
   }
   revisedInputs.set(card, input);
   const pre = card.querySelector(".tool-details > .tool-input");
-  if (pre !== null) {
-    pre.textContent = JSON.stringify(input, null, 2);
+  if (pre === null) {
+    return;
+  }
+  pre.textContent = JSON.stringify(input, null, 2);
+  const note = card.querySelector(".tool-details > .tool-input-partial");
+  if (!inputPartial(opts)) {
+    note?.remove();
+  } else if (note === null) {
+    pre.after(el("p", { className: "tool-input-partial" }, INPUT_GAP));
   }
 }
 

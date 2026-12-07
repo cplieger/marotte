@@ -83,6 +83,8 @@ vi.mock("./store.js", async (importOriginal) => {
     dropHeldProgress: vi.fn(),
     noteEntryInput: vi.fn(),
     noteTurnInputs: vi.fn(),
+    clearEntrySignals: vi.fn(),
+    noteBulkInput: vi.fn(),
     settleToolResult: vi.fn(),
     markWindowStale: mockMarkWindowStale,
     setTurnOpen: mockSetTurnOpen,

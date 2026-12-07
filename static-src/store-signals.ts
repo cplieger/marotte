@@ -75,7 +75,7 @@ export function forgetRunningToolCalls(chatID: string): void {
 /** One source's statement of a tool call's input. A create or result says what its copy lacks:
  *  `preview`, a page preview that may have dropped members (`has_full`, the bulk read restores
  *  them), and `cut`, cut strings no read restores (`truncated.input_bytes`: the disk's cut, or the
- *  boot snapshot's, which a page read replaces). A frame's input and the bulk read's are whole. */
+ *  boot snapshot's, which a page read replaces). A frame's input is whole. */
 export type ToolInputNote =
   | {
       readonly from: "create" | "result";

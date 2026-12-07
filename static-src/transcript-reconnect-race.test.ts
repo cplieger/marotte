@@ -36,6 +36,8 @@ import {
   toolCallSigs,
   toolCallSigKey,
   forgetRunningToolCall,
+  noteToolInput,
+  toolInputRecord,
 } from "./store-signals.js";
 import { payloadOf } from "./turns.js";
 import { toolResultID } from "./entry-ids.js";
@@ -645,6 +647,52 @@ describe("an approval asked about a call painted from the boot snapshot", () => 
       expectWhole(card);
     });
   });
+
+  const ABSENT = "This tool's input has not loaded. Deny it unless you can vouch for it.";
+
+  it("says the input has not loaded while the chat holds no record of the call", () => {
+    setSessions([session([OPEN, text(1), text(2)])]);
+    setActive(CHAT);
+    const card = buildPermissionCard(CHAT, writeAsk, vi.fn());
+
+    expect(card.querySelector(".approval-input")).toBeNull();
+    expect(card.querySelector(".approval-input-gap")?.textContent).toBe(ABSENT);
+    expect(allowLabel(card)).toBe("Allow anyway");
+
+    send("entry_appended", { entry: writeCall(whole, {}) });
+    refreshPermissionCard(card);
+
+    expectWhole(card);
+  });
+
+  it("says the input has not loaded for a chat whose row is not held", () => {
+    const card = buildPermissionCard(CHAT, writeAsk, vi.fn());
+
+    expect(card.querySelector(".approval-input-gap")?.textContent).toBe(ABSENT);
+    expect(allowLabel(card)).toBe("Allow anyway");
+  });
+
+  it("keeps a plain allow for an ask that names no tool call", () => {
+    const { tool_call_id: _id, ...unnamed } = writeAsk;
+    const card = buildPermissionCard(CHAT, unnamed, vi.fn());
+
+    expect(card.querySelector(".approval-input-gap")).toBeNull();
+    expect(allowLabel(card)).toBe("Allow");
+  });
+
+  it("asks for the whole input again on the refill after a failed read", async () => {
+    const card = await cardAfterPage();
+    bulkRead().answer(null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reads.map((r) => r.path)).not.toContain(bulkPath);
+
+    refreshPermissionCard(card);
+
+    bulkRead().answer({ id: CALL, input: whole });
+    await vi.waitFor(() => {
+      expectWhole(card);
+    });
+  });
 });
 
 describe("tool_progress for a held call no card has mounted yet", () => {
@@ -868,5 +916,33 @@ describe("a page hole on a turn whose repair is out", () => {
       expect(heldSeqs()).toEqual([0, 1, 2, 3, 4, 5, 6]);
     });
     expect(get(CHAT)?.residency).toBe("loaded");
+  });
+});
+
+describe("a newest page that does not reach the held turns", () => {
+  const OLD = "t0";
+  const NEW = "t2";
+
+  it("forgets the input records of the held turns it drops", async () => {
+    const oldOpen: Entry = { ...OPEN, id: `${OLD}-e0`, turn: OLD };
+    const oldCall: Entry = { ...runningCall(), turn: OLD, seq: 1 };
+    const held = session([OPEN, text(1)]);
+    held.turns.set(OLD, { entries: [oldOpen, oldCall], openEntries: new Map() });
+    setSessions([{ ...held, turn_order: [OLD, TURN], turn_count: 2 }]);
+    setActive(CHAT);
+    noteToolInput(CHAT, OLD, CALL, { from: "frame", input: { command: "ls" } });
+
+    const page = loadMessages(CHAT);
+    const newOpen: Entry = {
+      ...OPEN,
+      id: `${NEW}-e0`,
+      turn: NEW,
+      payload: { source: "prompt", n: 3 },
+    };
+    take("page").answer({ ...(pageBody([newOpen]) as object), has_more: true });
+    await page;
+
+    expect(get(CHAT)?.turn_order).toEqual([NEW]);
+    expect(toolInputRecord(CHAT, OLD, CALL)).toBeUndefined();
   });
 });
