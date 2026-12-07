@@ -3,6 +3,7 @@
 import { vi, describe, it, expect } from "vitest";
 
 import { buildRunCard } from "./run-card.js";
+import { liveRenderCount } from "../markdown.js";
 import type { RunAsks } from "../run-asks.js";
 import { workNodes } from "../exec-view/model.js";
 import { runToExec } from "../run-exec-source.js";
@@ -242,6 +243,46 @@ describe("a github-pr watch's result", () => {
     expect(c.root.querySelector(".run-step-capture")).toBeNull();
     const vals = [...c.root.querySelectorAll(".run-output-val")].map((e) => e.textContent);
     expect(vals).toEqual(["1 comment \u00b7 1 failed check"]);
+  });
+});
+
+describe("a step output's markdown", () => {
+  function outputOf(c: ReturnType<typeof card>, report: string): HTMLElement {
+    c.render({
+      ...runOf("completed", step("report", "completed")),
+      capturedOutputs: { report },
+    });
+    const val = c.root.querySelector<HTMLElement>(".run-output-val");
+    if (val === null) {
+      throw new Error("no output value");
+    }
+    return val;
+  }
+
+  it("renders bold and keeps raw HTML inert", () => {
+    const val = outputOf(card(), "**Done.** <script>alert(1)</script><img src=x onerror=alert(1)>");
+    expect(val.querySelector("strong")?.textContent).toBe("Done.");
+    expect(val.querySelector("script, img")).toBeNull();
+    expect(val.textContent).toContain("<script>alert(1)</script>");
+  });
+
+  it("cuts the source before rendering it", () => {
+    const val = outputOf(card(), `**${"a".repeat(400)}**`);
+    // The cut drops the closing marker, so the bold never opens.
+    expect(val.querySelector("strong")).toBeNull();
+    expect(val.textContent.length).toBeLessThanOrEqual(300);
+    expect(val.textContent.endsWith("\u2026")).toBe(true);
+  });
+
+  it("lets go of a code block's render when the outputs change or go", () => {
+    const before = liveRenderCount();
+    const c = card();
+    outputOf(c, "```\nx\n```");
+    expect(liveRenderCount()).toBe(before + 1);
+    outputOf(c, "```\ny\n```");
+    expect(liveRenderCount()).toBe(before + 1);
+    c.render(runOf("completed", step("report", "completed")));
+    expect(liveRenderCount()).toBe(before);
   });
 });
 

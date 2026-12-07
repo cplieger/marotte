@@ -520,12 +520,21 @@
  * document, and `getLiveAnchor()` answers null while no top-level bubble streams,
  * which the controller reads as "follow the document bottom".
  * `overflow-wrap: anywhere` replaces what the removed overflow was incidentally
- * containing: one unbroken token under `pre-wrap` would run past the card. */
+ * containing: one unbroken token would run past the card.
+ * The body is rendered markdown (markdown.ts gives it `.cp .cp-prose`), whose host
+ * `.cp` paints with the library's page surface, ink and UI type: `none` and
+ * `inherit` keep the block's own aside ink and `--fs-sm` type on the turn card. */
 .reasoning-body {
+  --cp-measure: none;
+
   margin: 0;
   padding: var(--sp-2) 0;
+  color: inherit;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
   font-style: italic;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
