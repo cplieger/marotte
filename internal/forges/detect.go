@@ -35,7 +35,10 @@ func (b *detectBody) record() (connectionSpec, error) {
 	if err != nil || !originOn(b.WebBaseURL, u.Host) {
 		return connectionSpec{}, errDetectWebBaseInvalid
 	}
-	spec := b.specOn(u.Host)
+	spec, err := b.specOn(u.Host)
+	if err != nil {
+		return connectionSpec{}, err
+	}
 	spec.WebBaseURL = u.Scheme + "://" + u.Host
 	return spec, nil
 }
@@ -53,6 +56,10 @@ func (h *HTTPHandler) handleDetect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := body.record()
+	if errors.Is(err, errProxyInvalid) {
+		httpreply.BadRequest(w, err.Error())
+		return
+	}
 	if err != nil {
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(err.Error(), codeWebBaseInvalid))
 		return

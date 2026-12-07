@@ -434,6 +434,7 @@ const codeWebBaseInvalid = "web_base_url_invalid"
 var (
 	errWebBaseInvalid = errors.New("forges: web_base_url must be the scheme and host:port of the host")
 	errHostInvalid    = errors.New("forges: the host is not a host[:port]")
+	errProxyInvalid   = errors.New("forges: the proxy address cannot carry a username or password")
 )
 
 // maxHostBytes bounds a host: a DNS name is at most 253 octets (RFC 1035
@@ -457,7 +458,10 @@ func (b *connectionFields) record(kind Kind, host string) (connectionSpec, error
 	if !validHost(host) {
 		return connectionSpec{}, errHostInvalid
 	}
-	spec := b.specOn(host)
+	spec, err := b.specOn(host)
+	if err != nil {
+		return connectionSpec{}, err
+	}
 	spec.ID, spec.Kind, spec.APIBaseURL = MakeID(kind, host), kind, b.APIBaseURL
 	if b.WebBaseURL == "" {
 		return spec, nil
@@ -480,11 +484,16 @@ func canonicalWebBase(raw, host string) (string, error) {
 	return u.Scheme + "://" + host, nil
 }
 
-func (f *trustFields) specOn(host string) connectionSpec {
+// specOn refuses a proxy URL with userinfo: forgeapi refuses it too, naming
+// Connection.ProxyUsername and ProxyPassword, which marotte never sets.
+func (f *trustFields) specOn(host string) (connectionSpec, error) {
+	if u, err := url.Parse(f.Proxy); err == nil && u.User != nil {
+		return connectionSpec{}, errProxyInvalid
+	}
 	return connectionSpec{
 		Host: host, CAPEM: f.CAPEM, ClientCertPEM: f.ClientCertPEM, ClientKeyPEM: f.ClientKeyPEM, Proxy: f.Proxy,
 		PrivateAddresses: f.PrivateAddresses, PlaintextHTTP: f.PlaintextHTTP,
-	}
+	}, nil
 }
 
 // originOn reports whether raw is a scheme and host:port, the host being host,

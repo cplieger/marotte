@@ -152,7 +152,7 @@ func writeGrantStartError(w http.ResponseWriter, r *http.Request, err error) {
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(err.Error(), codeClientIDInvalid))
 	case errors.Is(err, errWebBaseInvalid):
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(err.Error(), codeWebBaseInvalid))
-	case errors.Is(err, errHostInvalid):
+	case errors.Is(err, errHostInvalid), errors.Is(err, errProxyInvalid):
 		httpreply.BadRequest(w, err.Error())
 	case writeMutationError(w, err):
 	default:

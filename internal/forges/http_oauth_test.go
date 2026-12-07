@@ -87,6 +87,23 @@ func TestDeviceStart_PastTheCeilingIs429(t *testing.T) {
 	}
 }
 
+func TestDeviceStart_ProxyWithUserinfoIs400(t *testing.T) {
+	e := newGrantEndpoint(t, "900", pendingAnswer)
+	h := newConnectHarness(t, nil)
+
+	body := fmt.Sprintf(`{"host":%q,"client_id":%q,"proxy":"http://alice:s3cret@proxy.test:3128"}`, e.host(), applianceClientID)
+	rec := h.do(t, http.MethodPost, githubGrantStart, body)
+	if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["error"] != errProxyInvalid.Error() {
+		t.Errorf("POST %s through a proxy with userinfo = %d %v, want 400 %q", githubGrantStart, rec.Code, got, errProxyInvalid.Error())
+	}
+	e.mu.Lock()
+	form := e.codeForm
+	e.mu.Unlock()
+	if form != nil {
+		t.Errorf("the refused start sent a device-code request %v, want none", form)
+	}
+}
+
 func TestDeviceStart_AnswersAGrantIDAndNoDeviceCode(t *testing.T) {
 	e := newGrantEndpoint(t, "900", pendingAnswer)
 	h := newConnectHarness(t, nil)

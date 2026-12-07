@@ -158,6 +158,21 @@ func TestDetect_WebBaseMustBeAnOrigin(t *testing.T) {
 	}
 }
 
+// forgeapi refuses a proxy URL with userinfo naming fields the form has none
+// of, so marotte refuses it first, naming the proxy field.
+func TestDetect_ProxyWithUserinfoIsRefused(t *testing.T) {
+	wire := &pathWire{bodies: giteaReads}
+	h := newConnectHarness(t, wire)
+
+	rec := h.do(t, http.MethodPost, detectPath, detectRequest("https://forge.test", `,"proxy":"http://alice:s3cret@proxy.test:3128"`))
+	if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["error"] != errProxyInvalid.Error() {
+		t.Errorf("detect through a proxy with userinfo = %d %v, want 400 %q", rec.Code, got, errProxyInvalid.Error())
+	}
+	if seen := wire.requests(); len(seen) != 0 {
+		t.Errorf("the refused detection sent %v, want no request", seen)
+	}
+}
+
 func TestDetect_NoTokenIsRefusedBeforeAnyRequest(t *testing.T) {
 	wire := &pathWire{bodies: giteaReads}
 	h := newConnectHarness(t, wire)
