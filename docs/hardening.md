@@ -64,8 +64,13 @@ The two kinds of source differ in what backs them. An `apt:` entry can only be a
 marotte sends no telemetry. Its outbound requests are these:
 
 - the AI provider of the Kiro account you signed in with
+- your organization's AI gateway, in place of that provider, when the organization sends Kiro's AI requests through one. kiro-cli sends each request with the gateway key you enter under **Organization gateway** in **Settings** and keeps the key in its own key file under `KIRO_HOME`. marotte never stores, shows or logs it.
 - AWS's sign-in service in your account's region, to sign in and to renew the sign-in, and Kiro's account service, to read the account's Kiro profile and email at sign-in
-- any MCP server you add
+- any MCP server you add, and the authorization server it signs in through. A client secret you give a server goes only to that authorization server's token endpoint, which kiro-cli pins when it stores the secret.
+- Kiro's remote-sessions service, for the persistent sandboxes listed under **Remote environments** and the changes you make to them, and AWS Systems Manager in the sandbox's region for a sandbox shell you open. The session credential kiro-cli hands marotte goes only to the Session Manager plugin, through an environment variable it reads and clears, and never into a log or the browser.
+- the hosts an MCP App view in a tool card declares it needs, from your browser and from no other origin: the view runs in a sandboxed frame with an origin of its own, so it reaches none of marotte's cookies, storage or API, and its content security policy allows only the hosts its server declares
+- Kiro's hosted code review service, only while **Kiro code review** is on and only for a review you approve
+- your Kiro account, for the models you hide or reorder under **Manage models** in the model picker, only when you change them there. Kiro syncs that list to your other Kiro clients.
 - the identity provider you set up for an organization sign-in to MCP servers, for the discovery, sign-in and token requests kiro-cli makes to it
 - the API of each forge you connect in the git panel, never on a private address unless that connection allows it
 - the public MCP registry when you search it
@@ -73,7 +78,9 @@ marotte sends no telemetry. Its outbound requests are these:
 
 AWS may use what marotte sends the model, which is your chats and workflow runs, to improve its service. The **Share content with AWS for service improvement** switch under **Data sharing** in **Settings** decides it. It is on by default, as in kiro-cli, and a switch you turned off stays off. On an enterprise account, the organization's setting decides it instead. kiro-cli run in the Shell panel follows its own setting, which [Content sharing with AWS](configuration.md#content-sharing-with-aws) covers.
 
-**Memory** under **General** in **Settings** is Off by default. Under any other choice, the agent reads memories in every chat started after the change and in the workflow runs marotte starts from a schedule, an event rule or a script. Under the last two choices it also adds memories there. The choice belongs to the Kiro account signed in on this machine and is shared with kiro-cli signed in to the same account.
+**Memory** under **General** in **Settings** is Off by default. Under any other choice, the agent reads memories in every chat started after the change and in the workflow runs marotte starts from a schedule, an event rule or a script. Under **Use and create new memories**, and **Use and create when asked** where kiro-cli set it, it also adds memories there. The choice belongs to the Kiro account signed in on this machine and is shared with kiro-cli signed in to the same account.
+
+**Kiro code review** under **Agent capabilities** in **Settings** is off by default, as in kiro-cli. While it is on, the agent can ask Kiro's hosted service to review a chat's git changes. Each send asks you first and shows what it will send: the diff against the base branch, the commit messages, the repository's `REVIEW.md` and `AUTOSDE.yaml` rules, and any files the reviewer asks for, with secrets kiro-cli recognises replaced by a marker. The reviews and their findings stay with the Kiro account, and the git panel lists them under **Reviews**.
 
 kiro-cli's own telemetry is on by default, as in kiro-cli. The **kiro-cli telemetry** switch under **Data sharing** in **Settings** covers both kinds: its usage telemetry, which sends usage data linked to your signed-in account, and its legacy toolkit telemetry. Turned off, it stops both. On an enterprise account, the organization's usage-analytics setting decides it instead. Push notifications go only to the browser vendors' push services, over HTTPS on port 443. Each push connection is checked again after the name is resolved.
 
@@ -85,4 +92,4 @@ The download is checked against a SHA-256 checksum pinned for your architecture 
 
 ## The image
 
-Images are published with cosign signatures and SBOM attestations, which [Checking a signature](https://github.com/cplieger/docs/blob/main/docs/images.md#checking-a-signature) and [Reading the software bill of materials](https://github.com/cplieger/docs/blob/main/docs/images.md#reading-the-software-bill-of-materials) show how to check. The image carries the license text of every bundled component under `/usr/share/licenses/`.
+Images are published with cosign signatures and SBOM attestations, which [Checking a signature](https://github.com/cplieger/docs/blob/main/docs/images.md#checking-a-signature) and [Reading the software bill of materials](https://github.com/cplieger/docs/blob/main/docs/images.md#reading-the-software-bill-of-materials) show how to check. The image carries the license text of every bundled component under `/usr/share/licenses/`. It includes AWS's Session Manager plugin, pinned by version and checksum, for sandbox shells.

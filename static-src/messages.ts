@@ -151,6 +151,8 @@ import { rewindChat } from "./actions/rewind.js";
 import { compactChat } from "./actions/chat.js";
 import { showLoginModal } from "./modals.js";
 import { apiKeySignsIn, signInMendsFailure } from "./signin-health.js";
+import { currentGovernance, GATEWAY_KEY_INPUT_ID } from "./governance.js";
+import { openSetting } from "./settings-highlight.js";
 import { CHROME_ATTR } from "./chrome-attr.js";
 import { confirmRewind } from "./rewind-confirm.js";
 import { setComposerValue } from "./composer-value.js";
@@ -2263,14 +2265,22 @@ function offersCompact(t: Turn): boolean {
   return !t.body.some((e, i) => i > closeAt && e.kind === "compaction");
 }
 
-type NoticeAction = "compact" | "sign-in";
+type NoticeAction = "compact" | "sign-in" | "gateway-key";
 
 /** The notice's action: Compact for an overflow, Sign in again for the newest turn's sign-in failure that a sign-in
  *  can mend, read from its close and never while the API key signs the engine in: a replayed close with no stored
- *  reason reads `sign_in` whatever signed the engine in. */
+ *  reason reads `sign_in` whatever signed the engine in. Enter gateway key while the organization still names a
+ *  gateway. */
 function noticeActionOf(t: Turn): NoticeAction | null {
   if (offersCompact(t)) {
     return "compact";
+  }
+  if (
+    closeOfBody(t.body)?.failure_kind === "gateway_key" &&
+    currentGovernance()?.gateway !== undefined &&
+    isNewestTurn(t)
+  ) {
+    return "gateway-key";
   }
   if (
     signInMendsFailure(closeOfBody(t.body)?.failure_kind) &&
@@ -2282,16 +2292,34 @@ function noticeActionOf(t: Turn): NoticeAction | null {
   return null;
 }
 
+const NOTICE_LABELS: Record<NoticeAction, string> = {
+  compact: "Compact the context",
+  "sign-in": "Sign in again",
+  "gateway-key": "Enter gateway key",
+};
+
 function noticeButton(action: NoticeAction): HTMLElement {
-  const label = action === "compact" ? "Compact the context" : "Sign in again";
-  const btn = el("button", { type: "button", className: "btn-small", [CHROME_ATTR]: "" }, label);
-  if (action === "compact") {
-    const chatID = getPaintedId();
-    btn.addEventListener("click", () => {
-      void compactChat.dispatch({ chatID });
-    });
-  } else {
-    btn.addEventListener("click", showLoginModal);
+  const btn = el(
+    "button",
+    { type: "button", className: "btn-small", [CHROME_ATTR]: "" },
+    NOTICE_LABELS[action],
+  );
+  switch (action) {
+    case "compact": {
+      const chatID = getPaintedId();
+      btn.addEventListener("click", () => {
+        void compactChat.dispatch({ chatID });
+      });
+      break;
+    }
+    case "sign-in":
+      btn.addEventListener("click", showLoginModal);
+      break;
+    case "gateway-key":
+      btn.addEventListener("click", () => {
+        openSetting("general", GATEWAY_KEY_INPUT_ID);
+      });
+      break;
   }
   return btn;
 }

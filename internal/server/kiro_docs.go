@@ -28,6 +28,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/spec"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/workspace"
 )
 
 // Document categories, matching the page's sub-tabs. Wire values the client keys tabs off.
@@ -63,9 +64,11 @@ type KiroDoc struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 	// Group is the parent label for a nested category: a spec's feature
-	// directory. Three files named requirements.md in a flat list identify
-	// nothing.
+	// directory, a skill's skills directory. Three files named requirements.md in a flat list
+	// identify nothing.
 	Group string `json:"group,omitempty"`
+	// Scope is a skill row's source: home, workspace or repo, as KAS's skill scan orders them.
+	Scope string `json:"scope,omitempty"`
 
 	Description string `json:"description,omitempty"`
 	Inclusion   string `json:"inclusion,omitempty"`
@@ -177,26 +180,70 @@ func (s *Server) collectKiroDocs(ctx context.Context) KiroDocsResponse {
 	return res
 }
 
-// kiroRoot is one `.kiro` tree: where it lives and the path prefix its rows
-// carry (which is what the client opens in the editor).
+// kiroRoot is one `.kiro` tree, or a directory holding only a skills/ directory: where it lives
+// and the path prefix its rows carry (which is what the client opens in the editor).
 type kiroRoot struct {
 	fsPath string
 	prefix string
 	// rel is the tree's workspace-relative path (spec.Root.Rel), which a hook row's HookFile
-	// starts with.
-	rel string
+	// starts with; a skill row's Group is rel/skills.
+	rel   string
+	scope string
+	// skillsOnly scans skills/ alone, confined to it.
+	skillsOnly bool
 }
 
-// kiroRoots enumerates the `.kiro` trees in scope: the workspace root's plus one per non-dot
-// subdirectory. Its error names a tree it could not inspect, beside the trees it did.
+const (
+	scopeHome      = "home"
+	scopeWorkspace = "workspace"
+	scopeRepo      = "repo"
+)
+
+// kiroRoots enumerates the skill sources in KAS's scan order (home, then the workspace's), then
+// the `.kiro` trees: the workspace root's plus one per non-dot subdirectory. Its error names a
+// tree it could not inspect, beside the trees it did.
 func (s *Server) kiroRoots() ([]kiroRoot, error) {
+	home, _ := os.UserHomeDir()
+	roots := skillSources(s.workDir, workspace.KiroHome(), home)
 	workBase := strings.TrimPrefix(s.workDir, "/")
 	specRoots, err := spec.Roots(s.workDir)
-	roots := make([]kiroRoot, 0, len(specRoots))
 	for _, r := range specRoots {
-		roots = append(roots, kiroRoot{fsPath: r.Dir, prefix: workBase + "/" + r.Rel, rel: r.Rel})
+		scope := scopeRepo
+		if r.Rel == ".kiro" {
+			scope = scopeWorkspace
+		}
+		roots = append(roots, kiroRoot{fsPath: r.Dir, prefix: workBase + "/" + r.Rel, rel: r.Rel, scope: scope})
 	}
 	return roots, err
+}
+
+// skillSources lists the skills-only sources KAS loads that hold a skills/ directory:
+// kiroHome/skills and home/.agents/skills, then workDir/.agents/skills.
+func skillSources(workDir, kiroHome, home string) []kiroRoot {
+	var out []kiroRoot
+	add := func(dir, rel, scope string) {
+		if !filepath.IsAbs(dir) {
+			return
+		}
+		if fi, err := os.Stat(filepath.Join(dir, skillsDir)); err != nil || !fi.IsDir() {
+			return
+		}
+		out = append(out, kiroRoot{fsPath: dir, prefix: strings.TrimPrefix(dir, "/"), rel: rel, scope: scope, skillsOnly: true})
+	}
+	add(kiroHome, homeLabel(kiroHome, home), scopeHome)
+	if home != "" {
+		add(filepath.Join(home, ".agents"), "~/.agents", scopeHome)
+	}
+	add(filepath.Join(workDir, ".agents"), ".agents", scopeWorkspace)
+	return out
+}
+
+// homeLabel spells dir under home as ~/..., else as itself.
+func homeLabel(dir, home string) string {
+	if rest, ok := strings.CutPrefix(dir, home+"/"); ok && home != "" {
+		return "~/" + rest
+	}
+	return dir
 }
 
 // sigDepth is how many directory levels below each category the signature reads: the levels a
@@ -214,7 +261,11 @@ var sigDepth = map[string]int{
 func dirSignature(roots []kiroRoot) string {
 	var b strings.Builder
 	for _, root := range roots {
-		for _, sub := range []string{"", "steering", skillsDir, "agents", "specs", "hooks", "prompts"} {
+		subs := []string{"", "steering", skillsDir, "agents", "specs", "hooks", "prompts"}
+		if root.skillsOnly {
+			subs = []string{skillsDir}
+		}
+		for _, sub := range subs {
 			p := root.fsPath
 			if sub != "" {
 				p = filepath.Join(p, sub)
@@ -294,20 +345,38 @@ func scanKiroRoots(ctx context.Context, roots []kiroRoot, sensitive filebrowse.S
 			sc.truncated = true
 			break
 		}
-		part := scanKiroDocsFS(ctx, kiroDirFS(root.fsPath), root.prefix,
-			newRootGuard(root.fsPath, root.prefix, sensitive))
-		for i := range part.docs {
-			if d := &part.docs[i]; d.Category == catHook {
-				d.HookFile = root.rel + strings.TrimPrefix(d.Path, root.prefix)
-			}
-		}
-		sc.absorb(part)
+		sc.absorb(scanKiroRoot(ctx, root, sensitive))
 	}
 	if len(sc.docs) > maxDocsTotal {
 		sc.docs = sc.docs[:maxDocsTotal]
 		sc.truncated = true
 	}
 	return KiroDocsResponse{Docs: sc.docs, Truncated: sc.truncated}
+}
+
+// scanKiroRoot scans one root and stamps what its rows carry from it.
+func scanKiroRoot(ctx context.Context, root kiroRoot, sensitive filebrowse.Sensitive) docScan {
+	var part docScan
+	if root.skillsOnly {
+		part = scanDocsSkills(ctx, kiroDirFS(root.fsPath), root.prefix, newSkillsGuard(root, sensitive))
+	} else {
+		part = scanKiroDocsFS(ctx, kiroDirFS(root.fsPath), root.prefix,
+			newRootGuard(root.fsPath, root.prefix, sensitive))
+	}
+	for i := range part.docs {
+		switch d := &part.docs[i]; d.Category {
+		case catHook:
+			d.HookFile = root.rel + strings.TrimPrefix(d.Path, root.prefix)
+		case catSkill:
+			d.Scope = root.scope
+			if root.rel != "" {
+				d.Group = root.rel + "/" + skillsDir
+			}
+			// The file API denies the container HOME, so a home row has no editor to open.
+			d.ReadOnly = d.ReadOnly || root.scope == scopeHome
+		}
+	}
+	return part
 }
 
 // scanKiroDocsFS scans one `.kiro` tree over fs.FS, so it is unit-testable with

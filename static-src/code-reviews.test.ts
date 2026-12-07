@@ -1,0 +1,155 @@
+// Git > Reviews: the list, its off state while the switch is off, the refetch on code_review_changed, and a row
+// opening to its review.
+
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
+import type * as ApiClient from "./api-client.js";
+
+interface Reply {
+  ok: boolean;
+  status: number;
+  data: unknown;
+  error: string;
+  code?: string;
+}
+
+let listReply: Reply;
+const paths: string[] = [];
+
+vi.mock("./api-client.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ApiClient>()),
+  apiGetTypedOrError: vi.fn(async (path: string, decode: (v: unknown) => unknown) => {
+    paths.push(path);
+    const r: Reply =
+      path === "/api/code-reviews"
+        ? listReply
+        : {
+            ok: true,
+            status: 200,
+            error: "",
+            data: {
+              review: {
+                review_id: path.split("/").pop(),
+                status: "COMPLETED",
+                latest_iteration: 1,
+              },
+              iteration: { status: "COMPLETED", number: 1 },
+              findings: [],
+            },
+          };
+    return r.ok ? { ...r, data: decode(r.data) } : { ...r, data: null };
+  }),
+}));
+
+import { initReviewsTab, refreshReviews } from "./code-reviews.js";
+import { dispatch } from "./bus.js";
+
+const A = "rev-aaaaaaaaaaaaaaaaaaaaaaaa";
+const B = "rev-bbbbbbbbbbbbbbbbbbbbbbbb";
+
+function listOf(...ids: string[]): Reply {
+  return {
+    ok: true,
+    status: 200,
+    error: "",
+    data: {
+      reviews: ids.map((id) => ({
+        review_id: id,
+        status: "COMPLETED",
+        repo: "app",
+        head_ref: `feature-${id.slice(-1)}`,
+        updated_at: "2026-12-01T10:00:00Z",
+        counts: { blocking: 1, active: 3, suppressed: 0, resolved: 0 },
+        latest_iteration: 1,
+      })),
+    },
+  };
+}
+
+let panel: HTMLElement;
+initReviewsTab();
+
+beforeEach(() => {
+  paths.length = 0;
+  panel = document.createElement("div");
+  panel.id = "git-reviews-mount";
+  document.body.replaceChildren(panel);
+});
+
+afterEach(() => {
+  panel.remove();
+});
+
+const rows = (): string[] =>
+  [...panel.querySelectorAll<HTMLElement>("[data-review-id].entry")].map(
+    (r) => r.dataset["reviewId"] ?? "",
+  );
+
+describe("the Code reviews list", () => {
+  it("lists every review with its status and counts", async () => {
+    listReply = listOf(A, B);
+    void refreshReviews();
+    await vi.waitFor(() => {
+      expect(rows()).toEqual([A, B]);
+    });
+    const first = panel.querySelector(".entry")!;
+    expect(first.querySelector(".entry-title")?.textContent).toBe("app \u00b7 feature-a");
+    expect(first.querySelector(".docs-badge")?.textContent).toBe("Done");
+    expect(first.querySelector(".entry-sub")?.textContent).toBe("1 blocking \u00b7 3 open");
+  });
+
+  it("says code review is off while the switch is off", async () => {
+    listReply = { ok: false, status: 409, data: null, error: "off", code: "code_review_off" };
+    void refreshReviews();
+    await vi.waitFor(() => {
+      expect(panel.textContent).toContain("Kiro code review is off");
+    });
+    expect(rows()).toEqual([]);
+  });
+
+  it("reads the list again when a review changes", async () => {
+    listReply = listOf(A);
+    void refreshReviews();
+    await vi.waitFor(() => {
+      expect(rows()).toEqual([A]);
+    });
+    listReply = listOf(B, A);
+    dispatch({
+      type: "code_review_changed",
+      chat_id: "",
+      payload: { chat_id: "c", review_id: B, status: "RUNNING" },
+    });
+    await vi.waitFor(() => {
+      expect(rows()).toEqual([B, A]);
+    });
+  });
+
+  it("leaves a hidden list alone on a review change", async () => {
+    listReply = listOf(A);
+    void refreshReviews();
+    await vi.waitFor(() => {
+      expect(rows()).toEqual([A]);
+    });
+    panel.hidden = true;
+    dispatch({
+      type: "code_review_changed",
+      chat_id: "",
+      payload: { chat_id: "c", review_id: B, status: "RUNNING" },
+    });
+    expect(paths.filter((p) => p === "/api/code-reviews")).toHaveLength(1);
+  });
+
+  it("opens a row to its review", async () => {
+    listReply = listOf(A);
+    void refreshReviews();
+    await vi.waitFor(() => {
+      expect(rows()).toEqual([A]);
+    });
+    panel.querySelector<HTMLButtonElement>(".entry-open")?.click();
+    await vi.waitFor(() => {
+      expect(
+        panel.querySelector(`.entry-detail .code-review[data-review-id="${A}"] .code-review-body`),
+      ).not.toBeNull();
+    });
+    expect(paths).toContain(`/api/code-reviews/${A}`);
+  });
+});

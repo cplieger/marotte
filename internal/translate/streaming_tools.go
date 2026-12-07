@@ -38,10 +38,12 @@ func (t *Translator) HandleToolCall(ctx context.Context, chatID marotte.ChatID, 
 	if !ok {
 		return
 	}
-	if tc.Meta.Kiro.AgentInitiated && !attr.Step {
+	if tc.Meta.Kiro.AgentInitiated && attr.ChatOwned() {
 		t.recordWake(ctx, chatID, turn, tc.Meta.Kiro.TurnID, tc.Meta.Kiro.AgentInitiatedReason)
 	}
-	t.workflowMessageWoke(ctx, chatID, attr, tc.Meta.Kiro.AgentInitiatedReason)
+	if !attr.Subagent {
+		t.workflowMessageWoke(ctx, chatID, attr, tc.Meta.Kiro.AgentInitiatedReason)
+	}
 	// The create frame does NOT adopt content.output: the following update repeats it.
 	content := t.parseToolUpdateContent(tc.ToolCallID, tc.Content)
 	call := toolCallFromWire(&tc, tc.Meta.Kiro.AgentSubtaskID, content, time.Now().UnixMilli())
@@ -64,6 +66,9 @@ func (t *Translator) HandleToolCall(ctx context.Context, chatID marotte.ChatID, 
 		isNew := tc.Kind == marotte.ToolKindEdit && tc.Status == marotte.ToolPending
 		t.trackFileChanges(turn, content.diffs, isNew)
 		t.lines.RecordFromDiffs(chatID, content.diffs, recency(), string(tc.Kind))
+	}
+	if attr.Subagent {
+		return
 	}
 	title, _ := marotte.ToolCard(&call)
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventWorkingLabel, chatID,
@@ -150,8 +155,9 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	before := open.Call
 	tc := open.Call
 	t.applyToolCallUpdate(ctx, chatID, turn, &open, &tc, &tu, content)
-	if tc.Job != nil && sc.runID == "" {
+	if tc.Job != nil && sc.chatLog() {
 		t.jobs.noteCard(chatID, tc.Job.ID, tc.ID)
+		t.noteSubagentCard(chatID, tu.Meta.Kiro.Job)
 	}
 	if !tc.Status.Terminal() {
 		turn.SetOpenCall(tu.ToolCallID, &tc)
@@ -169,7 +175,7 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	if err != nil {
 		appendFailed(sc, "tool_result", err)
 	}
-	if sc.runID == "" {
+	if sc.chatLog() {
 		t.jobEndOfCall(ctx, chatID, &tc)
 	}
 }
@@ -179,6 +185,9 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 func (t *Translator) updateTarget(chatID marotte.ChatID, attr FrameAttribution) (*turnlog.Turn, bool) {
 	if attr.Step {
 		return t.runs.RunFoldTarget(context.Background(), runStepOf(&attr), chatID)
+	}
+	if attr.Subagent {
+		return t.subagentLogs.SubagentOpenTurn(chatID, attr.SessionID)
 	}
 	return t.turns.OwnTurn(chatID)
 }
@@ -229,6 +238,7 @@ func toolProgress(turn string, before, after *marotte.ToolCall) marotte.ToolProg
 	d.OutputDelta, d.OutputReplace = outputDelta(before.Output, after.Output)
 	deltaContent(&d, before, after)
 	deltaAttachments(&d, before, after)
+	deltaBlocks(&d, before, after)
 	deltaMarks(&d, before, after)
 	deltaCard(&d, before, after)
 	return d
@@ -274,6 +284,13 @@ func deltaAttachments(d *marotte.ToolProgressPayload, before, after *marotte.Too
 	if after.WorkflowID != before.WorkflowID {
 		d.WorkflowID = after.WorkflowID
 	}
+	if after.Job != nil && (before.Job == nil || (before.Job.End == nil) != (after.Job.End == nil)) {
+		d.Job = after.Job
+	}
+}
+
+// deltaBlocks carries each metadata block on the frame that first sets or changes it.
+func deltaBlocks(d *marotte.ToolProgressPayload, before, after *marotte.ToolCall) {
 	if after.Checkpoint != nil && *after.Checkpoint != derefCheckpoint(before.Checkpoint) {
 		d.Checkpoint = after.Checkpoint
 	}
@@ -286,8 +303,8 @@ func deltaAttachments(d *marotte.ToolProgressPayload, before, after *marotte.Too
 	if before.Offload == nil && after.Offload != nil {
 		d.Offload = after.Offload
 	}
-	if after.Job != nil && (before.Job == nil || (before.Job.End == nil) != (after.Job.End == nil)) {
-		d.Job = after.Job
+	if before.McpApp == nil && after.McpApp != nil {
+		d.McpApp = after.McpApp
 	}
 }
 
@@ -601,7 +618,7 @@ func (t *Translator) adoptTerminalOutput(chatID marotte.ChatID, tc *marotte.Tool
 	tc.OutputSpans = spans
 }
 
-// mergeToolMeta folds a tool_call_update's disclosure, denial, offload and safety-check metadata
+// mergeToolMeta folds a tool_call_update's disclosure, denial, offload, MCP app and safety-check metadata
 // into the buffered call, never overwriting a held value. A denial can arrive on the update, or
 // be recognised from KAS's refusal text, which a policyDenial outranks.
 func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
@@ -617,9 +634,15 @@ func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	if tc.Offload == nil {
 		tc.Offload = offloadFrom(tu.Meta.Kiro.OutputTransformation)
 	}
+	if tc.McpApp == nil {
+		tc.McpApp = mcpAppFrom(tu.Meta.Kiro.McpApp)
+	}
 	// One-way: a job is adopted once and gains its end once.
 	if j := jobFrom(tu.Meta.Kiro.Job); j != nil && (tc.Job == nil || tc.Job.End == nil) {
 		tc.Job = j
+	}
+	if tc.AgentSubtaskID == "" {
+		tc.AgentSubtaskID = subagentJobID(tu.Meta.Kiro.Job)
 	}
 	tc.ClassifierApproved = tc.ClassifierApproved || tu.Meta.Kiro.TrustClassifierApproved
 	if tc.ClassifierNote == "" {
@@ -634,6 +657,19 @@ func offloadFrom(in *acpOutputTransformation) *marotte.ToolOffload {
 		return nil
 	}
 	return &marotte.ToolOffload{Path: filepath.Clean(in.AbsFilePath), TotalChars: in.TotalChars}
+}
+
+// maxMcpAppResultBytes caps the CallToolResult kept for a view: the store's persisted output cap
+// (internal/chat persistBudget). A larger result drops the view and the card stays text.
+const maxMcpAppResultBytes = 16 << 10
+
+// mcpAppFrom maps KAS's mcpApp block onto the domain type: nil unless it names a server and a
+// ui:// resource, which is all the app route will read, and its result fits the cap.
+func mcpAppFrom(in *acpMcpApp) *marotte.ToolMcpApp {
+	if in == nil || in.ServerName == "" || !strings.HasPrefix(in.ResourceURI, "ui://") || len(in.Result) > maxMcpAppResultBytes {
+		return nil
+	}
+	return &marotte.ToolMcpApp{Server: in.ServerName, Tool: in.ToolName, ResourceURI: in.ResourceURI, Result: in.Result}
 }
 
 // disclosedFrom maps KAS's disclosedContext block onto the domain type; nil for anything

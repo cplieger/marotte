@@ -29,6 +29,7 @@ func (rt *Runtime) cleanupChatState(ctx context.Context, chatID marotte.ChatID) 
 	rt.teardownStep("quiet")
 	rt.agentTerms.killForChat(chatID)
 	rt.translator.ForgetChatJobs(chatID)
+	rt.subagentLogs.forgetChat(chatID)
 	rt.coord.turns.forget(chatID)
 	rt.lines.Clear(chatID)
 	// The ledger and the record are separate; neither clears the other.

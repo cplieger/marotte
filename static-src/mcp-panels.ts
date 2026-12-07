@@ -8,8 +8,10 @@ import {
   type Transport,
   SECRET_MASK,
   mcpState,
+  clientSecretsAvailable,
   discoverySignalFor,
   identityProviderConfigured,
+  statusSignalFor,
 } from "./mcp-state.js";
 import {
   type EditablePair,
@@ -23,8 +25,10 @@ import type { AddForm } from "./add-form.js";
 import {
   type ImportNote,
   type ValidationField,
+  clearClientSecret,
   importServers,
   saveServer,
+  setClientSecret,
   searchRegistry,
   validationFieldsOf,
 } from "./actions/mcp.js";
@@ -207,6 +211,9 @@ function setMode(mode: AddMode, existing: Server | null): void {
 
 const OAUTH_MODE_ID = "mcp-remote-oauth-mode";
 
+/** The remote form's write-only client secret field, which a failed row's "Add client secret" focuses. */
+export const CLIENT_SECRET_ID = "mcp-remote-oauth-client-secret";
+
 /** Wire field name -> input id; the wire names are the server's own. A field with no input still prints its message. */
 const FIELD_INPUT_IDS: Readonly<Record<string, readonly string[]>> = {
   name: ["mcp-remote-name", "mcp-npm-name"],
@@ -306,11 +313,12 @@ function formCarry(existing: Server | null): Partial<Server> {
   return out;
 }
 
+/** Saves the form's server, closing the modal; false when the save failed and its error is shown. */
 async function submitServer(
   body: Partial<Server>,
   errEl: HTMLElement,
   saveBtn: HTMLButtonElement | null,
-): Promise<void> {
+): Promise<boolean> {
   errEl.classList.add("hidden");
   errEl.replaceChildren();
   clearFieldMarks();
@@ -334,12 +342,13 @@ async function submitServer(
 
   if (o.status !== "success") {
     showSubmitError(errEl, o.status === "error" ? o.error : undefined, "Save failed.");
-    return;
+    return false;
   }
   closeModal($.mcpModal);
   mcpState.refetchServers();
   // A save can change what KAS runs, so status is re-read.
   void mcpState.refetchStatus();
+  return true;
 }
 
 setSwitchMode((kind, slug, identifier, fields) => {
@@ -564,6 +573,7 @@ function initRemotePanel(existing: Server | null): void {
   const url = byId<HTMLInputElement>("mcp-remote-url");
   const transportSel = byId<HTMLSelectElement>("mcp-remote-transport");
   const oauthClientID = byId<HTMLInputElement>("mcp-remote-oauth-client-id");
+  const clientSecret = byId<HTMLInputElement>(CLIENT_SECRET_ID);
   const headers = byId<HTMLDivElement>("mcp-remote-headers");
   const errEl = byId<HTMLParagraphElement>("mcp-remote-error");
   errEl.classList.add("hidden");
@@ -580,6 +590,31 @@ function initRemotePanel(existing: Server | null): void {
     oauthClientID.value = "";
     renderKeyPairList(headers, [], "header");
   }
+  // Write-only: kiro-cli never returns the secret, so the field opens empty.
+  clientSecret.value = "";
+  byId<HTMLDivElement>("mcp-remote-client-secret-row").classList.toggle(
+    "hidden",
+    !clientSecretsAvailable.peek(),
+  );
+  const stored = byId<HTMLDivElement>("mcp-remote-client-secret-stored");
+  stored.classList.toggle(
+    "hidden",
+    existing === null || statusSignalFor(existing.name).peek().clientSecretStored !== true,
+  );
+  byId<HTMLButtonElement>("mcp-remote-client-secret-remove").onclick = (): void => {
+    if (existing === null) {
+      return;
+    }
+    void clearClientSecret.dispatch(
+      { server: existing.name },
+      {
+        onSuccess: () => {
+          stored.classList.add("hidden");
+          void mcpState.refetchStatus();
+        },
+      },
+    );
+  };
   // A stdio server never reaches this panel, so the stored transport is http or sse.
   transportSel.value = remoteTransport(existing?.transport);
   const signIn = signInChoice();
@@ -609,6 +644,13 @@ function initRemotePanel(existing: Server | null): void {
     if (oauthID !== "") {
       body.oauth_client_id = oauthID;
     }
+    const secret = clientSecret.value.trim();
+    if (secret !== "" && oauthID === "") {
+      clearFieldMarks();
+      errEl.textContent = "A client secret needs the OAuth client ID it belongs to.";
+      errEl.classList.remove("hidden");
+      return;
+    }
     if (!signIn.row.classList.contains("hidden")) {
       delete body.oauth_mode;
       const mode = oauthModeOf(signIn.select.value);
@@ -616,7 +658,15 @@ function initRemotePanel(existing: Server | null): void {
         body.oauth_mode = mode;
       }
     }
-    void submitServer(body, errEl, byId<HTMLButtonElement>("mcp-remote-save"));
+    void submitServer(body, errEl, byId<HTMLButtonElement>("mcp-remote-save")).then((saved) => {
+      // After the save: kiro-cli files the secret under the url and client ID the record now holds.
+      if (saved && secret !== "") {
+        void setClientSecret.dispatch(
+          { server: body.name ?? "", secret },
+          { onSuccess: () => void mcpState.refetchStatus() },
+        );
+      }
+    });
   };
 }
 
@@ -666,7 +716,7 @@ function signInChoice(): SignInChoice {
       "How kiro-cli gets this server's access token. Organization sign-in uses the provider set up under Organization sign-in on the MCP page.",
     ),
   ) as HTMLLabelElement;
-  byId<HTMLInputElement>("mcp-remote-oauth-client-id").closest("label")?.after(row);
+  byId<HTMLDivElement>("mcp-remote-client-secret-row").after(row);
   return { row, select };
 }
 

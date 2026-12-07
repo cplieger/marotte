@@ -138,6 +138,30 @@ describe("the server list decoder", () => {
 describe("adaptStatus", () => {
   const cases = [
     {
+      // A false flag is absent, so a row with no client-secret story reads as before.
+      name: "a refused OAuth client and a stored secret carry their flags",
+      input: {
+        name: "slack",
+        state: "failed",
+        error: "refused",
+        client_secret_required: true,
+        client_secret_stored: true,
+      },
+      expected: {
+        name: "slack",
+        origin: "user",
+        state: "failed",
+        error: "refused",
+        clientSecretRequired: true,
+        clientSecretStored: true,
+      },
+    },
+    {
+      name: "false client-secret flags are dropped",
+      input: { name: "slack", state: "connected", client_secret_required: false, client_secret_stored: false },
+      expected: { name: "slack", origin: "user", state: "connected" },
+    },
+    {
       name: "connected state preserves name",
       input: { name: "github", state: "connected" },
       expected: { name: "github", origin: "user", state: "connected" },

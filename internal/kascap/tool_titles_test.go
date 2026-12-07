@@ -266,7 +266,7 @@ func TestToolIDMetaIsStampedOnTheKnownTools(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: no toolId action-type set behind isToolIdRoutedActionType (%v); re-anchor this test", b.name, err)
 		}
-		// run_subagent_session is stamped only for a client declaring subagentSessions, which marotte withholds.
+		// run_subagent_session is stamped only for a client declaring subagentSessions.
 		want := []string{"disclose_context", "create_diagram", "run_subagent_session"}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: KAS stamps toolId on %v, want %v", b.name, got, want)

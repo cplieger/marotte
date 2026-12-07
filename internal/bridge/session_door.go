@@ -66,21 +66,30 @@ type sessionConfigChoice struct {
 }
 
 // sessionCreated is the session/new and session/load result. _meta is KAS's session metadata spread flat on the
-// result, not under `_meta.kiro`. session/load returns no `sessionId`.
+// result, except the switches it resolved, which ride under `_meta.kiro`. session/load returns no `sessionId`.
 type sessionCreated struct {
 	Modes         *sessionModes         `json:"modes"`
 	SessionID     marotte.SessionID     `json:"sessionId"`
 	ConfigOptions []sessionConfigOption `json:"configOptions"`
 	Meta          struct {
-		// WorkflowsEnabled is KAS's resolved settings.workflows. A pointer because absent differs from false, and the
-		// failure is silent: the agent loses workflowChatTools with no error.
-		WorkflowsEnabled *bool  `json:"workflowsEnabled"`
-		Title            string `json:"title"`
+		Kiro  sessionSwitchEcho `json:"kiro"`
+		Title string            `json:"title"`
 		// PolicyErrors are the rules KAS skipped or failed to load; absent when there are none.
 		PolicyErrors []marotte.PolicyErrorItem `json:"policyErrors"`
 		// TitleSetByUser is KAS's latch that the title is the user's and agent titles stop.
 		TitleSetByUser bool `json:"titleSetByUser"`
 	} `json:"_meta"`
+}
+
+// sessionSwitchEcho is KAS's resolved settings.workflows and settings.sessionTools. An absent member is KAS's "not
+// recorded", so Workflows is a pointer and SessionTools a map.
+type sessionSwitchEcho struct {
+	Workflows    *kasEnabled           `json:"workflows"`
+	SessionTools map[string]kasEnabled `json:"sessionTools"`
+}
+
+type kasEnabled struct {
+	Enabled bool `json:"enabled"`
 }
 
 // mcpServers is always `[]`: KAS reads the user's servers from its own hot-reloading file (internal/mcp/kasfile.go),
@@ -105,6 +114,9 @@ func sessionSpawnOf(o *marotte.SessionOpts) kascap.SessionSpawn {
 		ProfileAgentTurns:       o.Role == marotte.SessionRoleChat,
 		MemoryFromDevice:        o.Role != marotte.SessionRoleObserver,
 		BackgroundJobs:          o.Features.BackgroundJobs,
+		BackgroundJobsAutoMove:  o.Features.BackgroundJobsAutoMove,
+		DefaultV2:               o.Features.DefaultV2,
+		CodeReview:              o.Features.CodeReview,
 	}
 }
 
@@ -128,16 +140,16 @@ func (e *Engine) newSessionHandle(ctx context.Context, id marotte.SessionID, o *
 		prev := e.sessions[id]
 		if prev == nil {
 			s := &Session{
-				engine:             e,
-				lane:               newLane(),
-				closeDone:          make(chan struct{}),
-				held:               make(chan struct{}),
-				gaveUp:             make(chan struct{}),
-				id:                 id,
-				role:               o.Role,
-				spawn:              sessionSpawnOf(o),
-				state:              stateOpening,
-				workflowLaunchWant: o.Features.WorkflowLaunch,
+				engine:    e,
+				lane:      newLane(),
+				closeDone: make(chan struct{}),
+				held:      make(chan struct{}),
+				gaveUp:    make(chan struct{}),
+				id:        id,
+				role:      o.Role,
+				spawn:     sessionSpawnOf(o),
+				state:     stateOpening,
+				asserted:  assertedOptionsOf(o.Features),
 			}
 			e.sessions[id] = s
 			e.lanesMu.Unlock()
@@ -283,7 +295,7 @@ func (e *Engine) NewSession(ctx context.Context, o *marotte.SessionOpts, attach 
 	s.mu.Lock()
 	s.applySessionResultLocked(&result, "")
 	s.mu.Unlock()
-	s.recordWorkflowLaunch(resp.Result)
+	s.recordConfigOptions(resp.Result)
 	// Model and level rode _meta.kiro, so these repair only on a mismatch.
 	s.applyInitialModel(dctx, o.Model)
 	s.settleServedModel(dctx)
@@ -291,7 +303,7 @@ func (e *Engine) NewSession(ctx context.Context, o *marotte.SessionOpts, attach 
 	s.applyThinking(dctx, o.Thinking)
 	s.applyInitialEffort(dctx, o.Effort)
 	s.applySupervised(dctx, o.Supervised)
-	s.applyWorkflowLaunch(dctx)
+	s.applyConfigOptions(dctx)
 	// Fail closed when the budget expired inside the appliers: they are best-effort, and an expiry would silently leave
 	// the session on the wrong mode or model, or in autopilot for a supervised chat.
 	if err := dctx.Err(); err != nil {
@@ -402,7 +414,7 @@ func (e *Engine) LoadSession(ctx context.Context, o *marotte.SessionOpts, attach
 		return nil, handshakeTimeout(err, "session resume", replayBudget)
 	}
 	s.adoptLoadedSession(o.Model, resp)
-	s.recordWorkflowLaunch(resp.Result)
+	s.recordConfigOptions(resp.Result)
 	s.mu.Lock()
 	s.loadSeq = seq
 	s.mu.Unlock()
@@ -413,7 +425,7 @@ func (e *Engine) LoadSession(ctx context.Context, o *marotte.SessionOpts, attach
 	// KAS's fork copies no `autopilot`, so a supervised chat's tangent would run in autopilot. A no-op when unsupervised.
 	s.applySupervised(dctx, o.Supervised)
 	// A chat created in another mode, or under another setting, never had the value applied.
-	s.applyWorkflowLaunch(dctx)
+	s.applyConfigOptions(dctx)
 	if !s.open(false) {
 		return nil, marotte.ErrChatClosedDuringCall
 	}
@@ -603,12 +615,15 @@ func (s *Session) applySupervised(ctx context.Context, supervised bool) {
 	s.mu.Unlock()
 }
 
-// applyWorkflowLaunch asserts the door's workflowLaunch value where the result offers the option at another value;
+// applyConfigOptions asserts each door-wanted option value where the result offers the option at another value;
 // best-effort.
-func (s *Session) applyWorkflowLaunch(ctx context.Context) {
-	if err := s.ensureWorkflowLaunch(ctx); err != nil {
-		slog.Warn("workflow use not applied; the session keeps its own value",
-			"session_id", s.id, "want", s.workflowLaunchWant, "error", err)
+func (s *Session) applyConfigOptions(ctx context.Context) {
+	for _, id := range slices.Sorted(maps.Keys(s.asserted)) {
+		o := s.asserted[id]
+		if err := s.ensureConfigOption(ctx, id, o); err != nil {
+			slog.Warn("session option not applied; the session keeps its own value",
+				"session_id", s.id, "option", id, "want", o.want, "error", err)
+		}
 	}
 }
 
@@ -654,7 +669,7 @@ func (s *Session) applySessionResultLocked(r *sessionCreated, fallbackModel stri
 	s.sessionTitle = r.Meta.Title
 	s.titleSetByUser = r.Meta.TitleSetByUser
 	s.policyErrors = r.Meta.PolicyErrors
-	s.reportWorkflowsDisagreement(r.Meta.WorkflowsEnabled)
+	s.reportDoorDisagreement(&r.Meta.Kiro)
 	s.applyMessagingConfigOptionLocked(r.ConfigOptions)
 	s.applyModelConfigOptionLocked(r.ConfigOptions)
 	if s.modelID == "" {
@@ -662,31 +677,35 @@ func (s *Session) applySessionResultLocked(r *sessionCreated, fallbackModel stri
 	}
 }
 
-// reportWorkflowsDisagreement logs when the session resolved settings.workflows differently from the door's
-// declaration. KAS freezes it at creation, so only a log. The declared side is read off the built door.
-func (s *Session) reportWorkflowsDisagreement(resolved *bool) {
-	if resolved == nil {
-		return
+// reportDoorDisagreement logs each switch the session resolved differently from the door's declaration. The
+// failure is otherwise silent (the agent's tool set differs with no error), and KAS freezes the switches at creation,
+// so only a log. The declared side is read off the built door.
+func (s *Session) reportDoorDisagreement(echo *sessionSwitchEcho) {
+	settings, _ := kascap.SessionMeta(&s.spawn)["settings"].(map[string]any)
+	if echo.Workflows != nil {
+		warnSwitchDisagreement("workflows", declaredEnabled(settings["workflows"]), echo.Workflows.Enabled)
 	}
-	declared := declaredSessionWorkflows(&s.spawn)
-	if *resolved == declared {
-		return
+	tools, _ := settings["sessionTools"].(map[string]any)
+	for _, k := range slices.Sorted(maps.Keys(tools)) {
+		if got, ok := echo.SessionTools[k]; ok {
+			warnSwitchDisagreement("sessionTools."+k, declaredEnabled(tools[k]), got.Enabled)
+		}
 	}
-	slog.Warn("session resolved the workflows setting against what marotte declared; "+
-		"the agent's workflow tools are not what this session asked for",
-		"declared", declared, "resolved", *resolved)
 }
 
-func declaredSessionWorkflows(sp *kascap.SessionSpawn) bool {
-	settings, ok := kascap.SessionMeta(sp)["settings"].(map[string]any)
-	if !ok {
-		return false
+func warnSwitchDisagreement(setting string, declared, resolved bool) {
+	if declared == resolved {
+		return
 	}
-	wf, ok := settings["workflows"].(map[string]any)
-	if !ok {
-		return false
-	}
-	on, _ := wf["enabled"].(bool)
+	slog.Warn("session resolved a declared setting against what marotte declared; "+
+		"the agent's tools are not what this session asked for",
+		"setting", setting, "declared", declared, "resolved", resolved)
+}
+
+// declaredEnabled reads an `{enabled}` object off the built door; anything else is off.
+func declaredEnabled(v any) bool {
+	m, _ := v.(map[string]any)
+	on, _ := m["enabled"].(bool)
 	return on
 }
 

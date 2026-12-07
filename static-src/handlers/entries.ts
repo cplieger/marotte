@@ -145,6 +145,7 @@ function afterAppend(chatID: string, entry: Entry): void {
     case "reconciled":
     case "turn_close":
     case "step_graded":
+    case "code_review_notice":
       // `steer`'s dock row leaves inside `appendEntry`, in the same store update that seats
       // the note; `turn_close` arrives as `turn_closed` and is the settle handler's.
       return;

@@ -115,7 +115,7 @@ describe("the delegate dot contract", () => {
     const status = row.status as ToolStatus;
 
     it(`${row.status}: the tab dot is ${row.dot}`, () => {
-      expect(subagentStatusFor(status)).toBe(row.dot);
+      expect(subagentStatusFor({ status }, "c1")).toBe(row.dot);
     });
 
     it(`${row.status}: the card announces ${row.card_word}`, () => {
@@ -123,7 +123,7 @@ describe("the delegate dot contract", () => {
     });
 
     it(`${row.status}: the page is ${row.page_state}, announced as ${row.page_word}`, () => {
-      const run = subagentToExec(SUBTASK, sliceAt(status));
+      const run = subagentToExec(SUBTASK, sliceAt(status), "c1");
       expect(run.nodes).toHaveLength(1);
       const leaf = run.nodes[0];
       if (leaf === undefined) {
@@ -135,7 +135,7 @@ describe("the delegate dot contract", () => {
 
     it(`${row.status}: the fold is the identity while the chat's turn is live`, () => {
       // The second input may only narrow: a live chat's answer must be the status itself.
-      expect(delegateStatusFor(status, true)).toBe(row.status);
+      expect(delegateStatusFor({ status }, true, "c1")).toBe(row.status);
     });
 
     it(`${row.status}: settled is ${row.terminal} on both sides`, () => {
@@ -155,14 +155,14 @@ describe("the delegate dot contract", () => {
     const folded = row.folds_to as ToolStatus;
 
     it(`${row.status} with turnLive=${String(row.turn_live)}: folds to ${row.folds_to}`, () => {
-      expect(delegateStatusFor(status, row.turn_live)).toBe(folded);
+      expect(delegateStatusFor({ status }, row.turn_live, "c1")).toBe(folded);
     });
 
     it(`${row.status} with turnLive=${String(row.turn_live)}: the three surfaces say what ${row.folds_to} says`, () => {
-      expect(subagentStatusFor(status, row.turn_live)).toBe(row.dot);
+      expect(subagentStatusFor({ status }, "c1", row.turn_live)).toBe(row.dot);
       expect(cardWordAt(folded)).toBe(row.card_word);
       // Raw status and liveness, as `subagent-view.ts` passes them: the page makes the fold.
-      const run = subagentToExec(SUBTASK, sliceAt(status), row.turn_live);
+      const run = subagentToExec(SUBTASK, sliceAt(status), "c1", row.turn_live);
       const leaf = run.nodes[0];
       if (leaf === undefined) {
         throw new Error("subagentToExec produced no leaf for the folded status");

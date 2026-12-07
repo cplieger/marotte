@@ -88,26 +88,35 @@ const (
 	// experiment decides; KeyCloudFormationSafety also takes "enforce". KeyModelFallback
 	// sends KAS's refusal and availability fallback flags as true or false; it defaults
 	// on, as kiro-cli does. KeyCodeAnalysis is an engine setting (a restart applies it), KeyBackgroundJobs a
-	// session-door one (open chats reload onto it).
-	KeySpecPlanning         = "spec_planning"
-	KeySpecPlanningAskFirst = "spec_planning_ask_first"
-	KeySteeringReminders    = "steering_reminders_enabled"
-	KeyCodeAnalysis         = "code_analysis_enabled"
-	KeyBackgroundJobs       = "background_jobs"
-	KeyWorkflowsEnabled     = "workflows_enabled"
-	KeyChatMessaging        = "chat_messaging_enabled"
-	KeyChatAwareness        = "chat_awareness_enabled"
-	KeyWorkValidation       = "work_validation"
-	KeyCloudFormationSafety = "cloudformation_safety_check"
-	KeyAutoRouting          = "auto_routing"
-	KeyAutoDelegation       = "auto_delegation"
-	KeyModelFallback        = "model_fallback_enabled"
+	// session-door one (open chats reload onto it); KeyBackgroundJobsAutoMove is read only while it is on.
+	// KeyDefaultV2 is a session-door one too, and off withholds KAS's routing setting rather than stating false.
+	// KeyCodeReview rides the connection and the session door from one value: a restart applies the engine half, a
+	// reload the session half.
+	KeySpecPlanning           = "spec_planning"
+	KeySpecPlanningAskFirst   = "spec_planning_ask_first"
+	KeySteeringReminders      = "steering_reminders_enabled"
+	KeyCodeAnalysis           = "code_analysis_enabled"
+	KeyBackgroundJobs         = "background_jobs"
+	KeyBackgroundJobsAutoMove = "background_jobs_auto_move"
+	KeyDefaultV2              = "default_v2_enabled"
+	KeyCodeReview             = "code_review_enabled"
+	KeyWorkflowsEnabled       = "workflows_enabled"
+	KeyChatMessaging          = "chat_messaging_enabled"
+	KeyChatAwareness          = "chat_awareness_enabled"
+	KeyWorkValidation         = "work_validation"
+	KeyCloudFormationSafety   = "cloudformation_safety_check"
+	KeyAutoRouting            = "auto_routing"
+	KeyAutoDelegation         = "auto_delegation"
+	KeyModelFallback          = "model_fallback_enabled"
 	// KeyModelFallbackSeeded lists the models whose account fallback marotte no longer fills with Kiro's default
 	// (internal/agent's seedModelFallbacks): it filled the row once, or found one already chosen.
 	KeyModelFallbackSeeded = "model_fallback_seeded"
 	// KeyWorkflowLaunch is asserted at the session doors as KAS's workflowLaunch option, and
 	// read only while KeyWorkflowsEnabled is on.
 	KeyWorkflowLaunch = "workflow_launch"
+	// KeyCodeReviewLaunch is asserted at the session doors as KAS's codeReviewLaunch option, and read only while
+	// KeyCodeReview is on.
+	KeyCodeReviewLaunch = "code_review_launch"
 	// KeyWorkflowCreatorEffort is the effort of the step KAS runs to draft a workflow from a prose request, sent in
 	// the session doors' workflows object and read only while KeyWorkflowsEnabled is on; empty sends nothing.
 	KeyWorkflowCreatorEffort = "workflow_creator_effort"
@@ -189,6 +198,10 @@ var KnownKeys = map[string]struct{}{
 	KeySteeringReminders:        {},
 	KeyCodeAnalysis:             {},
 	KeyBackgroundJobs:           {},
+	KeyBackgroundJobsAutoMove:   {},
+	KeyDefaultV2:                {},
+	KeyCodeReview:               {},
+	KeyCodeReviewLaunch:         {},
 	KeyTerminalCommandTimeoutMs: {},
 	KeyWorkValidation:           {},
 	KeyWorkflowsEnabled:         {},

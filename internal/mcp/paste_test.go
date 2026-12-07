@@ -7,6 +7,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -504,29 +505,69 @@ func TestImport_OAuthKeysOnAStdioBlockAreNoted(t *testing.T) {
 	}
 }
 
-func TestImport_ClientSecretIsRefusedByName(t *testing.T) {
+// A pasted oauth.clientSecret goes to kiro-cli under the server's url and client ID once the record lands, and
+// reaches neither marotte's record nor KAS's file.
+func TestImport_ClientSecretIsHandedToTheEngine(t *testing.T) {
 	s, mux := newRoutedStore(t)
+	setter := &fakeSecretSetter{}
+	s.SetClientSecretSetter(setter)
 
 	rec := postImport(t, mux, `{
 	  "mcpServers": {"slack": {"url":"https://mcp.slack.com/mcp",
-	    "oauth": {"clientId":"cid-1","clientSecret":"csecret-1"}}}
+	    "oauth": {"clientId":"cid-1","clientSecret":" csecret-1 "}}}
 	}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %s", rec.Code, rec.Body.String())
 	}
-	body := rec.Body.String()
-	for _, want := range []string{"server 1: oauth", `\"clientSecret\" is not supported`, "marotte has no way to enter an OAuth client secret yet"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("error %q missing %q", body, want)
+	want := []fakeSecretCall{{client: OAuthClient{URL: "https://mcp.slack.com/mcp", ClientID: "cid-1"}, secret: "csecret-1"}}
+	if !slices.Equal(setter.calls, want) {
+		t.Errorf("hand-offs = %+v, want %+v", setter.calls, want)
+	}
+	if got := decodeImport(t, rec).Notes; len(got) != 0 {
+		t.Errorf("notes = %q, want none", noteLines(got))
+	}
+	for name, path := range map[string]string{"record": s.path, "KAS file": s.kasPath} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if bytes.Contains(raw, []byte("csecret-1")) {
+			t.Errorf("%s carries the secret: %s", name, raw)
 		}
 	}
-	for _, unwanted := range []string{"unknown key", "did you mean", "csecret-1", "slack", "Kiro's v3 engine"} {
-		if strings.Contains(body, unwanted) {
-			t.Errorf("error %q carries %q", body, unwanted)
+	if strings.Contains(rec.Body.String(), "csecret-1") {
+		t.Errorf("response carries the secret: %s", rec.Body.String())
+	}
+}
+
+// A refused hand-off leaves the server configured and says so in a note; a secret with no client ID is noted too.
+func TestImport_ClientSecretHandOffFailureIsANote(t *testing.T) {
+	s, mux := newRoutedStore(t)
+	s.SetClientSecretSetter(&fakeSecretSetter{err: errors.New("the agent engine is not running")})
+
+	got := decodeImport(t, postImport(t, mux, `{
+	  "mcpServers": {
+	    "slack": {"url":"https://mcp.slack.com/mcp", "oauth": {"clientId":"cid-1","clientSecret":"csecret-1"}},
+	    "bare": {"url":"https://bare.example/mcp", "oauth": {"clientSecret":"csecret-2"}}}
+	}`))
+
+	if len(got.Results) != 2 {
+		t.Fatalf("results = %+v, want both servers created", got.Results)
+	}
+	joined := noteLines(got.Notes)
+	for _, want := range []string{
+		"oauth.clientSecret: Not stored: the agent engine is not running. Add it from the server's settings.",
+		`oauth.clientSecret: Not stored: a client secret needs the "clientId" it belongs to.`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("notes = %q, want %q", joined, want)
 		}
 	}
-	if got := len(s.list(t.Context())); got != 0 {
-		t.Errorf("stored = %d, want 0", got)
+	if strings.Contains(joined, "csecret") {
+		t.Errorf("notes = %q carry a secret", joined)
+	}
+	if n := len(s.list(t.Context())); n != 2 {
+		t.Errorf("stored = %d, want 2", n)
 	}
 }
 
@@ -952,6 +993,8 @@ func FuzzParseImportBody(f *testing.F) {
 	f.Add([]byte(`{"mcpServers":{"x":{"comand":"srv"}}}`))
 	f.Add([]byte(`{"mcpServers":{"x":{"url":"https://h/mcp","oauth":{"clientIdd":"s"}}}}`))
 	f.Add([]byte(`{"mcpServers":{"x":{"url":"https://h/mcp","oauth":{"clientSecret":"s"}}}}`))
+	f.Add([]byte(`{"mcpServers":{"x":{"url":"https://h/mcp","oauth":{"clientId":"c","clientSecret":"s"}}}}`))
+	f.Add([]byte(`{"mcpServers":{"x":{"command":"srv","oauth":{"clientId":"c","clientSecret":"s"}}}}`))
 	f.Add([]byte(`{"mcpServers":{"x":{"url":"https://h/mcp","oauth":"nope"}}}`))
 	f.Add([]byte(`{"mcpServers":{"x":{"command":"srv","url":"https://h"}}}`))
 	f.Add([]byte(`{"mcpServers":{"x":{"command":"srv","env":{"A":3000}}}}`))
@@ -982,6 +1025,12 @@ func FuzzParseImportBody(f *testing.F) {
 			if (sv.Transport == TransportStdio) != hasCmd {
 				t.Errorf("servers[%d] transport %q disagrees with its fields",
 					i, sv.Transport)
+			}
+		}
+		// A kept secret goes with a parsed remote server and the client ID kiro-cli files it under.
+		for sv := range req.clientSecrets {
+			if !slices.Contains(req.servers, sv) || sv.URL == "" || sv.OAuthClientID == "" {
+				t.Errorf("client secret kept for %+v, want a parsed remote server with a client ID", sv)
 			}
 		}
 		// Determinism: the same bytes must translate to the same order, or a

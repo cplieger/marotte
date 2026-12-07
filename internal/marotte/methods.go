@@ -179,6 +179,9 @@ const (
 	// offers it only in a delegation-suppressing mode, and never on a session recorded before the
 	// option existed, which it runs as WorkflowLaunchDelegateAll.
 	ConfigOptionWorkflowLaunch = "workflowLaunch"
+	// ConfigOptionCodeReviewLaunch says when a code-review chat runs a review on its own. KAS offers it only while the
+	// session has code review and its mode is one that reviews.
+	ConfigOptionCodeReviewLaunch = "codeReviewLaunch"
 	// ConfigOptionSessionMessaging is the session's messages-between-chats switch, the live writer of what
 	// _meta.kiro.settings.sessionTools.messaging sets at the door. Its value is the STRING SessionMessagingOn or
 	// SessionMessagingOff, and KAS refuses it with -32000 while a turn runs.
@@ -196,6 +199,13 @@ const (
 	WorkflowLaunchWhenAsked   = "when-asked"
 	WorkflowLaunchLargeTasks  = "large-tasks"
 	WorkflowLaunchDelegateAll = "delegate-all"
+)
+
+// The three values KAS's codeReviewLaunch option accepts.
+const (
+	CodeReviewLaunchWhenAsked = "when-asked"
+	CodeReviewLaunchBeforePR  = "before-pr"
+	CodeReviewLaunchAutofix   = "autofix"
 )
 
 // The thinking option's two values, also Chat.Thinking's choices.

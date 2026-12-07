@@ -178,6 +178,22 @@ func TestSpecPlanningAskFirst_ReopensOnlyWhilePlanningIsOn(t *testing.T) {
 	}
 }
 
+func TestBackgroundJobsAutoMove_ReopensOnlyWhileJobsAreOn(t *testing.T) {
+	t.Parallel()
+	for _, jobs := range []bool{false, true} {
+		t.Run(fmt.Sprint("jobs=", jobs), func(t *testing.T) {
+			h, configDir := reopenFixture(t)
+			writeSetting(t, configDir, settings.KeyBackgroundJobs, jobs)
+
+			reopened := reloadsAfter(t, h, func() { writeSetting(t, configDir, settings.KeyBackgroundJobsAutoMove, false) })
+
+			if reopened != jobs {
+				t.Errorf("background_jobs=%v: writing background_jobs_auto_move reopened = %v, want %v", jobs, reopened, jobs)
+			}
+		})
+	}
+}
+
 // KAS reads a session's messaging switch on every send, so a Settings flip reaches an open chat's session through
 // set_config_option, with no reload: off until the user turns it on, then on in place.
 func TestChatMessaging_ReachesOpenChatsLive(t *testing.T) {
@@ -224,6 +240,24 @@ func TestWorkflowLaunch_ReopensOnlyWhileWorkflowsAreOn(t *testing.T) {
 	}
 }
 
+func TestCodeReviewLaunch_ReopensOnlyWhileReviewIsOn(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{false, true} {
+		t.Run(fmt.Sprintf("code_review_enabled=%v", on), func(t *testing.T) {
+			h, configDir := reopenFixture(t)
+			writeSetting(t, configDir, settings.KeyCodeReview, on)
+
+			reopened := reloadsAfter(t, h, func() {
+				writeSetting(t, configDir, settings.KeyCodeReviewLaunch, marotte.CodeReviewLaunchBeforePR)
+			})
+
+			if reopened != on {
+				t.Errorf("code_review_enabled=%v: writing code_review_launch reopened = %v, want %v", on, reopened, on)
+			}
+		})
+	}
+}
+
 type settingReach string
 
 const (
@@ -242,7 +276,14 @@ var configWrites = []struct {
 	reach settingReach
 }{
 	{key: settings.KeyBackgroundJobs, value: true, reach: reachReopen},
+	// Read only while jobs are on: TestBackgroundJobsAutoMove_ReopensOnlyWhileJobsAreOn.
+	{key: settings.KeyBackgroundJobsAutoMove, value: false, reach: reachNoChat},
+	{key: settings.KeyDefaultV2, value: true, reach: reachReopen},
 	{key: settings.KeyCodeAnalysis, value: true, reach: reachEngine},
+	// Both doors: the restart reloads every session, so the engine route covers the session half too.
+	{key: settings.KeyCodeReview, value: true, reach: reachEngine},
+	// Read only while review is on: TestCodeReviewLaunch_ReopensOnlyWhileReviewIsOn.
+	{key: settings.KeyCodeReviewLaunch, value: marotte.CodeReviewLaunchAutofix, reach: reachNoChat},
 	{key: settings.KeySecurityProfile, value: policyfile.ProfileUnrestricted, reach: reachNewChat},
 	{key: settings.KeyWorkflowsEnabled, value: false, reach: reachReopen},
 	{key: settings.KeyChatMessaging, value: true, reach: reachLive},

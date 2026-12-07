@@ -91,6 +91,24 @@ func (c *governanceCache) setProfile(p marotte.GovernanceStatePayload) governanc
 	return c.update(func() { c.profile = &p })
 }
 
+// setGatewayKey records a key kiro-cli stored (or removed) for url, as its key file now reads, so Settings shows it
+// with no session open to carry kiro-cli's own push.
+func (c *governanceCache) setGatewayKey(url string, stored bool) governanceChange {
+	return c.update(func() {
+		if c.profile == nil || c.profile.Gateway == nil || c.profile.Gateway.URL != url {
+			return
+		}
+		g := *c.profile.Gateway
+		g.KeyStored, g.KeyUpdatedBy, g.KeyUpdatedAt = stored, "", ""
+		if stored {
+			g.KeyUpdatedBy, g.KeyUpdatedAt = "user", time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		p := *c.profile
+		p.Gateway = &g
+		c.profile = &p
+	})
+}
+
 func (c *governanceCache) markWarm() {
 	c.once.Do(func() { close(c.warm) })
 }
@@ -295,4 +313,6 @@ func (st *Settings) handleGovernance(w http.ResponseWriter, r *http.Request) {
 
 func (st *Settings) registerGovernanceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/governance", st.handleGovernance)
+	mux.HandleFunc("PUT /api/governance/gateway-key", st.handleGatewayKey)
+	mux.HandleFunc("DELETE /api/governance/gateway-key", st.handleGatewayKey)
 }

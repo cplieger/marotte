@@ -217,6 +217,7 @@ func applyToolResult(tc *marotte.ToolCall, r marotte.EntryToolResult) {
 	tc.Disclosed = r.Disclosed
 	tc.Denial = r.Denial
 	tc.Offload = r.Offload
+	tc.McpApp = r.McpApp
 	tc.Truncated = r.Truncated
 	tc.OutputBytes = r.OutputBytes
 	tc.HasFull = r.HasFull
@@ -283,6 +284,9 @@ func applyToolCallDelta(tc *marotte.ToolCall, d marotte.ToolProgressPayload) {
 	}
 	if d.Offload != nil {
 		tc.Offload = d.Offload
+	}
+	if d.McpApp != nil {
+		tc.McpApp = d.McpApp
 	}
 	if d.Declined {
 		tc.Declined = true
@@ -2109,5 +2113,40 @@ func TestLateStepResult_ADelegatesStopGradesTheLateResult(t *testing.T) {
 	res := decodePayload[marotte.EntryToolResult](t, &late[0])
 	if res.Status != marotte.ToolFailed || res.DelegateStop != "refusal" {
 		t.Errorf("late tool_result status, delegate_stop = %q, %q; want failed, refusal", res.Status, res.DelegateStop)
+	}
+}
+
+// TestMergeToolMetaMcpApp: the settling frame's mcpApp reaches the call, and a view that is not a
+// ui:// resource of a named server, or a result past the cap, leaves the text card alone.
+func TestMergeToolMetaMcpApp(t *testing.T) {
+	tr, _, deps, events, chatID := primeToolCall(t)
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1",
+		"status":     "completed",
+		"_meta": map[string]any{"kiro": map[string]any{
+			"mcpApp": map[string]any{
+				"serverName": "charts", "toolName": "plot", "resourceUri": "ui://charts/plot",
+				"result": map[string]any{"structuredContent": map[string]any{"points": []int{1, 2}}},
+			},
+		}},
+	}), FrameAttribution{})
+	got, ok := lastToolCallUpdate(t, deps, events)
+	if !ok {
+		t.Fatal("no tool_progress or tool_result frame emitted")
+	}
+	if got.McpApp == nil || got.McpApp.Server != "charts" || got.McpApp.Tool != "plot" ||
+		got.McpApp.ResourceURI != "ui://charts/plot" || !strings.Contains(string(got.McpApp.Result), `"points"`) {
+		t.Errorf("ToolCall.McpApp = %+v, want charts/plot at ui://charts/plot with its result", got.McpApp)
+	}
+
+	for name, in := range map[string]*acpMcpApp{
+		"absent":         nil,
+		"no server":      {ToolName: "plot", ResourceURI: "ui://charts/plot"},
+		"not ui scheme":  {ServerName: "charts", ResourceURI: "https://evil.example/plot"},
+		"result too big": {ServerName: "charts", ResourceURI: "ui://charts/plot", Result: json.RawMessage(`"` + strings.Repeat("x", maxMcpAppResultBytes) + `"`)},
+	} {
+		if got := mcpAppFrom(in); got != nil {
+			t.Errorf("mcpAppFrom(%s) = %+v, want nil", name, got)
+		}
 	}
 }

@@ -72,21 +72,25 @@ withholds; if the last such row was deleted, that information was lost with it.`
 	}
 }
 
-// doorCollisions reports every row identity that appears on more than one door.
-// Taking the table as a parameter is what lets the test below check the CHECK
+// doorCollisions reports every row identity that appears on more than one door, unless every one of its rows is
+// marked bothDoors. Taking the table as a parameter is what lets the test below check the CHECK
 // on a deliberately-broken table, rather than asserting a property that is
 // currently vacuous.
 func doorCollisions(rows []decl) []string {
 	doors := make(map[string]map[door]bool)
+	unmarked := make(map[string]bool)
 	for _, row := range rows {
 		if doors[rowID(row)] == nil {
 			doors[rowID(row)] = make(map[door]bool)
 		}
 		doors[rowID(row)][row.door] = true
+		if !row.bothDoors {
+			unmarked[rowID(row)] = true
+		}
 	}
 	var bad []string
 	for id, seen := range doors {
-		if len(seen) > 1 {
+		if len(seen) > 1 && unmarked[id] {
 			bad = append(bad, id)
 		}
 	}
@@ -115,6 +119,16 @@ func TestSessionDoorKeysAbsentFromConnectionDoor(t *testing.T) {
 			t.Errorf("doorCollisions did not report the planted duplicate; got %v, want [capability.userInput]", bad)
 		}
 	})
+
+	t.Run("a both-doors mark on one row only is still a collision", func(t *testing.T) {
+		rows := []decl{
+			{key: "x", door: doorConnection, resolver: resolverSetting, bothDoors: true},
+			{key: "x", door: doorSession, resolver: resolverSetting},
+		}
+		if bad := doorCollisions(rows); len(bad) != 1 || bad[0] != "setting.x" {
+			t.Errorf("doorCollisions = %v, want [setting.x]", bad)
+		}
+	})
 }
 
 // TestDeclIsWellFormed pins the structural invariants the zero values are
@@ -140,6 +154,9 @@ func TestDeclIsWellFormed(t *testing.T) {
 			// OwnsEnv drops an inherited value of the row's name; anywhere else that name is no variable.
 			if row.settingOwned && (row.door != doorEnvironment || !row.send) {
 				t.Errorf("%s is settingOwned but not a sent environment row", rowID(row))
+			}
+			if row.bothDoors && row.door != doorConnection && row.door != doorSession {
+				t.Errorf("%s is marked bothDoors on the %s door", rowID(row), row.door)
 			}
 			if seen[rowID(row)+string(row.door)] {
 				t.Errorf("%s is declared twice on the same door", rowID(row))
@@ -386,7 +403,7 @@ var (
 			RequireExisting:   true,
 			Presets:           []string{"read-workspace"},
 			SpecPlan:          "full", SpecAskClarification: true, WorkValidation: "on",
-			MemoryFromDevice: true, BackgroundJobs: true,
+			MemoryFromDevice: true, BackgroundJobs: true, BackgroundJobsAutoMove: true, DefaultV2: true,
 			Workflows: true, WorkflowCreatorEffort: "high", Messaging: true, Awareness: true,
 			DisableAutoCompaction: true, AutoCompactionThreshold: 80, ProfileAgentTurns: true,
 			CustomAgents: []marotte.ClientCustomAgent{probeAgent},
@@ -476,6 +493,38 @@ func TestBuildersDoNotAliasTheTable(t *testing.T) {
 				t.Errorf("mutating one payload flipped the next one's %s setting to %v", tc.key, again["enabled"])
 			}
 		})
+	}
+}
+
+// TestBuildersDoNotAliasTheTable_NestedSlice pins the deep clone: mcpApps's value is a map
+// holding a slice, which a one-level clone would share with the table.
+func TestBuildersDoNotAliasTheTable_NestedSlice(t *testing.T) {
+	first, ok := Capabilities(&EngineSpawn{})["mcpApps"].(map[string]any)
+	if !ok {
+		t.Fatalf("no mcpApps object; got %T", Capabilities(&EngineSpawn{})["mcpApps"])
+	}
+	types, ok := first["mimeTypes"].([]string)
+	if !ok || len(types) == 0 {
+		t.Fatalf("mcpApps.mimeTypes = %#v, want a non-empty []string", first["mimeTypes"])
+	}
+	types[0] = "text/plain"
+	again := Capabilities(&EngineSpawn{})["mcpApps"].(map[string]any)["mimeTypes"].([]string)
+	if again[0] != mcpAppMimeType {
+		t.Errorf("mutating one payload's mimeTypes changed the next one to %q", again[0])
+	}
+}
+
+// TestCapabilitiesDeclareMcpApps pins the object KAS's rendersMcpApps accepts: without the
+// mcp-app mime type, KAS strips mcpApp from every tool update.
+func TestCapabilitiesDeclareMcpApps(t *testing.T) {
+	for _, tc := range engineMatrix {
+		apps, ok := Capabilities(&tc.spawn)["mcpApps"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: mcpApps = %#v, want an object", tc.name, Capabilities(&tc.spawn)["mcpApps"])
+		}
+		if types, _ := apps["mimeTypes"].([]string); !slices.Contains(types, "text/html;profile=mcp-app") {
+			t.Errorf("%s: mcpApps.mimeTypes = %#v, want text/html;profile=mcp-app", tc.name, apps["mimeTypes"])
+		}
 	}
 }
 

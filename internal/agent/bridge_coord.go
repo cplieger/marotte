@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -1631,16 +1632,21 @@ func (bc *bridgeCoordinator) repairEffort(ctx context.Context, chatID marotte.Ch
 	})
 }
 
-// healWorkflowLaunch hands the workflowLaunch value a chat's own config_option_update offers to its session, which
-// asserts the setting's value: the option first appears when a chat moves into a mode that offers it.
-func (bc *bridgeCoordinator) healWorkflowLaunch(next sessionUpdateHandler) sessionUpdateHandler {
+// healConfigOptions hands each asserted option value a chat's own config_option_update offers to its session, which
+// asserts the setting's value: an option first appears when a chat moves into a mode that offers it.
+func (bc *bridgeCoordinator) healConfigOptions(next sessionUpdateHandler) sessionUpdateHandler {
 	return func(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr translate.FrameAttribution) {
 		next(ctx, chatID, raw, attr)
 		if !attr.ChatOwned() {
 			return
 		}
-		reported, offered := marotte.ConfigOptionValue(raw, marotte.ConfigOptionWorkflowLaunch)
-		if !offered {
+		offered := map[string]string{}
+		for id := range (marotte.SessionFeatures{}).AssertedOptions() {
+			if reported, ok := marotte.ConfigOptionValue(raw, id); ok {
+				offered[id] = reported
+			}
+		}
+		if len(offered) == 0 {
 			return
 		}
 		sb := bc.bridgeFor(chatID)
@@ -1650,13 +1656,17 @@ func (bc *bridgeCoordinator) healWorkflowLaunch(next sessionUpdateHandler) sessi
 		bc.lifecycle.inflight.Go(func() {
 			hctx, cancel := bc.lifecycle.derivedContext()
 			defer cancel()
-			err := sb.use(hctx, func(ctx context.Context, s engineSession) error { return s.HealWorkflowLaunch(ctx, reported) })
-			switch {
-			case errors.Is(err, marotte.ErrChatClosedDuringCall):
-				slog.Debug("workflow use heal stood down: the chat closed", "chat_id", chatID)
-			case err != nil:
-				slog.Warn("workflow use not re-applied after the session reported another value",
-					"chat_id", chatID, "reported", logsafe.Field(reported), "error", err)
+			for _, id := range slices.Sorted(maps.Keys(offered)) {
+				reported := offered[id]
+				err := sb.use(hctx, func(ctx context.Context, s engineSession) error { return s.HealConfigOption(ctx, id, reported) })
+				switch {
+				case errors.Is(err, marotte.ErrChatClosedDuringCall):
+					slog.Debug("session option heal stood down: the chat closed", "chat_id", chatID, "option", id)
+					return
+				case err != nil:
+					slog.Warn("session option not re-applied after the session reported another value",
+						"chat_id", chatID, "option", id, "reported", logsafe.Field(reported), "error", err)
+				}
 			}
 		})
 	}

@@ -7,6 +7,10 @@ import { apiGetTyped } from "./api-client.js";
 import { decodeGovernanceStatePayload } from "./wire/decoders.gen.js";
 import type { GovernanceStatePayload, GovernanceFeatures, GovernanceLock } from "./types.js";
 import { maybeEl } from "./dom.js";
+import { apiAction } from "./actions/index.js";
+import { buildAddForm, wireAddForm } from "./add-form.js";
+import { formatShortDate } from "./locale-time.js";
+import type { GovernanceGateway } from "./wire/types.gen.js";
 
 let current: GovernanceStatePayload | null = null;
 const listeners = new Set<(g: GovernanceStatePayload) => void>();
@@ -195,7 +199,123 @@ function renderOrgPolicy(g: GovernanceStatePayload): void {
   if (governanceReasonKind(g.disabled_reason) === "unavailable") {
     children.push(el("p", { className: "governance-reason" }, GOVERNANCE_UNAVAILABLE));
   }
+  if (g.gateway !== undefined) {
+    children.push(...gatewayBlock(g.gateway));
+  }
   section.replaceChildren(...children);
+}
+
+/** The key field a gateway_key turn's "Enter gateway key" action opens Settings at. */
+export const GATEWAY_KEY_INPUT_ID = "governance-gateway-key";
+
+const GATEWAY_KEY_API = "/api/governance/gateway-key";
+
+// The url is the one painted: the server refuses 409 when the organization moved the gateway since.
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+const setGatewayKey = apiAction<{ url: string; key: string }, void>({
+  name: "governance.set_gateway_key",
+  effect: "write",
+  scope: () => "governance-gateway-key",
+  request: (body) => ({ method: "PUT", path: GATEWAY_KEY_API, body }),
+  error: false,
+});
+
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+const removeGatewayKey = apiAction<{ url: string }, void>({
+  name: "governance.remove_gateway_key",
+  effect: "write",
+  scope: () => "governance-gateway-key",
+  request: (body) => ({ method: "DELETE", path: GATEWAY_KEY_API, body }),
+  error: false,
+});
+
+/** A date kiro-cli sends as an ISO string, read in the reader's locale; the raw text when it does not parse. */
+function gatewayDate(raw: string): string {
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? raw : formatShortDate(ms, { year: true });
+}
+
+function gatewayKeyText(gw: GovernanceGateway): string {
+  if (!gw.key_stored) {
+    return "Not stored";
+  }
+  const by = gw.key_updated_by === "admin" ? "Stored by your administrator" : "Stored by you";
+  return gw.key_updated_at === undefined ? by : `${by}, ${gatewayDate(gw.key_updated_at)}`;
+}
+
+/** The gateway's state and its key, with a masked field to store, replace or remove the key. A new state from the
+ *  server repaints the whole section, which the key change itself sends. */
+function gatewayBlock(gw: GovernanceGateway): HTMLElement[] {
+  const status =
+    gw.state === "enforced"
+      ? "Enforced"
+      : gw.enforced_date === undefined
+        ? "Grace period"
+        : `Grace period, enforced from ${gatewayDate(gw.enforced_date)}`;
+  const grid = el(
+    "dl",
+    { className: "about-grid governance-grid" },
+    el("dt", {}, "Status"),
+    el("dd", {}, status),
+    el("dt", {}, "Gateway"),
+    el("dd", {}, el("code", {}, gw.url)),
+    el("dt", {}, "Key"),
+    el("dd", { className: gw.key_stored ? "governance-on" : "governance-off" }, gatewayKeyText(gw)),
+  );
+  const input = el("input", {
+    type: "password",
+    id: GATEWAY_KEY_INPUT_ID,
+    autocomplete: "off",
+    spellcheck: false,
+  }) as HTMLInputElement;
+  const form = buildAddForm({
+    fields: [
+      { label: gw.key_stored ? "New gateway key" : "Gateway key", control: input, size: "grow" },
+    ],
+    label: gw.key_stored ? "Replace key" : "Save key",
+    ariaLabel: "Organization gateway key",
+    errorId: "governance-gateway-error",
+  });
+  const control = wireAddForm(form, {
+    onSubmit: () =>
+      setGatewayKey.dispatch(
+        { url: gw.url, key: input.value },
+        { onError: (e) => control.setError(e.message, input) },
+      ),
+  });
+  const out: HTMLElement[] = [
+    el("h3", { className: "section-subtitle", id: "governance-gateway" }, "Organization gateway"),
+    el(
+      "p",
+      { className: "section-hint" },
+      gw.state === "enforced"
+        ? "Your organization sends every AI request through its gateway, so prompts fail until a key is stored. kiro-cli keeps the key in its own key file; Marotte never stores or shows it."
+        : "Your organization is moving AI requests to its gateway. Store its key before the gateway is enforced. kiro-cli keeps the key in its own key file; Marotte never stores or shows it.",
+    ),
+    grid,
+    form,
+  ];
+  if (gw.key_stored) {
+    const remove = el(
+      "button",
+      { type: "button", className: "btn btn-small" },
+      "Remove key",
+    ) as HTMLButtonElement;
+    remove.addEventListener("click", () => {
+      remove.disabled = true;
+      void removeGatewayKey.dispatch(
+        { url: gw.url },
+        {
+          onError: (e) => {
+            remove.disabled = false;
+            control.setError(e.message);
+          },
+        },
+      );
+    });
+    out.push(remove);
+  }
+  return out;
 }
 
 function policyValue(on: boolean): HTMLElement {

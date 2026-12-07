@@ -265,7 +265,7 @@ func (r *turnRender) writeEntry(b *strings.Builder, e *marotte.Entry) {
 	case marotte.EntryKindCompaction, marotte.EntryKindCompactionFailed,
 		marotte.EntryKindSafetyBlocked, marotte.EntryKindModelSwitched, marotte.EntryKindModelRouted,
 		marotte.EntryKindModelFallback, marotte.EntryKindModeSwitched, marotte.EntryKindProfileSwitched,
-		marotte.EntryKindContextReset, marotte.EntryKindJobEnded:
+		marotte.EntryKindContextReset, marotte.EntryKindJobEnded, marotte.EntryKindCodeReviewNotice:
 		r.writeEvent(b, e)
 	case marotte.EntryKindTurnClose:
 		writeTurnCloseEntry(b, e)
@@ -306,6 +306,8 @@ func writeEventMarkdown(b *strings.Builder, e *marotte.Entry) {
 		writeContextResetMarkdown(b, e)
 	case marotte.EntryKindJobEnded:
 		writeJobEndedMarkdown(b, e)
+	case marotte.EntryKindCodeReviewNotice:
+		writeCodeReviewNoticeMarkdown(b, e)
 	}
 }
 
@@ -478,6 +480,13 @@ func writeJobEndedMarkdown(b *strings.Builder, e *marotte.Entry) {
 		return
 	}
 	fmt.Fprintf(b, "**Job %s ended: %s**\n\n", what, jobOutcomeWords[p.End.Status])
+}
+
+func writeCodeReviewNoticeMarkdown(b *strings.Builder, e *marotte.Entry) {
+	var p marotte.EntryCodeReviewNotice
+	if decodePayload(e, &p) {
+		fmt.Fprintf(b, "**Code review %s:** %s\n\n", oneLine(p.ReviewID), oneLine(p.Text))
+	}
 }
 
 // jobOutcomeWords is how a job's end reads in a sentence, as the client's row words it (JOB_OUTCOME_WORDS).

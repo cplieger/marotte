@@ -24,6 +24,7 @@ var builtinToolByTitle = map[string]string{
 	"Tool Load":                "tool_load",
 	"Load Resource":            "load_resource",
 	"Memory":                   "memory",
+	"Code Review":              "code_review",
 	webSearchTool:              webSearchTool,
 }
 

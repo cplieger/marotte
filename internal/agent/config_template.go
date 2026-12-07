@@ -47,9 +47,8 @@ type kasModeInfo struct {
 }
 
 type kasConfigOption struct {
-	ID           string            `json:"id"`
-	CurrentValue json.RawMessage   `json:"currentValue"`
-	Options      []kasConfigChoice `json:"options"`
+	ID      string            `json:"id"`
+	Options []kasConfigChoice `json:"options"`
 }
 
 type kasConfigChoice struct {
@@ -209,7 +208,6 @@ func templateToResponse(tpl *kasConfigTemplate) *configTemplateAssembly {
 		switch opt.ID {
 		case marotte.ConfigOptionModel:
 			out.modelOptionPresent = true
-			_ = json.Unmarshal(opt.CurrentValue, &out.response.DefaultModel) // string; ignore non-string
 			out.response.Models = flattenTemplateModels(opt.Options)
 		case marotte.ConfigOptionOutputStyle:
 			out.response.OutputStyles = templateOutputStyles(opt.Options)

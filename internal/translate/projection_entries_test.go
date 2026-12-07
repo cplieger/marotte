@@ -2009,3 +2009,23 @@ func TestEntryProjection_AJobEndTakesBothSourcesInEitherOrder(t *testing.T) {
 		})
 	}
 }
+
+// TestReplayProjectsMcpApp: a reloaded chat keeps a call's MCP App view, which KAS re-sends on the
+// replayed update.
+func TestReplayProjectsMcpApp(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		toolCallFrame(t, "call-1", nil),
+		toolUpdateFrame(t, "call-1", "completed", map[string]any{
+			"mcpApp": map[string]any{"serverName": "charts", "toolName": "plot", "resourceUri": "ui://charts/plot", "result": map[string]any{"content": []any{}}},
+		}),
+	})
+	if len(turns) != 1 {
+		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	var payload marotte.EntryToolResult
+	payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &payload)
+	if payload.McpApp == nil || payload.McpApp.ResourceURI != "ui://charts/plot" || payload.McpApp.Server != "charts" {
+		t.Errorf("tool_result mcp_app = %+v, want charts at ui://charts/plot", payload.McpApp)
+	}
+}

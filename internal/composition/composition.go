@@ -257,6 +257,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	mcpStore.SetIdentityProviderSessionReset(h.IdentityProviderSessionReset())
 	mcpStore.SetIdentityProviderStatus(h.MCPIdentityProviderStatus)
+	mcpStore.SetClientSecretSetter(h)
+	h.SetMCPOAuthClients(mcpStore)
 	mcpStore.SetOnChange(func(ctx context.Context) {
 		h.Broadcast(ctx, marotte.NewEvent(marotte.EventMCPConfigChanged, "", marotte.MCPConfigChangedPayload{}))
 		mcpPrewarm.Run(ctx)
@@ -307,7 +309,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	sensitive := filebrowse.NewSensitive(cfg.ConfigDir)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
-	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome()}
+	userHome, _ := os.UserHomeDir()
+	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome(), home: userHome}
 	fileOpts := append(ownedFileOptions(ownedFileDeps{Config: configWatch, Tools: tools, Dirs: agentDirs}),
 		filebrowse.WithLiveRoots(func(ctx context.Context) []filebrowse.Root {
 			return additionalDirRoots(agentDirs.Granted(ctx))

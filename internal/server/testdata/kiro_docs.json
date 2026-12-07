@@ -42,6 +42,8 @@
         "category": "skill",
         "name": "review",
         "path": "ws/.kiro/skills/review/SKILL.md",
+        "group": ".kiro/skills",
+        "scope": "workspace",
         "description": "Review a change",
         "inclusion": "manual",
         "steering_override": true

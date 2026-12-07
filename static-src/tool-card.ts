@@ -39,6 +39,8 @@ import type { BackgroundJob, DenialBasis } from "./wire/types.gen.js";
 import { buildPath } from "./route-path.js";
 import { askBucket, interactionFact } from "./interaction.js";
 import { el } from "@cplieger/reactive";
+import { syncToolReview } from "./code-review-card.js";
+import { mcpAppViewFor, syncMcpApp } from "./mcp-app-host.js";
 
 function renderInfoOf(opts: BuildToolCardOpts): ToolRenderInfo {
   return renderInfoFor(opts.kind, opts.input, {
@@ -153,8 +155,12 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
 
   wireFileLink(node, info.filePath, depth1 === "diff");
   syncOffloadLink(node, opts.offload);
+  syncMcpApp(node, mcpAppViewFor(opts.id, opts.status, opts.mcpApp, opts.input, opts.chatID));
   syncInteractionFact(node, opts.interaction);
   syncClassifierMarks(node, opts.classifierApproved === true, opts.classifierNote ?? "");
+  if (info.toolName === "code_review") {
+    syncToolReview(node, opts.input);
+  }
 
   // An edit's diff IS its depth 1, so it is inserted here, not deferred.
   const resting = depth1 === "diff" ? restingDiff(opts, info) : null;

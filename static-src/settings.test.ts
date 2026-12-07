@@ -540,6 +540,24 @@ describe("the Search other chats switch", () => {
   });
 });
 
+describe("the Default v2 switch", () => {
+  it("shows the stored value and writes default_v2_enabled on a flip", async () => {
+    const { patchSettings } = await import("./persist.js");
+    document.body.innerHTML = `<input type="checkbox" id="flag-default-v2">`;
+    const box = document.getElementById("flag-default-v2") as HTMLInputElement;
+    initRetention(settingsPayload({ default_v2_enabled: true }));
+    expect(box.checked).toBe(true);
+
+    box.checked = false;
+    box.dispatchEvent(new Event("change"));
+
+    expect(patchSettings).toHaveBeenLastCalledWith(
+      { default_v2_enabled: false },
+      { el: box, key: "default_v2_enabled", on: true },
+    );
+  });
+});
+
 describe("the Messages per exchange row", () => {
   beforeEach(() => {
     document.body.innerHTML = `
@@ -568,6 +586,37 @@ describe("the Messages per exchange row", () => {
     expect(row().classList.contains("hidden")).toBe(true);
     messaging().checked = true;
     messaging().dispatchEvent(new Event("change"));
+    expect(row().classList.contains("hidden")).toBe(false);
+  });
+});
+
+describe("the Move long commands automatically row", () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <input type="checkbox" id="flag-background-jobs">
+      <div id="background-jobs-auto-move-row"><input type="checkbox" id="flag-background-jobs-auto-move"></div>`;
+  });
+
+  const row = (): HTMLElement =>
+    document.getElementById("background-jobs-auto-move-row") as HTMLElement;
+  const jobs = (): HTMLInputElement =>
+    document.getElementById("flag-background-jobs") as HTMLInputElement;
+
+  it("shows only while Background jobs is on, and paints the stored value", () => {
+    applyGeneralPanel(settingsPayload({ background_jobs: true, background_jobs_auto_move: false }));
+    expect(row().classList.contains("hidden")).toBe(false);
+    expect(
+      (document.getElementById("flag-background-jobs-auto-move") as HTMLInputElement).checked,
+    ).toBe(false);
+    applyGeneralPanel(settingsPayload({ background_jobs: false }));
+    expect(row().classList.contains("hidden")).toBe(true);
+  });
+
+  it("follows the switch as it flips", () => {
+    initRetention(settingsPayload({ background_jobs: false }));
+    expect(row().classList.contains("hidden")).toBe(true);
+    jobs().checked = true;
+    jobs().dispatchEvent(new Event("change"));
     expect(row().classList.contains("hidden")).toBe(false);
   });
 });
@@ -1125,7 +1174,40 @@ describe("the agent-capability selects and the shell timeout", () => {
       <div id="workflow-creator-effort-row">
         <select id="workflow-creator-effort"><option value="">Default</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">X-high</option><option value="max">Max</option></select>
       </div>
+      <input type="checkbox" id="flag-code-review">
+      <select id="code-review-launch"><option value="when-asked">Only when asked</option><option value="before-pr">All pull requests</option><option value="autofix">Fix until clean</option></select>
       <input type="number" id="shell-command-timeout">`;
+  });
+
+  it("paints the Kiro code review switch and When to review, disabled while the switch is off", () => {
+    applyGeneralPanel(
+      settingsPayload({ code_review_enabled: true, code_review_launch: "autofix" }),
+    );
+    expect(box("flag-code-review").checked).toBe(true);
+    expect(sel("code-review-launch").value).toBe("autofix");
+    expect(sel("code-review-launch").disabled).toBe(false);
+    applyGeneralPanel(
+      settingsPayload({ code_review_enabled: false, code_review_launch: "before-pr" }),
+    );
+    expect(box("flag-code-review").checked).toBe(false);
+    expect(sel("code-review-launch").value).toBe("before-pr");
+    expect(sel("code-review-launch").disabled).toBe(true);
+  });
+
+  it("stores the code review switch and When to review, enabling the choice as the switch turns on", async () => {
+    const { patchSettings } = await import("./persist.js");
+    initRetention(settingsPayload({ code_review_enabled: false }));
+    vi.mocked(patchSettings).mockClear();
+    box("flag-code-review").checked = true;
+    box("flag-code-review").dispatchEvent(new Event("change"));
+    expect(patchSettings).toHaveBeenLastCalledWith(
+      { code_review_enabled: true },
+      expect.objectContaining({ key: "code_review_enabled" }),
+    );
+    expect(sel("code-review-launch").disabled).toBe(false);
+    sel("code-review-launch").value = "before-pr";
+    sel("code-review-launch").dispatchEvent(new Event("change"));
+    expect(patchSettings).toHaveBeenLastCalledWith({ code_review_launch: "before-pr" });
   });
 
   const workflowLaunchRow = (): HTMLElement =>

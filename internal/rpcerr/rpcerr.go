@@ -129,6 +129,18 @@ const (
 // the hook's own output arrives on its hook_update frames, not in this error.
 const UserPromptBlockedError = "UserPromptBlockedError"
 
+// The organization gateway's turn classes whose remedy is entering a key; its other classes' sentences are their
+// own remedy.
+const (
+	gatewayKeyMissingError  = "GatewayKeyMissingError"
+	gatewayKeyRejectedError = "GatewayKeyRejectedError"
+)
+
+// GatewayKeyClass reports whether name is a turn refused for a missing or rejected organization gateway key.
+func GatewayKeyClass(name string) bool {
+	return name == gatewayKeyMissingError || name == gatewayKeyRejectedError
+}
+
 // knownClasses are KAS error class names worth showing a reader: the classes
 // marotte keys a remedy on, every model-call class (kascap's
 // TestModelCallClassesAreKnown), and the ones measured on real session logs. Any
@@ -178,6 +190,12 @@ var knownClasses = map[string]struct{}{
 	"UsageLimitReachedError":            {},
 	"SessionHeldElsewhereError":         {},
 	UserPromptBlockedError:              {},
+	gatewayKeyMissingError:              {},
+	gatewayKeyRejectedError:             {},
+	"GatewayKeySwitchedError":           {},
+	"GatewayConfigurationError":         {},
+	"GatewayKeyFileUnreadableError":     {},
+	"SubagentSessionAgentNotFoundError": {},
 }
 
 // transientClasses are the model-call classes KAS's step error classifier retries or pauses as transient (a

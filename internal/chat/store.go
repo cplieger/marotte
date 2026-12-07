@@ -78,10 +78,12 @@ type Store struct {
 	hookStatusShown func() bool
 	locks           sync.Map
 	logs            sync.Map
-	keep            keepSets
-	listScans       listFlight
-	dir             string
-	index           searchIndex
+	// subLogs holds the open sub-agent logs, keyed subagentLogKey.
+	subLogs   sync.Map
+	keep      keepSets
+	listScans listFlight
+	dir       string
+	index     searchIndex
 	// headers folds a chat's header saves into one chat_updated per window (publishHeader).
 	headers *coalesce.Notifier[marotte.ChatID]
 	// boot is minted once per process; a process-scope keep fact under another boot id is dead.

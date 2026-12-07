@@ -129,6 +129,9 @@ vi.mock("./actions/chat.js", () => ({ switchModel: { dispatch: vi.fn() } }));
 vi.mock("./actions/model-fallback.js", () => ({
   setModelFallback: { dispatch: fallbackDispatch },
 }));
+vi.mock("./actions/model-picker.js", () => ({
+  setModelPicker: { dispatch: () => Promise.resolve() },
+}));
 vi.mock("./context-ui.js", () => ({ refreshContextUI: vi.fn() }));
 vi.mock("./session-context.js", () => ({
   setLastModel: vi.fn(),
@@ -142,7 +145,12 @@ vi.mock("./strings.js", async (importOriginal) => ({
   humanName: (s: string) => s,
 }));
 vi.mock("./icon-el.js", () => ({ iconEl: () => document.createElement("span") }));
-vi.mock("./icons.js", () => ({ ICON_MODEL: "", ICON_CHEVRON_DOWN: "", modelIcon: () => "" }));
+vi.mock("./icons.js", () => ({
+  ICON_MODEL: "",
+  ICON_CHEVRON_DOWN: "",
+  ICON_CHEVRON_UP: "",
+  modelIcon: () => "",
+}));
 
 import { activeSession } from "./store.js";
 import { shownSettingsSignal } from "./persist.js";
@@ -944,5 +952,67 @@ describe("the Fallback row", () => {
     closeCard();
     shownSettingsSignal.value = shown(true);
     expect(fallbackRow()).toBeNull();
+  });
+});
+
+describe("the account's model lists", () => {
+  beforeEach(() => {
+    document.body.replaceChildren();
+    const pill = document.createElement("button");
+    pill.id = "switch-model-btn";
+    const card = document.createElement("div");
+    card.id = "model-switch-list";
+    document.body.append(pill, card);
+    cachedModels = [
+      { ...model("auto"), model_name: "Auto" },
+      { ...model("model-k"), is_default: true },
+      model("model-a"),
+      model("model-b"),
+      model("model-c"),
+    ];
+    shownSettingsSignal.value = null;
+    initModelSwitcher(() => Promise.resolve());
+    setSession({ id: "c1", model: "model-a", effort: "" });
+  });
+
+  function listed(): string[] {
+    return [
+      ...document.querySelectorAll<HTMLElement>(
+        '#model-switch-list .pill-model-scroll > [role="option"]',
+      ),
+    ].map((o) => o.dataset["model"] ?? "");
+  }
+
+  function manageRow(): HTMLButtonElement | null {
+    return document.querySelector<HTMLButtonElement>(
+      '#model-switch-list button[aria-controls="model-picker-panel"]',
+    );
+  }
+
+  it("leaves out the hidden models but keeps the chat's model, Kiro's default and Auto", () => {
+    shownSettingsSignal.value = settingsPayload({
+      model_picker: { hidden: ["auto", "model-k", "model-a", "model-b"], order: ["model-c"] },
+    });
+    openCard();
+    expect(listed()).toEqual(["auto", "model-k", "model-a", "model-c"]);
+  });
+
+  it("labels Kiro's default model Default", () => {
+    openCard();
+    const opt = document.querySelector<HTMLElement>('#model-switch-list [data-model="model-k"]');
+    expect(opt?.querySelector(".pill-model-meta")?.textContent).toContain("Default");
+    expect(opt?.getAttribute("aria-label")).toContain("Kiro default");
+    const other = document.querySelector<HTMLElement>('#model-switch-list [data-model="model-b"]');
+    expect(other?.querySelector(".pill-model-meta")?.textContent).not.toContain("Default");
+  });
+
+  it("offers Manage models only while kiro-cli holds the account's lists", () => {
+    openCard();
+    expect(manageRow()).toBeNull();
+    expect(listed()).toEqual(["auto", "model-k", "model-a", "model-b", "model-c"]);
+    shownSettingsSignal.value = settingsPayload({ model_picker: { hidden: [], order: [] } });
+    expect(manageRow()).not.toBeNull();
+    shownSettingsSignal.value = settingsPayload({ model_picker: null });
+    expect(manageRow()).toBeNull();
   });
 });

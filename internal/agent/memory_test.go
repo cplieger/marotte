@@ -41,7 +41,7 @@ func TestHandleMemoryCollection_ListsTheStoreWithoutASession(t *testing.T) {
 	}
 	params := br.paramsFor(methodKiroMemoryList)
 	if _, has := params["sessionId"]; has {
-		t.Error("memory list carries a sessionId; without one KAS answers from entitlement alone")
+		t.Error("memory list carries a sessionId; without one KAS answers whatever the Memory choice")
 	}
 	if params["limit"] != float64(1000) && params["limit"] != 1000 {
 		t.Errorf("limit = %v, want 1000 (the store cap, so one page holds it all)", params["limit"])
@@ -138,8 +138,8 @@ func TestWriteMemoryErr_ClassifiesTheFailure(t *testing.T) {
 		wantText string
 	}{
 		{
-			"an ineligible account", &marotte.RPCError{Code: -32602, Message: "Invalid params: Memory is not enabled."},
-			http.StatusConflict, memoryNotEnabledCode,
+			"memory refused keeps KAS's words", &marotte.RPCError{Code: -32602, Message: "Invalid params: Memory is not enabled."},
+			http.StatusBadRequest, "Memory is not enabled.",
 		},
 		{
 			"import and export not yet served", &marotte.RPCError{

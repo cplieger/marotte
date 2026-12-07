@@ -19,6 +19,29 @@ type ModelFallback struct {
 	ReadOnlyReason string `json:"read_only_reason"`
 }
 
+// ModelPicker is the account's synced model picker lists, which KAS holds and Kiro syncs across the account's clients:
+// the model ids hidden from the model menu and the ids in the order the user set.
+type ModelPicker struct {
+	Hidden []string `json:"hidden"`
+	Order  []string `json:"order"`
+}
+
+// The list names of ModelPicker, as PUT /api/model-picker and DecodeModelPickerSetting name them.
+const (
+	ModelPickerHidden = "hidden"
+	ModelPickerOrder  = "order"
+)
+
+// Set replaces the list named list with ids.
+func (p *ModelPicker) Set(list string, ids []string) {
+	switch list {
+	case ModelPickerHidden:
+		p.Hidden = ids
+	case ModelPickerOrder:
+		p.Order = ids
+	}
+}
+
 // KnowledgeChunking is how KAS cuts an indexed file into passages: Size words each, the last Overlap of them
 // repeated at the start of the next.
 type KnowledgeChunking struct {
@@ -110,6 +133,9 @@ type EffectiveSettings struct {
 	// WorkflowCreatorEffort is "" (KAS's creator agent decides) or a KAS effort level for the step that drafts a
 	// workflow from a prose request; it applies only while WorkflowsEnabled is on.
 	WorkflowCreatorEffort string `json:"workflow_creator_effort"`
+	// CodeReviewLaunch is "when-asked", "before-pr" or "autofix", KAS's codeReviewLaunch values; it applies only
+	// while CodeReviewEnabled is on.
+	CodeReviewLaunch string `json:"code_review_launch"`
 	// KnowledgeIndexType is "" (kiro-cli's own, semantic unless its legacy knowledge.json says fast), "fast" or
 	// "best": the index a knowledge base added from now on is built as.
 	KnowledgeIndexType string `json:"knowledge_index_type"`
@@ -131,6 +157,8 @@ type EffectiveSettings struct {
 	RejectedKeys []string `json:"rejected_keys"`
 	// ModelFallbacks is kiro-cli's fallback for each model it serves, empty until the engine reported a view.
 	ModelFallbacks []ModelFallback `json:"model_fallbacks"`
+	// ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them.
+	ModelPicker *ModelPicker `json:"model_picker"`
 	// HistoryWindowChoices are the hours HistoryWindowHours accepts, ascending; never stored.
 	HistoryWindowChoices []int `json:"history_window_choices"`
 	// ChatRetentionDays is -1 (keep forever), 0 (delete on close) or a day count.
@@ -199,19 +227,24 @@ type EffectiveSettings struct {
 	// unattended run's permission ask at its deadline and BotAutoApprove an automatic
 	// Bot turn's, both fail-closed by decision. DebugLogs raises the log level. All
 	// four default off.
-	// SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, BackgroundJobs, ChatMessaging and ChatAwareness default
-	// off, matching kiro-cli. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
-	SpecPlanningAskFirst bool `json:"spec_planning_ask_first"`
-	SteeringReminders    bool `json:"steering_reminders_enabled"`
-	CodeAnalysis         bool `json:"code_analysis_enabled"`
-	BackgroundJobs       bool `json:"background_jobs"`
-	WorkflowsEnabled     bool `json:"workflows_enabled"`
-	ChatMessaging        bool `json:"chat_messaging_enabled"`
-	ChatAwareness        bool `json:"chat_awareness_enabled"`
-	SupervisedDefault    bool `json:"supervised_default"`
-	ScheduledAutoApprove bool `json:"scheduled_auto_approve"`
-	BotAutoApprove       bool `json:"bot_auto_approve"`
-	DebugLogs            bool `json:"debug_logs"`
+	// SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled, BackgroundJobs, ChatMessaging and
+	// ChatAwareness default off, matching kiro-cli. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
+	// BackgroundJobsAutoMove defaults on, as kiro-cli's does. DefaultV2Enabled defaults off, which leaves Default v2 to
+	// Kiro's own rollout.
+	SpecPlanningAskFirst   bool `json:"spec_planning_ask_first"`
+	SteeringReminders      bool `json:"steering_reminders_enabled"`
+	CodeAnalysis           bool `json:"code_analysis_enabled"`
+	CodeReviewEnabled      bool `json:"code_review_enabled"`
+	BackgroundJobs         bool `json:"background_jobs"`
+	BackgroundJobsAutoMove bool `json:"background_jobs_auto_move"`
+	DefaultV2Enabled       bool `json:"default_v2_enabled"`
+	WorkflowsEnabled       bool `json:"workflows_enabled"`
+	ChatMessaging          bool `json:"chat_messaging_enabled"`
+	ChatAwareness          bool `json:"chat_awareness_enabled"`
+	SupervisedDefault      bool `json:"supervised_default"`
+	ScheduledAutoApprove   bool `json:"scheduled_auto_approve"`
+	BotAutoApprove         bool `json:"bot_auto_approve"`
+	DebugLogs              bool `json:"debug_logs"`
 	// HighThroughput starts the agent engine with the high throughput Node.js flags, default on.
 	HighThroughput bool `json:"high_throughput_optimizations"`
 	// ModelFallback defaults on, matching kiro-cli: on, KAS may retry a turn its model refused or

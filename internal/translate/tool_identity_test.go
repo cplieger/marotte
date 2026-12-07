@@ -206,6 +206,7 @@ func TestBuiltinToolName(t *testing.T) {
 		"an undistinguished toolId":         {"create_diagram", "Create Diagram", marotte.ToolKindOther, ""},
 		"a known display title":             {"", "Update Workflow", marotte.ToolKindOther, "update_workflow"},
 		"the Memory tool's title":           {"", "Memory", marotte.ToolKindOther, "memory"},
+		"the code review tool's title":      {"", "Code Review", marotte.ToolKindOther, "code_review"},
 		"a shell call described as Memory":  {"", "Memory", marotte.ToolKindExecute, ""},
 		"a shell call described as a title": {"", "Run Workflow", marotte.ToolKindExecute, ""},
 		"an unknown title names nothing":    {"", "Kiro Powers", marotte.ToolKindOther, ""},

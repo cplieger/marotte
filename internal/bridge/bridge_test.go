@@ -1786,40 +1786,59 @@ func TestLoadSession_FallbackModelAppliedOnUnparseableResult(t *testing.T) {
 	}
 }
 
-// A session resolving settings.workflows against marotte's declaration is logged. The door depends on
-// KiroSessionMetaSchema's `.passthrough()`; if that goes, the agent silently loses workflowChatTools.
-func TestApplySessionResult_ReportsAWorkflowsDisagreement(t *testing.T) {
+// A session resolving a declared switch against marotte's declaration is logged, on both doors. The declaration has
+// workflows and messaging on, awareness and cloud off.
+func TestApplySessionResult_ReportsADoorDisagreement(t *testing.T) {
+	const warn = "session resolved a declared setting against what marotte declared; " +
+		"the agent's tools are not what this session asked for"
 	for name, tc := range map[string]struct {
-		result   string
-		wantWarn bool
+		load     bool
+		kiro     string
+		wantWarn int
 	}{
-		// Workflows is declared on, so a resolved false is the failure.
-		"resolved false against a declared true": {
-			result:   `{"sessionId":"s","_meta":{"workflowsEnabled":false}}`,
-			wantWarn: true,
+		"load: kiro.workflows false against declared true": {
+			load: true, kiro: `{"workflows":{"enabled":false}}`, wantWarn: 1,
+		},
+		"new: kiro.workflows false against declared true": {
+			kiro: `{"workflows":{"enabled":false}}`, wantWarn: 1,
+		},
+		"new: sessionTools.awareness true against declared false": {
+			kiro: `{"workflows":{"enabled":true},"sessionTools":{"awareness":{"enabled":true}}}`, wantWarn: 1,
+		},
+		"load: sessionTools.messaging false and cloud true each warn": {
+			load: true, kiro: `{"sessionTools":{"messaging":{"enabled":false},"cloud":{"enabled":true}}}`, wantWarn: 2,
 		},
 		"agreement is silent": {
-			result:   `{"sessionId":"s","_meta":{"workflowsEnabled":true}}`,
-			wantWarn: false,
+			load: true, kiro: `{"workflows":{"enabled":true},"sessionTools":{"messaging":{"enabled":true},` +
+				`"awareness":{"enabled":false},"cloud":{"enabled":false}}}`,
 		},
-		// An absent member says nothing; warning would fire against every older KAS.
-		"an absent member is not a disagreement": {
-			result:   `{"sessionId":"s","_meta":{}}`,
-			wantWarn: false,
-		},
+		// An absent member is KAS's "not recorded"; treating it as false would warn on every unrecorded switch.
+		"an absent member is silent": {load: true, kiro: `{}`},
+		"no kiro block is silent":    {kiro: ``},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := capture.Default(t)
 			b := NewEngine("/nonexistent", "/work")
-			if _, _, err := runLoadSessionOpts(t, b,
-				&marotte.SessionOpts{SessionID: "acp-session-xyz", Features: marotte.SessionFeatures{Workflows: true}},
-				&marotte.RPCResponse{Result: json.RawMessage(tc.result)}); err != nil {
-				t.Fatalf("loadSession returned error: %v", err)
+			meta := `{}`
+			if tc.kiro != "" {
+				meta = `{"kiro":` + tc.kiro + `}`
 			}
-			got := c.CountExact("session resolved the workflows setting against what marotte declared; "+
-				"the agent's workflow tools are not what this session asked for") > 0
-			if got != tc.wantWarn {
-				t.Errorf("warn logged = %v, want %v", got, tc.wantWarn)
+			resp := &marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"s","_meta":` + meta + `}`)}
+			opts := &marotte.SessionOpts{
+				SessionID: "acp-session-xyz",
+				Features:  marotte.SessionFeatures{Workflows: true, Messaging: true},
+			}
+			var err error
+			if tc.load {
+				_, _, err = runLoadSessionOpts(t, b, opts, resp)
+			} else {
+				_, _, err = runNewSession(t, b, opts, resp)
+			}
+			if err != nil {
+				t.Fatalf("session door returned error: %v", err)
+			}
+			if got := c.CountExact(warn); got != tc.wantWarn {
+				t.Errorf("warns logged = %d, want %d", got, tc.wantWarn)
 			}
 		})
 	}

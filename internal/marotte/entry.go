@@ -41,6 +41,7 @@ const (
 	EntryKindTurnClose        EntryKind = "turn_close"
 	EntryKindStepGraded       EntryKind = "step_graded"
 	EntryKindJobEnded         EntryKind = "job_ended"
+	EntryKindCodeReviewNotice EntryKind = "code_review_notice"
 )
 
 // Entry is one sealed row of a turn's log. Every field but Payload is the
@@ -222,6 +223,7 @@ type EntryToolResult struct {
 	Disclosed  *ToolDisclosed  `json:"disclosed,omitempty"`
 	Denial     *ToolDenial     `json:"denial,omitempty"`
 	Offload    *ToolOffload    `json:"offload,omitempty"`
+	McpApp     *ToolMcpApp     `json:"mcp_app,omitempty"`
 	// Interaction is how the call's approval or question was answered.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is ToolCall's. A result whose job has no End sealed the call while the job ran on.
@@ -236,11 +238,14 @@ type EntryToolResult struct {
 	// Status is a closed enum because every value is marotte's own (aborted, or a
 	// normalised terminal status). The client validates it with reqOneOf, so a value
 	// copied verbatim off the wire would fail the whole window.
-	Status         ToolStatus `json:"status"`
-	Output         string     `json:"output,omitempty"`
-	TerminalID     string     `json:"terminal_id,omitempty"`
-	WorkflowID     string     `json:"workflow_id,omitempty"`
-	ClassifierNote string     `json:"classifier_note,omitempty"`
+	Status     ToolStatus `json:"status"`
+	Output     string     `json:"output,omitempty"`
+	TerminalID string     `json:"terminal_id,omitempty"`
+	WorkflowID string     `json:"workflow_id,omitempty"`
+	// AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
+	// own session is named by its job.
+	AgentSubtaskID string `json:"agent_subtask_id,omitempty"`
+	ClassifierNote string `json:"classifier_note,omitempty"`
 	// DelegateStop is ToolCall's.
 	DelegateStop string           `json:"delegate_stop,omitempty"`
 	OutputSpans  []TextSpan       `json:"output_spans,omitempty"`
@@ -562,6 +567,18 @@ type EntryStepGraded struct {
 	EndedByHand bool `json:"ended_by_hand,omitempty"`
 }
 
+// EntryCodeReviewNotice is KAS's notice that a chat's code review moved (finished, needs context, or can no longer be
+// watched), filed once per notice row (CodeReviewNoticeID). Text is KAS's words to the model; the review itself is
+// read through GET /api/code-reviews/{id}.
+type EntryCodeReviewNotice struct {
+	ReviewID string `json:"review_id"`
+	Severity string `json:"severity,omitempty"`
+	Text     string `json:"text"`
+}
+
+// CodeReviewNoticeID is the entry id of the notice KAS filed under messageID.
+func CodeReviewNoticeID(messageID string) string { return "code-review:" + messageID }
+
 // ContextBreakdown is what one model request carried, in characters as KAS measures them (the
 // turn_completion contextBreakdown, kiro-cli 2.28). Categories are ordered by size; Key is KAS's
 // category name, an open vocabulary.
@@ -653,6 +670,10 @@ const FailureKindAPIKeyRefused FailureKind = "api_key_refused"
 // prompt was never run, and the remedy is changing the prompt or the hook and sending again.
 const FailureKindPromptBlocked FailureKind = "prompt_blocked"
 
+// FailureKindGatewayKey is a turn the organization's gateway refused because kiro-cli holds no key for it, or the
+// gateway rejected the one held: the remedy is entering a key in Settings.
+const FailureKindGatewayKey FailureKind = "gateway_key"
+
 // SignIn reports a failure of the Kiro sign-in, whichever its cause.
 func (k FailureKind) SignIn() bool {
 	return k == FailureKindSignIn || k == FailureKindSignInUnreachable || k == FailureKindAPIKeyRefused
@@ -714,7 +735,7 @@ func CompactionEntryID(summary []byte, emptyOrdinal int) string {
 }
 
 // EntryToolCallOf is the tool_call payload for a call as the wire created it: the card's
-// fields minus Offload and Interaction, which only a result carries.
+// fields minus Offload, McpApp and Interaction, which only a result carries.
 func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 	return EntryToolCall{
 		ID:             tc.ID,
@@ -793,6 +814,7 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		Disclosed:   tc.Disclosed,
 		Denial:      tc.Denial,
 		Offload:     tc.Offload,
+		McpApp:      tc.McpApp,
 		Interaction: tc.Interaction,
 		Job:         tc.Job,
 		Truncated:   tc.Truncated,
@@ -803,12 +825,14 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		TerminalID:  tc.TerminalID,
 		WorkflowID:  tc.WorkflowID,
 		OutputSpans: tc.OutputSpans,
-		Diffs:       tc.Diffs,
-		Locations:   tc.Locations,
-		DurationMs:  tc.DurationMs,
-		OutputBytes: tc.OutputBytes,
-		HasFull:     tc.HasFull,
-		Declined:    tc.Declined,
+
+		AgentSubtaskID: tc.AgentSubtaskID,
+		Diffs:          tc.Diffs,
+		Locations:      tc.Locations,
+		DurationMs:     tc.DurationMs,
+		OutputBytes:    tc.OutputBytes,
+		HasFull:        tc.HasFull,
+		Declined:       tc.Declined,
 
 		ClassifierApproved: tc.ClassifierApproved,
 		ClassifierNote:     tc.ClassifierNote,

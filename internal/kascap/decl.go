@@ -110,6 +110,8 @@ type EngineSpawn struct {
 	SteeringReminders bool
 	// CodeAnalysis is KAS's c2s setting, value-gated and always sent so off holds against a ramp.
 	CodeAnalysis bool
+	// CodeReview is KAS's codeReview setting at initialize, always sent; SessionSpawn.CodeReview is the same value.
+	CodeReview bool
 	// DisableTelemetry sends telemetryEnabled false at initialize; the zero value is KAS's own default, on.
 	DisableTelemetry bool
 	// ContentCollection is sent at initialize as settings.contentCollection.enabled, always present; KAS reads a
@@ -154,7 +156,13 @@ type SessionSpawn struct {
 	// value sends memory off, so a role that does not opt in fails closed.
 	MemoryFromDevice bool
 	// BackgroundJobs is KAS's universalBackgroundTool for this session; value-gated, always sent on both doors.
-	BackgroundJobs bool
+	// BackgroundJobsAutoMove rides it as autoMoveToBackground, stated whenever BackgroundJobs is on.
+	BackgroundJobs         bool
+	BackgroundJobsAutoMove bool
+	// DefaultV2 is KAS's vibeToDefaultV2Routing; value-gated, sent {enabled:true} only when on.
+	DefaultV2 bool
+	// CodeReview is KAS's codeReview setting for this session, always sent; EngineSpawn.CodeReview is the same value.
+	CodeReview bool
 	// RequireExisting is set by session/load only, which then refuses a session KAS holds no record of instead of
 	// creating it blank.
 	RequireExisting bool
@@ -214,4 +222,8 @@ type decl struct {
 
 	// settingOwned marks a sent environment row a Settings control decides in every state (OwnsEnv).
 	settingOwned bool
+
+	// bothDoors marks a key KAS reads at the connection and the session door: its two rows are one gate and share
+	// one because. Unmarked, a key on two doors is a move that only half happened (doorCollisions).
+	bothDoors bool
 }

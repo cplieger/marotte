@@ -138,7 +138,7 @@ func TestOAuthRelay_DeliversOnADeclaredCallbackPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse listener URL %q: %v", l.srv.URL, err)
 	}
-	callback := "http://127.0.0.1:" + lu.Port() + "/kiro-mcp/oauth/callback"
+	callback := "http://127.0.0.1:" + lu.Port() + "/custom/callback"
 	stageConsent(t, h, "linear", "https://provider.example/authorize?"+url.Values{
 		"client_id":     {"marotte-test"},
 		"response_type": {"code"},
@@ -154,8 +154,8 @@ func TestOAuthRelay_DeliversOnADeclaredCallbackPath(t *testing.T) {
 	if l.gotHits != 1 {
 		t.Errorf("listener hits = %d, want exactly 1", l.gotHits)
 	}
-	if l.gotPath != "/kiro-mcp/oauth/callback" {
-		t.Errorf("listener saw path %q, want /kiro-mcp/oauth/callback", l.gotPath)
+	if l.gotPath != "/custom/callback" {
+		t.Errorf("listener saw path %q, want /custom/callback", l.gotPath)
 	}
 	if l.gotCode != "the-code" {
 		t.Errorf("listener saw code %q, want %q", l.gotCode, "the-code")
@@ -884,24 +884,24 @@ func TestValidateRelayAddress(t *testing.T) {
 			pasted: "http://127.0.0.1:9999/oauth/callback?code=abc&state=" + state,
 			want:   errRelayTargetDrift,
 		},
-		"kiro-cli 3.5's default-client callback path": {
-			pasted: "http://" + host + "/kiro-mcp/oauth/callback?code=abc&state=" + state,
+		"a declared redirectUri path is accepted": {
+			pasted: "http://" + host + "/custom/callback?code=abc&state=" + state,
 			auth: "https://provider.example/authorize?" + url.Values{
-				"redirect_uri": {"http://" + host + "/kiro-mcp/oauth/callback"},
+				"redirect_uri": {"http://" + host + "/custom/callback"},
 				"state":        {state},
 			}.Encode(),
 			want: nil,
 		},
-		"an /oauth/callback paste against a /kiro-mcp/ advertisement is refused": {
+		"an /oauth/callback paste against a declared redirectUri path is refused": {
 			pasted: "http://" + host + "/oauth/callback?code=abc&state=" + state,
 			auth: "https://provider.example/authorize?" + url.Values{
-				"redirect_uri": {"http://" + host + "/kiro-mcp/oauth/callback"},
+				"redirect_uri": {"http://" + host + "/custom/callback"},
 				"state":        {state},
 			}.Encode(),
 			want: errRelayTargetDrift,
 		},
-		"a /kiro-mcp/ paste against an /oauth/callback advertisement is refused": {
-			pasted: "http://" + host + "/kiro-mcp/oauth/callback?code=abc&state=" + state,
+		"a declared redirectUri path pasted against an /oauth/callback advertisement is refused": {
+			pasted: "http://" + host + "/custom/callback?code=abc&state=" + state,
 			want:   errRelayTargetDrift,
 		},
 		"a path KAS never advertised is refused": {

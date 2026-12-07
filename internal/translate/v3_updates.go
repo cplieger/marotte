@@ -185,6 +185,10 @@ func (t *Translator) HandleSessionInfoUpdate(ctx context.Context, chatID marotte
 	if json.Unmarshal(raw, &u) != nil {
 		return
 	}
+	if attr.Subagent {
+		t.handleSubagentInfo(ctx, chatID, attr.SessionID, &u.Meta.Kiro)
+		return
+	}
 	// Before the parent-only gate: a chat's steer belongs to the chat but is consumed by whichever
 	// execution is running. A step session's buffer is the step's own, so its frames go to its run.
 	sc := frameSteerScope(chatID, attr)

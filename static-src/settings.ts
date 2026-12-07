@@ -843,7 +843,10 @@ const agentCapabilities: readonly {
     | "spec_planning_ask_first"
     | "steering_reminders_enabled"
     | "code_analysis_enabled"
+    | "code_review_enabled"
     | "background_jobs"
+    | "background_jobs_auto_move"
+    | "default_v2_enabled"
     | "workflows_enabled"
     | "chat_messaging_enabled"
     | "chat_awareness_enabled"
@@ -855,7 +858,10 @@ const agentCapabilities: readonly {
   { key: "spec_planning_ask_first", inputID: "flag-spec-ask-first" },
   { key: "steering_reminders_enabled", inputID: "flag-steering-reminders" },
   { key: "code_analysis_enabled", inputID: "flag-code-analysis" },
+  { key: "code_review_enabled", inputID: "flag-code-review" },
   { key: "background_jobs", inputID: "flag-background-jobs" },
+  { key: "background_jobs_auto_move", inputID: "flag-background-jobs-auto-move" },
+  { key: "default_v2_enabled", inputID: "flag-default-v2" },
   { key: "workflows_enabled", inputID: "flag-workflows" },
   { key: "chat_messaging_enabled", inputID: "flag-chat-messaging" },
   { key: "chat_awareness_enabled", inputID: "flag-chat-awareness" },
@@ -866,7 +872,12 @@ const agentCapabilities: readonly {
  *  (settings.ValidSpecPlanning and its siblings). A value outside the list, from a newer build,
  *  leaves the control as it is. */
 const agentChoices: readonly {
-  key: "spec_planning" | "workflow_launch" | "workflow_creator_effort" | "knowledge_index_type";
+  key:
+    | "spec_planning"
+    | "workflow_launch"
+    | "workflow_creator_effort"
+    | "code_review_launch"
+    | "knowledge_index_type";
   selectID: string;
   values: readonly string[];
 }[] = [
@@ -880,6 +891,11 @@ const agentChoices: readonly {
     key: "workflow_creator_effort",
     selectID: "workflow-creator-effort",
     values: ["", "low", "medium", "high", "xhigh", "max"],
+  },
+  {
+    key: "code_review_launch",
+    selectID: "code-review-launch",
+    values: ["when-asked", "before-pr", "autofix"],
   },
   { key: "knowledge_index_type", selectID: "knowledge-index-type", values: ["", "fast", "best"] },
 ];
@@ -1008,17 +1024,37 @@ function paintSpecPlanning(mode: string): void {
 }
 
 /** Each sub-row only means something while its parent switch shows on, a lock's value included:
- *  Workflow use and planning effort under Workflows, the delivery limit under Messages between chats. */
+ *  Workflow use and planning effort under Workflows, the delivery limit under Messages between chats,
+ *  automatic moves under Background jobs. */
 function paintSubRows(): void {
   const workflows = maybeEl<HTMLInputElement>("flag-workflows")?.checked === true;
   maybeEl("workflow-launch-row")?.classList.toggle("hidden", !workflows);
   maybeEl("workflow-creator-effort-row")?.classList.toggle("hidden", !workflows);
+  const review = maybeEl<HTMLInputElement>("flag-code-review")?.checked === true;
+  const launch = maybeEl<HTMLSelectElement>("code-review-launch");
+  if (launch !== null) {
+    launch.disabled = !review;
+  }
   const messaging = maybeEl<HTMLInputElement>("flag-chat-messaging")?.checked === true;
   maybeEl("chat-message-limit-row")?.classList.toggle("hidden", !messaging);
+  const jobs = maybeEl<HTMLInputElement>("flag-background-jobs")?.checked === true;
+  maybeEl("background-jobs-auto-move-row")?.classList.toggle("hidden", !jobs);
 }
 
 /** The Memory dropdown's values, mirroring marotte.DeviceMemoryOff and its siblings. */
 const MEMORY_MODES = ["off", "read_only", "read_write", "learn"] as const;
+
+/** kiro-cli offers read_write without learning only to a device already in it, so the option exists only then. */
+function syncReadWriteOption(memory: HTMLSelectElement, current: string | undefined): void {
+  const existing = memory.querySelector<HTMLOptionElement>('option[value="read_write"]');
+  if (current !== "read_write") {
+    existing?.remove();
+  } else if (existing === null) {
+    memory.querySelector('option[value="learn"]')?.after(
+      el("option", { value: "read_write" }, "Use and create when asked"),
+    );
+  }
+}
 
 const MEMORY_SIGN_IN_WORDS = "Sign in to Kiro to change Memory.";
 const MEMORY_READING_WORDS = "Reading…";
@@ -1073,6 +1109,7 @@ function paintMemory(s: EffectiveSettings): void {
   memoryRow.server = s.memory ?? null;
   // A mode from a newer kiro-cli leaves the control as it is rather than selecting nothing.
   const choice = memoryAsShown();
+  syncReadWriteOption(memory, choice?.mode);
   if (choice !== null && (MEMORY_MODES as readonly string[]).includes(choice.mode)) {
     memory.value = choice.mode;
   }

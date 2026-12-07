@@ -50,7 +50,7 @@ func TestKiroDocsWireContract(t *testing.T) {
 	for rel, body := range files {
 		writeFile(t, dir, rel, body)
 	}
-	roots := []kiroRoot{{fsPath: filepath.Join(dir, ".kiro"), prefix: "ws/.kiro", rel: ".kiro"}}
+	roots := []kiroRoot{{fsPath: filepath.Join(dir, ".kiro"), prefix: "ws/.kiro", rel: ".kiro", scope: scopeWorkspace}}
 
 	fx := kiroDocsFixture{Comment: kiroDocsFixtureComment, Result: scanKiroRoots(t.Context(), roots, filebrowse.Sensitive{})}
 	for _, cat := range []string{catSteering, catSkill, catAgent, catSpec, catHook} {

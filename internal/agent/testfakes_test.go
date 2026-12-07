@@ -81,8 +81,8 @@ type fakeBridge struct {
 	notifyParams []string
 	// contentCollectionWrites is every content-collection notification attempted, failed ones included.
 	contentCollectionWrites []bool
-	// workflowLaunchHeals is every value HealWorkflowLaunch was handed, in call order.
-	workflowLaunchHeals []string
+	// configOptionHeals is every "id=value" HealConfigOption was handed, in call order.
+	configOptionHeals []string
 	// messagingEnsures is every value EnsureMessaging was asked for, in call order, refused ones included;
 	// messagingErr refuses the next EnsureMessaging once. observedMessaging is the last ObserveMessaging value.
 	messagingEnsures  []bool
@@ -1029,9 +1029,9 @@ func (b *fakeBridge) EnsureThinking(_ context.Context, choice string) error {
 	return nil
 }
 
-func (b *fakeBridge) HealWorkflowLaunch(_ context.Context, reported string) error {
+func (b *fakeBridge) HealConfigOption(_ context.Context, id, reported string) error {
 	b.mu.Lock()
-	b.workflowLaunchHeals = append(b.workflowLaunchHeals, reported)
+	b.configOptionHeals = append(b.configOptionHeals, id+"="+reported)
 	b.mu.Unlock()
 	return nil
 }

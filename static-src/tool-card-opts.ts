@@ -4,7 +4,7 @@
 
 import type { ToolStatus, ToolDiff, TextSpan, ToolCall } from "./types.js";
 import type { ToolDenial, ToolDisclosed, ToolInteraction, ToolOffload } from "./types.js";
-import type { BackgroundJob, LoadedResource, MCPToolIdentity } from "./wire/types.gen.js";
+import type { BackgroundJob, LoadedResource, MCPToolIdentity, ToolMcpApp } from "./wire/types.gen.js";
 import { jobPaintStatus } from "./job-state.js";
 
 export interface BuildToolCardOpts {
@@ -34,6 +34,8 @@ export interface BuildToolCardOpts {
   /** Where KAS wrote the full output when it was too large for the model;
    *  `output` is then its preview. */
   offload?: ToolOffload | undefined;
+  /** The MCP App view KAS announced for the call. */
+  mcpApp?: ToolMcpApp | undefined;
   /** How the call's approval or question was answered. */
   interaction?: ToolInteraction | undefined;
   /** The background job kiro-cli moved the call into; `status` is then the job's (`jobPaintStatus`). */
@@ -134,6 +136,9 @@ export function toolCardOptsFor(tc: ToolCall, live: boolean, chatID = ""): Build
   }
   if (tc.offload !== undefined) {
     opts.offload = tc.offload;
+  }
+  if (tc.mcp_app !== undefined) {
+    opts.mcpApp = tc.mcp_app;
   }
   if (tc.interaction !== undefined) {
     opts.interaction = tc.interaction;

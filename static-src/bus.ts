@@ -6,6 +6,9 @@ import { createBus } from "@cplieger/reactive";
 import type {
   BackgroundJobPayload,
   CodeIndexStatusPayload,
+  CodeReviewChangedPayload,
+  EnvironmentsView,
+  SubagentLogPayload,
   EngineStatus,
   FilesChangedPayload,
   MCPIdentityProviderPayload,
@@ -132,6 +135,7 @@ export interface SSEPayloads {
   readonly knowledge_indexing: KnowledgeIndexingPayload;
   readonly code_index_status: CodeIndexStatusPayload;
   readonly job_update: BackgroundJobPayload;
+  readonly subagent_log: SubagentLogPayload;
   readonly governance_state: GovernanceStatePayload;
   readonly open_external_url: OpenExternalURLPayload;
   readonly compaction_started: undefined;
@@ -147,6 +151,8 @@ export interface SSEPayloads {
   readonly kiro_docs_changed: undefined;
   readonly memories_changed: undefined;
   readonly memory_sync_changed: undefined;
+  readonly code_review_changed: CodeReviewChangedPayload;
+  readonly environments_changed: EnvironmentsView;
   readonly knowledge_changed: undefined;
   readonly recipes_changed: undefined;
   readonly powers_changed: undefined;

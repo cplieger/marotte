@@ -26,6 +26,13 @@ const (
 	methodKiroConfigurationSet   = "_kiro/configuration/set"                 // C→A request: {krn, value, layer} → {setting}; a refusal carries data {reason: locked|notGranted|unavailable, layer}
 )
 
+// KAS's MCP client-secret requests, C→A and session-less, advertised only with _meta.kiro.secretStorage declared:
+// KAS stores the secret through _kiro/secret/store and reconnects every running server with that url and clientId.
+const (
+	methodKiroMCPSetClientSecret   = "_kiro/mcp/oauth/setClientSecret"   //nolint:gosec // G101: ACP method name; {url, clientId, clientSecret, authorizationServer?} → {success}
+	methodKiroMCPClearClientSecret = "_kiro/mcp/oauth/clearClientSecret" //nolint:gosec // G101: ACP method name; {url, clientId} → {success}
+)
+
 // KAS native Cedar policy methods: list/explain are observer-pass requests for the read-only
 // view; presets/stores is sessionless (a sessionId is -32602); changed/error are notifications.
 // policy/check is never used: it raises a real session/request_permission. explain raises none.
@@ -89,7 +96,7 @@ const (
 // KAS memory verbs, session-less engine requests: list {limit 1..1000, cursor?, scopes?,
 // memoryTypes?, query?, sort?, sortDirection?} → {memories, nextCursor?, total, counts}, of which
 // marotte sends only limit and cursor, since it reads the whole capped store and filters it itself;
-// get/update → {memory}; delete → {id, title}. Ineligible accounts get -32602. changed is A→C and
+// get/update → {memory}; delete → {id, title}. changed is A→C and
 // sessionless, {total, counts{byType, byScope}}, sent after any change to the store, debounced 250 ms.
 // getSyncStatus {} → {state, reason?, lastSyncAt?, pending?}; syncStatus is A→C and sessionless, the
 // same status whenever it moves. _kiro/memory/sync is not wired: it can rewrite the local store, and
@@ -102,6 +109,38 @@ const (
 	methodKiroMemoryChanged       = "_kiro/memory/changed"
 	methodKiroMemoryGetSyncStatus = "_kiro/memory/getSyncStatus"
 	methodKiroMemorySyncStatus    = "_kiro/memory/syncStatus"
+)
+
+// KAS code review verbs, live only while the connection's codeReview setting is on (else -32000 with data.reason
+// CODE_REVIEW_NOT_ENABLED). list {nextToken?} → {reviews[], nextToken?} is connection-wide; get {reviewId} →
+// {review, iteration, findings[]}. changed is A→C, {sessionId, reviewId, status, iteration, ...}, sent when one
+// session's review moves.
+const (
+	methodKiroCodeReviewList    = "_kiro/codeReview/list"
+	methodKiroCodeReviewGet     = "_kiro/codeReview/get"
+	methodKiroCodeReviewChanged = "_kiro/codeReview/changed"
+)
+
+// KAS persistent sandbox verbs, connection-level (environments.go). changed is A→C, sent only to a client declaring
+// environmentChanges: {kind: sandbox, availability: available, sandboxes[]} or {..., unavailable, reason, message}.
+const (
+	methodKiroEnvironmentChanged       = "_kiro/environment/changed"
+	methodKiroEnvironmentCreate        = "_kiro/environment/create_sandbox"
+	methodKiroEnvironmentResume        = "_kiro/environment/resume_sandbox"
+	methodKiroEnvironmentStop          = "_kiro/environment/stop_sandbox"
+	methodKiroEnvironmentDelete        = "_kiro/environment/delete_sandbox"
+	methodKiroEnvironmentUpdate        = "_kiro/environment/update_sandbox"
+	methodKiroEnvironmentStartSSH      = "_kiro/environment/start_ssh_session"
+	methodKiroEnvironmentNetworkConfig = "_kiro/environment/get_network_configuration"
+)
+
+// KAS gateway key verbs, connection-level: setKey {url, key} and removeKey {url} → {} write kiro-cli's key file and
+// push _kiro/governance/state to every local session. A key holding a control character other than tab or a
+// character above U+00FF is -32602; a key file kiro-cli cannot read or write is -32000 with data.errorType
+// GatewayKeyFileUnreadableError or GatewayKeyFileUnwritableError.
+const (
+	methodKiroGatewaySetKey    = "_kiro/gateway/setKey"
+	methodKiroGatewayRemoveKey = "_kiro/gateway/removeKey"
 )
 
 // KAS memory import and export, session-less too. All three answer -32000 MemoryImportComingSoonError until

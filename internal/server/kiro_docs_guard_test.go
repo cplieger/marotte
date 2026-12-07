@@ -253,7 +253,7 @@ func TestKiroDocsGuard_ConsultsTheSharedSensitiveDenylist(t *testing.T) {
 			t.Fatalf("fixture wrong: %q is not on the shared denylist", sensitive)
 		}
 	}
-	g := &rootGuard{dir: "/config", category: "test"}
+	g := &rootGuard{base: "/config", dir: "/config", category: "test"}
 	// Inside the root, so only the deny list can refuse it.
 	if g.allow("home/.aws/sso/cache/token.md").allowed {
 		t.Error("a sensitive path inside the scanned root was admitted")

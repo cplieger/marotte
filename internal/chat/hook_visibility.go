@@ -268,20 +268,26 @@ const (
 // boxKey names a box a turn's lane opens once: a delegate's card, or a run's card on a delegate's page.
 type boxKey struct{ turn, lane, box string }
 
-// seatOf is where a call sits. A delegate's invocation, filed in its issuer's lane and stamped with the delegate's,
+// seatOf is where a call sits. A delegate's invocation, filed in its issuer's lane and stamped with the delegate's
+// (on the create for a sub-agent run inside the session, on the result for one kiro-cli runs as its own session),
 // opens that delegate's card; the live path stamps a delegate's own calls with their lane, which makes them tool
 // cards. In the chat's lane only a run's first mention in the whole log owns its card and a later one is a tool card,
 // which is block-window.ts hostsRunCard's owner once that mention's turn is resident (a paged chat can disagree); a
 // delegate's page is its own surface, where every mention seats on the card.
 func (sc *toolRunScan) seatOf(call *marotte.EntryToolCall, e *marotte.Entry) runSeat {
-	if call.AgentSubtaskID != "" {
-		if call.AgentSubtaskID == e.Lane {
+	res := sc.results[e.ID]
+	sub := call.AgentSubtaskID
+	if res != nil && sub == "" {
+		sub = res.AgentSubtaskID
+	}
+	if sub != "" {
+		if sub == e.Lane {
 			return seatMember
 		}
-		return sc.openBox(boxKey{turn: e.Turn, lane: e.Lane, box: "sub:" + call.AgentSubtaskID})
+		return sc.openBox(boxKey{turn: e.Turn, lane: e.Lane, box: "sub:" + sub})
 	}
 	run := call.WorkflowID
-	if res := sc.results[e.ID]; run == "" && res != nil {
+	if run == "" && res != nil {
 		run = res.WorkflowID
 	}
 	switch {

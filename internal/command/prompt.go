@@ -934,6 +934,8 @@ func promptFailureAccount(ctx context.Context, err error, inlinedImage bool) (st
 				kind = marotte.FailureKindContextLimit
 			case m.ErrorType == rpcerr.UserPromptBlockedError:
 				kind = marotte.FailureKindPromptBlocked
+			case rpcerr.GatewayKeyClass(m.ErrorType):
+				kind = marotte.FailureKindGatewayKey
 			}
 			return marotte.StopReasonInterrupted, text, kind
 		}

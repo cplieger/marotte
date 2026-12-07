@@ -58,7 +58,6 @@ interface MemoryList {
 type LoadState =
   | { readonly kind: "loading" }
   | { readonly kind: "ready" }
-  | { readonly kind: "not_enabled"; readonly message: string }
   | { readonly kind: "failed" };
 
 /** Whether kiro-cli serves Import and Export for this account, learned from GET /api/memory/import-prompt. */
@@ -277,7 +276,7 @@ export function renderMemoriesPanel(panel: HTMLElement, filter = ""): void {
   }
 }
 
-/** A 409 is the gate's answer (coming soon or memory off); anything else is a read to ask again. */
+/** A 409 is the gate's answer (coming soon); anything else is a read to ask again. */
 async function refreshTransfer(): Promise<void> {
   const gen = ++transferGeneration;
   const settle = transferRead?.begin();
@@ -344,20 +343,11 @@ async function refresh(): Promise<void> {
       openID = null;
       editing = false;
     }
-  } else if (res.status === 409) {
-    state = { kind: "not_enabled", message: notEnabledText(res.body, res.error) };
   } else {
     state = { kind: "failed" };
   }
   paint();
   settle?.(state.kind !== "failed");
-}
-
-function notEnabledText(body: unknown, error: string): string {
-  const o = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-  return o["code"] === "not_enabled" && error !== ""
-    ? error
-    : "Memory is not available for this account.";
 }
 
 function paint(): void {
@@ -414,8 +404,6 @@ function statusBody(): HTMLElement {
   switch (state.kind) {
     case "loading":
       return el("div", { className: "list-empty" }, "Loading memories…");
-    case "not_enabled":
-      return el("div", { className: "list-empty" }, state.message);
     case "failed": {
       const retry = el("button", { type: "button", className: "btn-small" }, "Retry");
       retry.addEventListener("click", () => {

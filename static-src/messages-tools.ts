@@ -4,6 +4,7 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 
 import type { ToolCall, ToolStatus, ToolDiff, TextSpan } from "./types.js";
+import { mcpAppViewFor, syncMcpApp } from "./mcp-app-host.js";
 import { ensureToolCallSig, toolCallSigs, toolCallSigKey } from "./store-signals.js";
 import { effect, el } from "@cplieger/reactive";
 
@@ -25,6 +26,7 @@ import {
 } from "./tool-card.js";
 import { jobEndFor, jobPaintStatus, peekJobEnd, withJobEnd } from "./job-state.js";
 import { syncMoveAction } from "./job-move.js";
+import { syncToolReview } from "./code-review-card.js";
 import type { EntryJobEnded } from "./wire/types.gen.js";
 import { clearToolSilence, forgetToolSilence } from "./tool-silence.js";
 import { toolCardOptsFor } from "./tool-card-opts.js";
@@ -636,8 +638,12 @@ export function applyToolCallUpdate(el: HTMLDivElement, tc: ToolCall, chatID: st
   }
   syncRestingDiff(el, toolCardOptsFor(tc, true, chatID));
   syncOffloadLink(el, tc.offload);
+  syncMcpApp(el, mcpAppViewFor(tc.id, tc.status, tc.mcp_app, tc.input, chatID));
   syncInteractionFact(el, tc.interaction);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");
+  if (el.dataset["toolName"] === "code_review") {
+    syncToolReview(el, tc.input as Record<string, unknown> | undefined);
+  }
   if (tc.job !== undefined) {
     applyStatusUpdate(el, jobPaintStatus(tc.job.end?.status));
     syncJobMark(el, tc.job);

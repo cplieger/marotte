@@ -784,3 +784,44 @@ func TestCollectKiroDocs_AnAgentNameJSONCannotCarryIsLeftOut(t *testing.T) {
 		t.Errorf("agent rows = %q, want %q", paths, want)
 	}
 }
+
+// KAS loads skills from KIRO_HOME/skills, ~/.agents/skills and <ws>/.agents/skills beside the
+// .kiro trees; each row says where it comes from, and a home row is read-only.
+func TestScanDocsSkillsHomeAndAgentsRoots(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	writeFile(t, home, ".kiro/skills/mine/SKILL.md", "---\nname: mine\n---\n")
+	writeFile(t, home, ".agents/skills/shared/SKILL.md", "---\nname: shared\n---\n")
+	writeFile(t, work, ".agents/skills/team/SKILL.md", "---\nname: team\n---\n")
+	writeFile(t, work, ".kiro/skills/local/SKILL.md", "---\nname: local\n---\n")
+	writeFile(t, work, "repo/.kiro/skills/deep/SKILL.md", "---\nname: deep\n---\n")
+	srv := &Server{workDir: work}
+	var got []string
+	for _, d := range docsByCategory(srv.collectKiroDocs(t.Context()).Docs, catSkill) {
+		got = append(got, fmt.Sprintf("%s|%s|%s|%t", d.Name, d.Scope, d.Group, d.ReadOnly))
+	}
+	want := []string{
+		"mine|home|~/.kiro/skills|true",
+		"shared|home|~/.agents/skills|true",
+		"team|workspace|.agents/skills|false",
+		"local|workspace|.kiro/skills|false",
+		"deep|repo|repo/.kiro/skills|false",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("skill rows = %v, want %v", got, want)
+	}
+}
+
+func TestDirSignatureMovesOnAgentsSkillEdit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	work := t.TempDir()
+	writeFile(t, work, ".agents/skills/team/SKILL.md", "---\ndescription: first\n---\n")
+	srv := &Server{workDir: work, kiroDocs: &docsCache{}}
+	if d, ok := findDoc(srv.collectKiroDocs(t.Context()).Docs, "team"); !ok || d.Description != "first" {
+		t.Fatalf("first scan = %+v, want the team skill", d)
+	}
+	writeFile(t, work, ".agents/skills/team/SKILL.md", "---\ndescription: edited again\n---\n")
+	if d, ok := findDoc(srv.collectKiroDocs(t.Context()).Docs, "team"); !ok || d.Description != "edited again" {
+		t.Errorf("after an edit the row = %+v, want the edited description", d)
+	}
+}

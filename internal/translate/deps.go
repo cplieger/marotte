@@ -102,6 +102,19 @@ type RunAppender interface {
 	RunUnsettledWorkflowMessages(ctx context.Context, runID string) ([]marotte.WorkflowMessage, error)
 }
 
+// SubagentAppender is the sub-agent sessions' logs as a child's frames reach them: one log per child under its parent
+// chat, whose turns the child's own turn_start and turn_end bracket.
+type SubagentAppender interface {
+	// SubagentFoldTarget returns the child's open turn, opening one when none is open; false when the open was refused.
+	SubagentFoldTarget(ctx context.Context, chatID marotte.ChatID, session string) (*turnlog.Turn, bool)
+	// SubagentOpenTurn returns the child's open turn without opening one.
+	SubagentOpenTurn(chatID marotte.ChatID, session string) (*turnlog.Turn, bool)
+	// SubagentTurnEnd closes the child's open turn with c; a no-op when none is open.
+	SubagentTurnEnd(ctx context.Context, chatID marotte.ChatID, session string, c marotte.TurnConclusion)
+	// SubagentStage holds the words the child's next turn runs on, which its turn_open carries.
+	SubagentStage(chatID marotte.ChatID, session string, p *marotte.EntryPrompt)
+}
+
 // turnBoundary is the wire's own turn bracket, which KAS emits for every
 // turn, agent-initiated included.
 type turnBoundary interface {
@@ -196,6 +209,8 @@ type Roles struct {
 	Turns turnAccess
 	// Runs is the run registry's appender, for a workflow step's frames.
 	Runs RunAppender
+	// Subagents is the sub-agent sessions' logs, for a child session's frames.
+	Subagents SubagentAppender
 	// Bracket is the wire's own turn bracket.
 	Bracket turnBoundary
 	// Lines is the changed-line tracker.
@@ -325,6 +340,7 @@ type Translator struct {
 	chats          chatRecords
 	turns          turnAccess
 	runs           RunAppender
+	subagentLogs   SubagentAppender
 	bracket        turnBoundary
 	lines          lineRecorder
 	steers         sentSteers
@@ -355,6 +371,7 @@ type Translator struct {
 	// internalCalls are the dropped internal calls awaiting their settle (isInternalTool).
 	internalCalls *internalCalls
 	jobs          *jobRegistry
+	children      *subagentSessions
 	summaryFails  *summaryStreaks
 	workDir       string // last for fieldalignment, as in Roles
 }
@@ -366,6 +383,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		chats:          r.Chats,
 		turns:          r.Turns,
 		runs:           r.Runs,
+		subagentLogs:   r.Subagents,
 		bracket:        r.Bracket,
 		lines:          r.Lines,
 		steers:         r.Steers,
@@ -394,6 +412,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		slotWaits:      &slotWaits{},
 		internalCalls:  &internalCalls{},
 		jobs:           &jobRegistry{},
+		children:       &subagentSessions{},
 		summaryFails:   &summaryStreaks{},
 	}
 	for _, o := range opts {

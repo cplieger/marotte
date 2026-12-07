@@ -101,7 +101,9 @@ when the engine starts. KAS reads it at initialize only, so a change applies
 after the agent engine restarts.`,
 	"capability.secretStorage": `_meta.kiro.secretStorage opts into KAS's AcpSecretStorage: it then asks
 the client to HOLD the MCP OAuth credentials it derives (the DCR result,
-the token set, the PKCE verifier) via _kiro/secret/{get,store,delete}.
+the token set, the PKCE verifier, a confidential client's secret) via
+_kiro/secret/{get,store,delete}, and it advertises
+_kiro/mcp/oauth/{set,clear}ClientSecret only then.
 KAS keeps only an in-process memory copy and has no file of its own, so
 without this flag the store is never constructed and every engine start
 re-runs discovery and a fresh POST /register — measured, and measured to
@@ -177,11 +179,13 @@ marotte offers no control for it: kiro-cli's own TUI writes no neverDefer either
 (its toolSearch.* keys map enabled, minPct and minTokens, none read by KAS), the
 key rides initialize so any change needs a new process, and what it saves is one
 load call per server per session.`,
-	"setting.vibeToDefaultV2Routing": `WITHHELD so the gate follows AWS's experiment ramp, as it does in kiro-cli's
-own TUI (decision: pin only where a marotte setting owns the behaviour; the user ruled
-"dont pin"). From 3.8.0 the experiment-gate resolver reads {enabled} here on session/new
-and session/load before the environment arm and the experiment, so it is the one client
-lever that serves Default v2 to a session asking for vibe; marotte offers no switch for it.`,
+	"setting.vibeToDefaultV2Routing": `SENT {enabled:true} on both session doors only while the "Default v2" setting
+(default_v2_enabled, default off) is on. Off withholds the key so the gate follows AWS's
+experiment ramp, as it does in kiro-cli's own TUI (the user ruled "dont pin"; never
+{enabled:false}). The experiment-gate resolver reads {enabled} here on session/new and
+session/load before the environment arm and the experiment, so it is the one client lever
+that serves Default v2 to a session asking for vibe, custom agents included; the persisted
+mode is the requested one, so a reopen re-routes under the new value.`,
 	"setting.workflows": `_meta.kiro.settings.workflows gates the agent's workflow TOOLS the
 same way: resolveWorkflows resolves an absent key to false, and KAS then
 withholds every agent-side workflow tool (its run tool, its chat workflow
@@ -604,14 +608,10 @@ choice. Sending false would therefore override the Memory dropdown on every chat
 and true grants nothing, since resolveMemoryEnabled enables memory unless the key
 is false. It would also refuse the sessionless _kiro/memory/* calls the Memories
 tab makes: without a sessionId KAS resolves memory through the legacy path, which
-reads this key. TestUserMemoryOptInIsALegacyVeto pins each fact; kept as a row so
+reads this key, and it would force cloud sync off, since memorySyncDecision wants
+sync only through the same gate. KAS's gate has no other term, so absent already
+enables memory. TestUserMemoryOptInIsALegacyVeto pins each fact; kept as a row so
 the census keeps it claimed.`,
-	"setting.memoryEnable": `WITHHELD. kiro-cli 3.8.0 keeps memoryEnable as a hidden registry row and a declared
-settings-wire key with no reader: resolveMemoryEnabled no longer takes it as an
-insider-channel substitute, and the memory gate has no experiment term left for it
-to open. Sending it changes nothing; the memory preference that matters is the
-memory row's, which is a different key. Kept as a row so the census keeps it
-claimed.`,
 	"capability.streamingShellContent": `SENT true. kiro-cli 2.19.1 added _kiro/tools/content_chunk, an A->C
 notification carrying a running shell command's output, gated on this capability.
 
@@ -678,30 +678,41 @@ allow into a session/request_permission carrying _meta.kiro.autoApproval {decisi
 marotte's approval card does not read autoApproval, so declaring it would ask the user
 about every call the classifier already approved on the Approve for me profile.
 Sending it needs a card that shows an auto-approval as Kiro's decision with a veto first.`,
-	"object.mcpApps": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.mcpApps through rendersMcpApps: an object whose
-mimeTypes array holds "text/html;profile=mcp-app". A declaring client gets _meta.kiro.mcpApp
+	"object.mcpApps": `SENT {"mimeTypes": ["text/html;profile=mcp-app"]}. kiro-cli 3.8.0 reads _meta.kiro.mcpApps
+through rendersMcpApps, true only when mimeTypes holds that type, and then declares the
+io.modelcontextprotocol/ui extension to MCP servers. A declaring client gets _meta.kiro.mcpApp
 {serverName, toolName, resourceUri, result} on the tool_call_update of an MCP tool with a ui://
-resource, live and on replay (withoutMcpApp strips it for any other client), and fetches the app's
-HTML with _kiro/mcp/getResource. marotte has no MCP app host (a sandboxed frame and its bridge), so
-the field would arrive on a card that drops it. Sending it needs that host first.`,
-	"capability.subagentSessions": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.subagentSessions === true and, for a
-declaring client with background jobs on, opens each top-level invoke_sub_agent run (no spec task,
-not spec generation) as its own session: role subagent, its own lease and frames, listed by
-session/list filter.subagentOf and promptable to redirect it. marotte reads a subagent's frames
-on the parent's session by agentSubtaskId and has no view for a child session, so declaring it
-would move every subagent's work off the chat. Sending it needs a subagent transcript first.`,
-	"setting.codeReview": `WITHHELD, so KAS's own settings layers decide, and its registry default is off
-(codeReview in its settings table, read at initialize and recorded per session as
-codeReviewEnabled). On, KAS adds the code_review tool, which sends the session's redacted change
-set to the hosted review service behind an approval, plus _kiro/codeReview/list and get and the
-_kiro/codeReview/changed notification; a finished review wakes the session. marotte shows no
-review list or findings, so the result would reach only the model. Sending it needs a Settings row
-and a review view first.`,
+resource, live and on replay (withoutMcpApp strips it for any other client), and fetches the
+view's HTML with _kiro/mcp/getResource. marotte draws that view in the call's tool card, in a
+sandboxed frame with an opaque origin; KAS routes none of the view's own requests, so the frame's
+bridge refuses its tools/call, resources/read and ui/message.`,
+	"capability.environmentChanges": `SENT true. kiro-cli 3.8.0 sends _kiro/environment/changed only to a
+connection whose initialize declared _meta.kiro.environmentChanges === true, and its first such connection starts
+the watcher that polls the signed-in account's persistent sandboxes. The frame carries the whole list, or
+unavailable with a reason, and marotte's Remote environments section (internal/agent/environments.go) shows it.`,
+	"capability.subagentSessions": `SENT true. kiro-cli 3.8.0 reads _meta.kiro.subagentSessions === true in
+opensSubagentSessions, which also needs the session's background jobs on (universalBackgroundTool,
+from background_jobs), so the declaration changes nothing while that setting is off. With it on,
+each top-level invoke_sub_agent run (no spec task, not spec generation, not a client-provided
+mode) moves to a background job and opens its own session, whose id is the job id: marotte learns
+the child from the parent's _kiro/job/update of kind subagent, files the child's frames in a log
+of its own under the parent chat, sends its asks to the parent chat's decision dock and redirects
+it with session/prompt from the sub-agent page.`,
+	"setting.codeReview": `SENT on initialize and on both session doors from "Kiro code review" (code_review_enabled,
+default off, matching KAS's registry row), {"enabled": false} included. The two rows are one gate:
+KAS's codeReviewEnabled lets a connection false win and otherwise takes the session value over the
+connection one, and _kiro/codeReview/list and get check the connection value alone, so the
+connection row is what makes the reviews list answer and the session row restates the value on
+session/load over the recorded codeReviewEnabled. On, KAS adds the code_review tool, which sends the
+session's redacted change set to the hosted review service behind an approval, the
+_kiro/codeReview/changed notification and the codeReviewLaunch option, and a finished review wakes
+the session. The engine half applies at restart, the session half at reload.`,
 	"capability.sharedModelPicker": `SENT true. kiro-cli 3.8.0 reads _meta.kiro.sharedModelPicker === true in one place,
 pickerForModelOption: with its model_picker experiment on, an undeclaring client's Model select
 leaves out every model the account hid in another Kiro client (keeping the default, Auto and the
 session's current model), while a declaring client gets every model in the account's order and
-is left to apply the hidden list, which marotte's Model menu does not. marotte reads the select's choices as the models the account can run
+is left to apply the hidden list, which marotte's Model menu does from the getState rows
+(settings model_picker). marotte reads the select's choices as the models the account can run
 (ServedModelIDs, read by ModelServed): a filtered list would refuse an explicit switch to a hidden
 model and clear a chat's saved pick of one on resume. With the experiment off the select is
 unfiltered either way, so the declaration changes nothing until AWS ramps it.`,
@@ -805,7 +816,8 @@ picked a different one explicitly.`,
 (decision: pin only where a marotte setting owns the behaviour).
 The model_picker experiment (default off). On, KAS applies the account's model picker
 choices to the Model select it serves in configOptions: marotte declares sharedModelPicker,
-so the select keeps every model and follows the account's order.`,
+so the select keeps every model and follows the account's order, and KAS lists the account's
+modelPickerHidden and modelPickerOrder rows in getState, which marotte's Model menu applies.`,
 	"env.KIRO_FEATURE_SANDBOX_ORG_SETTINGS_ENABLED": `Withheld because no marotte setting owns KAS's sandbox. KAS reads this arm from the
 environment alone at startup (sandbox_org_settings, default on from kiro-cli 3.8.0). On, client
 sandbox writes an org layer locks are refused, and on a governed account (IAM Identity Center)
@@ -854,7 +866,14 @@ belt builds the job shell and selectCommandHost answers "agent": KAS hosts the
 chat's commands on its in-process terminal with its own screened environment, a
 long command moves into a background job that outlives the turn, and the process
 tools go away. Off, the chat's commands stay on marotte's terminal/* handlers.
-Pairs with the environment arm of the same name, which pins step sessions off.`,
+With jobs on, autoMoveToBackground rides from "Move long commands automatically"
+(background_jobs_auto_move, default on, matching kiro-cli): on, a command still
+running after 60 s moves into a job and the model may start one in the background;
+off, only the user's Move to background does. KAS reads the member only when
+enabled is true, persists it per session and takes stated over persisted on load,
+so it is stated in both positions, true included, or a chat once loaded with false
+would keep false. Pairs with the environment arm of the same name, which pins step
+sessions off.`,
 	"env.KIRO_FEATURE_USER_AGENT_REFACTORING_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 Backend user-agent shape; not pinned by decision.`,
@@ -864,7 +883,9 @@ The bundled validation reviewer; the validation settings row carries the user's
 choice when there is one, and otherwise this arm's experiment decides.`,
 	"env.KIRO_FEATURE_VIBE_TO_DEFAULT_V2_ROUTING_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
-Routes a session asking for the vibe mode to the bundled default-v2 mode.`,
+Routes a session asking for the vibe mode to the bundled default-v2 mode; the
+"Default v2" setting is marotte's lever, through the session setting of the same
+gate, which KAS reads first.`,
 	"env.KIRO_DISABLE_EXPERIMENT_CONFIG": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 Turning off the experiment service would stop every ramp at once; not pinned by

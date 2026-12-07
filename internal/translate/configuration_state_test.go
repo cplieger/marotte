@@ -267,6 +267,28 @@ func TestDecodeModelFallbackSetting(t *testing.T) {
 
 // TestDeviceMemoryView_Choice pins the reduction kiro-cli's terminal UI applies to the two device rows
 // (mode ?? disabled, reflection ?? off, read_write plus reflection on reads as learn) and the lock naming.
+func TestDecodeModelPicker_ReadsHiddenAndOrder(t *testing.T) {
+	raw := json.RawMessage(`{"view":{"observer":"connection"},"settings":[
+		{"krn":"krn:::setting/modelPickerHidden","value":["model-b"],"compose":"replace","contributions":[]},
+		{"krn":"krn:::setting/modelPickerOrder","value":["model-c","model-a"],"compose":"replace","contributions":[]},
+		{"krn":"krn:::setting/modelFallback/model-a","value":["model-b"],"compose":"replace","contributions":[]}]}`)
+	got, ok := DecodeModelPicker(raw)
+	if !ok || got == nil || !slices.Equal(got.Hidden, []string{"model-b"}) || !slices.Equal(got.Order, []string{"model-c", "model-a"}) {
+		t.Errorf("DecodeModelPicker = %+v, %v; want hidden [model-b] and order [model-c model-a]", got, ok)
+	}
+}
+
+func TestDecodeModelPicker_AbsentRowsAreNil(t *testing.T) {
+	raw := json.RawMessage(`{"view":{"observer":"connection"},"settings":[
+		{"krn":"krn:::setting/modelFallback/model-a","value":["model-b"],"compose":"replace","contributions":[]}]}`)
+	if got, ok := DecodeModelPicker(raw); !ok || got != nil {
+		t.Errorf("DecodeModelPicker = %+v, %v; want nil while KAS does not hold the picker", got, ok)
+	}
+	if _, ok := DecodeModelPicker(json.RawMessage(`{"view":{"observer":"session"},"settings":[]}`)); ok {
+		t.Error("a session view decoded as ok")
+	}
+}
+
 func TestDeviceMemoryView_Choice(t *testing.T) {
 	row := func(setting, value, compose, assertion string) string {
 		assertions := `[]`

@@ -1,4 +1,4 @@
-// Git view orchestrator: a tabbed dashboard across every cloned repo (Changes, Pull requests, Sources). Each tab module
+// Git view orchestrator: a tabbed dashboard across every cloned repo (Changes, Pull requests, Reviews, Sources). Each tab module
 // owns its fetch, render and wiring; this wires the tab nav and the initial loads.
 
 import { initGitTabs, onGitTabChange, getGitTab, readGitTab, type GitTab } from "./git-tabs.js";
@@ -6,6 +6,7 @@ import { initChangesTab, refreshChanges, changesFind } from "./git-changes-tab.j
 import { initPRsTab, prsFind } from "./git-prs-tab.js";
 import { refreshPRs } from "./actions/git-prs.js";
 import { initSourcesTab, refreshSources } from "./git-sources-tab.js";
+import { initReviewsTab, refreshReviews } from "./code-reviews.js";
 import { initGitBadge, refreshGitBadge as refreshBadgeImpl } from "./git-badge.js";
 import { refreshGitStatus } from "./git-status-store.js";
 import { registerFind } from "./find-registry.js";
@@ -14,8 +15,8 @@ import type { PageFind } from "./find-registry.js";
 import type { SearchPopup } from "./search-popup.js";
 
 /**
- * Find routed to the active panel, as docs.ts does for its sub-tabs. Sources declines: `open` answers false so the
- * chord falls through to the browser's find, and `available` collapses the toolbar's magnifier.
+ * Find routed to the active panel, as docs.ts does for its sub-tabs. Reviews and Sources decline: `open` answers false
+ * so the chord falls through to the browser's find, and `available` collapses the toolbar's magnifier.
  */
 const gitFind: PageFind = {
   open: () => activeFind()?.open() ?? false,
@@ -49,6 +50,7 @@ export function initGitPanel(): void {
     initGitTabs();
     initChangesTab();
     initPRsTab();
+    initReviewsTab();
     initSourcesTab();
     initGitBadge();
     // Through the leaf registry: importing find-dispatch would drag find-in-chat and scroll.ts's self-initialising
@@ -85,6 +87,9 @@ function refreshGitTab(tab: GitTab): void {
       // No force here: the rows are the poller's inventory, so arriving reads memory and costs no forge request; the
       // refresh button asks for a cycle.
       void refreshPRs.dispatch();
+      break;
+    case "reviews":
+      void refreshReviews();
       break;
     case "sources":
       void refreshSources();

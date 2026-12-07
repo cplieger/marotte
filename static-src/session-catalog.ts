@@ -24,6 +24,7 @@ function toModelInfo(m: SessionModel): ModelInfo {
     ...(m.rate_multiplier === undefined ? {} : { rate_multiplier: m.rate_multiplier }),
     ...(m.thinking_toggleable === true ? { thinking_toggleable: true } : {}),
     ...(m.thinking_default_off === true ? { thinking_default_off: true } : {}),
+    ...(m.is_default === true ? { is_default: true } : {}),
     ...(m.default_effort_level === undefined || m.default_effort_level === ""
       ? {}
       : { default_effort_level: m.default_effort_level }),

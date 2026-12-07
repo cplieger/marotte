@@ -50,7 +50,7 @@ func (r *fileChangeRig) dirs(t *testing.T) []string {
 
 func newFileChangeRig() (*fileChangeRig, *fileChanges) {
 	rig := &fileChangeRig{}
-	return rig, &fileChanges{workDir: "/work", kiroHome: "/home/u/.kiro", hub: rig, tabs: rig, slash: rig}
+	return rig, &fileChanges{workDir: "/work", kiroHome: "/home/u/.kiro", home: "/home/u", hub: rig, tabs: rig, slash: rig}
 }
 
 // A prompt renamed in the workspace's .kiro moves its tabs, re-lists its folder, refetches the docs and re-reads the
@@ -112,6 +112,27 @@ func TestFileChanges_KiroHomeAndRepoRoots(t *testing.T) {
 			docs := slices.Contains(rig.types(), marotte.EventKiroDocsChanged)
 			if docs != tc.wantDocs || (rig.refreshes == 1) != tc.wantRefresh {
 				t.Errorf("%s: kiro_docs_changed %v, refreshes %d; want %v, refresh %v", tc.path, docs, rig.refreshes, tc.wantDocs, tc.wantRefresh)
+			}
+		})
+	}
+}
+
+// KAS also builds slash skills from the workspace's and the user's .agents/skills; the workspace's is a docs root too.
+func TestTouchesSlashMenuAgentsSkills(t *testing.T) {
+	cases := []struct {
+		desc, path string
+		wantDocs   bool
+	}{
+		{"a workspace .agents skill", "/work/.agents/skills/s/SKILL.md", true},
+		{"a user .agents skill", "/home/u/.agents/skills/s/SKILL.md", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.desc, func(t *testing.T) {
+			rig, fc := newFileChangeRig()
+			fc.changed(t.Context(), filebrowse.Change{Paths: []string{tc.path}})
+			docs := slices.Contains(rig.types(), marotte.EventKiroDocsChanged)
+			if rig.refreshes != 1 || docs != tc.wantDocs {
+				t.Errorf("%s: refreshes %d, kiro_docs_changed %v; want 1, %v", tc.path, rig.refreshes, docs, tc.wantDocs)
 			}
 		})
 	}

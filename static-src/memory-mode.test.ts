@@ -133,6 +133,25 @@ afterAll(() => {
 });
 
 describe("the Memory row", () => {
+  it("offers kiro-cli's three choices, and Use and create when asked only while the device is in it", async () => {
+    const offered = (): string[] => [...select().options].map((o) => `${o.value}: ${o.text}`);
+    await announced({ mode: "off", lock: null });
+    expect(offered()).toEqual(["learn: Use and create new memories", "read_only: Use but don't create", "off: Off"]);
+
+    await announced({ mode: "read_write", lock: null });
+    expect(offered()).toEqual([
+      "learn: Use and create new memories",
+      "read_write: Use and create when asked",
+      "read_only: Use but don't create",
+      "off: Off",
+    ]);
+    expect(select().value).toBe("read_write");
+
+    await announced({ mode: "learn", lock: null });
+    expect(offered()).not.toContain("read_write: Use and create when asked");
+    expect(select().value).toBe("learn");
+  });
+
   it("writes a pick through PUT /api/memory/mode and paints the answered choice", async () => {
     await announced({ mode: "off", lock: null });
 

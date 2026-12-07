@@ -190,6 +190,7 @@ func (t *Translator) DropJob(ctx context.Context, chatID marotte.ChatID, jobID s
 // ForgetChatJobs drops a deleted chat's job state, its check-ins included.
 func (t *Translator) ForgetChatJobs(chatID marotte.ChatID) {
 	t.jobs.forget(chatID)
+	t.children.forgetChat(chatID)
 	t.wakeMem.forgetChat(chatID)
 }
 
@@ -225,6 +226,7 @@ func (t *Translator) HandleJobUpdate(ctx context.Context, chatID marotte.ChatID,
 		Status: JobState(p.Status), StartedAt: displayText(p.StartedAt), EndedAt: displayText(p.EndedAt),
 	}
 	t.jobs.update(chatID, p.SessionID, &job)
+	t.noteSubagentJob(chatID, &p)
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventJobUpdate, chatID, job))
 }
 
@@ -267,7 +269,7 @@ func (t *Translator) jobEndOfCall(ctx context.Context, chatID marotte.ChatID, tc
 // lateJobEnd files a job's end that reached a card its turn already sealed.
 func (t *Translator) lateJobEnd(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tu *acpToolCallUpdateWire, content toolUpdateContent) {
 	job := jobFrom(tu.Meta.Kiro.Job)
-	if attr.Step || job == nil || job.End == nil {
+	if !attr.ChatOwned() || job == nil || job.End == nil {
 		return
 	}
 	t.fileJobEnd(ctx, chatID, &marotte.EntryJobEnded{
@@ -280,12 +282,16 @@ func (t *Translator) lateJobEnd(ctx context.Context, chatID marotte.ChatID, attr
 // as XML attribute text (KAS's noticeOf).
 var jobNoticeDescription = regexp.MustCompile(`<notification [^>]*\bdescription="([^"]*)"`)
 
-// HandleJobNotice files the end KAS's job notice reports: a user_message_chunk whose notification is a
-// system-notification naming a job. It is never a steer; any other user chunk is ignored. A job check-in's
-// row names the wake KAS starts next (wakeMemory.jobCheckedIn).
-func (t *Translator) HandleJobNotice(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
+// HandleSystemNotice files what a user_message_chunk whose notification is a system-notification states: a job's end
+// or a code review's move. Neither is a steer; any other user chunk is ignored. A job check-in's row names the wake
+// KAS starts next (wakeMemory.jobCheckedIn).
+func (t *Translator) HandleSystemNotice(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var c acpChunkWire
 	if attr.Step || json.Unmarshal(raw, &c) != nil {
+		return
+	}
+	if attr.Subagent {
+		t.stageSubagentTask(chatID, attr.SessionID, &c)
 		return
 	}
 	if isJobCheckIn(&c.Meta) {
@@ -297,7 +303,25 @@ func (t *Translator) HandleJobNotice(ctx context.Context, chatID marotte.ChatID,
 			t.wakeMem.jobEndNoticed(chatID)
 		}
 		t.fileJobEnd(ctx, chatID, &end)
+		return
 	}
+	if id, notice, ok := codeReviewNoticeOf(&c.Meta, c.Content.Text); ok {
+		t.appendLaneless(durable.Context(ctx), chatID, marotte.EntryKindCodeReviewNotice, id, notice,
+			func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error) {
+				return turn.CodeReviewNotice(ctx, id, &notice)
+			})
+	}
+}
+
+// codeReviewNoticeOf is the entry id and code_review_notice a review notice row states; false when the row is not one.
+func codeReviewNoticeOf(meta *acpKiroMeta, text string) (string, marotte.EntryCodeReviewNotice, bool) {
+	n := &meta.Kiro.Notification
+	if n.Kind != notificationKindSystem || n.ReviewID == "" || n.JobID != "" || meta.Kiro.MessageID == "" {
+		return "", marotte.EntryCodeReviewNotice{}, false
+	}
+	return marotte.CodeReviewNoticeID(meta.Kiro.MessageID), marotte.EntryCodeReviewNotice{
+		ReviewID: displayText(n.ReviewID), Severity: n.Status, Text: displayText(text),
+	}, true
 }
 
 // jobCheckInID is the id of KAS's check-in row about a background job still running

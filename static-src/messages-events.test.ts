@@ -464,6 +464,37 @@ describe("safety_blocked", () => {
   });
 });
 
+describe("code_review_notice", () => {
+  it("reads KAS's words with the review it names under them, never as the reader's message", () => {
+    const node = buildEvent(
+      event("code_review_notice", {
+        review_id: "rev-0123456789abcdef01234567",
+        severity: "info",
+        text: "Code review finished: 2 findings.",
+      }),
+    );
+    expect(labelOf(node.querySelector<HTMLElement>(".boundary")!)).toBe(
+      "Code review finished: 2 findings.",
+    );
+    expect(node.querySelector(".boundary-review")).not.toBeNull();
+    expect(node.querySelector(".code-review")?.getAttribute("data-review-id")).toBe(
+      "rev-0123456789abcdef01234567",
+    );
+    expect(node.querySelector(".steer-note, .message.user")).toBeNull();
+  });
+
+  it("takes the failed tone for an error notice", () => {
+    const node = buildEvent(
+      event("code_review_notice", {
+        review_id: "rev-0123456789abcdef01234567",
+        severity: "error",
+        text: "x",
+      }),
+    );
+    expect(node.querySelector(".boundary-failed")).not.toBeNull();
+  });
+});
+
 describe("job_ended", () => {
   const ended = (
     status: "completed" | "failed" | "timed_out" | "cancelled" | "detached",

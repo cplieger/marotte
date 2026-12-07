@@ -713,6 +713,38 @@ describe("a configured row's prompts & resources disclosure", () => {
   });
 });
 
+describe("a configured row's served skills", () => {
+  it("lists served skills and skipped skills", async () => {
+    const s = configured("skills-row");
+    servers.setAll([s]);
+    statusResponse.servers = [
+      {
+        name: "skills-row",
+        state: "connected",
+        origin: "user",
+        skills: [{ handle: "mcp/skills-row::write", name: "write", description: "Write docs" }],
+        skipped_skills: [{ reason: "over-size-limit", name: "huge" }, { reason: "invalid" }],
+        skills_error: "timed out",
+      },
+    ];
+    mcpState.refetchStatus();
+    await settle();
+
+    const box = mountRow(s, s.id).querySelector<HTMLElement>(".mcp-discovery");
+    expect(box?.hidden).toBe(false);
+    expect(box?.querySelector(".mcp-mode-hint")?.textContent).toBe(
+      " Kiro skipped skills: huge (over-size-limit), invalid, list failed: timed out",
+    );
+    expect(box?.querySelector(".mcp-discovery-summary")?.textContent).toBe(
+      "Prompts, resources & skills (1)",
+    );
+    const groups = [...(box?.querySelectorAll(".mcp-disc-group") ?? [])].map((g) => g.textContent);
+    expect(groups).toEqual(["Skills"]);
+    expect(box?.querySelector(".mcp-disc-item-name")?.textContent).toBe("mcp/skills-row::write");
+    expect(box?.querySelector(".mcp-disc-item-desc")?.textContent).toBe("Write docs");
+  });
+});
+
 describe("a server another layer switched off", () => {
   async function standing(...entries: Record<string, unknown>[]): Promise<void> {
     standingResponse.standing = entries;

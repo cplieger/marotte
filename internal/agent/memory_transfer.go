@@ -81,7 +81,7 @@ func boundedImportLines(lines []memoryImportLine) []memoryImportLine {
 }
 
 // handleMemoryImportPrompt serves GET /api/memory/import-prompt: the prompt to give another assistant, or the gate's
-// refusal (409 coming_soon or not_enabled), which is how the tab knows whether to offer Import and Export.
+// refusal (409 coming_soon), which is how the tab knows whether to offer Import and Export.
 func (st *Settings) handleMemoryImportPrompt(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		httpreply.MethodNotAllowed(w, http.MethodGet)

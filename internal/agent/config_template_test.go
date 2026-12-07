@@ -43,9 +43,6 @@ func TestTemplateToResponse(t *testing.T) {
 	}
 	got := withCatalogVerdict(templateToResponse(&tpl))
 
-	if got.DefaultModel != "m-default" {
-		t.Errorf("default model: %q", got.DefaultModel)
-	}
 	// The empty-id mode is dropped; sources flow through.
 	if len(got.Modes) != 2 || got.Modes[0].ID != "vibe" || got.Modes[1].Source != "global" {
 		t.Errorf("modes: %+v", got.Modes)
@@ -164,10 +161,26 @@ func TestHandleConfigTemplate_ServesTheTemplatesOutputStylesBesideALiveCatalog(t
 	}
 }
 
+func TestTemplateToResponse_IsDefaultRidesTheTemplateDoor(t *testing.T) {
+	t.Parallel()
+	const raw = `{"configOptions": [{"id": "model", "currentValue": "m-first", "options": [
+	  {"value": "m-first", "name": "First"},
+	  {"name": "Group", "options": [{"value": "m-kiro", "name": "Kiro's", "_meta": {"kiro": {"isDefaultModel": true}}}]}
+	]}]}`
+	var tpl kasConfigTemplate
+	if err := json.Unmarshal([]byte(raw), &tpl); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	got := withCatalogVerdict(templateToResponse(&tpl)).Models
+	if len(got) != 2 || got[0].IsDefault || !got[1].IsDefault {
+		t.Errorf("models = %+v, want only m-kiro marked default, never the first arranged choice", got)
+	}
+}
+
 func TestTemplateToResponseEmpty(t *testing.T) {
 	t.Parallel()
 	got := withCatalogVerdict(templateToResponse(&kasConfigTemplate{}))
-	if got.DefaultModel != "" || len(got.Modes) != 0 || len(got.Models) != 0 {
+	if len(got.Modes) != 0 || len(got.Models) != 0 {
 		t.Errorf("empty template must yield empty catalog: %+v", got)
 	}
 	// Arrays stay non-null so the client can index without null checks.
@@ -220,9 +233,6 @@ func TestHandleConfigTemplate_DegradesToEmptyListsAndSaysSo(t *testing.T) {
 		got := serve(t, h)
 		if len(got.Modes) != 1 || got.Modes[0].ID != "vibe" {
 			t.Errorf("modes = %+v, want the template's one bundled mode", got.Modes)
-		}
-		if got.DefaultModel != "m-default" {
-			t.Errorf("default model = %q, want m-default", got.DefaultModel)
 		}
 		if got.Catalog != marotte.CatalogReady || got.CatalogReason != "" {
 			t.Errorf("catalog = %q/%q, want %q with no reason", got.Catalog, got.CatalogReason,
@@ -298,9 +308,6 @@ func TestHandleConfigTemplate_DegradesToEmptyListsAndSaysSo(t *testing.T) {
 		if len(got.Models) != 1 || got.Models[0].ID != "m-default" {
 			t.Errorf("models = %+v, want the template's, which the live catalog has not replaced",
 				got.Models)
-		}
-		if got.DefaultModel != "m-default" {
-			t.Errorf("default model = %q, want the template's m-default", got.DefaultModel)
 		}
 	})
 

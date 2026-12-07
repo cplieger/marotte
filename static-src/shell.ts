@@ -13,6 +13,7 @@ import type {
   TerminalFeature,
   TerminalHandle,
 } from "@cplieger/web-terminal-ui";
+import { el } from "@cplieger/reactive";
 import { $ } from "./dom.js";
 import { getScrollEl } from "./messages.js";
 import { shiftScroll } from "./scroll.js";
@@ -32,12 +33,20 @@ import {
 } from "./shell-height.js";
 import { confirm as confirmDialog } from "./confirm.js";
 import { restartShell } from "./actions/shell.js";
+import { openEnvironmentShell } from "./actions/environments.js";
 import { refreshGitStatus } from "./git-status-store.js";
 import { attachSplitter, type Splitter } from "./splitter.js";
 import { touchCapable } from "./pointer-tier.js";
 import { appFieldChord, trackShellPresses } from "./shell-keys.js";
 
-const SHELL_WS_PATH = "/api/shell/ws";
+/** The container's own shell; every other target is a sandbox id the Remote environments section opened. */
+export const LOCAL_SHELL = "local";
+let target = LOCAL_SHELL;
+
+/** The socket path of one target. */
+export function shellWsPath(t: string): string {
+  return t === LOCAL_SHELL ? "/api/shell/ws" : `/api/shell/ws?target=${encodeURIComponent(t)}`;
+}
 // Awaited before the first server resize so the PTY is sized on real cell metrics. ONE family — the
 // one the width probe measures — declared in css/00-fonts.css, and never --font-mono's stack:
 // `@cplieger/web-terminal-ui`'s `fontReady` owns why.
@@ -203,6 +212,13 @@ async function hostRestart(): Promise<void> {
   if (!ok) {
     return;
   }
+  if (target !== LOCAL_SHELL) {
+    // A sandbox session's credential is single-use, so a restart is a new session.
+    if ((await openEnvironmentShell.dispatch({ id: target })) !== null) {
+      rebuildTerminal();
+    }
+    return;
+  }
   const seq = reattachSeq;
   // Keys typed during the POST wait. On success, those typed before the replacement's resume are
   // dropped with the old shell, and those typed at its prompt while the POST is still out reach it
@@ -313,6 +329,9 @@ export function initShellPanel(): void {
   });
 
   wireFullscreenToggle();
+  $.shellTarget.addEventListener("change", () => {
+    switchTarget($.shellTarget.value);
+  });
 
   setShellRunCallback((cmd: string) => {
     if (!shellOpen) {
@@ -397,17 +416,71 @@ function ensureTerminal(): void {
       return [runQueue(), appChords(), ...presetSingle(), keys];
     },
     layout: "container",
-    wsPath: SHELL_WS_PATH,
+    wsPath: shellWsPath(target),
     fontReady: SHELL_FONT_READY,
     theme: SHELL_THEME,
     // On this server that is recoverable (the next connect gets a fresh PTY), so typing `exit` or
     // wedging a child ends with a new prompt rather than a dead panel.
+    // A sandbox's ended session has no successor until it is opened again.
     onSessionEnded: () => {
-      scheduleReattach("ended");
+      if (target === LOCAL_SHELL) {
+        scheduleReattach("ended");
+      }
     },
-    // Restore the shell's scrollback from this device rather than pulling it back over the wire.
-    persistScrollback: shellScrollback,
+    // Restore the shell's scrollback from this device rather than pulling it back over the wire; the local shell's
+    // store is not a sandbox's.
+    ...(target === LOCAL_SHELL && { persistScrollback: shellScrollback }),
   });
+}
+
+/** Connect the panel to the current target afresh. */
+function rebuildTerminal(): void {
+  handle?.destroy();
+  handle = null;
+  keys = null;
+  if (reattachTimer !== null) {
+    clearTimeout(reattachTimer);
+    reattachTimer = null;
+  }
+  reattachAttempts = 0;
+  if (shellOpen) {
+    ensureTerminal();
+  }
+}
+
+function switchTarget(t: string): void {
+  if (t === target) {
+    return;
+  }
+  target = t;
+  $.shellTarget.value = t;
+  rebuildTerminal();
+}
+
+/** Show a sandbox's freshly opened shell in the panel, adding it to the target choice. */
+export function showShellTarget(id: string, label: string): void {
+  const select = $.shellTarget;
+  const option =
+    Array.from(select.options).find((o) => o.value === id) ??
+    select.appendChild(el("option", { value: id }) as HTMLOptionElement);
+  option.textContent = label;
+  select.classList.remove("hidden");
+  if (target === id) {
+    rebuildTerminal();
+  } else {
+    switchTarget(id);
+  }
+  setShellOpen(true);
+}
+
+/** Drop a sandbox the list no longer holds from the target choice, back to the local shell if it was shown. */
+export function forgetShellTarget(id: string): void {
+  const select = $.shellTarget;
+  Array.from(select.options).find((o) => o.value === id)?.remove();
+  select.classList.toggle("hidden", select.options.length <= 1);
+  if (target === id) {
+    switchTarget(LOCAL_SHELL);
+  }
 }
 
 let shellOpen = false;

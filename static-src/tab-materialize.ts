@@ -177,7 +177,7 @@ function subagentTabFacts(
   // The chat's turn liveness, as `subagent-dots.ts` passes, so no stale spinner is seeded. `session`
   // is defined wherever `tc` is; the absent arm claims nothing.
   const live = session === undefined || turnLive(session);
-  return { name: subagentLabel(tc), dot: subagentStatusFor(tc.status, live) };
+  return { name: subagentLabel(tc), dot: subagentStatusFor(tc, chatID, live) };
 }
 
 // --- Pass-through subject facts ---

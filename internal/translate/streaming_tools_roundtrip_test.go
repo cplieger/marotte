@@ -69,6 +69,9 @@ func applyDelta(before marotte.ToolCall, d *marotte.ToolProgressPayload) marotte
 	if d.Offload != nil {
 		out.Offload = d.Offload
 	}
+	if d.McpApp != nil {
+		out.McpApp = d.McpApp
+	}
 	if d.Declined {
 		out.Declined = true
 	}

@@ -267,16 +267,11 @@ describe("the list", () => {
     expect(titlesIn("repo:org/one")).toEqual(["Newer"]);
   });
 
-  it("says when the account is not eligible", async () => {
-    listReply = {
-      ok: false,
-      status: 409,
-      data: null,
-      error: "Memory is not available for this account.",
-      body: { error: "Memory is not available for this account.", code: "not_enabled" },
-    };
+  it("offers a retry on a 409 list refusal", async () => {
+    listReply = { ok: false, status: 409, data: null, error: "Memory is not enabled." };
     await mount();
-    expect(panel.textContent).toContain("Memory is not available for this account.");
+    expect(panel.textContent).toContain("Couldn't load memories");
+    expect(button("Retry")).toBeTruthy();
     expect(panel.querySelectorAll(".entry")).toHaveLength(0);
   });
 

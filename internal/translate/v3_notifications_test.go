@@ -390,3 +390,54 @@ func TestHandleMCPStatus_CarriesIgnoredFieldsOnEveryRowKind(t *testing.T) {
 		}
 	}
 }
+
+// KAS's describeConnectFailure for a refused OAuth client: errorCode client_secret_required with the client id and
+// issuer, and the last authorization URL when one was shown; a row whose sign-in used a stored secret carries
+// oauthClientSecret "stored".
+func TestMCPStatus_ClientSecretRequiredAndStoredDecode(t *testing.T) {
+	const refusal = `invalid_client. The authorization server https://auth.example refused OAuth client "marotte". If it is a confidential client, store its client secret in the MCP server's settings and retry; otherwise check that the client is allowed this sign-in flow.`
+	got := recordedFrame(t, map[string]any{"sessionId": "s1", "servers": []map[string]any{
+		{
+			"name": "refused", "status": "failed", "failedAuthorization": false, "errorMessage": refusal,
+			"authorizationUrl": "https://auth.example/authorize?state=x", "errorCode": "client_secret_required",
+			"clientId": "marotte", "authorizationServer": "https://auth.example",
+		},
+		{"name": "stored", "status": "connected", "oauthClientSecret": "stored"},
+		{"name": "plain", "status": "failed", "errorMessage": "spawn ENOENT", "errorCode": "timeout_too_low"},
+	}}).Servers
+
+	want := []MCPServerReport{
+		{
+			Name: "refused", State: MCPReportFailed, Error: refusal, ClientSecretRequired: true,
+			AuthorizationServer: "https://auth.example",
+		},
+		{Name: "stored", State: MCPReportConnected, ClientSecretStored: true},
+		{Name: "plain", State: MCPReportFailed, Error: "spawn ENOENT"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("servers = %+v, want %+v", got, want)
+	}
+}
+
+// A connected row carries KAS's served skills, the ones it skipped and a list error; a skill with no handle is dropped.
+func TestV3MCPStatusDecodesSkills(t *testing.T) {
+	got := recordedFrame(t, map[string]any{"sessionId": "s1", "servers": []map[string]any{{
+		"name": "docs", "status": "connected",
+		"skills": []map[string]any{
+			{"handle": "mcp/docs::write", "name": "write", "description": "Write docs", "uri": "skill://write"},
+			{"handle": "", "name": "nameless"},
+		},
+		"skippedSkills":   []map[string]any{{"reason": "over-size-limit", "name": "huge", "uri": "skill://huge"}, {"reason": "invalid"}},
+		"skillsListError": "timed out",
+	}}}).Servers
+
+	want := []MCPServerReport{{
+		Name: "docs", State: MCPReportConnected,
+		Skills:        []marotte.MCPSkillInfo{{Handle: "mcp/docs::write", Name: "write", Description: "Write docs"}},
+		SkippedSkills: []marotte.MCPSkippedSkill{{Reason: "over-size-limit", Name: "huge", URI: "skill://huge"}, {Reason: "invalid"}},
+		SkillsError:   "timed out",
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("servers = %+v, want %+v", got, want)
+	}
+}

@@ -124,6 +124,8 @@ type ToolCall struct {
 	Denial *ToolDenial `json:"denial,omitempty"`
 	// Offload is set once KAS offloaded the full output to a file; one-way.
 	Offload *ToolOffload `json:"offload,omitempty"`
+	// McpApp is the MCP App view KAS announced for this call (_meta.kiro.mcpApp); one-way.
+	McpApp *ToolMcpApp `json:"mcp_app,omitempty"`
 	// Interaction is how the call's approval or question was answered; one-way.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is set once kiro-cli moved the call into a background job; one-way.
@@ -215,6 +217,16 @@ type ToolDisclosed struct {
 type ToolOffload struct {
 	Path       string `json:"path"`
 	TotalChars int    `json:"total_chars"`
+}
+
+// ToolMcpApp is an MCP tool's interactive view (the MCP Apps extension) as KAS announced it:
+// the server and tool, the ui:// resource holding the view's HTML, and the CallToolResult the
+// view is fed.
+type ToolMcpApp struct {
+	Server      string          `json:"server"`
+	Tool        string          `json:"tool"`
+	ResourceURI string          `json:"resource_uri"`
+	Result      json.RawMessage `json:"result,omitempty"`
 }
 
 // ToolInteraction is how a tool call's ask was answered, from KAS's interaction_resolved.
@@ -377,6 +389,8 @@ type SessionModel struct {
 	// ThinkingDefaultOff, whether that is the model's default.
 	ThinkingToggleable bool `json:"thinking_toggleable,omitempty"`
 	ThinkingDefaultOff bool `json:"thinking_default_off,omitempty"`
+	// IsDefault marks Kiro's default model; KAS never marks an Auto default.
+	IsDefault bool `json:"is_default,omitempty"`
 }
 
 // ModelChoiceMeta is the `_meta` block KAS stamps on one CHOICE of the `model` config
@@ -395,6 +409,7 @@ type ModelChoiceMeta struct {
 		RateMultiplier float64 `json:"rateMultiplier"`
 		// ThinkingToggleable reports whether thinking can be turned off.
 		ThinkingToggleable bool `json:"thinkingToggleable"`
+		IsDefaultModel     bool `json:"isDefaultModel"`
 	} `json:"kiro"`
 }
 
@@ -413,6 +428,7 @@ func (m *ModelChoiceMeta) SessionModel(id, name, description string) SessionMode
 		RateMultiplier:       m.Kiro.RateMultiplier,
 		ThinkingToggleable:   m.Kiro.ThinkingToggleable,
 		ThinkingDefaultOff:   m.thinkingDefaultOff(),
+		IsDefault:            m.Kiro.IsDefaultModel,
 	}
 }
 
@@ -467,8 +483,7 @@ const (
 type ConfigTemplateResponse struct {
 	// Subject is the `catalog` digest stamp with the hub epoch, read under the
 	// catalog's lock beside the two lists it vouches for.
-	Subject      *SubjectStamp `json:"subject,omitempty"`
-	DefaultModel string        `json:"default_model,omitempty"`
+	Subject *SubjectStamp `json:"subject,omitempty"`
 	// Catalog has NO omitempty, so wiregen emits a required TypeScript field the
 	// retry policy can rely on.
 	Catalog       CatalogState  `json:"catalog"`

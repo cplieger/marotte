@@ -167,6 +167,15 @@ describe("a11y: autocomplete on every autocompletable input (static markup)", ()
     const clientId = /<input\b[^>]*id="mcp-remote-oauth-client-id"[^>]*>/.exec(indexHtml)?.[0];
     expect(clientId).toContain('autocomplete="off"');
   });
+
+  // A server's client secret is not the reader's password: the browser must not offer to save it.
+  it("takes autocomplete=off on the OAuth client secret, a password field inside its label", () => {
+    const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+    const secret = doc.getElementById("mcp-remote-oauth-client-secret");
+    expect(secret?.getAttribute("type")).toBe("password");
+    expect(secret?.getAttribute("autocomplete")).toBe("off");
+    expect(secret?.closest("label")?.textContent).toContain("OAuth client secret");
+  });
 });
 
 describe("a11y: the composer's chat options button (static markup)", () => {
@@ -357,7 +366,7 @@ describe("a11y: the agent engine controls", () => {
       paintEngineRows(null);
       const hints = [...host.querySelectorAll(".engine-restart-hint")];
       // One per engine-wide row; a control id the markup lost would leave its row without one.
-      expect(hints).toHaveLength(17);
+      expect(hints).toHaveLength(18);
       for (const hint of hints) {
         expect(hint.textContent).toContain("Applies after the agent engine restarts.");
         const control = host.querySelector(`[aria-describedby~="${hint.id}"]`);

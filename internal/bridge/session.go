@@ -63,10 +63,9 @@ type Session struct {
 	effortLevel string
 	// lastErr is custody's latest miss, for the held report.
 	lastErr string
-	// workflowLaunchWant is the door's wanted workflowLaunch value, immutable after construction; empty asserts
-	// nothing. workflowLaunch is the value the session last reported, meaningful only while workflowLaunchOffered.
-	workflowLaunchWant string
-	workflowLaunch     string
+	// asserted holds one entry per SessionFeatures.AssertedOptions id; its key set is fixed at construction and each
+	// entry is read and written under mu.
+	asserted map[string]*assertedOption
 	// messaging is the sessionToolsMessaging value the session last reported ("on", "off", or "" unknown), meaningful
 	// only while messagingOffered.
 	messaging string
@@ -90,13 +89,24 @@ type Session struct {
 	// reported: the held report for this handle was logged, by the custody's clock or an abandoned door's.
 	reported bool
 	// reapOnSettle reaps the session's files once its release settles: a session/new its door abandoned.
-	reapOnSettle bool
-	// workflowLaunchRefused latches once a set_config_option did not confirm workflowLaunchWant, so a KAS that
-	// keeps reporting another value is asked once per session, not on every frame. workflowLaunchOffered is
-	// whether the session's last report carried the option at all.
-	workflowLaunchOffered bool
-	workflowLaunchRefused bool
-	messagingOffered      bool
+	reapOnSettle     bool
+	messagingOffered bool
+}
+
+// assertedOption is one config option a session asserts. want is immutable; empty asserts nothing. reported is the
+// session's last value, meaningful only while offered. refused latches once a set_config_option did not confirm want,
+// so a KAS that keeps reporting another value is asked once per session, not on every frame.
+type assertedOption struct {
+	want, reported   string
+	offered, refused bool
+}
+
+func assertedOptionsOf(f marotte.SessionFeatures) map[string]*assertedOption {
+	out := make(map[string]*assertedOption)
+	for id, want := range f.AssertedOptions() {
+		out[id] = &assertedOption{want: want}
+	}
+	return out
 }
 
 // SessionID returns the session's ACP id.
@@ -414,58 +424,64 @@ func (s *Session) ensureThinking(ctx context.Context, choice string) error {
 	return nil
 }
 
-// HealWorkflowLaunch records the workflowLaunch value a config_option_update offered and asserts the door's wanted
-// value when it differs. After one failed or unconfirmed assert the session sends no more, and returns nil.
-func (s *Session) HealWorkflowLaunch(ctx context.Context, reported string) error {
+// HealConfigOption records the value a config_option_update offered for option id and asserts the door's wanted
+// value when it differs. After one failed or unconfirmed assert of id the session sends no more for it, and returns
+// nil; an id the session does not assert is a no-op.
+func (s *Session) HealConfigOption(ctx context.Context, id, reported string) error {
 	if err := s.callable(); err != nil {
 		return err
 	}
+	o := s.asserted[id]
+	if o == nil {
+		return nil
+	}
 	s.mu.Lock()
-	s.workflowLaunch, s.workflowLaunchOffered = reported, true
+	o.reported, o.offered = reported, true
 	s.mu.Unlock()
-	return s.ensureWorkflowLaunch(ctx)
+	return s.ensureConfigOption(ctx, id, o)
 }
 
-// recordWorkflowLaunch records the workflowLaunch option a door result carries, or that it carries none.
-func (s *Session) recordWorkflowLaunch(result json.RawMessage) {
-	value, offered := marotte.ConfigOptionValue(result, marotte.ConfigOptionWorkflowLaunch)
+// recordConfigOptions records each asserted option a door result carries, or that it carries none.
+func (s *Session) recordConfigOptions(result json.RawMessage) {
 	s.mu.Lock()
-	s.workflowLaunch, s.workflowLaunchOffered = value, offered
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	for id, o := range s.asserted {
+		o.reported, o.offered = marotte.ConfigOptionValue(result, id)
+	}
 }
 
-func (s *Session) ensureWorkflowLaunch(ctx context.Context) error {
+func (s *Session) ensureConfigOption(ctx context.Context, id string, o *assertedOption) error {
 	s.mu.Lock()
-	want, reported := s.workflowLaunchWant, s.workflowLaunch
-	skip := want == "" || !s.workflowLaunchOffered || reported == want || s.workflowLaunchRefused
+	want := o.want
+	skip := want == "" || !o.offered || o.reported == want || o.refused
 	s.mu.Unlock()
 	if skip {
 		return nil
 	}
 	resp, err := s.doorSetConfig(ctx, map[string]any{
 		marotte.KeySessionID: s.id,
-		keyConfigID:          marotte.ConfigOptionWorkflowLaunch,
+		keyConfigID:          id,
 		keyConfigValue:       want,
 	})
 	var confirmed string
 	if err == nil && resp != nil {
-		confirmed, _ = marotte.ConfigOptionValue(resp.Result, marotte.ConfigOptionWorkflowLaunch)
+		confirmed, _ = marotte.ConfigOptionValue(resp.Result, id)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if confirmed == want {
-		s.workflowLaunch = want
+		o.reported = want
 		return nil
 	}
-	s.workflowLaunchRefused = true
+	o.refused = true
 	if err == nil {
-		err = fmt.Errorf("%w: reply reports %q", errWorkflowLaunchUnconfirmed, confirmed)
+		err = fmt.Errorf("%w: %s reply reports %q", errConfigOptionUnconfirmed, id, confirmed)
 	}
 	return err
 }
 
-// errWorkflowLaunchUnconfirmed is a set_config_option reply that does not report the workflowLaunch value sent.
-var errWorkflowLaunchUnconfirmed = errors.New("bridge: kiro-cli did not confirm the workflow use value")
+// errConfigOptionUnconfirmed is a set_config_option reply that does not report the value sent.
+var errConfigOptionUnconfirmed = errors.New("bridge: kiro-cli did not confirm the config option value")
 
 // EnsureMessaging makes the session's sessionToolsMessaging switch match on via set_config_option. It sends only
 // where the session offers the option and reported the other value, and records the reply's value. KAS refuses the

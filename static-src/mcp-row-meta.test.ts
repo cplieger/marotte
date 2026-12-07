@@ -5,10 +5,17 @@ import { describe, expect, it, vi } from "vitest";
 import type * as McpActions from "./actions/mcp.js";
 
 // vi.hoisted: a vi.mock factory is hoisted above top-level consts.
-const { orgSignIn } = vi.hoisted(() => ({ orgSignIn: vi.fn(() => Promise.resolve(null)) }));
+const { orgSignIn, openEditDispatch } = vi.hoisted(() => ({
+  orgSignIn: vi.fn(() => Promise.resolve(null)),
+  openEditDispatch: vi.fn((_id: string) => Promise.resolve(null)),
+}));
 vi.mock("./actions/mcp.js", async (importOriginal) => {
   const actual = await importOriginal<typeof McpActions>();
-  return { ...actual, signInOrganization: { dispatch: orgSignIn } as never };
+  return {
+    ...actual,
+    signInOrganization: { dispatch: orgSignIn } as never,
+    openEdit: { ...actual.openEdit, dispatch: openEditDispatch } as never,
+  };
 });
 
 vi.mock(import("./actions/index.js"), async (importOriginal) => {
@@ -26,7 +33,7 @@ vi.mock(import("./actions/index.js"), async (importOriginal) => {
 
 import { credentialSummary, ignoredText, mountRow, renderMeta } from "./mcp-ui.js";
 import type { KeyPair, RuntimeStatus, Server } from "./mcp-state.js";
-import { SECRET_MASK, mcpState } from "./mcp-state.js";
+import { SECRET_MASK, clientSecretsAvailable, mcpState } from "./mcp-state.js";
 import type { MCPIdentityProviderStatus, MCPServerStatus } from "./wire/types.gen.js";
 
 function server(over: Partial<Server> = {}): Server {
@@ -289,6 +296,47 @@ describe("the organization Sign in on a row", () => {
   function needsRow(name: string, state: "needs_org_sign_in" | "failed"): MCPServerStatus {
     return { name, origin: "user", state, error: "sign in first" };
   }
+});
+
+describe("a row whose authorization server refused its OAuth client", () => {
+  let version = 1000;
+  function report(row: MCPServerStatus): void {
+    version++;
+    mcpState.applyStatusFrame(row.name, row, { kind: "mcp_status", ref: "", version: String(version) });
+  }
+  const addSecret = (row: HTMLElement): HTMLButtonElement | undefined =>
+    [...row.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Add client secret",
+    );
+  const refused = (name: string): MCPServerStatus => ({
+    name,
+    origin: "user",
+    state: "failed",
+    error: "store its client secret in the MCP server's settings and retry",
+    client_secret_required: true,
+  });
+
+  it("offers Add client secret, which opens that server's form", () => {
+    clientSecretsAvailable.value = true;
+    const s = server({ id: "id-cs-a", name: "cs-a", oauth_client_id: "cid" });
+    report(refused("cs-a"));
+    const btn = addSecret(mountRow(s, s.id));
+    expect(btn).toBeDefined();
+    btn?.click();
+    expect(openEditDispatch).toHaveBeenCalledWith("id-cs-a");
+  });
+
+  it("offers none without a credential store, or for any other failure", () => {
+    clientSecretsAvailable.value = false;
+    const noStore = server({ id: "id-cs-b", name: "cs-b" });
+    report(refused("cs-b"));
+    expect(addSecret(mountRow(noStore, noStore.id))).toBeUndefined();
+
+    clientSecretsAvailable.value = true;
+    const other = server({ id: "id-cs-c", name: "cs-c" });
+    report({ name: "cs-c", origin: "user", state: "failed", error: "spawn ENOENT" });
+    expect(addSecret(mountRow(other, other.id))).toBeUndefined();
+  });
 });
 
 describe("the ignored-keys line", () => {

@@ -55,6 +55,12 @@ func TestValidateAgentPatch_RefusesValuesTheUICannotProduce(t *testing.T) {
 		{name: "background jobs on", key: KeyBackgroundJobs, raw: `true`},
 		{name: "background jobs null", key: KeyBackgroundJobs, raw: `null`, wantErr: true},
 		{name: "background jobs string", key: KeyBackgroundJobs, raw: `"on"`, wantErr: true},
+		{name: "auto-move off", key: KeyBackgroundJobsAutoMove, raw: `false`},
+		{name: "auto-move null", key: KeyBackgroundJobsAutoMove, raw: `null`, wantErr: true},
+		{name: "auto-move string", key: KeyBackgroundJobsAutoMove, raw: `"on"`, wantErr: true},
+		{name: "default v2 on", key: KeyDefaultV2, raw: `true`},
+		{name: "default v2 null", key: KeyDefaultV2, raw: `null`, wantErr: true},
+		{name: "default v2 string", key: KeyDefaultV2, raw: `"on"`, wantErr: true},
 		{name: "workflows off", key: KeyWorkflowsEnabled, raw: `false`},
 		{name: "workflows string", key: KeyWorkflowsEnabled, raw: `"off"`, wantErr: true},
 		{name: "chat messaging on", key: KeyChatMessaging, raw: `true`},
@@ -82,6 +88,13 @@ func TestValidateAgentPatch_RefusesValuesTheUICannotProduce(t *testing.T) {
 		{name: "workflow use unknown", key: KeyWorkflowLaunch, raw: `"sometimes"`, wantErr: true},
 		{name: "workflow use empty", key: KeyWorkflowLaunch, raw: `""`, wantErr: true},
 		{name: "workflow use bool", key: KeyWorkflowLaunch, raw: `true`, wantErr: true},
+		{name: "code review on", key: KeyCodeReview, raw: `true`},
+		{name: "code review string", key: KeyCodeReview, raw: `"on"`, wantErr: true},
+		{name: "code review when asked", key: KeyCodeReviewLaunch, raw: `"when-asked"`},
+		{name: "code review before pr", key: KeyCodeReviewLaunch, raw: `"before-pr"`},
+		{name: "code review autofix", key: KeyCodeReviewLaunch, raw: `"autofix"`},
+		{name: "code review launch unknown", key: KeyCodeReviewLaunch, raw: `"always"`, wantErr: true},
+		{name: "code review launch empty", key: KeyCodeReviewLaunch, raw: `""`, wantErr: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,6 +123,8 @@ func TestEffective_AgentCapabilityDefaults(t *testing.T) {
 		{"SteeringReminders", d.SteeringReminders, defaultSteeringReminders},
 		{"CodeAnalysis", d.CodeAnalysis, defaultCodeAnalysis},
 		{"BackgroundJobs", d.BackgroundJobs, defaultBackgroundJobs},
+		{"BackgroundJobsAutoMove", d.BackgroundJobsAutoMove, defaultBackgroundJobsAutoMove},
+		{"DefaultV2Enabled", d.DefaultV2Enabled, defaultDefaultV2},
 		{"WorkflowsEnabled", d.WorkflowsEnabled, DefaultWorkflowsEnabled},
 		{"WorkValidation", d.WorkValidation, defaultWorkValidation},
 		{"CloudFormationSafetyCheck", d.CloudFormationSafetyCheck, defaultCloudFormationSafety},
@@ -119,6 +134,8 @@ func TestEffective_AgentCapabilityDefaults(t *testing.T) {
 		{"TerminalCommandTimeoutMs", d.TerminalCommandTimeoutMs, defaultTerminalCommandTimeoutMs},
 		{"ModelFallback", d.ModelFallback, defaultModelFallback},
 		{"WorkflowLaunch", d.WorkflowLaunch, DefaultWorkflowLaunch},
+		{"CodeReviewEnabled", d.CodeReviewEnabled, defaultCodeReview},
+		{"CodeReviewLaunch", d.CodeReviewLaunch, DefaultCodeReviewLaunch},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -156,6 +173,18 @@ func TestEffective_AgentCapabilityDefaultsAreKiroCLIs(t *testing.T) {
 	// KAS's c2s registry row ships off, and so does universal_background_tool.
 	if defaultCodeAnalysis || defaultBackgroundJobs {
 		t.Errorf("defaultCodeAnalysis, defaultBackgroundJobs = %v, %v, want both false", defaultCodeAnalysis, defaultBackgroundJobs)
+	}
+	// The job shell moves a command into the background unless autoMoveToBackground is stated false.
+	if !defaultBackgroundJobsAutoMove {
+		t.Error("defaultBackgroundJobsAutoMove = false, want true")
+	}
+	// Off sends nothing, leaving the routing gate to Kiro's experiment as in its own TUI.
+	if defaultDefaultV2 {
+		t.Error("defaultDefaultV2 = true, want false")
+	}
+	// KAS's codeReview registry row ships off, and its codeReviewLaunch default is when-asked.
+	if defaultCodeReview || DefaultCodeReviewLaunch != "when-asked" {
+		t.Errorf("defaultCodeReview, DefaultCodeReviewLaunch = %v, %q, want false, when-asked", defaultCodeReview, DefaultCodeReviewLaunch)
 	}
 	// KAS's own workflowLaunch default for a new session.
 	if DefaultWorkflowLaunch != "when-asked" {

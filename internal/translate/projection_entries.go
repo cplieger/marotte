@@ -110,6 +110,8 @@ type EntryProjection struct {
 	// jobCalls are the unsettled calls KAS moved into a background job, which the close seals as
 	// the live closer does (turnlog.closedResult).
 	jobCalls map[string]*marotte.BackgroundJob
+	// delegates are the unsettled calls whose job is a sub-agent session, by call: the child the card opens.
+	delegates map[string]string
 	// jobCards maps every job the replay saw to its tool call, across turns, so a notice names its card.
 	jobCards map[string]string
 	// jobEnds are the ends replayed results carried and no row has filed yet, by job ID, each with the result's
@@ -273,7 +275,7 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 		return
 	}
 	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
-		// Live, a step's notice files nothing (HandleJobNotice).
+		// Live, a step's notice files nothing (HandleSystemNotice).
 		if !p.chat {
 			return
 		}
@@ -296,6 +298,16 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 		p.ensureTurn(marotte.TurnOpenNameEvent)
 		p.sealLanes()
 		p.fileJobEnd(len(p.cur), &end, replayTS(c.Meta.Kiro.Timestamp))
+		return
+	}
+	if id, notice, ok := codeReviewNoticeOf(&c.Meta, c.Content.Text); ok {
+		if !p.chat {
+			return
+		}
+		p.flushUser()
+		p.ensureTurn(marotte.TurnOpenNameEvent)
+		p.sealLanes()
+		p.insertEntry(len(p.cur), marotte.EntryKindCodeReviewNotice, id, "", replayTS(c.Meta.Kiro.Timestamp), notice)
 		return
 	}
 	// Without this, an empty steering-boundary row would hijack the following prompt's identity
@@ -592,6 +604,9 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		if job := jobFrom(tu.Meta.Kiro.Job); job != nil {
 			if _, known := p.calls[tu.ToolCallID]; known {
 				p.jobCalls[tu.ToolCallID] = job
+				if id := subagentJobID(tu.Meta.Kiro.Job); id != "" {
+					p.delegates[tu.ToolCallID] = id
+				}
 			}
 			p.jobCards[job.ID] = tu.ToolCallID
 		}
@@ -619,9 +634,12 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		Checkpoint: checkpointFrom(tu.Meta.Kiro.Checkpoint),
 		Disclosed:  disclosedFrom(tu.Meta.Kiro.DisclosedContext),
 		Offload:    offloadFrom(tu.Meta.Kiro.OutputTransformation),
+		McpApp:     mcpAppFrom(tu.Meta.Kiro.McpApp),
 		Job:        jobFrom(tu.Meta.Kiro.Job),
 		// The meta read carries the id on a replay; rawOutput is the live path's spelling.
 		WorkflowID: cmp.Or(tu.Meta.Kiro.WorkflowID, rawOutputWorkflowID(tu.RawOutput)),
+
+		AgentSubtaskID: cmp.Or(subagentJobID(tu.Meta.Kiro.Job), p.delegates[tu.ToolCallID]),
 	}
 	res.Denial = cmp.Or(denialFrom(tu.Meta.Kiro.PolicyDenial), engineRefusal(tu.Status, res.TerminalID, res.Output))
 	res.ClassifierApproved = tu.Meta.Kiro.TrustClassifierApproved
@@ -958,6 +976,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.laneOpen = map[string]laneSay{}
 	p.calls = map[string]string{}
 	p.jobCalls = map[string]*marotte.BackgroundJob{}
+	p.delegates = map[string]string{}
 	p.callOrder = nil
 	p.lane = ""
 	p.closed, p.ended = false, false
@@ -1000,8 +1019,11 @@ func (p *EntryProjection) closeTurn() {
 	default:
 		text, overflow := rpcerr.Account(rpcerr.Mapped{ErrorType: e.ErrorType, RetryErrorType: e.RetryErrorType}, e.Message)
 		reason, _ = textsafe.SanitizeSingleLineCapped(text, maxDisplayErrorBytes, "...")
-		if overflow {
+		switch {
+		case overflow:
 			kind = marotte.FailureKindContextLimit
+		case rpcerr.GatewayKeyClass(e.ErrorType):
+			kind = marotte.FailureKindGatewayKey
 		}
 	}
 	footer := marotte.EntryTurnClose{
@@ -1083,12 +1105,12 @@ func (p *EntryProjection) settle() {
 		lane := p.calls[id]
 		res := marotte.EntryToolResult{Status: marotte.ToolAborted}
 		if job := p.jobCalls[id]; job != nil {
-			res = marotte.EntryToolResult{Status: marotte.ToolCompleted, Job: job}
+			res = marotte.EntryToolResult{Status: marotte.ToolCompleted, Job: job, AgentSubtaskID: p.delegates[id]}
 		}
 		p.appendEntry(marotte.EntryKindToolResult, marotte.ToolResultID(id), lane, 0,
 			*p.facts.footer.WithInteraction(id, &res))
 	}
-	p.calls, p.callOrder, p.jobCalls = map[string]string{}, nil, map[string]*marotte.BackgroundJob{}
+	p.calls, p.callOrder, p.jobCalls, p.delegates = map[string]string{}, nil, map[string]*marotte.BackgroundJob{}, map[string]string{}
 }
 
 func (p *EntryProjection) sealCur() {
@@ -1116,6 +1138,7 @@ func (p *EntryProjection) trackCall(id, lane string) {
 func (p *EntryProjection) settleCall(id string) {
 	delete(p.calls, id)
 	delete(p.jobCalls, id)
+	delete(p.delegates, id)
 	p.callOrder = slices.DeleteFunc(p.callOrder, func(s string) bool { return s == id })
 }
 

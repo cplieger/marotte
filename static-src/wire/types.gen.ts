@@ -30,11 +30,11 @@ export type DenialBasis = "unparseable" | "cedar-unavailable" | "not-loaded" | "
 
 export type EngineState = "starting" | "ready" | "restarting" | "down";
 
-export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended";
+export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended" | "code_review_notice";
 
 export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed";
 
-export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" | "sign_in" | "sign_in_unreachable" | "api_key_refused" | "prompt_blocked";
+export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" | "sign_in" | "sign_in_unreachable" | "api_key_refused" | "prompt_blocked" | "gateway_key";
 
 export type FieldOp = "is" | "one_of" | "contains" | "starts_with" | "matches" | "above" | "below" | "is_set";
 
@@ -749,6 +749,16 @@ export interface CodeReferencesPayload {
 }
 
 /**
+ * CodeReviewChangedPayload is the payload for type="code_review_changed": KAS's _kiro/codeReview/changed, its session
+ * mapped to the chat holding it (empty when no chat does).
+ */
+export interface CodeReviewChangedPayload {
+  chat_id: string;
+  review_id: string;
+  status: string;
+}
+
+/**
  * CommitChecks is a commit's folded CI verdict and the contexts it was folded
  * from. The verdict and every count are required, as on PRAction.
  */
@@ -801,7 +811,6 @@ export interface ConfigTemplateResponse {
    * catalog's lock beside the two lists it vouches for.
    */
   subject?: SubjectStamp;
-  default_model?: string;
   /**
    * Catalog has NO omitempty, so wiregen emits a required TypeScript field the
    * retry policy can rely on.
@@ -1093,6 +1102,11 @@ export interface EffectiveSettings {
    */
   workflow_creator_effort: string;
   /**
+   * CodeReviewLaunch is "when-asked", "before-pr" or "autofix", KAS's codeReviewLaunch values; it applies only
+   * while CodeReviewEnabled is on.
+   */
+  code_review_launch: string;
+  /**
    * KnowledgeIndexType is "" (kiro-cli's own, semantic unless its legacy knowledge.json says fast), "fast" or
    * "best": the index a knowledge base added from now on is built as.
    */
@@ -1121,6 +1135,8 @@ export interface EffectiveSettings {
   rejected_keys: string[];
   /** ModelFallbacks is kiro-cli's fallback for each model it serves, empty until the engine reported a view. */
   model_fallbacks: ModelFallback[];
+  /** ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them. */
+  model_picker: ModelPicker | null;
   /** HistoryWindowChoices are the hours HistoryWindowHours accepts, ascending; never stored. */
   history_window_choices: number[];
   /**
@@ -1216,13 +1232,18 @@ export interface EffectiveSettings {
    * unattended run's permission ask at its deadline and BotAutoApprove an automatic
    * Bot turn's, both fail-closed by decision. DebugLogs raises the log level. All
    * four default off.
-   * SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, BackgroundJobs, ChatMessaging and ChatAwareness default
-   * off, matching kiro-cli. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
+   * SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled, BackgroundJobs, ChatMessaging and
+   * ChatAwareness default off, matching kiro-cli. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
+   * BackgroundJobsAutoMove defaults on, as kiro-cli's does. DefaultV2Enabled defaults off, which leaves Default v2 to
+   * Kiro's own rollout.
    */
   spec_planning_ask_first: boolean;
   steering_reminders_enabled: boolean;
   code_analysis_enabled: boolean;
+  code_review_enabled: boolean;
   background_jobs: boolean;
+  background_jobs_auto_move: boolean;
+  default_v2_enabled: boolean;
   workflows_enabled: boolean;
   chat_messaging_enabled: boolean;
   chat_awareness_enabled: boolean;
@@ -1417,6 +1438,17 @@ export interface Entry {
 export interface EntryAppendedPayload {
   workflow_id?: string;
   entry: Entry;
+}
+
+/**
+ * EntryCodeReviewNotice is KAS's notice that a chat's code review moved (finished, needs context, or can no longer be
+ * watched), filed once per notice row (CodeReviewNoticeID). Text is KAS's words to the model; the review itself is
+ * read through GET /api/code-reviews/{id}.
+ */
+export interface EntryCodeReviewNotice {
+  review_id: string;
+  severity?: string;
+  text: string;
 }
 
 /** EntryCompaction is the compaction payload. */
@@ -1761,6 +1793,7 @@ export interface EntryToolResult {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   offload?: ToolOffload;
+  mcp_app?: ToolMcpApp;
   /** Interaction is how the call's approval or question was answered. */
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
@@ -1783,6 +1816,11 @@ export interface EntryToolResult {
   output?: string;
   terminal_id?: string;
   workflow_id?: string;
+  /**
+   * AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
+   * own session is named by its job.
+   */
+  agent_subtask_id?: string;
   classifier_note?: string;
   /** DelegateStop is ToolCall's. */
   delegate_stop?: string;
@@ -1912,6 +1950,51 @@ export interface EntryTurnWake {
   loop?: string;
   steers?: WakeSteer[];
   max_iterations?: number;
+}
+
+/** EnvironmentCreateRequest is POST /api/environments; KAS validates every field. */
+export interface EnvironmentCreateRequest {
+  idle_timeout_minutes?: number;
+  extra_volume_size_gib?: number;
+  display_name: string;
+}
+
+/**
+ * EnvironmentNetwork is GET /api/environments/{id}/network: the sandbox's egress as KAS reads it. NetworkAccess is
+ * open_internet, common_dependencies or integrations_only, empty when the service named none.
+ */
+export interface EnvironmentNetwork {
+  network_access?: string;
+  vpc?: string;
+  custom_domains: string[];
+}
+
+/** EnvironmentSandbox is one persistent sandbox. Status is KAS's open set (RUNNING, STOPPED, PENDING, ...). */
+export interface EnvironmentSandbox {
+  id: string;
+  display_name: string;
+  status: string;
+  created_at: string;
+  lifecycle_type?: string;
+  idle_timeout_minutes?: number;
+}
+
+/** EnvironmentUpdateRequest is PATCH /api/environments/{id}; an absent field is unchanged. */
+export interface EnvironmentUpdateRequest {
+  display_name?: string;
+  idle_timeout_minutes?: number;
+}
+
+/**
+ * EnvironmentsView is GET /api/environments and the environments_changed payload: the signed-in account's persistent
+ * Kiro sandboxes as KAS last pushed them. Unavailable carries KAS's reason (loading, signedOut, turnedOff,
+ * notPermitted, unsupportedRegion) and message, and no sandboxes.
+ */
+export interface EnvironmentsView {
+  availability: string;
+  reason?: string;
+  message?: string;
+  sandboxes: EnvironmentSandbox[];
 }
 
 /** ErrorPayload is the payload for type="error"; Code lets clients react per-class. */
@@ -2163,6 +2246,22 @@ export interface GovernanceFeatures {
   autonomous_agents: boolean;
 }
 
+/**
+ * GovernanceGateway is the organization's AI gateway and whether kiro-cli holds a key for it. The key itself never
+ * leaves kiro-cli.
+ */
+export interface GovernanceGateway {
+  /** State is GatewayStateGrace (a key is optional until EnforcedDate) or GatewayStateEnforced. */
+  state: string;
+  url: string;
+  /** EnforcedDate is when a grace gateway becomes enforced, as kiro-cli sends it; empty when not announced. */
+  enforced_date?: string;
+  /** KeyUpdatedBy is "user" or "admin"; empty with KeyStored false. */
+  key_updated_by?: string;
+  key_updated_at?: string;
+  key_stored: boolean;
+}
+
 /** GovernanceLock is one setting an administrator pins. */
 export interface GovernanceLock {
   /** Source is LockSourceOrganization or LockSourceAdministrator. */
@@ -2211,6 +2310,8 @@ export interface GovernanceStatePayload {
   locks?: { [key: string]: GovernanceLock };
   /** MCPRegistry is present only while the organization restricts MCP to its registry. */
   mcp_registry?: GovernanceMCPRegistry;
+  /** Gateway is present only while the organization routes AI requests through its own gateway. */
+  gateway?: GovernanceGateway;
   /**
    * DisabledReason is KAS's token for why governance turned a feature off
    * (admin_disabled, api_failure, no_endpoint), worded by the client; empty on a
@@ -2478,10 +2579,12 @@ export interface KiroDoc {
   path: string;
   /**
    * Group is the parent label for a nested category: a spec's feature
-   * directory. Three files named requirements.md in a flat list identify
-   * nothing.
+   * directory, a skill's skills directory. Three files named requirements.md in a flat list
+   * identify nothing.
    */
   group?: string;
+  /** Scope is a skill row's source: home, workspace or repo, as KAS's skill scan orders them. */
+  scope?: string;
   description?: string;
   inclusion?: string;
   file_match?: string;
@@ -2765,17 +2868,29 @@ export interface MCPServerStatus {
   oauth_url?: string;
   /** Error is the server's failure, or why kiro-cli refused the last Sign in while it waits for one. */
   error?: string;
+  /** SkillsError is why a connected server's skill list could not be read. */
+  skills_error?: string;
   /** Tools is the connected server's tool names, for the per-tool deny editor's suggestions. */
   tools?: string[];
   prompts?: MCPPromptInfo[];
   resources?: MCPResourceInfo[];
   resource_templates?: MCPResourceTemplateInfo[];
+  skills?: MCPSkillInfo[];
+  /** SkippedSkills is the skills the server offered that kiro-cli does not load. */
+  skipped_skills?: MCPSkippedSkill[];
   /** IgnoredFields is the config keys kiro-cli reported it did not use for this server. */
   ignored_fields?: string[];
   /** Relayed stops a reload or second device offering the paste box for a spent code. */
   relayed?: boolean;
   /** Shadows keeps the client from putting this status on marotte's config row. */
   shadows?: boolean;
+  /**
+   * ClientSecretRequired is a failure the server's authorization server gave because it refused the OAuth client:
+   * a confidential client needs its client secret stored. The secret itself never crosses this wire.
+   */
+  client_secret_required?: boolean;
+  /** ClientSecretStored says kiro-cli used a stored client secret for this server's sign-in. */
+  client_secret_stored?: boolean;
 }
 
 /**
@@ -2787,6 +2902,27 @@ export interface MCPSignInClosedPayload {
   server: string;
   flow_id: string;
   success: boolean;
+}
+
+/**
+ * MCPSkillInfo is one skill a connected MCP server serves. Handle is the name the agent loads it by
+ * (mcp/<server>::<skill>).
+ */
+export interface MCPSkillInfo {
+  handle: string;
+  name: string;
+  description?: string;
+}
+
+/**
+ * MCPSkippedSkill is one served skill kiro-cli does not load. Reason is kiro-cli's open vocabulary (invalid,
+ * dynamic, handle-too-long, description-too-long, over-size-limit, server-name-unusable, over-server-limit), kept
+ * verbatim; Name or URI may be absent.
+ */
+export interface MCPSkippedSkill {
+  reason: string;
+  name?: string;
+  uri?: string;
 }
 
 /**
@@ -2803,6 +2939,8 @@ export interface MCPStatusResponse {
   /** Subject is the `mcp_status` digest stamp with the hub epoch, read with the rows. */
   subject?: SubjectStamp;
   servers: MCPServerStatus[];
+  /** ClientSecrets says this marotte holds a credential store, so kiro-cli can keep an OAuth client secret. */
+  client_secrets?: boolean;
 }
 
 /**
@@ -2886,6 +3024,15 @@ export interface ModelFallback {
   configured: string;
   vendor_default: string;
   read_only_reason: string;
+}
+
+/**
+ * ModelPicker is the account's synced model picker lists, which KAS holds and Kiro syncs across the account's clients:
+ * the model ids hidden from the model menu and the ids in the order the user set.
+ */
+export interface ModelPicker {
+  hidden: string[];
+  order: string[];
 }
 
 /** NoticeReport is a page's report to POST /api/events/notice about the notice ID. */
@@ -4718,6 +4865,8 @@ export interface SessionModel {
    */
   thinking_toggleable?: boolean;
   thinking_default_off?: boolean;
+  /** IsDefault marks Kiro's default model; KAS never marks an Auto default. */
+  is_default?: boolean;
 }
 
 /** SettingLock names the configuration layer whose lock fixes a kiro-cli setting, with its display name. */
@@ -5044,6 +5193,26 @@ export interface StepHealthRow {
   ask_id?: string;
 }
 
+/** SubagentLogPayload is the payload for type="subagent_log": the child session whose log moved. */
+export interface SubagentLogPayload {
+  session: string;
+}
+
+/** SubagentPromptRequest is POST /api/chats/{id}/subagents/{session}/prompt's body: the words that redirect the child. */
+export interface SubagentPromptRequest {
+  text: string;
+}
+
+/**
+ * SubagentTranscript is GET /api/chats/{id}/subagents/{session}: a sub-agent session's log under its chat, and its
+ * open turn's open entries.
+ */
+export interface SubagentTranscript {
+  session: string;
+  entries: Entry[];
+  open_entries: OpenEntry[];
+}
+
 /**
  * SubjectStamp names one digest subject at one version. Kind and Ref spell the
  * subject the way internal/subject does; Version is opaque decimal, compared by
@@ -5354,6 +5523,8 @@ export interface ToolCall {
   denial?: ToolDenial;
   /** Offload is set once KAS offloaded the full output to a file; one-way. */
   offload?: ToolOffload;
+  /** McpApp is the MCP App view KAS announced for this call (_meta.kiro.mcpApp); one-way. */
+  mcp_app?: ToolMcpApp;
   /** Interaction is how the call's approval or question was answered; one-way. */
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
@@ -5571,6 +5742,18 @@ export interface ToolLocation {
 }
 
 /**
+ * ToolMcpApp is an MCP tool's interactive view (the MCP Apps extension) as KAS announced it:
+ * the server and tool, the ui:// resource holding the view's HTML, and the CallToolResult the
+ * view is fed.
+ */
+export interface ToolMcpApp {
+  server: string;
+  tool: string;
+  resource_uri: string;
+  result?: unknown;
+}
+
+/**
  * ToolOffload is where KAS wrote a tool's full output when it was too large for the
  * model's context (`_meta.kiro.outputTransformation` "offloaded"); Output is then KAS's
  * preview. Path is absolute, under the session's tool-outputs directory.
@@ -5593,6 +5776,7 @@ export interface ToolProgressPayload {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   offload?: ToolOffload;
+  mcp_app?: ToolMcpApp;
   job?: BackgroundJob;
   turn: string;
   tool_call_id: string;

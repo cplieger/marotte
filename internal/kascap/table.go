@@ -33,6 +33,10 @@ const infraSafetyEnforce = "enforce"
 // (resolverObject).
 func hooksValue() map[string]any { return map[string]any{"enabled": true, "v2": true} }
 
+// mcpAppMimeType is the MCP Apps extension's HTML view type; KAS's rendersMcpApps attaches
+// _meta.kiro.mcpApp only for a client whose mimeTypes holds it.
+const mcpAppMimeType = "text/html;profile=mcp-app"
+
 // specPlanValue builds settings.specPlan: off sends {"enabled": false}; on adds
 // KAS's workflow and the inverted clarification flag.
 func specPlanValue(s *SessionSpawn) map[string]any {
@@ -68,6 +72,17 @@ func workflowsValue(s *SessionSpawn) map[string]any {
 	v := enabledIf(s.Workflows)
 	if s.Workflows && s.WorkflowCreatorEffort != "" {
 		v["creatorEffort"] = s.WorkflowCreatorEffort
+	}
+	return v
+}
+
+// backgroundJobsValue builds settings.universalBackgroundTool. With jobs on, autoMoveToBackground is stated true
+// included: KAS persists it per session and takes stated over persisted on load, so a withheld true would leave a
+// chat once loaded with false stuck on false.
+func backgroundJobsValue(s *SessionSpawn) map[string]any {
+	v := enabledIf(s.BackgroundJobs)
+	if s.BackgroundJobs {
+		v["autoMoveToBackground"] = s.BackgroundJobsAutoMove
 	}
 	return v
 }
@@ -271,10 +286,19 @@ var table = []decl{
 		send:     false,
 	},
 	{
-		key:      "vibeToDefaultV2Routing",
-		door:     doorSession,
-		resolver: resolverSetting,
-		send:     false,
+		key:         "codeReview",
+		door:        doorSession,
+		resolver:    resolverSetting,
+		sessionGate: func(s *SessionSpawn) (any, bool) { return enabledIf(s.CodeReview), true },
+		send:        true,
+		bothDoors:   true,
+	},
+	{
+		key:         "vibeToDefaultV2Routing",
+		door:        doorSession,
+		resolver:    resolverSetting,
+		sessionGate: func(s *SessionSpawn) (any, bool) { return enabledIf(true), s.DefaultV2 },
+		send:        true,
 	},
 	{
 		key:      "workflows",
@@ -321,7 +345,7 @@ var table = []decl{
 		key:         "universalBackgroundTool",
 		door:        doorSession,
 		resolver:    resolverSetting,
-		sessionGate: func(s *SessionSpawn) (any, bool) { return enabledIf(s.BackgroundJobs), true },
+		sessionGate: func(s *SessionSpawn) (any, bool) { return backgroundJobsValue(s), true },
 		send:        true,
 	},
 	{
@@ -521,12 +545,6 @@ var table = []decl{
 		send:     false,
 	},
 	{
-		key:      "memoryEnable",
-		door:     doorConnection,
-		resolver: resolverSetting,
-		send:     false,
-	},
-	{
 		key:      "streamingShellContent",
 		door:     doorConnection,
 		resolver: resolverCapability,
@@ -561,19 +579,30 @@ var table = []decl{
 		key:      "mcpApps",
 		door:     doorConnection,
 		resolver: resolverObject,
-		send:     false,
+		value:    map[string]any{"mimeTypes": []string{mcpAppMimeType}},
+		send:     true,
+	},
+	{
+		key:      "environmentChanges",
+		door:     doorConnection,
+		resolver: resolverCapability,
+		value:    true,
+		send:     true,
 	},
 	{
 		key:      "subagentSessions",
 		door:     doorConnection,
 		resolver: resolverCapability,
-		send:     false,
+		value:    true,
+		send:     true,
 	},
 	{
-		key:      "codeReview",
-		door:     doorConnection,
-		resolver: resolverSetting,
-		send:     false,
+		key:        "codeReview",
+		door:       doorConnection,
+		resolver:   resolverSetting,
+		engineGate: func(s *EngineSpawn) (any, bool) { return enabledIf(s.CodeReview), true },
+		send:       true,
+		bothDoors:  true,
 	},
 	{
 		key:      "sharedModelPicker",

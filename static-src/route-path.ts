@@ -7,7 +7,7 @@ export type SettingsTab = "general" | "tools" | "permissions" | "instructions";
 
 // The git view's three sub-tabs. "changes" is the canonical default (its URL omits the segment:
 // /git, not /git/changes), mirroring how SettingsTab's "general" maps to /settings.
-export type GitTab = "changes" | "prs" | "sources";
+export type GitTab = "changes" | "prs" | "reviews" | "sources";
 
 // The configuration browser's sub-tabs. "steering" is the canonical default and its URL omits the
 // segment (/docs, not /docs/steering), mirroring SettingsTab's "general" and GitTab's "changes".
@@ -267,6 +267,7 @@ function parseDocsTab(seg: string | undefined): DocsTab {
 function parseGitTab(seg: string | undefined): GitTab {
   switch (seg) {
     case "prs":
+    case "reviews":
     case "sources":
       return seg;
     default:

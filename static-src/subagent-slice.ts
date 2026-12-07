@@ -17,7 +17,8 @@ export interface SubagentSlice {
    *  wall clock, so the page's header is built from it and from nothing else. */
   readonly invocation: ToolCall | undefined;
   /** The TURN holding this delegate's lane, or undefined when neither lane nor invocation is
-   *  resident. A delegate never spans turns (a model switch appends `model_switched`). */
+   *  resident. A delegate in the chat's own log never spans turns (a model switch appends
+   *  `model_switched`); a session-backed one keeps its turns in its own log (`subagent-log.ts`). */
   readonly turn: Turn | undefined;
   /** The lane's SEALED entries in `seq` order, for the page's empty note and `subagent-tail.ts`;
    *  a renderer takes `turn` and addresses the lane itself. */

@@ -179,6 +179,8 @@ const (
 	EventKnowledgeIndexing EventType = "knowledge_indexing"
 	// EventCodeIndexStatus is one workspace root's code-index status (GET /api/code-index's row).
 	EventCodeIndexStatus EventType = "code_index_status"
+	// EventSubagentLog says a sub-agent session's log under the chat moved (SubagentLogPayload); its page refetches.
+	EventSubagentLog EventType = "subagent_log"
 	// EventJobUpdate is one background job's state change (GET /api/jobs's row), chat-scoped: the row's chat is the
 	// event's ChatID.
 	EventJobUpdate EventType = "job_update"
@@ -186,6 +188,11 @@ const (
 	EventRecipesChanged EventType = "recipes_changed"
 	// EventPowersChanged is an empty refetch signal for GET /api/powers.
 	EventPowersChanged EventType = "powers_changed"
+	// EventCodeReviewChanged is one review's status move (CodeReviewChangedPayload), workspace-wide so the reviews
+	// list and the chat's review card refetch.
+	EventCodeReviewChanged EventType = "code_review_changed"
+	// EventEnvironmentsChanged carries the whole EnvironmentsView on each _kiro/environment/changed.
+	EventEnvironmentsChanged EventType = "environments_changed"
 	// EventMemoriesChanged, EventMemorySyncChanged and EventKnowledgeChanged are empty refetch signals for
 	// GET /api/memory, GET /api/memory/sync and GET /api/knowledge.
 	EventMemoriesChanged   EventType = "memories_changed"

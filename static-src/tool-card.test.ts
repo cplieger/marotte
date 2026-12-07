@@ -594,6 +594,35 @@ describe("a Memory call saved before the server named it", () => {
   });
 });
 
+describe("a code_review call", () => {
+  const call = (toolName: string): ToolCall =>
+    ({
+      id: "t-cr",
+      title: "Code Review",
+      kind: "other",
+      status: "pending",
+      tool_name: toolName,
+      input: {
+        command: "submit",
+        codeReview: { command: "submit", summaryMarkdown: "3 files, 40 lines" },
+      },
+      ts: 1,
+    }) as ToolCall;
+
+  it("draws the review card under its header, with the change set awaiting the approval", () => {
+    const card = buildToolCard(toolCardOptsFor(call("code_review"), false));
+    const review = card.querySelector(":scope > .tool-summary + .code-review");
+    expect(review?.textContent).toContain("Not sent yet");
+    expect(review?.textContent).toContain("3 files, 40 lines");
+  });
+
+  it("is a generic card for any other tool carrying the same input", () => {
+    expect(
+      buildToolCard(toolCardOptsFor(call(""), false)).querySelector(".code-review"),
+    ).toBeNull();
+  });
+});
+
 describe("disclose_context and policy denials", () => {
   // The card names the DOCUMENT rather than the tool that fetched it.
   it("names the skill a disclose_context call loaded", async () => {
@@ -2403,5 +2432,32 @@ describe("a background job's card", () => {
       toolCardOptsFor({ ...makeToolCall({ id: "j", status: "completed" }), job: { id: "7" } }, true)
         .status,
     ).toBe("in_progress");
+  });
+});
+
+describe("an MCP App view in the tool card", () => {
+  const app = { server: "charts", tool: "plot", resource_uri: "ui://charts/plot" };
+
+  it("a settled chat call mounts one frame after the header, however often it is synced", async () => {
+    const { buildToolCard } = await import("./tool-card.js");
+    const { mcpAppViewFor, syncMcpApp } = await import("./mcp-app-host.js");
+    const card = buildToolCard({ id: "tc-9", title: "plot", kind: "other", status: "completed", live: false, chatID: "c1", mcpApp: app });
+    document.body.appendChild(card);
+    expect(card.querySelectorAll("iframe.tool-mcp-app")).toHaveLength(1);
+    syncMcpApp(card, mcpAppViewFor("tc-9", "completed", app, {}, "c1"));
+
+    const frames = card.querySelectorAll("iframe.tool-mcp-app");
+    expect(frames).toHaveLength(1);
+    expect(frames[0]?.previousElementSibling?.classList.contains("tool-summary")).toBe(true);
+    expect(frames[0]?.getAttribute("src")).toBe("/api/chats/c1/tools/tc-9/app");
+    card.remove();
+  });
+
+  it("a running call, a failed one or a step's card with no chat draws no frame", async () => {
+    const { buildToolCard } = await import("./tool-card.js");
+    for (const over of [{ status: "in_progress" as const, chatID: "c1" }, { status: "failed" as const, chatID: "c1" }, { status: "completed" as const }]) {
+      const card = buildToolCard({ id: "tc-9", title: "plot", kind: "other", live: false, mcpApp: app, ...over });
+      expect(card.querySelector("iframe")).toBeNull();
+    }
   });
 });

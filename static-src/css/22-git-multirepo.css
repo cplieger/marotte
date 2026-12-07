@@ -1144,3 +1144,22 @@ a.git-pr-row-title:hover {
   background: var(--c-green);
   flex-shrink: 0;
 }
+
+/* Remote environments: the forge section's rows, plus the inline create and rename forms. */
+.environments-mount {
+  margin-block-start: var(--sp-4);
+}
+
+.environment-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  margin-block-start: var(--sp-2);
+}
+
+.environment-network {
+  margin-block-start: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--c-text-secondary);
+}

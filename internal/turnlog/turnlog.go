@@ -603,6 +603,13 @@ func (t *Turn) JobEnded(ctx context.Context, e *marotte.EntryJobEnded) ([]Sealed
 	return t.interject(ctx, marotte.EntryKindJobEnded, marotte.JobEndedID(e.JobID), *e)
 }
 
+// CodeReviewNotice appends a code review notice as an interjection, sealing no lane.
+func (t *Turn) CodeReviewNotice(ctx context.Context, id string, n *marotte.EntryCodeReviewNotice) ([]Sealed, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.interject(ctx, marotte.EntryKindCodeReviewNotice, id, *n)
+}
+
 // Steer appends a steer in any state as an interjection: it seals no lane, whatever is streaming.
 func (t *Turn) Steer(ctx context.Context, steerID string, steer *marotte.EntrySteer) ([]Sealed, error) {
 	t.mu.Lock()

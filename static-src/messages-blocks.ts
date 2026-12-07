@@ -2012,7 +2012,8 @@ function placeEntry(st: TurnRender, e: Entry, live: boolean, idx: GroupIndex): v
     case "profile_switched":
     case "turn_revert":
     case "context_reset":
-    case "job_ended": {
+    case "job_ended":
+    case "code_review_notice": {
       const row = cbs.makeEvent(u);
       stampEntry(st, row, seq);
       appendEntry(st, container, row);
@@ -2646,7 +2647,7 @@ function paintSubagent(
   sa.setName(subagentLabel(tc));
   sa.setDetail(delegateDetail(tc));
   sa.setIcon(iconForSubagent(subagentName(tc)));
-  sa.setStatus(delegateStatusFor(tc.status, live));
+  sa.setStatus(delegateStatusFor(tc, live, st.chatID));
   sa.setStop(delegateStopWord(tc.delegate_stop));
   sa.setSummary(subagentSummary(st, subtask, tc));
 }
@@ -2683,7 +2684,7 @@ function bindSubagent(
   // `busy_chats` frame.
   const seated = get(st.chatID);
   const seatedLive = seated === undefined || turnLive(seated);
-  let effective = delegateStatusFor(tc.status, seatedLive);
+  let effective = delegateStatusFor(tc, seatedLive, st.chatID);
   paintSubagent(st, subtask, sa, tc, seatedLive);
   // The tail lives only while the delegate works, keyed on the effective status.
   stopTail =
@@ -2698,7 +2699,7 @@ function bindSubagent(
     // Read first: this settles the card in the same pass as the `busy_chats` reconcile that clears the chat's latch.
     const live = chatTurnLive(st.chatID);
     const next = sig.value;
-    const nextEffective = delegateStatusFor(next.status, live);
+    const nextEffective = delegateStatusFor(next, live, st.chatID);
     if (next === last && nextEffective === effective) {
       return;
     }

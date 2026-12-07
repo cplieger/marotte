@@ -74,6 +74,9 @@ func guardRunWork(ctx context.Context, lane marotte.SessionID, method string, pa
 	if a, _ := ctx.Value(admissionKey{}).(runAdmission); a.admitted() {
 		return nil
 	}
+	if target, ok := paramsSessionID(params); ok && method == marotte.MethodPrompt && redirectsSubagent(ctx, target) {
+		return nil
+	}
 	slog.Error("run work was sent without an admission; refused unwritten", "method", method, "lane", lane)
 	return errRunWorkUnadmitted
 }

@@ -45,6 +45,41 @@ RUN set -e; \
     printf '{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[{"bom-ref":"ripgrep@%s","type":"application","name":"ripgrep","version":"%s","purl":"pkg:cargo/ripgrep@%s?download_url=%s&checksum=sha256:%s"}]}\n' \
       "$RIPGREP_VERSION" "$RIPGREP_VERSION" "$RIPGREP_VERSION" "$url" "$rg_sha" > /out/usr/share/sbom/ripgrep.cdx.json
 
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS ssm
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# hadolint ignore=DL3008
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl && rm -rf /var/lib/apt/lists/*
+
+# AWS's Session Manager plugin is the Shell panel's child for a sandbox shell (internal/agent/shell_remote.go). The
+# .deb is unpacked rather than installed: its maintainer scripts only register a service this image never runs.
+# renovate: datasource=github-releases depName=aws/session-manager-plugin
+ARG SSM_PLUGIN_VERSION=1.2.896.0
+# repin: dep=aws/session-manager-plugin url=https://s3.amazonaws.com/session-manager-downloads/plugin/{version}/ubuntu_64bit/session-manager-plugin.deb
+ARG SSM_PLUGIN_AMD64_SHA256=53f51fcc67314a4bf85888a38a3967cd41f8d0f28a60a9469a63acf935ba713e
+# repin: dep=aws/session-manager-plugin url=https://s3.amazonaws.com/session-manager-downloads/plugin/{version}/ubuntu_arm64/session-manager-plugin.deb
+ARG SSM_PLUGIN_ARM64_SHA256=914eeca87b18b55356c58be197080f73742b3ca60d3823f0a45670dc9056aa9c
+RUN set -e; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) ssm_dir=ubuntu_64bit; ssm_sha="$SSM_PLUGIN_AMD64_SHA256" ;; \
+      arm64) ssm_dir=ubuntu_arm64; ssm_sha="$SSM_PLUGIN_ARM64_SHA256" ;; \
+      *) echo "ERROR ssm-plugin-arch: no Session Manager plugin build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    url="https://s3.amazonaws.com/session-manager-downloads/plugin/${SSM_PLUGIN_VERSION}/${ssm_dir}/session-manager-plugin.deb"; \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 -fsSL \
+      -o /tmp/ssm.deb "$url"; \
+    printf '%s  /tmp/ssm.deb\n' "$ssm_sha" | sha256sum -c -; \
+    dpkg-deb -x /tmp/ssm.deb /tmp/ssm; \
+    src=/tmp/ssm/usr/local/sessionmanagerplugin; \
+    mkdir -p /out/usr/bin /out/usr/share/licenses/session-manager-plugin /out/usr/share/sbom; \
+    install -m 755 "$src/bin/session-manager-plugin" /out/usr/bin/session-manager-plugin; \
+    /out/usr/bin/session-manager-plugin --version; \
+    cp "$src/LICENSE" "$src/NOTICE" "$src/THIRD-PARTY" /out/usr/share/licenses/session-manager-plugin/; \
+    printf '{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[{"bom-ref":"session-manager-plugin@%s","type":"application","name":"session-manager-plugin","version":"%s","licenses":[{"license":{"id":"Apache-2.0"}}],"purl":"pkg:generic/session-manager-plugin@%s?download_url=%s&checksum=sha256:%s"}]}\n' \
+      "$SSM_PLUGIN_VERSION" "$SSM_PLUGIN_VERSION" "$SSM_PLUGIN_VERSION" "$url" "$ssm_sha" > /out/usr/share/sbom/session-manager-plugin.cdx.json
+
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS builder
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -323,6 +358,7 @@ RUN sed -i 's|^root:x:0:0:root:/root:|root:x:0:0:root:/config/home:|' /etc/passw
 COPY --from=builder /app /app
 COPY --from=builder /out/usr/share/licenses /usr/share/licenses
 COPY --from=ripgrep /out/ /
+COPY --from=ssm /out/ /
 
 # kiro-cli's TUI in the Shell panel reports a copy only when a clipboard tool succeeds; this
 # one writes it to the terminal as OSC 52, which the browser puts on its clipboard.
