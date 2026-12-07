@@ -326,19 +326,15 @@
      * attribute yet. Gated on .streaming, so a stale attribute costs nothing. */
     &.streaming:empty::after,
     &.streaming [data-vk-caret]::after {
-      /* Sized to the text's cap band, cap line to baseline, so it reads as level with the
-       * glyphs in any font: an empty inline-block's baseline is its bottom edge. A box of
-       * the font's ascender-to-descender area hangs below text with no descenders.
-       * 0.62em is web-terminal-glyphs' cell advance (cell.json companion 1240/2000 em):
-       * one terminal cell, not a `▌` glyph whose advance came from whatever face
-       * `system-ui` resolved to. */
+      /* A terminal bar cursor. An empty inline box paints its border over its font's
+       * content area, ascender to descender, so the bar spans that band in whatever
+       * text it follows and adds no height to the line box. A border rather than a
+       * background: forced colors repaint a border in the text's own system colour but
+       * a background as Canvas. Blink floors a border width to whole device pixels
+       * (ConvertBorderWidth, style_builder_converter.cc), so the bar stays crisp. */
       content: "";
-      display: inline-block;
-      inline-size: 0.62em;
-      block-size: 1cap;
-      vertical-align: baseline;
       margin-inline-start: 0.125rem;
-      background: var(--c-accent);
+      border-inline-start: 2px solid var(--c-accent);
       animation: vk-stream-caret 1.1s steps(2, jump-none) infinite;
     }
 
