@@ -27,7 +27,9 @@ integrity=$(awk -v want="\"resolved\": \"$url\"" '
 want=$(printf '%s' "$integrity" | base64 -d | od -An -v -tx1 | tr -d ' \n')
 
 tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT INT TERM HUP
+trap 'rm -f "$tmp"' EXIT
+# A trapped signal resumes the script (POSIX trap), and dash skips EXIT on an untrapped one.
+trap 'exit 1' INT TERM HUP
 curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 \
   --retry 3 --retry-delay 5 --retry-all-errors -fsSL -o "$tmp" "$url"
 printf '%s  %s\n' "$want" "$tmp" | sha512sum -c - >/dev/null || {

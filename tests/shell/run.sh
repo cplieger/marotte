@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs every entrypoint.sh unit test here, each as its own process, all even after a failure. The
-# filename is the contract: cplieger/ci's shell-ci.yaml runs it via `bash` when it exists. The
-# REFUSALS no healthy image takes are asserted on disk and by warning line, never by exit status.
+# Runs every unit test here for entrypoint.sh and the image build's scripts, each as its own
+# process, all even after a failure. The filename is the contract: cplieger/ci's shell-ci.yaml runs
+# it via `bash` when it exists. The entrypoint REFUSALS no healthy image takes are asserted on disk
+# and by warning line, never by exit status.
 set -u
 
 cd -- "$(dirname -- "$0")" || exit 1
@@ -25,7 +26,7 @@ for t in ./*_test.sh; do
 done
 
 if [ "$failed" -ne 0 ]; then
-  printf 'FAILED: %d of %d entrypoint test files failed\n' "$failed" "$ran" >&2
+  printf 'FAILED: %d of %d test files failed\n' "$failed" "$ran" >&2
   exit 1
 fi
-printf 'all %d entrypoint test files passed\n' "$ran"
+printf 'all %d test files passed\n' "$ran"

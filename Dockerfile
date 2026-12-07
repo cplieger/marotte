@@ -54,11 +54,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl && rm -rf /var/lib/apt/lists/*
 COPY --from=ripgrep /out/usr/bin/rg /usr/bin/rg
 
+# The digests come from go.dev's release index, so Renovate's custom datasources
+# rewrite the version and both shas as one group.
 # renovate: datasource=golang-version depName=golang
 ARG GO_VERSION=1.27.4
+# renovate: datasource=custom.golang-amd64 depName=golang-amd64
+ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  # go1.27.4
+# renovate: datasource=custom.golang-arm64 depName=golang-arm64
+ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92  # go1.27.4
 RUN ARCH=$(dpkg --print-architecture) && \
+    case "$ARCH" in \
+      amd64) GO_SHA256="$GO_SHA256_AMD64" ;; \
+      arm64) GO_SHA256="$GO_SHA256_ARM64" ;; \
+      *) echo "ERROR unsupported-arch: no Go digest pinned for $ARCH" >&2; exit 1 ;; \
+    esac && \
     curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
       -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" && \
+    printf '%s  /tmp/go.tar.gz\n' "$GO_SHA256" | sha256sum -c - && \
     tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
 ENV PATH="/usr/local/go/bin:${PATH}"
 
@@ -66,11 +78,21 @@ ENV PATH="/usr/local/go/bin:${PATH}"
 # @typescript/typescript-linux-<arch>; only that tarball is fetched.
 # renovate: datasource=npm depName=typescript
 ARG TS_VERSION=7.0.2
-# dpkg says amd64/arm64, the npm package says x64/arm64; a hardcoded x64
+# scripts/repin-sha.sh recomputes each sha from the marker above it on a bump.
+# repin: dep=typescript url=https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-{version}.tgz
+ARG TS_SHA256_X64=7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3
+# repin: dep=typescript url=https://registry.npmjs.org/@typescript/typescript-linux-arm64/-/typescript-linux-arm64-{version}.tgz
+ARG TS_SHA256_ARM64=c83d931ac9dd7549cde6e71246aa9d6a9812843023df3e277fe3b5dcf41dd0ea
+# dpkg says amd64/arm64, the npm package says x64/arm64; defaulting to x64
 # fails the native arm64 build with "Exec format error".
-RUN TS_ARCH=$([ "$(dpkg --print-architecture)" = "arm64" ] && echo "arm64" || echo "x64") && \
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) TS_ARCH=x64; TS_SHA256="$TS_SHA256_X64" ;; \
+      arm64) TS_ARCH=arm64; TS_SHA256="$TS_SHA256_ARM64" ;; \
+      *) echo "ERROR unsupported-arch: no tsc digest pinned for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac && \
     curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL -o /tmp/tsc.tgz \
       "https://registry.npmjs.org/@typescript/typescript-linux-${TS_ARCH}/-/typescript-linux-${TS_ARCH}-${TS_VERSION}.tgz" && \
+    printf '%s  /tmp/tsc.tgz\n' "$TS_SHA256" | sha256sum -c - && \
     tar -xzf /tmp/tsc.tgz -C /tmp && rm /tmp/tsc.tgz
 
 WORKDIR /build

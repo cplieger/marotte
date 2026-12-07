@@ -42,7 +42,9 @@ arg() {
 version=$(arg RIPGREP_VERSION)
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+trap 'rm -rf "$work"' EXIT
+# A trapped signal resumes the script (POSIX trap), and dash skips EXIT on an untrapped one.
+trap 'exit 1' INT TERM HUP
 stage="$work/out"
 mkdir -p "$stage"
 
