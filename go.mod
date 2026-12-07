@@ -18,9 +18,9 @@ require (
 
 require (
 	github.com/coder/websocket v1.8.16
-	github.com/cplieger/forgeapi/v3 v3.0.0-dev.13
+	github.com/cplieger/forgeapi/v3 v3.0.0-dev.14
 	github.com/cplieger/go/envx/v2 v2.0.0-dev.3
-	github.com/cplieger/go/filesafe v1.2.0
+	github.com/cplieger/go/filesafe v1.3.0-dev.1
 	github.com/cplieger/go/health/v2 v2.0.0
 	github.com/cplieger/go/httpserver v1.5.0
 	github.com/cplieger/go/keyenc v1.3.0
@@ -35,7 +35,7 @@ require (
 	github.com/cplieger/go/wiregen/v2 v2.4.0-dev.6
 	github.com/cplieger/go/yamlenv v1.1.0
 	github.com/cplieger/toolbelt/v3 v3.16.0-dev.7
-	github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.20
+	github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.21
 	github.com/creack/pty v1.1.24
 	github.com/evanw/esbuild v0.28.2
 	github.com/fsnotify/fsnotify v1.10.1
