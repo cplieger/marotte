@@ -17,7 +17,8 @@ const (
 	PresenceAbsent RunPresence = iota
 	// presenceReal is a location holding a run that is no removed execution.
 	presenceReal
-	// presenceUnknown is a location holding something that cannot be read as a run, with no removal explaining it.
+	// presenceUnknown is a non-directory or an entry that cannot be read at the id, or run locations that cannot be
+	// listed.
 	presenceUnknown
 	// PresenceRemoved is marotte's removal of the run, with whatever a location holds being that execution written back.
 	PresenceRemoved
