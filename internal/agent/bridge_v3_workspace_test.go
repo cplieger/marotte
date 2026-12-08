@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // KAS 3.9.0's pull params, as its resolvers send them.
@@ -110,7 +111,7 @@ func assertPaths(t *testing.T, got, want []string) {
 
 // TestKiroWorkspaceOpenFiles_EditorAndSpecTabs pins the tab store's order, workspace-relative spellings, a spec
 // tab's documents as the spec page lists them (an in-tree link to a regular file kept, an escaping link, a
-// non-.md file and a name that is not valid UTF-8 absent) in its order, and one entry per path.
+// file without the markdown suffix and a name that is not valid UTF-8 absent) in its order, and one entry per path.
 func TestKiroWorkspaceOpenFiles_EditorAndSpecTabs(t *testing.T) {
 	t.Parallel()
 	ws := t.TempDir()
@@ -148,8 +149,9 @@ func TestKiroWorkspaceOpenFiles_NestedSpecsAbsent(t *testing.T) {
 	writeWorkspaceFile(t, filepath.Join(ws, "repo", ".kiro", "specs", "foo", "requirements.md"))
 	writeWorkspaceFile(t, filepath.Join(ws, ".kiro", "specs", "foo", "requirements.md"))
 	writeWorkspaceFile(t, filepath.Join(ws, "repo", "main.go"))
-	// A file named `foo\bar.md`: KAS's pattern reads the backslash as a separator and names spec foo.
-	backslashed := filepath.Join(ws, ".kiro", "specs", `foo\bar.md`)
+	// A file whose name is foo, a backslash, then a markdown name: KAS's pattern reads the backslash as a
+	// separator and names spec foo.
+	backslashed := filepath.Join(ws, ".kiro", "specs", "foo\\bar.md")
 	writeWorkspaceFile(t, backslashed)
 
 	st := newWorkspaceTabStore(t)
@@ -286,7 +288,7 @@ func TestKiroWorkspaceOpenFiles_SkipsKiroHome(t *testing.T) {
 			symlinkWorkspace(t, filepath.Join(ws, "plain.json"), filepath.Join(ws, "home", ".kiro", "link.json"))
 			symlinkWorkspace(t, filepath.Join(ws, "home", ".kiro"), filepath.Join(ws, "kirolink"))
 			symlinkWorkspace(t, filepath.Join(ws, "home"), filepath.Join(ws, "homelink"))
-			t.Setenv("HOME", tc.home(ws))
+			testhome.SetVar(t, "HOME", tc.home(ws))
 
 			st := newWorkspaceTabStore(t)
 			for _, ref := range tc.tabs(ws) {
