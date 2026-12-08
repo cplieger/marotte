@@ -390,7 +390,7 @@ func TestHandleSessionInfoUpdate_APluginHandlerNamesItsPluginAndTrigger(t *testi
 		hookID, plugin, trigger, title string
 	}{
 		"plugin_handler":   {"lint#PreToolUse-2", "lint", "PreToolUse", "Hook fired: lint plugin, PreToolUse handler 2"},
-		"hash_in_name":     {"my#plug#Stop-0", "my#plug", "Stop", "Hook fired: my#plug plugin, Stop handler 0"},
+		"hash_in_name":     {"my#plug#Stop-1", "my#plug", "Stop", "Hook fired: my#plug plugin, Stop handler 1"},
 		"session_start":    {"p#SessionStart-1", "p", "SessionStart", "Hook fired: p plugin, SessionStart handler 1"},
 		"prompt_submit":    {"p#UserPromptSubmit-3", "p", "UserPromptSubmit", "Hook fired: p plugin, UserPromptSubmit handler 3"},
 		"post_tool":        {"p#PostToolUse-4", "p", "PostToolUse", "Hook fired: p plugin, PostToolUse handler 4"},
@@ -421,12 +421,4 @@ func TestHandleSessionInfoUpdate_APluginHandlerNamesItsPluginAndTrigger(t *testi
 			}
 		})
 	}
-	t.Run("list_trigger_wins", func(t *testing.T) {
-		frame := hookUpdateFrame(t, "guard", hookStatusCompleted)
-		hookBlock(frame)["hookId"] = "p#PreToolUse-1"
-		_, entries := hookEntriesCase(t, map[string]string{"p#PreToolUse-1": "PostToolUse"}, frame, FrameAttribution{})
-		if calls := toolCallsOf(t, entries); len(calls) != 1 || calls[0].HookTrigger != "PostToolUse" || calls[0].HookPlugin != "p" {
-			t.Errorf("calls = %+v, want the listed PostToolUse trigger on plugin p's card", calls)
-		}
-	})
 }

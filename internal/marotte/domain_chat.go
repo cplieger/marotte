@@ -112,8 +112,8 @@ type ToolCall struct {
 	// DelegateStop is a sub-agent invocation's raw stop when its delegate did not end its turn
 	// cleanly; DelegateStatus has already graded Status from it. A plain string: KAS's set is open.
 	DelegateStop string `json:"delegate_stop,omitempty"`
-	// HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty when
-	// the hook list did not name it.
+	// HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty only when
+	// neither the hook list nor an Agent Plugin handler id names it.
 	HookTrigger string `json:"hook_trigger,omitempty"`
 	// HookPlugin names the Agent Plugin whose hooks.json handler a hook card ran, empty for any other hook.
 	HookPlugin string `json:"hook_plugin,omitempty"`

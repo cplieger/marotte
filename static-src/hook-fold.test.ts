@@ -419,6 +419,24 @@ describe("a hook that does something keeps its row", () => {
     ]);
   });
 
+  it("folds a quiet plugin Stop handler past the prose into the card before it, naming its trigger", async () => {
+    const r = render((t) => [
+      call(t, 1, { id: "cmd-a", title: "go test" }),
+      entry(t, 2, "text", { text: "done" }, `${t}-say#2`),
+      call(t, 3, {
+        id: "hook-op-3",
+        title: "Hook fired: lint plugin, Stop handler 1",
+        kind: "hook",
+        hook_trigger: "Stop",
+        hook_plugin: "lint",
+      }),
+    ]);
+    expect(shownHookRows(r.body)).toHaveLength(0);
+    expect(hooksButton(r.body).getAttribute("aria-label")).toBe("1 hook ran");
+    await userEvent.click(hooksButton(r.body));
+    await expect.poll(() => popoverTriggers()).toEqual(["at turn end (agent stops)"]);
+  });
+
   it("keeps a quiet tool-trigger hook past the prose as a row: it gates no card there", () => {
     const r = render((t) => [
       call(t, 1, { id: "cmd-a" }),
@@ -542,16 +560,16 @@ describe("the hooks badge opens a popover of the folded hooks", () => {
       });
     const r = render((t) => [
       call(t, 1, { id: "cmd-a", title: "go vet" }),
-      plugin(t, 2, 0),
-      plugin(t, 3, 1),
-      plugin(t, 4, 0),
+      plugin(t, 2, 1),
+      plugin(t, 3, 2),
+      plugin(t, 4, 1),
     ]);
     await userEvent.click(hooksButton(r.body));
     await expect
       .poll(() => popoverEntries())
       .toEqual([
-        ["2×", "lint plugin, PreToolUse handler 0"],
-        ["1×", "lint plugin, PreToolUse handler 1"],
+        ["2×", "lint plugin, PreToolUse handler 1"],
+        ["1×", "lint plugin, PreToolUse handler 2"],
       ]);
     expect(popoverTriggers()).toEqual(["before a tool runs", "before a tool runs"]);
     const sources = [...(popoverPanel()?.querySelectorAll(".tool-hook-source") ?? [])].map(

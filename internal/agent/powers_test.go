@@ -798,8 +798,8 @@ func TestHandlePowersList_ALoadErrorCarriesKASReasonsEachOnItsOwnLine(t *testing
 	if got := body.LoadErrors[0].Reasons; !slices.Equal(got, []string{"hooks are blocked by policy", "see the trust settings"}) {
 		t.Errorf("plug reasons = %q, want KAS's reasons over its joined message, each one line, blanks dropped", got)
 	}
-	if got := body.LoadErrors[1].Reasons; len(got) != maxPowerReasons || got[0] != "reason 0" {
-		t.Errorf("many reasons = %q, want the first %d", got, maxPowerReasons)
+	if got := body.LoadErrors[1].Reasons; len(got) != maxPowerReasons+1 || got[0] != "reason 0" || got[maxPowerReasons] != "and 3 more" {
+		t.Errorf("many reasons = %q, want the first %d and an \"and 3 more\" line", got, maxPowerReasons)
 	}
 	if got := body.LoadErrors[2].Reasons; len(got) != 1 || len(got[0]) > 520 {
 		t.Errorf("long reason = %d bytes, want one reason cut near 512", len(got[0]))
@@ -826,6 +826,9 @@ func TestHandlePowersList_IssuesAreCapped(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(body.Powers) != 1 || len(body.Powers[0].Issues) != maxPowerIssues {
-		t.Errorf("rows = %+v, want one row listing the first %d issues", body.Powers, maxPowerIssues)
+		t.Fatalf("rows = %+v, want one row listing the first %d issues", body.Powers, maxPowerIssues)
+	}
+	if got := body.Powers[0].IssueCount; got != len(issues) {
+		t.Errorf("issue_count = %d, want all %d issues counted", got, len(issues))
 	}
 }

@@ -117,6 +117,7 @@ function pr(name: string, over: Partial<PowerRow> = {}): PowerRow {
     origin: "",
     mcpServers: [],
     issues: [],
+    issueCount: 0,
     installed: false,
     inCatalog: true,
     ...over,
@@ -347,6 +348,28 @@ describe("the list", () => {
     expect(lines()).toEqual(["gamma description", "MCP server srv: timed out"]);
     expect(panel.querySelector('[data-power="gamma"] .docs-badge-warn')?.textContent).toBe(
       "1 issue",
+    );
+  });
+
+  it("counts every issue in the badge and says how many the list leaves out", async () => {
+    listReply = ok({
+      catalog: "ready",
+      installed: "ready",
+      powers: [
+        row("gamma", {
+          installed: true,
+          issue_count: 20,
+          issues: [{ component: "mcp", name: "srv", message: "could not start" }],
+        }),
+      ],
+    });
+    await mount();
+    const lines = [
+      ...(panel.querySelector('[data-power="gamma"]')?.querySelectorAll(".entry-sub") ?? []),
+    ].map((l) => l.textContent ?? "");
+    expect(lines).toEqual(["gamma description", "MCP server srv: could not start", "and 19 more"]);
+    expect(panel.querySelector('[data-power="gamma"] .docs-badge-warn')?.textContent).toBe(
+      "20 issues",
     );
   });
 

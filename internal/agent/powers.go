@@ -97,10 +97,12 @@ type powerRow struct {
 	MCPServers    []string     `json:"mcp_servers,omitempty"`
 	Skills        []string     `json:"skills,omitempty"`
 	Issues        []powerIssue `json:"issues,omitempty"`
-	Installed     bool         `json:"installed"`
-	InCatalog     bool         `json:"in_catalog"`
-	AgentPlugin   bool         `json:"agent_plugin,omitempty"`
-	Steering      bool         `json:"steering,omitempty"`
+	// IssueCount counts every readable issue; Issues lists at most maxPowerIssues of them.
+	IssueCount  int  `json:"issue_count,omitempty"`
+	Installed   bool `json:"installed"`
+	InCatalog   bool `json:"in_catalog"`
+	AgentPlugin bool `json:"agent_plugin,omitempty"`
+	Steering    bool `json:"steering,omitempty"`
 }
 
 // powerIssue is one installed Power's issues[] entry. Its `source`, a home-tree path, is never decoded or forwarded.
@@ -247,32 +249,39 @@ func reasonLines(e kasLoadError) []string {
 		src = strings.FieldsFunc(e.Message, func(r rune) bool { return r == '\n' || r == '\r' })
 	}
 	var out []string
+	more := 0
 	for _, r := range src {
+		if r = strings.TrimSpace(powerText(r)); r == "" {
+			continue
+		}
 		if len(out) == maxPowerReasons {
-			break
+			more++
+			continue
 		}
-		if r = strings.TrimSpace(powerText(r)); r != "" {
-			out = append(out, r)
-		}
+		out = append(out, r)
+	}
+	if more > 0 {
+		out = append(out, fmt.Sprintf("and %d more", more))
 	}
 	return out
 }
 
-func issuesFrom(in []json.RawMessage) []powerIssue {
-	var out []powerIssue
+// issuesFrom lists the first maxPowerIssues readable issues and counts them all.
+func issuesFrom(in []json.RawMessage) (out []powerIssue, total int) {
 	for _, raw := range in {
-		if len(out) == maxPowerIssues {
-			break
-		}
 		var i powerIssue
 		if json.Unmarshal(raw, &i) != nil {
 			continue
 		}
-		if msg := strings.TrimSpace(powerText(i.Message)); msg != "" {
+		msg := strings.TrimSpace(powerText(i.Message))
+		if msg == "" {
+			continue
+		}
+		if total++; len(out) < maxPowerIssues {
 			out = append(out, powerIssue{Component: powerText(i.Component), Name: powerText(i.Name), Message: msg})
 		}
 	}
-	return out
+	return out, total
 }
 
 // withUnconfigured adds a load error for each Power whose servers marotte skipped
@@ -335,7 +344,7 @@ func applyInstalled(row *powerRow, k *kasPower) {
 	row.Origin = powerText(k.Meta.Kiro.Resource.Source.Origin)
 	row.MCPServers = powerTexts(k.MCPServerNames)
 	row.Skills = powerTexts(k.SkillNames)
-	row.Issues = issuesFrom(k.Issues)
+	row.Issues, row.IssueCount = issuesFrom(k.Issues)
 	row.AgentPlugin = k.IsAgentPlugin
 	row.Steering = k.HasSteeringFiles
 }

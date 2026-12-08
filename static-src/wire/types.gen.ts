@@ -5705,8 +5705,8 @@ export interface ToolCall {
    */
   delegate_stop?: string;
   /**
-   * HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty when
-   * the hook list did not name it.
+   * HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty only when
+   * neither the hook list nor an Agent Plugin handler id names it.
    */
   hook_trigger?: string;
   /** HookPlugin names the Agent Plugin whose hooks.json handler a hook card ran, empty for any other hook. */

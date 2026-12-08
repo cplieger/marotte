@@ -2808,7 +2808,7 @@ func TestEntryProjection_AReplayedPluginHandlerNamesItsPluginAndTrigger(t *testi
 	turns := entryProject([][2]any{
 		turnStartFrame(t),
 		pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "hook_update", map[string]any{"hook": map[string]any{
-			"hookId": "lint#SessionStart-0", "operationId": "op-1", "name": "lint#SessionStart-0", "status": "completed", "actionType": "runCommand",
+			"hookId": "lint#SessionStart-1", "operationId": "op-1", "name": "lint#SessionStart-1", "status": "completed", "actionType": "runCommand",
 		}})),
 		turnEndFrame(t, "end_turn"),
 	})
@@ -2824,7 +2824,7 @@ func TestEntryProjection_AReplayedPluginHandlerNamesItsPluginAndTrigger(t *testi
 		}
 	}
 	if len(calls) != 1 || calls[0].HookPlugin != "lint" || calls[0].HookTrigger != "SessionStart" ||
-		calls[0].Title != "Hook fired: lint plugin, SessionStart handler 0" {
-		t.Errorf("replayed cards = %+v, want lint's SessionStart handler 0", calls)
+		calls[0].Title != "Hook fired: lint plugin, SessionStart handler 1" {
+		t.Errorf("replayed cards = %+v, want lint's SessionStart handler 1", calls)
 	}
 }

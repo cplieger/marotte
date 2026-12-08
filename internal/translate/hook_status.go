@@ -96,7 +96,8 @@ func (t *Translator) liveHookTrigger(sessionID string, h *hookUpdateBlock) strin
 	return trigger
 }
 
-// hookToolCall is a hook frame's Hook fired card; an empty trigger is an unknown one.
+// hookToolCall is a hook frame's Hook fired card. An Agent Plugin handler's trigger is its id's event; any other
+// hook's is the listed one, empty when the hook list did not name it.
 func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte.ToolCall {
 	printed, exitFailed := h.hookResult()
 	status := hookToolStatus(h.Status)
@@ -107,9 +108,7 @@ func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte
 	plugin, event, index, ok := pluginHandlerOf(h.HookID)
 	if ok {
 		title = "Hook fired: " + displayText(plugin) + " plugin, " + event + " handler " + index
-		if trigger == "" {
-			trigger = event
-		}
+		trigger = event
 	}
 	return marotte.ToolCall{
 		ID:          "hook-" + h.OperationID,

@@ -3,7 +3,15 @@
 import { el } from "@cplieger/reactive";
 import { join as joinKey } from "@cplieger/keyenc";
 import { apiGetTyped, apiGetTypedOrError } from "./api-client.js";
-import { asObject, decodeArray, optBool, optStr, reqBool, reqStr } from "./wire/validators.gen.js";
+import {
+  asObject,
+  decodeArray,
+  optBool,
+  optNum,
+  optStr,
+  reqBool,
+  reqStr,
+} from "./wire/validators.gen.js";
 import { KEY_ATTR, reconcile } from "./reconcile.js";
 import { entryList, entryRow } from "./entry-row.js";
 import type { EntrySub } from "./entry-row.js";
@@ -25,6 +33,8 @@ export interface PowerRow {
   readonly origin: string;
   readonly mcpServers: readonly string[];
   readonly issues: readonly PowerIssue[];
+  /** Every issue KAS reported; `issues` lists the first of them. */
+  readonly issueCount: number;
   readonly installed: boolean;
   readonly inCatalog: boolean;
 }
@@ -101,6 +111,7 @@ function decodeIssue(v: unknown): PowerIssue {
 
 function decodeRow(v: unknown): PowerRow {
   const o = asObject(v);
+  const issues = o["issues"] === undefined ? [] : decodeArray(o["issues"], decodeIssue);
   return {
     name: reqStr(o, "name"),
     displayName: optStr(o, "display_name") ?? "",
@@ -110,7 +121,8 @@ function decodeRow(v: unknown): PowerRow {
     authType: optStr(o, "auth_type") ?? "",
     origin: optStr(o, "origin") ?? "",
     mcpServers: strings(o["mcp_servers"]),
-    issues: o["issues"] === undefined ? [] : decodeArray(o["issues"], decodeIssue),
+    issues,
+    issueCount: Math.max(optNum(o, "issue_count") ?? 0, issues.length),
     installed: reqBool(o, "installed"),
     inCatalog: optBool(o, "in_catalog") ?? false,
   };
@@ -391,13 +403,14 @@ function rowKey(p: PowerRow): string {
     String(busy.has(p.name)),
     String(blockedReason !== ""),
     String(policyPending),
+    String(p.issueCount),
     ...p.issues.flatMap((i) => [i.component, i.name, i.message]),
   );
 }
 
 function badges(p: PowerRow): HTMLElement[] {
   const out: HTMLElement[] = [];
-  const n = p.issues.length;
+  const n = p.issueCount;
   if (n > 0) {
     out.push(
       el(
@@ -433,6 +446,9 @@ function sub(p: PowerRow): EntrySub {
       { text: p.description },
       { text: p.mcpServers.length === 0 ? "" : `MCP: ${p.mcpServers.join(", ")}`, mono: true },
       ...p.issues.map((i) => ({ text: issueLine(i) })),
+      ...(p.issueCount > p.issues.length
+        ? [{ text: `and ${String(p.issueCount - p.issues.length)} more` }]
+        : []),
     ],
   };
 }
