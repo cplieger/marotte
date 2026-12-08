@@ -210,20 +210,24 @@ function decodeImportPlan(v: unknown): ImportPlan {
   };
 }
 
-/** Every reason kiro-cli 3.5.0's import sends (planImport, its refuseScope included); one added later shows as sent. */
+/**
+ * kiro-cli 3.9.0's TUI words for each reason its import sends. Only validation keeps KAS's detail, as the
+ * TUI shows it; a reason added later shows KAS's detail, or the reason itself when there is none.
+ */
 const IMPORT_REASON_WORDS: ReadonlyMap<string, string> = new Map([
-  ["duplicate_in_file", "duplicate in the file"],
-  ["quota", "store full"],
-  ["validation", "invalid record"],
-  ["secret_blocked", "contains a secret"],
-  ["unsupported_scope", "unsupported scope"],
-  ["needs_repo_path", "needs a repo scope"],
-  ["parse_error", "not valid JSON"],
+  ["duplicate_in_file", "repeated an earlier line"],
+  ["quota", "not added, your memory is full"],
+  ["secret_blocked", "looks like it contains a secret"],
+  ["parse_error", "couldn't be read: not valid JSON"],
+  ["unsupported_scope", "scope isn't Global or repo:…"],
+  ["needs_repo_path", "project memory needs a repo: scope"],
 ]);
 
 function importReasonText(l: ImportLine): string {
-  const word = IMPORT_REASON_WORDS.get(l.reason) ?? l.reason;
-  return l.detail === "" ? word : `${word}: ${l.detail}`;
+  if (l.reason === "validation") {
+    return l.detail === "" ? "couldn't be read" : `couldn't be read: ${l.detail}`;
+  }
+  return IMPORT_REASON_WORDS.get(l.reason) ?? (l.detail === "" ? l.reason : l.detail);
 }
 
 function decodeMemoryList(v: unknown): MemoryList {
@@ -629,7 +633,7 @@ function importDialog(): void {
     el(
       "p",
       { id: "memories-import-desc", className: "modal-subtitle" },
-      "Give this prompt to the other assistant, then paste its answer below or choose the file it saved. A file from Export imports back too; memories already stored under the same title and scope are left as they are. Preview shows what would be added before anything is saved.",
+      "Give this prompt to the other assistant, then paste its answer below or choose the file it saved. A file from Export imports back too; memories already saved under the same title and scope are left as they are. Preview shows what would be added before anything is saved.",
     ),
     field("Prompt", promptBox),
     el("div", { className: "memories-detail-actions" }, copy),
@@ -727,7 +731,7 @@ function showImportReport(report: HTMLElement, res: unknown): void {
     announce(sentence);
     return;
   }
-  const summary = `Added ${formatCount(r.added)}, ${formatCount(r.duplicates)} already stored.`;
+  const summary = `Added ${formatCount(r.added)}, ${formatCount(r.duplicates)} already saved.`;
   const rows = [
     ...r.skipped.map((l) => ({ l, tone: "warning" })),
     ...r.failed.map((l) => ({ l, tone: "danger" })),

@@ -740,13 +740,12 @@ describe("Import and Export", () => {
     await openImport();
     const text = dialog().textContent;
     expect(text).toContain(
-      "A file from Export imports back too; memories already stored under the same title and scope are left as they are.",
+      "A file from Export imports back too; memories already saved under the same title and scope are left as they are.",
     );
     expect(text).not.toContain("cannot be imported back");
   });
 
-  it("words kiro-cli's scope refusals in the import report", async () => {
-    // kiro-cli 3.5.0's refuseScope: only Global and repo:<provider>/<owner>/<name> import, and a SEMANTIC memory needs the repo form.
+  it("words kiro-cli's scope refusals as its TUI does, without KAS's detail", async () => {
     const skipped = [
       {
         line: 1,
@@ -769,11 +768,43 @@ describe("Import and Export", () => {
     await settle();
     const rows = reportRows();
     expect(rows).toEqual([
-      ["Line 1", "unsupported scope: scope must be Global or repo:<provider>/<owner>/<name>"],
-      [
-        "Line 2",
-        "needs a repo scope: a SEMANTIC memory needs a repo:<provider>/<owner>/<name> scope",
-      ],
+      ["Line 1", "scope isn't Global or repo:…"],
+      ["Line 2", "project memory needs a repo: scope"],
+    ]);
+  });
+
+  it("words each refusal as kiro-cli's TUI does, keeping KAS's detail only where the TUI shows it", async () => {
+    const skipped = [
+      { line: 1, reason: "duplicate_in_file", detail: "line 1 repeats line 0" },
+      { line: 2, reason: "quota", detail: "cap 1000 reached" },
+      { line: 3, reason: "secret_blocked", detail: "AWS access key" },
+      { line: 6, reason: "rate_limited", detail: "try again later" },
+      { line: 7, reason: "rate_limited", detail: "" },
+    ];
+    const failed = [
+      { line: 4, reason: "validation", detail: "title is empty" },
+      { line: 5, reason: "parse_error", detail: "Unexpected token" },
+      { line: 9, reason: "validation", detail: "" },
+    ];
+    answerWith(plan({ added: [{ line: 8, memoryType: "", scope: "Global", title: "x" }] }), {
+      added: 1,
+      duplicates: 0,
+      skipped,
+      failed,
+    });
+    await openImport();
+    await preview('{"a":1}');
+    maybeButton(dialog(), "Import 1")?.click();
+    await settle();
+    expect(reportRows()).toEqual([
+      ["Line 1", "repeated an earlier line"],
+      ["Line 2", "not added, your memory is full"],
+      ["Line 3", "looks like it contains a secret"],
+      ["Line 4", "couldn't be read: title is empty"],
+      ["Line 5", "couldn't be read: not valid JSON"],
+      ["Line 6", "try again later"],
+      ["Line 7", "rate_limited"],
+      ["Line 9", "couldn't be read"],
     ]);
   });
 
@@ -795,13 +826,13 @@ describe("Import and Export", () => {
     expect(post?.init?.body).toBe(lines);
     expect(new Headers(post?.init?.headers).get("Content-Type")).toBe("text/plain; charset=utf-8");
     const report = dialog().querySelector(".cp-batch-report");
-    expect(report?.querySelector("p")?.textContent).toBe("Added 2, 1 already stored.");
+    expect(report?.querySelector("p")?.textContent).toBe("Added 2, 1 already saved.");
     const rows = [...(report?.querySelectorAll("li") ?? [])].map((li) =>
       [...li.children].map((c) => c.textContent),
     );
     expect(rows).toEqual([
-      ["Line 2", "duplicate in the file"],
-      ["Line 3", "not valid JSON: Unexpected token"],
+      ["Line 2", "repeated an earlier line"],
+      ["Line 3", "couldn't be read: not valid JSON"],
     ]);
   });
 
@@ -831,8 +862,8 @@ describe("Import and Export", () => {
     expect(reportRows()).toEqual([
       ["Line 1", "tabs (SEMANTIC, repo:github/o/r)", "to add"],
       ["Line 2", "build (Global)", "already saved"],
-      ["Line 3", "contains a secret"],
-      ["Line 4", "not valid JSON"],
+      ["Line 3", "looks like it contains a secret"],
+      ["Line 4", "couldn't be read: not valid JSON"],
       ["Line 5", "(untitled) (EPISODIC, Global)", "to add"],
     ]);
     expect(shownButtons()).toContain("Import 2");
