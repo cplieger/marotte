@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/cplieger/go/errcode v1.0.0-dev.1 // indirect
+	github.com/cplieger/go/errcode v1.0.0-dev.2 // indirect
 	github.com/cplieger/go/httpcache v1.1.0 // indirect
 	github.com/cplieger/go/httpclient v1.2.0 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 // indirect
