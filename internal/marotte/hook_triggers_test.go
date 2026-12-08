@@ -83,8 +83,8 @@ func TestEveryCanonicalTriggerHasASubject(t *testing.T) {
 		"UserPromptSubmit":  HookMatcherSubjectNone,
 		"PreTaskExec":       HookMatcherSubjectNone,
 		"PostTaskExec":      HookMatcherSubjectNone,
-		"PreCompact":        HookMatcherSubjectNone,
-		"PostCompact":       HookMatcherSubjectNone,
+		"PreCompact":        hookMatcherSubjectReason,
+		"PostCompact":       hookMatcherSubjectReason,
 		"Manual":            HookMatcherSubjectNone,
 	}
 
@@ -123,7 +123,6 @@ func TestClassifyHookMatcher(t *testing.T) {
 		{"stop with a matcher", "Stop", "anything", hookMatcherIneffective},
 		{"manual with a matcher", "Manual", "x", hookMatcherIneffective},
 		{"session end with a matcher", "SessionEnd", "x", hookMatcherIneffective},
-		{"pre compact with a matcher", "PreCompact", "x", hookMatcherIneffective},
 		// The alias spelling has to reach the same verdict, or the check is
 		// bypassable by writing the trigger differently.
 		{"an alias reaches the same verdict", "userTriggered", "x", hookMatcherIneffective},
@@ -148,6 +147,9 @@ func TestClassifyHookMatcher(t *testing.T) {
 		{"subagent stop with a matcher", "SubagentStop", "context-gatherer", hookMatcherOK},
 		{"subagent stop with every agent", "SubagentStop", "*", hookMatcherOK},
 		{"subagent stop with no matcher", "SubagentStop", "", hookMatcherOK},
+		// reason-subject: KAS matches the compaction's reason, blank meaning every compaction.
+		{"pre compact with a matcher", "PreCompact", "manual", hookMatcherOK},
+		{"post compact with no matcher", "PostCompact", "", hookMatcherOK},
 		// An unknown trigger is a different and larger defect: KAS drops the hook.
 		{"unknown trigger reports nothing", "someFutureTrigger", "x", hookMatcherOK},
 	} {
