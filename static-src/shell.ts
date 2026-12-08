@@ -15,7 +15,7 @@ import type {
 } from "@cplieger/web-terminal-ui";
 import { el } from "@cplieger/reactive";
 import { $ } from "./dom.js";
-import { onSSE } from "./bus.js";
+import { BUS_SHELL_OPEN, onBus, onSSE } from "./bus.js";
 import { showToast } from "./toast.js";
 import type { EnvironmentsView } from "./wire/types.gen.js";
 import { getScrollEl } from "./messages.js";
@@ -393,6 +393,9 @@ export function initShellPanel(): void {
     }
     pendingRuns.push({ cmd, target, epoch: targetEpoch });
     flushRuns();
+  });
+  onBus(BUS_SHELL_OPEN, ({ id, label, focus }) => {
+    showShellTarget(id, label, { focus });
   });
   onSSE("environments_changed", (_chat, view) => {
     for (const id of [...openTargets.keys()]) {

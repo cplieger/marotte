@@ -10,7 +10,7 @@ import {
   mountShellCSS,
   resumedSocket,
 } from "./__test-helpers__/shell-socket.js";
-import { dispatch } from "./bus.js";
+import { BUS_SHELL_OPEN, dispatch, emitBus } from "./bus.js";
 import type * as CodeBlocks from "./code-blocks.js";
 import type * as Dom from "./dom.js";
 import type * as Messages from "./messages.js";
@@ -184,8 +184,8 @@ describe("the Shell panel's target", () => {
     local = back;
   });
 
-  it("sends a Run to a target the panel just switched to", async () => {
-    shell.showShellTarget("env-1", "dev box");
+  it("sends a Run to a target Settings opened", async () => {
+    emitBus(BUS_SHELL_OPEN, { id: "env-1", label: "dev box", focus: true });
     const remote = await resumedSocket(local);
     const before = local;
     live.runCb?.("uname -a");
