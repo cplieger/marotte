@@ -84,11 +84,17 @@ func TextWithout(err error, secrets ...string) string {
 	for _, s := range secrets {
 		if esc := jsonEscaped(s); esc != s {
 			needles = append(needles, esc)
+			// Go always escapes U+2028 and U+2029; another encoder may leave them literal.
+			if lit := lineSepLiteral.Replace(esc); lit != esc {
+				needles = append(needles, lit)
+			}
 		}
 	}
 	text, _ := textsafe.RedactSingleLineCapped(rawText(err), maxTextBytes, "...", needles...)
 	return text
 }
+
+var lineSepLiteral = strings.NewReplacer(`\u2028`, "\u2028", `\u2029`, "\u2029")
 
 // jsonEscaped is s as it appears between the quotes of a JSON string.
 func jsonEscaped(s string) string {
