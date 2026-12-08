@@ -249,11 +249,14 @@ type EntryToolResult struct {
 	// Status is a closed enum because every value is marotte's own (aborted, or a
 	// normalised terminal status). The client validates it with reqOneOf, so a value
 	// copied verbatim off the wire would fail the whole window.
-	Status         ToolStatus `json:"status"`
-	Output         string     `json:"output,omitempty"`
-	TerminalID     string     `json:"terminal_id,omitempty"`
-	WorkflowID     string     `json:"workflow_id,omitempty"`
-	ClassifierNote string     `json:"classifier_note,omitempty"`
+	Status     ToolStatus `json:"status"`
+	Output     string     `json:"output,omitempty"`
+	TerminalID string     `json:"terminal_id,omitempty"`
+	WorkflowID string     `json:"workflow_id,omitempty"`
+	// AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
+	// own session is named by its job.
+	AgentSubtaskID string `json:"agent_subtask_id,omitempty"`
+	ClassifierNote string `json:"classifier_note,omitempty"`
 	// DelegateStop is ToolCall's.
 	DelegateStop string           `json:"delegate_stop,omitempty"`
 	OutputSpans  []TextSpan       `json:"output_spans,omitempty"`
@@ -868,6 +871,8 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		TerminalID:  tc.TerminalID,
 		WorkflowID:  tc.WorkflowID,
 		OutputSpans: tc.OutputSpans,
+
+		AgentSubtaskID: tc.AgentSubtaskID,
 
 		Diffs:       tc.Diffs,
 		Locations:   tc.Locations,

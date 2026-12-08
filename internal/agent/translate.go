@@ -133,6 +133,17 @@ func (rt *Runtime) initDispatch() {
 		marotte.ACPUpdateToolUpdate:   rt.translator.HandleToolCallUpdate,
 		marotte.ACPUpdateSessionInfo:  rt.translator.HandleStepInfoUpdate,
 	}
+	// A sub-agent session's content folds into its own log under the chat; an unlisted kind (mode, usage, config
+	// option, commands) describes the child's session, never the chat's, and is dropped.
+	rt.subagentHandlers = map[marotte.ACPUpdateKind]sessionUpdateHandler{
+		marotte.ACPUpdateAgentChunk:   rt.sessUpdateHandlers[marotte.ACPUpdateAgentChunk],
+		marotte.ACPUpdateThoughtChunk: rt.sessUpdateHandlers[marotte.ACPUpdateThoughtChunk],
+		marotte.ACPUpdateToolCall:     rt.translator.HandleToolCall,
+		marotte.ACPUpdateToolUpdate:   rt.translator.HandleToolCallUpdate,
+		marotte.ACPUpdatePlan:         rt.translator.HandlePlan,
+		marotte.ACPUpdateSessionInfo:  rt.translator.HandleSubagentInfoUpdate,
+		translate.UserChunkKind:       rt.translator.HandleSubagentPrompt,
+	}
 }
 
 // translateACPEvent is the sole entry point from a session's forward goroutine, origin being the session msg arrived
@@ -148,6 +159,9 @@ func (rt *Runtime) translateACPEvent(chatID marotte.ChatID, origin acpResponder,
 	}
 
 	if msg.ID != nil && rt.routeInboundRequest(ctx, chatID, origin, msg) {
+		return
+	}
+	if msg.ID == nil && rt.childSessionNotice(chatID, msg) {
 		return
 	}
 	if rt.dispatchWorkspace(ctx, chatID, origin, msg) {
@@ -279,7 +293,11 @@ func (rt *Runtime) handleSessionUpdate(ctx context.Context, chatID marotte.ChatI
 	}
 
 	// The decode reported an unnamed kind, so a miss is a named kind this door does not consume.
-	fn, handled := rt.sessionUpdateHandlers()[base.Kind]
+	table := rt.sessionUpdateHandlers()
+	if attr.Subagent {
+		table = rt.subagentHandlers
+	}
+	fn, handled := table[base.Kind]
 	if !handled {
 		return
 	}
@@ -316,6 +334,21 @@ func (rt *Runtime) handleRunStepFrame(ctx context.Context, chatID marotte.ChatID
 		return
 	}
 	fn(ctx, chatID, env.Update, attr)
+}
+
+// childSessionNotice drops a notification a sub-agent session of chatID sent about its own session state (MCP,
+// tools, hooks, governance): only its session updates and its job updates are the chat's.
+func (rt *Runtime) childSessionNotice(chatID marotte.ChatID, msg *marotte.RPCResponse) bool {
+	if msg.Method == marotte.MethodSessionUpdate || msg.Method == methodKiroJobUpdate {
+		return false
+	}
+	sid := sessionIDOfParams(msg.Params)
+	if sid == "" || !rt.translator.IsSubagent(chatID, string(sid)) {
+		return false
+	}
+	slog.Debug("sub-agent session: dropping a notification about the child's own session",
+		"method", msg.Method, "chat_id", chatID, "session_id", logsafe.Field(string(sid)))
+	return true
 }
 
 type sessionUpdateHandler = func(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr translate.FrameAttribution)

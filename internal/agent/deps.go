@@ -63,6 +63,7 @@ type chatRecords interface {
 	List(ctx context.Context) ([]marotte.ChatHeader, error)
 	// SubagentOwners seeds the router's child table at each engine start.
 	SubagentOwners(ctx context.Context) ([]chat.SubagentOwner, error)
+	subagentStore
 	// SessionOwners is the membership coordinator's fresh chain read, passed on
 	// as command.sessionClaims.
 	SessionOwners(ctx context.Context) chat.OwnerScan

@@ -259,6 +259,8 @@ type Runtime struct {
 	teardownHook atomic.Pointer[func(step string)]
 	// unowned is the session the last unowned-frame warning named.
 	unowned lastUnowned
+	// subagents is each sub-agent session's open turn under its parent chat.
+	subagents *subagentLogs
 
 	push      pushService
 	chatStore chatRecords
@@ -296,6 +298,7 @@ type Runtime struct {
 	askHandlers        map[string]askHandler
 	sessUpdateHandlers map[marotte.ACPUpdateKind]sessionUpdateHandler
 	runStepHandlers    map[marotte.ACPUpdateKind]sessionUpdateHandler
+	subagentHandlers   map[marotte.ACPUpdateKind]sessionUpdateHandler
 	noopMethods        map[string]struct{}
 	dispatcher         *command.Dispatcher
 	translator         *translate.Translator
@@ -708,6 +711,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.wireSteerRecords()
 	h.hookTriggers = newHookTriggers(lc.shutdownCtx, configP.hooksListRaw, lc.goUnlessDraining)
 	h.replay.hookTriggers, runs.hookTriggers = h.hookTriggers, h.hookTriggers
+	h.subagents = newSubagentLogs(chatStore, sseP)
 	h.translator = translate.New(h.translateRoles())
 	runs.translate = h.translator
 	h.dispatcher = command.New()

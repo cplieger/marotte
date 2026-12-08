@@ -81,6 +81,8 @@ func (rt *Runtime) DeleteChatStateByChain(ctx context.Context, chatID marotte.Ch
 	rt.translator.EndSummaryStreak(chatID)
 	rt.reapSessions(sessionChain)
 	rt.router.forgetChildren(sessionChain)
+	rt.translator.ForgetSubagents(chatID)
+	rt.subagents.forgetChat(chatID)
 	if err := bot.RemoveDir(string(chatID), botPaths()); err != nil {
 		slog.Warn("bots: a deleted Bot's directory could not be removed; marotte's next start removes it", "chat_id", chatID, "error", err)
 	}

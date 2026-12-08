@@ -1936,6 +1936,11 @@ export interface EntryToolResult {
   output?: string;
   terminal_id?: string;
   workflow_id?: string;
+  /**
+   * AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
+   * own session is named by its job.
+   */
+  agent_subtask_id?: string;
   classifier_note?: string;
   /** DelegateStop is ToolCall's. */
   delegate_stop?: string;
@@ -5620,6 +5625,11 @@ export interface StepHealthRow {
   why?: string;
   next?: string;
   ask_id?: string;
+}
+
+/** SubagentLogPayload is the payload for type="subagent_log": the child session whose log moved. */
+export interface SubagentLogPayload {
+  session: string;
 }
 
 /**

@@ -47,6 +47,9 @@ func (rt *Runtime) seedChildren() {
 			"error", err)
 	}
 	rt.router.seedChildren(owners)
+	for _, o := range owners {
+		rt.translator.SeedSubagent(o.Chat, string(o.Child))
+	}
 }
 
 // unownedSessionFrame counts a session frame nothing owns and names its session once per run of them.
