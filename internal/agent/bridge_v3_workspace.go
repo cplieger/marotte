@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/filesafe"
@@ -70,38 +71,40 @@ func (in *inbound) openFilePaths(ctx context.Context) []string {
 		return paths
 	}
 	seen := map[string]struct{}{}
-	add := func(candidate string) {
-		rel, ok := in.workspaceTabPath(candidate)
-		if _, dup := seen[rel]; !ok || dup {
-			return
+	roots := sync.OnceValue(func() []spec.Root {
+		roots, err := spec.Roots(in.lifetime.workDir)
+		if err != nil {
+			// A tree Roots could not inspect just contributes no spec.
+			slog.Debug("open files: some spec trees unread", "error_type", fmt.Sprintf("%T", err))
 		}
-		seen[rel] = struct{}{}
-		paths = append(paths, rel)
-	}
-	var roots []spec.Root
-	rootsRead := false
-	for _, tab := range in.openTabs() {
+		return roots
+	})
+	tabs := in.openTabs()
+	for i := range tabs {
 		if ctx.Err() != nil {
 			break
 		}
-		switch tab.Kind {
-		case marotte.TabKindEditor:
-			add(tab.Ref)
-		case marotte.TabKindSpec:
-			if !rootsRead {
-				var err error
-				// A tree Roots could not inspect just contributes no spec.
-				if roots, err = spec.Roots(in.lifetime.workDir); err != nil {
-					slog.Debug("open files: some spec trees unread", "error_type", fmt.Sprintf("%T", err))
-				}
-				rootsRead = true
-			}
-			for _, doc := range specDocuments(roots, tab.Ref) {
-				add(doc)
+		for _, candidate := range tabCandidates(&tabs[i], roots) {
+			rel, ok := in.workspaceTabPath(candidate)
+			if _, dup := seen[rel]; ok && !dup {
+				seen[rel] = struct{}{}
+				paths = append(paths, rel)
 			}
 		}
 	}
 	return paths
+}
+
+// tabCandidates is the absolute or workspace-relative files a tab holds, before workspaceTabPath judges them.
+func tabCandidates(tab *marotte.TabSubject, roots func() []spec.Root) []string {
+	switch tab.Kind {
+	case marotte.TabKindEditor:
+		return []string{tab.Ref}
+	case marotte.TabKindSpec:
+		return specDocuments(roots(), tab.Ref)
+	default:
+		return nil
+	}
 }
 
 // specDocuments lists a spec tab's .md documents as absolute paths, in the spec page's order. The ref is the
@@ -164,7 +167,7 @@ func (in *inbound) workspaceTabPath(p string) (string, bool) {
 	if err != nil || mcpSettingsFamily(rel) || mcpSettingsFamily(resolvedRel) {
 		return "", false
 	}
-	if m := kasSpecNameRe.FindStringIndex(rel); m != nil && (m[0] != 0 || strings.Contains(rel[m[0]:m[1]], `\`)) {
+	if m := kasSpecNameRe.FindStringIndex(rel); len(m) == 2 && (m[0] != 0 || strings.Contains(rel[m[0]:m[1]], `\`)) {
 		return "", false
 	}
 	return rel, true

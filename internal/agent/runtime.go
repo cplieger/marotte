@@ -418,6 +418,14 @@ func WithRunLeases(st *runlease.Store) Option {
 	return func(h *Runtime) { h.runs.leases = st }
 }
 
+// tabLister reads st's open tabs; nil without a store.
+func tabLister(st *tabs.Store) func() []marotte.TabSubject {
+	if st == nil {
+		return nil
+	}
+	return func() []marotte.TabSubject { t, _ := st.List(); return t }
+}
+
 // WithTabs wires the open-tab set, enabling the tab commands, tabs_changed and retention's predicate.
 // Absent, tab commands answer unavailable.
 func WithTabs(st *tabs.Store) Option {
@@ -665,10 +673,8 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		lifetime: lc, coord: h.coord,
 		bus: sseP, specs: h.specs,
 		signIns: h.mcpRegistry, stepRun: h.router.StepRun,
-		secrets: openSecretStore(lc.configDir),
-	}
-	if st := h.tabs; st != nil {
-		h.inbound.openTabs = func() []marotte.TabSubject { t, _ := st.List(); return t }
+		secrets:  openSecretStore(lc.configDir),
+		openTabs: tabLister(h.tabs),
 	}
 	h.shellMgr = newShellManager(lc.shutdownCtx, workDir)
 	h.lines = buffer.NewLineTracker()
