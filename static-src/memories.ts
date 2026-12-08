@@ -61,12 +61,6 @@ type LoadState =
   | { readonly kind: "not_enabled"; readonly message: string }
   | { readonly kind: "failed" };
 
-/** Whether kiro-cli serves Import and Export for this account, learned from GET /api/memory/import-prompt. */
-type Transfer =
-  | { readonly kind: "loading" }
-  | { readonly kind: "available"; readonly prompt: string }
-  | { readonly kind: "unavailable" };
-
 interface ImportLine {
   readonly line: number;
   readonly reason: string;
@@ -229,9 +223,6 @@ let cloud: MemorySync | "loading" | "failed" = "loading";
 let listRead: EngineRead | null = null;
 let cloudRead: EngineRead | null = null;
 let cloudGeneration = 0;
-let transfer: Transfer = { kind: "loading" };
-let transferRead: EngineRead | null = null;
-let transferGeneration = 0;
 
 export function setMemoryCountsListener(fn: (c: MemoryCounts) => void): void {
   onCounts = fn;
@@ -257,9 +248,6 @@ export function renderMemoriesPanel(panel: HTMLElement, filter = ""): void {
     cloudRead = engineRead(() => {
       void refreshCloud();
     }, isShowing);
-    transferRead = engineRead(() => {
-      void refreshTransfer();
-    }, isShowing);
     onSSE("memory_sync_changed", () => {
       if (isShowing()) {
         void refreshCloud();
@@ -273,22 +261,7 @@ export function renderMemoriesPanel(panel: HTMLElement, filter = ""): void {
   if (!filterMoved || state.kind === "loading") {
     void refresh();
     void refreshCloud();
-    void refreshTransfer();
   }
-}
-
-/** A 409 is the gate's answer (coming soon or memory off); anything else is a read to ask again. */
-async function refreshTransfer(): Promise<void> {
-  const gen = ++transferGeneration;
-  const settle = transferRead?.begin();
-  const res = await apiGetTypedOrError("/api/memory/import-prompt", decodeImportPrompt);
-  if (gen !== transferGeneration) {
-    return;
-  }
-  transfer =
-    res.ok && res.data !== null ? { kind: "available", prompt: res.data } : { kind: "unavailable" };
-  syncHead();
-  settle?.(res.ok || res.status === 409);
 }
 
 async function refreshCloud(): Promise<void> {
@@ -487,16 +460,9 @@ function headStrip(): HTMLElement {
   );
 }
 
-/** Drawn only while kiro-cli serves them, so a ramp that turns on shows them at the next read. */
 function transferButtons(): HTMLElement[] {
-  if (transfer.kind !== "available") {
-    return [];
-  }
-  const prompt = transfer.prompt;
   const imp = el("button", { type: "button", className: "btn-small" }, "Import");
-  imp.addEventListener("click", () => {
-    importDialog(prompt);
-  });
+  imp.addEventListener("click", importDialog);
   const exp = el("button", { type: "button", className: "btn-small" }, "Export");
   exp.addEventListener("click", () => {
     void downloadMemoryExport.dispatch({});
@@ -507,16 +473,25 @@ function transferButtons(): HTMLElement[] {
 /** The server's memoryImportMaxBytes, kiro-cli's own import limit, so an oversize file is never read. */
 const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 
-function importDialog(prompt: string): void {
-  // The text as the default value keeps the caret at the start; assigning .value puts it at the
-  // end and Chromium scrolls the box to it on open.
+/** Reads KAS's prompt on each open; a pasted answer or an Export file imports without it. */
+function importDialog(): void {
+  let prompt = "";
   const promptBox = el(
     "textarea",
     { className: "memories-input memories-textarea", rows: 6 },
-    prompt,
+    "Loading prompt…",
   ) as HTMLTextAreaElement;
   promptBox.readOnly = true;
   const copy = makeCopyButton(() => prompt, "icon-btn");
+  copy.disabled = true;
+  void apiGetTypedOrError("/api/memory/import-prompt", decodeImportPrompt).then((res) => {
+    prompt = res.ok && res.data !== null ? res.data : "";
+    promptBox.value = prompt === "" ? "Couldn't load the prompt." : prompt;
+    // Assigning .value puts the caret at the end, and Chromium scrolls the box to it.
+    promptBox.setSelectionRange(0, 0);
+    promptBox.scrollTop = 0;
+    copy.disabled = prompt === "";
+  });
   const paste = el("textarea", {
     className: "memories-input memories-textarea",
     rows: 8,
@@ -592,7 +567,7 @@ function importDialog(prompt: string): void {
     report,
   );
   const ctrl = createModal(content, {
-    initialFocus: copy,
+    initialFocus: paste,
     onClose: () => {
       releasePaste();
       ctrl.dispose();
@@ -1075,6 +1050,4 @@ export function _resetMemoriesForTest(): void {
   generation++;
   cloud = "loading";
   cloudGeneration++;
-  transfer = { kind: "loading" };
-  transferGeneration++;
 }

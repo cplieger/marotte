@@ -22,6 +22,7 @@ const refusedDeletes = new Set<string>();
 const updated: { id: string; edit: unknown }[] = [];
 /** Holds the list read until released, with the reply it was asked under. */
 let holdList: Promise<void> | null = null;
+const PROMPT = "List every fact you remember about me, one JSON object per line.";
 
 vi.mock("./api-client.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ApiClient>()),
@@ -157,21 +158,8 @@ beforeEach(() => {
     choice: { enabled: false, account: false },
   });
   syncWrites.length = 0;
-  promptReply = comingSoon();
+  promptReply = ok({ prompt: PROMPT });
 });
-
-function comingSoon(): ListReply {
-  return {
-    ok: false,
-    status: 409,
-    data: null,
-    error: "Memory import and export are not available for this account yet.",
-    body: {
-      error: "Memory import and export are not available for this account yet.",
-      code: "coming_soon",
-    },
-  };
-}
 
 // A read the server refused while no engine was ready is asked again when the engine is back.
 describe("the engine's return", () => {
@@ -179,17 +167,15 @@ describe("the engine's return", () => {
     return vi.mocked(apiGetTypedOrError).mock.calls.filter((c) => c[0] === path).length;
   }
 
-  it("re-asks a refused list, sync state and import probe while the tab is on screen", async () => {
+  it("re-asks a refused list and sync state while the tab is on screen", async () => {
     const answered = listReply;
     const answeredSync = syncReply;
     listReply = { ok: false, status: 502, data: null, error: "engine not ready" };
     syncReply = { ok: false, status: 502, data: null, error: "engine not ready" };
-    promptReply = { ok: false, status: 502, data: null, error: "engine not ready" };
     await mount();
     expect(panel.textContent).toContain("Couldn't load memories.");
     listReply = answered;
     syncReply = answeredSync;
-    promptReply = comingSoon();
     vi.mocked(apiGetTypedOrError).mockClear();
 
     emitBus(BUS_ENGINE_READY);
@@ -197,7 +183,7 @@ describe("the engine's return", () => {
 
     expect(reads("/api/memory")).toBe(1);
     expect(reads("/api/memory/sync")).toBe(1);
-    expect(reads("/api/memory/import-prompt")).toBe(1);
+    expect(reads("/api/memory/import-prompt"), "the Import dialog's read, not the tab's").toBe(0);
     expect(titlesIn("repo:org/one")).toEqual(["Newer", "Older"]);
     vi.mocked(apiGetTypedOrError).mockClear();
     emitBus(BUS_ENGINE_READY);
@@ -309,7 +295,7 @@ describe("one record", () => {
     await settle();
     expect(panel.textContent).toContain("Couldn't load this memory.");
     const reads = vi.mocked(apiGetTypedOrError).mock.calls.map((c) => c[0]);
-    const panelReads = new Set(["/api/memory", "/api/memory/sync", "/api/memory/import-prompt"]);
+    const panelReads = new Set(["/api/memory", "/api/memory/sync"]);
     expect(reads.filter((p) => !panelReads.has(p))).toEqual([]);
   });
 
@@ -557,7 +543,6 @@ describe("the Cloud sync section", () => {
 });
 
 describe("Import and Export", () => {
-  const PROMPT = "List every fact you remember about me, one JSON object per line.";
   const sent: { url: string; init: RequestInit | undefined }[] = [];
   let answer: (url: string) => Response;
 
@@ -606,26 +591,86 @@ describe("Import and Export", () => {
   }
 
   async function openImport(): Promise<void> {
-    promptReply = ok({ prompt: PROMPT });
     await mount();
     maybeButton(panel, "Import")?.click();
     await settle();
   }
 
-  it("hides Import and Export while kiro-cli says coming soon", async () => {
+  function promptBox(): HTMLTextAreaElement | null {
+    return dialog().querySelector<HTMLTextAreaElement>("textarea[readonly]");
+  }
+
+  function copyButton(): HTMLButtonElement | null {
+    return dialog().querySelector<HTMLButtonElement>('button[aria-label="Copy"]');
+  }
+
+  it("draws Import and Export with no prompt read", async () => {
+    promptReply = { ok: false, status: 502, data: null, error: "engine not ready" };
+    vi.mocked(apiGetTypedOrError).mockClear();
     await mount();
-    expect(maybeButton(panel, "Import")).toBeUndefined();
-    expect(maybeButton(panel, "Export")).toBeUndefined();
-    promptReply = ok({ prompt: PROMPT });
+    expect(maybeButton(panel, "Import")).toBeDefined();
+    expect(maybeButton(panel, "Export")).toBeDefined();
+    expect(
+      vi.mocked(apiGetTypedOrError).mock.calls.filter((c) => c[0] === "/api/memory/import-prompt"),
+    ).toEqual([]);
+  });
+
+  it("draws Import and Export beside the list's not_enabled message", async () => {
+    listReply = {
+      ok: false,
+      status: 409,
+      data: null,
+      error: "Memory is not enabled.",
+      body: { error: "Memory is not enabled.", code: "not_enabled" },
+    };
     await mount();
+    expect(panel.textContent).toContain("Memory is not enabled.");
     expect(maybeButton(panel, "Import")).toBeDefined();
     expect(maybeButton(panel, "Export")).toBeDefined();
   });
 
-  it("shows kiro-cli's prompt, read-only, to give to the other assistant", async () => {
+  it("reads kiro-cli's prompt when the dialog opens and shows it read-only", async () => {
+    await mount();
+    vi.mocked(apiGetTypedOrError).mockClear();
+    maybeButton(panel, "Import")?.click();
+    expect(promptBox()?.value).toBe("Loading prompt…");
+    expect(copyButton()?.disabled).toBe(true);
+    await settle();
+    expect(vi.mocked(apiGetTypedOrError).mock.calls.map((c) => c[0])).toEqual([
+      "/api/memory/import-prompt",
+    ]);
+    expect(promptBox()?.value).toBe(PROMPT);
+    expect(copyButton()?.disabled).toBe(false);
+  });
+
+  it("still imports a paste when the prompt read fails", async () => {
+    promptReply = { ok: false, status: 502, data: null, error: "engine not ready" };
+    answer = () =>
+      new Response(JSON.stringify({ added: 1, duplicates: 0, skipped: [], failed: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
     await openImport();
-    const prompt = dialog().querySelector<HTMLTextAreaElement>("textarea[readonly]");
-    expect(prompt?.value).toBe(PROMPT);
+    expect(promptBox()?.value).toBe("Couldn't load the prompt.");
+    expect(copyButton()?.disabled).toBe(true);
+    pasteBox().value = '{"a":1}';
+    pasteBox().dispatchEvent(new Event("input"));
+    maybeButton(dialog(), "Import")?.click();
+    await settle();
+    expect(sent.find((s) => s.url.endsWith("/api/memory/import"))?.init?.body).toBe('{"a":1}');
+  });
+
+  it("reads the prompt again when the dialog is opened again", async () => {
+    promptReply = { ok: false, status: 502, data: null, error: "engine not ready" };
+    await openImport();
+    maybeButton(dialog(), "Close")?.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("dialog")).toBeNull();
+    });
+    promptReply = ok({ prompt: PROMPT });
+    maybeButton(panel, "Import")?.click();
+    await settle();
+    expect(promptBox()?.value).toBe(PROMPT);
   });
 
   it("opens a prompt longer than its box at the first line", async () => {
@@ -633,10 +678,8 @@ describe("Import and Export", () => {
       "\n",
     );
     promptReply = ok({ prompt: long });
-    await mount();
-    maybeButton(panel, "Import")?.click();
-    await settle();
-    const prompt = dialog().querySelector<HTMLTextAreaElement>("textarea[readonly]");
+    await openImport();
+    const prompt = promptBox();
     expect(prompt?.scrollHeight).toBeGreaterThan(prompt?.clientHeight ?? Infinity);
     expect(prompt?.scrollTop).toBe(0);
   });
@@ -810,7 +853,6 @@ describe("Import and Export", () => {
     ) {
       names.push(this.download);
     });
-    promptReply = ok({ prompt: PROMPT });
     await mount();
     maybeButton(panel, "Export")?.click();
     await settle();
