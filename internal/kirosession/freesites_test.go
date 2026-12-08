@@ -25,13 +25,16 @@ const (
 	modulePath  = "github.com/cplieger/marotte"
 	selfPath    = modulePath + "/internal/kirosession"
 	chatPath    = modulePath + "/internal/chat"
-	firstParty  = "github.com/cplieger/"
 	unixPath    = "golang.org/x/sys/unix"
 	osFileType  = "*os.File"
 	osRootType  = "*os.Root"
 	runLogFile  = "run_log.go"
 	trashfsFile = "trashfs.go"
 )
+
+// firstParty is every module host prefix the guard holds to reviewedCalls; each ends in "/" so a lookalike host
+// (go.escarcelle.dev.evil) never matches.
+var firstParty = []string{"github.com/cplieger/", "go.escarcelle.dev/"}
 
 var trashfsFiles = set(trashfsFile, "trashfs_linux.go")
 
@@ -149,7 +152,7 @@ var reviewedAgentCalls = set(
 
 // shortName cuts the module prefix from a function's full name: (*runlease.Store).Get, (*Runs).lease.
 func shortName(full string) string {
-	for _, p := range []string{modulePath + "/internal/agent.", modulePath + "/internal/", firstParty} {
+	for _, p := range append([]string{modulePath + "/internal/agent.", modulePath + "/internal/"}, firstParty...) {
 		full = strings.ReplaceAll(full, p, "")
 	}
 	return full
@@ -161,6 +164,10 @@ var (
 	entryLogMethods = set("Append", "AppendLate", "NoteRan", "OpenTurn", "All", "SnapshotTurns", "TurnHighWater",
 		"Ran", "PathOwner", "Remove")
 )
+
+func firstPartyPath(path string) bool {
+	return slices.ContainsFunc(firstParty, func(p string) bool { return strings.HasPrefix(path, p) })
+}
 
 func set(names ...string) map[string]bool {
 	m := make(map[string]bool, len(names))
@@ -357,7 +364,7 @@ func (c *guardCheck) function(id *ast.Ident, fn *types.Func) {
 			c.firstParty(id, fn, name)
 		}
 	case path == selfPath:
-	case strings.HasPrefix(path, firstParty):
+	case firstPartyPath(path):
 		c.firstParty(id, fn, name)
 	}
 }
@@ -666,6 +673,34 @@ func TestFreeSites_MutatingInterfacesFail(t *testing.T) {
 	for _, file := range want {
 		if !slices.Contains(got, file) {
 			t.Errorf("%s: a descriptor reached a mutating interface unrefused", file)
+		}
+	}
+}
+
+func TestFreeSites_FirstPartyPath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"github.com/cplieger/go/keylock":  true,
+		"go.escarcelle.dev/ssrf":          true,
+		"go.escarcelle.dev.evil/x":        false,
+		"github.com/cplieger-evil/x":      false,
+		"evil.example/go.escarcelle.dev/": false,
+		"golang.org/x/sys/unix":           false,
+	} {
+		if got := firstPartyPath(path); got != want {
+			t.Errorf("firstPartyPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestFreeSites_ShortNameCutsEveryFirstPartyPrefix(t *testing.T) {
+	for full, want := range map[string]string{
+		"(*github.com/cplieger/go/keylock.Set[K]).Lock":   "(*go/keylock.Set[K]).Lock",
+		"(*go.escarcelle.dev/keylock.Set[K]).Lock":        "(*keylock.Set[K]).Lock",
+		modulePath + "/internal/command.StatusError":      "command.StatusError",
+		"(*" + modulePath + "/internal/agent.Runs).lease": "(*Runs).lease",
+	} {
+		if got := shortName(full); got != want {
+			t.Errorf("shortName(%q) = %q, want %q", full, got, want)
 		}
 	}
 }
