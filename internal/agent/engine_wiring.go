@@ -18,6 +18,7 @@ func (rt *Runtime) engineHooks() engineHooks {
 	return engineHooks{
 		resolve: rt.resolveEngine,
 		spawned: rt.signin.engineSpawned,
+		trust:   rt.trustHook,
 		options: func(gen uint64) []bridge.Option {
 			return []bridge.Option{
 				bridge.WithGeneration(gen),

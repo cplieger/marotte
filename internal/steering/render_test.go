@@ -112,7 +112,7 @@ func (f *renderFixture) build(t *testing.T) rendered {
 	g := New(Config{
 		WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools"), ServerAddr: "127.0.0.1:9847",
 	})
-	out := string(g.render(t.Context(), mcp, f.mcp > 0, forges, true, f.tools, true, f.memory, ssh))
+	out := string(g.render(t.Context(), mcp, f.mcp > 0, forges, true, f.tools, true, f.memory, false, ssh))
 	return rendered{out: out, workDir: workDir, configDir: configDir}
 }
 
@@ -519,7 +519,7 @@ func TestRender_ToolsSnapshotNotOKListsNothingAsPresent(t *testing.T) {
 	workDir, configDir := t.TempDir(), t.TempDir()
 	g := New(Config{WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools")})
 	snap := ToolsSnapshot{Tools: engineRows(2, "tool"), System: []string{"git"}}
-	out := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, snap, false, false, SSHSnapshot{}))
+	out := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, snap, false, false, false, SSHSnapshot{}))
 	want := "\nThe image is Debian slim: its base userland (coreutils, util-linux, findutils, grep, sed, awk, diff, gzip, " +
 		"which, perl, dpkg and apt-get) is present and not listed here. The tools engine did not answer, so the " +
 		"commands installed or baked in are not listed: check with `command -v`, and install through the tools " +
@@ -537,7 +537,7 @@ func TestRender_EveryServerLineNamesTheServerAddress(t *testing.T) {
 		WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools"), ServerAddr: "127.0.0.2:9000",
 	})
 	tools := append(engineRows(maxCommands+1, "tool"), InstalledTool{Version: "2.0", Apt: true})
-	out := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{Tools: tools}, true, false, SSHSnapshot{}))
+	out := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{Tools: tools}, true, false, false, SSHSnapshot{}))
 	for _, want := range []string{
 		"marotte's own HTTP server answers on `127.0.0.2:9000` inside the container",
 		"`curl -s '127.0.0.2:9000/api/tools/search?q=<name>'`",
@@ -566,7 +566,7 @@ func renderSSH(t *testing.T, snap SSHSnapshot) string {
 	workDir, configDir := t.TempDir(), t.TempDir()
 	g := New(Config{WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools")})
 	forges := ForgeSnapshot{Providers: []ForgeProvider{{Kind: "github", Host: "github.com", User: "alice"}}}
-	return string(g.render(t.Context(), MCPSnapshot{}, false, forges, true, ToolsSnapshot{}, false, false, snap))
+	return string(g.render(t.Context(), MCPSnapshot{}, false, forges, true, ToolsSnapshot{}, false, false, false, snap))
 }
 
 func TestRender_SSHHosts(t *testing.T) {

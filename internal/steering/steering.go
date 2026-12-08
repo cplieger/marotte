@@ -108,11 +108,12 @@ type Generator struct {
 	sshSnapshot   func() SSHSnapshot
 	toolsSnapshot func() (ToolsSnapshot, bool)
 	memoryOn      func() bool
+	untrusted     bool
 	workDir       string
 	configDir     string
 	toolsDir      string
 	serverAddr    string
-	mu            sync.Mutex // guards the snapshot callbacks only
+	mu            sync.Mutex // guards the snapshot callbacks and untrusted
 	// genMu is held from the snapshots to the write, so an older generation never overwrites a newer one.
 	genMu sync.Mutex
 }
@@ -172,6 +173,14 @@ func (g *Generator) SetMemoryOn(fn func() bool) {
 	g.mu.Unlock()
 }
 
+// SetWorkspaceUntrusted says whether the agent engine the next sessions run on is untrusted; untrusted lists the
+// workspace's repositories by name only, with none of their `.kiro/` content. The next Generate applies it.
+func (g *Generator) SetWorkspaceUntrusted(untrusted bool) {
+	g.mu.Lock()
+	g.untrusted = untrusted
+	g.mu.Unlock()
+}
+
 // Generate renders environment.md and writes it atomically, and skips a byte-identical write (MCP
 // event storms regenerate often). Calls serialise: each one's snapshots, render and write finish
 // before the next call takes its snapshots. The snapshot callbacks run under that serialisation
@@ -191,6 +200,7 @@ func (g *Generator) Generate(ctx context.Context) error {
 	sshFn := g.sshSnapshot
 	toolsFn := g.toolsSnapshot
 	memoryFn := g.memoryOn
+	untrusted := g.untrusted
 	g.mu.Unlock()
 	var mcp MCPSnapshot
 	var forges ForgeSnapshot
@@ -214,7 +224,7 @@ func (g *Generator) Generate(ctx context.Context) error {
 		return err
 	}
 
-	content := g.render(ctx, mcp, snapshotFn != nil, forges, forgeFn != nil, tools, toolsOK, memoryOn, ssh)
+	content := g.render(ctx, mcp, snapshotFn != nil, forges, forgeFn != nil, tools, toolsOK, memoryOn, untrusted, ssh)
 	if err := stopped(ctx); err != nil {
 		return err
 	}
@@ -247,7 +257,7 @@ func stopped(ctx context.Context) error {
 // hasMCP and hasForges say whether a snapshot callback was wired at all, which decides whether the
 // MCP and forge sections appear; toolsOK says the tools snapshot answered.
 func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, forges ForgeSnapshot, hasForges bool,
-	tools ToolsSnapshot, toolsOK, memoryOn bool, ssh SSHSnapshot,
+	tools ToolsSnapshot, toolsOK, memoryOn, untrusted bool, ssh SSHSnapshot,
 ) []byte {
 	var b strings.Builder
 	writeIntro(&b, g.workDir)
@@ -261,7 +271,7 @@ func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, fo
 		writeForges(&b, forges)
 	}
 	writeSSHHosts(&b, ssh)
-	writeWorkspace(ctx, &b, g.workDir)
+	writeWorkspace(ctx, &b, g.workDir, untrusted)
 	granted, _, _ := settings.AgentDirs{Workspace: g.workDir, Config: g.configDir}.Granted(ctx)
 	writeAdditionalDirs(&b, granted, g.configDir)
 	if memoryOn {

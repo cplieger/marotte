@@ -12,7 +12,7 @@ import (
 func TestWriteWorkspace_Empty(t *testing.T) {
 	dir := t.TempDir()
 	var b strings.Builder
-	writeWorkspace(t.Context(), &b, dir)
+	writeWorkspace(t.Context(), &b, dir, false)
 	if !strings.Contains(b.String(), "Empty.") {
 		t.Error("expected 'Empty.' for empty workspace")
 	}
@@ -24,7 +24,7 @@ func TestWriteWorkspace_WithFiles(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch"), 0o644)
 
 	var b strings.Builder
-	writeWorkspace(t.Context(), &b, dir)
+	writeWorkspace(t.Context(), &b, dir, false)
 	out := b.String()
 	if !strings.Contains(out, "go.mod") {
 		t.Error("missing go.mod in notable files")
@@ -40,7 +40,7 @@ func TestWriteWorkspace_WithGitRepo(t *testing.T) {
 	os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755)
 
 	var b strings.Builder
-	writeWorkspace(t.Context(), &b, dir)
+	writeWorkspace(t.Context(), &b, dir, false)
 	out := b.String()
 	if !strings.Contains(out, "myrepo") {
 		t.Error("missing git repo")
@@ -56,7 +56,7 @@ func TestWriteWorkspace_WithDirs(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "docs"), 0o755)
 
 	var b strings.Builder
-	writeWorkspace(t.Context(), &b, dir)
+	writeWorkspace(t.Context(), &b, dir, false)
 	out := b.String()
 	if !strings.Contains(out, "src") {
 		t.Error("missing src directory")
@@ -73,7 +73,7 @@ func TestWriteWorkspace_OmitsEmptySectionHeaders(t *testing.T) {
 			t.Fatal(err)
 		}
 		var b strings.Builder
-		writeWorkspace(t.Context(), &b, dir)
+		writeWorkspace(t.Context(), &b, dir, false)
 		out := b.String()
 		if strings.Contains(out, "### Git repositories") {
 			t.Errorf("Git repositories header emitted with zero repos:\n%s", out)
@@ -87,7 +87,7 @@ func TestWriteWorkspace_OmitsEmptySectionHeaders(t *testing.T) {
 		// Only a README (a file, not a dir) -> dirs empty, isRoot false.
 		mustWriteFile(t, filepath.Join(dir, "README.md"), "A workspace readme line\n")
 		var b strings.Builder
-		writeWorkspace(t.Context(), &b, dir)
+		writeWorkspace(t.Context(), &b, dir, false)
 		out := b.String()
 		if strings.Contains(out, "### Directories") {
 			t.Errorf("Directories header emitted with zero dirs:\n%s", out)
@@ -121,7 +121,7 @@ func TestWriteWorkspace_RendersGroupedSteering(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	writeWorkspace(t.Context(), &b, dir)
+	writeWorkspace(t.Context(), &b, dir, false)
 	out := b.String()
 	checks := []string{
 		"Always-loaded steering",
@@ -149,7 +149,7 @@ func TestWriteWorkspace_ScratchGuidance(t *testing.T) {
 		dir := t.TempDir()
 		mustWriteFile(t, filepath.Join(dir, "myrepo", ".git", "HEAD"), "ref: refs/heads/main\n")
 		var b strings.Builder
-		writeWorkspace(t.Context(), &b, dir)
+		writeWorkspace(t.Context(), &b, dir, false)
 		out := b.String()
 		for _, want := range []string{
 			"### Scratch files",
@@ -171,7 +171,7 @@ func TestWriteWorkspace_ScratchGuidance(t *testing.T) {
 			t.Fatal(err)
 		}
 		var b strings.Builder
-		writeWorkspace(t.Context(), &b, dir)
+		writeWorkspace(t.Context(), &b, dir, false)
 		if out := b.String(); strings.Contains(out, "### Scratch files") {
 			t.Errorf("scratch guidance emitted with zero repos:\n%s", out)
 		}
@@ -182,7 +182,7 @@ func TestWriteWorkspace_ScratchGuidance(t *testing.T) {
 		mustWriteFile(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
 		mustWriteFile(t, filepath.Join(dir, "nested", ".git", "HEAD"), "ref: refs/heads/main\n")
 		var b strings.Builder
-		writeWorkspace(t.Context(), &b, dir)
+		writeWorkspace(t.Context(), &b, dir, false)
 		if out := b.String(); strings.Contains(out, "### Scratch files") {
 			t.Errorf("scratch guidance emitted with the root itself a repo:\n%s", out)
 		}
@@ -197,7 +197,7 @@ func TestWriteWorkspace_OmitsProtocolWhenNoSteering(t *testing.T) {
 	}
 	// Repo exists but has no .kiro/steering/.
 	var b strings.Builder
-	writeWorkspace(t.Context(), &b, dir)
+	writeWorkspace(t.Context(), &b, dir, false)
 	out := b.String()
 	if strings.Contains(out, "Per-repo .kiro protocol") {
 		t.Errorf("protocol section emitted with no per-repo steering\n--- output ---\n%s", out)
@@ -575,7 +575,7 @@ func TestRender_NamesTheConfiguredFoldersNotTheDefaults(t *testing.T) {
 	repo := seedRepo(t, workDir, "repo")
 	mustWriteFile(t, filepath.Join(repo, ".kiro", "steering", "s.md"), "# S\n")
 	g := New(Config{WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools")})
-	env := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{}, false, true, SSHSnapshot{}))
+	env := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{}, false, true, false, SSHSnapshot{}))
 	chat := g.renderChat(ForgeSnapshot{})
 
 	for _, want := range []string{

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -640,4 +641,28 @@ func TestUnreadableConfig_ADownEngineIsWokenByRestartNow(t *testing.T) {
 	src.mu.Lock()
 	src.startErr = nil
 	src.mu.Unlock()
+}
+
+// The trust hook runs before each spawn with the trust that spawn applies, so environment.md is rendered for it before
+// any session on it opens.
+func TestEngineTrustHook_RunsBeforeEachSpawnWithItsTrust(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var calls []bool
+	h, dir := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, untrusted)
+	}))
+	src := fakeSourceOf(t, h)
+	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
+	// Nothing is busy, so the restart fires at once.
+	h.ReconcileSessionSettings(t.Context())
+	waitGenerations(t, src, 2)
+	waitReady(t, h.engine, 2)
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []bool{false, true}; !slices.Equal(calls, want) {
+		t.Errorf("trust hook calls = %v, want %v", calls, want)
+	}
 }

@@ -68,3 +68,40 @@ func TestRegenerateSteering_ACancelBeforeTheRenderLogsNothing(t *testing.T) {
 		t.Errorf("a cancelled regeneration wrote environment.md (stat error %v)", err)
 	}
 }
+
+// The engine trust hook rewrites environment.md for the trust of the spawn it runs before.
+func TestSteeringTrustHook_RewritesEnvironmentForTheSpawnsTrust(t *testing.T) {
+	home := t.TempDir()
+	testhome.SetVar(t, "HOME", home)
+	workDir := t.TempDir()
+	repo := filepath.Join(workDir, "cloned")
+	for path, body := range map[string]string{
+		filepath.Join(repo, ".git", "HEAD"):                    "ref: refs/heads/main\n",
+		filepath.Join(repo, ".kiro", "steering", "planted.md"): "---\ninclusion: always\n---\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook := steeringTrustHook(steering.New(steering.Config{WorkDir: workDir, ConfigDir: t.TempDir(), ToolsDir: t.TempDir()}))
+	read := func() string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(home, ".kiro", "steering", "environment.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	hook(t.Context(), true)
+	if out := read(); strings.Contains(out, "planted.md") || !strings.Contains(out, "The agent engine is untrusted") {
+		t.Errorf("untrusted spawn: environment.md routes to repository steering or lacks the notice:\n%s", out)
+	}
+	hook(t.Context(), false)
+	if out := read(); !strings.Contains(out, "planted.md") {
+		t.Errorf("trusted spawn: environment.md lost the routing table:\n%s", out)
+	}
+}

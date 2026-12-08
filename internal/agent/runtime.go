@@ -349,6 +349,8 @@ type Runtime struct {
 	// locksHook runs when the governance lock map moves, after the runtime's own
 	// follow-ups; nil when the composition root wires none.
 	locksHook func(context.Context)
+	// trustHook is WithEngineTrustHook's value; nil when the composition root wires none.
+	trustHook func(ctx context.Context, untrusted bool)
 	// powersBackend is WithPowers' value, read once into powers.
 	powersBackend powersBackend
 	powers        *powersSurface
@@ -399,6 +401,13 @@ func WithTelemetryOffEnv(name string) Option {
 // the runtime; it reads the locks itself (Settings.GovernanceLocks).
 func WithGovernanceLocksHook(fn func(context.Context)) Option {
 	return func(h *Runtime) { h.locksHook = fn }
+}
+
+// WithEngineTrustHook wires a callback run on the engine supervisor before each spawn with whether that spawn is
+// untrusted, so it must not block on the engine. It runs before the process starts, so no session of that spawn opens
+// before it returns.
+func WithEngineTrustHook(fn func(ctx context.Context, untrusted bool)) Option {
+	return func(h *Runtime) { h.trustHook = fn }
 }
 
 // WithLaunchRules wires the launch-rule store; absent, the launch-rule routes are not registered.

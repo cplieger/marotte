@@ -243,7 +243,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		agent.WithTabs(tabStore),
 		agent.WithSpecApprovals(approvalStore),
 		agent.WithVersions(versions),
-		agent.WithGovernanceLocksHook(lockedSettings.run))
+		agent.WithGovernanceLocksHook(lockedSettings.run),
+		agent.WithEngineTrustHook(steeringTrustHook(steer)))
 	chat.WithBroadcaster(h)(chatStore)
 	chat.WithEpoch(h.Epoch)(chatStore)
 	pruneTabs(ctx, tabStore, chatStore)
@@ -917,6 +918,14 @@ func newSteering(cfg *Config) *steering.Generator {
 	return steering.New(steering.Config{
 		WorkDir: cfg.WorkDir, ConfigDir: cfg.ConfigDir, ToolsDir: toolsDir, ServerAddr: cfg.LocalAddr,
 	})
+}
+
+// steeringTrustHook renders environment.md for the trust of the engine about to spawn.
+func steeringTrustHook(steer *steering.Generator) func(ctx context.Context, untrusted bool) {
+	return func(ctx context.Context, untrusted bool) {
+		steer.SetWorkspaceUntrusted(untrusted)
+		regenerateSteering(ctx, steer.Generate)
+	}
 }
 
 // regenerateSteering runs generate and logs its failure at ERROR, except the ctx's own error, which
