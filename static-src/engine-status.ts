@@ -385,7 +385,7 @@ let connection = 0;
 
 /** The newest status of the current connection once the read lands (null if it has none), or null when the read
  *  failed with no reconcile since: never an answer from a replaced process. A failed read keeps what is shown. */
-async function readEngineStatus(signal?: AbortSignal): Promise<EngineStatus | null> {
+export async function readEngineStatus(signal?: AbortSignal): Promise<EngineStatus | null> {
   const askedIn = connection;
   const s = await apiGetTyped("/api/engine", decodeEngineStatus, signal);
   if (askedIn === connection) {

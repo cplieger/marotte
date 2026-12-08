@@ -4,7 +4,7 @@
 import { effect } from "@cplieger/reactive";
 import { restartEngine } from "./actions/settings.js";
 import { maybeEl } from "./dom.js";
-import { confirmRestart, shownEngineStatus } from "./engine-status.js";
+import { confirmRestart, readEngineStatus, shownEngineStatus } from "./engine-status.js";
 import { patchSettings, shownSettingsSignal } from "./persist.js";
 import type { EngineStatus } from "./wire/types.gen.js";
 
@@ -28,6 +28,17 @@ export function notAppliedText(stored: string | undefined, s: EngineStatus | nul
     return null;
   }
   return `Not applied yet: the agent engine is still ${trustName(s.untrusted)}.`;
+}
+
+/** Whether the reader's confirmed restart must still be asked for once the write landed. The write's own after-write
+ *  starts the automatic restart on a quiet engine before its answer ends, so asking again then gets "already
+ *  restarting"; only busy work holds that restart back. */
+function restartStillNeeded(s: EngineStatus | null): boolean {
+  return (
+    s?.state === "ready" &&
+    s.restart.reasons.includes("workspace_trust") &&
+    (s.busy.turns.length > 0 || s.busy.runs.length > 0)
+  );
 }
 
 /** Keep the row painted from the shown settings and the engine status, and wire its change. Once, after sign-in. */
@@ -68,7 +79,9 @@ export function initWorkspaceTrust(): void {
       choosing = false;
       const answer = ok ? await patchSettings({ workspace_trust: value }) : null;
       if (answer?.outcome === "committed" || answer?.outcome === "unchanged") {
-        await restartEngine.dispatch(undefined);
+        if (restartStillNeeded(await readEngineStatus())) {
+          await restartEngine.dispatch(undefined);
+        }
         return;
       }
       select.value = stored();

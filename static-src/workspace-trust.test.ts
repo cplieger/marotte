@@ -61,6 +61,31 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
   };
 }
 
+/** What the engine says right after a trust write that busy work holds back from its automatic restart. */
+const heldByWork = (): EngineStatus =>
+  status({
+    busy: { turns: [{ chat_id: "c-a", name: "A" }], runs: [] },
+    restart: { pending: true, reasons: ["workspace_trust"], config_unreadable: false },
+  });
+
+/** Answer the confirm's status read, then the read after the write, each once. */
+function reads(beforeConfirm: EngineStatus, afterWrite: EngineStatus | null): void {
+  for (const s of [beforeConfirm, afterWrite]) {
+    mockGet.mockImplementationOnce(() => {
+      calls.push("read");
+      return Promise.resolve(s);
+    });
+  }
+}
+
+/** Let the change handler finish whatever follows the read after the write. */
+async function settled(): Promise<void> {
+  await vi.waitFor(() => {
+    expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 const select = (): HTMLSelectElement =>
   document.getElementById("workspace-trust") as HTMLSelectElement;
 const applied = (): HTMLElement =>
@@ -96,7 +121,10 @@ beforeEach(() => {
     calls.push("restart");
     return Promise.resolve(true);
   });
-  mockGet.mockReset().mockResolvedValue(status());
+  mockGet.mockReset().mockImplementation(() => {
+    calls.push("read");
+    return Promise.resolve(status());
+  });
   shownSettingsSignal.value = settingsPayload({ workspace_trust: "trusted" });
   adoptEngineStatus(status());
 });
@@ -119,13 +147,17 @@ describe("the Workspace trust row", () => {
     expect(select().value).toBe("trusted");
   });
 
-  it("confirms, then saves, then restarts the engine, in that order", async () => {
-    mockGet.mockResolvedValueOnce(
-      status({ busy: { turns: [{ chat_id: "c-a", name: "A" }], runs: [] } }),
-    );
+  it("confirms, saves, then restarts the engine busy work holds, in that order", async () => {
+    reads(status({ busy: { turns: [{ chat_id: "c-a", name: "A" }], runs: [] } }), heldByWork());
     choose("untrusted");
     await vi.waitFor(() => {
-      expect(calls).toEqual(["confirm", 'patch {"workspace_trust":"untrusted"}', "restart"]);
+      expect(calls).toEqual([
+        "read",
+        "confirm",
+        'patch {"workspace_trust":"untrusted"}',
+        "read",
+        "restart",
+      ]);
     });
     const q = mockConfirm.mock.calls[0]?.[0];
     expect(q?.title).toBe("Change workspace trust?");
@@ -138,12 +170,27 @@ describe("the Workspace trust row", () => {
 
   it("names what Trusted brings back when switching to it", async () => {
     shownSettingsSignal.value = settingsPayload({ workspace_trust: "untrusted" });
+    reads(status({ untrusted: true }), heldByWork());
     choose("trusted");
     await vi.waitFor(() => {
       expect(calls.at(-1)).toBe("restart");
     });
     expect(mockConfirm.mock.calls[0]?.[0].body).toMatch(/^Trusted loads/);
     expect(mockPatch).toHaveBeenCalledWith({ workspace_trust: "trusted" });
+  });
+
+  it.each([
+    ["already restarting", status({ state: "restarting", restart: heldByWork().restart })],
+    ["quiet, so the automatic restart has it", status({ restart: heldByWork().restart })],
+    ["no longer waiting on the trust", status({ busy: heldByWork().busy })],
+    ["unreadable", null],
+  ])("restarts nothing when the engine after the write is %s", async (_case, after) => {
+    reads(status(), after);
+    choose("untrusted");
+    await settled();
+    expect(calls).toEqual(["read", "confirm", 'patch {"workspace_trust":"untrusted"}', "read"]);
+    expect(mockRestart).not.toHaveBeenCalled();
+    expect(select().value).toBe("untrusted");
   });
 
   it("puts the select back and writes nothing on cancel", async () => {
