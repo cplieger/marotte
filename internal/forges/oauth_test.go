@@ -393,7 +393,7 @@ func TestGrantRegistry_ApprovedGrantIsAnsweredOnce(t *testing.T) {
 	if err != nil || !got.Done {
 		t.Fatalf("poll() of an approved grant = %+v, %v; want done", got, err)
 	}
-	if got.Record.Token != "token-new" || got.Record.Kind != forgeapi.CredKindRotatingOAuth ||
+	if got.Record.Token.Reveal() != "token-new" || got.Record.Kind != forgeapi.CredKindRotatingOAuth ||
 		got.Record.ClientID != "Ov23li9ja8ak5hoZACXH" {
 		t.Errorf("poll() record = %+v, want the rotating credential for Marotte's application", got.Record)
 	}

@@ -111,17 +111,3 @@ func TestHistoryWindow_TheLongestChoiceFitsTheTabStoresHold(t *testing.T) {
 		t.Errorf("the longest history window choice is %v, past the tab store's hold of %v", longest, tabs.RecentHold)
 	}
 }
-
-func TestRetentionWindow_RefusesACountThatWouldWrap(t *testing.T) {
-	for _, days := range []int{MaxChatRetentionDays + 1, -MaxChatRetentionDays - 1, -1 << 62, -1} {
-		if w, ok := RetentionWindow(days); ok {
-			t.Errorf("RetentionWindow(%d) = %v, true; want ok false", days, w)
-		}
-	}
-	for _, days := range []int{0, 1, MaxChatRetentionDays} {
-		w, ok := RetentionWindow(days)
-		if !ok || w != time.Duration(days)*24*time.Hour {
-			t.Errorf("RetentionWindow(%d) = %v, %v; want %v, true", days, w, ok, time.Duration(days)*24*time.Hour)
-		}
-	}
-}

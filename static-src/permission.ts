@@ -17,8 +17,13 @@ import { el } from "@cplieger/reactive";
 import { formatMCPToolName } from "./tool-schema.js";
 import { openChange } from "./navigate.js";
 import { openSetting } from "./settings-highlight.js";
-import { get } from "./store.js";
-import { ensureToolCallSig } from "./store-signals.js";
+import { get, noteBulkInput } from "./store.js";
+import {
+  ensureToolCallSig,
+  isWholeInput,
+  toolInputOf,
+  type ToolInputRecord,
+} from "./store-signals.js";
 import { payloadOf } from "./turns.js";
 import { ICON_DIFF } from "./icons.js";
 import { iconEl } from "./icon-el.js";
@@ -214,7 +219,6 @@ function buildToolPermissionCard(
   if (command !== undefined) {
     appendCommandBox(body, command);
   }
-  const refill = bindToolInput(inputSlot, chatID, toolCallID, command !== undefined);
 
   const noteKind = payload.rejection_note;
   const note = noteKind === undefined ? null : buildRejectionNote(noteKind);
@@ -222,6 +226,7 @@ function buildToolPermissionCard(
   const chooserSlot = el("div", { className: "always-choice-slot" });
   const consent = payload.consent;
   const reaches = consent?.reaches ?? [];
+  const allows: { btn: HTMLElement; label: string }[] = [];
   // Beside any other allow, KAS's bare "Allow" does not say it lasts once.
   const otherAllows = reaches.length > 0 && payload.options.some((o) => o.kind === "allow_always");
   for (const opt of payload.options) {
@@ -241,6 +246,7 @@ function buildToolPermissionCard(
           { type: "button", className: "btn-small confirm-allow" },
           REACH_COPY[reach].name,
         );
+        allows.push({ btn: narrower, label: REACH_COPY[reach].name });
         narrower.setAttribute("aria-expanded", "false");
         narrower.addEventListener("click", () => {
           toggleAlwaysChooser(chooserSlot, narrower, opt, consent, reach, onSelect);
@@ -251,6 +257,7 @@ function buildToolPermissionCard(
     if (always && !reaches.includes("user")) {
       continue;
     }
+    const label = otherAllows && opt.kind === "allow_once" ? "Allow once" : opt.name;
     const btn = el(
       "button",
       {
@@ -259,8 +266,11 @@ function buildToolPermissionCard(
           ? "btn-small confirm-allow"
           : "btn-small btn-danger",
       },
-      otherAllows && opt.kind === "allow_once" ? "Allow once" : opt.name,
+      label,
     );
+    if (opt.kind.startsWith("allow")) {
+      allows.push({ btn, label });
+    }
     if (always && consent !== undefined) {
       btn.setAttribute("aria-expanded", "false");
       btn.addEventListener("click", () => {
@@ -286,6 +296,13 @@ function buildToolPermissionCard(
     actions.appendChild(btn);
   }
 
+  const asks = command !== undefined ? "command" : isModeSwitch ? "mode" : "input";
+  const refill = bindToolInput(inputSlot, chatID, toolCallID, asks, (partial) => {
+    for (const { btn, label } of allows) {
+      btn.textContent = partial ? `${label} anyway` : label;
+    }
+  });
+
   const blocked = payload.always_allow_blocked;
   if (blocked !== undefined && !isModeSwitch && !adminAsk) {
     actions.appendChild(buildAlwaysAllowNote(blocked));
@@ -305,55 +322,83 @@ function buildToolPermissionCard(
   return card;
 }
 
-/** Fill `slot` with what the store's tool call says about the ask's input, and return the refill
- *  that redoes it only when that changed: the cwd line beside a command, or else the input
- *  preview and a statement when part of it is not shown. A `has_full` call is a preview whose cut
- *  may be the input, so its persisted whole is fetched once and replaces it on landing. */
+/** What an input gap statement says: `absent` while the ask names a call the store holds no
+ *  record of, `partial` while its record lacks part of the input. */
+type InputGap = "none" | "partial" | "absent";
+
+/** Fill `slot` with the ask's input as the store's record holds it, and return the refill that
+ *  redoes it only when that changed: the cwd line beside a command, or else the input and, while
+ *  an `input` ask's record is missing or partial, a statement and `onPartial(true)` for the allow
+ *  labels. A preview is fetched whole from the bulk read, once per record; a failed read is asked
+ *  again on the next refill. */
 function bindToolInput(
   slot: HTMLElement,
   chatID: string,
   toolCallID: string,
-  withCommand: boolean,
+  asks: "command" | "mode" | "input",
+  onPartial: (partial: boolean) => void,
 ): () => void {
-  let whole: { input: unknown } | null = null;
-  let fetched = false;
-  let shown: { input: unknown; gap: boolean } | null = null;
+  const withCommand = asks === "command";
+  let asked: ToolInputRecord | null = null;
+  let out = false;
+  let shown: { input: unknown; gap: InputGap } | null = null;
   const refill = (): void => {
     const found = lookupToolCall(chatID, toolCallID);
-    const call = found?.call;
-    const input = whole === null ? call?.input : whole.input;
-    const gap =
-      !withCommand &&
-      (call?.truncated?.input_bytes !== undefined || (call?.has_full === true && whole === null));
-    if (shown !== null && shown.input === input && shown.gap === gap) {
+    const rec = found === undefined ? undefined : toolInputOf(chatID, found.turnID, found.call);
+    const input = rec?.input;
+    const gap: InputGap =
+      asks !== "input"
+        ? "none"
+        : rec === undefined
+          ? toolCallID === ""
+            ? "none"
+            : "absent"
+          : isWholeInput(rec)
+            ? "none"
+            : "partial";
+    if (shown === null || shown.input !== input || shown.gap !== gap) {
+      shown = { input, gap };
+      slot.replaceChildren(...toolInputNodes(input, gap, withCommand));
+      onPartial(gap !== "none");
+    }
+    if (
+      rec?.preview !== true ||
+      withCommand ||
+      out ||
+      rec === asked ||
+      found === undefined ||
+      !isSegment(chatID) ||
+      !isSegment(toolCallID)
+    ) {
       return;
     }
-    shown = { input, gap };
-    slot.replaceChildren(...toolInputNodes(input, gap, withCommand));
-    if (
-      call?.has_full === true &&
-      !withCommand &&
-      !fetched &&
-      found !== undefined &&
-      isSegment(chatID) &&
-      isSegment(toolCallID)
-    ) {
-      fetched = true;
-      void apiGetTyped(toolCallBulkPath(chatID, found.turnID, toolCallID), decodeToolCallBulk).then(
-        (bulk) => {
-          if (bulk !== null) {
-            whole = { input: bulk.input };
-            refill();
-          }
-        },
-      );
-    }
+    asked = rec;
+    out = true;
+    const turnID = found.turnID;
+    void apiGetTyped(toolCallBulkPath(chatID, turnID, toolCallID), decodeToolCallBulk).then(
+      (bulk) => {
+        out = false;
+        if (bulk === null) {
+          // Not refilled here: a refill would ask again at once, a loop while the read keeps failing.
+          asked = null;
+          return;
+        }
+        noteBulkInput(chatID, turnID, toolCallID, bulk.input);
+        refill();
+      },
+    );
   };
   refill();
   return refill;
 }
 
-function toolInputNodes(input: unknown, gap: boolean, withCommand: boolean): HTMLElement[] {
+const GAP_STATEMENTS: Record<Exclude<InputGap, "none">, string> = {
+  partial:
+    "Part of this tool's input is too large to show. Deny it unless you can vouch for all of it.",
+  absent: "This tool's input has not loaded. Deny it unless you can vouch for it.",
+};
+
+function toolInputNodes(input: unknown, gap: InputGap, withCommand: boolean): HTMLElement[] {
   if (withCommand) {
     const cwd = commandCwd(input);
     return cwd === ""
@@ -365,14 +410,8 @@ function toolInputNodes(input: unknown, gap: boolean, withCommand: boolean): HTM
   if (preview !== "") {
     nodes.push(el("pre", { className: "approval-input" }, preview));
   }
-  if (gap) {
-    nodes.push(
-      el(
-        "p",
-        { className: "approval-hint approval-input-gap" },
-        "Part of this tool's input is too large to show. Deny it unless you can vouch for all of it.",
-      ),
-    );
+  if (gap !== "none") {
+    nodes.push(el("p", { className: "approval-hint approval-input-gap" }, GAP_STATEMENTS[gap]));
   }
   return nodes;
 }

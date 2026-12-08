@@ -115,6 +115,25 @@ const (
 
 var ruleDeliveryOutcomes = []string{RuleDeliveryDelivered, RuleDeliveryRetry, RuleDeliveryFailed, RuleDeliveryDropped}
 
+// The kinds and reasons of a retention removal.
+const (
+	// RetentionKindRun is a whole run: its state and its step sessions.
+	RetentionKindRun = "run"
+	// RetentionKindStepSession is one step session's folder.
+	RetentionKindStepSession = "step_session"
+	// RetentionAge is a removal by Days kept.
+	RetentionAge = "age"
+	// RetentionCost is a removal by the step-log prune, which follows the engine's index-write cost.
+	RetentionCost = "cost"
+	// RetentionDelete is a person's delete, a chat delete's cascade or a tab close's stop.
+	RetentionDelete = "delete"
+)
+
+var (
+	retentionKinds   = []string{RetentionKindRun, RetentionKindStepSession}
+	retentionReasons = []string{RetentionAge, RetentionCost, RetentionDelete}
+)
+
 // The label names more than one family carries.
 const (
 	labelReason = "reason"
@@ -186,13 +205,40 @@ var (
 		"Events waiting in the queues of every Bot's rules.", measure.UnitCount)
 	ruleWriteFailing = measure.NewGauge("rule_engine_write_failing",
 		"1 while the rule engine cannot write a Bot's record and has stopped, else 0.", measure.UnitNone)
+	retentionRemoved = measure.NewLabeledCounter("retention_removed_total",
+		"Finished workflow runs and step sessions removed from the agent engine's store, by kind and reason.",
+		measure.UnitCount, []string{"kind", labelReason}, measure.WithSeed(product(retentionKinds, retentionReasons)...))
+	retentionRemovalFailures = measure.NewCounter("retention_removal_failures_total",
+		"Run, step-session and leftover removals that failed, so their files stay on disk.", measure.UnitCount)
+	retentionDeadline = measure.NewGauge("retention_deadline_timestamp_seconds",
+		"When the retention scheduler's next pass is due, in Unix seconds; 0 before its first schedule.",
+		measure.UnitSeconds)
+	retentionLastSuccess = measure.NewGauge("retention_last_success_timestamp_seconds",
+		"When the last retention pass whose run retention completed without error ended, in Unix seconds; 0 before one.",
+		measure.UnitSeconds)
+	engineIndexWrite = measure.NewGauge("engine_index_write_seconds",
+		"The highest median time the agent engine took to rewrite a session index, over the last usable 15 minutes of "+
+			"any workspace's index writes; 0 before one.", measure.UnitSeconds)
+	retentionLastPrune = measure.NewGauge("retention_last_prune_timestamp_seconds",
+		"When the step-log prune last removed step sessions, in Unix seconds; 0 since marotte started until it does.",
+		measure.UnitSeconds)
+	retentionLastPruneSteps = measure.NewGauge("retention_last_prune_step_sessions",
+		"How many step sessions the step-log prune's last removing batch took; 0 since marotte started until one.",
+		measure.UnitCount)
+	retentionSignalMissing = measure.NewGauge("retention_index_signal_missing",
+		"1 while the agent engine creates sessions and its log shows no index write for 15 minutes, so the step-log "+
+			"prune cannot see the engine's cost, else 0.", measure.UnitNone)
+	retentionSignalParseFailures = measure.NewCounter("retention_index_signal_parse_failures_total",
+		"Index-write lines in the agent engine's log that marotte could not read.", measure.UnitCount)
 )
 
 func init() {
 	registry.MustRegister(buildInfo, engineExits, promptFailures, signInSaveFailures, signInState, engineUp, engineResident,
 		engineHeapLimit, unattendedRunFailures, unattendedApprovals, botUnattendedAnswers, slotsNotStarted, scheduleFailedSlots,
 		scheduleNextDue, triggerBlocked, triggerQueueFull, triggerPollFailures, triggerGaps, ruleEvaluations,
-		ruleDeliveries, ruleQueueEvents, ruleWriteFailing)
+		ruleDeliveries, ruleQueueEvents, ruleWriteFailing, retentionRemoved, retentionRemovalFailures, retentionDeadline,
+		retentionLastSuccess, engineIndexWrite, retentionLastPrune, retentionLastPruneSteps, retentionSignalMissing,
+		retentionSignalParseFailures)
 	buildInfo.Set(version.Build)
 }
 
@@ -386,6 +432,46 @@ func RuleQueueEvents(n int) { ruleQueueEvents.Set(float64(n)) }
 
 // RuleEngineWriteFailing sets marotte_rule_engine_write_failing: 1 while the engine's writes fail, else 0.
 func RuleEngineWriteFailing(failing bool) { ruleWriteFailing.Set(flag(failing)) }
+
+// RetentionRemoved counts n removals of kind, RetentionKindRun or RetentionKindStepSession, under reason, one of
+// RetentionAge, RetentionCost and RetentionDelete. n of 0 or less counts nothing.
+func RetentionRemoved(kind, reason string, n int) {
+	if n > 0 {
+		retentionRemoved.Add(int64(n), kind, reason)
+	}
+}
+
+// RetentionRemovalFailed counts n failed removals; n of 0 or less counts nothing.
+func RetentionRemovalFailed(n int) {
+	if n > 0 {
+		retentionRemovalFailures.Add(int64(n))
+	}
+}
+
+// RetentionDeadline sets when the retention scheduler's next pass is due.
+func RetentionDeadline(at time.Time) { retentionDeadline.Set(float64(at.Unix())) }
+
+// RetentionSucceeded sets when the last retention pass whose run retention completed without error ended.
+func RetentionSucceeded(at time.Time) { retentionLastSuccess.Set(float64(at.Unix())) }
+
+// EngineIndexWrite sets the highest median index-write time among the buckets the step-log prune last measured.
+func EngineIndexWrite(d time.Duration) { engineIndexWrite.Set(d.Seconds()) }
+
+// RetentionPruned records the step-log prune's last removing batch: when, and how many step sessions it took.
+func RetentionPruned(at time.Time, steps int) {
+	retentionLastPrune.Set(float64(at.Unix()))
+	retentionLastPruneSteps.Set(float64(steps))
+}
+
+// RetentionSignalMissing sets marotte_retention_index_signal_missing: 1 while the prune cannot see the engine's cost.
+func RetentionSignalMissing(missing bool) { retentionSignalMissing.Set(flag(missing)) }
+
+// RetentionSignalParseFailed counts n index-write log lines that did not decode; n of 0 or less counts nothing.
+func RetentionSignalParseFailed(n int) {
+	if n > 0 {
+		retentionSignalParseFailures.Add(int64(n))
+	}
+}
 
 func flag(on bool) float64 {
 	if on {

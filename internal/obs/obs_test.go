@@ -68,6 +68,12 @@ func TestCounters_EveryKnownValueIsOnThePageBeforeItsFirstEvent(t *testing.T) {
 	for _, event := range []string{"launch_failed", "signin_held", "engine_busy"} {
 		want = append(want, `marotte_schedule_slots_not_started_total{event="`+event+`"} `)
 	}
+	for _, kind := range []string{"run", "step_session"} {
+		for _, reason := range []string{"age", "cost", "delete"} {
+			want = append(want, `marotte_retention_removed_total{kind="`+kind+`",reason="`+reason+`"} `)
+		}
+	}
+	want = append(want, "marotte_retention_removal_failures_total ", "marotte_retention_index_signal_parse_failures_total ")
 	for _, series := range want {
 		if !strings.Contains(body, "\n"+series) {
 			t.Errorf("the page lacks %q before any event", series)

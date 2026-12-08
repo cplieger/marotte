@@ -271,7 +271,7 @@ export const finishRunRepeat = apiAction<{ workflowID: string; nodeID: string },
   },
 });
 
-/** Delete a run and its on-disk state, from any status (KAS cancels a live run first). The one
+/** Delete a run and its on-disk state, from any status (the server cancels a live run first). The one
  *  run verb that cannot be undone, so the caller confirms first (`modals.ts`). */
 export const deleteRun = apiAction<string, { ok: boolean }>({
   name: "runs.delete",

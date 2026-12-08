@@ -25,6 +25,8 @@ const { buildToolGroupShell, groupBody, refreshGroupHeader, autoCollapseGroup } 
   await import("./tool-group.js");
 const { applyToolCallUpdate, mountToolCallCard, appendTerminalChunk, disposeAllToolEffects } =
   await import("./messages-tools.js");
+const { noteToolInput } = await import("./store-signals.js");
+const { noteBulkInput } = await import("./store.js");
 
 /** A live call with nothing disclosable yet; `other` gives depth 1 a details region. */
 function liveCard(id: string): HTMLDivElement {
@@ -480,5 +482,71 @@ describe("a call kiro-cli moved into a background job", () => {
     expect(card.dataset["outcome"]).toBe("ok");
     expect(card.querySelector(".tool-output")?.textContent).toContain("slept");
     disposeAllToolEffects();
+  });
+});
+
+describe("a card whose input a later value revised", () => {
+  const cut = { command: `echo ${"x".repeat(250)}…` };
+  const whole = { command: `echo ${"x".repeat(600)}` };
+
+  function running(input: unknown): ToolCall {
+    return { id: "st-input", title: "shell", kind: "execute", status: "in_progress", input, ts: 0 };
+  }
+
+  function inputText(card: HTMLElement): string | undefined {
+    return card.querySelector(".tool-input")?.textContent ?? undefined;
+  }
+
+  it("shows the revised input in a details region already open", () => {
+    const card = mountToolCallCard("c1", "t1", running(cut));
+    document.body.appendChild(card);
+    card.querySelector<HTMLElement>(".tool-disclosure")?.click();
+    expect(inputText(card)).toBe(JSON.stringify(cut, null, 2));
+
+    applyToolCallUpdate(card, running(whole), "c1", "t1");
+
+    expect(inputText(card)).toBe(JSON.stringify(whole, null, 2));
+    disposeAllToolEffects();
+    card.remove();
+  });
+
+  it("shows the revised input when the reader first opens the card after it", () => {
+    const card = mountToolCallCard("c1", "t1", running(cut));
+    document.body.appendChild(card);
+
+    applyToolCallUpdate(card, running(whole), "c1", "t1");
+    card.querySelector<HTMLElement>(".tool-disclosure")?.click();
+
+    expect(inputText(card)).toBe(JSON.stringify(whole, null, 2));
+    disposeAllToolEffects();
+    card.remove();
+  });
+  it("says part of the input is not shown until the whole input lands", async () => {
+    const preview = { command: "echo" };
+    noteToolInput("c1", "t1", "st-gap", {
+      from: "create",
+      input: preview,
+      preview: true,
+      cut: false,
+    });
+    const card = mountToolCallCard("c1", "t1", {
+      ...running(preview),
+      id: "st-gap",
+      has_full: true,
+    });
+    document.body.appendChild(card);
+    card.querySelector<HTMLElement>(".tool-disclosure")?.click();
+    expect(inputText(card)).toBe(JSON.stringify(preview, null, 2));
+    expect(card.querySelector(".tool-input-partial")?.textContent).toBe(
+      "Part of this input is not shown.",
+    );
+
+    noteBulkInput("c1", "t1", "st-gap", whole);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(inputText(card)).toBe(JSON.stringify(whole, null, 2));
+    expect(card.querySelector(".tool-input-partial")).toBeNull();
+    disposeAllToolEffects();
+    card.remove();
   });
 });

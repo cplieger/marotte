@@ -7,7 +7,7 @@ export const TOUCH_SLOP_PX = 8;
 /** How long a touch lift's click stays swallowed, as `tabs-drag.ts` expires its release suppression. */
 const LIFT_CLICK_MS = 80;
 /** A momentum scroll fires `scroll` every frame, so a scroller silent this long had stopped before the touch. */
-const SCROLL_SETTLED_MS = 100;
+export const SCROLL_SETTLED_MS = 100;
 
 const lastScroll = new WeakMap<EventTarget, number>();
 let scrollsTracked = false;

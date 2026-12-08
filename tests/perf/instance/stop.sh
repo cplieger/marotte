@@ -17,9 +17,10 @@ print(d.get('pid') or 0, d.get('forge_pid') or 0, d['binary'])
 EOF
 )
 stop() {
-  local p=$1 want=$2
+  local p=$1 want=$2 cmdline
   { [ "$p" -gt 0 ] && kill -0 "$p" 2>/dev/null; } || return 0
-  tr '\0' ' ' <"/proc/$p/cmdline" | grep -qF -- "$want" || return 0
+  cmdline=$(tr '\0' ' ' <"/proc/$p/cmdline") || return 0
+  grep -qF -- "$want" <<<"$cmdline" || return 0
   kill "$p"
   for _ in $(seq 1 100); do
     kill -0 "$p" 2>/dev/null || return 0

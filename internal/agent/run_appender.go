@@ -435,7 +435,7 @@ func (rs *Runs) closeRun(ctx context.Context, runID, status string) {
 }
 
 // deleteRunLog is Delete's second step: open turns close cancelled and maps drop, so the death
-// closer finds nothing to close interrupted. RemoveDir is last.
+// closer finds nothing to close interrupted.
 func (rs *Runs) deleteRunLog(ctx context.Context, runID string) {
 	unlock := rs.steers.lockEnd(ctx, runID)
 	rs.unconfirmed.forget(runID)

@@ -842,15 +842,6 @@ func TestRunLog_DeleteClosesCancelledTombstonesAndRemovesLast(t *testing.T) {
 	if l, err := r.log(ctx, "wf1"); l != nil || err != nil {
 		t.Fatalf("Log after Delete = %v, %v; want nil", l, err)
 	}
-	if err := r.removeDir("wf1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(r.root, "wf1")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("directory after RemoveDir: %v, want gone", err)
-	}
-	if err := r.removeDir("wf1"); err != nil {
-		t.Fatalf("second RemoveDir = %v, want nil", err)
-	}
 }
 
 func TestRunLog_LogReadsAnExistingDirectoryAndCreatesNone(t *testing.T) {
@@ -962,9 +953,6 @@ func TestRunLog_RefusesAWorkflowIDThatIsNotAPlainName(t *testing.T) {
 		}
 		if _, _, err := r.open(t.Context(), &translate.RunStep{RunID: id, NodePath: "step", SessionID: "sess"}, "c1"); !errors.Is(err, errRunIDInvalid) {
 			t.Errorf("Open(%q) err = %v, want errRunIDInvalid", id, err)
-		}
-		if err := r.removeDir(id); !errors.Is(err, errRunIDInvalid) {
-			t.Errorf("RemoveDir(%q) err = %v, want errRunIDInvalid", id, err)
 		}
 	}
 	if entries, _ := os.ReadDir(r.root); len(entries) != 0 {

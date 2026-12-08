@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/systembin"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -128,7 +129,7 @@ type helperConnection struct {
 }
 
 func helperOn(kind Kind, host, token string) helperConnection {
-	return helperConnection{spec: specFor(kind, host), cred: creds.Record{Token: token}}
+	return helperConnection{spec: specFor(kind, host), cred: creds.Record{Token: masked.NewSecret(token)}}
 }
 
 func runHelper(t *testing.T, configDir, action, input string) (code int, out, diag string) {

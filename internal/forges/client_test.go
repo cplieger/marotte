@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/masked"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -95,8 +96,8 @@ func TestOpenConn_TheSourceCarriesTheConnectionsPostures(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	if err := store.Save(slotKey(spec.ID, 0), creds.Record{
 		Family: forgeapi.FamilyGitHub, WebBaseURL: srv.URL, Kind: forgeapi.CredKindRotatingOAuth,
-		Token: "token-old", Issued: now.Add(-8 * time.Hour), Expiry: now.Add(time.Minute),
-		RefreshToken: "refresh-old", RefreshExpiry: now.Add(30 * 24 * time.Hour), ClientID: "client", Account: "alice",
+		Token: masked.NewSecret("token-old"), Issued: now.Add(-8 * time.Hour), Expiry: now.Add(time.Minute),
+		RefreshToken: masked.NewSecret("refresh-old"), RefreshExpiry: now.Add(30 * 24 * time.Hour), ClientID: "client", Account: "alice",
 	}); err != nil {
 		t.Fatalf("Setup: save credential: %v", err)
 	}
@@ -221,8 +222,8 @@ func TestStoredToken_HandsOverOrRefusesFromOneRead(t *testing.T) {
 	rotating := func(expiry time.Time, mark creds.Usability) *creds.Record {
 		return &creds.Record{
 			Family: forgeapi.FamilyGitHub, WebBaseURL: spec.WebBaseURL, Kind: forgeapi.CredKindRotatingOAuth,
-			Token: "token-old", Issued: now.Add(-8 * time.Hour), Expiry: expiry, Usability: mark,
-			RefreshToken: "refresh-old", RefreshExpiry: now.Add(30 * 24 * time.Hour), ClientID: "client", Account: "alice",
+			Token: masked.NewSecret("token-old"), Issued: now.Add(-8 * time.Hour), Expiry: expiry, Usability: mark,
+			RefreshToken: masked.NewSecret("refresh-old"), RefreshExpiry: now.Add(30 * 24 * time.Hour), ClientID: "client", Account: "alice",
 		}
 	}
 	static := staticCredential(&spec, "alice", "ghe-token")
@@ -276,7 +277,7 @@ func TestStoredToken_HandsOverOrRefusesFromOneRead(t *testing.T) {
 			if got := store.loads(); got != 1 {
 				t.Errorf("Token() read the credential store %d times, want 1", got)
 			}
-			if stored, _, _ := store.FileStore.Load(key); tc.rec != nil && stored.Token != tc.rec.Token {
+			if stored, _, _ := store.FileStore.Load(key); tc.rec != nil && !stored.Token.Equal(tc.rec.Token) {
 				t.Errorf("the stored token became %q, want %q: a read never refreshes", stored.Token, tc.rec.Token)
 			}
 		})

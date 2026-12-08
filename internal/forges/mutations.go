@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/masked"
 )
 
 const (
@@ -240,7 +241,7 @@ func (m *Manager) setOwners(base context.Context, deadline time.Time, id string,
 
 // verify reads the account token signs in as through a throwaway client that
 // holds it in memory, so nothing is stored for a token the forge refuses.
-func verify(ctx context.Context, m *Manager, spec *connectionSpec, token string) (forgeapi.Account, error) {
+func verify(ctx context.Context, m *Manager, spec *connectionSpec, token masked.Secret) (forgeapi.Account, error) {
 	core, err := verifier(m, spec, token)
 	if err != nil {
 		return forgeapi.Account{}, err

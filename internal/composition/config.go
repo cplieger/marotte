@@ -309,36 +309,16 @@ func parseAllowedHosts(raw string) *httpserver.HostPolicy {
 }
 
 // notifyGateFromEnv reads notify.TokenEnv through envx's file convention. Unset is the door off
-// with no error; anything configured but unusable is an error naming the key and the failure
-// class only, because envx's own errors carry the file path.
+// with no error; a configured but unusable token is an error.
 func notifyGateFromEnv() (notify.Gate, error) {
-	const key = notify.TokenEnv
-	if envx.IsBlankSecretFilePath(key) {
-		return notify.Gate{}, errors.New(key + "_FILE is set but blank: unset it, or point it at the token file")
-	}
-	value, _, err := envx.SecretWithSource(key)
-	var missing *envx.MissingError
-	switch {
-	case errors.As(err, &missing):
+	value, err := envx.Secret(notify.TokenEnv)
+	if _, missing := errors.AsType[*envx.MissingError](err); missing {
 		return notify.Gate{}, nil
-	case err != nil:
-		return notify.Gate{}, errors.New(key + "_FILE cannot be used: " + secretFileFailure(err))
+	}
+	if err != nil {
+		return notify.Gate{}, err
 	}
 	return notify.ParseToken(value.Reveal())
-}
-
-// secretFileFailure names an envx secret-file failure's class without its path.
-func secretFileFailure(err error) string {
-	switch {
-	case errors.Is(err, envx.ErrBlankSecretFile):
-		return "the file is blank"
-	case errors.Is(err, envx.ErrSecretFilePathRejected):
-		return "the path must be clean, with no .. component"
-	case errors.Is(err, envx.ErrSecretFileTooLarge), errors.Is(err, envx.ErrSecretFileGrew):
-		return "the file is too large"
-	default:
-		return "the file cannot be read"
-	}
 }
 
 // logNotifyPosture writes the boot's one line on whether the notify route admits a token.

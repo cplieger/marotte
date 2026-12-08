@@ -8,7 +8,8 @@ inside the chat and run retention windows.
 Layout under --out:
   config/        KIRO_CONFIG_DIR: chats/<id>/{chat.json,entries.jsonl}, tabs.json, runs.json,
                  runs/<wid>/, mcp.json, launch-rules.json
-  home/.kiro/    KIRO_HOME (empty)
+  home/.kiro/    KIRO_HOME: sessions/<bucket>/workflows/<wid>/workflow-state.json, the run's state as
+                 kiro-cli keeps it, which marotte's run reads check before asking the engine
   work/          KIRO_WORK_DIR: tree/ (files), repo-NN/ (git Changes), .kiro/ (docs), emit.py (shell)
   engine/        the fake engine's data: fake-runs.json, recipes.json, inspect/<wid>.json,
                  sessions.json
@@ -549,7 +550,11 @@ def tiny_run(t0, wid, parent, i):
     return {'workflowId': wid, 'state': state, 'nodePlan': []}, row
 
 
-def write_run(out, cfg, eng, s, now, parent):
+# RUN_BUCKET is the KIRO_HOME session bucket the run's state sits in; kiro-cli names one by a hash of its workspace.
+RUN_BUCKET = '1eb541da4f91b9f3'
+
+
+def write_run(out, cfg, home, eng, s, now, parent):
     """gen.py's run at this scale, parented by `parent`; returns its summary and lease."""
     gen_out = os.path.join(out, '.gen')
     res = subprocess.run(
@@ -576,6 +581,12 @@ def write_run(out, cfg, eng, s, now, parent):
     shutil.copy(
         os.path.join(gen_out, 'inspect', wid + '.json'),
         os.path.join(eng, 'inspect', wid + '.json'),
+    )
+    state_dir = os.path.join(home, 'sessions', RUN_BUCKET, 'workflows', wid)
+    os.makedirs(state_dir)
+    dump(
+        os.path.join(state_dir, 'workflow-state.json'),
+        load(os.path.join(gen_out, 'inspect', wid + '.json'))['state'],
     )
     os.makedirs(os.path.join(cfg, 'runs', wid), exist_ok=True)
     shutil.copy(
@@ -725,7 +736,7 @@ def main():
     }
 
     parent = chats[2]
-    run, lease, row = write_run(out, cfg, eng, s, now, parent)
+    run, lease, row = write_run(out, cfg, home, eng, s, now, parent)
     wid = run['workflowId']
     dump(os.path.join(cfg, 'runs.json'), {'leases': [lease], 'version': 1})
     rows = [row]

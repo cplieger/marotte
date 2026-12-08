@@ -487,3 +487,148 @@
     opacity: 0;
   }
 }
+
+/* ==========================================================================
+   Sortable tree (legacy-ui/sortable-tree.ts)
+   ========================================================================== */
+
+.uip-sortable-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.uip-sortable-handle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--hit-floor);
+  block-size: var(--hit-floor);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--c-text-tertiary);
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.uip-sortable-handle:hover {
+  color: var(--c-text-secondary);
+}
+
+.uip-sortable-group > [data-sortable-children] {
+  padding-inline-start: 1.25rem;
+  border-inline-start: 1px solid var(--c-border);
+}
+
+@media (width < 48rem) {
+  .uip-sortable-group > [data-sortable-children] {
+    padding-inline-start: 0.75rem;
+  }
+}
+
+/* Slots take no block size and draw their line over the list, so starting a drag or crossing a
+ * slot moves no row under the pointer. */
+.uip-sortable-slot {
+  position: relative;
+  block-size: 0;
+  margin-inline-start: var(--hit-floor);
+}
+
+.uip-sortable-slot[data-active]:not([data-refused])::before {
+  position: absolute;
+  inset: -0.125rem 0 auto;
+  block-size: 0.25rem;
+  border-radius: var(--r-pill);
+  background: var(--c-accent);
+  content: "";
+}
+
+.uip-sortable-slot[data-refused]::before {
+  position: absolute;
+  inset: -1px 0 auto;
+  border-block-start: 2px dashed var(--c-red);
+  content: "";
+}
+
+/* In the handles' column, clear of the rows' content. */
+.uip-sortable-refusal {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(-1 * var(--hit-floor));
+  display: grid;
+  place-items: center;
+  inline-size: var(--hit-floor);
+  translate: 0 -50%;
+  color: var(--c-red);
+}
+
+.uip-sortable-reason {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px dashed var(--c-red);
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--c-red) 8%, var(--c-bg-primary));
+  color: var(--c-red);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+[data-drop-centre] > .uip-sortable-head {
+  border-radius: var(--r);
+  outline: 1px dashed var(--c-accent);
+}
+
+[data-drop-centre][data-refused] > .uip-sortable-head {
+  outline-color: var(--c-red);
+}
+
+.uip-sortable-dragging > .uip-sortable-head {
+  color: var(--c-text-secondary);
+}
+
+.uip-sortable-dragging > .uip-sortable-head > .uip-sortable-handle {
+  opacity: 0.45;
+}
+
+.uip-sortable-lifted {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 999;
+  margin: var(--sp-3) 0 0 var(--sp-3);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r);
+  background: var(--c-bg-secondary);
+  box-shadow: 0 6px 18px oklch(0% 0 none / 35%);
+  max-inline-size: min(24rem, 100vw - 2 * var(--sp-3));
+  font-size: var(--fs-sm);
+  pointer-events: none;
+}
+
+.uip-sortable-lifted > .uip-sortable-reason {
+  margin-block-start: var(--sp-1);
+}
+
+.uip-sortable-lifted[data-flip] {
+  margin: 0;
+  transform: translate(var(--sp-3), calc(-100% - var(--sp-3)));
+}
+
+:root[data-pointer="coarse"] .uip-sortable-lifted {
+  margin: 0;
+  transform: translate(-50%, calc(-100% - var(--hit-floor)));
+}
+
+:root[data-pointer="coarse"] .uip-sortable-lifted[data-flip] {
+  transform: translate(-50%, var(--hit-floor));
+}
+
+.uip-sortable-settling {
+  transition: transform var(--dur-micro) var(--ease-standard);
+}

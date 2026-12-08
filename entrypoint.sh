@@ -126,7 +126,7 @@ if [ -d /config/kiro ] && [ "$KIRO_HOME" != /config/kiro ]; then
   [ -f /config/kiro/steering/custom.md ] \
     && cp -f /config/kiro/steering/custom.md "$KIRO_HOME/steering/custom.md"
   if [ -d /config/kiro/agents ]; then
-    cp -rn /config/kiro/agents/. "$KIRO_HOME/agents/" 2>/dev/null || true
+    cp -Rn /config/kiro/agents/. "$KIRO_HOME/agents/" 2>/dev/null || true
   fi
   # A stale environment.md would load before marotte regenerates it.
   rm -f "$KIRO_HOME/steering/environment.md"

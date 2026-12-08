@@ -210,7 +210,7 @@ func RunPaths(stdout, stderr io.Writer) int {
 func runPaths(stdout, stderr io.Writer, lookup func(string) (string, bool)) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	getenv := func(k string) string { v, _ := lookup(k); return v }
-	paths := resolveBootPaths(envx.Source{Get: getenv})
+	paths := resolveBootPaths(envx.Source{Lookup: lookup})
 	if err := dirProblem(configDirVar, paths.configDir); err != nil {
 		log.Error("marotte cannot use its config folder", "error", err)
 		return 1

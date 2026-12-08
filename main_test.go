@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/composition"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
@@ -64,7 +65,7 @@ func TestRunMain_HelperBranchWritesNoBootWarning(t *testing.T) {
 	id := forges.MakeID(forges.KindGitHub, "forge.test")
 	if err := store.Save(keyenc.Join(id, "0"), creds.Record{
 		Family: forgeapi.FamilyGitHub, WebBaseURL: "https://forge.test",
-		Kind: forgeapi.CredKindStaticPAT, Token: "main-token", Issued: time.Now(),
+		Kind: forgeapi.CredKindStaticPAT, Token: masked.NewSecret("main-token"), Issued: time.Now(),
 	}); err != nil {
 		t.Fatalf("Setup: save record: %v", err)
 	}

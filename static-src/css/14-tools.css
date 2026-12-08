@@ -688,6 +688,12 @@
   margin: var(--sp-1) 0;
 }
 
+.tool-input-partial {
+  margin: 0 0 var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--c-text-tertiary);
+}
+
 .diff-path {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);

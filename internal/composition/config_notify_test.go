@@ -3,12 +3,14 @@ package composition
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/envx/v2"
 	"github.com/cplieger/marotte/internal/notify"
 )
 
@@ -27,15 +29,16 @@ func TestNotifyGateFromEnv(t *testing.T) {
 	for _, tc := range []struct {
 		name, env, file string
 		on, fails       bool
+		class           error // the cause errors.Is finds, for a file failure
 	}{
 		{name: "unset is off", on: false},
 		{name: "env channel", env: notifyTestToken, on: true},
 		{name: "file channel", file: good, on: true},
 		{name: "file wins over env", env: "ignored-but-long-enough-0123456789", file: good, on: true},
-		{name: "blank file pointer", file: " ", fails: true},
-		{name: "missing file", file: filepath.Join(dir, "absent"), fails: true},
-		{name: "blank file", file: blank, fails: true},
-		{name: "unclean path", file: dir + "/../token", fails: true},
+		{name: "blank file pointer", file: " ", fails: true, class: envx.ErrBlankSecretFilePath},
+		{name: "missing file", file: filepath.Join(dir, "absent"), fails: true, class: fs.ErrNotExist},
+		{name: "blank file", file: blank, fails: true, class: envx.ErrBlankSecretFile},
+		{name: "unclean path", file: dir + "/../token", fails: true, class: envx.ErrSecretFilePathRejected},
 		{name: "malformed value", env: "short", fails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,6 +51,9 @@ func TestNotifyGateFromEnv(t *testing.T) {
 			if err != nil {
 				if !strings.Contains(err.Error(), notify.TokenEnv) {
 					t.Errorf("error %q does not name the key", err)
+				}
+				if tc.class != nil && !errors.Is(err, tc.class) {
+					t.Errorf("error %q is not %v", err, tc.class)
 				}
 				for _, leak := range []string{dir, tc.env} {
 					if leak != "" && strings.Contains(err.Error(), leak) {
@@ -77,8 +83,9 @@ func setOrUnset(t *testing.T, key, value string) {
 func TestNotifyGateFromEnv_EmptyFilePointerFails(t *testing.T) {
 	setOrUnset(t, notify.TokenEnv, notifyTestToken)
 	t.Setenv(notify.TokenEnv+"_FILE", "")
-	if _, err := notifyGateFromEnv(); err == nil || !strings.Contains(err.Error(), notify.TokenEnv+"_FILE") {
-		t.Fatalf("err = %v, want the blank pointer named", err)
+	_, err := notifyGateFromEnv()
+	if err == nil || !strings.Contains(err.Error(), notify.TokenEnv+"_FILE") || !errors.Is(err, envx.ErrBlankSecretFilePath) {
+		t.Fatalf("err = %v, want the blank pointer named and classified", err)
 	}
 }
 

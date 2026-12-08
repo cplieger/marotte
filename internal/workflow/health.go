@@ -250,7 +250,7 @@ func Health(in Inspect, f *HealthFacts, now time.Time) RunHealth {
 		return h
 	}
 	h.State = HealthHealthy
-	h.Since = parseTime(s.UpdatedAt())
+	h.Since = parseTime(s.updatedAt())
 	return h
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
 )
 
@@ -18,7 +19,7 @@ func dotcomRecord() connectionSpec { return specFor(KindGitHub, "github.com") }
 func patFor(webBase, token string) creds.Record {
 	return creds.Record{
 		Family: forgeapi.FamilyGitHub, WebBaseURL: webBase, Kind: forgeapi.CredKindStaticPAT,
-		Token: token, Issued: time.Now().Truncate(time.Second), Account: "alice",
+		Token: masked.NewSecret(token), Issued: time.Now().Truncate(time.Second), Account: "alice",
 	}
 }
 

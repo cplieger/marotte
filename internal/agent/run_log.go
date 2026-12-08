@@ -250,8 +250,8 @@ type runLog struct {
 	runs map[string]*runRecord
 	// steps learns each step turn a chat's session hosts, from its open to its close; nil records none.
 	steps stepHolds
-	// removeAll is removeDir's os.RemoveAll, a field so a test can fail one removal as root cannot be refused.
-	removeAll func(path string) error
+	// admit is the run's delete hold for a log open, nil for none (Runs.admitLog).
+	admit func(workflowID string) (end func(), err error)
 	// clock is the time activity, pauses and call starts are stamped with; a test sets it (setClock).
 	clock atomic.Pointer[func() time.Time]
 	root  string
@@ -269,9 +269,8 @@ var _ stepHolds = (*turnRegistry)(nil)
 
 func newRunLog(configDir string) *runLog {
 	r := &runLog{
-		runs:      make(map[string]*runRecord),
-		removeAll: os.RemoveAll,
-		root:      filepath.Join(configDir, runLogDir),
+		runs: make(map[string]*runRecord),
+		root: filepath.Join(configDir, runLogDir),
 	}
 	r.setClock(time.Now)
 	return r
@@ -323,7 +322,7 @@ func (r *runLog) recordLocked(ctx context.Context, workflowID string) (*runRecor
 	if err != nil {
 		return nil, err
 	}
-	l, err := chat.OpenEntryLog(ctx, dir, chat.NoHeader())
+	l, err := r.liveDir(ctx, workflowID, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -333,6 +332,19 @@ func (r *runLog) recordLocked(ctx context.Context, workflowID string) (*runRecor
 	}
 	rec.log = l
 	return rec, nil
+}
+
+// liveDir opens dir's entry log under workflowID's delete hold, refused while the hold is closed or the run is gone
+// from disk, so a late frame or read never recreates a removed run's log.
+func (r *runLog) liveDir(ctx context.Context, workflowID, dir string) (*chat.EntryLog, error) {
+	if r.admit != nil {
+		end, err := r.admit(workflowID)
+		if err != nil {
+			return nil, err
+		}
+		defer end()
+	}
+	return chat.OpenEntryLog(ctx, dir, chat.NoHeader())
 }
 
 // log answers a run's log for a read, or nil with no directory: a read must not create one.
@@ -361,6 +373,9 @@ func (r *runLog) log(ctx context.Context, workflowID string) (*chat.EntryLog, er
 		return nil, err
 	}
 	rec, err := r.recordLocked(ctx, workflowID)
+	if errors.Is(err, errRunLogRemoved) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1260,8 +1275,8 @@ func (r *runLog) closeHost(ctx context.Context, chatID marotte.ChatID, c marotte
 	return out, errors.Join(errs...)
 }
 
-// delete closes every open turn `cancelled`, drops the maps and tombstones the log; RemoveDir is last,
-// after KAS's delete and clearEnd.
+// delete closes every open turn `cancelled`, drops the maps and tombstones the log; the directory is freed last, after
+// KAS's delete and clearEnd (Runs.freeRunLog).
 func (r *runLog) delete(ctx context.Context, workflowID string) ([]turnlog.Sealed, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1281,22 +1296,6 @@ func (r *runLog) delete(ctx context.Context, workflowID string) ([]turnlog.Seale
 		err = errors.Join(err, rec.log.Remove())
 	}
 	return sealed, err
-}
-
-// removeDir removes the run's directory, only after Delete: the tombstone stops a late frame recreating it.
-func (r *runLog) removeDir(workflowID string) error {
-	if workflowID == "" {
-		return nil
-	}
-	dir, err := r.dir(workflowID)
-	if err != nil {
-		return err
-	}
-	err = r.removeAll(dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
 }
 
 func (r *runLog) closeAllLocked(ctx context.Context, rec *runRecord, c marotte.TurnConclusion) ([]turnlog.Sealed, error) {

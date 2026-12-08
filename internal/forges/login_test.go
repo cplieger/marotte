@@ -43,6 +43,10 @@ func TestPATLogin_ValidatesItsBodyAndAnswersTheServerMintedID(t *testing.T) {
 		{"a host with a backslash", `{"kind":"gitea","host":"git\\.test","token":"t"}`, http.StatusBadRequest, "", errHostInvalid.Error()},
 		{"an empty token", `{"kind":"github","token":""}`, http.StatusBadRequest, codeTokenRequired, ""},
 		{
+			"a proxy with userinfo", `{"kind":"gitea","host":"git.test","token":"t","proxy":"http://alice:s3cret@proxy.test:3128"}`,
+			http.StatusBadRequest, "", errProxyInvalid.Error(),
+		},
+		{
 			"a web base on another host", `{"kind":"github","token":"t","web_base_url":"https://evil.test"}`,
 			http.StatusBadRequest, codeWebBaseInvalid, "",
 		},

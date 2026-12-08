@@ -88,6 +88,12 @@ func TestMetricsPage_GoldenChild(t *testing.T) {
 	RuleDelivery(RuleDeliveryRetry)
 	RuleQueueEvents(3)
 	RuleEngineWriteFailing(true)
+	RetentionRemoved(RetentionKindRun, RetentionAge, 2)
+	RetentionRemoved(RetentionKindStepSession, RetentionDelete, 5)
+	RetentionRemoved(RetentionKindStepSession, RetentionCost, 0)
+	RetentionRemovalFailed(1)
+	RetentionDeadline(due)
+	RetentionSucceeded(due.Add(-time.Hour))
 	stage("recorded")
 
 	EngineMemory(4<<20, 0)

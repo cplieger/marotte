@@ -78,10 +78,7 @@ onSSE("entry_appended", (chatID, p) => {
 // Never a run step's: the server announces no tool_progress for one.
 onSSE("tool_progress", (chatID, p) => {
   noteTurnActivity(chatID);
-  // `undefined` means the window holds no such call, and a card cannot be built from a delta,
-  // so the answer is the turn's range read rather than a synthesized create.
   if (applyToolProgress(chatID, p.turn, p) === undefined) {
-    console.warn(`tool_progress: ${chatID} ${p.turn} holds no call ${p.tool_call_id}`);
     requestTurnRange(chatID, p.turn);
   }
 });

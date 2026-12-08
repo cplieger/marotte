@@ -89,7 +89,7 @@ for _ in $(seq 1 300); do
     exit 1
   }
   # /api/test/sse exists only in the marotte_test build, so a release binary never reads ready.
-  if curl -sf --max-time 2 "http://127.0.0.1:$port/api/test/sse" 2>/dev/null | grep -q '"clients"'; then
+  if sse=$(curl -sf --max-time 2 "http://127.0.0.1:$port/api/test/sse" 2>/dev/null) && grep -q '"clients"' <<<"$sse"; then
     start=$inst/trigger/trigger-0000-start.json
     printf '{"op":"start"}\n' >"$start"
     for _ in $(seq 1 50); do

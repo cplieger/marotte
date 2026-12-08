@@ -2305,11 +2305,17 @@
   }
 }
 
+/* A one-row grid, not a flex row: the runs share a baseline, and `place-content` centres that
+   row in `--menu-row-h`, which a single-line flex container ignores (all the slack falls under
+   the text). `nowrap` keeps the name and hint whole while the ref and description ellipsise. */
 .slash-opt {
-  display: flex;
+  display: grid;
+  grid-auto-flow: column;
+  place-content: center start;
   align-items: baseline;
-  gap: var(--sp-2);
+  column-gap: var(--sp-2);
   min-height: var(--menu-row-h);
+  white-space: nowrap;
   padding: var(--menu-row-pad);
   border-radius: var(--stack-in-r);
   cursor: pointer;
@@ -2328,34 +2334,27 @@
 }
 
 .slash-opt-name {
-  flex-shrink: 0;
   font-family: var(--font-mono);
   color: var(--c-text-primary);
 }
 
 /* A `#` item names a path or URI, so it yields width instead of overflowing. */
 .slash-opt-ref {
-  flex-shrink: 1;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .slash-opt-hint {
-  flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   color: var(--c-text-secondary);
 }
 
 .slash-opt-desc {
-  min-width: 0;
   overflow: hidden;
   font-size: var(--fs-sm);
   color: var(--c-text-tertiary);
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Manage models: the caption wraps to the card's width, and each row's two move buttons sit side by side. */

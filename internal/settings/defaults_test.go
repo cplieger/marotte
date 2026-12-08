@@ -36,7 +36,7 @@ func TestEffectiveSettings_EveryFieldIsSettable(t *testing.T) {
 	// filesystem (AgentDirs.Assess), from the stored document's misfits and from the range and choice constants.
 	resolved := map[string]struct{}{
 		"kiro_defaults": {}, "additional_directories_refused": {}, "hook_status_shown": {},
-		"rejected_keys": {}, "auto_compact_pct_range": {}, "model_fallbacks": {}, "history_window_choices": {},
+		"rejected_keys": {}, "rejected_values": {}, "auto_compact_pct_range": {}, "model_fallbacks": {}, "history_window_choices": {},
 		"memory": {}, "model_picker": {}, "effort_defaults": {},
 	}
 	rt := reflect.TypeFor[marotte.EffectiveSettings]()
@@ -80,6 +80,28 @@ func TestGuardPayloadLinks_DefaultsOnAndAStoredOffIsHonoured(t *testing.T) {
 				t.Errorf("EffectiveFrom(%s).GuardPayloadLinks = %v, want %v", tc.name, got.GuardPayloadLinks, tc.want)
 			}
 		})
+	}
+}
+
+func TestPruneStepLogs_DefaultsOnAndRoundTrips(t *testing.T) {
+	if !EffectiveDefaults().PruneStepLogs {
+		t.Error("EffectiveDefaults().PruneStepLogs = false, want true")
+	}
+	dir := t.TempDir()
+	if _, err := Update(t.Context(), dir, setRaw(KeyPruneStepLogs, "false"), nil); err != nil {
+		t.Fatalf("Update(%s=false): %v", KeyPruneStepLogs, err)
+	}
+	on, found, err := FieldStrict[bool](t.Context(), dir, KeyPruneStepLogs)
+	if err != nil || !found || on {
+		t.Errorf("FieldStrict after a stored false = (%v, %v, %v), want (false, true, nil)", on, found, err)
+	}
+	got, rejected := EffectiveFrom(map[string]json.RawMessage{KeyPruneStepLogs: json.RawMessage(`false`)})
+	if got.PruneStepLogs || len(rejected) != 0 {
+		t.Errorf("EffectiveFrom(false) = %v rejected %v, want false and nothing rejected", got.PruneStepLogs, rejected)
+	}
+	got, rejected = EffectiveFrom(map[string]json.RawMessage{KeyPruneStepLogs: json.RawMessage(`"off"`)})
+	if !got.PruneStepLogs || !slices.Contains(rejected, KeyPruneStepLogs) {
+		t.Errorf("EffectiveFrom(\"off\") = %v rejected %v, want the default and the key rejected", got.PruneStepLogs, rejected)
 	}
 }
 

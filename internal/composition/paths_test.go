@@ -17,7 +17,7 @@ import (
 )
 
 func envSource(vars map[string]string) envx.Source {
-	return envx.Source{Get: func(k string) string { return vars[k] }}
+	return envx.Source{Lookup: func(k string) (string, bool) { v, ok := vars[k]; return v, ok }}
 }
 
 // The final stage's ENV PATH, and that PATH after its tools entries.
@@ -496,7 +496,7 @@ func TestToolsRoot_ARejectedFolderIsOffAtEveryConsumer(t *testing.T) {
 				"GOPATH": rejected + "/go", "GOBIN": rejected + "/bin",
 			}
 			lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
-			root := resolveBootPaths(envx.Source{Get: func(k string) string { return env[k] }}).tools
+			root := resolveBootPaths(envx.Source{Lookup: lookup}).tools
 			captureDefaultLogger(t)
 
 			if dir, err := root.use(); dir != "" || !errors.Is(err, errToolsDirUnusable) {

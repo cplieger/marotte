@@ -77,8 +77,8 @@ start_ssh_box() { # name user home
     --tmpfs /config:rw,mode=777 --tmpfs /data:rw,mode=777 \
     --tmpfs /workspace:rw,mode=777 --tmpfs /uploads:rw,mode=777 \
     "$IMAGE" >/dev/null || fail "docker run $1 failed"
-  local deadline=$(($(date +%s) + 60))
-  until docker exec "$1" test -e /proc/1/exe 2>/dev/null && [ -n "$(docker logs "$1" 2>&1 | grep -m1 'msg=' || true)" ]; do
+  local deadline=$(($(date +%s) + 60)) logs
+  until docker exec "$1" test -e /proc/1/exe 2>/dev/null && logs=$(docker logs "$1" 2>&1) && grep -q 'msg=' <<<"$logs"; do
     [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ] || fail "$1 exited during boot"
     [ "$(date +%s)" -lt "$deadline" ] || fail "$1 logged nothing within 60 s"
     sleep 1
@@ -125,7 +125,7 @@ printf 'ok   with HOME=/data/home, bash -l and marotte-env map uid 1000 there; a
 
 start_ssh_box "$NAME-sshroot" 0:0 /data/home
 deadline=$(($(date +%s) + 60))
-until docker logs "$NAME-sshroot" 2>&1 | grep -qF 'msg="ssh hosts disabled" reason="root_home_mismatch:'; do
+until logs=$(docker logs "$NAME-sshroot" 2>&1) && grep -qF 'msg="ssh hosts disabled" reason="root_home_mismatch:' <<<"$logs"; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
     docker logs "$NAME-sshroot" 2>&1 | tail -25 >&2 || true
     fail "root with HOME=/data/home: no root_home_mismatch line within 60 s"
@@ -133,7 +133,7 @@ until docker logs "$NAME-sshroot" 2>&1 | grep -qF 'msg="ssh hosts disabled" reas
   sleep 1
 done
 # The gate runs before the listener binds, so /api/ssh is asked only once the server listens.
-until docker logs "$NAME-sshroot" 2>&1 | grep -qF 'msg="Kiro Web UI listening"'; do
+until logs=$(docker logs "$NAME-sshroot" 2>&1) && grep -qF 'msg="Kiro Web UI listening"' <<<"$logs"; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
     docker logs "$NAME-sshroot" 2>&1 | tail -25 >&2 || true
     fail "root with HOME=/data/home: the server did not listen within 60 s"

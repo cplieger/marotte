@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
@@ -108,6 +109,11 @@ type App struct {
 	stopKeepState func()
 	// stopSessionSweep stops the orphan session sweep and waits: a round in flight reads the runtime's resident sessions.
 	stopSessionSweep func()
+	// stopStepPrune stops the step-log prune's loop and waits for its evaluation in flight.
+	stopStepPrune func()
+	// stopRemovals ends the retention beats and closes the removal journal; after the runtime's teardown, whose
+	// removals append to it.
+	stopRemovals func()
 	// stopApp ends the app's LIFETIME: what every process-bound component is parented on.
 	stopApp func()
 	// waitSignIn waits for the sign-in vault's goroutines, which end with the app's lifetime.
@@ -204,6 +210,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	// The second argument is whom this reaper answers for; only the workspace root is correct.
 	sessionReaper := kirosession.New(filepath.Join(workspace.KiroHome(), "sessions"), cfg.WorkDir)
+	stopRemovals := attachRemovals(appCtx, roots, cfg.ConfigDir, workspace.KiroHome(), sessionReaper, leaseStore,
+		chatHolds(appCtx, chatStore))
 	// Closed by the server once its listener has bound; the destructive session sweep
 	// waits on it. Created here because the sweep starts before the server is built.
 	listenerBound := make(chan struct{})
@@ -363,6 +371,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	purgeScheduler.Start(appCtx)
 	stopKeepState := startKeepState()
+	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) {
+		h.RunStepLogPrune(ctx, func(c context.Context) bool { return pruneStepLogs(c, cfg.ConfigDir) })
+	})
 
 	previewSigner, err := preview.NewSigner()
 	if err != nil {
@@ -454,6 +465,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopToolsSteering:     stopToolsSteering,
 		stopKeepState:         stopKeepState,
 		stopSessionSweep:      stopSessionSweep,
+		stopStepPrune:         stopStepPrune,
+		stopRemovals:          stopRemovals,
 		stopApp:               stopApp,
 		waitSignIn:            vault.Wait,
 		roots:                 roots,
@@ -515,6 +528,7 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopOrphanSweep)
 	callIfSet(a.stopKeepState)
 	callIfSet(a.stopSessionSweep)
+	callIfSet(a.stopStepPrune)
 	callIfSet(a.stopKiroSeed)
 	callIfSet(a.stopKiroSettingsWatch)
 	callIfSet(a.stopKiro)
@@ -531,6 +545,7 @@ func (a *App) Shutdown() {
 	// push service's Done while the poller that consults it is still running.
 	callIfSet(a.stopApp)
 	a.shutdownHub()
+	callIfSet(a.stopRemovals)
 	// After the runtime's teardown, which may still call the vault: a renewal's save lands before exit.
 	callIfSet(a.waitSignIn)
 	// With stopToolsSteering and for its reason: a sync's Generate queues behind the boot
@@ -588,11 +603,12 @@ func cancelUnless(built *bool, cancel context.CancelFunc) {
 }
 
 // chatRetention resolves the purge window on every pass: 0 = off, -1 = forever, N > 0 = purge after
-// N days. FieldStrict, so a config.json that cannot be read answers 0 rather than the default,
-// which a malformed file could otherwise use to override a stored -1; an absent key, or a file
-// the config watch settled as absent, keeps the default.
+// N days. A config.json that cannot be read answers 0 rather than the default, which a malformed
+// file could otherwise use to override a stored -1, and so does a value settings.ReadRetentionDays
+// refuses (runRetention warns about it); an absent key, or a file the config watch settled as
+// absent, keeps the default.
 func chatRetention(ctx context.Context, configDir string) time.Duration {
-	days, ok, err := settings.FieldStrict[int](ctx, configDir, settings.KeyChatRetentionDays)
+	days, refused, err := settings.ReadRetentionDays(ctx, configDir)
 	if err != nil {
 		if !isCtxErr(err) {
 			slog.Error("chat retention: config.json cannot be read; purged nothing this pass rather than applying the default window",
@@ -601,38 +617,56 @@ func chatRetention(ctx context.Context, configDir string) time.Duration {
 		}
 		return 0
 	}
-	if !ok {
-		days = settings.DefaultChatRetentionDays
-	}
-	if days <= 0 {
+	if refused != "" || days <= 0 {
 		return 0
 	}
-	window, ok := settings.RetentionWindow(days)
-	if !ok {
-		slog.Error("chat retention: the stored day count is past the largest one; purged nothing this pass",
-			"key", settings.KeyChatRetentionDays, "max_days", settings.MaxChatRetentionDays)
-	}
-	return window
+	return time.Duration(days) * 24 * time.Hour
 }
 
 // runRetention resolves how the run purge and the run-log sweep treat finished runs: disabled for
-// keep-forever, for a config.json that cannot be read and for a day count past
-// settings.MaxChatRetentionDays; a zero window purges an unclaimed run once no tab shows it and
-// leaves a chat's runs to the chat; N days ages out every finished run N days after its last update.
-// An absent key takes the default, as chatRetention does.
+// keep-forever and for a config.json that cannot be read; otherwise every finished run, whatever its chat, ages out
+// N days after its end (agent.PurgeFinishedRuns owns the settle a zero window still waits). An absent key takes the
+// default, as chatRetention does. A value settings.ReadRetentionDays refuses removes nothing by age.
 func runRetention(ctx context.Context, configDir string) agent.RunRetention {
-	days, ok, err := settings.FieldStrict[int](ctx, configDir, settings.KeyChatRetentionDays)
+	days, refused, err := settings.ReadRetentionDays(ctx, configDir)
 	if err != nil {
 		return agent.RunRetention{}
 	}
-	if !ok {
-		days = settings.DefaultChatRetentionDays
-	}
-	window, ok := settings.RetentionWindow(days)
-	if !ok {
+	warnRefusedDays(refused)
+	if refused != "" || days < 0 {
 		return agent.RunRetention{}
 	}
-	return agent.RunRetention{Window: window, Enabled: true, ChatRuns: days > 0}
+	return agent.RunRetention{Window: time.Duration(days) * 24 * time.Hour, Enabled: true}
+}
+
+// refusedDaysWarned is the refused Days kept text last warned about, so a pass every few minutes
+// warns once per stored value; nil while the stored value is valid.
+var refusedDaysWarned atomic.Pointer[string]
+
+func warnRefusedDays(refused string) {
+	if refused == "" {
+		refusedDaysWarned.Store(nil)
+		return
+	}
+	if last := refusedDaysWarned.Swap(&refused); last == nil || *last != refused {
+		// The key, never the value: settings logs no stored value.
+		slog.Warn("run retention: Days kept in config.json is not a valid number of days; removing nothing by age",
+			"key", settings.KeyChatRetentionDays)
+	}
+}
+
+// pruneStepLogs reads the step-log prune's switch on every evaluation: an absent key is on
+// (settings.DefaultPruneStepLogs), and a config.json that cannot be read, or a value that is not a boolean, prunes
+// nothing. Days kept does not gate it.
+func pruneStepLogs(ctx context.Context, configDir string) bool {
+	on, ok, err := settings.FieldStrict[bool](ctx, configDir, settings.KeyPruneStepLogs)
+	if err != nil {
+		return false
+	}
+	if !ok {
+		return settings.DefaultPruneStepLogs
+	}
+	return on
 }
 
 // sweepStaleTemps removes orphan temps left by SIGKILL between CreateTemp and Rename, sparing

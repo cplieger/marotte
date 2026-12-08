@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/toolbelt/v3"
@@ -38,7 +39,7 @@ func connectGitHubDotcom(t *testing.T, configDir, token string) {
 	}
 	if err := store.Save(keyenc.Join(id, "0"), creds.Record{
 		Family: forgeapi.FamilyGitHub, WebBaseURL: "https://github.com", Kind: forgeapi.CredKindStaticPAT,
-		Token: token, Issued: time.Now().Truncate(time.Second), Account: "alice",
+		Token: masked.NewSecret(token), Issued: time.Now().Truncate(time.Second), Account: "alice",
 	}); err != nil {
 		t.Fatalf("Setup: save the credential: %v", err)
 	}

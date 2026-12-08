@@ -446,6 +446,7 @@ type seamBoot struct {
 	stopKeep         func()
 	stopSweep        func()
 	stopSessionSweep func()
+	stopRemovals     func()
 	root             string
 	workDir          string
 	sessionsDir      string
@@ -491,6 +492,12 @@ func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs, o seam
 	}
 	b.leases = openRunLeaseStore(root)
 	reaper := kirosession.New(b.sessionsDir, b.workDir)
+	if err := os.MkdirAll(b.sessionsDir, 0o700); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	b.stopRemovals = attachRemovals(ctx, &heldRoots{full: map[string]string{roleConfigDir: root, roleKiroHome: filepath.Dir(b.sessionsDir)}},
+		root, filepath.Dir(b.sessionsDir), reaper, b.leases, chatHolds(ctx, b.chats))
+	t.Cleanup(b.stopRemovals)
 	b.tabs = openTabStore(ctx, root, b.chats)
 	var src agent.EngineSource = eng
 	if o.engine != nil {
@@ -546,6 +553,7 @@ func (b *seamBoot) shutdown(t *testing.T) {
 	if err := b.h.Shutdown(ctx); err != nil {
 		t.Errorf("runtime shutdown: %v", err)
 	}
+	b.stopRemovals()
 	b.cancel()
 }
 
@@ -641,6 +649,24 @@ func (b *seamBoot) create(t *testing.T, id, session string) string {
 	return b.tabOf(t, id)
 }
 
+// onDisk writes wf's state where kiro-cli persists a run of the workspace, so marotte's by-id reads find it there.
+func (b *seamBoot) onDisk(t *testing.T, wf, status, parent string) {
+	t.Helper()
+	dir := filepath.Join(b.sessionsDir, "hash01", "workflows", wf)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"workflowId": wf, "status": status, "parentSessionId": parent, "workspacePath": b.workDir,
+	})
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "workflow-state.json"), raw, 0o600); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+}
+
 // seed makes a tabless chat id with session on its chain, as a resume that never opened a tab leaves it.
 func (b *seamBoot) seed(t *testing.T, id, session string) {
 	t.Helper()
@@ -660,7 +686,7 @@ func (b *seamBoot) bind(t *testing.T, id, session string) {
 		t.Fatalf("Setup: bind %s to %s: %v", session, id, err)
 	}
 	dir := filepath.Join(b.sessionsDir, "bucket", session)
-	writeFixture(t, filepath.Join(dir, "session.json"), fmt.Sprintf(`{"workspacePaths":[%q]}`, b.workDir))
+	writeFixture(t, filepath.Join(dir, "session.json"), fmt.Sprintf(`{"id":%q,"workspacePaths":[%q]}`, session, b.workDir))
 }
 
 func (b *seamBoot) tabOf(t *testing.T, id string) string {

@@ -17,6 +17,10 @@ const (
 	// days. A dropped key falls back to the 7-day default, hence PATCH merges, never replaces.
 	KeyChatRetentionDays = "chat_retention_days"
 
+	// KeyPruneStepLogs lets the step-log prune remove the oldest finished runs' step sessions while kiro-cli's
+	// index writes are slow (agent's step-log prune owns when). Days kept does not gate it.
+	KeyPruneStepLogs = "prune_step_logs"
+
 	// KeyHistoryWindowHours is how many hours a closed chat stays in the sidebar's History, one of
 	// historyWindowChoices; HistoryWindow caps it at Days kept.
 	KeyHistoryWindowHours = "history_window_hours"
@@ -158,6 +162,9 @@ const (
 // /api/settings resolves it, so the client carries no copy.
 const DefaultChatRetentionDays = 7
 
+// DefaultPruneStepLogs is ON: a step bucket that slows every index write slows the whole app.
+const DefaultPruneStepLogs = true
+
 // DefaultAgentIgnoreFiles is the default for agent_ignore_files: EMPTY (other Kiro clients
 // apply no workspace ignore file; AgentIgnoreFloor is sent regardless). Non-nil, so it marshals [].
 func DefaultAgentIgnoreFiles() []string {
@@ -181,6 +188,7 @@ var KnownKeys = map[string]struct{}{
 	KeyAutoDelegation:           {},
 	KeyAutoRouting:              {},
 	KeyChatRetentionDays:        {},
+	KeyPruneStepLogs:            {},
 	KeyCloudFormationSafety:     {},
 	KeyDebugLogs:                {},
 	KeyEngineHeapMiB:            {},

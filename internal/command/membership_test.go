@@ -603,7 +603,7 @@ func TestCloseTab_ARunTabCloseWakesRetention(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenTab(run) = %v", err)
 	}
-	if _, err := mem.AdmitRunPurge(t.Context(), "wf_1", "", false); err == nil {
+	if _, err := mem.AdmitRunPurge(t.Context(), "wf_1", ""); err == nil {
 		t.Fatal("AdmitRunPurge(wf_1) admitted with its tab open, want a refusal")
 	}
 
@@ -613,7 +613,7 @@ func TestCloseTab_ARunTabCloseWakesRetention(t *testing.T) {
 	if wakes != 1 {
 		t.Errorf("retention was woken %d times by a run-tab close, want 1", wakes)
 	}
-	done, err := mem.AdmitRunPurge(t.Context(), "wf_1", "", false)
+	done, err := mem.AdmitRunPurge(t.Context(), "wf_1", "")
 	if err != nil {
 		t.Fatalf("AdmitRunPurge(wf_1) refused after its tab closed: %v, want it admitted", err)
 	}
@@ -629,7 +629,7 @@ func TestOpenTab_ARunBeingPurgedIsRefusedUntilThePurgeIsDone(t *testing.T) {
 	}
 	mem := newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(testsupport.NewInMemoryChatStore()), Tabs: st, Bus: &tabBus{}, Runs: &fakeRunOwner{}})
 	spec := marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_1"}
-	done, err := mem.AdmitRunPurge(t.Context(), "wf_1", "", false)
+	done, err := mem.AdmitRunPurge(t.Context(), "wf_1", "")
 	if err != nil {
 		t.Fatalf("AdmitRunPurge(wf_1) refused with no tab open: %v, want it admitted", err)
 	}
@@ -653,12 +653,6 @@ func resumeCreate(opID, sessionID string) *ChatCreate {
 	return &ChatCreate{OpID: opID, Init: func(c *marotte.Chat) { c.RecordSession(sessionID) }}
 }
 
-type incompleteClaims struct{}
-
-func (incompleteClaims) SessionOwners(context.Context) chat.OwnerScan {
-	return chat.OwnerScan{Owners: chat.SessionOwners{}, Listed: true}
-}
-
 func newClaimsMembership(t *testing.T, claims sessionClaims) *Membership {
 	t.Helper()
 	st, err := tabs.NewStore(t.TempDir(), settings.DefaultHistoryWindow)
@@ -672,88 +666,41 @@ func newClaimsMembership(t *testing.T, claims sessionClaims) *Membership {
 	return newMembership(&membershipDeps{Teardown: &recordingTeardown{}, Chats: withKeep(store), Tabs: st, Bus: &tabBus{}, Sessions: claims})
 }
 
-// The purge's earlier claim snapshot cannot decide: a chat that adopted the run's
-// launching session after it was taken still spares the run at admission.
-func TestAdmitRunPurge_ARunWhoseSessionAChatClaimsIsSpared(t *testing.T) {
+// No chat keeps a finished run: one whose launching session a chat holds is admitted, and the run tab is still
+// refused until the removal is done.
+func TestAdmitRunPurge_AdmitsARunWhoseSessionAChatHolds(t *testing.T) {
 	mem := newClaimsMembership(t, nil)
 	if _, err := mem.CreateChatAndOpen(t.Context(), resumeCreate("op-resume", "sess_run")); err != nil {
 		t.Fatalf("Setup: CreateChatAndOpen(resume sess_run) = %v", err)
 	}
 
-	if _, err := mem.AdmitRunPurge(t.Context(), "wf_1", "sess_run", false); err == nil {
-		t.Error("AdmitRunPurge(wf_1, sess_run) admitted while a chat claims sess_run, want a refusal")
-	}
-	done, err := mem.AdmitRunPurge(t.Context(), "wf_2", "sess_other", false)
+	done, err := mem.AdmitRunPurge(t.Context(), "wf_1", "sess_run")
 	if err != nil {
-		t.Fatalf("AdmitRunPurge(wf_2, sess_other) refused with no chat claiming it: %v, want it admitted", err)
-	}
-	done()
-}
-
-// A claim that cannot be ruled out keeps the run: an unreadable chat file, or no
-// claim reader wired at all.
-func TestAdmitRunPurge_AnUnverifiableClaimSparesTheRun(t *testing.T) {
-	for name, mem := range map[string]*Membership{
-		"incomplete scan": newClaimsMembership(t, incompleteClaims{}),
-		"no reader": newMembership(&membershipDeps{
-			Teardown: &recordingTeardown{},
-			Chats:    withKeep(testsupport.NewInMemoryChatStore()), Bus: &tabBus{},
-		}),
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := mem.AdmitRunPurge(t.Context(), "wf_1", "sess_run", false); err == nil {
-				t.Error("AdmitRunPurge(wf_1, sess_run) admitted, want a refusal: the claim was not ruled out")
-			}
-		})
-	}
-}
-
-// An admitted purge holds the run's launching session too: a create binding it is
-// refused while the delete is in flight and lands once the purge reports done.
-func TestCreateChatAndOpen_BindingAPurgingRunsSessionIsRefusedUntilDone(t *testing.T) {
-	mem := newClaimsMembership(t, nil)
-	done, err := mem.AdmitRunPurge(t.Context(), "wf_1", "sess_run", false)
-	if err != nil {
-		t.Fatalf("AdmitRunPurge(wf_1, sess_run) refused with nothing claiming it: %v, want it admitted", err)
-	}
-
-	_, err = mem.CreateChatAndOpen(t.Context(), resumeCreate("op-during", "sess_run"))
-	if !errors.Is(err, errRunPurging) {
-		t.Errorf("CreateChatAndOpen(resume sess_run) during its run's purge = %v, want %v", err, errRunPurging)
-	}
-	if _, err := mem.CreateChatAndOpen(t.Context(), resumeCreate("op-other", "sess_other")); err != nil {
-		t.Errorf("CreateChatAndOpen(resume sess_other) during wf_1's purge = %v, want nil", err)
-	}
-
-	done()
-	opened, err := mem.CreateChatAndOpen(t.Context(), resumeCreate("op-during", "sess_run"))
-	if err != nil {
-		t.Fatalf("CreateChatAndOpen(resume sess_run) after the purge reported done = %v, want nil", err)
-	}
-	if got := opened.Chat.ACPSessionID; got != "sess_run" {
-		t.Errorf("the retried resume bound %q, want sess_run", got)
-	}
-}
-
-// An owned purge ages out a living chat's run: the claim no longer spares it, the run tab is still refused during the
-// delete, and the chat's session stays free to fork or resume.
-func TestAdmitRunPurge_AnOwnedRunIsAdmittedWithoutHoldingItsChatsSession(t *testing.T) {
-	mem := newClaimsMembership(t, nil)
-	if _, err := mem.CreateChatAndOpen(t.Context(), resumeCreate("op-resume", "sess_run")); err != nil {
-		t.Fatalf("Setup: CreateChatAndOpen(resume sess_run) = %v", err)
-	}
-
-	done, err := mem.AdmitRunPurge(t.Context(), "wf_1", "sess_run", true)
-	if err != nil {
-		t.Fatalf("AdmitRunPurge(wf_1, sess_run, owned) = %v, want it admitted: a chat's finished run ages out", err)
+		t.Fatalf("AdmitRunPurge(wf_1, sess_run) = %v, want it admitted: a chat's finished run ages out", err)
 	}
 	defer done()
 
 	if _, err := mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindRun, Ref: "wf_1"}, "op-tab"); !errors.Is(err, errRunPurging) {
-		t.Errorf("OpenTab(wf_1) during its owned purge = %v, want %v", err, errRunPurging)
+		t.Errorf("OpenTab(wf_1) during its removal = %v, want %v", err, errRunPurging)
 	}
-	if _, err := mem.CreateChatAndOpen(t.Context(), resumeCreate("op-again", "sess_run")); err != nil {
-		t.Errorf("CreateChatAndOpen(resume sess_run) during an owned purge = %v, want nil: the session is not held", err)
+}
+
+// A removal never takes the run's launching session, so a chat binding that session while the run is removed is
+// not refused.
+func TestCreateChatAndOpen_BindsASessionWhoseRunIsBeingRemoved(t *testing.T) {
+	mem := newClaimsMembership(t, nil)
+	done, err := mem.AdmitRunPurge(t.Context(), "wf_1", "sess_run")
+	if err != nil {
+		t.Fatalf("Setup: AdmitRunPurge(wf_1, sess_run) = %v, want it admitted", err)
+	}
+	defer done()
+
+	opened, err := mem.CreateChatAndOpen(t.Context(), resumeCreate("op-during", "sess_run"))
+	if err != nil {
+		t.Fatalf("CreateChatAndOpen(resume sess_run) during its run's removal = %v, want nil", err)
+	}
+	if got := opened.Chat.ACPSessionID; got != "sess_run" {
+		t.Errorf("the resume bound %q, want sess_run", got)
 	}
 }
 

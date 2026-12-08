@@ -199,6 +199,20 @@ func (s *Store) Release(ctx context.Context, workflowID string) error {
 	return s.persistLocked(ctx)
 }
 
+// ReleaseIf forgets a run's lease only while it is the one put at startedAt, so a later start of the same run keeps
+// its lease; no lease, or another start's, is not an error.
+func (s *Store) ReleaseIf(ctx context.Context, workflowID string, startedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, had := s.rowLocked(workflowID)
+	if !had || !s.leases[workflowID].StartedAt.Equal(startedAt) {
+		return nil
+	}
+	delete(s.leases, workflowID)
+	s.commitLocked(workflowID, before, had)
+	return s.persistLocked(ctx)
+}
+
 // SetFirstAbsentAt starts or clears a lease's continuous-absence clock.
 func (s *Store) SetFirstAbsentAt(ctx context.Context, workflowID string, at time.Time) error {
 	return s.update(ctx, workflowID, func(l *Lease) bool {
