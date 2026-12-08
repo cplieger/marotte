@@ -32,6 +32,11 @@ function afterFrames<D extends { optimistic?: ((args: never) => unknown) | undef
  *  page shows, which a reload does again. Required, with no default, on every action. */
 type Effect = "read" | "write";
 
+/** How long a keyed write may be resent under its key: the server's idempotencyTTL
+ *  (internal/server/idempotency.go), which counts from the first copy's arrival, after the
+ *  client's first send. Pinned against it by internal/server/testdata/client_replay_window.json. */
+export const REPLAY_WINDOW_MS = 300_000;
+
 /** A defineAction's definition with its effect. */
 export type EffectDefinition<TArgs, TResult, TOp = unknown> = ActionDefinition<
   TArgs,
@@ -80,7 +85,15 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
         ...rest,
         request: (args) => {
           flushFrames();
-          return request(args);
+          const spec = request(args);
+          // A keyed write with no window is never resent after a copy that may have run.
+          return def.idempotencyKey === undefined ||
+            def.idempotencyKey === false ||
+            spec.method === "GET" ||
+            spec.method === "HEAD" ||
+            spec.replay !== undefined
+            ? spec
+            : { ...spec, replay: { windowMs: REPLAY_WINDOW_MS } };
         },
       }),
     ),

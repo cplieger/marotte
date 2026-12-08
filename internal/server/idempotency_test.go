@@ -1,9 +1,11 @@
 package server
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -579,5 +581,24 @@ func TestIdempotency_aKeyedUploadOverTheFingerprintCapIsReplayed(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Errorf("handler ran %d times, want 1: the retry is the first upload's replay", calls.Load())
+	}
+}
+
+// The client resends a keyed write under its key for REPLAY_WINDOW_MS (static-src/actions/index.ts,
+// pinned to this fixture by static-src/replay-window.node.test.ts); past the TTL the server would
+// run the resend again instead of replaying it.
+func TestIdempotencyTTL_MatchesTheClientReplayWindow(t *testing.T) {
+	raw, err := os.ReadFile("testdata/client_replay_window.json")
+	if err != nil {
+		t.Fatalf("read the client replay window fixture: %v", err)
+	}
+	var fixture struct {
+		ReplayWindowMS int64 `json:"replay_window_ms"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("decode testdata/client_replay_window.json: %v", err)
+	}
+	if got := time.Duration(fixture.ReplayWindowMS) * time.Millisecond; got != idempotencyTTL {
+		t.Fatalf("client replay window = %v, idempotencyTTL = %v; keep them equal", got, idempotencyTTL)
 	}
 }

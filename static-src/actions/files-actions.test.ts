@@ -26,6 +26,15 @@ import * as toast from "../toast.js";
 import { uploadFiles } from "../upload.js";
 
 const mockFetch = vi.fn();
+/** The words the library appends to a write that may have run. */
+const MAY_HAVE_RUN = "it may already be saved; check before sending it again";
+
+/** The Retry the nth error toast offered. */
+function retryOf(n: number): { onClick: () => void } {
+  const retry = vi.mocked(toast.error).mock.calls[n]?.[1] as { onClick: () => void } | undefined;
+  expect(retry).toBeDefined();
+  return retry!;
+}
 
 beforeEach(() => {
   resetActionFramework();
@@ -44,17 +53,16 @@ describe("files.create_file", () => {
     expect(JSON.parse(opts.body as string)).toEqual({ action: "touch", path: "/src/index.ts" });
   });
 
-  it("retries on network error", async () => {
-    vi.useFakeTimers();
+  it("sends once on a network error and offers Retry, as the create may have run", async () => {
     mockFetch
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 200 }));
     const { createFile } = await import("./files.js");
-    const p = createFile.dispatch({ dir: "/", name: "a.ts" });
-    await vi.advanceTimersByTimeAsync(300);
-    await p;
-    expect(mockFetch).toHaveBeenCalledTimes(2);
-    vi.useRealTimers();
+    expect(await createFile.dispatch({ dir: "/", name: "a.ts" })).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(MAY_HAVE_RUN), {
+      onClick: expect.any(Function),
+    });
   });
 
   it("toasts error on failure", async () => {
@@ -80,25 +88,22 @@ describe("a create on a name already taken", () => {
       expect(toast.error).not.toHaveBeenCalled();
     });
 
-    // A retry whose first attempt the server is still running gets the idempotency layer's 409:
+    // A Retry whose first attempt the server is still running gets the idempotency layer's 409:
     // the name may well be about to exist, so the create fails rather than moving to the next name.
-    it(`${which} fails on the 409 of a retry that found its first attempt still running`, async () => {
+    it(`${which} fails on the 409 of a Retry that found its first attempt still running`, async () => {
       const actions = await import("./files.js");
       mockFetch
         .mockRejectedValueOnce(new TypeError("Failed to fetch"))
         .mockResolvedValueOnce(
           new Response('{"error":"request already in progress"}', { status: 409 }),
         );
-      vi.useFakeTimers();
-      const p = actions[which].dispatch({ dir: "/", name: "x" });
-      await vi.advanceTimersByTimeAsync(300);
-      const outcome = await p;
-      vi.useRealTimers();
-      expect(outcome).toBeNull();
+      expect(await actions[which].dispatch({ dir: "/", name: "x" })).toBeNull();
+      retryOf(0).onClick();
+      await vi.waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
       expect(mockFetch).toHaveBeenCalledTimes(2);
       const error =
         which === "createFile" ? actions.CREATE_FILE_ERROR : actions.CREATE_FOLDER_ERROR;
-      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(error), undefined);
+      expect(vi.mocked(toast.error).mock.calls[1]![0]).toContain(error);
     });
   }
 });
@@ -313,14 +318,12 @@ describe("idempotency keys name one gesture, not its arguments", () => {
     expect(keys[2]).not.toBe(keys[0]);
   });
 
-  it("a network retry of one create reuses its key, so the server can replay it", async () => {
-    vi.useFakeTimers();
+  it("the Retry of one create reuses its key, so the server can replay it", async () => {
     mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(ok());
     const { createFile } = await import("./files.js");
-    const p = createFile.dispatch({ dir: "/w", name: "new file" });
-    await vi.advanceTimersByTimeAsync(300);
-    await p;
-    vi.useRealTimers();
+    await createFile.dispatch({ dir: "/w", name: "new file" });
+    retryOf(0).onClick();
+    await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
     const keys = mockFetch.mock.calls.map((c) =>
       headerValue(c[1] as RequestInit, "idempotency-key"),
     );
