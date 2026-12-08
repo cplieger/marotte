@@ -281,6 +281,19 @@ export function clearBannerCodes(chatID: string, codes: string[]): void {
   }
 }
 
+/** Hide banners without forgetting their dismissals: the condition is gone for now, and a dismissed code stays
+ *  dismissed when it returns. */
+export function hideBannerCodes(chatID: string, codes: readonly string[]): void {
+  for (const code of codes) {
+    banners.remove(bannerKey(chatID, code));
+  }
+}
+
+/** The codes this device dismissed for a chat. */
+export function dismissedCodes(chatID: string): readonly string[] {
+  return dismissals()[chatID] ?? [];
+}
+
 /**
  * Drop every in-memory banner for a deleted chat (the chat_deleted bus handler), so
  * orphan entries and their nodes do not accumulate. Dismissals are bounded per chat by
