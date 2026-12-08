@@ -57,11 +57,11 @@ COPY --from=ripgrep /out/usr/bin/rg /usr/bin/rg
 # The digests come from go.dev's release index, so Renovate's custom datasources
 # rewrite the version and both shas as one group.
 # renovate: datasource=golang-version depName=golang
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 # renovate: datasource=custom.golang-amd64 depName=golang-amd64
-ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  # go1.27.4
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  # go1.27.5
 # renovate: datasource=custom.golang-arm64 depName=golang-arm64
-ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92  # go1.27.4
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb  # go1.27.5
 RUN ARCH=$(dpkg --print-architecture) && \
     case "$ARCH" in \
       amd64) GO_SHA256="$GO_SHA256_AMD64" ;; \
@@ -130,7 +130,7 @@ RUN sh scripts/fetch-npm-tarball.sh \
 # fonts and icons the stylesheet names, with their notices, into static/vendor/ui/.
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=@cplieger/ui
-ARG CPLIEGER_UI_VERSION=1.3.0-dev.72
+ARG CPLIEGER_UI_VERSION=1.3.0-dev.77
 RUN sh scripts/fetch-npm-tarball.sh \
       "https://registry.npmjs.org/@cplieger/ui/-/ui-${CPLIEGER_UI_VERSION}.tgz" \
       static-src/node_modules/@cplieger/ui
@@ -142,7 +142,7 @@ RUN sh scripts/fetch-npm-tarball.sh \
       static-src/node_modules/@cplieger/web-terminal-engine
 
 # renovate: datasource=npm depName=@cplieger/web-terminal-ui
-ARG CPLIEGER_WEB_TERMINAL_UI_VERSION=9.1.0-dev.7
+ARG CPLIEGER_WEB_TERMINAL_UI_VERSION=9.1.0-dev.9
 RUN sh scripts/fetch-npm-tarball.sh \
       "https://registry.npmjs.org/@cplieger/web-terminal-ui/-/web-terminal-ui-${CPLIEGER_WEB_TERMINAL_UI_VERSION}.tgz" \
       static-src/node_modules/@cplieger/web-terminal-ui

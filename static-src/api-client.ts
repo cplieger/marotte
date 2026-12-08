@@ -241,6 +241,25 @@ export async function apiBlobOrError(
   return answered(method === "GET" ? request : sentWrite(request));
 }
 
+/** A raw-body POST whose JSON answer the caller reads, under `timeoutMs`; a read, so no pending write.
+ *  Unlogged: the caller reports the failure. */
+export async function apiPostRawOrError(
+  path: string,
+  rawBody: string,
+  contentType: string,
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<FetchResult<unknown>> {
+  return answered(
+    fx.requestRaw<unknown>("POST", path, {
+      rawBody,
+      headers: { "Content-Type": contentType },
+      signal,
+      timeoutMs,
+    }),
+  );
+}
+
 /** One AbortController slot: `start()` aborts the previous in-flight request
  *  and returns a fresh signal. */
 export class CancellableSlot {

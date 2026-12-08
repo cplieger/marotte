@@ -253,7 +253,7 @@ var transitionAsks = []transitionAsk{
 	{
 		name: "a person's repeat finish",
 		do: func(t *testing.T, h *Runtime) string {
-			return personAnswer(h.runs.finishRepeat(t.Context(), gateRunID, "loop"))
+			return personAnswer(h.runs.finishRepeat(t.Context(), gateRunID, "loop", callerPage))
 		},
 		want: withRows(personRefusals, map[runSeen]transitionWant{
 			seenRunning: {answer: "already_running"}, seenPausing: {answer: "already_running"},
@@ -270,7 +270,7 @@ var transitionAsks = []transitionAsk{
 			br.callResults[methodKiroWorkflowInspect] = withPausedStep(t, br.callResults[methodKiroWorkflowInspect])
 		},
 		do: func(t *testing.T, h *Runtime) string {
-			return personAnswer(h.runs.endStep(t.Context(), gateRunID, askPath, runStepCompleted, ""))
+			return personAnswer(h.runs.endStep(t.Context(), gateRunID, askPath, runStepCompleted, "", callerPage))
 		},
 		want: everyState(finishWrote, personRefusals),
 	},

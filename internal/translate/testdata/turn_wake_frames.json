@@ -205,6 +205,22 @@
       }
     }
   },
+  "run_complete_step_marked_done": {
+    "method": "_kiro/workflow/run_complete",
+    "params": {
+      "workflowId": "wf_9d1b3f5a7c2e4b68",
+      "status": "completed",
+      "parentSessionId": "sess_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "finalState": {
+        "workflowName": "nightly-report",
+        "runLabel": "nightly-report-review",
+        "status": "completed",
+        "stopInitiator": "user",
+        "stopNodeId": "review",
+        "parentSessionId": "sess_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+      }
+    }
+  },
   "chunk_send_message_wake": {
     "content": {
       "type": "text",

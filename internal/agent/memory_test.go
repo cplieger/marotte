@@ -142,11 +142,11 @@ func TestWriteMemoryErr_ClassifiesTheFailure(t *testing.T) {
 			http.StatusConflict, memoryNotEnabledCode,
 		},
 		{
-			"import and export not yet served", &marotte.RPCError{
+			"a typed refusal marotte does not classify keeps KAS's words", &marotte.RPCError{
 				Code: -32000, Message: "Memory import and export are coming soon.",
 				Data: json.RawMessage(`{"errorType":"MemoryImportComingSoonError"}`),
 			},
-			http.StatusConflict, memoryImportComingSoonCode,
+			http.StatusBadRequest, "coming soon",
 		},
 		{
 			"settings KAS cannot read yet", &marotte.RPCError{

@@ -481,7 +481,7 @@ func (rs *Runs) finishAsked(ctx context.Context, workflowID string, req *runRequ
 	if err != nil {
 		return err
 	}
-	return rs.updateNodeStatus(ctx, host, workflowID, req.node, runStepCompleted, "")
+	return rs.updateNodeStatus(ctx, host, workflowID, req.node, runStepCompleted, "", req.caller)
 }
 
 // holdPause writes the gate's reasoned pause of a running run, whose reason KAS keeps as the run's stopReason;

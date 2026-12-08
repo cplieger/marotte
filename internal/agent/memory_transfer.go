@@ -1,8 +1,7 @@
 package agent
 
-// The Memories tab's Import and Export: KAS's _kiro/memory/{getImportPrompt,import,export}, relayed sessionless.
-// kiro-cli gates all three on its memory-import experiment and advertises no capability for it, so the tab learns
-// availability from getImportPrompt, which runs only that gate and reads no store.
+// The Memories tab's Import and Export: KAS's _kiro/memory/{getImportPrompt,previewImport,import,export}, relayed
+// sessionless.
 
 import (
 	"context"
@@ -22,12 +21,6 @@ import (
 // so an oversize paste is refused here rather than after crossing the wire.
 const memoryImportMaxBytes = 10 << 20
 
-// memoryImportComingSoonCode marks KAS's MemoryImportComingSoonError: import and export are not served for this
-// account yet.
-const memoryImportComingSoonCode = "coming_soon"
-
-const memoryImportComingSoonClass = "MemoryImportComingSoonError"
-
 // maxMemoryImportTextBytes bounds each per-line reason and detail relayed to the client.
 const maxMemoryImportTextBytes = 256
 
@@ -46,6 +39,23 @@ type memoryImportReport struct {
 	Failed     []memoryImportLine `json:"failed"`
 	Added      int                `json:"added"`
 	Duplicates int                `json:"duplicates"`
+}
+
+// memoryImportPlanItem is one line a preview would add or finds already saved. MemoryType is empty on a duplicate.
+type memoryImportPlanItem struct {
+	Title      string `json:"title"`
+	MemoryType string `json:"memoryType,omitempty"`
+	Scope      string `json:"scope"`
+	Line       int    `json:"line"`
+}
+
+// memoryImportPlan is previewImport's answer: what an import of the same content would add, find already saved,
+// skip or fail, per line, with nothing applied.
+type memoryImportPlan struct {
+	Added      []memoryImportPlanItem `json:"added"`
+	Duplicates []memoryImportPlanItem `json:"duplicates"`
+	Skipped    []memoryImportLine     `json:"skipped"`
+	Failed     []memoryImportLine     `json:"failed"`
 }
 
 type memoryImportPromptResponse struct {
@@ -68,6 +78,30 @@ func decodeMemoryImportReport(raw json.RawMessage) (memoryImportReport, error) {
 	}, nil
 }
 
+func decodeMemoryImportPlan(raw json.RawMessage) (memoryImportPlan, error) {
+	var res memoryImportPlan
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return memoryImportPlan{}, err
+	}
+	return memoryImportPlan{
+		Added: boundedPlanItems(res.Added), Duplicates: boundedPlanItems(res.Duplicates),
+		Skipped: boundedImportLines(res.Skipped), Failed: boundedImportLines(res.Failed),
+	}, nil
+}
+
+func boundedPlanItems(items []memoryImportPlanItem) []memoryImportPlanItem {
+	out := make([]memoryImportPlanItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, memoryImportPlanItem{
+			Title:      textsafe.SanitizeSingleLineBounded(it.Title, maxMemoryImportTextBytes),
+			MemoryType: textsafe.SanitizeSingleLineBounded(it.MemoryType, maxMemoryImportTextBytes),
+			Scope:      textsafe.SanitizeSingleLineBounded(it.Scope, maxMemoryImportTextBytes),
+			Line:       it.Line,
+		})
+	}
+	return out
+}
+
 func boundedImportLines(lines []memoryImportLine) []memoryImportLine {
 	out := make([]memoryImportLine, 0, len(lines))
 	for _, l := range lines {
@@ -80,8 +114,8 @@ func boundedImportLines(lines []memoryImportLine) []memoryImportLine {
 	return out
 }
 
-// handleMemoryImportPrompt serves GET /api/memory/import-prompt: the prompt to give another assistant, or the gate's
-// refusal (409 coming_soon or not_enabled), which is how the tab knows whether to offer Import and Export.
+// handleMemoryImportPrompt serves GET /api/memory/import-prompt: KAS's prompt to give another assistant, which the
+// Import dialog reads when it opens.
 func (st *Settings) handleMemoryImportPrompt(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
@@ -100,12 +134,11 @@ func (st *Settings) handleMemoryImportPrompt(w http.ResponseWriter, r *http.Requ
 	httpserver.WriteJSON(w, res)
 }
 
-// handleMemoryImport serves POST /api/memory/import: the raw body is the JSONL KAS imports, and the answer is a
-// memoryImportReport.
-func (st *Settings) handleMemoryImport(w http.ResponseWriter, r *http.Request) {
+// readImportContent reads a POST's raw body, the JSONL to import, under kiro-cli's limit; false means it answered.
+func readImportContent(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodPost)
-		return
+		return "", false
 	}
 	httpserver.LimitBody(w, r, memoryImportMaxBytes)
 	body, err := io.ReadAll(r.Body)
@@ -113,12 +146,42 @@ func (st *Settings) handleMemoryImport(w http.ResponseWriter, r *http.Request) {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge,
 				httpreply.ErrorJSON("The import is over kiro-cli's 10 MiB limit."))
-			return
+			return "", false
 		}
 		httpreply.BadRequest(w, "couldn't read the import")
+		return "", false
+	}
+	return string(body), true
+}
+
+// handleMemoryImportPreview serves POST /api/memory/import-preview: the raw body is the JSONL the Import dialog
+// would import, and the answer is a memoryImportPlan. Not an engine mutation: KAS adds none of the plan. Its cloud
+// pull first may still update rows, as any sync does, and _kiro/memory/changed refreshes the list then.
+func (st *Settings) handleMemoryImportPreview(w http.ResponseWriter, r *http.Request) {
+	content, ok := readImportContent(w, r)
+	if !ok {
 		return
 	}
-	content := string(body)
+	raw, err := st.memoryCall(r.Context(), methodKiroMemoryPreviewImport, map[string]any{keyContent: content})
+	if err != nil {
+		writeMemoryErr(w, err)
+		return
+	}
+	plan, err := decodeMemoryImportPlan(raw)
+	if err != nil {
+		writeMemoryErr(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, plan)
+}
+
+// handleMemoryImport serves POST /api/memory/import: the raw body is the JSONL KAS imports, and the answer is a
+// memoryImportReport.
+func (st *Settings) handleMemoryImport(w http.ResponseWriter, r *http.Request) {
+	content, ok := readImportContent(w, r)
+	if !ok {
+		return
+	}
 	st.memoryWrite(w, r, "memory import", func(ctx context.Context) engineReply {
 		raw, err := st.memoryCall(ctx, methodKiroMemoryImport, map[string]any{keyContent: content})
 		if err != nil {
