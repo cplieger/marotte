@@ -42,8 +42,9 @@ var mcpFileExclusions = map[string]string{
 // mcpOAuthExclusions are the bundle's oauth keys kasOAuth deliberately has no field for; a paste
 // carrying one is refused as unknown.
 var mcpOAuthExclusions = map[string]string{
-	"issuer": "not yet adopted: KAS reads it only for the client-credentials mode kiro-cli 3.9.0 adds " +
-		"(and ignores it beside enterprise), which validateOAuthMode does not accept",
+	"issuer": "not yet adopted: KAS pins a browser sign-in's authorization server to it (ConfiguredIssuerError), " +
+		"requires it as the token issuer of the client-credentials mode kiro-cli 3.9.0 adds (which validateOAuthMode " +
+		"does not accept), rejects a non-URL issuer on every mode and ignores a valid one beside enterprise",
 }
 
 // extractMCPServerKeys returns the member names of the per-server schema's spread literals, in
