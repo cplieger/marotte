@@ -148,8 +148,10 @@ describe("the detail's hand end", () => {
         .filter((n) => getComputedStyle(n).display !== "none")
         .map((n) => n.textContent ?? "");
     try {
-      detail.render({ ...node("a"), state: "ok", endedByHand: true });
+      detail.render({ ...node("a"), state: "ok", endedBy: "hand" });
       expect(shown()).toEqual(["Ended by hand"]);
+      detail.render({ ...node("a"), state: "ok", endedBy: "you" });
+      expect(shown()).toEqual(["Marked done by you"]);
       detail.render({ ...node("a"), state: "ok" });
       expect(shown()).toEqual([]);
       detail.render(undefined);

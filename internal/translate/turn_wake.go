@@ -41,7 +41,7 @@ func (t *Translator) wakeOf(ctx context.Context, chatID marotte.ChatID, local, k
 	switch reason {
 	case marotte.WakeReasonRunFinished:
 		if f, ok := t.wakeMem.takeFinished(chatID); ok {
-			w.Run, w.RunName, w.RunStatus, w.Initiator, w.StopReason = f.run, f.label, f.status, f.initiator, f.stopReason
+			w.Run, w.RunName, w.RunStatus, w.Initiator, w.StopReason, w.StopNode = f.run, f.label, f.status, f.initiator, f.stopReason, f.stopNode
 		}
 		return w
 	case marotte.WakeReasonStepMessage, marotte.WakeReasonRewake:
@@ -108,6 +108,7 @@ func (t *Translator) observeRunEnd(chatID marotte.ChatID, p *kasRunComplete) {
 		}
 		t.wakeMem.runFinished(chatID, &runFinish{
 			run: p.WorkflowID, label: marotte.RunDisplayName(fs.RunLabel, fs.WorkflowName), status: status, initiator: fs.StopInitiator, stopReason: fs.StopReason,
+			stopNode: fs.StopNodeID,
 		})
 	case status == marotte.RunStatusPaused:
 		t.wakeMem.runPaused(p.WorkflowID)
@@ -229,6 +230,7 @@ type runFinish struct {
 	label      string
 	initiator  string
 	stopReason string
+	stopNode   string
 	status     marotte.RunStatus
 }
 

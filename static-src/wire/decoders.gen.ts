@@ -1935,6 +1935,10 @@ export const decodeEntryToolCall: Decoder<EntryToolCall> = (v) => {
     if ($v !== undefined && $v !== null) out.hook_trigger = reqStr(o, "hook_trigger", "$.entry_tool_call");
   }
   {
+    const $v = own(o, "hook_plugin");
+    if ($v !== undefined && $v !== null) out.hook_plugin = reqStr(o, "hook_plugin", "$.entry_tool_call");
+  }
+  {
     const $v = own(o, "checkpoint");
     if ($v !== undefined && $v !== null) out.checkpoint = decodeToolCheckpoint(own(o, "checkpoint"));
   }
@@ -2295,6 +2299,10 @@ export const decodeEntryTurnWake: Decoder<EntryTurnWake> = (v) => {
   {
     const $v = own(o, "stop_reason");
     if ($v !== undefined && $v !== null) out.stop_reason = reqStr(o, "stop_reason", "$.entry_turn_wake");
+  }
+  {
+    const $v = own(o, "stop_node");
+    if ($v !== undefined && $v !== null) out.stop_node = reqStr(o, "stop_node", "$.entry_turn_wake");
   }
   {
     const $v = own(o, "loop");
@@ -6626,6 +6634,10 @@ export const decodeToolCall: Decoder<ToolCall> = (v) => {
   {
     const $v = own(o, "hook_trigger");
     if ($v !== undefined && $v !== null) out.hook_trigger = reqStr(o, "hook_trigger", "$.tool_call");
+  }
+  {
+    const $v = own(o, "hook_plugin");
+    if ($v !== undefined && $v !== null) out.hook_plugin = reqStr(o, "hook_plugin", "$.tool_call");
   }
   {
     const $v = own(o, "checkpoint");

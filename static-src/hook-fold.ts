@@ -13,6 +13,7 @@ interface HookFacts {
   /** The server's mark that the output printed before a bound cut it. */
   readonly printed?: boolean | undefined;
   readonly hook_trigger?: string | undefined;
+  readonly hook_plugin?: string | undefined;
 }
 
 /** A hook's settled facts: the result's status, and its output with its printed mark where it has one, else the
@@ -102,6 +103,9 @@ export function stampHookCard(card: HTMLElement, call: Partial<HookFacts>): void
   // One-way: a later frame carrying no output does not make a hook that printed quiet.
   if (call.printed === true || (call.output ?? "").trim() !== "") {
     card.dataset["hookPrinted"] = "1";
+  }
+  if (call.hook_plugin !== undefined && call.hook_plugin !== "") {
+    card.dataset["hookPlugin"] = call.hook_plugin;
   }
   if (call.hook_trigger !== undefined) {
     card.dataset["hookTrigger"] = call.hook_trigger;
