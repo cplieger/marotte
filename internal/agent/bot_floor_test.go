@@ -589,3 +589,31 @@ func TestRunList_AFailedListWriteOffersNoSteer(t *testing.T) {
 		t.Errorf("offered %d steers past a failed run-list write, want none", n)
 	}
 }
+
+// Under an untrusted engine the Bot turn floor approves nothing, even a user rule's ask it approves on a trusted one.
+func TestBotFloor_AnUntrustedEngineApprovesNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, params string
+		untrusted    bool
+		want         string
+	}{
+		{name: "shell", params: untrustedShellAsk, untrusted: true, want: "reject"},
+		{name: "kiro_file_write", params: untrustedKiroWrite, untrusted: true, want: "reject"},
+		{name: "user_rule_write", params: userRuleWriteAsk, untrusted: true, want: "reject"},
+		{name: "trusted_user_rule_write", params: userRuleWriteAsk, want: "accept"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true})
+			if tc.untrusted {
+				markEngineUntrusted(h)
+			}
+			openedWith(t, h, policyfile.ProfileTrusted)
+			openRuleTurn(t, h, 1)
+			sendFloorAsk(t, h, 7030, tc.params)
+			if got := floorAnswer(t, br).Outcome.OptionID; got != tc.want {
+				t.Errorf("optionId = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

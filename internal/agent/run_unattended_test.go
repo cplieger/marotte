@@ -990,3 +990,113 @@ func TestTriggeredPauseEndsUnattended(t *testing.T) {
 		t.Errorf("confirmer calls %q, want the pause's reason sent to the rule's row", fc.recorded())
 	}
 }
+
+// KAS's asks under an untrusted engine, and a user rule's ask, as the floors receive them.
+const (
+	untrustedOptions   = `"options":[{"optionId":"accept","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]`
+	untrustedShellAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"execute_bash","consent":{"askType":"explicit","capability":"shell","resource":"ls","alwaysAllowUnavailableReason":"untrusted_workspace"}}}}`
+	untrustedMCPAsk    = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"mcp_github_create_issue","consent":{"askType":"explicit","capability":"mcp","resource":"github/create_issue","alwaysAllowUnavailableReason":"untrusted_workspace"}}}}`
+	untrustedPowerAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"kiro_powers","consent":{"askType":"explicit","capability":"power","resource":"github/github/create_pr","alwaysAllowUnavailableReason":"untrusted_workspace"}}}}`
+	untrustedKiroWrite = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write","resource":"/config/home/.kiro/steering/x.md","alwaysAllowUnavailableReason":"untrusted_kiro_file"}}}}`
+	userRuleWriteAsk   = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write","resource":"/workspace/a.txt"}}}}`
+	untrustedAdminAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"execute_bash","consent":{"scope":"administration","capability":"shell"}}}}`
+)
+
+// markEngineUntrusted makes h's running engine one spawned with --workspace-trust=untrusted.
+func markEngineUntrusted(h *Runtime) {
+	h.engine.mu.Lock()
+	h.engine.untrusted = true
+	h.engine.mu.Unlock()
+}
+
+// Under an untrusted engine auto-approve answers no ask: every ask KAS adds there is an explicit ask rule's, and the
+// mode's promise is that a person approves. An administrator ask keeps its own reason.
+func TestDecideUnattended_AnUntrustedEngineApprovesNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, params string
+		untrusted    bool
+		wantVerb     string
+		wantAsker    refusedAsk
+	}{
+		{name: "shell", params: untrustedShellAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedEngine},
+		{name: "mcp", params: untrustedMCPAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedEngine},
+		{name: "power", params: untrustedPowerAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedEngine},
+		{name: "kiro_file_write", params: untrustedKiroWrite, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedEngine},
+		{name: "user_rule_write", params: userRuleWriteAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedEngine},
+		{name: "administrator", params: untrustedAdminAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askAdministrator},
+		{name: "trusted_user_rule_write", params: userRuleWriteAsk, wantVerb: outcomeApproved, wantAsker: askPolicy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := decideUnattended("c1", json.RawMessage(tc.params), true, false, tc.untrusted, unattendedRejectionReason)
+			if a.verb != tc.wantVerb || a.asker != tc.wantAsker {
+				t.Errorf("decideUnattended = (%s, asker %d), want (%s, asker %d)", a.verb, a.asker, tc.wantVerb, tc.wantAsker)
+			}
+		})
+	}
+}
+
+// The run floor under an untrusted engine refuses despite auto-approve, and the schedule row names the trust mode
+// with no rule remedy, since no rule outranks KAS's injected asks.
+func TestAnswerUnattended_AnUntrustedEngineRefusesAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, params, label, wantReason string
+	}{
+		{name: "user_rule_write", params: userRuleWriteAsk, label: "fs_write",
+			wantReason: "the agent engine is untrusted (Settings → Workspace trust), so fs_write needs a person to approve it, and nobody was watching"},
+		{name: "unnamed", params: `{` + untrustedOptions + `}`,
+			wantReason: "the agent engine is untrusted (Settings → Workspace trust), so this request needs a person to approve it, and nobody was watching"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			body, err := json.Marshal(map[string]any{settings.KeyScheduledAutoApprove: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "config.json"), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h, br := hubForFSTest(t, t.TempDir(), WithConfigDir(dir))
+			markEngineUntrusted(h)
+			chatID := marotte.RunHostChatID("wf_untrusted")
+			h.bridge.mgr.insert(chatID, testBridge(br, bridgeReady))
+			st, _, err := launchrule.NewStore(t.TempDir())
+			if err != nil {
+				t.Fatalf("launchrule.NewStore: %v", err)
+			}
+			entry := putClockRule(t, st, "bundled://nightly", launchrule.Spec{Freq: launchrule.FreqDaily, Hour: 2}, true)
+			h.runs.launchRules = st
+			l := scheduledLease(entry.ID, "wf_untrusted")
+			if rErr := st.RecordStart(t.Context(), ruleRun(l)); rErr != nil {
+				t.Fatalf("RecordStart: %v", rErr)
+			}
+			id := int64(4250)
+			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
+				marotte.PermissionNeededPayload{RequestID: id}), br)
+
+			h.runs.answerUnattended(chatID, br, id, l, false, askName{tool: tc.label}, []byte(tc.params))
+
+			select {
+			case <-br.done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("the floor answered nothing")
+			}
+			br.respMu.Lock()
+			got := br.response
+			br.respMu.Unlock()
+			outcome, ok := got.result.(*marotte.PermissionOutcome)
+			if !ok {
+				t.Fatalf("answered with %T (%v), want a permission outcome", got.result, got.result)
+			}
+			if outcome.Outcome.OptionID != "reject" {
+				t.Errorf("optionId = %q, want reject under an untrusted engine", outcome.Outcome.OptionID)
+			}
+			rows := st.Clocks()
+			if len(rows) != 1 || rows[0].LastStatus != launchrule.StatusFailed || rows[0].LastReason != tc.wantReason {
+				t.Errorf("schedule rows = %+v, want one failed row reading %q", rows, tc.wantReason)
+			}
+		})
+	}
+}

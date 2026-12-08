@@ -136,7 +136,7 @@ func (rs *Runs) answerUnattended(
 	defer cancel()
 
 	a := decideUnattended(chatID, msgParams, scheduledAutoApprove(ctx, rs.lifecycle.configDir), delegated,
-		unattendedRejectionReason)
+		rs.engine.untrustedNow(), unattendedRejectionReason)
 	// The claim decides the race with a human on the page; losing it, or the bridge ending first, gives
 	// up. Claimed by the bridge and its own id: a successor reuses ids from zero.
 	reply, ok := rs.perms.TakePendingPermOn(origin, acpID, marotte.SettledByUnattended)
@@ -182,16 +182,22 @@ type refusedAsk int
 const (
 	askPolicy refusedAsk = iota
 	askAdministrator
+	askUntrustedEngine
 	askSafetyCheck
 	askCloudFormation
 )
 
-// askerOf names who asked for a person, the administrator first: no rule outranks an administrator one.
-func askerOf(msgParams json.RawMessage, delegated bool) refusedAsk {
+// askerOf names who asked for a person, the administrator first: no rule outranks an administrator one. untrusted
+// says the running engine was spawned with --workspace-trust=untrusted.
+func askerOf(msgParams json.RawMessage, delegated, untrusted bool) refusedAsk {
 	switch {
 	case adminConsentAsk(msgParams):
 		// KAS would count any allow_once as the administrator's consent.
 		return askAdministrator
+	case untrusted:
+		// Every ask KAS adds there is an explicit ask rule's, and an approved .kiro steering write loads in every later
+		// session, so the mode keeps every approval with a person.
+		return askUntrustedEngine
 	case safetyCheckUncleared(msgParams, delegated):
 		// Kiro's safety check did not clear the call; approving it blind defeats the check.
 		return askSafetyCheck
@@ -207,6 +213,8 @@ func (a refusedAsk) refusal() string {
 	switch a {
 	case askAdministrator:
 		return "an administrator rule requires a person to approve"
+	case askUntrustedEngine:
+		return "the agent engine is untrusted, so a person approves every request"
 	case askSafetyCheck:
 		return "Kiro's safety check handed the request to a person"
 	case askCloudFormation:
@@ -218,13 +226,17 @@ func (a refusedAsk) refusal() string {
 // unattendedRefusalReason is the schedule row's reason for a refused ask on label (empty when the ask names
 // nothing).
 // An administrator ask gets no rule remedy: no workspace or user rule outranks an administrator one, and no rule
-// answers a CloudFormation block.
+// answers a CloudFormation block or an untrusted engine's ask.
 func unattendedRefusalReason(label string, asker refusedAsk) string {
 	switch {
 	case asker == askAdministrator && label == "":
 		return "your organization requires a person to approve this, and nobody was watching"
 	case asker == askAdministrator:
 		return "your organization requires a person to approve " + label + ", and nobody was watching"
+	case asker == askUntrustedEngine && label == "":
+		return untrustedEngineLead + "this request needs a person to approve it, and nobody was watching"
+	case asker == askUntrustedEngine:
+		return untrustedEngineLead + label + " needs a person to approve it, and nobody was watching"
 	case asker == askSafetyCheck && label == "":
 		return "Kiro's safety check asked a person to approve a request with nobody watching. Approve it in a chat, or add a permission rule to allow it"
 	case asker == askSafetyCheck:
@@ -237,6 +249,9 @@ func unattendedRefusalReason(label string, asker refusedAsk) string {
 		return "needed approval for " + label + " with nobody watching. Add a permission rule to allow it"
 	}
 }
+
+// untrustedEngineLead opens a schedule row's reason that the engine's trust mode caused.
+const untrustedEngineLead = "the agent engine is untrusted (Settings → Workspace trust), so "
 
 // watchUnattendedPause ends a scheduled run Runs.unattendedPauseBudget after this pause, unless an arm since resumed
 // it.
