@@ -77,11 +77,27 @@ func Text(err error) string {
 	return sanitize(rawText(err), maxTextBytes)
 }
 
-// TextWithout is Text with every occurrence of each secret the request carried redacted, for a method whose refusal
-// could echo its input.
+// TextWithout is Text with every occurrence of each secret the request carried redacted, raw and JSON-escaped (the
+// form Details' raw `error.data` fallback carries), for a method whose refusal could echo its input.
 func TextWithout(err error, secrets ...string) string {
-	text, _ := textsafe.RedactSingleLineCapped(rawText(err), maxTextBytes, "...", secrets...)
+	needles := slices.Clone(secrets)
+	for _, s := range secrets {
+		if esc := jsonEscaped(s); esc != s {
+			needles = append(needles, esc)
+		}
+	}
+	text, _ := textsafe.RedactSingleLineCapped(rawText(err), maxTextBytes, "...", needles...)
 	return text
+}
+
+// jsonEscaped is s as it appears between the quotes of a JSON string.
+func jsonEscaped(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // a string always encodes; invalid UTF-8 becomes U+FFFD
+	quoted := strings.TrimSuffix(b.String(), "\n")
+	return quoted[1 : len(quoted)-1]
 }
 
 func rawText(err error) string {

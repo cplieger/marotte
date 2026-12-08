@@ -191,17 +191,13 @@ func (s *Server) collectKiroDocs(ctx context.Context) KiroDocsResponse {
 	return res
 }
 
-// scanRoots is scanKiroRoots with each home row's file actions given back where the file API serves its file: the
-// scan marks a home row read-only because the deny list covers the container HOME, which a KIRO_HOME under a
-// browse root is not.
+// scanRoots is scanKiroRoots with each home row read-only unless the file API serves its file: the deny list covers
+// the container HOME, which a KIRO_HOME under a browse root is not.
 func (s *Server) scanRoots(ctx context.Context, roots []kiroRoot) KiroDocsResponse {
-	res := scanKiroRoots(ctx, roots, s.sensitive)
-	if s.docDeleter == nil {
-		return res
-	}
+	res := scanKiroRoots(ctx, roots, s.sensitive.Now())
 	for i := range res.Docs {
-		if d := &res.Docs[i]; d.Scope == scopeHome && d.ReadOnly && s.docDeleter.CheckDelete(d.Path) == nil {
-			d.ReadOnly = false
+		if d := &res.Docs[i]; d.Scope == scopeHome {
+			d.ReadOnly = d.ReadOnly || s.docDeleter == nil || s.docDeleter.CheckDelete(d.Path) != nil
 		}
 	}
 	return res
@@ -399,8 +395,6 @@ func scanKiroRoot(ctx context.Context, root kiroRoot, sensitive filebrowse.Sensi
 			if root.rel != "" {
 				d.Group = root.rel + "/" + skillsDir
 			}
-			// The file API denies the container HOME, so a home row has no editor to open (Server.scanRoots lifts it).
-			d.ReadOnly = d.ReadOnly || root.scope == scopeHome
 		}
 	}
 	return part

@@ -187,7 +187,7 @@ func (h *Handler) handleFilesSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	walk := newSearchWalk(ctx, v, budget)
-	walk.sensitive = h.sensitive
+	walk.sensitive = h.deny()
 	walk.filter = filter
 	walk.caseSensitive = caseSensitive
 	walk.ignoreRules = q.Get("ignored") != "1"
