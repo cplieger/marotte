@@ -87,6 +87,9 @@ func TestCaptureKASCorpus(t *testing.T) {
 		{name: "bot_memory_write", about: "A Bot with memory on and its directory in additionalDirectories writes its memory file in a turn; reopens with memory off (no directory) and on again, a prompt; then a regular session asked to write the same file, which the client refuses.", run: runBotMemoryWrite},
 		{name: "content_collection", about: "An engine initialized with content collection disabled and a session/new; _kiro/contentCollection/settings_changed enabled, then disabled, each echoed to the session as a config_option_update.", run: runContentCollection},
 		{name: "supervised_refused", about: "A supervised session asked to write a file; its turn review answered reject_once with the unattended floor's note, as the floor answers an automatic Bot turn nobody watched, and the workspace file read after the turn.", run: runSupervisedRefused},
+		{name: "subagent_session", about: "A chat with Background jobs on delegates to a sub-agent that kiro-cli opens as its own session; a session/prompt to the child redirects it while it works; the job's end and the chat's wake; then session/close and a same-id session/load on the same engine.", run: runSubagentSession},
+		{name: "subagent_cancel", about: "A chat with Background jobs on delegates to a sub-agent session whose shell command asks permission; the ask is left open while _kiro/job/cancel stops the child, then answered late.", run: runSubagentCancel},
+		{name: "subagent_parent_close", about: "A chat with Background jobs on delegates to a sub-agent session that runs a long shell command; session/close of the chat while the child works, the frames that follow with no chat lane, then a same-id session/load of the chat.", run: runSubagentParentClose},
 		{name: "bot_tangent", about: "A Bot with memory on and a prompt; a tangent forked from it on the default mode, loaded as a regular chat, asked to read the Bot's memory file, which the client refuses.", run: runBotTangent},
 	} {
 		t.Run(sc.name, func(t *testing.T) { captureScenario(t, &env, sc) })
@@ -148,13 +151,20 @@ type capture struct {
 	onFrame func(s *bridge.Session, msg *marotte.RPCResponse)
 	// permAnswer answers a permission ask in place of allow_once when set.
 	permAnswer func(params json.RawMessage) any
-	cond       *sync.Cond
-	engines    []*bridge.Engine
-	cancels    []context.CancelFunc
-	lines      []*capLine
-	pumps      sync.WaitGroup
-	mu         sync.Mutex
-	lanes      int
+	// holdAsk, when set and true for a request, leaves it unanswered for the scenario to answer.
+	holdAsk func(msg *marotte.RPCResponse) bool
+	// router, when set, is the engines' Router.
+	router  *childRouter
+	cond    *sync.Cond
+	engines []*bridge.Engine
+	cancels []context.CancelFunc
+	lines   []*capLine
+	pumps   sync.WaitGroup
+	mu      sync.Mutex
+	lanes   int
+	// engineLane, when not 0, is the lane the engine lane's frames are recorded on, its requests answered as a
+	// session lane's are.
+	engineLane int
 }
 
 func newCapture(t *testing.T, env *captureEnv) *capture {
@@ -195,7 +205,11 @@ func (c *capture) startEngine(ctx context.Context, features marotte.EngineFeatur
 
 // startEngineWith starts an engine on o, whose Lifetime and AuthArgs it sets.
 func (c *capture) startEngineWith(ctx context.Context, o *marotte.EngineOpts) (*bridge.Engine, error) {
-	e := bridge.NewEngine(c.env.cli, c.work)
+	var opts []bridge.Option
+	if c.router != nil {
+		opts = append(opts, bridge.WithRouter(c.router))
+	}
+	e := bridge.NewEngine(c.env.cli, c.work, opts...)
 	lifetime, cancel := context.WithCancel(context.Background())
 	c.engines = append(c.engines, e)
 	c.cancels = append(c.cancels, cancel)
@@ -231,9 +245,23 @@ func (c *capture) checkEngineEnv(env []string) error {
 	return nil
 }
 
-// drainEngineLane refuses the requests no session lane claimed, so none wedges KAS.
+// drainEngineLane refuses the requests no session lane claimed, so none wedges KAS, unless the scenario records the
+// engine lane: then its session frames are recorded and their requests answered on engineLane. The engine's own
+// frames (configuration, account) are not the scenario's.
 func (c *capture) drainEngineLane(e *bridge.Engine) {
 	for n := range e.EngineNotifCh() {
+		c.mu.Lock()
+		lane := c.engineLane
+		c.mu.Unlock()
+		var p struct {
+			SessionID marotte.SessionID `json:"sessionId"`
+		}
+		if lane != 0 && json.Unmarshal(n.Msg.Params, &p) == nil && p.SessionID != "" {
+			if c.record(lane, n) && n.Msg.ID != nil && n.Msg.Method != "" {
+				c.answerVia(e.Respond, lane, n.Msg)
+			}
+			continue
+		}
 		if n.Msg.ID != nil && n.Msg.Method != "" {
 			c.t.Logf("engine-lane request %s refused", n.Msg.Method)
 			_ = e.Respond(context.Background(), *n.Msg.ID, nil, &marotte.RPCError{Code: -32601, Message: "method not found"})
@@ -264,25 +292,33 @@ func (c *capture) attach() (lane int, attach func(*bridge.Session) error) {
 
 func (c *capture) pump(s *bridge.Session, lane int) {
 	for n := range s.NotifCh() {
-		c.mu.Lock()
-		stop, frozen := c.cutoff[lane]
-		if frozen && n.Seq > stop {
-			c.mu.Unlock()
+		if !c.record(lane, n) {
 			continue
 		}
-		raw, _ := json.Marshal(n.Msg)
-		c.lines = append(c.lines, &capLine{Dir: "in", Frame: raw, lane: lane, laneSeq: n.Seq, isFrame: true})
-		c.reached[lane] = n.Seq
-		c.cond.Broadcast()
-		hook := c.onFrame
+		c.mu.Lock()
+		hook, hold := c.onFrame, c.holdAsk
 		c.mu.Unlock()
-		if n.Msg.ID != nil && n.Msg.Method != "" {
+		if n.Msg.ID != nil && n.Msg.Method != "" && (hold == nil || !hold(n.Msg)) {
 			c.answer(s, lane, n.Msg)
 		}
 		if hook != nil {
 			hook(s, n.Msg)
 		}
 	}
+}
+
+// record appends n to lane's recorded frames, and reports false for a frame past the lane's freeze, which it drops.
+func (c *capture) record(lane int, n marotte.Notification) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if stop, frozen := c.cutoff[lane]; frozen && n.Seq > stop {
+		return false
+	}
+	raw, _ := json.Marshal(n.Msg)
+	c.lines = append(c.lines, &capLine{Dir: "in", Frame: raw, lane: lane, laneSeq: n.Seq, isFrame: true})
+	c.reached[lane] = n.Seq
+	c.cond.Broadcast()
+	return true
 }
 
 // waitReached blocks until the lane's pump recorded the frame at seq.
@@ -421,6 +457,11 @@ func (c *capture) loadSession(ctx context.Context, e *bridge.Engine, id marotte.
 
 // answer replies to a session-lane request the way a chat with every ask approved would.
 func (c *capture) answer(s *bridge.Session, lane int, msg *marotte.RPCResponse) {
+	c.answerVia(s.Respond, lane, msg)
+}
+
+// answerVia is answer through respond, a session's or the engine's.
+func (c *capture) answerVia(respond func(context.Context, int64, any, error) error, lane int, msg *marotte.RPCResponse) {
 	result, err := c.resolve(msg)
 	frame := map[string]any{"id": *msg.ID}
 	var rpcErr *marotte.RPCError
@@ -435,7 +476,7 @@ func (c *capture) answer(s *bridge.Session, lane int, msg *marotte.RPCResponse) 
 		frame["result"] = result
 	}
 	c.out(lane, frame)
-	if rErr := s.Respond(context.Background(), *msg.ID, result, err); rErr != nil {
+	if rErr := respond(context.Background(), *msg.ID, result, err); rErr != nil {
 		c.t.Logf("answer %s: %v", msg.Method, rErr)
 	}
 }
@@ -860,7 +901,12 @@ func (l *capLine) MarshalJSON() ([]byte, error) {
 type frameView struct {
 	Method string `json:"method"`
 	Params struct {
-		Update struct {
+		SessionID marotte.SessionID `json:"sessionId"`
+		// JobID, JobKind and JobStatus are a _kiro/job/update's id, kind and status.
+		JobID     string `json:"id"`
+		JobKind   string `json:"kind"`
+		JobStatus string `json:"status"`
+		Update    struct {
 			SessionUpdate string          `json:"sessionUpdate"`
 			ToolCallID    string          `json:"toolCallId"`
 			Status        string          `json:"status"`
@@ -1871,4 +1917,206 @@ func scrubFallbackCapture(catalog, fx []byte, rows []fallbackRow) ([]byte, error
 	}
 	checkedLines := slices.Collect(bytes.Lines(checked))
 	return bytes.TrimSpace(checkedLines[len(checkedLines)-1]), nil
+}
+
+// childRouter puts every frame of a session other than the chat's on the chat's lane, as marotte's router puts a
+// sub-agent session's frames on its parent's, so the corpus keeps KAS's pipe order across the chat and its children.
+// With the chat's lane closed the frames fall to the engine lane.
+type childRouter struct {
+	parent atomic.Value // marotte.SessionID
+}
+
+func (r *childRouter) Route(h *bridge.FrameHead) marotte.SessionID {
+	parent, _ := r.parent.Load().(marotte.SessionID)
+	if h.SessionID == "" || h.SessionID == parent {
+		return ""
+	}
+	return parent
+}
+
+const jobUpdateMethod = "_kiro/job/update"
+
+func isSubagentJob(f *frameView) bool {
+	return f.Method == jobUpdateMethod && f.Params.JobKind == "subagent"
+}
+
+// startSubagentChat starts an engine routed by a childRouter and a chat with Background jobs on, the door under which
+// KAS opens a sub-agent as its own session.
+func (c *capture) startSubagentChat(ctx context.Context) (*bridge.Engine, *bridge.Session, int, error) {
+	c.router = &childRouter{}
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{AutoDelegation: "on"})
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{
+		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true},
+	})
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	c.router.parent.Store(s.SessionID())
+	return e, s, lane, nil
+}
+
+// awaitChild is the sub-agent session KAS opened for the chat on lane: the id of its subagent job.
+func (c *capture) awaitChild(lane int) (marotte.SessionID, error) {
+	i, err := c.awaitFrame(lane, 0, turnBudget, isSubagentJob)
+	if err != nil {
+		return "", fmt.Errorf("no _kiro/job/update of kind subagent: KAS opened no sub-agent session: %w", err)
+	}
+	return marotte.SessionID(c.inFrames(lane)[i].Params.JobID), nil
+}
+
+// awaitJobEnd waits for the job update that ends job on lane.
+func (c *capture) awaitJobEnd(lane int, job marotte.SessionID, budget time.Duration) (int, error) {
+	return c.awaitFrame(lane, 0, budget, func(f *frameView) bool {
+		return f.Method == jobUpdateMethod && f.Params.JobID == string(job) && f.Params.JobStatus != "running"
+	})
+}
+
+// promptChild writes a session/prompt to the sub-agent session child through the chat's session, as a redirect does,
+// and records KAS's answer, a refusal included.
+func (c *capture) promptChild(ctx context.Context, s *bridge.Session, lane int, child marotte.SessionID, text string) {
+	params := map[string]any{
+		marotte.KeySessionID: child,
+		marotte.KeyPrompt:    []map[string]any{{"type": marotte.ContentTypeText, "text": text}},
+	}
+	req := c.out(lane, map[string]any{"method": marotte.MethodPrompt, "params": params})
+	tctx, cancel := context.WithTimeout(ctx, turnBudget)
+	defer cancel()
+	resp, seq, err := s.PromptAt(tctx, params, nil)
+	c.reply(lane, req, resp, seq)
+	if err != nil {
+		c.t.Logf("redirect prompt to %s: %v", child, err)
+	}
+}
+
+func runSubagentSession(ctx context.Context, c *capture) error {
+	e, s, lane, err := c.startSubagentChat(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.prompt(ctx, s, lane, "Delegate this to a sub-agent rather than doing it yourself: the sub-agent first runs the shell command `sleep 20; echo checked` in the foreground, then reads notes.txt in the workspace and reports its first line. Do not wait for it: reply with the one word: delegated. When it ends, tell me what it reported."); err != nil {
+		return err
+	}
+	child, err := c.awaitChild(lane)
+	if err != nil {
+		return err
+	}
+	if _, err := c.awaitFrame(lane, 0, turnBudget, func(f *frameView) bool {
+		return f.Params.SessionID == child && f.Params.Update.SessionUpdate == "tool_call"
+	}); err != nil {
+		return fmt.Errorf("the sub-agent session ran no tool: %w", err)
+	}
+	c.promptChild(ctx, s, lane, child, "Also report the last line of notes.txt.")
+	end, err := c.awaitJobEnd(lane, child, 2*turnBudget)
+	if err != nil {
+		return fmt.Errorf("the sub-agent job never ended: %w", err)
+	}
+	if _, err := c.awaitFrame(lane, end, turnBudget, func(f *frameView) bool {
+		return f.Params.SessionID == s.SessionID() && infoKind("turn_end")(f)
+	}); err != nil {
+		return fmt.Errorf("the job end's wake: %w", err)
+	}
+	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
+		if len(replay) == 0 {
+			return errors.New("the chat's replay is empty")
+		}
+		return nil
+	})
+}
+
+func runSubagentCancel(ctx context.Context, c *capture) error {
+	e, s, lane, err := c.startSubagentChat(ctx)
+	if err != nil {
+		return err
+	}
+	held := make(chan *marotte.RPCResponse, 1)
+	c.holdAsk = func(msg *marotte.RPCResponse) bool {
+		var p struct {
+			SessionID marotte.SessionID `json:"sessionId"`
+		}
+		_ = json.Unmarshal(msg.Params, &p)
+		if msg.Method != marotte.MethodRequestPermission || p.SessionID == s.SessionID() {
+			return false
+		}
+		select {
+		case held <- msg:
+			return true
+		default:
+			return false
+		}
+	}
+	if err := c.prompt(ctx, s, lane, "Delegate this to a sub-agent rather than doing it yourself: the sub-agent runs the shell command `echo cancel-probe` and reports its output. Do not wait for it: reply with the one word: delegated."); err != nil {
+		return err
+	}
+	child, err := c.awaitChild(lane)
+	if err != nil {
+		return err
+	}
+	var ask *marotte.RPCResponse
+	select {
+	case ask = <-held:
+	case <-time.After(turnBudget):
+		return errors.New("the sub-agent session asked no permission")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if _, err := c.call(ctx, s, lane, methodJobCancel, map[string]any{marotte.KeySessionID: s.SessionID(), "jobId": child}); err != nil {
+		return fmt.Errorf("cancel the sub-agent job: %w", err)
+	}
+	if _, err := c.awaitJobEnd(lane, child, turnBudget); err != nil {
+		return fmt.Errorf("the cancelled sub-agent job never ended: %w", err)
+	}
+	// The frames that settle the withdrawn ask, then the ask's late answer.
+	time.Sleep(5 * time.Second)
+	c.answer(s, lane, ask)
+	time.Sleep(3 * time.Second)
+	return c.reopenAndCheck(ctx, e, s, lane, func([]frameView) error { return nil })
+}
+
+const methodJobCancel = "_kiro/job/cancel"
+
+func runSubagentParentClose(ctx context.Context, c *capture) error {
+	e, s, lane, err := c.startSubagentChat(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.prompt(ctx, s, lane, "Delegate this to a sub-agent rather than doing it yourself: the sub-agent runs the shell command `sleep 45; echo finished` in the foreground and reports its output. Do not wait for it: reply with the one word: delegated."); err != nil {
+		return err
+	}
+	child, err := c.awaitChild(lane)
+	if err != nil {
+		return err
+	}
+	if _, err := c.awaitFrame(lane, 0, turnBudget, func(f *frameView) bool {
+		return f.Params.SessionID == child && f.Method == marotte.MethodRequestPermission
+	}); err != nil {
+		return fmt.Errorf("the sub-agent session asked no permission for its command: %w", err)
+	}
+	time.Sleep(3 * time.Second)
+	c.mu.Lock()
+	c.lanes++
+	after := c.lanes
+	c.engineLane = after
+	c.mu.Unlock()
+	if err := c.closeSession(ctx, s, lane); err != nil {
+		return err
+	}
+	// Whatever KAS sends for the child with the chat closed: its frames, its job's end, or nothing.
+	if _, err := c.awaitJobEnd(after, child, 90*time.Second); err != nil {
+		c.t.Logf("with the chat closed: %v", err)
+	}
+	reload, attach := c.attach()
+	c.out(reload, map[string]any{"method": marotte.MethodSessionLoad, "params": map[string]any{marotte.KeySessionID: s.SessionID(), "cwd": c.work}})
+	opts := &marotte.SessionOpts{
+		SessionID: string(s.SessionID()), Role: marotte.SessionRoleChat,
+		Features: marotte.SessionFeatures{BackgroundJobs: true},
+	}
+	if _, err := e.LoadSession(ctx, opts, attach); err != nil {
+		return fmt.Errorf("session/load: %w", err)
+	}
+	// The running job updates KAS re-sends on load, if any.
+	time.Sleep(10 * time.Second)
+	return nil
 }
