@@ -61,6 +61,20 @@ export const setMemorySync = apiAction<SyncArgs>({
   error: stillOr("changing memory sync", "Couldn't change memory sync"),
 });
 
+/** Posts the same raw body to kiro-cli's preview, which plans the import and applies nothing; resolves to the
+ *  server's plan, unread. */
+export const previewMemoryImport = apiAction<{ content: string }>({
+  name: "memory.import_preview",
+  effect: "read",
+  request: ({ content }) => ({
+    method: "POST",
+    path: `${MEMORY_API}/import-preview`,
+    rawBody: content,
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  }),
+  error: (_args, err) => `Couldn't preview the import: ${err.message}`,
+});
+
 /** Posts another assistant's JSONL answer as the raw body; resolves to the server's import report, unread. */
 export const importMemories = apiAction<{ content: string }>({
   name: "memory.import",

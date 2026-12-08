@@ -267,6 +267,7 @@ func (st *Settings) registerMemoryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/model-fallback", st.handleModelFallback)
 	mux.HandleFunc("/api/memory/import-prompt", st.handleMemoryImportPrompt)
 	mux.HandleFunc("/api/memory/import", st.handleMemoryImport)
+	mux.HandleFunc("/api/memory/import-preview", st.handleMemoryImportPreview)
 	mux.HandleFunc("/api/memory/export", st.handleMemoryExport)
 	mux.HandleFunc("/api/memory/{id}", st.handleMemoryOne)
 }

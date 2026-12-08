@@ -13,6 +13,7 @@ import {
   deleteMemory,
   downloadMemoryExport,
   importMemories,
+  previewMemoryImport,
   setMemorySync,
   updateMemory,
 } from "./actions/memory.js";
@@ -71,6 +72,22 @@ interface ImportLine {
 interface ImportReport {
   readonly added: number;
   readonly duplicates: number;
+  readonly skipped: ImportLine[];
+  readonly failed: ImportLine[];
+}
+
+/** One line a preview would add or finds already saved; memoryType is "" on a duplicate. */
+interface ImportPlanItem {
+  readonly line: number;
+  readonly title: string;
+  readonly memoryType: string;
+  readonly scope: string;
+}
+
+/** POST /api/memory/import-preview's answer: what importing the same text would do, per line, with nothing applied. */
+interface ImportPlan {
+  readonly added: ImportPlanItem[];
+  readonly duplicates: ImportPlanItem[];
   readonly skipped: ImportLine[];
   readonly failed: ImportLine[];
 }
@@ -168,6 +185,26 @@ function decodeImportReport(v: unknown): ImportReport {
   return {
     added: reqNum(o, "added"),
     duplicates: reqNum(o, "duplicates"),
+    skipped: decodeArray(o["skipped"], decodeImportLine),
+    failed: decodeArray(o["failed"], decodeImportLine),
+  };
+}
+
+function decodePlanItem(v: unknown): ImportPlanItem {
+  const o = asObject(v);
+  return {
+    line: reqNum(o, "line"),
+    title: reqStr(o, "title"),
+    memoryType: optStr(o, "memoryType") ?? "",
+    scope: reqStr(o, "scope"),
+  };
+}
+
+function decodeImportPlan(v: unknown): ImportPlan {
+  const o = asObject(v);
+  return {
+    added: decodeArray(o["added"], decodePlanItem),
+    duplicates: decodeArray(o["duplicates"], decodePlanItem),
     skipped: decodeArray(o["skipped"], decodeImportLine),
     failed: decodeArray(o["failed"], decodeImportLine),
   };
@@ -500,17 +537,36 @@ function importDialog(): void {
   const submit = el(
     "button",
     { type: "button", className: "btn-small" },
-    "Import",
+    "Preview",
   ) as HTMLButtonElement;
   const close = el("button", { type: "button", className: "btn-small" }, "Close");
   const report = el("div", { className: "cp-batch-report", tabIndex: -1, hidden: true });
+  // One request at a time: submit stays disabled while busy.
   let busy = false;
+  // The plan of the paste box's current text; submit imports only while one is held.
+  let plan: ImportPlan | null = null;
+  let previewShown = false;
+  // Bumped by every edit and file pick, so a preview answer for older text is dropped.
+  let previewGen = 0;
   const releasePaste = holdFields("memories to import", [paste]);
   const syncSubmit = (): void => {
+    const adds = plan?.added.length ?? 0;
+    submit.textContent = plan === null ? "Preview" : `Import ${formatCount(adds)}`;
+    submit.hidden = plan !== null && adds === 0;
     submit.disabled = busy || paste.value.trim() === "";
   };
+  const dropPreview = (): void => {
+    previewGen++;
+    plan = null;
+    if (previewShown) {
+      previewShown = false;
+      report.replaceChildren();
+      report.hidden = true;
+    }
+    syncSubmit();
+  };
   syncSubmit();
-  paste.addEventListener("input", syncSubmit);
+  paste.addEventListener("input", dropPreview);
   choose.addEventListener("click", () => {
     openFileDialog(
       choose,
@@ -528,7 +584,7 @@ function importDialog(): void {
           .then((text) => {
             paste.value = text;
             recheckUnsaved();
-            syncSubmit();
+            dropPreview();
           })
           .catch((err: unknown) => {
             console.error("memory import: reading the chosen file failed", err);
@@ -541,14 +597,29 @@ function importDialog(): void {
   submit.addEventListener("click", () => {
     busy = true;
     syncSubmit();
+    if (plan === null) {
+      const gen = previewGen;
+      void previewMemoryImport.dispatch({ content: paste.value }).then((res) => {
+        busy = false;
+        // isOpen is false from the moment the dialog starts closing, before onClose runs.
+        if (gen === previewGen && ctrl.isOpen && res !== null) {
+          plan = showImportPlan(report, res);
+          previewShown = true;
+        }
+        syncSubmit();
+      });
+      return;
+    }
     void importMemories.dispatch({ content: paste.value }).then((res) => {
       busy = false;
-      syncSubmit();
-      if (res === null) {
-        return; // The action reported it; the box keeps what was pasted.
+      if (res !== null) {
+        plan = null;
+        previewShown = false;
+        releasePaste();
+        showImportReport(report, res);
       }
-      releasePaste();
-      showImportReport(report, res);
+      // On null the action reported it, and the plan stays to import again.
+      syncSubmit();
     });
   });
   const content = el(
@@ -558,7 +629,7 @@ function importDialog(): void {
     el(
       "p",
       { id: "memories-import-desc", className: "modal-subtitle" },
-      "Give this prompt to the other assistant, then paste its answer below or choose the file it saved. A file from Export imports back too; memories already stored under the same title and scope are left as they are.",
+      "Give this prompt to the other assistant, then paste its answer below or choose the file it saved. A file from Export imports back too; memories already stored under the same title and scope are left as they are. Preview shows what would be added before anything is saved.",
     ),
     field("Prompt", promptBox),
     el("div", { className: "memories-detail-actions" }, copy),
@@ -579,6 +650,69 @@ function importDialog(): void {
   ctrl.open();
 }
 
+function formatCount(v: number): string {
+  return v.toLocaleString("en-US");
+}
+
+function lineRow(l: ImportLine, tone: string): HTMLElement {
+  return el(
+    "li",
+    {},
+    el("span", {}, `Line ${formatCount(l.line)}`),
+    el("span", { className: "cp-state", "data-tone": tone }, importReasonText(l)),
+  );
+}
+
+function planItemRow(it: ImportPlanItem, state: string, tone: string): HTMLElement {
+  const where = [it.memoryType, it.scope].filter((s) => s !== "").join(", ");
+  const title = it.title === "" ? "(untitled)" : it.title;
+  return el(
+    "li",
+    {},
+    el("span", {}, `Line ${formatCount(it.line)}`),
+    el("span", {}, where === "" ? title : `${title} (${where})`),
+    el("span", { className: "cp-state", "data-tone": tone }, state),
+  );
+}
+
+/** Shows a preview's plan in the report; null when it could not be read, so nothing is offered to import. */
+function showImportPlan(report: HTMLElement, res: unknown): ImportPlan | null {
+  let p: ImportPlan;
+  try {
+    p = decodeImportPlan(res);
+  } catch (err) {
+    console.error("memory import: unreadable preview", err);
+    const sentence = "The preview could not be read. Nothing was imported.";
+    report.replaceChildren(el("p", {}, sentence));
+    report.hidden = false;
+    report.focus();
+    announce(sentence);
+    return null;
+  }
+  const summary = `Would add ${formatCount(p.added.length)}, ${formatCount(p.duplicates.length)} already saved.`;
+  const rows = [
+    ...p.added.map((it) => ({ line: it.line, li: planItemRow(it, "to add", "success") })),
+    ...p.duplicates.map((it) => ({
+      line: it.line,
+      li: planItemRow(it, "already saved", "neutral"),
+    })),
+    ...p.skipped.map((l) => ({ line: l.line, li: lineRow(l, "warning") })),
+    ...p.failed.map((l) => ({ line: l.line, li: lineRow(l, "danger") })),
+  ].sort((a, b) => a.line - b.line);
+  const parts: HTMLElement[] = [el("p", {}, summary)];
+  if (rows.length > 0) {
+    parts.push(el("ul", {}, ...rows.map((r) => r.li)));
+  }
+  report.replaceChildren(...parts);
+  report.hidden = false;
+  report.focus();
+  const refused = p.skipped.length + p.failed.length;
+  announce(
+    refused === 0 ? summary : `${summary} ${formatCount(refused)} lines would not be imported.`,
+  );
+  return p;
+}
+
 function showImportReport(report: HTMLElement, res: unknown): void {
   let r: ImportReport;
   try {
@@ -593,33 +727,21 @@ function showImportReport(report: HTMLElement, res: unknown): void {
     announce(sentence);
     return;
   }
-  const n = (v: number): string => v.toLocaleString("en-US");
-  const summary = `Added ${n(r.added)}, ${n(r.duplicates)} already stored.`;
+  const summary = `Added ${formatCount(r.added)}, ${formatCount(r.duplicates)} already stored.`;
   const rows = [
     ...r.skipped.map((l) => ({ l, tone: "warning" })),
     ...r.failed.map((l) => ({ l, tone: "danger" })),
   ].sort((a, b) => a.l.line - b.l.line);
   const parts: HTMLElement[] = [el("p", {}, summary)];
   if (rows.length > 0) {
-    parts.push(
-      el(
-        "ul",
-        {},
-        ...rows.map(({ l, tone }) =>
-          el(
-            "li",
-            {},
-            el("span", {}, `Line ${n(l.line)}`),
-            el("span", { className: "cp-state", "data-tone": tone }, importReasonText(l)),
-          ),
-        ),
-      ),
-    );
+    parts.push(el("ul", {}, ...rows.map(({ l, tone }) => lineRow(l, tone))));
   }
   report.replaceChildren(...parts);
   report.hidden = false;
   report.focus();
-  announce(rows.length === 0 ? summary : `${summary} ${n(rows.length)} lines were not imported.`);
+  announce(
+    rows.length === 0 ? summary : `${summary} ${formatCount(rows.length)} lines were not imported.`,
+  );
 }
 
 /** The Cloud sync line and its switch for the account's choice, the one scope kiro-cli lets a client write. */

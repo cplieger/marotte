@@ -109,6 +109,7 @@ const (
 const (
 	methodKiroMemoryGetImportPrompt = "_kiro/memory/getImportPrompt" // {} → {prompt}
 	methodKiroMemoryImport          = "_kiro/memory/import"          // {content: JSONL} → {totalLines, added[], duplicates[], skipped[], failed[]}
+	methodKiroMemoryPreviewImport   = "_kiro/memory/previewImport"   // import's params and answer; applies nothing, added[] has no id
 	methodKiroMemoryExport          = "_kiro/memory/export"          // {} → {format: "jsonl", content: JSONL, recordCount}
 )
 
