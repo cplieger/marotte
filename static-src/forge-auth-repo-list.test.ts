@@ -163,15 +163,14 @@ describe("forge-auth: the repository list", () => {
     spy: ReturnType<typeof vi.fn<typeof fetch>>;
     answer: (r: Response) => void;
   } {
-    let answer: (r: Response) => void = () => undefined;
-    const spy = vi.fn<typeof fetch>(
-      () =>
-        new Promise<Response>((r) => {
-          answer = r;
-        }),
-    );
+    // apiAction calls fetch only after an await, so a case may answer a call before it is made.
+    const calls: PromiseWithResolvers<Response>[] = [];
+    const nth = (call: number) => (calls[call] ??= Promise.withResolvers<Response>());
+    let made = 0;
+    let answered = 0;
+    const spy = vi.fn<typeof fetch>(() => nth(made++).promise);
     vi.stubGlobal("fetch", spy);
-    return { spy, answer: (r) => answer(r) };
+    return { spy, answer: (r) => nth(answered++).resolve(r) };
   }
 
   it("offers Load more while the forge has more, busy from the press, sending the cursor as after", async () => {

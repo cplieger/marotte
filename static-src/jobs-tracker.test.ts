@@ -143,10 +143,12 @@ describe("mountJobsTracker", () => {
 
     expect(rows()[0]?.querySelector(".jobs-tracker-elapsed")?.textContent).toBe("Stopping");
     expect(stop?.disabled).toBe(true);
-    expect(requests).toContainEqual({
-      method: "POST",
-      path: "/api/chats/c1/jobs/7/cancel",
-      search: "",
+    await vi.waitFor(() => {
+      expect(requests).toContainEqual({
+        method: "POST",
+        path: "/api/chats/c1/jobs/7/cancel",
+        search: "",
+      });
     });
     await vi.waitFor(() => {
       expect(rows()[0]?.querySelector(".jobs-tracker-message")?.textContent).toBe(

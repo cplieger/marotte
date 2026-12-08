@@ -22,6 +22,7 @@ REG=https://registry.npmjs.org
 URL_TOP=$REG/@cplieger/top/-/top-1.0.0.tgz
 URL_DEP=$REG/@cplieger/dep/-/dep-1.0.0.tgz
 URL_DEV=$REG/devonly/-/devonly-1.0.0.tgz
+URL_DEVOPT=$REG/devopt/-/devopt-1.0.0.tgz
 mkdir -p "$WORK/bin" "$WORK/tmp" "$WORK/good" "$WORK/bad"
 # pack <name> <content> <dir>: a tarball with npm's package/ prefix, named as its URL's basename.
 pack() {
@@ -33,13 +34,15 @@ pack() {
 pack top top "$WORK/good"
 pack dep dep "$WORK/good"
 pack devonly devonly "$WORK/good"
+pack devopt devopt "$WORK/good"
 cp "$WORK/good/dep-1.0.0.tgz" "$WORK/good/devonly-1.0.0.tgz" "$WORK/bad/"
 pack top tampered "$WORK/bad"
 sri() { openssl dgst -sha512 -binary "$WORK/good/$1-1.0.0.tgz" | base64 -w0; }
 SRI_TOP=$(sri top)
 SRI_DEP=$(sri dep)
 SRI_DEV=$(sri devonly)
-for s in "$SRI_TOP" "$SRI_DEP" "$SRI_DEV"; do
+SRI_DEVOPT=$(sri devopt)
+for s in "$SRI_TOP" "$SRI_DEP" "$SRI_DEV" "$SRI_DEVOPT"; do
   [ ${#s} -eq 88 ] || {
     printf 'harness error: could not compute a fixture sha512 (%s)\n' "$s" >&2
     exit 1
@@ -47,7 +50,8 @@ for s in "$SRI_TOP" "$SRI_DEP" "$SRI_DEV"; do
 done
 
 # lock <top-integrity-line>: npm's lockfile v3 layout with a root entry, a production package
-# with a nested transitive dependency, and a dev-only package.
+# with a nested transitive dependency, a dev-only package, and a devOptional one (a dev dependency
+# that is also a production package's optional peer).
 lock() {
   cat <<EOF
 {
@@ -80,6 +84,13 @@ $1
       "resolved": "$URL_DEV",
       "integrity": "sha512-$SRI_DEV",
       "dev": true,
+      "license": "MIT"
+    },
+    "node_modules/devopt": {
+      "version": "1.0.0",
+      "resolved": "$URL_DEVOPT",
+      "integrity": "sha512-$SRI_DEVOPT",
+      "devOptional": true,
       "license": "MIT"
     }
   }
@@ -170,6 +181,10 @@ M=$WORK/match/node_modules
 [ ! -e "$M/devonly" ] && ! grep -q devonly "$WORK/match.argv" 2>/dev/null \
   && ok "a dev-only package is neither downloaded nor unpacked" \
   || no "dev package" "argv: $(cat "$WORK/match.argv" 2>/dev/null)"
+
+[ ! -e "$M/devopt" ] && ! grep -q devopt "$WORK/match.argv" 2>/dev/null \
+  && ok "a devOptional package is neither downloaded nor unpacked" \
+  || no "devOptional package" "argv: $(cat "$WORK/match.argv" 2>/dev/null)"
 
 [ "$(grep -c -- "--retry-all-errors -fsSL -o $WORK/tmp/[^ ]*/package.tgz $REG/" "$WORK/match.argv" 2>/dev/null)" = 2 ] \
   && ok "curl retries every error and writes a temp file, never a pipe, once per production package" \

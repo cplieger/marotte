@@ -1,6 +1,6 @@
 #!/bin/sh
-# Unpack every package a package-lock.json does not mark dev, transitive ones included, into the
-# node_modules/ beside it, each tarball checked against its sha512 integrity before tar sees it.
+# Unpack every package a package-lock.json marks neither dev nor devOptional (needed only by a dev
+# dependency and an optional peer), transitive ones included, into the node_modules/ beside it, each tarball checked against its sha512 integrity before tar sees it.
 # The lockfile is the only pin, so a bump that adds a dependency brings it into the image.
 # curl writes a file, never a pipe: a --retry-all-errors retry after a partial body would hand
 # tar the bytes twice (curl(1)).
@@ -26,7 +26,7 @@ awk -v lock="$lock" '
   path == "" { next }
   /^      "resolved": "/ { url = $0; sub(/^      "resolved": "/, "", url); sub(/".*/, "", url) }
   /^      "integrity": "sha512-/ { sri = $0; sub(/^      "integrity": "sha512-/, "", sri); sub(/[" ].*/, "", sri) }
-  /^      "dev": true/ { dev = 1 }
+  /^      "dev(Optional)?": true/ { dev = 1 }
   /^    }/ {
     if (!dev && (url == "" || sri == "")) {
       printf "ERROR npm-integrity-missing: %s has no resolved URL with a sha512 integrity for %s\n", lock, path > "/dev/stderr"
