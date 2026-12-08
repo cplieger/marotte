@@ -117,60 +117,15 @@ RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 
       verify -catalog /tmp/tool-catalog.json -require required-tools.txt \
       -overlay bundled-tools.json
 
-# The @cplieger libraries publish TS source only; each is extracted into
-# static-src/node_modules/@cplieger/<lib>/ for tsc and cmd/bundle to resolve.
-# This pin and static-src/package.json's track the same exact version.
-# renovate: datasource=npm depName=@cplieger/reactive
-ARG CPLIEGER_REACTIVE_VERSION=2.5.0-dev.4
-RUN sh scripts/fetch-npm-tarball.sh \
-      "https://registry.npmjs.org/@cplieger/reactive/-/reactive-${CPLIEGER_REACTIVE_VERSION}.tgz" \
-      static-src/node_modules/@cplieger/reactive
-
-# Only ./markdown, ./highlight and css/system.css are used; cmd/bundle copies the
-# fonts and icons the stylesheet names, with their notices, into static/vendor/ui/.
-# This pin and static-src/package.json's track the same exact version.
-# renovate: datasource=npm depName=@cplieger/ui
-ARG CPLIEGER_UI_VERSION=1.3.0-dev.72
-RUN sh scripts/fetch-npm-tarball.sh \
-      "https://registry.npmjs.org/@cplieger/ui/-/ui-${CPLIEGER_UI_VERSION}.tgz" \
-      static-src/node_modules/@cplieger/ui
-
-# renovate: datasource=npm depName=@cplieger/web-terminal-engine
-ARG CPLIEGER_WEB_TERMINAL_ENGINE_VERSION=6.6.0-dev.21
-RUN sh scripts/fetch-npm-tarball.sh \
-      "https://registry.npmjs.org/@cplieger/web-terminal-engine/-/web-terminal-engine-${CPLIEGER_WEB_TERMINAL_ENGINE_VERSION}.tgz" \
-      static-src/node_modules/@cplieger/web-terminal-engine
-
-# renovate: datasource=npm depName=@cplieger/web-terminal-ui
-ARG CPLIEGER_WEB_TERMINAL_UI_VERSION=9.1.0-dev.7
-RUN sh scripts/fetch-npm-tarball.sh \
-      "https://registry.npmjs.org/@cplieger/web-terminal-ui/-/web-terminal-ui-${CPLIEGER_WEB_TERMINAL_UI_VERSION}.tgz" \
-      static-src/node_modules/@cplieger/web-terminal-ui
-
-# This pin and static-src/package.json's track the same exact version.
-# renovate: datasource=npm depName=@cplieger/keyenc
-ARG CPLIEGER_KEYENC_VERSION=1.3.0
-RUN sh scripts/fetch-npm-tarball.sh \
-      "https://registry.npmjs.org/@cplieger/keyenc/-/keyenc-${CPLIEGER_KEYENC_VERSION}.tgz" \
-      static-src/node_modules/@cplieger/keyenc
-
-# This pin and static-src/package.json's track the same exact version.
-# renovate: datasource=npm depName=@cplieger/sse
-ARG CPLIEGER_SSE_VERSION=2.3.0-dev.9
-RUN sh scripts/fetch-npm-tarball.sh \
-      "https://registry.npmjs.org/@cplieger/sse/-/sse-${CPLIEGER_SSE_VERSION}.tgz" \
-      static-src/node_modules/@cplieger/sse
-
-# pele draws the chat's Mermaid diagrams; it publishes built JS, which cmd/bundle
-# splits into chunks the page fetches on its first diagram. MIT: its licence
-# travels with the served copy and the image's licence tree.
-# This pin and static-src/package.json's track the same exact version.
-# renovate: datasource=npm depName=pele
-ARG PELE_VERSION=1.13.0
-RUN mkdir -p static/vendor/pele && \
-    sh scripts/fetch-npm-tarball.sh \
-      "https://registry.npmjs.org/pele/-/pele-${PELE_VERSION}.tgz" \
-      static-src/node_modules/pele && \
+# static-src/package-lock.json pins every npm package tsc and cmd/bundle resolve; the script
+# owns which entries it unpacks. The @cplieger libraries publish TS source only; of
+# @cplieger/ui only ./markdown, ./highlight and css/system.css are used, and cmd/bundle copies
+# the fonts and icons the stylesheet names, with their notices, into static/vendor/ui/.
+# pele draws the chat's Mermaid diagrams from built JS, which cmd/bundle splits into chunks
+# the page fetches on its first diagram. MIT: its licence travels with the served copy and
+# the image's licence tree.
+RUN sh scripts/fetch-npm-deps.sh static-src/package-lock.json && \
+    mkdir -p static/vendor/pele && \
     cp static-src/node_modules/pele/LICENSE static/vendor/pele/LICENSE
 
 # Every font URL is tag-pinned: releases/latest/download is mutable, so a sha
