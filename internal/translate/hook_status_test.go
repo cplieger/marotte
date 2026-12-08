@@ -383,3 +383,42 @@ func TestHandleSessionInfoUpdate_AHookAsksForItsOperationsTrigger(t *testing.T) 
 		})
 	}
 }
+
+// KAS mints an Agent Plugin handler's id as "<plugin>#<Event>-<n>"; a plugin name may hold "#" but no "/".
+func TestHandleSessionInfoUpdate_APluginHandlerNamesItsPluginAndTrigger(t *testing.T) {
+	cases := map[string]struct {
+		hookID, plugin, trigger, title string
+	}{
+		"plugin_handler":   {"lint#PreToolUse-2", "lint", "PreToolUse", "Hook fired: lint plugin, PreToolUse handler 2"},
+		"hash_in_name":     {"my#plug#Stop-1", "my#plug", "Stop", "Hook fired: my#plug plugin, Stop handler 1"},
+		"session_start":    {"p#SessionStart-1", "p", "SessionStart", "Hook fired: p plugin, SessionStart handler 1"},
+		"prompt_submit":    {"p#UserPromptSubmit-3", "p", "UserPromptSubmit", "Hook fired: p plugin, UserPromptSubmit handler 3"},
+		"post_tool":        {"p#PostToolUse-4", "p", "PostToolUse", "Hook fired: p plugin, PostToolUse handler 4"},
+		"file_hook":        {"/workspace/.kiro/hooks/a.json#hook-0", "", "", "Hook fired: guard"},
+		"profile_hook":     {"prof#hook-1", "", "", "Hook fired: guard"},
+		"unknown_event":    {"p#Bogus-1", "", "", "Hook fired: guard"},
+		"non_plugin_event": {"p#PostFileSave-1", "", "", "Hook fired: guard"},
+		"lower_case_event": {"p#pretooluse-1", "", "", "Hook fired: guard"},
+		"index_not_digits": {"p#PreToolUse-x", "", "", "Hook fired: guard"},
+		"no_index":         {"p#PreToolUse-", "", "", "Hook fired: guard"},
+		"no_plugin":        {"#PreToolUse-1", "", "", "Hook fired: guard"},
+		"slash_in_plugin":  {"a/b#PreToolUse-1", "", "", "Hook fired: guard"},
+		"bare_id":          {"h1", "", "", "Hook fired: guard"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			frame := hookUpdateFrame(t, "guard", hookStatusCompleted)
+			hookBlock(frame)["hookId"] = tc.hookID
+			_, entries := hookEntriesCase(t, nil, frame, FrameAttribution{})
+			calls := toolCallsOf(t, entries)
+			if len(calls) != 1 {
+				t.Fatalf("calls = %d, want 1", len(calls))
+			}
+			c := calls[0]
+			if c.HookPlugin != tc.plugin || c.HookTrigger != tc.trigger || c.Title != tc.title {
+				t.Errorf("hookId %q: plugin %q trigger %q title %q, want %q %q %q",
+					tc.hookID, c.HookPlugin, c.HookTrigger, c.Title, tc.plugin, tc.trigger, tc.title)
+			}
+		})
+	}
+}

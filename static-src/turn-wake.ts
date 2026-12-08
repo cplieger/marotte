@@ -146,6 +146,9 @@ function runFinishedLine(w: EntryTurnWake): WakeLine {
   let rest: string;
   switch (w.run_status) {
     case "completed":
+      if (byUser && (w.stop_node ?? "") !== "") {
+        return named(run, ` completed after you marked step ${w.stop_node ?? ""} done`, "", false);
+      }
       if (byUser) {
         return named(run, " marked complete by you", "", false);
       }

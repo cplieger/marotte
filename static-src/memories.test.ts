@@ -22,6 +22,7 @@ const refusedDeletes = new Set<string>();
 const updated: { id: string; edit: unknown }[] = [];
 /** Holds the list read until released, with the reply it was asked under. */
 let holdList: Promise<void> | null = null;
+const PROMPT = "List every fact you remember about me, one JSON object per line.";
 
 vi.mock("./api-client.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ApiClient>()),
@@ -78,6 +79,8 @@ import { apiGetTypedOrError } from "./api-client.js";
 import { BUS_ENGINE_READY, dispatch, emitBus } from "./bus.js";
 import { confirmText } from "./__test-helpers__/confirm-text.js";
 import { _resetForTest as _resetModalForTest } from "./legacy-ui/modal.js";
+import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { unsavedOwners } from "./unsaved.js";
 
 function record(id: string, scope: string | null, title: string, updated = 1_700_000_000) {
   return {
@@ -157,21 +160,8 @@ beforeEach(() => {
     choice: { enabled: false, account: false },
   });
   syncWrites.length = 0;
-  promptReply = comingSoon();
+  promptReply = ok({ prompt: PROMPT });
 });
-
-function comingSoon(): ListReply {
-  return {
-    ok: false,
-    status: 409,
-    data: null,
-    error: "Memory import and export are not available for this account yet.",
-    body: {
-      error: "Memory import and export are not available for this account yet.",
-      code: "coming_soon",
-    },
-  };
-}
 
 // A read the server refused while no engine was ready is asked again when the engine is back.
 describe("the engine's return", () => {
@@ -179,17 +169,15 @@ describe("the engine's return", () => {
     return vi.mocked(apiGetTypedOrError).mock.calls.filter((c) => c[0] === path).length;
   }
 
-  it("re-asks a refused list, sync state and import probe while the tab is on screen", async () => {
+  it("re-asks a refused list and sync state while the tab is on screen", async () => {
     const answered = listReply;
     const answeredSync = syncReply;
     listReply = { ok: false, status: 502, data: null, error: "engine not ready" };
     syncReply = { ok: false, status: 502, data: null, error: "engine not ready" };
-    promptReply = { ok: false, status: 502, data: null, error: "engine not ready" };
     await mount();
     expect(panel.textContent).toContain("Couldn't load memories.");
     listReply = answered;
     syncReply = answeredSync;
-    promptReply = comingSoon();
     vi.mocked(apiGetTypedOrError).mockClear();
 
     emitBus(BUS_ENGINE_READY);
@@ -197,7 +185,7 @@ describe("the engine's return", () => {
 
     expect(reads("/api/memory")).toBe(1);
     expect(reads("/api/memory/sync")).toBe(1);
-    expect(reads("/api/memory/import-prompt")).toBe(1);
+    expect(reads("/api/memory/import-prompt"), "the Import dialog's read, not the tab's").toBe(0);
     expect(titlesIn("repo:org/one")).toEqual(["Newer", "Older"]);
     vi.mocked(apiGetTypedOrError).mockClear();
     emitBus(BUS_ENGINE_READY);
@@ -309,7 +297,7 @@ describe("one record", () => {
     await settle();
     expect(panel.textContent).toContain("Couldn't load this memory.");
     const reads = vi.mocked(apiGetTypedOrError).mock.calls.map((c) => c[0]);
-    const panelReads = new Set(["/api/memory", "/api/memory/sync", "/api/memory/import-prompt"]);
+    const panelReads = new Set(["/api/memory", "/api/memory/sync"]);
     expect(reads.filter((p) => !panelReads.has(p))).toEqual([]);
   });
 
@@ -557,11 +545,13 @@ describe("the Cloud sync section", () => {
 });
 
 describe("Import and Export", () => {
-  const PROMPT = "List every fact you remember about me, one JSON object per line.";
   const sent: { url: string; init: RequestInit | undefined }[] = [];
-  let answer: (url: string) => Response;
+  let answer: (url: string) => Response | Promise<Response>;
+  // The shipped sheet, so a check of what is shown reads the painted display, which [hidden] cannot override.
+  let style: HTMLStyleElement | null = null;
 
   beforeEach(() => {
+    style = mountAppCSS();
     sent.length = 0;
     vi.mocked(toast.error).mockClear();
     vi.mocked(announce).mockClear();
@@ -577,6 +567,8 @@ describe("Import and Export", () => {
   });
 
   afterEach(() => {
+    style?.remove();
+    style = null;
     for (const d of document.querySelectorAll("dialog")) {
       d.remove();
     }
@@ -606,26 +598,144 @@ describe("Import and Export", () => {
   }
 
   async function openImport(): Promise<void> {
-    promptReply = ok({ prompt: PROMPT });
     await mount();
     maybeButton(panel, "Import")?.click();
     await settle();
   }
 
-  it("hides Import and Export while kiro-cli says coming soon", async () => {
+  function promptBox(): HTMLTextAreaElement | null {
+    return dialog().querySelector<HTMLTextAreaElement>("textarea[readonly]");
+  }
+
+  function copyButton(): HTMLButtonElement | null {
+    return dialog().querySelector<HTMLButtonElement>('button[aria-label="Copy"]');
+  }
+
+  function json(v: unknown): Response {
+    return new Response(JSON.stringify(v), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  const NO_REPORT = { added: 0, duplicates: 0, skipped: [], failed: [] };
+
+  /** A previewImport answer as the server relays it: every list present. */
+  function plan(lists: Record<string, unknown[]>): Record<string, unknown[]> {
+    return { added: [], duplicates: [], skipped: [], failed: [], ...lists };
+  }
+
+  /** Answers the preview with `plan` and the import with `report`. */
+  function answerWith(plan: unknown, report: unknown = NO_REPORT): void {
+    answer = (url) => (url.endsWith("/api/memory/import-preview") ? json(plan) : json(report));
+  }
+
+  function typePaste(text: string): void {
+    pasteBox().value = text;
+    pasteBox().dispatchEvent(new Event("input"));
+  }
+
+  function painted(e: Element | null): boolean {
+    return e !== null && getComputedStyle(e).display !== "none";
+  }
+
+  /** The dialog's buttons a person can see, by their text. */
+  function shownButtons(): string[] {
+    return [...dialog().querySelectorAll("button")].filter(painted).map((b) => b.textContent);
+  }
+
+  function reportShown(): boolean {
+    return painted(dialog().querySelector(".cp-batch-report"));
+  }
+
+  function reportRows(): (string | null)[][] {
+    return [...dialog().querySelectorAll(".cp-batch-report li")].map((li) =>
+      [...li.children].map((c) => c.textContent),
+    );
+  }
+
+  /** One add of each kind of line: what KAS's previewImport answers. */
+  const PLAN = {
+    added: [
+      { line: 1, memoryType: "SEMANTIC", scope: "repo:github/o/r", title: "tabs" },
+      { line: 5, memoryType: "EPISODIC", scope: "Global", title: "" },
+    ],
+    duplicates: [{ line: 2, scope: "Global", title: "build" }],
+    skipped: [{ line: 3, reason: "secret_blocked", detail: "" }],
+    failed: [{ line: 4, reason: "parse_error", detail: "" }],
+  };
+
+  async function preview(text: string): Promise<void> {
+    typePaste(text);
+    maybeButton(dialog(), "Preview")?.click();
+    await settle();
+  }
+
+  it("draws Import and Export with no prompt read", async () => {
+    promptReply = { ok: false, status: 502, data: null, error: "engine not ready" };
+    vi.mocked(apiGetTypedOrError).mockClear();
     await mount();
-    expect(maybeButton(panel, "Import")).toBeUndefined();
-    expect(maybeButton(panel, "Export")).toBeUndefined();
-    promptReply = ok({ prompt: PROMPT });
+    expect(maybeButton(panel, "Import")).toBeDefined();
+    expect(maybeButton(panel, "Export")).toBeDefined();
+    expect(
+      vi.mocked(apiGetTypedOrError).mock.calls.filter((c) => c[0] === "/api/memory/import-prompt"),
+    ).toEqual([]);
+  });
+
+  it("draws Import and Export beside the list's not_enabled message", async () => {
+    listReply = {
+      ok: false,
+      status: 409,
+      data: null,
+      error: "Memory is not enabled.",
+      body: { error: "Memory is not enabled.", code: "not_enabled" },
+    };
     await mount();
+    expect(panel.textContent).toContain("Memory is not enabled.");
     expect(maybeButton(panel, "Import")).toBeDefined();
     expect(maybeButton(panel, "Export")).toBeDefined();
   });
 
-  it("shows kiro-cli's prompt, read-only, to give to the other assistant", async () => {
+  it("reads kiro-cli's prompt when the dialog opens and shows it read-only", async () => {
+    await mount();
+    vi.mocked(apiGetTypedOrError).mockClear();
+    maybeButton(panel, "Import")?.click();
+    expect(promptBox()?.value).toBe("Loading prompt…");
+    expect(copyButton()?.disabled).toBe(true);
+    await settle();
+    expect(vi.mocked(apiGetTypedOrError).mock.calls.map((c) => c[0])).toEqual([
+      "/api/memory/import-prompt",
+    ]);
+    expect(promptBox()?.value).toBe(PROMPT);
+    expect(copyButton()?.disabled).toBe(false);
+  });
+
+  it("still imports a paste when the prompt read fails", async () => {
+    promptReply = { ok: false, status: 502, data: null, error: "engine not ready" };
+    answerWith(
+      plan({ added: [{ line: 1, memoryType: "SEMANTIC", scope: "Global", title: "a" }] }),
+      { added: 1, duplicates: 0, skipped: [], failed: [] },
+    );
     await openImport();
-    const prompt = dialog().querySelector<HTMLTextAreaElement>("textarea[readonly]");
-    expect(prompt?.value).toBe(PROMPT);
+    expect(promptBox()?.value).toBe("Couldn't load the prompt.");
+    expect(copyButton()?.disabled).toBe(true);
+    await preview('{"a":1}');
+    maybeButton(dialog(), "Import 1")?.click();
+    await settle();
+    expect(sent.find((s) => s.url.endsWith("/api/memory/import"))?.init?.body).toBe('{"a":1}');
+  });
+
+  it("reads the prompt again when the dialog is opened again", async () => {
+    promptReply = { ok: false, status: 502, data: null, error: "engine not ready" };
+    await openImport();
+    maybeButton(dialog(), "Close")?.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector("dialog")).toBeNull();
+    });
+    promptReply = ok({ prompt: PROMPT });
+    maybeButton(panel, "Import")?.click();
+    await settle();
+    expect(promptBox()?.value).toBe(PROMPT);
   });
 
   it("opens a prompt longer than its box at the first line", async () => {
@@ -633,10 +743,8 @@ describe("Import and Export", () => {
       "\n",
     );
     promptReply = ok({ prompt: long });
-    await mount();
-    maybeButton(panel, "Import")?.click();
-    await settle();
-    const prompt = dialog().querySelector<HTMLTextAreaElement>("textarea[readonly]");
+    await openImport();
+    const prompt = promptBox();
     expect(prompt?.scrollHeight).toBeGreaterThan(prompt?.clientHeight ?? Infinity);
     expect(prompt?.scrollTop).toBe(0);
   });
@@ -645,67 +753,85 @@ describe("Import and Export", () => {
     await openImport();
     const text = dialog().textContent;
     expect(text).toContain(
-      "A file from Export imports back too; memories already stored under the same title and scope are left as they are.",
+      "A file from Export imports back too; memories already saved under the same title and scope are left as they are.",
     );
     expect(text).not.toContain("cannot be imported back");
   });
 
-  it("words kiro-cli's scope refusals in the import report", async () => {
-    // kiro-cli 3.5.0's refuseScope: only Global and repo:<provider>/<owner>/<name> import, and a SEMANTIC memory needs the repo form.
-    answer = () =>
-      new Response(
-        JSON.stringify({
-          added: 0,
-          duplicates: 0,
-          skipped: [
-            {
-              line: 1,
-              reason: "unsupported_scope",
-              detail: "scope must be Global or repo:<provider>/<owner>/<name>",
-            },
-            {
-              line: 2,
-              reason: "needs_repo_path",
-              detail: "a SEMANTIC memory needs a repo:<provider>/<owner>/<name> scope",
-            },
-          ],
-          failed: [],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    await openImport();
-    pasteBox().value = '{"a":1}\n{"b":2}';
-    pasteBox().dispatchEvent(new Event("input"));
-    maybeButton(dialog(), "Import")?.click();
-    await settle();
-    const rows = [...(dialog().querySelectorAll(".cp-batch-report li") ?? [])].map((li) =>
-      [...li.children].map((c) => c.textContent),
+  it("words kiro-cli's scope refusals as its TUI does, without KAS's detail", async () => {
+    const skipped = [
+      {
+        line: 1,
+        reason: "unsupported_scope",
+        detail: "scope must be Global or repo:<provider>/<owner>/<name>",
+      },
+      {
+        line: 2,
+        reason: "needs_repo_path",
+        detail: "a SEMANTIC memory needs a repo:<provider>/<owner>/<name> scope",
+      },
+    ];
+    answerWith(
+      plan({ added: [{ line: 3, memoryType: "EPISODIC", scope: "Global", title: "c" }], skipped }),
+      { added: 1, duplicates: 0, skipped, failed: [] },
     );
+    await openImport();
+    await preview('{"a":1}\n{"b":2}\n{"c":3}');
+    maybeButton(dialog(), "Import 1")?.click();
+    await settle();
+    const rows = reportRows();
     expect(rows).toEqual([
-      ["Line 1", "unsupported scope: scope must be Global or repo:<provider>/<owner>/<name>"],
-      [
-        "Line 2",
-        "needs a repo scope: a SEMANTIC memory needs a repo:<provider>/<owner>/<name> scope",
-      ],
+      ["Line 1", "scope isn't Global or repo:…"],
+      ["Line 2", "project memory needs a repo: scope"],
     ]);
   });
 
-  it("imports pasted lines and shows the per-line report", async () => {
-    answer = () =>
-      new Response(
-        JSON.stringify({
-          added: 2,
-          duplicates: 1,
-          skipped: [{ line: 2, reason: "duplicate_in_file" }],
-          failed: [{ line: 3, reason: "parse_error", detail: "Unexpected token" }],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
+  it("words each refusal as kiro-cli's TUI does, keeping KAS's detail only where the TUI shows it", async () => {
+    const skipped = [
+      { line: 1, reason: "duplicate_in_file", detail: "line 1 repeats line 0" },
+      { line: 2, reason: "quota", detail: "cap 1000 reached" },
+      { line: 3, reason: "secret_blocked", detail: "AWS access key" },
+      { line: 6, reason: "rate_limited", detail: "try again later" },
+      { line: 7, reason: "rate_limited", detail: "" },
+    ];
+    const failed = [
+      { line: 4, reason: "validation", detail: "title is empty" },
+      { line: 5, reason: "parse_error", detail: "Unexpected token" },
+      { line: 9, reason: "validation", detail: "" },
+    ];
+    answerWith(plan({ added: [{ line: 8, memoryType: "", scope: "Global", title: "x" }] }), {
+      added: 1,
+      duplicates: 0,
+      skipped,
+      failed,
+    });
+    await openImport();
+    await preview('{"a":1}');
+    maybeButton(dialog(), "Import 1")?.click();
+    await settle();
+    expect(reportRows()).toEqual([
+      ["Line 1", "repeated an earlier line"],
+      ["Line 2", "not added, your memory is full"],
+      ["Line 3", "looks like it contains a secret"],
+      ["Line 4", "couldn't be read: title is empty"],
+      ["Line 5", "couldn't be read: not valid JSON"],
+      ["Line 6", "try again later"],
+      ["Line 7", "rate_limited"],
+      ["Line 9", "couldn't be read"],
+    ]);
+  });
+
+  it("imports the previewed lines and shows the per-line report", async () => {
+    answerWith(PLAN, {
+      added: 2,
+      duplicates: 1,
+      skipped: [{ line: 2, reason: "duplicate_in_file" }],
+      failed: [{ line: 3, reason: "parse_error", detail: "Unexpected token" }],
+    });
     await openImport();
     const lines = '{"a":1}\n{"a":1}\nnot json\n{"b":2}\n{"c":3}';
-    pasteBox().value = lines;
-    pasteBox().dispatchEvent(new Event("input"));
-    maybeButton(dialog(), "Import")?.click();
+    await preview(lines);
+    maybeButton(dialog(), "Import 2")?.click();
     await settle();
 
     const post = sent.find((s) => s.url.endsWith("/api/memory/import"));
@@ -713,14 +839,202 @@ describe("Import and Export", () => {
     expect(post?.init?.body).toBe(lines);
     expect(new Headers(post?.init?.headers).get("Content-Type")).toBe("text/plain; charset=utf-8");
     const report = dialog().querySelector(".cp-batch-report");
-    expect(report?.querySelector("p")?.textContent).toBe("Added 2, 1 already stored.");
+    expect(report?.querySelector("p")?.textContent).toBe("Added 2, 1 already saved.");
     const rows = [...(report?.querySelectorAll("li") ?? [])].map((li) =>
       [...li.children].map((c) => c.textContent),
     );
     expect(rows).toEqual([
-      ["Line 2", "duplicate in the file"],
-      ["Line 3", "not valid JSON: Unexpected token"],
+      ["Line 2", "repeated an earlier line"],
+      ["Line 3", "couldn't be read: not valid JSON"],
     ]);
+  });
+
+  it("previews first: the paste goes to import-preview and nothing is imported", async () => {
+    answerWith(PLAN);
+    await openImport();
+    expect(shownButtons()).not.toContain("Import");
+    expect(maybeButton(dialog(), "Preview")?.disabled).toBe(true);
+    const lines = '{"a":1}\n{"b":2}';
+    await preview(lines);
+
+    const post = sent.find((s) => s.url.endsWith("/api/memory/import-preview"));
+    expect(post?.init?.method).toBe("POST");
+    expect(post?.init?.body).toBe(lines);
+    expect(new Headers(post?.init?.headers).get("Content-Type")).toBe("text/plain; charset=utf-8");
+    expect(sent.some((s) => s.url.endsWith("/api/memory/import"))).toBe(false);
+  });
+
+  it("lists the plan by line and offers Import with what it adds", async () => {
+    answerWith(PLAN);
+    await openImport();
+    await preview('{"a":1}');
+    const report = dialog().querySelector<HTMLElement>(".cp-batch-report");
+    expect(reportShown()).toBe(true);
+    const summary = "Would add 2, 1 already saved.";
+    expect(report?.querySelector("p")?.textContent).toBe(summary);
+    expect(reportRows()).toEqual([
+      ["Line 1", "tabs (SEMANTIC, repo:github/o/r)", "to add"],
+      ["Line 2", "build (Global)", "already saved"],
+      ["Line 3", "looks like it contains a secret"],
+      ["Line 4", "couldn't be read: not valid JSON"],
+      ["Line 5", "(untitled) (EPISODIC, Global)", "to add"],
+    ]);
+    expect(shownButtons()).toContain("Import 2");
+    expect(shownButtons()).not.toContain("Preview");
+    expect(vi.mocked(announce)).toHaveBeenCalledWith(`${summary} 2 lines would not be imported.`);
+  });
+
+  it("offers no Import when the plan adds nothing", async () => {
+    answerWith({ ...PLAN, added: [] });
+    await openImport();
+    await preview('{"a":1}');
+    expect(dialog().querySelector(".cp-batch-report p")?.textContent).toBe(
+      "Would add 0, 1 already saved.",
+    );
+    const shown = shownButtons();
+    expect(shown.some((t) => t.startsWith("Import") || t === "Preview")).toBe(false);
+    expect(shown).toContain("Close");
+  });
+
+  it("draws no report until a preview answers", async () => {
+    await openImport();
+    expect(reportShown()).toBe(false);
+  });
+
+  it("drops the preview when the paste is edited", async () => {
+    answerWith(PLAN);
+    await openImport();
+    await preview('{"a":1}');
+    typePaste('{"a":2}');
+    expect(reportShown()).toBe(false);
+    expect(shownButtons()).toContain("Preview");
+    expect(shownButtons()).not.toContain("Import 2");
+  });
+
+  it("drops the preview when another file is chosen", async () => {
+    answerWith(PLAN);
+    await openImport();
+    await preview('{"a":1}');
+    pickWith(new File(['{"from":"file"}'], "memories.jsonl"));
+    maybeButton(dialog(), "Choose file")?.click();
+    await settle();
+    expect(pasteBox().value).toBe('{"from":"file"}');
+    expect(reportShown()).toBe(false);
+    expect(shownButtons()).toContain("Preview");
+  });
+
+  it("offers no Import of the old paste while a chosen file is read", async () => {
+    answerWith(PLAN);
+    await openImport();
+    await preview('{"a":1}');
+    let release: () => void = () => undefined;
+    vi.spyOn(Blob.prototype, "text").mockReturnValue(
+      new Promise((r) => {
+        release = () => {
+          r('{"from":"file"}');
+        };
+      }),
+    );
+    pickWith(new File(['{"from":"file"}'], "memories.jsonl"));
+    maybeButton(dialog(), "Choose file")?.click();
+    expect(shownButtons()).not.toContain("Import 2");
+    expect(reportShown()).toBe(false);
+    release();
+    await settle();
+    expect(pasteBox().value).toBe('{"from":"file"}');
+    expect(sent.some((s) => s.url.endsWith("/api/memory/import"))).toBe(false);
+  });
+
+  it("keeps the later file when an earlier one finishes reading last", async () => {
+    await openImport();
+    const releases: ((text: string) => void)[] = [];
+    vi.spyOn(Blob.prototype, "text").mockImplementation(
+      () =>
+        new Promise((r) => {
+          releases.push(r);
+        }),
+    );
+    pickWith(new File(["first"], "first.jsonl"));
+    maybeButton(dialog(), "Choose file")?.click();
+    vi.mocked(HTMLInputElement.prototype.click).mockRestore();
+    pickWith(new File(["second"], "second.jsonl"));
+    maybeButton(dialog(), "Choose file")?.click();
+    releases[1]?.("second");
+    await settle();
+    releases[0]?.("first");
+    await settle();
+    expect(pasteBox().value).toBe("second");
+  });
+
+  it("drops a preview answer that lands after the paste changed", async () => {
+    let release: () => void = () => undefined;
+    answer = (url) =>
+      url.endsWith("/api/memory/import-preview")
+        ? new Promise((r) => {
+            release = () => {
+              r(json(PLAN));
+            };
+          })
+        : json(NO_REPORT);
+    await openImport();
+    await preview('{"a":1}');
+    typePaste('{"a":2}');
+    release();
+    await settle();
+    expect(reportShown()).toBe(false);
+    expect(shownButtons()).toContain("Preview");
+    expect(maybeButton(dialog(), "Preview")?.disabled).toBe(false);
+    expect(vi.mocked(announce)).not.toHaveBeenCalled();
+  });
+
+  it("drops a preview answer that lands after the dialog closed", async () => {
+    let release: () => void = () => undefined;
+    answer = () =>
+      new Promise((r) => {
+        release = () => {
+          r(json(PLAN));
+        };
+      });
+    await openImport();
+    await preview('{"a":1}');
+    expect(sent.some((s) => s.url.endsWith("/api/memory/import-preview"))).toBe(true);
+    maybeButton(dialog(), "Close")?.click();
+    release();
+    await settle();
+    expect(vi.mocked(announce)).not.toHaveBeenCalled();
+  });
+
+  it("says when the preview cannot be read and offers no Import", async () => {
+    answerWith({});
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await openImport();
+    await preview('{"a":1}');
+    const sentence = "The preview could not be read. Nothing was imported.";
+    expect(dialog().querySelector(".cp-batch-report")?.textContent).toBe(sentence);
+    expect(vi.mocked(announce)).toHaveBeenCalledWith(sentence);
+    expect(shownButtons()).toContain("Preview");
+    expect(shownButtons().some((t) => t.startsWith("Import "))).toBe(false);
+  });
+
+  it("goes back to Preview once the import lands", async () => {
+    answerWith(PLAN, { added: 2, duplicates: 1, skipped: [], failed: [] });
+    await openImport();
+    await preview('{"a":1}');
+    maybeButton(dialog(), "Import 2")?.click();
+    await settle();
+    expect(shownButtons()).toContain("Preview");
+    expect(shownButtons()).not.toContain("Import 2");
+  });
+
+  it("holds a second batch pasted after an import", async () => {
+    answerWith(PLAN, { added: 2, duplicates: 1, skipped: [], failed: [] });
+    await openImport();
+    await preview('{"a":1}');
+    maybeButton(dialog(), "Import 2")?.click();
+    await settle();
+    expect(unsavedOwners()).not.toContain("memories to import");
+    typePaste('{"b":2}');
+    expect(unsavedOwners()).toContain("memories to import");
   });
 
   /** Answers the next file dialog with `file`, and returns the inputs it opened on. */
@@ -780,19 +1094,17 @@ describe("Import and Export", () => {
   });
 
   it("says when the import's report cannot be read, and moves focus to it", async () => {
-    answer = () =>
-      new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    answerWith(PLAN, {});
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await openImport();
-    pasteBox().value = '{"a":1}';
-    pasteBox().dispatchEvent(new Event("input"));
-    maybeButton(dialog(), "Import")?.click();
+    await preview('{"a":1}');
+    maybeButton(dialog(), "Import 2")?.click();
     await settle();
 
     const sentence =
       "The import was sent, but its report could not be read. The list shows what landed.";
     const report = dialog().querySelector<HTMLElement>(".cp-batch-report");
-    expect(report?.hidden).toBe(false);
+    expect(reportShown()).toBe(true);
     expect(report?.textContent).toBe(sentence);
     expect(document.activeElement).toBe(report);
     expect(vi.mocked(announce)).toHaveBeenCalledWith(sentence);
@@ -810,7 +1122,6 @@ describe("Import and Export", () => {
     ) {
       names.push(this.download);
     });
-    promptReply = ok({ prompt: PROMPT });
     await mount();
     maybeButton(panel, "Export")?.click();
     await settle();

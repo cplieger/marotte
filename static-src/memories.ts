@@ -13,6 +13,7 @@ import {
   deleteMemory,
   downloadMemoryExport,
   importMemories,
+  previewMemoryImport,
   setMemorySync,
   updateMemory,
 } from "./actions/memory.js";
@@ -61,12 +62,6 @@ type LoadState =
   | { readonly kind: "not_enabled"; readonly message: string }
   | { readonly kind: "failed" };
 
-/** Whether kiro-cli serves Import and Export for this account, learned from GET /api/memory/import-prompt. */
-type Transfer =
-  | { readonly kind: "loading" }
-  | { readonly kind: "available"; readonly prompt: string }
-  | { readonly kind: "unavailable" };
-
 interface ImportLine {
   readonly line: number;
   readonly reason: string;
@@ -77,6 +72,22 @@ interface ImportLine {
 interface ImportReport {
   readonly added: number;
   readonly duplicates: number;
+  readonly skipped: ImportLine[];
+  readonly failed: ImportLine[];
+}
+
+/** One line a preview would add or finds already saved; memoryType is "" on a duplicate. */
+interface ImportPlanItem {
+  readonly line: number;
+  readonly title: string;
+  readonly memoryType: string;
+  readonly scope: string;
+}
+
+/** POST /api/memory/import-preview's answer: what importing the same text would do, per line, with nothing applied. */
+interface ImportPlan {
+  readonly added: ImportPlanItem[];
+  readonly duplicates: ImportPlanItem[];
   readonly skipped: ImportLine[];
   readonly failed: ImportLine[];
 }
@@ -179,20 +190,44 @@ function decodeImportReport(v: unknown): ImportReport {
   };
 }
 
-/** Every reason kiro-cli 3.5.0's import sends (planImport, its refuseScope included); one added later shows as sent. */
+function decodePlanItem(v: unknown): ImportPlanItem {
+  const o = asObject(v);
+  return {
+    line: reqNum(o, "line"),
+    title: reqStr(o, "title"),
+    memoryType: optStr(o, "memoryType") ?? "",
+    scope: reqStr(o, "scope"),
+  };
+}
+
+function decodeImportPlan(v: unknown): ImportPlan {
+  const o = asObject(v);
+  return {
+    added: decodeArray(o["added"], decodePlanItem),
+    duplicates: decodeArray(o["duplicates"], decodePlanItem),
+    skipped: decodeArray(o["skipped"], decodeImportLine),
+    failed: decodeArray(o["failed"], decodeImportLine),
+  };
+}
+
+/**
+ * kiro-cli 3.9.0's TUI words for each reason its import sends. Only validation keeps KAS's detail, as the
+ * TUI shows it; a reason added later shows KAS's detail, or the reason itself when there is none.
+ */
 const IMPORT_REASON_WORDS: ReadonlyMap<string, string> = new Map([
-  ["duplicate_in_file", "duplicate in the file"],
-  ["quota", "store full"],
-  ["validation", "invalid record"],
-  ["secret_blocked", "contains a secret"],
-  ["unsupported_scope", "unsupported scope"],
-  ["needs_repo_path", "needs a repo scope"],
-  ["parse_error", "not valid JSON"],
+  ["duplicate_in_file", "repeated an earlier line"],
+  ["quota", "not added, your memory is full"],
+  ["secret_blocked", "looks like it contains a secret"],
+  ["parse_error", "couldn't be read: not valid JSON"],
+  ["unsupported_scope", "scope isn't Global or repo:…"],
+  ["needs_repo_path", "project memory needs a repo: scope"],
 ]);
 
 function importReasonText(l: ImportLine): string {
-  const word = IMPORT_REASON_WORDS.get(l.reason) ?? l.reason;
-  return l.detail === "" ? word : `${word}: ${l.detail}`;
+  if (l.reason === "validation") {
+    return l.detail === "" ? "couldn't be read" : `couldn't be read: ${l.detail}`;
+  }
+  return IMPORT_REASON_WORDS.get(l.reason) ?? (l.detail === "" ? l.reason : l.detail);
 }
 
 function decodeMemoryList(v: unknown): MemoryList {
@@ -229,9 +264,6 @@ let cloud: MemorySync | "loading" | "failed" = "loading";
 let listRead: EngineRead | null = null;
 let cloudRead: EngineRead | null = null;
 let cloudGeneration = 0;
-let transfer: Transfer = { kind: "loading" };
-let transferRead: EngineRead | null = null;
-let transferGeneration = 0;
 
 export function setMemoryCountsListener(fn: (c: MemoryCounts) => void): void {
   onCounts = fn;
@@ -257,9 +289,6 @@ export function renderMemoriesPanel(panel: HTMLElement, filter = ""): void {
     cloudRead = engineRead(() => {
       void refreshCloud();
     }, isShowing);
-    transferRead = engineRead(() => {
-      void refreshTransfer();
-    }, isShowing);
     onSSE("memory_sync_changed", () => {
       if (isShowing()) {
         void refreshCloud();
@@ -273,22 +302,7 @@ export function renderMemoriesPanel(panel: HTMLElement, filter = ""): void {
   if (!filterMoved || state.kind === "loading") {
     void refresh();
     void refreshCloud();
-    void refreshTransfer();
   }
-}
-
-/** A 409 is the gate's answer (coming soon or memory off); anything else is a read to ask again. */
-async function refreshTransfer(): Promise<void> {
-  const gen = ++transferGeneration;
-  const settle = transferRead?.begin();
-  const res = await apiGetTypedOrError("/api/memory/import-prompt", decodeImportPrompt);
-  if (gen !== transferGeneration) {
-    return;
-  }
-  transfer =
-    res.ok && res.data !== null ? { kind: "available", prompt: res.data } : { kind: "unavailable" };
-  syncHead();
-  settle?.(res.ok || res.status === 409);
 }
 
 async function refreshCloud(): Promise<void> {
@@ -487,16 +501,9 @@ function headStrip(): HTMLElement {
   );
 }
 
-/** Drawn only while kiro-cli serves them, so a ramp that turns on shows them at the next read. */
 function transferButtons(): HTMLElement[] {
-  if (transfer.kind !== "available") {
-    return [];
-  }
-  const prompt = transfer.prompt;
   const imp = el("button", { type: "button", className: "btn-small" }, "Import");
-  imp.addEventListener("click", () => {
-    importDialog(prompt);
-  });
+  imp.addEventListener("click", importDialog);
   const exp = el("button", { type: "button", className: "btn-small" }, "Export");
   exp.addEventListener("click", () => {
     void downloadMemoryExport.dispatch({});
@@ -507,16 +514,25 @@ function transferButtons(): HTMLElement[] {
 /** The server's memoryImportMaxBytes, kiro-cli's own import limit, so an oversize file is never read. */
 const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 
-function importDialog(prompt: string): void {
-  // The text as the default value keeps the caret at the start; assigning .value puts it at the
-  // end and Chromium scrolls the box to it on open.
+/** Reads KAS's prompt on each open; a pasted answer or an Export file imports without it. */
+function importDialog(): void {
+  let prompt = "";
   const promptBox = el(
     "textarea",
     { className: "memories-input memories-textarea", rows: 6 },
-    prompt,
+    "Loading prompt…",
   ) as HTMLTextAreaElement;
   promptBox.readOnly = true;
   const copy = makeCopyButton(() => prompt, "icon-btn");
+  copy.disabled = true;
+  void apiGetTypedOrError("/api/memory/import-prompt", decodeImportPrompt).then((res) => {
+    prompt = res.ok && res.data !== null ? res.data : "";
+    promptBox.value = prompt === "" ? "Couldn't load the prompt." : prompt;
+    // Assigning .value puts the caret at the end, and Chromium scrolls the box to it.
+    promptBox.setSelectionRange(0, 0);
+    promptBox.scrollTop = 0;
+    copy.disabled = prompt === "";
+  });
   const paste = el("textarea", {
     className: "memories-input memories-textarea",
     rows: 8,
@@ -525,17 +541,37 @@ function importDialog(prompt: string): void {
   const submit = el(
     "button",
     { type: "button", className: "btn-small" },
-    "Import",
+    "Preview",
   ) as HTMLButtonElement;
   const close = el("button", { type: "button", className: "btn-small" }, "Close");
-  const report = el("div", { className: "cp-batch-report", tabIndex: -1, hidden: true });
+  // The .hidden class, not the attribute: .btn-small and .cp-batch-report set display, which beats [hidden].
+  const report = el("div", { className: "cp-batch-report hidden", tabIndex: -1 });
+  // One request at a time: submit stays disabled while busy.
   let busy = false;
-  const releasePaste = holdFields("memories to import", [paste]);
+  // The plan of the paste box's current text; submit imports only while one is held.
+  let plan: ImportPlan | null = null;
+  let previewShown = false;
+  // Bumped by every edit and file pick, so a preview answer for older text is dropped.
+  let previewGen = 0;
+  let releasePaste = holdFields("memories to import", [paste]);
   const syncSubmit = (): void => {
+    const adds = plan?.added.length ?? 0;
+    submit.textContent = plan === null ? "Preview" : `Import ${formatCount(adds)}`;
+    submit.classList.toggle("hidden", plan !== null && adds === 0);
     submit.disabled = busy || paste.value.trim() === "";
   };
+  const dropPreview = (): void => {
+    previewGen++;
+    plan = null;
+    if (previewShown) {
+      previewShown = false;
+      report.replaceChildren();
+      report.classList.add("hidden");
+    }
+    syncSubmit();
+  };
   syncSubmit();
-  paste.addEventListener("input", syncSubmit);
+  paste.addEventListener("input", dropPreview);
   choose.addEventListener("click", () => {
     openFileDialog(
       choose,
@@ -548,12 +584,19 @@ function importDialog(prompt: string): void {
           toast.error("The import is over kiro-cli's 10 MiB limit.");
           return;
         }
+        // Dropped at once, so Import never sends the old text while the file reads; a read overtaken by an edit
+        // or a later pick is dropped too.
+        dropPreview();
+        const gen = previewGen;
         void file
           .text()
           .then((text) => {
+            if (gen !== previewGen || !ctrl.isOpen) {
+              return;
+            }
             paste.value = text;
             recheckUnsaved();
-            syncSubmit();
+            dropPreview();
           })
           .catch((err: unknown) => {
             console.error("memory import: reading the chosen file failed", err);
@@ -566,14 +609,31 @@ function importDialog(prompt: string): void {
   submit.addEventListener("click", () => {
     busy = true;
     syncSubmit();
+    if (plan === null) {
+      const gen = previewGen;
+      void previewMemoryImport.dispatch({ content: paste.value }).then((res) => {
+        busy = false;
+        // isOpen is false from the moment the dialog starts closing, before onClose runs.
+        if (gen === previewGen && ctrl.isOpen && res !== null) {
+          plan = showImportPlan(report, res);
+          previewShown = true;
+        }
+        syncSubmit();
+      });
+      return;
+    }
     void importMemories.dispatch({ content: paste.value }).then((res) => {
       busy = false;
-      syncSubmit();
-      if (res === null) {
-        return; // The action reported it; the box keeps what was pasted.
+      if (res !== null) {
+        plan = null;
+        previewShown = false;
+        // The imported text is the new baseline, so a second batch pasted into the dialog is held again.
+        releasePaste();
+        releasePaste = holdFields("memories to import", [paste]);
+        showImportReport(report, res);
       }
-      releasePaste();
-      showImportReport(report, res);
+      // On null the action reported it, and the plan stays to import again.
+      syncSubmit();
     });
   });
   const content = el(
@@ -583,7 +643,7 @@ function importDialog(prompt: string): void {
     el(
       "p",
       { id: "memories-import-desc", className: "modal-subtitle" },
-      "Give this prompt to the other assistant, then paste its answer below or choose the file it saved. A file from Export imports back too; memories already stored under the same title and scope are left as they are.",
+      "Give this prompt to the other assistant, then paste its answer below or choose the file it saved. A file from Export imports back too; memories already saved under the same title and scope are left as they are. Preview shows what would be added before anything is saved.",
     ),
     field("Prompt", promptBox),
     el("div", { className: "memories-detail-actions" }, copy),
@@ -592,7 +652,7 @@ function importDialog(prompt: string): void {
     report,
   );
   const ctrl = createModal(content, {
-    initialFocus: copy,
+    initialFocus: paste,
     onClose: () => {
       releasePaste();
       ctrl.dispose();
@@ -604,6 +664,69 @@ function importDialog(prompt: string): void {
   ctrl.open();
 }
 
+function formatCount(v: number): string {
+  return v.toLocaleString("en-US");
+}
+
+function lineRow(l: ImportLine, tone: string): HTMLElement {
+  return el(
+    "li",
+    {},
+    el("span", {}, `Line ${formatCount(l.line)}`),
+    el("span", { className: "cp-state", "data-tone": tone }, importReasonText(l)),
+  );
+}
+
+function planItemRow(it: ImportPlanItem, state: string, tone: string): HTMLElement {
+  const where = [it.memoryType, it.scope].filter((s) => s !== "").join(", ");
+  const title = it.title === "" ? "(untitled)" : it.title;
+  return el(
+    "li",
+    {},
+    el("span", {}, `Line ${formatCount(it.line)}`),
+    el("span", {}, where === "" ? title : `${title} (${where})`),
+    el("span", { className: "cp-state", "data-tone": tone }, state),
+  );
+}
+
+/** Shows a preview's plan in the report; null when it could not be read, so nothing is offered to import. */
+function showImportPlan(report: HTMLElement, res: unknown): ImportPlan | null {
+  let p: ImportPlan;
+  try {
+    p = decodeImportPlan(res);
+  } catch (err) {
+    console.error("memory import: unreadable preview", err);
+    const sentence = "The preview could not be read. Nothing was imported.";
+    report.replaceChildren(el("p", {}, sentence));
+    report.classList.remove("hidden");
+    report.focus();
+    announce(sentence);
+    return null;
+  }
+  const summary = `Would add ${formatCount(p.added.length)}, ${formatCount(p.duplicates.length)} already saved.`;
+  const rows = [
+    ...p.added.map((it) => ({ line: it.line, li: planItemRow(it, "to add", "success") })),
+    ...p.duplicates.map((it) => ({
+      line: it.line,
+      li: planItemRow(it, "already saved", "neutral"),
+    })),
+    ...p.skipped.map((l) => ({ line: l.line, li: lineRow(l, "warning") })),
+    ...p.failed.map((l) => ({ line: l.line, li: lineRow(l, "danger") })),
+  ].sort((a, b) => a.line - b.line);
+  const parts: HTMLElement[] = [el("p", {}, summary)];
+  if (rows.length > 0) {
+    parts.push(el("ul", {}, ...rows.map((r) => r.li)));
+  }
+  report.replaceChildren(...parts);
+  report.classList.remove("hidden");
+  report.focus();
+  const refused = p.skipped.length + p.failed.length;
+  announce(
+    refused === 0 ? summary : `${summary} ${formatCount(refused)} lines would not be imported.`,
+  );
+  return p;
+}
+
 function showImportReport(report: HTMLElement, res: unknown): void {
   let r: ImportReport;
   try {
@@ -613,38 +736,26 @@ function showImportReport(report: HTMLElement, res: unknown): void {
     const sentence =
       "The import was sent, but its report could not be read. The list shows what landed.";
     report.replaceChildren(el("p", {}, sentence));
-    report.hidden = false;
+    report.classList.remove("hidden");
     report.focus();
     announce(sentence);
     return;
   }
-  const n = (v: number): string => v.toLocaleString("en-US");
-  const summary = `Added ${n(r.added)}, ${n(r.duplicates)} already stored.`;
+  const summary = `Added ${formatCount(r.added)}, ${formatCount(r.duplicates)} already saved.`;
   const rows = [
     ...r.skipped.map((l) => ({ l, tone: "warning" })),
     ...r.failed.map((l) => ({ l, tone: "danger" })),
   ].sort((a, b) => a.l.line - b.l.line);
   const parts: HTMLElement[] = [el("p", {}, summary)];
   if (rows.length > 0) {
-    parts.push(
-      el(
-        "ul",
-        {},
-        ...rows.map(({ l, tone }) =>
-          el(
-            "li",
-            {},
-            el("span", {}, `Line ${n(l.line)}`),
-            el("span", { className: "cp-state", "data-tone": tone }, importReasonText(l)),
-          ),
-        ),
-      ),
-    );
+    parts.push(el("ul", {}, ...rows.map(({ l, tone }) => lineRow(l, tone))));
   }
   report.replaceChildren(...parts);
-  report.hidden = false;
+  report.classList.remove("hidden");
   report.focus();
-  announce(rows.length === 0 ? summary : `${summary} ${n(rows.length)} lines were not imported.`);
+  announce(
+    rows.length === 0 ? summary : `${summary} ${formatCount(rows.length)} lines were not imported.`,
+  );
 }
 
 /** The Cloud sync line and its switch for the account's choice, the one scope kiro-cli lets a client write. */
@@ -1075,6 +1186,4 @@ export function _resetMemoriesForTest(): void {
   generation++;
   cloud = "loading";
   cloudGeneration++;
-  transfer = { kind: "loading" };
-  transferGeneration++;
 }

@@ -370,6 +370,16 @@
       font-size: var(--fs-xs);
     }
   }
+
+  & > .tool-hook-source {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--c-text-secondary);
+    font-size: var(--fs-xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 /* A hook's name and its file chip shrink in proportion: at `.tool-title`'s zero basis a

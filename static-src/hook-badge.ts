@@ -57,6 +57,8 @@ interface HookEntry {
   readonly trigger: string;
   readonly path: string;
   readonly filename: string;
+  /** The Agent Plugin whose handler this is, "" for a file or agent hook. */
+  readonly plugin: string;
   /** The first run's card, which owns what the hook file opens. */
   readonly card: HTMLElement;
   runs: number;
@@ -90,6 +92,7 @@ function hookEntries(listed: readonly HTMLElement[]): HookEntry[] {
       trigger,
       path,
       filename: card.dataset["filename"] ?? "",
+      plugin: card.dataset["hookPlugin"] ?? "",
       card,
       runs: 1,
     });
@@ -344,7 +347,11 @@ function hookItem(entry: HookEntry, close: () => void): HTMLElement {
       el("span", { className: "tool-hook-trigger" }, hookTriggerLabel(entry.trigger)),
     ),
   );
-  if (entry.path !== "") {
+  if (entry.plugin !== "") {
+    item.appendChild(
+      el("span", { className: "tool-hook-source" }, `from the ${entry.plugin} plugin`),
+    );
+  } else if (entry.path !== "") {
     const chip = el(
       "button",
       {
