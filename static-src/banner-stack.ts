@@ -186,10 +186,12 @@ export function showBanner(
   link?: BannerLink,
   detail?: HTMLElement,
 ): void {
+  const key = bannerKey(chatID, code);
   if (isDismissed(chatID, code)) {
+    // A dismissal another tab wrote leaves this tab's row mounted; it goes rather than keep what this call replaces.
+    banners.remove(key);
     return;
   }
-  const key = bannerKey(chatID, code);
   const existing = banners.get(key);
   if (existing !== undefined) {
     // Replace message and level in place on the entry-owned element (the row's identity is

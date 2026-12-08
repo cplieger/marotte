@@ -11,7 +11,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -67,7 +67,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -186,7 +186,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -242,7 +242,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -361,7 +361,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -417,7 +417,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -564,7 +564,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -620,7 +620,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -771,7 +771,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -827,7 +827,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -954,7 +954,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -1010,7 +1010,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -1141,7 +1141,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -1197,7 +1197,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -1320,7 +1320,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -1376,7 +1376,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -1495,7 +1495,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -1551,7 +1551,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -1666,7 +1666,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -1722,7 +1722,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -1833,7 +1833,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -1889,7 +1889,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -2016,7 +2016,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -2072,7 +2072,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -2199,7 +2199,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -2255,7 +2255,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -2382,7 +2382,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -2438,7 +2438,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {
@@ -2524,7 +2524,7 @@
           "maxBytes": 466
         },
         "GET /api/code-index": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 35
         },
         "GET /api/jobs": {
@@ -2580,7 +2580,7 @@
           "maxBytes": 15
         },
         "GET /api/kiro-notices": {
-          "count": 1,
+          "count": 2,
           "maxBytes": 58
         },
         "GET /api/engine": {

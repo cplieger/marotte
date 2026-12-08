@@ -49,9 +49,9 @@ func countWorkspaceHandlers(h *Runtime) func(method string) int {
 	var mu sync.Mutex
 	counts := map[string]int{}
 	for method, real := range h.workspaceHandlers {
-		h.workspaceHandlers[method] = func(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse) {
+		h.workspaceHandlers[method] = func(ctx context.Context, chatID marotte.ChatID, gen uint64, msg *marotte.RPCResponse) {
 			if sessionIDOfParams(msg.Params) != countedSession {
-				real(ctx, chatID, msg)
+				real(ctx, chatID, gen, msg)
 				return
 			}
 			mu.Lock()
@@ -148,7 +148,7 @@ func TestWorkspaceNotifications_CatalogMoveRefetchesTheDocsPage(t *testing.T) {
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := len(eventsOfType(h, marotte.EventKiroDocsChanged))
-	h.dispatchWorkspace(t.Context(), "c1", &marotte.RPCResponse{
+	h.dispatchWorkspace(t.Context(), "c1", nil, &marotte.RPCResponse{
 		Method: methodV3ProgressiveContext, Params: json.RawMessage(`{"status":"ok","items":[]}`),
 	})
 	awaitEventCount(t, h, marotte.EventKiroDocsChanged, before+1)

@@ -38,7 +38,7 @@ func (rt *Runtime) engineHooks() engineHooks {
 		publish:   rt.publishEngineStatus,
 		ready:     rt.onEngineReady,
 		ended:     rt.onEngineEnded,
-		exit:      func(gen uint64) { rt.inbound.secrets.EndGeneration(gen) },
+		exit:      rt.onEngineExit,
 		configReadable: func(ctx context.Context) bool {
 			_, src := rt.configDocument(ctx)
 			return src == fromDocument
@@ -253,23 +253,32 @@ func (rt *Runtime) seedBoot(ctx context.Context) error {
 // onEngineEnded runs once generation gen ended and was reaped: its unsettled mutations go (their writes meet a dead
 // engine), its open step turns end, and every MCP server it ran is reported gone. The recipe catalog goes too: KAS
 // sends no recipes_changed for the next engine's first listing, so an edit made while no engine ran would otherwise
-// never drop it. The code index status goes as well: KAS keeps it in its process memory, so the next engine's first
-// replay replaces it. So does the Kiro notices list, which a next engine whose flag reads off never replaces.
+// never drop it.
 func (rt *Runtime) onEngineEnded(gen uint64) {
 	rt.runs.mutations.dropGeneration(gen)
 	rt.runs.askEngineEnded()
 	rt.runs.recipes.invalidate()
 	rt.mcpRegistry.clearAll()
-	rt.codeIndex.reset()
-	rt.withdrawKiroNotices()
+}
+
+// onEngineExit retires the state generation gen held in KAS's process memory as the engine exits, a failed start
+// included: its sign-in secrets, its code index statuses and its Kiro notices. A frame of gen a lane still holds is
+// refused when it is handled.
+func (rt *Runtime) onEngineExit(gen uint64) {
+	rt.inbound.secrets.EndGeneration(gen)
+	rt.codeIndex.retire(gen + 1)
+	rt.retireKiroNotices(gen)
 }
 
 // closeSession releases a session the registry let go of; bridge.Session.Release owns every outcome after it.
 func (*Runtime) closeSession(s engineSession) { s.Release() }
 
-// onSignInChange applies a committed sign-in edge: the engine fingerprint holds the pending account and a pending
-// sign-out, and the first sign-in reloads resident sessions (markSessionsForReload), so their model lists follow the account.
+// onSignInChange applies a committed sign-in edge: a pending sign-out or account switch withdraws the running engine's
+// Kiro notices at once, since that engine answers for the old account until its restart, which waits for idle; the
+// engine fingerprint holds the pending account and a pending sign-out, and the first sign-in reloads resident sessions
+// (markSessionsForReload), so their model lists follow the account.
 func (rt *Runtime) onSignInChange(c signin.Change) {
+	rt.kiroNoticesAccountChanged()
 	rt.engine.reconcile(rt.lifecycle.shutdownCtx)
 	if c.To == signin.StatusSignedIn && c.From != signin.StatusSignedIn {
 		rt.markSessionsForReload("sign-in")

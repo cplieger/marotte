@@ -33,19 +33,23 @@ const maxCodeIndexText = 512
 // builds could show a long-ended one again until the next frame arrives.
 const maxCodeIndexBuilds = 16
 
-// codeIndexStatuses is the latest status per workspace root.
+// codeIndexStatuses is the latest status per workspace root. KAS keeps it in its process memory, so a status lives as
+// long as the engine generation that sent it: from is the first generation whose statuses are still taken.
 type codeIndexStatuses struct {
 	byRoot map[string]*codeIndexRoot
+	from   uint64
 	mu     sync.Mutex
 }
 
 // codeIndexRoot is a root's shown status, the rank of its build's shown state, the latest startedAt accepted, and
-// the ids of the builds refused from now on (ended, or started before started), oldest first.
+// the ids of the builds refused from now on (ended, or started before started), oldest first, and the generation
+// that sent shown.
 type codeIndexRoot struct {
 	started time.Time
 	shown   marotte.CodeIndexStatusPayload
 	ended   []string
 	rank    int
+	gen     uint64
 }
 
 // set keeps st, whose build started at started (zero when KAS sent none), as its root's latest and reports whether
@@ -54,9 +58,13 @@ type codeIndexRoot struct {
 // build, an earlier state of the shown build, another build's frame that started before the latest accepted, and a
 // build-less frame while any build is shown: KAS never clears its finished build, so that frame is a lagging copy.
 // A frame without startedAt (queued, or canceled before it started) of a build not seen before is taken as newer.
-func (c *codeIndexStatuses) set(st *marotte.CodeIndexStatusPayload, started time.Time) bool {
+// A frame from a retired generation gen is refused.
+func (c *codeIndexStatuses) set(gen uint64, st *marotte.CodeIndexStatusPayload, started time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if gen < c.from {
+		return false
+	}
 	r := c.byRoot[st.WorkspaceRoot]
 	if r == nil {
 		if c.byRoot == nil {
@@ -67,14 +75,20 @@ func (c *codeIndexStatuses) set(st *marotte.CodeIndexStatusPayload, started time
 	} else if codeIndexStatusEqual(&r.shown, st) {
 		return false
 	}
-	return r.take(st, started)
+	if !r.take(st, started) {
+		return false
+	}
+	r.gen = gen
+	return true
 }
 
-// reset forgets every root.
-func (c *codeIndexStatuses) reset() {
+// retire refuses every status a generation before next sends from now on and forgets the roots one of them set, so
+// the next engine's first replay shows.
+func (c *codeIndexStatuses) retire(next uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.byRoot = nil
+	c.from = max(c.from, next)
+	maps.DeleteFunc(c.byRoot, func(_ string, r *codeIndexRoot) bool { return r.gen < next })
 }
 
 func (r *codeIndexRoot) take(st *marotte.CodeIndexStatusPayload, started time.Time) bool {
@@ -185,8 +199,8 @@ func codeIndexText(s string) string {
 	return textsafe.SanitizeSingleLineBounded(s, maxCodeIndexText)
 }
 
-// onCodeIndexStatus keeps a status and announces it when it changed what is shown.
-func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, msg *marotte.RPCResponse) {
+// onCodeIndexStatus keeps a status generation gen sent and announces it when it changed what is shown.
+func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, gen uint64, msg *marotte.RPCResponse) {
 	var p kasCodeIndexStatus
 	if err := json.Unmarshal(msg.Params, &p); err != nil || p.WorkspaceRoot == "" {
 		slog.Warn("code index status: kiro-cli sent one marotte cannot read, so the row keeps the last", "error", err)
@@ -206,7 +220,7 @@ func (rt *Runtime) onCodeIndexStatus(ctx context.Context, _ marotte.ChatID, msg 
 			started = t
 		}
 	}
-	if rt.codeIndex.set(&st, started) {
+	if rt.codeIndex.set(gen, &st, started) {
 		rt.Broadcast(ctx, marotte.NewEvent(marotte.EventCodeIndexStatus, "", st))
 	}
 }

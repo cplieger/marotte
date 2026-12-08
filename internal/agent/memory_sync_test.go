@@ -307,7 +307,7 @@ func TestSyncStatusNotificationPublishes(t *testing.T) {
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := len(eventsOfType(h, marotte.EventMemorySyncChanged))
 
-	h.engineNotification(&marotte.RPCResponse{Method: methodKiroMemorySyncStatus, Params: json.RawMessage(`{"state":"syncing"}`)})
+	h.engineNotification(nil, &marotte.RPCResponse{Method: methodKiroMemorySyncStatus, Params: json.RawMessage(`{"state":"syncing"}`)})
 
 	awaitEventCount(t, h, marotte.EventMemorySyncChanged, before+1)
 }

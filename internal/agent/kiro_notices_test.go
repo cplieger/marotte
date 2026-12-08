@@ -126,10 +126,6 @@ func TestKiroNotices_AppliesTheBounds(t *testing.T) {
 		items: []string{`{"notificationId":"a","severity":"INFO"}`, kasNoticeJSON("b", "INFO", "kept", "")},
 		ids:   []string{"b"},
 	}, {
-		name:  "a repeated id keeps the first",
-		items: []string{kasNoticeJSON("a", "INFO", "first", ""), kasNoticeJSON("a", "WARNING", "second", "")},
-		ids:   []string{"a"},
-	}, {
 		name: "an id past 128 runes is dropped, never cut into another's",
 		items: []string{
 			kasNoticeJSON(strings.Repeat("é", 128), "INFO", "at the bound", ""),
@@ -146,6 +142,12 @@ func TestKiroNotices_AppliesTheBounds(t *testing.T) {
 			kasNoticeJSON("e", "INFO", "clean", ""),
 		},
 		ids: []string{"e"},
+	}, {
+		name: "content that shows nothing is dropped",
+		items: []string{
+			kasNoticeJSON("a", "INFO", "\u034f\ufe0f\u115f \U000E0100", ""), kasNoticeJSON("b", "INFO", "cafe\u0301 \u2764\ufe0f", ""),
+		},
+		ids: []string{"b"},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			list, err := decodeKiroNotices(json.RawMessage(kasNoticesJSON(tc.items...)))
@@ -162,8 +164,48 @@ func TestKiroNotices_AppliesTheBounds(t *testing.T) {
 	if err != nil || len(list) != 1 {
 		t.Fatalf("decode long = %+v, %v", list, err)
 	}
+	if hidden := strings.Repeat("\u034f", 200) + "x"; func() bool {
+		l, _ := decodeKiroNotices(json.RawMessage(kasNoticesJSON(kasNoticeJSON("h", "INFO", hidden, ""))))
+		return len(l) != 0
+	}() {
+		t.Error("content whose first 200 runes show nothing was kept, want it dropped after the cut")
+	}
 	if text := list[0].Text; utf8.RuneCountInString(text) != 200 || !utf8.ValidString(text) || text != string([]rune(long)[:200]) {
 		t.Errorf("text = %d runes %q, want the first 200 runes of the content", utf8.RuneCountInString(text), text)
+	}
+}
+
+func TestKiroNotices_ARepeatedIDKeepsTheFirstWhole(t *testing.T) {
+	list, err := decodeKiroNotices(json.RawMessage(kasNoticesJSON(
+		kasNoticeJSON("a", "INFO", "first", ""), kasNoticeJSON("a", "WARNING", "second", "https://kiro.dev/2"),
+	)))
+	want := []marotte.KiroNotice{{ID: "a", Severity: marotte.KiroNoticeInfo, Text: "first"}}
+	if err != nil || !slices.Equal(list, want) {
+		t.Errorf("decode = %+v, %v; want %+v", list, err, want)
+	}
+}
+
+// encoding/json decodes malformed UTF-8 and an unpaired surrogate escape to U+FFFD, so such an id would share a
+// banner code and a dismissal with another; only the malformed item is dropped.
+func TestKiroNotices_DropsAMalformedID(t *testing.T) {
+	list, err := decodeKiroNotices(json.RawMessage(`{"notifications":[` +
+		`{"notificationId":"a\ud800","content":"lone high"},` +
+		`{"notificationId":"a\udc00","content":"lone low"},` +
+		`{"notificationId":"a\ude00\ud83d","content":"reversed pair"},` +
+		"{\"notificationId\":\"a\xff\",\"content\":\"bad utf-8\"}," +
+		`{"notificationId":"a�","content":"literal replacement"},` +
+		`{"notificationId":"b\ud83d\ude00","content":"escaped pair"},` +
+		`{"notificationId":"c😀","content":"supplementary"}]}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	var got []string
+	for _, n := range list {
+		got = append(got, n.ID+"="+n.Text)
+	}
+	want := []string{"a\uFFFD=literal replacement", "b\U0001F600=escaped pair", "c\U0001F600=supplementary"}
+	if !slices.Equal(got, want) {
+		t.Errorf("notices = %q, want %q", got, want)
 	}
 }
 
@@ -174,6 +216,7 @@ func TestKiroNotices_MakesHostileContentPlainText(t *testing.T) {
 		{"in\u200bvis\u00adible\U000E0041\U000E0042", "invisible"},
 		{"line\none\x1b[31mred\x00end", "line one [31mred end"},
 		{"  padded\t", "padded"},
+		{"cafe\u0301 \u2764\ufe0f", "cafe\u0301 \u2764\ufe0f"},
 	} {
 		list, err := decodeKiroNotices(json.RawMessage(kasNoticesJSON(kasNoticeJSON("a", "INFO", tc.content, ""))))
 		if err != nil || len(list) != 1 {
@@ -185,9 +228,17 @@ func TestKiroNotices_MakesHostileContentPlainText(t *testing.T) {
 	}
 }
 
-// A Learn more link is only an https page; any other value drops the link and keeps the notice.
+// A Learn more link is only an https page of at most 8 KiB with no hidden rune; any other value drops the link and
+// keeps the notice.
 func TestKiroNotices_KeepsOnlyAnHTTPSLearnMoreURL(t *testing.T) {
+	atBound := "https://kiro.dev/" + strings.Repeat("a", maxKiroNoticeURLBytes-len("https://kiro.dev/"))
 	for _, tc := range []struct{ raw, want string }{
+		{atBound, atBound},
+		{atBound + "a", ""},
+		{"https://kiro.dev/?a=\u202eb", ""},
+		{"https://kiro.dev/?a=\u200bb", ""},
+		{"https://kiro.dev/?a=\u0085b", ""},
+		{"https://kiro.dev/#\u2066x", "https://kiro.dev/#%E2%81%A6x"},
 		{"https://kiro.dev/x", "https://kiro.dev/x"},
 		{"HTTPS://kiro.dev/a?b=c#d", "https://kiro.dev/a?b=c#d"},
 		{"https://kiro.dev/\u202ex", "https://kiro.dev/%E2%80%AEx"},
@@ -208,6 +259,33 @@ func TestKiroNotices_KeepsOnlyAnHTTPSLearnMoreURL(t *testing.T) {
 		if got := list[0].LearnMoreURL; got != tc.want {
 			t.Errorf("learn more of %q = %q, want %q", tc.raw, got, tc.want)
 		}
+	}
+
+	// Four notices at the bound still fit one SSE frame, so the list is announced.
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	huge := "https://kiro.dev/" + strings.Repeat("a", 1<<20)
+	got := pushKiroNotices(t, h, br, kasNoticesJSON(kasNoticeJSON("a", "INFO", "one", atBound),
+		kasNoticeJSON("b", "INFO", "two", atBound), kasNoticeJSON("c", "INFO", "three", atBound),
+		kasNoticeJSON("d", "INFO", "four", huge)))
+	if len(got) != 1 || len(got[0].Notices) != 4 || got[0].Notices[3].LearnMoreURL != "" {
+		t.Errorf("events = %+v, want one list of four whose last lost its oversized link", got)
+	}
+}
+
+// An optional field of the wrong type is dropped alone: the notice keeps its id and content.
+func TestKiroNotices_KeepsANoticeWhoseOptionalFieldIsMistyped(t *testing.T) {
+	list, err := decodeKiroNotices(json.RawMessage(`{"notifications":[` +
+		`{"notificationId":"a","severity":3,"content":"numeric severity","learnMoreUrl":"https://kiro.dev/a"},` +
+		`{"notificationId":"b","severity":"WARNING","content":"object link","learnMoreUrl":{"href":"https://kiro.dev"}},` +
+		`{"notificationId":"c","severity":null,"content":"null fields","learnMoreUrl":null}]}`))
+	want := []marotte.KiroNotice{
+		{ID: "a", Severity: marotte.KiroNoticeInfo, Text: "numeric severity", LearnMoreURL: "https://kiro.dev/a"},
+		{ID: "b", Severity: marotte.KiroNoticeWarning, Text: "object link"},
+		{ID: "c", Severity: marotte.KiroNoticeInfo, Text: "null fields"},
+	}
+	if err != nil || !slices.Equal(list, want) {
+		t.Errorf("decode = %+v, %v; want %+v", list, err, want)
 	}
 }
 
@@ -255,24 +333,69 @@ func TestKiroNotices_ReplacesTheListOnlyWhenItChanges(t *testing.T) {
 	}
 }
 
-// KAS holds the list in its process memory, and a next engine whose flag reads off sends nothing, so an engine's end
-// withdraws the list it pushed.
-func TestKiroNotices_EngineEndWithdrawsTheList(t *testing.T) {
+// KAS holds the list in its process memory, and a next engine whose flag reads off sends nothing, so an engine's exit
+// withdraws the list it pushed, and a list of that engine a lane still held is refused.
+func TestKiroNotices_EngineExitWithdrawsTheList(t *testing.T) {
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
+	gen := br.Generation()
 	pushKiroNotices(t, h, br, kasNoticesJSON(kasNoticeJSON("n1", "INFO", "hello", "")))
 
 	since := lastOffset(h)
-	h.onEngineEnded(1)
+	h.onEngineExit(gen)
 	got := payloadsOfType[marotte.KiroNoticesPayload](t, bufferedSince(h, since), marotte.EventKiroNotices)
 	if len(got) != 1 || len(got[0].Notices) != 0 || got[0].Version.Seq != 2 {
-		t.Errorf("engine end events = %+v, want one empty list at seq 2", got)
+		t.Errorf("engine exit events = %+v, want one empty list at seq 2", got)
+	}
+
+	if got := pushKiroNotices(t, h, br, kasNoticesJSON(kasNoticeJSON("n2", "INFO", "late", ""))); len(got) != 0 {
+		t.Errorf("the exited engine's late list broadcast %+v, want it refused", got)
+	}
+	if view, _ := kiroNoticesView(t, h); len(view.Notices) != 0 {
+		t.Errorf("view after the exited engine's late list = %+v, want empty", view)
 	}
 
 	since = lastOffset(h)
-	h.onEngineEnded(2)
+	h.onEngineExit(gen)
 	if got := payloadsOfType[marotte.KiroNoticesPayload](t, bufferedSince(h, since), marotte.EventKiroNotices); len(got) != 0 {
-		t.Errorf("engine end with no list broadcast %+v, want nothing", got)
+		t.Errorf("engine exit with no list broadcast %+v, want nothing", got)
+	}
+
+	br.openedBy(gen + 1)
+	if got := pushKiroNotices(t, h, br, kasNoticesJSON(kasNoticeJSON("n3", "INFO", "next engine", ""))); len(got) != 1 {
+		t.Errorf("the next engine's list events = %+v, want it announced", got)
+	}
+}
+
+// The engine answers for the signed-out account until it restarts, which waits for a running turn or run, so the
+// sign-out withdraws its list at once and refuses the lists it sends meanwhile.
+func TestKiroNotices_SignOutWithdrawsTheRunningEnginesList(t *testing.T) {
+	t.Parallel()
+	h, src, _, signOut := signOutFixture(t, true)
+	executingLease(t, h, "wf_1")
+	old := src.current()
+	h.engineFrame(old, kiroNoticesFrame(kasNoticesJSON(kasNoticeJSON("n1", "INFO", "old account", ""))))
+	if view, _ := kiroNoticesView(t, h); len(view.Notices) != 1 {
+		t.Fatalf("Setup: view = %+v, want the old account's notice", view)
+	}
+
+	since := lastOffset(h)
+	signOut()
+	got := payloadsOfType[marotte.KiroNoticesPayload](t, bufferedSince(h, since), marotte.EventKiroNotices)
+	if len(got) != 1 || len(got[0].Notices) != 0 {
+		t.Errorf("sign-out events = %+v, want one empty list", got)
+	}
+	assertNoRestart(t, src, "a run executes")
+	h.engineFrame(old, kiroNoticesFrame(kasNoticesJSON(kasNoticeJSON("n2", "INFO", "old account again", ""))))
+	if view, _ := kiroNoticesView(t, h); len(view.Notices) != 0 {
+		t.Errorf("view after the old engine's next list = %+v, want it refused", view)
+	}
+
+	h.runs.disarmDeadline(t.Context(), "wf_1")
+	assertOneRestart(t, h, src)
+	h.engineFrame(src.current(), kiroNoticesFrame(kasNoticesJSON(kasNoticeJSON("n3", "INFO", "new engine", ""))))
+	if view, _ := kiroNoticesView(t, h); len(view.Notices) != 1 || view.Notices[0].ID != "n3" {
+		t.Errorf("view after the restarted engine's list = %+v, want n3", view)
 	}
 }
 

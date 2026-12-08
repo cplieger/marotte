@@ -46,7 +46,7 @@ function notice(id: string, text: string, extra: Partial<KiroNotice> = {}): Kiro
   return { id, severity: "info", text, ...extra };
 }
 
-const { dispatch, emitBus, BUS_RECONCILE } = await import("./bus.js");
+const { dispatch, emitBus, BUS_FRAME_GAP, BUS_RECONCILE } = await import("./bus.js");
 
 function push(p: KiroNoticesPayload): void {
   dispatch({ type: "kiro_notices", payload: p });
@@ -66,7 +66,7 @@ function stored(): unknown {
 
 localStorage.clear();
 answer(payload([notice("n-boot-1", "first boot notice"), notice("n-boot-2", "second")]));
-const { initKiroNotices } = await import("./kiro-notices.js");
+const { initKiroNotices, _readForTest } = await import("./kiro-notices.js");
 initKiroNotices();
 
 describe("the boot read", () => {
@@ -111,6 +111,26 @@ describe("Kiro notice banners", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 
+  it("renders a revised notice's text as text too, leaving its button and its sibling alone", () => {
+    const id = `ops:"x"&<y>`;
+    push(payload([notice(id, "ordinary text"), notice("sib", "sibling")]));
+    const [row, sibling] = shown();
+    const button = row?.querySelector(".banner-dismiss")?.outerHTML;
+    const siblingHTML = sibling?.outerHTML;
+
+    const hostile = `<img src=x onerror="globalThis.pwned=1"><a href="javascript:alert(1)">x</a>`;
+    push(payload([notice(id, hostile), notice("sib", "sibling")]));
+    const [revised, sameSibling] = shown();
+    const msg = revised?.querySelector(".banner-msg");
+    expect(revised).toBe(row);
+    expect(msg?.textContent).toBe(hostile);
+    expect(msg?.children).toHaveLength(0);
+    expect(revised?.querySelector(".banner-dismiss")?.outerHTML).toBe(button);
+    expect(container.querySelector("img")).toBeNull();
+    expect(sameSibling).toBe(sibling);
+    expect(sameSibling?.outerHTML).toBe(siblingHTML);
+  });
+
   it("links Learn more to an https page in a new tab, and drops the link a notice loses", () => {
     push(payload([notice("l", "with link", { learn_more_url: "https://kiro.dev/notice" })]));
     const a = container.querySelector<HTMLAnchorElement>("a.banner-link");
@@ -143,6 +163,17 @@ describe("Kiro notice banners", () => {
 
     push(payload([notice("d", "dismiss me, reworded"), notice("k", "keep me")]));
     expect(texts()).toEqual(["keep me"]);
+  });
+
+  it("drops a shown row another tab dismissed when its notice is revised, link and all", () => {
+    push(payload([notice("t", "with link", { learn_more_url: "https://kiro.dev/old" })]));
+    expect(container.querySelector(".banner-link")).not.toBeNull();
+    // Another tab of this browser profile dismissed it.
+    localStorage.setItem(LS_DISMISSED_BANNERS_KEY, JSON.stringify({ "*": ["kiro_notice:t"] }));
+
+    push(payload([notice("t", "link withdrawn")]));
+    expect(shown()).toHaveLength(0);
+    expect(container.querySelector(".banner-link")).toBeNull();
   });
 
   it("keeps hidden a notice an earlier page load dismissed on this device", () => {
@@ -208,17 +239,60 @@ describe("Kiro notice banners", () => {
     });
   });
 
+  // A phone asleep past the replay window gets a same-epoch hello: a frame gap the digest finds clean, with no
+  // reconcile, and the list has no digest subject.
+  it("re-reads at a frame gap, so a list withdrawn meanwhile goes", async () => {
+    push(payload([notice("a", "withdrawn while asleep")]));
+    answer(payload([]));
+    emitBus(BUS_FRAME_GAP, { at: performance.now() });
+    await vi.waitFor(() => {
+      expect(shown()).toHaveLength(0);
+    });
+  });
+
+  it("drops a read's answer a later read superseded, even from another process", async () => {
+    push(payload([notice("a", "before the restart")]));
+    let release = (): void => {
+      /* set below */
+    };
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    let reads = 0;
+    worker.use(
+      http.get("/api/kiro-notices", async () => {
+        reads += 1;
+        if (reads === 1) {
+          // The replaced process's answer, delivered last.
+          await held;
+          return HttpResponse.json(payload([notice("old", "the replaced process's list")]));
+        }
+        // The new process, its clock stepped back.
+        return HttpResponse.json({
+          notices: [notice("new", "the new process's list")],
+          version: { boot_ms: BOOT_MS - 2, seq: 1 },
+        } satisfies KiroNoticesPayload);
+      }),
+    );
+    const first = _readForTest();
+    await vi.waitFor(() => {
+      expect(reads).toBe(1);
+    });
+    await _readForTest();
+    expect(texts()).toEqual(["the new process's list"]);
+    release();
+    await first;
+    expect(texts()).toEqual(["the new process's list"]);
+  });
+
   it.each([
     ["fails", { error: "boom" }, 500],
     ["answers a body that is not a notice list", { notices: [{ id: "x" }] }, 200],
   ])("changes nothing when the read %s", async (_case, body, status) => {
     push(payload([notice("a", "still here")]));
     const seen = answer(body, status);
-    emitBus(BUS_RECONCILE, { cause: "test", signal: new AbortController().signal });
-    await vi.waitFor(() => {
-      expect(seen.reads).toBe(1);
-    });
-    await new Promise((r) => setTimeout(r, 0));
+    await _readForTest();
+    expect(seen.reads).toBe(1);
     expect(texts()).toEqual(["still here"]);
   });
 });

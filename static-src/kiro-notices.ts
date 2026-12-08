@@ -1,6 +1,4 @@
-// Kiro service notices (GET /api/kiro-notices and the kiro_notices event) as app-wide, dismissible banners. The
-// server has already bounded and plain-texted each notice; showBanner renders the text as a text node and passes
-// Learn more through isHttpURL.
+// Kiro service notices (GET /api/kiro-notices and the kiro_notices event) as app-wide, dismissible banners.
 
 import { apiGetTyped } from "./api-client.js";
 import {
@@ -10,7 +8,7 @@ import {
   hideBannerCodes,
   showBanner,
 } from "./banner-stack.js";
-import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
+import { BUS_FRAME_GAP, BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import type { BannerLevel } from "./types.js";
 import { decodeKiroNoticesPayload } from "./wire/decoders.gen.js";
 import type { KiroNotice, KiroNoticeSeverity, KiroNoticesPayload } from "./wire/types.gen.js";
@@ -25,6 +23,9 @@ const LEVEL: Readonly<Record<KiroNoticeSeverity, BannerLevel>> = {
 
 /** The newest list either path delivered; null until the first. */
 let held: KiroNoticesPayload | null = null;
+
+/** Counts the reads asked and the lists pushed, so a read's answer knows whether anything came after its ask. */
+let asked = 0;
 
 function code(n: KiroNotice): string {
   return PREFIX + n.id;
@@ -71,27 +72,40 @@ function adopt(p: KiroNoticesPayload): void {
 }
 
 /** A different process (another boot_ms) answers for itself, so its list replaces the held one even where a
- *  stepped-back clock would order it older. */
+ *  stepped-back clock would order it older, unless a later read or push came first: then the answer is a replaced
+ *  process's late one. Within one process the version orders the two. */
 async function read(signal?: AbortSignal): Promise<void> {
+  asked += 1;
+  const mine = asked;
   const p = await apiGetTyped("/api/kiro-notices", decodeKiroNoticesPayload, signal);
   if (p === null) {
     return;
   }
   if (held !== null && p.version.boot_ms !== held.version.boot_ms) {
-    replace(p);
+    if (mine === asked) {
+      replace(p);
+    }
     return;
   }
   adopt(p);
 }
 
-/** Read the list once and keep it current from the event and a reconcile's re-read. Once, from boot's post-auth
- *  fan-out: KAS never re-pushes an unchanged list, so the first read is what shows a list sent before this tab. */
+/** Read the list once and keep it current from the event and a re-read at every frame gap and reconcile. Once, from
+ *  boot's post-auth fan-out: KAS never re-pushes an unchanged list, so the first read is what shows a list sent before
+ *  this tab. The list has no digest subject, so a gap the digest finds clean (a same-epoch hello past the replay
+ *  window) is re-read here too. */
 export function initKiroNotices(): void {
   onSSE("kiro_notices", (_chatID, p) => {
+    asked += 1;
     adopt(p);
+  });
+  onBus(BUS_FRAME_GAP, () => {
+    void read();
   });
   onBus(BUS_RECONCILE, ({ signal }) => {
     void read(signal);
   });
   void read();
 }
+
+export { read as _readForTest };

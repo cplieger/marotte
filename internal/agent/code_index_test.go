@@ -176,7 +176,7 @@ func TestCodeIndexStatus_RefusesAnEarlierPhaseAndAnEndedBuild(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var c codeIndexStatuses
 			for i, f := range tc.frames {
-				if got := c.set(f.st, f.started); got != tc.want[i] {
+				if got := c.set(1, f.st, f.started); got != tc.want[i] {
 					t.Errorf("set(frame %d: %s) = %v, want %v", i, codeIndexFrameText(f.st), got, tc.want[i])
 				}
 			}
@@ -206,13 +206,17 @@ func TestCodeIndexStatus_OrdersBuildsByTheirStartedAt(t *testing.T) {
 	}
 }
 
-// An engine that ended mid-build takes its in-memory status with it, so the next engine's build-less replay shows.
-func TestCodeIndexStatus_ResetLetsTheNextEngineReplayShow(t *testing.T) {
+// An engine that ended mid-build takes its in-memory status with it, so the next engine's build-less replay shows, and
+// a status of the ended engine a lane still held is refused.
+func TestCodeIndexStatus_RetireLetsTheNextEngineReplayShow(t *testing.T) {
 	var c codeIndexStatuses
-	c.set(codeIndexBuildStatus("b1", "running", "scan"), time.Time{})
-	c.reset()
-	if !c.set(codeIndexStoreStatus(), time.Time{}) {
-		t.Error("set(no build) after reset = false, want true")
+	c.set(1, codeIndexBuildStatus("b1", "running", "scan"), time.Time{})
+	c.retire(2)
+	if c.set(1, codeIndexBuildStatus("b1", "running", "index"), time.Time{}) {
+		t.Error("set(generation 1) after generation 1 was retired = true, want the ended engine's status refused")
+	}
+	if !c.set(2, codeIndexStoreStatus(), time.Time{}) {
+		t.Error("set(no build) from generation 2 after the retirement = false, want true")
 	}
 	if v := c.view(); len(v) != 1 || v[0].Build != nil || v[0].Store.State != "ready" {
 		t.Errorf("view = %+v, want the ready store with no build", v)

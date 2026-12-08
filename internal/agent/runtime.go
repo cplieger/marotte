@@ -301,7 +301,7 @@ type Runtime struct {
 	// signInHealth owns the Kiro sign-in's state every surface reports.
 	signInHealth       *signInHealth
 	chatHandlers       map[string]chatHandler
-	workspaceHandlers  map[string]chatHandler
+	workspaceHandlers  map[string]workspaceHandler
 	askHandlers        map[string]askHandler
 	sessUpdateHandlers map[marotte.ACPUpdateKind]sessionUpdateHandler
 	runStepHandlers    map[marotte.ACPUpdateKind]sessionUpdateHandler

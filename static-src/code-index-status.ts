@@ -5,7 +5,7 @@ import { effect } from "@cplieger/reactive";
 
 import { apiAction } from "./actions/index.js";
 import { apiGetTyped } from "./api-client.js";
-import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
+import { BUS_FRAME_GAP, BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import { byId } from "./dom.js";
 import { shownSettingsSignal } from "./persist.js";
 import { decodeCodeIndexView } from "./wire/decoders.gen.js";
@@ -146,6 +146,11 @@ export function mountCodeIndexStatus(): void {
     statuses.set(st.workspace_root, st);
     refusal = "";
     render();
+  });
+  // The status has no digest subject, so a gap the digest finds clean (a same-epoch hello past the replay window) is
+  // re-read here too.
+  onBus(BUS_FRAME_GAP, () => {
+    read();
   });
   onBus(BUS_RECONCILE, ({ signal }) => {
     read(signal);

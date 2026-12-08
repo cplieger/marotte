@@ -584,7 +584,7 @@ func TestPowersItemsChanged_FromAnyLane(t *testing.T) {
 	t.Parallel()
 	backend := &fakePowers{}
 	h, _ := newPowersHub(t, backend)
-	if !h.dispatchWorkspace(t.Context(), "", itemsChangedMsg("success")) {
+	if !h.dispatchWorkspace(t.Context(), "", nil, itemsChangedMsg("success")) {
 		t.Fatal("the workspace table did not claim items_changed")
 	}
 	waitFor(t, func() bool { return powersChangedCount(t, h) == 1 })
