@@ -25,12 +25,12 @@ func (rs *Runs) extendRepeat(ctx context.Context, workflowID, nodeID string, n i
 	return err
 }
 
-// finishRepeat ends a repeat paused at its cap and lets the run continue, a person's finish runTransitions decides;
+// finishRepeat ends a repeat paused at its cap and lets the run continue, caller's finish runTransitions decides;
 // KAS validates nodeID.
-func (rs *Runs) finishRepeat(ctx context.Context, workflowID, nodeID string) error {
+func (rs *Runs) finishRepeat(ctx context.Context, workflowID, nodeID string, caller controlCaller) error {
 	if nodeID == "" {
 		return errors.New("missing node id")
 	}
-	_, err := rs.transition(ctx, workflowID, &runRequest{want: personFinish, verb: verbFinishLoop, node: nodeID})
+	_, err := rs.transition(ctx, workflowID, &runRequest{want: personFinish, verb: verbFinishLoop, node: nodeID, caller: caller})
 	return err
 }

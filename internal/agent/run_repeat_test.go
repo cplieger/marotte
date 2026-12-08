@@ -126,7 +126,7 @@ func TestFinishRepeat_SendsNodeIdAndCompleted(t *testing.T) {
 	h.insertBridgeNow(marotte.RunHostChatID("wf_1"), testBridge(br, bridgeReady))
 	br.setCallResult(methodKiroWorkflowInspect, inspectAtCap(t))
 
-	if err := h.runs.finishRepeat(t.Context(), "wf_1", "loop"); err != nil {
+	if err := h.runs.finishRepeat(t.Context(), "wf_1", "loop", callerPage); err != nil {
 		t.Fatalf("FinishRepeat = %v, want nil", err)
 	}
 	params := br.paramsFor(methodKiroWorkflowUpdate)
@@ -157,12 +157,43 @@ func TestFinishRepeat_AnUpdatedFalseIsARefusal(t *testing.T) {
 		),
 	}
 
-	err := h.runs.finishRepeat(t.Context(), "wf_1", "loop")
+	err := h.runs.finishRepeat(t.Context(), "wf_1", "loop", callerPage)
 	if !errors.Is(err, errStepStatusRefused) {
 		t.Fatalf("FinishRepeat = %v, want errStepStatusRefused", err)
 	}
 	if !strings.Contains(err.Error(), "not a paused repeat") {
 		t.Errorf("FinishRepeat error = %q, want KAS's reason", err)
+	}
+}
+
+func TestHandleFinishLoop_LeavesAnAPICallersFinishUnattributed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		header    string
+		initiator any
+	}{
+		{name: "marotte's page", header: "same-origin", initiator: initiatorUser},
+		{name: "another program", initiator: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, br := maxIterationsHub(t)
+			mux := http.NewServeMux()
+			(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
+			req := httptest.NewRequest(http.MethodPost, "/api/runs/wf_1/finish-loop", strings.NewReader(`{"node_id":"loop"}`))
+			if tc.header != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.header)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			params := br.paramsFor(methodKiroWorkflowUpdate)
+			if params == nil {
+				t.Fatalf("no %s call (status %d, body %s)", methodKiroWorkflowUpdate, rec.Code, rec.Body.String())
+			}
+			if got := params["initiator"]; got != tc.initiator {
+				t.Errorf("update params[initiator] = %v, want %v", got, tc.initiator)
+			}
+		})
 	}
 }
 

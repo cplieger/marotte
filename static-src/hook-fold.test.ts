@@ -419,6 +419,24 @@ describe("a hook that does something keeps its row", () => {
     ]);
   });
 
+  it("folds a quiet plugin Stop handler past the prose into the card before it, naming its trigger", async () => {
+    const r = render((t) => [
+      call(t, 1, { id: "cmd-a", title: "go test" }),
+      entry(t, 2, "text", { text: "done" }, `${t}-say#2`),
+      call(t, 3, {
+        id: "hook-op-3",
+        title: "Hook fired: lint plugin, Stop handler 1",
+        kind: "hook",
+        hook_trigger: "Stop",
+        hook_plugin: "lint",
+      }),
+    ]);
+    expect(shownHookRows(r.body)).toHaveLength(0);
+    expect(hooksButton(r.body).getAttribute("aria-label")).toBe("1 hook ran");
+    await userEvent.click(hooksButton(r.body));
+    await expect.poll(() => popoverTriggers()).toEqual(["at turn end (agent stops)"]);
+  });
+
   it("keeps a quiet tool-trigger hook past the prose as a row: it gates no card there", () => {
     const r = render((t) => [
       call(t, 1, { id: "cmd-a" }),
@@ -529,6 +547,36 @@ describe("the hooks badge opens a popover of the folded hooks", () => {
       "Open the hook file animap-seat-guard.json",
       "Open the hook file Destructive-command-guard.json",
     ]);
+  });
+
+  it("names a plugin handler's plugin where a file hook shows its chip, one entry per handler", async () => {
+    const plugin = (t: string, seq: number, n: number): Entry =>
+      call(t, seq, {
+        id: `hook-op-${String(seq)}`,
+        title: `Hook fired: lint plugin, PreToolUse handler ${String(n)}`,
+        kind: "hook",
+        hook_trigger: "PreToolUse",
+        hook_plugin: "lint",
+      });
+    const r = render((t) => [
+      call(t, 1, { id: "cmd-a", title: "go vet" }),
+      plugin(t, 2, 1),
+      plugin(t, 3, 2),
+      plugin(t, 4, 1),
+    ]);
+    await userEvent.click(hooksButton(r.body));
+    await expect
+      .poll(() => popoverEntries())
+      .toEqual([
+        ["2×", "lint plugin, PreToolUse handler 1"],
+        ["1×", "lint plugin, PreToolUse handler 2"],
+      ]);
+    expect(popoverTriggers()).toEqual(["before a tool runs", "before a tool runs"]);
+    const sources = [...(popoverPanel()?.querySelectorAll(".tool-hook-source") ?? [])].map(
+      (n) => n.textContent,
+    );
+    expect(sources).toEqual(["from the lint plugin", "from the lint plugin"]);
+    expect(popoverPanel()?.querySelector(".tool-file-link")).toBeNull();
   });
 
   it("keeps a group's failed run of a hook in place and out of the passing count", async () => {

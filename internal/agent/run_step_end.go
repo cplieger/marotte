@@ -25,8 +25,9 @@ var (
 )
 
 // endStep ends the paused step at nodePath, one workflow.PathKey, with status, a person's end runTransitions decides,
-// and reason, the person's words on a failed end. An end KAS would refuse, or whose reason it would drop or cut, is a 400.
-func (rs *Runs) endStep(ctx context.Context, workflowID, nodePath, status, reason string) error {
+// reason, the person's words on a failed end, and caller, who sent it. An end KAS would refuse, or whose reason it would
+// drop or cut, is a 400.
+func (rs *Runs) endStep(ctx context.Context, workflowID, nodePath, status, reason string, caller controlCaller) error {
 	reason = strings.TrimSpace(reason)
 	switch {
 	case nodePath == "":
@@ -39,7 +40,7 @@ func (rs *Runs) endStep(ctx context.Context, workflowID, nodePath, status, reaso
 		return badStepEnd(fmt.Sprintf("a reason holds at most %d characters", marotte.RunStepEndReasonMax))
 	}
 	_, err := rs.transition(ctx, workflowID, &runRequest{
-		want: personEnd, verb: verbEndStep, path: nodePath, status: status, reason: reason,
+		want: personEnd, verb: verbEndStep, path: nodePath, status: status, reason: reason, caller: caller,
 	})
 	return err
 }
@@ -70,7 +71,7 @@ func (rs *Runs) endStepAsked(ctx context.Context, workflowID string, req *runReq
 		return err
 	}
 	return rs.controlSerialized(ctx, workflowID, func(cctx context.Context) error {
-		return rs.updateNodeStatus(cctx, host, workflowID, nodeID, req.status, req.reason)
+		return rs.updateNodeStatus(cctx, host, workflowID, nodeID, req.status, req.reason, req.caller)
 	})
 }
 

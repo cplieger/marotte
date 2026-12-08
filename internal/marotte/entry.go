@@ -202,6 +202,7 @@ type EntryToolCall struct {
 	SourcePath     string           `json:"source_path,omitempty"`
 	ClassifierNote string           `json:"classifier_note,omitempty"`
 	HookTrigger    string           `json:"hook_trigger,omitempty"`
+	HookPlugin     string           `json:"hook_plugin,omitempty"`
 	Checkpoint     *ToolCheckpoint  `json:"checkpoint,omitempty"`
 	MCP            *MCPToolIdentity `json:"mcp,omitempty"`
 	Disclosed      *ToolDisclosed   `json:"disclosed,omitempty"`
@@ -768,6 +769,7 @@ func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 		TerminalID:     tc.TerminalID,
 		SourcePath:     tc.SourcePath,
 		HookTrigger:    tc.HookTrigger,
+		HookPlugin:     tc.HookPlugin,
 		Checkpoint:     tc.Checkpoint,
 		MCP:            tc.MCP,
 		Disclosed:      tc.Disclosed,
@@ -806,6 +808,7 @@ func ToolCallOfEntry(e *EntryToolCall) ToolCall {
 		TerminalID:     e.TerminalID,
 		SourcePath:     e.SourcePath,
 		HookTrigger:    e.HookTrigger,
+		HookPlugin:     e.HookPlugin,
 		Checkpoint:     e.Checkpoint,
 		MCP:            e.MCP,
 		Disclosed:      e.Disclosed,
