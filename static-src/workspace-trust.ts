@@ -21,10 +21,10 @@ const LEAD: Readonly<Record<Trust, string>> = {
 
 const trustName = (untrusted: boolean): string => (untrusted ? "Untrusted" : "Trusted");
 
-/** The line saying the running engine still has the other trust, or null when the stored choice is applied or
- *  either side is not known yet. */
+/** The line saying the running engine still has the other trust, or null when the stored choice is applied, no
+ *  kiro-cli is installed, or either side is not known yet. */
 export function notAppliedText(stored: string | undefined, s: EngineStatus | null): string | null {
-  if (stored === undefined || s === null || (stored === UNTRUSTED) === s.untrusted) {
+  if (stored === undefined || s === null || s.unavailable || (stored === UNTRUSTED) === s.untrusted) {
     return null;
   }
   return `Not applied yet: the agent engine is still ${trustName(s.untrusted)}.`;

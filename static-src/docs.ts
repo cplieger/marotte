@@ -1249,13 +1249,15 @@ function hookBadges(h: HookState): HTMLElement[] {
 }
 
 /** KAS's disabled-reason tokens a reader cannot act on as sent; any other reason is already prose and shows as sent. */
-const HOOK_REASONS: Record<string, string> = {
-  "untrusted-workspace":
+const HOOK_REASONS: ReadonlyMap<string, string> = new Map([
+  [
+    "untrusted-workspace",
     "Hooks do not run while the agent engine is untrusted (Settings → Workspace trust)",
-};
+  ],
+]);
 
 function hookReasonText(reason: string): string {
-  return HOOK_REASONS[reason] ?? reason;
+  return HOOK_REASONS.get(reason) ?? reason;
 }
 
 /** A lookup, so an unknown server enum value renders nothing instead of an empty badge. */

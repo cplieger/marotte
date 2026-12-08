@@ -618,6 +618,11 @@ describe("the Hooks tab: joining state onto a scanned row", () => {
     expect(other.querySelector(".docs-badge-disabled")?.getAttribute("data-tooltip")).toBe(
       "untrusted",
     );
+    _setHooksForTest([wsHook({ enabled: false, disabled_reason: "constructor" })]);
+    const inherited = _renderRowForTest(wsHookDoc());
+    expect(inherited.querySelector(".docs-badge-disabled")?.getAttribute("data-tooltip")).toBe(
+      "constructor",
+    );
   });
 
   it("renders the matcher as the first line under the title, the command as the second", () => {

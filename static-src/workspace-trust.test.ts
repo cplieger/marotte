@@ -228,9 +228,10 @@ describe("the Workspace trust row", () => {
 });
 
 describe("notAppliedText", () => {
-  it("says nothing before both the setting and the engine are known, or when they agree", () => {
+  it("says nothing before both the setting and the engine are known, with no engine, or when they agree", () => {
     expect(notAppliedText(undefined, status())).toBeNull();
     expect(notAppliedText("untrusted", null)).toBeNull();
+    expect(notAppliedText("untrusted", status({ unavailable: true }))).toBeNull();
     expect(notAppliedText("trusted", status())).toBeNull();
     expect(notAppliedText("untrusted", status({ untrusted: true }))).toBeNull();
   });

@@ -32,12 +32,12 @@ The mode takes one protection away: `.kiroignore` and kiro-cli's other ignore fi
 
 marotte follows the mode in four places:
 
-- The steering marotte writes for the agent names each repository in `/workspace` but stops listing its `.kiro` steering, skills, agents and hooks, and tells the agent not to follow them unless you ask for a file by name.
+- The steering marotte writes for the agent names each repository in `/workspace` but stops listing its `.kiro` steering, skills, agents and hooks, and tells the agent not to follow them unless you ask for a file by name. If marotte cannot rewrite that file, for example because `/config` is full, the engine stays down and no chat opens until a retry writes it. The server log says why.
 - Automatic approval in scheduled, triggered and Bot runs approves nothing, even when it is on: a request nobody watches is refused, as it is with the switch off.
 - A schedule or event rule whose workflow recipe sits in a repository's `.kiro/workflows` launches nothing. The schedule's row says why, and the event rule stays blocked until you switch back to Trusted and switch the rule off and on. A recipe in `~/.kiro/workflows` still launches. kiro-cli also cannot inspect, retry or delete a run whose state is kept in a repository's `.kiro/workflows` until Trusted is back.
 - The **Docs** page still lists the workspace's steering, skills, agents and hooks, and says they do not load.
 
-The choice covers every chat and workflow, because one agent engine runs them all. A change asks first, then restarts the engine, as **Restart now** does. While the restart waits, the row says which mode the engine still runs in.
+The choice covers every chat and workflow, because one agent engine runs them all. A change asks first, then restarts the engine, as **Restart now** does. While the restart waits, the row says which mode the engine still runs in. Open chats reload under the new mode, but switching does not clear what a chat already read, so start a new chat for a repository you do not trust.
 
 ## The container user
 
