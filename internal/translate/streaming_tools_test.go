@@ -2736,9 +2736,28 @@ func TestToolCallUpdate_CodeIndexFollowsTheNewestFrame(t *testing.T) {
 		}},
 	}), FrameAttribution{})
 	got, ok := lastToolCallUpdate(t, deps, events)
-	if !ok || got.CodeIndex == nil || len(got.CodeIndex.Folders) != 1 || got.CodeIndex.Folders[0].Build == nil ||
-		got.CodeIndex.Folders[0].Build.Phase != "parse" {
+	if !ok || got.CodeIndex == nil || len(got.CodeIndex.Folders) != 1 ||
+		!reflect.DeepEqual(got.CodeIndex.Folders[0].Build, &marotte.CodeIndexBuild{State: "running", Phase: "parse"}) {
 		t.Fatalf("progress CodeIndex = %+v, want one folder building at parse", got.CodeIndex)
+	}
+	// KAS sends one progress frame per building folder, so a second folder's frame joins the first.
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1",
+		"status":     "in_progress",
+		"_meta": map[string]any{"kiro": map[string]any{
+			"kind": "code-index-build-progress", "toolId": "code_index_explore",
+			"codeIndex": map[string]any{"folders": []any{map[string]any{
+				"workspaceRoot": "/data/lib", "build": map[string]any{"buildId": "b2", "state": "running", "phase": "scan"},
+			}}},
+		}},
+	}), FrameAttribution{})
+	got, ok = lastToolCallUpdate(t, deps, events)
+	wantBoth := &marotte.ToolCodeIndex{Folders: []marotte.ToolCodeIndexFolder{
+		{WorkspaceRoot: "/workspace/app", Build: &marotte.CodeIndexBuild{State: "running", Phase: "parse"}},
+		{WorkspaceRoot: "/data/lib", Build: &marotte.CodeIndexBuild{State: "running", Phase: "scan"}},
+	}}
+	if !ok || !reflect.DeepEqual(got.CodeIndex, wantBoth) {
+		t.Fatalf("second folder's progress CodeIndex = %+v, want %+v", got.CodeIndex, wantBoth)
 	}
 	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
 		"toolCallId": "tc-1",

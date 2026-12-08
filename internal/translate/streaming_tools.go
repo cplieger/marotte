@@ -862,9 +862,9 @@ func (t *Translator) adoptTerminalOutput(chatID marotte.ChatID, tc *marotte.Tool
 }
 
 // mergeToolMeta folds a tool_call_update's disclosure, denial, offload, code index and safety-check
-// metadata into the buffered call, never overwriting a held value but the code index, which is the
-// newest frame's. A denial can arrive on the update, or be recognised from KAS's refusal text,
-// which a policyDenial outranks.
+// metadata into the buffered call, never overwriting a held value but the code index (mergeCodeIndex).
+// A denial can arrive on the update, or be recognised from KAS's refusal text, which a policyDenial
+// outranks.
 func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	if tc.Disclosed == nil {
 		tc.Disclosed = disclosedFrom(tu.Meta.Kiro.DisclosedContext)
@@ -879,7 +879,7 @@ func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 		tc.Offload = offloadFrom(tu.Meta.Kiro.OutputTransformation)
 	}
 	if ci := codeIndexFrom(tu.Meta.Kiro.CodeIndex); ci != nil {
-		tc.CodeIndex = ci
+		tc.CodeIndex = mergeCodeIndex(tc.CodeIndex, ci)
 	}
 	// One-way: a job is adopted once and gains its end once.
 	if j := jobFrom(tu.Meta.Kiro.Job); j != nil && (tc.Job == nil || tc.Job.End == nil) {
@@ -898,6 +898,26 @@ func offloadFrom(in *acpOutputTransformation) *marotte.ToolOffload {
 		return nil
 	}
 	return &marotte.ToolOffload{Path: filepath.Clean(in.AbsFilePath), TotalChars: in.TotalChars}
+}
+
+// mergeCodeIndex folds frame into held: a frame with an outcome is the answer and replaces the list, and an
+// outcome-less build-progress frame, which KAS sends per building folder, replaces only its own folders. It
+// returns a new value, since deltaContent compares the held and folded values to decide what to send.
+func mergeCodeIndex(held, frame *marotte.ToolCodeIndex) *marotte.ToolCodeIndex {
+	if held == nil || frame.Outcome != "" {
+		return frame
+	}
+	out := &marotte.ToolCodeIndex{Outcome: held.Outcome, Folders: slices.Clone(held.Folders)}
+	for _, f := range frame.Folders {
+		if i := slices.IndexFunc(out.Folders, func(h marotte.ToolCodeIndexFolder) bool {
+			return h.WorkspaceRoot == f.WorkspaceRoot
+		}); i >= 0 {
+			out.Folders[i] = f
+		} else {
+			out.Folders = append(out.Folders, f)
+		}
+	}
+	return out
 }
 
 // codeIndexFrom maps KAS's codeIndex block onto the domain type, every string made safe to display
@@ -920,10 +940,7 @@ func codeIndexFrom(in *acpCodeIndexMeta) *marotte.ToolCodeIndex {
 			folder.Store = &marotte.CodeIndexStore{State: displayText(s.State), Summary: s.Summary}
 		}
 		if b := f.Build; b != nil {
-			folder.Build = &marotte.CodeIndexBuild{
-				BuildID: b.BuildID, State: displayText(b.State), Phase: displayText(b.Phase),
-				Message: displayText(b.Message), Reason: displayText(b.Reason), Detail: displayText(b.Detail),
-			}
+			folder.Build = &marotte.CodeIndexBuild{State: displayText(b.State), Phase: displayText(b.Phase)}
 		}
 		out.Folders = append(out.Folders, folder)
 	}

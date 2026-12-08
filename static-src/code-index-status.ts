@@ -44,6 +44,9 @@ export function mountCodeIndexStatus(): void {
   let root = "";
   /** A refused Build or Cancel's message, shown until the next status. */
   let refusal = "";
+  /** The newest read's number: an older read answering later is stale. */
+  let reads = 0;
+  let readOnce = false;
 
   const shown = (): CodeIndexStatusPayload | undefined => statuses.get(root);
   const render = (): void => {
@@ -69,12 +72,17 @@ export function mountCodeIndexStatus(): void {
     button.textContent = line.action === "cancel" ? "Cancel" : "Build";
   };
   const read = (signal?: AbortSignal): void => {
+    const n = ++reads;
     void apiGetTyped("/api/code-index", decodeCodeIndexView, signal).then((v) => {
-      if (v === null) {
+      if (v === null || n !== reads) {
         return;
       }
+      // A first read keeps a status that arrived before it; a re-read drops a folder the server no longer reports.
+      if (readOnce) {
+        statuses.clear();
+      }
+      readOnce = true;
       root = v.root;
-      statuses.clear();
       for (const st of v.statuses) {
         statuses.set(st.workspace_root, st);
       }

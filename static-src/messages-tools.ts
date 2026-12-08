@@ -663,7 +663,7 @@ export function applyToolCallUpdate(
   syncRestingDiff(el, opts);
   syncToolInput(el, opts);
   syncOffloadLink(el, tc.offload);
-  syncCodeIndex(el, tc.code_index);
+  syncCodeIndex(el, tc.code_index, opts.status);
   syncInteractionFact(el, tc.interaction);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");
   if (tc.job !== undefined) {

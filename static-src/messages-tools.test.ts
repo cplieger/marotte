@@ -199,7 +199,8 @@ describe("a code index frame reaching a card already on screen", () => {
     const card = simpleCard();
     const code_index = { folders: [{ workspace_root: "/w", outcome: "answered" }] };
     applyToolCallUpdate(card, { id: "ci-update", code_index } as ToolCall, "c1", "t1");
-    expect(vi.mocked(syncCodeIndex)).toHaveBeenCalledWith(card, code_index);
+    // The call's status rides along; this frame names none, since the card writers are mocked here.
+    expect(vi.mocked(syncCodeIndex)).toHaveBeenCalledWith(card, code_index, undefined);
   });
 });
 

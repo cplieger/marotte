@@ -148,11 +148,6 @@ describe("codeIndexFolderText", () => {
     ["a folder with no index to read", folder({ outcome: "unavailable" }), "Index unavailable"],
     ["an outcome kiro-cli added later", folder({ outcome: "throttled" }), "Index throttled"],
     [
-      "a build-progress frame's folder whose build just finished",
-      folder({ build: { build_id: "b1", state: "succeeded", phase: "save" } }),
-      "Ready",
-    ],
-    [
       "a build-progress frame's folder",
       folder({ build: building.build }),
       "Building: Parsing (2 of 4)",
@@ -347,7 +342,37 @@ describe("mountCodeIndexStatus", () => {
     });
     expect(el("code-index-status-folders").hidden).toBe(true);
     await vi.waitFor(() => {
-      expect(el("code-index-status-text").textContent).toBe("Building: Parsing (2 of 4)");
+      expect(el("code-index-status-text").textContent).toBe(
+        "workspace: Building: Parsing (2 of 4)",
+      );
     });
+    expect(folders()).toEqual([{ text: "data: No index yet", title: "/data" }]);
+  });
+
+  it("keeps a newer read's statuses when an older read answers last", async () => {
+    const pending: ((v: typeof view) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            pending.push((v) => {
+              resolve(Response.json(v));
+            });
+          }),
+      ),
+    );
+    mountCodeIndexStatus();
+    emitBus(BUS_RECONCILE, { cause: "full:test", signal: new AbortController().signal });
+    // Rows mounted by earlier tests re-read on the reconcile too; only this mount's first read answers last.
+    for (const answerRead of pending.slice(1)) {
+      answerRead({ root: ROOT, statuses: [building, status({ workspace_root: "/data" })] });
+    }
+    await vi.waitFor(() => {
+      expect(folders()).toHaveLength(1);
+    });
+    pending[0]?.({ root: ROOT, statuses: [building] });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(folders()).toEqual([{ text: "data: No index yet", title: "/data" }]);
   });
 });

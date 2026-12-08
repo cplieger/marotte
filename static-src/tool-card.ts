@@ -153,7 +153,7 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
 
   wireFileLink(node, info.filePath, depth1 === "diff");
   syncOffloadLink(node, opts.offload);
-  syncCodeIndex(node, opts.codeIndex);
+  syncCodeIndex(node, opts.codeIndex, opts.status);
   syncInteractionFact(node, opts.interaction);
   syncHookRefusal(node, opts.hookRefusal, opts.output);
   syncClassifierMarks(node, opts.classifierApproved === true, opts.classifierNote ?? "");
@@ -200,13 +200,24 @@ export function syncOffloadLink(card: HTMLElement, offload: ToolOffload | undefi
 }
 
 /** List a code index search's folders on the card's claim row, one line each: the folder's name and its index state.
- *  Rewritten whole from each frame that carries the field; one that carries none leaves the list standing. */
-export function syncCodeIndex(card: HTMLElement, codeIndex: ToolCodeIndex | undefined): void {
-  const folders = codeIndex?.folders ?? [];
+ *  Rewritten whole from each code index; none leaves the list standing, and one with no folders removes it. A folder
+ *  with no outcome holds only build progress, which an ended call (stopped, or a failed query) never concluded, so
+ *  it then shows its name alone. */
+export function syncCodeIndex(
+  card: HTMLElement,
+  codeIndex: ToolCodeIndex | undefined,
+  status: ToolStatus,
+): void {
   const summary = card.querySelector(".tool-summary");
-  if (folders.length === 0 || summary === null) {
+  if (codeIndex === undefined || summary === null) {
     return;
   }
+  const folders = codeIndex.folders ?? [];
+  if (folders.length === 0) {
+    summary.querySelector(":scope > .tool-code-index")?.remove();
+    return;
+  }
+  const ended = isToolDone(status);
   let list = summary.querySelector<HTMLElement>(":scope > .tool-code-index");
   if (list === null) {
     list = el("ul", { className: "tool-code-index" });
@@ -217,7 +228,9 @@ export function syncCodeIndex(card: HTMLElement, codeIndex: ToolCodeIndex | unde
       el(
         "li",
         { title: f.workspace_root },
-        `${folderName(f.workspace_root)}: ${codeIndexFolderText(f)}`,
+        ended && f.outcome === undefined
+          ? folderName(f.workspace_root)
+          : `${folderName(f.workspace_root)}: ${codeIndexFolderText(f)}`,
       ),
     ),
   );

@@ -84,10 +84,6 @@ export function codeIndexFolderText(f: ToolCodeIndexFolder): string {
   const store = f.store ?? { state: "none" };
   switch (f.outcome) {
     case undefined:
-      // A progress frame carries no store, so a finished build would otherwise read as no index.
-      if (f.build?.state === "succeeded" && f.store === undefined) {
-        return "Ready";
-      }
       return codeIndexLine({
         workspace_root,
         store,

@@ -2545,12 +2545,40 @@ describe("a Kiro Code Analysis card", () => {
   it("rewrites the list in place from a later frame, and keeps it when a frame carries none", () => {
     const card = buildToolCard(toolCardOptsFor(call(), true));
     expect(card.querySelector(".tool-code-index")).toBeNull();
-    syncCodeIndex(card, {
-      folders: [{ workspace_root: "/workspace/app", build: { build_id: "b1", state: "queued" } }],
-    });
-    syncCodeIndex(card, searched);
-    syncCodeIndex(card, undefined);
+    syncCodeIndex(
+      card,
+      {
+        folders: [{ workspace_root: "/workspace/app", build: { build_id: "b1", state: "queued" } }],
+      },
+      "in_progress",
+    );
+    syncCodeIndex(card, searched, "completed");
+    syncCodeIndex(card, undefined, "completed");
     expect(card.querySelectorAll(".tool-code-index")).toHaveLength(1);
     expect(lines(card)).toHaveLength(3);
+  });
+
+  it("removes the list when a frame carries an empty one", () => {
+    const card = buildToolCard(toolCardOptsFor(call({ code_index: searched }), false));
+    syncCodeIndex(card, { outcome: "answered" }, "completed");
+    expect(card.querySelector(".tool-code-index")).toBeNull();
+  });
+
+  it("names a folder that never reached an outcome alone once the call ends", () => {
+    const progress = {
+      folders: [
+        {
+          workspace_root: "/workspace/app",
+          build: { build_id: "b1", state: "running", phase: "parse" },
+        },
+      ],
+    };
+    const card = buildToolCard(
+      toolCardOptsFor(call({ status: "in_progress", code_index: progress }), true),
+    );
+    expect(lines(card)).toEqual(["app: Building: Parsing (2 of 4)"]);
+    syncCodeIndex(card, progress, "aborted");
+    expect(lines(card)).toEqual(["app"]);
+    expect(card.querySelector<HTMLElement>(".tool-code-index > li")?.title).toBe("/workspace/app");
   });
 });
