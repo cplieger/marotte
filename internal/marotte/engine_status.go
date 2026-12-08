@@ -87,7 +87,7 @@ type EngineExit struct {
 	// Exit is the kiro-cli process's own status, "exit_code=N" or "signal=NAME"; "" when unknown.
 	Exit string `json:"exit,omitempty"`
 	// Cause is what kiro-cli's last stderr lines prove ended it: no_space, task_limit, js_heap_oom or
-	// relay_write_timeout; workspace_trust_unsupported for an untrusted start a pre-3.9.0 kiro-cli refused; "" when
-	// none is proven.
+	// relay_write_timeout, or workspace_trust_unsupported for a kiro-cli before 3.9.0 refusing the untrusted start's
+	// flag; "" when none is proven.
 	Cause string `json:"cause,omitempty"`
 }

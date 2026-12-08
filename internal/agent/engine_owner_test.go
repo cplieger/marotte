@@ -571,23 +571,30 @@ func TestEngineOwner_StartFailedNamesTheExitAndTheCause(t *testing.T) {
 	}
 }
 
-// kiro-cli before 3.9.0 refuses --workspace-trust with exit code 2 before initialize; only an untrusted spawn ending so
-// names the flag.
-func TestEngineOwner_AnUntrustedStartRefusedWithExitTwoNamesTheTrustFlag(t *testing.T) {
+// A failed start's cause is only what kiro-cli's stderr proves: kiro-cli 3.9.0 also exits 2 on an operator's typo, so
+// exit 2 alone names no trust refusal, and a stderr cause stands as it is.
+func TestEngineOwner_AFailedUntrustedStartNamesOnlyTheCauseStderrProves(t *testing.T) {
+	exit2 := func(info bridge.ExitInfo) bridge.ExitInfo {
+		info.Reason, info.SidecarExit = bridge.ExitEnded, "exit_code=2"
+		return info
+	}
 	cases := map[string]struct {
-		exit      string
 		want      string
+		end       bridge.ExitInfo
 		untrusted bool
 	}{
-		"untrusted, exit 2":       {untrusted: true, exit: "exit_code=2", want: exitWorkspaceTrustUnsupported},
-		"untrusted, another exit": {untrusted: true, exit: "exit_code=1", want: ""},
-		"trusted, exit 2":         {untrusted: false, exit: "exit_code=2", want: ""},
+		"untrusted, the trust flag refused": {
+			untrusted: true, end: exit2(bridge.ExitInfo{StderrCause: "workspace_trust_unsupported"}), want: "workspace_trust_unsupported",
+		},
+		"untrusted, another usage error": {untrusted: true, end: exit2(bridge.ExitInfo{})},
+		"untrusted, a full disk":         {untrusted: true, end: exit2(bridge.ExitInfo{StderrCause: "no_space"}), want: "no_space"},
+		"trusted, exit 2":                {end: exit2(bridge.ExitInfo{})},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 			src.startErr = errors.New("initialize: the agent engine exited")
-			src.onStart = func() { src.current().end(bridge.ExitInfo{Reason: bridge.ExitEnded, SidecarExit: tc.exit}) }
+			src.onStart = func() { src.current().end(tc.end) }
 			var o *engineOwner
 			o = ownerFixture(t, src, engineHooks{resolve: func(context.Context, string) engineSpec {
 				return engineSpec{

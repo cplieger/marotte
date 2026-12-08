@@ -46,8 +46,8 @@ func TestBuildACPArgs_OmitsFlagsV3Refuses(t *testing.T) {
 	}
 }
 
-// TestBuildACPArgsWorkspaceTrust pins the trust flag: Untrusted appends it once, in the = form kiro-cli's reader
-// requires, after the auth arguments; Trusted sends nothing, so kiro-cli's own default (trusted) applies.
+// TestBuildACPArgsWorkspaceTrust pins the trust flag: Untrusted appends it once, in the = form, after the auth
+// arguments; Trusted sends nothing, so kiro-cli's own default (trusted) applies.
 func TestBuildACPArgsWorkspaceTrust(t *testing.T) {
 	auth := []string{"--auth-method", "client"}
 	got := buildACPArgs(auth, true)
