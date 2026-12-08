@@ -309,6 +309,73 @@ describe("the revert handler", () => {
     again.answer({ entries: [], open_entries: [], subject: [] });
   });
 
+  it("applies a revert the range read seats, so the repaired window matches a fresh page", async () => {
+    // Device B holds 1..5 and missed the carrier's seq 1; device A rewinds from 3. The revert at
+    // seq 2 is a hole, and the read that repairs it seats the revert itself.
+    seed(1, 2);
+    mockApiGetTyped.mockResolvedValueOnce(page([1, 2], 2));
+    expect(await loadMessages(CHAT)).toEqual({ kind: "loaded" });
+    const fresh = { ids: [...(get(CHAT)?.turn_order ?? [])], count: get(CHAT)?.turn_count };
+
+    seed(1, 5);
+    const held = get(CHAT);
+    if (held !== undefined) {
+      held.residency = "loaded";
+    }
+    registerTurnRepair(requestTurnRange);
+    mockApiGetTyped.mockResolvedValueOnce({
+      entries: [
+        { id: "t-2#1", turn: "t-2", kind: "text", payload: { text: "missed" }, seq: 1, ts: 0 },
+        revert("t-2", 2, { from: "t-3", from_n: 3, through: "t-5" }),
+      ],
+      open_entries: [],
+      subject: [],
+    });
+    appendEntry(CHAT, revert("t-2", 2, { from: "t-3", from_n: 3, through: "t-5" }));
+    expect(get(CHAT)?.residency).toBe("partial");
+    await new Promise((r) => setTimeout(r, 0));
+
+    const s = get(CHAT);
+    expect(mockApiGetTyped.mock.calls.at(-1)?.[0]).toBe(`/api/chats/${CHAT}/turns/t-2?after=0`);
+    expect(s?.turns.get("t-2")?.entries.map((e) => e.kind)).toEqual([
+      "turn_open",
+      "text",
+      "turn_revert",
+    ]);
+    expect(s?.turn_order).toEqual(fresh.ids);
+    expect(s?.turn_count).toBe(fresh.count);
+    expect(s?.has_more).toBe(derivedHasMore(2, 2));
+    expect(s?.residency).toBe("loaded");
+  });
+
+  it("applies a revert a whole-turn range read seats for a carrier the window never held", async () => {
+    // The carrier's `turn_opened` was missed too, so an earlier entry of it named an unknown turn
+    // and the repair answers the whole carrier, revert included.
+    seed(1, 4);
+    registerTurnRepair(requestTurnRange);
+    mockApiGetTyped.mockResolvedValueOnce({
+      entries: [
+        {
+          id: "t-c",
+          turn: "t-c",
+          kind: "turn_open",
+          payload: { source: "revert", n: 3 },
+          seq: 0,
+          ts: 0,
+        },
+        revert("t-c", 1, { from: "t-3", from_n: 3, through: "t-4" }),
+      ],
+      open_entries: [],
+      subject: [],
+    });
+    requestTurnRange(CHAT, "t-c");
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(heldOrdinals()).toEqual([1, 2, 3]);
+    expect(get(CHAT)?.turn_order).toEqual(["t-1", "t-2", "t-c"]);
+    expect(get(CHAT)?.turn_count).toBe(3);
+  });
+
   it("aborts an OLDER page read in flight, so its turns above the cut are never seated", async () => {
     // Device B holds 6..7 and is scrolling up; device A rewinds from 3. Turns 3..5 are reverted and
     // B never held them, so the drop and `reverted` cannot name them.

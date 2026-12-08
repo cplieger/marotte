@@ -36,6 +36,7 @@ import {
   noteEntryInput,
   noteTurnInputs,
   settleToolResult,
+  applyRevert,
   markWindowStale,
   setTurnOpen,
   thinkingOlderThan,
@@ -1122,6 +1123,7 @@ function applyTurnRange(
   const state = held ?? { entries: [], openEntries: new Map<string, OpenEntry>() };
   let applied = 0;
   let overlap = 0;
+  const reverts: Entry[] = [];
   for (const e of entries) {
     if (e.seq < state.entries.length) {
       overlap++;
@@ -1139,6 +1141,9 @@ function applyTurnRange(
     if (e.kind === "tool_result") {
       settleToolResult(chatID, state, e);
     }
+    if (e.kind === "turn_revert") {
+      reverts.push(e);
+    }
   }
   if (state.entries.length === 0) {
     // Nothing to seat and nothing held: the turn's own `turn_open` did not arrive, so there is no
@@ -1153,6 +1158,11 @@ function applyTurnRange(
   );
   if (held === undefined) {
     insertTurnByOrdinal(session, turnID, state);
+  }
+  // After the insert: the drop keeps the carrier by reading its ordinal from `session.turns`, and a
+  // rewind the gap kept from this client is otherwise never applied, so the cut turns stay on screen.
+  for (const e of reverts) {
+    applyRevert(chatID, session, e);
   }
   settleWorkflowMessages(turnsInOrder(session.turn_order, session.turns));
   foldHeldProgress(chatID, turnID);

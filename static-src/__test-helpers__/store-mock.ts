@@ -125,6 +125,7 @@ export const storeMock = {
   clearEntrySignals: vi.fn(),
   noteBulkInput: vi.fn(),
   settleToolResult: vi.fn(),
+  applyRevert: vi.fn(),
 
   // The empty case: one claiming a refusal would paint a callout the turn never carried.
   setCodeReferences: vi.fn(),
