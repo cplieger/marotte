@@ -7,6 +7,7 @@ import { codeIndexFolderText, codeIndexLine } from "./code-index-line.js";
 import { mountCodeIndexStatus } from "./code-index-status.js";
 import { shownSettingsSignal } from "./persist.js";
 import type {
+  CodeIndexBuild,
   CodeIndexStatusPayload,
   EffectiveSettings,
   ToolCodeIndexFolder,
@@ -18,9 +19,13 @@ function status(over: Partial<CodeIndexStatusPayload>): CodeIndexStatusPayload {
   return { workspace_root: ROOT, store: { state: "none" }, ...over };
 }
 
-const building: CodeIndexStatusPayload = status({
-  build: { build_id: "b1", state: "running", phase: "parse", message: "Parsing 40 of 120 files" },
-});
+const runningBuild: CodeIndexBuild = {
+  build_id: "b1",
+  state: "running",
+  phase: "parse",
+  message: "Parsing 40 of 120 files",
+};
+const building: CodeIndexStatusPayload = status({ build: runningBuild });
 const ready: CodeIndexStatusPayload = status({
   store: { state: "ready", summary: { files: 1234, functions: 5678 } },
   build: { build_id: "b1", state: "succeeded", phase: "save", message: "Saved" },
@@ -122,7 +127,7 @@ describe("codeIndexFolderText", () => {
     ["an answered folder with no counts", folder({ outcome: "answered" }), "Ready"],
     [
       "a folder still building",
-      folder({ outcome: "building", build: building.build }),
+      folder({ outcome: "building", build: runningBuild }),
       "Building: Parsing (2 of 4)",
     ],
     [
@@ -149,7 +154,7 @@ describe("codeIndexFolderText", () => {
     ["an outcome kiro-cli added later", folder({ outcome: "throttled" }), "Index throttled"],
     [
       "a build-progress frame's folder",
-      folder({ build: building.build }),
+      folder({ build: runningBuild }),
       "Building: Parsing (2 of 4)",
     ],
   ];
