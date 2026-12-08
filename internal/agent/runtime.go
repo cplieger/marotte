@@ -656,8 +656,8 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	sseP.askSettled = h.coord.finishAskSettled
 	h.coord.readBound = newReadBound(h.chatStore.ReadBound, runs.RunReadBound, noticeRunBoundTimeout)
 	sseP.runAsk = runs
-	// Built here because coord and the ignore matcher do not exist at the literal. Workspace-global: the
-	// orchestrator and its subagents write one spec from several sessions.
+	// Built here because coord and the ignore matcher do not exist at the literal. Workspace-global: spec mode
+	// writes its documents from its own session, but a run step or another chat can write the same spec.
 	h.specs = coalesce.New(specChangedWindow, func(dir string) {
 		sseP.Broadcast(context.Background(), marotte.NewEvent(marotte.EventSpecChanged, "", marotte.SpecChangedPayload{Dir: dir}))
 	})
@@ -666,6 +666,9 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		bus: sseP, specs: h.specs,
 		signIns: h.mcpRegistry, stepRun: h.router.StepRun,
 		secrets: openSecretStore(lc.configDir),
+	}
+	if st := h.tabs; st != nil {
+		h.inbound.openTabs = func() []marotte.TabSubject { t, _ := st.List(); return t }
 	}
 	h.shellMgr = newShellManager(lc.shutdownCtx, workDir)
 	h.lines = buffer.NewLineTracker()

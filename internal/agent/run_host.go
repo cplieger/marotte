@@ -1374,7 +1374,9 @@ func (rt *Runtime) dispatchRequest(ctx context.Context, chatID marotte.ChatID, o
 		rt.inbound.handleKiroFSRequest(ctx, chatID, origin, msg),
 		rt.inbound.handleKiroClientRequest(ctx, chatID, origin, msg),
 		rt.inbound.handleKiroSearchRequest(ctx, chatID, origin, msg),
-		rt.inbound.handleKiroSecretRequest(ctx, chatID, origin, msg):
+		rt.inbound.handleKiroSecretRequest(ctx, chatID, origin, msg),
+		// A step session takes its step's agent as its mode, so a spec, quick-spec or bug-fix step pulls too.
+		rt.inbound.handleKiroWorkspaceRequest(ctx, chatID, origin, msg):
 		return
 	case strings.HasPrefix(msg.Method, methodTermPrefix):
 		rt.handleTerminalRequest(ctx, chatID, origin, msg.Method, msg)
