@@ -76,7 +76,7 @@ vi.mock("./upload.js", async (importOriginal) => ({
 }));
 vi.mock("./chat.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Chat>()),
-  attachPathsToActiveChat: vi.fn(),
+  attachPathsToChat: vi.fn(),
 }));
 vi.mock("./files-browser-drop.js", async (importOriginal) => ({
   ...(await importOriginal<typeof FilesBrowserDrop>()),

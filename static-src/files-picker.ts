@@ -18,7 +18,7 @@ import {
   FB_CHECK,
 } from "./files-shared.js";
 import { fetchDir, type FetchDirOpts } from "./files-fetch.js";
-import { attachPathsToActiveChat } from "./chat.js";
+import { attachPathsToChat, attachTarget } from "./chat.js";
 import { byId } from "./dom.js";
 import { upload } from "./actions/files.js";
 import { screenUploads, UPLOADS_DIR } from "./upload-policy.js";
@@ -72,7 +72,7 @@ export function initFilePicker(): void {
       return;
     }
     // Detached: the modal closes and nothing after reads the chat.
-    void attachPathsToActiveChat([...selected].map((name) => joinPath(currentPath, name)));
+    void attachPathsToChat([...selected].map((name) => joinPath(currentPath, name)));
     selected.clear();
     closeModal(byId<HTMLDivElement>("filepicker-modal"));
   });
@@ -94,13 +94,14 @@ function performUpload(files: FileList): void {
   if (screened.files === null) {
     return;
   }
+  const target = attachTarget();
   void upload.dispatch(
     { files: screened.files, targetDir: currentPath },
     {
       onSuccess: (paths) => {
         onUploadComplete?.();
         // Detached: the modal close is independent of the chat existing yet.
-        void attachPathsToActiveChat(paths);
+        void attachPathsToChat(paths, target);
         closeModal(modal);
       },
     },

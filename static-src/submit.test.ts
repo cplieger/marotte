@@ -56,7 +56,7 @@ vi.mock("./send-state.js", () => ({
 }));
 vi.mock("./composer-state.js", () => ({
   adoptUnownedComposer: vi.fn(),
-  restoreFailedSend: mockRestoreFailedSend,
+  giveBackComposerText: mockRestoreFailedSend,
   // Present-but-inert so real-ESM linking succeeds: the tab projection reaches
   // this module now (the close rollback), so every export has to resolve.
   retargetComposer: vi.fn(),

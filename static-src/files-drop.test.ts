@@ -4,7 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_UPLOAD_FILES, MAX_UPLOAD_TOTAL_BYTES, UPLOADS_DIR } from "./upload-policy.js";
 
 const dispatch = vi.fn();
-const attachPathsToActiveChat = vi.fn();
+const attachPathsToChat = vi.fn();
+/** Each read mints a new target, so a test can tell whether the attach used the gesture's read. */
+const targetReads: { chatID: string; generation: number }[] = [];
+function attachTarget(): { chatID: string; generation: number } {
+  const target = { chatID: `c-${String(targetReads.length + 1)}`, generation: 0 };
+  targetReads.push(target);
+  return target;
+}
 const toastError = vi.fn();
 
 vi.mock("./actions/files.js", () => ({
@@ -21,7 +28,7 @@ vi.mock("./actions/files.js", () => ({
     return Array.isArray(uploaded) ? (uploaded as string[]) : [];
   },
 }));
-vi.mock("./chat.js", () => ({ attachPathsToActiveChat }));
+vi.mock("./chat.js", () => ({ attachPathsToChat, attachTarget }));
 vi.mock("./toast.js", () => ({ error: toastError, success: vi.fn(), info: vi.fn() }));
 
 function mountComposer(): HTMLDivElement {
@@ -75,13 +82,16 @@ describe("the composer's upload target", () => {
     const opts = dispatch.mock.calls.at(-1)?.[1] as {
       onSuccess: (paths: string[]) => void;
     };
+    const gesture = targetReads.at(-1);
     opts.onSuccess([`${UPLOADS_DIR}/a.txt`, `${UPLOADS_DIR}/b.txt`]);
     // One call for the batch, or a drop onto an empty workspace creates a chat per file.
-    expect(attachPathsToActiveChat).toHaveBeenCalledTimes(1);
-    expect(attachPathsToActiveChat).toHaveBeenCalledWith([
-      `${UPLOADS_DIR}/a.txt`,
-      `${UPLOADS_DIR}/b.txt`,
-    ]);
+    expect(attachPathsToChat).toHaveBeenCalledTimes(1);
+    // The target read at the drop, not one read when the upload answered.
+    expect(attachPathsToChat).toHaveBeenCalledWith(
+      [`${UPLOADS_DIR}/a.txt`, `${UPLOADS_DIR}/b.txt`],
+      gesture,
+    );
+    expect(targetReads.at(-1)).toBe(gesture);
   });
 
   // A partially failed batch is not rolled back, so what landed is attached.
@@ -90,11 +100,13 @@ describe("the composer's upload target", () => {
     const opts = dispatch.mock.calls.at(-1)?.[1] as {
       onError: (err: { message: string; cause?: unknown }) => void;
     };
+    const gesture = targetReads.at(-1);
     opts.onError({
       message: "1 of 2 uploaded, then big.zip failed: upload too large",
       cause: { uploaded: [`${UPLOADS_DIR}/a.txt`] },
     });
-    expect(attachPathsToActiveChat).toHaveBeenCalledWith([`${UPLOADS_DIR}/a.txt`]);
+    expect(attachPathsToChat).toHaveBeenCalledWith([`${UPLOADS_DIR}/a.txt`], gesture);
+    expect(targetReads.at(-1)).toBe(gesture);
   });
 
   it("attaches nothing when the failure carries no partial batch", async () => {
@@ -102,8 +114,9 @@ describe("the composer's upload target", () => {
     const opts = dispatch.mock.calls.at(-1)?.[1] as {
       onError: (err: { message: string; cause?: unknown }) => void;
     };
+    const gesture = targetReads.at(-1);
     opts.onError({ message: "Upload failed" });
-    expect(attachPathsToActiveChat).toHaveBeenCalledWith([]);
+    expect(attachPathsToChat).toHaveBeenCalledWith([], gesture);
   });
 });
 

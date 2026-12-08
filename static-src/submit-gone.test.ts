@@ -50,7 +50,7 @@ vi.mock("./send-state.js", () => ({
 }));
 vi.mock("./composer-state.js", () => ({
   adoptUnownedComposer: vi.fn(),
-  restoreFailedSend: mockRestoreFailedSend,
+  giveBackComposerText: mockRestoreFailedSend,
   retargetComposer: vi.fn(),
   saveComposerState: vi.fn(),
   restoreComposerState: vi.fn(),
