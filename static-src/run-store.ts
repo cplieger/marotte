@@ -79,6 +79,8 @@ export interface RunNode {
   retryReason?: string;
   completionSignal?: "success" | "need_input" | "error";
   continuationAttempts?: number;
+  /** KAS's: "user" on a step a person ended through update_status with an initiator. */
+  markedDoneBy?: string;
   /** KAS's credit-unit total for the step's session, recorded when the step ends; absent when KAS
    *  recorded none. */
   credits?: number;
@@ -122,6 +124,10 @@ export interface RunState {
   pause?: { kind?: string; nodeId?: string; maxIterations?: number; iterationsRun?: number };
   stopInitiator?: string;
   stopReason?: string;
+  /** KAS's, beside `stopInitiator`: the step whose marked-done end completed the run, and the steps
+   *  still running at that end. */
+  stopNodeId?: string;
+  stopSiblingNodeIds?: string[];
   /** A pause asked for that has not landed: KAS is cancelling the in-flight turn. */
   pausePending?: { initiator?: string; reason?: string; requestedAt?: string };
   parentSessionId?: string;
@@ -225,6 +231,17 @@ export function runPausedByTransientError(state: RunState): boolean {
 
 /** The alert an attributed stop or pause reads, or undefined when KAS names no initiator. */
 export function stopSentence(state: RunState): string | undefined {
+  const step = state.stopNodeId ?? "";
+  if (state.status === "completed" && state.stopInitiator === "user" && step !== "") {
+    const others = Array.isArray(state.stopSiblingNodeIds) ? state.stopSiblingNodeIds.length : 0;
+    const head = `Completed after you marked step ${step} done`;
+    if (others === 0) {
+      return head;
+    }
+    return others === 1
+      ? `${head} while 1 other step was running`
+      : `${head} while ${String(others)} other steps were running`;
+  }
   const verb: ControlVerb =
     state.status === "completed" ? "completed" : state.status === "paused" ? "paused" : "stopped";
   return attributedSentence(verb, state.stopInitiator ?? "", state.stopReason ?? "");

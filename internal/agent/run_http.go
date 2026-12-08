@@ -854,7 +854,7 @@ func (rr *runRoutes) handleStepEnd(w http.ResponseWriter, r *http.Request, id, n
 	if !httpreply.DecodeJSON(w, r, &body) {
 		return
 	}
-	if err := rr.runs.endStep(r.Context(), id, nodePath, string(body.Status), body.Reason); err != nil {
+	if err := rr.runs.endStep(r.Context(), id, nodePath, string(body.Status), body.Reason, callerOf(r)); err != nil {
 		rr.writeStepErr(w, verbEndStep, id, nodePath, err)
 		return
 	}

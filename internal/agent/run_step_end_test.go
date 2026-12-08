@@ -86,7 +86,7 @@ func TestEndStep_TheAvailabilityTable(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.ID, func(t *testing.T) {
 			h, br := endHub(t, stepEndTree(t, &c))
-			err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "")
+			err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "", callerPage)
 			sent := countCalls(br, methodKiroWorkflowUpdate)
 			if c.Endable && (err != nil || sent != 1) {
 				t.Errorf("end = %v with %d updates sent, want one update", err, sent)
@@ -103,7 +103,7 @@ func TestEndStepSendsUpdateStatusWithNodeID(t *testing.T) {
 	for _, status := range []string{runStepCompleted, runStepFailed} {
 		t.Run(status, func(t *testing.T) {
 			h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType}))
-			if err := h.runs.endStep(t.Context(), "wf_1", targetPath, status, ""); err != nil {
+			if err := h.runs.endStep(t.Context(), "wf_1", targetPath, status, "", callerPage); err != nil {
 				t.Fatalf("end = %v, want nil", err)
 			}
 			params := br.paramsFor(methodKiroWorkflowUpdate)
@@ -126,10 +126,30 @@ func TestEndStepSendsUpdateStatusWithNodeID(t *testing.T) {
 	}
 }
 
+// KAS records an initiated end as the user's own (markedDoneBy) and update_status carries no reason to say otherwise.
+func TestEndStep_LeavesAnAPICallersEndUnattributed(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{runStepCompleted, runStepFailed} {
+		t.Run(status, func(t *testing.T) {
+			h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType}))
+			if err := h.runs.endStep(t.Context(), "wf_1", targetPath, status, "", callerAPI); err != nil {
+				t.Fatalf("end = %v, want nil", err)
+			}
+			params := br.paramsFor(methodKiroWorkflowUpdate)
+			if v, sent := params["initiator"]; sent {
+				t.Errorf("update params[initiator] = %v, want none for an API caller", v)
+			}
+			if params["nodeId"] != "target" || params["status"] != status {
+				t.Errorf("update params = %v, want the end of target as %s", params, status)
+			}
+		})
+	}
+}
+
 func TestEndStep_SendsThePersonsReasonOnAFailedEnd(t *testing.T) {
 	t.Parallel()
 	h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType}))
-	if err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepFailed, "  flaky upstream  "); err != nil {
+	if err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepFailed, "  flaky upstream  ", callerPage); err != nil {
 		t.Fatalf("end = %v, want nil", err)
 	}
 	if got := br.paramsFor(methodKiroWorkflowUpdate)["statusReason"]; got != "flaky upstream" {
@@ -176,7 +196,7 @@ func TestEndStepRefusesUnpausedStep(t *testing.T) {
 	for _, node := range []string{"running", "completed"} {
 		t.Run(node, func(t *testing.T) {
 			h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "running", Node: node, Type: stepNodeType}))
-			err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "")
+			err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "", callerPage)
 			if got := personAnswer(err); got != string(marotte.RunStepEndNotPaused) {
 				t.Errorf("end = %q, want %s", got, marotte.RunStepEndNotPaused)
 			}
@@ -190,7 +210,7 @@ func TestEndStepRefusesUnpausedStep(t *testing.T) {
 func TestEndStepRefusesAPathTheRunDoesNotHold(t *testing.T) {
 	t.Parallel()
 	h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType}))
-	err := h.runs.endStep(t.Context(), "wf_1", workflow.PathKey([]string{"root", "other"}), runStepCompleted, "")
+	err := h.runs.endStep(t.Context(), "wf_1", workflow.PathKey([]string{"root", "other"}), runStepCompleted, "", callerPage)
 	if err == nil || countCalls(br, methodKiroWorkflowUpdate) != 0 {
 		t.Errorf("end of an unknown path = %v with %d updates, want a refusal and none", err,
 			countCalls(br, methodKiroWorkflowUpdate))
@@ -200,7 +220,7 @@ func TestEndStepRefusesAPathTheRunDoesNotHold(t *testing.T) {
 func TestEndStepRefusesDuplicatePausedNodeID(t *testing.T) {
 	t.Parallel()
 	h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType, Twin: "paused"}))
-	err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "")
+	err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "", callerPage)
 	if got := personAnswer(err); got != string(marotte.RunStepEndUnnamed) {
 		t.Errorf("end = %q, want %s", got, marotte.RunStepEndUnnamed)
 	}
@@ -212,7 +232,7 @@ func TestEndStepRefusesDuplicatePausedNodeID(t *testing.T) {
 func TestEndStepRunsWhileASiblingRuns(t *testing.T) {
 	t.Parallel()
 	h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "running", Node: "paused", Type: stepNodeType, Sibling: "running"}))
-	if err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepFailed, ""); err != nil {
+	if err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepFailed, "", callerPage); err != nil {
 		t.Fatalf("end = %v, want nil", err)
 	}
 	if n := countCalls(br, methodKiroWorkflowUpdate); n != 1 {
@@ -277,7 +297,7 @@ func TestEndStep_WaitsOnTheRunsOwnSends(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType}))
 			tc.hold(t.Context(), h, h.runs.cellFor("wf_1"))
-			err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "")
+			err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "", callerPage)
 			if got := personAnswer(err); got != tc.want {
 				t.Errorf("end = %q, want %s", got, tc.want)
 			}
@@ -301,7 +321,7 @@ func TestEndStep_AResumeWaitsForTheEnd(t *testing.T) {
 		endDone, resumeDone := make(chan struct{}), make(chan struct{})
 		go func() {
 			defer close(endDone)
-			endErr = h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "")
+			endErr = h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "", callerPage)
 		}()
 		synctest.Wait()
 		go func() { defer close(resumeDone); resumeErr = h.runs.resume(t.Context(), "wf_1", callerPage) }()
@@ -345,7 +365,7 @@ func TestEndStep_AnAnswerThatCouldNotBeReadBoundsTheRun(t *testing.T) {
 			}
 			c.arm(br)
 
-			if err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, ""); err == nil {
+			if err := h.runs.endStep(t.Context(), "wf_1", targetPath, runStepCompleted, "", callerPage); err == nil {
 				t.Fatal("end = nil, want the call's failure")
 			}
 			if got := h.runs.bounded("wf_1"); got != c.bounded {

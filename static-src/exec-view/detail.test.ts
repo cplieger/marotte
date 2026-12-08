@@ -150,6 +150,8 @@ describe("the detail's hand end", () => {
     try {
       detail.render({ ...node("a"), state: "ok", endedByHand: true });
       expect(shown()).toEqual(["Ended by hand"]);
+      detail.render({ ...node("a"), state: "ok", endedByHand: true, endedByYou: true });
+      expect(shown()).toEqual(["Marked done by you"]);
       detail.render({ ...node("a"), state: "ok" });
       expect(shown()).toEqual([]);
       detail.render(undefined);

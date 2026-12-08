@@ -58,7 +58,8 @@ type WakeSteer struct {
 // EntryTurnWake is the turn_wake payload: what started an agent-initiated turn, filed once at
 // its first agentInitiated frame. It renders nothing at its position; the turn header folds it.
 // Steers is the waking message for a step message and the re-delivered rows for a rewake; Run,
-// RunName (as WakeSteer's), RunStatus, Initiator and StopReason describe a finished run; Note,
+// RunName (as WakeSteer's), RunStatus, Initiator, StopReason and StopNode (the step whose marked-done end completed
+// it) describe a finished run; Note,
 // Loop and MaxIterations qualify a step message.
 type EntryTurnWake struct {
 	Reason        WakeReason  `json:"reason"`
@@ -68,6 +69,7 @@ type EntryTurnWake struct {
 	RunStatus     RunStatus   `json:"run_status,omitempty"`
 	Initiator     string      `json:"initiator,omitempty"`
 	StopReason    string      `json:"stop_reason,omitempty"`
+	StopNode      string      `json:"stop_node,omitempty"`
 	Loop          string      `json:"loop,omitempty"`
 	Steers        []WakeSteer `json:"steers,omitempty"`
 	MaxIterations int         `json:"max_iterations,omitempty"`
@@ -323,6 +325,9 @@ func runFinishedLine(w *EntryTurnWake) wakeLabel {
 	var rest string
 	switch w.RunStatus {
 	case RunStatusCompleted:
+		if byUser && w.StopNode != "" {
+			return wakeLabel{run, " completed after you marked step " + w.StopNode + " done"}
+		}
 		if byUser {
 			return wakeLabel{run, " marked complete by you"}
 		}

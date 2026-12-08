@@ -1623,6 +1623,24 @@ describe("runToExec reads the run log's step ends", () => {
       );
     });
 
+    it("reads a step a person marked done as theirs, with or without marotte's own grade", () => {
+      for (const end of [{ outcome: "completed", ended_by_hand: true }, undefined] as const) {
+        const node = runToExec(
+          tree(step("build", "completed", { markedDoneBy: "user" })),
+          undefined,
+          NO_ASKS,
+          "",
+          new Map(end === undefined ? [] : [[build, end]]),
+        ).nodes[0];
+        expect(node?.state).toBe("ok");
+        expect(node?.endedByHand).toBe(true);
+        expect(node?.endedByYou).toBe(true);
+        expect(miniBar({ nodes: node === undefined ? [] : [node] })[0]?.tip).toBe(
+          "build, succeeded, marked done by you",
+        );
+      }
+    });
+
     it("reads a step completed on its own signal plain succeeded", () => {
       const node = graded("completed", { outcome: "completed" });
       expect(node?.state).toBe("ok");

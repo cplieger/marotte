@@ -2011,7 +2011,8 @@ export interface EntryTurnRevert {
  * EntryTurnWake is the turn_wake payload: what started an agent-initiated turn, filed once at
  * its first agentInitiated frame. It renders nothing at its position; the turn header folds it.
  * Steers is the waking message for a step message and the re-delivered rows for a rewake; Run,
- * RunName (as WakeSteer's), RunStatus, Initiator and StopReason describe a finished run; Note,
+ * RunName (as WakeSteer's), RunStatus, Initiator, StopReason and StopNode (the step whose marked-done end completed
+ * it) describe a finished run; Note,
  * Loop and MaxIterations qualify a step message.
  */
 export interface EntryTurnWake {
@@ -2022,6 +2023,7 @@ export interface EntryTurnWake {
   run_status?: RunStatus;
   initiator?: string;
   stop_reason?: string;
+  stop_node?: string;
   loop?: string;
   steers?: WakeSteer[];
   max_iterations?: number;

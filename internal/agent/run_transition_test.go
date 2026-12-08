@@ -270,7 +270,7 @@ var transitionAsks = []transitionAsk{
 			br.callResults[methodKiroWorkflowInspect] = withPausedStep(t, br.callResults[methodKiroWorkflowInspect])
 		},
 		do: func(t *testing.T, h *Runtime) string {
-			return personAnswer(h.runs.endStep(t.Context(), gateRunID, askPath, runStepCompleted, ""))
+			return personAnswer(h.runs.endStep(t.Context(), gateRunID, askPath, runStepCompleted, "", callerPage))
 		},
 		want: everyState(finishWrote, personRefusals),
 	},

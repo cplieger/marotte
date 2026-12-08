@@ -4,7 +4,7 @@
 import { el } from "@cplieger/reactive";
 import { formatElapsed } from "../strings.js";
 import { elapsed, type ExecNode } from "./model.js";
-import { ENDED_BY_HAND, STATE_WORD } from "./status.js";
+import { ENDED_BY_HAND, MARKED_DONE_BY_YOU, STATE_WORD } from "./status.js";
 import { paintLabel } from "./label.js";
 
 export interface ExecDetailView {
@@ -123,6 +123,7 @@ export function buildExecDetail(
     silence.hidden = node.silence === undefined;
     silence.textContent = node.silence ?? "";
     byHand.hidden = node.endedByHand !== true;
+    byHand.textContent = node.endedByYou === true ? MARKED_DONE_BY_YOU : ENDED_BY_HAND;
 
     // Only ONE node's transcript is on screen; a host the consumer has not released stays hidden.
     let anyShown = false;

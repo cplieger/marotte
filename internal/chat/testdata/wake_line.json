@@ -263,6 +263,21 @@
       "rest": " marked complete by you"
     },
     {
+      "name": "a run that completed after the reader marked a step done",
+      "wake": {
+        "reason": "run_finished",
+        "run": "wf_7c3a9e1f0b2d4a58",
+        "run_status": "completed",
+        "initiator": "user",
+        "stop_node": "review",
+        "run_name": "nightly-report"
+      },
+      "label": "nightly-report completed after you marked step review done",
+      "body": "",
+      "run": "wf_7c3a9e1f0b2d4a58",
+      "rest": " completed after you marked step review done"
+    },
+    {
       "name": "a run aborted by nobody named",
       "wake": {
         "reason": "run_finished",

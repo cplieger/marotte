@@ -1615,6 +1615,7 @@ const arbModel = fc.letrec<{
       run_status: arbRunStatus,
       initiator: fc.string(),
       stop_reason: fc.string(),
+      stop_node: fc.string(),
       loop: fc.string(),
       steers: fc.array(tie("WakeSteer"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       max_iterations: fc.double({ noNaN: true, noDefaultInfinity: true }),
