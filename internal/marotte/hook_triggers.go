@@ -1,6 +1,9 @@
 package marotte
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // The hook trigger vocabulary: the sixteen canonical trigger names, the spellings marotte accepts
 // for each (case-folded), and what each trigger's matcher tests.
@@ -129,6 +132,12 @@ var hookTriggerNames = map[string]string{
 	"agentspawn":    triggerSessionStart,
 	"afterfileedit": triggerPostFileSave,
 }
+
+// pluginHookEvents are the triggers an Agent Plugin's hooks.json handles, spelled as KAS mints them into a handler's id.
+var pluginHookEvents = []string{triggerSessionStart, triggerUserPromptSubmit, triggerPreToolUse, triggerPostToolUse, triggerStop}
+
+// IsPluginHookEvent reports whether event is an Agent Plugin handler's event, in KAS's exact spelling.
+func IsPluginHookEvent(event string) bool { return slices.Contains(pluginHookEvents, event) }
 
 // CanonicalHookTrigger maps a trigger name to its canonical spelling, false for a name that is no
 // trigger. Callers pass a trigger KAS listed (_kiro/hooks/list sends a loaded hook's canonical name)

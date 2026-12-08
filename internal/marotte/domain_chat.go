@@ -112,9 +112,11 @@ type ToolCall struct {
 	// DelegateStop is a sub-agent invocation's raw stop when its delegate did not end its turn
 	// cleanly; DelegateStatus has already graded Status from it. A plain string: KAS's set is open.
 	DelegateStop string `json:"delegate_stop,omitempty"`
-	// HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty when
-	// the hook list did not name it.
+	// HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty only when
+	// neither the hook list nor an Agent Plugin handler id names it.
 	HookTrigger string `json:"hook_trigger,omitempty"`
+	// HookPlugin names the Agent Plugin whose hooks.json handler a hook card ran, empty for any other hook.
+	HookPlugin string `json:"hook_plugin,omitempty"`
 	// Checkpoint is KAS's snapshot mapping (_meta.kiro.checkpoint) for a call that
 	// wrote a file. Pointers sit ahead of the slices for govet fieldalignment.
 	Checkpoint *ToolCheckpoint `json:"checkpoint,omitempty"`
@@ -129,6 +131,8 @@ type ToolCall struct {
 	Denial *ToolDenial `json:"denial,omitempty"`
 	// Offload is set once KAS offloaded the full output to a file; one-way.
 	Offload *ToolOffload `json:"offload,omitempty"`
+	// CodeIndex is a code_index_explore call's per-folder index state, the newest frame's.
+	CodeIndex *ToolCodeIndex `json:"code_index,omitempty"`
 	// Interaction is how the call's approval or question was answered; one-way.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is set once kiro-cli moved the call into a background job; one-way.

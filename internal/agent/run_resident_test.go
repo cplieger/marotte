@@ -1066,7 +1066,9 @@ func TestRunRequestVerbs_AnUnansweredLoadAnswersRunHostSlow(t *testing.T) {
 		{
 			name:  "a repeat's finish",
 			reply: inspectAtCap,
-			call:  func(ctx context.Context, h *Runtime) error { return h.runs.finishRepeat(ctx, "wf_1", "loop") },
+			call: func(ctx context.Context, h *Runtime) error {
+				return h.runs.finishRepeat(ctx, "wf_1", "loop", callerPage)
+			},
 		},
 		{
 			name: "a paused step's end",
@@ -1074,7 +1076,7 @@ func TestRunRequestVerbs_AnUnansweredLoadAnswersRunHostSlow(t *testing.T) {
 				return stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType})
 			},
 			call: func(ctx context.Context, h *Runtime) error {
-				return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted, "")
+				return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted, "", callerPage)
 			},
 		},
 		{
@@ -1121,9 +1123,11 @@ func personRunVerbs() map[string]func(ctx context.Context, h *Runtime) error {
 		"a repeat's extension": func(ctx context.Context, h *Runtime) error {
 			return h.runs.extendRepeat(ctx, "wf_1", "loop", 1, callerPage)
 		},
-		"a repeat's finish": func(ctx context.Context, h *Runtime) error { return h.runs.finishRepeat(ctx, "wf_1", "loop") },
+		"a repeat's finish": func(ctx context.Context, h *Runtime) error {
+			return h.runs.finishRepeat(ctx, "wf_1", "loop", callerPage)
+		},
 		"a paused step's end": func(ctx context.Context, h *Runtime) error {
-			return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted, "")
+			return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted, "", callerPage)
 		},
 		"a pause": func(ctx context.Context, h *Runtime) error { return h.runs.pause(ctx, "wf_1", callerPage) },
 	}
@@ -1187,7 +1191,9 @@ func TestRunRequestVerbs_QueuedBehindAParkedVerbAnswerWithinTheirOwnBudget(t *te
 		{
 			name:  "a repeat's finish",
 			reply: inspectAtCap,
-			call:  func(ctx context.Context, h *Runtime) error { return h.runs.finishRepeat(ctx, "wf_1", "loop") },
+			call: func(ctx context.Context, h *Runtime) error {
+				return h.runs.finishRepeat(ctx, "wf_1", "loop", callerPage)
+			},
 		},
 		{
 			name: "a paused step's end",
@@ -1195,7 +1201,7 @@ func TestRunRequestVerbs_QueuedBehindAParkedVerbAnswerWithinTheirOwnBudget(t *te
 				return stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType})
 			},
 			call: func(ctx context.Context, h *Runtime) error {
-				return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted, "")
+				return h.runs.endStep(ctx, "wf_1", targetPath, runStepCompleted, "", callerPage)
 			},
 		},
 	}

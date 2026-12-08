@@ -108,7 +108,7 @@ func TestRun_failureNamesBothPins(t *testing.T) {
 		t.Fatalf("run() = %d, want exit 1 for a violated floor", code)
 	}
 	out := stderr.String()
-	for _, want := range []string{"go.mod", "CPLIEGER_WEB_TERMINAL_ENGINE_VERSION", "static-src/package.json"} {
+	for _, want := range []string{"go.mod", "static-src/package.json", "@cplieger/web-terminal-engine"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stderr = %q, want it to name the %q pin", out, want)
 		}

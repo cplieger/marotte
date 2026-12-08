@@ -1506,6 +1506,9 @@ func unionToolResult(out, proj *marotte.Entry, watched, ran bool) {
 	if r.Offload == nil {
 		r.Offload = p.Offload
 	}
+	if r.CodeIndex == nil {
+		r.CodeIndex = p.CodeIndex
+	}
 	if r.Interaction == nil {
 		r.Interaction = p.Interaction
 	}

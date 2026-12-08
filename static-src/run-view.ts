@@ -178,8 +178,11 @@ export function showRun(workflowID: string): void {
     rerenderDocks();
   });
   publishScope();
-  // The tab's dot held only the run's header while the tab was hidden.
-  widenRun(workflowID);
+  // The tab's dot held only the run's header while the tab was hidden. A run entering the scope is
+  // widened once its ask answers, so the read coalesces with `publishScope`'s re-read.
+  afterScopeAnswer(workflowID, () => {
+    widenRun(workflowID);
+  });
   mountBottomBar();
   // Before any read resolves: until this run's page publishes a step, Send and the step dock address
   // nothing rather than the run shown before.

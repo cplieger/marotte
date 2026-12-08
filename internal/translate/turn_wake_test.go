@@ -262,6 +262,10 @@ func TestTurnWake_ARunFinishedWakeNamesTheRunAndHowItEnded(t *testing.T) {
 			Reason: marotte.WakeReasonRunFinished, Run: "wf_2e4f6a8c0b1d3f57", RunName: "nightly-report-held",
 			RunStatus: marotte.RunStatusAborted, Initiator: "user", StopReason: "tab closed",
 		}},
+		{"run_complete_step_marked_done", marotte.EntryTurnWake{
+			Reason: marotte.WakeReasonRunFinished, Run: "wf_9d1b3f5a7c2e4b68", RunName: "nightly-report-review",
+			RunStatus: marotte.RunStatusCompleted, Initiator: "user", StopNode: "review",
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.frame, func(t *testing.T) {
@@ -271,7 +275,7 @@ func TestTurnWake_ARunFinishedWakeNamesTheRunAndHowItEnded(t *testing.T) {
 
 			if w := h.onlyWake(); w.Reason != c.want.Reason || w.Run != c.want.Run || w.RunName != c.want.RunName ||
 				w.RunStatus != c.want.RunStatus || w.Initiator != c.want.Initiator || w.StopReason != c.want.StopReason ||
-				len(w.Steers) != 0 {
+				w.StopNode != c.want.StopNode || len(w.Steers) != 0 {
 				t.Errorf("turn_wake = %+v, want %+v", w, c.want)
 			}
 		})

@@ -1947,7 +1947,7 @@
           "maxBytes": 44
         },
         "GET /api/runs/{run}?view=glance": {
-          "count": 2,
+          "count": 1,
           "maxBytes": 61788
         },
         "POST /api/events/alive": {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,32 +19,6 @@ func serveMemoryRoute(h *Runtime, req *http.Request) *httptest.ResponseRecorder 
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	return rec
-}
-
-// comingSoon is the refusal kiro-cli 3.2.1 sends for all three verbs outside the import experiment, as captured live.
-func comingSoon() *marotte.RPCError {
-	return &marotte.RPCError{
-		Code: -32000, Message: "Memory import and export are coming soon.",
-		Data: json.RawMessage(`{"errorType":"MemoryImportComingSoonError"}`),
-	}
-}
-
-func TestMemoryImportPrompt_ComingSoonIs409(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	br.setCallRPCErr(methodKiroMemoryGetImportPrompt, comingSoon())
-
-	rec := serveMemoryRoute(h, httptest.NewRequest(http.MethodGet, "/api/memory/import-prompt", nil))
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("GET /api/memory/import-prompt = %d, want 409 (%s)", rec.Code, rec.Body.String())
-	}
-	var body struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code != "coming_soon" {
-		t.Errorf("body = %s, want code coming_soon", rec.Body.String())
-	}
 }
 
 func TestMemoryImportPrompt_AnswersThePromptWithoutASession(t *testing.T) {
@@ -68,7 +43,7 @@ func TestMemoryImportPrompt_AnswersThePromptWithoutASession(t *testing.T) {
 		t.Fatal("getImportPrompt never reached the engine")
 	}
 	if _, has := params["sessionId"]; has {
-		t.Error("getImportPrompt carries a sessionId; the gate must read the connection's feature config")
+		t.Error("getImportPrompt carries a sessionId; the Import dialog's read is sessionless")
 	}
 }
 
@@ -160,6 +135,110 @@ func TestMemoryImport_UnreadableReportStillRefetches(t *testing.T) {
 	awaitEventCount(t, h, marotte.EventMemoriesChanged, before+1)
 	if got := len(eventsOfType(h, marotte.EventMemoriesChanged)); got != before+1 {
 		t.Errorf("memories_changed events = %d, want exactly %d", got, before+1)
+	}
+}
+
+func TestMemoryImportPreview_SendsTheBodyAndAnswersThePlanWithoutWriting(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	// kiro-cli 3.9.0's previewImport: import's shape, with added records that carry no id.
+	br.setCallResult(methodKiroMemoryPreviewImport, json.RawMessage(`{"totalLines":4,`+
+		`"added":[{"line":1,"memoryType":"SEMANTIC","scope":"repo:github/o/r","title":"tab\u0007s"}],`+
+		`"duplicates":[{"line":2,"title":"build","scope":"Global","duplicateOfId":"m0","duplicateOfTitle":"build"}],`+
+		`"skipped":[{"line":3,"reason":"secret_blocked","detail":"looks like a key"}],`+
+		`"failed":[{"line":4,"reason":"parse_error","detail":"line is not valid JSON"}]}`))
+	before := len(eventsOfType(h, marotte.EventMemoriesChanged))
+	content := "{\"title\":\"tabs\"}\n{not json}\n"
+
+	req := httptest.NewRequest(http.MethodPost, "/api/memory/import-preview", strings.NewReader(content))
+	req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+	rec := serveMemoryRoute(h, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/memory/import-preview = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	params := br.paramsFor(methodKiroMemoryPreviewImport)
+	if params["content"] != content {
+		t.Errorf("content = %q, want the request body byte for byte", params["content"])
+	}
+	if _, has := params["sessionId"]; has {
+		t.Error("previewImport carries a sessionId; it must plan against the store import writes to")
+	}
+	if br.paramsFor(methodKiroMemoryImport) != nil {
+		t.Error("a preview sent an import")
+	}
+	var got memoryImportPlan
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	wantAdded := []memoryImportPlanItem{{Line: 1, Title: "tab s", MemoryType: "SEMANTIC", Scope: "repo:github/o/r"}}
+	if !slices.Equal(got.Added, wantAdded) {
+		t.Errorf("added = %+v, want %+v (the control character replaced)", got.Added, wantAdded)
+	}
+	wantDup := []memoryImportPlanItem{{Line: 2, Title: "build", Scope: "Global"}}
+	if !slices.Equal(got.Duplicates, wantDup) {
+		t.Errorf("duplicates = %+v, want %+v", got.Duplicates, wantDup)
+	}
+	if len(got.Skipped) != 1 || got.Skipped[0] != (memoryImportLine{Line: 3, Reason: "secret_blocked", Detail: "looks like a key"}) {
+		t.Errorf("skipped = %+v, want line 3 secret_blocked", got.Skipped)
+	}
+	if len(got.Failed) != 1 || got.Failed[0] != (memoryImportLine{Line: 4, Reason: "parse_error", Detail: "line is not valid JSON"}) {
+		t.Errorf("failed = %+v, want line 4 parse_error", got.Failed)
+	}
+	if n := len(eventsOfType(h, marotte.EventMemoriesChanged)); n != before {
+		t.Errorf("memories_changed events = %d, want %d: a preview writes nothing", n, before)
+	}
+}
+
+func TestMemoryImportPreview_RefusesAnOversizeBodyBeforeTheWire(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+
+	req := httptest.NewRequest(http.MethodPost, "/api/memory/import-preview", strings.NewReader(strings.Repeat("x", 11<<20)))
+	rec := serveMemoryRoute(h, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("POST of 11 MiB = %d, want 413 (%s)", rec.Code, rec.Body.String())
+	}
+	if br.paramsFor(methodKiroMemoryPreviewImport) != nil {
+		t.Error("an oversize preview reached the engine")
+	}
+}
+
+func TestMemoryImportPreview_KASContentRefusalIs400WithItsText(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.setCallRPCErr(methodKiroMemoryPreviewImport, &marotte.RPCError{
+		Code: -32603, Message: "Internal error", Data: json.RawMessage(`{"details":"import has more than 5000 lines."}`),
+	})
+
+	rec := serveMemoryRoute(h, httptest.NewRequest(http.MethodPost, "/api/memory/import-preview", strings.NewReader("{}\n")))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "import has more than 5000 lines.") {
+		t.Errorf("POST = %d %s, want 400 with KAS's text", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMemoryImportPreview_UnreadablePlanIs502(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.setCallResult(methodKiroMemoryPreviewImport, json.RawMessage(`{"added":3}`))
+
+	rec := serveMemoryRoute(h, httptest.NewRequest(http.MethodPost, "/api/memory/import-preview", strings.NewReader("{}\n")))
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("POST = %d %s, want 502 for an unreadable plan", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMemoryImportPreview_RefusesGet(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+
+	rec := serveMemoryRoute(h, httptest.NewRequest(http.MethodGet, "/api/memory/import-preview", nil))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
+		t.Errorf("GET = %d Allow %q, want 405 Allow POST", rec.Code, rec.Header().Get("Allow"))
 	}
 }
 

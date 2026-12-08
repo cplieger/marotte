@@ -204,9 +204,10 @@ func TestBuiltinToolName(t *testing.T) {
 	}{
 		"KAS's toolId wins":                 {"disclose_context", "Load skill: x", marotte.ToolKindOther, "disclose_context"},
 		"an undistinguished toolId":         {"create_diagram", "Create Diagram", marotte.ToolKindOther, ""},
+		"the code index tool's toolId":      {"code_index_explore", "Kiro Code Analysis", marotte.ToolKindOther, "code_index_explore"},
 		"a known display title":             {"", "Update Workflow", marotte.ToolKindOther, "update_workflow"},
 		"the Memory tool's title":           {"", "Memory", marotte.ToolKindOther, "memory"},
-		"the code review tool's title":      {"", "Code Review", marotte.ToolKindOther, "code_review"},
+		"the code review tool's title":      {"", "Kiro reviewer", marotte.ToolKindOther, "code_review"},
 		"a shell call described as Memory":  {"", "Memory", marotte.ToolKindExecute, ""},
 		"a shell call described as a title": {"", "Run Workflow", marotte.ToolKindExecute, ""},
 		"an unknown title names nothing":    {"", "Kiro Powers", marotte.ToolKindOther, ""},

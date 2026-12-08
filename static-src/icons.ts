@@ -483,6 +483,12 @@ export const ICON_SUBAGENT_INTROSPECT = svg(
  *  docs page's Memories tab draws too, so the two are one drawing. */
 export const ICON_TOOL_MEMORY = svg("ui", '<use href="#ic-memory"/>');
 
+/** Lucide "code-xml": Kiro Code Analysis's search, apart from the magnifier a text search draws. */
+const ICON_TOOL_CODE_INDEX = svg(
+  "ui",
+  '<path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/>',
+);
+
 /** The docs page's Powers tab glyph, duplicated as static markup there (pinned by `menu-icons.test.ts`). */
 const ICON_TAB_POWER = svg(
   "ui",
@@ -519,6 +525,7 @@ const ICON_BY_TOOL_NAME: ReadonlyMap<string, string> = new Map([
   ["web_search", ICON_TOOL_FETCH],
   ["disclose_context", ICON_TOOL_READ],
   ["memory", ICON_TOOL_MEMORY],
+  ["code_index_explore", ICON_TOOL_CODE_INDEX],
 ]);
 
 /** What a load draws per thing it loaded: an MCP tool its plug, a built-in tool the wrench, a document the glyph of

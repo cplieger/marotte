@@ -131,11 +131,11 @@ const (
 	methodKiroGatewayRemoveKey = "_kiro/gateway/removeKey"
 )
 
-// KAS memory import and export, session-less too. All three answer -32000 MemoryImportComingSoonError until
-// kiro-cli's memory-import experiment reaches the account.
+// KAS memory import and export, session-less too.
 const (
 	methodKiroMemoryGetImportPrompt = "_kiro/memory/getImportPrompt" // {} → {prompt}
 	methodKiroMemoryImport          = "_kiro/memory/import"          // {content: JSONL} → {totalLines, added[], duplicates[], skipped[], failed[]}
+	methodKiroMemoryPreviewImport   = "_kiro/memory/previewImport"   // import's params and answer; applies nothing, added[] has no id
 	methodKiroMemoryExport          = "_kiro/memory/export"          // {} → {format: "jsonl", content: JSONL, recordCount}
 )
 

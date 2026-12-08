@@ -3,7 +3,7 @@ import fc from "fast-check";
 import { setWorkspaceRoot, _resetForTest as resetWorkspace } from "./workspace.js";
 import { makeToolCall } from "./__test-helpers__/model.js";
 import type { EntryToolCall, ToolCall } from "./types.js";
-import type { LoadedResource, LoadedType } from "./wire/types.gen.js";
+import type { LoadedResource, LoadedType, ToolCodeIndex } from "./wire/types.gen.js";
 
 // The root is module state, and every case but one asserts the pass-through form.
 // Here rather than at the end of that case, which a failed assertion would skip.
@@ -60,6 +60,7 @@ const {
   expandToolDetails,
   refreshToolDisclosure,
   insertDiffPreview,
+  syncCodeIndex,
   syncInteractionFact,
   syncOffloadLink,
 } = await import("./tool-card.js");
@@ -598,7 +599,7 @@ describe("a code_review call", () => {
   const call = (toolName: string): ToolCall =>
     ({
       id: "t-cr",
-      title: "Code Review",
+      title: "Kiro reviewer",
       kind: "other",
       status: "pending",
       tool_name: toolName,
@@ -2523,5 +2524,90 @@ describe("a background job's card", () => {
       toolCardOptsFor({ ...makeToolCall({ id: "j", status: "completed" }), job: { id: "7" } }, true)
         .status,
     ).toBe("in_progress");
+  });
+});
+
+describe("a Kiro Code Analysis card", () => {
+  const searched: ToolCodeIndex = {
+    outcome: "answered",
+    folders: [
+      {
+        workspace_root: "/workspace/app",
+        outcome: "answered",
+        store: { state: "ready", summary: { files: 1234, functions: 5678 } },
+      },
+      {
+        workspace_root: "/data/lib",
+        outcome: "building",
+        build: { build_id: "b2", state: "running", phase: "parse" },
+      },
+      { workspace_root: "/data/docs", outcome: "unavailable" },
+    ],
+  };
+  const call = (over: Partial<ToolCall> = {}): ToolCall => ({
+    ...makeToolCall({ id: "ci", title: "Kiro Code Analysis", kind: "other", status: "completed" }),
+    tool_name: "code_index_explore",
+    ...over,
+  });
+  const lines = (card: HTMLElement): string[] =>
+    [...card.querySelectorAll(".tool-summary > .tool-code-index > li")].map((li) => li.textContent);
+
+  it("draws its own glyph rather than the wrench", () => {
+    const wrench = buildToolCard(toolCardOptsFor(call({ tool_name: "" }), false));
+    const card = buildToolCard(toolCardOptsFor(call(), false));
+    const glyph = card.querySelector(".tool-icon")?.innerHTML;
+    expect(glyph).toBeTruthy();
+    expect(glyph).not.toBe(wrench.querySelector(".tool-icon")?.innerHTML);
+  });
+
+  it("lists each folder it searched by name with that folder's index state", () => {
+    const card = buildToolCard(toolCardOptsFor(call({ code_index: searched }), false));
+    expect(lines(card)).toEqual([
+      "app: Ready: 1,234 files, 5,678 functions",
+      "lib: Building: Parsing (2 of 4)",
+      "docs: Index unavailable",
+    ]);
+    const first = card.querySelector<HTMLElement>(".tool-code-index > li");
+    expect(first?.title).toBe("/workspace/app");
+  });
+
+  it("rewrites the list in place from a later frame, and keeps it when a frame carries none", () => {
+    const card = buildToolCard(toolCardOptsFor(call(), true));
+    expect(card.querySelector(".tool-code-index")).toBeNull();
+    syncCodeIndex(
+      card,
+      {
+        folders: [{ workspace_root: "/workspace/app", build: { build_id: "b1", state: "queued" } }],
+      },
+      "in_progress",
+    );
+    syncCodeIndex(card, searched, "completed");
+    syncCodeIndex(card, undefined, "completed");
+    expect(card.querySelectorAll(".tool-code-index")).toHaveLength(1);
+    expect(lines(card)).toHaveLength(3);
+  });
+
+  it("removes the list when a frame carries an empty one", () => {
+    const card = buildToolCard(toolCardOptsFor(call({ code_index: searched }), false));
+    syncCodeIndex(card, { outcome: "answered" }, "completed");
+    expect(card.querySelector(".tool-code-index")).toBeNull();
+  });
+
+  it("names a folder that never reached an outcome alone once the call ends", () => {
+    const progress = {
+      folders: [
+        {
+          workspace_root: "/workspace/app",
+          build: { build_id: "b1", state: "running", phase: "parse" },
+        },
+      ],
+    };
+    const card = buildToolCard(
+      toolCardOptsFor(call({ status: "in_progress", code_index: progress }), true),
+    );
+    expect(lines(card)).toEqual(["app: Building: Parsing (2 of 4)"]);
+    syncCodeIndex(card, progress, "aborted");
+    expect(lines(card)).toEqual(["app"]);
+    expect(card.querySelector<HTMLElement>(".tool-code-index > li")?.title).toBe("/workspace/app");
   });
 });

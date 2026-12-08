@@ -307,7 +307,7 @@ func TestRuns_ARunCompleteFramePausingTheRunClearsTheWatch(t *testing.T) {
 func TestEndStep_APersonsEndIsNoTripwireEvidence(t *testing.T) {
 	t.Parallel()
 	h, _ := endHub(t, laneInspect(t, marotte.RunStatusRunning, "paused", "success", "running"))
-	if err := h.runs.endStep(t.Context(), "wf_1", gatePath, runStepCompleted, ""); err != nil {
+	if err := h.runs.endStep(t.Context(), "wf_1", gatePath, runStepCompleted, "", callerPage); err != nil {
 		t.Fatalf("Setup: endStep = %v", err)
 	}
 	h.runs.RunNodeComplete(t.Context(), "wf_1", gateSegments, "completed", "")

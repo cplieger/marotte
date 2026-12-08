@@ -60,6 +60,8 @@ type acpKiroBlock struct {
 	// OutputTransformation rides the terminal tool_call_update, live and replayed, when KAS
 	// offloaded an output of 30,000+ characters to a file.
 	OutputTransformation *acpOutputTransformation `json:"outputTransformation,omitempty"`
+	// CodeIndex rides code_index_explore's frames, live (its build progress too) and replayed.
+	CodeIndex *acpCodeIndexMeta `json:"codeIndex,omitempty"`
 	// TrustClassifier is KAS's safety check handing a pending call to a person (decision "prompt").
 	TrustClassifier *acpTrustClassifier `json:"trustClassifier,omitempty"`
 	// Job marks a tool call KAS moved into a background job, with End once the job ended.
@@ -264,6 +266,29 @@ type acpOutputTransformation struct {
 	Kind        string `json:"kind"`
 	AbsFilePath string `json:"absFilePath"`
 	TotalChars  int    `json:"totalChars"`
+}
+
+// acpCodeIndexMeta is _meta.kiro.codeIndex (KAS's extractCodeIndexMeta). store and build are
+// the shapes _kiro/codeIntelligence/indexStatus sends.
+type acpCodeIndexMeta struct {
+	Outcome string               `json:"outcome"`
+	Folders []acpCodeIndexFolder `json:"folders"`
+}
+
+type acpCodeIndexFolder struct {
+	Store *struct {
+		Summary *marotte.CodeIndexSummary `json:"summary"`
+		State   string                    `json:"state"`
+	} `json:"store"`
+	Build         *acpCodeIndexBuild `json:"build"`
+	WorkspaceRoot string             `json:"workspaceRoot"`
+	Outcome       string             `json:"outcome"`
+}
+
+// acpCodeIndexBuild keeps only what the tool card draws: a build's state and phase.
+type acpCodeIndexBuild struct {
+	State string `json:"state"`
+	Phase string `json:"phase"`
 }
 
 // acpPolicyDenial is _meta.kiro.policyDenial on a tool call Cedar refused. MatchedRule
