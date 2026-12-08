@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,7 +63,7 @@ type powersSurface struct {
 	wake chan struct{}
 }
 
-// issues are decoded leniently and only counted.
+// Issues are decoded one by one, so a malformed entry drops alone (issuesFrom).
 type kasPower struct {
 	Meta struct {
 		Kiro struct {
@@ -85,21 +86,28 @@ type kasPower struct {
 
 // powerRow is one GET /api/powers row: a catalogue entry, an installed Power, or both.
 type powerRow struct {
-	Name          string   `json:"name"`
-	DisplayName   string   `json:"display_name,omitempty"`
-	Description   string   `json:"description,omitempty"`
-	Author        string   `json:"author,omitempty"`
-	Category      string   `json:"category,omitempty"`
-	PublisherTier string   `json:"publisher_tier,omitempty"`
-	AuthType      string   `json:"auth_type,omitempty"`
-	Origin        string   `json:"origin,omitempty"`
-	MCPServers    []string `json:"mcp_servers,omitempty"`
-	Skills        []string `json:"skills,omitempty"`
-	Issues        int      `json:"issues,omitempty"`
-	Installed     bool     `json:"installed"`
-	InCatalog     bool     `json:"in_catalog"`
-	AgentPlugin   bool     `json:"agent_plugin,omitempty"`
-	Steering      bool     `json:"steering,omitempty"`
+	Name          string       `json:"name"`
+	DisplayName   string       `json:"display_name,omitempty"`
+	Description   string       `json:"description,omitempty"`
+	Author        string       `json:"author,omitempty"`
+	Category      string       `json:"category,omitempty"`
+	PublisherTier string       `json:"publisher_tier,omitempty"`
+	AuthType      string       `json:"auth_type,omitempty"`
+	Origin        string       `json:"origin,omitempty"`
+	MCPServers    []string     `json:"mcp_servers,omitempty"`
+	Skills        []string     `json:"skills,omitempty"`
+	Issues        []powerIssue `json:"issues,omitempty"`
+	Installed     bool         `json:"installed"`
+	InCatalog     bool         `json:"in_catalog"`
+	AgentPlugin   bool         `json:"agent_plugin,omitempty"`
+	Steering      bool         `json:"steering,omitempty"`
+}
+
+// powerIssue is one installed Power's issues[] entry. Its `source`, a home-tree path, is never decoded or forwarded.
+type powerIssue struct {
+	Component string `json:"component,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Message   string `json:"message"`
 }
 
 const (
@@ -109,13 +117,25 @@ const (
 	powersPartial = "partial"
 )
 
-// maxPowerLoadErrors bounds one list: KAS reports one entry per failed Power directory.
-const maxPowerLoadErrors = 32
+const (
+	// maxPowerLoadErrors bounds one list: KAS reports one entry per failed Power directory.
+	maxPowerLoadErrors = 32
+	// maxPowerReasons and maxPowerIssues bound one Power's lines in the panel.
+	maxPowerReasons = 8
+	maxPowerIssues  = 16
+)
 
-// powerLoadError is one `_kiro/powers/list` errors[] entry. Its `source`, a home-tree path, is never decoded or forwarded.
+// kasLoadError is one `_kiro/powers/list` errors[] entry. Its `source`, a home-tree path, is never decoded or forwarded.
+type kasLoadError struct {
+	Name    string   `json:"name"`
+	Message string   `json:"message"`
+	Reasons []string `json:"reasons"`
+}
+
+// powerLoadError is a Power KAS could not load, with one line per reason.
 type powerLoadError struct {
-	Name    string `json:"name"`
-	Message string `json:"message"`
+	Name    string   `json:"name"`
+	Reasons []string `json:"reasons"`
 }
 
 type powersListResponse struct {
@@ -194,8 +214,8 @@ func (ps *powersSurface) installed(ctx context.Context) ([]kasPower, []powerLoad
 		return nil, nil, err
 	}
 	var res struct {
-		Powers []kasPower       `json:"powers"`
-		Errors []powerLoadError `json:"errors"`
+		Powers []kasPower     `json:"powers"`
+		Errors []kasLoadError `json:"errors"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &res); err != nil {
@@ -205,17 +225,52 @@ func (ps *powersSurface) installed(ctx context.Context) ([]kasPower, []powerLoad
 	return res.Powers, loadErrorsFrom(res.Errors), nil
 }
 
-func loadErrorsFrom(in []powerLoadError) []powerLoadError {
+func loadErrorsFrom(in []kasLoadError) []powerLoadError {
 	var out []powerLoadError
 	for _, e := range in {
 		if len(out) == maxPowerLoadErrors {
 			break
 		}
-		name, msg := powerText(e.Name), powerText(e.Message)
-		if name == "" && msg == "" {
+		name, reasons := powerText(e.Name), reasonLines(e)
+		if name == "" && len(reasons) == 0 {
 			continue
 		}
-		out = append(out, powerLoadError{Name: name, Message: msg})
+		out = append(out, powerLoadError{Name: name, Reasons: reasons})
+	}
+	return out
+}
+
+// reasonLines prefers KAS's reasons[]; a legacy Power's entry has only the newline-joined message.
+func reasonLines(e kasLoadError) []string {
+	src := e.Reasons
+	if len(src) == 0 {
+		src = strings.FieldsFunc(e.Message, func(r rune) bool { return r == '\n' || r == '\r' })
+	}
+	var out []string
+	for _, r := range src {
+		if len(out) == maxPowerReasons {
+			break
+		}
+		if r = strings.TrimSpace(powerText(r)); r != "" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func issuesFrom(in []json.RawMessage) []powerIssue {
+	var out []powerIssue
+	for _, raw := range in {
+		if len(out) == maxPowerIssues {
+			break
+		}
+		var i powerIssue
+		if json.Unmarshal(raw, &i) != nil {
+			continue
+		}
+		if msg := strings.TrimSpace(powerText(i.Message)); msg != "" {
+			out = append(out, powerIssue{Component: powerText(i.Component), Name: powerText(i.Name), Message: msg})
+		}
 	}
 	return out
 }
@@ -231,7 +286,7 @@ func withUnconfigured(errs []powerLoadError, names []string) []powerLoadError {
 		if slices.ContainsFunc(errs, func(e powerLoadError) bool { return e.Name == name }) {
 			continue
 		}
-		errs = append(errs, powerLoadError{Name: name, Message: powerUnconfiguredText})
+		errs = append(errs, powerLoadError{Name: name, Reasons: []string{powerUnconfiguredText}})
 	}
 	return errs
 }
@@ -280,7 +335,7 @@ func applyInstalled(row *powerRow, k *kasPower) {
 	row.Origin = powerText(k.Meta.Kiro.Resource.Source.Origin)
 	row.MCPServers = powerTexts(k.MCPServerNames)
 	row.Skills = powerTexts(k.SkillNames)
-	row.Issues = len(k.Issues)
+	row.Issues = issuesFrom(k.Issues)
 	row.AgentPlugin = k.IsAgentPlugin
 	row.Steering = k.HasSteeringFiles
 }

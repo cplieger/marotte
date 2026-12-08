@@ -167,7 +167,8 @@ func powersChangedCount(t *testing.T, h *Runtime) int {
 
 const kasPowersListReply = `{"powers":[
  {"name":"postman","mcpServerNames":["postman"],"hasSteeringFiles":true,"isAgentPlugin":false,
-  "issues":[{"code":"x"}],"_meta":{"kiro":{"resource":{"resourceType":"power","source":{"origin":"user"}}}}},
+  "issues":[{"component":"mcp","name":"srv","source":"/home/secret/mcp.json","message":"could not\nstart"},"not-an-object",
+   {"component":"steering","message":"bad doc"},{"component":"mcp","name":"quiet"}],"_meta":{"kiro":{"resource":{"resourceType":"power","source":{"origin":"user"}}}}},
  {"name":"local-only","displayName":"Local\u202eOnly","hasSteeringFiles":false,"isAgentPlugin":true},
  {"name":"../bad"}
 ],"errors":[]}`
@@ -202,8 +203,15 @@ func TestHandlePowersList_MergesTheCatalogueWithWhatKASReports(t *testing.T) {
 	}
 	pm, figma, local := body.Powers[0], body.Powers[1], body.Powers[2]
 	if !pm.Installed || !pm.InCatalog || pm.Origin != "user" || !slices.Equal(pm.MCPServers, []string{"postman"}) ||
-		pm.Issues != 1 || !pm.Steering || pm.PublisherTier != "Official" {
+		!pm.Steering || pm.PublisherTier != "Official" {
 		t.Errorf("postman row = %+v", pm)
+	}
+	wantIssues := []powerIssue{{Component: "mcp", Name: "srv", Message: "could not start"}, {Component: "steering", Message: "bad doc"}}
+	if !slices.Equal(pm.Issues, wantIssues) {
+		t.Errorf("postman issues = %+v, want %+v: each object's text on one line, a non-object or textless issue dropped", pm.Issues, wantIssues)
+	}
+	if strings.Contains(rec.Body.String(), "/home/secret") {
+		t.Errorf("response carries an issue's source path: %s", rec.Body.String())
 	}
 	if figma.Installed {
 		t.Errorf("figma reads installed; KAS did not report it")
@@ -303,8 +311,8 @@ func TestHandlePowersList_AFailedPowerMakesTheInstalledHalfPartialAndCarriesKASR
 	if len(body.LoadErrors) != maxPowerLoadErrors {
 		t.Fatalf("load_errors = %d entries, want the first %d that name something", len(body.LoadErrors), maxPowerLoadErrors)
 	}
-	if got := body.LoadErrors[0]; got.Name != "bad-0" || got.Message != "the power could not be read" {
-		t.Errorf("first load error = %+v, want bad-0 with its reason on one line", got)
+	if got := body.LoadErrors[0]; got.Name != "bad-0" || !slices.Equal(got.Reasons, []string{"the power could not", "be read"}) {
+		t.Errorf("first load error = %+v, want bad-0 with its message's lines as its reasons", got)
 	}
 	if strings.Contains(rec.Body.String(), "/secret/path") {
 		t.Errorf("response carries KAS's source path: %s", rec.Body.String())
@@ -755,10 +763,69 @@ func TestHandlePowersList_APowerWhoseServersCouldNotBeConfiguredIsALoadError(t *
 		t.Fatal(err)
 	}
 	want := []powerLoadError{
-		{Name: "both", Message: "kas could not load it"},
-		{Name: "broken", Message: powerUnconfiguredText},
+		{Name: "both", Reasons: []string{"kas could not load it"}},
+		{Name: "broken", Reasons: []string{powerUnconfiguredText}},
 	}
-	if body.Installed != powersPartial || !slices.Equal(body.LoadErrors, want) {
+	if body.Installed != powersPartial || !slices.EqualFunc(body.LoadErrors, want, func(a, b powerLoadError) bool {
+		return a.Name == b.Name && slices.Equal(a.Reasons, b.Reasons)
+	}) {
 		t.Errorf("list = %s / %+v, want partial with %+v", body.Installed, body.LoadErrors, want)
+	}
+}
+
+func TestHandlePowersList_ALoadErrorCarriesKASReasonsEachOnItsOwnLine(t *testing.T) {
+	t.Parallel()
+	many := make([]string, maxPowerReasons+3)
+	for i := range many {
+		many[i] = fmt.Sprintf("%q", fmt.Sprintf("reason %d", i))
+	}
+	reply := `{"powers":[],"errors":[
+	 {"name":"plug","source":"/home/me/.kiro/plugins/plug/hooks.json","message":"a\nb","reasons":["hooks are blocked\nby policy","","  ","see the trust settings"]},
+	 {"name":"many","message":"ignored","reasons":[` + strings.Join(many, ",") + `]},
+	 {"name":"long","reasons":["` + strings.Repeat("x", 600) + `"]}]}`
+	h, br := newPowersHub(t, &fakePowers{})
+	br.setCallResult(methodKiroPowersList, json.RawMessage(reply))
+
+	rec := httptest.NewRecorder()
+	h.powers.handleList(rec, httptest.NewRequest(http.MethodGet, "/api/powers", nil))
+	var body powersListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.LoadErrors) != 3 {
+		t.Fatalf("load_errors = %+v, want the three failed Powers", body.LoadErrors)
+	}
+	if got := body.LoadErrors[0].Reasons; !slices.Equal(got, []string{"hooks are blocked by policy", "see the trust settings"}) {
+		t.Errorf("plug reasons = %q, want KAS's reasons over its joined message, each one line, blanks dropped", got)
+	}
+	if got := body.LoadErrors[1].Reasons; len(got) != maxPowerReasons || got[0] != "reason 0" {
+		t.Errorf("many reasons = %q, want the first %d", got, maxPowerReasons)
+	}
+	if got := body.LoadErrors[2].Reasons; len(got) != 1 || len(got[0]) > 520 {
+		t.Errorf("long reason = %d bytes, want one reason cut near 512", len(got[0]))
+	}
+	if strings.Contains(rec.Body.String(), "/home/me") {
+		t.Errorf("response carries KAS's source path: %s", rec.Body.String())
+	}
+}
+
+func TestHandlePowersList_IssuesAreCapped(t *testing.T) {
+	t.Parallel()
+	issues := make([]string, maxPowerIssues+4)
+	for i := range issues {
+		issues[i] = fmt.Sprintf(`{"component":"mcp","name":"s%d","message":"down"}`, i)
+	}
+	reply := `{"powers":[{"name":"postman","issues":[` + strings.Join(issues, ",") + `]}],"errors":[]}`
+	h, br := newPowersHub(t, &fakePowers{})
+	br.setCallResult(methodKiroPowersList, json.RawMessage(reply))
+
+	rec := httptest.NewRecorder()
+	h.powers.handleList(rec, httptest.NewRequest(http.MethodGet, "/api/powers", nil))
+	var body powersListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Powers) != 1 || len(body.Powers[0].Issues) != maxPowerIssues {
+		t.Errorf("rows = %+v, want one row listing the first %d issues", body.Powers, maxPowerIssues)
 	}
 }
