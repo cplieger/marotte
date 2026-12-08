@@ -56,7 +56,7 @@ type bridgeCoordinator struct {
 	mcpRegistry *mcpRegistry
 	lifecycle   *lifetime
 	// preSessionOpen is installed by SetPreSessionOpen.
-	preSessionOpen func(context.Context) `wiring:"optional"`
+	preSessionOpen func(context.Context) error `wiring:"optional"`
 	// chatSteering renders the chat-only steering both chat session doors send; never a run host or an observer.
 	chatSteering func(context.Context) []marotte.ClientSteeringDoc `wiring:"optional"`
 	// reconcileSessions marks every chat for reload when a setting read only at a session door moved, so it
@@ -621,7 +621,10 @@ func (bc *bridgeCoordinator) openGeneration(
 	// No mcpServers parameter: KAS reads the config file marotte renders (internal/mcp/kasfile.go),
 	// and an inline copy would win over the file.
 	if bc.preSessionOpen != nil {
-		bc.preSessionOpen(ctx)
+		if err := bc.preSessionOpen(ctx); err != nil {
+			bc.failGeneration(ctx, chatID, sb, err)
+			return
+		}
 	}
 
 	ask := bc.sessionChoices(ctx, chatID, rec, modelOverride)

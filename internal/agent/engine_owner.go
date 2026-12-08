@@ -64,8 +64,8 @@ type engineHooks struct {
 	// in the fingerprint.
 	resolve func(ctx context.Context, path string) engineSpec
 	spawned func()
-	// trust runs after resolve with the trust the spawn applies, before the process starts.
-	trust func(ctx context.Context, untrusted bool)
+	// trust runs after resolve with the trust the spawn applies, before the process starts; its error fails the start.
+	trust func(ctx context.Context, untrusted bool) error
 	// options are the bridge options of one generation (router, exit hook, detach handler); attach starts the
 	// engine lane's consumer before Start writes initialize.
 	options func(gen uint64) []bridge.Option
@@ -305,7 +305,9 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	o.mu.Unlock()
 	o.resolveLock.unlock()
 	if o.hooks.trust != nil {
-		o.hooks.trust(ctx, spec.opts.Untrusted)
+		if err := o.hooks.trust(ctx, spec.opts.Untrusted); err != nil {
+			return nil, gen, err
+		}
 	}
 	if spec.source != fromDocument {
 		from := "last readable"

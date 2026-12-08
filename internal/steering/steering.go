@@ -109,11 +109,13 @@ type Generator struct {
 	toolsSnapshot func() (ToolsSnapshot, bool)
 	memoryOn      func() bool
 	untrusted     bool
+	// diskUntrusted says this generator's last write (or byte-identical skip) was an untrusted render.
+	diskUntrusted bool
 	workDir       string
 	configDir     string
 	toolsDir      string
 	serverAddr    string
-	mu            sync.Mutex // guards the snapshot callbacks and untrusted
+	mu            sync.Mutex // guards the snapshot callbacks, untrusted and diskUntrusted
 	// genMu is held from the snapshots to the write, so an older generation never overwrites a newer one.
 	genMu sync.Mutex
 }
@@ -181,6 +183,14 @@ func (g *Generator) SetWorkspaceUntrusted(untrusted bool) {
 	g.mu.Unlock()
 }
 
+// UntrustedNotWritten reports whether the trust is untrusted while environment.md may still hold a trusted render (no
+// untrusted render by this generator has landed), so a session opened now could follow repository `.kiro/` content.
+func (g *Generator) UntrustedNotWritten() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.untrusted && !g.diskUntrusted
+}
+
 // Generate renders environment.md and writes it atomically, and skips a byte-identical write (MCP
 // event storms regenerate often). Calls serialise: each one's snapshots, render and write finish
 // before the next call takes its snapshots. The snapshot callbacks run under that serialisation
@@ -234,6 +244,7 @@ func (g *Generator) Generate(ctx context.Context) error {
 	// falls through to the write, which replaces a bogus file.
 	if existing, readErr := readCappedFile(steeringFile, steeringCompareCap); readErr == nil && bytes.Equal(existing, content) {
 		slog.Debug("steering: content unchanged, skipping write", "path", steeringFile)
+		g.setDiskUntrusted(untrusted)
 		return nil
 	}
 
@@ -243,8 +254,15 @@ func (g *Generator) Generate(ctx context.Context) error {
 		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
 		return fmt.Errorf("steering: write %s: %w", steeringFile, err)
 	}
+	g.setDiskUntrusted(untrusted)
 	slog.Info("steering: wrote", "path", steeringFile, "bytes", len(content))
 	return nil
+}
+
+func (g *Generator) setDiskUntrusted(untrusted bool) {
+	g.mu.Lock()
+	g.diskUntrusted = untrusted
+	g.mu.Unlock()
 }
 
 func stopped(ctx context.Context) error {

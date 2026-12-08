@@ -649,10 +649,11 @@ func TestEngineTrustHook_RunsBeforeEachSpawnWithItsTrust(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var calls []bool
-	h, dir := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) {
+	h, dir := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) error {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, untrusted)
+		return nil
 	}))
 	src := fakeSourceOf(t, h)
 	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
@@ -665,4 +666,41 @@ func TestEngineTrustHook_RunsBeforeEachSpawnWithItsTrust(t *testing.T) {
 	if want := []bool{false, true}; !slices.Equal(calls, want) {
 		t.Errorf("trust hook calls = %v, want %v", calls, want)
 	}
+}
+
+// A trust hook that fails (environment.md was not rendered for the spawn's trust) fails that start: no process starts
+// on the old routing table, and the backoff respawn runs the hook again.
+func TestEngineTrustHook_AFailureFailsTheStart(t *testing.T) {
+	t.Parallel()
+	var failing atomic.Bool
+	failing.Store(true)
+	renderFailed := errors.New("steering: write environment.md: no space left on device")
+	h, dir := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) error {
+		if untrusted && failing.Load() {
+			return renderFailed
+		}
+		return nil
+	}))
+	src := fakeSourceOf(t, h)
+	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
+	h.ReconcileSessionSettings(t.Context())
+	deadline := time.Now().Add(5 * time.Second)
+	for h.engine.status().State != marotte.EngineDown {
+		if time.Now().After(deadline) {
+			t.Fatalf("engine state = %s, want down after the trust hook failed", h.engine.status().State)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if n := src.generations(); n != 1 {
+		t.Errorf("generations = %d after the trust hook failed, want 1 (no process on the old file)", n)
+	}
+	h.engine.mu.Lock()
+	startErr := h.engine.startErr
+	h.engine.mu.Unlock()
+	if !errors.Is(startErr, renderFailed) {
+		t.Errorf("start error = %v, want the trust hook's", startErr)
+	}
+	failing.Store(false)
+	waitGenerations(t, src, 2)
+	waitReady(t, h.engine, 3)
 }

@@ -91,3 +91,48 @@ func TestWriteWorkspace_AnUntrustedEngineWithNoRepositoryWritesNoNotice(t *testi
 		t.Errorf("notice written with no repository:\n%s", b.String())
 	}
 }
+
+// UntrustedNotWritten holds from an untrusted SetWorkspaceUntrusted until an untrusted render lands on disk: a failed
+// write leaves the trusted routing table in place, which the caller must not open a session on.
+func TestUntrustedNotWritten_HoldsUntilAnUntrustedRenderLands(t *testing.T) {
+	steeringPath := setupKiroHome(t)
+	workDir := t.TempDir()
+	seedKiroRepo(t, workDir, "cloned")
+	g := New(Config{WorkDir: workDir, ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
+	if err := g.Generate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if g.UntrustedNotWritten() {
+		t.Fatal("a trusted generator reports an unwritten untrusted render")
+	}
+
+	steeringDir := filepath.Dir(steeringPath)
+	if err := os.RemoveAll(steeringDir); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, steeringDir, "not a directory\n")
+	g.SetWorkspaceUntrusted(true)
+	if err := g.Generate(t.Context()); err == nil {
+		t.Fatal("Generate over a file where the steering dir belongs succeeded")
+	}
+	if !g.UntrustedNotWritten() {
+		t.Error("a failed untrusted write is reported written")
+	}
+
+	if err := os.Remove(steeringDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Generate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if g.UntrustedNotWritten() {
+		t.Error("an untrusted render that landed is reported unwritten")
+	}
+	if err := g.Generate(t.Context()); err != nil || g.UntrustedNotWritten() {
+		t.Errorf("a byte-identical untrusted render: err %v, unwritten %v", err, g.UntrustedNotWritten())
+	}
+	g.SetWorkspaceUntrusted(false)
+	if g.UntrustedNotWritten() {
+		t.Error("a trusted generator reports an unwritten untrusted render")
+	}
+}

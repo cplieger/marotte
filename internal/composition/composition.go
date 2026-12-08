@@ -293,9 +293,12 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return m != nil && m.Mode != marotte.DeviceMemoryOff
 	})
 	healer := &kasHealer{heal: mcpStore.HealKASConfig, afterHeal: h.SyncPowers, every: kasHealInterval}
-	h.SetPreSessionOpen(func(ctx context.Context) {
-		regenerateSteering(ctx, steer.Generate)
+	h.SetPreSessionOpen(func(ctx context.Context) error {
+		if err := renderForTrust(ctx, steer); err != nil {
+			return err
+		}
 		healer.healOnce(ctx, "session_open")
+		return nil
 	})
 	stopKASHeal := runBackground(appCtx, "kas mcp config heal", healer.run)
 	h.SetChatSteering(steer.ChatDocs)
@@ -921,11 +924,24 @@ func newSteering(cfg *Config) *steering.Generator {
 }
 
 // steeringTrustHook renders environment.md for the trust of the engine about to spawn.
-func steeringTrustHook(steer *steering.Generator) func(ctx context.Context, untrusted bool) {
-	return func(ctx context.Context, untrusted bool) {
+func steeringTrustHook(steer *steering.Generator) func(ctx context.Context, untrusted bool) error {
+	return func(ctx context.Context, untrusted bool) error {
 		steer.SetWorkspaceUntrusted(untrusted)
-		regenerateSteering(ctx, steer.Generate)
+		return renderForTrust(ctx, steer)
 	}
+}
+
+var errUntrustedSteering = errors.New("environment.md could not be rewritten for the untrusted agent engine, " +
+	"so it may still route to repository .kiro content (see the server log)")
+
+// renderForTrust regenerates environment.md and fails closed while the trust is untrusted and no untrusted render has
+// landed: the file on disk may still route the agent to repository `.kiro/` steering and hook commands.
+func renderForTrust(ctx context.Context, steer *steering.Generator) error {
+	regenerateSteering(ctx, steer.Generate)
+	if steer.UntrustedNotWritten() {
+		return errUntrustedSteering
+	}
+	return nil
 }
 
 // regenerateSteering runs generate and logs its failure at ERROR, except the ctx's own error, which
