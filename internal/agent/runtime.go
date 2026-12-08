@@ -714,6 +714,8 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	runs.runEnded = h.membership.WakeRetention
 	h.initDispatch()
 	h.signin.onChange(h.onSignInChange)
+	h.shellMgr.account = h.signin.readingAccount
+	h.signin.onChange(h.onShellAccountChange)
 	h.signInHealth = newSignInHealth(lc, h.signin, h.engine.boot,
 		func(ctx context.Context, s marotte.SignInHealth) {
 			sseP.Broadcast(ctx, marotte.NewEvent(marotte.EventSignInHealth, "", s))
@@ -791,7 +793,7 @@ func (rt *Runtime) RegisterRoutes(mux *http.ServeMux) {
 	// stream may still narrow, and after the hub's Shutdown the handler answers 404 scope_conn.
 	mux.Handle("/api/events/scope", rt.bus.scope)
 	mux.HandleFunc("/api/shell/ws", rt.shellMgr.handleWS)
-	mux.HandleFunc("POST /api/shell/restart", rt.shellMgr.handleRestart)
+	mux.HandleFunc("POST /api/shell/restart", rt.handleShellRestart)
 	mux.HandleFunc("/api/file-changes", rt.handleFileChanges)
 	rt.config.registerKnowledgeRoutes(mux)
 	rt.config.registerMemoryRoutes(mux)

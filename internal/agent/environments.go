@@ -139,6 +139,7 @@ func (rt *Runtime) onEnvironmentChanged(ctx context.Context, _ marotte.ChatID, m
 	} else {
 		v.Availability, v.Reason, v.Message = marotte.EnvironmentsUnavailable, p.Reason, p.Message
 	}
+	rt.retainListedShells(&v)
 	rt.Broadcast(ctx, marotte.NewEvent(marotte.EventEnvironmentsChanged, "", rt.environments.set(&v)))
 }
 
@@ -150,6 +151,7 @@ func (rt *Runtime) registerEnvironmentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/environments/{id}/resume", rt.environmentVerb(methodKiroEnvironmentResume))
 	mux.HandleFunc("POST /api/environments/{id}/stop", rt.environmentVerb(methodKiroEnvironmentStop))
 	mux.HandleFunc("GET /api/environments/{id}/network", rt.handleEnvironmentNetwork)
+	mux.HandleFunc("POST /api/environments/{id}/shell", rt.handleEnvironmentShell)
 }
 
 func (rt *Runtime) handleEnvironments(w http.ResponseWriter, _ *http.Request) {
