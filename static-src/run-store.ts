@@ -127,7 +127,7 @@ export interface RunState {
   /** KAS's, beside `stopInitiator`: the step whose marked-done end completed the run, and the steps
    *  still running at that end. */
   stopNodeId?: string;
-  stopSiblingNodeIds?: string[];
+  stopSiblingNodeIds?: readonly string[];
   /** A pause asked for that has not landed: KAS is cancelling the in-flight turn. */
   pausePending?: { initiator?: string; reason?: string; requestedAt?: string };
   parentSessionId?: string;
