@@ -236,6 +236,23 @@ describe("engine banner", () => {
     );
   });
 
+  it("names an untrusted start an older kiro-cli refused and its remedy", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: {
+          at,
+          reason: "initialize_failed",
+          exit: "exit_code=2",
+          cause: "workspace_trust_unsupported",
+        },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe(
+      "The agent engine could not start (exit code 2). Workspace trust set to Untrusted needs kiro-cli 3.9.0 or later. Choose Trusted in Settings, or install a newer kiro-cli.",
+    );
+  });
+
   it("words a crash with a cause it does not know as restarting", () => {
     adoptEngineStatus(
       status({
@@ -475,6 +492,7 @@ describe("restart reasons", () => {
     expect(reasonRow("engine_heap_mib")?.controlID).toBe("engine-heap-mib");
     expect(reasonRow("debug_logs")?.controlID).toBe("flag-debug-logs");
     expect(reasonRow("high_throughput_optimizations")?.controlID).toBe("flag-high-throughput");
+    expect(reasonRow("workspace_trust")?.controlID).toBe("workspace-trust");
     expect(reasonRow("account_switch"), "the account has no Settings row").toBeNull();
     expect(reasonRow("kiro_cli_version")).toBeNull();
     expect(reasonRow("sign_out"), "the sign-out has no Settings row").toBeNull();
@@ -527,6 +545,13 @@ describe("restart reasons", () => {
     ).toBe(
       "Some settings apply after the agent engine restarts: Model fallback and Smart helper models. " +
         "A new kiro-cli version applies after the agent engine restarts. It restarts by itself when nothing is running.",
+    );
+  });
+
+  it("name a workspace trust change by its Settings row", () => {
+    expect(restartPendingText(["workspace_trust"])).toBe(
+      "Some settings apply after the agent engine restarts: Workspace trust. " +
+        "It restarts by itself when nothing is running.",
     );
   });
 

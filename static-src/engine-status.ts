@@ -61,6 +61,7 @@ const ENGINE_ROWS: ReadonlyMap<string, EngineRow> = new Map([
     "high_throughput_optimizations",
     { label: "High throughput optimizations", controlID: "flag-high-throughput" },
   ],
+  ["workspace_trust", { label: "Workspace trust", controlID: "workspace-trust" }],
 ]);
 
 /** The Settings row a restart reason names, or null for a reason with no row (a kiro-cli version, an account, a
@@ -187,6 +188,10 @@ const CAUSE_TEXT: ReadonlyMap<string, string> = new Map([
   [
     "js_heap_oom",
     "The agent engine ran out of JavaScript memory. Raise Agent engine memory limit in Settings.",
+  ],
+  [
+    "workspace_trust_unsupported",
+    "Workspace trust set to Untrusted needs kiro-cli 3.9.0 or later. Choose Trusted in Settings, or install a newer kiro-cli.",
   ],
 ]);
 
