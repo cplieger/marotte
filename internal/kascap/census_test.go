@@ -1004,7 +1004,7 @@ func TestEnvironmentArmCensus(t *testing.T) {
 // engine started without --workspace-trust is.
 var trustClassifierReaderRe = regexp.MustCompile(
 	`([A-Za-z_$][\w$]*)="KIRO_TRUST_CLASSIFIER_MODE";` +
-		`(?:function ([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)\{return ([A-Za-z_$][\w$]*)\?([A-Za-z_$][\w$]*):"off"\}a\(([A-Za-z_$][\w$]*),"sessionClassifierMode"\);)?` +
+		`(?:function ([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)\{return ([A-Za-z_$][\w$]*)\?([A-Za-z_$][\w$]*):"off"\}[A-Za-z_$][\w$]*\(([A-Za-z_$][\w$]*),"sessionClassifierMode"\);)?` +
 		`function [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*=process\.env\)\{return [A-Za-z_$][\w$]*\[([A-Za-z_$][\w$]*)\]\?\.trim\(\)\.toLowerCase\(\)==="enforce"`,
 )
 
@@ -1021,10 +1021,16 @@ func TestTrustClassifierGateMatchesBundle(t *testing.T) {
 			t.Fatalf("kiro-cli %s has no reader comparing KIRO_TRUST_CLASSIFIER_MODE with \"enforce\"; re-read the gate and the row's value",
 				activeKASVersion(t))
 		}
-		if m[2] != "" && (m[2] != m[7] || m[4] != m[5] || m[3] != m[6]) {
-			t.Fatalf("kiro-cli %s's sessionClassifierMode no longer keeps the mode on a trusted workspace; re-read it", activeKASVersion(t))
+		if strings.Contains(b.src, `"sessionClassifierMode"`) {
+			if m[2] == "" || m[2] != m[7] || m[4] != m[5] || m[3] != m[6] {
+				t.Fatalf("kiro-cli %s's sessionClassifierMode no longer keeps the mode on a trusted workspace; re-read it", activeKASVersion(t))
+			}
+			if !strings.Contains(b.src, "this.sessionMode="+m[2]+"(this.classifierMode,this.workspaceTrusted)") {
+				t.Fatalf("kiro-cli %s no longer sets sessionMode from sessionClassifierMode; re-read where the session's classifier mode comes from",
+					activeKASVersion(t))
+			}
 		}
-		if m[2] != "" && findAround(workspaceTrustDefaultRe, `="--workspace-trust";function `, b.src) == nil {
+		if strings.Contains(b.src, `"--workspace-trust"`) && findAround(workspaceTrustDefaultRe, `="--workspace-trust";function `, b.src) == nil {
 			t.Fatalf("kiro-cli %s no longer trusts a workspace when --workspace-trust is absent, so the classifier may be off; re-read the flag's default",
 				activeKASVersion(t))
 		}
