@@ -1,8 +1,6 @@
 package agent
 
 // The Memories tab's Import and Export: KAS's _kiro/memory/{getImportPrompt,import,export}, relayed sessionless.
-// kiro-cli gates all three on its memory-import experiment and advertises no capability for it, so the tab learns
-// availability from getImportPrompt, which runs only that gate and reads no store.
 
 import (
 	"context"
@@ -21,12 +19,6 @@ import (
 // memoryImportMaxBytes is kiro-cli 3.2.1's own import limit (acp-server.js requireImportContent, 10 MiB of UTF-8),
 // so an oversize paste is refused here rather than after crossing the wire.
 const memoryImportMaxBytes = 10 << 20
-
-// memoryImportComingSoonCode marks KAS's MemoryImportComingSoonError: import and export are not served for this
-// account yet.
-const memoryImportComingSoonCode = "coming_soon"
-
-const memoryImportComingSoonClass = "MemoryImportComingSoonError"
 
 // maxMemoryImportTextBytes bounds each per-line reason and detail relayed to the client.
 const maxMemoryImportTextBytes = 256
@@ -80,8 +72,8 @@ func boundedImportLines(lines []memoryImportLine) []memoryImportLine {
 	return out
 }
 
-// handleMemoryImportPrompt serves GET /api/memory/import-prompt: the prompt to give another assistant, or the gate's
-// refusal (409 coming_soon or not_enabled), which is how the tab knows whether to offer Import and Export.
+// handleMemoryImportPrompt serves GET /api/memory/import-prompt: KAS's prompt to give another assistant, which the
+// Import dialog reads when it opens.
 func (st *Settings) handleMemoryImportPrompt(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		httpreply.MethodNotAllowed(w, http.MethodGet)

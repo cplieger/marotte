@@ -20,32 +20,6 @@ func serveMemoryRoute(h *Runtime, req *http.Request) *httptest.ResponseRecorder 
 	return rec
 }
 
-// comingSoon is the refusal kiro-cli 3.2.1 sends for all three verbs outside the import experiment, as captured live.
-func comingSoon() *marotte.RPCError {
-	return &marotte.RPCError{
-		Code: -32000, Message: "Memory import and export are coming soon.",
-		Data: json.RawMessage(`{"errorType":"MemoryImportComingSoonError"}`),
-	}
-}
-
-func TestMemoryImportPrompt_ComingSoonIs409(t *testing.T) {
-	t.Parallel()
-	h, _, br := newTestHub()
-	t.Cleanup(func() { shutdownHub(t, h) })
-	br.setCallRPCErr(methodKiroMemoryGetImportPrompt, comingSoon())
-
-	rec := serveMemoryRoute(h, httptest.NewRequest(http.MethodGet, "/api/memory/import-prompt", nil))
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("GET /api/memory/import-prompt = %d, want 409 (%s)", rec.Code, rec.Body.String())
-	}
-	var body struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code != "coming_soon" {
-		t.Errorf("body = %s, want code coming_soon", rec.Body.String())
-	}
-}
-
 func TestMemoryImportPrompt_AnswersThePromptWithoutASession(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()

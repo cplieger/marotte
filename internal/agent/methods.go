@@ -105,8 +105,7 @@ const (
 	methodKiroMemorySyncStatus    = "_kiro/memory/syncStatus"
 )
 
-// KAS memory import and export, session-less too. All three answer -32000 MemoryImportComingSoonError until
-// kiro-cli's memory-import experiment reaches the account.
+// KAS memory import and export, session-less too.
 const (
 	methodKiroMemoryGetImportPrompt = "_kiro/memory/getImportPrompt" // {} → {prompt}
 	methodKiroMemoryImport          = "_kiro/memory/import"          // {content: JSONL} → {totalLines, added[], duplicates[], skipped[], failed[]}
