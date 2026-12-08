@@ -116,7 +116,7 @@ function pr(name: string, over: Partial<PowerRow> = {}): PowerRow {
     authType: "",
     origin: "",
     mcpServers: [],
-    issues: 0,
+    issues: [],
     installed: false,
     inCatalog: true,
     ...over,
@@ -266,22 +266,79 @@ describe("the list", () => {
     ]);
   });
 
-  it("names each installed Power KAS could not load, with its reason", async () => {
+  it("lists each installed Power KAS could not load, with each reason on its own line", async () => {
     listReply = ok({
       catalog: "ready",
       installed: "partial",
       powers: [row("gamma", { installed: true })],
       load_errors: [
-        { name: "bad", message: "the power could not be read" },
-        { name: "worse", message: "missing POWER.md." },
+        { name: "bad", reasons: ["hooks are blocked by policy", "see the trust settings"] },
+        { name: "worse", reasons: ["missing POWER.md."] },
+        { name: "", reasons: ["an unnamed failure"] },
       ],
     });
     await mount();
-    const notes = [...panel.querySelectorAll(".powers-note")].map((n) => n.textContent ?? "");
-    expect(notes).toEqual([
-      "Couldn't load 2 installed Powers. bad: the power could not be read; worse: missing POWER.md.",
+    const note = panel.querySelector(".powers-note");
+    expect(note?.firstChild?.textContent).toBe("Couldn't load 3 installed Powers:");
+    const items = [...panel.querySelectorAll(".powers-load-errors > li")].map((li) => [
+      li.querySelector(".powers-load-name")?.textContent ?? "",
+      ...[...li.querySelectorAll(".powers-load-reason")].map((r) => r.textContent ?? ""),
+    ]);
+    expect(items).toEqual([
+      ["bad", "hooks are blocked by policy", "see the trust settings"],
+      ["worse", "missing POWER.md."],
+      ["", "an unnamed failure"],
     ]);
     expect(names()).toEqual(["gamma"]);
+  });
+
+  it("names a single failed Power in the singular", async () => {
+    listReply = ok({
+      catalog: "ready",
+      installed: "partial",
+      powers: [],
+      load_errors: [{ name: "bad", reasons: [] }],
+    });
+    await mount();
+    expect(panel.querySelector(".powers-note")?.firstChild?.textContent).toBe(
+      "Couldn't load an installed Power:",
+    );
+    expect(panel.querySelectorAll(".powers-load-reason")).toHaveLength(0);
+  });
+
+  it("lists an installed Power's issues under its description, and repaints when one changes", async () => {
+    const issues = [
+      { component: "mcp", name: "srv", message: "could not start" },
+      { component: "steering", message: "bad front matter" },
+      { component: "mcp", message: "no servers file" },
+    ];
+    listReply = ok({
+      catalog: "ready",
+      installed: "ready",
+      powers: [row("gamma", { installed: true, issues })],
+    });
+    await mount();
+    const lines = (): string[] =>
+      [...(panel.querySelector('[data-power="gamma"]')?.querySelectorAll(".entry-sub") ?? [])].map(
+        (l) => l.textContent ?? "",
+      );
+    expect(lines()).toEqual([
+      "gamma description",
+      "MCP server srv: could not start",
+      "bad front matter",
+      "no servers file",
+    ]);
+    expect(panel.querySelector('[data-power="gamma"] .docs-badge-warn')?.textContent).toBe("3 issues");
+
+    listReply = ok({
+      catalog: "ready",
+      installed: "ready",
+      powers: [row("gamma", { installed: true, issues: [{ component: "mcp", name: "srv", message: "timed out" }] })],
+    });
+    dispatch({ type: "powers_changed", chat_id: "" });
+    await settle();
+    expect(lines()).toEqual(["gamma description", "MCP server srv: timed out"]);
+    expect(panel.querySelector('[data-power="gamma"] .docs-badge-warn')?.textContent).toBe("1 issue");
   });
 
   it("offers no Install while an administrator blocks Powers, and keeps Uninstall", async () => {

@@ -7,7 +7,6 @@ import {
   asObject,
   decodeArray,
   optBool,
-  optNum,
   optStr,
   reqBool,
   reqStr,
@@ -32,18 +31,25 @@ export interface PowerRow {
   readonly authType: string;
   readonly origin: string;
   readonly mcpServers: readonly string[];
-  readonly issues: number;
+  readonly issues: readonly PowerIssue[];
   readonly installed: boolean;
   readonly inCatalog: boolean;
+}
+
+/** A component of an installed Power KAS loaded with a problem. */
+interface PowerIssue {
+  readonly component: string;
+  readonly name: string;
+  readonly message: string;
 }
 
 /** `partial`: KAS listed the Powers it could load and named others it could not. */
 type HalfState = "ready" | "unavailable" | "partial";
 
-/** An installed Power KAS could not load, with KAS's own reason. */
+/** An installed Power KAS could not load, with KAS's own reasons. */
 interface PowerLoadError {
   readonly name: string;
-  readonly message: string;
+  readonly reasons: readonly string[];
 }
 
 interface PowerList {
@@ -88,7 +94,16 @@ function half(v: string | undefined): HalfState {
 
 function decodeLoadError(v: unknown): PowerLoadError {
   const o = asObject(v);
-  return { name: optStr(o, "name") ?? "", message: optStr(o, "message") ?? "" };
+  return { name: optStr(o, "name") ?? "", reasons: strings(o["reasons"]) };
+}
+
+function decodeIssue(v: unknown): PowerIssue {
+  const o = asObject(v);
+  return {
+    component: optStr(o, "component") ?? "",
+    name: optStr(o, "name") ?? "",
+    message: optStr(o, "message") ?? "",
+  };
 }
 
 function decodeRow(v: unknown): PowerRow {
@@ -102,7 +117,7 @@ function decodeRow(v: unknown): PowerRow {
     authType: optStr(o, "auth_type") ?? "",
     origin: optStr(o, "origin") ?? "",
     mcpServers: strings(o["mcp_servers"]),
-    issues: optNum(o, "issues") ?? 0,
+    issues: o["issues"] === undefined ? [] : decodeArray(o["issues"], decodeIssue),
     installed: reqBool(o, "installed"),
     inCatalog: optBool(o, "in_catalog") ?? false,
   };
@@ -316,7 +331,7 @@ function headNotes(): HTMLElement[] {
   if (state !== "ready") {
     return [];
   }
-  const notes: string[] = [];
+  const notes: (string | HTMLElement)[] = [];
   if (blockedReason !== "") {
     notes.push(`${blockedReason}. Installed Powers can still be removed.`);
   } else if (policyPending) {
@@ -331,16 +346,29 @@ function headNotes(): HTMLElement[] {
   if (installedState === "partial") {
     notes.push(loadErrorNote(loadErrors));
   }
-  return notes.map((text) => el("p", { className: "powers-note" }, text));
+  return notes.map((n) => (typeof n === "string" ? el("p", { className: "powers-note" }, n) : n));
 }
 
-function loadErrorNote(errors: readonly PowerLoadError[]): string {
+function loadErrorNote(errors: readonly PowerLoadError[]): HTMLElement {
   const what =
     errors.length === 1 ? "an installed Power" : `${String(errors.length)} installed Powers`;
-  const reasons = errors
-    .map((e) => (e.name === "" ? e.message : e.message === "" ? e.name : `${e.name}: ${e.message}`))
-    .join("; ");
-  return `Couldn't load ${what}. ${reasons}${/[.!?]$/.test(reasons) ? "" : "."}`;
+  return el(
+    "div",
+    { className: "powers-note" },
+    `Couldn't load ${what}:`,
+    el(
+      "ul",
+      { className: "powers-load-errors" },
+      ...errors.map((e) =>
+        el(
+          "li",
+          {},
+          el("span", { className: "powers-load-name" }, e.name),
+          ...e.reasons.map((r) => el("span", { className: "powers-load-reason" }, r)),
+        ),
+      ),
+    ),
+  );
 }
 
 function fillSection(node: HTMLElement, s: Section): void {
@@ -365,23 +393,24 @@ function rowKey(p: PowerRow): string {
     p.publisherTier,
     p.origin,
     p.mcpServers.join(","),
-    String(p.issues),
     String(p.installed),
     String(p.inCatalog),
     String(busy.has(p.name)),
     String(blockedReason !== ""),
     String(policyPending),
+    ...p.issues.flatMap((i) => [i.component, i.name, i.message]),
   );
 }
 
 function badges(p: PowerRow): HTMLElement[] {
   const out: HTMLElement[] = [];
-  if (p.issues > 0) {
+  const n = p.issues.length;
+  if (n > 0) {
     out.push(
       el(
         "span",
         { className: "docs-badge docs-badge-warn" },
-        p.issues === 1 ? "1 issue" : `${String(p.issues)} issues`,
+        n === 1 ? "1 issue" : `${String(n)} issues`,
       ),
     );
   }
@@ -397,13 +426,21 @@ function badges(p: PowerRow): HTMLElement[] {
   return out;
 }
 
+function issueLine(i: PowerIssue): string {
+  return i.component === "mcp" && i.name !== "" ? `MCP server ${i.name}: ${i.message}` : i.message;
+}
+
 function sub(p: PowerRow): EntrySub {
-  if (p.mcpServers.length === 0) {
+  if (p.mcpServers.length === 0 && p.issues.length === 0) {
     return { kind: "clamp", text: p.description };
   }
   return {
     kind: "lines",
-    lines: [{ text: p.description }, { text: `MCP: ${p.mcpServers.join(", ")}`, mono: true }],
+    lines: [
+      { text: p.description },
+      { text: p.mcpServers.length === 0 ? "" : `MCP: ${p.mcpServers.join(", ")}`, mono: true },
+      ...p.issues.map((i) => ({ text: issueLine(i) })),
+    ],
   };
 }
 
