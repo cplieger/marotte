@@ -4,8 +4,8 @@ github.com/coder/websocket v1.8.16 h1:3u7G2/C4IF5ncN2CgWFzJDxi6r2YcAkrH4iuhW9Ufw
 github.com/coder/websocket v1.8.16/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.14 h1:MCvNLOP0nmO0R3jZCpN5X+yxFAKgWt5dVwBH+5+nhlk=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.14/go.mod h1:5SV8LONAxzNewJ6AekFuvu/rH3CA0+C2GXTLSPSFY8o=
-github.com/cplieger/go/envx/v3 v3.0.0-dev.1 h1:jK77vr5BwJ/ox/rGvpfP0gq63k5Bg04pLwV4hiTwxUE=
-github.com/cplieger/go/envx/v3 v3.0.0-dev.1/go.mod h1:mWnOtpgARLWyFfYOnC/impRp17CGtx0ITBk026k9/UA=
+github.com/cplieger/go/envx/v3 v3.0.0-dev.2 h1:kQjmE6fijL8IjVQ43KR0iSUbOROdciQzuKau/5V/hIo=
+github.com/cplieger/go/envx/v3 v3.0.0-dev.2/go.mod h1:mWnOtpgARLWyFfYOnC/impRp17CGtx0ITBk026k9/UA=
 github.com/cplieger/go/errcode v1.0.0-dev.1 h1:Ky5azCs1QfS2EcMTH35z3j9Ltckn84ZAUKhzYR2vZvc=
 github.com/cplieger/go/errcode v1.0.0-dev.1/go.mod h1:Nlix0YJ9gZH2HaZS/1XLrxyBIGNiGyF5wSBRXL87zSw=
 github.com/cplieger/go/filesafe v1.3.0-dev.1 h1:WzYqbiFbzgGuIfRRtS6pzO5Ar88XWx8ajjrPqH5cYbM=
@@ -52,8 +52,8 @@ github.com/cplieger/go/yamlenv v1.1.0 h1:vNaxHJnJMmg7MfRhqTBDaFPhMylEzzEtNefCvqU
 github.com/cplieger/go/yamlenv v1.1.0/go.mod h1:2kEi6iiRSxaaAusNrPoC6l0BUqvVVskkR1Cdpt15nUg=
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.7 h1:FZZJ9yxfCefuphkO20KckPl62wHT1wS75kOCeS5rd40=
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.7/go.mod h1:QDdU2+YOtIxPGMDI7O+EGo6L4YKPbVqJnthbfOdzGFY=
-github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.21 h1:DXQyF5RoKPUYkfVmBJuJPX4ig+qDL4JUgOaHzOai3B4=
-github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.21/go.mod h1:qvBz6k0wu19eIfOy/sUtXeiJ+eHvlk0TXPXy5LBS/xM=
+github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.22 h1:SEhIA42BsD3ocRVyuGFKdoi8QuDyg8uv1k2Xhatlsps=
+github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.22/go.mod h1:qvBz6k0wu19eIfOy/sUtXeiJ+eHvlk0TXPXy5LBS/xM=
 github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
 github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
 github.com/evanw/esbuild v0.28.2 h1:A2uETn4jrQTcXaT/shwTDTYBxDjl7fV7nXmUrJxfA2w=
