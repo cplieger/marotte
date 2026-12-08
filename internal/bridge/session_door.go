@@ -84,8 +84,8 @@ type sessionCreated struct {
 // sessionSwitchEcho is KAS's resolved settings.workflows and settings.sessionTools, each member kept raw so one of a
 // shape a later kiro-cli adds fails only itself (echoEnabled), never the session reply.
 type sessionSwitchEcho struct {
-	Workflows    json.RawMessage            `json:"workflows"`
 	SessionTools map[string]json.RawMessage `json:"sessionTools"`
+	Workflows    json.RawMessage            `json:"workflows"`
 }
 
 // echoEnabled is a member's {enabled} boolean; false when absent, of another shape or without the boolean, all KAS's

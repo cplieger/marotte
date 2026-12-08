@@ -144,13 +144,19 @@ func TestClientSecret_NeverLogged(t *testing.T) {
 // name, neither set nor clear reaches kiro-cli.
 func TestClientSecret_RepointedServerAnswers409(t *testing.T) {
 	for _, tc := range []struct{ name, method, body string }{
-		{"set for the old url", http.MethodPut,
-			`{"server":"linear","url":"https://old.linear.example/mcp","clientId":"marotte-client","secret":"x"}`},
-		{"set for the old client", http.MethodPut,
-			`{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"old-client","secret":"x"}`},
+		{
+			"set for the old url", http.MethodPut,
+			`{"server":"linear","url":"https://old.linear.example/mcp","clientId":"marotte-client","secret":"x"}`,
+		},
+		{
+			"set for the old client", http.MethodPut,
+			`{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"old-client","secret":"x"}`,
+		},
 		{"set naming no client", http.MethodPut, `{"server":"linear","secret":"x"}`},
-		{"clear for the old url", http.MethodDelete,
-			`{"server":"linear","url":"https://old.linear.example/mcp","clientId":"marotte-client"}`},
+		{
+			"clear for the old url", http.MethodDelete,
+			`{"server":"linear","url":"https://old.linear.example/mcp","clientId":"marotte-client"}`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, lane := clientSecretHub(t)
@@ -175,8 +181,10 @@ func TestClientSecret_ReflectingRefusalNeverCarriesTheSecret(t *testing.T) {
 	put := `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"` + testClientSecret + `"}`
 	out := map[string]string{}
 	for name, refusal := range map[string]*marotte.RPCError{
-		"mismatch": {Code: -32602, Message: "secret " + testClientSecret + " is pinned elsewhere",
-			Data: []byte(`{"errorType":"McpAuthorizationServerMismatchError","errorCode":"authorization_server_mismatch"}`)},
+		"mismatch": {
+			Code: -32602, Message: "secret " + testClientSecret + " is pinned elsewhere",
+			Data: []byte(`{"errorType":"McpAuthorizationServerMismatchError","errorCode":"authorization_server_mismatch"}`),
+		},
 		"details": {Code: -32603, Message: "failed", Data: []byte(`{"details":"clientSecret=` + testClientSecret + `"}`)},
 		"message": {Code: -32603, Message: "refused " + testClientSecret},
 	} {

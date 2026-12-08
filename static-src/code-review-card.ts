@@ -10,6 +10,7 @@ import {
 } from "./actions/code-review.js";
 import { onSSE } from "./bus.js";
 import { CHROME_ATTR } from "./chrome-attr.js";
+import { pageRoots } from "./dom.js";
 import { currentRepos } from "./git-status-store.js";
 import { renderMarkdownInto } from "./markdown.js";
 import { openAtLine } from "./navigate.js";
@@ -159,12 +160,14 @@ async function paintHost(host: HTMLElement, id: string): Promise<void> {
   }
 }
 
-/** Read every review host under `within` again, only review `id`'s when given. Hosts are found, never registered,
- *  so a card a re-render dropped holds no reference here. */
-export function repaintReviewHosts(within: ParentNode, id?: string): void {
+/** Read every review host under `roots` (the page and its parked surfaces by default) again, only review `id`'s when
+ *  given. Hosts are found, never registered, so a card a re-render dropped holds no reference here. */
+export function repaintReviewHosts(id?: string, roots: readonly ParentNode[] = pageRoots()): void {
   const sel = id === undefined ? "[data-review-id]" : `[data-review-id="${CSS.escape(id)}"]`;
-  for (const host of within.querySelectorAll<HTMLElement>(".code-review" + sel)) {
-    void paintHost(host, host.dataset["reviewId"] ?? "");
+  for (const root of roots) {
+    for (const host of root.querySelectorAll<HTMLElement>(".code-review" + sel)) {
+      void paintHost(host, host.dataset["reviewId"] ?? "");
+    }
   }
 }
 
@@ -173,7 +176,7 @@ export function codeReviewHost(id: string): HTMLElement {
   if (!wired) {
     wired = true;
     onSSE("code_review_changed", (_chat, p) => {
-      repaintReviewHosts(document, p.review_id);
+      repaintReviewHosts(p.review_id);
     });
   }
   const host = el(

@@ -33,7 +33,7 @@ import { dispatch } from "./bus.js";
 import { _setReposForTest } from "./git-status-store.js";
 import { openAtLine } from "./navigate.js";
 import { setWorkspaceRoot, _resetForTest as resetWorkspace } from "./workspace.js";
-import type { GitRepoStatus } from "./wire/types.gen.js";
+import type { GitRepoStatus } from "./git-types.js";
 
 function repoAt(dir: string): GitRepoStatus {
   return {

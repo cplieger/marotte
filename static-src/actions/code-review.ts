@@ -99,7 +99,7 @@ function decodeFinding(v: unknown): CodeReviewFinding {
 }
 
 /** The list, and whether Kiro had more than marotte read (`partial`). */
-export interface CodeReviewList {
+interface CodeReviewList {
   rows: CodeReviewSummary[];
   partial: boolean;
 }

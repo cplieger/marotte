@@ -105,9 +105,9 @@ export async function refreshReviews(): Promise<boolean> {
   // open review reads again too, and every card on the page when the switch turned on or off.
   const root = mount();
   if (was !== state.kind && (was === "off" || state.kind === "off")) {
-    repaintReviewHosts(document);
+    repaintReviewHosts();
   } else if (state.kind === "ready" && openID !== null && root !== null) {
-    repaintReviewHosts(root, openID);
+    repaintReviewHosts(openID, [root]);
   }
   settle(state.kind !== "failed");
   return state.kind !== "failed";

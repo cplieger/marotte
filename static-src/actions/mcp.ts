@@ -367,9 +367,9 @@ export const relayOAuthCallback = apiAction<{ server: string; redirect_url: stri
 // is down. The Stored mark arrives on the server's status row.
 const CLIENT_SECRET_API = `${MCP_API}/client-secret`;
 
-// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
 export const setClientSecret = apiAction<
   { server: string; url: string; clientId: string; secret: string },
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
   void
 >({
   name: "mcp.set_client_secret",
