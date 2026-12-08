@@ -57,6 +57,17 @@ export const ICON_RENAME_UI = svg(
 );
 export const ICON_CLOSE = svg("inline", PATH_X);
 export const ICON_CLOSE_UI = svg("ui", PATH_X);
+/** Lucide `grip-vertical`: a drag handle. */
+export const ICON_GRIP_UI = svg(
+  "ui",
+  '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/>' +
+    '<circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
+);
+/** Lucide `circle-x`. */
+export const ICON_CIRCLE_X_UI = svg(
+  "ui",
+  '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+);
 export const ICON_EYE_UI = svg("ui", PATH_EYE);
 export const ICON_FILE_TEXT_UI = svg(
   "ui",
