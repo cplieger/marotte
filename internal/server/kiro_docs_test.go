@@ -945,3 +945,45 @@ func TestDirSignatureMovesOnAgentsSkillEdit(t *testing.T) {
 		t.Errorf("after an edit the row = %+v, want the edited description", d)
 	}
 }
+
+// A home skill row is read-only where the file API refuses its file, and keeps its actions where a browse root serves
+// it; scope stays home either way.
+func TestScanDocsSkillsHomeRowsFollowTheFileAPI(t *testing.T) {
+	for name, tc := range map[string]struct {
+		homeInRoot   bool
+		wantReadOnly bool
+	}{
+		"home outside every browse root": {wantReadOnly: true},
+		"home inside a browse root":      {homeInRoot: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			work := filepath.Join(base, "work")
+			home := filepath.Join(base, "home")
+			if tc.homeInRoot {
+				home = filepath.Join(work, "home")
+			}
+			testhome.SetVar(t, "HOME", home)
+			writeFile(t, home, ".kiro/skills/mine/SKILL.md", "---\nname: mine\n---\n")
+			if err := os.MkdirAll(work, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			sensitive := filebrowse.NewSensitive(filepath.Join(base, "config"))
+			files, err := filebrowse.New(sensitive, []filebrowse.Root{{Dir: work, Label: "KIRO_WORK_DIR"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := &Server{workDir: work, sensitive: sensitive, docDeleter: files}
+			// Under a browse root the workspace scan also lists that tree as a repo's; only the home row is judged here.
+			var homeRows []KiroDoc
+			for _, d := range docsByCategory(srv.collectKiroDocs(t.Context()).Docs, catSkill) {
+				if d.Scope == scopeHome {
+					homeRows = append(homeRows, d)
+				}
+			}
+			if len(homeRows) != 1 || homeRows[0].ReadOnly != tc.wantReadOnly {
+				t.Errorf("home skills = %+v, want one row with read_only %t", homeRows, tc.wantReadOnly)
+			}
+		})
+	}
+}

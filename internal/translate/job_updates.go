@@ -314,10 +314,11 @@ func (t *Translator) HandleSystemNotice(ctx context.Context, chatID marotte.Chat
 // codeReviewNoticeOf is the entry id and code_review_notice a review notice row states; false when the row is not one.
 func codeReviewNoticeOf(meta *acpKiroMeta, text string) (string, marotte.EntryCodeReviewNotice, bool) {
 	n := &meta.Kiro.Notification
-	if n.Kind != notificationKindSystem || n.ReviewID == "" || n.JobID != "" || meta.Kiro.MessageID == "" {
+	id := cmp.Or(meta.Kiro.MessageID, n.NotifyID)
+	if n.Kind != notificationKindSystem || n.ReviewID == "" || n.JobID != "" || id == "" {
 		return "", marotte.EntryCodeReviewNotice{}, false
 	}
-	return marotte.CodeReviewNoticeID(meta.Kiro.MessageID), marotte.EntryCodeReviewNotice{
+	return marotte.CodeReviewNoticeID(id), marotte.EntryCodeReviewNotice{
 		ReviewID: displayText(n.ReviewID), Severity: n.Status, Text: displayText(text),
 	}, true
 }

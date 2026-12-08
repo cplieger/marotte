@@ -831,6 +831,18 @@ describe("the Skills tab: MCP-served skills", () => {
     expect(row.querySelector(".docs-edit")).toBeNull();
     expect(row.querySelector(".entry-delete")).toBeNull();
   });
+
+  it("a home skill the file API serves keeps its open and delete", () => {
+    const row = _renderRowForTest({
+      category: "skill",
+      name: "mine",
+      path: "srv/work/kiro-state/skills/mine/SKILL.md",
+      group: "/srv/work/kiro-state/skills",
+      scope: "home",
+    });
+    expect(row.querySelector("button.entry-open")).not.toBeNull();
+    expect(row.querySelector(".entry-delete")).not.toBeNull();
+  });
 });
 
 // Global hooks have no docs row: kiroRoots() scans only the workspace, so they would vanish without synthesis.

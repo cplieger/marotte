@@ -153,3 +153,46 @@ func TestCodeReviewChanged_BroadcastsForItsChat(t *testing.T) {
 		t.Errorf("payload = %+v, want chat c1, the review id and COMPLETED", p)
 	}
 }
+
+// A list Kiro keeps continuing past the page bound, or whose cursor repeats, is answered as partial; a list that ends
+// is not.
+func TestCodeReviewList_SaysWhenTheListIsPartial(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		next        func(call int) string
+		wantPartial bool
+		wantCalls   int
+	}{
+		"a list that ends":        {next: func(call int) string { return map[int]string{0: "t1"}[call] }, wantCalls: 2},
+		"a cursor past the bound": {next: func(call int) string { return "t" + string(rune('a'+call)) }, wantPartial: true, wantCalls: codeReviewMaxPages},
+		"a cursor that repeats":   {next: func(int) string { return "same" }, wantPartial: true, wantCalls: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _, br := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			calls := 0
+			br.setOnCall(func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+				if method != methodKiroCodeReviewList {
+					return nil, nil, false
+				}
+				next := tc.next(calls)
+				calls++
+				return json.RawMessage(`{"reviews":[],"nextToken":"` + next + `"}`), nil, true
+			})
+			mux := http.NewServeMux()
+			h.config.registerCodeReviewRoutes(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/code-reviews", nil))
+			var body struct {
+				Partial bool `json:"partial"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Partial != tc.wantPartial || calls != tc.wantCalls {
+				t.Errorf("partial = %t after %d calls, want %t after %d", body.Partial, calls, tc.wantPartial, tc.wantCalls)
+			}
+		})
+	}
+}

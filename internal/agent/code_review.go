@@ -62,8 +62,10 @@ type codeReviewRow struct {
 	LatestIteration int             `json:"latest_iteration"`
 }
 
+// codeReviewListResponse is the list; Partial says Kiro had more past the page bound or repeated its cursor.
 type codeReviewListResponse struct {
 	Reviews []codeReviewRow `json:"reviews"`
+	Partial bool            `json:"partial,omitempty"`
 }
 
 // kasCodeReviewFinding is one finding as KAS projects it.
@@ -126,22 +128,24 @@ func (st *Settings) codeReviewCall(ctx context.Context, method string, params ma
 	return st.engine.rawCall(cctx, "code review call "+method, method, params)
 }
 
-// codeReviewList walks the list's pages; a review a later page repeats is listed once, at its first place.
-func (st *Settings) codeReviewList(ctx context.Context) ([]codeReviewRow, error) {
+// codeReviewList walks the list's pages; a review a later page repeats is listed once, at its first place. The list
+// is partial when the walk stops at codeReviewMaxPages or on a cursor it already followed.
+func (st *Settings) codeReviewList(ctx context.Context) (codeReviewListResponse, error) {
 	out := []codeReviewRow{}
 	seen := map[string]struct{}{}
+	followed := map[string]struct{}{}
 	params := map[string]any{}
 	for range codeReviewMaxPages {
 		raw, err := st.codeReviewCall(ctx, methodKiroCodeReviewList, params)
 		if err != nil {
-			return nil, err
+			return codeReviewListResponse{}, err
 		}
 		var page struct {
 			NextToken string                 `json:"nextToken"`
 			Reviews   []kasCodeReviewSummary `json:"reviews"`
 		}
 		if err := json.Unmarshal(raw, &page); err != nil {
-			return nil, err
+			return codeReviewListResponse{}, err
 		}
 		for i := range page.Reviews {
 			if _, dup := seen[page.Reviews[i].ReviewID]; dup {
@@ -151,11 +155,15 @@ func (st *Settings) codeReviewList(ctx context.Context) ([]codeReviewRow, error)
 			out = append(out, codeReviewRowOf(&page.Reviews[i]))
 		}
 		if page.NextToken == "" {
-			return out, nil
+			return codeReviewListResponse{Reviews: out}, nil
 		}
+		if _, again := followed[page.NextToken]; again {
+			break
+		}
+		followed[page.NextToken] = struct{}{}
 		params = map[string]any{"nextToken": page.NextToken}
 	}
-	return out, nil
+	return codeReviewListResponse{Reviews: out, Partial: true}, nil
 }
 
 func decodeCodeReview(raw json.RawMessage) (codeReviewOneResponse, error) {
@@ -224,12 +232,12 @@ func writeCodeReviewErr(w http.ResponseWriter, err error) {
 }
 
 func (st *Settings) handleCodeReviewCollection(w http.ResponseWriter, r *http.Request) {
-	rows, err := st.codeReviewList(r.Context())
+	list, err := st.codeReviewList(r.Context())
 	if err != nil {
 		writeCodeReviewErr(w, err)
 		return
 	}
-	httpserver.WriteJSON(w, codeReviewListResponse{Reviews: rows})
+	httpserver.WriteJSON(w, list)
 }
 
 func (st *Settings) handleCodeReviewOne(w http.ResponseWriter, r *http.Request) {

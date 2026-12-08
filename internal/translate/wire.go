@@ -112,6 +112,8 @@ type acpKiroBlock struct {
 		Sender string `json:"sender"`
 		// ReviewID is on a code review notice's row (kind system-notification).
 		ReviewID string `json:"reviewId"`
+		// NotifyID is KAS's id for the row, which the outer messageId repeats.
+		NotifyID string `json:"notifyId"`
 		JobID    string `json:"jobId"`
 		// BufferOnly marks a row KAS filed without waking for it (busy, closing or a step's session).
 		BufferOnly bool `json:"bufferOnly"`

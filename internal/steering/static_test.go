@@ -323,6 +323,8 @@ func TestWriteGitPanel(t *testing.T) {
 		"## Git panel",
 		"**Changes**",
 		"**Pull requests**",
+		"`/git/reviews`",
+		"- **Reviews**: every Kiro code review",
 		"- **Sources**: one line linking to Settings → Integrations, which holds the forge accounts\n",
 		"git push -u origin <branch>",
 		"--ff-only",

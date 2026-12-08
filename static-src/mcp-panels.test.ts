@@ -311,7 +311,7 @@ describe("the remote form's client secret", () => {
     expect(hidden("mcp-remote-client-secret-stored")).toBe(false);
   });
 
-  it("stores a typed secret after the server saves, never on the record", async () => {
+  it("stores a typed secret exactly as typed after the server saves, never on the record", async () => {
     open(remote());
     field().value = " csecret-1 ";
     submit();
@@ -322,13 +322,14 @@ describe("the remote form's client secret", () => {
       server: "slack",
       url: "https://mcp.slack.com/mcp",
       clientId: "cid-1",
-      secret: "csecret-1",
+      secret: " csecret-1 ",
     });
     expect(JSON.stringify(saveDispatch.mock.calls[0]?.[0].body)).not.toContain("csecret-1");
   });
 
-  it("sends nothing to the secret store when the field is left empty", async () => {
+  it("sends nothing to the secret store when the field is left blank", async () => {
     open(remote());
+    field().value = "  ";
     submit();
     await vi.waitFor(() => {
       expect(saveDispatch).toHaveBeenCalledTimes(1);

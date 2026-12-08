@@ -177,8 +177,8 @@ func writeToolsEngine(b *strings.Builder, configDir, toolsDir, serverAddr string
 
 func writeGitPanel(b *strings.Builder, workDir string, connected bool) {
 	b.WriteString("## Git panel\n\n")
-	b.WriteString("The Git panel (toolbar \"Toggle git\", Ctrl+Shift+G, routes `/git`, `/git/prs`, ")
-	b.WriteString("`/git/sources`) has three tabs:\n\n")
+	b.WriteString("The Git panel (toolbar \"Toggle git\", Ctrl+Shift+G, routes `/git`, `/git/prs`, `/git/reviews`, ")
+	b.WriteString("`/git/sources`) has four tabs:\n\n")
 	b.WriteString("- **Changes**: one collapsible section per repo under `" + workDir + "`. Header: branch chip ")
 	b.WriteString("(click → switch branch, or type a \"New branch name\" to create one), ")
 	b.WriteString("ahead/behind counts, Push, Pull, Stash / Pop; the tab toolbar has \"Pull every repo that can ")
@@ -198,6 +198,9 @@ func writeGitPanel(b *strings.Builder, workDir string, connected bool) {
 	b.WriteString("\"Close\" (the row turns into an \"Undo\" bar and the close is sent a ")
 	b.WriteString("few seconds later); a collapsed \"Contributions elsewhere\" group at the end lists, ")
 	b.WriteString("read only, the PRs the account opened in other repositories, each linking to the forge\n")
+	b.WriteString("- **Reviews**: every Kiro code review on the account, each row opening to its open findings as ")
+	b.WriteString("file:line links; \"Refresh code reviews\" reads the list again. It lists nothing while Kiro code review ")
+	b.WriteString("is off (Settings → Agent capabilities)\n")
 	b.WriteString("- **Sources**: one line linking to Settings → Integrations, which holds the forge accounts\n\n")
 	if !connected {
 		b.WriteString("No forge account is connected: the Pull requests tab lists nothing until ")

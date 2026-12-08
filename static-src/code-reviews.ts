@@ -21,7 +21,11 @@ import { reconcile } from "./reconcile.js";
 
 type State =
   | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly rows: readonly CodeReviewSummary[] }
+  | {
+      readonly kind: "ready";
+      readonly rows: readonly CodeReviewSummary[];
+      readonly partial: boolean;
+    }
   | { readonly kind: "off" }
   | { readonly kind: "failed" };
 
@@ -78,8 +82,8 @@ export async function refreshReviews(): Promise<boolean> {
   }
   switch (res.kind) {
     case "ready":
-      state = { kind: "ready", rows: res.data };
-      if (openID !== null && !res.data.some((r) => r.id === openID)) {
+      state = { kind: "ready", rows: res.data.rows, partial: res.data.partial };
+      if (openID !== null && !res.data.rows.some((r) => r.id === openID)) {
         openID = null;
       }
       break;
@@ -196,4 +200,11 @@ function paint(): void {
     mount: (e: ListEntry) =>
       e.kind === "row" ? buildRow(e.r) : entryDetail(codeReviewHost(e.r.id)),
   });
+  let note = root.querySelector<HTMLElement>(":scope > .code-reviews-partial");
+  if (state.kind === "ready" && state.partial) {
+    note ??= root.appendChild(el("div", { className: "list-empty code-reviews-partial" }));
+    note.textContent = `Only the first ${String(rows.length)} reviews are listed; Kiro has more.`;
+  } else {
+    note?.remove();
+  }
 }

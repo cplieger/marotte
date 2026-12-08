@@ -652,8 +652,10 @@ function initRemotePanel(existing: Server | null): void {
     if (oauthID !== "") {
       body.oauth_client_id = oauthID;
     }
-    const secret = clientSecret.value.trim();
-    if (secret !== "" && oauthID === "") {
+    // Sent as typed: edge whitespace can be part of a secret, so the trim only decides whether one was entered.
+    const secret = clientSecret.value;
+    const hasSecret = secret.trim() !== "";
+    if (hasSecret && oauthID === "") {
       clearFieldMarks();
       errEl.textContent = "A client secret needs the OAuth client ID it belongs to.";
       errEl.classList.remove("hidden");
@@ -669,7 +671,7 @@ function initRemotePanel(existing: Server | null): void {
     void submitServer(body, errEl, byId<HTMLButtonElement>("mcp-remote-save")).then((saved) => {
       // After the save: kiro-cli files the secret under the url and client ID the record now holds, which the
       // server checks are still the ones sent here.
-      if (saved && secret !== "") {
+      if (saved && hasSecret) {
         void setClientSecret.dispatch(
           { server: body.name ?? "", url: body.url ?? "", clientId: oauthID, secret },
           { onSuccess: () => void mcpState.refetchStatus() },

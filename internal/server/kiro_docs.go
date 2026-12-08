@@ -166,7 +166,7 @@ func (s *Server) collectKiroDocs(ctx context.Context) KiroDocsResponse {
 	if rootsErr != nil {
 		// A tree left unread is a cut list, never cached: the next read retries it.
 		slog.Warn("kiro docs: roots unread", "error", logsafe.Field(rootsErr.Error()))
-		res := scanKiroRoots(ctx, roots, s.sensitive)
+		res := s.scanRoots(ctx, roots)
 		res.Truncated = true
 		return res
 	}
@@ -174,20 +174,36 @@ func (s *Server) collectKiroDocs(ctx context.Context) KiroDocsResponse {
 
 	if s.kiroDocs == nil {
 		// No cache wired (the zero Server in tests): scan directly.
-		return scanKiroRoots(ctx, roots, s.sensitive)
+		return s.scanRoots(ctx, roots)
 	}
 	s.kiroDocs.mu.Lock()
 	defer s.kiroDocs.mu.Unlock()
 	if s.kiroDocs.sig == sig && s.kiroDocs.res.Docs != nil {
 		return s.kiroDocs.res
 	}
-	res := scanKiroRoots(ctx, roots, s.sensitive)
+	res := s.scanRoots(ctx, roots)
 	// A cancelled scan is partial; caching it would serve a truncated list.
 	if ctx.Err() != nil {
 		return res
 	}
 	s.kiroDocs.sig = sig
 	s.kiroDocs.res = res
+	return res
+}
+
+// scanRoots is scanKiroRoots with each home row's file actions given back where the file API serves its file: the
+// scan marks a home row read-only because the deny list covers the container HOME, which a KIRO_HOME under a
+// browse root is not.
+func (s *Server) scanRoots(ctx context.Context, roots []kiroRoot) KiroDocsResponse {
+	res := scanKiroRoots(ctx, roots, s.sensitive)
+	if s.docDeleter == nil {
+		return res
+	}
+	for i := range res.Docs {
+		if d := &res.Docs[i]; d.Scope == scopeHome && d.ReadOnly && s.docDeleter.CheckDelete(d.Path) == nil {
+			d.ReadOnly = false
+		}
+	}
 	return res
 }
 
@@ -383,7 +399,7 @@ func scanKiroRoot(ctx context.Context, root kiroRoot, sensitive filebrowse.Sensi
 			if root.rel != "" {
 				d.Group = root.rel + "/" + skillsDir
 			}
-			// The file API denies the container HOME, so a home row has no editor to open.
+			// The file API denies the container HOME, so a home row has no editor to open (Server.scanRoots lifts it).
 			d.ReadOnly = d.ReadOnly || root.scope == scopeHome
 		}
 	}

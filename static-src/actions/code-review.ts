@@ -98,8 +98,15 @@ function decodeFinding(v: unknown): CodeReviewFinding {
   };
 }
 
-function decodeList(v: unknown): CodeReviewSummary[] {
-  return decodeArray(asObject(v)["reviews"], decodeSummary);
+/** The list, and whether Kiro had more than marotte read (`partial`). */
+export interface CodeReviewList {
+  rows: CodeReviewSummary[];
+  partial: boolean;
+}
+
+function decodeList(v: unknown): CodeReviewList {
+  const o = asObject(v);
+  return { rows: decodeArray(o["reviews"], decodeSummary), partial: o["partial"] === true };
 }
 
 function decodeOne(v: unknown): CodeReview {
@@ -126,7 +133,7 @@ async function read<T>(path: string, decode: (v: unknown) => T): Promise<CodeRev
 }
 
 /** Every review on the connection, newest first as KAS lists them. */
-export function listCodeReviews(): Promise<CodeReviewRead<CodeReviewSummary[]>> {
+export function listCodeReviews(): Promise<CodeReviewRead<CodeReviewList>> {
   return read(CODE_REVIEW_API, decodeList);
 }
 

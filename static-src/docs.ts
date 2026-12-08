@@ -1120,8 +1120,8 @@ function gitLetterChip(letter: string): HTMLElement {
 }
 
 /**
- * Three independent gates resolved once: unreachable (a global hook or home skill, since container HOME is deny-listed
- * by `internal/filebrowse`, or an MCP skill, which has no file: nothing opens), `read_only` (body stays a door,
+ * Three independent gates resolved once: unreachable (a global hook, a home skill the server marks `read_only` because
+ * the file API refuses its file, or an MCP skill, which has no file: nothing opens), `read_only` (body stays a door,
  * controls go), `delete_protected` (a symlink).
  */
 interface RowGates {
@@ -1133,12 +1133,12 @@ interface RowGates {
 }
 
 function rowGates(doc: KiroDoc, hook: HookState | undefined): RowGates {
-  // The row's own scope, so a global row that joined no state (its file unread) is still unreachable. A home or MCP
-  // skill is too: the file API denies the container HOME, and an MCP skill has no file.
+  // The row's own scope, so a global row that joined no state (its file unread) is still unreachable. A read-only home
+  // skill is too (the file API refuses it), and an MCP skill has no file.
   if (
     doc.hook_scope === "global" ||
     (hook !== undefined && isGlobalHook(hook)) ||
-    doc.scope === "home" ||
+    (doc.scope === "home" && doc.read_only === true) ||
     doc.scope === "mcp"
   ) {
     return { openable: false, editable: false, deletable: false, explainDelete: false };

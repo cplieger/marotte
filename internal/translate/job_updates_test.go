@@ -442,7 +442,17 @@ func codeReviewNoticeRow() map[string]any {
 	}
 }
 
+// A row naming itself only by notification.notifyId, with no outer messageId, is the same notice.
 func TestCodeReviewNotice_IsNotASteer(t *testing.T) {
+	notifyIDOnly := codeReviewNoticeRow()
+	delete(notifyIDOnly, "messageId")
+	for rowName, row := range map[string]map[string]any{"with messageId": codeReviewNoticeRow(), "notifyId only": notifyIDOnly} {
+		t.Run(rowName, func(t *testing.T) { testCodeReviewNotice(t, row) })
+	}
+}
+
+func testCodeReviewNotice(t *testing.T, row map[string]any) {
+	t.Helper()
 	const text = "Code review rev-0123456789abcdef01234567 finished with 2 findings."
 	want := marotte.EntryCodeReviewNotice{ReviewID: "rev-0123456789abcdef01234567", Severity: "success", Text: text}
 	wantID := marotte.CodeReviewNoticeID("notify-code-review-rev-0123456789abcdef01234567-1-completed")
@@ -453,7 +463,7 @@ func TestCodeReviewNotice_IsNotASteer(t *testing.T) {
 		tr.HandleSystemNotice(t.Context(), "c1", mustJSON(t, map[string]any{
 			"sessionUpdate": "user_message_chunk",
 			"content":       map[string]any{"type": "text", "text": text},
-			"_meta":         map[string]any{"kiro": codeReviewNoticeRow()},
+			"_meta":         map[string]any{"kiro": row},
 		}), FrameAttribution{})
 		got := deps.between["c1"]
 		if len(got) != 1 || got[0].Kind != marotte.EntryKindCodeReviewNotice || got[0].ID != wantID {
@@ -465,7 +475,7 @@ func TestCodeReviewNotice_IsNotASteer(t *testing.T) {
 	})
 
 	t.Run("replay", func(t *testing.T) {
-		k, raw := replayFrame(t, UserChunkKind, text, "", codeReviewNoticeRow())
+		k, raw := replayFrame(t, UserChunkKind, text, "", row)
 		turns := chatProject([][2]any{turnStartFrame(t), pair(k, raw), turnEndFrame(t, "end_turn")})
 		for _, e := range turns[0].Entries {
 			if e.Kind == marotte.EntryKindSteer {

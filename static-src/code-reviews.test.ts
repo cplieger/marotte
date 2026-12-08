@@ -154,6 +154,22 @@ describe("the Code reviews list", () => {
     expect(paths).toContain(`/api/code-reviews/${A}`);
   });
 
+  it("says a list Kiro cut short is partial, and only then", async () => {
+    listReply = listOf(A);
+    await refreshReviews();
+    expect(panel.querySelector(".code-reviews-partial")).toBeNull();
+    const cut = listOf(A, B);
+    cut.data = { ...(cut.data as object), partial: true };
+    listReply = cut;
+    await refreshReviews();
+    await vi.waitFor(() => {
+      expect(panel.querySelector(".code-reviews-partial")?.textContent).toContain(
+        "Only the first 2 reviews",
+      );
+    });
+    expect(rows()).toEqual([A, B]);
+  });
+
   it("reads every review card on the page again when the switch turns back on", async () => {
     listReply = { ok: false, status: 409, data: null, error: "off", code: "code_review_off" };
     await refreshReviews();
