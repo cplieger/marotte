@@ -7,16 +7,15 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/pathinside"
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/spec"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -26,6 +25,9 @@ import (
 // KAS looks the captured name up as <folder>/.kiro/specs/<name> for each workspace folder, so only a
 // forward-slash match at offset 0 names the spec the path is in.
 var kasSpecNameRe = regexp.MustCompile(`\.kiro[/\\]specs[/\\]([^/\\]+)[/\\]`)
+
+// workspaceKiro is the workspace's own .kiro, the one spec root KAS reads.
+const workspaceKiro = ".kiro"
 
 // handleKiroWorkspaceRequest answers KAS's editor-context pulls from the open tabs, workspace-wide; params
 // are not read. Each method answers a success, since KAS treats an error as the field unavailable; only a
@@ -45,8 +47,9 @@ func (in *inbound) handleKiroWorkspaceRequest(_ context.Context, chatID marotte.
 		defer cancel()
 		defer func() {
 			if r := recover(); r != nil {
+				// The type only: a panic value can carry a path, and no log line names one.
 				slog.Error("workspace pull handler panic",
-					"chat_id", chatID, "method", msg.Method, "panic", r)
+					"chat_id", chatID, "method", msg.Method, "panic_type", fmt.Sprintf("%T", r))
 				in.respondBridge(ctx, chatID, origin, msg, nil, errors.New("internal error"))
 			}
 		}()
@@ -63,28 +66,21 @@ func (in *inbound) openFilesResult(ctx context.Context) map[string]any {
 	return map[string]any{"paths": in.openFilePaths(ctx)}
 }
 
-// openFilePaths is the editor tabs' files and each spec tab's documents, in tab-strip order, each named
-// once and only when workspaceTabPath admits it. Never nil, so an empty answer encodes as [].
+// openFilePaths is the editor tabs' files and each spec tab's documents, in the tab store's order (the sidebar
+// draws pinned and bot tabs in sections of their own; KAS reads no order), each named once and only when
+// workspaceTabPath admits it. Never nil, so an empty answer encodes as [].
 func (in *inbound) openFilePaths(ctx context.Context) []string {
 	paths := []string{}
-	if in.openTabs == nil {
+	if in.openTabs == nil || in.lifetime.workRoot == nil {
 		return paths
 	}
 	seen := map[string]struct{}{}
-	roots := sync.OnceValue(func() []spec.Root {
-		roots, err := spec.Roots(in.lifetime.workDir)
-		if err != nil {
-			// A tree Roots could not inspect just contributes no spec.
-			slog.Debug("open files: some spec trees unread", "error_type", fmt.Sprintf("%T", err))
-		}
-		return roots
-	})
 	tabs := in.openTabs()
 	for i := range tabs {
 		if ctx.Err() != nil {
 			break
 		}
-		for _, candidate := range tabCandidates(&tabs[i], roots) {
+		for _, candidate := range in.tabCandidates(&tabs[i]) {
 			rel, ok := in.workspaceTabPath(candidate)
 			if _, dup := seen[rel]; ok && !dup {
 				seen[rel] = struct{}{}
@@ -95,40 +91,39 @@ func (in *inbound) openFilePaths(ctx context.Context) []string {
 	return paths
 }
 
-// tabCandidates is the absolute or workspace-relative files a tab holds, before workspaceTabPath judges them.
-func tabCandidates(tab *marotte.TabSubject, roots func() []spec.Root) []string {
+// tabCandidates is the clean absolute files a tab holds, before workspaceTabPath judges them. An editor ref
+// reads as the editor reads it, rooted at / (filebrowse resolvePath), so a slashless ref a reload stored names
+// the file the editor shows.
+func (in *inbound) tabCandidates(tab *marotte.TabSubject) []string {
 	switch tab.Kind {
 	case marotte.TabKindEditor:
-		return []string{tab.Ref}
+		return []string{filepath.Clean("/" + tab.Ref)}
 	case marotte.TabKindSpec:
-		return specDocuments(roots(), tab.Ref)
+		return in.specDocuments(tab.Ref)
 	default:
 		return nil
 	}
 }
 
-// specDocuments lists a spec tab's .md documents as absolute paths, in the spec page's order. The ref is the
-// workspace-relative spec directory; a ref spec.Address does not resolve contributes nothing.
-func specDocuments(roots []spec.Root, dir string) []string {
-	root, name, ok := spec.Address(roots, dir)
+// specDocuments lists a root spec tab's .md entries as absolute paths, in the spec page's order. Only the
+// workspace's own .kiro/specs/<name> is listed, since a nested repository's spec name is one KAS would
+// misresolve (workspaceTabPath), and it is listed through the workspace root, so a .kiro or spec folder linked
+// outside lists nothing. A linked entry is listed, and workspaceTabPath keeps it when it is an in-tree regular
+// file, as the spec page does.
+func (in *inbound) specDocuments(dir string) []string {
+	workKiro := filepath.Join(in.lifetime.workDir, workspaceKiro)
+	_, name, ok := spec.Address([]spec.Root{{Dir: workKiro, Rel: workspaceKiro}}, dir)
 	if !ok {
 		return nil
 	}
-	r, err := os.OpenRoot(root.Dir)
-	if err != nil {
-		slog.Debug("open files: spec tree unreadable", "error_type", fmt.Sprintf("%T", err))
-		return nil
-	}
-	defer func() { _ = r.Close() }()
-	entries, err := fs.ReadDir(r.FS(), "specs/"+name)
+	entries, err := fs.ReadDir(in.lifetime.workRoot.FS(), ".kiro/specs/"+name)
 	if err != nil {
 		slog.Debug("open files: spec directory unreadable", "error_type", fmt.Sprintf("%T", err))
 		return nil
 	}
 	var docs []string
 	for _, e := range entries {
-		// An lstat type: a symlinked entry is skipped.
-		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
 			docs = append(docs, e.Name())
 		}
 	}
@@ -137,41 +132,50 @@ func specDocuments(roots []spec.Root, dir string) []string {
 	})
 	out := make([]string, len(docs))
 	for i, d := range docs {
-		out[i] = filepath.Join(root.Dir, "specs", name, d)
+		out[i] = filepath.Join(workKiro, "specs", name, d)
 	}
 	return out
 }
 
-// workspaceTabPath is the workspace-relative, slash-separated name a tab's file leaves the client under, or
-// false when it must not be named: outside the workspace by spelling or symlink, inside kiro-cli's state
-// directory, a .kiro/settings mcp.json family file, the workspace itself, not valid UTF-8 (JSON would rewrite
-// it to a sibling's spelling), or a spec path KAS would misresolve. Boot refuses a workspace holding marotte's
-// config directory, so confinement excludes that one.
+// workspaceTabPath is the workspace-relative, slash-separated name the clean absolute file p leaves the client
+// under, or false when it must not be named. It is named only when, at the pull, it lies in the workspace by
+// spelling (either spelling of the workspace) and by symlink resolution, opens through the workspace root as a
+// regular file, and every lookup succeeded: a deleted, dangling, looping or non-regular entry is dropped. It is
+// also dropped inside kiro-cli's state directory, in the .kiro/settings mcp.json family (judged on the whole
+// path, so a workspace rooted inside .kiro still drops it), when it is not valid UTF-8 (JSON would rewrite it to
+// a sibling's spelling) or holds a control, bidi or line-separator rune (a context provider writes one prompt
+// line per name), or when it feeds KAS a spec name KAS would misresolve. Boot refuses a workspace holding
+// marotte's config directory, so confinement excludes that one.
 func (in *inbound) workspaceTabPath(p string) (string, bool) {
-	workDir := in.lifetime.workDir
-	resolved, err := in.lifetime.resolveInsideWorkDir(p)
+	work := pathSpellings(in.lifetime.workDir)
+	rel, ok := workspaceRel(work, p)
+	if !ok || !sendableName(rel) {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		return "", false
 	}
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(workDir, p)
-	}
-	clean := filepath.Clean(p)
-	if in.inStateDir(clean) || in.inStateDir(resolved) {
+	if _, ok := workspaceRel(work, resolved); !ok {
 		return "", false
 	}
-	rel, err := workspace.RelPath(workDir, clean)
-	if err != nil || rel == "." || !utf8.ValidString(rel) {
+	if info, err := in.lifetime.workRoot.Stat(filepath.FromSlash(rel)); err != nil || !info.Mode().IsRegular() {
 		return "", false
 	}
-	resolvedRel, err := workspace.RelPath(workDir, resolved)
-	if err != nil || mcpSettingsFamily(rel) || mcpSettingsFamily(resolvedRel) {
-		return "", false
-	}
-	if m := kasSpecNameRe.FindStringIndex(rel); len(m) == 2 && (m[0] != 0 || strings.Contains(rel[m[0]:m[1]], `\`)) {
+	if in.inStateDir(p) || in.inStateDir(resolved) || mcpSettingsFamily(p) || mcpSettingsFamily(resolved) {
 		return "", false
 	}
 	return rel, true
+}
+
+// sendableName reports whether rel may go on the wire: a file below the workspace, valid UTF-8, with no
+// control, bidi or line-separator rune, and naming no spec but a root one KAS would resolve.
+func sendableName(rel string) bool {
+	if rel == "." || !utf8.ValidString(rel) || strings.ContainsFunc(rel, textsafe.IsUnsafeSingleLine) {
+		return false
+	}
+	m := kasSpecNameRe.FindStringIndex(rel)
+	return len(m) != 2 || (m[0] == 0 && !strings.Contains(rel[m[0]:m[1]], `\`))
 }
 
 // inStateDir reports whether p lies in kiro-cli's state directory (KIRO_HOME), taken as written and as
@@ -188,7 +192,7 @@ func (in *inbound) inStateDir(p string) bool {
 		if slices.ContainsFunc(work, pathinside.Root(dir).Contains) {
 			continue
 		}
-		if slices.ContainsFunc(work, func(w string) bool { return filepath.Join(w, ".kiro") == dir }) &&
+		if slices.ContainsFunc(work, func(w string) bool { return filepath.Join(w, workspaceKiro) == dir }) &&
 			pathinside.Root(filepath.Join(dir, "specs")).Contains(p) {
 			continue
 		}
@@ -197,6 +201,19 @@ func (in *inbound) inStateDir(p string) bool {
 		}
 	}
 	return false
+}
+
+// workspaceRel is p's slash-separated name under the first spelling of the workspace holding it.
+func workspaceRel(work []string, p string) (string, bool) {
+	for _, w := range work {
+		if !pathinside.Root(w).Contains(p) {
+			continue
+		}
+		if rel, err := workspace.RelPath(w, p); err == nil {
+			return rel, true
+		}
+	}
+	return "", false
 }
 
 // pathSpellings is the clean absolute dir and, when it resolves elsewhere, its symlink-resolved form.
@@ -209,12 +226,12 @@ func pathSpellings(dir string) []string {
 	return out
 }
 
-// mcpSettingsFamily reports whether rel's first component under any .kiro/settings segment is that folder's
-// mcp.json, a dotted extension of it (an aside copy, file or directory) or a filesafe write temp, which can hold
-// the same bytes; filebrowse's familyMember draws the same line. A child of a directory named exactly mcp.json
-// is not one.
-func mcpSettingsFamily(rel string) bool {
-	parts := strings.Split(rel, "/")
+// mcpSettingsFamily reports whether the absolute path p's first component under any .kiro/settings segment is
+// that folder's mcp.json, a dotted extension of it (an aside copy, file or directory) or a filesafe write temp,
+// which can hold the same bytes; filebrowse's familyMember draws the same line. A child of a directory named
+// exactly mcp.json is not one.
+func mcpSettingsFamily(p string) bool {
+	parts := strings.Split(filepath.ToSlash(p), "/")
 	for i := 0; i+2 < len(parts); i++ {
 		if parts[i] != ".kiro" || parts[i+1] != "settings" {
 			continue
