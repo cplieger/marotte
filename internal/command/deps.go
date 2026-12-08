@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/workspace"
 )
@@ -350,6 +351,9 @@ type ShellText struct {
 // attachment path is confined to those roots before it is read. It also carries
 // the built-in shell a `#` terminal reference reads.
 type Workspace struct {
+	// Sensitive is the file browser's deny list; every read here refuses what it protects, as resolved per read.
+	// nil holds the deny list's defaults.
+	Sensitive *filebrowse.Sensitive
 	// Terminal is the built-in shell; nil resolves a terminal reference to a reason.
 	Terminal shellReader
 	// Dir is the workspace root every relative path resolves against.
@@ -384,6 +388,9 @@ func (w Workspace) openAttachment(p string) (f *os.File, info os.FileInfo, abs s
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("%w: %w", errAttachmentOutsideRoots, err)
 	}
+	if w.refuses(root, name) {
+		return nil, nil, "", fmt.Errorf("%w: a protected path", errAttachmentOutsideRoots)
+	}
 	f, info, err = openConfined(root, name)
 	if err != nil {
 		return nil, nil, "", err
@@ -393,6 +400,24 @@ func (w Workspace) openAttachment(p string) (f *os.File, info os.FileInfo, abs s
 
 func (w Workspace) attachmentRoots() []string {
 	return []string{w.Dir, w.UploadsDir}
+}
+
+// refuses reports whether name under root is a path the deny list protects now.
+func (w Workspace) refuses(root, name string) bool {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return false // the caller's own open reports it
+	}
+	defer r.Close()
+	return w.deny().RefusesInRoot(r, root, name)
+}
+
+// deny is the deny list as it resolves now.
+func (w Workspace) deny() filebrowse.Sensitive {
+	if w.Sensitive == nil {
+		return filebrowse.Sensitive{}
+	}
+	return w.Sensitive.Now()
 }
 
 // openConfined opens name through an os.Root on root, so every component is

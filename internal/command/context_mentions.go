@@ -321,6 +321,9 @@ func readMentionFile(ctx context.Context, p string, ws Workspace, start, end int
 	if err != nil {
 		return "", "", errors.New("outside the workspace")
 	}
+	if ws.refuses(root, name) {
+		return "", "", errProtectedMention
+	}
 	f, _, err := openConfined(root, name)
 	if err != nil {
 		return "", "", openReason(err)
@@ -414,8 +417,15 @@ func openMentionRoot(query string, ws Workspace) (*os.Root, string, error) {
 	if err != nil {
 		return nil, "", openReason(err)
 	}
+	if ws.deny().RefusesInRoot(r, root, name) {
+		_ = r.Close()
+		return nil, "", errProtectedMention
+	}
 	return r, name, nil
 }
+
+// errProtectedMention refuses a mention of a path the file browser's deny list protects (a key, the config folder).
+var errProtectedMention = errors.New("a protected path")
 
 func dirOpenReason(err error) error {
 	if errors.Is(err, syscall.ENOTDIR) {
@@ -430,6 +440,12 @@ func mentionFolder(query string, ws Workspace) ([]mentionPart, error) {
 		return nil, err
 	}
 	defer d.Close()
+	// The kernel's path for the open directory, so the filter sees the folder that was opened.
+	at, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(d.Fd())))
+	if err != nil {
+		return nil, errors.New("read failed")
+	}
+	hidden := ws.deny().EntryFilter(at)
 	entries, err := d.ReadDir(maxFolderEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, errors.New("read failed")
@@ -439,6 +455,9 @@ func mentionFolder(query string, ws Workspace) ([]mentionPart, error) {
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		n := e.Name()
+		if hidden(n) {
+			continue
+		}
 		if e.IsDir() {
 			n += "/"
 		}

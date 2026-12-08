@@ -23,6 +23,7 @@ import (
 	"github.com/cplieger/marotte/internal/coalesce"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/durable"
+	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/keyedrate"
 	"github.com/cplieger/marotte/internal/kirorelease"
@@ -60,40 +61,27 @@ const (
 )
 
 type lifetime struct {
-	// shutdownCtx is the runtime's own child of New's lifetime context, so Shutdown ends the runtime without ending the app.
-	shutdownCtx    context.Context
-	done           chan struct{}
-	shutdownCancel context.CancelFunc
-	// answerBy, when set, replaces answerDeadline's reading of the clock; tests only.
-	answerBy func() time.Time
-	// workRoot is the kernel-confined handle on workDir (lifetime.confine), never closed. nil when workDir could
-	// not be opened; the fs handlers then refuse.
-	workRoot         *os.Root
-	kiroTelemetry    *cachedField[bool]
-	kiroHookStatus   *cachedField[bool]
-	kiroDefaultModel defaultModelFields
-	// kiroModelDefaults is kiro-cli's chat.modelDefaults, the per-model effort a chat's first session starts at;
-	// effortDefaults saves a landed pick into it.
+	kiroDefaultModel  defaultModelFields
+	shutdownCtx       context.Context
 	kiroModelDefaults modelDefaultsFields
+	kiroHookStatus    *cachedField[bool]
+	workRoot          *os.Root
+	kiroTelemetry     *cachedField[bool]
+	answerBy          func() time.Time
+	shutdownCancel    context.CancelFunc
 	effortDefaults    *effortDefaultsWriter
+	done              chan struct{}
+	configDir         string
 	workDir           string
-	// uploadsDir is a root only the read verbs accept (lifetime.confine); "" grants nothing.
-	uploadsDir string
-	configDir  string
-	inflight   sync.WaitGroup
-	// loops covers background goroutines exiting on done, separate from inflight so a timed-out shutdown names which wedged.
-	loops sync.WaitGroup
-	// lanes covers the engine-lane consumers. Shutdown waits on inflight only once every lane has returned: a lane
-	// frame's handlers make ungated inflight Adds, which are legal only once ordered before that Wait.
-	lanes sync.WaitGroup
-	// drainGate orders each goClaimed claim and its Add before Shutdown's draining flip: what a claim takes is waited
-	// for through inflight, and what a refused claim leaves is still there for Shutdown's own teardown.
-	drainGate sync.RWMutex
-	// answerBudget is defaultAnswerBudget: a person's request waits on the engine this long before it is answered.
-	answerBudget time.Duration
-	// admissionWait is command.AdmissionWait: run-list work waits out a contended chat slot or a held close this long.
-	admissionWait time.Duration
-	draining      atomic.Bool
+	uploadsDir        string
+	sensitive         filebrowse.Sensitive
+	inflight          sync.WaitGroup
+	loops             sync.WaitGroup
+	lanes             sync.WaitGroup
+	answerBudget      time.Duration
+	admissionWait     time.Duration
+	drainGate         sync.RWMutex
+	draining          atomic.Bool
 }
 
 // answerDeadline is when a person's verb starting now must have answered.
@@ -376,6 +364,11 @@ type Option func(*Runtime)
 // checkpoints, and ignore rules.
 func WithConfigDir(dir string) Option {
 	return func(h *Runtime) { h.lifecycle.configDir = dir }
+}
+
+// WithSensitive sets the deny list every agent file read, write, listing and search refuses, as the file browser does.
+func WithSensitive(s filebrowse.Sensitive) Option {
+	return func(h *Runtime) { h.lifecycle.sensitive = s }
 }
 
 // WithBuild sets the stamp of the bundle this process serves (buildstamp.Read over its static

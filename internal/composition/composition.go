@@ -226,9 +226,15 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bundle build stamp: %w", err)
 	}
+	// Before the deny list: the SSH directory it protects is the one the gate opened.
+	home := os.Getenv("HOME")
+	sshDir := openSSHDir(appCtx, home, os.Getuid(), nil, sshhosts.DirSeams{})
+	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
+	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
 	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
 		agent.WithSignIn(vault, engineBackend), agent.WithAPIKey(apiKey),
 		agent.WithConfigDir(cfg.ConfigDir), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
+		agent.WithSensitive(sensitive),
 		agent.WithKASMCPRenderer(mcpStore),
 		agent.WithDebugLogs(logctl.Debug, logctl.SetDebug),
 		agent.WithPresence(presence),
@@ -325,11 +331,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax))
 	ensureUploadDir()
-	// Before the deny list: the SSH directory it protects is the one the gate opened.
-	home := os.Getenv("HOME")
-	sshDir := openSSHDir(appCtx, home, os.Getuid(), nil, sshhosts.DirSeams{})
-	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
-	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
 	userHome, _ := os.UserHomeDir()
@@ -475,7 +476,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}, nil
 }
 
-// browseSensitive is the deny list the file browser, its search and exports, the preview and the docs scanner share:
+// browseSensitive is the deny list the file browser, its search and exports, the preview, the docs scanner, prompt
+// mentions and attachments, and the agent's file and search requests share:
 // the config dir's entries, SSH's paths, and kiro-cli's key folder (the gateway key) wherever KIRO_HOME points.
 func browseSensitive(configDir, kiroHome string, dirs, files []string) filebrowse.Sensitive {
 	dirs = append(slices.Clone(dirs), filepath.Join(kiroHome, "keys"))
