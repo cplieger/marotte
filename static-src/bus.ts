@@ -7,6 +7,7 @@ import type {
   BackgroundJobPayload,
   CodeIndexStatusPayload,
   CodeReviewChangedPayload,
+  EnvironmentsView,
   EngineStatus,
   FilesChangedPayload,
   MCPIdentityProviderPayload,
@@ -134,6 +135,7 @@ export interface SSEPayloads {
   readonly safety_properties: SafetyPropertiesPayload;
   readonly knowledge_indexing: KnowledgeIndexingPayload;
   readonly code_index_status: CodeIndexStatusPayload;
+  readonly environments_changed: EnvironmentsView;
   readonly job_update: BackgroundJobPayload;
   readonly governance_state: GovernanceStatePayload;
   readonly open_external_url: OpenExternalURLPayload;

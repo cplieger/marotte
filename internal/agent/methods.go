@@ -232,3 +232,16 @@ const (
 	methodTermWaitForExit = "terminal/wait_for_exit"
 	methodTermKill        = "terminal/kill"
 )
+
+// KAS persistent sandbox verbs, connection-level (environments.go). changed is A→C, sent only to a client declaring
+// environmentChanges: {kind: sandbox, availability: available, sandboxes[]} or {..., unavailable, reason, message}.
+const (
+	methodKiroEnvironmentChanged       = "_kiro/environment/changed"
+	methodKiroEnvironmentCreate        = "_kiro/environment/create_sandbox"
+	methodKiroEnvironmentResume        = "_kiro/environment/resume_sandbox"
+	methodKiroEnvironmentStop          = "_kiro/environment/stop_sandbox"
+	methodKiroEnvironmentDelete        = "_kiro/environment/delete_sandbox"
+	methodKiroEnvironmentUpdate        = "_kiro/environment/update_sandbox"
+	methodKiroEnvironmentStartSSH      = "_kiro/environment/start_ssh_session"
+	methodKiroEnvironmentNetworkConfig = "_kiro/environment/get_network_configuration"
+)

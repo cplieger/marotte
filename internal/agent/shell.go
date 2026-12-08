@@ -29,6 +29,9 @@ func retireHandler(ctx context.Context, h *terminal.Handler, why string) {
 	}
 }
 
+// localShellTarget is the container's own shell, /api/shell/ws's target when the query names none.
+const localShellTarget = "local"
+
 // shellManager wraps terminal.Handler, which owns the PTY, VT parsing, wire encoding, fan-out and replay.
 // The handler is single-use, so it is replaced on exit (spent) or on restart() for a wedged shell.
 type shellManager struct {
