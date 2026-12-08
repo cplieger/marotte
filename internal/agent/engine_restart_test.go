@@ -84,6 +84,41 @@ func TestSettings_DebugLogsMoveIsAnEngineRestartReason(t *testing.T) {
 	assertNoRestart(t, src, "a run executes")
 }
 
+// Workspace trust is a spawn flag, so the running engine keeps its trust while the move waits and takes the new one only
+// at the restart.
+func TestSettings_WorkspaceTrustMoveAppliesOnlyAtTheRestart(t *testing.T) {
+	t.Parallel()
+	h, dir, src := restartFixture(t)
+	if h.resolveEngine(t.Context(), "/fake/kiro-cli").opts.Untrusted || h.engine.untrustedNow() {
+		t.Fatal("untrusted with no workspace_trust saved, want trusted")
+	}
+	executingLease(t, h, "wf_1")
+	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
+	h.ReconcileSessionSettings(t.Context())
+	st := h.engine.status()
+	if !slices.Equal(st.Restart.Reasons, []marotte.EngineReason{"workspace_trust"}) {
+		t.Errorf("reasons = %v, want [workspace_trust]", st.Restart.Reasons)
+	}
+	if !h.resolveEngine(t.Context(), "/fake/kiro-cli").opts.Untrusted {
+		t.Error("EngineOpts.Untrusted = false after workspace_trust was saved untrusted")
+	}
+	assertNoRestart(t, src, "a run executes")
+	if st.Untrusted || h.engine.untrustedNow() {
+		t.Error("the running engine reads untrusted before the restart that applies it")
+	}
+	if got := engineInterruptCause(&restartCause{Reasons: st.Restart.Reasons}); got != "The agent engine restarted to apply: Workspace trust" {
+		t.Errorf("interrupt cause = %q, want it to name the Workspace trust row", got)
+	}
+	if err := h.engine.confirmRestart(t.Context()); err != nil {
+		t.Fatalf("confirmRestart: %v", err)
+	}
+	waitGenerations(t, src, 2)
+	waitReady(t, h.engine, 2)
+	if !h.engine.untrustedNow() || !h.engine.status().Untrusted {
+		t.Error("the engine spawned after the restart reads trusted, want untrusted")
+	}
+}
+
 func TestEngineRestart_FiresAtQuiescence(t *testing.T) {
 	t.Parallel()
 	h, dir, src := restartFixture(t)

@@ -571,6 +571,47 @@ func TestEngineOwner_StartFailedNamesTheExitAndTheCause(t *testing.T) {
 	}
 }
 
+// kiro-cli before 3.9.0 refuses --workspace-trust with exit code 2 before initialize; only an untrusted spawn ending so
+// names the flag.
+func TestEngineOwner_AnUntrustedStartRefusedWithExitTwoNamesTheTrustFlag(t *testing.T) {
+	cases := map[string]struct {
+		exit      string
+		want      string
+		untrusted bool
+	}{
+		"untrusted, exit 2":       {untrusted: true, exit: "exit_code=2", want: exitWorkspaceTrustUnsupported},
+		"untrusted, another exit": {untrusted: true, exit: "exit_code=1", want: ""},
+		"trusted, exit 2":         {untrusted: false, exit: "exit_code=2", want: ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+			src.startErr = errors.New("initialize: the agent engine exited")
+			src.onStart = func() { src.current().end(bridge.ExitInfo{Reason: bridge.ExitEnded, SidecarExit: tc.exit}) }
+			var o *engineOwner
+			o = ownerFixture(t, src, engineHooks{resolve: func(context.Context, string) engineSpec {
+				return engineSpec{
+					opts:        &marotte.EngineOpts{Lifetime: o.lt.shutdownCtx, Untrusted: tc.untrusted},
+					fingerprint: map[marotte.EngineReason]string{"k": "v"},
+				}
+			}})
+			o.sleep = func(ctx context.Context, _ time.Duration) bool {
+				<-ctx.Done()
+				return false
+			}
+			o.start()
+			waitDown(t, o, src, 1)
+			st := o.status()
+			if st.LastExit == nil || st.LastExit.Reason != "initialize_failed" || st.LastExit.Cause != tc.want {
+				t.Errorf("status().LastExit = %+v, want initialize_failed with cause %q", st.LastExit, tc.want)
+			}
+			if st.Untrusted != tc.untrusted {
+				t.Errorf("status().Untrusted = %v, want the failed spawn's %v", st.Untrusted, tc.untrusted)
+			}
+		})
+	}
+}
+
 func TestEngineOwner_AnUnavailableRuntimeSaysSo(t *testing.T) {
 	o := ownerFixture(t, noEngine{}, engineHooks{})
 	o.start()

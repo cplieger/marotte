@@ -59,6 +59,7 @@ func readConfigDocument(d settings.Document) configDocument {
 			heapMiB:           engineHeapMiB(d),
 			debugLogs:         settings.DebugLogsIn(d),
 			throughput:        settings.HighThroughputIn(d),
+			untrusted:         settings.WorkspaceTrustIn(d) == settings.WorkspaceTrustUntrusted,
 			ignoreFiles:       files,
 			ignoreInvalid:     ignoreErr != nil,
 			contentCollection: settings.LookupOr(d, settings.KeyContentCollectionEnabled, settings.DefaultContentCollectionEnabled),

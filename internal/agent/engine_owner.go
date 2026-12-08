@@ -163,6 +163,8 @@ type engineOwner struct {
 	recovering bool
 	// heldPublished is the config verdict the last publish carried.
 	heldPublished bool
+	// untrusted is the workspace trust the newest generation was spawned with, set before its Start.
+	untrusted bool
 }
 
 func newEngineOwner(source EngineSource, lt *lifetime, hooks *engineHooks) *engineOwner {
@@ -297,6 +299,7 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	spec := o.hooks.resolve(ctx, path)
 	o.mu.Lock()
 	o.storeResolveLocked(&spec)
+	o.untrusted = spec.opts.Untrusted
 	o.mu.Unlock()
 	o.resolveLock.unlock()
 	if spec.source != fromDocument {
@@ -386,12 +389,25 @@ func (o *engineOwner) startFailed(h engineHandle, gen uint64, attempt int, err e
 	o.mu.Lock()
 	o.startErr = err
 	o.state = marotte.EngineDown
-	o.lastExit = engineExit("initialize_failed", &info, o.now())
+	o.lastExit = startExit(&info, o.untrusted, o.now())
 	o.mu.Unlock()
 	slog.Error("engine start failed", "generation", gen, "attempt", attempt+1,
 		"kas_log_dir", logsafe.Field(logDir), "sidecar_exit", info.SidecarExit,
 		"stderr_cause", string(info.StderrCause), "error", err)
 	o.publish()
+}
+
+// exitWorkspaceTrustUnsupported is the cause of an untrusted spawn that kiro-cli refused before initialize.
+const exitWorkspaceTrustUnsupported = "workspace_trust_unsupported"
+
+// startExit is the status record of a failed start. kiro-cli before 3.9.0 refuses --workspace-trust as an unexpected
+// argument and exits 2 before initialize, so an untrusted spawn ending that way names the trust flag as the cause.
+func startExit(info *bridge.ExitInfo, untrusted bool, at time.Time) *marotte.EngineExit {
+	e := engineExit("initialize_failed", info, at)
+	if untrusted && info.SidecarExit == "exit_code=2" {
+		e.Cause = exitWorkspaceTrustUnsupported
+	}
+	return e
 }
 
 // engineExit is the status record of an end named reason.
@@ -1031,6 +1047,14 @@ func engineInterruptCause(cause *restartCause) string {
 	return "The agent engine restarted to apply: " + strings.Join(names, ", ")
 }
 
+// untrustedNow reports whether the running (or last) engine process was spawned untrusted; a stored trust change moves
+// it only at the next spawn.
+func (o *engineOwner) untrustedNow() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.untrusted
+}
+
 // isReady reports whether the engine is in its ready state now.
 func (o *engineOwner) isReady() bool {
 	o.mu.Lock()
@@ -1057,6 +1081,7 @@ func (o *engineOwner) status() marotte.EngineStatus {
 		Busy:    marotte.EngineBusy{Turns: busy.turns, Runs: busy.runs},
 
 		Unavailable: o.unavailable,
+		Untrusted:   o.untrusted,
 	}
 	if st.Restart.Reasons == nil {
 		st.Restart.Reasons = []marotte.EngineReason{}
