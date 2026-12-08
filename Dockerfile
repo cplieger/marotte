@@ -130,7 +130,7 @@ RUN sh scripts/fetch-npm-tarball.sh \
 # fonts and icons the stylesheet names, with their notices, into static/vendor/ui/.
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=@cplieger/ui
-ARG CPLIEGER_UI_VERSION=1.3.0-dev.76
+ARG CPLIEGER_UI_VERSION=1.3.0-dev.77
 RUN sh scripts/fetch-npm-tarball.sh \
       "https://registry.npmjs.org/@cplieger/ui/-/ui-${CPLIEGER_UI_VERSION}.tgz" \
       static-src/node_modules/@cplieger/ui
