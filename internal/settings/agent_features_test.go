@@ -170,9 +170,14 @@ func TestEffective_AgentCapabilityDefaultsAreKiroCLIs(t *testing.T) {
 	if !defaultModelFallback {
 		t.Error("defaultModelFallback = false, want true")
 	}
-	// KAS's c2s registry row ships off, and so does universal_background_tool.
-	if defaultCodeAnalysis || defaultBackgroundJobs {
-		t.Errorf("defaultCodeAnalysis, defaultBackgroundJobs = %v, %v, want both false", defaultCodeAnalysis, defaultBackgroundJobs)
+	// KAS's c2s registry row ships off.
+	if defaultCodeAnalysis {
+		t.Error("defaultCodeAnalysis = true, want false")
+	}
+	// kiro-cli's own client (the TUI, from 3.9.0) sends universalBackgroundTool {enabled: true}
+	// for every user; KAS's engine flag still defaults off, and marotte follows the client.
+	if !defaultBackgroundJobs || !EffectiveDefaults().BackgroundJobs {
+		t.Error("defaultBackgroundJobs = false, want true (kiro-cli's client default)")
 	}
 	// The job shell moves a command into the background unless autoMoveToBackground is stated false.
 	if !defaultBackgroundJobsAutoMove {
