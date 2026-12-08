@@ -197,11 +197,12 @@ var transientClasses = map[string]struct{}{
 	"ServerConnectionResetError": {},
 	"ConnectionResetError":       {},
 	"ClientNetworkError":         {},
+	"GatewayNoReplyError":        {},
 }
 
 // Transient reports whether the envelope names a model error that a retry of the same request can clear.
-// An organization gateway's error is graded by its retry type alone, as KAS's step classifier does from
-// kiro-cli 3.9.0: a 5xx reply is transient, a 429 a throttle.
+// A GatewayError is graded by its retry type alone, as KAS's step classifier does from kiro-cli 3.9.0:
+// a 5xx reply is transient, a 429 a throttle.
 func (m Mapped) Transient() bool {
 	_, ok := transientClasses[m.ErrorType]
 	return ok || m.RetryErrorType == RetryThrottling || (m.ErrorType == gatewayError && m.RetryErrorType == retryTransient)

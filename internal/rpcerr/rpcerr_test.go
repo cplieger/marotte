@@ -207,7 +207,7 @@ func TestMappedTransient(t *testing.T) {
 		{"a gateway 5xx", Mapped{ErrorType: "GatewayError", RetryErrorType: "TRANSIENT"}, true},
 		{"a gateway 429", Mapped{ErrorType: "GatewayError", RetryErrorType: RetryThrottling}, true},
 		{"a gateway 4xx", Mapped{ErrorType: "GatewayError", RetryErrorType: "CLIENT_ERROR"}, false},
-		{"a gateway that gave no reply", Mapped{ErrorType: "GatewayNoReplyError", RetryErrorType: "CLIENT_ERROR"}, false},
+		{"a gateway that gave no reply", Mapped{ErrorType: "GatewayNoReplyError", RetryErrorType: "CLIENT_ERROR"}, true},
 		{"a transient retry type on another class", Mapped{ErrorType: "ProxyAuthenticationRequiredError", RetryErrorType: "TRANSIENT"}, false},
 		{"an expired token", Mapped{ErrorType: "TokenExpiredError", RetryErrorType: "CLIENT_ERROR"}, false},
 		{"a context overflow", Mapped{ErrorType: contextWindowExceededError}, false},
