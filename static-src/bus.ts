@@ -323,7 +323,6 @@ export const BUS_ENGINE_READY = "engine:ready" as const;
  */
 export const BUS_FILES_REVEAL = "files:reveal" as const;
 
-
 /** Payload shape per bus event. Events with no payload use `undefined`. */
 interface BusPayloads {
   readonly [BUS_RECONCILE]: { readonly cause: string; readonly signal: AbortSignal };

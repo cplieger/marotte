@@ -2358,7 +2358,7 @@
 }
 
 /* Manage models: the caption wraps to the card's width, and each row's two move buttons sit side by side. */
-#model-picker-panel {
+[id="model-picker-panel"] {
   & > .fallback-note {
     white-space: normal;
   }
