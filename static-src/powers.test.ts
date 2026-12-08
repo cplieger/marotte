@@ -328,17 +328,26 @@ describe("the list", () => {
       "bad front matter",
       "no servers file",
     ]);
-    expect(panel.querySelector('[data-power="gamma"] .docs-badge-warn')?.textContent).toBe("3 issues");
+    expect(panel.querySelector('[data-power="gamma"] .docs-badge-warn')?.textContent).toBe(
+      "3 issues",
+    );
 
     listReply = ok({
       catalog: "ready",
       installed: "ready",
-      powers: [row("gamma", { installed: true, issues: [{ component: "mcp", name: "srv", message: "timed out" }] })],
+      powers: [
+        row("gamma", {
+          installed: true,
+          issues: [{ component: "mcp", name: "srv", message: "timed out" }],
+        }),
+      ],
     });
     dispatch({ type: "powers_changed", chat_id: "" });
     await settle();
     expect(lines()).toEqual(["gamma description", "MCP server srv: timed out"]);
-    expect(panel.querySelector('[data-power="gamma"] .docs-badge-warn')?.textContent).toBe("1 issue");
+    expect(panel.querySelector('[data-power="gamma"] .docs-badge-warn')?.textContent).toBe(
+      "1 issue",
+    );
   });
 
   it("offers no Install while an administrator blocks Powers, and keeps Uninstall", async () => {
