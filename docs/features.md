@@ -120,6 +120,8 @@ marotte renews the sign-in by itself. When Kiro's sign-in service stops answerin
 
 On every page, Settings included, the dot on the account button turns amber while the renewal fails and red while the sign-in has ended, and the account menu's sign-in row says "Kiro sign-in failing" or "Kiro sign-in ended". A chat turn that fails on the sign-in says "Kiro sign-in failed" and why in its failure row, and the chat's latest such turn has a **Sign in again** button, unless marotte signs in with `KIRO_API_KEY`. A workflow run held on the sign-in names the same cause on its tab.
 
+When Kiro has notices for your account, such as a service announcement, each shows as a banner above every chat, up to four at a time, with Kiro's severity and, when the notice has one, a **Learn more** link that opens in a new tab. Closing a banner hides that notice in this browser only. A notice Kiro withdraws goes away, and signing out of Kiro or restarting the agent engine clears them all until Kiro sends them again. Kiro turns these notices on per account, so most accounts see none.
+
 Once marotte has found Kiro's sign-in service unreachable, a message you send first gets one quick retry of the sign-in, which waits at most 3 seconds. If the service answers, the message goes through as usual. If it still does not, the turn fails at once with "Kiro sign-in failed" instead of waiting about a minute and a half, and your message goes back to the message box, unless you have typed something there since. A message sent in the first 2 minutes of an outage, before marotte has decided, runs and fails as it would otherwise.
 
 ## The agent engine
