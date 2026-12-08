@@ -1,15 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+import type * as ApiClient from "../api-client.js";
+import type * as Toast from "../toast.js";
 import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
 
-vi.mock("../toast.js", () =>
-  import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
-);
+vi.mock("../toast.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Toast>()),
+  ...(await import("../__test-helpers__/toast-mock.js")).toastMock(),
+}));
 
-vi.mock("../api-client.js", () => ({
+vi.mock("../api-client.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ApiClient>()),
   apiPostRawOrError: vi.fn(),
-  // Inert: present only so real-ESM linking succeeds.
-  apiBlobOrError: undefined,
 }));
 
 import { apiPostRawOrError } from "../api-client.js";
