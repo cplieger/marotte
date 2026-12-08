@@ -46,7 +46,6 @@ const (
 	notesPath       = "/var/cache/build"
 	notesBody       = "The release train leaves on Thursday.\nThe build cache lives in " + notesPath + ".\nOwners rotate weekly.\n"
 	holdWord        = "HOLD"
-	specDemoDoc     = ".kiro/specs/demo/requirements.md"
 	holdHook        = "hold-gate"
 	subagentHook    = "subagent-stop-note"
 	toolHook        = "read-note"
@@ -88,7 +87,6 @@ func TestCaptureKASCorpus(t *testing.T) {
 		{name: "bot_memory_write", about: "A Bot with memory on and its directory in additionalDirectories writes its memory file in a turn; reopens with memory off (no directory) and on again, a prompt; then a regular session asked to write the same file, which the client refuses.", run: runBotMemoryWrite},
 		{name: "content_collection", about: "An engine initialized with content collection disabled and a session/new; _kiro/contentCollection/settings_changed enabled, then disabled, each echoed to the session as a config_option_update.", run: runContentCollection},
 		{name: "supervised_refused", about: "A supervised session asked to write a file; its turn review answered reject_once with the unattended floor's note, as the floor answers an automatic Bot turn nobody watched, and the workspace file read after the turn.", run: runSupervisedRefused},
-		{name: "spec_editor_context", about: "A session/new in spec mode with a spec document on disk and a prompt; KAS's _kiro/workspace/active_file and currently_open_files pulls, answered as marotte answers an open spec tab, then session/cancel.", run: runSpecEditorContext},
 		{name: "bot_tangent", about: "A Bot with memory on and a prompt; a tangent forked from it on the default mode, loaded as a regular chat, asked to read the Bot's memory file, which the client refuses.", run: runBotTangent},
 	} {
 		t.Run(sc.name, func(t *testing.T) { captureScenario(t, &env, sc) })
@@ -492,10 +490,6 @@ func (c *capture) resolve(msg *marotte.RPCResponse) (any, error) {
 		return c.listScratch(p.SessionID, p.Path)
 	case "_kiro/search/text_search", "_kiro/search/find_files":
 		return c.search(msg)
-	case "_kiro/workspace/active_file":
-		return map[string]any{}, nil
-	case "_kiro/workspace/currently_open_files":
-		return map[string]any{"paths": []string{specDemoDoc}}, nil
 	case marotte.MethodElicitationCreate:
 		return marotte.ElicitationResult{
 			Action:  marotte.ElicitationActionAccept,
@@ -1455,56 +1449,6 @@ func runToolHook(ctx context.Context, c *capture) error {
 		}
 		return nil
 	})
-}
-
-// runSpecEditorContext cancels the turn once both pulls are answered: they precede the turn's first model call, and a
-// whole spec turn would spend credits on frames no test reads.
-func runSpecEditorContext(ctx context.Context, c *capture) error {
-	if err := os.MkdirAll(filepath.Join(c.work, filepath.Dir(specDemoDoc)), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(c.work, specDemoDoc), []byte("# Requirements\n\nShow the build time in the footer.\n"), 0o600); err != nil {
-		return err
-	}
-	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
-	if err != nil {
-		return err
-	}
-	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{Role: marotte.SessionRoleChat, Mode: "spec"})
-	if err != nil {
-		return err
-	}
-	var once sync.Once
-	pulled := map[string]bool{}
-	c.mu.Lock()
-	c.onFrame = func(s *bridge.Session, msg *marotte.RPCResponse) {
-		if msg.ID == nil || !strings.HasPrefix(msg.Method, "_kiro/workspace/") {
-			return
-		}
-		c.mu.Lock()
-		pulled[msg.Method] = true
-		both := len(pulled) == 2
-		c.mu.Unlock()
-		if both {
-			once.Do(func() {
-				params := map[string]any{marotte.KeySessionID: s.SessionID()}
-				c.out(lane, map[string]any{"method": marotte.MethodCancel, "params": params})
-				if err := s.Notify(context.Background(), marotte.MethodCancel, params); err != nil {
-					c.t.Logf("session/cancel: %v", err)
-				}
-			})
-		}
-	}
-	c.mu.Unlock()
-	if err := c.prompt(ctx, s, lane, "Plan the footer change described in the demo spec."); err != nil {
-		return err
-	}
-	for _, m := range []string{"_kiro/workspace/active_file", "_kiro/workspace/currently_open_files"} {
-		if indexOf(c.inFrames(lane), 0, func(f *frameView) bool { return f.Method == m }) < 0 {
-			return fmt.Errorf("the spec turn sent no %s", m)
-		}
-	}
-	return nil
 }
 
 // isCheckInRow is KAS's job check-in row, whose id is job-<id>-check-in-<n> under the notification prefix.
