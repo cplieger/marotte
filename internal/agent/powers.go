@@ -277,7 +277,8 @@ func issuesFrom(in []json.RawMessage) (out []powerIssue, total int) {
 		if msg == "" {
 			continue
 		}
-		if total++; len(out) < maxPowerIssues {
+		total++
+		if len(out) < maxPowerIssues {
 			out = append(out, powerIssue{Component: powerText(i.Component), Name: powerText(i.Name), Message: msg})
 		}
 	}
