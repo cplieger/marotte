@@ -230,6 +230,7 @@ type EntryToolResult struct {
 	Disclosed  *ToolDisclosed  `json:"disclosed,omitempty"`
 	Denial     *ToolDenial     `json:"denial,omitempty"`
 	Offload    *ToolOffload    `json:"offload,omitempty"`
+	CodeIndex  *ToolCodeIndex  `json:"code_index,omitempty"`
 	// Interaction is how the call's approval or question was answered.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is ToolCall's. A result whose job has no End sealed the call while the job ran on.
@@ -752,7 +753,7 @@ func CompactionEntryID(summary []byte, emptyOrdinal int) string {
 }
 
 // EntryToolCallOf is the tool_call payload for a call as the wire created it: the card's
-// fields minus Offload and Interaction, which only a result carries.
+// fields minus Offload, CodeIndex and Interaction, which only a result carries.
 func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 	return EntryToolCall{
 		ID:             tc.ID,
@@ -835,6 +836,7 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		Disclosed:   tc.Disclosed,
 		Denial:      tc.Denial,
 		Offload:     tc.Offload,
+		CodeIndex:   tc.CodeIndex,
 		Interaction: tc.Interaction,
 		Job:         tc.Job,
 		HookRefusal: tc.HookRefusal,

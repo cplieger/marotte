@@ -46,9 +46,9 @@ func remoteWrappedTool(toolID string) (string, bool) {
 }
 
 // distinguishedBuiltins is every built-in id the transcript draws a glyph of its own for: the
-// titled ones, and disclose_context, which KAS names by toolId alone.
+// titled ones, and disclose_context and code_index_explore, which KAS names by toolId alone.
 var distinguishedBuiltins = func() map[string]bool {
-	set := map[string]bool{"disclose_context": true}
+	set := map[string]bool{"disclose_context": true, "code_index_explore": true}
 	for _, id := range builtinToolByTitle {
 		set[id] = true
 	}

@@ -2802,3 +2802,26 @@ func TestEntryProjection_AnUnnamedTurnTakesItsToolFramesID(t *testing.T) {
 		})
 	}
 }
+
+func TestEntryProjection_AReplayedCodeIndexReachesTheResult(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		toolCallFrame(t, "call-1", nil),
+		toolUpdateFrame(t, "call-1", "completed", map[string]any{
+			"toolId": "code_index_explore",
+			"codeIndex": map[string]any{"outcome": "building", "folders": []any{map[string]any{
+				"workspaceRoot": "/workspace/app", "outcome": "building",
+				"build": map[string]any{"buildId": "b1", "state": "queued"},
+			}}},
+		}),
+	})
+	if len(turns) != 1 {
+		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	var payload marotte.EntryToolResult
+	payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &payload)
+	if c := payload.CodeIndex; c == nil || c.Outcome != "building" || len(c.Folders) != 1 ||
+		c.Folders[0].Build == nil || c.Folders[0].Build.State != "queued" {
+		t.Errorf("tool_result code_index = %+v, want one queued folder", c)
+	}
+}

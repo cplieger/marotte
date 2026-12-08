@@ -218,6 +218,7 @@ func applyToolResult(tc *marotte.ToolCall, r marotte.EntryToolResult) {
 	tc.Disclosed = r.Disclosed
 	tc.Denial = r.Denial
 	tc.Offload = r.Offload
+	tc.CodeIndex = r.CodeIndex
 	tc.Truncated = r.Truncated
 	tc.OutputBytes = r.OutputBytes
 	tc.HasFull = r.HasFull
@@ -284,6 +285,9 @@ func applyToolCallDelta(tc *marotte.ToolCall, d marotte.ToolProgressPayload) {
 	}
 	if d.Offload != nil {
 		tc.Offload = d.Offload
+	}
+	if d.CodeIndex != nil {
+		tc.CodeIndex = d.CodeIndex
 	}
 	if d.Declined {
 		tc.Declined = true
@@ -2714,5 +2718,66 @@ func TestToolCallUpdate_AnUnannouncedRefusalAClosedTurnReadFilesThere(t *testing
 	}
 	if filed != 2 {
 		t.Errorf("filed %d refusal entries, want the call and its result", filed)
+	}
+}
+
+// A code index call's folders follow the newest frame: a progress update's build, then the answer's outcome and store.
+func TestToolCallUpdate_CodeIndexFollowsTheNewestFrame(t *testing.T) {
+	tr, _, deps, events, chatID := primeToolCall(t)
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1",
+		"status":     "in_progress",
+		"_meta": map[string]any{"kiro": map[string]any{
+			"kind": "code-index-build-progress", "toolId": "code_index_explore",
+			"codeIndex": map[string]any{"folders": []any{map[string]any{
+				"workspaceRoot": "/workspace/app",
+				"build":         map[string]any{"buildId": "b1", "state": "running", "phase": "parse", "message": "app: parsing"},
+			}}},
+		}},
+	}), FrameAttribution{})
+	got, ok := lastToolCallUpdate(t, deps, events)
+	if !ok || got.CodeIndex == nil || len(got.CodeIndex.Folders) != 1 || got.CodeIndex.Folders[0].Build == nil ||
+		got.CodeIndex.Folders[0].Build.Phase != "parse" {
+		t.Fatalf("progress CodeIndex = %+v, want one folder building at parse", got.CodeIndex)
+	}
+	tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+		"toolCallId": "tc-1",
+		"status":     "completed",
+		"_meta": map[string]any{"kiro": map[string]any{
+			"toolId": "code_index_explore",
+			"codeIndex": map[string]any{"outcome": "answered", "folders": []any{map[string]any{
+				"workspaceRoot": "/workspace/app", "outcome": "answered",
+				"store": map[string]any{"state": "ready", "summary": map[string]any{"files": 12, "functions": 340}},
+			}}},
+		}},
+	}), FrameAttribution{})
+	got, ok = lastToolCallUpdate(t, deps, events)
+	want := &marotte.ToolCodeIndex{Outcome: "answered", Folders: []marotte.ToolCodeIndexFolder{{
+		WorkspaceRoot: "/workspace/app", Outcome: "answered",
+		Store: &marotte.CodeIndexStore{State: "ready", Summary: &marotte.CodeIndexSummary{Files: 12, Functions: 340}},
+	}}}
+	if !ok || !reflect.DeepEqual(got.CodeIndex, want) {
+		t.Errorf("settled CodeIndex = %+v, want %+v", got.CodeIndex, want)
+	}
+}
+
+func TestCodeIndexFrom_KeepsOpenValuesAndDropsRootlessFolders(t *testing.T) {
+	t.Parallel()
+	if got := codeIndexFrom(nil); got != nil {
+		t.Errorf("codeIndexFrom(nil) = %+v, want nil", got)
+	}
+	if got := codeIndexFrom(&acpCodeIndexMeta{Folders: []acpCodeIndexFolder{{Outcome: "answered"}}}); got != nil {
+		t.Errorf("only a rootless folder: codeIndexFrom = %+v, want nil", got)
+	}
+	got := codeIndexFrom(&acpCodeIndexMeta{Outcome: "someNewOutcome", Folders: []acpCodeIndexFolder{
+		{WorkspaceRoot: "/w/a/../b\x1b[31m", Outcome: "laterOutcome", Build: &acpCodeIndexBuild{State: "paused\n", Phase: "link"}},
+		{Outcome: "answered"},
+	}})
+	want := &marotte.ToolCodeIndex{Outcome: "someNewOutcome", Folders: []marotte.ToolCodeIndexFolder{{
+		WorkspaceRoot: displayText("/w/b\x1b[31m"), Outcome: "laterOutcome",
+		Build: &marotte.CodeIndexBuild{State: displayText("paused\n"), Phase: "link"},
+	}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("codeIndexFrom = %+v, want %+v", got, want)
 	}
 }

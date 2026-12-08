@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -514,6 +515,9 @@ func deltaContent(d *marotte.ToolProgressPayload, before, after *marotte.ToolCal
 	if !bytes.Equal(after.Input, before.Input) {
 		d.Input = after.Input
 	}
+	if after.CodeIndex != nil && !reflect.DeepEqual(before.CodeIndex, after.CodeIndex) {
+		d.CodeIndex = after.CodeIndex
+	}
 }
 
 // Each is adopted once and never overwritten, so it appears on at most one frame per call.
@@ -857,9 +861,10 @@ func (t *Translator) adoptTerminalOutput(chatID marotte.ChatID, tc *marotte.Tool
 	tc.OutputSpans = spans
 }
 
-// mergeToolMeta folds a tool_call_update's disclosure, denial, offload and safety-check metadata
-// into the buffered call, never overwriting a held value. A denial can arrive on the update, or
-// be recognised from KAS's refusal text, which a policyDenial outranks.
+// mergeToolMeta folds a tool_call_update's disclosure, denial, offload, code index and safety-check
+// metadata into the buffered call, never overwriting a held value but the code index, which is the
+// newest frame's. A denial can arrive on the update, or be recognised from KAS's refusal text,
+// which a policyDenial outranks.
 func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	if tc.Disclosed == nil {
 		tc.Disclosed = disclosedFrom(tu.Meta.Kiro.DisclosedContext)
@@ -872,6 +877,9 @@ func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	}
 	if tc.Offload == nil {
 		tc.Offload = offloadFrom(tu.Meta.Kiro.OutputTransformation)
+	}
+	if ci := codeIndexFrom(tu.Meta.Kiro.CodeIndex); ci != nil {
+		tc.CodeIndex = ci
 	}
 	// One-way: a job is adopted once and gains its end once.
 	if j := jobFrom(tu.Meta.Kiro.Job); j != nil && (tc.Job == nil || tc.Job.End == nil) {
@@ -890,6 +898,39 @@ func offloadFrom(in *acpOutputTransformation) *marotte.ToolOffload {
 		return nil
 	}
 	return &marotte.ToolOffload{Path: filepath.Clean(in.AbsFilePath), TotalChars: in.TotalChars}
+}
+
+// codeIndexFrom maps KAS's codeIndex block onto the domain type, every string made safe to display
+// and kept as sent; a folder naming no root is dropped, and nil means the block said nothing.
+func codeIndexFrom(in *acpCodeIndexMeta) *marotte.ToolCodeIndex {
+	if in == nil {
+		return nil
+	}
+	out := &marotte.ToolCodeIndex{Outcome: displayText(in.Outcome)}
+	for i := range in.Folders {
+		f := &in.Folders[i]
+		if f.WorkspaceRoot == "" {
+			continue
+		}
+		folder := marotte.ToolCodeIndexFolder{
+			WorkspaceRoot: displayText(filepath.Clean(f.WorkspaceRoot)),
+			Outcome:       displayText(f.Outcome),
+		}
+		if s := f.Store; s != nil {
+			folder.Store = &marotte.CodeIndexStore{State: displayText(s.State), Summary: s.Summary}
+		}
+		if b := f.Build; b != nil {
+			folder.Build = &marotte.CodeIndexBuild{
+				BuildID: b.BuildID, State: displayText(b.State), Phase: displayText(b.Phase),
+				Message: displayText(b.Message), Reason: displayText(b.Reason), Detail: displayText(b.Detail),
+			}
+		}
+		out.Folders = append(out.Folders, folder)
+	}
+	if out.Outcome == "" && len(out.Folders) == 0 {
+		return nil
+	}
+	return out
 }
 
 // disclosedFrom maps KAS's disclosedContext block onto the domain type; nil for anything
