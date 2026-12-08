@@ -54,6 +54,12 @@ func unanswered(ctx context.Context, err error) error {
 var errLaunchUnconfirmed = errors.New("the run was created and its start was sent, but the answer was lost or " +
 	"could not be read, so whether it started is unknown. Open the run from History to see where it is")
 
+// errUntrustedRepositoryRecipe is an unattended launch of a recipe under a workspace root on an untrusted engine,
+// which KAS 3.9.0 does not load (recipeRoots drops repository roots, judge excludes any source inside a workspace
+// root), so the row names the trust mode instead of KAS's not-found text.
+var errUntrustedRepositoryRecipe = errors.New("the agent engine is untrusted (Settings → Workspace trust), so " +
+	"repository workflow recipes do not load; switch to Trusted or keep the recipe in ~/.kiro/workflows")
+
 var errLaunchNewUnconfirmed = errors.New("the engine's answer to the launch was lost or could not be read, " +
 	"so a run may have been created. Check History before launching again")
 
@@ -136,6 +142,10 @@ func (rs *Runs) launchAs(
 	ctx context.Context, source string, inputs map[string]string, defaults marotte.RunDefaults, o launchOrigin,
 	req *launchRequest,
 ) (id, name string, warnings []string, err error) {
+	if (o.origin == runlease.OriginScheduled || o.origin == runlease.OriginTriggered) &&
+		rs.engine.untrustedNow() && rs.lifecycle.inWorkspaceRoot(ctx, source) {
+		return "", "", nil, errUntrustedRepositoryRecipe
+	}
 	// One admission from before workflow/new through invoke, so no run is created that the gate then never starts.
 	a, gErr := rs.admitRunWork(refuseClosed, "", "")
 	if gErr != nil {

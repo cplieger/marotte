@@ -21,6 +21,20 @@ func (lt *lifetime) grantedDirs(ctx context.Context) []string {
 	return granted
 }
 
+// inWorkspaceRoot reports whether the absolute path p sits under workDir or a granted directory, the roots a session
+// sends KAS as its workspace.
+func (lt *lifetime) inWorkspaceRoot(ctx context.Context, p string) bool {
+	if !filepath.IsAbs(p) {
+		return false
+	}
+	for _, root := range append([]string{lt.workDir}, lt.grantedDirs(ctx)...) {
+		if rel, err := filepath.Rel(root, p); err == nil && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+	return false
+}
+
 // sessionDirs is the directories a session door grants from entries, the stored list, logging each it does not grant.
 // unreadable grants nothing: no readable config.json since boot, or a stored list that does not decode.
 func (lt *lifetime) sessionDirs(entries []string, unreadable bool) []string {

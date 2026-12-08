@@ -1,0 +1,84 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/cplieger/marotte/internal/launchrule"
+	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/trigger"
+)
+
+const (
+	repoRecipeSource = "/tmp/work/project/.kiro/workflows/ship.workflow.json"
+	userRecipeSource = "/config/home/.kiro/workflows/ship.workflow.json"
+)
+
+// untrustedRecipeHub is a test hub (work root /tmp/work) listing one repository recipe and one user recipe.
+func untrustedRecipeHub(t *testing.T, untrusted bool) (*Runtime, *fakeBridge) {
+	t.Helper()
+	h, _, br := newTestHub()
+	launchableRecipe(br, "wf_untrusted")
+	br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(`{"recipes":[`+
+		`{"name":"repo-ship","source":"`+repoRecipeSource+`"},`+
+		`{"name":"user-ship","source":"`+userRecipeSource+`"}]}`))
+	if untrusted {
+		markEngineUntrusted(h)
+	}
+	return h, br
+}
+
+// KAS loads no recipe under a workspace root on an untrusted engine, so a schedule's fire of one launches nothing
+// and fails with the reason naming the trust mode; a user recipe still launches.
+func TestLaunchScheduled_AnUntrustedEngineRefusesARepositoryRecipe(t *testing.T) {
+	t.Parallel()
+	h, br := untrustedRecipeHub(t, true)
+	_, _, err := h.runs.LaunchScheduled(t.Context(), repoRecipeSource, launchrule.Row{ID: "sched-1"}, nil,
+		marotte.RunDefaults{}, time.Now().Add(time.Hour))
+	if !errors.Is(err, errUntrustedRepositoryRecipe) {
+		t.Fatalf("LaunchScheduled(repository recipe) = %v, want errUntrustedRepositoryRecipe", err)
+	}
+	if want := "the agent engine is untrusted (Settings → Workspace trust), so repository workflow recipes do not " +
+		"load; switch to Trusted or keep the recipe in ~/.kiro/workflows"; launchrule.ReasonText(err.Error()) != want {
+		t.Errorf("row reason = %q, want %q", launchrule.ReasonText(err.Error()), want)
+	}
+	if n := wireCount(br, methodKiroWorkflowNew); n != 0 {
+		t.Errorf("workflow/new sent %d times, want none", n)
+	}
+	if _, _, err := h.runs.LaunchScheduled(t.Context(), userRecipeSource, launchrule.Row{ID: "sched-2"}, nil,
+		marotte.RunDefaults{}, time.Now().Add(time.Hour)); err != nil {
+		t.Errorf("LaunchScheduled(user recipe) = %v, want a launch", err)
+	}
+	if n := wireCount(br, methodKiroWorkflowNew); n != 1 {
+		t.Errorf("workflow/new sent %d times, want one for the user recipe", n)
+	}
+}
+
+// An event rule on a repository recipe is blocked, not retried: only switching trust back can let it launch.
+func TestLaunchTriggered_AnUntrustedEngineBlocksARepositoryRecipe(t *testing.T) {
+	t.Parallel()
+	h, br := untrustedRecipeHub(t, true)
+	id, err := h.runs.LaunchTriggered(t.Context(), repoRecipeSource, "rule-1", testTriggerKey, testTriggerCoalesce,
+		nil, marotte.RunDefaults{})
+	if id != "" || !errors.Is(err, errUntrustedRepositoryRecipe) || !errors.Is(err, trigger.ErrLaunchBlocked) {
+		t.Errorf("LaunchTriggered = %q, %v; want no id, errUntrustedRepositoryRecipe classed blocked", id, err)
+	}
+	if n := wireCount(br, methodKiroWorkflowNew); n != 0 {
+		t.Errorf("workflow/new sent %d times, want none", n)
+	}
+}
+
+// A trusted engine launches a repository recipe as before.
+func TestLaunchScheduled_ATrustedEngineLaunchesARepositoryRecipe(t *testing.T) {
+	t.Parallel()
+	h, br := untrustedRecipeHub(t, false)
+	if _, _, err := h.runs.LaunchScheduled(t.Context(), repoRecipeSource, launchrule.Row{ID: "sched-1"}, nil,
+		marotte.RunDefaults{}, time.Now().Add(time.Hour)); err != nil {
+		t.Errorf("LaunchScheduled = %v, want a launch", err)
+	}
+	if n := wireCount(br, methodKiroWorkflowNew); n != 1 {
+		t.Errorf("workflow/new sent %d times, want one", n)
+	}
+}
