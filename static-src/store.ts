@@ -1175,7 +1175,7 @@ function heldOrdinal(state: TurnState | undefined): number | undefined {
 /** A revert's two writes, both keyed on `from_n`: drop every held turn the window took, and
  *  write the surviving high-water as the count. THE DROP IS BY ORDINAL, NEVER BY POSITION IN
  *  `turn_order`. */
-export function applyRevert(chatID: string, s: Session, entry: Entry): void {
+function applyRevert(chatID: string, s: Session, entry: Entry): void {
   const fromN = payloadOf(entry, "turn_revert")?.from_n;
   if (fromN === undefined) {
     return;

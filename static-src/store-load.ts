@@ -36,7 +36,6 @@ import {
   noteEntryInput,
   noteTurnInputs,
   settleToolResult,
-  applyRevert,
   markWindowStale,
   setTurnOpen,
   thinkingOlderThan,
@@ -1123,7 +1122,7 @@ function applyTurnRange(
   const state = held ?? { entries: [], openEntries: new Map<string, OpenEntry>() };
   let applied = 0;
   let overlap = 0;
-  const reverts: Entry[] = [];
+  let seatedRevert = false;
   for (const e of entries) {
     if (e.seq < state.entries.length) {
       overlap++;
@@ -1142,7 +1141,7 @@ function applyTurnRange(
       settleToolResult(chatID, state, e);
     }
     if (e.kind === "turn_revert") {
-      reverts.push(e);
+      seatedRevert = true;
     }
   }
   if (state.entries.length === 0) {
@@ -1159,10 +1158,14 @@ function applyTurnRange(
   if (held === undefined) {
     insertTurnByOrdinal(session, turnID, state);
   }
-  // After the insert: the drop keeps the carrier by reading its ordinal from `session.turns`, and a
-  // rewind the gap kept from this client is otherwise never applied, so the cut turns stay on screen.
-  for (const e of reverts) {
-    applyRevert(chatID, session, e);
+  if (seatedRevert) {
+    // Not applied here: the drop is by ordinal, and a turn the stream opened since the hole holds
+    // `from_n` too. This answer proves the record is in the log, so the newest page read now is
+    // the post-revert window, and `applyPage` keeps what arrives during its flight.
+    abortReadsForRevert(chatID, []);
+    if (!msgControllers.has(chatID)) {
+      void loadMessages(chatID);
+    }
   }
   settleWorkflowMessages(turnsInOrder(session.turn_order, session.turns));
   foldHeldProgress(chatID, turnID);
@@ -1186,7 +1189,7 @@ function applyTurnRange(
     }
   } else if (need >= state.entries.length) {
     requestTurnRange(chatID, turnID, state.entries.length - 1);
-  } else if (session.residency === "partial" && !repairsPending(chatID)) {
+  } else if (!seatedRevert && session.residency === "partial" && !repairsPending(chatID)) {
     // The window is the server's answer again: every repair this chat asked for has landed.
     session.residency = "loaded";
   }
