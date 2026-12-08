@@ -83,8 +83,8 @@ func TestEveryCanonicalTriggerHasASubject(t *testing.T) {
 		"UserPromptSubmit":  HookMatcherSubjectNone,
 		"PreTaskExec":       HookMatcherSubjectNone,
 		"PostTaskExec":      HookMatcherSubjectNone,
-		"PreCompact":        hookMatcherSubjectReason,
-		"PostCompact":       hookMatcherSubjectReason,
+		"PreCompact":        HookMatcherSubjectReason,
+		"PostCompact":       HookMatcherSubjectReason,
 		"Manual":            HookMatcherSubjectNone,
 	}
 

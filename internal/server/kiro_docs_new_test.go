@@ -474,6 +474,8 @@ func TestHandleKiroDocNew_ChecksMatchersWithKASsEngine(t *testing.T) {
 		{"bare_star_on_a_file_trigger", "PostFileSave", `*`, false},
 		{"bare_star_on_a_tool_trigger", "PreToolUse", `*`, true},
 		{"bare_star_on_subagent_stop", "SubagentStop", `*`, true},
+		{"bare_star_on_pre_compact", "PreCompact", `*`, true},
+		{"bare_star_on_post_compact", "PostCompact", `*`, true},
 		{"agent_name_regex", "SubagentStop", `^context-`, true},
 		{"unterminated_group_on_subagent_stop", "SubagentStop", `(`, false},
 		{"glob_on_a_tool_trigger", "PostToolUse", `@mcp/?`, true},

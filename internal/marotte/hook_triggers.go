@@ -27,9 +27,9 @@ const (
 	// HookMatcherSubjectAgentName means the matcher is tested against the name
 	// of the sub-agent that stopped; KAS reads `*` as every sub-agent.
 	HookMatcherSubjectAgentName HookMatcherSubject = "agentName"
-	// hookMatcherSubjectReason means the matcher is tested against why the
-	// context is being compacted, KAS's compaction reason.
-	hookMatcherSubjectReason HookMatcherSubject = "reason"
+	// HookMatcherSubjectReason means the matcher is tested against why the
+	// context is being compacted, KAS's compaction reason; KAS reads `*` as every reason.
+	HookMatcherSubjectReason HookMatcherSubject = "reason"
 	// HookMatcherSubjectNone means the trigger carries nothing to match on, so a
 	// matcher is IGNORED. Upstream warns to its own log and tells no client, which
 	// is why marotte badges the pairing on the Hooks tab.
@@ -85,8 +85,8 @@ var triggerTable = map[string]triggerFacts{
 	triggerPostFileCreate:    {subject: hookMatcherSubjectFilePath},
 	triggerPostFileSave:      {subject: hookMatcherSubjectFilePath},
 	triggerPostFileDelete:    {subject: hookMatcherSubjectFilePath},
-	triggerPreCompact:        {subject: hookMatcherSubjectReason},
-	triggerPostCompact:       {subject: hookMatcherSubjectReason},
+	triggerPreCompact:        {subject: HookMatcherSubjectReason},
+	triggerPostCompact:       {subject: HookMatcherSubjectReason},
 	triggerManual:            {subject: HookMatcherSubjectNone},
 }
 
@@ -188,7 +188,7 @@ func ClassifyHookMatcher(trigger, matcher string) HookMatcherDefect {
 		if hasMatcher {
 			return hookMatcherIneffective
 		}
-	case hookMatcherSubjectFilePath, HookMatcherSubjectAgentName, hookMatcherSubjectReason:
+	case hookMatcherSubjectFilePath, HookMatcherSubjectAgentName, HookMatcherSubjectReason:
 		// A path, agent-name or reason matcher is fully effective and its absence is a
 		// legitimate "every file", "every sub-agent" or "every compaction". This arm keeps
 		// the switch exhaustive over the subject enum.
