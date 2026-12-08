@@ -1,7 +1,7 @@
 // The one agent engine's status (GET /api/engine and the engine_status event), its banner, the confirmed restart,
 // and the restart hints on the engine-wide Settings rows.
 
-import { signal } from "@cplieger/reactive";
+import { signal, type ReadonlySignal } from "@cplieger/reactive";
 import { apiGetTyped } from "./api-client.js";
 import { GLOBAL_BANNER, clearBannerCodes, showBanner } from "./banner-stack.js";
 import { confirm } from "./confirm.js";
@@ -13,6 +13,9 @@ import { BUS_ENGINE_READY, emitBus } from "./bus.js";
 
 /** The last status the server reported; null until the first answer. */
 const engineStatus = signal<EngineStatus | null>(null);
+
+/** The engine status shown, for a surface that repaints on it. */
+export const shownEngineStatus: ReadonlySignal<EngineStatus | null> = engineStatus;
 
 /** The reasons that name no Settings row (internal/marotte EngineReason*). */
 const REASON_KIRO_CLI_VERSION = "kiro_cli_version";
@@ -222,19 +225,32 @@ function downText(lastExit: EngineExit | undefined): string {
   return `The agent engine could not start${status}.${stalled}${remedy}`;
 }
 
-/** Ask what a restart interrupts, confirm it, then request it. The fresh read matters: busy is broadcast only while
- *  a restart is pending, so the last event may be stale. */
-export async function requestRestart(): Promise<void> {
+/** A restart confirmation's question, button, and any sentence put before what the restart interrupts. */
+interface RestartAsk {
+  readonly title: string;
+  readonly confirmLabel: string;
+  readonly lead?: string;
+}
+
+const RESTART_ASK: RestartAsk = { title: "Restart the agent engine?", confirmLabel: "Restart now" };
+
+/** Ask what a restart interrupts and confirm it; true when the reader confirmed. The fresh read matters: busy is
+ *  broadcast only while a restart is pending, so the last event may be stale. */
+export async function confirmRestart(ask: RestartAsk = RESTART_ASK): Promise<boolean> {
   const fresh = await readEngineStatus();
   const busy = fresh?.busy ?? null;
   const interrupts = busy === null || busy.turns.length > 0 || busy.runs.length > 0;
-  const ok = await confirm({
-    title: "Restart the agent engine?",
-    body: restartConfirmText(busy),
-    confirmLabel: "Restart now",
+  return confirm({
+    title: ask.title,
+    body: `${ask.lead ?? ""}${restartConfirmText(busy)}`,
+    confirmLabel: ask.confirmLabel,
     variant: interrupts ? "destructive" : "normal",
   });
-  if (ok) {
+}
+
+/** Confirm a restart, then request it. */
+export async function requestRestart(): Promise<void> {
+  if (await confirmRestart()) {
     await restartEngine.dispatch(undefined);
   }
 }

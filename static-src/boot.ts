@@ -63,6 +63,7 @@ import { initGovernance } from "./governance.js";
 import { initRuntimeHealth } from "./runtime-health.js";
 import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
 import { initEngineStatus } from "./engine-status.js";
+import { initWorkspaceTrust } from "./workspace-trust.js";
 import { initStatusVersions, setStatus } from "./status.js";
 import type { ConnectionStatus } from "./types.js";
 import { loadVersions } from "./versions.js";
@@ -377,6 +378,8 @@ export function initPostAuth(): void {
   initSignInHealth();
   // The engine banner and the Settings restart controls; the event keeps it current from here.
   initEngineStatus();
+  // Its Settings row shows the running engine's trust beside the stored one.
+  initWorkspaceTrust();
   // The FETCH-ONLY fan-outs a reduced boot withholds, each with a usable empty state; the three
   // above stay (capability, degraded runtime, the agent engine).
   if (bootMode() === "full") {

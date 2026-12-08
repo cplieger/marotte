@@ -519,6 +519,7 @@ describe("restart reasons", () => {
     "debug_logs",
     "high_throughput_optimizations",
     "telemetry.enabled",
+    "workspace_trust",
   ])("map the server's %s reason to a control the shipped page has", (key) => {
     const page = new DOMParser().parseFromString(indexHtml, "text/html");
     const row = reasonRow(key);

@@ -1,0 +1,190 @@
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
+import type * as ApiClient from "./api-client.js";
+import type * as BannerStack from "./banner-stack.js";
+import type * as Confirm from "./confirm.js";
+import type { Confirmation } from "./confirm.js";
+import type * as Persist from "./persist.js";
+import type { PatchAnswer } from "./persist.js";
+import type * as SettingsActions from "./actions/settings.js";
+import type { EngineStatus } from "./wire/types.gen.js";
+import indexHtml from "../static/index.html?raw";
+import { settingsPayload } from "./__test-helpers__/settings.js";
+
+vi.mock("./banner-stack.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof BannerStack>()),
+  showBanner: vi.fn(),
+  clearBannerCodes: vi.fn(),
+}));
+
+const { mockConfirm, mockRestart, mockGet, mockPatch, calls } = vi.hoisted(() => ({
+  mockConfirm: vi.fn<(q: Confirmation) => Promise<boolean>>(),
+  mockRestart: vi.fn<(args: undefined) => Promise<unknown>>(),
+  mockGet: vi.fn<(path: string) => Promise<unknown>>(),
+  mockPatch: vi.fn<(patch: object) => Promise<PatchAnswer>>(),
+  calls: [] as string[],
+}));
+vi.mock("./confirm.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Confirm>()),
+  confirm: mockConfirm,
+}));
+vi.mock("./actions/settings.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof SettingsActions>()),
+  restartEngine: { dispatch: mockRestart },
+}));
+vi.mock("./api-client.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ApiClient>()),
+  apiGetTyped: mockGet,
+}));
+vi.mock("./persist.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Persist>()),
+  patchSettings: mockPatch,
+}));
+
+import { adoptEngineStatus } from "./engine-status.js";
+import { shownSettingsSignal } from "./persist.js";
+import { initWorkspaceTrust, notAppliedText } from "./workspace-trust.js";
+
+let seq = 0;
+
+/** A status newer than every one built before it. */
+function status(over: Partial<EngineStatus> = {}): EngineStatus {
+  seq += 1;
+  return {
+    version: { boot_ms: 1_760_000_000_000, seq },
+    since: "2026-10-16T00:00:00Z",
+    state: "ready",
+    busy: { turns: [], runs: [] },
+    restart: { pending: false, reasons: [], config_unreadable: false },
+    unavailable: false,
+    untrusted: false,
+    ...over,
+  };
+}
+
+const select = (): HTMLSelectElement =>
+  document.getElementById("workspace-trust") as HTMLSelectElement;
+const applied = (): HTMLElement =>
+  document.getElementById("workspace-trust-applied") as HTMLElement;
+
+function choose(value: string): void {
+  select().value = value;
+  select().dispatchEvent(new Event("change"));
+}
+
+beforeAll(() => {
+  const page = new DOMParser().parseFromString(indexHtml, "text/html");
+  const row = page.getElementById("workspace-trust")?.closest(".section-option");
+  document.body.replaceChildren(document.importNode(row!, true));
+  initWorkspaceTrust();
+});
+
+afterAll(() => {
+  document.body.replaceChildren();
+});
+
+beforeEach(() => {
+  calls.length = 0;
+  mockConfirm.mockReset().mockImplementation(() => {
+    calls.push("confirm");
+    return Promise.resolve(true);
+  });
+  mockPatch.mockReset().mockImplementation((patch) => {
+    calls.push(`patch ${JSON.stringify(patch)}`);
+    return Promise.resolve({ outcome: "committed", settings: settingsPayload(patch) });
+  });
+  mockRestart.mockReset().mockImplementation(() => {
+    calls.push("restart");
+    return Promise.resolve(true);
+  });
+  mockGet.mockReset().mockResolvedValue(status());
+  shownSettingsSignal.value = settingsPayload({ workspace_trust: "trusted" });
+  adoptEngineStatus(status());
+});
+
+describe("the Workspace trust row", () => {
+  it("ships a labelled select with a save slot, a hint and the applied line", () => {
+    expect(select().labels?.[0]?.textContent).toBe("Workspace trust");
+    expect([...select().options].map((o) => o.value)).toEqual(["trusted", "untrusted"]);
+    expect(select().getAttribute("aria-describedby")?.split(" ")).toEqual(
+      expect.arrayContaining(["workspace-trust-hint", "workspace-trust-applied"]),
+    );
+    expect(document.querySelector('[data-save-status="workspace_trust"]')).not.toBeNull();
+    expect(applied().classList.contains("hidden")).toBe(true);
+  });
+
+  it("paints the stored choice", () => {
+    shownSettingsSignal.value = settingsPayload({ workspace_trust: "untrusted" });
+    expect(select().value).toBe("untrusted");
+    shownSettingsSignal.value = settingsPayload({ workspace_trust: "trusted" });
+    expect(select().value).toBe("trusted");
+  });
+
+  it("confirms, then saves, then restarts the engine, in that order", async () => {
+    mockGet.mockResolvedValueOnce(
+      status({ busy: { turns: [{ chat_id: "c-a", name: "A" }], runs: [] } }),
+    );
+    choose("untrusted");
+    await vi.waitFor(() => {
+      expect(calls).toEqual(["confirm", 'patch {"workspace_trust":"untrusted"}', "restart"]);
+    });
+    const q = mockConfirm.mock.calls[0]?.[0];
+    expect(q?.title).toBe("Change workspace trust?");
+    expect(q?.confirmLabel).toBe("Change and restart");
+    expect(q?.variant).toBe("destructive");
+    expect(q?.body).toMatch(/^Untrusted loads nothing from your workspace folders/);
+    expect(q?.body).toMatch(/repository workflow recipe stop launching\. /);
+    expect(q?.body).toMatch(/Restarting stops the reply in 1 chat: A\.$/);
+  });
+
+  it("names what Trusted brings back when switching to it", async () => {
+    shownSettingsSignal.value = settingsPayload({ workspace_trust: "untrusted" });
+    choose("trusted");
+    await vi.waitFor(() => {
+      expect(calls.at(-1)).toBe("restart");
+    });
+    expect(mockConfirm.mock.calls[0]?.[0].body).toMatch(/^Trusted loads/);
+    expect(mockPatch).toHaveBeenCalledWith({ workspace_trust: "trusted" });
+  });
+
+  it("puts the select back and writes nothing on cancel", async () => {
+    mockConfirm.mockImplementationOnce(() => Promise.resolve(false));
+    choose("untrusted");
+    await vi.waitFor(() => {
+      expect(select().value).toBe("trusted");
+    });
+    expect(mockConfirm).toHaveBeenCalledTimes(1);
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(mockRestart).not.toHaveBeenCalled();
+  });
+
+  it("puts the select back and restarts nothing when the write fails", async () => {
+    mockPatch.mockImplementationOnce(() => Promise.resolve({ outcome: "failed" }));
+    choose("untrusted");
+    await vi.waitFor(() => {
+      expect(mockPatch).toHaveBeenCalledTimes(1);
+    });
+    await vi.waitFor(() => {
+      expect(select().value).toBe("trusted");
+    });
+    expect(mockRestart).not.toHaveBeenCalled();
+  });
+
+  it("says the running engine still has the other trust until it restarts", () => {
+    shownSettingsSignal.value = settingsPayload({ workspace_trust: "untrusted" });
+    expect(applied().classList.contains("hidden")).toBe(false);
+    expect(applied().textContent).toBe("Not applied yet: the agent engine is still Trusted.");
+    adoptEngineStatus(status({ untrusted: true }));
+    expect(applied().classList.contains("hidden")).toBe(true);
+    shownSettingsSignal.value = settingsPayload({ workspace_trust: "trusted" });
+    expect(applied().textContent).toBe("Not applied yet: the agent engine is still Untrusted.");
+  });
+});
+
+describe("notAppliedText", () => {
+  it("says nothing before both the setting and the engine are known, or when they agree", () => {
+    expect(notAppliedText(undefined, status())).toBeNull();
+    expect(notAppliedText("untrusted", null)).toBeNull();
+    expect(notAppliedText("trusted", status())).toBeNull();
+    expect(notAppliedText("untrusted", status({ untrusted: true }))).toBeNull();
+  });
+});

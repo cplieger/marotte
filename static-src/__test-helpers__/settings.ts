@@ -51,6 +51,7 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     knowledge_chunking: { size: 512, overlap: 128 },
     terminal_command_timeout_ms: 0,
     engine_heap_mib: 0,
+    workspace_trust: "trusted",
     trigger_max_live_runs: 3,
     trigger_max_launches_per_hour: 6,
     mcp_wait_for_ready: false,

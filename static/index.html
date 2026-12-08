@@ -1153,6 +1153,20 @@
               <div class="section-option section-option-fixed">
                 <div class="section-field">
                   <div class="section-title-status-row">
+                    <label class="section-option-label" for="workspace-trust">Workspace trust</label>
+                    <span class="settings-save-status sr-only" data-save-status="workspace_trust" aria-live="polite"></span>
+                  </div>
+                  <select id="workspace-trust" class="rf-select" aria-describedby="workspace-trust-hint workspace-trust-applied">
+                    <option value="trusted" selected>Trusted</option>
+                    <option value="untrusted">Untrusted</option>
+                  </select>
+                  <p class="section-hint" id="workspace-trust-hint">Untrusted starts the agent engine without loading anything from your workspace folders: no steering, skills, custom agents, MCP servers from .kiro/settings/mcp.json, prompts, workflow recipes or language servers. No hook runs, including those in ~/.kiro, and Agent Plugins that declare hooks do not load. .kiroignore and the other ignore files stop hiding files. Every command, MCP and power call asks first, writes to .kiro steering and skills folders ask first, and Kiro's safety check is off. Scheduled runs and Bots cannot approve any request themselves, and those that use a repository workflow recipe stop launching until you switch back. It applies to every chat and workflow. Trusted is kiro-cli's default.</p>
+                  <p class="section-hint hidden" id="workspace-trust-applied"></p>
+                </div>
+              </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
                     <label class="section-option-label" for="engine-heap-mib">Agent engine memory limit</label>
                     <span class="settings-save-status sr-only" data-save-status="engine_heap_mib" aria-live="polite"></span>
                   </div>

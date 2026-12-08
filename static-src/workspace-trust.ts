@@ -1,0 +1,77 @@
+// Settings → General → Agent engine → Workspace trust: the stored choice, a change confirmed and then applied by a
+// restart, and a line while the running engine still has the other trust.
+
+import { effect } from "@cplieger/reactive";
+import { restartEngine } from "./actions/settings.js";
+import { maybeEl } from "./dom.js";
+import { confirmRestart, shownEngineStatus } from "./engine-status.js";
+import { patchSettings, shownSettingsSignal } from "./persist.js";
+import type { EngineStatus } from "./wire/types.gen.js";
+
+const UNTRUSTED = "untrusted";
+const TRUSTED = "trusted";
+type Trust = typeof UNTRUSTED | typeof TRUSTED;
+
+const LEAD: Readonly<Record<Trust, string>> = {
+  [UNTRUSTED]:
+    "Untrusted loads nothing from your workspace folders and runs no hook, every command, MCP and power call asks first, and scheduled runs and Bots that use a repository workflow recipe stop launching. ",
+  [TRUSTED]:
+    "Trusted loads steering, skills, custom agents, hooks and MCP servers from your workspace folders again, and commands follow your permission rules. ",
+};
+
+const trustName = (untrusted: boolean): string => (untrusted ? "Untrusted" : "Trusted");
+
+/** The line saying the running engine still has the other trust, or null when the stored choice is applied or
+ *  either side is not known yet. */
+export function notAppliedText(stored: string | undefined, s: EngineStatus | null): string | null {
+  if (stored === undefined || s === null || (stored === UNTRUSTED) === s.untrusted) {
+    return null;
+  }
+  return `Not applied yet: the agent engine is still ${trustName(s.untrusted)}.`;
+}
+
+/** Keep the row painted from the shown settings and the engine status, and wire its change. Once, after sign-in. */
+export function initWorkspaceTrust(): void {
+  const select = maybeEl<HTMLSelectElement>("workspace-trust");
+  const applied = maybeEl("workspace-trust-applied");
+  if (select === null || applied === null) {
+    return;
+  }
+  // Set while the confirm is open, so a repaint does not undo the reader's pick under the dialog.
+  let choosing = false;
+  const stored = (): string => shownSettingsSignal.peek()?.workspace_trust ?? TRUSTED;
+  effect(() => {
+    const value = shownSettingsSignal.value?.workspace_trust;
+    if (!choosing && value !== undefined) {
+      select.value = value;
+    }
+    return undefined;
+  });
+  effect(() => {
+    const text = notAppliedText(
+      shownSettingsSignal.value?.workspace_trust,
+      shownEngineStatus.value,
+    );
+    applied.textContent = text ?? "";
+    applied.classList.toggle("hidden", text === null);
+    return undefined;
+  });
+  select.addEventListener("change", () => {
+    const value: Trust = select.value === UNTRUSTED ? UNTRUSTED : TRUSTED;
+    choosing = true;
+    void (async () => {
+      const ok = await confirmRestart({
+        title: "Change workspace trust?",
+        confirmLabel: "Change and restart",
+        lead: LEAD[value],
+      });
+      choosing = false;
+      const answer = ok ? await patchSettings({ workspace_trust: value }) : null;
+      if (answer?.outcome === "committed" || answer?.outcome === "unchanged") {
+        await restartEngine.dispatch(undefined);
+        return;
+      }
+      select.value = stored();
+    })();
+  });
+}
