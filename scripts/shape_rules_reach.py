@@ -73,15 +73,17 @@ STDLIB_CONTRACT = {
     "WithGroup",
 }
 
+# Each prefix ends in "/" so a lookalike host (go.escarcelle.dev.evil) never matches.
+FIRST_PARTY = ("github.com/cplieger/", "go.escarcelle.dev/")
+
 
 def dependency_interface_members():
     """Interface method names declared by this module's FIRST-PARTY dependencies.
 
     A method satisfying a dependency's interface is named by that dependency,
     not by the repo that implements it (cplieger/auth's UserStore imposes
-    GetUserByID), so a naming rule must not flag it. Scoped to
-    github.com/cplieger/* requirements, the shared libraries these repos
-    implement.
+    GetUserByID), so a naming rule must not flag it. Scoped to requirements
+    under FIRST_PARTY, the shared libraries these repos implement.
     """
     names = set()
     if not (ROOT / "go.mod").exists():
@@ -104,7 +106,7 @@ def dependency_interface_members():
         if len(parts) != 2:
             continue
         mod, d = parts[0], parts[1].strip()
-        if not mod.startswith("github.com/cplieger/") or not d:
+        if not mod.startswith(FIRST_PARTY) or not d:
             continue
         if pathlib.Path(d) == ROOT:
             continue
