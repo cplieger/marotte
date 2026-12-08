@@ -1,5 +1,6 @@
 // The words for a code index's state, shared by the Kiro Code Analysis settings row and the code index tool card.
 
+import { baseName } from "./files-shared.js";
 import type {
   CodeIndexBuild,
   CodeIndexStatusPayload,
@@ -23,6 +24,11 @@ interface CodeIndexLine {
 
 export function buildRunning(b: CodeIndexBuild | undefined): boolean {
   return b?.state === "running" || b?.state === "queued";
+}
+
+/** A workspace folder's name in a code index line: its last segment, or the whole path for "/". */
+export function folderName(root: string): string {
+  return baseName(root) || root;
 }
 
 function count(n: number): string {

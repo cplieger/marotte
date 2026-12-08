@@ -33,8 +33,7 @@ import {
 } from "./tool-schema.js";
 import type { ToolDenial, ToolInteraction, ToolOffload } from "./types.js";
 import type { BackgroundJob, DenialBasis, HookRefusal, ToolCodeIndex } from "./wire/types.gen.js";
-import { codeIndexFolderText } from "./code-index-line.js";
-import { baseName } from "./files-shared.js";
+import { codeIndexFolderText, folderName } from "./code-index-line.js";
 import { hookRefusalLine } from "./hook-fold.js";
 import { buildPath } from "./route-path.js";
 import { askBucket, interactionFact } from "./interaction.js";
@@ -218,7 +217,7 @@ export function syncCodeIndex(card: HTMLElement, codeIndex: ToolCodeIndex | unde
       el(
         "li",
         { title: f.workspace_root },
-        `${baseName(f.workspace_root) || f.workspace_root}: ${codeIndexFolderText(f)}`,
+        `${folderName(f.workspace_root)}: ${codeIndexFolderText(f)}`,
       ),
     ),
   );
