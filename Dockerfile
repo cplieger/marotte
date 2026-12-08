@@ -57,11 +57,11 @@ COPY --from=ripgrep /out/usr/bin/rg /usr/bin/rg
 # The digests come from go.dev's release index, so Renovate's custom datasources
 # rewrite the version and both shas as one group.
 # renovate: datasource=golang-version depName=golang
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 # renovate: datasource=custom.golang-amd64 depName=golang-amd64
-ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  # go1.27.4
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  # go1.27.5
 # renovate: datasource=custom.golang-arm64 depName=golang-arm64
-ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92  # go1.27.4
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb  # go1.27.5
 RUN ARCH=$(dpkg --print-architecture) && \
     case "$ARCH" in \
       amd64) GO_SHA256="$GO_SHA256_AMD64" ;; \
