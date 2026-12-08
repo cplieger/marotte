@@ -121,7 +121,7 @@ RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 
 # static-src/node_modules/@cplieger/<lib>/ for tsc and cmd/bundle to resolve.
 # This pin and static-src/package.json's track the same exact version.
 # renovate: datasource=npm depName=@cplieger/reactive
-ARG CPLIEGER_REACTIVE_VERSION=2.5.0-dev.4
+ARG CPLIEGER_REACTIVE_VERSION=2.5.0-dev.7
 RUN sh scripts/fetch-npm-tarball.sh \
       "https://registry.npmjs.org/@cplieger/reactive/-/reactive-${CPLIEGER_REACTIVE_VERSION}.tgz" \
       static-src/node_modules/@cplieger/reactive
