@@ -1179,6 +1179,7 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     auto_compact_pct_range: decodePctRange(reqRaw(o, "auto_compact_pct_range", "$.effective_settings")),
     terminal_command_timeout_ms: reqNum(o, "terminal_command_timeout_ms", "$.effective_settings"),
     engine_heap_mib: reqNum(o, "engine_heap_mib", "$.effective_settings"),
+    workspace_trust: reqStr(o, "workspace_trust", "$.effective_settings"),
     trigger_max_live_runs: reqNum(o, "trigger_max_live_runs", "$.effective_settings"),
     trigger_max_launches_per_hour: reqNum(o, "trigger_max_launches_per_hour", "$.effective_settings"),
     chat_message_delivery_limit: reqNum(o, "chat_message_delivery_limit", "$.effective_settings"),

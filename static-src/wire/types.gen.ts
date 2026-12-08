@@ -1215,6 +1215,11 @@ export interface EffectiveSettings {
   /** EngineHeapMiB is the agent engine's JavaScript heap limit in MiB; 0 is kiro-cli's default. */
   engine_heap_mib: number;
   /**
+   * WorkspaceTrust is the stored engine trust, "trusted" (kiro-cli's default) or "untrusted"; the running engine's
+   * own is EngineStatus.Untrusted.
+   */
+  workspace_trust: string;
+  /**
    * TriggerMaxLiveRuns and TriggerMaxLaunchesPerHour are the fleet caps on triggered runs, 1 to 100, default 3
    * and 6 (settings.TriggerCaps).
    */

@@ -91,6 +91,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		HistoryWindowChoices:  slices.Clone(historyWindowChoices),
 		GuardPayloadLinks:     defaultGuardPayloadLinks,
 		HighThroughput:        defaultHighThroughput,
+		WorkspaceTrust:        WorkspaceTrustTrusted,
 		// kiro-cli's own default for hooks.showStatus, until a reader says otherwise.
 		HookStatusShown:   true,
 		InterruptMode:     defaultInterruptMode,
@@ -281,6 +282,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		},
 		KeyEngineHeapMiB:    func(r json.RawMessage) error { return decodeInto(&out.EngineHeapMiB, r) },
 		KeyHighThroughput:   func(r json.RawMessage) error { return decodeInto(&out.HighThroughput, r) },
+		KeyWorkspaceTrust:   func(r json.RawMessage) error { return decodeWorkspaceTrust(&out.WorkspaceTrust, r) },
 		KeySettingsEpoch:    func(r json.RawMessage) error { return decodeStampField(&out.SettingsEpoch, r) },
 		KeySettingsRevision: func(r json.RawMessage) error { return decodeStampField(&out.SettingsRevision, r) },
 	}

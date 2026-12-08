@@ -148,6 +148,9 @@ type EffectiveSettings struct {
 	TerminalCommandTimeoutMs int `json:"terminal_command_timeout_ms"`
 	// EngineHeapMiB is the agent engine's JavaScript heap limit in MiB; 0 is kiro-cli's default.
 	EngineHeapMiB int `json:"engine_heap_mib"`
+	// WorkspaceTrust is the stored engine trust, "trusted" (kiro-cli's default) or "untrusted"; the running engine's
+	// own is EngineStatus.Untrusted.
+	WorkspaceTrust string `json:"workspace_trust"`
 	// TriggerMaxLiveRuns and TriggerMaxLaunchesPerHour are the fleet caps on triggered runs, 1 to 100, default 3
 	// and 6 (settings.TriggerCaps).
 	TriggerMaxLiveRuns        int `json:"trigger_max_live_runs"`

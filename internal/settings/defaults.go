@@ -186,6 +186,7 @@ var KnownKeys = map[string]struct{}{
 	KeyDebugLogs:                {},
 	KeyEngineHeapMiB:            {},
 	KeyHighThroughput:           {},
+	KeyWorkspaceTrust:           {},
 	KeyHistoryWindowHours:       {},
 	KeyInterruptMode:            {},
 	KeyOutputStyle:              {},
