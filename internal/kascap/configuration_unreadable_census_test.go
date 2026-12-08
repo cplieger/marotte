@@ -20,8 +20,8 @@ var (
 		`(?:\{[^{}]*\}[^{}]*)*if\(this\.requireEnteredRelayedSession\(` + jsIdent + `,` + jsIdent + `\.id\),` + jsIdent +
 		`===void 0\)throw new (` + jsIdent + `);`)
 	// relayedConfigurationCallRe is getState's one route into readRelayedConfiguration: the session observer of a
-	// relayed session.
-	relayedConfigurationCallRe = regexp.MustCompile(`case"session":\{let (` + jsIdent + `)=this\.relayedSessionOf\(` + jsIdent +
+	// relayed session. From kiro-cli 3.9.0 the lookup sits on this.relayedResidents.
+	relayedConfigurationCallRe = regexp.MustCompile(`case"session":\{let (` + jsIdent + `)=this\.(?:relayedResidents\.)?relayedSessionOf\(` + jsIdent +
 		`\.sessionId\);if\((` + jsIdent + `)!==void 0\)return this\.readRelayedConfiguration\((` + jsIdent + `),`)
 )
 

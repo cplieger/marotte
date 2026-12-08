@@ -999,18 +999,33 @@ func TestEnvironmentArmCensus(t *testing.T) {
 }
 
 // trustClassifierReaderRe is KAS's whole reader of the classifier gate: the variable held in a
-// const, then read off process.env, trimmed, lower-cased and compared with "enforce".
+// const, then read off process.env, trimmed, lower-cased and compared with "enforce". From 3.9.0
+// sessionClassifierMode sits between them and keeps the mode only on a trusted workspace, which an
+// engine started without --workspace-trust is.
 var trustClassifierReaderRe = regexp.MustCompile(
-	`([A-Za-z_$][\w$]*)="KIRO_TRUST_CLASSIFIER_MODE";function [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*=process\.env\)\{return [A-Za-z_$][\w$]*\[([A-Za-z_$][\w$]*)\]\?\.trim\(\)\.toLowerCase\(\)==="enforce"`,
+	`([A-Za-z_$][\w$]*)="KIRO_TRUST_CLASSIFIER_MODE";` +
+		`(?:function ([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)\{return ([A-Za-z_$][\w$]*)\?([A-Za-z_$][\w$]*):"off"\}a\(([A-Za-z_$][\w$]*),"sessionClassifierMode"\);)?` +
+		`function [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*=process\.env\)\{return [A-Za-z_$][\w$]*\[([A-Za-z_$][\w$]*)\]\?\.trim\(\)\.toLowerCase\(\)==="enforce"`,
 )
+
+// workspaceTrustDefaultRe is KAS's --workspace-trust parser answering trusted when the flag is absent,
+// as marotte starts the engine.
+var workspaceTrustDefaultRe = regexp.MustCompile(`="--workspace-trust";function [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\)\{.{0,200}?if\([A-Za-z_$][\w$]*===void 0\)return\{workspaceTrusted:!0\}`)
 
 // TestTrustClassifierGateMatchesBundle pins the value marotte's row sends against the bundle's
 // reader: a renamed variable or another accepted value would leave the row inert.
 func TestTrustClassifierGateMatchesBundle(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		m := submatches(b.src, findAround(trustClassifierReaderRe, `="KIRO_TRUST_CLASSIFIER_MODE";function `, b.src))
-		if m == nil || m[1] != m[2] {
+		if m == nil || m[1] != m[8] {
 			t.Fatalf("kiro-cli %s has no reader comparing KIRO_TRUST_CLASSIFIER_MODE with \"enforce\"; re-read the gate and the row's value",
+				activeKASVersion(t))
+		}
+		if m[2] != "" && (m[2] != m[7] || m[4] != m[5] || m[3] != m[6]) {
+			t.Fatalf("kiro-cli %s's sessionClassifierMode no longer keeps the mode on a trusted workspace; re-read it", activeKASVersion(t))
+		}
+		if m[2] != "" && findAround(workspaceTrustDefaultRe, `="--workspace-trust";function `, b.src) == nil {
+			t.Fatalf("kiro-cli %s no longer trusts a workspace when --workspace-trust is absent, so the classifier may be off; re-read the flag's default",
 				activeKASVersion(t))
 		}
 		for _, row := range table {
