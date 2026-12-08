@@ -157,6 +157,8 @@ type Engine struct {
 	stateDir  string
 	extraArgs []string
 	authArgs  []string
+	// untrusted is EngineOpts.Untrusted.
+	untrusted bool
 	// extraEnv is appended to the engine's environment so the active install directory leads PATH. Empty leaves the
 	// screened inherited env.
 	extraEnv []string
@@ -340,6 +342,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	e.contentCollection = o.ContentCollection
 	e.extraArgs = o.ExtraArgs
 	e.authArgs = o.AuthArgs
+	e.untrusted = o.Untrusted
 	e.heapMiB = o.HeapMiB
 	e.debugLogs = o.DebugLogs
 	e.highThroughput = o.HighThroughput

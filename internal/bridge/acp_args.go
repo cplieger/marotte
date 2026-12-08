@@ -1,4 +1,5 @@
-// Operator-supplied kiro-cli launch flags (MAROTTE_KIRO_ACP_ARGS). marotte emits --agent-engine and the sign-in backend's --auth-method,
+// Operator-supplied kiro-cli launch flags (MAROTTE_KIRO_ACP_ARGS). marotte emits --agent-engine, the sign-in backend's --auth-method
+// and --workspace-trust,
 // refuses every flag that conflicts with them, that kiro-cli rejects on v3 or that makes it exit instead of serving,
 // and passes -v and future flags.
 
@@ -22,6 +23,7 @@ const (
 	flagLogin           = "--login"
 	flagHelp            = "--help"
 	flagHelpShort       = "-h"
+	flagWorkspaceTrust  = "--workspace-trust"
 )
 
 var valueBearing = map[string]bool{
@@ -32,6 +34,7 @@ var valueBearing = map[string]bool{
 	flagTrustTools:      true,
 	flagModel:           true,
 	flagEffort:          true,
+	flagWorkspaceTrust:  true,
 }
 
 // ParseACPArgs splits an operator-supplied flag string and filters refused flags.
@@ -83,6 +86,9 @@ func refuseReason(name string) (reason string, refused bool) {
 		return v3Refused + "tool authorization is kiro-cli's Cedar policy; edit permissions.yaml (Settings → Permissions) instead", true
 	case flagLogin:
 		return "kiro-cli runs an interactive login and exits instead of starting the agent engine; sign in on the page instead", true
+	case flagWorkspaceTrust:
+		// buildACPArgs sends it from the setting, and kiro-cli exits on a repeated --workspace-trust.
+		return "marotte owns workspace trust; choose it in Settings → General → Agent engine → Workspace trust", true
 	case flagHelp, flagHelpShort:
 		return "kiro-cli prints its help and exits instead of starting the agent engine", true
 	default:

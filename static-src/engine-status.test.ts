@@ -62,6 +62,7 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
     busy: { turns: [], runs: [] },
     restart: { pending: false, reasons: [], config_unreadable: false },
     unavailable: false,
+    untrusted: false,
     ...over,
   };
 }

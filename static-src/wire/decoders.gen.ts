@@ -1447,6 +1447,7 @@ export const decodeEngineStatus: Decoder<EngineStatus> = (v) => {
     restart: decodeEngineRestart(reqRaw(o, "restart", "$.engine_status")),
     version: decodeEngineStatusVersion(reqRaw(o, "version", "$.engine_status")),
     unavailable: reqBool(o, "unavailable", "$.engine_status"),
+    untrusted: reqBool(o, "untrusted", "$.engine_status"),
   };
   {
     const $v = own(o, "last_exit");

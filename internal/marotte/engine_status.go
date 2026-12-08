@@ -36,6 +36,9 @@ type EngineStatus struct {
 	Version  EngineStatusVersion `json:"version"`
 	// Unavailable: marotte found no kiro-cli and has no install to wait for, so State stays down and nothing restarts.
 	Unavailable bool `json:"unavailable"`
+	// Untrusted is the workspace trust the running (or last) engine process was spawned with, not the stored setting:
+	// a trust change applies only at a restart.
+	Untrusted bool `json:"untrusted"`
 }
 
 // EngineStatusVersion orders snapshots that reach a reader by two paths, the GET and the event, in any order, and

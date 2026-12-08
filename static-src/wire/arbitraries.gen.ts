@@ -1237,8 +1237,9 @@ const arbModel = fc.letrec<{
       restart: tie("EngineRestart"),
       version: tie("EngineStatusVersion"),
       unavailable: fc.boolean(),
+      untrusted: fc.boolean(),
     },
-    { requiredKeys: ["since", "state", "busy", "restart", "version", "unavailable"] },
+    { requiredKeys: ["since", "state", "busy", "restart", "version", "unavailable", "untrusted"] },
   ),
   EngineStatusVersion: fc.record(
     {

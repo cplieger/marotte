@@ -1461,6 +1461,11 @@ export interface EngineStatus {
   version: EngineStatusVersion;
   /** Unavailable: marotte found no kiro-cli and has no install to wait for, so State stays down and nothing restarts. */
   unavailable: boolean;
+  /**
+   * Untrusted is the workspace trust the running (or last) engine process was spawned with, not the stored setting:
+   * a trust change applies only at a restart.
+   */
+  untrusted: boolean;
 }
 
 /**

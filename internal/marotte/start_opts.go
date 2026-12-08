@@ -73,6 +73,9 @@ type EngineOpts struct {
 	// HighThroughput runs the agent server through marotte's node launcher (internal/kasnode) when its checks pass;
 	// the zero value is kiro-cli's stock launch.
 	HighThroughput bool
+	// Untrusted spawns kiro-cli with --workspace-trust=untrusted (Settings → Workspace trust) for the whole process;
+	// the zero value sends no flag, kiro-cli's default (trusted).
+	Untrusted bool
 }
 
 // EngineFeatures are the Agent-capabilities settings KAS reads per engine. InfraSafety, AutoRouting and
