@@ -142,7 +142,7 @@ RUN sh scripts/fetch-npm-tarball.sh \
       static-src/node_modules/@cplieger/web-terminal-engine
 
 # renovate: datasource=npm depName=@cplieger/web-terminal-ui
-ARG CPLIEGER_WEB_TERMINAL_UI_VERSION=9.1.0-dev.7
+ARG CPLIEGER_WEB_TERMINAL_UI_VERSION=9.1.0-dev.8
 RUN sh scripts/fetch-npm-tarball.sh \
       "https://registry.npmjs.org/@cplieger/web-terminal-ui/-/web-terminal-ui-${CPLIEGER_WEB_TERMINAL_UI_VERSION}.tgz" \
       static-src/node_modules/@cplieger/web-terminal-ui
