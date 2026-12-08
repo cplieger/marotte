@@ -58,7 +58,7 @@ func jobNotice(t *testing.T, status string) json.RawMessage {
 	t.Helper()
 	text := "[JOB NOTIFICATION]\n\nA background job you started has ended.\n\n" +
 		`<notification id="notification-job-7" jobId="7" tool="execute_bash" kind="shell" status="` + status +
-		`" ranFor="1m 1s" description="sleep 60 &amp;&amp; echo &quot;done&quot;">` + "\n<result>\nslept\n</result>\n</notification>"
+		`" ranFor="1m 1s" description="sleep 60 &amp;&amp; echo &quot;done&quot;">` + "\n<result>\nslept\n\n</result>\n</notification>"
 	return mustJSON(t, map[string]any{
 		"sessionUpdate": "user_message_chunk",
 		"content":       map[string]any{"type": "text", "text": text},
@@ -197,6 +197,10 @@ func TestJobEnd_FiledOnceFromTheCardOrTheNotice(t *testing.T) {
 			got := decodePayload[marotte.EntryJobEnded](t, &ends[0])
 			if got.End.Status != marotte.BackgroundJobTimedOut || got.ToolCallID != jobCallID {
 				t.Errorf("job_ended = %+v, want timed_out on card %s", got, jobCallID)
+			}
+			// The card's output and the notice's <result> are the same job result, so either order files it.
+			if got.Output != "slept\n" {
+				t.Errorf("output = %q, want the job's result", got.Output)
 			}
 			if tc.noticeFirst && got.Description != `sleep 60 && echo "done"` {
 				t.Errorf("description = %q, want the notice's, unescaped", got.Description)

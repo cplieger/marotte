@@ -280,6 +280,10 @@ func (t *Translator) lateJobEnd(ctx context.Context, chatID marotte.ChatID, attr
 // as XML attribute text (KAS's noticeOf).
 var jobNoticeDescription = regexp.MustCompile(`<notification [^>]*\bdescription="([^"]*)"`)
 
+// jobNoticeResult reads the job's result off the notice, which KAS writes as "<result>\n" + the result with &, < and >
+// escaped + "\n</result>" (KAS's noticeOf), so the row a notice files first carries the output the card would.
+var jobNoticeResult = regexp.MustCompile(`(?s)<result>\n(.*?)\n</result>`)
+
 // HandleSystemNotice files what a user_message_chunk whose notification is a system-notification states: a job's end
 // or a code review's move. Neither is a steer; any other user chunk is ignored. A job check-in's row names the wake
 // KAS starts next (wakeMemory.jobCheckedIn).
@@ -343,6 +347,9 @@ func jobNoticeOf(meta *acpKiroMeta, text string) (marotte.EntryJobEnded, bool) {
 	}
 	if m := jobNoticeDescription.FindStringSubmatch(text); m != nil {
 		e.Description = displayText(html.UnescapeString(m[1]))
+	}
+	if m := jobNoticeResult.FindStringSubmatch(text); m != nil {
+		e.Output = outputTail(sanitize.Output(html.UnescapeString(m[1])))
 	}
 	return e, true
 }
