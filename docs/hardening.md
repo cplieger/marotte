@@ -1,6 +1,6 @@
 # Security
 
-This page is for anyone deciding where to run marotte and who can reach it. It covers access, the user the container runs as, a read-only root, tool installs, what marotte sends out, and how kiro-cli is installed.
+This page is for anyone deciding where to run marotte and who can reach it. It covers access, workspace trust, the user the container runs as, a read-only root, tool installs, what marotte sends out, and how kiro-cli is installed.
 
 ## Who can reach it
 
@@ -21,6 +21,23 @@ This stops an agent from approving its own requests by mistake. A program that s
 Every answer under `/api`, refusals included, carries `Cache-Control: no-store`, so neither the browser nor a proxy in front of marotte keeps a copy of a chat, a setting or a sign-in state. A file downloaded from the file browser is the one exception: it carries `Cache-Control: no-cache`, so a copy is checked with marotte each time it is opened.
 
 The file browser shows only the folders it is given, `/workspace`, `/config`, `/uploads` and the agent's additional directories by default. Credential and internal files under `/config`, such as SSH keys, cloud tokens, forge credentials, the Kiro sign-in, the chat store and the MCP configuration, stay hidden. The preview tab follows the same list. It refuses a page whose folder holds those files or sits among them.
+
+## Workspace trust
+
+**Workspace trust** under **Agent engine** on the **General** tab in **Settings** is for working on a repository you do not trust. Trusted is the default, as in kiro-cli. Untrusted starts the agent engine with kiro-cli's `--workspace-trust=untrusted`, which needs kiro-cli 3.9.0 or later. On an older kiro-cli the engine does not start, and the banner says to choose Trusted or install a newer kiro-cli.
+
+Under Untrusted, the engine loads nothing from your workspace folders: no steering, skills, custom agents, MCP servers from `.kiro/settings/mcp.json`, prompts, workflow recipes, nested `AGENTS.md` files or language servers. No hook runs, those in `~/.kiro` included, and Agent Plugins that declare hooks do not load. Every command, MCP and power call asks first, and so does a write to a `.kiro` steering, skills or extensions folder or to the workspace's `.kiro` settings. Kiro's safety check is off. The MCP servers you add in marotte and the steering in `~/.kiro/steering` still load.
+
+The mode takes one protection away: `.kiroignore` and kiro-cli's other ignore files stop hiding files from the agent.
+
+marotte follows the mode in four places:
+
+- The steering marotte writes for the agent names each repository in `/workspace` but stops listing its `.kiro` steering, skills, agents and hooks, and tells the agent not to follow them unless you ask for a file by name.
+- Automatic approval in scheduled, triggered and Bot runs approves nothing, even when it is on: a request nobody watches is refused, as it is with the switch off.
+- A schedule or event rule whose workflow recipe sits in a repository's `.kiro/workflows` launches nothing. The schedule's row says why, and the event rule stays blocked until you switch back to Trusted and switch the rule off and on. A recipe in `~/.kiro/workflows` still launches. kiro-cli also cannot inspect, retry or delete a run whose state is kept in a repository's `.kiro/workflows` until Trusted is back.
+- The **Docs** page still lists the workspace's steering, skills, agents and hooks, and says they do not load.
+
+The choice covers every chat and workflow, because one agent engine runs them all. A change asks first, then restarts the engine, as **Restart now** does. While the restart waits, the row says which mode the engine still runs in.
 
 ## The container user
 
