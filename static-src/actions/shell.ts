@@ -1,13 +1,18 @@
 import { apiAction } from "./index.js";
 
-/** Kill the PTY and install a fresh one: terminal.Handler is single-use, so an exited child or a
- *  wedged foreground process leaves a session that never starts again. No success toast (the new
- *  prompt is the feedback); the caller confirms first. */
-// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void as the args type for an action taking none, per notify.ts
-export const restartShell = apiAction<void, { ok?: boolean }>({
+/** Kill the target's PTY and install a fresh one: terminal.Handler is single-use, so an exited child or a wedged
+ *  foreground process leaves a session that never starts again. A sandbox target mints a new session (204); Local
+ *  answers `{ok}`. No success toast (the new prompt is the feedback); the caller confirms first. */
+export const restartShell = apiAction<{ readonly target: string }, { ok?: boolean } | undefined>({
   name: "shell.restart",
   effect: "write",
-  request: () => ({ method: "POST", path: "/api/shell/restart" }),
+  request: ({ target }) => ({
+    method: "POST",
+    path:
+      target === "local"
+        ? "/api/shell/restart"
+        : `/api/shell/restart?target=${encodeURIComponent(target)}`,
+  }),
   success: false,
   error: "Shell restart failed",
 });

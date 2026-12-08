@@ -1,0 +1,271 @@
+// The Shell panel's target, through the real terminal library against a fake shell server on the WebSocket seam: a
+// code-block Run reaches only the target shown when it was clicked, a sandbox's ended session never takes a Run, and
+// Restart restarts the shown target. One panel serves every case in order, and each case ends back on Local.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  FakeShellSocket,
+  buildShellPanel,
+  inputAt,
+  mountShellCSS,
+  resumedSocket,
+} from "./__test-helpers__/shell-socket.js";
+import { dispatch } from "./bus.js";
+import type * as CodeBlocks from "./code-blocks.js";
+import type * as Dom from "./dom.js";
+import type * as Messages from "./messages.js";
+import type * as Scroll from "./scroll.js";
+import type * as Shell from "./shell.js";
+import type * as Toast from "./toast.js";
+import type { EnvironmentsView } from "./wire/types.gen.js";
+
+type RestartAnswer =
+  | { status: "success"; value: undefined }
+  | { status: "error"; error: { message: string; code?: string } };
+
+const live = vi.hoisted(() => ({
+  els: {} as Record<string, HTMLElement>,
+  runCb: null as ((cmd: string) => void) | null,
+  scrollEl: null as HTMLElement | null,
+  toasts: [] as string[],
+  restarts: [] as string[],
+  restartAnswer: null as unknown,
+}));
+
+vi.mock("./dom.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Dom>()),
+  $: new Proxy(
+    {},
+    { get: (_t, prop: string) => (live.els[prop] ??= document.createElement("div")) },
+  ),
+}));
+vi.mock("./messages.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Messages>()),
+  getScrollEl: (): HTMLElement => {
+    live.scrollEl ??= document.createElement("div");
+    return live.scrollEl;
+  },
+}));
+vi.mock("./scroll.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Scroll>()),
+  shiftScroll: (): void => undefined,
+}));
+vi.mock("./code-blocks.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof CodeBlocks>()),
+  setShellRunCallback: (cb: (cmd: string) => void): void => {
+    live.runCb = cb;
+  },
+}));
+vi.mock("./toast.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Toast>()),
+  showToast: (msg: string): (() => void) => {
+    live.toasts.push(msg);
+    return () => undefined;
+  },
+}));
+vi.mock("./confirm.js", () => ({ confirm: (): Promise<boolean> => Promise.resolve(true) }));
+vi.mock("./actions/shell.js", () => ({
+  restartShell: {
+    dispatch: ({ target }: { target: string }) => {
+      live.restarts.push(target);
+      return { outcome: Promise.resolve(live.restartAnswer as RestartAnswer) };
+    },
+  },
+}));
+
+const styles = mountShellCSS();
+
+afterAll(() => {
+  for (const s of styles) {
+    s.remove();
+  }
+  document.body.replaceChildren();
+  FakeShellSocket.reset();
+});
+
+const frame = (): Promise<void> =>
+  new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      resolve();
+    });
+  });
+
+const settle = async (): Promise<void> => {
+  await frame();
+  await frame();
+};
+
+const DROPPED = "Run not sent: the dev box shell closed.";
+
+const view = (availability: string, ids: string[], reason?: string): EnvironmentsView => ({
+  boot: "b",
+  seq: 1,
+  availability,
+  ...(reason !== undefined && { reason }),
+  sandboxes: ids.map((id) => ({ id, display_name: id, status: "RUNNING", created_at: "" })),
+});
+
+const push = (v: EnvironmentsView): void => {
+  dispatch({ type: "environments_changed", payload: v });
+};
+
+const targetOf = (sock: FakeShellSocket): string | null =>
+  new URL(sock.url, location.href).searchParams.get("target");
+
+const select = (): HTMLSelectElement | null =>
+  document.querySelector<HTMLSelectElement>("#shell-target");
+
+function choose(value: string): void {
+  const s = select();
+  if (s === null) {
+    throw new Error("no target select");
+  }
+  s.value = value;
+  s.dispatchEvent(new Event("change"));
+}
+
+let shell: typeof Shell;
+/** The Local shell's socket the current case starts on. */
+let local: FakeShellSocket;
+
+beforeAll(async () => {
+  vi.stubGlobal("WebSocket", FakeShellSocket);
+  live.els = buildShellPanel();
+  const header = document.createElement("div");
+  header.append(live.els["shellKeysBtn"] as HTMLElement);
+  document.body.append(header);
+  shell = await import("./shell.js");
+  shell.initShellPanel();
+  live.els["shellBtn"]?.click();
+  local = await resumedSocket();
+});
+
+beforeEach(() => {
+  // The config unstubs globals after every case.
+  vi.stubGlobal("WebSocket", FakeShellSocket);
+  live.toasts = [];
+  live.restarts = [];
+  live.restartAnswer = { status: "success", value: undefined };
+  FakeShellSocket.silent = false;
+});
+
+/** Forget every sandbox, as a push listing none does, and wait for the panel's Local socket. */
+async function backToLocal(from: FakeShellSocket): Promise<void> {
+  FakeShellSocket.silent = false;
+  push(view("available", []));
+  local = await resumedSocket(from);
+  expect(targetOf(local)).toBeNull();
+  expect(select(), "the choice leaves with the last sandbox shell").toBeNull();
+}
+
+describe("the Shell panel's target", () => {
+  it("names the target in the socket path only for a sandbox", () => {
+    expect(shell.shellWsPath("local")).toBe("/api/shell/ws");
+    expect(shell.shellWsPath("env 1")).toBe("/api/shell/ws?target=env%201");
+  });
+
+  it("drops a Run queued for a connecting sandbox when the user switches to Local", async () => {
+    FakeShellSocket.silent = true;
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    expect(targetOf(remote)).toBe("env-1");
+    expect(select()?.value).toBe("env-1");
+    expect([...(select()?.options ?? [])].map((o) => o.textContent)).toEqual(["Local", "dev box"]);
+    live.runCb?.("rm -rf build");
+    FakeShellSocket.silent = false;
+    choose("local");
+    const back = await resumedSocket(remote);
+    expect(targetOf(back)).toBeNull();
+    await settle();
+    expect(back.hasInput(), "the sandbox's Run reached Local").toBe(false);
+    expect(live.toasts).toEqual([DROPPED]);
+    push(view("available", []));
+    expect(select(), "the choice leaves with the last sandbox shell").toBeNull();
+    local = back;
+  });
+
+  it("sends a Run to a target the panel just switched to", async () => {
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    const before = local;
+    live.runCb?.("uname -a");
+    await inputAt(remote, "uname -a");
+    expect(before.hasInput()).toBe(false);
+    await backToLocal(remote);
+  });
+
+  it("drops a sandbox's Runs when it is lost, and falls back to Local", async () => {
+    FakeShellSocket.silent = true;
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    live.runCb?.("make");
+    push(view("unavailable", [], "loading"));
+    await settle();
+    expect(select()?.value, "a loading push forgets nothing").toBe("env-1");
+    expect(live.toasts).toEqual([]);
+    FakeShellSocket.silent = false;
+    push(view("available", ["env-2"]));
+    const back = await resumedSocket(remote);
+    expect(targetOf(back)).toBeNull();
+    await settle();
+    expect(back.hasInput()).toBe(false);
+    expect(select()).toBeNull();
+    expect(live.toasts).toEqual([DROPPED]);
+    local = back;
+  });
+
+  it("forgets every sandbox when the section becomes unavailable", async () => {
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    push(view("unavailable", [], "signedOut"));
+    local = await resumedSocket(remote);
+    expect(targetOf(local)).toBeNull();
+    expect(select()).toBeNull();
+  });
+
+  it("drops a Run queued against a sandbox whose session ends, and refuses one while it shows ended", async () => {
+    FakeShellSocket.silent = true;
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    live.runCb?.("deploy");
+    remote.end();
+    await settle();
+    expect(live.toasts).toEqual([DROPPED]);
+
+    live.runCb?.("deploy again");
+    expect(live.toasts).toEqual([DROPPED, DROPPED]);
+
+    FakeShellSocket.silent = false;
+    live.els["shellRestartBtn"]?.click();
+    const restarted = await resumedSocket(remote);
+    expect(live.restarts).toEqual(["env-1"]);
+    expect(targetOf(restarted)).toBe("env-1");
+    await settle();
+    expect(restarted.hasInput(), "a Run from before the end reached the restarted shell").toBe(
+      false,
+    );
+    live.runCb?.("after restart");
+    await inputAt(restarted, "after restart");
+    await backToLocal(restarted);
+  });
+
+  it("restarts the shown target, and forgets a sandbox the server no longer lists", async () => {
+    live.els["shellRestartBtn"]?.click();
+    await vi.waitUntil(() => live.restarts.length === 1);
+    expect(live.restarts).toEqual(["local"]);
+    local = await resumedSocket(local);
+
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    live.restartAnswer = {
+      status: "error",
+      error: { message: "gone", code: "environment_not_found" },
+    };
+    live.els["shellRestartBtn"]?.click();
+    const back = await resumedSocket(remote);
+    expect(live.restarts).toEqual(["local", "env-1"]);
+    expect(targetOf(back)).toBeNull();
+    expect(select()).toBeNull();
+    local = back;
+  });
+});

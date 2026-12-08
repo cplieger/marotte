@@ -114,19 +114,23 @@ export class FakeShellSocket extends EventTarget {
   /** While true a socket answers a resize sent before its resume with a modes frame, as the
    *  engine's server can when its connect flush wins the race with the resume. */
   static modesBeforeResume = false;
+  /** While true a new socket opens and never answers its resume, as a session still connecting. */
+  static silent = false;
   readyState = 0;
   binaryType = "blob";
   readonly frames: ClientFrame[] = [];
+  private readonly silent = FakeShellSocket.silent;
   /** True once the default-sized screen answering the resume was delivered. */
   drawn = false;
 
-  /** Put the statics back to a live server on epoch 1 that sends no modes frame. */
+  /** Put the statics back to a live server on epoch 1 that answers every resume and sends no modes frame. */
   static reset(): void {
     FakeShellSocket.last = null;
     FakeShellSocket.epoch = 1;
     FakeShellSocket.bracketedPaste = null;
     FakeShellSocket.refuse = false;
     FakeShellSocket.modesBeforeResume = false;
+    FakeShellSocket.silent = false;
   }
 
   constructor(readonly url: string) {
@@ -160,7 +164,7 @@ export class FakeShellSocket extends EventTarget {
         this.deliver(modes(bracketedPaste));
       }, 0);
     }
-    if (frame.kind === "control" && frame.msg["type"] === "resume") {
+    if (frame.kind === "control" && frame.msg["type"] === "resume" && !this.silent) {
       const { epoch, bracketedPaste } = FakeShellSocket;
       setTimeout(() => {
         this.deliver(resumeAck(epoch));
@@ -355,4 +359,22 @@ export async function expectSizedBefore(
   const sizedBefore = sock.frames.slice(0, at).filter(isResize);
   expect(sizedBefore.length, `a resize precedes ${what}`).toBeGreaterThan(0);
   expect(sizedBefore.at(-1)?.msg).toMatchObject({ cols: panelCols(root), rows: panelRows(root) });
+}
+
+/** A restartShell dispatch handle over the answer `answer` resolves to, as the action settles it: null is a failed
+ *  restart, anything else a success. */
+export function restartHandle<T>(answer: Promise<T | null>): Promise<T | null> & {
+  outcome: Promise<
+    { status: "success"; value: T } | { status: "error"; error: { message: string } }
+  >;
+  abort: () => void;
+} {
+  return Object.assign(answer, {
+    outcome: answer.then((value) =>
+      value === null
+        ? { status: "error" as const, error: { message: "restart failed" } }
+        : { status: "success" as const, value },
+    ),
+    abort: () => undefined,
+  });
 }
