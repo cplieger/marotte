@@ -2,7 +2,7 @@
 // tree, returns a new one or a refusal, and leaves the tree it was given unchanged. The consumer
 // owns the shape rules through `Refuse`, which sees each candidate tree before it is accepted.
 
-export interface TreeRow {
+interface TreeRow {
   readonly kind: "row";
   readonly id: string;
   readonly label: string;
