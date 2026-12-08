@@ -121,6 +121,9 @@ type SubagentAppender interface {
 	SubagentOpenTurn(chatID marotte.ChatID, session string) (*turnlog.Turn, bool)
 	// SubagentPrompt opens the child's next turn on p, or holds p for the next turn the child opens while one is open.
 	SubagentPrompt(ctx context.Context, chatID marotte.ChatID, session string, p *marotte.EntryPrompt)
+	// SubagentAccepted is kiro-cli taking the redirect marotte wrote to the child, under the user message id it
+	// assigned: the redirect's words become the prompt of the child's next turn. A no-op when none waits.
+	SubagentAccepted(ctx context.Context, chatID marotte.ChatID, session, messageID string)
 	// SubagentTurnEnd closes the child's open turn with c; a no-op when none is open.
 	SubagentTurnEnd(ctx context.Context, chatID marotte.ChatID, session string, c marotte.TurnConclusion)
 	// SubagentAppendLate files a child's tool_result no open turn holds in the child's turn holding the call

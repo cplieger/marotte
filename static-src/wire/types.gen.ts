@@ -698,6 +698,8 @@ export interface ChatWork {
   runs: string[];
   steers: string[];
   queued: string[];
+  /** Children are the sub-agent sessions still working, which closing the chat's session stops. */
+  children: string[];
 }
 
 /** Check is one commit-status context. */
@@ -5630,6 +5632,24 @@ export interface StepHealthRow {
 /** SubagentLogPayload is the payload for type="subagent_log": the child session whose log moved. */
 export interface SubagentLogPayload {
   session: string;
+}
+
+/**
+ * SubagentPromptRequest is the body of POST /api/chats/{id}/subagents/{session}/prompt: the words that redirect the
+ * sub-agent.
+ */
+export interface SubagentPromptRequest {
+  text: string;
+}
+
+/**
+ * SubagentTranscript is GET /api/chats/{id}/subagents/{session}: a sub-agent session's log under the chat, with the
+ * in-memory tails of its open turn.
+ */
+export interface SubagentTranscript {
+  session: string;
+  entries: Entry[];
+  open_entries: OpenEntry[];
 }
 
 /**

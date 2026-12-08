@@ -63,6 +63,8 @@ type chatRecords interface {
 	List(ctx context.Context) ([]marotte.ChatHeader, error)
 	// SubagentOwners seeds the router's child table at each engine start.
 	SubagentOwners(ctx context.Context) ([]chat.SubagentOwner, error)
+	// SubagentEntries is a child's log under its chat, read under the chat's record lock.
+	SubagentEntries(ctx context.Context, chatID marotte.ChatID, session string) ([]marotte.Entry, error)
 	subagentStore
 	// SessionOwners is the membership coordinator's fresh chain read, passed on
 	// as command.sessionClaims.

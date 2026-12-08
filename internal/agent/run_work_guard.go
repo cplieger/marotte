@@ -66,12 +66,16 @@ func (a runAdmission) bind(ctx context.Context) context.Context {
 	return context.WithValue(ctx, admissionKey{}, a)
 }
 
-// guardRunWork refuses run work whose ctx no admitRunWork admission was bound to (runAdmission.bind).
+// guardRunWork refuses run work whose ctx no admitRunWork admission was bound to (runAdmission.bind), but for a
+// redirect's prompt to the one sub-agent session its ctx names (withSubagentRedirect).
 func guardRunWork(ctx context.Context, lane marotte.SessionID, method string, params any) error {
 	if !isRunWork(lane, method, params) {
 		return nil
 	}
 	if a, _ := ctx.Value(admissionKey{}).(runAdmission); a.admitted() {
+		return nil
+	}
+	if target, ok := paramsSessionID(params); ok && method == marotte.MethodPrompt && redirectsSubagent(ctx, target) {
 		return nil
 	}
 	slog.Error("run work was sent without an admission; refused unwritten", "method", method, "lane", lane)

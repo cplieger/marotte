@@ -13,18 +13,20 @@ import (
 
 // childLogs is the sub-agent logs over the double's turns: each child's turns live under the log key "sub:<chat>/<session>".
 type childLogs struct {
-	tl        *turnLogs
-	open      map[string]*turnlog.Turn
-	staged    map[string]*marotte.EntryPrompt
-	prompts   map[string][]string
-	records   map[string]marotte.BackgroundJobState
+	tl      *turnLogs
+	open    map[string]*turnlog.Turn
+	staged  map[string]*marotte.EntryPrompt
+	prompts map[string][]string
+	records map[string]marotte.BackgroundJobState
+	// accepted is each child's user message ids kiro-cli assigned to a redirect.
+	accepted  map[string][]string
 	recordErr error
 }
 
 func newChildLogs(tl *turnLogs) *childLogs {
 	return &childLogs{
 		tl: tl, open: map[string]*turnlog.Turn{}, staged: map[string]*marotte.EntryPrompt{},
-		prompts: map[string][]string{}, records: map[string]marotte.BackgroundJobState{},
+		prompts: map[string][]string{}, records: map[string]marotte.BackgroundJobState{}, accepted: map[string][]string{},
 	}
 }
 
@@ -81,6 +83,10 @@ func (c *childLogs) SubagentPrompt(_ context.Context, chatID marotte.ChatID, ses
 		return
 	}
 	c.openTurn(childKey(chatID, session), p)
+}
+
+func (c *childLogs) SubagentAccepted(_ context.Context, chatID marotte.ChatID, session, messageID string) {
+	c.accepted[childKey(chatID, session)] = append(c.accepted[childKey(chatID, session)], messageID)
 }
 
 func (c *childLogs) SubagentTurnEnd(ctx context.Context, chatID marotte.ChatID, session string, conc marotte.TurnConclusion) {
@@ -361,6 +367,20 @@ func TestSubagentJobEnd_ClosesTheChildsOpenTurn(t *testing.T) {
 	tr.HandleJobUpdate(ctx, "c1", subagentJobMsg(t, "sess-parent", "child-1", "cancelled"))
 	if closes != 1 || len(deps.children.prompts["c1/child-1"]) != 1 {
 		t.Errorf("closes = %d, turns = %d; want one turn closed once", closes, len(deps.children.prompts["c1/child-1"]))
+	}
+}
+
+// kiro-cli echoes no redirect: the user_message_id_assigned it sends on the child's session is its taking the
+// redirect, which the child's log is told under the assigned id, and nothing else in the frame is read.
+func TestSubagentRedirect_TakenOnItsUserMessageID(t *testing.T) {
+	tr, deps, _ := newChildFixture(t)
+	tr.HandleSubagentInfoUpdate(t.Context(), "c1",
+		infoUpdate(t, map[string]any{"kind": "user_message_id_assigned", "userMessageId": "um-7"}), childAttr("child-1"))
+	if got := deps.children.accepted["c1/child-1"]; !slices.Equal(got, []string{"um-7"}) {
+		t.Errorf("accepted = %v, want the assigned id um-7", got)
+	}
+	if got := deps.children.prompts["c1/child-1"]; len(got) != 0 {
+		t.Errorf("the frame opened turns %v, want none", got)
 	}
 }
 

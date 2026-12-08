@@ -81,6 +81,7 @@ func (rt *Runtime) DeleteChatStateByChain(ctx context.Context, chatID marotte.Ch
 	rt.translator.EndSummaryStreak(chatID)
 	rt.reapSessions(sessionChain)
 	rt.router.forgetChildren(sessionChain)
+	rt.forgetChildHolds(sessionChain)
 	rt.translator.ForgetSubagents(chatID)
 	rt.subagents.forgetChat(chatID)
 	if err := bot.RemoveDir(string(chatID), botPaths()); err != nil {

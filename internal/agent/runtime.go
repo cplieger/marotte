@@ -276,6 +276,8 @@ type Runtime struct {
 	coord        *bridgeCoordinator
 	// peerHolds keeps the frames of a chat another chat's message woke until that chat is resident.
 	peerHolds peerHolds
+	// childHolds keeps a chat's sub-agent frames that reached the engine lane until the chat is resident.
+	childHolds childHolds
 	// versions is the digest registry: workspace stores and the chat store mint into it, the resolver and REST envelopes read it.
 	versions *subject.Versions
 	// digestSlots bounds concurrent digest resolutions (digestConcurrency).
@@ -813,6 +815,7 @@ func (rt *Runtime) RegisterRoutes(mux *http.ServeMux) {
 	rt.runRoutes.register(mux)
 	rt.registerEngineRoutes(mux)
 	rt.registerEnvironmentRoutes(mux)
+	rt.registerSubagentRoutes(mux)
 	rt.registerBotRoutes(mux)
 	// The pre-session catalog (kiro-cli 2.14 _kiro/config/template).
 	mux.HandleFunc("GET /api/config-template", rt.handleConfigTemplate)
@@ -871,7 +874,10 @@ func (rt *Runtime) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	// 2a. The unread steers the skipped death closer would have recorded, durably. The gone flag refuses a late fold.
+	// 2a. Every request a sub-agent hold still keeps is answered; nothing can join a hold once the lanes are joined.
+	rt.drainChildHolds()
+
+	// 2b. The unread steers the skipped death closer would have recorded, durably. The gone flag refuses a late fold.
 	for chatID := range bridges {
 		rt.holdUnreadSteers(ctx, chatID)
 	}
@@ -881,7 +887,7 @@ func (rt *Runtime) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	// 2b. Join the background loops; step 0 signalled them.
+	// 2c. Join the background loops; step 0 signalled them.
 	if teardownErr == nil {
 		teardownErr = awaitBounded(ctx, "background loops", rt.lifecycle.loops.Wait)
 	}

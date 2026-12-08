@@ -551,6 +551,8 @@ type ChatWork struct {
 	Runs   []string `json:"runs"`
 	Steers []string `json:"steers"`
 	Queued []string `json:"queued"`
+	// Children are the sub-agent sessions still working, which closing the chat's session stops.
+	Children []string `json:"children"`
 }
 
 // ReorderTabsCommand is the payload for type="reorder_tabs": the whole expanded order, every open

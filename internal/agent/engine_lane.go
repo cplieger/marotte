@@ -25,6 +25,7 @@ func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 	rt.inbound.secrets.BeginGeneration(gen)
 	rt.hookTriggers.newGeneration()
 	rt.seedChildren()
+	rt.subagents.newGeneration(rt.lifecycle.shutdownCtx)
 	rt.lifecycle.goLaneUnlessDraining(func() {
 		lane := laneRef{gen: gen}
 		for n := range h.EngineNotifCh() {
@@ -89,7 +90,7 @@ func (rt *Runtime) engineFrame(h engineHandle, msg *marotte.RPCResponse) {
 	if isRequest && rt.answerConnectionRequest(h, msg) {
 		return
 	}
-	if rt.peerHeld(h, msg) {
+	if rt.peerHeld(h, msg) || rt.childHeld(h, msg) {
 		return
 	}
 	if msg.Method == methodKiroSessionNotify && rt.hostPeerTarget(h, msg) {

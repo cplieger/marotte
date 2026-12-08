@@ -118,7 +118,8 @@ func jobEndConclusion(state marotte.BackgroundJobState) marotte.TurnConclusion {
 }
 
 // HandleSubagentInfoUpdate is a child's session_info_update: a withdrawal first, whatever else the frame says, then
-// the child's asks and answers, its turn bracket, hooks and metering, each on the child's own turn. Nothing reaches
+// the child's asks and answers, kiro-cli taking a redirect, its turn bracket, hooks and metering, each on the child's
+// own turn. Nothing reaches
 // the parent chat's record or turn except the credits, which the chat is billed for.
 func (t *Translator) HandleSubagentInfoUpdate(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var u sessionInfoUpdate
@@ -140,6 +141,8 @@ func (t *Translator) HandleSubagentInfoUpdate(ctx context.Context, chatID marott
 			p := k.PendingInteraction
 			turn.NoteAsk(p.ToolCallID, p.InteractionType, p.askOptions())
 		}
+	case k.UserMessageID != "":
+		t.subagentLogs.SubagentAccepted(ctx, chatID, session, k.UserMessageID)
 	case k.TurnStart != nil:
 		t.subagentLogs.SubagentFoldTarget(ctx, chatID, session)
 	case k.TurnEnd != nil:

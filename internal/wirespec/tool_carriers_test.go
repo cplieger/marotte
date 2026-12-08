@@ -33,6 +33,7 @@ var toolCarriers = map[string]string{
 		"agent TestRunAppendAfterClosed_TitlesALateResultFromItsCall",
 	"marotte.RunStepTranscript": "agent stepTranscript (ServeToolEntries): TestStepTranscript_ServesTheCardTitle, " +
 		"TestStepTranscript_ServesAReplayedCallsCardTitle",
+	"marotte.SubagentTranscript":  "agent handleSubagentLog (ServeToolEntries): TestSubagentRead_ServesTheCardTitle",
 	"marotte.ToolProgressPayload": "translate deltaCard: TestToolProgress_CarriesTheCardTitleWhenItChanges",
 	"marotte.TurnClosedPayload":   "carries only its turn_close (PublishAppended)",
 	"marotte.TurnOpenedPayload":   "carries only its turn_open (PublishAppended)",
