@@ -73,6 +73,7 @@ marotte sends no telemetry. Its outbound requests are these:
 - any MCP server you add, and the authorization server it signs in through. A client secret you give a server goes only to that authorization server's token endpoint, which kiro-cli pins when it stores the secret.
 - Kiro's hosted code review service, only while **Kiro code review** is on and only for a send the chat's permission policy allows
 - your Kiro account, for the models you hide or reorder under **Manage models** in the model picker, only when you change them there. Kiro syncs that list to your other Kiro clients.
+- Kiro's remote-sessions service, for the sandboxes listed under **Remote environments** and the changes you make to them, and AWS Systems Manager in the sandbox's region for a sandbox shell you open. kiro-cli hands marotte a session credential for each shell, which marotte passes to AWS's Session Manager plugin in the plugin's environment, readable only by processes running as marotte's own user, and never in its command line, a log line or anything sent to the browser.
 - the identity provider you set up for an organization sign-in to MCP servers, for the discovery, sign-in and token requests kiro-cli makes to it
 - the API of each forge you connect in the git panel, never on a private address unless that connection allows it
 - the public MCP registry when you search it
@@ -96,4 +97,4 @@ The download is checked against a SHA-256 checksum pinned for your architecture 
 
 ## The image
 
-Images are published with cosign signatures and SBOM attestations, which [Checking a signature](https://github.com/cplieger/docs/blob/main/docs/images.md#checking-a-signature) and [Reading the software bill of materials](https://github.com/cplieger/docs/blob/main/docs/images.md#reading-the-software-bill-of-materials) show how to check. The image carries the license text of every bundled component under `/usr/share/licenses/`.
+Images are published with cosign signatures and SBOM attestations, which [Checking a signature](https://github.com/cplieger/docs/blob/main/docs/images.md#checking-a-signature) and [Reading the software bill of materials](https://github.com/cplieger/docs/blob/main/docs/images.md#reading-the-software-bill-of-materials) show how to check. The image carries the license text of every bundled component under `/usr/share/licenses/`. It includes AWS's Session Manager plugin, pinned by version and checksum, which sandbox shells run from `/usr/bin` only, never a copy installed by the tools engine.
