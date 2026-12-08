@@ -138,6 +138,20 @@ export function createSearchPopup<R>(spec: SearchPopupSpec<R>): SearchPopup {
     // search had ever been opened.
     built.region.hidden = true;
     host.appendChild(built.region);
+    // Under the page's sticky header, so the box never covers part of a tab or a toolbar button.
+    const header = host.querySelector<HTMLElement>(".page-header");
+    const place = (): void => {
+      if (header !== null && header.getClientRects().length > 0) {
+        const bottom = header.getBoundingClientRect().bottom;
+        built.region.style.setProperty(
+          "--below-page-header",
+          `calc(${String(bottom)}px + var(--sp-2))`,
+        );
+      }
+    };
+    if (header !== null) {
+      new ResizeObserver(place).observe(header);
+    }
 
     popup = createPopup(built.region, {
       trigger: trigger(),
@@ -146,6 +160,7 @@ export function createSearchPopup<R>(spec: SearchPopupSpec<R>): SearchPopup {
       isolateEscape: false,
       haspopup: "dialog",
       onOpen: () => {
+        place();
         // aria-pressed, not aria-expanded: find is a TOGGLE, and 70-selection.css already paints
         // `.icon-btn[aria-pressed="true"]`.
         trigger()?.setAttribute("aria-pressed", "true");

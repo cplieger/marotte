@@ -8,6 +8,7 @@ import { makeSession } from "./__test-helpers__/model.js";
 import type * as Scroll from "./scroll.js";
 import type * as ApiClient from "./api-client.js";
 import type * as Status from "./status.js";
+import type * as SettingsHighlight from "./settings-highlight.js";
 
 for (const id of [
   "messages",
@@ -40,7 +41,10 @@ vi.mock("./status.js", async (importOriginal) => ({
   setSignInMark: vi.fn(),
 }));
 const { openSetting } = vi.hoisted(() => ({ openSetting: vi.fn() }));
-vi.mock("./settings-highlight.js", () => ({ openSetting }));
+vi.mock("./settings-highlight.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof SettingsHighlight>()),
+  openSetting,
+}));
 
 const { mountChatView, activeTranscriptView } = await import("./messages.js");
 const { initGovernance, GATEWAY_KEY_INPUT_ID } = await import("./governance.js");
