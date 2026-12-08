@@ -66,6 +66,10 @@
           "count": 1,
           "maxBytes": 15
         },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
+        },
         "GET /api/engine": {
           "count": 1,
           "maxBytes": 321
@@ -237,6 +241,10 @@
           "count": 1,
           "maxBytes": 15
         },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
+        },
         "GET /api/engine": {
           "count": 1,
           "maxBytes": 321
@@ -407,6 +415,10 @@
         "GET /healthz": {
           "count": 1,
           "maxBytes": 15
+        },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
         },
         "GET /api/engine": {
           "count": 1,
@@ -606,6 +618,10 @@
         "GET /healthz": {
           "count": 1,
           "maxBytes": 15
+        },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
         },
         "GET /api/engine": {
           "count": 1,
@@ -810,6 +826,10 @@
           "count": 1,
           "maxBytes": 15
         },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
+        },
         "GET /api/engine": {
           "count": 1,
           "maxBytes": 321
@@ -988,6 +1008,10 @@
         "GET /healthz": {
           "count": 1,
           "maxBytes": 15
+        },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
         },
         "GET /api/engine": {
           "count": 1,
@@ -1172,6 +1196,10 @@
           "count": 1,
           "maxBytes": 15
         },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
+        },
         "GET /api/engine": {
           "count": 1,
           "maxBytes": 321
@@ -1347,6 +1375,10 @@
           "count": 1,
           "maxBytes": 15
         },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
+        },
         "GET /api/engine": {
           "count": 1,
           "maxBytes": 321
@@ -1397,10 +1429,6 @@
           "count": 1,
           "maxBytes": 0
         },
-        "POST /api/events/alive": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
@@ -1408,6 +1436,10 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
+        },
+        "POST /api/events/alive": {
+          "count": 1,
+          "maxBytes": 0
         }
       },
       "topics": []
@@ -1517,6 +1549,10 @@
         "GET /healthz": {
           "count": 1,
           "maxBytes": 15
+        },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
         },
         "GET /api/engine": {
           "count": 1,
@@ -1685,6 +1721,10 @@
           "count": 1,
           "maxBytes": 15
         },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
+        },
         "GET /api/engine": {
           "count": 1,
           "maxBytes": 321
@@ -1847,6 +1887,10 @@
         "GET /healthz": {
           "count": 1,
           "maxBytes": 15
+        },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
         },
         "GET /api/engine": {
           "count": 1,
@@ -2027,6 +2071,10 @@
           "count": 1,
           "maxBytes": 15
         },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
+        },
         "GET /api/engine": {
           "count": 1,
           "maxBytes": 321
@@ -2206,6 +2254,10 @@
           "count": 1,
           "maxBytes": 15
         },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
+        },
         "GET /api/engine": {
           "count": 1,
           "maxBytes": 321
@@ -2256,6 +2308,10 @@
           "count": 1,
           "maxBytes": 1681
         },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
+        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
@@ -2263,10 +2319,6 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
-        },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -2384,6 +2436,10 @@
         "GET /healthz": {
           "count": 1,
           "maxBytes": 15
+        },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
         },
         "GET /api/engine": {
           "count": 1,
@@ -2522,6 +2578,10 @@
         "GET /healthz": {
           "count": 1,
           "maxBytes": 15
+        },
+        "GET /api/kiro-notices": {
+          "count": 1,
+          "maxBytes": 58
         },
         "GET /api/engine": {
           "count": 1,
