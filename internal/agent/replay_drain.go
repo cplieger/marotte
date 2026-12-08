@@ -24,6 +24,8 @@ type replayDrain struct {
 	loadSeq uint64
 	// loaded, not `loadSeq != 0`: the sequence pre-increments, so 0 is a legal position.
 	loaded bool
+	// sealed is the consumer's exit on this attachment: no frame can advance observed any more.
+	sealed bool
 }
 
 func (d *replayDrain) noteConsumed(at drainPoint) {
@@ -50,14 +52,16 @@ func (d *replayDrain) markLoadedAt(at drainPoint) {
 
 // reattach adopts a new attachment, whose sequence restarts at zero, dropping both positions.
 func (d *replayDrain) reattach(gen uint64) {
-	d.gen, d.observed, d.loadSeq, d.loaded = gen, 0, 0, false
+	d.gen, d.observed, d.loadSeq, d.loaded, d.sealed = gen, 0, 0, false, false
 }
 
 // `sealed` (bridge exit) bypasses the position, never the load: a load that never returned is
-// discarded.
+// discarded. The seal is kept, since the consumer can exit before its load's result is marked, and
+// that mark then finds a position nothing will advance.
 func (d *replayDrain) complete(gen uint64, sealed bool) bool {
 	if gen != d.gen {
 		return false // this caller is not the attachment the positions describe
 	}
-	return d.loaded && (sealed || d.observed >= d.loadSeq)
+	d.sealed = d.sealed || sealed
+	return d.loaded && (d.sealed || d.observed >= d.loadSeq)
 }

@@ -84,6 +84,8 @@ type Session struct {
 	supervised bool
 	// closeAsked is a close that arrived during the door; the door releases what KAS created instead of opening it.
 	closeAsked bool
+	// laneLost is a lane overflow during the door: the door fails at its end instead of opening (open).
+	laneLost bool
 	// released: no caller holds the session any more; its lane is closed and only custody settles it (Release).
 	released bool
 	// reported: the held report for this handle was logged, by the custody's clock or an abandoned door's.
@@ -655,10 +657,20 @@ func (s *Session) engineEnded() {
 	}
 }
 
-// detached closes a session whose lane overflowed; the lane is already cut loose.
+// loseLane marks a session still opening whose lane overflowed, on the read loop, so the mark precedes the door's
+// reply: its door then fails at its end (open), and no caller ever holds a session whose frames were dropped.
+func (s *Session) loseLane() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == stateOpening {
+		s.laneLost = true
+	}
+}
+
+// detached closes a session whose lane overflowed; the lane is already cut loose. One still opening is its door's.
 func (s *Session) detached() {
 	s.mu.Lock()
-	if s.state == stateClosed {
+	if s.state == stateClosed || s.state == stateOpening {
 		s.mu.Unlock()
 		return
 	}
