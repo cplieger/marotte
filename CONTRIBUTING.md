@@ -14,7 +14,7 @@ A change to how chats or settings are stored adds no migration code, compatibili
 - A failed user action shows its action's toast. A form validation error shows beside the field that failed, and a condition the user must see on every view is a banner in `banner-stack.ts`. Background polls and stream errors only log.
 - An action whose failure a form or a banner already shows sets `error: false`, or the user sees the same failure twice.
 - A control in the prompt-pill row opens through `pill-expand.ts`, never a floating popup. A popup outside it breaks the one-pill-open-at-a-time rule the other pills share.
-- Each `@cplieger/*` package pinned in `static-src/package.json` is fetched again by a Dockerfile `ARG` at the same exact version. Change both together, or the image bundles a different version from the one you tested.
+- The image build installs every non-dev package in `static-src/package-lock.json` (`scripts/fetch-npm-deps.sh`), so a version change is just `npm install` in `static-src/`.
 
 ## Checks
 

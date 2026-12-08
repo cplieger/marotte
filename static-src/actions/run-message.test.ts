@@ -16,6 +16,8 @@ interface StepRouteCase {
 const stepRoutes = JSON.parse(stepRoutesRaw) as StepRouteCase[];
 
 const mockFetch = vi.fn();
+/** newMessageID's shape: the library refuses an idempotency key under 22 characters. */
+const MESSAGE_ID = "m-mi0b5x3k-1a2b3c4d5e6f7g8h";
 
 beforeEach(() => {
   resetActionFramework();
@@ -44,10 +46,11 @@ describe("runs.message_step", () => {
       workflowID: "wf_1",
       nodePath: nodePathKey(["root", "review"]),
       text: "check the logs",
-      message_id: "m-7f3a",
+      message_id: MESSAGE_ID,
     }).outcome;
+    // Sent as a structured-field string (RFC 9651 section 3.3.3).
     expect(headerValue(mockFetch.mock.calls[0]?.[1] as RequestInit, "idempotency-key")).toBe(
-      "m-7f3a",
+      `"${MESSAGE_ID}"`,
     );
   });
 });
@@ -59,10 +62,10 @@ describe("the words that answer one question", () => {
       workflowID: "wf_1",
       nodePath: nodePathKey(["root", "review"]),
       text: "yes",
-      message_id: "m-1",
+      message_id: MESSAGE_ID,
       ask_id: "ask-7",
     }).outcome;
-    expect(sent().body).toEqual({ text: "yes", message_id: "m-1", ask_id: "ask-7" });
+    expect(sent().body).toEqual({ text: "yes", message_id: MESSAGE_ID, ask_id: "ask-7" });
   });
 });
 
@@ -71,10 +74,10 @@ describe.each(stepRoutes)("the step actions for $id", (c) => {
 
   it("message the step at its own address", async () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ verb: "steer" }), { status: 200 }));
-    await messageRunStep.dispatch({ ...at, text: "hi", message_id: "m-1" }).outcome;
+    await messageRunStep.dispatch({ ...at, text: "hi", message_id: MESSAGE_ID }).outcome;
     expect(sent()).toEqual({
       url: `${c.step_url}/message`,
-      body: { text: "hi", message_id: "m-1" },
+      body: { text: "hi", message_id: MESSAGE_ID },
     });
   });
 

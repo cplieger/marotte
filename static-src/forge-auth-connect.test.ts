@@ -98,15 +98,14 @@ describe("forge-auth: the connect dialog", () => {
     spy: ReturnType<typeof vi.fn<typeof fetch>>;
     answer: (r: Response) => void;
   } {
-    let answer!: (r: Response) => void;
-    const spy = vi.fn<typeof fetch>(
-      () =>
-        new Promise<Response>((r) => {
-          answer = r;
-        }),
-    );
+    // apiAction calls fetch only after an await, so a case may answer a call before it is made.
+    const answers: PromiseWithResolvers<Response>[] = [];
+    const nth = (call: number) => (answers[call] ??= Promise.withResolvers<Response>());
+    let answered = 0;
+    let made = 0;
+    const spy = vi.fn<typeof fetch>(() => nth(made++).promise);
     vi.stubGlobal("fetch", spy);
-    return { spy, answer: (r) => answer(r) };
+    return { spy, answer: (r) => nth(answered++).resolve(r) };
   }
 
   function json(body: unknown, status = 200): Response {
@@ -541,15 +540,13 @@ describe("forge-auth: the connect dialog", () => {
       spy: ReturnType<typeof vi.fn<typeof fetch>>;
       answer: (call: number, r: Response) => void;
     } {
-      const answers: ((r: Response) => void)[] = [];
-      const spy = vi.fn<typeof fetch>(
-        () =>
-          new Promise<Response>((r) => {
-            answers.push(r);
-          }),
-      );
+      // apiAction calls fetch only after an await, so a case may answer a call before it is made.
+      const answers: PromiseWithResolvers<Response>[] = [];
+      const nth = (call: number) => (answers[call] ??= Promise.withResolvers<Response>());
+      let made = 0;
+      const spy = vi.fn<typeof fetch>(() => nth(made++).promise);
       vi.stubGlobal("fetch", spy);
-      return { spy, answer: (call, r) => answers[call]!(r) };
+      return { spy, answer: (call, r) => nth(call).resolve(r) };
     }
 
     function bodyOf(spy: ReturnType<typeof vi.fn<typeof fetch>>, call: number): unknown {

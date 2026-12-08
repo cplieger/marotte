@@ -76,5 +76,5 @@ func run(clientRev, clientMinServer int, stdout, stderr io.Writer) int {
 // remediation names this repo's engine pins: which pin to move is build-layout knowledge
 // the engine does not carry.
 func remediation() string {
-	return "fix: bump go.mod's web-terminal-engine (Go half) or the Dockerfile's CPLIEGER_WEB_TERMINAL_ENGINE_VERSION ARG + static-src/package.json pin (TS half) so both halves resolve to a compatible pair"
+	return "fix: bump go.mod's web-terminal-engine (Go half) or static-src/package.json's @cplieger/web-terminal-engine pin and its lockfile (TS half) so both halves resolve to a compatible pair"
 }
