@@ -11,9 +11,9 @@ import (
 const webSearchTool = "web_search"
 
 // builtinToolByTitle maps KAS's display title back to the built-in tool's id, for the tools whose
-// glyph their ACP kind does not decide. KAS stamps `_meta.kiro.toolId` on disclose_context and
-// create_diagram alone, and titles every other built-in from its tool class's static title (or
-// the bare tool id when the class has none). kascap's TestBuiltinToolTitlesMatchTheBundle pins
+// glyph their ACP kind does not decide. KAS stamps `_meta.kiro.toolId` on the tools kascap's
+// TestToolIDMetaIsStampedOnTheKnownTools lists, and titles every other built-in from its tool
+// class's static title (or the bare tool id when the class has none). kascap's TestBuiltinToolTitlesMatchTheBundle pins
 // each pair against the pinned agent server.
 var builtinToolByTitle = map[string]string{
 	"Run Workflow":             "run_workflow",

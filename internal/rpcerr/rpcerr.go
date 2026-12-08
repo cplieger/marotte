@@ -137,6 +137,8 @@ const (
 	modelThrottleError             = "ModelThrottleError"
 	serviceThrottleError           = "ServiceThrottleError"
 	RetryThrottling                = "THROTTLING"
+	retryTransient                 = "TRANSIENT"
+	gatewayError                   = "GatewayError"
 	contextWindowExceededError     = "ContextWindowExceededError"
 	genericValidationError         = "GenericValidationError"
 	modelRegistryUnavailableError  = "ModelRegistryUnavailableError"
@@ -228,6 +230,9 @@ var knownClasses = map[string]struct{}{
 	"GatewayKeySwitchedError":           {},
 	"GatewayConfigurationError":         {},
 	"GatewayKeyFileUnreadableError":     {},
+	gatewayError:                        {},
+	"GatewayAttestationError":           {},
+	"GatewayNoReplyError":               {},
 }
 
 // transientClasses are the model-call classes KAS's step error classifier retries or pauses as transient (a
@@ -242,12 +247,15 @@ var transientClasses = map[string]struct{}{
 	"ServerConnectionResetError": {},
 	"ConnectionResetError":       {},
 	"ClientNetworkError":         {},
+	"GatewayNoReplyError":        {},
 }
 
 // Transient reports whether the envelope names a model error that a retry of the same request can clear.
+// A GatewayError is graded by its retry type alone, as KAS's step classifier does from kiro-cli 3.9.0:
+// a 5xx reply is transient, a 429 a throttle.
 func (m Mapped) Transient() bool {
 	_, ok := transientClasses[m.ErrorType]
-	return ok || m.RetryErrorType == RetryThrottling
+	return ok || m.RetryErrorType == RetryThrottling || (m.ErrorType == gatewayError && m.RetryErrorType == retryTransient)
 }
 
 // Throttle reports whether the envelope names the account's model rate limit.

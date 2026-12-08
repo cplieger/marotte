@@ -1284,7 +1284,7 @@ const MATCHER_WARNINGS: Record<string, { label: string; detail: string }> = {
   ineffective: {
     label: "no effect",
     detail:
-      "This trigger has nothing to match against, so its matcher is ignored and the hook fires every time. Remove the matcher, or pick a trigger whose matcher is tested against a tool name or a file path.",
+      "This trigger has nothing to match against, so its matcher is ignored and the hook fires every time. Remove the matcher, or pick a trigger whose matcher is tested against a tool name, a file path, a sub-agent's name or the compaction's reason.",
   },
 };
 

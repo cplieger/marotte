@@ -8,6 +8,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,13 +26,16 @@ const (
 	modulePath  = "github.com/cplieger/marotte"
 	selfPath    = modulePath + "/internal/kirosession"
 	chatPath    = modulePath + "/internal/chat"
-	firstParty  = "github.com/cplieger/"
 	unixPath    = "golang.org/x/sys/unix"
 	osFileType  = "*os.File"
 	osRootType  = "*os.Root"
 	runLogFile  = "run_log.go"
 	trashfsFile = "trashfs.go"
 )
+
+// firstParty is every first-party module path prefix the guard holds to reviewedCalls; each ends in "/" so a
+// lookalike host (go.escarcelle.dev.evil) never matches.
+var firstParty = []string{"github.com/cplieger/", "go.escarcelle.dev/"}
 
 var trashfsFiles = set(trashfsFile, "trashfs_linux.go")
 
@@ -85,10 +89,10 @@ var flagged = map[string]struct {
 }
 
 // reviewedCalls is every first-party function and method outside this package a guarded file calls, named with
-// the module prefix cut (shortName), each read to make no os or unix write in its body. Interface methods are named
+// marotte's own prefix cut (shortName) and other modules by full path, each read to make no os or unix write in its body. Interface methods are named
 // by their interface: (runDiskStore).RemoveFinishedRun is this package's removal.
 var reviewedCalls = set(
-	"chat.NoHeader", "ids.ValidSessionID", "(*chat.TurnRead).Entries", "(*go/keylock.Set[K]).Lock", "(*runlease.Store).SetDepth",
+	"chat.NoHeader", "ids.ValidSessionID", "(*chat.TurnRead).Entries", "(*github.com/cplieger/go/keylock.Set[K]).Lock", "(*runlease.Store).SetDepth",
 	"(*runlease.Store).List", "(*runlease.Store).Unread", "(*turnlog.Turn).Close", "(*turnlog.Turn).ID", "(*turnlog.Turn).Meter",
 	"(*turnlog.Turn).OpenEntries", "(*turnlog.Turn).SealOpen", "(chat.SessionOwners).Of",
 	"(marotte.RunStatus).Active", "(marotte.RunStatus).Terminal", "(rpcerr.Mapped).Throttle",
@@ -147,9 +151,10 @@ var reviewedAgentCalls = set(
 	"turnCloseOf", "turnVersion", "verdictOf", "workflowNotFound",
 )
 
-// shortName cuts the module prefix from a function's full name: (*runlease.Store).Get, (*Runs).lease.
+// shortName cuts marotte's own prefix from a function's full name: (*runlease.Store).Get, (*Runs).lease. Another
+// module keeps its path, so go.escarcelle.dev/command.StatusError never reads as marotte's command.StatusError.
 func shortName(full string) string {
-	for _, p := range []string{modulePath + "/internal/agent.", modulePath + "/internal/", firstParty} {
+	for _, p := range []string{modulePath + "/internal/agent.", modulePath + "/internal/"} {
 		full = strings.ReplaceAll(full, p, "")
 	}
 	return full
@@ -161,6 +166,10 @@ var (
 	entryLogMethods = set("Append", "AppendLate", "NoteRan", "OpenTurn", "All", "SnapshotTurns", "TurnHighWater",
 		"Ran", "PathOwner", "Remove")
 )
+
+func firstPartyPath(path string) bool {
+	return slices.ContainsFunc(firstParty, func(p string) bool { return strings.HasPrefix(path, p) })
+}
 
 func set(names ...string) map[string]bool {
 	m := make(map[string]bool, len(names))
@@ -195,8 +204,14 @@ const (
 // loadGuarded loads patterns relative to this package's directory, failing on any load or type error.
 func loadGuarded(t *testing.T, patterns ...string) []*packages.Package {
 	t.Helper()
-	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles | packages.NeedImports | packages.NeedTypes |
-		packages.NeedTypesInfo | packages.NeedSyntax}
+	return loadPackages(t, &packages.Config{}, patterns...)
+}
+
+// loadPackages loads patterns under cfg with the mode the guard reads, failing on any load or type error.
+func loadPackages(t *testing.T, cfg *packages.Config, patterns ...string) []*packages.Package {
+	t.Helper()
+	cfg.Mode = packages.NeedName | packages.NeedFiles | packages.NeedImports | packages.NeedTypes |
+		packages.NeedTypesInfo | packages.NeedSyntax
 	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
 		t.Fatalf("load %v: %v", patterns, err)
@@ -357,7 +372,7 @@ func (c *guardCheck) function(id *ast.Ident, fn *types.Func) {
 			c.firstParty(id, fn, name)
 		}
 	case path == selfPath:
-	case strings.HasPrefix(path, firstParty):
+	case firstPartyPath(path):
 		c.firstParty(id, fn, name)
 	}
 }
@@ -667,5 +682,66 @@ func TestFreeSites_MutatingInterfacesFail(t *testing.T) {
 		if !slices.Contains(got, file) {
 			t.Errorf("%s: a descriptor reached a mutating interface unrefused", file)
 		}
+	}
+}
+
+func TestFreeSites_FirstPartyPath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"github.com/cplieger/go/keylock":  true,
+		"go.escarcelle.dev/ssrf":          true,
+		"go.escarcelle.dev.evil/x":        false,
+		"github.com/cplieger-evil/x":      false,
+		"evil.example/go.escarcelle.dev/": false,
+		"golang.org/x/sys/unix":           false,
+	} {
+		if got := firstPartyPath(path); got != want {
+			t.Errorf("firstPartyPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestFreeSites_ShortNameCutsOnlyMarottePrefixes(t *testing.T) {
+	for full, want := range map[string]string{
+		"(*github.com/cplieger/go/keylock.Set[K]).Lock":   "(*github.com/cplieger/go/keylock.Set[K]).Lock",
+		"go.escarcelle.dev/command.StatusError":           "go.escarcelle.dev/command.StatusError",
+		modulePath + "/internal/command.StatusError":      "command.StatusError",
+		"(*" + modulePath + "/internal/agent.Runs).lease": "(*Runs).lease",
+	} {
+		if got := shortName(full); got != want {
+			t.Errorf("shortName(%q) = %q, want %q", full, got, want)
+		}
+	}
+}
+
+// TestFreeSites_VanityModuleCallsAreHeld loads a fixture module that calls two go.escarcelle.dev packages and a
+// lookalike host: both first-party calls trip the reviewed list, and the lookalike's call is not first party.
+func TestFreeSites_VanityModuleCallsAreHeld(t *testing.T) {
+	root := t.TempDir()
+	mod := []string{"module example.com/fixture", "", "go 1.24", ""}
+	imports := []string{"package fixture", "", "import ("}
+	calls := []string{")", "", "func Use() {"}
+	for i, dep := range []struct{ path, pkg, fn string }{
+		{"go.escarcelle.dev/ssrf", "ssrf", "Remove"},
+		{"go.escarcelle.dev/command", "command", "StatusError"},
+		{"go.escarcelle.dev.evil/x", "x", "Remove"},
+	} {
+		dir := fmt.Sprintf("dep%d", i)
+		writeFile(t, filepath.Join(root, dir, "go.mod"), "module "+dep.path+"\n\ngo 1.24\n")
+		writeFile(t, filepath.Join(root, dir, "dep.go"), "package "+dep.pkg+"\n\nfunc "+dep.fn+"() {}\n")
+		mod = append(mod, "require "+dep.path+" v0.0.0", "replace "+dep.path+" => ./"+dir)
+		imports = append(imports, fmt.Sprintf("\t%q", dep.path))
+		calls = append(calls, "\t"+dep.pkg+"."+dep.fn+"()")
+	}
+	writeFile(t, filepath.Join(root, "go.mod"), strings.Join(mod, "\n")+"\n")
+	writeFile(t, filepath.Join(root, "use.go"), strings.Join(append(imports, append(calls, "}")...), "\n")+"\n")
+	cfg := &packages.Config{Dir: root, Env: append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")}
+	var got []string
+	for _, v := range freeSiteViolations(loadPackages(t, cfg, ".")) {
+		if v.rule == ruleFirstParty {
+			got = append(got, v.what)
+		}
+	}
+	if want := []string{"go.escarcelle.dev/ssrf.Remove", "go.escarcelle.dev/command.StatusError"}; !slices.Equal(got, want) {
+		t.Errorf("first-party violations = %q, want %q", got, want)
 	}
 }

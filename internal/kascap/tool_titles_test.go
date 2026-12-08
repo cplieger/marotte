@@ -243,14 +243,77 @@ func TestBuiltinToolTitlesMatchTheBundle(t *testing.T) {
 	})
 }
 
+// remoteWrapperIdentity reads the static idPrefix and serverName of KAS's one RemoteWrapper class, each a string or
+// a name bound to one string where the class is.
+func remoteWrapperIdentity(src string) (prefix, server string, err error) {
+	s, err := lexScope(src)
+	if err != nil {
+		return "", "", fmt.Errorf("the source does not lex as JavaScript (%w)", err)
+	}
+	call, err := s.keepNamesCall("RemoteWrapper")
+	if err != nil {
+		return "", "", err
+	}
+	if call < 2 || !s.toks[call-1].is("{") || s.toks[call-2].text != "static" || s.parent[call-1] < 0 {
+		return "", "", fmt.Errorf("RemoteWrapper's keep-names call is not in a class's static block")
+	}
+	body := s.parent[call-1]
+	field := func(name string) (string, error) {
+		var at []int
+		for j := body + 1; j+3 < s.match[body]; j++ {
+			if s.parent[j] == body && s.toks[j].text == "static" && s.toks[j+1].text == name && s.toks[j+2].is("=") {
+				at = append(at, j+3)
+			}
+		}
+		if len(at) != 1 {
+			return "", fmt.Errorf("RemoteWrapper: found %d `static %s=` fields, want exactly 1", len(at), name)
+		}
+		if v, ok := jsStaticString(s.toks[at[0]]); ok {
+			return v, nil
+		}
+		if s.toks[at[0]].kind != jsName {
+			return "", fmt.Errorf("RemoteWrapper: static %s is %q, neither a string nor a name", name, s.toks[at[0]].text)
+		}
+		return s.stringAssignment(s.toks[at[0]].text, at[0])
+	}
+	if prefix, err = field("idPrefix"); err != nil {
+		return "", "", err
+	}
+	if server, err = field("serverName"); err != nil {
+		return "", "", err
+	}
+	return prefix, server, nil
+}
+
+func TestRemoteWrapperIdentityExtractor(t *testing.T) {
+	literal := `var W=class t extends I{static{a(this,"RemoteWrapper")}static idPrefix="remote_";static serverName="remote";x(){let idPrefix="no"}}`
+	bound := `var P,Q=E(()=>{P="remote_"});var W=class t extends I{static{a(this,"RemoteWrapper")}static idPrefix=P;static serverName="remote"}`
+	for name, src := range map[string]string{"string fields": literal, "a prefix bound to a name": bound} {
+		if prefix, server, err := remoteWrapperIdentity(src); err != nil || prefix != "remote_" || server != "remote" {
+			t.Errorf("%s: remoteWrapperIdentity = %q, %q, %v; want remote_, remote", name, prefix, server, err)
+		}
+	}
+	if _, _, err := remoteWrapperIdentity(`var P=1;var W=class{static{a(this,"RemoteWrapper")}static idPrefix=P;static serverName="remote"}`); err == nil {
+		t.Error("a prefix bound to a number was accepted, want an error")
+	}
+	if _, _, err := remoteWrapperIdentity(literal + `;var V=class{static{a(this,"RemoteWrapper")}}`); err == nil {
+		t.Error("two RemoteWrapper classes were accepted, want no unique discovery")
+	}
+}
+
 // The translator reads a remote_<name> id with server remote as a built-in. That holds while KAS's
 // remote wrapper declares exactly that prefix and server and builds user MCP ids as mcp_<...>.
 func TestRemoteWrapperIdentityMatchesTheBundle(t *testing.T) {
 	prefix := declaredStringConst(t, "remoteWrapperIDPrefix")
 	server := declaredStringConst(t, "remoteWrapperServer")
 	forEachBundle(t, func(t *testing.T, b bundle) {
-		if wrapper := `static idPrefix="` + prefix + `";static serverName="` + server + `"`; !strings.Contains(b.src, wrapper) {
-			t.Errorf("%s: no remote wrapper declaring %s; fix remoteWrapperIDPrefix and remoteWrapperServer in internal/translate/tool_identity.go", b.name, wrapper)
+		gotPrefix, gotServer, err := remoteWrapperIdentity(b.src)
+		if err != nil {
+			t.Fatalf("%s: no remote wrapper identity (%v); re-anchor this test", b.name, err)
+		}
+		if gotPrefix != prefix || gotServer != server {
+			t.Errorf("%s: the remote wrapper declares idPrefix %q and serverName %q, want %q and %q; fix remoteWrapperIDPrefix and remoteWrapperServer in internal/translate/tool_identity.go",
+				b.name, gotPrefix, gotServer, prefix, server)
 		}
 		if !strings.Contains(b.src, "`mcp_${") {
 			t.Errorf("%s: no mcp_ tool id builder; a user MCP id may now collide with %s<name>", b.name, prefix)
@@ -267,7 +330,8 @@ func TestToolIDMetaIsStampedOnTheKnownTools(t *testing.T) {
 			t.Fatalf("%s: no toolId action-type set behind isToolIdRoutedActionType (%v); re-anchor this test", b.name, err)
 		}
 		// run_subagent_session is stamped only for a client declaring subagentSessions, which marotte withholds.
-		want := []string{"disclose_context", "create_diagram", "run_subagent_session"}
+		// code_index_explore (from 3.9.0) draws no glyph of its own, so builtinToolName names nothing for it.
+		want := []string{"disclose_context", "create_diagram", "code_index_explore", "run_subagent_session"}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: KAS stamps toolId on %v, want %v", b.name, got, want)
 		}

@@ -39,6 +39,14 @@ var mcpFileExclusions = map[string]string{
 	"autoApprove": "declined: KAS ignores it, and marotte does not pre-approve MCP tools",
 }
 
+// mcpOAuthExclusions are the bundle's oauth keys kasOAuth deliberately has no field for; a paste
+// carrying one is refused as unknown.
+var mcpOAuthExclusions = map[string]string{
+	"issuer": "not yet adopted: KAS pins a browser sign-in's authorization server to it (ConfiguredIssuerError), " +
+		"requires it as the token issuer of the client-credentials mode kiro-cli 3.9.0 adds (which validateOAuthMode " +
+		"does not accept), rejects a non-URL issuer on every mode and ignores a valid one beside enterprise",
+}
+
 // extractMCPServerKeys returns the member names of the per-server schema's spread literals, in
 // declaration order.
 func extractMCPServerKeys(src string) ([]string, error) {
@@ -251,13 +259,20 @@ func TestMCPFileSchemaOAuthKeysMatchRender(t *testing.T) {
 		}
 		rendered := renderedKASKeys(t, "kasOAuth")
 		for _, k := range bundleKeys {
-			if !slices.Contains(rendered, k) {
-				t.Errorf("KAS reads oauth key %q, which kasOAuth does not render: add a field, or the paste refuses it as unknown", k)
+			if _, excluded := mcpOAuthExclusions[k]; !excluded && !slices.Contains(rendered, k) {
+				t.Errorf("KAS reads oauth key %q, which kasOAuth neither renders nor excludes: add a field, or an "+
+					"mcpOAuthExclusions row with the reason (the paste refuses it as unknown)", k)
 			}
 		}
 		for _, k := range rendered {
 			if !slices.Contains(bundleKeys, k) {
 				t.Errorf("kasOAuth renders %q, which KAS's oauth schema no longer declares", k)
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(mcpOAuthExclusions)) {
+			if !slices.Contains(bundleKeys, k) || slices.Contains(rendered, k) {
+				t.Errorf("mcpOAuthExclusions row %q is stale: the bundle declares it %t, kasOAuth renders it %t",
+					k, slices.Contains(bundleKeys, k), slices.Contains(rendered, k))
 			}
 		}
 	})
