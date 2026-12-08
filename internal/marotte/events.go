@@ -198,6 +198,9 @@ const (
 	EventEngineStatus EventType = "engine_status"
 	// EventSignInHealth carries SignInHealth on every move of the Kiro sign-in's state. Workspace-wide.
 	EventSignInHealth EventType = "signin_health"
+	// EventKiroNotices carries KiroNoticesPayload, the whole current list of Kiro service notices, on every change.
+	// Workspace-wide.
+	EventKiroNotices EventType = "kiro_notices"
 	// EventConfigStandingChanged is an empty refetch signal for GET /api/config/standing.
 	EventConfigStandingChanged EventType = "config_standing_changed"
 	// EventStatusSnapshot is every retained waiting_on_user row as ONE frame on a

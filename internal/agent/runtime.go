@@ -360,6 +360,8 @@ type Runtime struct {
 	processLive processLive
 	// codeIndex is kiro-cli's latest code-index status per workspace root (code_index.go).
 	codeIndex codeIndexStatuses
+	// kiroNotices is the latest list of Kiro service notices (kiro_notices.go).
+	kiroNotices kiroNotices
 	// configDoc owns whether config.json reads and the values every spawn, restart decision and session door read.
 	configDoc lastReadable
 	// bootPass guards the boot observer pass (onEngineReady).
@@ -709,6 +711,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	runs.runEnded = h.membership.WakeRetention
 	h.initDispatch()
 	h.signin.onChange(h.onSignInChange)
+	h.kiroNotices.boot = h.engine.boot
 	h.signInHealth = newSignInHealth(lc, h.signin, h.engine.boot,
 		func(ctx context.Context, s marotte.SignInHealth) {
 			sseP.Broadcast(ctx, marotte.NewEvent(marotte.EventSignInHealth, "", s))
