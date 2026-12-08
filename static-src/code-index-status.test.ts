@@ -3,9 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dispatch } from "./bus.js";
-import { codeIndexLine, mountCodeIndexStatus } from "./code-index-status.js";
+import { codeIndexFolderText, codeIndexLine } from "./code-index-line.js";
+import { mountCodeIndexStatus } from "./code-index-status.js";
 import { shownSettingsSignal } from "./persist.js";
-import type { CodeIndexStatusPayload, EffectiveSettings } from "./wire/types.gen.js";
+import type {
+  CodeIndexStatusPayload,
+  EffectiveSettings,
+  ToolCodeIndexFolder,
+} from "./wire/types.gen.js";
 
 const ROOT = "/workspace";
 
@@ -99,6 +104,63 @@ describe("codeIndexLine", () => {
   for (const [name, st, text, detail, action] of cases) {
     it(name, () => {
       expect(codeIndexLine(st)).toEqual({ text, detail, action });
+    });
+  }
+});
+
+describe("codeIndexFolderText", () => {
+  const folder = (over: Partial<ToolCodeIndexFolder>): ToolCodeIndexFolder => ({
+    workspace_root: ROOT,
+    ...over,
+  });
+  const cases: [string, ToolCodeIndexFolder, string][] = [
+    [
+      "an answered folder",
+      folder({ outcome: "answered", store: ready.store }),
+      "Ready: 1,234 files, 5,678 functions",
+    ],
+    ["an answered folder with no counts", folder({ outcome: "answered" }), "Ready"],
+    [
+      "a folder still building",
+      folder({ outcome: "building", build: building.build }),
+      "Building: Parsing (2 of 4)",
+    ],
+    [
+      "a folder whose build is queued",
+      folder({ outcome: "building", build: { build_id: "b2", state: "queued" } }),
+      "Build queued",
+    ],
+    ["a folder building with no build named", folder({ outcome: "building" }), "Building"],
+    [
+      "a folder whose build failed",
+      folder({
+        outcome: "buildFailed",
+        build: { build_id: "b1", state: "canceled", reason: "client" },
+      }),
+      "Build cancelled",
+    ],
+    [
+      "a folder whose build failed with no build named",
+      folder({ outcome: "buildFailed" }),
+      "Build failed",
+    ],
+    ["a folder whose query failed", folder({ outcome: "queryFailed" }), "Query failed"],
+    ["a folder with no index to read", folder({ outcome: "unavailable" }), "Index unavailable"],
+    ["an outcome kiro-cli added later", folder({ outcome: "throttled" }), "Index throttled"],
+    [
+      "a build-progress frame's folder whose build just finished",
+      folder({ build: { build_id: "b1", state: "succeeded", phase: "save" } }),
+      "Ready",
+    ],
+    [
+      "a build-progress frame's folder",
+      folder({ build: building.build }),
+      "Building: Parsing (2 of 4)",
+    ],
+  ];
+  for (const [name, f, text] of cases) {
+    it(name, () => {
+      expect(codeIndexFolderText(f)).toBe(text);
     });
   }
 });

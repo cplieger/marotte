@@ -32,7 +32,9 @@ import {
   type ToolRenderInfo,
 } from "./tool-schema.js";
 import type { ToolDenial, ToolInteraction, ToolOffload } from "./types.js";
-import type { BackgroundJob, DenialBasis, HookRefusal } from "./wire/types.gen.js";
+import type { BackgroundJob, DenialBasis, HookRefusal, ToolCodeIndex } from "./wire/types.gen.js";
+import { codeIndexFolderText } from "./code-index-line.js";
+import { baseName } from "./files-shared.js";
 import { hookRefusalLine } from "./hook-fold.js";
 import { buildPath } from "./route-path.js";
 import { askBucket, interactionFact } from "./interaction.js";
@@ -152,6 +154,7 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
 
   wireFileLink(node, info.filePath, depth1 === "diff");
   syncOffloadLink(node, opts.offload);
+  syncCodeIndex(node, opts.codeIndex);
   syncInteractionFact(node, opts.interaction);
   syncHookRefusal(node, opts.hookRefusal, opts.output);
   syncClassifierMarks(node, opts.classifierApproved === true, opts.classifierNote ?? "");
@@ -195,6 +198,30 @@ export function syncOffloadLink(card: HTMLElement, offload: ToolOffload | undefi
     openAtLine(offload.path);
   });
   host.appendChild(link);
+}
+
+/** List a code index search's folders on the card's claim row, one line each: the folder's name and its index state.
+ *  Rewritten whole from each frame that carries the field; one that carries none leaves the list standing. */
+export function syncCodeIndex(card: HTMLElement, codeIndex: ToolCodeIndex | undefined): void {
+  const folders = codeIndex?.folders ?? [];
+  const summary = card.querySelector(".tool-summary");
+  if (folders.length === 0 || summary === null) {
+    return;
+  }
+  let list = summary.querySelector<HTMLElement>(":scope > .tool-code-index");
+  if (list === null) {
+    list = el("ul", { className: "tool-code-index" });
+    summary.insertBefore(list, summary.querySelector(":scope > .tool-fact"));
+  }
+  list.replaceChildren(
+    ...folders.map((f) =>
+      el(
+        "li",
+        { title: f.workspace_root },
+        `${baseName(f.workspace_root) || f.workspace_root}: ${codeIndexFolderText(f)}`,
+      ),
+    ),
+  );
 }
 
 /** Put the answer's fact line on the card's claim row. Rewrites in place; an absent

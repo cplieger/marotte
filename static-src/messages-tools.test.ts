@@ -22,6 +22,7 @@ vi.mock("./tool-card.js", () => ({
   // Inert: these cards have no `.tool-header`, so the real writer would be a no-op anyway.
   syncSilenceMarker: vi.fn(),
   syncOffloadLink: vi.fn(),
+  syncCodeIndex: vi.fn(),
   syncInteractionFact: vi.fn(),
   syncHookRefusal: vi.fn(),
   adoptDenial: vi.fn(),
@@ -29,7 +30,7 @@ vi.mock("./tool-card.js", () => ({
 }));
 
 import { applyOutputUpdate, applyToolCallUpdate } from "./messages-tools.js";
-import { syncInteractionFact, syncOffloadLink } from "./tool-card.js";
+import { syncCodeIndex, syncInteractionFact, syncOffloadLink } from "./tool-card.js";
 
 function commandCard(): HTMLDivElement {
   const card = document.createElement("div");
@@ -190,6 +191,15 @@ describe("an offloaded output reaching a card already on screen", () => {
     };
     applyToolCallUpdate(card, { id: "off-update", offload } as ToolCall, "c1", "t1");
     expect(vi.mocked(syncOffloadLink)).toHaveBeenCalledWith(card, offload);
+  });
+});
+
+describe("a code index frame reaching a card already on screen", () => {
+  it("hands the frame's per-folder state to the card's list writer", () => {
+    const card = simpleCard();
+    const code_index = { folders: [{ workspace_root: "/w", outcome: "answered" }] };
+    applyToolCallUpdate(card, { id: "ci-update", code_index } as ToolCall, "c1", "t1");
+    expect(vi.mocked(syncCodeIndex)).toHaveBeenCalledWith(card, code_index);
   });
 });
 
