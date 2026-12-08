@@ -170,16 +170,6 @@ func TestHandleKiroDocNew_WritesKirosTemplate(t *testing.T) {
 				"      \"enabled\": true\n    }\n  ]\n}\n",
 		},
 		{
-			name: "hook_pre_compact_drops_its_matcher",
-			body: `{"category":"hook","name":"Keep Notes","trigger":"PreCompact","matcher":"x","action":"command","content":"cat notes.md"}`,
-			rel:  "hooks/keep-notes.json",
-			want: "{\n  \"version\": \"v1\",\n  \"hooks\": [\n    {\n" +
-				"      \"name\": \"Keep Notes\",\n" +
-				"      \"trigger\": \"PreCompact\",\n" +
-				"      \"action\": {\n        \"type\": \"command\",\n        \"command\": \"cat notes.md\"\n      },\n" +
-				"      \"enabled\": true\n    }\n  ]\n}\n",
-		},
-		{
 			name: "hook_post_compact",
 			body: `{"category":"hook","name":"After","trigger":"PostCompact","action":"agent","content":"Re-read the plan"}`,
 			rel:  "hooks/after.json",
@@ -218,6 +208,23 @@ func TestHandleKiroDocNew_WritesAHookWithItsMatcher(t *testing.T) {
 		"      \"timeout\": 30,\n" +
 		"      \"enabled\": true\n    }\n  ]\n}\n"
 	if body := readCreated(t, dir, "hooks/lint-on-save.json"); body != want {
+		t.Errorf("file = %q\nwant  %q", body, want)
+	}
+}
+
+// KAS tests a PreCompact matcher against the compaction's reason, so the file keeps it.
+func TestHandleKiroDocNew_KeepsAPreCompactMatcher(t *testing.T) {
+	requireKASNode(t)
+	dir := t.TempDir()
+	createdPath(t, postKiroDocNew(t, docServer(dir),
+		`{"category":"hook","name":"Keep Notes","trigger":"PreCompact","matcher":"x","action":"command","content":"cat notes.md"}`))
+	want := "{\n  \"version\": \"v1\",\n  \"hooks\": [\n    {\n" +
+		"      \"name\": \"Keep Notes\",\n" +
+		"      \"trigger\": \"PreCompact\",\n" +
+		"      \"action\": {\n        \"type\": \"command\",\n        \"command\": \"cat notes.md\"\n      },\n" +
+		"      \"matcher\": \"x\",\n" +
+		"      \"enabled\": true\n    }\n  ]\n}\n"
+	if body := readCreated(t, dir, "hooks/keep-notes.json"); body != want {
 		t.Errorf("file = %q\nwant  %q", body, want)
 	}
 }
@@ -467,6 +474,8 @@ func TestHandleKiroDocNew_ChecksMatchersWithKASsEngine(t *testing.T) {
 		{"bare_star_on_a_file_trigger", "PostFileSave", `*`, false},
 		{"bare_star_on_a_tool_trigger", "PreToolUse", `*`, true},
 		{"bare_star_on_subagent_stop", "SubagentStop", `*`, true},
+		{"bare_star_on_pre_compact", "PreCompact", `*`, true},
+		{"bare_star_on_post_compact", "PostCompact", `*`, true},
 		{"agent_name_regex", "SubagentStop", `^context-`, true},
 		{"unterminated_group_on_subagent_stop", "SubagentStop", `(`, false},
 		{"glob_on_a_tool_trigger", "PostToolUse", `@mcp/?`, true},

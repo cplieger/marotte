@@ -764,11 +764,11 @@ Subagent delegation v2; no marotte surface depends on which version runs.`,
 The gateway_attestation_enabled experiment (default off). kiro-cli 3.8.0 maps it to this
 variable and reads it nowhere else; the backend request schema gains attestationSecrets
 beside it, and no marotte surface sends or shows one.`,
-	"env.KIRO_FEATURE_KIRO_CREW_ORIGIN_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
+	"env.KIRO_FEATURE_IN_APP_NOTIFICATIONS_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
-The kiro_crew_origin experiment (default off). Its treatment stamps KIRO_CREW as the
-request origin only for a client whose clientInfo.name is "kirocrew"; marotte
-initializes as "marotte", so either value leaves its origin unchanged.`,
+The in_app_notifications experiment. On, KAS fetches the account's notifications from the control
+plane and pushes them as _kiro/inAppNotifications/changed, but only to a client whose initialize
+declares clientCapabilities._meta.kiro.inAppNotifications, which marotte does not.`,
 	"env.KIRO_FEATURE_KIRO_INFRA_SAFETY_MONITOR_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The Infrastructure-Safety monitor arm. The infraSafetyMonitor settings row
@@ -779,21 +779,6 @@ experiment, which is what decides when the setting is left at kiro-cli's default
 environment alone, with no experiment behind it, so unset it is on: exports go to
 telemetry.<region>.kiro.dev carrying the signed-in token, profile ARN and machine id. WHETHER
 anything is sent is the telemetryEnabled row, which the Data sharing switch drives.`,
-	"env.KIRO_FEATURE_MEMORY_IMPORT_FEATURE_EXTERNAL_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
-(decision: pin only where a marotte setting owns the behaviour).
-The memory_import_feature_external_enabled experiment (default off). Either import arm on
-admits _kiro/memory/import, _kiro/memory/export and _kiro/memory/getImportPrompt on a chat
-whose memory is on; off they refuse. marotte calls none of the three.`,
-	"env.KIRO_FEATURE_MEMORY_IMPORT_FEATURE_INTERNAL_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
-(decision: pin only where a marotte setting owns the behaviour).
-The memory_import_feature_internal_enabled experiment (default off), the internal cohort's twin
-of the external import arm: either on admits the memory import, export and import-prompt
-methods.`,
-	"env.KIRO_FEATURE_MEMORY_QUALITY_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
-(decision: pin only where a marotte setting owns the behaviour).
-The memory_quality_enabled experiment (default off): on, KAS scores memories by access and use,
-ranks the session's memory index by that score instead of by date, and applies retention when a
-memory is saved.`,
 	"env.KIRO_FEATURE_MEMORY_SYNC_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The experiment value of the cloudMemory setting (memory_sync_enabled, default off), which

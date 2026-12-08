@@ -68,7 +68,7 @@ type kasServer struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 
-// kasOAuth is KAS's whole oauth schema {clientId, redirectUri, clientMetadataUrl, mode}.
+// kasOAuth is the part of KAS's oauth schema marotte renders; kascap's mcpOAuthExclusions names the keys it leaves out.
 type kasOAuth struct {
 	ClientID          string `json:"clientId,omitempty"`
 	RedirectURI       string `json:"redirectUri,omitempty"`

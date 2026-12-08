@@ -632,7 +632,7 @@ var table = []decl{
 		send:     false,
 	},
 	{
-		key:      "KIRO_FEATURE_KIRO_CREW_ORIGIN_ENABLED",
+		key:      "KIRO_FEATURE_IN_APP_NOTIFICATIONS_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
 		send:     false,
@@ -645,24 +645,6 @@ var table = []decl{
 	},
 	{
 		key:      "KIRO_FEATURE_KUTS_TELEMETRY_ENABLED",
-		door:     doorEnvironment,
-		resolver: resolverEnv,
-		send:     false,
-	},
-	{
-		key:      "KIRO_FEATURE_MEMORY_IMPORT_FEATURE_EXTERNAL_ENABLED",
-		door:     doorEnvironment,
-		resolver: resolverEnv,
-		send:     false,
-	},
-	{
-		key:      "KIRO_FEATURE_MEMORY_IMPORT_FEATURE_INTERNAL_ENABLED",
-		door:     doorEnvironment,
-		resolver: resolverEnv,
-		send:     false,
-	},
-	{
-		key:      "KIRO_FEATURE_MEMORY_QUALITY_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
 		send:     false,

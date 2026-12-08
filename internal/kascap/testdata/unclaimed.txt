@@ -10,6 +10,7 @@
 # Regenerate: go test ./internal/kascap/ -run TestCapabilityCensus -update
 capability environmentChanges
 capability helpDocs
+capability inAppNotifications
 capability specLinks
 capability telemetry
 session filter
