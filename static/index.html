@@ -965,7 +965,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Move long commands automatically</span>
-                    <span class="settings-save-status hidden" data-save-status="background_jobs_auto_move" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="background_jobs_auto_move" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="flag-background-jobs-auto-move-hint">Off, a command stays in the chat until it ends or you press Move to background, and the agent cannot start one in the background. On by default, as in kiro-cli.</p>
                 </div>
@@ -978,7 +978,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Default v2</span>
-                    <span class="settings-save-status hidden" data-save-status="default_v2_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="default_v2_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="flag-default-v2-hint">Default chats and custom agents run Kiro's experimental Default v2 agent, which plans, delegates and verifies, and loads every tool on demand. Off, Kiro's own rollout decides.</p>
                   <p class="section-hint" id="flag-default-v2-note">Open chats switch at their next message.</p>
@@ -1007,7 +1007,7 @@
                 <div>
                   <div class="section-title-status-row">
                     <span class="section-option-label">Kiro code review</span>
-                    <span class="settings-save-status hidden" data-save-status="code_review_enabled" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="code_review_enabled" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="flag-code-review-hint">Lets the agent send the chat's git changes, with secrets removed, to Kiro's hosted code review service once you approve, and shows the findings on the files and lines they name. Work validation stays inside the chat; this sends your changes to Kiro. Off by default, as in kiro-cli.</p>
                 </div>
@@ -1016,7 +1016,7 @@
                 <div class="section-field">
                   <div class="section-title-status-row">
                     <label class="section-option-label" for="code-review-launch">When to review</label>
-                    <span class="settings-save-status hidden" data-save-status="code_review_launch" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="code_review_launch" aria-live="polite"></span>
                   </div>
                   <select id="code-review-launch" class="rf-select" aria-describedby="code-review-launch-hint">
                     <option value="when-asked" selected>Only when asked</option>
