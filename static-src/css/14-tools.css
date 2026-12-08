@@ -53,6 +53,16 @@
   -webkit-line-clamp: 2;
 }
 
+/* A code index search's folders, one line each with that folder's index state. */
+.tool-code-index {
+  margin: 0;
+  padding: 0 0.75rem var(--sp-2);
+  list-style: none;
+  font-size: var(--fs-xs);
+  color: var(--c-text-secondary);
+  overflow-wrap: anywhere;
+}
+
 /* The full file behind an offloaded output; the region above holds KAS's preview. */
 .tool-offload-link {
   display: inline-block;
@@ -454,6 +464,7 @@
 
 .tool-header,
 .tool-subtitle,
+.tool-code-index,
 .tool-fact,
 .tool-move-row {
   padding-inline-start: calc(0.75rem + var(--tool-chev-box) + var(--sp-2));

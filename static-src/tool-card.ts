@@ -32,7 +32,8 @@ import {
   type ToolRenderInfo,
 } from "./tool-schema.js";
 import type { ToolDenial, ToolInteraction, ToolOffload } from "./types.js";
-import type { BackgroundJob, DenialBasis, HookRefusal } from "./wire/types.gen.js";
+import type { BackgroundJob, DenialBasis, HookRefusal, ToolCodeIndex } from "./wire/types.gen.js";
+import { codeIndexFolderText, folderName } from "./code-index-line.js";
 import { hookRefusalLine } from "./hook-fold.js";
 import { buildPath } from "./route-path.js";
 import { askBucket, interactionFact } from "./interaction.js";
@@ -152,6 +153,7 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
 
   wireFileLink(node, info.filePath, depth1 === "diff");
   syncOffloadLink(node, opts.offload);
+  syncCodeIndex(node, opts.codeIndex, opts.status);
   syncInteractionFact(node, opts.interaction);
   syncHookRefusal(node, opts.hookRefusal, opts.output);
   syncClassifierMarks(node, opts.classifierApproved === true, opts.classifierNote ?? "");
@@ -195,6 +197,43 @@ export function syncOffloadLink(card: HTMLElement, offload: ToolOffload | undefi
     openAtLine(offload.path);
   });
   host.appendChild(link);
+}
+
+/** List a code index search's folders on the card's claim row, one line each: the folder's name and its index state.
+ *  Rewritten whole from each code index; none leaves the list standing, and one with no folders removes it. A folder
+ *  with no outcome holds only build progress, which an ended call (stopped, or a failed query) never concluded, so
+ *  it then shows its name alone. */
+export function syncCodeIndex(
+  card: HTMLElement,
+  codeIndex: ToolCodeIndex | undefined,
+  status: ToolStatus,
+): void {
+  const summary = card.querySelector(".tool-summary");
+  if (codeIndex === undefined || summary === null) {
+    return;
+  }
+  const folders = codeIndex.folders ?? [];
+  if (folders.length === 0) {
+    summary.querySelector(":scope > .tool-code-index")?.remove();
+    return;
+  }
+  const ended = isToolDone(status);
+  let list = summary.querySelector<HTMLElement>(":scope > .tool-code-index");
+  if (list === null) {
+    list = el("ul", { className: "tool-code-index" });
+    summary.insertBefore(list, summary.querySelector(":scope > .tool-fact"));
+  }
+  list.replaceChildren(
+    ...folders.map((f) =>
+      el(
+        "li",
+        { title: f.workspace_root },
+        ended && f.outcome === undefined
+          ? folderName(f.workspace_root)
+          : `${folderName(f.workspace_root)}: ${codeIndexFolderText(f)}`,
+      ),
+    ),
+  );
 }
 
 /** Put the answer's fact line on the card's claim row. Rewrites in place; an absent
