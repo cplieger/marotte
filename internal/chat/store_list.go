@@ -92,9 +92,10 @@ type listResult struct {
 
 var errChatsUnread = errors.New("chat: a chat file that exists could not be read")
 
-// HeldSessions returns every ACP session id in any kept chat's CHAIN, not just its current one. It fails
-// closed for the orphan session sweep: errChatsUnread when a chat file that exists could not be read, while a
-// chat that vanished mid-scan (ENOENT) is absence.
+// HeldSessions returns every ACP session id in any kept chat's CHAIN, not just its current one, and every sub-agent
+// session recorded under it, running or ended. It fails closed for the orphan session sweep: errChatsUnread when a
+// chat file or children directory that exists could not be read, while a chat that vanished mid-scan (ENOENT) is
+// absence.
 func (s *Store) HeldSessions(ctx context.Context) ([]string, error) {
 	headers, complete := s.listWithCompleteness(ctx)
 	if !complete {
@@ -102,6 +103,12 @@ func (s *Store) HeldSessions(ctx context.Context) ([]string, error) {
 	}
 	var held []string
 	for i := range headers {
+		children, err := s.childSessions(marotte.ChatID(headers[i].ID))
+		if err != nil {
+			slog.Warn("chat list: sub-agent sessions unreadable; orphan sweep refused", "chat_id", headers[i].ID, "error", err)
+			return nil, errChatsUnread
+		}
+		held = append(held, children...)
 		held = append(held, headers[i].SessionChain()...)
 	}
 	return held, nil

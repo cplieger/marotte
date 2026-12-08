@@ -1259,6 +1259,13 @@ func readEntryLine(r *bufio.Reader) ([]byte, error) {
 	}
 }
 
+// hasOpenTurn reports whether a surviving turn has no turn_close yet.
+func (l *EntryLog) hasOpenTurn() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.openTurnsLocked()) > 0
+}
+
 // openTurnsLocked are the surviving turns with no turn_close, oldest first, left by a crash or the write-error rule.
 // Reverted turns are never re-closed.
 func (l *EntryLog) openTurnsLocked() []string {
