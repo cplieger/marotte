@@ -143,7 +143,7 @@ var closedGateVerbs = []closedGateVerb{
 	{
 		name: "a repeat's finish", route: "POST /api/runs/{id}/finish-loop", want: gateRefuses, hub: pausedStepHub,
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
-			return h.runs.finishRepeat(ctx, "wf_1", "loop")
+			return h.runs.finishRepeat(ctx, "wf_1", "loop", callerPage)
 		},
 	},
 	{

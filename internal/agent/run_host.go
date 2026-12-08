@@ -1135,8 +1135,8 @@ const stepFailedByHandReason = "Marked failed by hand."
 
 // updateNodeStatus writes a person's status on the node nodeID names, a repeat paused at its cap or a paused step, and
 // arms the run's deadline; KAS's decline is errStepStatusRefused with its reason. reason is kept only on a failed end,
-// the one status whose reason KAS keeps on a paused step. A callerAPI end names no initiator: KAS records an initiated
-// end as the user's own (markedDoneBy) and update_status has no reason to say otherwise, so it reads as the parent's.
+// the one status whose reason KAS keeps on a paused step. A callerAPI end omits initiator: KAS records only an end
+// carrying initiator user as the user's (markedDoneBy on a paused step, forcedInitiator on a repeat).
 func (rs *Runs) updateNodeStatus(ctx context.Context, host *drivenHost, workflowID, nodeID, status, reason string, caller controlCaller) error {
 	params := map[string]any{
 		keyWorkflowID: workflowID,

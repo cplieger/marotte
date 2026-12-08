@@ -253,7 +253,7 @@ var transitionAsks = []transitionAsk{
 	{
 		name: "a person's repeat finish",
 		do: func(t *testing.T, h *Runtime) string {
-			return personAnswer(h.runs.finishRepeat(t.Context(), gateRunID, "loop"))
+			return personAnswer(h.runs.finishRepeat(t.Context(), gateRunID, "loop", callerPage))
 		},
 		want: withRows(personRefusals, map[runSeen]transitionWant{
 			seenRunning: {answer: "already_running"}, seenPausing: {answer: "already_running"},

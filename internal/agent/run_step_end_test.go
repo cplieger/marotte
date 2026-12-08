@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -126,14 +127,20 @@ func TestEndStepSendsUpdateStatusWithNodeID(t *testing.T) {
 	}
 }
 
-// KAS records an initiated end as the user's own (markedDoneBy) and update_status carries no reason to say otherwise.
-func TestEndStep_LeavesAnAPICallersEndUnattributed(t *testing.T) {
+func TestHandleStepEnd_LeavesAnAPICallersEndUnattributed(t *testing.T) {
 	t.Parallel()
 	for _, status := range []string{runStepCompleted, runStepFailed} {
 		t.Run(status, func(t *testing.T) {
 			h, br := endHub(t, stepEndTree(t, &stepEndCase{Run: "paused", Node: "paused", Type: stepNodeType}))
-			if err := h.runs.endStep(t.Context(), "wf_1", targetPath, status, "", callerAPI); err != nil {
-				t.Fatalf("end = %v, want nil", err)
+			mux := http.NewServeMux()
+			(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
+			// No Origin and no Sec-Fetch-Site: the request shape apicaller.Is reads as another program's.
+			req := httptest.NewRequest(http.MethodPost, "/api/runs/wf_1/steps/"+url.PathEscape(targetPath)+"/end",
+				strings.NewReader(`{"status":"`+status+`"}`))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
 			}
 			params := br.paramsFor(methodKiroWorkflowUpdate)
 			if v, sent := params["initiator"]; sent {

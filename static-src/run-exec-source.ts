@@ -829,12 +829,10 @@ function foldNode(node: RunNode, ctx: FoldContext, at: Placed): ExecNode {
   if (kind === "step" && ctx.silent && state === "running") {
     out.silence = SILENT_STEP_TEXT;
   }
-  const markedDone = state === "ok" && node.markedDoneBy === "user";
-  if (view?.endedByHand === true || markedDone) {
-    out.endedByHand = true;
-  }
-  if (markedDone) {
-    out.endedByYou = true;
+  if (state === "ok" && node.markedDoneBy === "user") {
+    out.endedBy = "you";
+  } else if (view?.endedByHand === true) {
+    out.endedBy = "hand";
   }
   // An idle-timeout record says only what the subtitle already does, so it shows no Output box.
   if (watch?.kind === "process") {

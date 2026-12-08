@@ -122,8 +122,8 @@ export function buildExecDetail(
     interruption.textContent = node.interruption ?? "";
     silence.hidden = node.silence === undefined;
     silence.textContent = node.silence ?? "";
-    byHand.hidden = node.endedByHand !== true;
-    byHand.textContent = node.endedByYou === true ? MARKED_DONE_BY_YOU : ENDED_BY_HAND;
+    byHand.hidden = node.endedBy === undefined;
+    byHand.textContent = node.endedBy === "you" ? MARKED_DONE_BY_YOU : ENDED_BY_HAND;
 
     // Only ONE node's transcript is on screen; a host the consumer has not released stays hidden.
     let anyShown = false;

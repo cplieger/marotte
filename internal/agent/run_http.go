@@ -700,7 +700,7 @@ func (rr *runRoutes) handleFinishLoop(w http.ResponseWriter, r *http.Request) {
 	if _, ok := rr.permits(w, r, verbFinishLoop, id); !ok {
 		return
 	}
-	rr.writeRepeatResult(w, verbFinishLoop, id, rr.runs.finishRepeat(r.Context(), id, body.NodeID))
+	rr.writeRepeatResult(w, verbFinishLoop, id, rr.runs.finishRepeat(r.Context(), id, body.NodeID, callerOf(r)))
 }
 
 // writeRepeatResult answers the repeat verbs: an {updated:false} decline 409 with KAS's reason, anything else as a run

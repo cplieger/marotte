@@ -1617,7 +1617,7 @@ describe("runToExec reads the run log's step ends", () => {
       const node = graded("completed", { outcome: "completed", ended_by_hand: true });
       expect(node?.state).toBe("ok");
       expect(node?.failure).toBeUndefined();
-      expect(node?.endedByHand).toBe(true);
+      expect(node?.endedBy).toBe("hand");
       expect(miniBar({ nodes: node === undefined ? [] : [node] })[0]?.tip).toBe(
         "build, succeeded, ended by hand",
       );
@@ -1633,8 +1633,7 @@ describe("runToExec reads the run log's step ends", () => {
           new Map(end === undefined ? [] : [[build, end]]),
         ).nodes[0];
         expect(node?.state).toBe("ok");
-        expect(node?.endedByHand).toBe(true);
-        expect(node?.endedByYou).toBe(true);
+        expect(node?.endedBy).toBe("you");
         expect(miniBar({ nodes: node === undefined ? [] : [node] })[0]?.tip).toBe(
           "build, succeeded, marked done by you",
         );
@@ -1644,20 +1643,20 @@ describe("runToExec reads the run log's step ends", () => {
     it("reads a step completed on its own signal plain succeeded", () => {
       const node = graded("completed", { outcome: "completed" });
       expect(node?.state).toBe("ok");
-      expect(node?.endedByHand).toBeUndefined();
+      expect(node?.endedBy).toBeUndefined();
       expect(miniBar({ nodes: node === undefined ? [] : [node] })[0]?.tip).toBe("build, succeeded");
     });
 
     it("keeps an empty answer's grade failed", () => {
       const node = graded("completed", { outcome: "failed", failure_kind: "empty_answer" });
       expect(node?.state).toBe("fail");
-      expect(node?.endedByHand).toBeUndefined();
+      expect(node?.endedBy).toBeUndefined();
     });
 
     it("keeps a step KAS failed failed", () => {
       const node = graded("failed", { outcome: "failed" });
       expect(node?.state).toBe("fail");
-      expect(node?.endedByHand).toBeUndefined();
+      expect(node?.endedBy).toBeUndefined();
     });
   });
 

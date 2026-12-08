@@ -72,7 +72,7 @@ type kasRunComplete struct {
 		RunLabel      string `json:"runLabel"`
 		StopInitiator string `json:"stopInitiator"`
 		StopReason    string `json:"stopReason"`
-		// StopNodeID is the step a person marked done when that end completed the run (kiro-cli 3.9.0).
+		// StopNodeID is the step a person marked done when that end completed the run.
 		StopNodeID string `json:"stopNodeId"`
 		Pause      struct {
 			Kind          string `json:"kind"`
