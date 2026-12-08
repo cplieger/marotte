@@ -2297,6 +2297,10 @@ export const decodeEntryTurnWake: Decoder<EntryTurnWake> = (v) => {
     if ($v !== undefined && $v !== null) out.stop_reason = reqStr(o, "stop_reason", "$.entry_turn_wake");
   }
   {
+    const $v = own(o, "stop_node");
+    if ($v !== undefined && $v !== null) out.stop_node = reqStr(o, "stop_node", "$.entry_turn_wake");
+  }
+  {
     const $v = own(o, "loop");
     if ($v !== undefined && $v !== null) out.loop = reqStr(o, "loop", "$.entry_turn_wake");
   }

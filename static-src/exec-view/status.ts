@@ -57,8 +57,11 @@ export function paintStateMark(slot: HTMLElement, state: ExecState): void {
   }
 }
 
-/** The note on a step a person or its parent ended (`ExecNode.endedByHand`). */
+/** The note on a step a person or its parent ended (`ExecNode.endedBy` "hand"). */
 export const ENDED_BY_HAND = "Ended by hand";
+
+/** The note on a step the reader marked done (`ExecNode.endedBy` "you"). */
+export const MARKED_DONE_BY_YOU = "Marked done by you";
 
 /** The word an accessible name uses. Not the wire enum: "aborted"/"failed" read as
  *  one thing to a listener, and "pending" reads better as "not started". */

@@ -3,7 +3,13 @@
 // held by nobody, and the wire shape of nothing.
 
 import { join } from "@cplieger/keyenc";
-import { ENDED_BY_HAND, STATE_WORD, inFlight, type ExecState } from "./status.js";
+import {
+  ENDED_BY_HAND,
+  MARKED_DONE_BY_YOU,
+  STATE_WORD,
+  inFlight,
+  type ExecState,
+} from "./status.js";
 import type { RunStepEndStatus, RunStepMessageVerb } from "../wire/types.gen.js";
 
 /** What KIND of node this is. `group` is the catch-all, so an unseen source has a legal value. */
@@ -51,8 +57,9 @@ export interface ExecNode {
   interruption?: string;
   /** On a step still in flight whose turn has sent nothing for an hour: the source's sentence saying so. */
   silence?: string;
-  /** Set on a step that finished because a person or its parent ended it, not its own turn: it reads succeeded. */
-  endedByHand?: true;
+  /** Set on a step that finished because a person or its parent ended it, not its own turn: it reads succeeded.
+   *  "you" when the source says the reader, not the step's parent, ended it. */
+  endedBy?: "hand" | "you";
   /** What the node produced, as markdown. */
   output?: string;
   /** Set when the node produced an output the source did not carry: the page asks its consumer for
@@ -439,9 +446,16 @@ export function miniBar(run: Pick<ExecRun, "nodes">): MiniSeg[] {
   return currentWork(run.nodes).map((n) => ({
     key: n.path,
     state: n.state,
-    tip: `${n.label}, ${STATE_WORD[n.state]}${n.endedByHand === true ? `, ${ENDED_BY_HAND.toLowerCase()}` : ""}`,
+    tip: `${n.label}, ${STATE_WORD[n.state]}${handNote(n)}`,
     branch: splits.has(n),
   }));
+}
+
+function handNote(n: ExecNode): string {
+  if (n.endedBy === undefined) {
+    return "";
+  }
+  return `, ${(n.endedBy === "you" ? MARKED_DONE_BY_YOU : ENDED_BY_HAND).toLowerCase()}`;
 }
 
 /** The work nodes of the plan as it stands that open a sibling branch of a `parallel`: the first
