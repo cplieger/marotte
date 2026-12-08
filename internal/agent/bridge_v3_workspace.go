@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -29,7 +28,8 @@ import (
 var kasSpecNameRe = regexp.MustCompile(`\.kiro[/\\]specs[/\\]([^/\\]+)[/\\]`)
 
 // handleKiroWorkspaceRequest answers KAS's editor-context pulls from the open tabs, workspace-wide; params
-// are not read. Every arm answers a success, since KAS treats an error as the field unavailable.
+// are not read. Each method answers a success, since KAS treats an error as the field unavailable; only a
+// panic answers the generic internal error.
 func (in *inbound) handleKiroWorkspaceRequest(_ context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) bool {
 	var result func(context.Context) map[string]any
 	switch msg.Method {
@@ -144,8 +144,9 @@ func specDocuments(roots []spec.Root, dir string) []string {
 
 // workspaceTabPath is the workspace-relative, slash-separated name a tab's file leaves the client under, or
 // false when it must not be named: outside the workspace by spelling or symlink, inside kiro-cli's state
-// directory or marotte's config directory, a .kiro/settings mcp.json family file, the workspace itself, not
-// valid UTF-8 (JSON would rewrite it to a sibling's spelling), or a spec path KAS would misresolve.
+// directory, a .kiro/settings mcp.json family file, the workspace itself, not valid UTF-8 (JSON would rewrite
+// it to a sibling's spelling), or a spec path KAS would misresolve. Boot refuses a workspace holding marotte's
+// config directory, so confinement excludes that one.
 func (in *inbound) workspaceTabPath(p string) (string, bool) {
 	workDir := in.lifetime.workDir
 	resolved, err := in.lifetime.resolveInsideWorkDir(p)
@@ -173,32 +174,55 @@ func (in *inbound) workspaceTabPath(p string) (string, bool) {
 	return rel, true
 }
 
-// inStateDir reports whether p lies in kiro-cli's state directory or marotte's config directory, each taken
-// as written and as resolved. KIRO_WORK_DIR has no disjointness check against either, so confinement to the
-// workspace alone does not exclude them.
+// inStateDir reports whether p lies in kiro-cli's state directory (KIRO_HOME), taken as written and as
+// resolved. HOME may lie inside KIRO_WORK_DIR, so confinement alone does not exclude it. A state directory
+// holding the workspace drops nothing, and when it is the workspace's own .kiro its specs folder stays named:
+// that is the spec tree KAS reads.
 func (in *inbound) inStateDir(p string) bool {
-	for _, dir := range []string{workspace.KiroHome(), in.lifetime.configDir} {
-		if !filepath.IsAbs(dir) {
+	home := workspace.KiroHome()
+	if !filepath.IsAbs(home) {
+		return false
+	}
+	work := pathSpellings(in.lifetime.workDir)
+	for _, dir := range pathSpellings(home) {
+		if slices.ContainsFunc(work, pathinside.Root(dir).Contains) {
 			continue
 		}
-		clean := filepath.Clean(dir)
-		if pathinside.Root(clean).Contains(p) {
-			return true
+		if slices.ContainsFunc(work, func(w string) bool { return filepath.Join(w, ".kiro") == dir }) &&
+			pathinside.Root(filepath.Join(dir, "specs")).Contains(p) {
+			continue
 		}
-		if resolved, err := filepath.EvalSymlinks(clean); err == nil && pathinside.Root(resolved).Contains(p) {
+		if pathinside.Root(dir).Contains(p) {
 			return true
 		}
 	}
 	return false
 }
 
-// mcpSettingsFamily reports whether rel is a .kiro/settings mcp.json, a dotted extension of it (an aside copy)
-// or a filesafe write temp beside it, which can hold the same bytes.
-func mcpSettingsFamily(rel string) bool {
-	dir, base := path.Split(rel)
-	dir = strings.TrimSuffix(dir, "/")
-	if dir != ".kiro/settings" && !strings.HasSuffix(dir, "/.kiro/settings") {
-		return false
+// pathSpellings is the clean absolute dir and, when it resolves elsewhere, its symlink-resolved form.
+func pathSpellings(dir string) []string {
+	clean := filepath.Clean(dir)
+	out := []string{clean}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
+		out = append(out, resolved)
 	}
-	return base == "mcp.json" || strings.HasPrefix(base, "mcp.json.") || filesafe.IsPackageTemp(base)
+	return out
+}
+
+// mcpSettingsFamily reports whether rel's first component under any .kiro/settings segment is that folder's
+// mcp.json, a dotted extension of it (an aside copy, file or directory) or a filesafe write temp, which can hold
+// the same bytes; filebrowse's familyMember draws the same line. A child of a directory named exactly mcp.json
+// is not one.
+func mcpSettingsFamily(rel string) bool {
+	parts := strings.Split(rel, "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if parts[i] != ".kiro" || parts[i+1] != "settings" {
+			continue
+		}
+		first, last := parts[i+2], i+3 == len(parts)
+		if (last && (first == "mcp.json" || filesafe.IsPackageTemp(first))) || strings.HasPrefix(first, "mcp.json.") {
+			return true
+		}
+	}
+	return false
 }

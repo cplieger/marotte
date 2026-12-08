@@ -105,12 +105,13 @@ func assertPaths(t *testing.T, got, want []string) {
 }
 
 // TestKiroWorkspaceOpenFiles_EditorAndSpecTabs pins tab-strip order, workspace-relative spellings, a spec
-// tab's documents in the spec page's order (no non-.md file, no symlinked entry) and one entry per path.
+// tab's documents in the spec page's order (no non-.md file, no symlinked entry, no name that is not valid
+// UTF-8) and one entry per path.
 func TestKiroWorkspaceOpenFiles_EditorAndSpecTabs(t *testing.T) {
 	t.Parallel()
 	ws := t.TempDir()
 	specDir := filepath.Join(ws, ".kiro", "specs", "feat")
-	for _, f := range []string{"tasks.md", "design.md", "requirements.md", "notes.txt"} {
+	for _, f := range []string{"tasks.md", "design.md", "requirements.md", "notes.txt", "bad\xff.md"} {
 		writeWorkspaceFile(t, filepath.Join(specDir, f))
 	}
 	symlinkWorkspace(t, filepath.Join(specDir, "requirements.md"), filepath.Join(specDir, "alias.md"))
@@ -159,8 +160,9 @@ func TestKiroWorkspaceOpenFiles_NestedSpecsAbsent(t *testing.T) {
 }
 
 // TestKiroWorkspaceOpenFiles_NamesNothingOutsideWorkspace pins the boundary: nothing outside the workspace,
-// by spelling or by symlink, no file of the .kiro/settings mcp.json family, and no tab kind but editor and
-// spec. The rest of a workspace .kiro stays named.
+// by spelling or by symlink, no file of the .kiro/settings mcp.json family by either spelling (a child of a
+// directory named exactly mcp.json is not one), and no tab kind but editor and spec. The rest of a workspace
+// .kiro stays named.
 func TestKiroWorkspaceOpenFiles_NamesNothingOutsideWorkspace(t *testing.T) {
 	t.Parallel()
 	ws := t.TempDir()
@@ -174,6 +176,13 @@ func TestKiroWorkspaceOpenFiles_NamesNothingOutsideWorkspace(t *testing.T) {
 	temp := filepath.Join(ws, ".kiro", "settings", filesafe.TempName())
 	writeWorkspaceFile(t, temp)
 	symlinkWorkspace(t, mcp, filepath.Join(ws, "innocent.json"))
+	writeWorkspaceFile(t, filepath.Join(ws, "shared", "conf.json"))
+	linkedMCP := filepath.Join(ws, "repo", ".kiro", "settings", "mcp.json")
+	symlinkWorkspace(t, filepath.Join(ws, "shared", "conf.json"), linkedMCP)
+	asideDir := filepath.Join(ws, ".kiro", "settings", "mcp.json.d", "page.html")
+	writeWorkspaceFile(t, asideDir)
+	underMCPDir := filepath.Join(ws, "other", ".kiro", "settings", "mcp.json", "keep.txt")
+	writeWorkspaceFile(t, underMCPDir)
 	writeWorkspaceFile(t, filepath.Join(ws, ".kiro", "specs", "feat", "tasks.md"))
 	writeWorkspaceFile(t, filepath.Join(ws, ".kiro", "steering", "x.md"))
 	writeWorkspaceFile(t, filepath.Join(ws, "ok.txt"))
@@ -187,6 +196,9 @@ func TestKiroWorkspaceOpenFiles_NamesNothingOutsideWorkspace(t *testing.T) {
 		filepath.Join(ws, "repo", ".kiro", "settings", "mcp.json.bak"),
 		temp,
 		filepath.Join(ws, "innocent.json"),
+		linkedMCP,
+		asideDir,
+		underMCPDir,
 		ws,
 		filepath.Join(ws, "ok.txt"),
 		filepath.Join(ws, ".kiro", "steering", "x.md"),
@@ -199,29 +211,101 @@ func TestKiroWorkspaceOpenFiles_NamesNothingOutsideWorkspace(t *testing.T) {
 	openWorkspaceTab(t, st, marotte.TabKindSpec, filepath.Join(ws, ".kiro", "specs", "feat"))
 	h, br := hubForFSTest(t, ws, WithTabs(st))
 
-	assertPaths(t, openFilePathsOf(t, h, br), []string{"ok.txt", ".kiro/steering/x.md"})
+	assertPaths(t, openFilePathsOf(t, h, br), []string{
+		"other/.kiro/settings/mcp.json/keep.txt",
+		"ok.txt",
+		".kiro/steering/x.md",
+	})
 }
 
-// TestKiroWorkspaceOpenFiles_SkipsKiroHomeAndConfigDir pins that kiro-cli's state directory and marotte's
-// config directory are never named, by either spelling, even in a layout that puts them in the workspace.
-// Not parallel: KiroHome follows HOME.
-func TestKiroWorkspaceOpenFiles_SkipsKiroHomeAndConfigDir(t *testing.T) {
-	ws := t.TempDir()
-	t.Setenv("HOME", filepath.Join(ws, "home"))
-	cfg := filepath.Join(ws, "cfg")
-	writeWorkspaceFile(t, filepath.Join(ws, "home", ".kiro", "settings", "cli.json"))
-	writeWorkspaceFile(t, filepath.Join(cfg, "config.json"))
-	symlinkWorkspace(t, filepath.Join(ws, "home", ".kiro"), filepath.Join(ws, "kirolink"))
-	writeWorkspaceFile(t, filepath.Join(ws, "home", "notes.txt"))
+// TestKiroWorkspaceOpenFiles_SkipsKiroHome pins that kiro-cli's state directory is never named, by either
+// spelling of the file or of HOME, in a layout that puts it in the workspace, except the specs folder of a
+// workspace's own .kiro; a state directory holding the workspace drops nothing. Not parallel: KiroHome
+// follows HOME.
+func TestKiroWorkspaceOpenFiles_SkipsKiroHome(t *testing.T) {
+	cases := map[string]struct {
+		home func(ws string) string
+		tabs func(ws string) []string
+		want []string
+	}{
+		"home in the workspace": {
+			home: func(ws string) string { return filepath.Join(ws, "home") },
+			tabs: func(ws string) []string {
+				return []string{
+					filepath.Join(ws, "home", ".kiro", "settings", "cli.json"),
+					filepath.Join(ws, "kirolink", "settings", "cli.json"),
+					filepath.Join(ws, "home", ".kiro", "link.json"),
+					filepath.Join(ws, "home", "notes.txt"),
+				}
+			},
+			want: []string{"home/notes.txt"},
+		},
+		"home through a symlink": {
+			home: func(ws string) string { return filepath.Join(ws, "homelink") },
+			tabs: func(ws string) []string {
+				return []string{
+					filepath.Join(ws, "home", ".kiro", "settings", "cli.json"),
+					filepath.Join(ws, "home", "notes.txt"),
+				}
+			},
+			want: []string{"home/notes.txt"},
+		},
+		"home is the workspace": {
+			home: func(ws string) string { return ws },
+			tabs: func(ws string) []string {
+				return []string{
+					filepath.Join(ws, ".kiro", "settings", "cli.json"),
+					filepath.Join(ws, ".kiro", "specs", "feat", "tasks.md"),
+					filepath.Join(ws, "home", "notes.txt"),
+				}
+			},
+			want: []string{".kiro/specs/feat/tasks.md", "home/notes.txt"},
+		},
+		"workspace in the state directory": {
+			home: func(ws string) string { return filepath.Dir(filepath.Dir(ws)) },
+			tabs: func(ws string) []string { return []string{filepath.Join(ws, "home", "notes.txt")} },
+			want: []string{"home/notes.txt"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ws := filepath.Join(t.TempDir(), ".kiro", "ws")
+			writeWorkspaceFile(t, filepath.Join(ws, "home", ".kiro", "settings", "cli.json"))
+			writeWorkspaceFile(t, filepath.Join(ws, ".kiro", "settings", "cli.json"))
+			writeWorkspaceFile(t, filepath.Join(ws, ".kiro", "specs", "feat", "tasks.md"))
+			writeWorkspaceFile(t, filepath.Join(ws, "home", "notes.txt"))
+			writeWorkspaceFile(t, filepath.Join(ws, "plain.json"))
+			symlinkWorkspace(t, filepath.Join(ws, "plain.json"), filepath.Join(ws, "home", ".kiro", "link.json"))
+			symlinkWorkspace(t, filepath.Join(ws, "home", ".kiro"), filepath.Join(ws, "kirolink"))
+			symlinkWorkspace(t, filepath.Join(ws, "home"), filepath.Join(ws, "homelink"))
+			t.Setenv("HOME", tc.home(ws))
+
+			st := newWorkspaceTabStore(t)
+			for _, ref := range tc.tabs(ws) {
+				openWorkspaceTab(t, st, marotte.TabKindEditor, ref)
+			}
+			h, br := hubForFSTest(t, ws, WithTabs(st))
+
+			assertPaths(t, openFilePathsOf(t, h, br), tc.want)
+		})
+	}
+}
+
+// TestKiroWorkspaceOpenFiles_WorkspaceBelowConfigDir pins that a workspace inside marotte's config directory,
+// a layout boot allows, still names its files.
+func TestKiroWorkspaceOpenFiles_WorkspaceBelowConfigDir(t *testing.T) {
+	t.Parallel()
+	cfg := t.TempDir()
+	ws := filepath.Join(cfg, "workspace")
+	writeWorkspaceFile(t, filepath.Join(ws, "a.go"))
+	writeWorkspaceFile(t, filepath.Join(ws, ".kiro", "specs", "feat", "tasks.md"))
 
 	st := newWorkspaceTabStore(t)
-	openWorkspaceTab(t, st, marotte.TabKindEditor, filepath.Join(ws, "home", ".kiro", "settings", "cli.json"))
-	openWorkspaceTab(t, st, marotte.TabKindEditor, filepath.Join(cfg, "config.json"))
-	openWorkspaceTab(t, st, marotte.TabKindEditor, filepath.Join(ws, "kirolink", "settings", "cli.json"))
-	openWorkspaceTab(t, st, marotte.TabKindEditor, filepath.Join(ws, "home", "notes.txt"))
+	openWorkspaceTab(t, st, marotte.TabKindEditor, filepath.Join(ws, "a.go"))
+	openWorkspaceTab(t, st, marotte.TabKindSpec, ".kiro/specs/feat")
 	h, br := hubForFSTest(t, ws, WithTabs(st), WithConfigDir(cfg))
 
-	assertPaths(t, openFilePathsOf(t, h, br), []string{"home/notes.txt"})
+	assertPaths(t, openFilePathsOf(t, h, br), []string{"a.go", ".kiro/specs/feat/tasks.md"})
 }
 
 // TestKiroWorkspaceOpenFiles_EmptyIsAnArray pins `{"paths":[]}`: KAS reads `paths` only when it is a key.
