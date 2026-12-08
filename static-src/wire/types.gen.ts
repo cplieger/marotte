@@ -1827,6 +1827,7 @@ export interface EntryToolCall {
   source_path?: string;
   classifier_note?: string;
   hook_trigger?: string;
+  hook_plugin?: string;
   checkpoint?: ToolCheckpoint;
   mcp?: MCPToolIdentity;
   disclosed?: ToolDisclosed;
@@ -5706,10 +5707,12 @@ export interface ToolCall {
    */
   delegate_stop?: string;
   /**
-   * HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty when
-   * the hook list did not name it.
+   * HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty only when
+   * neither the hook list nor an Agent Plugin handler id names it.
    */
   hook_trigger?: string;
+  /** HookPlugin names the Agent Plugin whose hooks.json handler a hook card ran, empty for any other hook. */
+  hook_plugin?: string;
   /**
    * Checkpoint is KAS's snapshot mapping (_meta.kiro.checkpoint) for a call that
    * wrote a file. Pointers sit ahead of the slices for govet fieldalignment.
