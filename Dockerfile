@@ -118,12 +118,9 @@ RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 
       -overlay bundled-tools.json
 
 # static-src/package-lock.json pins every npm package tsc and cmd/bundle resolve; the script
-# owns which entries it unpacks. The @cplieger libraries publish TS source only; of
-# @cplieger/ui only ./markdown, ./highlight and css/system.css are used, and cmd/bundle copies
-# the fonts and icons the stylesheet names, with their notices, into static/vendor/ui/.
-# pele draws the chat's Mermaid diagrams from built JS, which cmd/bundle splits into chunks
-# the page fetches on its first diagram. MIT: its licence travels with the served copy and
-# the image's licence tree.
+# owns which entries it unpacks. The @cplieger libraries publish TS source only. pele draws the
+# chat's Mermaid diagrams from built JS, which cmd/bundle splits into chunks the page fetches on
+# its first diagram. MIT: its licence travels with the served copy and the image's licence tree.
 RUN sh scripts/fetch-npm-deps.sh static-src/package-lock.json && \
     mkdir -p static/vendor/pele && \
     cp static-src/node_modules/pele/LICENSE static/vendor/pele/LICENSE
@@ -221,13 +218,20 @@ RUN CGO_ENABLED=0 go build \
     -o /app/marotte .
 
 COPY scripts/collect-licenses.sh scripts/
+# Every npm package fetch-npm-deps.sh unpacked is bundled, so each one's licence files ship under
+# /usr/share/licenses/<scope>-<name>/; a package with no LICENSE fails the build. cmd/bundle serves
+# @cplieger/ui's fonts and icons, so their licences ship too.
 RUN sh scripts/collect-licenses.sh --name marotte . && \
-    mkdir -p /out/usr/share/licenses/pele && \
-    cp static-src/node_modules/pele/LICENSE /out/usr/share/licenses/pele/LICENSE && \
-    mkdir -p /out/usr/share/licenses/cplieger-ui && \
-    cp static-src/node_modules/@cplieger/ui/LICENSE static-src/node_modules/@cplieger/ui/NOTICE \
-      static-src/node_modules/@cplieger/ui/THIRD_PARTY_NOTICES.md \
-      static-src/node_modules/@cplieger/ui/fonts/LICENSE-* static-src/node_modules/@cplieger/ui/icons/LICENSE-* \
+    find static-src/node_modules -regextype posix-extended \
+      -regex '.*/node_modules/(@[^/]+/)?[^@/][^/]*/package\.json' -printf '%h\n' | \
+    while read -r pkg; do \
+      dest=/out/usr/share/licenses/$(printf '%s' "${pkg##*/node_modules/}" | tr -d @ | tr / -); \
+      mkdir -p "$dest" && cp "$pkg/LICENSE" "$dest/" || exit 1; \
+      for notice in NOTICE THIRD_PARTY_NOTICES.md; do \
+        [ ! -f "$pkg/$notice" ] || cp "$pkg/$notice" "$dest/" || exit 1; \
+      done; \
+    done && \
+    cp static-src/node_modules/@cplieger/ui/fonts/LICENSE-* static-src/node_modules/@cplieger/ui/icons/LICENSE-* \
       /out/usr/share/licenses/cplieger-ui/
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
