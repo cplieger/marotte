@@ -54,6 +54,9 @@ const (
 type Hit struct {
 	// Caller is set on a hit in a prompt or steer an API caller sent, so a result names who sent the words.
 	Caller *marotte.Caller `json:"caller,omitempty"`
+	// Subagent is set on a hit in a sub-agent's log: TurnID, EntryID, Lane, Kind and Turn then name the parent's card
+	// whose opener shows that log, and Subagent where in the log the match sits.
+	Subagent *SubagentHit `json:"subagent,omitempty"`
 	// TurnID is the item's turn.
 	TurnID string `json:"turn_id"`
 	// EntryID is the item's anchor, its first member entry, which the client resolves the item's element by.
@@ -69,6 +72,15 @@ type Hit struct {
 	Segments []SegmentKind `json:"segments"`
 	// Turn is the 1-based session-absolute ordinal (turn_open's n), for marking the rail beyond the window.
 	Turn int `json:"turn"`
+}
+
+// SubagentHit is where a hit sits in a sub-agent's log: its session, and the item's turn, anchor, lane and kind there.
+type SubagentHit struct {
+	Session string   `json:"session"`
+	TurnID  string   `json:"turn_id"`
+	EntryID string   `json:"entry_id"`
+	Lane    string   `json:"lane,omitempty"`
+	Kind    ItemKind `json:"kind"`
 }
 
 // searchQuery is a parsed query: scoped filters plus the free text's matcher.
@@ -162,11 +174,11 @@ func (c *searchCall) diffText() string {
 	return c.result.Diffs[0].NewText
 }
 
-// search scans a chat's entries for a query and returns the hits and tally. Undrawn turns (absent from drawn) are
-// skipped: no card renders them. caseSensitive governs the free text only and travels on the request so both halves
-// agree.
-func search(entries []marotte.Entry, drawn map[string]struct{}, raw string, caseSensitive bool) SearchResult {
-	return searchEntries(entries, drawn, raw, caseSensitive).res
+// search scans a chat's entries and its sub-agents' logs for a query and returns the hits and tally. Undrawn turns
+// (absent from drawn) are skipped: no card renders them. caseSensitive governs the free text only and travels on the
+// request so both halves agree.
+func search(entries []marotte.Entry, drawn map[string]struct{}, raw string, caseSensitive bool, children ...subagentRead) SearchResult {
+	return searchEntries(entries, drawn, raw, caseSensitive, children...).res
 }
 
 // itemScan is searchEntries' answer: the reply, the byte volume of the segments read (cross-chat ranking's
@@ -177,24 +189,38 @@ type itemScan struct {
 	best  int
 }
 
-// searchEntries matches the query against every item of the drawn turns, falling back to turns when the query has
-// terms and no item holds them all.
-func searchEntries(entries []marotte.Entry, drawn map[string]struct{}, raw string, caseSensitive bool) itemScan {
+// searchEntries matches the query against every item of the drawn turns, a sub-agent's items right after the card
+// that opens its log, falling back to turns when the query has terms and no item holds them all.
+func searchEntries(entries []marotte.Entry, drawn map[string]struct{}, raw string, caseSensitive bool, children ...subagentRead) itemScan {
 	q := parseSearchQuery(raw, caseSensitive)
 	if q.empty() {
 		return itemScan{res: SearchResult{Matches: []Hit{}}, best: -1}
 	}
 	turns := indexSearchTurns(entries, drawn)
-	scanned := 0
-	for i := range entries {
-		if t := turns[entries[i].Turn]; t != nil && t.drawn {
-			scanned++
+	scanned := drawnEntries(entries, turns)
+	items := searchItems(entries, turns)
+	for i := range children {
+		ch := &children[i]
+		ct := indexSearchTurns(ch.entries, ch.drawn)
+		var placed bool
+		if items, placed = withChildItems(items, ch.child.Session, searchItems(ch.entries, ct)); placed {
+			scanned += drawnEntries(ch.entries, ct)
 		}
 	}
-	items := searchItems(entries, turns)
 	sc := matchItems(items, &q)
 	sc.res.Scanned = scanned
 	return sc
+}
+
+// drawnEntries counts the entries of the drawn turns, the tally's Scanned.
+func drawnEntries(entries []marotte.Entry, turns map[string]*searchTurn) int {
+	n := 0
+	for i := range entries {
+		if t := turns[entries[i].Turn]; t != nil && t.drawn {
+			n++
+		}
+	}
+	return n
 }
 
 // indexSearchTurns reads every turn_open's n and tool_call payload, so a result's filters read its call.

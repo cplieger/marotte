@@ -15,9 +15,10 @@ import (
 )
 
 // renderChatMarkdown renders a chat's header and log as a self-contained Markdown transcript: metadata, then one
-// section per turn. Pure, so safe on the read path. Tool input and output pass through sanitize.Output so a hostile
-// result cannot smuggle escapes or prompt-injection codepoints into the file.
-func renderChatMarkdown(c *marotte.Chat, entries []marotte.Entry) string {
+// section per turn, each sub-agent's log right after the turn holding the card that names it (at the end when no card
+// does). Pure, so safe on the read path. Tool input and output pass through sanitize.Output so a hostile result
+// cannot smuggle escapes or prompt-injection codepoints into the file.
+func renderChatMarkdown(c *marotte.Chat, entries []marotte.Entry, children ...subagentRead) string {
 	var b strings.Builder
 	title := oneLine(c.Name)
 	if title == "" {
@@ -28,13 +29,73 @@ func renderChatMarkdown(c *marotte.Chat, entries []marotte.Entry) string {
 	writeChatMetadata(&b, c, len(turns))
 	if len(turns) == 0 {
 		b.WriteString("_No turns._\n")
-		return b.String()
+		if len(children) > 0 {
+			b.WriteString("\n")
+		}
+	}
+	cards := subagentCardTurns(entries)
+	byTurn := make(map[string][]*subagentRead)
+	var unplaced []*subagentRead
+	for i := range children {
+		if turn, ok := cards[children[i].child.Session]; ok {
+			byTurn[turn] = append(byTurn[turn], &children[i])
+		} else {
+			unplaced = append(unplaced, &children[i])
+		}
 	}
 	woken := wakeFactsOf(entries)
 	for _, t := range turns {
-		writeTurnMarkdown(&b, t, &woken)
+		writeTurnMarkdown(&b, t, &woken, "##")
+		for _, ch := range byTurn[t[0].Turn] {
+			writeSubagentMarkdown(&b, ch)
+		}
+	}
+	for _, ch := range unplaced {
+		writeSubagentMarkdown(&b, ch)
 	}
 	return b.String()
+}
+
+// subagentCardTurns maps each sub-agent session a tool card names, by its call's agent_subtask_id or its result's,
+// to the card's turn; the first card naming a session wins.
+func subagentCardTurns(entries []marotte.Entry) map[string]string {
+	out := make(map[string]string)
+	for i := range entries {
+		e := &entries[i]
+		var named string
+		switch e.Kind {
+		case marotte.EntryKindToolCall:
+			var call marotte.EntryToolCall
+			if decodePayload(e, &call) {
+				named = call.AgentSubtaskID
+			}
+		case marotte.EntryKindToolResult:
+			var res marotte.EntryToolResult
+			if decodePayload(e, &res) {
+				named = res.AgentSubtaskID
+			}
+		}
+		if _, seen := out[named]; named != "" && !seen {
+			out[named] = e.Turn
+		}
+	}
+	return out
+}
+
+// writeSubagentMarkdown renders one sub-agent's log as its own section: the agent, session and task, then its turns
+// with the chat's turn renderer, one heading level down.
+func writeSubagentMarkdown(b *strings.Builder, ch *subagentRead) {
+	fmt.Fprintf(b, "## Sub-agent: %s\n\n", cmp.Or(oneLine(ch.child.Agent), "unnamed"))
+	fmt.Fprintf(b, "- **Session:** `%s`\n", oneLine(ch.child.Session))
+	if d := oneLine(ch.child.Description); d != "" {
+		fmt.Fprintf(b, "- **Task:** %s\n", d)
+	}
+	turns := groupTurns(ch.entries)
+	fmt.Fprintf(b, "- **Turns:** %d\n\n", len(turns))
+	woken := wakeFactsOf(ch.entries)
+	for _, t := range turns {
+		writeTurnMarkdown(b, t, &woken, "###")
+	}
 }
 
 // wakeFacts is what a chat's wakes say across its turns: the workflow messages a turn_wake draws in its header
@@ -119,6 +180,8 @@ type turnRender struct {
 	// fellBack is the ids of KAS's repins a following model_fallback explains (explainedRepins).
 	fellBack map[string]struct{}
 	woken    *wakeFacts
+	// heading is the turn heading's Markdown level, "##" for the chat's turns and "###" for a sub-agent's.
+	heading  string
 	revert   string
 	plan     []marotte.PlanEntry
 	planDone bool
@@ -131,7 +194,7 @@ func newTurnRender(turn []marotte.Entry, woken *wakeFacts) turnRender {
 	}
 	r := turnRender{
 		results: results, calls: calls, plan: newestPlan(turn), readDrop: readDrops(turn), woken: woken,
-		fellBack: explainedRepins(turn),
+		fellBack: explainedRepins(turn), heading: "##",
 	}
 	for i := range turn {
 		if turn[i].Kind == marotte.EntryKindTurnRevert {
@@ -228,9 +291,11 @@ func agentNoteRead(e *marotte.Entry) (id string, ok, dropped bool) {
 	return "", false, false
 }
 
-// writeTurnMarkdown renders one turn: heading and prompt, every rendering entry in file order, the footer and a rule.
-func writeTurnMarkdown(b *strings.Builder, turn []marotte.Entry, woken *wakeFacts) {
+// writeTurnMarkdown renders one turn: heading (at level heading) and prompt, every rendering entry in file order, the
+// footer and a rule.
+func writeTurnMarkdown(b *strings.Builder, turn []marotte.Entry, woken *wakeFacts, heading string) {
 	r := newTurnRender(turn, woken)
+	r.heading = heading
 	for i := range turn {
 		r.writeEntry(b, &turn[i])
 	}
@@ -240,7 +305,7 @@ func writeTurnMarkdown(b *strings.Builder, turn []marotte.Entry, woken *wakeFact
 func (r *turnRender) writeEntry(b *strings.Builder, e *marotte.Entry) {
 	switch e.Kind {
 	case marotte.EntryKindTurnOpen:
-		writeTurnOpenMarkdown(b, e)
+		writeTurnOpenMarkdown(b, e, r.heading)
 	case marotte.EntryKindText, marotte.EntryKindSteerAck:
 		// An ack's words are the agent's, under the same `text` key as a text entry.
 		writeTextMarkdown(b, e)
@@ -578,13 +643,13 @@ func decodePayload(e *marotte.Entry, p any) bool {
 	return json.Unmarshal(e.Payload, p) == nil
 }
 
-func writeTurnOpenMarkdown(b *strings.Builder, e *marotte.Entry) {
+func writeTurnOpenMarkdown(b *strings.Builder, e *marotte.Entry, heading string) {
 	var open marotte.EntryTurnOpen
 	if !decodePayload(e, &open) {
-		fmt.Fprintf(b, "## Turn\n\n")
+		fmt.Fprintf(b, "%s Turn\n\n", heading)
 		return
 	}
-	fmt.Fprintf(b, "## Turn %d\n\n", open.N)
+	fmt.Fprintf(b, "%s Turn %d\n\n", heading, open.N)
 	if ts := mdTimestamp(e.Ts); ts != "" {
 		fmt.Fprintf(b, "_%s_\n\n", ts)
 	}

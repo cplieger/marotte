@@ -410,6 +410,7 @@ var wireTypes = []wiregen.Type{
 	// The search replies embed textsearch.Tally, which wiregen flattens, so
 	// `scanned`/`matched`/`truncated` are REQUIRED on every one.
 	wiregen.TypeRef[chat.Hit](),
+	wiregen.TypeRef[chat.SubagentHit](),
 	wiregen.TypeRef[chat.SearchResult](),
 	wiregen.TypeRef[chat.Match](),
 	wiregen.TypeRef[chat.SearchAllResult](),
