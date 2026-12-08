@@ -11,7 +11,9 @@ import {
   resumedSocket,
 } from "./__test-helpers__/shell-socket.js";
 import { BUS_SHELL_OPEN, dispatch, emitBus } from "./bus.js";
+import type * as ShellActions from "./actions/shell.js";
 import type * as CodeBlocks from "./code-blocks.js";
+import type * as Confirm from "./confirm.js";
 import type * as Dom from "./dom.js";
 import type * as Messages from "./messages.js";
 import type * as Scroll from "./scroll.js";
@@ -63,8 +65,12 @@ vi.mock("./toast.js", async (importOriginal) => ({
     return () => undefined;
   },
 }));
-vi.mock("./confirm.js", () => ({ confirm: (): Promise<boolean> => Promise.resolve(true) }));
-vi.mock("./actions/shell.js", () => ({
+vi.mock("./confirm.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Confirm>()),
+  confirm: (): Promise<boolean> => Promise.resolve(true),
+}));
+vi.mock("./actions/shell.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ShellActions>()),
   restartShell: {
     dispatch: ({ target }: { target: string }) => {
       live.restarts.push(target);

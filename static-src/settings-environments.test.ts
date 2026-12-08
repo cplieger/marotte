@@ -3,6 +3,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BUS_SHELL_OPEN, dispatch, onBus } from "./bus.js";
+import type * as EnvActions from "./actions/environments.js";
+import type * as Confirm from "./confirm.js";
 import type * as Section from "./settings-environments.js";
 import { _resetForTest as resetHolds, recheckUnsaved, unsavedOwners } from "./unsaved.js";
 import type { EnvironmentsView } from "./wire/types.gen.js";
@@ -27,9 +29,10 @@ const handle = (outcome: Promise<unknown>): Promise<unknown> & { outcome: Promis
     { outcome },
   );
 
-vi.mock("./actions/environments.js", () => {
+vi.mock("./actions/environments.js", async (importOriginal) => {
   const ok = { dispatch: () => handle(Promise.resolve({ status: "success", value: {} })) };
   return {
+    ...(await importOriginal<typeof EnvActions>()),
     loadEnvironments: {
       dispatch: () => handle(Promise.resolve({ status: "success", value: live.getAnswer })),
     },
@@ -54,7 +57,10 @@ vi.mock("./actions/environments.js", () => {
     loadEnvironmentNetwork: ok,
   };
 });
-vi.mock("./confirm.js", () => ({ confirm: (): Promise<boolean> => Promise.resolve(true) }));
+vi.mock("./confirm.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Confirm>()),
+  confirm: (): Promise<boolean> => Promise.resolve(true),
+}));
 
 onBus(BUS_SHELL_OPEN, (shown) => {
   live.shown.push(shown);
