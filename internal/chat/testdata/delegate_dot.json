@@ -46,7 +46,7 @@
         "internal/marotte/settlement.go:322",
         "internal/marotte/settlement.go:329",
         "internal/marotte/turns.go:114",
-        "internal/translate/hook_status.go:153",
+        "internal/translate/hook_status.go:176",
         "internal/translate/wire_enums.go:36"
       ]
     },
@@ -59,7 +59,7 @@
       "terminal": true,
       "sites": [
         "internal/marotte/settlement.go:319",
-        "internal/translate/hook_status.go:151",
+        "internal/translate/hook_status.go:174",
         "internal/translate/projection_entries.go:1294",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34"
@@ -75,7 +75,7 @@
       "sites": [
         "internal/marotte/turns.go:112",
         "internal/translate/hook_status.go:104",
-        "internal/translate/hook_status.go:155",
+        "internal/translate/hook_status.go:178",
         "internal/translate/wire_enums.go:35"
       ]
     },
@@ -212,17 +212,17 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/hook_status.go:151",
+      "site": "internal/translate/hook_status.go:174",
       "form": "return",
       "status": "completed"
     },
     {
-      "site": "internal/translate/hook_status.go:153",
+      "site": "internal/translate/hook_status.go:176",
       "form": "return",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/hook_status.go:155",
+      "site": "internal/translate/hook_status.go:178",
       "form": "return",
       "status": "failed"
     },

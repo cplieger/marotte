@@ -103,16 +103,39 @@ func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte
 	if exitFailed && status == marotte.ToolCompleted {
 		status = marotte.ToolFailed
 	}
+	title := "Hook fired: " + displayText(h.Name)
+	plugin, event, index, ok := pluginHandlerOf(h.HookID)
+	if ok {
+		title = "Hook fired: " + displayText(plugin) + " plugin, " + event + " handler " + index
+		if trigger == "" {
+			trigger = event
+		}
+	}
 	return marotte.ToolCall{
 		ID:          "hook-" + h.OperationID,
-		Title:       "Hook fired: " + displayText(h.Name),
+		Title:       title,
 		Kind:        marotte.ToolKindHook,
 		Status:      status,
 		Output:      printed,
 		SourcePath:  hookSourcePath(workDir, h.HookID),
 		HookTrigger: trigger,
+		HookPlugin:  displayText(plugin),
 		Ts:          ts,
 	}
+}
+
+// pluginHandlerOf splits an Agent Plugin handler's id, which KAS mints as `<plugin>#<Event>-<index>`. A plugin
+// name may hold "#" but never "/", so the split is at the last "#" and a file hook's path never parses.
+func pluginHandlerOf(hookID string) (plugin, event, index string, ok bool) {
+	at := strings.LastIndexByte(hookID, '#')
+	if at <= 0 || strings.ContainsAny(hookID[:at], "/\\") {
+		return "", "", "", false
+	}
+	event, index, found := strings.Cut(hookID[at+1:], "-")
+	if !found || index == "" || strings.Trim(index, "0123456789") != "" || !marotte.IsPluginHookEvent(event) {
+		return "", "", "", false
+	}
+	return hookID[:at], event, index, true
 }
 
 // hookIDFileSep separates a hook file's absolute path from the hook's index in it.

@@ -1935,6 +1935,10 @@ export const decodeEntryToolCall: Decoder<EntryToolCall> = (v) => {
     if ($v !== undefined && $v !== null) out.hook_trigger = reqStr(o, "hook_trigger", "$.entry_tool_call");
   }
   {
+    const $v = own(o, "hook_plugin");
+    if ($v !== undefined && $v !== null) out.hook_plugin = reqStr(o, "hook_plugin", "$.entry_tool_call");
+  }
+  {
     const $v = own(o, "checkpoint");
     if ($v !== undefined && $v !== null) out.checkpoint = decodeToolCheckpoint(own(o, "checkpoint"));
   }
@@ -6626,6 +6630,10 @@ export const decodeToolCall: Decoder<ToolCall> = (v) => {
   {
     const $v = own(o, "hook_trigger");
     if ($v !== undefined && $v !== null) out.hook_trigger = reqStr(o, "hook_trigger", "$.tool_call");
+  }
+  {
+    const $v = own(o, "hook_plugin");
+    if ($v !== undefined && $v !== null) out.hook_plugin = reqStr(o, "hook_plugin", "$.tool_call");
   }
   {
     const $v = own(o, "checkpoint");

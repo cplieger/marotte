@@ -115,6 +115,8 @@ type ToolCall struct {
 	// HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty when
 	// the hook list did not name it.
 	HookTrigger string `json:"hook_trigger,omitempty"`
+	// HookPlugin names the Agent Plugin whose hooks.json handler a hook card ran, empty for any other hook.
+	HookPlugin string `json:"hook_plugin,omitempty"`
 	// Checkpoint is KAS's snapshot mapping (_meta.kiro.checkpoint) for a call that
 	// wrote a file. Pointers sit ahead of the slices for govet fieldalignment.
 	Checkpoint *ToolCheckpoint `json:"checkpoint,omitempty"`
