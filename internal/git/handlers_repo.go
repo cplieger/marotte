@@ -19,7 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"

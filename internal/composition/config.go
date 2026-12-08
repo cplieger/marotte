@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/envx/v2"
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
