@@ -6,7 +6,12 @@ import { join as joinKey } from "@cplieger/keyenc";
 import { listCodeReviews, type CodeReviewSummary } from "./actions/code-review.js";
 import { withAsyncFeedback } from "./async-button.js";
 import { onSSE } from "./bus.js";
-import { codeReviewHost, reviewCountsWords, reviewStatusWords } from "./code-review-card.js";
+import {
+  codeReviewHost,
+  repaintReviewHosts,
+  reviewCountsWords,
+  reviewStatusWords,
+} from "./code-review-card.js";
 import { maybeEl } from "./dom.js";
 import { engineRead } from "./engine-read.js";
 import { entryDetail, entryList, entryRow } from "./entry-row.js";
@@ -23,6 +28,8 @@ type State =
 let state: State = { kind: "loading" };
 let openID: string | null = null;
 let generation = 0;
+/** The state kind the last list read painted, to see the switch turn on or off. */
+let shownKind: State["kind"] = "loading";
 
 function mount(): HTMLElement | null {
   return maybeEl("git-reviews-mount");
@@ -87,7 +94,17 @@ export async function refreshReviews(): Promise<boolean> {
       return exhaustive;
     }
   }
+  const was = shownKind;
+  shownKind = state.kind;
   paint();
+  // A list read follows Refresh, a reconnect or a change, any of which can follow a missed code_review_changed: the
+  // open review reads again too, and every card on the page when the switch turned on or off.
+  const root = mount();
+  if (was !== state.kind && (was === "off" || state.kind === "off")) {
+    repaintReviewHosts(document);
+  } else if (state.kind === "ready" && openID !== null && root !== null) {
+    repaintReviewHosts(root, openID);
+  }
   settle(state.kind !== "failed");
   return state.kind !== "failed";
 }

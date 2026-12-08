@@ -534,32 +534,16 @@ class ModelSwitchController {
   }
 
   private buildModelOption(m: ModelInfo): HTMLElement {
-    const label = humanName(m.model_name || m.model_id);
-    const rate = rateLabel(m.rate_multiplier);
-    const meta = [m.is_default === true ? "Default" : "", rate].filter((t) => t !== "").join(" · ");
     const opt = el(
       "div",
-      {
-        "data-model": m.model_id,
-        role: "option",
-        "aria-label": [
-          label,
-          m.is_default === true ? "Kiro default" : "",
-          rate === "" ? "" : `${rate} credits`,
-        ]
-          .filter((t) => t !== "")
-          .join(", "),
-      },
+      { "data-model": m.model_id, role: "option" },
       el(
         "span",
         { className: "pill-model-item-icon", "aria-hidden": "true" },
         iconEl(modelIcon(m.model_id, "ui")),
       ),
-      el("span", { className: "pill-model-name" }, label),
+      el("span", { className: "pill-model-name" }),
     );
-    if (meta !== "") {
-      opt.append(el("span", { className: "pill-model-meta" }, meta));
-    }
     // The close commits the pick (`commit`).
     opt.addEventListener("click", (e: MouseEvent) => {
       e.stopPropagation();
@@ -572,7 +556,32 @@ class ModelSwitchController {
     return opt;
   }
 
+  /** Everything a refreshed catalog can change under the same id: the name, the Default mark, the rate, and the
+   *  accessible name, besides the selection. */
   private syncModelOption(opt: HTMLElement, m: ModelInfo, current: string): void {
+    const label = humanName(m.model_name || m.model_id);
+    const rate = rateLabel(m.rate_multiplier);
+    const meta = [m.is_default === true ? "Default" : "", rate].filter((t) => t !== "").join(" · ");
+    opt.setAttribute(
+      "aria-label",
+      [label, m.is_default === true ? "Kiro default" : "", rate === "" ? "" : `${rate} credits`]
+        .filter((t) => t !== "")
+        .join(", "),
+    );
+    const name = opt.querySelector(".pill-model-name");
+    if (name !== null) {
+      name.textContent = label;
+    }
+    let metaEl = opt.querySelector(".pill-model-meta");
+    if (meta === "") {
+      metaEl?.remove();
+    } else {
+      if (metaEl === null) {
+        metaEl = el("span", { className: "pill-model-meta" });
+        opt.append(metaEl);
+      }
+      metaEl.textContent = meta;
+    }
     const isCurrent = m.model_id === current;
     opt.className = isCurrent ? "pill-model-item active" : "pill-model-item";
     opt.setAttribute("aria-selected", isCurrent ? "true" : "false");

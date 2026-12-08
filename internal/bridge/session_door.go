@@ -81,15 +81,23 @@ type sessionCreated struct {
 	} `json:"_meta"`
 }
 
-// sessionSwitchEcho is KAS's resolved settings.workflows and settings.sessionTools. An absent member is KAS's "not
-// recorded", so Workflows is a pointer and SessionTools a map.
+// sessionSwitchEcho is KAS's resolved settings.workflows and settings.sessionTools, each member kept raw so one of a
+// shape a later kiro-cli adds fails only itself (echoEnabled), never the session reply.
 type sessionSwitchEcho struct {
-	Workflows    *kasEnabled           `json:"workflows"`
-	SessionTools map[string]kasEnabled `json:"sessionTools"`
+	Workflows    json.RawMessage            `json:"workflows"`
+	SessionTools map[string]json.RawMessage `json:"sessionTools"`
 }
 
-type kasEnabled struct {
-	Enabled bool `json:"enabled"`
+// echoEnabled is a member's {enabled} boolean; false when absent, of another shape or without the boolean, all KAS's
+// "not recorded".
+func echoEnabled(raw json.RawMessage) (enabled, ok bool) {
+	var m struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if json.Unmarshal(raw, &m) != nil || m.Enabled == nil {
+		return false, false
+	}
+	return *m.Enabled, true
 }
 
 // mcpServers is always `[]`: KAS reads the user's servers from its own hot-reloading file (internal/mcp/kasfile.go),
@@ -682,13 +690,13 @@ func (s *Session) applySessionResultLocked(r *sessionCreated, fallbackModel stri
 // so only a log. The declared side is read off the built door.
 func (s *Session) reportDoorDisagreement(echo *sessionSwitchEcho) {
 	settings, _ := kascap.SessionMeta(&s.spawn)["settings"].(map[string]any)
-	if echo.Workflows != nil {
-		warnSwitchDisagreement("workflows", declaredEnabled(settings["workflows"]), echo.Workflows.Enabled)
+	if got, ok := echoEnabled(echo.Workflows); ok {
+		warnSwitchDisagreement("workflows", declaredEnabled(settings["workflows"]), got)
 	}
 	tools, _ := settings["sessionTools"].(map[string]any)
 	for _, k := range slices.Sorted(maps.Keys(tools)) {
-		if got, ok := echo.SessionTools[k]; ok {
-			warnSwitchDisagreement("sessionTools."+k, declaredEnabled(tools[k]), got.Enabled)
+		if got, ok := echoEnabled(echo.SessionTools[k]); ok {
+			warnSwitchDisagreement("sessionTools."+k, declaredEnabled(tools[k]), got)
 		}
 	}
 }

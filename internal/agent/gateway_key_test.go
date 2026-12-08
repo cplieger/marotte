@@ -142,3 +142,26 @@ func TestGatewayKeyRemove_CallsRemoveKey(t *testing.T) {
 		t.Errorf("cached gateway = %+v, want no key stored", g)
 	}
 }
+
+// A refusal that echoes the key, in its message or its details, carries it to no log line or response body.
+func TestGatewayKeySet_ReflectingRefusalNeverCarriesTheKey(t *testing.T) {
+	logs := captureLogs(t)
+	h, lane := gatewayHub(t)
+	put := `{"url":"` + testGatewayURL + `","key":"` + testGatewayKey + `"}`
+	bodies := map[string]string{}
+	for name, refusal := range map[string]*marotte.RPCError{
+		"invalid":    {Code: rpcInvalidParams, Message: "Invalid params: key " + testGatewayKey + " is malformed"},
+		"unwritable": {Code: -32000, Message: "cannot write " + testGatewayKey, Data: []byte(`{"errorType":"GatewayKeyFileUnwritableError"}`)},
+		"details":    {Code: -32603, Message: "failed", Data: []byte(`{"details":"key=` + testGatewayKey + `"}`)},
+		"message":    {Code: -32603, Message: "refused " + testGatewayKey},
+	} {
+		lane.setCallRPCErr(methodKiroGatewaySetKey, refusal)
+		bodies[name] = sendGatewayKey(h, http.MethodPut, put).Body.String()
+	}
+	bodies["logs"] = logs.String()
+	for name, got := range bodies {
+		if strings.Contains(got, testGatewayKey) {
+			t.Errorf("%s carry the key: %s", name, got)
+		}
+	}
+}

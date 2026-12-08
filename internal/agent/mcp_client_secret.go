@@ -48,7 +48,7 @@ func (rt *Runtime) SetMCPClientSecret(ctx context.Context, client mcp.OAuthClien
 	if err == nil || errors.Is(err, errNoSecretStore) || errors.Is(err, errMCPResetNoEngine) {
 		return err
 	}
-	return errors.New(strings.TrimSuffix(rpcerr.Text(err), "."))
+	return errors.New(strings.TrimSuffix(rpcerr.TextWithout(err, secret), "."))
 }
 
 // callClientSecret sends set (with secret) or clear for client.
@@ -133,12 +133,13 @@ func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Reques
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
 			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
 	case kiroErrorCode(err) == authorizationServerMismatch:
-		httpreply.Conflict(w, rpcerr.Text(err))
+		httpreply.Conflict(w, rpcerr.TextWithout(err, body.Secret))
 	default:
+		text := rpcerr.TextWithout(err, body.Secret)
 		slog.Warn("mcp: kiro-cli refused or did not answer a client secret request",
-			"server", logsafe.Field(body.Server), "method", method, "error", err)
+			"server", logsafe.Field(body.Server), "method", method, "error", text)
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
-			httpreply.ErrorJSON("kiro-cli did not take the client secret: "+rpcerr.Text(err)))
+			httpreply.ErrorJSON("kiro-cli did not take the client secret: "+text))
 	}
 }
 

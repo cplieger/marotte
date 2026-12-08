@@ -125,8 +125,6 @@ function codeReviewBody(r: CodeReview): HTMLElement {
   );
 }
 
-/** The mounted review hosts per review id, refetched on code_review_changed; a disconnected host is dropped there. */
-const mounted = new Map<string, Set<HTMLElement>>();
 let wired = false;
 
 async function paintHost(host: HTMLElement, id: string): Promise<void> {
@@ -161,20 +159,12 @@ async function paintHost(host: HTMLElement, id: string): Promise<void> {
   }
 }
 
-function onChanged(id: string): void {
-  const hosts = mounted.get(id);
-  if (hosts === undefined) {
-    return;
-  }
-  for (const host of [...hosts]) {
-    if (host.isConnected) {
-      void paintHost(host, id);
-    } else {
-      hosts.delete(host);
-    }
-  }
-  if (hosts.size === 0) {
-    mounted.delete(id);
+/** Read every review host under `within` again, only review `id`'s when given. Hosts are found, never registered,
+ *  so a card a re-render dropped holds no reference here. */
+export function repaintReviewHosts(within: ParentNode, id?: string): void {
+  const sel = id === undefined ? "[data-review-id]" : `[data-review-id="${CSS.escape(id)}"]`;
+  for (const host of within.querySelectorAll<HTMLElement>(".code-review" + sel)) {
+    void paintHost(host, host.dataset["reviewId"] ?? "");
   }
 }
 
@@ -183,7 +173,7 @@ export function codeReviewHost(id: string): HTMLElement {
   if (!wired) {
     wired = true;
     onSSE("code_review_changed", (_chat, p) => {
-      onChanged(p.review_id);
+      repaintReviewHosts(document, p.review_id);
     });
   }
   const host = el(
@@ -191,9 +181,6 @@ export function codeReviewHost(id: string): HTMLElement {
     { className: "code-review", "data-review-id": id, "aria-live": "polite" },
     el("div", { className: "code-review-status" }, "Loading the review\u2026"),
   );
-  const hosts = mounted.get(id) ?? new Set<HTMLElement>();
-  hosts.add(host);
-  mounted.set(id, hosts);
   void paintHost(host, id);
   return host;
 }

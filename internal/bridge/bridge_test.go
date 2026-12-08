@@ -1754,53 +1754,74 @@ func TestApplySessionResult_ReportsADoorDisagreement(t *testing.T) {
 	const warn = "session resolved a declared setting against what marotte declared; " +
 		"the agent's tools are not what this session asked for"
 	for name, tc := range map[string]struct {
-		load     bool
-		kiro     string
-		wantWarn int
+		load bool
+		kiro string
+		// want is each warning's "setting declared resolved", in order.
+		want []string
 	}{
 		"load: kiro.workflows false against declared true": {
-			load: true, kiro: `{"workflows":{"enabled":false}}`, wantWarn: 1,
+			load: true, kiro: `{"workflows":{"enabled":false}}`, want: []string{"workflows true false"},
 		},
 		"new: kiro.workflows false against declared true": {
-			kiro: `{"workflows":{"enabled":false}}`, wantWarn: 1,
+			kiro: `{"workflows":{"enabled":false}}`, want: []string{"workflows true false"},
 		},
 		"new: sessionTools.awareness true against declared false": {
-			kiro: `{"workflows":{"enabled":true},"sessionTools":{"awareness":{"enabled":true}}}`, wantWarn: 1,
+			kiro: `{"workflows":{"enabled":true},"sessionTools":{"awareness":{"enabled":true}}}`,
+			want: []string{"sessionTools.awareness false true"},
 		},
 		"load: sessionTools.messaging false and cloud true each warn": {
-			load: true, kiro: `{"sessionTools":{"messaging":{"enabled":false},"cloud":{"enabled":true}}}`, wantWarn: 2,
+			load: true, kiro: `{"sessionTools":{"messaging":{"enabled":false},"cloud":{"enabled":true}}}`,
+			want: []string{"sessionTools.cloud false true", "sessionTools.messaging true false"},
+		},
+		// A later kiro-cli's member of another shape is skipped, and the rest of the reply still reads.
+		"new: a scalar sessionTools member leaves the others checked": {
+			kiro: `{"workflows":{"enabled":false},"sessionTools":{"future":3,"awareness":{"enabled":true}}}`,
+			want: []string{"workflows true false", "sessionTools.awareness false true"},
 		},
 		"agreement is silent": {
 			load: true, kiro: `{"workflows":{"enabled":true},"sessionTools":{"messaging":{"enabled":true},` +
 				`"awareness":{"enabled":false},"cloud":{"enabled":false}}}`,
 		},
-		// An absent member is KAS's "not recorded"; treating it as false would warn on every unrecorded switch.
-		"an absent member is silent": {load: true, kiro: `{}`},
-		"no kiro block is silent":    {kiro: ``},
+		// An absent member, or one without its boolean, is KAS's "not recorded"; treating it as false would warn on every
+		// unrecorded switch.
+		"an absent member is silent":         {load: true, kiro: `{}`},
+		"a member with no enabled is silent": {kiro: `{"workflows":{},"sessionTools":{"messaging":{}}}`},
+		"no kiro block is silent":            {kiro: ``},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := capture.Default(t)
 			b := NewEngine("/nonexistent", "/work")
-			meta := `{}`
+			meta := `{"title":"T"}`
 			if tc.kiro != "" {
-				meta = `{"kiro":` + tc.kiro + `}`
+				meta = `{"title":"T","kiro":` + tc.kiro + `}`
 			}
 			resp := &marotte.RPCResponse{Result: json.RawMessage(`{"sessionId":"s","_meta":` + meta + `}`)}
 			opts := &marotte.SessionOpts{
 				SessionID: "acp-session-xyz",
 				Features:  marotte.SessionFeatures{Workflows: true, Messaging: true},
 			}
+			var s *Session
 			var err error
 			if tc.load {
-				_, _, err = runLoadSessionOpts(t, b, opts, resp)
+				_, s, err = runLoadSessionOpts(t, b, opts, resp)
 			} else {
-				_, _, err = runNewSession(t, b, opts, resp)
+				_, s, err = runNewSession(t, b, opts, resp)
 			}
 			if err != nil {
 				t.Fatalf("session door returned error: %v", err)
 			}
-			if got := c.CountExact(warn); got != tc.wantWarn {
-				t.Errorf("warns logged = %d, want %d", got, tc.wantWarn)
+			settings := c.AttrValuesExact(warn, "setting")
+			declared := c.AttrValuesExact(warn, "declared")
+			resolved := c.AttrValuesExact(warn, "resolved")
+			got := make([]string, len(settings))
+			for i := range settings {
+				got[i] = settings[i] + " " + declared[i] + " " + resolved[i]
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("warnings = %q, want %q", got, tc.want)
+			}
+			if s.SessionTitle() != "T" {
+				t.Errorf("title = %q, want the reply's T read beside the switches", s.SessionTitle())
 			}
 		})
 	}

@@ -74,6 +74,17 @@ func Details(err error) string {
 // specific text it carries (`error.data`, else `error.message`), sanitized single-line
 // and capped on a rune boundary at maxTextBytes.
 func Text(err error) string {
+	return sanitize(rawText(err), maxTextBytes)
+}
+
+// TextWithout is Text with every occurrence of each secret the request carried redacted, for a method whose refusal
+// could echo its input.
+func TextWithout(err error, secrets ...string) string {
+	text, _ := textsafe.RedactSingleLineCapped(rawText(err), maxTextBytes, "...", secrets...)
+	return text
+}
+
+func rawText(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -86,7 +97,7 @@ func Text(err error) string {
 			}
 		}
 	}
-	return sanitize(text, maxTextBytes)
+	return text
 }
 
 // Mapped is KAS's typed-error envelope, `error.data` = {errorType,

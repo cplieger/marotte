@@ -12,12 +12,16 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
 )
 
 const gatewayKeyCallTimeout = 30 * time.Second
+
+// gatewayKeyRefusalMax bounds kiro-cli's validation sentence on the 400, as rpcerr bounds its other text.
+const gatewayKeyRefusalMax = 2048
 
 // gatewayKeyReq carries the URL the client painted, so a key is never stored for a gateway the user did not see.
 type gatewayKeyReq struct {
@@ -55,25 +59,28 @@ func (st *Settings) handleGatewayKey(w http.ResponseWriter, r *http.Request) {
 	cctx, cancel := context.WithTimeout(r.Context(), gatewayKeyCallTimeout)
 	defer cancel()
 	if _, err := h.Call(cctx, method, params); err != nil {
-		writeGatewayKeyErr(w, method, err)
+		writeGatewayKeyErr(w, method, err, body.Key)
 		return
 	}
 	st.publishGovernance(st.lifecycle.shutdownCtx, st.governance.setGatewayKey(body.URL, method == methodKiroGatewaySetKey))
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func writeGatewayKeyErr(w http.ResponseWriter, method string, err error) {
+// writeGatewayKeyErr answers kiro-cli's refusal of a request that carried key ("" for a removal) with key redacted.
+func writeGatewayKeyErr(w http.ResponseWriter, method string, err error, key string) {
+	text := rpcerr.TextWithout(err, key)
 	rpc, ok := errors.AsType[*marotte.RPCError](err)
 	if ok && !marotte.ReplyUnread(err) {
 		switch m, _ := rpcerr.MappedOf(err); {
 		case rpc.Code == rpcInvalidParams:
-			httpreply.BadRequest(w, sentenceCase(strings.TrimPrefix(rpc.Message, "Invalid params: "))+".")
+			msg, _ := textsafe.RedactSingleLineCapped(strings.TrimPrefix(rpc.Message, "Invalid params: "), gatewayKeyRefusalMax, "...", key)
+			httpreply.BadRequest(w, sentenceCase(msg)+".")
 			return
 		case m.ErrorType == "GatewayKeyFileUnreadableError" || m.ErrorType == "GatewayKeyFileUnwritableError":
-			httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(rpcerr.Text(err)))
+			httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(text))
 			return
 		}
 	}
-	slog.Warn("governance: kiro-cli refused or did not answer a gateway key request", "method", method, "error", err)
+	slog.Warn("governance: kiro-cli refused or did not answer a gateway key request", "method", method, "error", text)
 	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli did not change the gateway key"))
 }

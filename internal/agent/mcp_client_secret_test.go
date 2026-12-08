@@ -166,3 +166,32 @@ func TestClientSecret_RepointedServerAnswers409(t *testing.T) {
 		})
 	}
 }
+
+// A refusal that echoes the secret, in its message or its details, carries it to no log line, response body or
+// returned reason (the paste import's note).
+func TestClientSecret_ReflectingRefusalNeverCarriesTheSecret(t *testing.T) {
+	logs := captureLogs(t)
+	h, lane := clientSecretHub(t)
+	put := `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"` + testClientSecret + `"}`
+	out := map[string]string{}
+	for name, refusal := range map[string]*marotte.RPCError{
+		"mismatch": {Code: -32602, Message: "secret " + testClientSecret + " is pinned elsewhere",
+			Data: []byte(`{"errorType":"McpAuthorizationServerMismatchError","errorCode":"authorization_server_mismatch"}`)},
+		"details": {Code: -32603, Message: "failed", Data: []byte(`{"details":"clientSecret=` + testClientSecret + `"}`)},
+		"message": {Code: -32603, Message: "refused " + testClientSecret},
+	} {
+		lane.setCallRPCErr(methodKiroMCPSetClientSecret, refusal)
+		out[name+" body"] = sendClientSecret(h, http.MethodPut, put).Body.String()
+		err := h.SetMCPClientSecret(t.Context(), mcp.OAuthClient{URL: "https://mcp.linear.example/mcp", ClientID: "marotte-client"}, testClientSecret)
+		if err == nil {
+			t.Fatalf("%s: SetMCPClientSecret = nil, want the refusal", name)
+		}
+		out[name+" reason"] = err.Error()
+	}
+	out["logs"] = logs.String()
+	for name, got := range out {
+		if strings.Contains(got, testClientSecret) {
+			t.Errorf("%s carry the secret: %s", name, got)
+		}
+	}
+}

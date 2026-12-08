@@ -251,6 +251,37 @@ describe("a model pick", () => {
   });
 });
 
+describe("the model options", () => {
+  beforeEach(() => {
+    document.body.replaceChildren();
+    const pill = document.createElement("button");
+    pill.id = "switch-model-btn";
+    const card = document.createElement("div");
+    card.id = "model-switch-list";
+    document.body.append(pill, card);
+    notice = null;
+    shownSettingsSignal.value = null;
+    initModelSwitcher(() => Promise.resolve());
+    setSession({ id: "c1", model: "model-a", effort: "", effort_levels: fiveTiers() });
+  });
+
+  const option = (id: string): HTMLElement | null =>
+    document.querySelector<HTMLElement>(`#model-switch-list [role="option"][data-model="${id}"]`);
+
+  it("moves the Default mark and its accessible name when a refreshed catalog names another default", () => {
+    cachedModels = [{ ...model("model-a"), is_default: true }, model("model-b")];
+    openCard();
+    expect(option("model-a")?.textContent).toContain("Default");
+    cachedModels = [model("model-a"), { ...model("model-b"), is_default: true }];
+    catalogTick.bump();
+    openCard();
+    expect(option("model-a")?.textContent).not.toContain("Default");
+    expect(option("model-a")?.getAttribute("aria-label")).not.toContain("Kiro default");
+    expect(option("model-b")?.textContent).toContain("Default");
+    expect(option("model-b")?.getAttribute("aria-label")).toContain("Kiro default");
+  });
+});
+
 describe("the effort section", () => {
   beforeEach(() => {
     document.body.replaceChildren();

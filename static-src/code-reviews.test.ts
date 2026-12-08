@@ -40,6 +40,7 @@ vi.mock("./api-client.js", async (importOriginal) => ({
   }),
 }));
 
+import { codeReviewHost } from "./code-review-card.js";
 import { initReviewsTab, refreshReviews } from "./code-reviews.js";
 import { dispatch } from "./bus.js";
 
@@ -151,5 +152,40 @@ describe("the Code reviews list", () => {
       ).not.toBeNull();
     });
     expect(paths).toContain(`/api/code-reviews/${A}`);
+  });
+
+  it("reads every review card on the page again when the switch turns back on", async () => {
+    listReply = { ok: false, status: 409, data: null, error: "off", code: "code_review_off" };
+    await refreshReviews();
+    const card = codeReviewHost(B);
+    document.body.append(card);
+    paths.length = 0;
+    listReply = listOf(A);
+    await refreshReviews();
+    await vi.waitFor(() => {
+      expect(paths).toContain(`/api/code-reviews/${B}`);
+    });
+    card.remove();
+  });
+
+  // No code_review_changed arrives: a missed event, then Refresh or the reconnect's read.
+  it("reads an open review's findings again on every list read", async () => {
+    listReply = listOf(A);
+    void refreshReviews();
+    await vi.waitFor(() => {
+      expect(rows()).toEqual([A]);
+    });
+    // The test before left A open; the list keeps an open row open across reads.
+    if (panel.querySelector(".entry-detail") === null) {
+      panel.querySelector<HTMLButtonElement>(".entry-open")?.click();
+    }
+    await vi.waitFor(() => {
+      expect(panel.querySelector(".entry-detail .code-review-body")).not.toBeNull();
+    });
+    paths.length = 0;
+    await refreshReviews();
+    await vi.waitFor(() => {
+      expect(paths).toContain(`/api/code-reviews/${A}`);
+    });
   });
 });
