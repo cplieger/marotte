@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -23,6 +24,7 @@ func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 	// Before the engine can ask: its sign-in state in memory dies with the previous engine, as KAS's own does.
 	rt.inbound.secrets.BeginGeneration(gen)
 	rt.hookTriggers.newGeneration()
+	rt.seedChildren()
 	rt.lifecycle.goLaneUnlessDraining(func() {
 		lane := laneRef{gen: gen}
 		for n := range h.EngineNotifCh() {
@@ -32,6 +34,44 @@ func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 		}
 		rt.runs.stepReplays.settleConsumed(drainPoint{gen: gen}, true)
 	})
+}
+
+// seedChildren routes every recorded sub-agent session to its chat's lane before the engine sends a frame, since a
+// child can speak before its parent chat attaches and KAS re-sends its job update.
+func (rt *Runtime) seedChildren() {
+	ctx, cancel := rt.lifecycle.derivedContext()
+	defer cancel()
+	owners, err := rt.chatStore.SubagentOwners(ctx)
+	if err != nil {
+		slog.Warn("engine start: some sub-agent sessions could not be read; their frames reach no chat until KAS names them again",
+			"error", err)
+	}
+	rt.router.seedChildren(owners)
+}
+
+// unownedSessionFrame counts a session frame nothing owns and names its session once per run of them.
+func (rt *Runtime) unownedSessionFrame(msg *marotte.RPCResponse) {
+	obs.UnownedSessionFrame()
+	sid := sessionIDOfParams(msg.Params)
+	if rt.unowned.Swap(sid) == sid {
+		return
+	}
+	slog.Warn("engine: dropped a frame for a session no chat, step or sub-agent owns",
+		"method", logsafe.Field(msg.Method), "session_id", logsafe.Field(string(sid)))
+}
+
+type lastUnowned struct {
+	sid marotte.SessionID
+	mu  sync.Mutex
+}
+
+// Swap records sid and returns the session recorded before it.
+func (l *lastUnowned) Swap(sid marotte.SessionID) marotte.SessionID {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	prev := l.sid
+	l.sid = sid
+	return prev
 }
 
 // engineFrame handles one engine-lane frame. Every request is answered exactly once. A row that does I/O or waits
@@ -269,6 +309,8 @@ func (rt *Runtime) engineRequest(h engineHandle, msg *marotte.RPCResponse) {
 			rt.lifecycle.inflight.Go(func() { rt.heldStepRequest(h, wf, msg) })
 			return
 		}
+	} else if _, child := rt.router.childParent(sessionIDOfParams(msg.Params)); !child {
+		obs.UnownedSessionFrame()
 	}
 	rt.answerUnknownSession(h, msg)
 }
@@ -449,8 +491,13 @@ func (rt *Runtime) engineSessionUpdate(ctx context.Context, msg *marotte.RPCResp
 		}
 		return
 	}
-	if wf, ok := rt.router.StepRun(marotte.SessionID(env.SessionID)); ok {
+	sid := marotte.SessionID(env.SessionID)
+	if wf, ok := rt.router.StepRun(sid); ok {
 		rt.handleRunStepFrame(ctx, marotte.RunHostChatID(wf), msg)
+		return
+	}
+	if _, child := rt.router.childParent(sid); !child {
+		rt.unownedSessionFrame(msg)
 	}
 }
 

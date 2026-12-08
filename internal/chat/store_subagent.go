@@ -212,6 +212,39 @@ func (s *Store) childSessions(chatID marotte.ChatID) ([]string, error) {
 	return out, nil
 }
 
+// SubagentOwner is a recorded child session and the session of the chat it belongs to.
+type SubagentOwner struct {
+	Chat   marotte.ChatID
+	Parent marotte.SessionID
+	Child  marotte.SessionID
+}
+
+// SubagentOwners lists every recorded child of every chat that has a session. A chat whose children cannot be read
+// is left out and named in the joined error; the rest are still returned.
+func (s *Store) SubagentOwners(ctx context.Context) ([]SubagentOwner, error) {
+	headers, complete := s.listWithCompleteness(ctx)
+	var errs []error
+	if !complete {
+		errs = append(errs, errChatsUnread)
+	}
+	var out []SubagentOwner
+	for i := range headers {
+		h := &headers[i]
+		if h.ACPSessionID == "" {
+			continue
+		}
+		children, err := s.childSessions(marotte.ChatID(h.ID))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("chat %s: %w", h.ID, err))
+			continue
+		}
+		for _, c := range children {
+			out = append(out, SubagentOwner{Chat: marotte.ChatID(h.ID), Parent: marotte.SessionID(h.ACPSessionID), Child: marotte.SessionID(c)})
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
 // chainWithChildren is c's session chain with its recorded children first, so the current session stays last. An
 // unreadable children directory leaves them out with a warning: once the chat is gone the orphan sweep removes them.
 func (s *Store) chainWithChildren(chatID marotte.ChatID, chain []string) []string {

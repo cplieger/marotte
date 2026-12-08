@@ -67,6 +67,7 @@ var storeNonDestructive = map[string]string{
 	"SetDraft":                  "writes composer state",
 	"Sink":                      "answers a log sink",
 	"SubagentEntries":           "reads a child log",
+	"SubagentOwners":            "reads every child record",
 	"SubagentSink":              "answers a child log sink",
 	"Subagents":                 "reads child records",
 	"SwapTabForStop":            "swaps keep facts",

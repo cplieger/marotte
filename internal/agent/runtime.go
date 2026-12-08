@@ -257,6 +257,8 @@ type Runtime struct {
 	steerQueue steerQueue
 	// teardownHook runs between cleanupChatState's steps, so a test can park a teardown; nil in production.
 	teardownHook atomic.Pointer[func(step string)]
+	// unowned is the session the last unowned-frame warning named.
+	unowned lastUnowned
 
 	push      pushService
 	chatStore chatRecords

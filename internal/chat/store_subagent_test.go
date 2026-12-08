@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +78,30 @@ func TestHeldSessions_RefusesWhenAChatsChildrenCannotBeRead(t *testing.T) {
 
 	if held, err := s.HeldSessions(t.Context()); !errors.Is(err, errChatsUnread) {
 		t.Errorf("HeldSessions = %v, %v; want errChatsUnread", held, err)
+	}
+}
+
+func TestSubagentOwners_NamesEachChildWithItsChatsCurrentSession(t *testing.T) {
+	s, _ := newTestStore(t)
+	seedChat(t, s, "c1", "sess_old", "sess_parent")
+	recordChild(t, s, "c1", "sess_running", marotte.BackgroundJobRunning)
+	recordChild(t, s, "c1", "sess_ended", marotte.BackgroundJobCompleted)
+	seedChat(t, s, "c2", "sess_other")
+	if err := os.WriteFile(filepath.Join(s.dir, "c2", subagentDirName), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	owners, err := s.SubagentOwners(t.Context())
+	if err == nil {
+		t.Error("SubagentOwners over an unreadable children directory returned no error")
+	}
+	slices.SortFunc(owners, func(a, b SubagentOwner) int { return strings.Compare(string(a.Child), string(b.Child)) })
+	want := []SubagentOwner{
+		{Chat: "c1", Parent: "sess_parent", Child: "sess_ended"},
+		{Chat: "c1", Parent: "sess_parent", Child: "sess_running"},
+	}
+	if !slices.Equal(owners, want) {
+		t.Errorf("SubagentOwners = %+v, want %+v", owners, want)
 	}
 }
 
