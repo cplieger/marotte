@@ -156,6 +156,11 @@ describe("latexToMathML: degradation to the raw string", () => {
     { name: "whitespace only", src: "   " },
     { name: "a left with no delimiter", src: "\\left" },
     { name: "a text command with no argument", src: "\\text x" },
+    { name: "a command named like an inherited object property", src: "\\constructor" },
+    {
+      name: "a delimiter named like an inherited object property",
+      src: "\\left\\toString x \\right.",
+    },
   ];
 
   for (const tc of rejected) {

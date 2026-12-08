@@ -493,6 +493,28 @@ describe("native policy rows the writer cannot edit", () => {
   });
 });
 
+describe("native policy scope labels", () => {
+  it("labels a scope it does not know, an inherited name included, by its own name", async () => {
+    mocks.apiGet.mockResolvedValue({
+      ...sampleView,
+      rules: [
+        {
+          capability: "shell",
+          effect: "allow",
+          scope: "constructor",
+          source: "x",
+          editable: false,
+        },
+      ],
+    });
+    initAndLoad();
+    await flush();
+
+    const labels = byId("native-policy-list").querySelectorAll(".native-policy-scope-label");
+    expect([...labels].map((l) => l.textContent)).toEqual(["constructor"]);
+  });
+});
+
 describe("native policy status line", () => {
   it("shows the rules kiro-cli did not load", async () => {
     mocks.apiGet.mockResolvedValue({

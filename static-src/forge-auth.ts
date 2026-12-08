@@ -254,7 +254,7 @@ function buildKindSection(kind: ForgeKind): HTMLElement {
   const badge = el(
     "span",
     { className: `forge-kind-badge forge-kind-${kind}` },
-    iconEl(FORGE_ICONS[kind] ?? ""),
+    iconEl(FORGE_ICONS[kind]),
   );
   const section = buildSectionShell(kind, badge, kindTitle(kind), (s) => {
     showAddPane(s, kind);

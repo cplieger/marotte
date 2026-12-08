@@ -657,7 +657,7 @@ function rowText(doc: KiroDoc, hook: HookState | undefined): string[] {
     reason,
     ...issueText(doc),
     ...standingText(doc),
-    MATCHER_WARNINGS[hook?.matcher_warning ?? ""]?.label ?? "",
+    MATCHER_WARNINGS.get(hook?.matcher_warning ?? "")?.label ?? "",
     gates.explainDelete ? LINK_LABEL : "",
     gitLetter(doc, gates),
   ];
@@ -1233,7 +1233,7 @@ function hookBadges(h: HookState): HTMLElement[] {
     );
     out.push(badge);
   }
-  const warn = MATCHER_WARNINGS[h.matcher_warning ?? ""];
+  const warn = MATCHER_WARNINGS.get(h.matcher_warning ?? "");
   if (warn !== undefined) {
     const badge = el("span", { className: "docs-badge docs-badge-warn" }, warn.label);
     badge.setAttribute("data-tooltip", warn.detail);
@@ -1261,18 +1261,24 @@ function hookReasonText(reason: string): string {
 }
 
 /** A lookup, so an unknown server enum value renders nothing instead of an empty badge. */
-const MATCHER_WARNINGS: Record<string, { label: string; detail: string }> = {
-  missing_tool_matcher: {
-    label: "every tool",
-    detail:
-      "This hook has no matcher, so it runs on EVERY tool call. Add a matcher to scope it to the tools you meant.",
-  },
-  ineffective: {
-    label: "no effect",
-    detail:
-      "This trigger has nothing to match against, so its matcher is ignored and the hook fires every time. Remove the matcher, or pick a trigger whose matcher is tested against a tool name, a file path, a sub-agent's name or the compaction's reason.",
-  },
-};
+const MATCHER_WARNINGS: ReadonlyMap<string, { label: string; detail: string }> = new Map([
+  [
+    "missing_tool_matcher",
+    {
+      label: "every tool",
+      detail:
+        "This hook has no matcher, so it runs on EVERY tool call. Add a matcher to scope it to the tools you meant.",
+    },
+  ],
+  [
+    "ineffective",
+    {
+      label: "no effect",
+      detail:
+        "This trigger has nothing to match against, so its matcher is ignored and the hook fires every time. Remove the matcher, or pick a trigger whose matcher is tested against a tool name, a file path, a sub-agent's name or the compaction's reason.",
+    },
+  ],
+]);
 
 /** Named so the badge and `rowText` spell each literal once. */
 const OVERRIDE_LABEL = "override";

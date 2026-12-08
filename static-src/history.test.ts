@@ -1663,6 +1663,16 @@ describe("history: an overrun reads differently from a cancel", () => {
     expect(openName(row)).toBe("Open feature-pipeline, aborted");
   });
 
+  it("reads an inherited name as no reason: no sentence and no verdict from it", async () => {
+    await render({
+      sessions: [],
+      runs: [{ ...runRow, status: "running", end_reason: "constructor" }],
+    });
+    const row = rowOf("r:wf_1");
+    expect(row.querySelector(".entry-sub")).toBeNull();
+    expect(openName(row)).not.toContain("aborted");
+  });
+
   it("says nothing extra for a user cancel, which is the same status", async () => {
     // The distinguisher is the absence of a reason: a person's abort has no sentence.
     await render({ sessions: [], runs: [runAt("aborted")] });

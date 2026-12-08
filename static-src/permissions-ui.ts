@@ -254,15 +254,23 @@ const NATIVE_SCOPE_ORDER = [
   "agent",
   "session",
 ];
-const NATIVE_SCOPE_LABEL: Record<string, string> = {
-  kiro: "Kiro built-in, read-only",
-  administration: "Administration, read-only",
-  organization: "Organization, read-only",
-  user: "User, global",
-  workspace: "Workspace",
-  agent: "Agent, default mode, read-only",
-  session: "Session, runtime, read-only",
-};
+const NATIVE_SCOPE_LABEL: ReadonlyMap<string, string> = new Map([
+  ["kiro", "Kiro built-in, read-only"],
+  ["administration", "Administration, read-only"],
+  ["organization", "Organization, read-only"],
+  ["user", "User, global"],
+  ["workspace", "Workspace"],
+  ["agent", "Agent, default mode, read-only"],
+  ["session", "Session, runtime, read-only"],
+]);
+
+/** How narrow each effect keeps the agent; a move to a lower rank widens the rule. */
+const EFFECT_RANK: ReadonlyMap<string, number> = new Map([
+  ["deny", 3],
+  ["ask", 2],
+  ["evaluate", 1],
+  ["allow", 0],
+]);
 
 /** A rule's globs in one vocabulary, shared by the table's rows and the explain box so a rule
  *  reads the same in both: a match is prefixed, an exclusion negated. */
@@ -712,7 +720,7 @@ class NativePolicyController {
           return el(
             "div",
             { className: "native-policy-scope-label" },
-            NATIVE_SCOPE_LABEL[e.scope] ?? e.scope,
+            NATIVE_SCOPE_LABEL.get(e.scope) ?? e.scope,
           );
         }
         const row = this.ruleRow(e.rule);
@@ -893,9 +901,8 @@ class NativePolicyController {
     if (next === r.effect) {
       return;
     }
-    const RANK: Record<string, number> = { deny: 3, ask: 2, evaluate: 1, allow: 0 };
     let confirmFlag = false;
-    if ((RANK[next] ?? 0) < (RANK[r.effect] ?? 0)) {
+    if ((EFFECT_RANK.get(next) ?? 0) < (EFFECT_RANK.get(r.effect) ?? 0)) {
       const ok = await confirm({
         title: `Change this "${r.capability}" rule from ${r.effect} to ${next}?`,
         body: "That WIDENS what the agent is allowed to do.",

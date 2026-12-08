@@ -692,12 +692,15 @@ describe("the Hooks tab: joining state onto a scanned row", () => {
     expect(row.querySelector(".docs-badge-warn")?.textContent).toBe("no effect");
   });
 
-  it("renders no warning badge for a value it does not recognise", () => {
-    // A server-side enum: an older client must stay quiet about an unknown value.
-    _setHooksForTest([wsHook({ matcher_warning: "someFutureDefect" })]);
-    const row = _renderRowForTest(wsHookDoc());
-    expect(row.querySelector(".docs-badge-warn")).toBeNull();
-  });
+  it.each(["someFutureDefect", "constructor"])(
+    "renders no warning badge for %s, a value it does not recognise",
+    (warning) => {
+      // A server-side enum: an older client must stay quiet about an unknown value, an inherited name included.
+      _setHooksForTest([wsHook({ matcher_warning: warning })]);
+      const row = _renderRowForTest(wsHookDoc());
+      expect(row.querySelector(".docs-badge-warn")).toBeNull();
+    },
+  );
 
   it("repaints when only the matcher or its warning changed", () => {
     // Path and name do not move when a matcher is edited, so the row signature carries both fields.

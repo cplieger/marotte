@@ -310,6 +310,27 @@ describe("the card's actions", () => {
     expect(host.querySelector(".mcp-form-error")?.textContent).toBe("issuer: must be https");
   });
 
+  it("prints a refused field it has no input for, an inherited name included, and marks nothing", async () => {
+    worker.use(
+      http.put("/api/mcp/identity-provider", () =>
+        HttpResponse.json(
+          {
+            error: "constructor: unknown field",
+            fields: [{ field: "constructor", message: "unknown field" }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const host = await card(null, { known: true });
+    press(host, "Set up");
+    host.querySelector<HTMLFormElement>(".mcp-idp-form")?.requestSubmit();
+    await until(
+      () => host.querySelector(".mcp-form-error")?.textContent === "constructor: unknown field",
+    );
+    expect(host.querySelector("[aria-invalid]")).toBeNull();
+  });
+
   it("holds the build reload while an opened form differs from the record, until Cancel", async () => {
     const host = await card(ACME, {
       known: true,

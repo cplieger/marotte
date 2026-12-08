@@ -114,7 +114,7 @@ const STANDING_TEXT: Readonly<Record<RunStandingKind, (node: string) => string>>
  *  finished run's duration, and the launching chat. */
 function runSub(r: WorkflowRun, endReason: string): string {
   const parts: string[] = [];
-  const reason = END_REASON_TEXT[endReason];
+  const reason = END_REASON_TEXT.get(endReason);
   if (reason !== undefined) {
     parts.push(reason);
   }
@@ -164,12 +164,12 @@ type RunVerdict = "completed" | "failed" | "aborted";
  * Keys are the server's vocabulary (marotte.WorkflowRun.EndReason). Bounds cancel like a person does, so KAS says
  * `aborted` for both; this is where the difference is stated.
  */
-const END_REASON_TEXT: Readonly<Record<string, string>> = {
-  overran: "stopped: its recipe's next scheduled slot came due",
-  stalled: "stopped: it showed no activity for too long",
-  orphaned: "stopped: the server restarted while it was running",
-  unattended: "stopped: it paused with nobody to resume it",
-};
+const END_REASON_TEXT: ReadonlyMap<string, string> = new Map([
+  ["overran", "stopped: its recipe's next scheduled slot came due"],
+  ["stalled", "stopped: it showed no activity for too long"],
+  ["orphaned", "stopped: the server restarted while it was running"],
+  ["unattended", "stopped: it paused with nobody to resume it"],
+]);
 
 /**
  * A live run's liveness is the mark's, and an unknown status is never a green check. A recognised `end_reason`
@@ -177,7 +177,7 @@ const END_REASON_TEXT: Readonly<Record<string, string>> = {
  * decides sentence and verdict.
  */
 function runVerdict(status: ClassifiedRunStatus | undefined, endReason: string): RunVerdict | null {
-  if (END_REASON_TEXT[endReason] !== undefined) {
+  if (END_REASON_TEXT.has(endReason)) {
     return "aborted";
   }
   switch (status) {
@@ -205,7 +205,7 @@ function runMark(
   endReason: string,
   asking: boolean,
 ): TabRunDotStatus | "" {
-  if (END_REASON_TEXT[endReason] !== undefined) {
+  if (END_REASON_TEXT.has(endReason)) {
     return "";
   }
   if (asking) {
