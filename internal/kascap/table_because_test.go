@@ -715,6 +715,11 @@ is left to apply the hidden list, which marotte's Model menu does not. marotte r
 (ServedModelIDs, read by ModelServed): a filtered list would refuse an explicit switch to a hidden
 model and clear a chat's saved pick of one on resume. With the experiment off the select is
 unfiltered either way, so the declaration changes nothing until AWS ramps it.`,
+	"capability.inAppNotifications": `SENT true. kiro-cli 3.9.0 reads _meta.kiro.inAppNotifications === true and
+then pushes _kiro/inAppNotifications/changed, the whole list of the account's Kiro service notices
+(at most four), while its in_app_notifications experiment is on. marotte re-bounds each notice,
+shows it as an app-wide dismissible banner and clears the list when the engine ends. With the
+experiment off, KAS's default, nothing is sent.`,
 	"capability.terminalInput": `WITHHELD. kiro-cli reads _meta.kiro.terminalInput === true to forward a
 background process's stdin writes to the client as _kiro/terminal/write. Nothing in
 kiro-cli 3.8.0 calls the background manager's writeInput, and terminal/create carries
@@ -768,7 +773,7 @@ beside it, and no marotte surface sends or shows one.`,
 (decision: pin only where a marotte setting owns the behaviour).
 The in_app_notifications experiment. On, KAS fetches the account's notifications from the control
 plane and pushes them as _kiro/inAppNotifications/changed, but only to a client whose initialize
-declares clientCapabilities._meta.kiro.inAppNotifications, which marotte does not.`,
+declares clientCapabilities._meta.kiro.inAppNotifications, which marotte does.`,
 	"env.KIRO_FEATURE_KIRO_INFRA_SAFETY_MONITOR_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The Infrastructure-Safety monitor arm. The infraSafetyMonitor settings row
