@@ -9,6 +9,7 @@ import { setHookEnabled } from "./actions/hooks.js";
 import { asObject, decodeArray, optNum, optStr, reqBool, reqStr } from "./wire/validators.gen.js";
 import { onSSE } from "./bus.js";
 import { engineRead } from "./engine-read.js";
+import { shownEngineStatus } from "./engine-status.js";
 import { $, byId, maybeEl, queryAll, queryEl } from "./dom.js";
 import { swapViews } from "./view-swap.js";
 import { SharedScroll } from "./view-scroll.js";
@@ -447,6 +448,10 @@ function initDocsView(): void {
   subscribe(configStanding, () => {
     renderActive();
   });
+  // The running engine's trust, not the stored setting: a stored Untrusted waits for the restart.
+  subscribe(shownEngineStatus, (s) => {
+    byId("docs-untrusted-hint").hidden = s?.untrusted !== true;
+  });
   // Git letters ride the shared status store; subscribing starts it.
   registerCleanup(
     onGitStatusChange(() => {
@@ -632,7 +637,7 @@ interface Section {
 function rowText(doc: KiroDoc, hook: HookState | undefined): string[] {
   const gates = rowGates(doc, hook);
   const tools = doc.tools ?? [];
-  const reason = hook?.disabled_reason ?? "";
+  const reason = hookReasonText(hook?.disabled_reason ?? "");
   return [
     doc.name,
     doc.description ?? "",
@@ -1234,13 +1239,23 @@ function hookBadges(h: HookState): HTMLElement[] {
     badge.setAttribute("data-tooltip", warn.detail);
     out.push(badge);
   }
-  const reason = h.disabled_reason ?? "";
+  const reason = hookReasonText(h.disabled_reason ?? "");
   if (reason !== "") {
     const badge = el("span", { className: "docs-badge docs-badge-disabled" }, DISABLED_LABEL);
     badge.setAttribute("data-tooltip", reason);
     out.push(badge);
   }
   return out;
+}
+
+/** KAS's disabled-reason tokens a reader cannot act on as sent; any other reason is already prose and shows as sent. */
+const HOOK_REASONS: Record<string, string> = {
+  "untrusted-workspace":
+    "Hooks do not run while the agent engine is untrusted (Settings → Workspace trust)",
+};
+
+function hookReasonText(reason: string): string {
+  return HOOK_REASONS[reason] ?? reason;
 }
 
 /** A lookup, so an unknown server enum value renders nothing instead of an empty badge. */
