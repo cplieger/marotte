@@ -1162,6 +1162,11 @@ export interface EffectiveSettings {
    */
   knowledge_index_type: string;
   /**
+   * WorkspaceTrust is the stored engine trust, "trusted" (kiro-cli's default) or "untrusted"; the running engine's
+   * own is EngineStatus.Untrusted.
+   */
+  workspace_trust: string;
+  /**
    * KnowledgeIncludePatterns and KnowledgeExcludePatterns are glob lists matched against a file's path inside the
    * indexed folder; empty is kiro-cli's own (every file of a type it indexes, and no exclusion).
    */
@@ -1214,11 +1219,6 @@ export interface EffectiveSettings {
   terminal_command_timeout_ms: number;
   /** EngineHeapMiB is the agent engine's JavaScript heap limit in MiB; 0 is kiro-cli's default. */
   engine_heap_mib: number;
-  /**
-   * WorkspaceTrust is the stored engine trust, "trusted" (kiro-cli's default) or "untrusted"; the running engine's
-   * own is EngineStatus.Untrusted.
-   */
-  workspace_trust: string;
   /**
    * TriggerMaxLiveRuns and TriggerMaxLaunchesPerHour are the fleet caps on triggered runs, 1 to 100, default 3
    * and 6 (settings.TriggerCaps).

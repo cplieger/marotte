@@ -32,24 +32,7 @@ func writeWorkspace(ctx context.Context, b *strings.Builder, workDir string, unt
 		b.WriteString("The workspace root (`" + workDir + "`) is itself a git repository.\n\n")
 	}
 	if len(repos) > 0 {
-		b.WriteString("### Git repositories\n\n")
-		b.WriteString("Multiple repos coexist under `" + workDir + "`. ")
-		b.WriteString("Use the `cwd` parameter in shell commands to target a specific repo ")
-		b.WriteString("(e.g. `cwd: \"myrepo\"` runs in `" + workDir + "/myrepo/`). ")
-		b.WriteString("File paths like `myrepo/src/main.go` work with the file tools ")
-		b.WriteString("(read_file, read_code, grep_search).\n\n")
-		if untrusted {
-			b.WriteString("- Repositories: ")
-			writeNameList(b, repos, "`ls "+workDir+"`")
-			b.WriteString("\n\n" + untrustedRepoNotice + "\n\n")
-		} else {
-			hasKiro := writeRepoList(b, workDir, repos)
-			b.WriteString("\n")
-			if hasKiro {
-				// kiro-cli auto-loads steering only for its boot cwd, so per-repo steering needs this nudge.
-				writeRepoSteeringInstructions(b, workDir)
-			}
-		}
+		writeRepos(b, workDir, repos, untrusted)
 	}
 	if len(foundFiles) > 0 {
 		b.WriteString("### Notable files\n\n")
@@ -64,6 +47,27 @@ func writeWorkspace(ctx context.Context, b *strings.Builder, workDir string, unt
 	// Only when repos sit UNDER the workspace root (same guard as Directories above).
 	if len(repos) > 0 && !isRoot {
 		writeScratchGuidance(b, workDir)
+	}
+}
+
+func writeRepos(b *strings.Builder, workDir string, repos []string, untrusted bool) {
+	b.WriteString("### Git repositories\n\n")
+	b.WriteString("Multiple repos coexist under `" + workDir + "`. ")
+	b.WriteString("Use the `cwd` parameter in shell commands to target a specific repo ")
+	b.WriteString("(e.g. `cwd: \"myrepo\"` runs in `" + workDir + "/myrepo/`). ")
+	b.WriteString("File paths like `myrepo/src/main.go` work with the file tools ")
+	b.WriteString("(read_file, read_code, grep_search).\n\n")
+	if untrusted {
+		b.WriteString("- Repositories: ")
+		writeNameList(b, repos, "`ls "+workDir+"`")
+		b.WriteString("\n\n" + untrustedRepoNotice + "\n\n")
+		return
+	}
+	hasKiro := writeRepoList(b, workDir, repos)
+	b.WriteString("\n")
+	if hasKiro {
+		// kiro-cli auto-loads steering only for its boot cwd, so per-repo steering needs this nudge.
+		writeRepoSteeringInstructions(b, workDir)
 	}
 }
 

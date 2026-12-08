@@ -182,7 +182,10 @@ type refusedAsk int
 const (
 	askPolicy refusedAsk = iota
 	askAdministrator
+	// askUntrustedEngine is an ask rule's ask (KAS's injected ones included), which no allow rule outranks;
+	// askUntrustedDefault is a default ask, which an allow rule settles.
 	askUntrustedEngine
+	askUntrustedDefault
 	askSafetyCheck
 	askCloudFormation
 )
@@ -194,10 +197,12 @@ func askerOf(msgParams json.RawMessage, delegated, untrusted bool) refusedAsk {
 	case adminConsentAsk(msgParams):
 		// KAS would count any allow_once as the administrator's consent.
 		return askAdministrator
-	case untrusted:
+	case untrusted && explicitAsk(msgParams):
 		// Every ask KAS adds there is an explicit ask rule's, and an approved .kiro steering write loads in every later
 		// session, so the mode keeps every approval with a person.
 		return askUntrustedEngine
+	case untrusted:
+		return askUntrustedDefault
 	case safetyCheckUncleared(msgParams, delegated):
 		// Kiro's safety check did not clear the call; approving it blind defeats the check.
 		return askSafetyCheck
@@ -213,7 +218,7 @@ func (a refusedAsk) refusal() string {
 	switch a {
 	case askAdministrator:
 		return "an administrator rule requires a person to approve"
-	case askUntrustedEngine:
+	case askUntrustedEngine, askUntrustedDefault:
 		return "the agent engine is untrusted, so a person approves every request"
 	case askSafetyCheck:
 		return "Kiro's safety check handed the request to a person"
@@ -226,7 +231,7 @@ func (a refusedAsk) refusal() string {
 // unattendedRefusalReason is the schedule row's reason for a refused ask on label (empty when the ask names
 // nothing).
 // An administrator ask gets no rule remedy: no workspace or user rule outranks an administrator one, and no rule
-// answers a CloudFormation block or an untrusted engine's ask.
+// answers a CloudFormation block or an ask rule's ask.
 func unattendedRefusalReason(label string, asker refusedAsk) string {
 	switch {
 	case asker == askAdministrator && label == "":
@@ -234,9 +239,15 @@ func unattendedRefusalReason(label string, asker refusedAsk) string {
 	case asker == askAdministrator:
 		return "your organization requires a person to approve " + label + ", and nobody was watching"
 	case asker == askUntrustedEngine && label == "":
-		return untrustedEngineLead + "this request needs a person to approve it, and nobody was watching"
+		return untrustedEngineLead + "this request needs a person to approve it, and nobody was watching. Approve it in a chat"
 	case asker == askUntrustedEngine:
-		return untrustedEngineLead + label + " needs a person to approve it, and nobody was watching"
+		return untrustedEngineLead + label + " needs a person to approve it, and nobody was watching. Approve it in a chat"
+	case asker == askUntrustedDefault && label == "":
+		return untrustedEngineLead + "this request needs a person to approve it, and nobody was watching. " +
+			"Approve it in a chat, or add a permission rule to allow it"
+	case asker == askUntrustedDefault:
+		return untrustedEngineLead + label + " needs a person to approve it, and nobody was watching. " +
+			"Approve it in a chat, or add a permission rule to allow it"
 	case asker == askSafetyCheck && label == "":
 		return "Kiro's safety check asked a person to approve a request with nobody watching. Approve it in a chat, or add a permission rule to allow it"
 	case asker == askSafetyCheck:
@@ -461,6 +472,20 @@ func safetyCheckUncleared(params json.RawMessage, delegated bool) bool {
 	}
 	return delegated && k.ToolID != "" &&
 		k.Consent.AskType != consentAskTypeExplicit && k.Consent.Capability != consentCapabilityWorkflow
+}
+
+// explicitAsk reports whether params is an ask rule's ask.
+func explicitAsk(params json.RawMessage) bool {
+	var p struct {
+		Meta struct {
+			Kiro struct {
+				Consent struct {
+					AskType string `json:"askType"`
+				} `json:"consent"`
+			} `json:"kiro"`
+		} `json:"_meta"`
+	}
+	return json.Unmarshal(params, &p) == nil && p.Meta.Kiro.Consent.AskType == consentAskTypeExplicit
 }
 
 // infraSafetyBlockAsk reports whether params is the CloudFormation check's enforce ask.

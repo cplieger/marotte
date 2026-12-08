@@ -294,8 +294,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	})
 	healer := &kasHealer{heal: mcpStore.HealKASConfig, afterHeal: h.SyncPowers, every: kasHealInterval}
 	h.SetPreSessionOpen(func(ctx context.Context) error {
-		if err := renderForTrust(ctx, steer); err != nil {
-			return err
+		if rErr := renderForTrust(ctx, steer); rErr != nil {
+			return rErr
 		}
 		healer.healOnce(ctx, "session_open")
 		return nil

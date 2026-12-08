@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
+	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -24,11 +25,8 @@ func (lt *lifetime) grantedDirs(ctx context.Context) []string {
 // inWorkspaceRoot reports whether the absolute path p sits under workDir or a granted directory, the roots a session
 // sends KAS as its workspace.
 func (lt *lifetime) inWorkspaceRoot(ctx context.Context, p string) bool {
-	if !filepath.IsAbs(p) {
-		return false
-	}
 	for _, root := range append([]string{lt.workDir}, lt.grantedDirs(ctx)...) {
-		if rel, err := filepath.Rel(root, p); err == nil && filepath.IsLocal(rel) {
+		if pathinside.Root(root).Contains(p) {
 			return true
 		}
 	}

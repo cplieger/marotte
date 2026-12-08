@@ -282,6 +282,31 @@ func (o *engineOwner) backoff(ctx context.Context, attempt int) bool {
 	return ctx.Err() == nil
 }
 
+// resolveSpawn resolves generation gen's spec and records the trust it applies; the trust hook's error fails the
+// start.
+func (o *engineOwner) resolveSpawn(ctx context.Context, path string, gen uint64) (engineSpec, error) {
+	o.resolveLock.lock(context.WithoutCancel(ctx))
+	spec := o.hooks.resolve(ctx, path)
+	o.mu.Lock()
+	o.storeResolveLocked(&spec)
+	o.untrusted = spec.opts.Untrusted
+	o.mu.Unlock()
+	o.resolveLock.unlock()
+	if o.hooks.trust != nil {
+		if err := o.hooks.trust(ctx, spec.opts.Untrusted); err != nil {
+			return spec, err
+		}
+	}
+	if spec.source != fromDocument {
+		from := "last readable"
+		if spec.source == fromDefaults {
+			from = "defaults"
+		}
+		slog.Warn("engine starting while config.json cannot be read", "generation", gen, "settings", from)
+	}
+	return spec, nil
+}
+
 // spawn starts one generation. Start's failure is returned with its handle, which the caller reaps.
 func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	path := o.source.CLIPath()
@@ -297,24 +322,9 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	if o.hooks.spawned != nil {
 		o.hooks.spawned()
 	}
-	o.resolveLock.lock(context.WithoutCancel(ctx))
-	spec := o.hooks.resolve(ctx, path)
-	o.mu.Lock()
-	o.storeResolveLocked(&spec)
-	o.untrusted = spec.opts.Untrusted
-	o.mu.Unlock()
-	o.resolveLock.unlock()
-	if o.hooks.trust != nil {
-		if err := o.hooks.trust(ctx, spec.opts.Untrusted); err != nil {
-			return nil, gen, err
-		}
-	}
-	if spec.source != fromDocument {
-		from := "last readable"
-		if spec.source == fromDefaults {
-			from = "defaults"
-		}
-		slog.Warn("engine starting while config.json cannot be read", "generation", gen, "settings", from)
+	spec, err := o.resolveSpawn(ctx, path, gen)
+	if err != nil {
+		return nil, gen, err
 	}
 	opts := o.hooks.options(gen)
 	var h engineHandle

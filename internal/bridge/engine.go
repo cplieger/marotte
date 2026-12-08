@@ -157,8 +157,6 @@ type Engine struct {
 	stateDir  string
 	extraArgs []string
 	authArgs  []string
-	// untrusted is EngineOpts.Untrusted.
-	untrusted bool
 	// extraEnv is appended to the engine's environment so the active install directory leads PATH. Empty leaves the
 	// screened inherited env.
 	extraEnv []string
@@ -205,6 +203,8 @@ type Engine struct {
 	contentCollectionKnown   bool
 	debugLogs                bool
 	highThroughput           bool
+	// untrusted is EngineOpts.Untrusted.
+	untrusted bool
 }
 
 // Option configures an Engine at construction time.

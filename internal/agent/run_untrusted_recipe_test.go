@@ -3,6 +3,8 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -53,6 +55,27 @@ func TestLaunchScheduled_AnUntrustedEngineRefusesARepositoryRecipe(t *testing.T)
 	}
 	if n := wireCount(br, methodKiroWorkflowNew); n != 1 {
 		t.Errorf("workflow/new sent %d times, want one for the user recipe", n)
+	}
+}
+
+// A recipe under a granted additional directory is a repository recipe too: KAS gets that directory as a workspace
+// root.
+func TestLaunchScheduled_AnUntrustedEngineRefusesARecipeUnderAGrantedDirectory(t *testing.T) {
+	t.Parallel()
+	f := newAgentRootsFixture(t)
+	source := filepath.Join(f.extra, "project", ".kiro", "workflows", "ship.workflow.json")
+	h, _, br := newTestHubIn(f.work, WithConfigDir(f.config))
+	launchableRecipe(br, "wf_untrusted")
+	br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(`{"recipes":[{"name":"granted-ship","source":`+
+		strconv.Quote(source)+`}]}`))
+	markEngineUntrusted(h)
+	_, _, err := h.runs.LaunchScheduled(t.Context(), source, launchrule.Row{ID: "sched-1"}, nil,
+		marotte.RunDefaults{}, time.Now().Add(time.Hour))
+	if !errors.Is(err, errUntrustedRepositoryRecipe) {
+		t.Fatalf("LaunchScheduled(recipe under a granted directory) = %v, want errUntrustedRepositoryRecipe", err)
+	}
+	if n := wireCount(br, methodKiroWorkflowNew); n != 0 {
+		t.Errorf("workflow/new sent %d times, want none", n)
 	}
 }
 

@@ -991,7 +991,7 @@ func TestTriggeredPauseEndsUnattended(t *testing.T) {
 	}
 }
 
-// KAS's asks under an untrusted engine, and a user rule's ask, as the floors receive them.
+// KAS's asks under an untrusted engine, a user rule's ask and a default ask, as the floors receive them.
 const (
 	untrustedOptions   = `"options":[{"optionId":"accept","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]`
 	untrustedShellAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"execute_bash","consent":{"askType":"explicit","capability":"shell","resource":"ls","alwaysAllowUnavailableReason":"untrusted_workspace"}}}}`
@@ -999,6 +999,7 @@ const (
 	untrustedPowerAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"kiro_powers","consent":{"askType":"explicit","capability":"power","resource":"github/github/create_pr","alwaysAllowUnavailableReason":"untrusted_workspace"}}}}`
 	untrustedKiroWrite = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write","resource":"/config/home/.kiro/steering/notes.txt","alwaysAllowUnavailableReason":"untrusted_kiro_file"}}}}`
 	userRuleWriteAsk   = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write","resource":"/workspace/a.txt"}}}}`
+	defaultWriteAsk    = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"implicit","capability":"fs_write","resource":"/tmp/out.txt"}}}}`
 	untrustedAdminAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"execute_bash","consent":{"scope":"administration","capability":"shell"}}}}`
 )
 
@@ -1024,6 +1025,7 @@ func TestDecideUnattended_AnUntrustedEngineApprovesNothing(t *testing.T) {
 		{name: "power", params: untrustedPowerAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedEngine},
 		{name: "kiro_file_write", params: untrustedKiroWrite, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedEngine},
 		{name: "user_rule_write", params: userRuleWriteAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedEngine},
+		{name: "default_write", params: defaultWriteAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedDefault},
 		{name: "administrator", params: untrustedAdminAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askAdministrator},
 		{name: "trusted_user_rule_write", params: userRuleWriteAsk, wantVerb: outcomeApproved, wantAsker: askPolicy},
 	} {
@@ -1037,17 +1039,33 @@ func TestDecideUnattended_AnUntrustedEngineApprovesNothing(t *testing.T) {
 	}
 }
 
-// The run floor under an untrusted engine refuses despite auto-approve, and the schedule row names the trust mode
-// with no rule remedy, since no rule outranks KAS's injected asks.
+// The run floor under an untrusted engine refuses despite auto-approve, and the schedule row names the trust mode. It
+// offers a rule remedy only for a default ask: an allow rule settles that ask, while no allow rule outranks an ask
+// rule's ask (KAS's injected ones included).
 func TestAnswerUnattended_AnUntrustedEngineRefusesAndSaysWhy(t *testing.T) {
 	t.Parallel()
+	const lead = "the agent engine is untrusted (Settings → Workspace trust), so "
 	for _, tc := range []struct {
 		name, params, label, wantReason string
 	}{
-		{name: "user_rule_write", params: userRuleWriteAsk, label: "fs_write",
-			wantReason: "the agent engine is untrusted (Settings → Workspace trust), so fs_write needs a person to approve it, and nobody was watching"},
-		{name: "unnamed", params: `{` + untrustedOptions + `}`,
-			wantReason: "the agent engine is untrusted (Settings → Workspace trust), so this request needs a person to approve it, and nobody was watching"},
+		{
+			name: "ask_rule_named", params: userRuleWriteAsk, label: "fs_write",
+			wantReason: lead + "fs_write needs a person to approve it, and nobody was watching. Approve it in a chat",
+		},
+		{
+			name: "ask_rule_unnamed", params: untrustedShellAsk,
+			wantReason: lead + "this request needs a person to approve it, and nobody was watching. Approve it in a chat",
+		},
+		{
+			name: "default_named", params: defaultWriteAsk, label: "fs_write",
+			wantReason: lead + "fs_write needs a person to approve it, and nobody was watching. " +
+				"Approve it in a chat, or add a permission rule to allow it",
+		},
+		{
+			name: "default_unnamed", params: `{` + untrustedOptions + `}`,
+			wantReason: lead + "this request needs a person to approve it, and nobody was watching. " +
+				"Approve it in a chat, or add a permission rule to allow it",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

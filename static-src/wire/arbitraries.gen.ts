@@ -1078,6 +1078,7 @@ const arbModel = fc.letrec<{
       workflow_launch: fc.string(),
       workflow_creator_effort: fc.string(),
       knowledge_index_type: fc.string(),
+      workspace_trust: fc.string(),
       knowledge_include_patterns: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       knowledge_exclude_patterns: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       agent_ignore_files: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
@@ -1092,7 +1093,6 @@ const arbModel = fc.letrec<{
       auto_compact_pct_range: tie("PctRange"),
       terminal_command_timeout_ms: fc.double({ noNaN: true, noDefaultInfinity: true }),
       engine_heap_mib: fc.double({ noNaN: true, noDefaultInfinity: true }),
-      workspace_trust: fc.string(),
       trigger_max_live_runs: fc.double({ noNaN: true, noDefaultInfinity: true }),
       trigger_max_launches_per_hour: fc.double({ noNaN: true, noDefaultInfinity: true }),
       chat_message_delivery_limit: fc.double({ noNaN: true, noDefaultInfinity: true }),
@@ -1127,7 +1127,7 @@ const arbModel = fc.letrec<{
       model_fallback_enabled: fc.boolean(),
       hook_status_shown: fc.boolean(),
     },
-    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "theme", "last_merge_method", "interrupt_mode", "spec_planning", "work_validation", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "knowledge_index_type", "knowledge_include_patterns", "knowledge_exclude_patterns", "agent_ignore_files", "additional_directories", "rejected_keys", "rejected_values", "model_fallbacks", "history_window_choices", "chat_retention_days", "history_window_hours", "auto_compact_pct", "auto_compact_pct_range", "terminal_command_timeout_ms", "engine_heap_mib", "workspace_trust", "trigger_max_live_runs", "trigger_max_launches_per_hour", "chat_message_delivery_limit", "knowledge_max_files", "knowledge_chunking", "settings_epoch", "settings_revision", "auto_compaction_enabled", "knowledge_enabled", "content_collection_enabled", "guard_payload_links", "prune_step_logs", "mcp_wait_for_ready", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "background_jobs", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "supervised_default", "scheduled_auto_approve", "bot_auto_approve", "debug_logs", "high_throughput_optimizations", "model_fallback_enabled", "hook_status_shown"] },
+    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "theme", "last_merge_method", "interrupt_mode", "spec_planning", "work_validation", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "knowledge_index_type", "workspace_trust", "knowledge_include_patterns", "knowledge_exclude_patterns", "agent_ignore_files", "additional_directories", "rejected_keys", "rejected_values", "model_fallbacks", "history_window_choices", "chat_retention_days", "history_window_hours", "auto_compact_pct", "auto_compact_pct_range", "terminal_command_timeout_ms", "engine_heap_mib", "trigger_max_live_runs", "trigger_max_launches_per_hour", "chat_message_delivery_limit", "knowledge_max_files", "knowledge_chunking", "settings_epoch", "settings_revision", "auto_compaction_enabled", "knowledge_enabled", "content_collection_enabled", "guard_payload_links", "prune_step_logs", "mcp_wait_for_ready", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "background_jobs", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "supervised_default", "scheduled_auto_approve", "bot_auto_approve", "debug_logs", "high_throughput_optimizations", "model_fallback_enabled", "hook_status_shown"] },
   ),
   ElicitationEnumOption: fc.record(
     {

@@ -108,16 +108,16 @@ type Generator struct {
 	sshSnapshot   func() SSHSnapshot
 	toolsSnapshot func() (ToolsSnapshot, bool)
 	memoryOn      func() bool
-	untrusted     bool
-	// diskUntrusted says this generator's last write (or byte-identical skip) was an untrusted render.
-	diskUntrusted bool
 	workDir       string
 	configDir     string
 	toolsDir      string
 	serverAddr    string
 	mu            sync.Mutex // guards the snapshot callbacks, untrusted and diskUntrusted
 	// genMu is held from the snapshots to the write, so an older generation never overwrites a newer one.
-	genMu sync.Mutex
+	genMu     sync.Mutex
+	untrusted bool
+	// diskUntrusted says this generator's last write (or byte-identical skip) was an untrusted render.
+	diskUntrusted bool
 }
 
 // Config is what a Generator writes about this install.
