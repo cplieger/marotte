@@ -544,7 +544,8 @@ function importDialog(): void {
     "Preview",
   ) as HTMLButtonElement;
   const close = el("button", { type: "button", className: "btn-small" }, "Close");
-  const report = el("div", { className: "cp-batch-report", tabIndex: -1, hidden: true });
+  // The .hidden class, not the attribute: .btn-small and .cp-batch-report set display, which beats [hidden].
+  const report = el("div", { className: "cp-batch-report hidden", tabIndex: -1 });
   // One request at a time: submit stays disabled while busy.
   let busy = false;
   // The plan of the paste box's current text; submit imports only while one is held.
@@ -552,11 +553,11 @@ function importDialog(): void {
   let previewShown = false;
   // Bumped by every edit and file pick, so a preview answer for older text is dropped.
   let previewGen = 0;
-  const releasePaste = holdFields("memories to import", [paste]);
+  let releasePaste = holdFields("memories to import", [paste]);
   const syncSubmit = (): void => {
     const adds = plan?.added.length ?? 0;
     submit.textContent = plan === null ? "Preview" : `Import ${formatCount(adds)}`;
-    submit.hidden = plan !== null && adds === 0;
+    submit.classList.toggle("hidden", plan !== null && adds === 0);
     submit.disabled = busy || paste.value.trim() === "";
   };
   const dropPreview = (): void => {
@@ -565,7 +566,7 @@ function importDialog(): void {
     if (previewShown) {
       previewShown = false;
       report.replaceChildren();
-      report.hidden = true;
+      report.classList.add("hidden");
     }
     syncSubmit();
   };
@@ -583,9 +584,16 @@ function importDialog(): void {
           toast.error("The import is over kiro-cli's 10 MiB limit.");
           return;
         }
+        // Dropped at once, so Import never sends the old text while the file reads; a read overtaken by an edit
+        // or a later pick is dropped too.
+        dropPreview();
+        const gen = previewGen;
         void file
           .text()
           .then((text) => {
+            if (gen !== previewGen || !ctrl.isOpen) {
+              return;
+            }
             paste.value = text;
             recheckUnsaved();
             dropPreview();
@@ -619,7 +627,9 @@ function importDialog(): void {
       if (res !== null) {
         plan = null;
         previewShown = false;
+        // The imported text is the new baseline, so a second batch pasted into the dialog is held again.
         releasePaste();
+        releasePaste = holdFields("memories to import", [paste]);
         showImportReport(report, res);
       }
       // On null the action reported it, and the plan stays to import again.
@@ -688,7 +698,7 @@ function showImportPlan(report: HTMLElement, res: unknown): ImportPlan | null {
     console.error("memory import: unreadable preview", err);
     const sentence = "The preview could not be read. Nothing was imported.";
     report.replaceChildren(el("p", {}, sentence));
-    report.hidden = false;
+    report.classList.remove("hidden");
     report.focus();
     announce(sentence);
     return null;
@@ -708,7 +718,7 @@ function showImportPlan(report: HTMLElement, res: unknown): ImportPlan | null {
     parts.push(el("ul", {}, ...rows.map((r) => r.li)));
   }
   report.replaceChildren(...parts);
-  report.hidden = false;
+  report.classList.remove("hidden");
   report.focus();
   const refused = p.skipped.length + p.failed.length;
   announce(
@@ -726,7 +736,7 @@ function showImportReport(report: HTMLElement, res: unknown): void {
     const sentence =
       "The import was sent, but its report could not be read. The list shows what landed.";
     report.replaceChildren(el("p", {}, sentence));
-    report.hidden = false;
+    report.classList.remove("hidden");
     report.focus();
     announce(sentence);
     return;
@@ -741,7 +751,7 @@ function showImportReport(report: HTMLElement, res: unknown): void {
     parts.push(el("ul", {}, ...rows.map(({ l, tone }) => lineRow(l, tone))));
   }
   report.replaceChildren(...parts);
-  report.hidden = false;
+  report.classList.remove("hidden");
   report.focus();
   announce(
     rows.length === 0 ? summary : `${summary} ${formatCount(rows.length)} lines were not imported.`,

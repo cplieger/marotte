@@ -79,6 +79,8 @@ import { apiGetTypedOrError } from "./api-client.js";
 import { BUS_ENGINE_READY, dispatch, emitBus } from "./bus.js";
 import { confirmText } from "./__test-helpers__/confirm-text.js";
 import { _resetForTest as _resetModalForTest } from "./legacy-ui/modal.js";
+import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { unsavedOwners } from "./unsaved.js";
 
 function record(id: string, scope: string | null, title: string, updated = 1_700_000_000) {
   return {
@@ -545,8 +547,11 @@ describe("the Cloud sync section", () => {
 describe("Import and Export", () => {
   const sent: { url: string; init: RequestInit | undefined }[] = [];
   let answer: (url: string) => Response | Promise<Response>;
+  // The shipped sheet, so a check of what is shown reads the painted display, which [hidden] cannot override.
+  let style: HTMLStyleElement | null = null;
 
   beforeEach(() => {
+    style = mountAppCSS();
     sent.length = 0;
     vi.mocked(toast.error).mockClear();
     vi.mocked(announce).mockClear();
@@ -562,6 +567,8 @@ describe("Import and Export", () => {
   });
 
   afterEach(() => {
+    style?.remove();
+    style = null;
     for (const d of document.querySelectorAll("dialog")) {
       d.remove();
     }
@@ -628,11 +635,17 @@ describe("Import and Export", () => {
     pasteBox().dispatchEvent(new Event("input"));
   }
 
+  function painted(e: Element | null): boolean {
+    return e !== null && getComputedStyle(e).display !== "none";
+  }
+
   /** The dialog's buttons a person can see, by their text. */
   function shownButtons(): string[] {
-    return [...dialog().querySelectorAll("button")]
-      .filter((b) => !b.hidden)
-      .map((b) => b.textContent);
+    return [...dialog().querySelectorAll("button")].filter(painted).map((b) => b.textContent);
+  }
+
+  function reportShown(): boolean {
+    return painted(dialog().querySelector(".cp-batch-report"));
   }
 
   function reportRows(): (string | null)[][] {
@@ -856,7 +869,7 @@ describe("Import and Export", () => {
     await openImport();
     await preview('{"a":1}');
     const report = dialog().querySelector<HTMLElement>(".cp-batch-report");
-    expect(report?.hidden).toBe(false);
+    expect(reportShown()).toBe(true);
     const summary = "Would add 2, 1 already saved.";
     expect(report?.querySelector("p")?.textContent).toBe(summary);
     expect(reportRows()).toEqual([
@@ -883,12 +896,17 @@ describe("Import and Export", () => {
     expect(shown).toContain("Close");
   });
 
+  it("draws no report until a preview answers", async () => {
+    await openImport();
+    expect(reportShown()).toBe(false);
+  });
+
   it("drops the preview when the paste is edited", async () => {
     answerWith(PLAN);
     await openImport();
     await preview('{"a":1}');
     typePaste('{"a":2}');
-    expect(dialog().querySelector<HTMLElement>(".cp-batch-report")?.hidden).toBe(true);
+    expect(reportShown()).toBe(false);
     expect(shownButtons()).toContain("Preview");
     expect(shownButtons()).not.toContain("Import 2");
   });
@@ -901,8 +919,51 @@ describe("Import and Export", () => {
     maybeButton(dialog(), "Choose file")?.click();
     await settle();
     expect(pasteBox().value).toBe('{"from":"file"}');
-    expect(dialog().querySelector<HTMLElement>(".cp-batch-report")?.hidden).toBe(true);
+    expect(reportShown()).toBe(false);
     expect(shownButtons()).toContain("Preview");
+  });
+
+  it("offers no Import of the old paste while a chosen file is read", async () => {
+    answerWith(PLAN);
+    await openImport();
+    await preview('{"a":1}');
+    let release: () => void = () => undefined;
+    vi.spyOn(Blob.prototype, "text").mockReturnValue(
+      new Promise((r) => {
+        release = () => {
+          r('{"from":"file"}');
+        };
+      }),
+    );
+    pickWith(new File(['{"from":"file"}'], "memories.jsonl"));
+    maybeButton(dialog(), "Choose file")?.click();
+    expect(shownButtons()).not.toContain("Import 2");
+    expect(reportShown()).toBe(false);
+    release();
+    await settle();
+    expect(pasteBox().value).toBe('{"from":"file"}');
+    expect(sent.some((s) => s.url.endsWith("/api/memory/import"))).toBe(false);
+  });
+
+  it("keeps the later file when an earlier one finishes reading last", async () => {
+    await openImport();
+    const releases: ((text: string) => void)[] = [];
+    vi.spyOn(Blob.prototype, "text").mockImplementation(
+      () =>
+        new Promise((r) => {
+          releases.push(r);
+        }),
+    );
+    pickWith(new File(["first"], "first.jsonl"));
+    maybeButton(dialog(), "Choose file")?.click();
+    vi.mocked(HTMLInputElement.prototype.click).mockRestore();
+    pickWith(new File(["second"], "second.jsonl"));
+    maybeButton(dialog(), "Choose file")?.click();
+    releases[1]?.("second");
+    await settle();
+    releases[0]?.("first");
+    await settle();
+    expect(pasteBox().value).toBe("second");
   });
 
   it("drops a preview answer that lands after the paste changed", async () => {
@@ -920,7 +981,7 @@ describe("Import and Export", () => {
     typePaste('{"a":2}');
     release();
     await settle();
-    expect(dialog().querySelector<HTMLElement>(".cp-batch-report")?.hidden).toBe(true);
+    expect(reportShown()).toBe(false);
     expect(shownButtons()).toContain("Preview");
     expect(maybeButton(dialog(), "Preview")?.disabled).toBe(false);
     expect(vi.mocked(announce)).not.toHaveBeenCalled();
@@ -963,6 +1024,17 @@ describe("Import and Export", () => {
     await settle();
     expect(shownButtons()).toContain("Preview");
     expect(shownButtons()).not.toContain("Import 2");
+  });
+
+  it("holds a second batch pasted after an import", async () => {
+    answerWith(PLAN, { added: 2, duplicates: 1, skipped: [], failed: [] });
+    await openImport();
+    await preview('{"a":1}');
+    maybeButton(dialog(), "Import 2")?.click();
+    await settle();
+    expect(unsavedOwners()).not.toContain("memories to import");
+    typePaste('{"b":2}');
+    expect(unsavedOwners()).toContain("memories to import");
   });
 
   /** Answers the next file dialog with `file`, and returns the inputs it opened on. */
@@ -1032,7 +1104,7 @@ describe("Import and Export", () => {
     const sentence =
       "The import was sent, but its report could not be read. The list shows what landed.";
     const report = dialog().querySelector<HTMLElement>(".cp-batch-report");
-    expect(report?.hidden).toBe(false);
+    expect(reportShown()).toBe(true);
     expect(report?.textContent).toBe(sentence);
     expect(document.activeElement).toBe(report);
     expect(vi.mocked(announce)).toHaveBeenCalledWith(sentence);

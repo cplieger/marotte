@@ -79,12 +79,7 @@ func decodeMemoryImportReport(raw json.RawMessage) (memoryImportReport, error) {
 }
 
 func decodeMemoryImportPlan(raw json.RawMessage) (memoryImportPlan, error) {
-	var res struct {
-		Added      []memoryImportPlanItem `json:"added"`
-		Duplicates []memoryImportPlanItem `json:"duplicates"`
-		Skipped    []memoryImportLine     `json:"skipped"`
-		Failed     []memoryImportLine     `json:"failed"`
-	}
+	var res memoryImportPlan
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return memoryImportPlan{}, err
 	}
@@ -160,7 +155,8 @@ func readImportContent(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 // handleMemoryImportPreview serves POST /api/memory/import-preview: the raw body is the JSONL the Import dialog
-// would import, and the answer is a memoryImportPlan. A read, not an engine mutation: KAS applies nothing.
+// would import, and the answer is a memoryImportPlan. Not an engine mutation: KAS adds none of the plan. Its cloud
+// pull first may still update rows, as any sync does, and _kiro/memory/changed refreshes the list then.
 func (st *Settings) handleMemoryImportPreview(w http.ResponseWriter, r *http.Request) {
 	content, ok := readImportContent(w, r)
 	if !ok {
