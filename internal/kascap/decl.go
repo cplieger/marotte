@@ -133,6 +133,8 @@ type SessionSpawn struct {
 	WorkValidation string
 	// WorkflowCreatorEffort rides the workflows object as creatorEffort; empty withholds the member.
 	WorkflowCreatorEffort string
+	// CodeReviewLaunch rides codeReview as launch while CodeReview is on; empty withholds the member.
+	CodeReviewLaunch string
 	// Presets are the KAS policy-preset ids of the active security profile (policyfile.Profile). EMPTY means the
 	// Custom profile, so the key is withheld. KAS persists neither door's ids, so both doors resolve from this field.
 	Presets []string
@@ -162,9 +164,7 @@ type SessionSpawn struct {
 	// DefaultV2 is KAS's vibeToDefaultV2Routing; value-gated, sent {enabled:true} only when on.
 	DefaultV2 bool
 	// CodeReview is KAS's codeReview setting for this session, always sent; EngineSpawn.CodeReview is the same value.
-	// CodeReviewLaunch rides it as launch while CodeReview is on; empty withholds the member.
-	CodeReview       bool
-	CodeReviewLaunch string
+	CodeReview bool
 	// RequireExisting is set by session/load only, which then refuses a session KAS holds no record of instead of
 	// creating it blank.
 	RequireExisting bool
