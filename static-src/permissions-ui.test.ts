@@ -261,9 +261,10 @@ describe("the agent-ignore hint", () => {
 
   // The hint says what the list does for the reader in two sentences, and the one limit a reader
   // acts on: a shell command still reads a listed file, so the list is not a way to hide a secret.
-  it("says the floor is always used", () => {
+  it("says the floor is always used while the engine is trusted", () => {
     expect(hint()).toContain(".kiroignore");
     expect(hint()).toContain("always used");
+    expect(hint()).toContain("while the agent engine is Trusted");
   });
 
   it("names the file tools as what the list reaches", () => {
@@ -327,6 +328,12 @@ describe("the floor under the running engine's trust", () => {
     expect(note()).toBe("not enforced while Untrusted");
     expect(untrustedHint().hidden).toBe(false);
     expect(textOf(untrustedHint())).toContain(".kiroignore included");
+    // The panel's lead hint shows above the untrusted line in both modes, so its "always used"
+    // must be scoped to a trusted engine or the panel says both.
+    const lead = textOf(sectionFor("agent_ignore_files").querySelector(".section-hint"));
+    expect(lead).toContain(
+      "cannot read while the agent engine is Trusted: .kiroignore is always used",
+    );
     engine.value = { untrusted: false };
     expect(note()).toBe("always enforced");
     expect(untrustedHint().hidden).toBe(true);

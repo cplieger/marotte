@@ -1456,7 +1456,7 @@
                   <h2 class="section-title">Agent ignore files</h2>
                   <span class="settings-save-status sr-only" data-save-status="agent_ignore_files" aria-live="polite"></span>
                 </div>
-                <p class="section-hint">Files the agent's file tools cannot read: <code>.kiroignore</code> is always used, and you can add others such as <code>.gitignore</code>. Shell commands can still read them, so this does not hide secrets.</p>
+                <p class="section-hint">Files the agent's file tools cannot read while the agent engine is Trusted: <code>.kiroignore</code> is always used, and you can add others such as <code>.gitignore</code>. Shell commands can still read them, so this does not hide secrets.</p>
                 <p id="agent-ignore-untrusted-hint" class="section-hint" hidden>The agent engine is Untrusted (Workspace trust on the General tab), so none of these files is enforced, <code>.kiroignore</code> included, until you switch back to Trusted.</p>
                 <div id="agent-ignore-floor" class="chip-list"></div>
                 <div id="agent-ignore-chips" class="chip-list"></div>
