@@ -10,7 +10,12 @@ import { GLOBAL_BANNER, showBanner } from "./banner-stack.js";
 import { $, maybeEl } from "./dom.js";
 import { reloadPage } from "./page-reload.js";
 import { bootMode, clearReloadGuard, noteBootAlive, reloadCount } from "./reload-guard.js";
-import { abortReadsForRevert, loadList, requestTurnRange } from "./store-load.js";
+import {
+  abortReadsForRevert,
+  loadList,
+  registerRequiredPageFailure,
+  requestTurnRange,
+} from "./store-load.js";
 import {
   getActive,
   getActiveId,
@@ -58,7 +63,7 @@ import {
   suppressPush,
 } from "./router.js";
 import type { RouteOrigin } from "./router.js";
-import { createSession } from "./chat.js";
+import { createSession, showRequiredPageFailure } from "./chat.js";
 import { initGovernance } from "./governance.js";
 import { initRuntimeHealth } from "./runtime-health.js";
 import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
@@ -393,6 +398,7 @@ export function initPostAuth(): void {
   // The revert's own half of that inversion: the handler drops turns, and the reads
   // already out for one of them are this module's to cancel.
   registerRevertReadAbort(abortReadsForRevert);
+  registerRequiredPageFailure(showRequiredPageFailure);
   // The run log's twin: `run-store.ts` detects the `seq` hole and `run-turn-range.ts`
   // owns the read, so the repair is injected here rather than imported.
   registerRunTurnRepair(requestRunTurnRange);
