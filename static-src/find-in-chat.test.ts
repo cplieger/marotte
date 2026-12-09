@@ -2229,6 +2229,39 @@ describe("server-hit navigation", () => {
     expect(vi.mocked(chatSearch.revealHitTurn)).not.toHaveBeenCalled();
   });
 
+  it("pages in the parent card's turn before it opens the child's page, which is drawn from that turn", async () => {
+    const session = stageChat(["u9"], true);
+    stageHits([
+      serverHit({
+        entry_id: "e-card",
+        excerpt: "child found the retry backoff",
+        kind: "tool",
+        segments: ["content"],
+        subagent: { session: "sess-child", turn_id: "ct1", entry_id: "ce4", kind: "message" },
+      }),
+    ]);
+    const open = vi.mocked(subagentView.openSubagentView);
+    let residentAtOpen = false;
+    open.mockImplementation(() => {
+      residentAtOpen = session.turns.has("u1");
+      return Promise.resolve();
+    });
+    vi.mocked(storeLoad.loadOlderTurns).mockImplementation(() => {
+      prependTurn(session, "u1");
+      session.has_more = false;
+      return Promise.resolve(true);
+    });
+
+    await openAndAdopt("retry");
+    typeAndEnter("retry");
+
+    await vi.waitFor(() => {
+      expect(open).toHaveBeenCalledWith("c1", "sess-child");
+    });
+    expect(residentAtOpen).toBe(true);
+    expect(vi.mocked(storeLoad.loadOlderTurns)).toHaveBeenCalledExactlyOnceWith("c1");
+  });
+
   it("resumes on the child hit it left, among several on the same card", async () => {
     stageChat(["u1"]);
     mountTurnCard(

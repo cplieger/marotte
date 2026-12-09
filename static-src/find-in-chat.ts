@@ -686,9 +686,19 @@ async function navigateToHit(hit: Hit): Promise<void> {
   if (chatID === "" || engine === null) {
     return;
   }
-  // A delegate's hit opens its tab, the only surface rendering its entries.
+  // A delegate's hit opens its tab, the only surface rendering its entries. That page is drawn from the turn holding
+  // the delegate's card, so the turn is loaded first.
   const lane = hitPage(hit);
   if (lane !== "") {
+    if (!(await ensureHitResident(chatID, hit))) {
+      if (isOpen()) {
+        showHitNotice("could not be loaded");
+      }
+      return;
+    }
+    if (!owns(hit)) {
+      return;
+    }
     // Painted before the open: the tab switch tears the overlay down.
     paintHitPosition(takeBoundaryNotice, "opening the delegate's page");
     // Both resume values just before the lazy import; teardown exempts them because it runs in the same turn.

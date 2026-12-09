@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -76,6 +77,7 @@ const maxSubagentPromptBytes = 64 << 10
 func (rt *Runtime) registerSubagentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats/{id}/subagents/{session}", rt.handleSubagentLog)
 	mux.HandleFunc("POST /api/chats/{id}/subagents/{session}/prompt", rt.handleSubagentPrompt)
+	mux.HandleFunc("POST /api/chats/{id}/subagents/{session}/cancel", rt.handleSubagentCancel)
 }
 
 // subagentTarget validates the path's chat and child ids; false once it answered.
@@ -99,6 +101,7 @@ func (rt *Runtime) handleSubagentLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	open := rt.subagents.openEntries(chatID, session)
+	working := rt.subagents.working(chatID, session)
 	entries, err := rt.chatStore.SubagentEntries(r.Context(), chatID, session)
 	switch {
 	case errors.Is(err, chat.ErrChatNotFound), errors.Is(err, chat.ErrTombstoned), errors.Is(err, chat.ErrInTeardown),
@@ -113,7 +116,7 @@ func (rt *Runtime) handleSubagentLog(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSON("The sub-agent's log could not be read."))
 		return
 	}
-	out := marotte.SubagentTranscript{Session: session, Entries: entries, OpenEntries: open}
+	out := marotte.SubagentTranscript{Session: session, Entries: entries, OpenEntries: open, Working: working}
 	if out.Entries == nil {
 		out.Entries = []marotte.Entry{}
 	}
@@ -210,6 +213,51 @@ func (rt *Runtime) writeSubagentPrompt(chatID marotte.ChatID, sb *sharedBridge, 
 	})
 	rt.coord.turns.awaitPosition(ctx, chatID, seq)
 	return err
+}
+
+// handleSubagentCancel stops a working child's turn: its open asks are answered cancelled, then session/cancel names
+// the child on the chat's session. kiro-cli ends a child's job at a redirect while the child runs on, so the job's
+// cancel cannot stop that turn. 202 once written; the turn's end arrives in the child's log. 404 for a child the chat
+// does not record, 409 for one no longer working, 503 with the chat's session closed.
+func (rt *Runtime) handleSubagentCancel(w http.ResponseWriter, r *http.Request) {
+	chatID, session, ok := subagentTarget(w, r)
+	if !ok {
+		return
+	}
+	if !rt.translator.IsSubagent(chatID, session) {
+		httpreply.NotFound(w, subagentNotFound)
+		return
+	}
+	if !rt.subagents.working(chatID, session) {
+		httpreply.Conflict(w, "This sub-agent has finished.")
+		return
+	}
+	sb := rt.coord.bridgeFor(chatID)
+	if sb == nil || !sb.hasSession() {
+		writeSubagentSessionClosed(w)
+		return
+	}
+	ctx := durable.Context(r.Context())
+	for _, ref := range rt.bus.pendingPerms.sessionAskRefs(chatID, session) {
+		if err := rt.bus.cancelAsk(ctx, chatID, ref); err != nil {
+			writeSubagentCancelError(w, chatID, session, err)
+			return
+		}
+	}
+	if err := sb.Notify(ctx, marotte.MethodCancel, map[string]any{marotte.KeySessionID: session}); err != nil {
+		writeSubagentCancelError(w, chatID, session, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func writeSubagentCancelError(w http.ResponseWriter, chatID marotte.ChatID, session string, err error) {
+	if errors.Is(err, marotte.ErrSessionClosed) || errors.Is(err, marotte.ErrBridgeExited) {
+		writeSubagentSessionClosed(w)
+		return
+	}
+	slog.Warn("sub-agent stop failed", "chat_id", chatID, "session_id", logsafe.Field(session), "error", err)
+	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli did not take the stop."))
 }
 
 func writeSubagentSessionClosed(w http.ResponseWriter) {

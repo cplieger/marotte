@@ -6704,6 +6704,7 @@ export const decodeSubagentTranscript: Decoder<SubagentTranscript> = (v) => {
     session: reqStr(o, "session", "$.subagent_transcript"),
     entries: own(o, "entries") === null ? [] : decodeArray(own(o, "entries"), decodeEntry, "$.subagent_transcript.entries"),
     open_entries: own(o, "open_entries") === null ? [] : decodeArray(own(o, "open_entries"), decodeOpenEntry, "$.subagent_transcript.open_entries"),
+    working: reqBool(o, "working", "$.subagent_transcript"),
   };
   return out;
 };

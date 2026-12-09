@@ -127,6 +127,21 @@ func TestSubagentRead_ServesTheChildsLog(t *testing.T) {
 	if got.Session != string(recChild) || !entriesHold(got.Entries, "child words") {
 		t.Errorf("transcript = %+v, want the child's words", got)
 	}
+	if !got.Working {
+		t.Error("the transcript of a child whose job runs does not read working")
+	}
+	before := len(payloadsOfType[marotte.SubagentLogPayload](t, bufferedSince(h, 0), marotte.EventSubagentLog))
+	h.translateACPEvent("c1", origin, subagentJob(t, h.coord.ParentACPSession("c1"), string(recChild), marotte.BackgroundJobCompleted))
+	if after := len(payloadsOfType[marotte.SubagentLogPayload](t, bufferedSince(h, 0), marotte.EventSubagentLog)); after == before {
+		t.Error("the child's job end announced no subagent_log, so a shown page keeps reading it working")
+	}
+	rec = subagentRequest(t, h, http.MethodGet, "/api/chats/c1/subagents/"+string(recChild), "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Working {
+		t.Error("the transcript of a child whose job and turn ended reads working")
+	}
 }
 
 // A child's tool entries are served with their card title, as the chat's are.
@@ -222,7 +237,8 @@ func TestSubagentPrompt_RedirectsAChild(t *testing.T) {
 		}
 	}
 	p := br.paramsFor(marotte.MethodPrompt)
-	if prompts != 1 || p[marotte.KeySessionID] != string(recChild) || !strings.Contains(mustString(t, p["prompt"]), "look at b.go instead") {
+	const words = `[{"text":"look at b.go instead","type":"text"}]`
+	if prompts != 1 || p[marotte.KeySessionID] != string(recChild) || mustString(t, p["prompt"]) != words {
 		t.Errorf("%d prompts, the last %v; want one to %s with the words", prompts, p, recChild)
 	}
 	if p[marotte.KeySessionID] == parent {
@@ -612,5 +628,71 @@ func TestShutdown_SealsAStreamingChildsTurn(t *testing.T) {
 	}
 	if rec.State == marotte.BackgroundJobRunning {
 		t.Error("the child's record still reads running after the shutdown")
+	}
+}
+
+// In the recorded redirect kiro-cli ends the child's job cancelled while the child runs the redirected turn
+// (subagent_session.jsonl), so the child's own Stop cancels its session's turn: its asks are answered cancelled
+// first, as ACP asks of a cancelling client, then session/cancel names the child, never the chat's session.
+func TestSubagentCancel_StopsAChildPastItsJobEnd(t *testing.T) {
+	t.Parallel()
+	h, _, br, parent := childRunning(t)
+	child := string(recChild)
+	br.deliver(subagentJob(t, parent, child, marotte.BackgroundJobCancelled))
+	br.deliver(childInfo(t, child, map[string]any{"kind": "turn_start", "turnStart": true}))
+	childAsk, chatAsk := int64(61), int64(62)
+	askOf := func(id *int64, session, call string) *marotte.RPCResponse {
+		return &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: id, Params: mustJSON(t, map[string]any{
+			"sessionId": session, "toolCall": map[string]any{"toolCallId": call},
+			"options": []map[string]any{{"optionId": "allow", "name": "Allow", "kind": "allow_once"}},
+		})}
+	}
+	br.deliver(askOf(&childAsk, child, "t-child"))
+	br.deliver(askOf(&chatAsk, parent, "t-chat"))
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.bus.pendingPerms.askRefs("c1", command.ScopeChatSession)) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !h.subagents.working("c1", child) {
+		t.Fatal("Setup: the child's redirected turn is not open")
+	}
+	br.forgetCalls()
+
+	rec := subagentRequest(t, h, http.MethodPost, "/api/chats/c1/subagents/"+child+"/cancel", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST cancel = %d %s, want 202", rec.Code, rec.Body)
+	}
+	br.mu.Lock()
+	notifies, params := slices.Clone(br.notifies), slices.Clone(br.notifyParams)
+	br.mu.Unlock()
+	if i := slices.Index(notifies, marotte.MethodCancel); i < 0 || !strings.Contains(params[i], `"sessionId":"`+child+`"`) || len(notifies) != 1 {
+		t.Errorf("notifications = %v %v, want one session/cancel naming the child", notifies, params)
+	}
+	if r, answered := br.responseTo(childAsk); !answered || !isCancelledOutcome(r.result) {
+		t.Errorf("the child's ask = %+v (answered %v), want answered cancelled", r, answered)
+	}
+	if _, answered := br.responseTo(chatAsk); answered {
+		t.Error("the chat's own ask was answered by the child's Stop")
+	}
+
+	other := subagentRequest(t, h, http.MethodPost, "/api/chats/c1/subagents/sess_unknown/cancel", "")
+	if other.Code != http.StatusNotFound {
+		t.Errorf("POST cancel for a child the chat does not record = %d, want 404", other.Code)
+	}
+}
+
+// A redirect kiro-cli has not taken yet keeps its child working between the end of its turn and the redirected one.
+func TestSubagentLogs_APendingRedirectKeepsTheChildWorking(t *testing.T) {
+	t.Parallel()
+	h, _, _, _ := childRunning(t)
+	k := subagentKey{"c1", recChildB}
+	h.subagents.mu.Lock()
+	delete(h.subagents.running, k)
+	h.subagents.mu.Unlock()
+	if _, ok := h.subagents.beginRedirect("c1", recChildB, "next"); !ok {
+		t.Fatal("Setup: the redirect did not begin")
+	}
+	if !h.subagents.working("c1", recChildB) || !slices.Contains(h.subagents.workingChildren("c1"), recChildB) {
+		t.Error("a child with a redirect being sent does not count as working")
 	}
 }

@@ -89,15 +89,22 @@ func (l *subagentLogs) SubagentRecord(ctx context.Context, chatID marotte.ChatID
 	if _, err := l.store.RecordSubagent(ctx, chatID, child); err != nil {
 		return err
 	}
-	if child.State != "" {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		k := subagentKey{chatID, child.Session}
-		if child.State == marotte.BackgroundJobRunning {
-			l.running[k] = true
-		} else {
-			delete(l.running, k)
-		}
+	if child.State == "" {
+		return nil
+	}
+	k := subagentKey{chatID, child.Session}
+	running := child.State == marotte.BackgroundJobRunning
+	l.mu.Lock()
+	changed := l.running[k] != running
+	if running {
+		l.running[k] = true
+	} else {
+		delete(l.running, k)
+	}
+	l.mu.Unlock()
+	// Whether the child works is part of its log's read.
+	if changed {
+		l.moved(ctx, chatID, child.Session)
 	}
 	return nil
 }
@@ -236,32 +243,33 @@ func redirectFailure(err error) string {
 	return "kiro-cli did not take the message: " + err.Error()
 }
 
-// working reports a child that can still act: its job runs, or it has a turn open (a redirect's turn runs past its
-// job's end).
+// working reports a child that can still act: its job runs, it has a turn open (a redirect's turn runs past its
+// job's end), or a redirect is being sent to it.
 func (l *subagentLogs) working(chatID marotte.ChatID, session string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	k := subagentKey{chatID, session}
-	return l.running[k] || l.open[k] != nil
+	return l.workingLocked(subagentKey{chatID, session})
+}
+
+func (l *subagentLogs) workingLocked(k subagentKey) bool {
+	return l.running[k] || l.open[k] != nil || l.redirects[k] != nil
 }
 
 // workingChildren is every child of chatID that can still act, sorted.
 func (l *subagentLogs) workingChildren(chatID marotte.ChatID) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var out []string
-	for k := range l.running {
-		if k.chat == chatID {
-			out = append(out, k.session)
+	seen := make(map[string]bool)
+	for _, keys := range [][]subagentKey{
+		slices.Collect(maps.Keys(l.running)), slices.Collect(maps.Keys(l.open)), slices.Collect(maps.Keys(l.redirects)),
+	} {
+		for _, k := range keys {
+			if k.chat == chatID && l.workingLocked(k) {
+				seen[k.session] = true
+			}
 		}
 	}
-	for k := range l.open {
-		if k.chat == chatID && !l.running[k] {
-			out = append(out, k.session)
-		}
-	}
-	slices.Sort(out)
-	return out
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // openEntries is the in-memory tails of the child's open turn.

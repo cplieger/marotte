@@ -2091,10 +2091,11 @@
         </div>
         <div class="run-bottom-bar bottom-bar">
           <div id="subagent-exec-dock" class="ev-dock-host"></div>
-          <!-- Shown only for a sub-agent kiro-cli runs as its own session, while it works: the words redirect it. -->
+          <!-- Shown only for a sub-agent kiro-cli runs as its own session, while it works: the words redirect it, Stop ends its turn. -->
           <form id="subagent-composer" class="run-composer hidden" method="dialog">
             <div class="prompt-box run-composer-box">
               <textarea id="subagent-composer-input" class="subagent-composer-input" rows="1" aria-label="Redirect the sub-agent" placeholder="Redirect the sub-agent&hellip;" enterkeyhint="send"></textarea>
+              <button type="button" class="btn-small subagent-stop" aria-label="Stop the sub-agent">Stop</button>
               <button type="submit" class="send-btn" data-tooltip="Send" aria-label="Send"></button>
             </div>
           </form>

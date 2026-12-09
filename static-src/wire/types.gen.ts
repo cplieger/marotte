@@ -5658,12 +5658,14 @@ export interface SubagentPromptRequest {
 
 /**
  * SubagentTranscript is GET /api/chats/{id}/subagents/{session}: a sub-agent session's log under the chat, with the
- * in-memory tails of its open turn.
+ * in-memory tails of its open turn. Working is whether the child can still act (its job runs, a turn is open, or a
+ * redirect is being sent), so it takes a redirect or a stop.
  */
 export interface SubagentTranscript {
   session: string;
   entries: Entry[];
   open_entries: OpenEntry[];
+  working: boolean;
 }
 
 /**

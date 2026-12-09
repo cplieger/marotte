@@ -4,7 +4,7 @@
 
 import { signal, type Signal } from "@cplieger/reactive";
 import { join, split } from "@cplieger/keyenc";
-import { apiGetTyped } from "./api-client.js";
+import { apiGetTyped, apiGetTypedOrError } from "./api-client.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import { seg } from "./path-segment.js";
 import { projectTurns, type Turn, type TurnSource } from "./turns.js";
@@ -13,6 +13,7 @@ import { decodeSubagentTranscript } from "./wire/decoders.gen.js";
 
 interface ChildLog {
   readonly source: Signal<TurnSource | undefined>;
+  readonly working: Signal<boolean | undefined>;
   inFlight: boolean;
   again: boolean;
 }
@@ -65,6 +66,7 @@ async function fetchLog(chatID: string, session: string, log: ChildLog): Promise
       // A log the page dropped while the read was out stays dropped.
       if (v !== null && logs.get(join(chatID, session)) === log) {
         log.source.value = childSource(v.entries, v.open_entries);
+        log.working.value = v.working;
       }
     } while (again());
   } finally {
@@ -76,7 +78,12 @@ function logFor(chatID: string, session: string): ChildLog {
   const key = join(chatID, session);
   let log = logs.get(key);
   if (log === undefined) {
-    log = { source: signal<TurnSource | undefined>(undefined), inFlight: false, again: false };
+    log = {
+      source: signal<TurnSource | undefined>(undefined),
+      working: signal<boolean | undefined>(undefined),
+      inFlight: false,
+      again: false,
+    };
     logs.set(key, log);
     void fetchLog(chatID, session, log);
   }
@@ -87,6 +94,24 @@ function logFor(chatID: string, session: string): ChildLog {
 export function childTurns(chatID: string, session: string): readonly Turn[] | undefined {
   const src = logFor(chatID, session).source.value;
   return src === undefined ? undefined : projectTurns(src);
+}
+
+/** Whether the child can still act (the server's account), undefined until the first read lands; tracked. */
+export function childWorking(chatID: string, session: string): boolean | undefined {
+  return logFor(chatID, session).working.value;
+}
+
+/** One read of whether a child no page shows can still act: a child its chat no longer records cannot, and a read
+ *  that got no answer keeps it working. */
+export async function readChildWorking(chatID: string, session: string): Promise<boolean> {
+  const r = await apiGetTypedOrError(
+    `/api/chats/${seg(chatID)}/subagents/${seg(session)}`,
+    decodeSubagentTranscript,
+  );
+  if (r.ok && r.data !== null) {
+    return r.data.working;
+  }
+  return r.status !== 404;
 }
 
 /** Drop a log no page shows; the next show reads it again. */

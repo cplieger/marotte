@@ -56,6 +56,7 @@ const { refreshChatView } = await import("./chat.js");
 const { clearAllEntrySigs } = await import("./store-signals.js");
 const { mountedWindow } = await import("./messages-blocks.js");
 const { recheckUnsaved, unsavedOwners } = await import("./unsaved.js");
+const { dispatch } = await import("./bus.js");
 const mockHasTab = vi.mocked(hasTab);
 
 /** `messages-blocks.ts`'s unexported `renderIDFor`, mirrored: the registry is the only observable
@@ -857,6 +858,7 @@ describe("a long delegate's page", () => {
 describe("a sub-agent session's page", () => {
   const worker = setupWorker();
   const posts: { path: string; text: string }[] = [];
+  const stops: string[] = [];
   /** A failing redirect waits for this before it answers. */
   let releaseFailure: (() => void) | undefined;
 
@@ -881,6 +883,7 @@ describe("a sub-agent session's page", () => {
       },
     ],
     open_entries: [],
+    working: true,
   });
 
   beforeAll(async () => {
@@ -888,13 +891,17 @@ describe("a sub-agent session's page", () => {
     form.id = "subagent-composer";
     const box = document.createElement("textarea");
     box.id = "subagent-composer-input";
-    form.append(box);
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "subagent-stop";
+    form.append(box, stop);
     document.body.append(form);
     await worker.start({ quiet: true });
   });
 
   beforeEach(() => {
     posts.length = 0;
+    stops.length = 0;
     worker.use(
       http.get("/api/chats/:chat/subagents/:session", ({ params }) =>
         HttpResponse.json(
@@ -913,6 +920,10 @@ describe("a sub-agent session's page", () => {
           });
           return HttpResponse.json({ error: "kiro-cli refused it" }, { status: 409 });
         }
+        return new HttpResponse(null, { status: 202 });
+      }),
+      http.post("/api/chats/:chat/subagents/:session/cancel", ({ params }) => {
+        stops.push(`${String(params["chat"])}/${String(params["session"])}`);
         return new HttpResponse(null, { status: 202 });
       }),
     );
@@ -957,9 +968,11 @@ describe("a sub-agent session's page", () => {
     });
   }
 
-  // First in this block: the drafts later cases leave would hold the page on their own.
+  // First in this block, with the retirement case after it: the drafts later cases leave would hold the page on their
+  // own.
   it("drops the unsent words of a child that stops working, so they no longer hold the page", async () => {
     movedChild("c-stop", "t-stop", "sess-stop");
+    let working = true;
     worker.use(
       http.get("/api/chats/:chat/subagents/:session", ({ params }) => {
         const log = childLog(String(params["session"]), "a finished child");
@@ -976,6 +989,7 @@ describe("a sub-agent session's page", () => {
               payload: { outcome: "completed" },
             },
           ],
+          working,
         });
       }),
     );
@@ -997,11 +1011,81 @@ describe("a sub-agent session's page", () => {
       },
       { id: "inv-sess-stop:result" },
     );
+    working = false;
+    dispatch({ type: "subagent_log", chat_id: "c-stop", payload: { session: "sess-stop" } });
     show("c-stop", "sess-stop");
     await vi.waitFor(() => {
       expect(composerShown()).toBe(false);
     });
     expect(unsavedOwners()).not.toContain("a message to a sub-agent");
+  });
+
+  it("stops the child shown, by its own session, while it works past its job's end", async () => {
+    movedChild("c-halt", "t-halt", "sess-halt");
+    push(
+      "c-halt",
+      "t-halt",
+      "tool_result",
+      {
+        status: "failed",
+        agent_subtask_id: "sess-halt",
+        job: { id: "sess-halt", end: { status: "cancelled", duration_ms: 5 } },
+      },
+      { id: "inv-sess-halt:result" },
+    );
+    show("c-halt", "sess-halt");
+    await vi.waitFor(() => {
+      expect(composerShown()).toBe(true);
+    });
+    (document.querySelector("#subagent-composer .subagent-stop") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(stops).toEqual(["c-halt/sess-halt"]);
+    });
+  });
+
+  it("retires a hidden child's draft once the child stops or its chat is deleted", async () => {
+    seedChats({ chat: "c-h1", turn: "t-h1" }, { chat: "c-h2", turn: "t-h2" });
+    moveChild("c-h1", "t-h1", "sess-h1");
+    moveChild("c-h2", "t-h2", "sess-h2");
+    moveChild("c-h2", "t-h2", "sess-h3");
+    setSubagentTabs([
+      subagentRef("c-h1", "sess-h1"),
+      subagentRef("c-h2", "sess-h2"),
+      subagentRef("c-h2", "sess-h3"),
+    ]);
+    showSubagent("c-h1", "sess-h1");
+    await vi.waitFor(() => {
+      expect(composerShown()).toBe(true);
+    });
+    input().value = "words for one that finishes";
+    showSubagent("c-h2", "sess-h2");
+    await vi.waitFor(() => {
+      expect(body().textContent).toContain("child sess-h2 says");
+    });
+    input().value = "words for two whose chat goes";
+    showSubagent("c-h2", "sess-h3");
+    await vi.waitFor(() => {
+      expect(body().textContent).toContain("child sess-h3 says");
+    });
+    recheckUnsaved();
+    expect(unsavedOwners()).toContain("a message to a sub-agent");
+
+    worker.use(
+      http.get("/api/chats/c-h1/subagents/sess-h1", () =>
+        HttpResponse.json({ ...childLog("sess-h1", "done"), working: false }),
+      ),
+    );
+    dispatch({ type: "subagent_log", chat_id: "c-h1", payload: { session: "sess-h1" } });
+    dispatch({ type: "chat_deleted", chat_id: "", payload: { id: "c-h2" } });
+    await vi.waitFor(() => {
+      recheckUnsaved();
+      expect(unsavedOwners()).not.toContain("a message to a sub-agent");
+    });
+    showSubagent("c-h1", "sess-h1");
+    await vi.waitFor(() => {
+      expect(body().textContent).toContain("done");
+    });
+    expect(input().value).toBe("");
   });
 
   it("opens the child named only by the move, reads its own log, and still finds it once the result lands", async () => {

@@ -4081,8 +4081,9 @@ const arbModel = fc.letrec<{
       session: fc.string(),
       entries: fc.array(tie("Entry"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       open_entries: fc.array(tie("OpenEntry"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
+      working: fc.boolean(),
     },
-    { requiredKeys: ["session", "entries", "open_entries"] },
+    { requiredKeys: ["session", "entries", "open_entries", "working"] },
   ),
   SubjectStamp: fc.record(
     {
