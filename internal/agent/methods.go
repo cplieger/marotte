@@ -58,6 +58,10 @@ const (
 	methodKiroCodeIndexCancelBuild = "_kiro/codeIntelligence/cancelBuild" // C→A request: {sessionId, buildId?} → {status: canceled|not-running}
 )
 
+// methodKiroInAppNotificationsChanged needs the inAppNotifications client capability and kiro-cli's
+// in_app_notifications flag.
+const methodKiroInAppNotificationsChanged = "_kiro/inAppNotifications/changed" // A→C notification: {notifications: [{notificationId, severity, content, learnMoreUrl?}]}
+
 // A session's background jobs, live only with kiro-cli's job shell on (settings.universalBackgroundTool).
 const (
 	methodKiroJobUpdate        = "_kiro/job/update"           // A→C notification: {sessionId, id, kind, description, status, startedAt, endedAt?}
@@ -231,4 +235,17 @@ const (
 	methodTermRelease     = "terminal/release"
 	methodTermWaitForExit = "terminal/wait_for_exit"
 	methodTermKill        = "terminal/kill"
+)
+
+// KAS persistent sandbox verbs, connection-level (environments.go). changed is A→C, sent only to a client declaring
+// environmentChanges: {kind: sandbox, availability: available, sandboxes[]} or {..., unavailable, reason, message}.
+const (
+	methodKiroEnvironmentChanged       = "_kiro/environment/changed"
+	methodKiroEnvironmentCreate        = "_kiro/environment/create_sandbox"
+	methodKiroEnvironmentResume        = "_kiro/environment/resume_sandbox"
+	methodKiroEnvironmentStop          = "_kiro/environment/stop_sandbox"
+	methodKiroEnvironmentDelete        = "_kiro/environment/delete_sandbox"
+	methodKiroEnvironmentUpdate        = "_kiro/environment/update_sandbox"
+	methodKiroEnvironmentStartSSH      = "_kiro/environment/start_ssh_session"
+	methodKiroEnvironmentNetworkConfig = "_kiro/environment/get_network_configuration"
 )

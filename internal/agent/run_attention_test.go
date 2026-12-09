@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1570,9 +1572,15 @@ func TestRunAttention_ACloseRacingAReplacedWake(t *testing.T) {
 	queueTextDuring(t, g.h, "m-user", "then run the tests")
 	g.read(t, first, retarget(t, reparkFixture, first))
 	g.deliver()
-	waitUntil(t, "the queued wake", func() bool { return len(marotteEntries(g.h)) == 1 })
-	waiting := marotteEntries(g.h)[0].ID
+	// The wake is on the list before its notify returns: the hook below must not see this wake's receipt.
+	joinInflight(g.h)
+	listed := marotteEntries(g.h)
+	if len(listed) != 1 {
+		t.Fatalf("Setup: c1 lists %d wakes after the first delivery, want its wake", len(listed))
+	}
+	waiting := listed[0].ID
 	var once sync.Once
+	var staged atomic.Bool
 	g.host.mu.Lock()
 	g.host.onNotify = func(rcpt command.NotifyReceipt) {
 		if rcpt.MessageID != waiting {
@@ -1580,6 +1588,7 @@ func TestRunAttention_ACloseRacingAReplacedWake(t *testing.T) {
 		}
 		once.Do(func() {
 			if err := g.h.coord.Unqueue(context.Background(), parkChat, waiting); err != nil {
+				t.Errorf("Setup: unqueue the waiting wake: %v", err)
 				return
 			}
 			a := g.h.runs.attention
@@ -1588,6 +1597,7 @@ func TestRunAttention_ACloseRacingAReplacedWake(t *testing.T) {
 				_, open := a.boxLocked(parkChat).inflight[waiting]
 				a.mu.Unlock()
 				if !open {
+					staged.Store(true)
 					return
 				}
 			}
@@ -1597,6 +1607,9 @@ func TestRunAttention_ACloseRacingAReplacedWake(t *testing.T) {
 	g.read(t, second, retarget(t, reparkFixture, second))
 	g.deliver()
 	joinInflight(g.h)
+	if !staged.Load() {
+		t.Fatalf("Setup: the reader's close never reached the ledger before the replacing notify's receipt")
+	}
 	if e := marotteEntries(g.h); len(e) != 0 {
 		t.Fatalf("Setup: the replaced wake is still on the list: %+v", e)
 	}
@@ -1610,6 +1623,13 @@ func TestRunAttention_ACloseRacingAReplacedWake(t *testing.T) {
 	}
 	if strings.Contains(wakes[0], second) {
 		t.Errorf("the reader discarded the replaced wake that carried %s, yet the next wake names it again: %q", second, wakes[0])
+	}
+	a := g.h.runs.attention
+	a.mu.Lock()
+	left := slices.Collect(maps.Keys(a.boxLocked(parkChat).inflight))
+	a.mu.Unlock()
+	if len(left) != 0 {
+		t.Errorf("wakes still in flight after every wake ended: %v", left)
 	}
 }
 

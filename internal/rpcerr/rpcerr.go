@@ -238,6 +238,7 @@ var knownClasses = map[string]struct{}{
 	"GatewayKeyFileUnreadableError":     {},
 	gatewayError:                        {},
 	"GatewayAttestationError":           {},
+	"GatewayAttestationNoIdentityError": {},
 	"GatewayNoReplyError":               {},
 }
 

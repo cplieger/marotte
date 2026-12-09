@@ -50,6 +50,8 @@ export type InterruptMode = "steer" | "queue";
 
 export type ItemKind = "header" | "message" | "reasoning" | "tool" | "steer" | "plan" | "notice" | "turn_failure" | "turn";
 
+export type KiroNoticeSeverity = "info" | "warning" | "critical";
+
 export type KnowledgeIndexingPhase = "started" | "completed";
 
 export type KnowledgeIndexingStatus = "success" | "failed";
@@ -2061,6 +2063,54 @@ export interface EntryTurnWake {
   max_iterations?: number;
 }
 
+/** EnvironmentCreateRequest is POST /api/environments; KAS validates every field. */
+export interface EnvironmentCreateRequest {
+  idle_timeout_minutes?: number;
+  extra_volume_size_gib?: number;
+  display_name: string;
+}
+
+/**
+ * EnvironmentNetwork is GET /api/environments/{id}/network: the sandbox's egress as KAS reads it. NetworkAccess is
+ * open_internet, common_dependencies or integrations_only, empty when the service named none.
+ */
+export interface EnvironmentNetwork {
+  network_access?: string;
+  vpc?: string;
+  custom_domains: string[];
+}
+
+/** EnvironmentSandbox is one persistent sandbox. Status is KAS's open set (RUNNING, STOPPED, PENDING, ...). */
+export interface EnvironmentSandbox {
+  id: string;
+  display_name: string;
+  status: string;
+  created_at: string;
+  lifecycle_type?: string;
+  idle_timeout_minutes?: number;
+}
+
+/** EnvironmentUpdateRequest is PATCH /api/environments/{id}; an absent field is unchanged. */
+export interface EnvironmentUpdateRequest {
+  display_name?: string;
+  idle_timeout_minutes?: number;
+}
+
+/**
+ * EnvironmentsView is GET /api/environments and the environments_changed payload: the signed-in account's persistent
+ * Kiro sandboxes as KAS last pushed them. Boot names the marotte process and Seq counts its pushes, so a reader keeps
+ * the view with the newer pair. Unavailable carries KAS's reason (loading, signedOut, turnedOff, notPermitted, ...)
+ * and message, and no sandboxes.
+ */
+export interface EnvironmentsView {
+  boot: string;
+  availability: string;
+  reason?: string;
+  message?: string;
+  sandboxes: EnvironmentSandbox[];
+  seq: number;
+}
+
 /** ErrorPayload is the payload for type="error"; Code lets clients react per-class. */
 export interface ErrorPayload {
   code: ErrorCode;
@@ -2713,6 +2763,35 @@ export interface KiroDocsResponse {
 }
 
 /**
+ * KiroNotice is one Kiro service notice (_kiro/inAppNotifications/changed), already bounded and made plain
+ * single-line text by marotte. LearnMoreURL is an https URL, or absent.
+ */
+export interface KiroNotice {
+  id: string;
+  severity: KiroNoticeSeverity;
+  text: string;
+  learn_more_url?: string;
+}
+
+/**
+ * KiroNoticesPayload is the kiro_notices event's payload and GET /api/kiro-notices: the whole current list, which
+ * replaces the one held. Notices is never null; an empty list withdraws every notice.
+ */
+export interface KiroNoticesPayload {
+  notices: KiroNotice[];
+  version: KiroNoticesVersion;
+}
+
+/**
+ * KiroNoticesVersion orders lists that reach a reader by two paths, GET /api/kiro-notices and the kiro_notices
+ * event, as EngineStatusVersion does: newer is the higher (BootMS, Seq), compared in that order.
+ */
+export interface KiroNoticesVersion {
+  boot_ms: number;
+  seq: number;
+}
+
+/**
  * KnowledgeChunking is how KAS cuts an indexed file into passages: Size words each, the last Overlap of them
  * repeated at the start of the next.
  */
@@ -3162,6 +3241,16 @@ export interface NotificationPayload {
   id: string;
   /** ShowIn lists the pages offered the notice, at most one per browser profile; never set on a push. */
   show_in?: string[];
+  /**
+   * RaisedAt is when the server raised the notice, in Unix milliseconds, on both channels and unchanged however
+   * long the notice was held.
+   */
+  raised_at: number;
+  /**
+   * PushedAt is when the server sent the push, in Unix milliseconds; only a push sets it. The worker measures a
+   * late arrival from it, since a notice the ledger held is pushed long after its raise.
+   */
+  pushed_at?: number;
 }
 
 /**

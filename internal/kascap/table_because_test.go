@@ -244,7 +244,7 @@ object without the member records no effort, so unset leaves the planning step
 of a run started from a prose request (wf-workflow-creator) at that agent's own
 effortLevel, and a stated value replaces the record on load.`,
 	"setting-object.sessionTools": `SENT on both session doors as {"messaging": {"enabled": bool},
-"awareness": {"enabled": bool}, "cloud": {"enabled": false}}. messaging is the Messages between chats
+"awareness": {"enabled": bool}, "cloud": {"enabled": false}, "local": {"enabled": false}}. messaging is the Messages between chats
 setting (chat_messaging_enabled, default off, kiro-cli's own
 sessionToolsMessaging default); awareness is Search other chats
 (chat_awareness_enabled, default off, kiro-cli's own sessionToolsAwareness
@@ -274,6 +274,14 @@ can resolve it on at session/new, which KAS persists as cloudSessionsEnabled;
 on load an absent member leaves that in force. marotte therefore states it false
 on every session/new and session/load: the session layer overrides every other
 one, and a stated false clears the persisted field. There is no setting for it.
+
+local is sessionToolsLocal (default off, record field localSessionsEnabled), which
+gives the agent create_session for a new session on the same engine, opened and
+first prompted by KAS itself (localSessionCreation). marotte opens every session
+it hosts, so a session the agent made would have no chat, and its permission asks
+would reach the engine lane, which answers them cancelled. It is the same layered
+setting as cloud, so marotte states it false on both doors for the same reason.
+There is no setting for it.
 `,
 	"setting-object.sendMessage": `SENT on the engine's initialize as {"deliveryLimit": n} when "Messages per
 exchange" (chat_message_delivery_limit) holds a value other than kiro-cli's own
@@ -282,6 +290,11 @@ from the initialize block only (the kiroAgent table, readPeerDeliveryLimit off t
 startup configuration), clamps it into 1..500, and refuses a peer send_message once
 one exchange between two sessions passes it, until either side's user sends a new
 prompt. Initialize-only, so a change applies when the engine restarts.`,
+	"setting-object.localSessions": `Withheld. KAS reads settings.localSessions {maxChildren, maxDepth} from the
+initialize block (the localSessionsMaxChildren and localSessionsMaxDepth registry
+rows) as the limits on sessions the agent creates with the local create_session.
+The sessionTools row states local false on every session door, so no session
+marotte opens can create one and the limits bound nothing.`,
 	"setting.backgroundExecution": `SENT {"enabled": true} on both session doors, so every session marotte
 creates (chat, run host, observer) and every workflow step (KAS copies the
 parent's resolved value into run state) uses KAS's control_process class: a start
@@ -694,6 +707,10 @@ mimeTypes array holds "text/html;profile=mcp-app". A declaring client gets _meta
 resource, live and on replay (withoutMcpApp strips it for any other client), and fetches the app's
 HTML with _kiro/mcp/getResource. marotte has no MCP app host (a sandboxed frame and its bridge), so
 the field would arrive on a card that drops it. Sending it needs that host first.`,
+	"capability.environmentChanges": `SENT true. kiro-cli sends _kiro/environment/changed only to a connection
+whose initialize declared _meta.kiro.environmentChanges === true, and its first such connection starts
+the watcher that polls the signed-in account's persistent sandboxes. The frame carries the whole list, or
+unavailable with a reason, and marotte's Remote environments section (internal/agent/environments.go) shows it.`,
 	"capability.subagentSessions": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.subagentSessions === true and, for a
 declaring client with background jobs on, opens each top-level invoke_sub_agent run (no spec task,
 not spec generation) as its own session: role subagent, its own lease and frames, listed by
@@ -718,6 +735,11 @@ is left to apply the hidden list, which marotte's Model menu does from the getSt
 (ServedModelIDs, read by ModelServed): a filtered list would refuse an explicit switch to a hidden
 model and clear a chat's saved pick of one on resume. With the experiment off the select is
 unfiltered either way, so the declaration changes nothing until AWS ramps it.`,
+	"capability.inAppNotifications": `SENT true. kiro-cli 3.9.0 reads _meta.kiro.inAppNotifications === true and
+then pushes _kiro/inAppNotifications/changed, the whole list of the account's Kiro service notices
+(at most four), while its in_app_notifications experiment is on. marotte re-bounds each notice,
+shows it as an app-wide dismissible banner and clears the list when the engine ends. With the
+experiment off, KAS's default, nothing is sent.`,
 	"capability.terminalInput": `WITHHELD. kiro-cli reads _meta.kiro.terminalInput === true to forward a
 background process's stdin writes to the client as _kiro/terminal/write. Nothing in
 kiro-cli 3.8.0 calls the background manager's writeInput, and terminal/create carries
@@ -762,16 +784,11 @@ row already pins it, and a session setting outranks this arm.`,
 	"env.KIRO_FEATURE_CGS_DELEGATION_V2_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 Subagent delegation v2; no marotte surface depends on which version runs.`,
-	"env.KIRO_FEATURE_GATEWAY_ATTESTATION_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
-(decision: pin only where a marotte setting owns the behaviour).
-The gateway_attestation_enabled experiment (default off). kiro-cli 3.8.0 maps it to this
-variable and reads it nowhere else; the backend request schema gains attestationSecrets
-beside it, and no marotte surface sends or shows one.`,
 	"env.KIRO_FEATURE_IN_APP_NOTIFICATIONS_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The in_app_notifications experiment. On, KAS fetches the account's notifications from the control
 plane and pushes them as _kiro/inAppNotifications/changed, but only to a client whose initialize
-declares clientCapabilities._meta.kiro.inAppNotifications, which marotte does not.`,
+declares clientCapabilities._meta.kiro.inAppNotifications, which marotte does.`,
 	"env.KIRO_FEATURE_KIRO_INFRA_SAFETY_MONITOR_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The Infrastructure-Safety monitor arm. The infraSafetyMonitor settings row

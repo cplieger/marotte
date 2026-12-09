@@ -1,7 +1,9 @@
-// The worker's push handler over a fake worker scope: a push landing while a window is focused goes
-// to that window alone, carrying the notice id the page reports against.
+// The worker's push handler over a fake worker scope and a fake tray. A fresh push pops under its
+// subject's tag, or goes to the focused window alone; a late one (sent over two minutes ago, by its
+// pushed_at, as a closed browser drains the pushes its push service stored) folds into one silent
+// summary. Every push shows a notification, the userVisibleOnly contract.
 
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 
 interface FakeClient {
   readonly url: string;
@@ -24,31 +26,81 @@ function client(url: string, focused: boolean): FakeClient {
   return c;
 }
 
-const handlers = new Map<string, (event: unknown) => void>();
-let windows: FakeClient[] = [];
+interface TrayEntry {
+  readonly title: string;
+  readonly tag: string;
+  readonly body: string;
+  readonly silent: boolean;
+  readonly data: unknown;
+  close: () => void;
+}
+
+/** The OS tray: one entry per tag, a same-tag show replacing it, `data` stored as a copy the way
+ *  the browser serializes it. It outlives a worker restart, as the real one does. */
+const tray = new Map<string, TrayEntry>();
 const showNotification = vi.fn(
-  async (_title: string, _options?: unknown): Promise<void> => undefined,
+  async (title: string, options: NotificationOptions = {}): Promise<void> => {
+    const tag = options.tag ?? "";
+    tray.set(tag, {
+      title,
+      tag,
+      body: options.body ?? "",
+      silent: options.silent === true,
+      data: structuredClone(options.data) as unknown,
+      close: () => {
+        tray.delete(tag);
+      },
+    });
+  },
 );
 
-beforeAll(async () => {
-  vi.stubGlobal("self", {
-    addEventListener: (type: string, fn: (event: unknown) => void) => {
-      handlers.set(type, fn);
-    },
-    clients: {
-      matchAll: async () => windows,
-      openWindow: async () => null,
-      claim: async () => undefined,
-    },
-    registration: { showNotification, pushManager: {} },
-  });
-  await import("./sw.js");
+const handlers = new Map<string, (event: unknown) => void>();
+let windows: FakeClient[] = [];
+const openWindow = vi.fn(async (_url: string): Promise<null> => null);
+
+const scope = {
+  addEventListener: (type: string, fn: (event: unknown) => void) => {
+    handlers.set(type, fn);
+  },
+  clients: {
+    matchAll: async () => windows,
+    openWindow,
+    claim: async () => undefined,
+  },
+  registration: {
+    showNotification,
+    getNotifications: async (filter?: GetNotificationOptions): Promise<TrayEntry[]> =>
+      [...tray.values()].filter((n) => filter?.tag === undefined || n.tag === filter.tag),
+    pushManager: {},
+  },
+};
+
+let boots = 0;
+/** Load the worker again: a browser stops an idle worker and starts it for the next event, so
+ *  nothing but the tray carries over. */
+async function startWorker(): Promise<void> {
+  boots++;
+  vi.stubGlobal("self", scope);
+  await import(/* @vite-ignore */ `./sw.ts?boot=${String(boots)}`);
+}
+
+beforeAll(startWorker);
+
+const NOW = 1_800_000_000_000;
+const MINUTE = 60_000;
+
+beforeEach(() => {
+  tray.clear();
+  windows = [];
+  showNotification.mockClear();
+  openWindow.mockClear();
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
 });
 
-async function push(data: Record<string, unknown>): Promise<void> {
+async function dispatch(type: string, event: Record<string, unknown>): Promise<void> {
   const waits: Promise<unknown>[] = [];
-  handlers.get("push")?.({
-    data: { json: () => data, text: () => JSON.stringify(data) },
+  handlers.get(type)?.({
+    ...event,
     waitUntil: (p: Promise<unknown>) => {
       waits.push(p);
     },
@@ -56,18 +108,29 @@ async function push(data: Record<string, unknown>): Promise<void> {
   await Promise.all(waits);
 }
 
-describe("a push while a window is focused", () => {
-  it("posts the arrival, with its id, to the focused window only", async () => {
+async function push(data: Record<string, unknown>): Promise<void> {
+  await dispatch("push", { data: { json: () => data, text: () => JSON.stringify(data) } });
+}
+
+function notice(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: "n-1",
+    kind: "agent_finished",
+    chat_id: "c1",
+    title: "Fix login",
+    body: "Response complete",
+    raised_at: NOW,
+    pushed_at: NOW,
+    ...over,
+  };
+}
+
+describe("a fresh push while a window is focused", () => {
+  it("posts the arrival, with its id and raise time, to the focused window only", async () => {
     const focused = client("https://m.example/chat/c1", true);
     const other = client("https://m.example/chat/c2", false);
     windows = [other, focused];
-    await push({
-      id: "n-1",
-      kind: "agent_finished",
-      chat_id: "c1",
-      title: "Fix login",
-      body: "Response complete",
-    });
+    await push(notice({ raised_at: NOW - MINUTE }));
     expect(other.posted).toEqual([]);
     expect(focused.posted).toEqual([
       {
@@ -79,20 +142,174 @@ describe("a push while a window is focused", () => {
         kind: "agent_finished",
         title: "Fix login",
         body: "Response complete",
+        late: false,
       },
     ]);
-    expect(showNotification).not.toHaveBeenCalled();
+  });
+
+  it("still shows a notification, silent and closed at once, so the page's own is the only pop", async () => {
+    windows = [client("https://m.example/chat/c1", true)];
+    await push(notice());
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(showNotification.mock.calls[0]?.[1]).toMatchObject({ silent: true });
+    expect(showNotification.mock.calls[0]?.[1]?.tag).not.toBe("marotte:c1");
+    expect([...tray.keys()]).toEqual([]);
   });
 });
 
-describe("a push with no window focused", () => {
-  it("shows the PNG app icon and the alpha-only badge, both files logo.test.ts pins", async () => {
+describe("a fresh push with no window focused", () => {
+  it("pops under its subject's tag with the PNG app icon and the alpha-only badge logo.test.ts pins", async () => {
     windows = [client("https://m.example/chat/c2", false)];
-    showNotification.mockClear();
-    await push({ id: "n-2", kind: "agent_finished", chat_id: "c1", title: "Fix login", body: "" });
+    await push(notice({ raised_at: NOW - 2 * MINUTE, pushed_at: NOW - 2 * MINUTE }));
     expect(showNotification).toHaveBeenCalledWith(
       "Fix login",
-      expect.objectContaining({ icon: "/icon-192.png", badge: "/badge-96.png" }),
+      expect.objectContaining({
+        icon: "/icon-192.png",
+        badge: "/badge-96.png",
+        tag: "marotte:c1",
+        renotify: true,
+      }),
     );
+    expect(tray.get("marotte:c1")?.silent).toBe(false);
+  });
+
+  it("counts a push sent ahead of this device's clock as fresh", async () => {
+    await push(notice({ raised_at: NOW + 10 * MINUTE, pushed_at: NOW + 10 * MINUTE }));
+    expect([...tray.keys()]).toEqual(["marotte:c1"]);
+  });
+
+  it("pops a push raised long ago that the server sent just now, as it sends a notice it held", async () => {
+    await push(notice({ raised_at: NOW - 30 * MINUTE, pushed_at: NOW - 1000 }));
+    expect([...tray.keys()]).toEqual(["marotte:c1"]);
+    expect(tray.get("marotte:c1")?.silent).toBe(false);
+  });
+
+  it("counts a push with no send time as late", async () => {
+    const { pushed_at: _, ...bare } = notice();
+    await push(bare);
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+  });
+});
+
+describe("a late push with no window focused", () => {
+  it("closes its subject's banner and shows one silent summary instead", async () => {
+    await push(notice());
+    expect([...tray.keys()]).toEqual(["marotte:c1"]);
+    await push(
+      notice({ id: "n-2", raised_at: NOW - 2 * MINUTE - 1, pushed_at: NOW - 2 * MINUTE - 1 }),
+    );
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+    expect(tray.get("marotte:away")).toMatchObject({
+      silent: true,
+      body: "1 update while you were away · Fix login",
+    });
+  });
+
+  it("counts every late push in the one summary and names the newest", async () => {
+    await push(
+      notice({
+        chat_id: "c1",
+        title: "Fix login",
+        raised_at: NOW - 60 * MINUTE,
+        pushed_at: NOW - 60 * MINUTE,
+      }),
+    );
+    await push(
+      notice({
+        chat_id: "c2",
+        title: "Ship docs",
+        raised_at: NOW - 30 * MINUTE,
+        pushed_at: NOW - 30 * MINUTE,
+      }),
+    );
+    await push(
+      notice({
+        chat_id: "",
+        subject: "run:wf_1",
+        title: "Nightly run",
+        raised_at: NOW - 5 * MINUTE,
+        pushed_at: NOW - 5 * MINUTE,
+      }),
+    );
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+    expect(tray.get("marotte:away")?.body).toBe("3 updates while you were away · Nightly run");
+    expect(showNotification).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps counting when the drain lands as concurrent events", async () => {
+    await Promise.all([
+      push(notice({ chat_id: "c1", raised_at: NOW - 9 * MINUTE, pushed_at: NOW - 9 * MINUTE })),
+      push(notice({ chat_id: "c2", raised_at: NOW - 8 * MINUTE, pushed_at: NOW - 8 * MINUTE })),
+      push(notice({ chat_id: "c3", raised_at: NOW - 7 * MINUTE, pushed_at: NOW - 7 * MINUTE })),
+    ]);
+    expect(tray.get("marotte:away")?.body).toMatch(/^3 updates while you were away/);
+  });
+
+  it("keeps the count across a worker restart, read back from the summary itself", async () => {
+    await push(notice({ chat_id: "c1", raised_at: NOW - 9 * MINUTE, pushed_at: NOW - 9 * MINUTE }));
+    await push(notice({ chat_id: "c2", raised_at: NOW - 8 * MINUTE, pushed_at: NOW - 8 * MINUTE }));
+    await startWorker();
+    await push(
+      notice({
+        chat_id: "c3",
+        title: "Last one",
+        raised_at: NOW - 7 * MINUTE,
+        pushed_at: NOW - 7 * MINUTE,
+      }),
+    );
+    expect(tray.get("marotte:away")?.body).toBe("3 updates while you were away · Last one");
+  });
+
+  it("starts over once the summary was dismissed", async () => {
+    await push(notice({ raised_at: NOW - 9 * MINUTE, pushed_at: NOW - 9 * MINUTE }));
+    tray.get("marotte:away")?.close();
+    await push(notice({ raised_at: NOW - 8 * MINUTE, pushed_at: NOW - 8 * MINUTE }));
+    expect(tray.get("marotte:away")?.body).toBe("1 update while you were away · Fix login");
+  });
+
+  it("opens the app on a click on the summary", async () => {
+    await push(notice({ raised_at: NOW - 9 * MINUTE, pushed_at: NOW - 9 * MINUTE }));
+    const summary = tray.get("marotte:away");
+    expect(summary).toBeDefined();
+    await dispatch("notificationclick", { notification: summary });
+    expect(openWindow).toHaveBeenCalledWith("/");
+    expect([...tray.keys()]).toEqual([]);
+  });
+});
+
+describe("a late push while a window is focused", () => {
+  it("tells the page it is late, closes the subject's banner and pops nothing", async () => {
+    await push(notice());
+    const focused = client("https://m.example/chat/c2", true);
+    windows = [focused];
+    await push(notice({ id: "n-2", raised_at: NOW - 3 * MINUTE, pushed_at: NOW - 3 * MINUTE }));
+    expect(focused.posted).toMatchObject([{ reason: "arrived", id: "n-2", late: true }]);
+    expect(showNotification).toHaveBeenCalledTimes(2);
+    expect(showNotification.mock.calls[1]?.[1]).toMatchObject({ silent: true });
+    expect([...tray.keys()]).toEqual([]);
+  });
+});
+
+describe("every push shows a notification", () => {
+  const arms: readonly [string, boolean, number | undefined][] = [
+    ["fresh, focused", true, NOW],
+    ["fresh, unfocused", false, NOW],
+    ["late, focused", true, NOW - 10 * MINUTE],
+    ["late, unfocused", false, NOW - 10 * MINUTE],
+    ["ahead of the clock", false, NOW + MINUTE],
+    ["no send time", true, undefined],
+  ];
+  for (const [arm, focused, pushedAt] of arms) {
+    it(`calls showNotification once: ${arm}`, async () => {
+      windows = [client("https://m.example/chat/c1", focused)];
+      await push(notice({ pushed_at: pushedAt }));
+      expect(showNotification).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it("calls showNotification once for a push with no payload, and pops nothing", async () => {
+    await dispatch("push", { data: null });
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect([...tray.keys()]).toEqual([]);
   });
 });

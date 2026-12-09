@@ -8,9 +8,7 @@
 #
 # Read from the pinned kiro-cli by TestCapabilityCensus.
 # Regenerate: go test ./internal/kascap/ -run TestCapabilityCensus -update
-capability environmentChanges
 capability helpDocs
-capability inAppNotifications
 capability specLinks
 capability telemetry
 session filter

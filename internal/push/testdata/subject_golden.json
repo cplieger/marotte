@@ -1,0 +1,80 @@
+[
+  {
+    "chat_id": "c-abc123",
+    "subject": "",
+    "tag": "marotte:c-abc123",
+    "topic": "WkSwqTg8kpiKhrXeduTGbTxqTuN_d8iD"
+  },
+  {
+    "chat_id": "run:wf_1",
+    "subject": "",
+    "tag": "marotte:run:wf_1",
+    "topic": "aGx_96MeEt4o-2i8ORKzPF1qjdWn3vLL"
+  },
+  {
+    "chat_id": "run:",
+    "subject": "",
+    "tag": "marotte",
+    "topic": "2elxhPQRtf_VK7CV0kdXiJ1WqAD3Ne4y"
+  },
+  {
+    "chat_id": "",
+    "subject": "",
+    "tag": "marotte",
+    "topic": "2elxhPQRtf_VK7CV0kdXiJ1WqAD3Ne4y"
+  },
+  {
+    "chat_id": "",
+    "subject": "pr:gh:github.com:a/b#12",
+    "tag": "marotte:pr:gh:github.com:a/b#12",
+    "topic": "TybuaZTrb4MUvtu9G6Z56IrqplsUvSDl"
+  },
+  {
+    "chat_id": "",
+    "subject": "pr:",
+    "tag": "marotte",
+    "topic": "2elxhPQRtf_VK7CV0kdXiJ1WqAD3Ne4y"
+  },
+  {
+    "chat_id": "",
+    "subject": "run:wf_2",
+    "tag": "marotte:run:wf_2",
+    "topic": "KcTiqOkW5UI3O7dOviSheyBWKxF_BoqW"
+  },
+  {
+    "chat_id": "",
+    "subject": "run:",
+    "tag": "marotte",
+    "topic": "2elxhPQRtf_VK7CV0kdXiJ1WqAD3Ne4y"
+  },
+  {
+    "chat_id": "",
+    "subject": "runask:wf_3:n1",
+    "tag": "marotte:runask:wf_3:n1",
+    "topic": "twOO-YAVVpXj0DJQLGg0QiEnxzJPTLKu"
+  },
+  {
+    "chat_id": "",
+    "subject": "runask:",
+    "tag": "marotte:runask:",
+    "topic": "QOpAA3unyMfV_buPzYvt7Us8x2DC1x70"
+  },
+  {
+    "chat_id": "",
+    "subject": "rule:r1",
+    "tag": "marotte:rule:r1",
+    "topic": "RA_zbvaY7Lf-piHwYGaaYNvV_tOuU5U_"
+  },
+  {
+    "chat_id": "",
+    "subject": "rule:",
+    "tag": "marotte",
+    "topic": "2elxhPQRtf_VK7CV0kdXiJ1WqAD3Ne4y"
+  },
+  {
+    "chat_id": "",
+    "subject": "other:x",
+    "tag": "marotte",
+    "topic": "2elxhPQRtf_VK7CV0kdXiJ1WqAD3Ne4y"
+  }
+]

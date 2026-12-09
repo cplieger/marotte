@@ -2,20 +2,17 @@
 // `_kiro/secret/*` requests. KAS runs MCP OAuth but keeps it only in memory, so without this
 // store every engine start re-runs Dynamic Client Registration.
 //
-// KAS keys a server's state `kiro.mcp.<sha256 of the server config>.<kind>` and the
-// organization sign-in's `kiro.mcp.idp.<sha256 of issuer|client id>.session`. The grants
-// durableKey names (a server's client, refused-document record and tokens, the organization
-// session, a confidential client's secret and its issuer) persist; every other key (the PKCE
-// verifier, the discovery state, any kind KAS adds later) is held in memory until
+// The grants durableKey names (a server's client, refused-document record and tokens, the
+// organization session, a confidential client's secret and its issuer) persist; every other key
+// (the PKCE verifier, the discovery state, any kind KAS adds later) is held in memory until
 // BeginGeneration, the lifetime KAS gives it with no client storage, so a spent verifier or a
 // stale authorization server never outlives its engine. Every request names the engine generation
 // it came from, and one from a generation that was replaced or exited reads and writes nothing.
 // The grant lives in <configDir>/mcp-secrets.json, mode 0600, written atomically as one keyed map
 // of base64 values (`file`), so a key can never traverse a path.
 //
-// A server's saved sign-in (its tokens key) is reported at Info when the engine finds, misses,
-// saves or clears it, once per change and again each engine generation. Lines name the key,
-// never a value.
+// A server's saved sign-in (its tokens key) is reported at Info, naming the key and never a value,
+// when the engine finds, misses, saves or clears it, once per change and again each generation.
 package secretstore
 
 import (
@@ -43,12 +40,12 @@ import (
 const (
 	// maxValueBytes caps one credential blob.
 	maxValueBytes = 64 << 10
-	// maxKeyBytes caps a key. KAS's own keys are ~80 bytes.
+	// maxKeyBytes caps a key. KAS's own keys are at most 182 bytes (an owned first-party-document-refused key).
 	maxKeyBytes = 512
-	// maxEntries caps the persisted keys: at most three per server configuration, one per
-	// organization provider and two per confidential client.
+	// maxEntries caps the persisted keys: at most three per server configuration and credential owner
+	// (plus its bare pre-3.10.0 keys), one per organization provider and two per confidential client.
 	maxEntries = 1024
-	// maxSignInEntries caps the memory half: two per server configuration in one engine.
+	// maxSignInEntries caps the memory half: two per server configuration and credential owner in one engine.
 	maxSignInEntries = 512
 	// maxFileBytes bounds the whole file on both read and write.
 	maxFileBytes = 8 << 20
@@ -77,7 +74,10 @@ var ErrEndedGeneration = errors.New("secretstore: the engine generation that ask
 // Kiro's client metadata document (KAS reads it while no client is stored, so losing it costs a sign-in), its token
 // set, the organization provider's session, and a confidential client's secret and the issuer it was entered for.
 // The client-secret forms are KAS 3.8.0 ClientSecretStore's secretKey and issuerKey: a fixed prefix and one hex sha256.
-var durableKey = regexp.MustCompile(`^kiro\.mcp\.(?:[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)|idp\.[0-9a-f]{64}\.session|client-secret(?:-issuer)?\.[0-9a-f]{64})$`)
+// From kiro-cli 3.10.0 KAS wraps a server's keys as kiro.mcp.owner.<sha256 of the owner id>.<key> (ownedSecretStorage);
+// a home-owned server still reads the bare keys on a miss (moving only tokens), so both forms persist.
+var durableKey = regexp.MustCompile(`^(?:kiro\.mcp\.owner\.[0-9a-f]{64}\.)?kiro\.mcp\.[0-9a-f]{64}\.(?:client|first-party-document-refused|tokens)$` +
+	`|^kiro\.mcp\.(?:idp\.[0-9a-f]{64}\.session|client-secret(?:-issuer)?\.[0-9a-f]{64})$`)
 
 // file is the on-disk shape: key → base64(value). A named field so an addition needs no
 // format migration.

@@ -1,11 +1,13 @@
 package push
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -59,9 +61,10 @@ type noticeRecord struct {
 	key       pushDebounceKey
 	chatID    marotte.ChatID
 	page      string
-	// notice is the frame's payload, the whole notice with its id; payload is the push body, fitted to the cap.
+	// notice is the frame's payload, the whole notice with its id; push is the push body, fitted to the cap, which
+	// pushPayload stamps with its send time.
 	notice   marotte.NotificationPayload
-	payload  []byte
+	push     marotte.NotificationPayload
 	position uint64
 	seq      uint64
 	state    recordState
@@ -92,15 +95,13 @@ func (s *Service) Raise(
 	_ context.Context, chatID marotte.ChatID, n *marotte.NotificationPayload, position uint64,
 ) (deliver func(context.Context)) {
 	notice := *n
-	notice.ID, notice.ShowIn = newNoticeID(), nil
+	at := s.now()
+	notice.ID, notice.ShowIn, notice.RaisedAt = newNoticeID(), nil, at.UnixMilli()
 	slog.Debug("push: raise", "kind", string(notice.Kind))
-	payload, ok := pushPayload(&notice)
-	if !ok {
-		return noDelivery
-	}
+	body := pushBody(&notice)
 	kind, ref, hasTab := notice.Tab()
 	proto := noticeRecord{
-		notice: notice, chatID: chatID, payload: payload, tab: tabKey{kind: kind, ref: ref}, hasTab: hasTab,
+		notice: notice, chatID: chatID, push: body, tab: tabKey{kind: kind, ref: ref}, hasTab: hasTab,
 		key: debounceKey(notice.Kind, notice.PushSubject), position: position,
 	}
 	// A read notice leaves no debounce stamp, and Service.mu is never taken under the ledger lock: the marker
@@ -134,7 +135,8 @@ func (s *Service) Raise(
 	if len(now) == 0 {
 		return noDelivery
 	}
-	return func(ctx context.Context) { s.fanOut(ctx, now, payload, notice.Kind) }
+	meta := metaAt(&notice, at.Add(ttlDuration(notice.Kind)))
+	return func(ctx context.Context) { s.fanOut(ctx, now, &body, meta) }
 }
 
 func noDelivery(context.Context) {}
@@ -192,19 +194,26 @@ func newNoticeID() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// pushPayload is n as the service worker receives it, trimmed against the MARSHALED size: the JSON envelope and
-// escaping count toward pushBodyCap, and push() drops an over-cap payload rather than truncating it.
-func pushPayload(n *marotte.NotificationPayload) ([]byte, bool) {
-	fit, truncated := fitToCap(n)
+// pushBody is n as the service worker receives it, trimmed against the MARSHALED size: the JSON envelope and
+// escaping count toward pushBodyCap, and push() drops an over-cap payload rather than truncating it. It is fitted
+// with the raise time as its send stamp, which has as many digits as any later one.
+func pushBody(n *marotte.NotificationPayload) marotte.NotificationPayload {
+	stamped := *n
+	stamped.PushedAt = n.RaisedAt
+	fit, truncated := fitToCap(&stamped)
 	if truncated {
 		slog.Warn("push: payload too large, truncating", "bytes", len(n.Title)+len(n.Body), "cap", pushBodyCap)
 	}
-	payload, err := json.Marshal(fit)
-	if err != nil {
-		slog.Error("push: marshal payload", "error", err)
-		return nil, false
-	}
-	return payload, true
+	return fit
+}
+
+// pushPayload is body's bytes as sent at pushedAt, in Unix milliseconds. Marshaling cannot fail: the payload holds
+// only strings and integers.
+func pushPayload(body *marotte.NotificationPayload, pushedAt int64) []byte {
+	stamped := *body
+	stamped.PushedAt = pushedAt
+	payload, _ := json.Marshal(stamped)
+	return payload
 }
 
 // noticeTags is every tag a notice is decided for: those with a page row and those with a subscription, sorted so
@@ -321,12 +330,12 @@ func (s *Service) armBeatLocked() {
 	}
 }
 
-// pushGroup is one tag's due records of one kind and subject: the profile gets one push, the newest payload.
+// pushGroup is one tag's due records of one kind and subject: the profile gets one push, the newest body.
 type pushGroup struct {
-	sub     marotte.PushSubscription
-	kind    marotte.PushKind
-	payload []byte
-	seq     uint64
+	sub  marotte.PushSubscription
+	meta pushMeta
+	body marotte.NotificationPayload
+	seq  uint64
 }
 
 type groupKey struct {
@@ -365,15 +374,18 @@ func (s *Service) beat() {
 		slices.Sort(pages)
 		s.publish(pass.notices[id].chatID, &pass.notices[id].notice, pages)
 	}
-	for gk, g := range pass.groups {
-		slog.Debug("push: held notice released, profile gone", "kind", string(g.kind), "tag", gk.tag)
-		s.fanOut(s.lifetime, []marotte.PushSubscription{g.sub}, g.payload, g.kind)
+	// Raise order, so of two pushes sharing a Topic the push service keeps the newer.
+	groups := slices.SortedFunc(maps.Values(pass.groups), func(a, b *pushGroup) int { return cmp.Compare(a.seq, b.seq) })
+	for _, g := range groups {
+		slog.Debug("push: held notice released, profile gone", "kind", string(g.meta.kind), "tag", tagOf(g.sub.Endpoint))
+		s.fanOut(s.lifetime, []marotte.PushSubscription{g.sub}, &g.body, g.meta)
 	}
 }
 
 // redecide is one record's beat. Caller holds the ledger lock.
 func (s *Service) redecide(pass *beatPass, k recordKey, rec *noticeRecord, now time.Time) {
-	if now.After(rec.expiresAt) {
+	left := rec.expiresAt.Sub(now)
+	if left <= 0 {
 		delete(s.ledger.records, k)
 		slog.Debug("push: held notice expired unsent", "kind", string(rec.notice.Kind), "tag", k.tag)
 		return
@@ -398,7 +410,7 @@ func (s *Service) redecide(pass *beatPass, k recordKey, rec *noticeRecord, now t
 		delete(s.ledger.records, k)
 		gk := groupKey{tag: k.tag, key: rec.key}
 		if g, ok := pass.groups[gk]; !ok || rec.seq > g.seq {
-			pass.groups[gk] = &pushGroup{sub: sub, payload: rec.payload, kind: rec.notice.Kind, seq: rec.seq}
+			pass.groups[gk] = &pushGroup{sub: sub, body: rec.push, meta: metaAt(&rec.notice, rec.expiresAt), seq: rec.seq}
 		}
 	case placeNone:
 		delete(s.ledger.records, k)

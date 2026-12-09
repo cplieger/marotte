@@ -1,7 +1,6 @@
 package push
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"reflect"
@@ -181,7 +180,7 @@ func TestLedger_ADebouncedAskIsItsOwnRecord(t *testing.T) {
 	if len(held) != 1 {
 		t.Fatalf("held notices = %d, want the second ask's alone", len(held))
 	}
-	if got := heldTitle(t, held[0]); got != "ask 2" {
+	if got := held[0].push.Title; got != "ask 2" {
 		t.Errorf("held title = %q, want the second ask's", got)
 	}
 }
@@ -189,7 +188,7 @@ func TestLedger_ADebouncedAskIsItsOwnRecord(t *testing.T) {
 // The push body IS the notice: the service worker shows the title, body, subject and id the page would, with
 // nothing re-derived on the way.
 func TestRaise_ThePushBodyIsTheNotice(t *testing.T) {
-	s, _, _ := presentOnly(t)
+	s, clock, _ := presentOnly(t)
 
 	want := marotte.NotificationPayload{
 		PushSubject: marotte.ChatSubject("c1"), Kind: marotte.PushKindAgentFinished,
@@ -200,14 +199,11 @@ func TestRaise_ThePushBodyIsTheNotice(t *testing.T) {
 	if len(held) != 1 {
 		t.Fatalf("held notices = %d, want 1", len(held))
 	}
-	var got marotte.NotificationPayload
-	if err := json.Unmarshal(held[0].payload, &got); err != nil {
-		t.Fatalf("held payload is not the notice: %v", err)
-	}
+	got := held[0].push
 	if len(got.ID) != 22 || strings.Trim(got.ID, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
 		t.Errorf("id = %q, want 22 base64url characters", got.ID)
 	}
-	want.ID = got.ID
+	want.ID, want.RaisedAt, want.PushedAt = got.ID, clock.Now().UnixMilli(), clock.Now().UnixMilli()
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("push body = %+v, want %+v", got, want)
 	}
@@ -225,7 +221,7 @@ func TestLedger_ASecondNoticeReplacesTheHeldOne(t *testing.T) {
 	if len(held) != 1 {
 		t.Fatalf("held notices after two on one key = %d, want 1", len(held))
 	}
-	if got := heldTitle(t, held[0]); got != "second" {
+	if got := held[0].push.Title; got != "second" {
 		t.Errorf("held title = %q, want the later notice's", got)
 	}
 
@@ -245,15 +241,6 @@ func TestLedger_CloseStopsTheBeat(t *testing.T) {
 	if h.count() != 0 {
 		t.Error("a held notice was pushed after Close")
 	}
-}
-
-func heldTitle(t *testing.T, rec noticeRecord) string {
-	t.Helper()
-	var p marotte.NotificationPayload
-	if err := json.Unmarshal(rec.payload, &p); err != nil {
-		t.Fatalf("held payload is not the notice: %v", err)
-	}
-	return p.Title
 }
 
 // heldNotices is the ledger's undelivered records, oldest first.

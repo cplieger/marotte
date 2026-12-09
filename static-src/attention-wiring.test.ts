@@ -1391,6 +1391,7 @@ describe("initAttention", () => {
             chat_id: "b",
             title: "b",
             body: "",
+            raised_at: Date.now(),
           }),
         ).toBe(true);
 

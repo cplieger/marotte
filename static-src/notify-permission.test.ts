@@ -190,7 +190,7 @@ describe("the Settings door and the automatic one share the ask", () => {
   it("spends the device's ask when Settings raises the prompt itself", () => {
     expect.assertions(2);
     const fake = shadowNotification("default", "granted");
-    expect(notify.requestPermission()).toBe(null);
+    expect(notify.requestPermission().hint).toBe(null);
     expect(fake.requests).toBe(1);
   });
 
@@ -212,7 +212,7 @@ describe("a browser that cannot be asked", () => {
     expect.assertions(2);
     vi.stubGlobal("isSecureContext", false);
     const fake = shadowNotification("denied", "granted");
-    expect(notify.requestPermission()).toBe(
+    expect(notify.requestPermission().hint).toBe(
       "Notifications need HTTPS. Open marotte over HTTPS to turn them on.",
     );
     expect(fake.requests).toBe(0);

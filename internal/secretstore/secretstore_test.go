@@ -574,6 +574,36 @@ func TestOnlyTheGrantPersists(t *testing.T) {
 	}
 }
 
+// TestOwnedGrantPersists pins KAS's per-owner wrapper (ownedSecretStorage, kiro-cli 3.10.0): a server's client,
+// refused-document and token keys behind kiro.mcp.owner.<sha256(owner id)>. persist as the bare ones do, and every
+// other owned key stays in memory.
+func TestOwnedGrantPersists(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	owner := "kiro.mcp.owner." + sha256Hex("home") + "."
+	grant := []string{owner + keyOf("client"), owner + keyOf("first-party-document-refused"), owner + keyOf("tokens"), keyOf("tokens")}
+	memory := []string{
+		owner + keyOf("verifier"),
+		owner + idpKey,
+		owner + owner + keyOf("tokens"),
+		"kiro.mcp.owner." + sha256Hex("home")[:63] + "." + keyOf("tokens"),
+		"kiro.mcp.owner." + strings.ToUpper(sha256Hex("home")) + "." + keyOf("tokens"),
+		strings.TrimSuffix(owner, ".") + keyOf("tokens"),
+	}
+	for _, k := range slices.Concat(grant, memory) {
+		if err := s.Set(t.Context(), 0, k, "v-"+k); err != nil {
+			t.Fatalf("Set(%q) error = %v", k, err)
+		}
+	}
+	slices.Sort(grant)
+	if got := storedKeys(t, dir); !slices.Equal(got, grant) {
+		t.Errorf("file keys = %v, want only %v", got, grant)
+	}
+}
+
 // sha256Hex is KAS's digest: the hex sha256 of its parts joined with "|".
 func sha256Hex(parts ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
