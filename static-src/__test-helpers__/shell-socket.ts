@@ -116,10 +116,15 @@ export class FakeShellSocket extends EventTarget {
   static modesBeforeResume = false;
   /** While true a new socket opens and never answers its resume, as a session still connecting. */
   static silent = false;
+  /** While true a new socket opens and is closed 4004, as the server closes a socket on a sandbox shell it does not
+   *  hold. */
+  static gone = false;
   readyState = 0;
   binaryType = "blob";
   readonly frames: ClientFrame[] = [];
   private readonly silent = FakeShellSocket.silent;
+  /** This socket was opened while `gone` was set. */
+  readonly gone = FakeShellSocket.gone;
   /** True once the default-sized screen answering the resume was delivered. */
   drawn = false;
 
@@ -131,6 +136,7 @@ export class FakeShellSocket extends EventTarget {
     FakeShellSocket.refuse = false;
     FakeShellSocket.modesBeforeResume = false;
     FakeShellSocket.silent = false;
+    FakeShellSocket.gone = false;
   }
 
   constructor(readonly url: string) {
@@ -145,6 +151,10 @@ export class FakeShellSocket extends EventTarget {
       }
       this.readyState = 1;
       this.dispatchEvent(new Event("open"));
+      if (this.gone) {
+        this.readyState = 3;
+        this.dispatchEvent(new CloseEvent("close", { code: 4004, wasClean: true }));
+      }
     }, 0);
   }
 

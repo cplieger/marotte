@@ -153,7 +153,19 @@ beforeEach(() => {
   live.restarts = [];
   live.restartAnswer = { status: "success", value: undefined };
   FakeShellSocket.silent = false;
+  FakeShellSocket.gone = false;
 });
+
+/** The socket opened after `prev` that the server closed as a shell it does not hold. */
+async function goneSocket(prev: FakeShellSocket): Promise<FakeShellSocket> {
+  return vi.waitUntil(
+    () => {
+      const sock = FakeShellSocket.last;
+      return sock !== prev && sock?.gone === true ? sock : null;
+    },
+    { timeout: 5000 },
+  );
+}
 
 /** Forget every sandbox, as a push listing none does, and wait for the panel's Local socket. */
 async function backToLocal(from: FakeShellSocket): Promise<void> {
@@ -253,6 +265,49 @@ describe("the Shell panel's target", () => {
     live.runCb?.("after restart");
     await inputAt(restarted, "after restart");
     await backToLocal(restarted);
+  });
+
+  it("refuses a Run on a sandbox shell the server no longer holds, and Open shell brings it back", async () => {
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    remote.end();
+    await settle();
+    choose("local");
+    const back = await resumedSocket(remote);
+    FakeShellSocket.gone = true;
+    choose("env-1");
+    const refused = await goneSocket(back);
+    await settle();
+    live.runCb?.("deploy");
+    expect(live.toasts).toEqual([DROPPED]);
+
+    FakeShellSocket.gone = false;
+    shell.showShellTarget("env-1", "dev box");
+    const revived = await resumedSocket(refused);
+    expect(targetOf(revived)).toBe("env-1");
+    await settle();
+    expect(revived.hasInput(), "the refused Run reached the new session").toBe(false);
+    await backToLocal(revived);
+  });
+
+  it("ends a sandbox shell a marotte restart lost, and Open shell rejoins the new one", async () => {
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    FakeShellSocket.gone = true;
+    remote.drop();
+    const refused = await goneSocket(remote);
+    await settle();
+    live.runCb?.("make");
+    expect(live.toasts).toEqual([DROPPED]);
+
+    FakeShellSocket.gone = false;
+    shell.showShellTarget("env-1", "dev box");
+    const rejoined = await resumedSocket(refused);
+    expect(targetOf(rejoined)).toBe("env-1");
+    live.runCb?.("after restart");
+    await inputAt(rejoined, "after restart");
+    expect(rejoined.inputIncludes("make"), "the refused Run reached the new session").toBe(false);
+    await backToLocal(rejoined);
   });
 
   it("restarts the shown target, and forgets a sandbox the server no longer lists", async () => {

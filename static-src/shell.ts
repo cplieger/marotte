@@ -467,9 +467,9 @@ function initShellResize(): void {
   splitter.syncAria(clampShellH(SHELL_DEFAULT_H));
 }
 
-/** Build the terminal exactly once, into the (empty) #shell-terminal root. The server PTY
- *  persists across WS reconnects, so this is safe to call on the first open and never again;
- *  reopening the panel reuses the same terminal and its live connection. */
+/** Build the current target's terminal into the (empty) #shell-terminal root, once per target: the
+ *  server PTY persists across WS reconnects, so reopening the panel reuses the same terminal and its
+ *  live connection, and only rebuildTerminal, on a target switch, replaces it. */
 function ensureTerminal(): void {
   if (handle !== null) {
     return;

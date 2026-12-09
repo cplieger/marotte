@@ -8,7 +8,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -57,11 +56,9 @@ type environmentList struct {
 	seq  uint64
 }
 
-// newEnvironmentList mints the boot as random hex rather than a clock reading, which a JS number cannot hold exactly.
+// newEnvironmentList mints the boot as random text rather than a clock reading, which a JS number cannot hold exactly.
 func newEnvironmentList() *environmentList {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return &environmentList{boot: hex.EncodeToString(b), view: marotte.EnvironmentsView{
+	return &environmentList{boot: rand.Text(), view: marotte.EnvironmentsView{
 		Availability: marotte.EnvironmentsUnavailable, Reason: "loading", Sandboxes: []marotte.EnvironmentSandbox{},
 	}}
 }
@@ -241,8 +238,8 @@ func (rt *Runtime) environmentCall(ctx context.Context, method string, params ma
 	return rt.engine.rawCall(ctx, "environment call "+method, method, params)
 }
 
-// answerEnvironmentCall makes one lifecycle call and answers its outcome (environmentOutcome), KAS's result as the
-// body on success.
+// answerEnvironmentCall makes one lifecycle call and answers its outcome (environmentOutcome), with no body on success:
+// the verb's effect arrives as the next environments_changed push.
 func (rt *Runtime) answerEnvironmentCall(w http.ResponseWriter, r *http.Request, method string, params map[string]any) {
 	raw, err := rt.environmentCall(r.Context(), method, params)
 	if err != nil {
@@ -262,9 +259,7 @@ func (rt *Runtime) answerEnvironmentCall(w http.ResponseWriter, r *http.Request,
 		refuseEnvironment(w, status, refusalText(code, res.Message), code)
 		return
 	}
-	httpserver.JSONHeaders(w)
 	w.WriteHeader(status)
-	_, _ = w.Write(raw)
 }
 
 type environmentAnswer struct {
@@ -274,9 +269,9 @@ type environmentAnswer struct {
 
 // environmentOutcomes maps KAS's verb outcome to the HTTP answer; a success has no code.
 var environmentOutcomes = map[string]environmentAnswer{
-	"created":                       {"", http.StatusCreated},
-	"accepted":                      {"", http.StatusOK},
-	"ready":                         {"", http.StatusOK},
+	"created":                       {"", http.StatusNoContent},
+	"accepted":                      {"", http.StatusNoContent},
+	"ready":                         {"", http.StatusNoContent},
 	"notFound":                      {codeEnvironmentNotFound, http.StatusNotFound},
 	"conflict":                      {codeEnvironmentConflict, http.StatusConflict},
 	"environmentNotReady":           {codeEnvironmentNotReady, http.StatusConflict},

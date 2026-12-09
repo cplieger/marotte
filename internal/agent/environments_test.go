@@ -127,9 +127,9 @@ func TestEnvironmentOutcomeStatus(t *testing.T) {
 		code   string
 		status int
 	}{
-		"created":             {"", http.StatusCreated},
-		"accepted":            {"", http.StatusOK},
-		"ready":               {"", http.StatusOK},
+		"created":             {"", http.StatusNoContent},
+		"accepted":            {"", http.StatusNoContent},
+		"ready":               {"", http.StatusNoContent},
 		"notFound":            {"environment_not_found", http.StatusNotFound},
 		"conflict":            {"environment_conflict", http.StatusConflict},
 		"environmentNotReady": {"environment_not_ready", http.StatusConflict},
@@ -207,7 +207,8 @@ func TestEnvironmentRefusal_CarriesCode(t *testing.T) {
 	})
 }
 
-// Create passes the user's values through and leaves an absent one to KAS's default.
+// Create passes the user's values through and leaves an absent one to KAS's default; its answer relays none of
+// KAS's result, which the next environments_changed push carries.
 func TestEnvironmentCreate_PassesValues(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
@@ -215,8 +216,8 @@ func TestEnvironmentCreate_PassesValues(t *testing.T) {
 	br.setCallResult(methodKiroEnvironmentCreate, json.RawMessage(`{"outcome":"created","sandbox":{"executionEnvironmentId":"env-2"}}`))
 	rec := environmentRequest(t, h, http.MethodPost, "/api/environments", `{"display_name":"box","idle_timeout_minutes":30}`)
 	p := br.paramsFor(methodKiroEnvironmentCreate)
-	if rec.Code != http.StatusCreated || p["displayName"] != "box" || fmt.Sprint(p["idleTimeoutMinutes"]) != "30" {
-		t.Errorf("create = %d, params %v; want 201 with displayName box and 30 minutes", rec.Code, p)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 || p["displayName"] != "box" || fmt.Sprint(p["idleTimeoutMinutes"]) != "30" {
+		t.Errorf("create = %d %q, params %v; want 204 with no body, displayName box and 30 minutes", rec.Code, rec.Body.String(), p)
 	}
 	if _, sent := p["extraVolumeSizeGiB"]; sent {
 		t.Errorf("params %v carry an extra volume the user did not ask for", p)

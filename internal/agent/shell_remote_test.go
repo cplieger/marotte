@@ -12,7 +12,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/web-terminal-engine/v6/terminal"
@@ -58,16 +60,49 @@ func newShellHub(t *testing.T, plugin string) (h *Runtime, br *fakeBridge, accou
 	return h, br, account
 }
 
-// shellRequest serves method target on the environment routes and the shell's socket and restart routes.
-func shellRequest(t *testing.T, h *Runtime, method, target string) *httptest.ResponseRecorder {
-	t.Helper()
+// shellMux serves the environment routes and the shell's socket and restart routes.
+func shellMux(h *Runtime) *http.ServeMux {
 	mux := http.NewServeMux()
 	h.registerEnvironmentRoutes(mux)
 	mux.HandleFunc("/api/shell/ws", h.shellMgr.handleWS)
 	mux.HandleFunc("POST /api/shell/restart", h.handleShellRestart)
+	return mux
+}
+
+// shellRequest serves method target on shellMux.
+func shellRequest(t *testing.T, h *Runtime, method, target string) *httptest.ResponseRecorder {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, target, http.NoBody))
+	shellMux(h).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, target, http.NoBody))
 	return rec
+}
+
+// socketClose opens target's shell socket as a browser does and answers the close code the server ends it with; a
+// refused upgrade, which browser JS sees only as a transient 1006, fails the test.
+func socketClose(t *testing.T, h *Runtime, target string) websocket.StatusCode {
+	t.Helper()
+	srv := httptest.NewServer(shellMux(h))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	//nolint:bodyclose // coder/websocket Dial nils resp.Body on success
+	ws, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/shell/ws?target="+target, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {srv.URL}},
+	})
+	if err != nil {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		t.Errorf("socket on %s refused before the upgrade (%d): %v", target, status, err)
+		return -1
+	}
+	defer func() { _ = ws.CloseNow() }()
+	for {
+		if _, _, err := ws.Read(ctx); err != nil {
+			return websocket.CloseStatus(err)
+		}
+	}
 }
 
 func remoteOf(h *Runtime, id string) *remoteShell {
@@ -144,6 +179,39 @@ func TestStartShell_ReadyBuildsPluginArgv(t *testing.T) {
 	}
 }
 
+// The plugin runs with the credential in its environment and never its argv, and with none of marotte's variables
+// or the terminal engine's TERM_PROGRAM pair.
+func TestStartShell_PluginProcessEnvironment(t *testing.T) {
+	t.Setenv("MAROTTE_TEST_SECRET", "hunter2")
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "session-manager-plugin")
+	script := "#!/bin/sh\nenv > " + dir + "/env\nprintf '%s\\n' \"$@\" > " + dir + "/args\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h, _, _ := newShellHub(t, bin)
+	spend(t, h, openShell(t, h, "env-1"))
+	env, err := os.ReadFile(filepath.Join(dir, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := os.ReadFile(filepath.Join(dir, "args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(env), ssmResponseEnv+"=") || !strings.Contains(string(env), testSSMToken) {
+		t.Errorf("plugin environment lacks the session response:\n%s", env)
+	}
+	for _, k := range []string{"MAROTTE_TEST_SECRET=", "TERM_PROGRAM=", "TERM_PROGRAM_VERSION="} {
+		if strings.Contains("\n"+string(env), "\n"+k) {
+			t.Errorf("plugin environment carries %s:\n%s", k, env)
+		}
+	}
+	if strings.Contains(string(args), testSSMToken) {
+		t.Errorf("plugin argv carries the session token:\n%s", args)
+	}
+}
+
 // The session credential reaches no log line, no frame and no response, the shell's own start included.
 func TestStartShell_TokenNeverLogged(t *testing.T) {
 	logs := captureLogs(t)
@@ -191,10 +259,14 @@ func TestEnvironmentShell_SecondOpenAttaches(t *testing.T) {
 	}
 }
 
-// Restart replaces only the target it names: a sandbox in the list gets a fresh session even after a socket dropped
-// its ended entry, an id the list lacks is 404 and touches nothing, and Local restarts Local alone.
+// A socket on a sandbox shell marotte does not hold closes 4004. Restart replaces only the target it names: a sandbox
+// in the list gets a fresh session even after a socket dropped its ended entry, an id the list lacks is 404 and
+// touches nothing, and Local restarts Local alone.
 func TestShellRestart_ByTarget(t *testing.T) {
 	h, br, _ := newShellHub(t, "true")
+	if code := socketClose(t, h, "env-1"); code != remoteShellGone {
+		t.Errorf("socket on a shell this process never opened, as after a restart, closed %d, want %d", code, remoteShellGone)
+	}
 	local := localOf(h)
 	first := openShell(t, h, "env-1")
 	if rec := shellRequest(t, h, http.MethodPost, "/api/shell/restart?target=env-1"); rec.Code != http.StatusNoContent {
@@ -206,8 +278,8 @@ func TestShellRestart_ByTarget(t *testing.T) {
 	}
 
 	spend(t, h, second)
-	if rec := shellRequest(t, h, http.MethodGet, "/api/shell/ws?target=env-1"); rec.Code != http.StatusNotFound || remoteOf(h, "env-1") != nil {
-		t.Fatalf("socket on an ended shell = %d, want 404 and the entry dropped", rec.Code)
+	if code := socketClose(t, h, "env-1"); code != remoteShellGone || remoteOf(h, "env-1") != nil {
+		t.Fatalf("socket on an ended shell closed %d, want %d and the entry dropped", code, remoteShellGone)
 	}
 	if rec := shellRequest(t, h, http.MethodPost, "/api/shell/restart?target=env-1"); rec.Code != http.StatusNoContent || remoteOf(h, "env-1") == nil {
 		t.Errorf("restart of an ended shell = %d %q, want 204 and a live entry", rec.Code, rec.Body.String())
@@ -235,8 +307,8 @@ func TestEnvironmentShell_AccountChangeRetires(t *testing.T) {
 	if remoteOf(h, "env-1") != nil {
 		t.Error("a sandbox shell survived the account change")
 	}
-	if rec := shellRequest(t, h, http.MethodGet, "/api/shell/ws?target=env-1"); rec.Code != http.StatusNotFound {
-		t.Errorf("socket after the account change = %d, want 404", rec.Code)
+	if code := socketClose(t, h, "env-1"); code != remoteShellGone {
+		t.Errorf("socket after the account change closed %d, want %d", code, remoteShellGone)
 	}
 
 	gate := make(chan struct{})
@@ -254,8 +326,8 @@ func TestEnvironmentShell_AccountChangeRetires(t *testing.T) {
 
 	openShell(t, h, "env-1")
 	account.Store(3)
-	if rec := shellRequest(t, h, http.MethodGet, "/api/shell/ws?target=env-1"); rec.Code != http.StatusNotFound || remoteOf(h, "env-1") != nil {
-		t.Errorf("socket on another account's shell = %d, want 404 and the entry dropped", rec.Code)
+	if code := socketClose(t, h, "env-1"); code != remoteShellGone || remoteOf(h, "env-1") != nil {
+		t.Errorf("socket on another account's shell closed %d, want %d and the entry dropped", code, remoteShellGone)
 	}
 
 	account.Store(0)

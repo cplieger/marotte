@@ -1,5 +1,5 @@
-// A single global PTY session with server-side VT parsing over /api/shell/ws
-// (github.com/cplieger/web-terminal-engine/v6). Control messages are JSON prefixed with 0x00, which no terminal input starts with.
+// The Shell panel's PTY sessions, the local shell and each sandbox target (shell_remote.go), with server-side VT
+// parsing over /api/shell/ws (github.com/cplieger/web-terminal-engine/v6). Control messages are JSON prefixed with 0x00, which no terminal input starts with.
 
 package agent
 

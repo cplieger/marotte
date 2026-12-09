@@ -2,7 +2,8 @@ package agent
 
 // A shell inside a persistent sandbox: KAS mints an SSM session (start_ssh_session) and AWS's session-manager-plugin,
 // installed in the image, speaks it as the PTY child, so marotte implements no SSM protocol. Each sandbox has one
-// shared shell, as the local one is: a second Open attaches to it, and only Restart mints a successor.
+// shared shell, as the local one is: a second Open attaches to it, and only an Open of an ended shell or a Restart
+// mints a successor.
 
 import (
 	"context"
@@ -15,7 +16,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/coder/websocket"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/systembin"
@@ -39,6 +40,17 @@ var pluginEnvKeep = map[string]bool{
 	"HOME": true, "PATH": true, "LANG": true, "TZ": true, "TERM": true, "COLORTERM": true, "WT_SESSION_REAP": true,
 }
 
+// remoteShellGone closes the socket of a sandbox shell marotte does not hold: the engine's unknown-session code, which
+// the browser library ends the session on. A pre-upgrade 404 reaches browser JS only as a 1006, which it retries
+// forever.
+const remoteShellGone websocket.StatusCode = 4004
+
+// The terminal engine adds this pair to every child after marotte's environment, so os.Environ cannot list it.
+const (
+	engineTermProgram        = "TERM_PROGRAM"
+	engineTermProgramVersion = "TERM_PROGRAM_VERSION"
+)
+
 type ssmSession struct {
 	SessionID  string `json:"ssmSessionId"`
 	StreamURL  string `json:"streamUrl"`
@@ -55,7 +67,8 @@ type remoteShell struct {
 
 // ssmPluginCommand is the plugin's argv and env for one session, in the AWS CLI's order: response, region,
 // operation, profile, the StartSession parameters (the plugin requires their Target) and the SSM endpoint. env(1)
-// runs it with every inherited variable outside pluginEnvKeep unset; argv carries only their names.
+// runs it with every variable of marotte's environment outside pluginEnvKeep unset, and the TERM_PROGRAM pair the
+// terminal engine adds to every child; argv carries only their names.
 func ssmPluginCommand(envBin, bin, target string, s *ssmSession) (argv, env []string, err error) {
 	u, err := url.Parse(s.StreamURL)
 	if err != nil || u.Scheme != "wss" {
@@ -74,9 +87,10 @@ func ssmPluginCommand(envBin, bin, target string, s *ssmSession) (argv, env []st
 	if err != nil {
 		return nil, nil, err
 	}
-	argv = []string{envBin}
+	argv = []string{envBin, "-u", engineTermProgram, "-u", engineTermProgramVersion}
 	for _, kv := range os.Environ() {
-		if k, _, _ := strings.Cut(kv, "="); !pluginEnvKeep[k] && k != ssmResponseEnv {
+		k, _, _ := strings.Cut(kv, "=")
+		if !pluginEnvKeep[k] && k != ssmResponseEnv && k != engineTermProgram && k != engineTermProgramVersion {
 			argv = append(argv, "-u", k)
 		}
 	}
@@ -256,8 +270,9 @@ func (sm *shellManager) store(id string, mint *shellMint, argv, env []string) bo
 	return true
 }
 
-// serveRemote attaches the socket to target's shell. An ended one, or one minted for another account, is dropped and
-// answers 404: its credential is single-use, so only Open or Restart mints a successor.
+// serveRemote attaches the socket to target's shell. An ended one, or one minted for another account, is dropped, and
+// a socket on a shell marotte does not hold is closed remoteShellGone: its credential is single-use, so only Open or
+// Restart mints a successor.
 func (sm *shellManager) serveRemote(w http.ResponseWriter, r *http.Request, target string) {
 	gen, ok := sm.account()
 	sm.mu.Lock()
@@ -267,15 +282,19 @@ func (sm *shellManager) serveRemote(w http.ResponseWriter, r *http.Request, targ
 		delete(sm.remotes, target)
 	}
 	sm.mu.Unlock()
-	switch {
-	case rs == nil:
-		httpreply.NotFound(w, "This sandbox's shell is not open.")
-	case stale:
-		retireHandler(context.Background(), rs.handler, "spent")
-		httpreply.NotFound(w, "This sandbox's shell has ended. Restart it or open it again from Remote environments.")
-	default:
+	if rs != nil && !stale {
 		rs.handler.ServeHTTP(w, r)
+		return
 	}
+	if stale {
+		retireHandler(context.Background(), rs.handler, "spent")
+	}
+	// The default options check the Origin against the Host, as the engine's handler does with no origin policy.
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return // Accept wrote the refusal
+	}
+	_ = ws.Close(remoteShellGone, "this sandbox's shell is not open")
 }
 
 // retireRemotes ends every sandbox shell and discards every mint in flight.
