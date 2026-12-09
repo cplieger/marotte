@@ -463,7 +463,7 @@ export function footerActionsSlot(footer: HTMLElement): HTMLElement {
 
 /**
  * Open a tangent holding the conversation through `turnID`. The turn is re-projected from the live session, because
- * a compaction since the card's last paint leaves it nothing KAS can fork from. Files on disk stay as they are.
+ * a rewind since the card's last paint leaves nothing to fork from. Files on disk stay as they are.
  */
 function branchFrom(turnID: string): void {
   const chatID = getPaintedId();
@@ -475,7 +475,7 @@ function branchFrom(turnID: string): void {
   if (at === undefined) {
     chatNotice(
       chatID,
-      "This turn was summarized or rewound since it was shown, so there is nothing to branch from.",
+      "This turn was rewound since it was shown, so there is nothing to branch from.",
     );
     return;
   }
