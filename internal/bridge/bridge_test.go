@@ -1684,7 +1684,7 @@ func TestLoadSession_RecordsTheResponsePosition(t *testing.T) {
 	e.pendingMu.Unlock()
 	// Seven replay frames reach the session's lane before the result, as a short transcript's load.
 	for range 7 {
-		entry.lane.push(&marotte.RPCResponse{Method: marotte.MethodSessionUpdate})
+		entry.lane.push(&marotte.RPCResponse{Method: marotte.MethodSessionUpdate}, false)
 	}
 	entry.ch <- pendingReply{resp: &marotte.RPCResponse{Result: json.RawMessage(`{}`)}, seq: entry.lane.position()}
 	for {
