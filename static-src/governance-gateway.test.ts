@@ -57,7 +57,11 @@ initGovernance();
 const GATEWAY_URL = "https://gw.example.com/v1";
 
 function govern(gateway: GovernanceGateway | undefined): void {
-  const payload: GovernanceStatePayload = {
+  bus.dispatch({ type: "governance_state", chat_id: "", payload: stateOf(gateway) });
+}
+
+function stateOf(gateway: GovernanceGateway | undefined): GovernanceStatePayload {
+  return {
     known: true,
     is_enterprise: true,
     features: {
@@ -71,7 +75,6 @@ function govern(gateway: GovernanceGateway | undefined): void {
     },
     ...(gateway === undefined ? {} : { gateway }),
   };
-  bus.dispatch({ type: "governance_state", chat_id: "", payload });
 }
 
 const grace: GovernanceGateway = {
@@ -158,6 +161,19 @@ const shownBanners = (): HTMLElement[] => [
 ];
 
 describe("the gateway banners", () => {
+  it("re-read the state on a reconcile, so a device that missed the key's save drops a stale banner", async () => {
+    govern({ ...grace, state: "enforced" });
+    expect(shownBanners()).toHaveLength(1);
+    const { apiGetTyped } = await import("./api-client.js");
+    vi.mocked(apiGetTyped).mockResolvedValueOnce(
+      stateOf({ ...grace, state: "enforced", key_stored: true }),
+    );
+    bus.emitBus(bus.BUS_RECONCILE, { cause: "test", signal: new AbortController().signal });
+    await vi.waitFor(() => {
+      expect(shownBanners()).toEqual([]);
+    });
+  });
+
   it("raises a standing error while enforced with no key, cleared once a key is stored", () => {
     govern(undefined);
     govern({ ...grace, state: "enforced" });

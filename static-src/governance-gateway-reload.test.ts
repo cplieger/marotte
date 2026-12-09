@@ -13,6 +13,8 @@ const { handlers } = vi.hoisted(() => ({
   handlers: new Map<string, (chatID: string, payload: unknown) => void>(),
 }));
 vi.mock("./bus.js", () => ({
+  BUS_RECONCILE: "transport:reconcile",
+  onBus: () => () => undefined,
   onSSE: (type: string, fn: (chatID: string, payload: unknown) => void) => {
     handlers.set(type, fn);
     return () => undefined;

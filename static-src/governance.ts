@@ -2,7 +2,7 @@
 // org-policy disclosure, the gateway banners and the setting locks.
 
 import { el } from "@cplieger/reactive";
-import { onSSE } from "./bus.js";
+import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import { apiGetTyped } from "./api-client.js";
 import { decodeGovernanceStatePayload } from "./wire/decoders.gen.js";
 import type { GovernanceStatePayload, GovernanceFeatures, GovernanceLock } from "./types.js";
@@ -73,23 +73,36 @@ function set(g: GovernanceStatePayload): void {
   }
 }
 
+/** Counts governance_state frames, so a read that one overtook is not applied over it. */
+let frames = 0;
+
+function reread(signal?: AbortSignal): void {
+  const at = frames;
+  void apiGetTyped<GovernanceStatePayload>(
+    "/api/governance",
+    decodeGovernanceStatePayload,
+    signal,
+  ).then((g) => {
+    // A cold Known=false snapshot still carries the locks; consumers gate on `known` themselves.
+    if (g !== null && frames === at) {
+      set(g);
+    }
+  });
+}
+
 /**
- * Fetch the snapshot and subscribe to live updates; call once from app.ts. The snapshot may be Known=false until a
- * session pushes the policy over SSE.
+ * Fetch the snapshot and subscribe to live updates, re-reading it on a reconcile (frames were missed); call once from
+ * app.ts. The snapshot may be Known=false until a session pushes the policy over SSE.
  */
 export function initGovernance(): void {
   onSSE("governance_state", (_chatID, p) => {
+    frames += 1;
     set(p);
   });
-  void apiGetTyped<GovernanceStatePayload>("/api/governance", decodeGovernanceStatePayload).then(
-    (g) => {
-      // A cold Known=false snapshot still carries the locks; consumers gate on `known` themselves. An SSE frame that landed
-      // first is newer than this response.
-      if (g !== null && current === null) {
-        set(g);
-      }
-    },
-  );
+  onBus(BUS_RECONCILE, ({ signal }) => {
+    reread(signal);
+  });
+  reread();
 }
 
 /** A locked switch shows the required value, cannot be flipped, and names who set it. */
