@@ -79,6 +79,7 @@ type chatRecords interface {
 	ClearUnattributed(workflowID string)
 	// SetDraft and SetAttachments are passed on to the command dispatcher.
 	SetDraft(ctx context.Context, id marotte.ChatID, text string) (*marotte.ComposerState, error)
+	SuggestDraft(ctx context.Context, id marotte.ChatID, text, source string) (*marotte.ComposerState, bool, error)
 	SetAttachments(ctx context.Context, id marotte.ChatID, paths []string) (*marotte.ComposerState, error)
 	// DeleteIf and DeleteDoomed are the membership coordinator's conditional deletes: a guarded user delete, and a
 	// close's doomed record.

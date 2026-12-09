@@ -7,6 +7,7 @@ package command
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -43,6 +44,40 @@ func cmdSetDraft(ctx context.Context, chats chatStore, bus broadcaster, cmd *mar
 	return responseWith(map[string]any{"bytes": len(p.Text)}), nil
 }
 
+// errDraftTaken is a suggestion refused because the chat's draft already holds words; reasonDraftTaken is its
+// refusal class.
+var errDraftTaken = errors.New("the chat's draft already holds text")
+
+const (
+	reasonDraftTaken = "draft_taken"
+	// maxDraftSourceBytes bounds the server name a suggestion carries: MCP's tool-name charset limit.
+	maxDraftSourceBytes = 128
+)
+
+// cmdSuggestDraft places an MCP App view's suggested message in the chat's draft, only while that draft is empty:
+// a compare-and-set under the chat's lock, so a draft another device saved is never replaced.
+func cmdSuggestDraft(ctx context.Context, chats chatStore, bus broadcaster, cmd *marotte.ClientCommand) (any, error) {
+	if err := requireChatID(cmd); err != nil {
+		return nil, err
+	}
+	var p marotte.SuggestDraftCommand
+	if err := json.Unmarshal(cmd.Payload, &p); err != nil || p.Text == "" || p.Source == "" {
+		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
+	}
+	if len(p.Text) > marotte.MaxDraftBytes || len(p.Source) > maxDraftSourceBytes {
+		return nil, StatusError(http.StatusRequestEntityTooLarge, errDraftTooLong)
+	}
+	state, placed, err := chats.SuggestDraft(ctx, cmd.ChatID, p.Text, p.Source)
+	if err != nil {
+		return nil, StatusError(http.StatusInternalServerError, err)
+	}
+	if !placed {
+		return nil, StatusErrorReason(http.StatusConflict, reasonDraftTaken, errDraftTaken)
+	}
+	broadcastComposer(ctx, bus, cmd.ChatID, state)
+	return responseWith(map[string]any{"bytes": len(p.Text)}), nil
+}
+
 // broadcastComposer publishes draft_changed for a write that landed, and
 // does nothing for one that did not. A nil state means no record, or the
 // same value already stored. The frame carries the `chat` stamp from
@@ -54,6 +89,7 @@ func broadcastComposer(ctx context.Context, bus broadcaster, chatID marotte.Chat
 	}
 	frame := marotte.NewEvent(marotte.EventDraftChanged, chatID, marotte.DraftChangedPayload{
 		Text:        state.Text,
+		Source:      state.Source,
 		Attachments: state.Attachments,
 	})
 	frame.Subject = marotte.NewSubjectStamp(string(subject.KindChat), string(chatID), state.Version)

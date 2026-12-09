@@ -252,6 +252,10 @@ class Elements {
   get slashMenu(): HTMLUListElement {
     return byId("slash-menu");
   }
+  /** The line naming the MCP App whose suggestion the draft is (composer-source.ts). */
+  get composerSource(): HTMLParagraphElement {
+    return byId("composer-source");
+  }
   get attachmentRow(): HTMLUListElement {
     return byId("attachment-row");
   }

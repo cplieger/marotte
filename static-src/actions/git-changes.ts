@@ -125,6 +125,26 @@ function decodePullAll(data: unknown): GitPullResult[] {
   return out;
 }
 
+/** The dashboard's status after fetching every repository's remotes. A POST, since a fetch writes refs and reaches
+ *  the network: a link or a redirect can make a GET. `dedupe` collapses a second press. */
+export const fetchAll = apiAction<Record<string, never>, { repos: unknown[] }>({
+  name: "git.fetch_all",
+  effect: "write",
+  dedupe: true,
+  request: () => ({ method: "POST", path: "/api/git/status-all" }),
+  decode: decodeStatusAll,
+  success: false,
+  error: false,
+});
+
+function decodeStatusAll(data: unknown): { repos: unknown[] } {
+  const repos = (data as Record<string, unknown> | null)?.["repos"];
+  if (!Array.isArray(repos)) {
+    throw new ActionError("unexpected response", { code: "decode" });
+  }
+  return { repos };
+}
+
 /** Fast-forwards every repo where safe and reports the rest, in one request: the safety judgement
  *  must be atomic with the pull. `dedupe` collapses a second press; no retry, Refresh recovers. */
 export const pullAll = apiAction<{ snapshots: Record<string, string> }, GitPullResult[]>({

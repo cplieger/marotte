@@ -1194,6 +1194,38 @@ func TestUnionToolResult_FillsAnOffloadOnlyTheReplayHolds(t *testing.T) {
 	}
 }
 
+func TestUnionToolResult_FillsAnMcpAppOnlyTheReplayHolds(t *testing.T) {
+	t.Parallel()
+	app := &marotte.ToolMcpApp{ServerName: "weather", ToolName: "forecast", ResourceURI: "ui://weather/v"}
+	mk := func(r marotte.EntryToolResult) *marotte.Entry {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &marotte.Entry{Kind: marotte.EntryKindToolResult, Payload: raw}
+	}
+	read := func(e *marotte.Entry) *marotte.ToolMcpApp {
+		var r marotte.EntryToolResult
+		if err := json.Unmarshal(e.Payload, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r.McpApp
+	}
+
+	rec := mk(marotte.EntryToolResult{Status: marotte.ToolCompleted})
+	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, McpApp: app}), true, false)
+	if got := read(rec); got == nil || got.ResourceURI != app.ResourceURI {
+		t.Errorf("record mcp_app after union = %+v, want the replay's %+v", got, app)
+	}
+
+	held := &marotte.ToolMcpApp{ServerName: "held", ResourceURI: "ui://held/v", ResultCut: true}
+	rec = mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, McpApp: held})
+	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted}), true, false)
+	if got := read(rec); got == nil || got.ResourceURI != held.ResourceURI || !got.ResultCut {
+		t.Errorf("record mcp_app after union = %+v, want the record's own %+v kept", got, held)
+	}
+}
+
 // A crash's aborted result for a call a hook refused takes the replay's refusal and its text; a call the record saw
 // reach a terminal ran, so it keeps no refusal.
 func TestUnionToolResult_TakesTheReplayedHookRefusal(t *testing.T) {

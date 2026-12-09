@@ -139,6 +139,7 @@ import type {
   BotSummary,
   Caller,
   Entry,
+  EntryAppCall,
   EntryCompaction,
   EntryCompactionFailed,
   EntryContextReset,
@@ -213,6 +214,7 @@ export interface EntryPayload {
   step_graded: EntryStepGraded;
   job_ended: EntryJobEnded;
   code_review_notice: EntryCodeReviewNotice;
+  app_call: EntryAppCall;
 }
 
 /** One sealed entry whose payload is narrowed to its kind's. */
@@ -421,6 +423,8 @@ export interface Session {
    *  adopts it once per chat, since a fetch can land mid-typing. Off the header (no per-frame cost),
    *  so an empty chat with a record needs refreshChatView's own fetch to get one. */
   draft?: string;
+  /** The MCP App server whose suggestion `draft` is, from the same GET; a seed like `draft`. */
+  draft_source?: string;
   /** The SERVER's copy of the staged paths, a SEED like `draft`; off the header because both save on
    *  one 600ms debounce. */
   attachments?: string[];

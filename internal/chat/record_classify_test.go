@@ -62,6 +62,7 @@ var storeNonDestructive = map[string]string{
 	"SessionOwners":             "reads every header",
 	"SetAttachments":            "writes composer state",
 	"SetDraft":                  "writes composer state",
+	"SuggestDraft":              "writes composer state",
 	"Sink":                      "answers a log sink",
 	"SwapTabForStop":            "swaps keep facts",
 	"TurnCount":                 "reads a header counter",

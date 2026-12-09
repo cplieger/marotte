@@ -374,7 +374,9 @@ func (s *Store) AwaitsRunName(ctx context.Context, chatID marotte.ChatID, run st
 // read is in Entries with no stamp and no tail, and the client learns it from
 // its own turn_opened frame.
 type logPage struct {
-	Draft       string
+	Draft string
+	// DraftSource is the MCP App server whose suggestion Draft is, "" for the reader's own words.
+	DraftSource string
 	Entries     []marotte.Entry
 	OpenEntries []marotte.OpenEntry
 	Subject     []*marotte.SubjectStamp
@@ -433,6 +435,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	page := &logPage{
 		Chat:        s.wireHeader(chatID, c),
 		Draft:       c.Draft,
+		DraftSource: c.DraftSource,
 		Entries:     win.Entries,
 		OpenEntries: []marotte.OpenEntry{},
 		HasMore:     win.HasMore,

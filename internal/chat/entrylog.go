@@ -1069,7 +1069,7 @@ func drawnBy(e *marotte.Entry, plans int) bool {
 	case marotte.EntryKindTurnOpen, marotte.EntryKindTurnBind, marotte.EntryKindTurnWake, marotte.EntryKindRunNamed,
 		marotte.EntryKindToolResult, marotte.EntryKindToolRan, marotte.EntryKindTurnClose,
 		marotte.EntryKindReconciled, marotte.EntryKindSteerCleared, marotte.EntryKindSteerDelivered,
-		marotte.EntryKindStepGraded:
+		marotte.EntryKindStepGraded, marotte.EntryKindAppCall:
 		return false
 	case marotte.EntryKindPlan:
 		return plans == 0

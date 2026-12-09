@@ -1736,6 +1736,45 @@ func TestEntryProjection_AReplayedOffloadReachesTheResult(t *testing.T) {
 	}
 }
 
+func TestEntryProjection_WithSessionNamesItOnEveryTurnOpen(t *testing.T) {
+	turns := projectWith(NewEntryProjection(seqIDs(), "").WithSession("s-1"), [][2]any{
+		turnStartFrame(t),
+		toolCallFrame(t, "call-1", nil),
+		turnStartFrame(t),
+		toolCallFrame(t, "call-2", nil),
+	})
+	if len(turns) != 2 {
+		t.Fatalf("projected %d turns, want 2:\n%s", len(turns), dumpTurns(turns))
+	}
+	for i := range turns {
+		var open marotte.EntryTurnOpen
+		payloadOf(t, entryOfKind(t, turns[i], marotte.EntryKindTurnOpen), &open)
+		if open.SessionID != "s-1" {
+			t.Errorf("turn %d turn_open session = %q, want s-1", i, open.SessionID)
+		}
+	}
+}
+
+func TestEntryProjection_AReplayedMcpAppReachesTheResult(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		toolCallFrame(t, "call-1", nil),
+		toolUpdateFrame(t, "call-1", "completed", map[string]any{
+			"mcpApp": map[string]any{"serverName": "weather", "toolName": "forecast", "resourceUri": "ui://weather/v", "resultOmitted": true},
+		}),
+	})
+	if len(turns) != 1 {
+		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	var payload marotte.EntryToolResult
+	payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &payload)
+	want := marotte.ToolMcpApp{ServerName: "weather", ToolName: "forecast", ResourceURI: "ui://weather/v", ResultOmitted: true}
+	if payload.McpApp == nil || payload.McpApp.ServerName != want.ServerName || payload.McpApp.ToolName != want.ToolName ||
+		payload.McpApp.ResourceURI != want.ResourceURI || payload.McpApp.ResultOmitted != want.ResultOmitted || payload.McpApp.Result != nil {
+		t.Errorf("tool_result mcp_app = %+v, want %+v", payload.McpApp, want)
+	}
+}
+
 // A reloaded chat keeps the safety check's badge: KAS maps its stored row back onto the replayed update.
 func TestEntryProjection_AReplayedClassifierApprovalReachesTheResult(t *testing.T) {
 	turns := entryProject([][2]any{

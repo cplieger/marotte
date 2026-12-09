@@ -106,6 +106,13 @@ func searchItemsCases() []searchItemsCase {
 			itemsEntry("g1", marotte.EntryKindStepGraded, "", marotte.EntryStepGraded{Outcome: marotte.TurnOutcomeCompleted}),
 			itemsText("say-a#1", "second half"),
 		}},
+		{Name: "an app call joins its card, so a message runs across it", Body: []searchItemsEntry{
+			itemsCall("c1", "chart", marotte.ToolKindOther), itemsText("say-a#0", "first half"),
+			itemsEntry(marotte.AppCallID("ac1"), marotte.EntryKindAppCall, "", marotte.EntryAppCall{
+				ToolCallID: "c1", CallID: "ac1", Tool: "refresh", DecidedBy: marotte.AppCallByPolicy, Status: marotte.AppCallDone,
+			}),
+			itemsText("say-a#1", "second half"),
+		}},
 		{Name: "a word split across a message's entries is one word", Body: []searchItemsEntry{
 			itemsText("say-a#0", "a dead"), itemsText("say-a#1", "set security fai"), itemsText("say-a#2", "lure"),
 		}},

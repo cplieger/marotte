@@ -1802,6 +1802,7 @@ export function foldToolCallDelta(prev: ToolCall, d: ToolProgressPayload): ToolC
     ...(d.denial !== undefined && { denial: d.denial }),
     ...(d.offload !== undefined && { offload: d.offload }),
     ...(d.code_index !== undefined && { code_index: d.code_index }),
+    ...(d.mcp_app !== undefined && { mcp_app: d.mcp_app }),
     ...(d.job !== undefined && { job: d.job }),
     // ONE-WAY: the wire only ever sends `true`, so an absent field means unchanged rather than
     // false and the mark is never cleared by a later frame.
@@ -1927,6 +1928,7 @@ export function settledToolCall(
     ...(result.denial !== undefined && { denial: result.denial }),
     ...(result.offload !== undefined && { offload: result.offload }),
     ...(result.code_index !== undefined && { code_index: result.code_index }),
+    ...(result.mcp_app !== undefined && { mcp_app: result.mcp_app }),
     ...(result.job !== undefined && { job: result.job }),
     ...(result.interaction !== undefined && { interaction: result.interaction }),
     ...(result.declined === true && { declined: true }),
@@ -1945,7 +1947,7 @@ export function settledToolCall(
  *  `applyToolCallUpdate` READS, which is a narrower set than a `ToolCall`'s own — the titles and
  *  loaded ids, the output and the spans that style it, the diffs and the input a resting diff is drawn from, the
  *  status with its duration, a delegate's stop, the terminal id `linkTerminal` claims, the offload link, the
- *  code index's folder list, the refusal marks (declined, whether a denial is held: the card adopts the first one only, and the hook refusal), the
+ *  code index's folder list, the app view, the refusal marks (declined, whether a denial is held: the card adopts the first one only, and the hook refusal), the
  *  answered fact, the safety check's marks, the preview marks a reveal reads and a hook's printed mark. */
 export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
   return (
@@ -1962,6 +1964,7 @@ export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
     shown.output_bytes === next.output_bytes &&
     shown.offload?.path === next.offload?.path &&
     JSON.stringify(shown.code_index) === JSON.stringify(next.code_index) &&
+    shown.mcp_app?.resource_uri === next.mcp_app?.resource_uri &&
     shown.job?.id === next.job?.id &&
     (shown.job?.end === undefined) === (next.job?.end === undefined) &&
     (shown.declined === true) === (next.declined === true) &&

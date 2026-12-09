@@ -2025,6 +2025,7 @@ function placeEntry(st: TurnRender, e: Entry, live: boolean, idx: GroupIndex): v
     case "tool_ran":
     case "steer_delivered":
     case "steer_cleared":
+    case "app_call":
       // Rendered elsewhere or nowhere (`reconciled` says a merge added nothing, `tool_ran` that a call ran); `entryRenders` refuses these, so this
       // arm is totality.
       return;

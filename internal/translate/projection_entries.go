@@ -149,6 +149,8 @@ type EntryProjection struct {
 	curKASTurn string
 	// contentKASTurn is the KAS turn the newest turn's first content named, which its bracket may not name.
 	contentKASTurn string
+	// sessionID is the ACP session the replay came from, stamped on every turn_open: a replayed turn has no turn_bind.
+	sessionID string
 	// lane is the lane the newest text or thinking delta arrived in, which is the
 	// ISSUER's lane for a subagent invocation: the lane whose text was open when the
 	// frame arrived.
@@ -208,6 +210,12 @@ type observedHookTriggers interface {
 // WithHookTriggers names each replayed hook card's trigger from the trigger its live operation was named under.
 func (p *EntryProjection) WithHookTriggers(triggers observedHookTriggers) *EntryProjection {
 	p.hookTriggers = triggers
+	return p
+}
+
+// WithSession names the session every projected turn went out on.
+func (p *EntryProjection) WithSession(sessionID string) *EntryProjection {
+	p.sessionID = sessionID
 	return p
 }
 
@@ -824,6 +832,7 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		Disclosed:  disclosedFrom(tu.Meta.Kiro.DisclosedContext),
 		Offload:    offloadFrom(tu.Meta.Kiro.OutputTransformation),
 		CodeIndex:  codeIndexFrom(tu.Meta.Kiro.CodeIndex),
+		McpApp:     mcpAppFrom(tu.Meta.Kiro.McpApp),
 		Job:        jobFrom(tu.Meta.Kiro.Job),
 		// The meta read carries the id on a replay; rawOutput is the live path's spelling.
 		WorkflowID: cmp.Or(tu.Meta.Kiro.WorkflowID, rawOutputWorkflowID(tu.RawOutput)),
@@ -1213,6 +1222,7 @@ func (p *EntryProjection) startTurn(source marotte.TurnOpenSourceName, prompt *m
 	p.appendEntry(marotte.EntryKindTurnOpen, p.curID, "", ts, marotte.EntryTurnOpen{
 		Prompt:    prompt,
 		Source:    source,
+		SessionID: p.sessionID,
 		KASTurnID: kasTurn,
 	})
 	p.drainSteering()

@@ -51,9 +51,9 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2216",
+        "internal/agent/bridge_coord.go:2220",
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:939"
+        "internal/agent/runtime.go:945"
       ]
     },
     {
@@ -75,7 +75,7 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:373",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -113,7 +113,7 @@
       "reason": "",
       "label": "Message from the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:373",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -151,7 +151,7 @@
       "reason": "",
       "label": "Message from another chat",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:373",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -189,7 +189,7 @@
       "reason": "",
       "label": "Message to the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:373",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -211,7 +211,7 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:933",
+        "internal/agent/runtime.go:939",
         "internal/chat/store_log.go:140"
       ]
     },
@@ -233,14 +233,14 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:373",
         "internal/translate/workflow_message.go:41"
       ]
     }
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2216",
+      "site": "internal/agent/bridge_coord.go:2220",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
@@ -296,14 +296,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:933",
+      "site": "internal/agent/runtime.go:939",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:939",
+      "site": "internal/agent/runtime.go:945",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",
@@ -324,7 +324,7 @@
       "reason": "restart"
     },
     {
-      "site": "internal/translate/projection_entries.go:365",
+      "site": "internal/translate/projection_entries.go:373",
       "form": "literal",
       "origin": "",
       "state": "",

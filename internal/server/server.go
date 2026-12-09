@@ -21,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/kirorelease"
+	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
 	"github.com/cplieger/marotte/internal/preview"
 	"github.com/cplieger/marotte/internal/specapproval"
@@ -516,8 +517,9 @@ func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []htt
 			// whatever the status; a refused one surfaces through its gate's own Warn.
 			httpserver.WithProbeLogLevel(healthzPath, metricsPath),
 			httpserver.WithClientIPFunc(s.clientIP),
-			// A preview path carries a 12h bearer token, so it logs as the route template.
-			httpserver.WithTemplatePathsUnder(preview.PathPrefix),
+			// A preview path, an app view path and a mount's routes each carry a credential, so they log as the route
+			// template.
+			httpserver.WithTemplatePathsUnder(preview.PathPrefix, marotte.McpAppPathPrefix, marotte.McpAppMountPathPrefix),
 		),
 		// OUTSIDE every gate, so each gate's refusal carries it too.
 		apiNoStore,

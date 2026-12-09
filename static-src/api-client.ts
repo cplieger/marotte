@@ -218,6 +218,23 @@ export async function apiPostTypedOrError<T>(
   );
 }
 
+/** A write whose answer carries no body the caller reads, for a caller that tells refusals apart by status and code. Unlogged. */
+export async function apiWriteOrError(
+  method: "POST" | "PUT" | "DELETE",
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<ApiResult<unknown>> {
+  const opts = reqOpts<unknown>({}, signal);
+  const r =
+    method === "DELETE"
+      ? fx.apiDeleteRaw<unknown>(path, opts)
+      : method === "PUT"
+        ? fx.apiPutRaw<unknown>(path, body, opts)
+        : fx.apiPostRaw<unknown>(path, body, opts);
+  return toApiResult(await answered(sentWrite(r)));
+}
+
 /** GET variant for a caller to whom a non-2xx body is itself meaningful —
  *  /healthz's 503 `reasons` is the canonical consumer. */
 export async function apiGetOrError<T>(path: string, signal?: AbortSignal): Promise<ApiResult<T>> {

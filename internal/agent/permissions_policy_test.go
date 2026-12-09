@@ -164,3 +164,43 @@ func TestPresetStores_AnEmptyReplyIsNoRowsAndABadOneAnError(t *testing.T) {
 		t.Error("PresetStores decoded a malformed reply as no rows; the pill would hide a saved grant silently")
 	}
 }
+
+// An app view's call is judged in the chat's own session under capability mcp and resource <server>/<tool>, the
+// resource KAS judges the model's MCP calls with. KAS 3.9.0 refuses a toolId for an MCP tool ("Cannot infer
+// capability for unknown tool"), so the key is never a toolId. Reply shape captured from a live 3.9.0 explain.
+func TestExplainMCPCall_KeysTheChatSessionAndServerTool(t *testing.T) {
+	t.Parallel()
+	br := newFakeBridge()
+	seedPolicy(br, `{}`, `{"capability":"mcp","resource":"srv/granted","effect":"allow","isExplicitAsk":false,`+
+		`"matchedRule":{"capability":"mcp","match":["srv/granted"],"effect":"allow"},"scope":"workspace","source":"agent-profile"}`)
+
+	res, err := explainMCPCall(t.Context(), br, "sess_chat", "srv", "granted")
+	if err != nil {
+		t.Fatalf("explainMCPCall: %v", err)
+	}
+	if res.Effect != "allow" || res.IsExplicitAsk || res.Source != "agent-profile" || res.MatchedRule == nil {
+		t.Errorf("explain = %+v", res)
+	}
+	p := br.paramsFor(methodV3PermissionsExplain)
+	want := map[string]any{marotte.KeySessionID: marotte.SessionID("sess_chat"), "capability": "mcp", "resource": "srv/granted"}
+	if len(p) != len(want) {
+		t.Errorf("explain params = %+v, want exactly %+v", p, want)
+	}
+	for k, v := range want {
+		if p[k] != v {
+			t.Errorf("explain params[%q] = %v, want %v", k, p[k], v)
+		}
+	}
+}
+
+func TestExplainMCPCall_AnEngineErrorOrBadReplyIsAnError(t *testing.T) {
+	t.Parallel()
+	br := newFakeBridge()
+	seedPolicy(br, `{}`, `not json`)
+	if _, err := explainMCPCall(t.Context(), br, "sess_chat", "srv", "x"); err == nil {
+		t.Error("an unparsable explain reply should be an error")
+	}
+	if _, err := explainMCPCall(t.Context(), br, "", "srv", "x"); err == nil {
+		t.Error("an explain with no session should be an error")
+	}
+}

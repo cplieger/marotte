@@ -107,11 +107,17 @@ func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.Ch
 			return errTurnSlotHeld
 		}
 		parked = bc.parkedBeforeOpenLocked(ctx, chatID)
-		opened, err := bc.chatStore.OpenTurn(ctx, chatID, &chat.TurnSpec{Source: marotte.TurnOpenNameWireTurnStart, KASTurnID: kasTurn}, nil)
+		// A wire turn gets no turn_bind, so its open names the session it runs on (mcpAppTarget.onSession).
+		var model, session string
+		if ch, ok := recordOrSkip(ctx, bc.chatStore, chatID, "wire turn open"); ok {
+			model, session = ch.Model, ch.ACPSessionID
+		}
+		opened, err := bc.chatStore.OpenTurn(ctx, chatID, &chat.TurnSpec{
+			Source: marotte.TurnOpenNameWireTurnStart, KASTurnID: kasTurn, SessionID: session,
+		}, nil)
 		if err != nil {
 			return err
 		}
-		model := bc.turnOpenModel(ctx, chatID)
 		log := turnlog.Open(opened.ID, bc.chatStore.Sink(chatID))
 		if model != "" {
 			log.SetModel(model)

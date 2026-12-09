@@ -375,6 +375,21 @@ export const downloadKiroSession = defineAction<{ chatID: string; name: string }
  *  keystroke supersedes it). `scope` is per COMPOSER: sharing `chat.send_prompt`'s `chat:<id>`
  *  scope would queue the send's own draft-clear behind the turn it started. Attachments share it,
  *  since `draft_changed` carries both fields. */
+/** An MCP App view's suggested message, which the server places only in an empty draft (409 otherwise). */
+export const suggestDraft = transportAction<{ chatID: string; text: string; source: string }>({
+  name: "chat.suggest_draft",
+  effect: "write",
+  networkMode: "always",
+  scope: ({ chatID }) => `composer:${chatID}`,
+  command: ({ chatID, text, source }) => ({
+    type: "suggest_draft",
+    chat_id: chatID,
+    payload: { text, source },
+  }),
+  success: false,
+  error: false,
+});
+
 export const setDraft = transportAction<{ chatID: string; text: string }>({
   name: "chat.set_draft",
   effect: "write",

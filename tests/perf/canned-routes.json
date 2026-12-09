@@ -13,7 +13,6 @@
   "GET /api/forges/{forge}/repos": "RepoList",
   "GET /api/git/repos": null,
   "GET /api/git/status-all": null,
-  "GET /api/git/status-all?fetch": null,
   "GET /api/git/status-all?paths": null,
   "GET /api/governance": "GovernanceStatePayload",
   "GET /api/hooks": null,
@@ -45,5 +44,6 @@
   "POST /api/command": null,
   "POST /api/events/notice": null,
   "POST /api/events/view": null,
-  "POST /api/forges/inventory/watch": null
+  "POST /api/forges/inventory/watch": null,
+  "POST /api/git/status-all": null
 }

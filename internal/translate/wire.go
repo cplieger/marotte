@@ -62,6 +62,8 @@ type acpKiroBlock struct {
 	OutputTransformation *acpOutputTransformation `json:"outputTransformation,omitempty"`
 	// CodeIndex rides code_index_explore's frames, live (its build progress too) and replayed.
 	CodeIndex *acpCodeIndexMeta `json:"codeIndex,omitempty"`
+	// McpApp binds an MCP App view to the call, on its tool_call_update (kiro-cli 3.9.0).
+	McpApp *acpMcpApp `json:"mcpApp,omitempty"`
 	// TrustClassifier is KAS's safety check handing a pending call to a person (decision "prompt").
 	TrustClassifier *acpTrustClassifier `json:"trustClassifier,omitempty"`
 	// Job marks a tool call KAS moved into a background job, with End once the job ended.
@@ -258,6 +260,15 @@ type acpDisclosedContext struct {
 	Type        string `json:"type"`
 	DisplayName string `json:"displayName"`
 	URI         string `json:"uri"`
+}
+
+// acpMcpApp is _meta.kiro.mcpApp: {serverName, toolName, resourceUri, result?, resultOmitted?}.
+type acpMcpApp struct {
+	ServerName    string          `json:"serverName"`
+	ToolName      string          `json:"toolName"`
+	ResourceURI   string          `json:"resourceUri"`
+	Result        json.RawMessage `json:"result"`
+	ResultOmitted bool            `json:"resultOmitted"`
 }
 
 // acpOutputTransformation is _meta.kiro.outputTransformation; "offloaded" is the
