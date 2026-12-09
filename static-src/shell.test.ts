@@ -62,11 +62,14 @@ vi.mock("./device-view.js", () => ({
 vi.mock("./pointer-tier.js", () => ({
   touchCapable: (): boolean => live.touchCapable(),
 }));
-vi.mock("./actions/shell.js", () => ({
-  restartShell: {
-    dispatch: (...args: unknown[]): Promise<unknown> => live.restartDispatch(...args),
-  },
-}));
+vi.mock("./actions/shell.js", async () => {
+  const { restartHandle } = await import("./__test-helpers__/shell-socket.js");
+  return {
+    restartShell: {
+      dispatch: (...args: unknown[]) => restartHandle(live.restartDispatch(...args)),
+    },
+  };
+});
 vi.mock("./confirm.js", () => ({
   confirm: (...args: unknown[]): Promise<boolean> => live.confirmMock(...args),
 }));

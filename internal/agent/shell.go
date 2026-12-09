@@ -1,5 +1,5 @@
-// A single global PTY session with server-side VT parsing over /api/shell/ws
-// (github.com/cplieger/web-terminal-engine/v6). Control messages are JSON prefixed with 0x00, which no terminal input starts with.
+// The Shell panel's PTY sessions, the local shell and each sandbox target (shell_remote.go), with server-side VT
+// parsing over /api/shell/ws (github.com/cplieger/web-terminal-engine/v6). Control messages are JSON prefixed with 0x00, which no terminal input starts with.
 
 package agent
 
@@ -29,10 +29,19 @@ func retireHandler(ctx context.Context, h *terminal.Handler, why string) {
 	}
 }
 
+// localShellTarget is the container's own shell, /api/shell/ws's target when the query names none.
+const localShellTarget = "local"
+
 // shellManager wraps terminal.Handler, which owns the PTY, VT parsing, wire encoding, fan-out and replay.
-// The handler is single-use, so it is replaced on exit (spent) or on restart() for a wedged shell.
+// The handler is single-use, so it is replaced on exit (spent) or on restart() for a wedged shell. Each opened
+// sandbox shell is a target of its own in remotes (shell_remote.go), shared by every device that opens it.
 type shellManager struct {
 	handler *terminal.Handler
+	// account names the signed-in account (signinLink.readingAccount); a remote minted for another one is refused.
+	account func() (uint64, bool)
+	remotes map[string]*remoteShell
+	// opening is the session mint in flight per sandbox id, at most one.
+	opening map[string]*shellMint
 	workDir string
 	mu      sync.Mutex
 	// spent means the child exited, so this handler can never start another.
@@ -41,7 +50,7 @@ type shellManager struct {
 
 // newShellManager creates a ShellManager running bash --login in workDir. ctx is unused.
 func newShellManager(_ context.Context, workDir string) *shellManager {
-	sm := &shellManager{workDir: workDir}
+	sm := &shellManager{workDir: workDir, account: func() (uint64, bool) { return 0, true }}
 	sm.handler = sm.newHandler()
 	return sm
 }
@@ -86,7 +95,12 @@ func (sm *shellManager) restart() {
 	slog.Info("shell: restarted")
 }
 
+// handleWS serves the target the query names, the local shell when it names none.
 func (sm *shellManager) handleWS(w http.ResponseWriter, r *http.Request) {
+	if target := r.URL.Query().Get("target"); target != "" && target != localShellTarget {
+		sm.serveRemote(w, r, target)
+		return
+	}
 	h, retire := sm.current()
 	if retire != nil {
 		retireHandler(context.Background(), retire, "spent")
@@ -94,10 +108,20 @@ func (sm *shellManager) handleWS(w http.ResponseWriter, r *http.Request) {
 	h.ServeHTTP(w, r)
 }
 
-// POST because it destroys running processes.
-func (sm *shellManager) handleRestart(w http.ResponseWriter, _ *http.Request) {
-	sm.restart()
-	httpserver.OK(w)
+// handleShellRestart restarts the target the query names and no other: the local shell when it names none, else a
+// fresh session for a sandbox in the latest available list. POST because it destroys running processes.
+func (rt *Runtime) handleShellRestart(w http.ResponseWriter, r *http.Request) {
+	target := r.URL.Query().Get("target")
+	if target == "" || target == localShellTarget {
+		rt.shellMgr.restart()
+		httpserver.OK(w)
+		return
+	}
+	if !validEnvironmentID(target) || !rt.environments.restartable(target) {
+		refuseEnvironment(w, http.StatusNotFound, "This sandbox is no longer in Remote environments.", codeEnvironmentNotFound)
+		return
+	}
+	rt.openRemoteShell(w, r, target, false)
 }
 
 // ReadShell answers a `#` terminal reference from the handler as it stands: current() would swap out a just-exited shell and lose its final output.
@@ -112,11 +136,12 @@ func (sm *shellManager) ReadShell(maxLines int) (command.ShellText, bool) {
 	return command.ShellText{Text: snap.Text, AltScreen: snap.AltScreen, Exited: h.Exited()}, true
 }
 
-// kill ends the PTY session and waits for its teardown, using the engine's blocking form (its one caller is
+// kill ends every PTY session and waits for its teardown, using the engine's blocking form (its one caller is
 // Runtime.Shutdown). Read under the mutex: restart() can swap the handler.
 func (sm *shellManager) kill(ctx context.Context) {
 	sm.mu.Lock()
 	h := sm.handler
 	sm.mu.Unlock()
 	retireHandler(ctx, h, "shutdown")
+	sm.retireRemotes(ctx, "shutdown")
 }

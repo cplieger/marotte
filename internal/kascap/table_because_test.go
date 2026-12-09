@@ -694,6 +694,10 @@ mimeTypes array holds "text/html;profile=mcp-app". A declaring client gets _meta
 resource, live and on replay (withoutMcpApp strips it for any other client), and fetches the app's
 HTML with _kiro/mcp/getResource. marotte has no MCP app host (a sandboxed frame and its bridge), so
 the field would arrive on a card that drops it. Sending it needs that host first.`,
+	"capability.environmentChanges": `SENT true. kiro-cli sends _kiro/environment/changed only to a connection
+whose initialize declared _meta.kiro.environmentChanges === true, and its first such connection starts
+the watcher that polls the signed-in account's persistent sandboxes. The frame carries the whole list, or
+unavailable with a reason, and marotte's Remote environments section (internal/agent/environments.go) shows it.`,
 	"capability.subagentSessions": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.subagentSessions === true and, for a
 declaring client with background jobs on, opens each top-level invoke_sub_agent run (no spec task,
 not spec generation) as its own session: role subagent, its own lease and frames, listed by

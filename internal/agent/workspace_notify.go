@@ -46,6 +46,7 @@ func (rt *Runtime) initWorkspaceHandlers() {
 		methodV3PolicyChanged:               anyGeneration(rt.translator.HandlePolicyChanged),
 		methodV3PolicyError:                 anyGeneration(rt.translator.HandlePolicyError),
 		methodV3SteeringDocs:                anyGeneration(rt.translator.HandleSteeringDocuments),
+		methodKiroEnvironmentChanged:        anyGeneration(rt.onEnvironmentChanged),
 		// A run lane's run:<id> keeps naming the run in the toast.
 		methodV3SystemNotify: anyGeneration(rt.translator.HandleSystemNotify),
 	}

@@ -578,6 +578,13 @@ var table = []decl{
 		send:     false,
 	},
 	{
+		key:      "environmentChanges",
+		door:     doorConnection,
+		resolver: resolverCapability,
+		value:    true,
+		send:     true,
+	},
+	{
 		key:      "subagentSessions",
 		door:     doorConnection,
 		resolver: resolverCapability,
