@@ -94,14 +94,25 @@ func TestReadSlashCatalog_EmptyFrameIsNotACatalog(t *testing.T) {
 	}
 }
 
-type slashCatalogDouble struct{ chat int }
+// slashCatalogDouble reports the chat list changed and the workspace list as workspace says.
+type slashCatalogDouble struct {
+	chat      int
+	workspace bool
+}
 
-func (s *slashCatalogDouble) Set([]marotte.SlashCommand) bool { s.chat++; return true }
+func (s *slashCatalogDouble) SetChat(marotte.ChatID, []marotte.SlashCommand) (chat, workspace bool) {
+	s.chat++
+	return true, s.workspace
+}
 
-type countingBus struct{ events []marotte.EventType }
+type countingBus struct {
+	events []marotte.EventType
+	chats  []marotte.ChatID
+}
 
 func (b *countingBus) Broadcast(_ context.Context, evt marotte.ServerEvent) {
 	b.events = append(b.events, evt.Type)
+	b.chats = append(b.chats, evt.ChatID)
 }
 
 // Only a chat's own frame feeds the workspace catalog.
@@ -118,6 +129,28 @@ func TestAvailableCommandsUpdate_StepFramesAreIgnored(t *testing.T) {
 	tr.HandleAvailableCommandsUpdate(t.Context(), "c1", raw, FrameAttribution{})
 	if slash.chat != 1 || len(bus.events) != 1 || bus.events[0] != marotte.EventSlashCommandsChanged {
 		t.Errorf("after a chat frame: Set calls = %d, events = %v, want 1 and one slash_commands_changed", slash.chat, bus.events)
+	}
+}
+
+// A change to the chat's own list names the chat; one that also moved the workspace list names none.
+func TestAvailableCommandsUpdate_AnnouncesTheScopeThatChanged(t *testing.T) {
+	raw := slashFrame(t, kasCmd("review", "prompt", nil))
+	for _, tc := range []struct {
+		name      string
+		workspace bool
+		want      marotte.ChatID
+	}{
+		{"the chat's list alone", false, "c1"},
+		{"the workspace list too", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &countingBus{}
+			tr := New(&Roles{Bus: bus, Slash: &slashCatalogDouble{workspace: tc.workspace}})
+			tr.HandleAvailableCommandsUpdate(t.Context(), "c1", raw, FrameAttribution{})
+			if !slices.Equal(bus.chats, []marotte.ChatID{tc.want}) {
+				t.Errorf("slash_commands_changed chat ids = %q, want [%q]", bus.chats, tc.want)
+			}
+		})
 	}
 }
 

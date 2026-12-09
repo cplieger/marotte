@@ -156,13 +156,13 @@ func TestSteeringDocumentsChanged_ProducesIssuesKeyedByDocsPath(t *testing.T) {
 func TestSlashCatalog_ReadyOnlyAfterAKASCatalog(t *testing.T) {
 	t.Parallel()
 	c := newSlashCatalog()
-	if cmds, ready := c.snapshot(); ready || len(cmds) != 0 {
+	if cmds, ready := c.snapshot(""); ready || len(cmds) != 0 {
 		t.Fatalf("Snapshot() before any frame = (%+v, %v), want ([], false)", cmds, ready)
 	}
 	if !c.Set([]marotte.SlashCommand{}) {
 		t.Error("Set(empty) on an unready catalog = false, want true so clients refetch")
 	}
-	if cmds, ready := c.snapshot(); !ready || len(cmds) != 0 {
+	if cmds, ready := c.snapshot(""); !ready || len(cmds) != 0 {
 		t.Errorf("Snapshot() after an empty catalog = (%+v, %v), want ([], true)", cmds, ready)
 	}
 	if c.Set([]marotte.SlashCommand{}) {
@@ -180,7 +180,7 @@ func TestSlashCatalog_TheNewestListFromAnySessionWins(t *testing.T) {
 	if !c.Set(second) {
 		t.Fatal("Set(a new list) = false, want true so clients refetch")
 	}
-	if got, _ := c.snapshot(); len(got) != 1 || got[0].Name != "b" {
+	if got, _ := c.snapshot(""); len(got) != 1 || got[0].Name != "b" {
 		t.Errorf("Snapshot() = %+v, want the newest list", got)
 	}
 	if c.Set(second) {

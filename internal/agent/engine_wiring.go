@@ -280,6 +280,9 @@ func (rt *Runtime) onEngineEnded(gen uint64) {
 	rt.runs.recipes.invalidate()
 	rt.mcpRegistry.clearAll()
 	rt.codeIndex.reset()
+	if rt.slash.forgetChats() {
+		rt.Broadcast(rt.lifecycle.shutdownCtx, marotte.NewEvent(marotte.EventSlashCommandsChanged, "", marotte.SlashCommandsChangedPayload{}))
+	}
 }
 
 // closeSession releases a session the registry let go of; bridge.Session.Release owns every outcome after it.

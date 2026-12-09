@@ -280,7 +280,7 @@ type Runtime struct {
 	digestHook func()
 
 	catalog *catalog
-	// slash is the workspace slash menu, steeringIssues KAS's steering issues; both re-sent by KAS every session.
+	// slash is the slash menu, steeringIssues KAS's steering issues; both re-sent by KAS every session.
 	slash          *slashCatalog
 	slashRefresh   *slashRefresher
 	steeringIssues *steeringIssues

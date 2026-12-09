@@ -17,19 +17,21 @@ var (
 	_ translate.SteeringIssues = (*steeringIssues)(nil)
 )
 
-// slashCatalog is the workspace slash menu, held once: every session runs on one engine in one cwd, and the kinds do
-// not depend on mode.
+// slashCatalog is the slash menu: each chat's own session list, since KAS lists per session (its bundled /review only
+// for a session with code review), and the workspace list, the newest from any session, which a chat with no
+// session of its own reads.
 type slashCatalog struct {
 	// seeded closes on the first list KAS sent, which may be empty.
 	seeded chan struct{}
 	// updated closes on every list KAS sends, changed or not, and is then replaced.
 	updated chan struct{}
+	byChat  map[marotte.ChatID][]marotte.SlashCommand
 	cmds    []marotte.SlashCommand
 	mu      sync.Mutex
 }
 
 func newSlashCatalog() *slashCatalog {
-	return &slashCatalog{seeded: make(chan struct{}), updated: make(chan struct{})}
+	return &slashCatalog{seeded: make(chan struct{}), updated: make(chan struct{}), byChat: map[marotte.ChatID][]marotte.SlashCommand{}}
 }
 
 // nextUpdate closes on the next list Set takes after this call.
@@ -39,10 +41,42 @@ func (c *slashCatalog) nextUpdate() <-chan struct{} {
 	return c.updated
 }
 
-// Set replaces the list with a session frame's and marks it seeded, reporting whether the list changed.
+// Set replaces the workspace list with a session frame's and marks it seeded, reporting whether the list changed.
 func (c *slashCatalog) Set(cmds []marotte.SlashCommand) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.setLocked(cmds)
+}
+
+// SetChat takes chatID's session list as that chat's and as the workspace list, reporting which changed.
+func (c *slashCatalog) SetChat(chatID marotte.ChatID, cmds []marotte.SlashCommand) (chat, workspace bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	workspace = c.setLocked(cmds)
+	if prev, ok := c.byChat[chatID]; ok && slashCommandsEqual(prev, cmds) {
+		return false, workspace
+	}
+	c.byChat[chatID] = slices.Clone(cmds)
+	return true, workspace
+}
+
+// forgetChat drops chatID's list, so the chat reads the workspace list until its session sends one again.
+func (c *slashCatalog) forgetChat(chatID marotte.ChatID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.byChat, chatID)
+}
+
+// forgetChats drops every chat's list, reporting whether there was one: the lists die with the engine's sessions.
+func (c *slashCatalog) forgetChats() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	had := len(c.byChat) > 0
+	clear(c.byChat)
+	return had
+}
+
+func (c *slashCatalog) setLocked(cmds []marotte.SlashCommand) bool {
 	close(c.updated)
 	c.updated = make(chan struct{})
 	if isClosed(c.seeded) && slashCommandsEqual(c.cmds, cmds) {
@@ -78,13 +112,17 @@ func slashCommandsEqual(a, b []marotte.SlashCommand) bool {
 	return true
 }
 
-// snapshot returns a copy of the list, never nil, and whether KAS has sent one.
-func (c *slashCatalog) snapshot() (cmds []marotte.SlashCommand, ready bool) {
+// snapshot returns a copy of chatID's list, else of the workspace list, never nil, and whether KAS has sent it.
+func (c *slashCatalog) snapshot(chatID marotte.ChatID) (cmds []marotte.SlashCommand, ready bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := make([]marotte.SlashCommand, len(c.cmds))
-	copy(out, c.cmds)
-	return out, isClosed(c.seeded)
+	src, ok := c.byChat[chatID]
+	if !ok {
+		src = c.cmds
+	}
+	out := make([]marotte.SlashCommand, len(src))
+	copy(out, src)
+	return out, ok || isClosed(c.seeded)
 }
 
 type steeringIssues struct {
@@ -141,9 +179,9 @@ func (s *steeringIssues) snapshot() map[string][]marotte.SteeringIssue {
 	return out
 }
 
-// handleSlashCommands: GET /api/slash-commands.
-func (rt *Runtime) handleSlashCommands(w http.ResponseWriter, _ *http.Request) {
-	cmds, ready := rt.slash.snapshot()
+// handleSlashCommands: GET /api/slash-commands[?chat=<id>].
+func (rt *Runtime) handleSlashCommands(w http.ResponseWriter, r *http.Request) {
+	cmds, ready := rt.slash.snapshot(marotte.ChatID(r.URL.Query().Get("chat")))
 	httpserver.WriteJSON(w, marotte.SlashCommandsResponse{Commands: cmds, Ready: ready})
 }
 
