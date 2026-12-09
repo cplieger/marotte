@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,7 +45,7 @@ func TestHandleMemoryCollection_ListsTheStoreWithoutASession(t *testing.T) {
 		t.Error("memory list carries a sessionId; without one KAS answers whatever the Memory choice")
 	}
 	if params["limit"] != float64(1000) && params["limit"] != 1000 {
-		t.Errorf("limit = %v, want 1000 (the store cap, so one page holds it all)", params["limit"])
+		t.Errorf("limit = %v, want 1000 (KAS's largest list page)", params["limit"])
 	}
 }
 
@@ -286,5 +287,48 @@ func TestMemoryList_AnIDRepeatedAcrossPagesIsOneRow(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != "A,B,C" || titles[1] != "b first" {
 		t.Errorf("ids = %v titles = %v, want [A B C] with B's first page record", ids, titles)
+	}
+}
+
+// The model's memory tool grows the store to 1,200 rows, past both KAS's largest list page and the cap a person's
+// adds stop at, so the list follows the cursor to a second page and the label still states the cap.
+func TestMemoryList_AStorePastTheCapListsEveryRow(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	page := func(from, to int, cursor string) json.RawMessage {
+		var b strings.Builder
+		fmt.Fprintf(&b, `{"nextCursor":%q,"memories":[`, cursor)
+		for i := from; i < to; i++ {
+			if i > from {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"id":"m%d","memoryType":"SEMANTIC","title":"t","summary":"s"}`, i)
+		}
+		b.WriteString("]}")
+		return json.RawMessage(b.String())
+	}
+	var limits []string
+	br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != methodKiroMemoryList {
+			return nil, nil, false
+		}
+		limits = append(limits, fmt.Sprint(params["limit"]))
+		if params["cursor"] == nil {
+			return page(0, 1000, "p2"), nil, true
+		}
+		return page(1000, 1200, ""), nil, true
+	}
+	rec := httptest.NewRecorder()
+	h.config.handleMemoryCollection(rec, httptest.NewRequest(http.MethodGet, "/api/memory", nil))
+	var got memoryListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("GET = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(got.Memories) != 1200 || got.Cap != 1000 {
+		t.Errorf("rows = %d cap = %d, want 1200 rows against cap 1000", len(got.Memories), got.Cap)
+	}
+	if strings.Join(limits, ",") != "1000,1000" {
+		t.Errorf("list limits = %v, want 1000 (KAS's largest list page) on both pages", limits)
 	}
 }
