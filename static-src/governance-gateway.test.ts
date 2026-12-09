@@ -115,11 +115,14 @@ describe("the gateway block", () => {
     });
   });
 
-  it("names who stored the key and offers Remove", () => {
+  it("names who stored the key and offers Remove only during the grace period", () => {
+    govern({ ...grace, key_stored: true, key_updated_by: "admin" });
+    expect(section.textContent).toContain("Stored by your administrator");
+    expect(section.textContent).toContain("Remove key");
     govern({ ...grace, state: "enforced", key_stored: true, key_updated_by: "admin" });
     expect(section.textContent).toContain("Enforced");
     expect(section.textContent).toContain("Stored by your administrator");
-    expect(section.textContent).toContain("Remove key");
+    expect(section.textContent).not.toContain("Remove key");
   });
 
   it("is absent with no gateway in force", () => {

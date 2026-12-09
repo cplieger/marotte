@@ -300,7 +300,7 @@ function gatewayBlock(gw: GovernanceGateway): HTMLElement[] {
     grid,
     form,
   ];
-  if (gw.key_stored) {
+  if (gw.key_stored && gw.state === "grace") {
     const remove = el(
       "button",
       { type: "button", className: "btn btn-small" },

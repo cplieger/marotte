@@ -45,8 +45,14 @@ func (st *Settings) handleGatewayKey(w http.ResponseWriter, r *http.Request) {
 		}
 		method, params["key"] = methodKiroGatewaySetKey, body.Key
 	}
-	if g := st.governance.peek().Gateway; g == nil || g.URL != body.URL {
+	g := st.governance.peek().Gateway
+	if g == nil || g.URL != body.URL {
 		httpreply.Conflict(w, "The organization's gateway changed. Reload Settings, then try again.")
+		return
+	}
+	// kiro-cli removes a key in any state; an enforced gateway would then refuse every call.
+	if method == methodKiroGatewayRemoveKey && g.State == marotte.GatewayStateEnforced {
+		httpreply.Conflict(w, "Your organization requires a gateway key, so it can’t be removed.")
 		return
 	}
 	h, release, ok := st.engine.tryDoor()
