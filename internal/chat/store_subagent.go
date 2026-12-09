@@ -78,7 +78,30 @@ func (s *Store) presentLocked(chatID marotte.ChatID) error {
 	return err
 }
 
+// errLinkedSubagentDir refuses a subagents or child directory that is a link: a chat's children are its own plain
+// directories, so no link gives it another chat's records, logs or sessions.
+var errLinkedSubagentDir = errors.New("chat: a sub-agent directory is a link")
+
+// plainDir is nil for a directory that is no link, os.ErrNotExist for none, else errLinkedSubagentDir.
+func plainDir(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%w: %s", errLinkedSubagentDir, path)
+	}
+	return nil
+}
+
 func readChildRecord(dir string) (SubagentChild, error) {
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		if err := plainDir(d); errors.Is(err, os.ErrNotExist) {
+			return SubagentChild{}, ErrSubagentNotFound
+		} else if err != nil {
+			return SubagentChild{}, err
+		}
+	}
 	f, info, err := openChatFile(filepath.Join(dir, childRecordName))
 	if errors.Is(err, os.ErrNotExist) {
 		return SubagentChild{}, ErrSubagentNotFound
@@ -146,14 +169,21 @@ func (s *Store) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child
 	return next, nil
 }
 
-// childSessions lists the session ids under chatID's subagents directory, none when it has none. It takes no lock:
-// a directory that vanishes mid-read is absence.
+// childSessions lists the session ids of the plain directories under chatID's subagents directory that hold a record,
+// none when it has none; a linked subagents directory is an error. It takes no lock: a directory that vanishes
+// mid-read is absence.
 func (s *Store) childSessions(chatID marotte.ChatID) ([]string, error) {
 	dir, err := s.pathFor(chatID)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(filepath.Join(dir, subagentDirName))
+	sub := filepath.Join(dir, subagentDirName)
+	if err := plainDir(sub); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(sub)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -162,7 +192,10 @@ func (s *Store) childSessions(chatID marotte.ChatID) ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() && ids.ValidChatID(e.Name()) {
+		if !e.IsDir() || !ids.ValidChatID(e.Name()) {
+			continue
+		}
+		if info, lerr := os.Lstat(filepath.Join(sub, e.Name(), childRecordName)); lerr == nil && info.Mode().IsRegular() {
 			out = append(out, e.Name())
 		}
 	}

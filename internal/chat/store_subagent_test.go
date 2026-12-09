@@ -345,3 +345,67 @@ func TestChatReads_NameAWorkingChildOnItsCard(t *testing.T) {
 		}
 	}
 }
+
+// A chat's children are the plain directories under its own subagents directory that hold a record: a link to
+// another chat's directory, or a leaf link, gives the chat neither read nor delete authority over what it points at.
+func TestSubagentDirs_FollowNoLinkAndNeedARecord(t *testing.T) {
+	s, _ := newTestStore(t)
+	seedChat(t, s, "c-a", "sess_a")
+	seedChat(t, s, "c-b", "sess_b")
+	recordChild(t, s, "c-b", "sess_bchild", marotte.BackgroundJobCompleted)
+	writeChildTurn(t, s, "c-b", "sess_bchild", "b's words")
+	bLog := filepath.Join(s.dir, "c-b", subagentDirName, "sess_bchild", EntriesFileName)
+	// A torn last line, which an open of the log repairs by truncating it: no open through a link may.
+	f, err := os.OpenFile(bLog, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"id":"torn"`); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	bBefore, err := os.ReadFile(bLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("a linked subagents directory", func(t *testing.T) {
+		if err := os.Symlink(filepath.Join(s.dir, "c-b", subagentDirName), filepath.Join(s.dir, "c-a", subagentDirName)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(filepath.Join(s.dir, "c-a", subagentDirName)) })
+		if chain := s.chainWithChildren("c-a", []string{"sess_a"}); !slices.Equal(chain, []string{"sess_a"}) {
+			t.Errorf("chain = %v, want only the chat's own session", chain)
+		}
+		if _, err := s.SubagentEntries(t.Context(), "c-a", "sess_bchild"); err == nil {
+			t.Error("the linked directory's child was read as c-a's")
+		}
+	})
+
+	t.Run("a linked child directory, a leaf link and a stray directory", func(t *testing.T) {
+		sub := filepath.Join(s.dir, "c-a", subagentDirName)
+		if err := os.MkdirAll(filepath.Join(sub, "sess_stray"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(s.dir, "c-b", subagentDirName, "sess_bchild"), filepath.Join(sub, "sess_bchild")); err != nil {
+			t.Fatal(err)
+		}
+		recordChild(t, s, "c-a", "sess_leaf", marotte.BackgroundJobCompleted)
+		if err := os.Symlink(bLog, filepath.Join(sub, "sess_leaf", EntriesFileName)); err != nil {
+			t.Fatal(err)
+		}
+		if chain := s.chainWithChildren("c-a", []string{"sess_a"}); !slices.Equal(chain, []string{"sess_leaf", "sess_a"}) {
+			t.Errorf("chain = %v, want the recorded child and the chat's own session", chain)
+		}
+		if _, err := s.SubagentEntries(t.Context(), "c-a", "sess_bchild"); err == nil {
+			t.Error("a linked child directory was read as c-a's child")
+		}
+		if entries, err := s.SubagentEntries(t.Context(), "c-a", "sess_leaf"); err == nil {
+			t.Errorf("a leaf link was read as the child's log: %v", entries)
+		}
+	})
+
+	if after, err := os.ReadFile(bLog); err != nil || !slices.Equal(after, bBefore) {
+		t.Errorf("c-b's child log changed through c-a's links: %v", err)
+	}
+}
