@@ -188,6 +188,7 @@ describe("Advanced setup", () => {
     expect(field<HTMLTextAreaElement>("Goal").value).toBe(server.setup.bot?.goal);
     expect(server.setupReads).toBe(2);
     expect(buttons(page(), "Retry")).toEqual([]);
+    expect(vi.mocked(toastError)).not.toHaveBeenCalled();
   });
 
   it("says it could not read the Bot after a second failed read, and Retry reads it again", async () => {
@@ -202,6 +203,7 @@ describe("Advanced setup", () => {
     expect(server.setupReads).toBe(2);
     expect(page().textContent).toContain("Could not read this Bot.");
     expect(page().getAttribute("aria-busy")).toBe("true");
+    expect(vi.mocked(toastError)).not.toHaveBeenCalled();
     button("Retry").click();
     await vi.waitFor(() => {
       expect(page().getAttribute("aria-busy")).toBe("false");

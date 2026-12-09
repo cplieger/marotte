@@ -21,7 +21,7 @@ vi.mock("./confirm.js", async (importOriginal) => ({
   confirm: mockConfirm,
 }));
 
-import { info as toastInfo, success as toastSuccess } from "./toast.js";
+import { error as toastError, info as toastInfo, success as toastSuccess } from "./toast.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
 import { createBot } from "./actions/bots.js";
 import { initNewBotControl } from "./new-chat-control.js";
@@ -1323,6 +1323,29 @@ describe("a started Bot's simple setup", () => {
     expect(unsavedOwners()).not.toContain("a Bot's setup");
   });
 
+  it("sends a choice whose save failed again when Retry is pressed", async () => {
+    await showBot([rule("R1", checkIn())]);
+    expect(button("Retry")).toBeUndefined();
+    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    const reads = server.setupReads;
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+      expect(button("Retry")).toBeDefined();
+    });
+    const base = saves()[0]?.base_version;
+    (button("Retry") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Saved");
+    });
+    expect(saves()).toHaveLength(2);
+    expect(saves()[1]?.base_version).toBe(base);
+    expect(saves()[1]?.rules).toEqual(saves()[0]?.rules);
+    expect(server.setup.bot?.rules?.[0]?.spec).toEqual(checkIn({}, every(60)));
+    expect(unsavedOwners()).not.toContain("a Bot's setup");
+    expect(button("Retry")).toBeUndefined();
+  });
+
   it("keeps a choice the server refused unsaved, and sends it again with the next edit", async () => {
     await showBot([rule("R1", checkIn())]);
     server.refuseNext = {
@@ -1339,6 +1362,7 @@ describe("a started Bot's simple setup", () => {
       expect(described(choice() as HTMLSelectElement)).toContain("Pick a longer interval");
     });
     expect(unsavedOwners()).toContain("a Bot's setup");
+    expect(button("Retry")).toBeUndefined();
     goal().focus();
     typeGoal("Triage the inbox.");
     goal().blur();
@@ -1376,6 +1400,7 @@ describe("a started Bot's simple setup", () => {
     await showBot([rule("R1", checkIn())]);
     expect(server.setupReads).toBe(2);
     expect(button("Retry")).toBeUndefined();
+    expect(vi.mocked(toastError)).not.toHaveBeenCalled();
   });
 
   it("says it could not read the Bot after a second failed read, and Retry reads it again", async () => {
@@ -1390,6 +1415,7 @@ describe("a started Bot's simple setup", () => {
     expect(server.setupReads).toBe(2);
     expect(labels()).toContain(UNREAD);
     expect(goal().readOnly).toBe(true);
+    expect(vi.mocked(toastError)).not.toHaveBeenCalled();
     (button("Retry") as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(goal().value).toBe(server.setup.bot?.goal);

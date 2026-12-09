@@ -88,6 +88,18 @@ export const loadBotSetup = apiAction<string, BotSetup>({
   error: "Could not read this Bot",
 });
 
+/** `loadBotSetup` with no toast, for the setup screens, which draw their own line for a failed read; null when it
+ *  failed. */
+export const readBotSetup = apiAction<string, BotSetup>({
+  name: "bot.read_setup",
+  effect: "read",
+  retryable: retryNetwork,
+  retry: RETRY_STANDARD,
+  request: (id) => ({ method: "GET", path: `/api/bots/${seg(id)}/setup` }),
+  decode: decodeBotSetup,
+  error: false,
+});
+
 /** The Bot's memory file as the Bot reads it; null when the read failed. */
 export const loadBotMemory = apiAction<string, BotMemoryText>({
   name: "bot.load_memory",

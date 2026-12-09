@@ -4,7 +4,7 @@
 import { computed, effect, signal, untracked } from "@cplieger/reactive";
 import { el } from "@cplieger/reactive/dom";
 import {
-  loadBotSetup,
+  readBotSetup,
   runRuleNow,
   saveBot,
   type BotFieldError,
@@ -68,6 +68,8 @@ interface Model {
   goalTimer: ReturnType<typeof setTimeout> | null;
   /** The read that failed twice, which Retry sends again; null while none has. */
   unread: { seed: boolean; above: number } | null;
+  /** The marked edit's last save failed with no field to fix, so Retry sends it again. */
+  unsent: boolean;
   status: string;
   statusWarn: boolean;
   notice: string;
@@ -112,6 +114,7 @@ function newModel(): Model {
     rulesDirty: false,
     goalTimer: null,
     unread: null,
+    unsent: false,
     status: "",
     statusWarn: false,
     notice: "",
@@ -140,9 +143,9 @@ function onlyPick(rules: readonly Rule[]): SimplePick | null {
  *  save's base_version: that save's read seeds over the edit it left unsent. A read older than a save's answer is
  *  dropped. */
 async function readSetup(id: string, m: Model, seed: boolean, above = -1): Promise<void> {
-  let s = await loadBotSetup.dispatch(id);
+  let s = await readBotSetup.dispatch(id);
   if (s === null && models.get(id) === m) {
-    s = await loadBotSetup.dispatch(id);
+    s = await readBotSetup.dispatch(id);
   }
   if (models.get(id) !== m) {
     return;
@@ -168,6 +171,7 @@ function landRead(m: Model, s: BotSetup, seed: boolean, above: number): void {
     m.rules = [...(s.bot?.rules ?? [])];
     m.dirty = false;
     m.rulesDirty = false;
+    m.unsent = false;
   }
 }
 
@@ -295,7 +299,8 @@ async function flush(id: string, m: Model): Promise<void> {
   recheckUnsaved();
 }
 
-/** Settle one save's answer; false when it saved nothing, an edit it carried left marked to send with the next. */
+/** Settle one save's answer; false when it saved nothing. A failed edit stays marked to send with the next, except
+ *  after a 409, which shows the changed notice instead. */
 function settleSave(
   id: string,
   m: Model,
@@ -305,6 +310,7 @@ function settleSave(
 ): boolean {
   m.goalError = "";
   m.choiceError = "";
+  m.unsent = false;
   if (r?.ok === true) {
     m.version = r.version;
     if (withRules) {
@@ -330,6 +336,7 @@ function settleSave(
   }
   m.status =
     r?.error !== undefined && r.error !== "" ? r.error : "Could not save this Bot. Try again.";
+  m.unsent = true;
   void readSetup(id, m, true, sent);
   return false;
 }
@@ -361,6 +368,7 @@ async function reload(id: string, m: Model, draft: boolean): Promise<void> {
   }
   m.dirty = false;
   m.rulesDirty = false;
+  m.unsent = false;
   m.changed = false;
   m.status = "";
   m.notice = "";
@@ -769,12 +777,19 @@ function paint(): void {
   r.status.textContent = m.status;
   r.status.hidden = m.status === "";
   r.status.classList.toggle("warn", m.statusWarn);
-  const shows = m.changed ? "changed" : m.unread === null ? "" : "unread";
+  const shows = m.changed
+    ? "changed"
+    : m.unread !== null
+      ? "unread"
+      : m.unsent && m.dirty && !m.saving
+        ? "unsent"
+        : "";
   if (r.changed.dataset["shows"] !== shows) {
     r.changed.dataset["shows"] = shows;
     r.changed.replaceChildren(
       ...(shows === "changed" ? lineWith(CHANGED, "Reload", onReload) : []),
       ...(shows === "unread" ? lineWith(UNREAD, "Retry", onRetry) : []),
+      ...(shows === "unsent" ? [smallButton("Retry", onResend)] : []),
     );
   }
   r.notice.textContent = m.notice;
@@ -833,16 +848,27 @@ function shownText(p: HTMLElement, text: string): void {
 }
 
 function lineWith(text: string, label: string, onPress: () => void): HTMLElement[] {
-  return [
-    el("span", null, text),
-    el("button", { type: "button", className: "btn-small", onclick: onPress }, label),
-  ];
+  return [el("span", null, text), smallButton(label, onPress)];
+}
+
+function smallButton(label: string, onPress: () => void): HTMLElement {
+  return el("button", { type: "button", className: "btn-small", onclick: onPress }, label);
 }
 
 function onReload(): void {
   const v = current();
   if (v !== null) {
     void reload(v.id, modelFor(v.id), v.draft);
+  }
+}
+
+function onResend(): void {
+  const v = current();
+  const m = v === null || v.draft ? undefined : models.get(v.id);
+  if (v !== null && m !== undefined && m.dirty && !m.saving) {
+    m.unsent = false;
+    void flush(v.id, m);
+    bump();
   }
 }
 

@@ -89,7 +89,7 @@ const TRAILING_JOINER = /\s+(?:and|or|to|a|the)$/i;
 
 /** The Bot's name: the goal's first line, cut on a word at 40 characters (a longer word is cut at 40), with any
  *  joining word left at the cut dropped. */
-export function botNameFrom(goal: string): string {
+function botNameFrom(goal: string): string {
   const line =
     goal
       .split("\n")

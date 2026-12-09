@@ -6,7 +6,7 @@ import { el } from "@cplieger/reactive/dom";
 import {
   clearBotMemory,
   loadBotMemory,
-  loadBotSetup,
+  readBotSetup,
   saveBot,
   type BotSaveResult,
 } from "./actions/bots.js";
@@ -259,9 +259,9 @@ function edit(fn: (f: Form) => Form): void {
  *  answer is dropped. */
 async function readSetup(id: string, p: Page, asked: ReadMode): Promise<void> {
   const rulesVersion = get(id)?.bot?.rules_version;
-  let s = await loadBotSetup.dispatch(id);
+  let s = await readBotSetup.dispatch(id);
   if (s === null && pages.get(id) === p) {
-    s = await loadBotSetup.dispatch(id);
+    s = await readBotSetup.dispatch(id);
   }
   if (pages.get(id) !== p) {
     return;
