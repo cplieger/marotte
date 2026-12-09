@@ -5119,6 +5119,10 @@ export const decodeRuleCatalog: Decoder<RuleCatalog> = (v) => {
     limits: decodeRuleLimitBounds(reqRaw(o, "limits", "$.rule_catalog")),
     rule: decodeRuleBounds(reqRaw(o, "rule", "$.rule_catalog")),
   };
+  {
+    const $v = own(o, "zone");
+    if ($v !== undefined && $v !== null) out.zone = reqStr(o, "zone", "$.rule_catalog");
+  }
   return out;
 };
 

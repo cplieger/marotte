@@ -546,6 +546,33 @@ describe("chat.create", () => {
     expect(sent.payload).toEqual({ op_id: "op-1" });
   });
 
+  // At 48 tabs New chat and New Bot say the same thing, and it names the remedy.
+  it("names the remedy when the workspace is at its tab limit", async () => {
+    mockSend.mockResolvedValue({
+      ok: false,
+      status: 409,
+      error: "too many tabs",
+      reason: "tabs_full",
+    } as never);
+    const { createChat } = await import("./chat.js");
+    expect(await createChat.dispatch({ opID: "op-1" })).toBeNull();
+    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
+      "Close a tab first, because this workspace has too many open.",
+    );
+  });
+
+  it.each([
+    ["a server error", { ok: false, status: 500, error: "boom" }],
+    ["another 409", { ok: false, status: 409, error: "request already in progress" }],
+  ])("keeps Could not create a chat, with the server's reason, for %s", async (_case, reply) => {
+    mockSend.mockResolvedValue(reply as never);
+    const { createChat } = await import("./chat.js");
+    expect(await createChat.dispatch({ opID: "op-1" })).toBeNull();
+    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
+      `Could not create a chat: ${reply.error}`,
+    );
+  });
+
   it("reads a fork's fresh outcome as a tangent that holds no conversation", async () => {
     const { forkChat } = await import("./chat.js");
     const fork = async (outcome: string): Promise<boolean | undefined> => {

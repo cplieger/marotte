@@ -41,6 +41,10 @@ describe("each keyed toggle's authored default matches the server's", () => {
     return indexHtml.slice(open, indexHtml.indexOf(">", at) + 1);
   }
 
+  it("leaves Bot turns unchecked, as the server's default is off", () => {
+    expect(inputTag("notify-bot-rule-toggle")).not.toContain("checked");
+  });
+
   it("leaves pull-request checks unchecked, and its two siblings checked", () => {
     expect(inputTag("notify-pr-status-toggle")).not.toContain("checked");
     expect(inputTag("notify-finished-toggle")).toContain("checked");

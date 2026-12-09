@@ -252,3 +252,18 @@ describe("focus after a tab row menu item", () => {
     expect(document.activeElement).toBe(row("b"));
   });
 });
+
+// Pause Bot and Resume Bot are the title bar's, the one place they live (design.md §9.4).
+describe("a Bot's tab row menu", () => {
+  it("offers no Pause, Resume or Bot settings entry", async () => {
+    tabServer.markBots("b");
+    await openChats("a", "b");
+    row("b").focus();
+    await userEvent.keyboard("{ContextMenu}");
+    const labels = [...(menu()?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])].map((i) =>
+      i.textContent.trim(),
+    );
+    expect(labels.length).toBeGreaterThan(0);
+    expect(labels.filter((l) => /\b(pause|resume)\b|bot settings/i.test(l))).toEqual([]);
+  });
+});

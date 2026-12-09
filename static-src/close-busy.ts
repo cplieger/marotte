@@ -1,10 +1,13 @@
 // What closing a tab stops: the server's close cancels the chat's reply, its questions and its
 // unread queued messages, and stops its workflow runs, tangents included, and its working
-// sub-agents (kiro-cli stops them with the chat's session), with no undo. An idle
-// close asks nothing. The server checks the ids the dialog named against what it would stop and
-// refuses a close another device made stale (`close_impact_changed`).
+// sub-agents (kiro-cli stops them with the chat's session), with no undo. An idle close asks
+// nothing, unless it discards a Bot draft's typed fields or a Bot page's unsaved edits. The server
+// checks the ids the dialog named against what it would stop and refuses a close another device
+// made stale (`close_impact_changed`).
 
 import { confirm } from "./confirm.js";
+import { draftTyped, forgetDraft } from "./bot-draft.js";
+import { botPageDirty, botPageOpen, LEAVE_PAGE, setBotPageOpen } from "./bot-view.js";
 import { pendingDecisionIDs } from "./decision-dock.js";
 import { liveRunIDsForChat, runLabelOf } from "./run-store.js";
 import { runQueuedIDs } from "./run-order.js";
@@ -221,7 +224,58 @@ export function confirmBusyClose(
 ): CloseConfirm {
   const impact =
     stale === undefined ? closeStopsWork(chats) : mergeImpact(stale.sent, stale.server);
-  return { verdict: askToStop(name, ref, chats, impact), impact };
+  if (stale === undefined && get(ref)?.bot?.state === "draft" && draftTyped(ref)) {
+    return { verdict: askToDiscard(ref), impact };
+  }
+  if (stale === undefined && botPageDirty(ref)) {
+    return { verdict: askToLeave(name, ref, chats, impact), impact };
+  }
+  const verdict = askToStop(name, ref, chats, impact);
+  if (botPageOpen(ref)) {
+    if (verdict === true) {
+      setBotPageOpen(ref, false);
+    } else {
+      void verdict.then((yes) => {
+        if (yes) {
+          setBotPageOpen(ref, false);
+        }
+      });
+    }
+  }
+  return { verdict, impact };
+}
+
+/** The Advanced page's one Save holds its edits until pressed, so its × asks before dropping them, then asks what any
+ *  close asks; the edits go only when both are answered yes. */
+async function askToLeave(
+  name: string,
+  ref: string,
+  chats: readonly ClosingChat[],
+  impact: CloseImpact,
+): Promise<boolean> {
+  if (!(await confirm(LEAVE_PAGE))) {
+    return false;
+  }
+  const close = await askToStop(name, ref, chats, impact);
+  if (close) {
+    setBotPageOpen(ref, false);
+  }
+  return close;
+}
+
+/** A Bot draft holds nothing on the server until Create bot, so its × asks only about what was typed. */
+async function askToDiscard(ref: string): Promise<boolean> {
+  const yes = await confirm({
+    title: "Discard this Bot?",
+    body: "What you typed is lost.",
+    confirmLabel: "Discard",
+    cancelLabel: "Keep editing",
+    variant: "destructive",
+  });
+  if (yes) {
+    forgetDraft(ref);
+  }
+  return yes;
 }
 
 /** What a History delete of a chat also stops in the chats under its tabs (`chats`, the deleted

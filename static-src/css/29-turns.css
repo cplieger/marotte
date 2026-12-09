@@ -283,6 +283,31 @@
   color: var(--c-text-secondary);
 }
 
+/* A rule's prompt reads as its label behind the zap glyph, the glyph in a column of its own so the label and the
+ * full text below it share one edge. */
+.turn-header[data-trigger="rule"] > .turn-req {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  justify-items: start;
+  column-gap: var(--sp-1);
+
+  > :not(.turn-req-glyph) {
+    grid-column: 2;
+  }
+}
+
+.turn-req-glyph {
+  display: inline-flex;
+  grid-row: 1;
+  align-items: center;
+  block-size: 1.5em;
+  color: var(--c-text-secondary);
+}
+
+.turn-header[data-trigger="rule"] :is(.turn-req-text, .turn-req-full) {
+  color: var(--c-text-secondary);
+}
+
 /* The step-message glyph leads the line, centred in a box one line (1.5em) tall. */
 .turn-wake-icon {
   display: inline-flex;

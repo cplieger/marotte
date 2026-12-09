@@ -1,0 +1,1104 @@
+// The simple setup (design.md §9.3): a draft's whole view, centred like the empty chat, and a cover a started Bot's
+// pill opens over its transcript. Real store, actions, stylesheet and authored markup; the transport, the network
+// seam and the confirm dialog are faked, and the fake server checks every save's base_version as the real one does.
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { userEvent } from "vitest/browser";
+import type * as Confirm from "./confirm.js";
+import type { Confirmation } from "./confirm.js";
+
+vi.mock("./toast.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...(await import("./__test-helpers__/toast-mock.js").then((m) => m.toastMock())),
+}));
+vi.mock("./transport.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  send: vi.fn(),
+  newOpID: vi.fn(() => "op-test"),
+}));
+const mockConfirm = vi.hoisted(() => vi.fn(async (_q: Confirmation) => false));
+vi.mock("./confirm.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Confirm>()),
+  confirm: mockConfirm,
+}));
+
+import { info as toastInfo, success as toastSuccess } from "./toast.js";
+import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
+import { createBot } from "./actions/bots.js";
+import { initNewBotControl } from "./new-chat-control.js";
+import { _resetBotSetupForTest, closeBotSetup, initBotSetup, openBotSetup } from "./bot-setup.js";
+import { confirmBusyClose } from "./close-busy.js";
+import { ruleSummary } from "./rule-summary.js";
+import { setPainted, setSessions } from "./store.js";
+import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { CATALOG } from "./__test-helpers__/rule-phrases.js";
+import {
+  restoreBrowserLanguages,
+  setBrowserLanguages,
+} from "./__test-helpers__/browser-languages.js";
+import { useSteppableClock, waitForOnClock } from "./__test-helpers__/fake-clock.js";
+import type { BotSetup, Rule } from "./wire/types.gen.js";
+import {
+  CHECK_IN_PROMPT,
+  NESTED,
+  checkIn,
+  commands,
+  deferred,
+  every,
+  installServer,
+  mockSend,
+  mountChatView,
+  resetServer,
+  rule,
+  saves,
+  server,
+  session,
+  setupOf,
+} from "./__test-helpers__/bot-server.js";
+import { unsavedOwners } from "./unsaved.js";
+
+// ---- the page -----------------------------------------------------------------------------------
+
+let style: HTMLStyleElement;
+let shell: HTMLElement;
+
+const screen = (): HTMLElement => document.getElementById("bot-setup") as HTMLElement;
+const shown = (): boolean => !screen().classList.contains("hidden") && !screen().hidden;
+const goal = (): HTMLTextAreaElement => screen().querySelector("textarea") as HTMLTextAreaElement;
+const options = (): HTMLElement[] => [...screen().querySelectorAll<HTMLElement>("[role='option']")];
+const choice = (): HTMLSelectElement | null => screen().querySelector(".bot-setup-choice select");
+const summary = (): HTMLElement | null => screen().querySelector("[aria-live='polite']");
+const status = (): HTMLElement => screen().querySelector(".bot-setup-status") as HTMLElement;
+
+function visible(el: Element | null): el is HTMLElement {
+  for (let at: Element | null = el; at !== null; at = at.parentElement) {
+    if (at instanceof HTMLElement && (at.hidden || at.classList.contains("hidden"))) {
+      return false;
+    }
+  }
+  return el !== null;
+}
+
+function buttons(name: string): HTMLButtonElement[] {
+  return [...screen().querySelectorAll<HTMLButtonElement>("button")].filter(
+    (b) => visible(b) && (b.getAttribute("aria-label") ?? b.textContent.trim()) === name,
+  );
+}
+
+const button = (name: string): HTMLButtonElement | undefined => buttons(name)[0];
+
+/** The ids `el` names in `attr`, resolved to their elements' text. */
+function described(el: Element, attr = "aria-describedby"): string[] {
+  return (el.getAttribute(attr) ?? "")
+    .split(/\s+/)
+    .filter((id) => id !== "")
+    .map((id) => document.getElementById(id))
+    .filter(visible)
+    .map((e) => e.textContent.trim());
+}
+
+function typeGoal(text: string): void {
+  const box = goal();
+  box.value = text;
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function pickChoice(value: string, select: HTMLSelectElement | null = choice()): void {
+  if (select === null) {
+    throw new Error("no choice select");
+  }
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+const norm = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+/** An element whose content is text only, `<bdi>` runs and glyphs included, reads as one string. */
+function textOnly(el: Element): boolean {
+  return [...el.children].every((c) => c.tagName === "BDI" || c instanceof SVGElement);
+}
+
+/** Every name and text the screen draws: text runs, placeholders, accessible names and tooltips, hidden parts
+ *  excluded. `skip` drops an element and what it holds. */
+function labels(root: Element = screen(), skip: (el: Element) => boolean = () => false): string[] {
+  const out = new Set<string>();
+  const walk = (el: Element): void => {
+    if (!visible(el) || skip(el) || el instanceof SVGElement) {
+      return;
+    }
+    for (const attr of ["aria-label", "placeholder", "data-tooltip", "title"]) {
+      const v = el.getAttribute(attr);
+      if (v !== null && norm(v) !== "") {
+        out.add(norm(v));
+      }
+    }
+    if (textOnly(el)) {
+      const t = norm(el.textContent);
+      if (t !== "" && !(el instanceof HTMLTextAreaElement)) {
+        out.add(t);
+      }
+      return;
+    }
+    for (const n of el.childNodes) {
+      if (n.nodeType === Node.TEXT_NODE) {
+        const t = norm(n.textContent ?? "");
+        if (t !== "") {
+          out.add(t);
+        }
+      } else if (n instanceof Element) {
+        walk(n);
+      }
+    }
+  };
+  walk(root);
+  return [...out].sort();
+}
+
+/** The screen's own words: everything but the Bot's name and the listed rules' summary and status lines. */
+const chrome = (): string[] =>
+  labels(screen(), (el) =>
+    ["bot-setup-name", "bot-setup-rule-say", "bot-setup-rule-status"].some((c) =>
+      el.classList.contains(c),
+    ),
+  );
+
+const BANNED = /\b(trigger|condition|hold|event|event_id)\b/i;
+
+const RHYTHMS = [
+  "Every hour",
+  "Every 2 hours",
+  "Every 6 hours",
+  "Every morning at 09:00",
+  "Every Monday at 09:00",
+];
+const DESC = "Say what it should do. Pick when it acts. You can change anything later.";
+const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell me what needs me";
+const ADVANCED = ["Advanced setup", "More ways to act, limits, memory, model and approvals"];
+const OFF = "This is turned off, so it will not run. Turn it on in Advanced setup.";
+const NO_RULES = "This Bot acts only when you or its workflows wake it.";
+
+async function showDraft(): Promise<void> {
+  server.setup = setupOf("draft", []);
+  setSessions([session("c-draft", "draft"), session("c-other")]);
+  setPainted("c-draft");
+  await vi.waitFor(() => {
+    expect(options()).toHaveLength(1);
+  });
+}
+
+async function showBot(rules: Rule[], over: Partial<BotSetup> = {}): Promise<void> {
+  server.setup = setupOf("active", rules, over);
+  setSessions([session("c-bot", "active"), session("c-other")]);
+  setPainted("c-bot");
+  openBotSetup("c-bot");
+  await vi.waitFor(() => {
+    expect(button("Back to chat")).toBeDefined();
+    expect(goal().value).toBe(server.setup.bot?.goal);
+  });
+}
+
+beforeAll(() => {
+  style = mountAppCSS();
+  shell = mountChatView();
+  initBotSetup();
+});
+
+afterAll(() => {
+  shell.remove();
+  style.remove();
+});
+
+beforeEach(() => {
+  setBrowserLanguages(["en-GB"]);
+  resetActionFramework();
+  vi.clearAllMocks();
+  mockConfirm.mockResolvedValue(false);
+  resetServer();
+  installServer();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  closeBotSetup();
+  setPainted("");
+  setSessions([]);
+  _resetBotSetupForTest();
+  restoreBrowserLanguages();
+});
+
+// ---- a draft ------------------------------------------------------------------------------------
+
+describe("a draft's simple setup", () => {
+  it("is the draft's view: shown in #messages-wrap's place, with the empty chat's mark off", async () => {
+    await showDraft();
+    expect(shown()).toBe(true);
+    expect(screen().parentElement?.id).toBe("messages-wrap-outer");
+    expect(document.getElementById("empty-chat-logo")?.classList.contains("hidden")).toBe(true);
+  });
+
+  it("is named by its heading and holds no fieldset, section heading or save bar", async () => {
+    await showDraft();
+    expect(screen().getAttribute("role")).toBe("region");
+    expect(described(screen(), "aria-labelledby")).toEqual(["New Bot"]);
+    expect(screen().querySelector("fieldset, h1, h2, h3, h4, h5, h6, [role='heading']")).toBeNull();
+    expect(screen().querySelector(".save-bar, .settings-save, [class*='save-bar']")).toBeNull();
+  });
+
+  it("reads top to bottom: heading, description, goal box, the options, the one choice, the summary, Create bot, Advanced setup", async () => {
+    await showDraft();
+    const order = [
+      screen().querySelector(".bot-setup-name"),
+      [...screen().querySelectorAll("p")].find((p) => p.textContent.trim() === DESC),
+      goal(),
+      screen().querySelector("[role='listbox']"),
+      choice(),
+      summary(),
+      button("Create bot"),
+      screen().querySelector("a.bot-setup-advanced"),
+    ];
+    expect(order.every((el) => el !== null && el !== undefined)).toBe(true);
+    for (let i = 1; i < order.length; i++) {
+      const before = order[i - 1] as Element;
+      const after = order[i] as Element;
+      expect(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it("puts focus in the goal box on show", async () => {
+    await showDraft();
+    expect(document.activeElement).toBe(goal());
+    expect(goal().labels?.[0]?.textContent.trim()).toBe("What should this Bot do?");
+    expect(goal().placeholder).toBe(PLACEHOLDER);
+  });
+
+  it("draws the starting points as one listbox with one Tab stop, Check in regularly selected", async () => {
+    await showDraft();
+    const list = screen().querySelector("[role='listbox']") as HTMLElement;
+    expect(described(list, "aria-labelledby")).toEqual(["Or pick when it acts:"]);
+    const [only] = options();
+    expect(only?.textContent).toContain("Check in regularly");
+    expect(only?.textContent).toContain("Picks up where it left off, on a rhythm");
+    expect(only?.getAttribute("aria-selected")).toBe("true");
+    expect(only?.tabIndex).toBe(0);
+  });
+
+  it("offers the check-in's five rhythms under its label, Every 2 hours chosen, and says what it does", async () => {
+    await showDraft();
+    const select = choice() as HTMLSelectElement;
+    expect(select.labels?.[0]?.textContent.trim()).toMatch(/^Check in/);
+    expect([...select.options].map((o) => o.text)).toEqual(RHYTHMS);
+    expect(select.selectedOptions[0]?.text).toBe("Every 2 hours");
+    expect(summary()?.textContent).toBe("Checks in every 2 hours, after its last reply.");
+  });
+
+  it("follows each choice in the summary line", async () => {
+    await showDraft();
+    pickChoice("monday-0900");
+    expect(summary()?.textContent).toBe("Checks in every Monday at 09:00.");
+    pickChoice("every-60");
+    expect(summary()?.textContent).toBe("Checks in every hour, after its last reply.");
+  });
+
+  it("links Advanced setup to the Bot's own page", async () => {
+    await showDraft();
+    const link = screen().querySelector<HTMLAnchorElement>("a.bot-setup-advanced");
+    expect(link?.textContent.trim()).toBe("Advanced setup");
+    expect(new URL(link?.href ?? "", location.href).pathname).toBe("/chat/c-draft/bot");
+  });
+
+  it("draws no Run now, Back to chat, Cancel, Discard or Delete", async () => {
+    await showDraft();
+    for (const name of ["Run now", "Back to chat", "Cancel", "Discard", "Delete"]) {
+      expect(buttons(name), name).toEqual([]);
+    }
+  });
+
+  it("keeps Create bot disabled, with its hint, until the goal holds more than spaces", async () => {
+    await showDraft();
+    const create = button("Create bot") as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    expect(described(create)).toContain("Say what it should do");
+    typeGoal("   \n ");
+    expect(create.disabled).toBe(true);
+    typeGoal("Watch the queue");
+    expect(create.disabled).toBe(false);
+    expect(described(create)).not.toContain("Say what it should do");
+    expect(labels()).not.toContain("Say what it should do");
+  });
+
+  it("holds a page reload while the draft holds typed text, which lives only on this page", async () => {
+    await showDraft();
+    expect(unsavedOwners()).not.toContain("a Bot's setup");
+    typeGoal("Watch the queue");
+    expect(unsavedOwners()).toContain("a Bot's setup");
+    typeGoal("  ");
+    expect(unsavedOwners()).not.toContain("a Bot's setup");
+  });
+
+  it("keeps what was typed when the user leaves the draft and comes back", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    pickChoice("every-360");
+    setPainted("c-other");
+    expect(shown()).toBe(false);
+    setPainted("c-draft");
+    await vi.waitFor(() => {
+      expect(goal().value).toBe("Watch the queue");
+    });
+    expect(choice()?.value).toBe("every-360");
+  });
+
+  it("names no trigger, condition, hold or event anywhere in its own words", async () => {
+    await showDraft();
+    expect(chrome().filter((w) => BANNED.test(w))).toEqual([]);
+    typeGoal("Watch the queue");
+    expect(chrome().filter((w) => BANNED.test(w))).toEqual([]);
+  });
+
+  it("says exactly the words design.md §9.3 lists for a draft", async () => {
+    await showDraft();
+    expect(labels()).toEqual(
+      [
+        "New Bot",
+        DESC,
+        "What should this Bot do?",
+        PLACEHOLDER,
+        "Or pick when it acts:",
+        "Check in regularly",
+        "Picks up where it left off, on a rhythm",
+        "Check in",
+        ...RHYTHMS,
+        "Checks in every 2 hours, after its last reply.",
+        "Create bot",
+        "Say what it should do",
+        ...ADVANCED,
+      ].sort(),
+    );
+  });
+});
+
+describe("Create bot", () => {
+  it("sends one bot_save that starts the Bot with the starter rule, memory on and the draft's model", async () => {
+    await showDraft();
+    typeGoal("Keep my open pull requests reviewed and tell me what needs me");
+    (button("Create bot") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(commands("bot_save")[0]?.chat_id).toBe("c-draft");
+    expect(saves()[0]).toEqual({
+      name: "Keep my open pull requests reviewed and",
+      goal: "Keep my open pull requests reviewed and tell me what needs me",
+      memory: true,
+      model: "claude-sonnet-4.5",
+      effort: "high",
+      op_id: "op-test",
+      rules: [
+        {
+          spec: {
+            name: "Check in on the goal",
+            prompt: CHECK_IN_PROMPT,
+            triggers: [{ every: { anchor: "idle", minutes: 120 }, id: "", kind: "every" }],
+            enabled: true,
+          },
+        },
+      ],
+      base_version: 3,
+      start: true,
+    });
+  });
+
+  it("writes the calendar rhythm it was given as an at rule", async () => {
+    await showDraft();
+    typeGoal("Morning digest");
+    pickChoice("daily-0900");
+    (button("Create bot") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(saves()[0]?.rules?.[0]?.spec.triggers).toEqual([
+      { at: { days: "daily", time: "09:00" }, id: "", kind: "at" },
+    ]);
+  });
+
+  it.each([
+    ["the goal's first line", "Watch the queue\nand nothing else", "Watch the queue"],
+    ["after leading blank lines", "\n\n  Watch the queue  \nmore", "Watch the queue"],
+    [
+      "cut on a word at 40 characters",
+      "Keep my open pull requests reviewed and tell me",
+      "Keep my open pull requests reviewed and",
+    ],
+    ["a word longer than 40 characters cut at 40", "x".repeat(50), "x".repeat(40)],
+  ])("names the Bot from %s", async (_case, typed, name) => {
+    await showDraft();
+    typeGoal(typed);
+    (button("Create bot") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(saves()[0]?.name).toBe(name);
+    expect(saves()[0]?.goal).toBe(typed);
+  });
+
+  it("creates once for a press the browser replays", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    server.holdNext = deferred();
+    const create = button("Create bot") as HTMLButtonElement;
+    create.click();
+    create.click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(create.disabled).toBe(true);
+    server.holdNext?.resolve();
+  });
+
+  it("shows a refused field's sentence beside the choice, and creates nothing", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    server.refuseNext = {
+      ok: false,
+      status: 400,
+      reason: "bot_invalid",
+      error: "this Bot's setup has errors",
+      body: {
+        error: "this Bot's setup has errors",
+        reason: "bot_invalid",
+        fields: [
+          {
+            field: "rules[0].triggers[0].every.minutes",
+            error: "Pick an interval of 5 minutes or more",
+          },
+        ],
+      },
+    };
+    (button("Create bot") as HTMLButtonElement).click();
+    const select = choice() as HTMLSelectElement;
+    await vi.waitFor(() => {
+      expect(described(select)).toContain("Pick an interval of 5 minutes or more");
+    });
+    expect(select.getAttribute("aria-invalid")).toBe("true");
+    expect(server.setup.bot?.started_at).toBeUndefined();
+    expect(shown()).toBe(true);
+    expect((button("Create bot") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows a refused goal's sentence beside the goal box", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    server.refuseNext = {
+      ok: false,
+      status: 400,
+      reason: "bot_invalid",
+      error: "this Bot's setup has errors",
+      body: { fields: [{ field: "goal", error: "Shorten the goal to 8 KiB" }] },
+    };
+    (button("Create bot") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(described(goal())).toContain("Shorten the goal to 8 KiB");
+    });
+    expect(goal().getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("shows a 503's line above Create bot, with the goal kept", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    const line =
+      "Could not reach GitHub to check cplieger/marotte. Nothing was created. Try again.";
+    server.refuseNext = { ok: false, status: 503, error: line };
+    const create = button("Create bot") as HTMLButtonElement;
+    create.click();
+    await vi.waitFor(() => {
+      expect(screen().querySelector(".bot-setup-notice")?.textContent.trim()).toBe(line);
+    });
+    const notice = screen().querySelector(".bot-setup-notice") as Element;
+    expect(notice.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(goal().value).toBe("Watch the queue");
+    expect(create.disabled).toBe(false);
+  });
+
+  it("leaves the screen once the server says the Bot runs", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    (button("Create bot") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    setSessions([session("c-draft", "active"), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(shown()).toBe(false);
+    });
+  });
+});
+
+describe("the default path, counted", () => {
+  it("runs a Bot from New Bot with one click and one field", async () => {
+    server.setup = setupOf("draft", []);
+    setSessions([session("c-other")]);
+    const nav = document.createElement("nav");
+    const newBot = document.createElement("button");
+    newBot.type = "button";
+    newBot.id = "new-bot-probe";
+    nav.appendChild(newBot);
+    document.body.appendChild(nav);
+    initNewBotControl(newBot, nav, async () => {
+      const created = await createBot.dispatch({ opID: "op-1" });
+      if (created !== null) {
+        setSessions([session(created.chat.id, "draft"), session("c-other")]);
+        setPainted(created.chat.id);
+      }
+    });
+    try {
+      await userEvent.click(newBot);
+      await vi.waitFor(() => {
+        expect(document.activeElement).toBe(goal());
+      });
+      let clicks = 0;
+      const count = (): void => {
+        clicks++;
+      };
+      document.addEventListener("click", count, { capture: true });
+      try {
+        await userEvent.keyboard("Keep my open pull requests reviewed");
+        await userEvent.click(button("Create bot") as HTMLButtonElement);
+        await vi.waitFor(() => {
+          expect(saves()).toHaveLength(1);
+        });
+      } finally {
+        document.removeEventListener("click", count, { capture: true });
+      }
+      expect(clicks).toBe(1);
+      expect(mockSend.mock.calls.map(([c]) => (c as { type: string }).type)).toEqual([
+        "create_chat",
+        "bot_save",
+      ]);
+      expect(commands("create_chat")[0]?.payload).toEqual({ op_id: "op-1", bot: true });
+      expect(saves()[0]).toMatchObject({
+        goal: "Keep my open pull requests reviewed",
+        start: true,
+      });
+    } finally {
+      nav.remove();
+    }
+  });
+});
+
+// ---- leaving a draft ----------------------------------------------------------------------------
+
+describe("the tab's × on a draft", () => {
+  const close = (): ReturnType<typeof confirmBusyClose> =>
+    confirmBusyClose("New Bot", "c-draft", [{ ref: "c-draft", name: "New Bot" }]);
+
+  it("closes an empty draft at once, with no dialog", async () => {
+    await showDraft();
+    expect(close().verdict).toBe(true);
+    expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it("closes a draft holding only spaces at once", async () => {
+    await showDraft();
+    typeGoal("  \n");
+    expect(close().verdict).toBe(true);
+  });
+
+  it("asks before it drops what was typed, and Keep editing leaves the draft open", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    const verdict = close().verdict;
+    expect(mockConfirm).toHaveBeenCalledWith({
+      title: "Discard this Bot?",
+      body: "What you typed is lost.",
+      confirmLabel: "Discard",
+      cancelLabel: "Keep editing",
+      variant: "destructive",
+    });
+    await expect(verdict).resolves.toBe(false);
+    expect(shown()).toBe(true);
+    expect(goal().value).toBe("Watch the queue");
+  });
+
+  it("lets the close go ahead on Discard", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    mockConfirm.mockResolvedValueOnce(true);
+    await expect(close().verdict).resolves.toBe(true);
+  });
+
+  it("asks nothing before closing a started Bot's idle tab", async () => {
+    await showBot([rule("R1", checkIn())]);
+    expect(
+      confirmBusyClose("Inbox triage", "c-bot", [{ ref: "c-bot", name: "Inbox triage" }]).verdict,
+    ).toBe(true);
+    expect(mockConfirm).not.toHaveBeenCalled();
+  });
+});
+
+// ---- a started Bot ------------------------------------------------------------------------------
+
+describe("a started Bot's simple setup", () => {
+  it("covers the transcript when opened, and Back to chat closes it", async () => {
+    await showBot([rule("R1", checkIn())]);
+    const wrap = document.getElementById("messages-wrap") as HTMLElement;
+    expect(shown()).toBe(true);
+    expect(wrap.inert).toBe(true);
+    expect(screen().querySelector(".bot-setup-name")?.textContent.trim()).toBe("Inbox triage");
+    (button("Back to chat") as HTMLButtonElement).click();
+    expect(shown()).toBe(false);
+    expect(wrap.inert).toBe(false);
+  });
+
+  it("closes on Escape", async () => {
+    await showBot([rule("R1", checkIn())]);
+    goal().focus();
+    await userEvent.keyboard("{Escape}");
+    expect(shown()).toBe(false);
+  });
+
+  it("stays closed over a started Bot until the pill opens it", () => {
+    server.setup = setupOf("active", [rule("R1", checkIn())]);
+    setSessions([session("c-bot", "active")]);
+    setPainted("c-bot");
+    expect(shown()).toBe(false);
+  });
+
+  it("draws no Create bot, Cancel, Discard or Delete", async () => {
+    await showBot([rule("R1", checkIn())]);
+    for (const name of ["Create bot", "Cancel", "Discard", "Delete"]) {
+      expect(buttons(name), name).toEqual([]);
+    }
+  });
+
+  it("shows one simple rule as its option and choice, with Run now under the summary line", async () => {
+    await showBot([rule("R1", checkIn({}, every(360)))]);
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(choice()?.value).toBe("every-360");
+    expect(summary()?.textContent).toBe("Checks in every 6 hours, after its last reply.");
+    const run = button("Run now") as HTMLButtonElement;
+    expect(
+      (summary()?.compareDocumentPosition(run) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("saves a choice at once with the whole rule list and base_version, keeping the rule's ids", async () => {
+    await showBot([rule("R1", checkIn())]);
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(saves()[0]).toEqual({
+      name: "Inbox triage",
+      goal: "Triage my inbox chats each morning and tell me what needs me.",
+      steering: "Answer in French.",
+      memory: true,
+      model: "claude-sonnet-4.5",
+      effort: "high",
+      op_id: "op-test",
+      rules: [{ rule_id: "R1", spec: checkIn({}, every(60)) }],
+      base_version: 3,
+    });
+    await vi.waitFor(() => {
+      expect(status().textContent.trim()).toBe("Saved");
+    });
+  });
+
+  it("writes a renamed or switched-off rule's name and enabled back as read", async () => {
+    await showBot([rule("R1", checkIn({ name: "Morning nudge", enabled: false }))]);
+    pickChoice("monday-0900");
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(saves()[0]?.rules).toEqual([
+      {
+        rule_id: "R1",
+        spec: checkIn(
+          { name: "Morning nudge", enabled: false },
+          { at: { days: "weekdays", time: "09:00", weekdays: [1] }, id: "T1", kind: "at" },
+        ),
+      },
+    ]);
+  });
+
+  it("says a switched-off rule will not run, in the summary's place, and keeps Run now", async () => {
+    await showBot([rule("R1", checkIn({ enabled: false }))]);
+    expect(summary()?.textContent).toBe(OFF);
+    expect(choice()?.value).toBe("every-120");
+    (button("Run now") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(commands("bot_rule_run_now")).toHaveLength(1);
+    });
+  });
+
+  it.each([
+    [{ outcome: "fired", reason: undefined }, "Sent to the Bot"],
+    [{ outcome: "queued", reason: undefined }, "Waiting: the Bot is working"],
+    [{ outcome: "skipped", reason: "this Bot is not working" }, "Skipped: this Bot is not working"],
+  ])("runs the rule now and toasts its answer (%o)", async (answer, toast) => {
+    await showBot([rule("R1", checkIn())]);
+    server.runNow = answer;
+    (button("Run now") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      const told = [...vi.mocked(toastInfo).mock.calls, ...vi.mocked(toastSuccess).mock.calls].map(
+        (c) => c[0],
+      );
+      expect(told).toContain(toast);
+    });
+    expect(commands("bot_rule_run_now")[0]).toMatchObject({
+      chat_id: "c-bot",
+      payload: { rule_id: "R1", op_id: "op-test" },
+    });
+  });
+
+  it("saves the goal 1 second after the last keystroke", async () => {
+    await showBot([rule("R1", checkIn())]);
+    useSteppableClock();
+    typeGoal("Triage my inbox");
+    await vi.advanceTimersByTimeAsync(500);
+    typeGoal("Triage my inbox chats");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(saves()).toEqual([]);
+    await waitForOnClock(() => {
+      expect(saves()).toHaveLength(1);
+    }, 1_000);
+    expect(saves()[0]).toEqual({
+      name: "Inbox triage",
+      goal: "Triage my inbox chats",
+      steering: "Answer in French.",
+      memory: true,
+      model: "claude-sonnet-4.5",
+      effort: "high",
+      base_version: 3,
+    });
+    await waitForOnClock(() => {
+      expect(status().textContent.trim()).toBe("Saved");
+    }, 1_000);
+  });
+
+  it("holds a page reload from the first keystroke until the goal's save lands", async () => {
+    await showBot([rule("R1", checkIn())]);
+    expect(unsavedOwners()).not.toContain("a Bot's setup");
+    typeGoal("Triage my inbox chats");
+    expect(unsavedOwners()).toContain("a Bot's setup");
+    goal().blur();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+      expect(unsavedOwners()).not.toContain("a Bot's setup");
+    });
+  });
+
+  it("saves the goal on blur without waiting", async () => {
+    await showBot([rule("R1", checkIn())]);
+    useSteppableClock();
+    goal().focus();
+    typeGoal("Triage my inbox chats");
+    goal().blur();
+    await waitForOnClock(() => {
+      expect(saves()).toHaveLength(1);
+    }, 200);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(saves()).toHaveLength(1);
+  });
+
+  it("sends one save after another, each on the version the last answered, and earns no 409", async () => {
+    await showBot([rule("R1", checkIn())]);
+    useSteppableClock();
+    const first = deferred();
+    server.holdNext = first;
+    typeGoal("First goal");
+    await waitForOnClock(() => {
+      expect(saves()).toHaveLength(1);
+    }, 1_500);
+    typeGoal("Second goal");
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(saves(), "the second waits for the first's answer").toHaveLength(1);
+    first.resolve();
+    await waitForOnClock(() => {
+      expect(saves()).toHaveLength(2);
+    }, 1_000);
+    expect(saves().map((s) => [s.goal, s.base_version])).toEqual([
+      ["First goal", 3],
+      ["Second goal", 4],
+    ]);
+    await waitForOnClock(() => {
+      expect(status().textContent.trim()).toBe("Saved");
+    }, 1_000);
+    expect(screen().textContent).not.toContain("changed on another device");
+  });
+
+  it("folds edits made while a save is in flight into the next one", async () => {
+    await showBot([rule("R1", checkIn())]);
+    const first = deferred();
+    server.holdNext = first;
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    pickChoice("every-360");
+    pickChoice("monday-0900");
+    first.resolve();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(2);
+    });
+    expect(saves()[1]?.rules?.[0]?.spec.triggers[0]).toEqual({
+      at: { days: "weekdays", time: "09:00", weekdays: [1] },
+      id: "T1",
+      kind: "at",
+    });
+    expect(saves()[1]?.base_version).toBe(4);
+  });
+
+  it("says another device changed the Bot, and Reload reads it again", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = {
+      ok: false,
+      status: 409,
+      reason: "bot_changed",
+      error: "this Bot was changed elsewhere",
+    };
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(screen().textContent).toContain("This Bot was changed on another device.");
+    });
+    const reads = server.setupReads;
+    server.setup = setupOf("active", [rule("R1", checkIn({}, every(360)))], {});
+    if (server.setup.bot !== null) {
+      server.setup.bot.goal = "Read again";
+      server.setup.bot.spec_version = 9;
+    }
+    (button("Reload") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(goal().value).toBe("Read again");
+    });
+    expect(server.setupReads).toBe(reads + 1);
+    expect(choice()?.value).toBe("every-360");
+    expect(screen().textContent).not.toContain("This Bot was changed on another device.");
+  });
+
+  it("sends nothing more after another device changed the Bot until Reload reads it again", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = {
+      ok: false,
+      status: 409,
+      reason: "bot_changed",
+      error: "this Bot was changed elsewhere",
+    };
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(screen().textContent).toContain("This Bot was changed on another device.");
+    });
+    pickChoice("every-360");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(saves(), "an edit over a stale read is not sent").toHaveLength(1);
+  });
+
+  it("offers the options with none selected when the Bot has no rule, and a pick adds one", async () => {
+    await showBot([]);
+    expect(screen().textContent).toContain(NO_RULES);
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(choice()).toBeNull();
+    expect(buttons("Run now")).toEqual([]);
+    (options()[0] as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(saves()[0]?.rules).toEqual([
+      {
+        spec: {
+          name: "Check in on the goal",
+          prompt: CHECK_IN_PROMPT,
+          triggers: [{ every: { anchor: "idle", minutes: 120 }, id: "", kind: "every" }],
+          enabled: true,
+        },
+      },
+    ]);
+    expect(saves()[0]?.op_id).toBe("op-test");
+    await vi.waitFor(() => {
+      expect(button("Run now")).toBeDefined();
+    });
+  });
+
+  it("names a new rule by the id the server minted in the next save", async () => {
+    await showBot([]);
+    (options()[0] as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(status().textContent.trim()).toBe("Saved");
+    });
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(2);
+    });
+    expect(saves()[1]?.rules).toEqual([
+      { rule_id: "R-new-1", spec: checkIn({}, { ...every(60), id: "T-new-0" }) },
+    ]);
+  });
+
+  describe("with rules the simple choices cannot express", () => {
+    const rules = (): Rule[] => [rule("R1", checkIn()), rule("R2", NESTED)];
+
+    it("lists each rule as its sentence and status with Run now, and no options", async () => {
+      await showBot(rules());
+      expect(options()).toEqual([]);
+      const rows = [...screen().querySelectorAll(".bot-setup-rule")];
+      expect(
+        rows.map((r) => norm(r.querySelector(".bot-setup-rule-say")?.textContent ?? "")),
+      ).toEqual([
+        "Checks in every 2 hours, after its last reply.",
+        norm(ruleSummary(NESTED, CATALOG)),
+      ]);
+      expect(
+        rows.map((r) => norm(r.querySelector(".bot-setup-rule-status")?.textContent ?? "")),
+      ).toEqual(["Never fired", "Never fired"]);
+      expect(rows.map((r) => r.querySelectorAll("button").length)).toEqual([1, 1]);
+      expect(screen().textContent).toContain("Change these on the Advanced page.");
+    });
+
+    it("keeps the simple rule's choice inline, and only that one", async () => {
+      await showBot(rules());
+      const rows = [...screen().querySelectorAll(".bot-setup-rule")];
+      const select = rows[0]?.querySelector("select") ?? null;
+      expect(select?.value).toBe("every-120");
+      expect(select?.getAttribute("aria-label")).toBe("Check in");
+      expect(rows[1]?.querySelector("select")).toBeNull();
+      expect(screen().querySelectorAll("textarea:not(#bot-setup-goal), input")).toHaveLength(0);
+    });
+
+    it("saves an inline choice with every other rule written back byte for byte", async () => {
+      await showBot(rules());
+      const read = JSON.stringify(NESTED);
+      const select = screen().querySelector(".bot-setup-rule select") as HTMLSelectElement;
+      pickChoice("every-60", select);
+      await vi.waitFor(() => {
+        expect(saves()).toHaveLength(1);
+      });
+      const sent = saves()[0]?.rules ?? [];
+      expect(sent.map((r) => r.rule_id)).toEqual(["R1", "R2"]);
+      expect(sent[0]?.spec).toEqual(checkIn({}, every(60)));
+      expect(sent[1]?.spec).toEqual(JSON.parse(read));
+    });
+
+    it("runs each listed rule on its own Run now", async () => {
+      await showBot(rules());
+      const second = screen().querySelectorAll(".bot-setup-rule")[1]?.querySelector("button");
+      second?.click();
+      await vi.waitFor(() => {
+        expect(commands("bot_rule_run_now")[0]?.payload).toMatchObject({ rule_id: "R2" });
+      });
+    });
+
+    it("names no trigger, condition, hold or event in its own words", async () => {
+      await showBot(rules(), { name: "Event watcher" });
+      expect(chrome().filter((w) => BANNED.test(w))).toEqual([]);
+    });
+  });
+
+  describe("says exactly the words design.md §9.3 lists for a created Bot", () => {
+    const head = ["Back to chat", "Inbox triage", DESC, "What should this Bot do?", PLACEHOLDER];
+    const options = [
+      "Or pick when it acts:",
+      "Check in regularly",
+      "Picks up where it left off, on a rhythm",
+    ];
+
+    it("with one simple rule", async () => {
+      await showBot([rule("R1", checkIn())]);
+      expect(labels()).toEqual(
+        [
+          ...head,
+          ...options,
+          "Check in",
+          ...RHYTHMS,
+          "Checks in every 2 hours, after its last reply.",
+          "Run now",
+          ...ADVANCED,
+        ].sort(),
+      );
+      expect(chrome().filter((w) => BANNED.test(w))).toEqual([]);
+    });
+
+    it("after a save", async () => {
+      await showBot([rule("R1", checkIn())]);
+      pickChoice("every-60");
+      await vi.waitFor(() => {
+        expect(status().textContent.trim()).toBe("Saved");
+      });
+      expect(labels()).toContain("Saved");
+    });
+
+    it("with that rule switched off", async () => {
+      await showBot([rule("R1", checkIn({ enabled: false }))]);
+      expect(labels()).toEqual(
+        [...head, ...options, "Check in", ...RHYTHMS, OFF, "Run now", ...ADVANCED].sort(),
+      );
+    });
+
+    it("with no rule", async () => {
+      await showBot([]);
+      expect(labels()).toEqual([...head, ...options, NO_RULES, ...ADVANCED].sort());
+    });
+
+    it("with several rules", async () => {
+      await showBot([rule("R1", checkIn()), rule("R2", NESTED)]);
+      expect(labels()).toEqual(
+        [
+          ...head,
+          "Checks in every 2 hours, after its last reply.",
+          norm(ruleSummary(NESTED, CATALOG)),
+          "Never fired",
+          "Check in",
+          ...RHYTHMS,
+          "Run now",
+          "Change these on the Advanced page.",
+          ...ADVANCED,
+        ].sort(),
+      );
+    });
+
+    it("once another device changed it", async () => {
+      await showBot([rule("R1", checkIn())]);
+      server.refuseNext = { ok: false, status: 409, reason: "bot_changed", error: "changed" };
+      pickChoice("every-60");
+      await vi.waitFor(() => {
+        expect(labels()).toContain("This Bot was changed on another device.");
+      });
+      expect(labels()).toContain("Reload");
+    });
+  });
+});
+
+// ---- geometry -----------------------------------------------------------------------------------
+
+describe("centred like the empty chat", () => {
+  it("centres one column of at most 36rem in #messages-wrap's box, on both axes", async () => {
+    await showDraft();
+    const wrap = (document.getElementById("messages-wrap") as HTMLElement).getBoundingClientRect();
+    const col = screen().querySelector(".bot-setup-col") as HTMLElement;
+    const box = col.getBoundingClientRect();
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    expect(box.width).toBeCloseTo(36 * rem, 0);
+    expect(box.left - wrap.left).toBeCloseTo(wrap.right - box.right, 0);
+    expect(box.height).toBeLessThan(wrap.height);
+    expect(box.top - wrap.top).toBeCloseTo(wrap.bottom - box.bottom, 0);
+    const own = screen().getBoundingClientRect();
+    expect([own.left, own.top, own.width, own.height]).toEqual([
+      wrap.left,
+      wrap.top,
+      wrap.width,
+      wrap.height,
+    ]);
+  });
+
+  it("scrolls inside its own box when the column is taller than the pane", async () => {
+    await showDraft();
+    expect(getComputedStyle(screen()).overflowY).toBe("auto");
+  });
+  it("gives Advanced setup, a link on its own line, the hit floor", async () => {
+    await showDraft();
+    const link = screen().querySelector("a.bot-setup-advanced") as HTMLElement;
+    expect(link.getBoundingClientRect().height).toBeGreaterThanOrEqual(hitFloorPx());
+  });
+});
+
+function hitFloorPx(): number {
+  const root = getComputedStyle(document.documentElement);
+  return Number.parseFloat(root.getPropertyValue("--hit-floor")) * Number.parseFloat(root.fontSize);
+}

@@ -4,19 +4,13 @@ import { setBusy, setControlBusy } from "./dom.js";
 import { allRules, mountAppCSS } from "./__test-helpers__/css-rules.js";
 
 // Three states below "active", one owner each: UNAVAILABLE (`:disabled`) recedes (dimmed, `not-allowed`); BUSY
-// (`:disabled[aria-busy="true"]`) does not (full opacity, `cursor: progress`, since its label reports the work);
-// READOUT (a disabled `.send-btn`) is not refusing anything.
+// (`:disabled[aria-busy="true"]`) does not (full opacity, `cursor: progress`, since its label reports the work).
 
 const sheets = import.meta.glob<string>("./css/*.css", {
   query: "?raw",
   import: "default",
   eager: true,
 });
-
-/** Selectors allowed to declare a disabled face of their own, and why. */
-const OPT_OUTS = new Map([
-  ["&:disabled", "the send button's readout opt-out, nested in .send-btn"],
-]);
 
 let sheet: HTMLStyleElement;
 let stage: HTMLDivElement;
@@ -74,12 +68,12 @@ describe("the disabled face", () => {
     expect(getComputedStyle(b).opacity).toBe("1");
   });
 
-  it("leaves a disabled READOUT undimmed", () => {
+  it("dims a disabled Send, which a Bot draft's composer refuses", () => {
     const send = mount("send-btn");
     send.disabled = true;
 
-    expect(getComputedStyle(send).opacity).toBe("1");
-    expect(getComputedStyle(send).cursor).toBe("default");
+    expect(getComputedStyle(send).opacity).toBe("0.4");
+    expect(getComputedStyle(send).cursor).toBe("not-allowed");
   });
 
   it("is declared in one place: no family re-spells it", () => {
@@ -100,13 +94,10 @@ describe("the disabled face", () => {
         if (path.endsWith("40-a11y.css")) {
           continue;
         }
-        if (OPT_OUTS.has(selector)) {
-          continue;
-        }
         offenders.push(`${path} { ${selector} }`);
       }
     }
-    expect(offenders, "only 40-a11y.css and the declared opt-outs style :disabled").toEqual([]);
+    expect(offenders, "only 40-a11y.css styles :disabled").toEqual([]);
   });
 });
 

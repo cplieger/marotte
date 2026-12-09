@@ -183,7 +183,7 @@ func TestTurnClose_ARulesCleanTurnPushesUnderBotRule(t *testing.T) {
 	wantTurnPush(t, awaitTurnPush(t, fp), marotte.PushKindBotRule, "Response complete · Rule: Weekly questions")
 }
 
-// A rule that launches a workflow every 30 minutes wakes its Bot 48 times a day; with Automatic Bot turns off, those
+// A rule that launches a workflow every 30 minutes wakes its Bot 48 times a day; with Bot turns off, those
 // wakes must push nothing, so each one notifies under bot_rule.
 func TestTurnClose_TheWakeAfterARulesRunPushesUnderBotRule(t *testing.T) {
 	h, fp := botTurnHub(t)

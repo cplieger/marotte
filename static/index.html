@@ -90,6 +90,9 @@
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>
           New chat
         </button>
+        <button type="button" id="new-bot" class="sidebar-action-btn sidebar-square-btn" data-tooltip="New Bot" aria-label="New Bot">
+          <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="7.5" cy="9" r="2.5" fill="currentColor" stroke="none"/><circle cx="16.5" cy="9" r="2.5" fill="currentColor" stroke="none"/><path d="M8 15q4 4 8 0"/></svg>
+        </button>
       </div>
       <div class="sidebar-middle">
         <div id="tab-sections" class="tab-sections">
@@ -278,6 +281,8 @@
           <span class="titlebar-sep" aria-hidden="true"></span>
           <span id="titlebar-subtitle" class="titlebar-subtitle"></span>
         </div>
+        <!-- A created Bot's one pause control (bot-pause.ts); hidden in every other view. -->
+        <button type="button" id="bot-pause-btn" class="icon-btn hidden" data-tooltip="Pause Bot" aria-label="Pause Bot"></button>
         <!-- One button, five destinations: find-dispatch.ts routes it by the
              active tab, so the label cannot name one view. It said "Search this
              chat" on every view, including the two where the click did nothing. -->
@@ -349,6 +354,8 @@
             <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M7 13l5 5 5-5M7 6l5 5 5-5"/></svg>
             <span>Latest</span>
           </button>
+          <div id="bot-setup" class="bot-setup hidden" role="region" aria-labelledby="bot-setup-name"></div>
+          <div id="bot-advanced" class="bot-advanced hidden" role="region" aria-label="Advanced setup"></div>
         </div>
         <!-- The three decision dialogs used to live here as centered <dialog>
              modals with a backdrop. They are one dock region now, inside the
@@ -461,6 +468,8 @@
                   <span id="role-pill-label" class="pill-role-label">Default</span>
                 </button>
                 <span id="role-list" class="pill-expand-content pill-role-list hidden"></span>
+                <!-- A Bot's chat draws this in the mode pill's place (bot-pill.ts): a press opens the Bot's setup. -->
+                <button id="bot-pill" class="pill pill-bot hidden" type="button" aria-expanded="false" aria-controls="bot-setup"></button>
               </span>
               <!-- Chat options: the composer's tray for everything that acts on
                    THIS chat without changing per message — attach a file, start
@@ -1541,6 +1550,23 @@
                 </label>
                 <div>
                   <span class="section-option-label">Approve tool requests in scheduled and triggered runs instead of refusing them</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="page-section">
+              <div class="section-title-status-row">
+                <h2 class="section-title">Unattended Bot turns</h2>
+                <span class="settings-save-status sr-only" data-save-status="bot_auto_approve" aria-live="polite"></span>
+              </div>
+              <p class="section-hint">A rule's prompt starts a turn nobody is watching. By default a request that needs approval waits 3 minutes, then is refused. On approves it once instead; a Bot can read text from outside, such as issues and web pages, during such a turn.</p>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="bot-auto-approve-checkbox" aria-label="Approve tool requests in automatic Bot turns instead of refusing them">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <span class="section-option-label">Approve tool requests in automatic Bot turns instead of refusing them</span>
                 </div>
               </div>
             </div>

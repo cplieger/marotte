@@ -157,7 +157,7 @@ a.subagent-header:focus-visible,
  *   - a disabled control that is BUSY (`aria-busy`, the next rule) dims
  *     less and takes `cursor: progress`, because it is coming back;
  *   - a control disabled because it is a READOUT rather than a refusal
- *     (`.turn-ledger-summary` with no files to list, `.send-btn`) declares
+ *     (`.turn-ledger-summary` with no files to list) declares
  *     `opacity: 1`, or this rule would dim information nobody is being refused.
  *
  * `aria-disabled` is deliberately NOT matched: a control that sets it keeps hover

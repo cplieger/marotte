@@ -36,6 +36,7 @@ import {
   pinTabCommand,
   reorderTabsCommand,
   REORDER_STALE,
+  TABS_FULL_REFUSAL,
 } from "./tabs.js";
 import { serverImpactOf } from "./close-impact.js";
 
@@ -237,8 +238,8 @@ describe("open_tab", () => {
       owns: true,
       opID: "op-4",
     });
-    // The refusal has a remedy; "failed" alone reads as broken.
-    expect(mockToastError.mock.calls[0]?.[0]).toContain("Close a tab first");
+    // The refusal has a remedy; "failed" alone reads as broken. New chat and New Bot read the same constant.
+    expect(mockToastError.mock.calls[0]?.[0]).toBe(TABS_FULL_REFUSAL);
   });
 
   it.each([

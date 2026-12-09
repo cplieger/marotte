@@ -269,8 +269,8 @@ groups:
           description: >
             A Bot's rule started a turn, the agent asked to approve a tool
             with nobody watching, and marotte refused it. Add a permission
-            rule for that tool, or set bot_auto_approve to true in
-            config.json to approve such requests.
+            rule for that tool, or turn on approval under Unattended Bot
+            turns in Settings.
 
       # Not a fault: it records that a tool ran on a rule's authority alone.
       - alert: MarotteBotTurnSelfApproved
@@ -282,9 +282,9 @@ groups:
           summary: "marotte approved a tool for a Bot turn nobody watched"
           description: >
             A Bot's rule started a turn and marotte approved its tool
-            request with nobody watching, because bot_auto_approve is true
-            in config.json. A rule's prompt can carry text other people
-            wrote. Set it to false to refuse instead.
+            request with nobody watching, because approval under Unattended
+            Bot turns in Settings is on. A rule's prompt can carry text
+            other people wrote. Turn the setting off to refuse instead.
 
       # rule_id is the event rule's id. A blocked rule launches nothing until
       # someone acts, so it stays firing until the cause is fixed.

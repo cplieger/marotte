@@ -1,6 +1,7 @@
 import { get, getActiveId } from "./store.js";
 import { admitLocation, settleDeepLinkedChat } from "./deep-link.js";
 import { switchSession } from "./chat.js";
+import { closeBotAdvanced, openBotAdvanced } from "./bot-advanced.js";
 import {
   activateTab,
   filesTabForRoute,
@@ -36,7 +37,19 @@ export function applyRoute(route: Route, origin: RouteOrigin = "deeplink"): Prom
       // replace-on-fragment-drop rule.
       const id = route.id;
       const turn = route.turn;
+      const page = route.bot === true;
       const land = (): void => {
+        if (page) {
+          // The page is a Bot's alone; on any other chat the segment names nothing.
+          if (get(id)?.bot === undefined) {
+            replaceRoute({ kind: "chat", id });
+          } else {
+            openBotAdvanced(id);
+          }
+        } else if (get(id)?.bot !== undefined) {
+          // Back from the page lands here: it gives way to the view under it.
+          void closeBotAdvanced(id);
+        }
         if (turn !== undefined && getActiveId() === id) {
           // Dynamic, like the `run` arm: the rail's graph stays out of the router's.
           void import("./turn-rail.js").then((m) => m.jumpToTurn(id, turn));

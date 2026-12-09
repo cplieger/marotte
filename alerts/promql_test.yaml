@@ -767,8 +767,8 @@ tests:
               description: >
                 A Bot's rule started a turn, the agent asked to approve a tool
                 with nobody watching, and marotte refused it. Add a permission
-                rule for that tool, or set bot_auto_approve to true in
-                config.json to approve such requests.
+                rule for that tool, or turn on approval under Unattended Bot
+                turns in Settings.
       - eval_time: 24h4m
         alertname: MarotteBotTurnNeedsApproval
         exp_alerts: *bot_refused
@@ -795,9 +795,9 @@ tests:
               summary: "marotte approved a tool for a Bot turn nobody watched"
               description: >
                 A Bot's rule started a turn and marotte approved its tool
-                request with nobody watching, because bot_auto_approve is true
-                in config.json. A rule's prompt can carry text other people
-                wrote. Set it to false to refuse instead.
+                request with nobody watching, because approval under Unattended
+                Bot turns in Settings is on. A rule's prompt can carry text
+                other people wrote. Turn the setting off to refuse instead.
       - eval_time: 24h4m
         alertname: MarotteBotTurnSelfApproved
         exp_alerts: *bot_approved

@@ -31,7 +31,19 @@ const (
 
 // handleRuleCatalog serves GET /api/bots/rule-catalog: what the editor offers, from the tables validation reads.
 func handleRuleCatalog(w http.ResponseWriter, _ *http.Request) {
-	httpserver.WriteJSON(w, rule.NewCatalog())
+	c := rule.NewCatalog()
+	c.Zone = serverZone(time.Now())
+	httpserver.WriteJSON(w, c)
+}
+
+// serverZone names now's zone as an editor shows it: its IANA name, or its abbreviation when the process read
+// /etc/localtime and Go names the zone only "Local".
+func serverZone(now time.Time) string {
+	if name := now.Location().String(); name != "Local" {
+		return name
+	}
+	abbr, _ := now.Zone()
+	return abbr
 }
 
 // ruleTestRequest is POST /api/bots/{id}/rules/test's body. Spec is raw so rule.Decode names a mistyped field by its

@@ -417,10 +417,13 @@ type Catalog struct {
 	Leaves []LeafEntry `json:"leaves"`
 	Ops    []OpEntry   `json:"ops"`
 	// Common names the fields every event carries; CommonNumbers are those holding a number.
-	Common        []string    `json:"common_fields"`
-	CommonNumbers []string    `json:"common_numbers"`
-	Limits        LimitBounds `json:"limits"`
-	Rule          Bounds      `json:"rule"`
+	Common        []string `json:"common_fields"`
+	CommonNumbers []string `json:"common_numbers"`
+	// Zone is the server's time zone, which time triggers and windows read. NewCatalog leaves it empty; the route
+	// sets it.
+	Zone   string      `json:"zone,omitempty"`
+	Limits LimitBounds `json:"limits"`
+	Rule   Bounds      `json:"rule"`
 }
 
 // Bounds are a rule's and a condition's bounds.

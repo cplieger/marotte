@@ -130,6 +130,18 @@ class PermissionsUIController {
         );
       });
     }
+    // The same consent for a turn a Bot's rule starts, kept apart because a rule's prompt can
+    // carry text from outside on every fire.
+    const botCheckbox = maybeEl<HTMLInputElement>("bot-auto-approve-checkbox");
+    if (botCheckbox !== null) {
+      botCheckbox.checked = initial.bot_auto_approve;
+      botCheckbox.addEventListener("change", () => {
+        void patchSettings(
+          { bot_auto_approve: botCheckbox.checked },
+          { el: botCheckbox, key: "bot_auto_approve", on: true },
+        );
+      });
+    }
     this.initAgentIgnoreUI(initial);
   }
 
@@ -141,6 +153,10 @@ class PermissionsUIController {
     const schedCheckbox = maybeEl<HTMLInputElement>("scheduled-auto-approve-checkbox");
     if (schedCheckbox !== null) {
       schedCheckbox.checked = shown.scheduled_auto_approve;
+    }
+    const botCheckbox = maybeEl<HTMLInputElement>("bot-auto-approve-checkbox");
+    if (botCheckbox !== null) {
+      botCheckbox.checked = shown.bot_auto_approve;
     }
     this.adoptIgnoreFiles(shown.agent_ignore_files);
   }

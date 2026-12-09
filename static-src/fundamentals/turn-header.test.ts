@@ -3,7 +3,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { mountAppCSS } from "../__test-helpers__/css-rules.js";
 import { glyphMarkup, registryMarkup } from "../__test-helpers__/glyph.js";
-import { workflowIcon } from "../icons.js";
+import { ICON_ZAP, workflowIcon } from "../icons.js";
 import {
   buildRequestHeader,
   buildTurnHeader,
@@ -869,6 +869,57 @@ describe("a request an API caller sent", () => {
     expect(req.firstElementChild).toBe(sentByLine(h));
     expect(sentByLine(h)?.nextElementSibling?.className).toBe("turn-req-quote");
     expect(text(h).textContent).toBe("why that?");
+  });
+});
+
+// A Bot's rule sent the prompt (triggers/design.md §14.3): the zap glyph and "Rule: <name>" in the request's place,
+// the prompt the rule sent one click away, and no Sent-by line repeating the rule.
+describe("a prompt a Bot's rule sent", () => {
+  const RULE = { kind: "rule", label: "Weekly questions", rule: "R1", event: "e-1" };
+  const PROMPT = "List the open questions from this week and ask me the ones you cannot answer.";
+  const full = (h: HTMLElement): HTMLElement | null => h.querySelector(".turn-req-full");
+  const zaps = (h: HTMLElement): Element[] =>
+    [...h.querySelectorAll(".turn-req svg")].filter(
+      (s) => glyphMarkup(s) === registryMarkup(ICON_ZAP),
+    );
+
+  it("reads as the rule's, with the zap glyph before Rule: <name>", () => {
+    const h = buildTurnHeader(
+      data({ request: PROMPT, label: "Rule: Weekly questions", caller: RULE }),
+    );
+    expect(h.dataset["trigger"]).toBe("rule");
+    expect(text(h).textContent).toBe("Rule: Weekly questions");
+    const glyphs = zaps(h);
+    expect(glyphs).toHaveLength(1);
+    expect(glyphs[0]?.closest("[aria-hidden='true']")).not.toBeNull();
+    expect(
+      glyphs[0]!.compareDocumentPosition(text(h)) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(h.querySelector(".turn-sent-by")).toBeNull();
+    expect(h.textContent.split("Rule: Weekly questions")).toHaveLength(2);
+  });
+
+  it("keeps the prompt the rule sent one click away", () => {
+    const h = buildTurnHeader(
+      data({ request: PROMPT, label: "Rule: Weekly questions", caller: RULE }),
+    );
+    expect(full(h)?.textContent).toBe(PROMPT);
+  });
+
+  it("names the rule from its caller when the prompt carries no label", () => {
+    const h = buildTurnHeader(data({ request: PROMPT, caller: RULE }));
+    expect(h.dataset["trigger"]).toBe("rule");
+    expect(text(h).textContent).toBe("Rule: Weekly questions");
+    expect(full(h)?.textContent).toBe(PROMPT);
+  });
+
+  it("drops the glyph when the header turns out to be the user's", () => {
+    const h = buildTurnHeader(
+      data({ request: PROMPT, label: "Rule: Weekly questions", caller: RULE }),
+    );
+    updateTurnHeader(h, data());
+    expect(h.dataset["trigger"]).toBe("user");
+    expect(zaps(h)).toHaveLength(0);
   });
 });
 

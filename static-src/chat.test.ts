@@ -10,6 +10,7 @@ const {
   setModeDispatch,
   forkDispatch,
   createDispatch,
+  createBotDispatch,
   submitPromptMock,
   submitLabelledMock,
   messagesEl,
@@ -43,6 +44,9 @@ const {
     ),
     createDispatch: vi.fn(async (_payload?: Record<string, unknown>) =>
       serverCreated("c-created", "tb_created"),
+    ),
+    createBotDispatch: vi.fn(async (_payload?: Record<string, unknown>) =>
+      serverCreated("c-bot", "tb_bot"),
     ),
     submitPromptMock: vi.fn(),
     submitLabelledMock: vi.fn(),
@@ -222,6 +226,11 @@ vi.mock("./actions/chat.js", () => ({
   forkChat: { dispatch: forkDispatch },
   createChat: { dispatch: createDispatch },
   cancelTurn: { dispatch: vi.fn() },
+}));
+
+vi.mock("./actions/bots.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  createBot: { dispatch: createBotDispatch },
 }));
 
 import * as chatModule from "./chat.js";
@@ -523,6 +532,46 @@ describe("createSession is async, and what that means for its callers", () => {
 });
 
 // Attaching a BATCH: N singular calls on an empty workspace would each create a chat.
+
+// New Bot: one Bot draft per call, adopted from the create's reply and shown like a new chat.
+describe("createBotSession", () => {
+  it("creates one Bot draft, adopts its tab and shows it once the server has answered", async () => {
+    await expect(chatModule.createBotSession()).resolves.toBe("c-bot");
+    expect(createBotDispatch).toHaveBeenCalledTimes(1);
+    expect(createBotDispatch.mock.calls[0]?.[0]).toEqual({ opID: "op-test" });
+    expect(createDispatch).not.toHaveBeenCalled();
+    expect(vi.mocked(openTab)).not.toHaveBeenCalled();
+    expect(vi.mocked(adoptSubject).mock.calls[0]?.[0]).toMatchObject({
+      id: "tb_bot",
+      ref: "c-bot",
+    });
+    expect(activeId).toBe("c-bot");
+    expect(vi.mocked(retargetComposer)).toHaveBeenCalledWith("c-bot");
+    expect(vi.mocked(activateTab)).toHaveBeenCalledWith("tb_bot");
+  });
+
+  it("sends nothing to the draft", async () => {
+    vi.mocked(unownedAttachmentPaths).mockReturnValueOnce(["/workspace/shot.png"]);
+    await chatModule.createBotSession();
+    expect(submitPromptMock).not.toHaveBeenCalled();
+  });
+
+  it("opens no tab and returns the empty id when the create is refused", async () => {
+    createBotDispatch.mockResolvedValueOnce(null);
+    await expect(chatModule.createBotSession()).resolves.toBe("");
+    expect(vi.mocked(adoptSubject)).not.toHaveBeenCalled();
+    expect(vi.mocked(activateTab)).not.toHaveBeenCalled();
+    expect(activeId).toBe("");
+  });
+
+  it("leaves the view where the user moved during the create", async () => {
+    vi.mocked(navigationHeld).mockReturnValueOnce(false);
+    activeId = "c-elsewhere";
+    await chatModule.createBotSession();
+    expect(activeId).toBe("c-elsewhere");
+    expect(vi.mocked(activateTab)).not.toHaveBeenCalled();
+  });
+});
 
 describe("attaching several paths at once", () => {
   it("creates ONE chat for the whole batch", async () => {

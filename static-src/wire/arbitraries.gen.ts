@@ -3173,6 +3173,7 @@ const arbModel = fc.letrec<{
       ops: fc.array(tie("RuleOpEntry"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       common_fields: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       common_numbers: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
+      zone: fc.string(),
       limits: tie("RuleLimitBounds"),
       rule: tie("RuleBounds"),
     },

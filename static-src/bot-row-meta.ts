@@ -13,7 +13,7 @@ type NextTime =
 /** Which trigger comes up next. A live turn postpones an idle trigger to its end plus the
  *  interval, so `next_at` can name an idle time already past that the engine will not evaluate:
  *  while `working`, only a timed trigger due before the idle one could come up is read. */
-function nextTime(bot: BotSummary, working: boolean, now: number): NextTime {
+export function nextTime(bot: BotSummary, working: boolean, now: number): NextTime {
   if (!working) {
     return bot.next_at === undefined
       ? null
@@ -46,7 +46,7 @@ function shortWhen(at: number, now: number): string {
 
 /** Local midnight `days` days after the day `ms` falls in, built through `Date` so a DST change
  *  keeps it at midnight. */
-function dayStart(ms: number, days: number): number {
+export function dayStart(ms: number, days: number): number {
   const d = new Date(ms);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
 }

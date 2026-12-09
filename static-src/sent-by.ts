@@ -8,9 +8,15 @@ export function callerName(caller: Caller): string {
   return label === "" ? "an API caller" : label;
 }
 
-/** "Sent by <label>", or "Sent by an API caller" when the program gave no label. */
+/** "Rule: <name>" for a Bot's rule, "Sent by <label>", or "Sent by an API caller" when the program gave no label;
+ *  the server's `Caller.SentBy`. */
 export function sentBy(caller: Caller): string {
-  return `Sent by ${callerName(caller)}`;
+  return isRule(caller) ? `Rule: ${caller.label ?? ""}` : `Sent by ${callerName(caller)}`;
+}
+
+/** Whether a Bot's rule sent the message. */
+export function isRule(caller: Caller | undefined): boolean {
+  return caller?.kind === "rule";
 }
 
 /** The sender field a prompt and a search hit carry: an API caller's. */

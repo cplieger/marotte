@@ -203,6 +203,14 @@ body.sidebar-resizing {
   }
 }
 
+/* An icon-only action beside New chat: a square of the tab row, so New chat keeps the rest. */
+.sidebar-square-btn {
+  flex: none;
+  inline-size: var(--tab-row-h);
+  block-size: var(--tab-row-h);
+  padding: 0;
+}
+
 /* The sidebar's middle: the tab sections over the docked Runs (12-tabs.css), sized by need with no
    height measured in script. Runs' floor is the one fixed claim, so a run that wants you shows at any
    tab count. Runs grows past it only into what is left once the tab sections keep `--tabs-keep`; the

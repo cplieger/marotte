@@ -59,6 +59,8 @@ const busyTick = signal(0);
 let messageCount = 3;
 let tangent = false;
 let compacting = false;
+/** The active chat's Bot summary; undefined for a regular chat. */
+let bot: { state: "active"; idle_minutes: 0; rules: 1; rules_version: 1 } | undefined;
 
 /** The active chat as the menu sees it; `message_count` unlocks the tangent row. */
 function session():
@@ -70,6 +72,7 @@ function session():
       message_count: number;
       tangent: boolean;
       compacting: boolean;
+      bot?: typeof bot;
     }
   | undefined {
   return activeID === ""
@@ -82,6 +85,7 @@ function session():
         message_count: messageCount,
         tangent,
         compacting,
+        ...(bot === undefined ? {} : { bot }),
       };
 }
 
@@ -227,6 +231,7 @@ beforeEach(() => {
   compacting = false;
   messageCount = 3;
   tangent = false;
+  bot = undefined;
   // Left armed: a regression reaching the recipe list proceeds to the explicit negative.
   recipesDispatch.mockResolvedValue({
     recipes: [
@@ -254,6 +259,17 @@ describe("the chat-options menu", () => {
       "Supervised mode",
       "Messages between chats",
     ]);
+  });
+
+  // Chat options gains nothing for a Bot (design.md §9.4): Pause Bot and Resume Bot are the title bar's.
+  it("holds the same entries in a Bot's chat, none of them pausing or resuming it", async () => {
+    const { card: regular } = await mountMenu();
+    const want = Array.from(regular.querySelectorAll(".chat-opt-name")).map((n) => n.textContent);
+    bot = { state: "active", idle_minutes: 0, rules: 1, rules_version: 1 };
+    const { card } = await mountMenu();
+    const names = Array.from(card.querySelectorAll(".chat-opt-name")).map((n) => n.textContent);
+    expect(names).toEqual(want);
+    expect(card.textContent).not.toMatch(/\b(Pause|Resume)\b|Bot settings/);
   });
 
   // The switches are labels with a checkbox; the rest are buttons.

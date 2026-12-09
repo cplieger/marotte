@@ -148,7 +148,16 @@ func TestRuleCatalogRoute_AnswersTheCatalogue(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/bots/rule-catalog = %d %s, want 200", rec.Code, rec.Body)
 	}
-	raw, err := json.Marshal(rule.NewCatalog())
+	var answered rule.Catalog
+	if err := json.Unmarshal(rec.Body.Bytes(), &answered); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body, err)
+	}
+	if answered.Zone == "" || answered.Zone == "Local" {
+		t.Errorf("zone = %q, want the server's zone by name", answered.Zone)
+	}
+	catalog := rule.NewCatalog()
+	catalog.Zone = answered.Zone
+	raw, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { page } from "vitest/browser";
 import indexHtml from "../static/index.html?raw";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { syncTranscriptInert } from "./bot-view.js";
 
 describe("banner band placement (static/index.html)", () => {
   it("puts the banner stack outside the transcript scroller's wrapper", () => {
@@ -208,5 +209,62 @@ describe("the banner band on a phone", () => {
     } finally {
       banner.remove();
     }
+  });
+});
+
+describe("the banner band over a Bot's setup or Advanced page", () => {
+  let styleEl: HTMLStyleElement;
+  let app: HTMLElement;
+
+  beforeAll(() => {
+    styleEl = mountAppCSS();
+    app = document.createElement("div");
+    app.id = "app";
+    app.innerHTML = `
+      <main id="chat-area">
+        <div class="chat-toolbar"><button type="button" class="icon-btn" aria-label="Search"></button></div>
+        <div id="chat-view" data-tab-view>
+          <div id="banner-stack" class="banner-stack"><div class="banner banner-error"><span class="banner-msg">A message.</span></div></div>
+          <div id="messages-wrap-outer">
+            <div id="messages-wrap"></div>
+            <div id="bot-setup" class="bot-setup hidden"></div>
+            <div id="bot-advanced" class="bot-advanced hidden"><div class="bot-adv-top"><a class="bot-adv-back" href="/">Simple setup</a></div></div>
+          </div>
+        </div>
+      </main>`;
+    document.body.appendChild(app);
+  });
+
+  afterAll(() => {
+    styleEl?.remove();
+    app?.remove();
+  });
+
+  it.each(["#bot-advanced", "#bot-setup"])(
+    "moves into the flow while %s is open, so the page's top controls stay clickable",
+    (sel) => {
+      const cover = app.querySelector<HTMLElement>(sel)!;
+      const band = app.querySelector<HTMLElement>("#banner-stack")!;
+      cover.classList.remove("hidden");
+      syncTranscriptInert();
+      try {
+        expect(getComputedStyle(band).position).toBe("static");
+        expect(cover.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+          band.getBoundingClientRect().bottom - 0.5,
+        );
+        const top = cover.getBoundingClientRect();
+        const hit = document.elementFromPoint(top.left + 4, top.top + 4);
+        expect(hit !== null && cover.contains(hit), "the page's top edge answers the pointer").toBe(
+          true,
+        );
+      } finally {
+        cover.classList.add("hidden");
+        syncTranscriptInert();
+      }
+    },
+  );
+
+  it("stays an overlay over the transcript", () => {
+    expect(getComputedStyle(app.querySelector("#banner-stack")!).position).toBe("absolute");
   });
 });

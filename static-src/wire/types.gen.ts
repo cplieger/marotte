@@ -4284,6 +4284,11 @@ export interface RuleCatalog {
   /** Common names the fields every event carries; CommonNumbers are those holding a number. */
   common_fields: string[];
   common_numbers: string[];
+  /**
+   * Zone is the server's time zone, which time triggers and windows read. NewCatalog leaves it empty; the route
+   * sets it.
+   */
+  zone?: string;
   limits: RuleLimitBounds;
   rule: RuleBounds;
 }

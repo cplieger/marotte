@@ -18,6 +18,7 @@ const EXPECTED_KEYS = [
   "notify_pr_status",
   "notify_run_outcome",
   "notify_sign_in",
+  "notify_bot_rule",
   // Chat and run retention — one value, two controls, so one slot on the section title
   "chat_retention_days",
   // Its step-log prune switch (settings.ts panelSwitches)
@@ -82,6 +83,7 @@ const EXPECTED_KEYS = [
   // Permissions
   "supervised_default",
   "scheduled_auto_approve",
+  "bot_auto_approve",
   "agent_ignore_files",
   "additional_directories",
   // Custom instructions
