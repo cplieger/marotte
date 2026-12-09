@@ -599,6 +599,13 @@ var table = []decl{
 		send:     true,
 	},
 	{
+		key:      "inAppNotifications",
+		door:     doorConnection,
+		resolver: resolverCapability,
+		value:    true,
+		send:     true,
+	},
+	{
 		key:      "terminalInput",
 		door:     doorConnection,
 		resolver: resolverCapability,

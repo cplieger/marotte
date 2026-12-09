@@ -54,7 +54,7 @@ func TestLaunch_ReadsTheRenamedRecipeLiveAfterACatalogChange(t *testing.T) {
 	br.setCallResult(methodKiroWorkflowList, json.RawMessage(
 		`{"runs":[{"workflowId":"wf_live","name":"publish-v2","workflowName":"publish-v2","status":"running"}]}`,
 	))
-	h.dispatchWorkspace(context.Background(), "chat-1", recipesChangedFrame())
+	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
 	br.forgetCalls()
 
 	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
@@ -281,7 +281,7 @@ func TestRecipesRoute_ACatalogChangeOrEngineEndDropsTheHold(t *testing.T) {
 		name string
 	}{
 		{name: "recipes_changed", drop: func(h *Runtime) {
-			h.dispatchWorkspace(context.Background(), "chat-1", recipesChangedFrame())
+			h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
 		}},
 		{name: "engine end", drop: func(h *Runtime) { h.onEngineEnded(1) }},
 	}
@@ -311,14 +311,14 @@ func TestRecipeCatalog_AListingOverlappingAChangeIsNeitherHeldNorJoined(t *testi
 		early <- err
 	}()
 	waitFor(t, func() bool { return listRecipesCalls(br) >= 1 })
-	h.dispatchWorkspace(context.Background(), "chat-1", recipesChangedFrame())
+	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
 	late := make(chan error, 1)
 	go func() {
 		_, err := h.runs.recipeBySource(t.Context(), "bundled://publish")
 		late <- err
 	}()
 	waitFor(t, func() bool { return listRecipesCalls(br) >= 2 })
-	h.dispatchWorkspace(context.Background(), "chat-1", recipesChangedFrame())
+	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
 	close(release)
 	if err := <-early; err != nil {
 		t.Fatalf("the overlapping listing: %v", err)

@@ -186,10 +186,12 @@ export function showBanner(
   link?: BannerLink,
   detail?: HTMLElement,
 ): void {
+  const key = bannerKey(chatID, code);
   if (isDismissed(chatID, code)) {
+    // A dismissal another tab wrote leaves this tab's row mounted; it goes rather than keep what this call replaces.
+    banners.remove(key);
     return;
   }
-  const key = bannerKey(chatID, code);
   const existing = banners.get(key);
   if (existing !== undefined) {
     // Replace message and level in place on the entry-owned element (the row's identity is
@@ -279,6 +281,19 @@ export function clearBannerCodes(chatID: string, codes: string[]): void {
   for (const code of codes) {
     removeBanner(chatID, code);
   }
+}
+
+/** Hide banners without forgetting their dismissals: the condition is gone for now, and a dismissed code stays
+ *  dismissed when it returns. */
+export function hideBannerCodes(chatID: string, codes: readonly string[]): void {
+  for (const code of codes) {
+    banners.remove(bannerKey(chatID, code));
+  }
+}
+
+/** The codes this device dismissed for a chat. */
+export function dismissedCodes(chatID: string): readonly string[] {
+  return dismissals()[chatID] ?? [];
 }
 
 /**
