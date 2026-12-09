@@ -18,7 +18,7 @@ func oweOn(h *Runtime, chatID marotte.ChatID, remedy resendRemedy) *chatLifecycl
 	lc := h.coord.turns.testLifecycle(chatID)
 	lc.mu.Lock()
 	defer lc.mu.Unlock()
-	lc.run.owed = &owedResend{at: time.Now(), row: marotte.QueuedPrompt{ID: "m-a", Text: "hello"}, seq: 1, remedy: remedy}
+	lc.run.owed = &owedResend{account: h.coord.signin.account(), at: time.Now(), row: marotte.QueuedPrompt{ID: "m-a", Text: "hello"}, seq: 1, remedy: remedy}
 	return lc
 }
 

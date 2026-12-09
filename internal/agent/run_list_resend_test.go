@@ -515,3 +515,78 @@ func TestRunList_APromptReadingAFileIsNeverOwed(t *testing.T) {
 		})
 	}
 }
+
+// A resend is bound to the account signed in when its prompt failed: the remedy releases it only under that account,
+// and a change of account drops it, owed or released and waiting. With none signed in it binds to none.
+func TestRunList_AResendGoesOnlyUnderTheAccountItFailedUnder(t *testing.T) {
+	t.Parallel()
+	alice, bob := resendAccount("alice"), resendAccount("bob")
+	failedUnder := func(t *testing.T) *tableWorld {
+		t.Helper()
+		w := newTableWorld()
+		w.send("m-a", marotte.SendPlain, "")
+		w.running("m-a")
+		c := refusedFor(resendSignIn)
+		c.account = alice
+		w.closed("m-a", c)
+		return w
+	}
+	under := func(w *tableWorld, now resendAccount) *orderFacts {
+		f := w.facts()
+		f.account = func() resendAccount { return now }
+		return f
+	}
+	for _, other := range []struct {
+		now  resendAccount
+		name string
+	}{{name: "another account", now: bob}, {name: "no account", now: ""}} {
+		t.Run("released under "+other.name, func(t *testing.T) {
+			w := failedUnder(t)
+			if w.l.releaseResend(under(w, other.now), "m-r", resendSignIn, soon, nil) {
+				t.Fatalf("release under %s = true, want dropped; list %q", other.name, w.order())
+			}
+			if w.l.releaseResend(under(w, alice), "m-r", resendSignIn, soon, nil) {
+				t.Error("a release under alice after the drop = true, want nothing owed")
+			}
+		})
+	}
+	t.Run("failed with no account, released under the one signed in", func(t *testing.T) {
+		w := newTableWorld()
+		w.send("m-a", marotte.SendPlain, "")
+		w.running("m-a")
+		w.closed("m-a", refusedFor(resendSignIn))
+		if w.l.dropForeignResends(bob) || !w.l.releaseResend(under(w, bob), "m-r", resendSignIn, soon, nil) {
+			t.Error("a prompt that failed signed out was not resent under the first sign-in")
+		}
+	})
+	t.Run("released under the same account", func(t *testing.T) {
+		w := failedUnder(t)
+		if !w.l.releaseResend(under(w, alice), "m-r", resendSignIn, soon, nil) {
+			t.Fatal("release under alice = false, want released")
+		}
+	})
+	t.Run("owed, then the account changes", func(t *testing.T) {
+		w := failedUnder(t)
+		if w.l.dropForeignResends(alice) || w.l.owed == nil {
+			t.Fatal("the same account dropped the debt")
+		}
+		if !w.l.dropForeignResends(bob) || w.l.owed != nil {
+			t.Errorf("owed after a switch to bob = %+v, want dropped", w.l.owed)
+		}
+	})
+	t.Run("released and waiting, then the account changes", func(t *testing.T) {
+		w := failedUnder(t)
+		if !w.l.releaseResend(under(w, alice), "m-r", resendSignIn, soon, nil) {
+			t.Fatal("Setup: release under alice = false")
+		}
+		if _, e := w.l.find("m-r"); e == nil || e.live() {
+			t.Fatalf("Setup: list = %q, want m-r waiting", w.order())
+		}
+		if !w.l.dropForeignResends(bob) {
+			t.Error("dropForeignResends(bob) = false, want the waiting resend dropped")
+		}
+		if _, e := w.l.find("m-r"); e != nil {
+			t.Errorf("list = %q, want no resend after the switch", w.order())
+		}
+	})
+}

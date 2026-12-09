@@ -59,11 +59,13 @@ type runEntry struct {
 	launch *launchWait
 	opts   launchOpts
 	id     string
-	kind   marotte.RunEntryKind
-	state  marotte.RunEntryState
-	origin marotte.RunEntryOrigin
-	prior  marotte.RunEntryState
-	turnID string
+	// account is a released resend's account, which a change of the signed-in account drops it on.
+	account resendAccount
+	kind    marotte.RunEntryKind
+	state   marotte.RunEntryState
+	origin  marotte.RunEntryOrigin
+	prior   marotte.RunEntryState
+	turnID  string
 	// replaces is a retry's empty turn, passed as TurnOpen.Replaces so a stop during its refresh refuses the open.
 	replaces string
 	want     marotte.RunWant
@@ -171,7 +173,9 @@ type orderFacts struct {
 	gateStart func(e *runEntry) (ok bool, openAt time.Time)
 	// gateUnstart takes back a start whose take was then refused (modelGate.unstart).
 	gateUnstart func(e *runEntry)
-	stamp       uint64
+	// account is the account a prompt would run under now (signinLink.account); nil checks none.
+	account func() resendAccount
+	stamp   uint64
 	// nextSeq and stopSeq are the lifecycle's open and stop sequences (chatLifecycle.nextSeq, stopSeq).
 	nextSeq uint64
 	stopSeq uint64
@@ -243,7 +247,9 @@ type runList struct {
 // owedResend is a user's prompt whose turn failed before it ran: no send until its remedy's success releases it
 // (releaseResend), so it is never projected or stored.
 type owedResend struct {
-	at time.Time
+	// account is the account the prompt failed under: it is resent under no other (resendAccount.foreign).
+	account resendAccount
+	at      time.Time
 	// handedBack is the words the client put back in the message box for a sign-in failure kiro-cli never received
 	// (handlers/turn.ts giveBackUnsentPrompt), so the release must take them from the saved draft first.
 	handedBack string
@@ -1525,6 +1531,8 @@ func (l *runList) doorsBehindUsers() {
 
 // listClose are one turn close's facts for turnClosed.
 type listClose struct {
+	// account is the account signed in at the close, which a resend is bound to.
+	account resendAccount
 	// at is when the turn closed, which starts its resend's window.
 	at     time.Time
 	turnID string
@@ -1613,7 +1621,7 @@ func (l *runList) oweResend(e *runEntry, c *listClose) {
 	}
 	// The failed turn's open already carried these steer keys.
 	row.Resends = nil
-	l.owed = &owedResend{at: c.at, row: row, seq: c.seq, remedy: c.resend, retry: e.retry}
+	l.owed = &owedResend{account: c.account, at: c.at, row: row, seq: c.seq, remedy: c.resend, retry: e.retry}
 	if c.resend == resendSignIn && c.unbound {
 		l.owed.handedBack = row.Text
 	}
@@ -1650,7 +1658,8 @@ func (l *runList) draftSaved(f *orderFacts, id, text string, now time.Time, took
 func (l *runList) release(f *orderFacts, id string, now time.Time, took func(text string) draftFind) bool {
 	owed := l.owed
 	l.owed = nil
-	if (f.stopSeq != 0 && f.stopSeq >= owed.seq) || now.Sub(owed.at) > resendWindow {
+	if (f.stopSeq != 0 && f.stopSeq >= owed.seq) || now.Sub(owed.at) > resendWindow ||
+		(f.account != nil && owed.account.foreign(f.account())) {
 		return false
 	}
 	if owed.handedBack != "" {
@@ -1670,9 +1679,27 @@ func (l *runList) release(f *orderFacts, id string, now time.Time, took func(tex
 	row.ID = id
 	l.insert(l.liveLen(), &runEntry{
 		id: id, kind: marotte.RunKindRow, origin: marotte.RunFromRetry, state: marotte.RunPending,
-		want: marotte.RunWantPrompt, row: &row, afterSeq: owed.seq, retry: owed.retry,
+		want: marotte.RunWantPrompt, row: &row, afterSeq: owed.seq, retry: owed.retry, account: owed.account,
 	})
 	return true
+}
+
+// dropForeignResends drops the owed resend and every released one not yet taken that another account than now owes,
+// reporting whether it dropped any.
+func (l *runList) dropForeignResends(now resendAccount) bool {
+	dropped := l.owed != nil && l.owed.account.foreign(now)
+	if dropped {
+		l.owed = nil
+	}
+	n := len(l.entries)
+	l.entries = slices.DeleteFunc(l.entries, func(e *runEntry) bool {
+		return e.resend() && !e.live() && e.account.foreign(now)
+	})
+	if len(l.entries) != n {
+		l.touch()
+		dropped = true
+	}
+	return dropped
 }
 
 // promptOf is the prompt e's take sent: an Unread lead's composed with the rows it joined (composedRow), else its row.

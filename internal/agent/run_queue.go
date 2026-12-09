@@ -182,6 +182,7 @@ func (lc *chatLifecycle) orderFactsLocked() orderFacts {
 				r.gate.unstart(e.id)
 			}
 		},
+		account: r.account,
 		stamp:   lc.stamp,
 		nextSeq: lc.nextSeq,
 		stopSeq: lc.stopSeq,
@@ -1068,6 +1069,22 @@ func (bc *bridgeCoordinator) lifeContext() context.Context {
 func (bc *bridgeCoordinator) ReleaseResends(remedy resendRemedy) {
 	for _, chatID := range bc.turns.chatIDs() {
 		bc.ReleaseResend(chatID, remedy)
+	}
+}
+
+// DropForeignResends drops every chat's resend another account than the signed-in one owes.
+func (bc *bridgeCoordinator) DropForeignResends() {
+	now := bc.signin.account()
+	for _, chatID := range bc.turns.chatIDs() {
+		lc, ok := bc.turns.lookup(chatID)
+		if !ok {
+			continue
+		}
+		lc.mu.Lock()
+		if !lc.ended && lc.run.dropForeignResends(now) {
+			lc.wakeLocked()
+		}
+		lc.mu.Unlock()
 	}
 }
 

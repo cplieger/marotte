@@ -141,6 +141,7 @@ func (bc *bridgeCoordinator) finalizeTurn(ctx context.Context, chatID marotte.Ch
 	cf := bc.closeFactsOf(t, tc.Closer, outcome)
 	cf.answerWait = answerWait
 	t.closeFacts = listCloseOf(t, tc.Closer, &cf, &result)
+	t.closeFacts.account = bc.signin.account()
 	// Before finish, whose idle edge asks the release: the tail's hold must already stand there.
 	lifeCtx, done, ok := bc.turns.beginTail(t.lc)
 	bc.turns.finish(t, &result)

@@ -297,6 +297,20 @@ func (v *Vault) Status(id BackendID) Status {
 	return st
 }
 
+// Account is the signed-in account's identity, a lapsed one's included; ok is false once no account is signed in.
+func (v *Vault) Account(id BackendID) (Identity, bool) {
+	s := v.slots[id]
+	if s == nil {
+		return Identity{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.desired == nil {
+		return Identity{}, false
+	}
+	return s.b.Label(s.desired.cred), true
+}
+
 // AccountPending reports whether the desired record is not the one the running engine answers from.
 func (v *Vault) AccountPending(id BackendID) bool {
 	s := v.slots[id]

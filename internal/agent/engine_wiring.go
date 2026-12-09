@@ -289,6 +289,7 @@ func (*Runtime) closeSession(s engineSession) { s.Release() }
 // sign-out, and the first sign-in reloads resident sessions (markSessionsForReload), so their model lists follow the account.
 func (rt *Runtime) onSignInChange(c signin.Change) {
 	rt.engine.reconcile(rt.lifecycle.shutdownCtx)
+	rt.coord.DropForeignResends()
 	if c.To == signin.StatusSignedIn && c.From != signin.StatusSignedIn {
 		rt.markSessionsForReload("sign-in")
 	}

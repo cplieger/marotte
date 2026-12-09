@@ -548,3 +548,33 @@ func TestRefresh_AFreshRenewalIsAnsweredWhenServableCoversOnlyTheStaleBand(t *te
 		t.Errorf("answered %q, want the renewal", a.Token)
 	}
 }
+
+// Account names the signed-in account, a lapsed one's included, and nothing once no account is signed in.
+func TestAccount_NamesTheSignedInAccountLapsedOrNot(t *testing.T) {
+	fb := newFake(nil, "cb", "_test/auth/token")
+	h := newHarness(t, fb)
+	if id, ok := h.v.Account("cb"); ok {
+		t.Errorf("Account with no record = %+v, want none", id)
+	}
+	h.signIn(fb, approval{cred: credOf(t, h.account("alice"))})
+	if id, ok := h.v.Account("cb"); !ok || id.Email != "alice@example.com" {
+		t.Errorf("Account after alice's sign-in = %+v, %v; want alice", id, ok)
+	}
+	h.clk.advance(2 * time.Hour)
+	fb.setRefresh(func(context.Context, fakeCred) (fakeCred, error) { return fakeCred{}, ErrRejected })
+	if rep := h.v.Answer(t.Context(), "cb"); rep.Refusal != RefusedRejected {
+		t.Fatalf("Setup: an ask on a rejected renewal = %+v, want refused rejected", rep)
+	}
+	if id, ok := h.v.Account("cb"); !ok || id.Email != "alice@example.com" {
+		t.Errorf("Account after the sign-in lapsed = %+v, %v; want alice still", id, ok)
+	}
+	if err := h.v.SignOut("cb"); err != nil {
+		t.Fatalf("SignOut(cb): %v", err)
+	}
+	if id, ok := h.v.Account("cb"); ok {
+		t.Errorf("Account after the sign-out = %+v, want none", id)
+	}
+	if _, ok := h.v.Account("nope"); ok {
+		t.Error("Account of an unknown backend is ok, want none")
+	}
+}

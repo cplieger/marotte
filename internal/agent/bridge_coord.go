@@ -169,6 +169,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 	if h.bridge != nil && h.bridge.mgr != nil {
 		h.bridge.mgr.gates = turns.gates
 	}
+	turns.account = h.signin.account
 	bc := &bridgeCoordinator{
 		bridge:         h.bridge,
 		chatStore:      h.chatStore,
