@@ -444,7 +444,18 @@ func TestConfigWrites_ReachChatsByTheirRoute(t *testing.T) {
 				value = f(t)
 			}
 
-			reopened := reloadsAfter(t, h, func() { writeSetting(t, configDir, tc.key, value) })
+			write := func() { writeSetting(t, configDir, tc.key, value) }
+			var reopened bool
+			if tc.reach == reachEngine {
+				// The restart can end a second open mid-door, so an engine-route row asserts only the restart.
+				if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
+					t.Fatalf("OpenBridge: %v", err)
+				}
+				write()
+				h.ReconcileSessionSettings(t.Context())
+			} else {
+				reopened = reloadsAfter(t, h, write)
+			}
 
 			assertReach(t, h, tc.reach, reopened, fmt.Sprintf("writing %s = %v (from %v)", tc.key, value, tc.from))
 		})

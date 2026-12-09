@@ -127,7 +127,7 @@ var reviewedAgentCalls = set(
 	"(*askCell).release", "(*askCell).sendingPending", "(*bridgeCoordinator).closeBridge",
 	"(*bridgeCoordinator).goRunForward", "(*bridgeManager).get", "(*bridgeManager).insert",
 	"(*chatLifecycle).beginWork", "(*chatLifecycle).endedNow", "(*drivenHost).call", "(*engineOwner).acquire",
-	"(*engineOwner).isReady", "(*engineOwner).openSession", "(*engineOwner).rawCall", "(*engineOwner).stallAware", "(*engineOwner).untrustedNow",
+	"(*engineOwner).isReady", "(*engineOwner).openSession", "(*engineOwner).rawCall", "(*engineOwner).recipeTrust", "(*engineOwner).stallAware", "(*engineOwner).untrustedNow",
 	"(*engineRouter).forgetWorkflow", "(*engineRouter).registerOwner", "(*hostRelay).begin",
 	"(*inbound).handleFSRequest", "(*inbound).handleKiroClientRequest", "(*inbound).handleKiroFSRequest",
 	"(*inbound).handleKiroSearchRequest", "(*inbound).handleKiroSecretRequest", "(*inbound).handleKiroWorkspaceRequest",
