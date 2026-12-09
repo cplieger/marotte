@@ -26,6 +26,8 @@ export interface BotDraft {
 }
 
 const NAME_CHARS = 40;
+/** The name the server gives a Bot draft; a draft still holding it was never renamed. */
+const DEFAULT_NAME = "New Bot";
 const drafts = new Map<string, BotDraft>();
 /** Moves on every write to `drafts`, so a reader of `watchAnyDraftTyped` hears it. */
 const written = signal(0);
@@ -108,6 +110,17 @@ export function botNameFrom(goal: string): string {
   return name;
 }
 
+/** The name Create bot sends: the one typed on the Advanced page, else the one its tab was given, else the goal's. */
+export function draftName(d: BotDraft, s: BotSetup | null): string {
+  const typed = d.name.trim();
+  if (typed !== "") {
+    return typed;
+  }
+  return s === null || s.name.trim() === "" || s.name === DEFAULT_NAME
+    ? botNameFrom(d.goal)
+    : s.name;
+}
+
 /** The one bot_save that starts the draft: only what the draft changed beyond the setup's own picks. */
 export function draftStart(
   d: BotDraft,
@@ -119,7 +132,7 @@ export function draftStart(
   const effort = d.effort ?? s.effort;
   const supervised = d.supervised ?? s.supervised;
   return {
-    name: d.name.trim() === "" ? botNameFrom(d.goal) : d.name.trim(),
+    name: draftName(d, s),
     goal: d.goal,
     ...(d.steering.trim() === "" ? {} : { steering: d.steering }),
     memory: d.memory,

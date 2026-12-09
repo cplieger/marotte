@@ -71,13 +71,10 @@ const choice = (): HTMLSelectElement | null => screen().querySelector(".bot-setu
 const summary = (): HTMLElement | null => screen().querySelector("[aria-live='polite']");
 const status = (): HTMLElement => screen().querySelector(".bot-setup-status") as HTMLElement;
 
+/** Shown as the stylesheet draws it; an <option> has no box of its own, so its select's stands for it. */
 function visible(el: Element | null): el is HTMLElement {
-  for (let at: Element | null = el; at !== null; at = at.parentElement) {
-    if (at instanceof HTMLElement && (at.hidden || at.classList.contains("hidden"))) {
-      return false;
-    }
-  }
-  return el !== null;
+  const box = el instanceof HTMLOptionElement ? el.closest("select") : el;
+  return box?.checkVisibility() === true;
 }
 
 function buttons(name: string): HTMLButtonElement[] {
@@ -482,21 +479,38 @@ describe("Create bot", () => {
   });
 
   it.each([
-    ["the goal's first line", "Watch the queue\nand nothing else", "Watch the queue"],
-    ["after leading blank lines", "\n\n  Watch the queue  \nmore", "Watch the queue"],
+    ["the goal's first line", "Watch the queue\nand nothing else", "Watch the queue", null],
+    ["after leading blank lines", "\n\n  Watch the queue  \nmore", "Watch the queue", null],
     [
       "cut on a word at 40 characters, and a joining word left at the cut dropped",
       "Keep my open pull requests reviewed and tell me what needs me",
       "Keep my open pull requests reviewed",
+      null,
     ],
     [
       "cut on a word at 40 characters",
       "Answer animap's weekly questions about mapping",
       "Answer animap's weekly questions about",
+      null,
     ],
-    ["a word longer than 40 characters cut at 40", "x".repeat(50), "x".repeat(40)],
-  ])("names the Bot from %s", async (_case, typed, name) => {
+    ["a word longer than 40 characters cut at 40", "x".repeat(50), "x".repeat(40), null],
+    [
+      "the name its tab was given, over the goal",
+      "Watch the queue",
+      "Queue watcher",
+      "Queue watcher",
+    ],
+  ])("names the Bot from %s", async (_case, typed, name, renamed) => {
     await showDraft();
+    if (renamed !== null) {
+      const reads = server.setupReads;
+      const version = writeBeside({ name: renamed });
+      setSessions([movedSession("c-draft", "draft", version), session("c-other")]);
+      await vi.waitFor(() => {
+        expect(server.setupReads).toBe(reads + 1);
+      });
+      await new Promise((r) => setTimeout(r, 50));
+    }
     typeGoal(typed);
     (button("Create bot") as HTMLButtonElement).click();
     await vi.waitFor(() => {
@@ -595,6 +609,38 @@ describe("Create bot", () => {
     await vi.waitFor(() => {
       expect(shown()).toBe(false);
     });
+  });
+
+  it("reads the Bot it created again when a write beside its setup moves the version", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    (button("Create bot") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(await mockSend.mock.results.at(-1)?.value).toMatchObject({ ok: true });
+    const created = server.setup.bot?.spec_version ?? 0;
+    setSessions([movedSession("c-draft", "active", created), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(shown()).toBe(false);
+    });
+    openBotSetup("c-draft");
+    await vi.waitFor(() => {
+      expect(goal().value).toBe("Watch the queue");
+      expect(options()).toHaveLength(1);
+    });
+    const reads = server.setupReads;
+    const version = writeBeside({ supervised: true });
+    setSessions([movedSession("c-draft", "active", version), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Saved");
+    });
+    expect(saves()[1]?.base_version).toBe(version);
   });
 });
 
@@ -957,6 +1003,25 @@ describe("a started Bot's simple setup", () => {
     expect(saves(), "an edit over a stale read is not sent").toHaveLength(1);
   });
 
+  it("replaces edits made after another device changed the Bot when Reload reads it again", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = { ok: false, status: 409, reason: "bot_changed", error: "changed" };
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(screen().textContent).toContain("This Bot was changed on another device.");
+    });
+    pickChoice("every-360");
+    typeGoal("Triage the inbox.");
+    writeBeside({ bot: { goal: "Read again" } as BotSetup["bot"] });
+    (button("Reload") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(goal().value).toBe("Read again");
+    });
+    expect(choice()?.value).toBe("every-120");
+    await new Promise((r) => setTimeout(r, 1_200));
+    expect(saves()).toHaveLength(1);
+  });
+
   it("offers the options with none selected when the Bot has no rule, and a pick adds one", async () => {
     await showBot([]);
     expect(screen().textContent).toContain(NO_RULES);
@@ -1016,6 +1081,50 @@ describe("a started Bot's simple setup", () => {
     expect(goal().value).toBe("Triage the inbox.");
   });
 
+  it("reads the Bot again for a version that moved while a save was in flight", async () => {
+    await showBot([rule("R1", checkIn())]);
+    const held = deferred();
+    server.holdNext = held;
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    const reads = server.setupReads;
+    setSessions([movedSession("c-bot", "active", 5), session("c-other")]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(server.setupReads).toBe(reads);
+    held.resolve();
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Saved");
+      expect(server.setupReads).toBe(reads + 1);
+    });
+  });
+
+  it("keeps an edit made while its catch-up read is in flight, and says another device changed the Bot", async () => {
+    await showBot([rule("R1", checkIn())]);
+    const read = deferred();
+    server.holdSetup = read;
+    const reads = server.setupReads;
+    const version = writeBeside({
+      bot: { goal: "Triage my inbox twice a day." } as BotSetup["bot"],
+    });
+    setSessions([movedSession("c-bot", "active", version), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    goal().focus();
+    typeGoal("Triage the inbox.");
+    read.resolve();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(goal().value).toBe("Triage the inbox.");
+    goal().blur();
+    await vi.waitFor(() => {
+      expect(labels()).toContain("This Bot was changed on another device.");
+    });
+    expect(saves()[0]?.goal).toBe("Triage the inbox.");
+    expect(goal().value).toBe("Triage the inbox.");
+  });
+
   it("draws no choice and takes no edit until the Bot's setup is read", async () => {
     server.setup = setupOf("active", [rule("R1", checkIn())]);
     const read = deferred();
@@ -1049,6 +1158,21 @@ describe("a started Bot's simple setup", () => {
       expect(status().textContent).toBe("Could not reach marotte.");
       expect(choice()?.value).toBe("every-360");
     });
+  });
+
+  it("keeps the goal it typed after a save that failed while nobody else wrote", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    const reads = server.setupReads;
+    goal().focus();
+    typeGoal("Triage the inbox.");
+    goal().blur();
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Could not reach marotte.");
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(goal().value).toBe("Triage the inbox.");
   });
 
   it("drops a read older than the version a later save answered", async () => {

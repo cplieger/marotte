@@ -11,8 +11,8 @@ import {
   type BotSaveResult,
 } from "./actions/bots.js";
 import {
-  botNameFrom,
   draftFor,
+  draftName,
   draftStart,
   forgetDraft,
   mintRuleKey,
@@ -82,6 +82,8 @@ interface Page {
   version: number;
   /** The header's rules_version the last read answered for; a move refetches. */
   rulesVersion: number | undefined;
+  /** The highest header spec_version a catch-up read was sent for. */
+  asked: number;
   /** A started Bot's form as last read or saved, and as edited; a draft keeps neither. */
   base: Form | null;
   form: Form | null;
@@ -127,6 +129,7 @@ function pageFor(id: string): Page {
       setup: null,
       version: 0,
       rulesVersion: undefined,
+      asked: 0,
       base: null,
       form: null,
       saving: false,
@@ -247,15 +250,22 @@ function edit(fn: (f: Form) => Form): void {
 // ---- reads ---------------------------------------------------------------------------------------
 
 /** Read the setup. "seed" takes it as the form; "rebase" takes it as what is saved, keeping the edits; "refresh"
- *  takes only the statuses and the memory file's size, and flags a version moved by another device. A read older
- *  than a save's answer is dropped. */
-async function readSetup(id: string, p: Page, how: "seed" | "rebase" | "refresh"): Promise<void> {
+ *  takes only the statuses and the memory file's size, and flags a version moved by another device; "catch-up" is
+ *  "seed" unless the page holds an edit or a save by the time it lands, then "refresh". A read older than a save's
+ *  answer is dropped. */
+async function readSetup(
+  id: string,
+  p: Page,
+  asked: "seed" | "rebase" | "refresh" | "catch-up",
+): Promise<void> {
   const rulesVersion = get(id)?.bot?.rules_version;
   const s = await loadBotSetup.dispatch(id);
   const version = s?.bot?.spec_version ?? 0;
   if (s === null || pages.get(id) !== p || version < p.version) {
     return;
   }
+  const how =
+    asked !== "catch-up" ? asked : p.saving || p.creating || unsavedOf(p) > 0 ? "refresh" : "seed";
   p.setup = s;
   p.rulesVersion = rulesVersion;
   if (how === "seed" || p.form === null || p.base === null) {
@@ -711,7 +721,7 @@ function paint(): void {
     return;
   }
   setValue(r.name, f.name);
-  r.name.placeholder = v.draft ? botNameFrom(goal) || "New Bot" : "";
+  r.name.placeholder = v.draft ? draftName(draftFor(v.id), p.setup) || "New Bot" : "";
   setValue(r.goal, f.goal);
   setValue(r.steering, f.steering);
   r.memory.checked = f.memory;
@@ -1062,10 +1072,23 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
     watchCatalog();
     watchRuleCatalog();
     const v = current();
-    const rulesVersion = v === null ? undefined : watchSession(v.id)?.bot?.rules_version;
+    const bot = v === null ? undefined : watchSession(v.id)?.bot;
+    const rulesVersion = bot?.rules_version;
+    const specVersion = bot?.spec_version ?? 0;
     untracked(() => {
-      const p = v === null || v.draft ? undefined : pages.get(v.id);
-      if (v !== null && p?.base != null && rulesVersion !== p.rulesVersion) {
+      const p = v === null ? undefined : pages.get(v.id);
+      const behind = p?.setup != null && specVersion > Math.max(p.version, p.asked);
+      if (
+        v !== null &&
+        p !== undefined &&
+        behind &&
+        !p.saving &&
+        !p.creating &&
+        unsavedOf(p) === 0
+      ) {
+        p.asked = specVersion;
+        void readSetup(v.id, p, "catch-up");
+      } else if (v !== null && !v.draft && p?.base != null && rulesVersion !== p.rulesVersion) {
         p.rulesVersion = rulesVersion;
         if (p.saving) {
           p.refetchAfterSave = true;

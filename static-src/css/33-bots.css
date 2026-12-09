@@ -35,6 +35,10 @@
   gap: var(--sp-1);
   min-block-size: var(--btn-h);
   font-size: var(--fs-sm);
+
+  &[hidden] {
+    display: none;
+  }
 }
 
 .bot-setup-name {

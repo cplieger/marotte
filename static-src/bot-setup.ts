@@ -132,17 +132,22 @@ function onlyPick(rules: readonly Rule[]): SimplePick | null {
 
 // ---- reads ----------------------------------------------------------------------------------------
 
-/** Read the setup. `seed` takes the Bot's goal and rules as the screen's own; otherwise only the version and the
- *  fields a save sends back as read move, and the user's edits stay. A read older than a save's answer is dropped. */
-async function readSetup(id: string, m: Model, seed: boolean): Promise<void> {
+/** Read the setup. `seed` takes the Bot's goal and rules as the screen's own when the read is above `above`, and
+ *  drops the read if an edit of the screen's is pending by the time it lands, so that edit's save 409s; otherwise
+ *  only the version and the fields a save sends back as read move. A read older than a save's answer is dropped. */
+async function readSetup(id: string, m: Model, seed: boolean, above = -1): Promise<void> {
   const s = await loadBotSetup.dispatch(id);
   const version = s?.bot?.spec_version ?? 0;
   if (s === null || models.get(id) !== m || version < m.version) {
     return;
   }
+  const take = seed && version > above;
+  if (take && (m.goalTimer !== null || m.saving || m.changed)) {
+    return;
+  }
   m.setup = s;
   m.version = version;
-  if (seed) {
+  if (take) {
     m.goal = s.bot?.goal ?? "";
     m.rules = [...(s.bot?.rules ?? [])];
   }
@@ -262,14 +267,21 @@ async function flush(id: string, m: Model): Promise<void> {
     if (models.get(id) !== m) {
       return;
     }
-    settleSave(id, m, withRules, r);
+    settleSave(id, m, withRules, r, payload.base_version);
     bump();
   }
   m.saving = false;
+  bump();
   recheckUnsaved();
 }
 
-function settleSave(id: string, m: Model, withRules: boolean, r: BotSaveResult | null): void {
+function settleSave(
+  id: string,
+  m: Model,
+  withRules: boolean,
+  r: BotSaveResult | null,
+  sent: number,
+): void {
   m.goalError = "";
   m.choiceError = "";
   if (r?.ok === true) {
@@ -295,7 +307,7 @@ function settleSave(id: string, m: Model, withRules: boolean, r: BotSaveResult |
   }
   m.status =
     r?.error !== undefined && r.error !== "" ? r.error : "Could not save this Bot. Try again.";
-  void readSetup(id, m, true);
+  void readSetup(id, m, true, sent);
 }
 
 function editRule(id: string, m: Model, draft: boolean, index: number, pick: SimplePick): void {
@@ -317,7 +329,13 @@ function editRule(id: string, m: Model, draft: boolean, index: number, pick: Sim
   bump();
 }
 
+/** Reload replaces what the screen still had to save, so no pending edit holds the read back. */
 async function reload(id: string, m: Model, draft: boolean): Promise<void> {
+  if (m.goalTimer !== null) {
+    clearTimeout(m.goalTimer);
+    m.goalTimer = null;
+  }
+  m.dirty = false;
   m.changed = false;
   m.status = "";
   m.notice = "";
@@ -347,6 +365,7 @@ async function createBot(id: string, m: Model): Promise<void> {
   }
   if (r?.ok === true) {
     m.version = r.version;
+    m.creating = false;
     forgetDraft(id);
     if (r.kickoffError !== "") {
       toastError(r.kickoffError);
