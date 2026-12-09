@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
@@ -19,7 +21,6 @@ type renderFixture struct {
 	kiroRepos     []kiroRepoFixture
 	mcp           int
 	forgeAccounts int // 0 means one
-	forgeRepos    int // per account
 	plainRepos    int
 	dirs          int
 	granted       int
@@ -99,11 +100,8 @@ func (f *renderFixture) build(t *testing.T) rendered {
 	}
 	var forges ForgeSnapshot
 	for a := range max(f.forgeAccounts, 1) {
-		p := ForgeProvider{Kind: "gitea", Host: fmt.Sprintf("git%02d.example.org", a), User: "someone"}
-		for i := range f.forgeRepos {
-			p.Repos = append(p.Repos, fmt.Sprintf("someone/project%03d", i))
-		}
-		forges.Providers = append(forges.Providers, p)
+		forges.Providers = append(forges.Providers,
+			ForgeProvider{Kind: "gitea", Host: fmt.Sprintf("git%02d.example.org", a), User: "someone"})
 	}
 	var ssh SSHSnapshot
 	for i := range f.sshHosts {
@@ -157,7 +155,7 @@ func engineRows(n int, prefix string) []InstalledTool {
 	rows := make([]InstalledTool, n)
 	for i := range rows {
 		name := fmt.Sprintf("%s%03d", prefix, i)
-		rows[i] = InstalledTool{Version: fmt.Sprintf("1.0.%d", i), Commands: []string{name}}
+		rows[i] = InstalledTool{Commands: []string{name}}
 	}
 	return rows
 }
@@ -171,11 +169,7 @@ func aptRows(n int, prefix string) []InstalledTool {
 }
 
 func libraryRows(n int) []InstalledTool {
-	rows := make([]InstalledTool, n)
-	for i := range rows {
-		rows[i] = InstalledTool{Version: "1.0"}
-	}
-	return rows
+	return make([]InstalledTool, n)
 }
 
 func words(n int) string {
@@ -197,7 +191,6 @@ const debianSlimTail = " Check any other command with `command -v`, and install 
 func smallFixture() *renderFixture {
 	return &renderFixture{
 		tools:      ToolsSnapshot{System: strings.Fields(baseSystem)},
-		forgeRepos: 12,
 		plainRepos: 3,
 		readmes:    true,
 	}
@@ -208,15 +201,14 @@ func smallFixture() *renderFixture {
 func typicalFixture() *renderFixture {
 	tools := engineRows(15, "tool")
 	tools = append(tools,
-		InstalledTool{Version: "7:7.1", Commands: []string{"ffmpeg", "ffprobe"}, Apt: true},
-		InstalledTool{Version: "1:5.46", Commands: []string{"file"}, Apt: true},
-		InstalledTool{Version: "1:10.0", Commands: []string{"scp", "sftp", "ssh"}, Apt: true},
-		InstalledTool{Version: "2.0", Commands: []string{"imgconv"}})
+		InstalledTool{Commands: []string{"ffmpeg", "ffprobe"}, Apt: true},
+		InstalledTool{Commands: []string{"file"}, Apt: true},
+		InstalledTool{Commands: []string{"scp", "sftp", "ssh"}, Apt: true},
+		InstalledTool{Commands: []string{"imgconv"}})
 	tools = append(tools, libraryRows(6)...)
 	return &renderFixture{
 		tools:      ToolsSnapshot{Tools: tools, System: strings.Fields(baseSystem)},
 		mcp:        3,
-		forgeRepos: 30,
 		plainRepos: 10,
 		kiroRepos: []kiroRepoFixture{
 			{name: "kiroone", steering: []string{
@@ -233,7 +225,7 @@ func typicalFixture() *renderFixture {
 // largeFixture sits over every cap at scale 1, so a larger scale changes only overflow counts.
 // Its tenth .kiro repo is over discovery's per-repo caps, with its always-loaded doc and its
 // file-match skill sorting after 25 others; each other one's always-loaded doc sorts after its
-// manual and file-match docs. Each forge account holds one page of 100 names, as a forge reports.
+// manual and file-match docs.
 func largeFixture(scale int) *renderFixture {
 	tools := engineRows(200*scale, "cmd")
 	tools = append(tools, aptRows(10*scale, "aux")...)
@@ -264,7 +256,6 @@ func largeFixture(scale int) *renderFixture {
 		tools:         ToolsSnapshot{Tools: tools, System: strings.Fields(baseSystem)},
 		mcp:           40 * scale,
 		forgeAccounts: 8 * scale,
-		forgeRepos:    100,
 		plainRepos:    100 * scale,
 		kiroRepos:     kiro,
 		dirs:          40 * scale,
@@ -294,14 +285,11 @@ func TestRender_Fixtures(t *testing.T) {
 		check: func(t *testing.T, r rendered) {
 			out := r.out
 			tools := sectionOf(out, "## Installed tools")
-			if !strings.Contains(tools, "Baked into the image: bash, curl, git, jq, openssl, rg, scp, sftp, ssh, ssh-add, ssh-keygen, ssh-keyscan, tar, unzip, xz\n") {
-				t.Errorf("Installed tools lacks the baked-in line:\n%s", tools)
+			if !strings.Contains(tools, "Commands: bash, curl, git, jq, openssl, rg, scp, sftp, ssh, ssh-add, ssh-keygen, ssh-keyscan, tar, unzip, xz\n") {
+				t.Errorf("Installed tools does not list the baked-in commands:\n%s", tools)
 			}
 			if want := debianSlimHead + " The image does not ship file, bc, xxd, netstat or ss." + debianSlimTail; !strings.Contains(tools, want) {
 				t.Errorf("Installed tools lacks the Debian slim line naming every missing utility:\n%s", tools)
-			}
-			if strings.Contains(tools, "Commands:") {
-				t.Errorf("Installed tools has a Commands line with no command installed:\n%s", tools)
 			}
 			if strings.Contains(out, "Per-repo .kiro protocol") {
 				t.Errorf("a workspace with no .kiro content carries the protocol")
@@ -315,7 +303,7 @@ func TestRender_Fixtures(t *testing.T) {
 				}
 			}
 			if strings.Contains(sectionOf(out, "## Connected forges"), "… and") {
-				t.Errorf("12 forge repos, under the cap, got an overflow line")
+				t.Errorf("one forge account, under the cap, got an overflow line")
 			}
 		},
 	}, {
@@ -325,23 +313,28 @@ func TestRender_Fixtures(t *testing.T) {
 			out := r.out
 			tools := sectionOf(out, "## Installed tools")
 			commands := lineWithPrefix(tools, "Commands: ")
-			for _, want := range []string{"ffmpeg 7:7.1", "ffprobe 7:7.1", "file 1:5.46", "imgconv 2.0", "ssh 1:10.0", "tool000 1.0.0", "tool014 1.0.14"} {
-				if !strings.Contains(commands, want) {
+			names := strings.Split(strings.TrimPrefix(commands, "Commands: "), ", ")
+			for _, want := range []string{"bash", "ffmpeg", "ffprobe", "file", "imgconv", "ssh", "tool000", "tool014", "xz"} {
+				if !slices.Contains(names, want) {
 					t.Errorf("Commands line lacks %q: %q", want, commands)
 				}
 			}
-			if got := len(strings.Split(strings.TrimPrefix(commands, "Commands: "), ", ")); got != 22 {
-				t.Errorf("Commands line names %d commands, want 22 (15 engine, ffmpeg's 2, file, the ssh client's 3, imgconv): %q", got, commands)
+			if got := len(names); got != 34 {
+				t.Errorf("Commands line names %d commands, want 34 (15 engine, ffmpeg's 2, file, the ssh client's 3, imgconv, "+
+					"and the 12 baked names they do not ship): %q", got, commands)
 			}
-			if got := lineWithPrefix(tools, "Baked into the image: "); got != "Baked into the image: bash, curl, git, jq, openssl, rg, ssh-add, ssh-keygen, ssh-keyscan, tar, unzip, xz" {
-				t.Errorf("Baked line = %q, want the names Commands already lists left out", got)
+			if !slices.IsSorted(names) || len(slices.Compact(slices.Clone(names))) != len(names) {
+				t.Errorf("Commands line is not sorted once per name: %q", commands)
+			}
+			if strings.ContainsFunc(strings.Join(names, ""), unicode.IsSpace) {
+				t.Errorf("Commands line carries more than names: %q", commands)
 			}
 			if want := debianSlimHead + " The image does not ship bc, xxd, netstat or ss." + debianSlimTail; !strings.Contains(tools, want) {
 				t.Errorf("the Debian slim line calls the installed file missing:\n%s", tools)
 			}
-			if !strings.Contains(tools, "\n6 more installed packages ship no command (mostly libraries): "+
-				"`dpkg -l` or `curl -s 127.0.0.1:9847/api/tools` lists them.\n") {
-				t.Errorf("Installed tools lacks the no-command count line:\n%s", tools)
+			if want := "Versions: `curl -s 127.0.0.1:9847/api/tools` lists every installed tool with its version and commands, " +
+				"and the packages that ship no command (6, mostly libraries); `command -v <name>` checks one command."; lineWithPrefix(tools, "Versions: ") != want {
+				t.Errorf("Installed tools lacks the versions line %q:\n%s", want, tools)
 			}
 			if !strings.Contains(out, "  - **Skills** (`kirotwo/.kiro/skills/`; read a SKILL.md when its description matches the task):\n"+
 				"    - `kirotwo/.kiro/skills/skill00/SKILL.md` — "+words(20)+" …\n") {
@@ -398,11 +391,11 @@ func checkLarge(t *testing.T, r rendered) {
 	if !ok || len(strings.Split(head, ", ")) != 120 || strings.Contains(head, "aux") {
 		t.Errorf("Commands line does not name exactly 120 engine commands then an overflow: %q", commands)
 	}
-	if want := "90 more (`command -v <name>` checks one; `curl -s 127.0.0.1:9847/api/tools` lists every row's commands)"; tail != want {
-		t.Errorf("Commands overflow = %q, want %q", tail, want)
+	if tail != "105 more" {
+		t.Errorf("Commands overflow = %q, want %q (80 engine, 15 baked, 10 apt)", tail, "105 more")
 	}
-	if !strings.Contains(out, "\n400 more installed packages ship no command") {
-		t.Errorf("the no-command count is not 400")
+	if !strings.Contains(lineWithPrefix(out, "Versions: "), "the packages that ship no command (400, mostly libraries)") {
+		t.Errorf("the no-command count is not 400: %q", lineWithPrefix(out, "Versions: "))
 	}
 	other := lineWithPrefix(out, "- Other repositories: ")
 	if got := len(codeSpan.FindAllString(other, -1)); got != 61 || !strings.HasSuffix(other, ", … and 40 more (`ls "+workDir+"`)") {
@@ -426,10 +419,6 @@ func checkLarge(t *testing.T, r rendered) {
 	if got := strings.Count(forge, "\n### gitea ("); got != 5 ||
 		!strings.Contains(forge, "\n… and 3 more connected accounts, authenticated the same way (Settings → Integrations lists them).\n") {
 		t.Errorf("forge lists %d accounts, want 5 then `… and 3 more`:\n%s", got, forge)
-	}
-	if got := strings.Count(forge, "\n  - someone/"); got != 100 ||
-		strings.Count(forge, "\n  - … and at least 80 more (Settings → Integrations lists them)\n") != 5 {
-		t.Errorf("forge lists %d repos, want 20 then `… and at least 80 more` for each of 5 accounts", got)
 	}
 	ssh := sectionOf(out, "## SSH hosts")
 	if got := strings.Count(ssh, "\n- `host"); got != 30 || !strings.Contains(ssh, "\n- … and 10 more (Settings → Integrations lists them)\n") {
@@ -536,22 +525,30 @@ func TestRender_EveryServerLineNamesTheServerAddress(t *testing.T) {
 	g := New(Config{
 		WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools"), ServerAddr: "127.0.0.2:9000",
 	})
-	tools := append(engineRows(maxCommands+1, "tool"), InstalledTool{Version: "2.0", Apt: true})
-	out := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{Tools: tools}, true, false, SSHSnapshot{}))
-	for _, want := range []string{
-		"marotte's own HTTP server answers on `127.0.0.2:9000` inside the container",
-		"`curl -s '127.0.0.2:9000/api/tools/search?q=<name>'`",
-		"`curl -s -X POST 127.0.0.2:9000/api/tools ",
-		"`GET 127.0.0.2:9000/api/tools/jobs` lists jobs",
-		"`dpkg -l` or `curl -s 127.0.0.2:9000/api/tools` lists them",
-		"`curl -s 127.0.0.2:9000/api/tools` lists every row's commands",
+	tools := append(engineRows(maxCommands+1, "tool"), InstalledTool{Apt: true})
+	env := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{Tools: tools}, true, false, SSHSnapshot{}))
+	chat := g.ChatDocs(t.Context())[0].Content
+	for _, c := range []struct{ doc, out, want string }{
+		{"environment.md", env, "`curl -s '127.0.0.2:9000/api/tools/search?q=<name>'`"},
+		{"environment.md", env, "Versions: `curl -s 127.0.0.2:9000/api/tools` lists every installed tool"},
+		{"the chat doc", chat, "marotte's own HTTP server answers on `127.0.0.2:9000` inside the container"},
+		{"the chat doc", chat, "`curl -s -X POST 127.0.0.2:9000/api/tools "},
+		{"the chat doc", chat, "`GET 127.0.0.2:9000/api/tools/jobs` lists jobs"},
 	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("environment.md does not say %q", want)
+		if !strings.Contains(c.out, c.want) {
+			t.Errorf("%s does not say %q", c.doc, c.want)
 		}
 	}
-	if strings.Contains(out, ":9847") {
-		t.Errorf("environment.md still names the default port with ServerAddr 127.0.0.2:9000:\n%s", out)
+	// The install API lives in the chat doc only; environment.md carries just the pointer to it.
+	for _, moved := range []string{"-X POST", "/api/tools/jobs", "is the manifest", "&unavailable=1"} {
+		if strings.Contains(env, moved) {
+			t.Errorf("environment.md carries the chat doc's install API %q:\n%s", moved, env)
+		}
+	}
+	for doc, out := range map[string]string{"environment.md": env, "the chat doc": chat} {
+		if strings.Contains(out, ":9847") {
+			t.Errorf("%s still names the default port with ServerAddr 127.0.0.2:9000:\n%s", doc, out)
+		}
 	}
 }
 

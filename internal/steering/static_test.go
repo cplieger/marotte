@@ -315,6 +315,32 @@ func TestWriteToolsEngine_SaysFileToolsCannotReachTheManifest(t *testing.T) {
 	}
 }
 
+// environment.md carries one line on installing: the API itself rides the chat doc, which a
+// workflow step never receives, so the line names the search a step can start from.
+func TestWriteToolsEnginePointer(t *testing.T) {
+	var b strings.Builder
+	writeToolsEnginePointer(&b, "/cfg/tools", "127.0.0.1:9847")
+	want := "## Tools engine\n\n" +
+		"- Install a tool through marotte's tools engine, in preference to a bare `apt-get install` (unrecorded, " +
+		"lost on a container recreate): `curl -s '127.0.0.1:9847/api/tools/search?q=<name>'` finds it, and in a chat " +
+		"the marotte steering doc's Tools engine section gives the install API\n\n"
+	if got := b.String(); got != want {
+		t.Errorf("writeToolsEnginePointer =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestWriteToolsEnginePointer_NoToolsDirSaysTheEngineIsOff(t *testing.T) {
+	var b strings.Builder
+	writeToolsEnginePointer(&b, "", "127.0.0.1:9847")
+	out := b.String()
+	if !strings.Contains(out, "The tools engine is off because the server cannot use the folder configured for it") {
+		t.Errorf("writeToolsEnginePointer does not say the engine is off:\n%s", out)
+	}
+	if strings.Contains(out, "/api/tools") {
+		t.Errorf("writeToolsEnginePointer offers the API with the engine off:\n%s", out)
+	}
+}
+
 func TestWriteGitPanel(t *testing.T) {
 	var b strings.Builder
 	writeGitPanel(&b, "/w", true)
