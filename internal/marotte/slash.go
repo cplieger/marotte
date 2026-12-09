@@ -33,7 +33,7 @@ type SlashCommand struct {
 	Arguments []SlashArgument `json:"arguments,omitempty"`
 }
 
-// SlashCommandsResponse is GET /api/slash-commands?chat=<id>'s reply: the chat's own
+// SlashCommandsResponse is GET /api/slash-commands?chat_id=<id>'s reply: the chat's own
 // session list, else the workspace list. Ready is false until KAS has sent that
 // list, so an empty Commands then means "not known yet" rather than "none".
 type SlashCommandsResponse struct {

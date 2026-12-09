@@ -33,6 +33,7 @@ import {
   BUSY_REASON,
   _resetCatalogForTest,
   _setCatalogForTest,
+  _stopSlashMenuForTest,
   entryEnabled,
   initSlashMenu,
   invokesCatalogCommand,
@@ -139,18 +140,23 @@ describe("entryEnabled", () => {
 
 describe("invokesCatalogCommand", () => {
   beforeEach(() => {
-    _setCatalogForTest(CATALOG);
+    _setCatalogForTest(CATALOG, "c-1");
   });
   afterEach(() => {
     _setCatalogForTest([]);
   });
 
+  it("holds any non-verb command for a chat whose own list has not loaded", () => {
+    expect(invokesCatalogCommand("c-2", "/unknown")).toBe(true);
+    expect(invokesCatalogCommand("c-2", "/compact")).toBe(false);
+  });
+
   it("matches a catalog name with or without arguments, never a verb", () => {
-    expect(invokesCatalogCommand("/review src/a.ts")).toBe(true);
-    expect(invokesCatalogCommand("/API-STYLE")).toBe(true);
-    expect(invokesCatalogCommand("/compact")).toBe(false);
-    expect(invokesCatalogCommand("/unknown")).toBe(false);
-    expect(invokesCatalogCommand("review")).toBe(false);
+    expect(invokesCatalogCommand("c-1", "/review src/a.ts")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/API-STYLE")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/compact")).toBe(false);
+    expect(invokesCatalogCommand("c-1", "/unknown")).toBe(false);
+    expect(invokesCatalogCommand("c-1", "review")).toBe(false);
   });
 });
 
@@ -171,10 +177,10 @@ describe("invokesCatalogCommand before a catalog has loaded", () => {
   });
 
   it("holds any non-verb command while the first read is still pending", () => {
-    expect(invokesCatalogCommand("/review src/a.ts")).toBe(true);
-    expect(invokesCatalogCommand("/compact")).toBe(false);
-    expect(invokesCatalogCommand("/tmp/log is empty")).toBe(false);
-    expect(invokesCatalogCommand("review")).toBe(false);
+    expect(invokesCatalogCommand("c-1", "/review src/a.ts")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/compact")).toBe(false);
+    expect(invokesCatalogCommand("c-1", "/tmp/log is empty")).toBe(false);
+    expect(invokesCatalogCommand("c-1", "review")).toBe(false);
   });
 
   it("keeps holding after the first read fails", async () => {
@@ -184,16 +190,20 @@ describe("invokesCatalogCommand before a catalog has loaded", () => {
       expect(mockApiGetTyped).toHaveBeenCalled();
     });
     await Promise.resolve();
-    expect(invokesCatalogCommand("/review src/a.ts")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/review src/a.ts")).toBe(true);
   });
 
   it("stops holding unknown names once a read succeeds", async () => {
+    onTestFinished(() => {
+      setActive("");
+    });
+    setActive("c-1");
     mockApiGetTyped.mockResolvedValue({ commands: CATALOG, ready: true });
     initSlashMenu(mockOpenFilePicker);
     await vi.waitFor(() => {
-      expect(invokesCatalogCommand("/unknown")).toBe(false);
+      expect(invokesCatalogCommand("c-1", "/unknown")).toBe(false);
     });
-    expect(invokesCatalogCommand("/review src/a.ts")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/review src/a.ts")).toBe(true);
   });
 
   it("keeps holding when the server has no catalog from KAS yet", async () => {
@@ -203,14 +213,18 @@ describe("invokesCatalogCommand before a catalog has loaded", () => {
       expect(mockApiGetTyped).toHaveBeenCalled();
     });
     await Promise.resolve();
-    expect(invokesCatalogCommand("/review src/a.ts")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/review src/a.ts")).toBe(true);
   });
 
   it("releases unknown names when KAS reported an empty catalog", async () => {
+    onTestFinished(() => {
+      setActive("");
+    });
+    setActive("c-1");
     mockApiGetTyped.mockResolvedValue({ commands: [], ready: true });
     initSlashMenu(mockOpenFilePicker);
     await vi.waitFor(() => {
-      expect(invokesCatalogCommand("/review src/a.ts")).toBe(false);
+      expect(invokesCatalogCommand("c-1", "/review src/a.ts")).toBe(false);
     });
   });
 });
@@ -268,13 +282,117 @@ describe("the listbox", () => {
         expect.arrayContaining([expect.stringContaining("/recall")]),
       );
     });
-    expect(mockApiGetTyped).toHaveBeenCalledWith("/api/slash-commands", expect.anything());
+    expect(mockApiGetTyped).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/api\/slash-commands/),
+      expect.anything(),
+    );
   });
 
   it("says why a row is greyed while a send would steer, and how to queue it instead", () => {
     expect(BUSY_REASON).toBe(
       "A steer cannot run this. Press Queue instead, beside Steer, to queue it, or send it when the turn ends",
     );
+  });
+});
+
+// kiro-cli lists commands per session (its /review only where code review runs), so the menu is the active chat's.
+describe("the menu follows the active chat", () => {
+  let input: HTMLTextAreaElement;
+  let menu: HTMLUListElement;
+  const lists: Record<string, SlashCommand[]> = {
+    "c-agent": [CATALOG[0]!, CATALOG[1]!],
+    "c-spec": [CATALOG[1]!],
+  };
+
+  function slashReads(): string[] {
+    return mockApiGetTyped.mock.calls
+      .map(([p]) => p)
+      .filter((p) => p.startsWith("/api/slash-commands"));
+  }
+
+  function listed(): string[] {
+    input.value = "/";
+    input.setSelectionRange(1, 1);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return [...menu.querySelectorAll(".slash-opt-name")].map((o) => o.textContent ?? "");
+  }
+
+  beforeEach(() => {
+    onTestFinished(() => {
+      setActive("");
+    });
+    _stopSlashMenuForTest();
+    _resetCatalogForTest();
+    document.body.replaceChildren();
+    menu = document.createElement("ul");
+    menu.id = "slash-menu";
+    menu.hidden = true;
+    input = document.createElement("textarea");
+    input.id = "prompt-input";
+    document.body.append(menu, input);
+    mockApiGetTyped.mockReset();
+    mockApiGetTyped.mockImplementation((path: string) => {
+      const chat = new URLSearchParams(path.split("?")[1] ?? "").get("chat_id") ?? "";
+      return Promise.resolve({ commands: lists[chat] ?? [], ready: true });
+    });
+    setActive("c-agent");
+    initSlashMenu(mockOpenFilePicker);
+  });
+
+  it("reads the active chat's own list", async () => {
+    await vi.waitFor(() => {
+      expect(listed()).toContain("/review");
+    });
+    expect(slashReads()).toEqual(["/api/slash-commands?chat_id=c-agent"]);
+    expect(invokesCatalogCommand("c-agent", "/review")).toBe(true);
+  });
+
+  it("reads the newly active chat's list after a switch", async () => {
+    await vi.waitFor(() => {
+      expect(listed()).toContain("/review");
+    });
+    setActive("c-spec");
+    await vi.waitFor(() => {
+      expect(listed()).not.toContain("/review");
+    });
+    expect(slashReads().at(-1)).toBe("/api/slash-commands?chat_id=c-spec");
+    expect(invokesCatalogCommand("c-spec", "/review")).toBe(false);
+  });
+
+  it("reads again on its own chat's change or one naming no chat, never another chat's", async () => {
+    await vi.waitFor(() => {
+      expect(slashReads()).toHaveLength(1);
+    });
+    dispatch({ type: "slash_commands_changed", chat_id: "c-spec", payload: undefined });
+    await Promise.resolve();
+    expect(slashReads()).toHaveLength(1);
+    expect(listed()).toContain("/review");
+    dispatch({ type: "slash_commands_changed", chat_id: "c-agent", payload: undefined });
+    dispatch({ type: "slash_commands_changed", chat_id: "", payload: undefined });
+    expect(slashReads()).toEqual([
+      "/api/slash-commands?chat_id=c-agent",
+      "/api/slash-commands?chat_id=c-agent",
+      "/api/slash-commands?chat_id=c-agent",
+    ]);
+  });
+
+  it("drops a read that answers after the chat changed", async () => {
+    let answerAgent: (v: unknown) => void = () => undefined;
+    mockApiGetTyped.mockImplementation((path: string) =>
+      path.endsWith("c-agent")
+        ? new Promise((r) => {
+            answerAgent = r;
+          })
+        : Promise.resolve({ commands: lists["c-spec"], ready: true }),
+    );
+    dispatch({ type: "slash_commands_changed", chat_id: "", payload: undefined });
+    setActive("c-spec");
+    await vi.waitFor(() => {
+      expect(invokesCatalogCommand("c-spec", "/review")).toBe(false);
+    });
+    answerAgent({ commands: lists["c-agent"], ready: true });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(listed()).not.toContain("/review");
   });
 });
 
@@ -660,10 +778,9 @@ describe("the # context menu", () => {
     await vi.waitFor(() => {
       expect(rowNames()).toEqual(["home"]);
     });
-    expect(mockApiGetTyped.mock.calls.map(([p]) => p)).toEqual([
-      "/api/mcp/pool?chat_id=c-1",
-      "/api/mcp/pool?chat_id=c-2",
-    ]);
+    expect(
+      mockApiGetTyped.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/api/mcp/pool")),
+    ).toEqual(["/api/mcp/pool?chat_id=c-1", "/api/mcp/pool?chat_id=c-2"]);
   });
 
   function searchCalls(): number {

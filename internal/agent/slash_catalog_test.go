@@ -22,12 +22,12 @@ func slashFrameOf(t *testing.T, names ...string) *marotte.RPCResponse {
 	return &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: mustJSON(t, map[string]any{"update": update})}
 }
 
-// slashMenuOf is GET /api/slash-commands's names, with ?chat=chatID when it is not empty.
+// slashMenuOf is GET /api/slash-commands's names, with ?chat_id=chatID when it is not empty.
 func slashMenuOf(t *testing.T, h *Runtime, chatID marotte.ChatID) (names []string, ready bool) {
 	t.Helper()
 	target := "/api/slash-commands"
 	if chatID != "" {
-		target += "?chat=" + string(chatID)
+		target += "?chat_id=" + string(chatID)
 	}
 	rec := httptest.NewRecorder()
 	h.handleSlashCommands(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody))

@@ -179,9 +179,9 @@ func (s *steeringIssues) snapshot() map[string][]marotte.SteeringIssue {
 	return out
 }
 
-// handleSlashCommands: GET /api/slash-commands[?chat=<id>].
+// handleSlashCommands: GET /api/slash-commands[?chat_id=<id>].
 func (rt *Runtime) handleSlashCommands(w http.ResponseWriter, r *http.Request) {
-	cmds, ready := rt.slash.snapshot(marotte.ChatID(r.URL.Query().Get("chat")))
+	cmds, ready := rt.slash.snapshot(marotte.ChatID(r.URL.Query().Get("chat_id")))
 	httpserver.WriteJSON(w, marotte.SlashCommandsResponse{Commands: cmds, Ready: ready})
 }
 
