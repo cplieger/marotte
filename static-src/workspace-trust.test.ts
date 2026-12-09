@@ -179,13 +179,29 @@ describe("the Workspace trust row", () => {
     expect(mockPatch).toHaveBeenCalledWith({ workspace_trust: "trusted" });
   });
 
-  it.each([
-    ["already restarting", status({ state: "restarting", restart: heldByWork().restart })],
-    ["quiet, so the automatic restart has it", status({ restart: heldByWork().restart })],
-    ["no longer waiting on the trust", status({ busy: heldByWork().busy })],
-    ["unreadable", null],
+  it("wakes a down engine's respawn, which would otherwise wait out its backoff on the old trust", async () => {
+    reads(status({ state: "down" }), status({ state: "down" }));
+    choose("untrusted");
+    await vi.waitFor(() => {
+      expect(calls).toEqual([
+        "read",
+        "confirm",
+        'patch {"workspace_trust":"untrusted"}',
+        "read",
+        "restart",
+      ]);
+    });
+  });
+
+  // Each row builds its status inside the test: one built at collection time is older than beforeEach's, so
+  // readEngineStatus would keep the newer one and the row would test nothing.
+  it.each<[string, () => EngineStatus | null]>([
+    ["already restarting", () => status({ ...heldByWork(), state: "restarting" })],
+    ["quiet, so the automatic restart has it", () => status({ restart: heldByWork().restart })],
+    ["no longer waiting on the trust", () => status({ busy: heldByWork().busy })],
+    ["unreadable", () => null],
   ])("restarts nothing when the engine after the write is %s", async (_case, after) => {
-    reads(status(), after);
+    reads(status(), after());
     choose("untrusted");
     await settled();
     expect(calls).toEqual(["read", "confirm", 'patch {"workspace_trust":"untrusted"}', "read"]);

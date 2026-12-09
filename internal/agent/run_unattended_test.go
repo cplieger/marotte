@@ -1041,7 +1041,7 @@ func TestDecideUnattended_AnUntrustedEngineApprovesNothing(t *testing.T) {
 
 // The run floor under an untrusted engine refuses despite auto-approve, and the schedule row names the trust mode. It
 // offers a rule remedy only for a default ask: an allow rule settles that ask, while no allow rule outranks an ask
-// rule's ask (KAS's injected ones included).
+// rule's ask (KAS's injected ones included). A CloudFormation block keeps its own reason, which no rule answers.
 func TestAnswerUnattended_AnUntrustedEngineRefusesAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	const lead = "the agent engine is untrusted (Settings → Workspace trust), so "
@@ -1065,6 +1065,11 @@ func TestAnswerUnattended_AnUntrustedEngineRefusesAndSaysWhy(t *testing.T) {
 			name: "default_unnamed", params: `{` + untrustedOptions + `}`,
 			wantReason: lead + "this request needs a person to approve it, and nobody was watching. " +
 				"Approve it in a chat, or add a permission rule to allow it",
+		},
+		{
+			name: "cloudformation_block", params: `{` + untrustedOptions + `,"_meta":{"kiro":{"askKind":"safety_override"}}}`,
+			wantReason: "Kiro's CloudFormation check blocked a change that breaks one of your account's safety rules, " +
+				"and nobody was watching. Make the change in a chat to decide",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

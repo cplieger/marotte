@@ -389,8 +389,8 @@ func heapLimitEnv(env, nodeArgs []string, mib int) (outEnv, outArgs []string, er
 
 // buildACPArgs assembles the engine's argv: the v3 engine, the sign-in backend's declared arguments, once, then
 // --workspace-trust=untrusted when untrusted (kiro-cli takes the = and the space form, and exits 2 when the flag
-// repeats). Trusted sends no flag, which is kiro-cli's default. The operator's flags follow (startProcess), and refuseReason keeps an auth or trust
-// flag out of them.
+// repeats). Trusted sends no flag, which is kiro-cli's default. The operator's flags follow (startProcess), and
+// refuseReason keeps an auth or trust flag out of them.
 func buildACPArgs(authArgs []string, untrusted bool) []string {
 	args := append([]string{"acp", "--agent-engine", marotte.AgentEngineV3}, authArgs...)
 	if untrusted {

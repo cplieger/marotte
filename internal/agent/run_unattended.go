@@ -190,13 +190,17 @@ const (
 	askCloudFormation
 )
 
-// askerOf names who asked for a person, the administrator first: no rule outranks an administrator one. untrusted
-// says the running engine was spawned with --workspace-trust=untrusted.
+// askerOf names who asked for a person, the administrator first: no rule outranks an administrator one. The
+// CloudFormation block comes before the trust arms, since no rule answers it under either trust. untrusted says the
+// running engine was spawned with --workspace-trust=untrusted.
 func askerOf(msgParams json.RawMessage, delegated, untrusted bool) refusedAsk {
 	switch {
 	case adminConsentAsk(msgParams):
 		// KAS would count any allow_once as the administrator's consent.
 		return askAdministrator
+	case infraSafetyBlockAsk(msgParams):
+		// The CloudFormation check's enforce mode holds a rule-breaking change behind this ask.
+		return askCloudFormation
 	case untrusted && explicitAsk(msgParams):
 		// Every ask KAS adds there is an explicit ask rule's, and an approved .kiro steering write loads in every later
 		// session, so the mode keeps every approval with a person.
@@ -206,9 +210,6 @@ func askerOf(msgParams json.RawMessage, delegated, untrusted bool) refusedAsk {
 	case safetyCheckUncleared(msgParams, delegated):
 		// Kiro's safety check did not clear the call; approving it blind defeats the check.
 		return askSafetyCheck
-	case infraSafetyBlockAsk(msgParams):
-		// The CloudFormation check's enforce mode holds a rule-breaking change behind this ask.
-		return askCloudFormation
 	}
 	return askPolicy
 }

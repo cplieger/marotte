@@ -24,7 +24,12 @@ const trustName = (untrusted: boolean): string => (untrusted ? "Untrusted" : "Tr
 /** The line saying the running engine still has the other trust, or null when the stored choice is applied, no
  *  kiro-cli is installed, or either side is not known yet. */
 export function notAppliedText(stored: string | undefined, s: EngineStatus | null): string | null {
-  if (stored === undefined || s === null || s.unavailable || (stored === UNTRUSTED) === s.untrusted) {
+  if (
+    stored === undefined ||
+    s === null ||
+    s.unavailable ||
+    (stored === UNTRUSTED) === s.untrusted
+  ) {
     return null;
   }
   return `Not applied yet: the agent engine is still ${trustName(s.untrusted)}.`;
@@ -32,8 +37,12 @@ export function notAppliedText(stored: string | undefined, s: EngineStatus | nul
 
 /** Whether the reader's confirmed restart must still be asked for once the write landed. The write's own after-write
  *  starts the automatic restart on a quiet engine before its answer ends, so asking again then gets "already
- *  restarting"; only busy work holds that restart back. */
+ *  restarting"; only busy work holds that restart back. A down engine's respawn waits out its backoff unless the
+ *  restart wakes it. */
 function restartStillNeeded(s: EngineStatus | null): boolean {
+  if (s?.state === "down") {
+    return true;
+  }
   return (
     s?.state === "ready" &&
     s.restart.reasons.includes("workspace_trust") &&
