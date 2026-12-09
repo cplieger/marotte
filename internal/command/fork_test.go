@@ -285,9 +285,9 @@ func TestCmdForkChat_AtATurnKASRefusedCreatesNoChat(t *testing.T) {
 	if statusOf(err) != http.StatusConflict {
 		t.Errorf("status = %d, want 409 (body %s)", statusOf(err), errText(err))
 	}
-	const unknown = `the agent no longer holds this turn, because it was rewound or ran on an earlier agent session`
-	if got := errText(err); !strings.Contains(got, `Message "kas-3" not found`) || !strings.HasSuffix(got, ": "+unknown) {
-		t.Errorf("refusal = %q, want KAS's text and the account of an unknown turn", got)
+	const refused = `the agent refused to branch from this turn, which can happen when the turn was rewound, ran on an earlier agent session, or has no id marotte recorded`
+	if got := errText(err); !strings.Contains(got, `Message "kas-3" not found`) || !strings.HasSuffix(got, ": "+refused) {
+		t.Errorf("refusal = %q, want KAS's text and the causes of a refused branch", got)
 	}
 	if _, ok, _ := store.Lookup(t.Context(), "c-tangent"); ok {
 		t.Error("a refused branch opened a fresh chat")
