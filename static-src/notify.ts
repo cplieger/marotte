@@ -204,34 +204,58 @@ export function refusalHint(): string | null {
   return null;
 }
 
-export function requestPermission(): string | null {
+/** The Settings door's prompt, raised inside the reader's click. */
+export interface PermissionAsk {
+  /** Why this page cannot show notifications whatever the reader answers, or null when it may. */
+  readonly hint: string | null;
+  /** Whether the browser granted, once the reader answers. */
+  readonly granted: Promise<boolean>;
+}
+
+/** The open prompt's answer, shared by every click made while it is open. */
+let prompting: Promise<boolean> | null = null;
+
+/** Raise the browser's prompt now, never after a server answer: Firefox refuses one raised 5 s
+ *  past the click (`dom.user_activation.transient.timeout`). It subscribes nothing; that is
+ *  subscribeOnGrant's. */
+export function requestPermission(): PermissionAsk {
   // The Settings door raises the prompt itself, so the automatic one has nothing
   // left to do on this device whichever way the answer goes.
   spendNotifyAsk();
   const refused = refusalHint();
   if (refused !== null) {
-    return refused;
+    return { hint: refused, granted: Promise.resolve(false) };
   }
   if (!("Notification" in window)) {
-    if (isIOS && !isStandalone) {
-      return "Add this app to your Home Screen first, then enable notifications.";
-    }
-    return "Notifications are not supported in this browser.";
+    const hint =
+      isIOS && !isStandalone
+        ? "Add this app to your Home Screen first, then enable notifications."
+        : "Notifications are not supported in this browser.";
+    return { hint, granted: Promise.resolve(false) };
   }
   if (Notification.permission === "granted") {
-    void registerPushViaAction();
-    return null;
+    return { hint: null, granted: Promise.resolve(true) };
   }
-  Notification.requestPermission()
-    .then((result) => {
-      if (result === "granted") {
-        void registerPushViaAction();
-      }
-    })
-    .catch(() => {
-      /* noop */
+  prompting ??= Notification.requestPermission()
+    .then(
+      (result) => result === "granted",
+      () => false,
+    )
+    .finally(() => {
+      prompting = null;
     });
-  return null;
+  return { hint: null, granted: prompting };
+}
+
+/** Subscribe this device once the reader grants ask, unless notifications were switched off by
+ *  then. The caller calls it only once the server holds the switch on, so a refused write
+ *  delivers nothing hidden. */
+export function subscribeOnGrant(ask: PermissionAsk): void {
+  void ask.granted.then((granted) => {
+    if (granted && enabled) {
+      void registerPushViaAction();
+    }
+  });
 }
 
 export function unregisterPush(): void {

@@ -1,6 +1,6 @@
 // Service-worker push messages:
-//   "arrived"  landed while this page was focused, so the worker showed no OS notification and
-//              posted it here alone: the page shows it unless its chat or run is on screen.
+//   "arrived"  landed while this page was focused, so the worker posted it here alone: the page
+//              shows it unless it is late or its chat or run is on screen.
 //   "clicked"  the subject becomes a route through push-subject.ts (the worker's own).
 //   "subscription_changed"  the endpoint rotated, so the derived presence tag moved.
 
@@ -38,7 +38,8 @@ function isPushMessage(d: unknown): d is PushPageMessage {
     (m.subject === undefined || typeof m.subject === "string") &&
     (m.kind === undefined || typeof m.kind === "string") &&
     (m.title === undefined || typeof m.title === "string") &&
-    (m.body === undefined || typeof m.body === "string")
+    (m.body === undefined || typeof m.body === "string") &&
+    (m.late === undefined || typeof m.late === "boolean")
   );
 }
 
@@ -53,6 +54,7 @@ function arrivedNotice(msg: PushPageMessage): NotificationPayload | null {
     kind,
     title: msg.title ?? "",
     body: msg.body ?? "",
+    raised_at: 0,
   };
   if (msg.chatId !== "") {
     notice.chat_id = msg.chatId;
@@ -115,7 +117,7 @@ export function initPushMessages(onSubscriptionChanged: () => void): void {
       case "arrived": {
         const notice = arrivedNotice(msg);
         const target = parsePushTarget({ chatId: msg.chatId, subject: msg.subject ?? "" });
-        if (notice !== null && !targetOnScreen(target)) {
+        if (notice !== null && msg.late !== true && !targetOnScreen(target)) {
           showNotice(notice);
         }
         return;

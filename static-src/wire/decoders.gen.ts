@@ -3681,6 +3681,7 @@ export const decodeNotificationPayload: Decoder<NotificationPayload> = (v) => {
     title: reqStr(o, "title", "$.notification_payload"),
     body: reqStr(o, "body", "$.notification_payload"),
     id: reqStr(o, "id", "$.notification_payload"),
+    raised_at: reqNum(o, "raised_at", "$.notification_payload"),
   };
   {
     const $v = own(o, "chat_id");
@@ -3693,6 +3694,10 @@ export const decodeNotificationPayload: Decoder<NotificationPayload> = (v) => {
   {
     const $v = own(o, "show_in");
     if ($v !== undefined && $v !== null) out.show_in = own(o, "show_in") === null ? [] : decodeArray(own(o, "show_in"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.notification_payload.show_in");
+  }
+  {
+    const $v = own(o, "pushed_at");
+    if ($v !== undefined && $v !== null) out.pushed_at = reqNum(o, "pushed_at", "$.notification_payload");
   }
   return out;
 };

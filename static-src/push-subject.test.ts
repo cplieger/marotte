@@ -4,6 +4,7 @@
 import { describe, it, expect } from "vitest";
 import { join } from "@cplieger/keyenc";
 import pushTypesGo from "../internal/marotte/push_types.go?raw";
+import subjectGoldenRaw from "../internal/push/testdata/subject_golden.json?raw";
 import {
   askTarget,
   chatTarget,
@@ -160,5 +161,22 @@ describe("a step question's subject", () => {
   it("is the prefix marotte.RunAskSubject composes", () => {
     expect(pushTypesGo).toContain('const runAskSubjectPrefix = "runask:"');
     expect(pushTypesGo).toContain("PushSubject{Key: runAskSubjectPrefix + position}");
+  });
+});
+
+describe("pushTargetTag against marotte.PushSubject.Tag", () => {
+  // The server hashes the same tag into the push's Topic (push.topicOf), so a drift here would
+  // collapse different tray slots at the push service, or none.
+  const golden = JSON.parse(subjectGoldenRaw) as {
+    chat_id: string;
+    subject: string;
+    tag: string;
+  }[];
+
+  it("derives the Go tag for every golden subject", () => {
+    expect(golden.length).toBeGreaterThan(0);
+    for (const { chat_id, subject, tag } of golden) {
+      expect(pushTargetTag(parsePushTarget({ chatId: chat_id, subject }))).toBe(tag);
+    }
   });
 });

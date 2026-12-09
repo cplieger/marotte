@@ -118,7 +118,7 @@
       "routes": {
         "GET /api/chats/{chat}/turns/{id}?after": {
           "count": 1,
-          "maxBytes": 2747
+          "maxBytes": 1681
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -442,7 +442,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 28293
+          "maxBytes": 28301
         },
         "GET /api/hooks": {
           "count": 1,
@@ -534,7 +534,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 28293
+          "maxBytes": 28301
         },
         "GET /api/hooks": {
           "count": 1,
@@ -649,7 +649,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 28293
+          "maxBytes": 28301
         },
         "GET /api/hooks": {
           "count": 1,
@@ -729,7 +729,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 28293
+          "maxBytes": 28301
         },
         "GET /api/hooks": {
           "count": 1,
@@ -1069,15 +1069,15 @@
         },
         "GET /api/git/status-all?paths": {
           "count": 12,
-          "maxBytes": 5907
-        },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
+          "maxBytes": 5905
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1106,7 +1106,7 @@
         },
         "GET /api/git/status-all?paths": {
           "count": 12,
-          "maxBytes": 5907
+          "maxBytes": 5905
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1776,7 +1776,7 @@
     "live": {
       "routes": {
         "GET /api/runs/{run}?view=glance": {
-          "count": 50,
+          "count": 56,
           "maxBytes": 61788
         }
       },
@@ -1947,7 +1947,7 @@
     "live": {
       "routes": {
         "GET /api/runs/{run}?view=glance": {
-          "count": 44,
+          "count": 51,
           "maxBytes": 61788
         }
       },
@@ -2308,10 +2308,6 @@
           "count": 1,
           "maxBytes": 1681
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
@@ -2319,6 +2315,10 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
