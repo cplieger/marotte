@@ -25,7 +25,7 @@ import { isPreviewablePage } from "./preview-page.js";
 import { openWebPreview } from "./web-open.js";
 import { iconEl } from "./icon-el.js";
 import { startInlineRename } from "./inline-rename.js";
-import { attachPathsToActiveChat } from "./chat.js";
+import { attachPathsToChat, attachTarget } from "./chat.js";
 import { initBrowserDragDrop } from "./files-browser-drop.js";
 import { closeFilesSearch, initFilesSearch, resetFilesSearch } from "./files-search.js";
 import { screenUploads } from "./upload-policy.js";
@@ -932,9 +932,7 @@ function addSelectedToChat(): void {
     return;
   }
   // Directories attach as plain paths too. Detached.
-  void attachPathsToActiveChat(
-    [...cur().selected].map((name) => joinPath(cur().currentPath, name)),
-  );
+  void attachPathsToChat([...cur().selected].map((name) => joinPath(cur().currentPath, name)));
 }
 
 function renameSelected(): void {
@@ -1055,13 +1053,14 @@ function uploadViaDialog(): void {
     if (screened.files === null) {
       return;
     }
+    const target = attachTarget();
     void upload.dispatch(
       { files: screened.files, targetDir: cur().currentPath },
       {
         onSuccess: (paths) => {
           loadDir();
           // Detached.
-          void attachPathsToActiveChat(paths);
+          void attachPathsToChat(paths, target);
         },
       },
     );

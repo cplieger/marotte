@@ -106,6 +106,8 @@ type fakeBridge struct {
 	onCloseReturn func(error)
 	// onStart runs at the top of the door, so a test can change the world while a session opens.
 	onStart func()
+	// onTitle runs as SessionTitle is entered, with no lock held: the load's last reads before it goes ready.
+	onTitle func()
 	// startErr fails every door.
 	startErr error
 	// loadErr fails every door that names a session, while session/new still opens.
@@ -926,6 +928,9 @@ func (b *fakeBridge) CurrentMode() string {
 
 // SessionTitle returns whatever a test set, so the adoption guard can be exercised.
 func (b *fakeBridge) SessionTitle() string {
+	if b.onTitle != nil {
+		b.onTitle()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.sessionTitle

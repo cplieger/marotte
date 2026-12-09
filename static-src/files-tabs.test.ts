@@ -112,7 +112,7 @@ vi.mock("./toast.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Toast>()),
   error: h.toastError,
 }));
-vi.mock("./chat.js", () => ({ attachPathsToActiveChat: vi.fn() }));
+vi.mock("./chat.js", () => ({ attachPathsToChat: vi.fn(), attachTarget: vi.fn() }));
 vi.mock("./files-browser-drop.js", () => ({ initBrowserDragDrop: vi.fn() }));
 vi.mock("./files-search.js", () => ({
   initFilesSearch: vi.fn(),

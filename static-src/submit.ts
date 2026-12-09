@@ -14,7 +14,7 @@ import {
 } from "./attachments.js";
 import { hasMessage, hasQueued } from "./store.js";
 import { clearAgentDown, reportSendRefused } from "./send-state.js";
-import { restoreFailedSend } from "./composer-state.js";
+import { giveBackComposerText } from "./composer-state.js";
 import { isSendable } from "./composer-value.js";
 import { invokesCatalogCommand } from "./slash-menu.js";
 import { carriesContextMention } from "./context-mentions.js";
@@ -152,7 +152,7 @@ export async function submitPrompt(
  *  prefix, has run. */
 async function holdText(chatID: string, text: string): Promise<"held"> {
   await Promise.resolve();
-  restoreFailedSend(chatID, text);
+  giveBackComposerText(chatID, text);
   return "held";
 }
 
@@ -300,7 +300,7 @@ function recordFailure(send: Send): void {
   }
   // Named chat, not "the composer on screen": the send is asynchronous, so by the
   // time a failure lands the user may be looking at a different conversation.
-  restoreFailedSend(chatID, text);
+  giveBackComposerText(chatID, text);
   for (const a of attachments) {
     if (a.path !== "") {
       // With the send's own generation, so a chat CLOSED in the meantime is not

@@ -992,10 +992,12 @@ func (bc *bridgeCoordinator) reportSupervisedNotApplied(ctx context.Context, cha
 
 // tryLoadSession loads so.SessionID for chatID and reports loaded true only with a nil error, once the replay has
 // merged. An error keeps the chat's session for the next open: it wraps ErrBridgeExited when the engine ended under
-// the load and its one retry, under the replay, or before any engine became ready, wraps ErrChatClosedDuringCall
-// when the chat's close refused the door's forward, is a load kiro-cli left unanswered that sessionHoldsLiveRun
-// keeps (failedLoad), and otherwise is the replay's merge failing. Any other failed load, KAS's refusal of a lost
-// record included, returns loaded false with a nil error after retireSession, so the generation opens session/new.
+// the load and its one retry, under the replay or as the session opened, or before any engine became ready, wraps
+// ErrChatClosedDuringCall when the chat's close refused the door's forward, wraps ErrSessionDetached when the
+// session's lane overflowed during the door (KAS still holds it), is a load kiro-cli left unanswered that
+// sessionHoldsLiveRun keeps (failedLoad), and otherwise is the replay's merge failing. Any other failed load, KAS's
+// refusal of a lost record included, returns loaded false with a nil error after retireSession, so the generation
+// opens session/new.
 func (bc *bridgeCoordinator) tryLoadSession(
 	ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat, so *marotte.SessionOpts,
 	held unservedSelection, stamp uint64,
@@ -1044,6 +1046,11 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	bc.commitUnservedModel(ctx, chatID, held, session.ModelID())
 	reassertUserName(ctx, chatID, session, renameTo)
 	sb.setReady()
+	// A session that ended after the replay check, while the generation was starting, was not retired by its forward
+	// (removeIfBridge), so the generation must not go ready on it.
+	if !session.Open() {
+		return false, fmt.Errorf("%w: the session ended as it opened", marotte.ErrBridgeExited)
+	}
 	return true, nil
 }
 
@@ -1060,7 +1067,8 @@ func (bc *bridgeCoordinator) failedLoad(ctx context.Context, chatID marotte.Chat
 		bc.retireSession(ctx, chatID, marotte.ContextResetSessionMissing)
 		return nil
 	}
-	if errors.Is(err, marotte.ErrBridgeExited) || errors.Is(err, marotte.ErrChatClosedDuringCall) {
+	if errors.Is(err, marotte.ErrBridgeExited) || errors.Is(err, marotte.ErrChatClosedDuringCall) ||
+		errors.Is(err, marotte.ErrSessionDetached) {
 		return err
 	}
 	unanswered := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, marotte.ErrSessionClosing)

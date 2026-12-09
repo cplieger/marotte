@@ -71,7 +71,7 @@ vi.mock("./composer-state.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ComposerState>()),
   retargetComposer: vi.fn(),
   adoptUnownedComposer: vi.fn(),
-  restoreFailedSend: vi.fn(),
+  giveBackComposerText: vi.fn(),
   saveComposerState: vi.fn(),
   restoreComposerState: vi.fn(),
   flushComposerDraft: vi.fn(),

@@ -6,8 +6,11 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// Lane bounds. A lane is unbounded below laneHardCap so a slow consumer never blocks the read loop or stalls a
-// co-tenant; laneWarnAt logs the backlog once per episode. Vars for tests.
+// Lane bounds, counted in live frames only. A lane is unbounded below laneHardCap so a slow consumer never blocks the
+// read loop or stalls a co-tenant; laneWarnAt logs the backlog once per episode. A replayed frame (`_meta.kiro.replay`)
+// is history a load asked for, which KAS writes faster than a consumer folds it (a 207k-frame replay filled 65536 in
+// about 3 s), so it counts toward neither cap on either lane: only the transcript's length bounds a replay's backlog.
+// Vars for tests.
 var (
 	laneWarnAt  = 4096
 	laneHardCap = 65536
@@ -22,12 +25,19 @@ type lane struct {
 	stop     chan struct{}
 	pumpDone chan struct{}
 	handBack *marotte.Notification
-	queue    []marotte.Notification
+	queue    []laneFrame
 	mu       sync.Mutex
+	// live counts the queued frames that are not replayed: the bounds read it.
+	live int
 	// seq counts frames appended; the read loop alone writes it, and a reply's position is read on that goroutine too.
 	seq     uint64
 	closed  bool
 	backlog bool
+}
+
+type laneFrame struct {
+	marotte.Notification
+	replay bool
 }
 
 func newLane() *lane {
@@ -51,21 +61,25 @@ const (
 	refusedFull
 )
 
-// push appends msg unless the lane is closed or at laneHardCap. Read loop only.
-func (l *lane) push(msg *marotte.RPCResponse) appendResult {
+// push appends msg unless the lane is closed, or msg is live and the lane holds laneHardCap live frames. Read loop
+// only.
+func (l *lane) push(msg *marotte.RPCResponse, replay bool) appendResult {
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
 		return refusedClosed
 	}
-	if len(l.queue) >= laneHardCap {
+	if !replay && l.live >= laneHardCap {
 		l.mu.Unlock()
 		return refusedFull
 	}
 	l.seq++
-	l.queue = append(l.queue, marotte.Notification{Msg: msg, Seq: l.seq})
+	l.queue = append(l.queue, laneFrame{Msg: msg, Seq: l.seq, replay: replay})
+	if !replay {
+		l.live++
+	}
 	result := appended
-	switch n := len(l.queue); {
+	switch n := l.live; {
 	case n >= laneWarnAt && !l.backlog:
 		l.backlog = true
 		result = appendedBacklog
@@ -94,15 +108,18 @@ func (l *lane) pump() {
 		l.mu.Lock()
 		if len(l.queue) > 0 {
 			f := l.queue[0]
-			l.queue[0] = marotte.Notification{}
+			l.queue[0] = laneFrame{}
 			l.queue = l.queue[1:]
+			if !f.replay {
+				l.live--
+			}
 			l.mu.Unlock()
 			select {
-			case l.out <- f:
+			case l.out <- f.Notification:
 				continue
 			case <-l.stop:
 				l.mu.Lock()
-				l.handBack = &f
+				l.handBack = &f.Notification
 				l.mu.Unlock()
 				return
 			}
@@ -136,8 +153,11 @@ func (l *lane) detach() []marotte.Notification {
 		return nil
 	}
 	l.closed = true
-	taken := l.queue
-	l.queue = nil
+	taken := make([]marotte.Notification, len(l.queue))
+	for i := range l.queue {
+		taken[i] = l.queue[i].Notification
+	}
+	l.queue, l.live = nil, 0
 	l.mu.Unlock()
 	close(l.stop)
 	return taken

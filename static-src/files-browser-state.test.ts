@@ -54,7 +54,7 @@ vi.mock("./icons.js", () => ({
   ICON_SAVE_FAIL: "",
   ICON_TAB_WEB: "",
 }));
-vi.mock("./chat.js", () => ({ attachPathsToActiveChat: vi.fn() }));
+vi.mock("./chat.js", () => ({ attachPathsToChat: vi.fn(), attachTarget: vi.fn() }));
 vi.mock("./files-browser-drop.js", () => ({ initBrowserDragDrop: vi.fn() }));
 // The search bar is files-search.test.ts's subject; closeFilesSearch is inert here.
 vi.mock("./files-search.js", () => ({

@@ -716,14 +716,10 @@ type forgeNotifier struct {
 
 // notify drops a replaced account's inventory before any tab is told, so no
 // tab re-reads the old account's entry, then syncs the steering file behind
-// the caller. A stored repository page changes no row, so no tab is told.
+// the caller.
 func (n *forgeNotifier) notify(ctx context.Context, c forges.Change) {
 	if n.poller == nil || n.steer == nil {
 		slog.Error("forges: a change was notified before the forge poller was wired", "connection", c.ID)
-		return
-	}
-	if c.ReposListed {
-		n.steer.kick()
 		return
 	}
 	if c.AccountChanged {
@@ -734,15 +730,13 @@ func (n *forgeNotifier) notify(ctx context.Context, c forges.Change) {
 }
 
 // wire makes n notify poller and a steering sync over m that renders into steer,
-// and returns that sync for the caller's boot run. n is wired before steer reads
-// a snapshot, because a read can start a repository fill whose landing notifies;
-// the sync exists only once steer renders the forge section.
+// and returns that sync for the caller's boot run.
 func (n *forgeNotifier) wire(appCtx context.Context, poller *forges.PRStatusPoller, m *forges.Manager,
 	steer *steering.Generator,
 ) *forgeSteering {
 	s := newForgeSteering(appCtx, m, steer.Generate)
 	n.poller, n.steer = poller, s
-	steer.SetForgeSnapshot(func() steering.ForgeSnapshot { return forgeSnapshot(appCtx, m) })
+	steer.SetForgeSnapshot(func() steering.ForgeSnapshot { return forgeSnapshot(m) })
 	return s
 }
 
@@ -796,13 +790,11 @@ func shutdownWithin(what string, shutdown func(context.Context) error) {
 	}
 }
 
-// sync regenerates the steering file when the snapshot it renders moved. A
-// repository page the snapshot found missing or stale is read behind it, and
-// its arrival syncs again (forgeNotifier.notify).
+// sync regenerates the steering file when the snapshot it renders moved.
 func (s *forgeSteering) sync() {
 	// Taken under mu, so last is never replaced by a snapshot older than it.
 	s.mu.Lock()
-	snap := forgeSnapshot(s.lifetime, s.m)
+	snap := forgeSnapshot(s.m)
 	changed := !reflect.DeepEqual(s.last, snap)
 	s.last = snap
 	s.mu.Unlock()
@@ -813,9 +805,8 @@ func (s *forgeSteering) sync() {
 }
 
 // forgeSnapshot builds the steering forge snapshot from memory: one provider per connection, read
-// live so a sign-in or a sign-out reaches the next chat at once, with the repository names the
-// forge cache holds for its current account.
-func forgeSnapshot(ctx context.Context, m *forges.Manager) steering.ForgeSnapshot {
+// live so a sign-in or a sign-out reaches the next chat at once.
+func forgeSnapshot(m *forges.Manager) steering.ForgeSnapshot {
 	rows := m.List()
 	providers := make([]steering.ForgeProvider, 0, len(rows))
 	for i := range rows {
@@ -825,7 +816,6 @@ func forgeSnapshot(ctx context.Context, m *forges.Manager) steering.ForgeSnapsho
 			Host:  f.Host,
 			User:  f.Username,
 			Email: f.Email,
-			Repos: m.HeldRepoNames(ctx, f.ID, f.Account),
 		})
 	}
 	return steering.ForgeSnapshot{Providers: providers}

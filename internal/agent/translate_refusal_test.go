@@ -12,13 +12,10 @@ import (
 
 // TestTranslateACPEvent_RefusesUnknownRequests is the red check for the wedge class: KAS's extMethod calls have
 // no timeout and Bridge.Call no client deadline (turns can run for hours), so an unanswered A→C request
-// leaves the prompt Call blocked and every later prompt 409ing. `_kiro/workspace/currently_open_files` is
-// the live case: ungated in KAS and deliberately unimplemented here.
+// leaves the prompt Call blocked and every later prompt 409ing.
 func TestTranslateACPEvent_RefusesUnknownRequests(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
-		// The live case.
-		"ungated workspace pull": "_kiro/workspace/currently_open_files",
 		// A `_kiro/*` method with no handler and no noop entry.
 		"unknown kiro extension": "_kiro/some/future/verb",
 		// Accepted by the prefix router but not implemented.

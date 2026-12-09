@@ -320,8 +320,8 @@ func (e *Engine) NewSession(ctx context.Context, o *marotte.SessionOpts, attach 
 		s.releaseNow(true)
 		return nil, err
 	}
-	if !s.open(true) {
-		return nil, marotte.ErrChatClosedDuringCall
+	if err := s.open(true); err != nil {
+		return nil, err
 	}
 	slog.Info("session opened",
 		"session_id", minted, "role", o.Role, "model", s.ModelID(), "phase", "new",
@@ -434,8 +434,8 @@ func (e *Engine) LoadSession(ctx context.Context, o *marotte.SessionOpts, attach
 	s.applySupervised(dctx, o.Supervised)
 	// A chat created in another mode, or under another setting, never had the value applied.
 	s.applyConfigOptions(dctx)
-	if !s.open(false) {
-		return nil, marotte.ErrChatClosedDuringCall
+	if err := s.open(false); err != nil {
+		return nil, err
 	}
 	slog.Info("session opened",
 		"session_id", id, "role", o.Role, "model", s.ModelID(), "phase", "load",
@@ -465,21 +465,31 @@ func (s *Session) answeredLate(reap bool) {
 	s.startCustody(false)
 }
 
-// open ends a door that succeeded: the session opens, unless a close was asked during the door, in which case what
-// KAS created is released (reaped when reap is set, a session no record names yet) and open reports false.
-func (s *Session) open(reap bool) bool {
+// open ends a door that succeeded: the session opens, unless a close was asked (ErrChatClosedDuringCall) or its lane
+// overflowed during the door (marotte.ErrSessionDetached). A close releases what KAS created; an overflow alone sends
+// nothing for a loaded session, which KAS still holds and the next load joins, and closes and reaps a new one (reap
+// set, a session no record names yet).
+func (s *Session) open(reap bool) error {
 	s.mu.Lock()
-	if s.state == stateOpening && s.closeAsked {
+	switch {
+	case s.state == stateOpening && s.closeAsked:
 		s.mu.Unlock()
 		slog.Debug("session released at its door: a close was asked while it opened", "session_id", s.id, "role", s.role)
 		s.releaseNow(reap)
-		return false
-	}
-	if s.state == stateOpening {
+		return marotte.ErrChatClosedDuringCall
+	case s.state == stateOpening && s.laneLost:
+		s.state = stateClosed
+		s.mu.Unlock()
+		close(s.closeDone)
+		if reap {
+			s.engine.closeAndReap(s.id)
+		}
+		return marotte.ErrSessionDetached
+	case s.state == stateOpening:
 		s.state = stateOpen
 	}
 	s.mu.Unlock()
-	return true
+	return nil
 }
 
 // withSessionMeta adds the session door's _meta.kiro block to a session/new or session/load parameter map. Both

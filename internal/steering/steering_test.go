@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -24,10 +23,10 @@ import (
 func TestWriteTools(t *testing.T) {
 	snap := ToolsSnapshot{
 		Tools: []InstalledTool{
-			{Version: "v0.30.0", Commands: []string{"goimports"}},
-			{Version: "1.26.2", Commands: []string{"go", "gofmt"}},
-			{Version: "14.1.1-1", Commands: []string{"rg"}, Apt: true},
-			{Version: "2.0", Apt: true},
+			{Commands: []string{"goimports"}},
+			{Commands: []string{"go", "gofmt"}},
+			{Commands: []string{"rg"}, Apt: true},
+			{Apt: true},
 		},
 		System: []string{"git", "curl"},
 	}
@@ -35,47 +34,36 @@ func TestWriteTools(t *testing.T) {
 	writeTools(&b, snap, true, "localhost:9847")
 
 	want := "## Installed tools\n\n" +
-		"Commands: go 1.26.2, gofmt 1.26.2, goimports v0.30.0, rg 14.1.1-1\n\n" +
-		"Baked into the image: curl, git\n\n" +
+		"Commands: curl, git, go, gofmt, goimports, rg\n\n" +
 		"The image is Debian slim: its base userland (coreutils, util-linux, findutils, grep, sed, awk, diff, gzip, " +
 		"which, perl, dpkg and apt-get) is present and not listed here. The image does not ship file, bc, xxd, netstat " +
 		"or ss. Check any other command with `command -v`, and install through the tools engine below.\n\n" +
-		"1 more installed packages ship no command (mostly libraries): `dpkg -l` or `curl -s localhost:9847/api/tools` lists them.\n\n"
+		"Versions: `curl -s localhost:9847/api/tools` lists every installed tool with its version and commands, and the " +
+		"packages that ship no command (1, mostly libraries); `command -v <name>` checks one command.\n\n"
 	if got := b.String(); got != want {
 		t.Errorf("writeTools =\n%s\nwant\n%s", got, want)
 	}
 }
 
-func TestWriteTools_AnUnrecordedVersionIsLeftOut(t *testing.T) {
+func TestWriteTools_NoLibraryRowLeavesOutTheLibraryClause(t *testing.T) {
 	var b strings.Builder
 	writeTools(&b, ToolsSnapshot{Tools: []InstalledTool{{Commands: []string{"fd"}}}}, true, "localhost:9847")
-	if got := lineWithPrefix(b.String(), "Commands: "); got != "Commands: fd" {
-		t.Errorf("Commands line = %q, want no placeholder for the empty version", got)
+	want := "Versions: `curl -s localhost:9847/api/tools` lists every installed tool with its version and commands; " +
+		"`command -v <name>` checks one command."
+	if got := lineWithPrefix(b.String(), "Versions: "); got != want {
+		t.Errorf("Versions line = %q, want %q", got, want)
 	}
 }
 
 func TestWriteTools_ACommandTwoRowsShipIsListedOnce(t *testing.T) {
 	snap := ToolsSnapshot{Tools: []InstalledTool{
-		{Version: "5.9.0", Commands: []string{"tsc", "tsserver"}},
-		{Version: "1.0.0", Commands: []string{"tsc"}},
+		{Commands: []string{"tsc", "tsserver"}},
+		{Commands: []string{"tsc"}, Apt: true},
 	}}
 	var b strings.Builder
 	writeTools(&b, snap, true, "localhost:9847")
-	if got := strings.Count(b.String(), "tsc "); got != 1 {
-		t.Errorf("tsc listed %d times, want once: PATH holds one:\n%s", got, b.String())
-	}
-}
-
-// The engine's bin dir precedes /usr/bin on PATH, so an engine row's copy is the one that runs.
-func TestWriteTools_AnEngineRowsVersionWinsOverAnAptRows(t *testing.T) {
-	snap := ToolsSnapshot{Tools: []InstalledTool{
-		{Version: "1.0-1", Commands: []string{"node"}, Apt: true},
-		{Version: "24.0.0", Commands: []string{"node"}},
-	}}
-	var b strings.Builder
-	writeTools(&b, snap, true, "localhost:9847")
-	if got := lineWithPrefix(b.String(), "Commands: "); got != "Commands: node 24.0.0" {
-		t.Errorf("Commands line = %q, want the engine row's version", got)
+	if got := lineWithPrefix(b.String(), "Commands: "); got != "Commands: tsc, tsserver" {
+		t.Errorf("Commands line = %q, want tsc once: PATH holds one", got)
 	}
 }
 
@@ -86,7 +74,7 @@ func TestWriteTools_AnInstalledUtilityIsNotCalledMissing(t *testing.T) {
 		missing string
 	}{{
 		name:    "one installed through the engine",
-		snap:    ToolsSnapshot{Tools: []InstalledTool{{Version: "1:5.46", Commands: []string{"file"}, Apt: true}}},
+		snap:    ToolsSnapshot{Tools: []InstalledTool{{Commands: []string{"file"}, Apt: true}}},
 		missing: " The image does not ship bc, xxd, netstat or ss.",
 	}, {
 		name:    "one baked into the image",
@@ -114,30 +102,35 @@ func TestWriteTools_AnInstalledUtilityIsNotCalledMissing(t *testing.T) {
 
 func TestWriteTools_ABakedNameAnInstalledRowShipsIsListedOnce(t *testing.T) {
 	snap := ToolsSnapshot{
-		Tools:  []InstalledTool{{Version: "1:10.0", Commands: []string{"scp", "ssh"}, Apt: true}},
+		Tools:  []InstalledTool{{Commands: []string{"scp", "ssh"}, Apt: true}},
 		System: []string{"git", "ssh"},
 	}
 	var b strings.Builder
 	writeTools(&b, snap, true, "localhost:9847")
-	if got := lineWithPrefix(b.String(), "Baked into the image: "); got != "Baked into the image: git" {
-		t.Errorf("Baked line = %q, want ssh only under Commands", got)
+	if got := lineWithPrefix(b.String(), "Commands: "); got != "Commands: git, scp, ssh" {
+		t.Errorf("Commands line = %q, want ssh once", got)
 	}
 }
 
-// Past the cap, every engine command is kept before an apt row's: the user chose each engine
-// row, while an apt package also ships its auxiliaries.
+// Past the cap, engine commands are kept first, then baked ones, then an apt row's: the user
+// chose each engine row, while an apt package also ships its auxiliaries.
 func TestWriteTools_TheCommandsCapKeepsEngineCommandsFirst(t *testing.T) {
-	tools := []InstalledTool{{Version: "14", Commands: []string{"aux-a", "aux-b"}, Apt: true}}
+	tools := []InstalledTool{{Commands: []string{"aux-a", "aux-b"}, Apt: true}}
 	tools = append(tools, engineRows(maxCommands, "tool")...)
 	var b strings.Builder
-	writeTools(&b, ToolsSnapshot{Tools: tools}, true, "localhost:9847")
+	writeTools(&b, ToolsSnapshot{Tools: tools, System: []string{"bash"}}, true, "localhost:9847")
 	commands := lineWithPrefix(b.String(), "Commands: ")
-	if strings.Contains(commands, "aux-") {
-		t.Errorf("an apt row's command took a slot from an engine command: %q", commands)
+	if strings.Contains(commands, "aux-") || strings.Contains(commands, "bash") {
+		t.Errorf("a baked or apt command took a slot from an engine command: %q", commands)
 	}
-	if !strings.HasPrefix(commands, "Commands: tool000 1.0.0, ") || !strings.HasSuffix(commands, ", … and 2 more "+
-		"(`command -v <name>` checks one; `curl -s localhost:9847/api/tools` lists every row's commands)") {
-		t.Errorf("Commands line does not keep the engine commands sorted then count the 2 apt ones: %q", commands)
+	if !strings.HasPrefix(commands, "Commands: tool000, tool001, ") || !strings.HasSuffix(commands, ", tool119, … and 3 more") {
+		t.Errorf("Commands line does not keep the engine commands sorted then count the 3 others: %q", commands)
+	}
+
+	b.Reset()
+	writeTools(&b, ToolsSnapshot{Tools: tools[:maxCommands], System: []string{"bash"}}, true, "localhost:9847")
+	if commands := lineWithPrefix(b.String(), "Commands: "); !strings.Contains(commands, "bash") || strings.Contains(commands, "aux-b") {
+		t.Errorf("a baked command lost its slot to an apt row's: %q", commands)
 	}
 }
 
@@ -208,42 +201,29 @@ func TestWriteMCP_InputSnapshotNotMutated(t *testing.T) {
 	}
 }
 
-// TestWriteForges_PerProviderFields verifies a populated provider renders
-// its email and accessible-repositories block, while a bare provider (no
-// email, no repos) omits both.
+// A provider renders its email when it has one, and never a repository list,
+// which Settings → Integrations shows and the forge's own API answers.
 func TestWriteForges_PerProviderFields(t *testing.T) {
-	t.Run("populated provider renders email and repo list", func(t *testing.T) {
+	t.Run("provider with an email", func(t *testing.T) {
 		var b strings.Builder
 		writeForges(&b, ForgeSnapshot{Providers: []ForgeProvider{{
-			Kind:  "github",
-			Host:  "github.com",
-			User:  "alice",
-			Email: "alice@example.com",
-			Repos: []string{"acme/widget"},
+			Kind: "github", Host: "github.com", User: "alice", Email: "alice@example.com",
 		}}})
 		out := b.String()
-		if !strings.Contains(out, "alice@example.com") {
-			t.Errorf("missing authenticated email:\n%s", out)
+		if want := "### github (github.com)\n\n- Authenticated as: alice <alice@example.com>\n" +
+			"- Clone via: `git clone https://github.com/<owner>/<repo>.git`\n\n"; !strings.Contains(out, want) {
+			t.Errorf("writeForges lacks %q:\n%s", want, out)
 		}
-		if !strings.Contains(out, "Accessible repositories") || !strings.Contains(out, "acme/widget") {
-			t.Errorf("missing accessible-repositories block:\n%s", out)
+		if strings.Contains(out, "Accessible repositories") {
+			t.Errorf("writeForges lists repositories:\n%s", out)
 		}
 	})
 
-	t.Run("bare provider omits email and repo list", func(t *testing.T) {
+	t.Run("bare provider omits the email", func(t *testing.T) {
 		var b strings.Builder
-		writeForges(&b, ForgeSnapshot{Providers: []ForgeProvider{{
-			Kind: "gitea",
-			Host: "git.example.com",
-			User: "bob",
-			// Email empty, Repos nil.
-		}}})
-		out := b.String()
-		if strings.Contains(out, "bob <") {
+		writeForges(&b, ForgeSnapshot{Providers: []ForgeProvider{{Kind: "gitea", Host: "git.example.com", User: "bob"}}})
+		if out := b.String(); strings.Contains(out, "bob <") {
 			t.Errorf("rendered an empty <email> for a provider without an email:\n%s", out)
-		}
-		if strings.Contains(out, "Accessible repositories") {
-			t.Errorf("rendered accessible-repositories header with zero repos:\n%s", out)
 		}
 	})
 }
@@ -265,7 +245,7 @@ func TestGenerate_WritesCompleteSteeringFile(t *testing.T) {
 		return MCPSnapshot{Servers: []marotte.MCPSnapshotServer{{Name: "github"}}}
 	})
 	g.SetToolsSnapshot(func() (ToolsSnapshot, bool) {
-		return ToolsSnapshot{Tools: []InstalledTool{{Version: "v0.30.0", Commands: []string{"goimports"}}}}, true
+		return ToolsSnapshot{Tools: []InstalledTool{{Commands: []string{"goimports"}}}}, true
 	})
 
 	g.Generate(t.Context())
@@ -279,7 +259,7 @@ func TestGenerate_WritesCompleteSteeringFile(t *testing.T) {
 	wants := []string{
 		"# Environment",
 		"## Installed tools",
-		"Commands: goimports v0.30.0",
+		"Commands: goimports\n",
 		"## Container runtime",
 		"## Tools engine",
 		"## Connected integrations",
@@ -354,14 +334,14 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 		t.Errorf("ChatDocs()[0] = {Name: %q, Inclusion: %q}, want {marotte, always}", doc.Name, doc.Inclusion)
 	}
 	for _, want := range []string{
-		"## Git panel", "## UI guide", "## Images and attachments", "## Chat capabilities",
-		"the account Settings → Integrations holds",
+		"## Git panel", "## UI guide", "## Images and attachments", "## Chat capabilities", "## Tools engine",
+		"the account Settings → Integrations holds", "/api/tools/jobs", "`/cfg/tools.json` is the manifest.",
 	} {
 		if !strings.Contains(doc.Content, want) {
 			t.Errorf("ChatDocs content missing %q", want)
 		}
 	}
-	for _, fileOnly := range []string{"## Container runtime", "## Tools engine", "## Limitations"} {
+	for _, fileOnly := range []string{"## Container runtime", "## Limitations"} {
 		if strings.Contains(doc.Content, fileOnly) {
 			t.Errorf("ChatDocs content carries the container-wide %q", fileOnly)
 		}
@@ -555,7 +535,7 @@ func TestGenerate_ConcurrentCallsSerialise(t *testing.T) {
 		return MCPSnapshot{Servers: []marotte.MCPSnapshotServer{{Name: "github"}}}
 	})
 	g.SetToolsSnapshot(func() (ToolsSnapshot, bool) {
-		return ToolsSnapshot{Tools: []InstalledTool{{Version: "v0.30.0", Commands: []string{"goimports"}}}}, true
+		return ToolsSnapshot{Tools: []InstalledTool{{Commands: []string{"goimports"}}}}, true
 	})
 
 	const n = 16
@@ -593,9 +573,9 @@ func TestGenerate_AnOlderGenerationNeverOverwritesANewerOne(t *testing.T) {
 		if calls.Add(1) == 1 {
 			close(entered)
 			<-release
-			return ToolsSnapshot{Tools: []InstalledTool{{Version: "1", Commands: []string{"old"}}}}, true
+			return ToolsSnapshot{Tools: []InstalledTool{{Commands: []string{"old"}}}}, true
 		}
-		return ToolsSnapshot{Tools: []InstalledTool{{Version: "2", Commands: []string{"new"}}}}, true
+		return ToolsSnapshot{Tools: []InstalledTool{{Commands: []string{"new"}}}}, true
 	})
 
 	firstDone, secondDone := make(chan struct{}), make(chan struct{})
@@ -622,7 +602,7 @@ func TestGenerate_AnOlderGenerationNeverOverwritesANewerOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(got), "Commands: new 2\n") || strings.Contains(string(got), "old 1") {
+	if !strings.Contains(string(got), "Commands: new\n") || strings.Contains(string(got), "Commands: old") {
 		t.Errorf("environment.md holds the older generation's tools, not the newer one's:\n%s", got)
 	}
 }
@@ -775,44 +755,6 @@ func TestCustomPath_HomeUnsetFallback(t *testing.T) {
 	if got := g.CustomPath(); got != ".kiro/steering/custom.md" {
 		t.Errorf("CustomPath() with no HOME = %q, want \".kiro/steering/custom.md\"", got)
 	}
-}
-
-// TestWriteForges_RepoListTruncatesAtTwenty pins the `len(p.Repos) > 20` boundary: 20 repos
-// list with no overflow line, 21 list 20 plus "… and at least 1 more": a forge reports one page.
-func TestWriteForges_RepoListTruncatesAtTwenty(t *testing.T) {
-	mkRepos := func(n int) []string {
-		repos := make([]string, n)
-		for i := range repos {
-			repos[i] = fmt.Sprintf("acme/repo-%02d", i)
-		}
-		return repos
-	}
-	t.Run("exactly twenty repos: no overflow line", func(t *testing.T) {
-		var b strings.Builder
-		writeForges(&b, ForgeSnapshot{Providers: []ForgeProvider{{
-			Kind: "github", Host: "github.com", User: "alice", Repos: mkRepos(20),
-		}}})
-		out := b.String()
-		if strings.Contains(out, "… and") {
-			t.Errorf("20 repos rendered an overflow line, want none:\n%s", out)
-		}
-		if !strings.Contains(out, "acme/repo-19") {
-			t.Errorf("20 repos: the 20th repo must still be listed:\n%s", out)
-		}
-	})
-	t.Run("twenty-one repos: twenty listed plus one summarised", func(t *testing.T) {
-		var b strings.Builder
-		writeForges(&b, ForgeSnapshot{Providers: []ForgeProvider{{
-			Kind: "github", Host: "github.com", User: "alice", Repos: mkRepos(21),
-		}}})
-		out := b.String()
-		if !strings.Contains(out, "\n  - … and at least 1 more (Settings → Integrations lists them)\n") {
-			t.Errorf("21 repos: want an \"… and at least 1 more\" overflow line:\n%s", out)
-		}
-		if strings.Contains(out, "acme/repo-20") {
-			t.Errorf("21 repos: the 21st repo must be summarised, not listed inline:\n%s", out)
-		}
-	})
 }
 
 var connectedEverywhere = ForgeSnapshot{Providers: []ForgeProvider{

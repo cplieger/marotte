@@ -131,8 +131,7 @@ func toolsSnapshot(inv *toolbelt.Inventory) steering.ToolsSnapshot {
 			continue
 		}
 		out.Tools = append(out.Tools, steering.InstalledTool{
-			Version: t.InstalledVersion, Commands: t.Commands,
-			Apt: strings.HasPrefix(t.Source, toolbelt.SourceApt+":"),
+			Commands: t.Commands, Apt: strings.HasPrefix(t.Source, toolbelt.SourceApt+":"),
 		})
 	}
 	for _, sys := range inv.System {
