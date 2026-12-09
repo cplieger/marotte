@@ -1,4 +1,4 @@
-// Git view tab bar: Changes / Pull requests / Sources. Mirrors settings-tabs.ts.
+// Git view tab bar: Changes / Pull requests / Reviews / Sources. Mirrors settings-tabs.ts.
 
 import { computed, subscribe } from "@cplieger/reactive";
 import type { GitTab } from "./route-path.js";
@@ -11,7 +11,7 @@ import { SharedScroll } from "./view-scroll.js";
 // GitTab lives in route-path.ts, the URL source of truth; re-exported for existing callers.
 export type { GitTab };
 
-const GIT_TABS: readonly GitTab[] = ["changes", "prs", "sources"] as const;
+const GIT_TABS: readonly GitTab[] = ["changes", "prs", "reviews", "sources"] as const;
 
 /** Every sub-tab's panel scrolls in `#git-view`, so each sub-tab keeps its own offset. */
 const panelScroll = new SharedScroll(
@@ -22,6 +22,7 @@ const panelScroll = new SharedScroll(
 const GIT_TAB_LABELS: Readonly<Record<GitTab, string>> = {
   changes: "Changes",
   prs: "Pull requests",
+  reviews: "Reviews",
   sources: "Sources",
 };
 

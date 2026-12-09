@@ -426,7 +426,10 @@ const ICON_TOOL_MOVE = svg(
   "ui",
   '<path d="M5 9l-3 3 3 3"/><path d="M19 15l3-3-3-3"/><path d="M2 12h20"/>',
 );
-const ICON_TOOL_SEARCH = svg("ui", '<circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>');
+export const ICON_TOOL_SEARCH = svg(
+  "ui",
+  '<circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>',
+);
 const ICON_TOOL_THINK = svg(
   "ui",
   '<path d="M9 22c0-1 0-2 1-3"/><path d="M15 22c0-1 0-2-1-3"/><path d="M7 16h10"/><path d="M12 2a7 7 0 017 7c0 4-3 6-4 8H9c-1-2-4-4-4-8a7 7 0 017-7z"/>',

@@ -38,6 +38,7 @@ import { hookRefusalLine } from "./hook-fold.js";
 import { buildPath } from "./route-path.js";
 import { askBucket, interactionFact } from "./interaction.js";
 import { el } from "@cplieger/reactive";
+import { syncToolReview } from "./code-review-card.js";
 
 function renderInfoOf(opts: BuildToolCardOpts): ToolRenderInfo {
   return renderInfoFor(opts.kind, opts.input, {
@@ -157,6 +158,9 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
   syncInteractionFact(node, opts.interaction);
   syncHookRefusal(node, opts.hookRefusal, opts.output);
   syncClassifierMarks(node, opts.classifierApproved === true, opts.classifierNote ?? "");
+  if (info.toolName === "code_review") {
+    syncToolReview(node, opts.input);
+  }
 
   // An edit's diff IS its depth 1, so it is inserted here, not deferred.
   const resting = depth1 === "diff" ? restingDiff(opts, info) : null;

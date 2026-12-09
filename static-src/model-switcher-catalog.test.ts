@@ -72,6 +72,7 @@ vi.mock("./actions/index.js", () => ({
 }));
 vi.mock("./actions/chat.js", () => ({ switchModel: { dispatch: vi.fn() } }));
 vi.mock("./actions/model-fallback.js", () => ({ setModelFallback: { dispatch: vi.fn() } }));
+vi.mock("./actions/model-picker.js", () => ({ setModelPicker: { dispatch: vi.fn() } }));
 // The Fallback row's inputs; no settings shown, so the card builds no row.
 vi.mock("./persist.js", () => ({
   shownSettingsSignal: { value: null },

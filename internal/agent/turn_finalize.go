@@ -235,8 +235,11 @@ func engineAccount(t *activeTurn, stop marotte.StopReason) (string, marotte.Fail
 		return "", ""
 	}
 	text, overflow := rpcerr.Account(rpcerr.Mapped{ErrorType: e.ErrorType, RetryErrorType: e.RetryErrorType}, e.Message)
-	if overflow {
+	switch {
+	case overflow:
 		return text, marotte.FailureKindContextLimit
+	case rpcerr.GatewayKeyClass(e.ErrorType):
+		return text, marotte.FailureKindGatewayKey
 	}
 	return text, ""
 }

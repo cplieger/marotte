@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -225,9 +226,15 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bundle build stamp: %w", err)
 	}
+	// Before the deny list: the SSH directory it protects is the one the gate opened.
+	home := os.Getenv("HOME")
+	sshDir := openSSHDir(appCtx, home, os.Getuid(), nil, sshhosts.DirSeams{})
+	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
+	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
 	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
 		agent.WithSignIn(vault, engineBackend), agent.WithAPIKey(apiKey),
 		agent.WithConfigDir(cfg.ConfigDir), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
+		agent.WithSensitive(sensitive),
 		agent.WithKASMCPRenderer(mcpStore),
 		agent.WithDebugLogs(logctl.Debug, logctl.SetDebug),
 		agent.WithPresence(presence),
@@ -276,6 +283,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	mcpStore.SetIdentityProviderChange(h.IdentityProviderChange())
 	mcpStore.SetIdentityProviderSignOut(h.SignOutOrganization)
 	mcpStore.SetIdentityProviderStatus(h.MCPIdentityProviderStatus)
+	mcpStore.SetClientSecretSetter(h)
+	h.SetMCPOAuthClients(mcpStore)
 	mcpStore.SetOnChange(func(ctx context.Context) {
 		h.Broadcast(ctx, marotte.NewEvent(marotte.EventMCPConfigChanged, "", marotte.MCPConfigChangedPayload{}))
 		mcpPrewarm.Run(ctx)
@@ -326,14 +335,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax))
 	ensureUploadDir()
-	// Before the deny list: the SSH directory it protects is the one the gate opened.
-	home := os.Getenv("HOME")
-	sshDir := openSSHDir(appCtx, home, os.Getuid(), nil, sshhosts.DirSeams{})
-	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
-	sensitive := filebrowse.NewSensitive(cfg.ConfigDir).WithProtectedDirs(sshDirs...).WithProtectedFiles(sshFiles...)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	configWatch := newConfigWatch(cfg.ConfigDir, h)
-	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, standing: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome()}
+	userHome, _ := os.UserHomeDir()
+	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, standing: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome(), home: userHome}
 	fileOpts := append(ownedFileOptions(ownedFileDeps{Config: configWatch, Tools: tools, Dirs: agentDirs}),
 		filebrowse.WithLiveRoots(func(ctx context.Context) []filebrowse.Root {
 			return additionalDirRoots(agentDirs.Granted(ctx))
@@ -473,6 +478,14 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		sshHosts:              sshSvc,
 		sshDir:                sshDir,
 	}, nil
+}
+
+// browseSensitive is the deny list the file browser, its search and exports, the preview, the docs scanner, prompt
+// mentions and attachments, and the agent's file and search requests share:
+// the config dir's entries, SSH's paths, and kiro-cli's key folder (the gateway key) wherever KIRO_HOME points.
+func browseSensitive(configDir, kiroHome string, dirs, files []string) filebrowse.Sensitive {
+	dirs = append(slices.Clone(dirs), filepath.Join(kiroHome, "keys"))
+	return filebrowse.NewSensitive(configDir).WithProtectedDirs(dirs...).WithProtectedFiles(files...)
 }
 
 // Run starts the HTTP server and blocks until shutdown, which the server handles itself.

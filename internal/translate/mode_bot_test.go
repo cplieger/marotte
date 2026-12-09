@@ -107,6 +107,26 @@ func TestHandleAgentNotFound_ADraftShowsTheFallback(t *testing.T) {
 	}
 }
 
+// TestHandleAgentNotFound_ARoutedOnlyModePersistsVibeWithoutAToast pins that a chat stored under default-v2 moves its
+// record to vibe without a toast: KAS refuses that mode at every door and may route the session to it anyway.
+func TestHandleAgentNotFound_ARoutedOnlyModePersistsVibeWithoutAToast(t *testing.T) {
+	tr, store, events := modeTranslator(t, func(c *marotte.Chat) { c.CurrentModeID = routedOnlyModeID })
+
+	tr.HandleAgentNotFound(t.Context(), "c1", &marotte.RPCResponse{
+		Params: mustJSON(t, map[string]any{"requestedAgent": routedOnlyModeID, "fallbackAgent": marotte.DefaultModeID}),
+	})
+
+	c, _, _ := store.Lookup(t.Context(), "c1")
+	if c.CurrentModeID != marotte.DefaultModeID {
+		t.Errorf("CurrentModeID = %q, want %q", c.CurrentModeID, marotte.DefaultModeID)
+	}
+	for _, e := range *events {
+		if p, ok := e.Payload.(marotte.ErrorPayload); ok && p.Code == marotte.ErrCodeAgentNotFound {
+			t.Errorf("agent_not_found shown for the routed-only mode: %q", p.Message)
+		}
+	}
+}
+
 // TestHandleAgentNotFound_ABotPersistsNoFallback pins that KAS falling back from a role it could not load leaves the
 // Bot's record on the role, and the door's failure is the one message the user sees, not the fallback's.
 func TestHandleAgentNotFound_ABotPersistsNoFallback(t *testing.T) {

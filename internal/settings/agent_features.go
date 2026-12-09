@@ -58,7 +58,10 @@ const (
 	defaultSpecPlanningAskFirst     = false
 	defaultSteeringReminders        = false
 	defaultCodeAnalysis             = false
+	defaultCodeReview               = false
 	defaultBackgroundJobs           = false
+	defaultBackgroundJobsAutoMove   = true
+	defaultDefaultV2                = false
 	DefaultWorkflowsEnabled         = true
 	defaultChatMessaging            = false
 	defaultChatAwareness            = false
@@ -70,6 +73,7 @@ const (
 	defaultAutoDelegation           = FeatureFollowKiro
 	defaultModelFallback            = true
 	DefaultWorkflowLaunch           = marotte.WorkflowLaunchWhenAsked
+	DefaultCodeReviewLaunch         = marotte.CodeReviewLaunchWhenAsked
 	defaultTerminalCommandTimeoutMs = 0
 )
 
@@ -82,6 +86,16 @@ func ValidSpecPlanning(v string) bool {
 func ValidWorkflowLaunch(v string) bool {
 	return v == marotte.WorkflowLaunchWhenAsked || v == marotte.WorkflowLaunchLargeTasks || v == marotte.WorkflowLaunchDelegateAll
 }
+
+var codeReviewLaunches = []string{marotte.CodeReviewLaunchWhenAsked, marotte.CodeReviewLaunchBeforePR, marotte.CodeReviewLaunchAutofix}
+
+// ValidCodeReviewLaunch reports whether v is one of KAS's codeReviewLaunch values.
+func ValidCodeReviewLaunch(v string) bool { return slices.Contains(codeReviewLaunches, v) }
+
+// CodeReviewLaunches returns a copy of the values code_review_launch accepts.
+//
+//deadset:ignore DS1102 -- the kascap census checks every value against kiro-cli's bundle through it
+func CodeReviewLaunches() []string { return slices.Clone(codeReviewLaunches) }
 
 // ValidFeatureChoice reports whether v is a follow-kiro-cli choice.
 func ValidFeatureChoice(v string) bool {
@@ -193,6 +207,10 @@ var agentPatchChecks = map[string]func(json.RawMessage) error{
 		var v string
 		return decodeChecked(&v, r, KeyWorkflowLaunch, ValidWorkflowLaunch)
 	},
+	KeyCodeReviewLaunch: func(r json.RawMessage) error {
+		var v string
+		return decodeChecked(&v, r, KeyCodeReviewLaunch, ValidCodeReviewLaunch)
+	},
 	KeyTerminalCommandTimeoutMs: func(r json.RawMessage) error {
 		var v int
 		return decodeChecked(&v, r, KeyTerminalCommandTimeoutMs, ValidTerminalCommandTimeoutMs)
@@ -205,14 +223,17 @@ var agentPatchChecks = map[string]func(json.RawMessage) error{
 		var v string
 		return decodeChecked(&v, r, KeyWorkflowCreatorEffort, ValidWorkflowCreatorEffort)
 	},
-	KeySpecPlanningAskFirst: func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
-	KeySteeringReminders:    func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
-	KeyCodeAnalysis:         func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
-	KeyBackgroundJobs:       func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
-	KeyWorkflowsEnabled:     func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
-	KeyChatMessaging:        func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
-	KeyChatAwareness:        func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
-	KeyModelFallback:        func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeySpecPlanningAskFirst:   func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeySteeringReminders:      func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyCodeAnalysis:           func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyCodeReview:             func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyBackgroundJobs:         func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyBackgroundJobsAutoMove: func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyDefaultV2:              func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyWorkflowsEnabled:       func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyChatMessaging:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyChatAwareness:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyModelFallback:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyInterruptMode: func(r json.RawMessage) error {
 		var m marotte.InterruptMode
 		return decodeInterruptMode(&m, r)

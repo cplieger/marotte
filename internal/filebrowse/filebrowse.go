@@ -51,6 +51,9 @@ type Handler struct {
 	sensitive   Sensitive
 }
 
+// deny is the deny list as it stands for this request (Sensitive.Now).
+func (h *Handler) deny() Sensitive { return h.sensitive.Now() }
+
 // Change is one file mutation the browser made: every path it created, wrote, removed or renamed, each in the
 // request's own spelling made absolute and cleaned. From and To are set by a rename only.
 type Change struct {

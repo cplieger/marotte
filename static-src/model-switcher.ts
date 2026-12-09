@@ -49,6 +49,7 @@ import {
   type PillOpen,
 } from "./pill-commit.js";
 import { FallbackSlot } from "./model-fallback-row.js";
+import { ManageModelsSlot, shownModels } from "./model-picker-row.js";
 import { settingsAsShown, shownSettingsSignal } from "./persist.js";
 import { currentIdentity } from "./settings.js";
 import type { EffectiveSettings } from "./persist.js";
@@ -204,16 +205,20 @@ class ModelSwitchController {
       onCollapse: () => {
         this.expanded = false;
         this.fallback.reset();
+        this.manage.reset();
         this.commit();
       },
     });
     // App-lifetime: a settings change while the card is open (the Model fallback switch, another
-    // device's choice) shows, repaints or removes the Fallback row.
+    // device's choice) shows, repaints or removes the Fallback row and the account's model lists.
     effect(() => {
       const shown = shownSettingsSignal.value;
       if (this.expanded) {
-        this.repaint(() => {
-          this.syncFallbackRow(shown);
+        untracked(() => {
+          this.repaint(() => {
+            this.syncModels(shown);
+            this.syncFallbackRow(shown);
+          });
         });
       }
     });
@@ -268,7 +273,6 @@ class ModelSwitchController {
       });
       return;
     }
-    const current = session.model;
 
     // Before sliderVocabulary prepends Off, so a tierless toggleable model shows no row (effort.ts effortVocabulary).
     if (effortVocabulary(session, getCachedModels(), "").levels.length > 0) {
@@ -276,16 +280,40 @@ class ModelSwitchController {
     } else {
       this.removeEffortRow();
     }
-    this.syncFallbackRow(settingsAsShown());
-
+    const shown = settingsAsShown();
+    this.syncFallbackRow(shown);
     this.syncCatalogNotice(scroll);
-    reconcile(scroll, getCachedModels(), {
+    this.syncModels(shown);
+  }
+
+  /** The model options, without the account's hidden models (getCachedModels stays the full set, which effort and
+   *  Fallback read), and the Manage models row, just under the models and their effort row. */
+  private syncModels(settings: EffectiveSettings | null): void {
+    const scroll = this.modelScroll;
+    const session = getActive();
+    if (scroll === null || session === undefined) {
+      return;
+    }
+    const current = session.model;
+    const catalog = getCachedModels();
+    const held = settings?.model_picker ?? null;
+    reconcile(scroll, shownModels(catalog, this.manage.picker(held), current), {
       key: (m: ModelInfo) => m.model_id,
       mount: (m: ModelInfo) => this.buildModelOption(m),
       update: (node, m) => {
         this.syncModelOption(node, m, current);
       },
     });
+    const slider = this.effortSlider?.el;
+    this.manage.sync(
+      {
+        card: $.modelSwitchList,
+        main: this.mainPanel,
+        after: slider?.parentElement === this.mainPanel ? slider : scroll,
+      },
+      held,
+      catalog,
+    );
     this.modelNav?.refresh();
   }
 
@@ -359,6 +387,14 @@ class ModelSwitchController {
 
   /** The card's first panel: the models, the effort row and the Fallback row, which drills into its own. */
   private readonly mainPanel = el("div", { className: "model-panel model-panel-main" });
+
+  private readonly manage = new ManageModelsSlot(() => {
+    if (this.expanded) {
+      this.repaint(() => {
+        this.syncModels(settingsAsShown());
+      });
+    }
+  });
 
   private readonly fallback = new FallbackSlot(() => {
     if (this.expanded) {
@@ -498,25 +534,16 @@ class ModelSwitchController {
   }
 
   private buildModelOption(m: ModelInfo): HTMLElement {
-    const label = humanName(m.model_name || m.model_id);
-    const rate = rateLabel(m.rate_multiplier);
     const opt = el(
       "div",
-      {
-        "data-model": m.model_id,
-        role: "option",
-        "aria-label": rate === "" ? label : `${label}, ${rate} credits`,
-      },
+      { "data-model": m.model_id, role: "option" },
       el(
         "span",
         { className: "pill-model-item-icon", "aria-hidden": "true" },
         iconEl(modelIcon(m.model_id, "ui")),
       ),
-      el("span", { className: "pill-model-name" }, label),
+      el("span", { className: "pill-model-name" }),
     );
-    if (rate !== "") {
-      opt.append(el("span", { className: "pill-model-meta" }, rate));
-    }
     // The close commits the pick (`commit`).
     opt.addEventListener("click", (e: MouseEvent) => {
       e.stopPropagation();
@@ -529,7 +556,32 @@ class ModelSwitchController {
     return opt;
   }
 
+  /** Everything a refreshed catalog can change under the same id: the name, the Default mark, the rate, and the
+   *  accessible name, besides the selection. */
   private syncModelOption(opt: HTMLElement, m: ModelInfo, current: string): void {
+    const label = humanName(m.model_name || m.model_id);
+    const rate = rateLabel(m.rate_multiplier);
+    const meta = [m.is_default === true ? "Default" : "", rate].filter((t) => t !== "").join(" · ");
+    opt.setAttribute(
+      "aria-label",
+      [label, m.is_default === true ? "Kiro default" : "", rate === "" ? "" : `${rate} credits`]
+        .filter((t) => t !== "")
+        .join(", "),
+    );
+    const name = opt.querySelector(".pill-model-name");
+    if (name !== null) {
+      name.textContent = label;
+    }
+    let metaEl = opt.querySelector(".pill-model-meta");
+    if (meta === "") {
+      metaEl?.remove();
+    } else {
+      if (metaEl === null) {
+        metaEl = el("span", { className: "pill-model-meta" });
+        opt.append(metaEl);
+      }
+      metaEl.textContent = meta;
+    }
     const isCurrent = m.model_id === current;
     opt.className = isCurrent ? "pill-model-item active" : "pill-model-item";
     opt.setAttribute("aria-selected", isCurrent ? "true" : "false");

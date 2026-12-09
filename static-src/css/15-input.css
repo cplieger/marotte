@@ -2356,3 +2356,20 @@
   color: var(--c-text-tertiary);
   text-overflow: ellipsis;
 }
+
+/* Manage models: the caption wraps to the card's width, and each row's two move buttons sit side by side. */
+[id="model-picker-panel"] {
+  & > .fallback-note {
+    white-space: normal;
+  }
+
+  & .pill-model-meta {
+    display: inline-flex;
+    gap: var(--sp-1);
+  }
+
+  /* A pinned model has no place to move to; `.icon-btn`'s display would otherwise keep its hidden buttons drawn. */
+  & .icon-btn[hidden] {
+    display: none;
+  }
+}

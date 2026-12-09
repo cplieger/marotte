@@ -139,6 +139,11 @@ var durableWriteSites = []durableSite{{
 	calls:   []string{"appendLaneless"},
 	because: "a background job's end and its output tail; a replay rebuilds the row only from KAS's job notice, with no output",
 }, {
+	file:    "internal/translate/job_updates.go",
+	fn:      "HandleSystemNotice",
+	calls:   []string{"appendLaneless"},
+	because: "a code review's notice row, which the chat shows until the next replay rebuilds it from KAS's notice",
+}, {
 	file:    "internal/agent/run_queue.go",
 	fn:      "writeRun",
 	calls:   []string{"Mutate"},

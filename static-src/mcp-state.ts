@@ -137,6 +137,8 @@ import type {
   MCPResourceInfo,
   MCPResourceTemplateInfo,
   MCPServerStatus,
+  MCPSkillInfo,
+  MCPSkippedSkill,
   SubjectStamp,
   Transport,
 } from "./wire/types.gen.js";
@@ -203,14 +205,17 @@ export interface Server {
 }
 
 /**
- * What a connected server exposes (tools, prompts, resources, resource templates), keyed by server name and arriving
- * together on /api/mcp/status. Tools are a discovery result, not persisted config.
+ * What a connected server exposes (tools, prompts, resources, resource templates, skills), keyed by server name and
+ * arriving together on /api/mcp/status. Tools are a discovery result, not persisted config.
  */
 export interface ServerDiscovery {
   tools: string[];
   prompts: MCPPromptInfo[];
   resources: MCPResourceInfo[];
   resource_templates: MCPResourceTemplateInfo[];
+  skills: MCPSkillInfo[];
+  skipped_skills: MCPSkippedSkill[];
+  skills_error: string;
 }
 
 export type RuntimeState =
@@ -234,8 +239,16 @@ interface EnterpriseReport {
   enterprise?: MCPEnterpriseAuth;
 }
 
+/** `clientSecretRequired`: the authorization server refused the OAuth client, so its secret must be stored.
+ *  `clientSecretStored`: kiro-cli used a stored client secret. Both absent when false. */
+interface ClientSecretReport {
+  clientSecretRequired?: true;
+  clientSecretStored?: true;
+}
+
 export type RuntimeStatus = Provenance &
   EnterpriseReport &
+  ClientSecretReport &
   (
     | { name: string; state: "connected" }
     /** `error` is why kiro-cli refused the last Sign in, absent when none was refused. */
@@ -281,12 +294,23 @@ function adaptProvenance(w: MCPServerStatus): Provenance {
   return p;
 }
 
+function adaptClientSecret(w: MCPServerStatus): ClientSecretReport {
+  const r: ClientSecretReport = {};
+  if (w.client_secret_required === true) {
+    r.clientSecretRequired = true;
+  }
+  if (w.client_secret_stored === true) {
+    r.clientSecretStored = true;
+  }
+  return r;
+}
+
 /** Exported for testing: adapt a wire status to the domain type. */
 export function adaptStatus(w: MCPServerStatus): RuntimeStatus {
-  const prov: Provenance & EnterpriseReport =
+  const prov: Provenance & EnterpriseReport & ClientSecretReport =
     w.enterprise === undefined
-      ? adaptProvenance(w)
-      : { ...adaptProvenance(w), enterprise: w.enterprise };
+      ? { ...adaptProvenance(w), ...adaptClientSecret(w) }
+      : { ...adaptProvenance(w), ...adaptClientSecret(w), enterprise: w.enterprise };
   switch (w.state) {
     case "needs_auth":
       return w.error === undefined || w.error === ""
@@ -313,12 +337,18 @@ export function adaptStatus(w: MCPServerStatus): RuntimeStatus {
   }
 }
 
+/** Whether marotte holds a credential store, so kiro-cli can keep an OAuth client secret; from GET /api/mcp/status. */
+export const clientSecretsAvailable: Signal<boolean> = signal(false);
+
 /** The registry's status rows, ordered by the `mcp_status` version: its `mcp_status` frames and
  *  `GET /api/mcp/status` are the only writers. */
 const mcpStatus = createMirror<string, MCPServerStatus>({
   kind: "mcp_status",
   async fetch(signal) {
     const d = await apiGetTyped("/api/mcp/status", decodeMCPStatusResponse, signal);
+    if (d !== null) {
+      clientSecretsAvailable.value = d.client_secrets === true;
+    }
     if (d?.subject === undefined) {
       return null;
     }
@@ -425,6 +455,9 @@ const EMPTY_DISCOVERY: ServerDiscovery = {
   prompts: [],
   resources: [],
   resource_templates: [],
+  skills: [],
+  skipped_skills: [],
+  skills_error: "",
 };
 const discoverySignals = new Map<string, ReadonlySignal<ServerDiscovery>>();
 
@@ -433,16 +466,30 @@ function discoveryOf(row: MCPServerStatus | undefined): ServerDiscovery {
   const prompts = row?.prompts ?? [];
   const resources = row?.resources ?? [];
   const templates = row?.resource_templates ?? [];
+  const skills = row?.skills ?? [];
+  const skipped = row?.skipped_skills ?? [];
+  const skillsError = row?.skills_error ?? "";
   if (
     tools.length === 0 &&
     prompts.length === 0 &&
     resources.length === 0 &&
-    templates.length === 0
+    templates.length === 0 &&
+    skills.length === 0 &&
+    skipped.length === 0 &&
+    skillsError === ""
   ) {
     // The shared frozen empty value, so idle servers do not churn their readers.
     return EMPTY_DISCOVERY;
   }
-  return { tools, prompts, resources, resource_templates: templates };
+  return {
+    tools,
+    prompts,
+    resources,
+    resource_templates: templates,
+    skills,
+    skipped_skills: skipped,
+    skills_error: skillsError,
+  };
 }
 
 /** Reactive per-server discovery (empty while the server advertises nothing), from its status row. */
@@ -502,6 +549,20 @@ export const unconfiguredNames: ReadonlySignal<readonly string[]> = computed(
   () => foreignNames(mcpStatus.entries(), servers.items()),
   // An equal list must not rebuild every read-only row.
   { equals: sameNames },
+);
+
+/** One skill a connected MCP server serves, with its server's name. */
+interface ServedSkill {
+  readonly server: string;
+  readonly skill: MCPSkillInfo;
+}
+
+/** Every connected server's served skills, in inventory order. */
+export const servedSkills: ReadonlySignal<readonly ServedSkill[]> = computed(() =>
+  mcpStatus
+    .entries()
+    .filter(([, row]) => row.state === "connected")
+    .flatMap(([server, row]) => (row.skills ?? []).map((skill) => ({ server, skill }))),
 );
 
 /** How many entries of marotte's record could not be read at boot, from GET /api/mcp. */

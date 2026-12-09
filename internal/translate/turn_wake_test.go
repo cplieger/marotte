@@ -374,7 +374,7 @@ func TestTurnWake_AJobEndWakeIsKnownAndNamesNothing(t *testing.T) {
 // check-in row it appends first names the wake, once.
 func TestTurnWake_AJobCheckInWakeIsACheckIn(t *testing.T) {
 	h := newWakeHarness(t)
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 	h.wake("chunk_job_end_wake")
 	closeChatTurn(t, h.deps, testChat)
 	h.wake("chunk_job_end_wake")
@@ -388,8 +388,8 @@ func TestTurnWake_AJobCheckInWakeIsACheckIn(t *testing.T) {
 // A check-in whose wake never came leaves a later job end's wake a job end.
 func TestTurnWake_AJobEndAfterACheckInIsAnEnd(t *testing.T) {
 	h := newWakeHarness(t)
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
-	h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
 	h.wake("chunk_job_end_wake")
 
 	if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobEnded {
@@ -401,9 +401,9 @@ func TestTurnWake_AJobEndAfterACheckInIsAnEnd(t *testing.T) {
 // a check-in.
 func TestTurnWake_AJobEndDuringACheckInWakeLeavesItACheckIn(t *testing.T) {
 	h := newWakeHarness(t)
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 	turnStartOn(t, h.tr, FrameAttribution{})
-	h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
 	h.content("chunk_job_end_wake")
 
 	if w := h.onlyWake(); w.Reason != marotte.WakeReasonJobCheckIn {
@@ -416,13 +416,13 @@ func TestTurnWake_AJobEndDuringACheckInWakeLeavesItACheckIn(t *testing.T) {
 func TestTurnWake_ABufferedJobEndLeavesACheckInsWakeACheckIn(t *testing.T) {
 	for _, beforeBracket := range []bool{true, false} {
 		h := newWakeHarness(t)
-		h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+		h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 		if beforeBracket {
-			h.tr.HandleJobNotice(t.Context(), testChat, bufferedJobNotice(t, "completed"), FrameAttribution{})
+			h.tr.HandleSystemNotice(t.Context(), testChat, bufferedJobNotice(t, "completed"), FrameAttribution{})
 		}
 		turnStartOn(t, h.tr, FrameAttribution{})
 		if !beforeBracket {
-			h.tr.HandleJobNotice(t.Context(), testChat, bufferedJobNotice(t, "completed"), FrameAttribution{})
+			h.tr.HandleSystemNotice(t.Context(), testChat, bufferedJobNotice(t, "completed"), FrameAttribution{})
 		}
 		h.content("chunk_job_end_wake")
 
@@ -435,7 +435,7 @@ func TestTurnWake_ABufferedJobEndLeavesACheckInsWakeACheckIn(t *testing.T) {
 // A check-in's wake whose first content reaches marotte ahead of its turn_start is still the check-in's.
 func TestTurnWake_ACheckInWakeAheadOfItsBracketIsACheckIn(t *testing.T) {
 	h := newWakeHarness(t)
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 	h.content("chunk_job_end_wake")
 	turnStartOn(t, h.tr, FrameAttribution{})
 
@@ -484,7 +484,7 @@ func (h *wakeHarness) promptChunk(kasTurn string) {
 func TestTurnWake_ACheckInAnotherTurnOpenedOverExpiresWithIt(t *testing.T) {
 	for _, ended := range []bool{true, false} {
 		h := newWakeHarness(t)
-		h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+		h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 		h.wireTurnStart("turn-prompt")
 		h.promptChunk("turn-prompt")
 		if ended {
@@ -492,7 +492,7 @@ func TestTurnWake_ACheckInAnotherTurnOpenedOverExpiresWithIt(t *testing.T) {
 		} else {
 			closeChatTurn(t, h.deps, testChat)
 		}
-		h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+		h.tr.HandleSystemNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
 		h.jobWakeChunk("turn-end-wake")
 		h.wireTurnStart("turn-end-wake")
 
@@ -510,7 +510,7 @@ func TestTurnWake_ACheckInAfterALocallyClosedPromptNamesTheNextWake(t *testing.T
 	hookBlock(blocked)["output"] = map[string]any{"result": map[string]any{"output": "prompt names a secret\n", "exitCode": 2}}
 	h.tr.HandleSessionInfoUpdate(t.Context(), testChat, mustJSON(t, blocked), FrameAttribution{})
 	closeChatTurn(t, h.deps, testChat)
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 	h.wireTurnStart("turn-wake")
 	h.jobWakeChunk("turn-wake")
 
@@ -522,9 +522,9 @@ func TestTurnWake_ACheckInAfterALocallyClosedPromptNamesTheNextWake(t *testing.T
 // A turn taking the check-in it opened over leaves a newer check-in for the wake KAS starts for it.
 func TestTurnWake_ATurnTakingItsCheckInLeavesANewerOneForItsOwnWake(t *testing.T) {
 	h := newWakeHarness(t)
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 	h.wireTurnStart("turn-1")
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, 2), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckInNth(t, 2), FrameAttribution{})
 	h.jobWakeChunk("turn-1")
 	h.wireTurnEnd("turn-1")
 	h.jobWakeChunk("turn-2")
@@ -540,12 +540,12 @@ func TestTurnWake_ATurnTakingItsCheckInLeavesANewerOneForItsOwnWake(t *testing.T
 // still supersedes it.
 func TestTurnWake_ALateBracketBindsNoCheckInToTheTurnItJoins(t *testing.T) {
 	h := newWakeHarness(t)
-	h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
 	h.jobWakeChunk("turn-1")
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 	h.wireTurnStart("turn-1")
 	h.wireTurnEnd("turn-1")
-	h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
 	h.jobWakeChunk("turn-2")
 
 	w := h.wakes()
@@ -560,7 +560,7 @@ func TestTurnWake_ACheckInInsideAContentOpenedTurnWaitsForItsWake(t *testing.T) 
 	for _, bracketFirst := range []bool{true, false} {
 		h := newWakeHarness(t)
 		h.promptChunk("turn-prompt")
-		h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+		h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 		h.wireTurnStart("turn-prompt")
 		h.wireTurnEnd("turn-prompt")
 		if bracketFirst {
@@ -595,17 +595,17 @@ func TestTurnWake_EachCheckInRowNamesOneWake(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := newWakeHarness(t)
-			h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, 1), FrameAttribution{})
+			h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckInNth(t, 1), FrameAttribution{})
 			if c.superseded {
-				h.tr.HandleJobNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
+				h.tr.HandleSystemNotice(t.Context(), testChat, jobNotice(t, "completed"), FrameAttribution{})
 			}
 			if !c.afterOpen {
-				h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
+				h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
 			}
 			for _, kasTurn := range []string{"turn-1", "turn-2"} {
 				h.wireTurnStart(kasTurn)
 				if c.afterOpen && kasTurn == "turn-1" {
-					h.tr.HandleJobNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
+					h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckInNth(t, c.second), FrameAttribution{})
 				}
 				h.jobWakeChunk(kasTurn)
 				h.wireTurnEnd(kasTurn)
@@ -628,7 +628,7 @@ func TestTurnWake_EachCheckInRowNamesOneWake(t *testing.T) {
 // The taken rows a chat remembers against copies go with the chat.
 func TestTurnWake_ForgettingAChatDropsItsCheckIns(t *testing.T) {
 	h := newWakeHarness(t)
-	h.tr.HandleJobNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
+	h.tr.HandleSystemNotice(t.Context(), testChat, jobCheckIn(t), FrameAttribution{})
 	h.wake("chunk_job_end_wake")
 	closeChatTurn(t, h.deps, testChat)
 	h.tr.ForgetChatJobs(testChat)

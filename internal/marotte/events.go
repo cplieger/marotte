@@ -187,6 +187,9 @@ const (
 	EventRecipesChanged EventType = "recipes_changed"
 	// EventPowersChanged is an empty refetch signal for GET /api/powers.
 	EventPowersChanged EventType = "powers_changed"
+	// EventCodeReviewChanged is one review's status move (CodeReviewChangedPayload), workspace-wide so the reviews
+	// list and the chat's review card refetch.
+	EventCodeReviewChanged EventType = "code_review_changed"
 	// EventMemoriesChanged, EventMemorySyncChanged and EventKnowledgeChanged are empty refetch signals for
 	// GET /api/memory, GET /api/memory/sync and GET /api/knowledge.
 	EventMemoriesChanged   EventType = "memories_changed"

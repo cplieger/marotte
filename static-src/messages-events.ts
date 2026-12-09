@@ -1,4 +1,4 @@
-// The boundary rows eleven entry kinds draw inside a turn's body. `messages.ts` hands this to the dispatcher as
+// The boundary rows twelve entry kinds draw inside a turn's body. `messages.ts` hands this to the dispatcher as
 // `makeEvent`, so the block renderer declares no event vocabulary.
 
 import type {
@@ -19,10 +19,12 @@ import {
   ICON_REWIND,
   ICON_SHIELD,
   ICON_TOOL_SWITCH,
+  ICON_TOOL_SEARCH,
   ICON_TOOL_TERMINAL,
 } from "./icons.js";
 import { JOB_OUTCOME_WORDS } from "./job-state.js";
-import type { EntryJobEnded } from "./wire/types.gen.js";
+import type { EntryCodeReviewNotice, EntryJobEnded } from "./wire/types.gen.js";
+import { codeReviewHost } from "./code-review-card.js";
 import { wireDetailsSlide } from "./disclosure-row.js";
 import { effortLabel } from "./effort.js";
 import { renderMarkdownInto } from "./markdown.js";
@@ -40,15 +42,17 @@ type EventEntryKind =
   | "profile_switched"
   | "turn_revert"
   | "context_reset"
-  | "job_ended";
+  | "job_ended"
+  | "code_review_notice";
 
 /**
- * The eleven entry kinds that render as a boundary row; `placeEntry` routes every other kind. Distributed over the
- * eleven: `KindedEntry` of a union kind is one object with a union payload, which no switch can narrow.
+ * The twelve entry kinds that render as a boundary row; `placeEntry` routes every other kind. Distributed over the
+ * twelve: `KindedEntry` of a union kind is one object with a union payload, which no switch can narrow.
  */
 export type EventEntry = { [K in EventEntryKind]: KindedEntry<K> }[EventEntryKind];
 
-type BoundaryKind = "switched" | "compacted" | "failed" | "blocked" | "rewound" | "reset" | "job";
+type BoundaryKind =
+  "switched" | "compacted" | "failed" | "blocked" | "rewound" | "reset" | "job" | "review";
 
 /** The boundary labels' separator; the no-break space keeps the dot from starting a wrapped line. */
 const SEP = "\u00a0\u00b7 ";
@@ -99,6 +103,9 @@ export function buildEvent(e: EventEntry): HTMLElement {
     }
     case "job_ended": {
       return jobEndedRow(e.payload);
+    }
+    case "code_review_notice": {
+      return reviewNoticeRow(e.payload);
     }
     case "compaction": {
       const summary = e.payload.summary;
@@ -248,6 +255,16 @@ type LabelPart = string | HTMLElement;
  *  text alone (internal/chat entrySegments). */
 function worded(text: string): HTMLElement {
   return el("span", { [CHROME_ATTR]: "" }, text);
+}
+
+/** KAS's own words on the review's move, with the review it names under them. */
+function reviewNoticeRow(p: EntryCodeReviewNotice): HTMLElement {
+  const row = boundary(
+    p.severity === "error" ? "failed" : "review",
+    ICON_TOOL_SEARCH,
+    p.text === "" ? worded(`Code review ${p.review_id} changed`) : p.text,
+  );
+  return el("div", { className: "code-review-notice" }, row, codeReviewHost(p.review_id));
 }
 
 /** "Job <description> ended: <outcome>" ("left running" for a fork's copy of a job), the outcome in the failed tone

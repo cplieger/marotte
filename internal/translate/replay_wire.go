@@ -83,6 +83,6 @@ func isWorkflowProgress(m *acpKiroMeta) bool {
 		m.Kiro.Notification.Kind == workflowProgressKind
 }
 
-// UserChunkKind is KAS's user-message frame. Live, only a job notice is read (HandleJobNotice):
+// UserChunkKind is KAS's user-message frame. Live, only a system notice is read (HandleSystemNotice):
 // marotte records its own user rows.
 const UserChunkKind marotte.ACPUpdateKind = "user_message_chunk"

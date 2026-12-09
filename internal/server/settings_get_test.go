@@ -462,6 +462,8 @@ func (fakeKiroDefaults) HookStatusShown() bool { return true }
 
 func (fakeKiroDefaults) ModelFallbacks() []marotte.ModelFallback { return []marotte.ModelFallback{} }
 
+func (fakeKiroDefaults) ModelPicker() *marotte.ModelPicker { return nil }
+
 func (fakeKiroDefaults) DeviceMemory() *marotte.DeviceMemory { return nil }
 
 func (fakeKiroDefaults) EffortDefaults() map[string]string { return map[string]string{} }

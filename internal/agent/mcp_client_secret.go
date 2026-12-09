@@ -1,0 +1,159 @@
+package agent
+
+// A confidential OAuth client's secret for a remote MCP server: kiro-cli keeps it (through _kiro/secret/store), pins
+// it to its authorization server and reconnects the servers that use it; marotte only hands it over or clears it,
+// keyed by the stored server's url and client ID when they are the ones the form named, and never logs, echoes or
+// writes it.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/mcp"
+	"github.com/cplieger/marotte/internal/rpcerr"
+)
+
+// mcpOAuthClients is *mcp.Store: a configured server's url and OAuth client ID by name.
+type mcpOAuthClients interface {
+	OAuthClient(name string) (client mcp.OAuthClient, found bool)
+}
+
+var _ mcpOAuthClients = (*mcp.Store)(nil)
+
+var errNoSecretStore = errors.New("marotte holds no credential store, so kiro-cli has nowhere to keep a client secret")
+
+// authorizationServerMismatch is kiro-cli's data.errorCode for a secret it refused because the issuer the server's
+// sign-in shows is not the one named.
+const authorizationServerMismatch = "authorization_server_mismatch"
+
+// SetMCPOAuthClients installs what resolves a server named in a client-secret request.
+func (rt *Runtime) SetMCPOAuthClients(c mcpOAuthClients) {
+	rt.mcpRegistry.mu.Lock()
+	rt.mcpRegistry.oauthClients = c
+	rt.mcpRegistry.mu.Unlock()
+}
+
+// SetMCPClientSecret hands a pasted server's client secret to kiro-cli (mcp's clientSecretSetter); the error is the
+// reason a person reads.
+func (rt *Runtime) SetMCPClientSecret(ctx context.Context, client mcp.OAuthClient, secret string) error {
+	err := rt.mcpRegistry.callClientSecret(ctx, methodKiroMCPSetClientSecret, client, secret)
+	if err == nil || errors.Is(err, errNoSecretStore) || errors.Is(err, errMCPResetNoEngine) {
+		return err
+	}
+	return errors.New(strings.TrimSuffix(rpcerr.TextWithout(err, secret), "."))
+}
+
+// callClientSecret sends set (with secret) or clear for client.
+func (reg *mcpRegistry) callClientSecret(ctx context.Context, method string, client mcp.OAuthClient, secret string) error {
+	if !reg.clientSecrets {
+		return errNoSecretStore
+	}
+	h, release, ok := reg.engine.tryDoor()
+	if !ok {
+		return errMCPResetNoEngine
+	}
+	defer release()
+	params := map[string]any{"url": client.URL, "clientId": client.ClientID}
+	if secret != "" {
+		params["clientSecret"] = secret
+	}
+	cctx, cancel := context.WithTimeout(ctx, mcpReconnectTimeout)
+	defer cancel()
+	_, err := h.Call(cctx, method, params)
+	return err
+}
+
+// clientSecretReq names the url and client ID the form saved or opened, so a secret never reaches a client the
+// server was repointed to since.
+type clientSecretReq struct {
+	Server   string `json:"server"`
+	URL      string `json:"url"`
+	ClientID string `json:"clientId"`
+	Secret   string `json:"secret"`
+}
+
+// handleClientSecret serves PUT (store {server, url, clientId, secret}) and DELETE (clear {server, url, clientId}) on
+// /api/mcp/client-secret: 204 once kiro-cli did it, 404 for a server marotte does not configure, 400 for one with no
+// url or OAuth client ID, 409 when the server now holds another url or client ID, without a credential store or when
+// kiro-cli pins the client to another authorization server, 503 while no engine runs, 502 for any other refusal.
+func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Request) {
+	method := methodKiroMCPSetClientSecret
+	switch r.Method {
+	case http.MethodPut:
+	case http.MethodDelete:
+		method = methodKiroMCPClearClientSecret
+	default:
+		httpreply.MethodNotAllowed(w, http.MethodPut, http.MethodDelete)
+		return
+	}
+	var body clientSecretReq
+	if !httpreply.DecodeJSON(w, r, &body) {
+		return
+	}
+	if r.Method == http.MethodDelete {
+		body.Secret = ""
+	} else if strings.TrimSpace(body.Secret) == "" {
+		httpreply.BadRequest(w, "secret required")
+		return
+	}
+	reg.mu.RLock()
+	clients := reg.oauthClients
+	reg.mu.RUnlock()
+	var client mcp.OAuthClient
+	found := false
+	if clients != nil {
+		client, found = clients.OAuthClient(body.Server)
+	}
+	switch {
+	case !found:
+		httpreply.NotFound(w, "unknown MCP server")
+		return
+	case client.URL == "" || client.ClientID == "":
+		httpreply.BadRequest(w, "Only a remote server with an OAuth client ID takes a client secret.")
+		return
+	case client != mcp.OAuthClient{URL: body.URL, ClientID: body.ClientID}:
+		httpreply.Conflict(w, "This server's address or OAuth client ID changed. Reopen it, then try again.")
+		return
+	}
+	err := reg.callClientSecret(r.Context(), method, client, body.Secret)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, errNoSecretStore):
+		httpreply.Conflict(w, "marotte holds no credential store, so kiro-cli cannot keep a client secret.")
+	case errors.Is(err, errMCPResetNoEngine):
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
+			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+	case kiroErrorCode(err) == authorizationServerMismatch:
+		httpreply.Conflict(w, rpcerr.TextWithout(err, body.Secret))
+	default:
+		text := rpcerr.TextWithout(err, body.Secret)
+		slog.Warn("mcp: kiro-cli refused or did not answer a client secret request",
+			"server", logsafe.Field(body.Server), "method", method, "error", text)
+		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
+			httpreply.ErrorJSON("kiro-cli did not take the client secret: "+text))
+	}
+}
+
+// kiroErrorCode is the data.errorCode of a refusal kiro-cli sent, "" for any other error.
+func kiroErrorCode(err error) string {
+	rpc, ok := errors.AsType[*marotte.RPCError](err)
+	if !ok || marotte.ReplyUnread(err) {
+		return ""
+	}
+	var data struct {
+		ErrorCode string `json:"errorCode"`
+	}
+	if json.Unmarshal(rpc.Data, &data) != nil {
+		return ""
+	}
+	return data.ErrorCode
+}

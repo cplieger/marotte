@@ -1,8 +1,8 @@
 package agent
 
 // The Memories tab: list, get, update and delete over KAS's _kiro/memory/* engine calls.
-// KAS owns the store. Calls carry no sessionId, so KAS answers from the account's entitlement
-// alone, whatever the Memory choice.
+// KAS owns the store. Calls carry no sessionId, so KAS answers from the signed-in account's store whatever
+// the Memory choice; it syncs that store only while the device Memory choice is on.
 
 import (
 	"context"
@@ -28,9 +28,6 @@ const memoryMaxPages = 4
 // memoryCallTimeout bounds one round trip, extended through an engine stall (engineOwner.stallAware); the first may
 // start the bridge.
 const memoryCallTimeout = 45 * time.Second
-
-// memoryNotEnabledCode marks KAS's refusal for an account the memory experiment has not reached.
-const memoryNotEnabledCode = "not_enabled"
 
 // kasMemory is one record as KAS projects it; createdAt and updatedAt pass through as sent.
 type kasMemory struct {
@@ -144,8 +141,8 @@ func decodeOneMemory(raw json.RawMessage) (memoryRow, error) {
 	return rowFromKAS(res.Memory), nil
 }
 
-// writeMemoryErr answers a KAS refusal with KAS's text (503 while kiro-cli cannot read the settings yet, 409
-// not_enabled, else 400) and anything else, an answer marotte could not read included, with a generic 502.
+// writeMemoryErr answers a KAS refusal with KAS's text (503 while kiro-cli cannot read the settings yet, else 400)
+// and anything else, an answer marotte could not read included, with a generic 502.
 func writeMemoryErr(w http.ResponseWriter, err error) {
 	if _, ok := errors.AsType[*marotte.RPCError](err); ok && !marotte.ReplyUnread(err) {
 		if configurationUnreadable(err) {
@@ -153,13 +150,7 @@ func writeMemoryErr(w http.ResponseWriter, err error) {
 				httpreply.ErrorJSON("kiro-cli cannot read your settings yet. Try again in a moment."))
 			return
 		}
-		text := rpcerr.Text(err)
-		if strings.Contains(text, "Memory is not enabled") {
-			httpserver.WriteJSONStatus(w, http.StatusConflict,
-				httpreply.ErrorJSONWithCode("Memory is not available for this account.", memoryNotEnabledCode))
-			return
-		}
-		httpreply.BadRequest(w, text)
+		httpreply.BadRequest(w, rpcerr.Text(err))
 		return
 	}
 	slog.Warn("memory op failed", "error", err)
@@ -258,13 +249,14 @@ func memoryFailure(err error) engineReply {
 	return engineReply{err: err, write: func(w http.ResponseWriter) { writeMemoryErr(w, err) }}
 }
 
-// registerMemoryRoutes wires the Memories endpoints and the other account-synced setting write, model fallback,
-// method-less so a refused method answers 405 + Allow.
+// registerMemoryRoutes wires the Memories endpoints and the other account-synced setting writes, model fallback and
+// the model picker, method-less so a refused method answers 405 + Allow.
 func (st *Settings) registerMemoryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/memory", st.handleMemoryCollection)
 	mux.HandleFunc("/api/memory/sync", st.handleMemorySync)
 	mux.HandleFunc("/api/memory/mode", st.handleMemoryMode)
 	mux.HandleFunc("/api/model-fallback", st.handleModelFallback)
+	mux.HandleFunc("/api/model-picker", st.handleModelPicker)
 	mux.HandleFunc("/api/memory/import-prompt", st.handleMemoryImportPrompt)
 	mux.HandleFunc("/api/memory/import", st.handleMemoryImport)
 	mux.HandleFunc("/api/memory/import-preview", st.handleMemoryImportPreview)

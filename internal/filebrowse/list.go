@@ -75,7 +75,7 @@ func (h *Handler) handleFiles(w http.ResponseWriter, r *http.Request) {
 			httpreply.ErrorJSON(errReadFailed))
 		return
 	}
-	files := listEntries(r.Context(), entries, l.abs, h.sensitive)
+	files := listEntries(r.Context(), entries, l.abs, h.deny())
 	httpserver.WriteJSON(w, map[string]any{
 		respPath:   reqPath,
 		"files":    files,

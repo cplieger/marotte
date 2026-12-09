@@ -165,6 +165,7 @@ import type {
   EntryRunNamed,
   EntryStepGraded,
   EntryJobEnded,
+  EntryCodeReviewNotice,
   EntryTurnClose,
   EntryTurnOpen,
   EntryTurnRevert,
@@ -211,6 +212,7 @@ export interface EntryPayload {
   turn_close: EntryTurnClose;
   step_graded: EntryStepGraded;
   job_ended: EntryJobEnded;
+  code_review_notice: EntryCodeReviewNotice;
 }
 
 /** One sealed entry whose payload is narrowed to its kind's. */
@@ -275,6 +277,8 @@ export interface ModelInfo {
   /** Whether this model runs with thinking off when the chat has not chosen
    *  (`_meta.kiro.defaultThinkingEnabled: false`). */
   thinking_default_off?: boolean;
+  /** Kiro's default model (`_meta.kiro.isDefaultModel`); never an Auto default. */
+  is_default?: boolean;
 }
 
 /** Connection status flag, surfaced through the status bar. */

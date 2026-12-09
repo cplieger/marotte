@@ -18,6 +18,15 @@ vi.mock("./api-client.js", () => ({
   apiGetTypedOrError: vi.fn(),
   // Present-but-inert for real-ESM linking; a missing name fails the whole file's collection.
   apiGetOrError: vi.fn(),
+  // mcp-state.js builds one at import, for the Skills tab's MCP rows.
+  CancellableSlot: class {
+    start(): AbortSignal {
+      return new AbortController().signal;
+    }
+    abort(): void {
+      // Nothing is in flight to abort.
+    }
+  },
 }));
 vi.mock("./editor-openers.js", () => ({
   // Present-but-undefined for real-ESM linking; the node runner gave the same.
@@ -839,6 +848,34 @@ describe("the Hooks tab: a global hook is unreachable, not merely read-only", ()
   });
 });
 
+describe("the Skills tab: MCP-served skills", () => {
+  it("a home skill opens nothing, since the file API denies the container HOME", () => {
+    const row = _renderRowForTest({
+      category: "skill",
+      name: "mine",
+      path: "config/home/.kiro/skills/mine/SKILL.md",
+      group: "~/.kiro/skills",
+      scope: "home",
+      read_only: true,
+    });
+    expect(row.querySelector(".entry-open")).toBeNull();
+    expect(row.querySelector(".docs-edit")).toBeNull();
+    expect(row.querySelector(".entry-delete")).toBeNull();
+  });
+
+  it("a home skill the file API serves keeps its open and delete", () => {
+    const row = _renderRowForTest({
+      category: "skill",
+      name: "mine",
+      path: "srv/work/kiro-state/skills/mine/SKILL.md",
+      group: "/srv/work/kiro-state/skills",
+      scope: "home",
+    });
+    expect(row.querySelector("button.entry-open")).not.toBeNull();
+    expect(row.querySelector(".entry-delete")).not.toBeNull();
+  });
+});
+
 // Global hooks have no docs row: kiroRoots() scans only the workspace, so they would vanish without synthesis.
 describe("the Hooks tab: rows the file scan cannot see", () => {
   it("synthesizes a row for a global hook", () => {
@@ -1059,6 +1096,68 @@ describe("the Hooks tab: staying current", () => {
     // A down engine after a failed untrusted start runs nothing, so the hint keys on a running engine only.
     adoptEngineStatus(status(true, "down"));
     expect(hint.hidden).toBe(true);
+  });
+
+  it("mcp skill rows are read-only and grouped by server, and follow the server's status", async () => {
+    const { apiGetTyped } = await import("./api-client.js");
+    vi.mocked(apiGetTyped).mockImplementation(
+      serveDocsPage({
+        docs: [
+          {
+            category: "skill",
+            name: "local",
+            path: "workspace/.kiro/skills/local/SKILL.md",
+            group: ".kiro/skills",
+            scope: "workspace",
+          },
+        ],
+        truncated: false,
+      }),
+    );
+    document
+      .getElementById("docs-view")
+      ?.insertAdjacentHTML("beforeend", '<div data-docs-panel="skills" class="docs-panel"></div>');
+    const { refreshDocsView } = await import("./docs.js");
+    const { mcpState } = await import("./mcp-state.js");
+    docsRoute.value = "skills";
+    refreshDocsView();
+    const panel = document.querySelector('[data-docs-panel="skills"]');
+    const titles = (): (string | null)[] =>
+      [...(panel?.querySelectorAll(".entry-title") ?? [])].map((t) => t.textContent);
+    await vi.waitFor(() => {
+      expect(titles()).toEqual(["local"]);
+    });
+    mcpState.applyStatusFrame(
+      "docs-server",
+      {
+        name: "docs-server",
+        state: "connected",
+        origin: "user",
+        skills: [{ handle: "mcp/docs-server::write", name: "write", description: "Write docs" }],
+      },
+      { kind: "mcp_status", ref: "", version: "1" },
+    );
+    await vi.waitFor(() => {
+      expect(titles()).toEqual(["local", "write"]);
+    });
+    expect(panel?.textContent).toContain("mcp/docs-server");
+    const mcpRow = panel?.querySelector(
+      `[data-key="${CSS.escape(joinKey("d", "mcp/docs-server::write", "write"))}"]`,
+    );
+    expect(mcpRow?.textContent).toContain("Write docs");
+    expect(mcpRow?.querySelector(".entry-open")).toBeNull();
+    expect(mcpRow?.querySelector(".docs-edit")).toBeNull();
+    expect(mcpRow?.querySelector(".entry-delete")).toBeNull();
+    mcpState.applyStatusFrame("docs-server", undefined, {
+      kind: "mcp_status",
+      ref: "",
+      version: "2",
+    });
+    await vi.waitFor(() => {
+      expect(titles()).toEqual(["local"]);
+    });
+    panel?.remove();
+    docsRoute.value = "hooks";
   });
 
   it("badges a steering doc KAS reported an issue for, and refetches on steering_issues_changed", async () => {

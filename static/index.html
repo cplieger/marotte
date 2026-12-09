@@ -847,10 +847,9 @@
                     <label class="section-option-label" for="memory-mode">Memory</label>
                   </div>
                   <select id="memory-mode" class="rf-select" aria-describedby="memory-mode-hint memory-mode-state">
+                    <option value="learn">Use and create new memories</option>
+                    <option value="read_only">Use but don't create</option>
                     <option value="off" selected>Off</option>
-                    <option value="read_only">Read only</option>
-                    <option value="read_write">Read and write when the agent decides</option>
-                    <option value="learn">Read and write, and also learn from conversations in the background</option>
                   </select>
                   <p class="section-hint" id="memory-mode-hint">Belongs to the Kiro account signed in on this machine, shared with kiro-cli. Applies to new chats.</p>
                   <p class="section-hint hidden" id="memory-mode-state" aria-live="polite"><span id="memory-mode-reason"></span> <button type="button" id="memory-mode-sign-in" class="btn-small hidden">Sign in</button></p>
@@ -955,8 +954,35 @@
                     <span class="section-option-label">Background jobs</span>
                     <span class="settings-save-status sr-only" data-save-status="background_jobs" aria-live="polite"></span>
                   </div>
-                  <p class="section-hint" id="flag-background-jobs-hint">Long commands move to the background and the chat is woken when they end. While on, commands run inside kiro-cli, not marotte's terminal: they get kiro-cli's screened environment and the process tools go away.</p>
+                  <p class="section-hint" id="flag-background-jobs-hint">A command still running after a minute moves to the background, except one that starts with sleep, and the chat is woken when it ends. While on, commands run inside kiro-cli, not marotte's terminal: they get kiro-cli's screened environment and the process tools go away.</p>
                   <p class="section-hint" id="flag-background-jobs-note">Open chats switch at their next message.</p>
+                </div>
+              </div>
+              <div class="section-option" id="background-jobs-auto-move-row">
+                <label class="toggle">
+                  <input type="checkbox" id="flag-background-jobs-auto-move" aria-label="Move long commands automatically" aria-describedby="flag-background-jobs-auto-move-hint" checked>
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Move long commands automatically</span>
+                    <span class="settings-save-status sr-only" data-save-status="background_jobs_auto_move" aria-live="polite"></span>
+                  </div>
+                  <p class="section-hint" id="flag-background-jobs-auto-move-hint">Off, a command stays in the chat until it ends or you press Move to background, and the agent cannot start one in the background. On by default, as in kiro-cli.</p>
+                </div>
+              </div>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="flag-default-v2" aria-label="Default v2" aria-describedby="flag-default-v2-hint flag-default-v2-note">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Default v2</span>
+                    <span class="settings-save-status sr-only" data-save-status="default_v2_enabled" aria-live="polite"></span>
+                  </div>
+                  <p class="section-hint" id="flag-default-v2-hint">Default chats and custom agents run Kiro's experimental Default v2 agent, which plans, delegates and verifies, and loads every tool on demand. Off, Kiro's own rollout decides.</p>
+                  <p class="section-hint" id="flag-default-v2-note">Open chats switch at their next message.</p>
                 </div>
               </div>
               <div class="section-option section-option-fixed">
@@ -972,6 +998,33 @@
                   </select>
                   <p class="section-hint" id="work-validation-hint">Gives the agent a reviewer it can call to challenge a large change before calling it done. Default follows Kiro; choose On to have larger changes checked.</p>
                   <p class="section-hint hidden" id="work-validation-default"></p>
+                </div>
+              </div>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="flag-code-review" aria-label="Kiro code review" aria-describedby="flag-code-review-hint">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Kiro code review</span>
+                    <span class="settings-save-status sr-only" data-save-status="code_review_enabled" aria-live="polite"></span>
+                  </div>
+                  <p class="section-hint" id="flag-code-review-hint">Lets the agent send the chat's git changes, with secrets removed, to Kiro's hosted code review service once you approve, and shows the findings on the files and lines they name. Work validation stays inside the chat; this sends your changes to Kiro. Off by default, as in kiro-cli.</p>
+                </div>
+              </div>
+              <div class="section-option section-option-fixed" id="code-review-launch-row">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="code-review-launch">When to review</label>
+                    <span class="settings-save-status sr-only" data-save-status="code_review_launch" aria-live="polite"></span>
+                  </div>
+                  <select id="code-review-launch" class="rf-select" aria-describedby="code-review-launch-hint">
+                    <option value="when-asked" selected>Only when asked</option>
+                    <option value="before-pr">All pull requests</option>
+                    <option value="autofix">Fix until clean</option>
+                  </select>
+                  <p class="section-hint" id="code-review-launch-hint">When the agent starts a review on its own. Only when asked: only when you ask, and it fixes nothing until you say which findings. All pull requests: also before it pushes a branch or opens a pull request, which it opens once you have seen the findings. Fix until clean: before a pull request it fixes every finding and reviews again until none block, then opens it. Only when asked by default.</p>
                 </div>
               </div>
               <div class="section-option section-option-fixed">
@@ -1702,6 +1755,10 @@
                 <svg class="seg-icon ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 012 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
                 <span class="seg-label">Pull requests</span>
               </button>
+              <button type="button" class="seg" role="tab" aria-selected="false" data-git-tab="reviews" aria-label="Code reviews">
+                <svg class="seg-icon ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                <span class="seg-label">Reviews</span>
+              </button>
               <button type="button" class="seg" role="tab" aria-selected="false" data-git-tab="sources" aria-label="Sources">
                 <svg class="seg-icon ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg>
                 <span class="seg-label">Sources</span>
@@ -1723,6 +1780,14 @@
               <button type="button" id="git-refresh-prs-btn" class="action-pill" data-tooltip="Refresh pull requests" aria-label="Refresh pull requests"></button>
             </div>
             <div id="git-prs-mount" class="git-multirepo-mount" aria-live="polite"></div>
+          </div>
+
+          <!-- Reviews tab: Kiro code reviews on the connection (code-reviews.ts) -->
+          <div data-git-panel="reviews" class="git-panel hidden">
+            <div class="page-toolbar">
+              <button type="button" id="git-refresh-reviews-btn" class="action-pill" data-tooltip="Refresh code reviews" aria-label="Refresh code reviews"></button>
+            </div>
+            <div id="git-reviews-mount" class="git-multirepo-mount" aria-live="polite"></div>
           </div>
 
           <!-- Sources tab: the empty toolbar keeps the panels level across a sub-tab switch -->
@@ -2151,6 +2216,16 @@
         <input id="mcp-remote-oauth-client-id" class="tool-form-input" type="text" autocomplete="off" placeholder="e.g. abc123 (leave empty for Dynamic Client Registration)">
         <span class="tool-form-hint">Pre-registered OAuth 2.0 client_id. Required for servers that do not support DCR, such as Slack, GitHub and Figma. Leave empty otherwise.</span>
       </label>
+      <div id="mcp-remote-client-secret-row" class="hidden">
+        <label class="tool-form-label">OAuth client secret <span class="tool-form-label-aux">(optional, advanced)</span>
+          <input id="mcp-remote-oauth-client-secret" class="tool-form-input" type="password" autocomplete="off" placeholder="Only for a confidential client">
+          <span class="tool-form-hint">For a client registered with a secret. kiro-cli keeps it in marotte's credential store and sends it only to the server's authorization server; it is never shown again.</span>
+        </label>
+        <div id="mcp-remote-client-secret-stored" class="mcp-form-section-head hidden">
+          <span class="tool-form-hint">A client secret is stored. Type a new one to replace it.</span>
+          <button type="button" id="mcp-remote-client-secret-remove" class="btn-small">Remove</button>
+        </div>
+      </div>
       <div class="mcp-form-section">
         <div class="mcp-form-section-head">
           <span class="tool-form-label-text">Headers, where API tokens go</span>

@@ -274,3 +274,21 @@ func TestEntryProjection_RequestSizeCapIsAContextLimit(t *testing.T) {
 		t.Errorf("failure_reason = %q, want the request-size sentence", footer.FailureReason)
 	}
 }
+
+// A replayed gateway-key refusal keeps the Enter gateway key action the live card had.
+func TestEntryProjection_GatewayKeyRefusalIsTheGatewayKeyKind(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", infoKindDisplayError, map[string]any{
+			"displayError": map[string]any{
+				"message": "Enter your gateway key to continue.", "errorType": "GatewayKeyRejectedError", "retryErrorType": "CLIENT_ERROR",
+			},
+		})),
+		turnEndFrame(t, "error"),
+	})
+	var footer marotte.EntryTurnClose
+	payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindTurnClose), &footer)
+	if footer.FailureKind != marotte.FailureKindGatewayKey {
+		t.Errorf("failure_kind = %q, want %q", footer.FailureKind, marotte.FailureKindGatewayKey)
+	}
+}

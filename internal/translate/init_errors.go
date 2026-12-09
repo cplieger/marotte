@@ -11,9 +11,14 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
+// routedOnlyModeID is KAS's routed-only mode (isRoutedOnlyMode in acp-server.js): KAS never lists it and answers a
+// request for it with not_found, then routes vibe to it itself while vibeToDefaultV2Routing is on.
+const routedOnlyModeID = "default-v2"
+
 // HandleAgentNotFound handles _kiro/customAgent/not_found: the requested agent (a mode id on
-// v3) does not exist. It persists the fallback mode ("vibe") and broadcasts a typed error. On a Bot it does neither:
-// the session door's re-assert fails the generation with the Bot's own message, and the record keeps the role.
+// v3) does not exist. It persists the fallback mode ("vibe") and broadcasts a typed error. For routedOnlyModeID it
+// persists only, because the frame reports KAS's own rule and the session may be running that mode. On a Bot it does
+// neither: the session door's re-assert fails the generation with the Bot's own message, and the record keeps the role.
 func (t *Translator) HandleAgentNotFound(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse) {
 	p, ok := unmarshalParams[struct {
 		Requested string `json:"requestedAgent"`
@@ -38,7 +43,7 @@ func (t *Translator) HandleAgentNotFound(ctx context.Context, chatID marotte.Cha
 			slog.Error("agent_not_found: persist fallback", "error", err)
 		}
 	}
-	if bot {
+	if bot || p.Requested == routedOnlyModeID {
 		return
 	}
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventError, chatID, marotte.ErrorPayload{

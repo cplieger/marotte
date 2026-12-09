@@ -38,6 +38,7 @@ type fileChanges struct {
 	standing standingRefresher
 	workDir  string
 	kiroHome string
+	home     string
 }
 
 func (fc *fileChanges) changed(ctx context.Context, ch filebrowse.Change) {
@@ -66,7 +67,8 @@ func (fc *fileChanges) changed(ctx context.Context, ch filebrowse.Change) {
 const kiroDirName = ".kiro"
 
 // inDocsRoot reports whether p lies in a .kiro the docs page lists (the workspace's or a non-dot first-level
-// folder's, spec.Roots's shape) or is a non-dot first-level entry, which may be a folder holding one. It judges
+// folder's, spec.Roots's shape) or the workspace's .agents/skills, or is a non-dot first-level entry, which may
+// be a folder holding one. It judges
 // by name so a deleted entry still counts; a first-level file over-matches, costing one docs refetch.
 func (fc *fileChanges) inDocsRoot(p string) bool {
 	rel, err := filepath.Rel(fc.workDir, p)
@@ -74,16 +76,20 @@ func (fc *fileChanges) inDocsRoot(p string) bool {
 		return false
 	}
 	seg := strings.Split(filepath.ToSlash(rel), "/")
-	if seg[0] == kiroDirName {
+	if seg[0] == kiroDirName || seg[0] == ".agents" && (len(seg) == 1 || seg[1] == "skills") {
 		return true
 	}
 	return !strings.HasPrefix(seg[0], ".") && (len(seg) == 1 || seg[1] == kiroDirName)
 }
 
 // touchesSlashMenu reports whether p is at, under or above a folder KAS reads slash commands from: the prompts and
-// skills of the workspace's own .kiro and of the user's kiro home.
+// skills of the workspace's own .kiro and of the user's kiro home, and the workspace's and the user's .agents/skills.
 func (fc *fileChanges) touchesSlashMenu(p string) bool {
-	for _, base := range []string{filepath.Join(fc.workDir, kiroDirName), fc.kiroHome} {
+	bases := []string{filepath.Join(fc.workDir, kiroDirName), fc.kiroHome}
+	if touchesAny(p, filepath.Join(fc.workDir, ".agents"), "skills") || fc.home != "" && touchesAny(p, filepath.Join(fc.home, ".agents"), "skills") {
+		return true
+	}
+	for _, base := range bases {
 		if touchesAny(p, base, "prompts", "skills") {
 			return true
 		}

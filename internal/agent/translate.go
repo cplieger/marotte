@@ -115,14 +115,14 @@ func (rt *Runtime) initDispatch() {
 		// The metadata channels.
 		marotte.ACPUpdateSessionInfo: rt.translator.HandleSessionInfoUpdate,
 		marotte.ACPUpdateUsage:       ignoreAttribution(rt.translator.HandleUsageUpdate),
-		// The only frame telling marotte that KAS moved the effort level or the messaging switch, or offered
-		// workflowLaunch, itself.
+		// The only frame telling marotte that KAS moved the effort level or the messaging switch, or offered an asserted
+		// option (workflowLaunch, codeReviewLaunch), itself.
 		marotte.ACPUpdateConfigOption: rt.coord.observeMessaging(
-			rt.coord.healWorkflowLaunch(rt.coord.healEffort(rt.translator.HandleConfigOptionUpdate)),
+			rt.coord.healConfigOptions(rt.coord.healEffort(rt.translator.HandleConfigOptionUpdate)),
 		),
 		// The slash-menu catalog; any session's own frame feeds it.
 		marotte.ACPUpdateAvailableCommands: rt.translator.HandleAvailableCommandsUpdate,
-		translate.UserChunkKind:            rt.translator.HandleJobNotice,
+		translate.UserChunkKind:            rt.translator.HandleSystemNotice,
 	}
 	// A parentless run's host session folds content into the run record and reads step metering; chat-only kinds are
 	// dropped, since `run:<id>` has no chat record.

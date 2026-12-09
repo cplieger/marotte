@@ -220,9 +220,9 @@ type engineSession interface {
 	EnsureMessaging(ctx context.Context, on bool) error
 	// ObserveMessaging records a sessionToolsMessaging value the session reported.
 	ObserveMessaging(value string)
-	// HealWorkflowLaunch records the workflowLaunch value a config_option_update offered and asserts the session
-	// door's own value when it differs, sending nothing once the session refused one assert.
-	HealWorkflowLaunch(ctx context.Context, reported string) error
+	// HealConfigOption records the value a config_option_update offered for an asserted option and asserts the
+	// session door's own value when it differs, sending nothing more for that option once the session refused one.
+	HealConfigOption(ctx context.Context, id, reported string) error
 	// SessionLoadSeq returns the lane position of the `session/load` response; zero on session/new, and also legal,
 	// so pair it with the load returning.
 	SessionLoadSeq() uint64

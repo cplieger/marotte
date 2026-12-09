@@ -83,19 +83,23 @@ const (
 	KeyAutoCompactionEnabled = "auto_compaction_enabled"
 	KeyAutoCompactPct        = "auto_compact_pct"
 
-	// The Agent capabilities that ride KAS's doors, resolved per session door by
-	// internal/agent's agentFeatures (values in agent_features.go).
-	// KeyWorkValidation, KeyCloudFormationSafety, KeyAutoRouting and
-	// KeyAutoDelegation are three-state: empty sends nothing, so kiro-cli's own
-	// experiment decides; KeyCloudFormationSafety also takes "enforce". KeyModelFallback
-	// sends KAS's refusal and availability fallback flags as true or false; it defaults
-	// on, as kiro-cli does. KeyCodeAnalysis is an engine setting (a restart applies it), KeyBackgroundJobs a
-	// session-door one (open chats reload onto it).
-	KeySpecPlanning         = "spec_planning"
-	KeySpecPlanningAskFirst = "spec_planning_ask_first"
-	KeySteeringReminders    = "steering_reminders_enabled"
-	KeyCodeAnalysis         = "code_analysis_enabled"
-	KeyBackgroundJobs       = "background_jobs"
+	// The Agent capabilities that ride KAS's doors, resolved by internal/agent's sessionFeatures and engineFeatures
+	// (values in agent_features.go). KeyWorkValidation, KeyCloudFormationSafety, KeyAutoRouting and KeyAutoDelegation
+	// are three-state: empty sends nothing, so kiro-cli's own experiment decides; KeyCloudFormationSafety also takes
+	// "enforce". KeyModelFallback sends KAS's refusal and availability fallback flags as true or false, on by default
+	// as in kiro-cli. KeyCodeAnalysis is an engine setting (a restart applies it), KeyBackgroundJobs a session-door one
+	// (open chats reload onto it); KeyBackgroundJobsAutoMove is read only while it is on.
+	KeySpecPlanning           = "spec_planning"
+	KeySpecPlanningAskFirst   = "spec_planning_ask_first"
+	KeySteeringReminders      = "steering_reminders_enabled"
+	KeyCodeAnalysis           = "code_analysis_enabled"
+	KeyBackgroundJobs         = "background_jobs"
+	KeyBackgroundJobsAutoMove = "background_jobs_auto_move"
+	// KeyDefaultV2 is a session-door setting; off withholds KAS's routing setting rather than stating false.
+	KeyDefaultV2 = "default_v2_enabled"
+	// KeyCodeReview rides the connection and the session door from one value: a restart applies the engine half, a
+	// reload the session half.
+	KeyCodeReview           = "code_review_enabled"
 	KeyWorkflowsEnabled     = "workflows_enabled"
 	KeyChatMessaging        = "chat_messaging_enabled"
 	KeyChatAwareness        = "chat_awareness_enabled"
@@ -113,6 +117,9 @@ const (
 	// KeyWorkflowLaunch is asserted at the session doors as KAS's workflowLaunch option, and
 	// read only while KeyWorkflowsEnabled is on.
 	KeyWorkflowLaunch = "workflow_launch"
+	// KeyCodeReviewLaunch is asserted at the session doors as KAS's codeReviewLaunch option, and read only while
+	// KeyCodeReview is on.
+	KeyCodeReviewLaunch = "code_review_launch"
 	// KeyWorkflowCreatorEffort is the effort of the step KAS runs to draft a workflow from a prose request, sent in
 	// the session doors' workflows object and read only while KeyWorkflowsEnabled is on; empty sends nothing.
 	KeyWorkflowCreatorEffort = "workflow_creator_effort"
@@ -199,6 +206,10 @@ var KnownKeys = map[string]struct{}{
 	KeySteeringReminders:        {},
 	KeyCodeAnalysis:             {},
 	KeyBackgroundJobs:           {},
+	KeyBackgroundJobsAutoMove:   {},
+	KeyDefaultV2:                {},
+	KeyCodeReview:               {},
+	KeyCodeReviewLaunch:         {},
 	KeyTerminalCommandTimeoutMs: {},
 	KeyWorkValidation:           {},
 	KeyWorkflowsEnabled:         {},

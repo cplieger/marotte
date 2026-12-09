@@ -93,6 +93,8 @@ type EngineFeatures struct {
 	SteeringReminders    bool
 	// CodeAnalysis registers KAS's code index tools (its c2s setting) on every session of the engine.
 	CodeAnalysis bool
+	// CodeReview is the engine half of KAS's codeReview gate; SessionFeatures.CodeReview carries the same value.
+	CodeReview bool
 	// ModelFallback sends KAS's refusal and availability fallback flags.
 	ModelFallback bool
 }
@@ -172,6 +174,9 @@ type SessionFeatures struct {
 	WorkflowLaunch string
 	// WorkflowCreatorEffort is the effort level of the step KAS runs to draft a workflow; empty sends none.
 	WorkflowCreatorEffort string
+	// CodeReviewLaunch is the codeReviewLaunch value the session doors assert where KAS offers the option, empty
+	// while CodeReview is off.
+	CodeReviewLaunch string
 	// Workflows gives the agent its workflow tools; the zero value withholds them.
 	Workflows bool
 	// Messaging is KAS's sessionToolsMessaging switch; KAS delivers only between sessions that both have it on. It
@@ -181,9 +186,24 @@ type SessionFeatures struct {
 	// Awareness is KAS's sessionToolsAwareness switch, which gives the session the tools that list and search others.
 	Awareness            bool
 	SpecAskClarification bool
-	// BackgroundJobs is KAS's universalBackgroundTool switch: on, KAS hosts the session's commands and moves a long
-	// one into a background job.
+	// BackgroundJobs is KAS's universalBackgroundTool switch: on, KAS hosts the session's commands and moves a command
+	// still running after 60 s into a background job, unless BackgroundJobsAutoMove is off.
 	BackgroundJobs bool
+	// BackgroundJobsAutoMove is KAS's autoMoveToBackground, read only with BackgroundJobs on.
+	BackgroundJobsAutoMove bool
+	// DefaultV2 is KAS's vibeToDefaultV2Routing: on, a session asking for Default runs Default v2.
+	DefaultV2 bool
+	// CodeReview is the session half of KAS's codeReview gate.
+	CodeReview bool
+}
+
+// AssertedOptions are the session config options the doors assert, by configId, each with its wanted value; an empty
+// value asserts nothing. The key set is the same for every SessionFeatures.
+func (f *SessionFeatures) AssertedOptions() map[string]string {
+	return map[string]string{
+		ConfigOptionWorkflowLaunch:   f.WorkflowLaunch,
+		ConfigOptionCodeReviewLaunch: f.CodeReviewLaunch,
+	}
 }
 
 // No ACPSession interface: internal/agent declares the session contract at its consumer.

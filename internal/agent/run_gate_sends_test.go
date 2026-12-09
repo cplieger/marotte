@@ -146,7 +146,7 @@ var knownUnguarded = map[string][]string{
 	},
 	"guardedSession": {
 		"AwaitAbandonedPrompt", "Catalog", "Close", "CurrentMode", "EnsureEffort", "EnsureMessaging", "EnsureThinking",
-		"Generation", "HealWorkflowLaunch", "ModelID", "Models", "Modes", "NotifCh", "ObserveEffort", "ObserveMessaging",
+		"Generation", "HealConfigOption", "ModelID", "Models", "Modes", "NotifCh", "ObserveEffort", "ObserveMessaging",
 		"ObserveThinking", "Open", "PolicyErrors", "Release", "Released", "Respond", "SessionID", "SessionLoadSeq",
 		"SessionTitle", "SessionTitleSetByUser", "SetModel", "SupervisedApplied",
 	},

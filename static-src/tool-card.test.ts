@@ -595,6 +595,35 @@ describe("a Memory call saved before the server named it", () => {
   });
 });
 
+describe("a code_review call", () => {
+  const call = (toolName: string): ToolCall =>
+    ({
+      id: "t-cr",
+      title: "Kiro reviewer",
+      kind: "other",
+      status: "pending",
+      tool_name: toolName,
+      input: {
+        command: "submit",
+        codeReview: { command: "submit", summaryMarkdown: "3 files, 40 lines" },
+      },
+      ts: 1,
+    }) as ToolCall;
+
+  it("draws the review card under its header, with the change set awaiting the approval", () => {
+    const card = buildToolCard(toolCardOptsFor(call("code_review"), false));
+    const review = card.querySelector(":scope > .tool-summary + .code-review");
+    expect(review?.textContent).toContain("Not sent yet");
+    expect(review?.textContent).toContain("3 files, 40 lines");
+  });
+
+  it("is a generic card for any other tool carrying the same input", () => {
+    expect(
+      buildToolCard(toolCardOptsFor(call(""), false)).querySelector(".code-review"),
+    ).toBeNull();
+  });
+});
+
 describe("disclose_context and policy denials", () => {
   // The card names the DOCUMENT rather than the tool that fetched it.
   it("names the skill a disclose_context call loaded", async () => {

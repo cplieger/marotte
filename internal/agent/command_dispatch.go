@@ -32,6 +32,7 @@ func (rt *Runtime) registerCommandHandlers() {
 			ConfigDir: rt.lifecycle.configDir,
 			// Composer uploads land beside the workspace, so attachment confinement needs this second root.
 			UploadsDir: marotte.DefaultUploadDir,
+			Sensitive:  &rt.lifecycle.sensitive,
 		},
 		Lifecycle:      rt.lifecycle,
 		AnswerBudget:   rt.lifecycle.answerBudget,

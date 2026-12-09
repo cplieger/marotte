@@ -84,7 +84,7 @@ func (h *Handler) enforce(clean string) (*mount, error) {
 	if m == nil {
 		return nil, errOutsideRoots
 	}
-	if h.sensitive.Blocks(clean) {
+	if h.deny().Blocks(clean) {
 		return nil, errors.New("access denied: protected path")
 	}
 	return m, nil

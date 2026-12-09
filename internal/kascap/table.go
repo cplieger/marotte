@@ -72,6 +72,17 @@ func workflowsValue(s *SessionSpawn) map[string]any {
 	return v
 }
 
+// backgroundJobsValue builds settings.universalBackgroundTool. With jobs on, autoMoveToBackground is stated true
+// included: KAS persists it per session and takes stated over persisted on load, so a withheld true would leave a
+// chat once loaded with false stuck on false.
+func backgroundJobsValue(s *SessionSpawn) map[string]any {
+	v := enabledIf(s.BackgroundJobs)
+	if s.BackgroundJobs {
+		v["autoMoveToBackground"] = s.BackgroundJobsAutoMove
+	}
+	return v
+}
+
 // knowledgeValue builds settings.knowledge: enabled plus each stated member of KnowledgeTuning, under KAS's member
 // names (the kiroAgent knowledge entries in 3.2.0), which ResolvedKnowledgeConfig reads whatever enabled says.
 func knowledgeValue(s *EngineSpawn) map[string]any {
@@ -271,10 +282,19 @@ var table = []decl{
 		send:     false,
 	},
 	{
-		key:      "vibeToDefaultV2Routing",
-		door:     doorSession,
-		resolver: resolverSetting,
-		send:     false,
+		key:         "codeReview",
+		door:        doorSession,
+		resolver:    resolverSetting,
+		sessionGate: func(s *SessionSpawn) (any, bool) { return enabledIf(s.CodeReview), true },
+		send:        true,
+		bothDoors:   true,
+	},
+	{
+		key:         "vibeToDefaultV2Routing",
+		door:        doorSession,
+		resolver:    resolverSetting,
+		sessionGate: func(s *SessionSpawn) (any, bool) { return enabledIf(true), s.DefaultV2 },
+		send:        true,
 	},
 	{
 		key:      "workflows",
@@ -321,7 +341,7 @@ var table = []decl{
 		key:         "universalBackgroundTool",
 		door:        doorSession,
 		resolver:    resolverSetting,
-		sessionGate: func(s *SessionSpawn) (any, bool) { return enabledIf(s.BackgroundJobs), true },
+		sessionGate: func(s *SessionSpawn) (any, bool) { return backgroundJobsValue(s), true },
 		send:        true,
 	},
 	{
@@ -514,12 +534,6 @@ var table = []decl{
 		send:     false,
 	},
 	{
-		key:      "memoryEnable",
-		door:     doorConnection,
-		resolver: resolverSetting,
-		send:     false,
-	},
-	{
 		key:      "streamingShellContent",
 		door:     doorConnection,
 		resolver: resolverCapability,
@@ -563,10 +577,12 @@ var table = []decl{
 		send:     false,
 	},
 	{
-		key:      "codeReview",
-		door:     doorConnection,
-		resolver: resolverSetting,
-		send:     false,
+		key:        "codeReview",
+		door:       doorConnection,
+		resolver:   resolverSetting,
+		engineGate: func(s *EngineSpawn) (any, bool) { return enabledIf(s.CodeReview), true },
+		send:       true,
+		bothDoors:  true,
 	},
 	{
 		key:      "sharedModelPicker",

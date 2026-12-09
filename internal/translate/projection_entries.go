@@ -278,30 +278,7 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 		p.checkIns.add(c.Meta.Kiro.MessageID)
 		return
 	}
-	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
-		// Live, a step's notice files nothing (HandleJobNotice).
-		if !p.chat {
-			return
-		}
-		// KAS appends a waking job end's row before its own wake: a check-in before it was never woken for.
-		// A buffered end (bufferOnly) wakes nothing.
-		if !c.Meta.Kiro.Notification.BufferOnly {
-			p.checkIns.drop()
-		}
-		end.ToolCallID = p.jobCards[end.JobID]
-		if p.endsFiled[end.JobID] {
-			p.fillFiledEnd(&end)
-			return
-		}
-		// Live, the result's end reaches marotte first, as a late update carrying the output the notice lacks.
-		if held := p.jobEnds[end.JobID]; held != nil {
-			held.FillFrom(&end)
-			end = *held
-		}
-		p.flushUser()
-		p.ensureTurn(marotte.TurnOpenNameEvent)
-		p.sealLanes()
-		p.fileJobEnd(len(p.cur), &end, replayTS(c.Meta.Kiro.Timestamp))
+	if p.ingestNotice(&c) {
 		return
 	}
 	// Without this, an empty steering-boundary row would hijack the following prompt's identity
@@ -319,6 +296,47 @@ func (p *EntryProjection) ingestUserText(raw json.RawMessage) {
 	}
 	p.userText += c.Content.Text
 	p.userPending = true
+}
+
+// ingestNotice files a replayed job-end or code-review notice row as the live path does, reporting whether c was one.
+func (p *EntryProjection) ingestNotice(c *replayChunk) bool {
+	if end, ok := jobNoticeOf(&c.Meta, c.Content.Text); ok {
+		// Live, a step's notice files nothing (HandleSystemNotice).
+		if !p.chat {
+			return true
+		}
+		// KAS appends a waking job end's row before its own wake: a check-in before it was never woken for.
+		// A buffered end (bufferOnly) wakes nothing.
+		if !c.Meta.Kiro.Notification.BufferOnly {
+			p.checkIns.drop()
+		}
+		end.ToolCallID = p.jobCards[end.JobID]
+		if p.endsFiled[end.JobID] {
+			p.fillFiledEnd(&end)
+			return true
+		}
+		// Live, the result's end reaches marotte first, as a late update carrying the output the notice lacks.
+		if held := p.jobEnds[end.JobID]; held != nil {
+			held.FillFrom(&end)
+			end = *held
+		}
+		p.flushUser()
+		p.ensureTurn(marotte.TurnOpenNameEvent)
+		p.sealLanes()
+		p.fileJobEnd(len(p.cur), &end, replayTS(c.Meta.Kiro.Timestamp))
+		return true
+	}
+	if id, notice, ok := codeReviewNoticeOf(&c.Meta, c.Content.Text); ok {
+		if !p.chat {
+			return true
+		}
+		p.flushUser()
+		p.ensureTurn(marotte.TurnOpenNameEvent)
+		p.sealLanes()
+		p.insertEntry(len(p.cur), marotte.EntryKindCodeReviewNotice, id, "", replayTS(c.Meta.Kiro.Timestamp), notice)
+		return true
+	}
+	return false
 }
 
 // flushUser settles the accumulated user row: a prompt-class row becomes the NEXT turn's
@@ -1223,8 +1241,11 @@ func (p *EntryProjection) closeTurn() {
 	default:
 		text, overflow := rpcerr.Account(rpcerr.Mapped{ErrorType: e.ErrorType, RetryErrorType: e.RetryErrorType}, e.Message)
 		reason, _ = textsafe.SanitizeSingleLineCapped(text, maxDisplayErrorBytes, "...")
-		if overflow {
+		switch {
+		case overflow:
 			kind = marotte.FailureKindContextLimit
+		case rpcerr.GatewayKeyClass(e.ErrorType):
+			kind = marotte.FailureKindGatewayKey
 		}
 	}
 	footer := marotte.EntryTurnClose{

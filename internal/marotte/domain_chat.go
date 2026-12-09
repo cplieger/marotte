@@ -395,6 +395,8 @@ type SessionModel struct {
 	// ThinkingDefaultOff, whether that is the model's default.
 	ThinkingToggleable bool `json:"thinking_toggleable,omitempty"`
 	ThinkingDefaultOff bool `json:"thinking_default_off,omitempty"`
+	// IsDefault marks Kiro's default model; KAS never marks an Auto default.
+	IsDefault bool `json:"is_default,omitempty"`
 }
 
 // ModelChoiceMeta is the `_meta` block KAS stamps on one CHOICE of the `model` config
@@ -415,6 +417,7 @@ type ModelChoiceMeta struct {
 		RateMultiplier float64 `json:"rateMultiplier"`
 		// ThinkingToggleable reports whether thinking can be turned off.
 		ThinkingToggleable bool `json:"thinkingToggleable"`
+		IsDefaultModel     bool `json:"isDefaultModel"`
 	} `json:"kiro"`
 }
 
@@ -434,6 +437,7 @@ func (m *ModelChoiceMeta) SessionModel(id, name, description string) SessionMode
 		RateMultiplier:       m.Kiro.RateMultiplier,
 		ThinkingToggleable:   m.Kiro.ThinkingToggleable,
 		ThinkingDefaultOff:   m.thinkingDefaultOff(),
+		IsDefault:            m.Kiro.IsDefaultModel,
 	}
 }
 
@@ -488,8 +492,7 @@ const (
 type ConfigTemplateResponse struct {
 	// Subject is the `catalog` digest stamp with the hub epoch, read under the
 	// catalog's lock beside the two lists it vouches for.
-	Subject      *SubjectStamp `json:"subject,omitempty"`
-	DefaultModel string        `json:"default_model,omitempty"`
+	Subject *SubjectStamp `json:"subject,omitempty"`
 	// Catalog has NO omitempty, so wiregen emits a required TypeScript field the
 	// retry policy can rely on.
 	Catalog       CatalogState  `json:"catalog"`

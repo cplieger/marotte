@@ -27,6 +27,7 @@ var kiroDefaultKeys = map[string]kiroDefaultKey{
 type kiroDefaultsCache struct {
 	stated    map[string]marotte.KiroDefault
 	fallbacks []marotte.ModelFallback
+	picker    *marotte.ModelPicker
 	memory    translate.DeviceMemoryView
 	mu        sync.Mutex
 	known     bool
@@ -38,14 +39,15 @@ func (st *Settings) cacheConfigurationState(raw json.RawMessage) {
 		return
 	}
 	fallbacks, _ := translate.DecodeModelFallbacks(raw)
+	picker, _ := translate.DecodeModelPicker(raw)
 	memory, _ := translate.DecodeDeviceMemoryView(raw)
-	before, beforeFallbacks, beforeMemory := st.KiroDefaults(), st.ModelFallbacks(), st.DeviceMemory()
+	before, beforeFallbacks, beforePicker, beforeMemory := st.KiroDefaults(), st.ModelFallbacks(), st.ModelPicker(), st.DeviceMemory()
 	st.kiroDefaults.mu.Lock()
-	st.kiroDefaults.stated, st.kiroDefaults.fallbacks, st.kiroDefaults.memory = stated, fallbacks, memory
+	st.kiroDefaults.stated, st.kiroDefaults.fallbacks, st.kiroDefaults.picker, st.kiroDefaults.memory = stated, fallbacks, picker, memory
 	st.kiroDefaults.known = true
 	st.kiroDefaults.mu.Unlock()
 	changed := !maps.Equal(before, st.KiroDefaults()) || !slices.Equal(beforeFallbacks, fallbacks) ||
-		!sameDeviceMemory(beforeMemory, st.DeviceMemory())
+		!sameModelPicker(beforePicker, picker) || !sameDeviceMemory(beforeMemory, st.DeviceMemory())
 	if changed {
 		st.announceSettings()
 	}
@@ -102,6 +104,24 @@ func (st *Settings) ModelFallbacks() []marotte.ModelFallback {
 	st.kiroDefaults.mu.Lock()
 	defer st.kiroDefaults.mu.Unlock()
 	return append([]marotte.ModelFallback{}, st.kiroDefaults.fallbacks...)
+}
+
+// ModelPicker answers a copy of the account's hidden and ordered model lists; nil while KAS does not hold them.
+func (st *Settings) ModelPicker() *marotte.ModelPicker {
+	st.kiroDefaults.mu.Lock()
+	defer st.kiroDefaults.mu.Unlock()
+	p := st.kiroDefaults.picker
+	if p == nil {
+		return nil
+	}
+	return &marotte.ModelPicker{Hidden: slices.Clone(p.Hidden), Order: slices.Clone(p.Order)}
+}
+
+func sameModelPicker(a, b *marotte.ModelPicker) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return slices.Equal(a.Hidden, b.Hidden) && slices.Equal(a.Order, b.Order)
 }
 
 // KiroDefaults answers what each kiroDefaultKeys setting resolves to in kiro-cli, keyed by the

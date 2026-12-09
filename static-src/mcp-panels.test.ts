@@ -35,15 +35,24 @@ vi.mock("./modals.js", () => ({
   },
 }));
 // vi.hoisted: a vi.mock factory is hoisted above top-level consts.
-const { provider, saveDispatch } = vi.hoisted(() => ({
-  provider: { set: false },
-  saveDispatch: vi.fn((_args: { id: string; body: Record<string, unknown> }) => ({
-    outcome: Promise.resolve({ status: "success" }),
-  })),
-}));
+const { provider, saveDispatch, secrets, setSecretDispatch, clearSecretDispatch } = vi.hoisted(
+  () => ({
+    provider: { set: false },
+    saveDispatch: vi.fn((_args: { id: string; body: Record<string, unknown> }) => ({
+      outcome: Promise.resolve({ status: "success" }),
+    })),
+    secrets: { available: false, stored: false },
+    setSecretDispatch: vi.fn((_args: { server: string; secret: string }) => Promise.resolve(null)),
+    clearSecretDispatch: vi.fn((_args: { server: string }) => Promise.resolve(null)),
+  }),
+);
 vi.mock("./mcp-state.js", () => ({
   discoverySignalFor: () => ({ peek: () => ({ tools: [] }) }),
   identityProviderConfigured: () => provider.set,
+  clientSecretsAvailable: { peek: () => secrets.available },
+  statusSignalFor: () => ({
+    peek: () => (secrets.stored ? { clientSecretStored: true } : {}),
+  }),
   mcpState: {
     refetchServers: async () => {
       /* noop */
@@ -76,12 +85,15 @@ vi.mock("./actions/mcp.js", () => ({
   validationFieldsOf: undefined,
   registryFailureOf: undefined,
   saveServer: { dispatch: saveDispatch },
+  setClientSecret: { dispatch: setSecretDispatch },
+  clearClientSecret: { dispatch: clearSecretDispatch },
   importServers: { dispatch: async () => ({}) },
   searchRegistry: { cancel: () => undefined },
 }));
 
 import { simplifyName } from "./mcp-panels-search.js";
 import {
+  cleanupModal,
   extractNpxPackage,
   initModal,
   renderImportNotes,
@@ -232,6 +244,146 @@ describe("the remote form's Sign-in choice", () => {
     // Update replaces the whole record, so a hidden control carries what is stored.
     open(remote({ oauth_mode: "browser" }));
     expect(await save()).toMatchObject({ oauth_mode: "browser" });
+  });
+});
+
+describe("the remote form's client secret", () => {
+  const remote = (over: Partial<Server> = {}): Server => ({
+    id: "id-r",
+    name: "slack",
+    transport: "http",
+    url: "https://mcp.slack.com/mcp",
+    oauth_client_id: "cid-1",
+    enabled: true,
+    created_at: 0,
+    updated_at: 0,
+    ...over,
+  });
+
+  const field = (): HTMLInputElement =>
+    document.querySelector<HTMLInputElement>("#mcp-remote-oauth-client-secret") as HTMLInputElement;
+  const byInput = (id: string): HTMLInputElement => document.getElementById(id) as HTMLInputElement;
+  const hidden = (id: string): boolean =>
+    document.getElementById(id)?.classList.contains("hidden") ?? true;
+
+  function open(s: Server | null): void {
+    const start = indexHtml.indexOf('<div id="mcp-modal"');
+    const end = indexHtml.indexOf("<!-- Git output popup -->", start);
+    const host = document.createElement("div");
+    host.innerHTML = indexHtml.slice(start, end);
+    document.body.replaceChildren(host);
+    setEditing({ id: s?.id ?? "" });
+    initModal({ mode: "remote", server: s });
+  }
+
+  function submit(): void {
+    document.querySelector<HTMLFormElement>('form[data-mcp-mode="remote"]')?.requestSubmit();
+  }
+
+  beforeEach(() => {
+    secrets.available = true;
+    secrets.stored = false;
+    saveDispatch.mockClear();
+    setSecretDispatch.mockClear();
+    clearSecretDispatch.mockClear();
+  });
+
+  it("is a labelled password field, hidden when marotte holds no credential store", () => {
+    secrets.available = false;
+    open(remote());
+    expect(field().type).toBe("password");
+    expect(field().closest("label")?.textContent).toContain("OAuth client secret");
+    expect(hidden("mcp-remote-client-secret-row")).toBe(true);
+    secrets.available = true;
+    open(remote());
+    expect(hidden("mcp-remote-client-secret-row")).toBe(false);
+  });
+
+  it("opens empty, and says Stored only when the server's status row does", () => {
+    open(remote());
+    expect(field().value).toBe("");
+    expect(hidden("mcp-remote-client-secret-stored")).toBe(true);
+    field().value = "typed";
+    secrets.stored = true;
+    // The modal is reused: a second open must not show what the first one typed.
+    initModal({ mode: "remote", server: remote() });
+    expect(field().value).toBe("");
+    expect(hidden("mcp-remote-client-secret-stored")).toBe(false);
+  });
+
+  it("stores a typed secret exactly as typed after the server saves, never on the record", async () => {
+    open(remote());
+    field().value = " csecret-1 ";
+    submit();
+    await vi.waitFor(() => {
+      expect(setSecretDispatch).toHaveBeenCalledTimes(1);
+    });
+    expect(setSecretDispatch.mock.calls[0]?.[0]).toStrictEqual({
+      server: "slack",
+      url: "https://mcp.slack.com/mcp",
+      clientId: "cid-1",
+      secret: " csecret-1 ",
+    });
+    expect(JSON.stringify(saveDispatch.mock.calls[0]?.[0].body)).not.toContain("csecret-1");
+  });
+
+  it("sends nothing to the secret store when the field is left blank", async () => {
+    open(remote());
+    field().value = "  ";
+    submit();
+    await vi.waitFor(() => {
+      expect(saveDispatch).toHaveBeenCalledTimes(1);
+    });
+    await Promise.resolve();
+    expect(setSecretDispatch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a secret with no OAuth client ID, which kiro-cli files it under", () => {
+    open(remote({ oauth_client_id: "" }));
+    field().value = "csecret-1";
+    submit();
+    expect(saveDispatch).not.toHaveBeenCalled();
+    expect(document.getElementById("mcp-remote-error")?.textContent).toContain("OAuth client ID");
+  });
+
+  it("binds a typed secret to the url and client ID the save sent", async () => {
+    open(remote());
+    byInput("mcp-remote-url").value = " https://new.slack.com/mcp ";
+    byInput("mcp-remote-oauth-client-id").value = " cid-2 ";
+    field().value = "csecret-1";
+    submit();
+    await vi.waitFor(() => {
+      expect(setSecretDispatch).toHaveBeenCalledTimes(1);
+    });
+    expect(setSecretDispatch.mock.calls[0]?.[0]).toMatchObject({
+      url: "https://new.slack.com/mcp",
+      clientId: "cid-2",
+    });
+  });
+
+  it("removes a stored secret for the client the form opened on", () => {
+    secrets.stored = true;
+    open(remote());
+    byInput("mcp-remote-url").value = "https://edited.slack.com/mcp";
+    document.getElementById("mcp-remote-client-secret-remove")?.click();
+    expect(clearSecretDispatch.mock.calls[0]?.[0]).toStrictEqual({
+      server: "slack",
+      url: "https://mcp.slack.com/mcp",
+      clientId: "cid-1",
+    });
+  });
+
+  it("drops a typed secret and a raw paste when the modal closes, so another mode cannot reattach them", () => {
+    open(remote());
+    field().value = "csecret-1";
+    const raw = document.getElementById("mcp-raw-input") as HTMLTextAreaElement;
+    raw.value = '{"mcpServers":{"x":{"env":{"TOKEN":"raw-secret"}}}}';
+    // The close callback initMCP hangs on the modal: it runs on save, cancel and every other dismissal.
+    cleanupModal();
+    setEditing({ id: "" });
+    initModal({ mode: "search", server: null });
+    expect(field().value).toBe("");
+    expect(raw.value).not.toContain("raw-secret");
   });
 });
 

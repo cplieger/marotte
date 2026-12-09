@@ -106,7 +106,8 @@ func (s Sensitive) UnderProtectedObject(fd int) (bool, error) {
 // refuses too. A directory that cannot be opened is left to the route's own open, which fails the
 // same way.
 func (h *Handler) refuseProtectedObject(l loc) error {
-	if len(h.sensitive.objects) == 0 {
+	deny := h.deny()
+	if len(deny.objects) == 0 {
 		return nil
 	}
 	f := nearestDir(l)
@@ -114,7 +115,7 @@ func (h *Handler) refuseProtectedObject(l loc) error {
 		return nil
 	}
 	defer func() { _ = f.Close() }()
-	if protected, err := h.sensitive.underProtectedObject(f); err != nil || protected {
+	if protected, err := deny.underProtectedObject(f); err != nil || protected {
 		return errProtectedObject
 	}
 	return nil

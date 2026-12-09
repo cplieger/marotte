@@ -102,6 +102,9 @@ func (lt *lifetime) confine(ctx context.Context, p string, access fsAccess) (fsT
 	if err != nil {
 		return fsTarget{}, err
 	}
+	if refused := lt.refuseProtected(won, rel); refused != nil {
+		return fsTarget{}, refused
+	}
 	if won == lt.workDir {
 		if lt.workRoot == nil {
 			return fsTarget{}, errNoWorkRoot
@@ -113,6 +116,22 @@ func (lt *lifetime) confine(ctx context.Context, p string, access fsAccess) (fsT
 		return fsTarget{}, fmt.Errorf("open %s: %w", won, err)
 	}
 	return fsTarget{root: root, rel: rel, opened: true}, nil
+}
+
+// errProtectedPath refuses a path the file browser's deny list protects (a key, the config folder).
+var errProtectedPath = errors.New("path is protected")
+
+// refuseProtected refuses rel under root when the deny list protects it now.
+func (lt *lifetime) refuseProtected(root, rel string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil // the caller's own open reports it
+	}
+	defer r.Close()
+	if lt.sensitive.Now().RefusesInRoot(r, root, rel) {
+		return errProtectedPath
+	}
+	return nil
 }
 
 // respondFSError answers an fs request with a JSON-RPC error, a missing path in KAS's not-found
