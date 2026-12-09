@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BUS_RECONCILE, dispatch, emitBus } from "./bus.js";
+import { BUS_FRAME_GAP, BUS_RECONCILE, dispatch, emitBus } from "./bus.js";
 import { codeIndexFolderText, codeIndexLine } from "./code-index-line.js";
 import { mountCodeIndexStatus } from "./code-index-status.js";
 import { shownSettingsSignal } from "./persist.js";
@@ -221,6 +221,21 @@ describe("mountCodeIndexStatus", () => {
     expect(el("code-index-status-text").textContent).toBe("Ready: 1,234 files, 5,678 functions");
     expect(el("code-index-status-detail").hidden).toBe(true);
     expect(el("code-index-action").textContent).toBe("Build");
+  });
+
+  // The status has no digest subject: a same-epoch hello past the replay window is a gap the digest finds clean.
+  it("re-reads the status at a frame gap", async () => {
+    mountCodeIndexStatus();
+    await vi.waitFor(() => {
+      expect(el("code-index-action").textContent).toBe("Cancel");
+    });
+    dispatch({ type: "code_index_status", chat_id: "", payload: ready });
+    expect(el("code-index-action").textContent).toBe("Build");
+
+    emitBus(BUS_FRAME_GAP, { at: performance.now() });
+    await vi.waitFor(() => {
+      expect(el("code-index-status-text").textContent).toBe("Building: Parsing (2 of 4)");
+    });
   });
 
   it("is hidden while the switch is off", () => {

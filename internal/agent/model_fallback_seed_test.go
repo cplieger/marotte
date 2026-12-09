@@ -120,7 +120,7 @@ func seedHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *fallbackWrit
 
 func pushView(t *testing.T, h *Runtime, msg *marotte.RPCResponse) {
 	t.Helper()
-	if !h.dispatchWorkspace(t.Context(), "c1", msg) {
+	if !h.dispatchWorkspace(t.Context(), "c1", nil, msg) {
 		t.Fatal("the workspace table did not claim _kiro/configuration/state")
 	}
 	joinInflight(h)

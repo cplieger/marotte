@@ -44,7 +44,7 @@ func refusalOf(t *testing.T, rec *httptest.ResponseRecorder) (msg, code string) 
 }
 
 func pushEnvironments(h *Runtime, params string) {
-	h.engineNotification(&marotte.RPCResponse{Method: methodKiroEnvironmentChanged, Params: json.RawMessage(params)})
+	h.engineNotification(nil, &marotte.RPCResponse{Method: methodKiroEnvironmentChanged, Params: json.RawMessage(params)})
 }
 
 const oneSandboxPush = `{"kind":"sandbox","availability":"available","sandboxes":[` +

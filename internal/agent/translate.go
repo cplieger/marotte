@@ -150,7 +150,7 @@ func (rt *Runtime) translateACPEvent(chatID marotte.ChatID, origin acpResponder,
 	if msg.ID != nil && rt.routeInboundRequest(ctx, chatID, origin, msg) {
 		return
 	}
-	if rt.dispatchWorkspace(ctx, chatID, msg) {
+	if rt.dispatchWorkspace(ctx, chatID, origin, msg) {
 		return
 	}
 

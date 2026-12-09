@@ -58,6 +58,10 @@ const (
 	methodKiroCodeIndexCancelBuild = "_kiro/codeIntelligence/cancelBuild" // C→A request: {sessionId, buildId?} → {status: canceled|not-running}
 )
 
+// methodKiroInAppNotificationsChanged needs the inAppNotifications client capability and kiro-cli's
+// in_app_notifications flag.
+const methodKiroInAppNotificationsChanged = "_kiro/inAppNotifications/changed" // A→C notification: {notifications: [{notificationId, severity, content, learnMoreUrl?}]}
+
 // A session's background jobs, live only with kiro-cli's job shell on (settings.universalBackgroundTool).
 const (
 	methodKiroJobUpdate        = "_kiro/job/update"           // A→C notification: {sessionId, id, kind, description, status, startedAt, endedAt?}
