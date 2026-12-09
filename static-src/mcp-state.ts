@@ -71,6 +71,10 @@ const decodeServer: Decoder<Server> = (v) => {
   if (oauthRedirectURI !== undefined) {
     out.oauth_redirect_uri = oauthRedirectURI;
   }
+  const oauthIssuer = optStr(o, "oauth_issuer", p);
+  if (oauthIssuer !== undefined) {
+    out.oauth_issuer = oauthIssuer;
+  }
   const oauthMode = optStr(o, "oauth_mode", p);
   if (oauthMode !== undefined) {
     out.oauth_mode = oauthMode as OAuthMode;
@@ -147,7 +151,7 @@ import type {
 type VersionNegotiation = "auto" | "legacy";
 
 /** KAS's per-server `oauth.mode` enum. */
-type OAuthMode = "browser" | "enterprise" | "auto";
+type OAuthMode = "browser" | "enterprise" | "auto" | "client-credentials";
 
 export interface KeyPair {
   name: string;
@@ -194,7 +198,11 @@ export interface Server {
   oauth_client_metadata_url?: string;
   /** KAS `oauth.redirectUri`: the pinned loopback callback ("localhost:7778"). */
   oauth_redirect_uri?: string;
-  /** KAS `oauth.mode`: absent is kiro-cli's browser sign-in; enterprise and auto use the organization provider. */
+  /** KAS `oauth.issuer`: the authorization server the client is pinned to; under client credentials, the one whose
+   *  token endpoint receives the client secret. */
+  oauth_issuer?: string;
+  /** KAS `oauth.mode`: absent is kiro-cli's browser sign-in; enterprise and auto use the organization provider;
+   *  client-credentials gets tokens with the client secret alone. */
   oauth_mode?: OAuthMode;
   /** KAS `oauthScopes`, from a paste or the raw edit; no form control edits it. */
   oauth_scopes?: string[];

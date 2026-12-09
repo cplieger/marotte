@@ -201,6 +201,18 @@ func TestWriteKASConfig_RemoteCarriesOAuthMode(t *testing.T) {
 	}
 }
 
+// A client-credentials server renders KAS's shape: oauth {clientId, issuer, mode}.
+func TestRenderKASServers_OAuthIssuerAndMode(t *testing.T) {
+	got := renderKASServers([]*Server{{
+		Transport: transportHTTP, Name: "m2m", Enabled: true, URL: "https://mcp.example/mcp",
+		OAuthClientID: "cid", OAuthIssuer: "https://login.example.com", OAuthMode: oauthModeClientCredentials,
+	}}, kasRenderPolicy{})
+	want := kasOAuth{ClientID: "cid", Issuer: "https://login.example.com", Mode: "client-credentials"}
+	if oauth := got["m2m"].OAuth; oauth == nil || *oauth != want {
+		t.Errorf("rendered oauth = %+v, want %+v", oauth, want)
+	}
+}
+
 func TestWriteKASConfig_RemoteCarriesOAuthScopes(t *testing.T) {
 	s, kas := newIsolatedStore(t)
 	for _, srv := range []*Server{

@@ -80,17 +80,18 @@ func (v versionNegotiation) valid() bool {
 // oauthMode is KAS's per-server oauth.mode, the closed set of its mcp.json enum.
 type oauthMode string
 
-// oauthModeBrowser, oauthModeEnterprise and oauthModeAuto are the three values KAS accepts.
+// The four values KAS accepts.
 const (
-	oauthModeBrowser    oauthMode = "browser"
-	oauthModeEnterprise oauthMode = "enterprise"
-	oauthModeAuto       oauthMode = "auto"
+	oauthModeBrowser           oauthMode = "browser"
+	oauthModeEnterprise        oauthMode = "enterprise"
+	oauthModeAuto              oauthMode = "auto"
+	oauthModeClientCredentials oauthMode = "client-credentials"
 )
 
 // valid reports whether m is unset or one of KAS's values, compared exactly because KAS does not trim.
 func (m oauthMode) valid() bool {
 	switch m {
-	case "", oauthModeBrowser, oauthModeEnterprise, oauthModeAuto:
+	case "", oauthModeBrowser, oauthModeEnterprise, oauthModeAuto, oauthModeClientCredentials:
 		return true
 	default:
 		return false
@@ -109,13 +110,17 @@ type Server struct {
 	Name          string `json:"name"`
 	Command       string `json:"command,omitempty"`
 	OAuthClientID string `json:"oauth_client_id,omitempty"`
-	// OAuthClientMetadataURL and OAuthRedirectURI are KAS's other two oauth
-	// members (client-ID metadata document, pinned loopback redirect); not secrets.
+	// OAuthClientMetadataURL and OAuthRedirectURI are KAS's client-ID metadata
+	// document and pinned loopback redirect; not secrets.
 	OAuthClientMetadataURL string `json:"oauth_client_metadata_url,omitempty"`
 	OAuthRedirectURI       string `json:"oauth_redirect_uri,omitempty"`
+	// OAuthIssuer is KAS's oauth.issuer, not a secret: the authorization server a sign-in is pinned to, and under
+	// client credentials the one whose token endpoint receives the client secret.
+	OAuthIssuer string `json:"oauth_issuer,omitempty"`
 	// OAuthMode is how a remote server signs in: empty is KAS's default browser sign-in,
-	// enterprise uses the organization identity provider, and auto tries the provider and
-	// falls back to the browser.
+	// enterprise uses the organization identity provider, auto tries the provider and
+	// falls back to the browser, and client-credentials runs the grant with the stored
+	// client secret and no browser.
 	OAuthMode oauthMode `json:"oauth_mode,omitempty"`
 	ID        serverID  `json:"id"`
 	Transport Transport `json:"transport"`
