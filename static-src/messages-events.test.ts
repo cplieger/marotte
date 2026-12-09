@@ -505,7 +505,7 @@ describe("code_review_notice", () => {
       }),
     );
     expect(labelOf(node.querySelector<HTMLElement>(".boundary")!)).toBe(
-      "Kiro reviewer rev-0123456789abcdef01234567 changed",
+      "Kiro reviewer review rev-0123456789abcdef01234567 changed",
     );
   });
 

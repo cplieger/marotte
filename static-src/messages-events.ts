@@ -262,7 +262,7 @@ function reviewNoticeRow(p: EntryCodeReviewNotice): HTMLElement {
   const row = boundary(
     p.severity === "error" ? "failed" : "review",
     ICON_TOOL_SEARCH,
-    p.text === "" ? worded(`Kiro reviewer ${p.review_id} changed`) : p.text,
+    p.text === "" ? worded(`Kiro reviewer review ${p.review_id} changed`) : p.text,
   );
   return el("div", { className: "code-review-notice" }, row, codeReviewHost(p.review_id));
 }
