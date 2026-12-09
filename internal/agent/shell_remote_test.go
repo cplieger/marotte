@@ -211,14 +211,17 @@ func TestStartShell_ReadyBuildsPluginArgv(t *testing.T) {
 func TestSSMPluginCommand_RefusesMalformedSession(t *testing.T) {
 	t.Parallel()
 	const channel = "wss://ssmmessages.eu-west-1.amazonaws.com/v1/data-channel/"
-	ok := []struct{ name, url string }{
-		{"query kept", channel + "sess-1?role=publish_subscribe"},
-		{"china endpoint", "wss://ssmmessages.cn-north-1.amazonaws.com.cn/v1/data-channel/sess-1"},
+	const email = "alice+dev=1,ops@example.com-0dc5b7af96EXAMPLE"
+	ok := []struct{ name, id, url string }{
+		{"query kept", "sess-1", channel + "sess-1?role=publish_subscribe"},
+		{"china endpoint", "sess-1", "wss://ssmmessages.cn-north-1.amazonaws.com.cn/v1/data-channel/sess-1"},
+		{"email-shaped id", email, channel + email},
+		{"escaped email-shaped id", email, channel + "alice%2Bdev%3D1%2Cops%40example.com-0dc5b7af96EXAMPLE"},
 	}
 	for _, c := range ok {
 		t.Run(c.name, func(t *testing.T) {
-			if _, _, err := ssmPluginCommand("/usr/bin/env", "/usr/bin/session-manager-plugin", "env-1", &ssmSession{SessionID: "sess-1", StreamURL: c.url, TokenValue: "t"}); err != nil {
-				t.Errorf("ssmPluginCommand(%q) = %v, want accepted", c.url, err)
+			if _, _, err := ssmPluginCommand("/usr/bin/env", "/usr/bin/session-manager-plugin", "env-1", &ssmSession{SessionID: c.id, StreamURL: c.url, TokenValue: "t"}); err != nil {
+				t.Errorf("ssmPluginCommand(%q, %q) = %v, want accepted", c.id, c.url, err)
 			}
 		})
 	}
@@ -235,6 +238,7 @@ func TestSSMPluginCommand_RefusesMalformedSession(t *testing.T) {
 		{"empty id", "", channel, "t"},
 		{"id past 96", strings.Repeat("a", 97), channel + strings.Repeat("a", 97), "t"},
 		{"id with a slash", "a/b", channel + "a/b", "t"},
+		{"id with a space", "a b", channel + "a%20b", "t"},
 		{"empty token", "sess-1", channel + "sess-1", ""},
 		{"runaway token", "sess-1", channel + "sess-1", strings.Repeat("t", 4097)},
 	}

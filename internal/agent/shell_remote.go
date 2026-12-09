@@ -35,8 +35,9 @@ const ssmResponseEnv = "AWS_SSM_START_SESSION_RESPONSE"
 var ssmStreamHost = regexp.MustCompile(`^ssmmessages\.([a-z]{2}(-[a-z]+)+-[0-9]+)\.amazonaws\.com(\.cn)?$`)
 
 // ssmSessionID is StartSession's SessionId: at most 96 characters (API_StartSession), and one path segment of the
-// stream URL.
-var ssmSessionID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,96}$`)
+// stream URL. The id starts with the caller's IAM user or role-session name, which may hold + = , . @ _ - (an
+// email-shaped name is the usual one for an Identity Center sign-in), so the class is IAM's name characters.
+var ssmSessionID = regexp.MustCompile(`^[A-Za-z0-9+=,.@_-]{1,96}$`)
 
 // ssmTokenMax bounds the token only against a runaway value: AWS documents 300 characters, which no live token has
 // been checked against, and a too-tight bound would refuse every shell.
