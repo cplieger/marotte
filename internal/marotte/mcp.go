@@ -67,17 +67,27 @@ type MCPServerStatus struct {
 	OAuthURL string `json:"oauth_url,omitempty"`
 	// Error is the server's failure, or why kiro-cli refused the last Sign in while it waits for one.
 	Error string `json:"error,omitempty"`
+	// SkillsError is why a connected server's skill list could not be read.
+	SkillsError string `json:"skills_error,omitempty"`
 	// Tools is the connected server's tool names, for the per-tool deny editor's suggestions.
 	Tools             []string                  `json:"tools,omitempty"`
 	Prompts           []MCPPromptInfo           `json:"prompts,omitempty"`
 	Resources         []MCPResourceInfo         `json:"resources,omitempty"`
 	ResourceTemplates []MCPResourceTemplateInfo `json:"resource_templates,omitempty"`
+	Skills            []MCPSkillInfo            `json:"skills,omitempty"`
+	// SkippedSkills is the skills the server offered that kiro-cli does not load.
+	SkippedSkills []MCPSkippedSkill `json:"skipped_skills,omitempty"`
 	// IgnoredFields is the config keys kiro-cli reported it did not use for this server.
 	IgnoredFields []string `json:"ignored_fields,omitempty"`
 	// Relayed stops a reload or second device offering the paste box for a spent code.
 	Relayed bool `json:"relayed,omitempty"`
 	// Shadows keeps the client from putting this status on marotte's config row.
 	Shadows bool `json:"shadows,omitempty"`
+	// ClientSecretRequired is a failure the server's authorization server gave because it refused the OAuth client:
+	// a confidential client needs its client secret stored. The secret itself never crosses this wire.
+	ClientSecretRequired bool `json:"client_secret_required,omitempty"`
+	// ClientSecretStored says kiro-cli used a stored client secret for this server's sign-in.
+	ClientSecretStored bool `json:"client_secret_stored,omitempty"`
 }
 
 // MCPEnterpriseAuth is kiro-cli's enterpriseAuthorization on one server's status. Reason is empty on a connected
@@ -118,6 +128,8 @@ type MCPStatusResponse struct {
 	// Subject is the `mcp_status` digest stamp with the hub epoch, read with the rows.
 	Subject *SubjectStamp     `json:"subject,omitempty"`
 	Servers []MCPServerStatus `json:"servers"`
+	// ClientSecrets says this marotte holds a credential store, so kiro-cli can keep an OAuth client secret.
+	ClientSecrets bool `json:"client_secrets,omitempty"`
 }
 
 // MCPPrewarmState is the phase of a prewarm install, for the servers one frame names.
@@ -173,6 +185,23 @@ type MCPResourceTemplateInfo struct {
 	URITemplate string `json:"uri_template"`
 	Description string `json:"description,omitempty"`
 	MimeType    string `json:"mime_type,omitempty"`
+}
+
+// MCPSkillInfo is one skill a connected MCP server serves. Handle is the name the agent loads it by
+// (mcp/<server>::<skill>).
+type MCPSkillInfo struct {
+	Handle      string `json:"handle"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// MCPSkippedSkill is one served skill kiro-cli does not load. Reason is kiro-cli's open vocabulary (invalid,
+// dynamic, handle-too-long, description-too-long, over-size-limit, server-name-unusable, over-server-limit), kept
+// verbatim; Name or URI may be absent.
+type MCPSkippedSkill struct {
+	Reason string `json:"reason"`
+	Name   string `json:"name,omitempty"`
+	URI    string `json:"uri,omitempty"`
 }
 
 // MCPServerState is the lifecycle status of one MCP server KAS reported: "idle", "connected",

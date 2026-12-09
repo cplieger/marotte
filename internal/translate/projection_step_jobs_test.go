@@ -8,7 +8,7 @@ import (
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
-// A step's settled call whose job ended files no job_ended row live (jobEndOfCall and HandleJobNotice are the chat's),
+// A step's settled call whose job ended files no job_ended row live (jobEndOfCall and HandleSystemNotice are the chat's),
 // so the step's replay fallback files none either, whether the result or the notice states the end.
 func TestStepJobEnd_TheReplayFallbackFilesWhatTheRunLogFiles(t *testing.T) {
 	const endedAt = "2026-09-15T12:00:05.000Z"
@@ -23,7 +23,7 @@ func TestStepJobEnd_TheReplayFallbackFilesWhatTheRunLogFiles(t *testing.T) {
 	deps.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
 	tr.HandleToolCall(t.Context(), "c1", call[1].(json.RawMessage), attr)
 	tr.HandleToolCallUpdate(t.Context(), "c1", result[1].(json.RawMessage), attr)
-	tr.HandleJobNotice(t.Context(), "c1", notice[1].(json.RawMessage), attr)
+	tr.HandleSystemNotice(t.Context(), "c1", notice[1].(json.RawMessage), attr)
 	live := deps.runEntries(attr.RunID, attr.NodePath)
 
 	turns := entryProject([][2]any{

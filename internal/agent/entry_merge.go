@@ -275,7 +275,7 @@ func (f *tsFill) entry(e *marotte.Entry, turn []marotte.Entry) {
 
 // carriedSteerKeys is every steer row key a record prompt or steer names in Resends, in any turn:
 // that carrier holds the row's words under no entry of the key's own, while KAS replays the row
-// at its send position. A recorded job_ended's id is one too: the live end is filed where it
+// at its send position. A recorded job_ended's or code_review_notice's id is one too: the live row is filed where it
 // arrived, while KAS replays its notice where it persisted the row, often another turn. So is a
 // recorded hook card's: KAS replays a blocked prompt's UserPromptSubmit hook in the next turn.
 func carriedSteerKeys(record []recordTurn) map[string]struct{} {
@@ -294,7 +294,7 @@ func carriedSteerKeys(record []recordTurn) map[string]struct{} {
 // undecodable payload.
 func carriedSteerIDs(e *marotte.Entry) []string {
 	switch e.Kind {
-	case marotte.EntryKindJobEnded:
+	case marotte.EntryKindJobEnded, marotte.EntryKindCodeReviewNotice:
 		return []string{e.ID}
 	case marotte.EntryKindToolCall:
 		if hookCard(e) {
@@ -315,7 +315,8 @@ func carriedSteerIDs(e *marotte.Entry) []string {
 }
 
 func carriedSteer(e *marotte.Entry, carried map[string]struct{}) bool {
-	if e.Kind != marotte.EntryKindSteer && e.Kind != marotte.EntryKindJobEnded && !hookCard(e) {
+	if e.Kind != marotte.EntryKindSteer && e.Kind != marotte.EntryKindJobEnded && e.Kind != marotte.EntryKindCodeReviewNotice &&
+		!hookCard(e) {
 		return false
 	}
 	_, ok := carried[e.ID]

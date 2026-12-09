@@ -39,6 +39,7 @@ var engineMatrix = []struct {
 	{"knowledge on", EngineSpawn{Knowledge: true}},
 	{"steering reminders on", EngineSpawn{SteeringReminders: true}},
 	{"code analysis on", EngineSpawn{CodeAnalysis: true}},
+	{"code review on", EngineSpawn{CodeReview: true}},
 	{"safety check on", EngineSpawn{InfraSafety: "on"}},
 	{"safety check off", EngineSpawn{InfraSafety: "off"}},
 	{"safety check enforce", EngineSpawn{InfraSafety: "enforce"}},
@@ -57,7 +58,7 @@ var engineMatrix = []struct {
 	{"every gate on", EngineSpawn{
 		SecretStorage: true, Knowledge: true, InfraSafety: "enforce", ContentCollection: true,
 		AutoRouting: "on", AutoDelegation: "on",
-		TerminalCommandTimeoutMs: 300000, SteeringReminders: true, CodeAnalysis: true,
+		TerminalCommandTimeoutMs: 300000, SteeringReminders: true, CodeAnalysis: true, CodeReview: true,
 		DisableTelemetry: true, ModelFallback: true, MessageDeliveryLimit: 12,
 		KnowledgeTuning: marotte.KnowledgeTuning{
 			IndexType: "fast", IncludePatterns: []string{"**/*.md"}, ExcludePatterns: []string{"drafts/**"},
@@ -78,7 +79,10 @@ var sessionMatrix = []struct {
 	{"one preset", SessionSpawn{Presets: []string{"read-workspace"}}},
 	{"several presets", SessionSpawn{Presets: []string{"read-workspace", "read-only-shell", "read-all"}}},
 	{"memory from the device", SessionSpawn{MemoryFromDevice: true}},
-	{"background jobs on", SessionSpawn{BackgroundJobs: true}},
+	{"background jobs on", SessionSpawn{BackgroundJobs: true, BackgroundJobsAutoMove: true}},
+	{"background jobs on, auto-move off", SessionSpawn{BackgroundJobs: true}},
+	{"default v2 on", SessionSpawn{DefaultV2: true}},
+	{"code review on", SessionSpawn{CodeReview: true}},
 	{"auto compaction off", SessionSpawn{DisableAutoCompaction: true}},
 	{"auto compaction at 65", SessionSpawn{AutoCompactionThreshold: 65}},
 	{"spec planning quick", SessionSpawn{SpecPlan: "quick"}},
@@ -94,7 +98,7 @@ var sessionMatrix = []struct {
 	{"every gate on", SessionSpawn{
 		OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000",
 		Presets:           []string{"read-workspace"},
-		MemoryFromDevice:  true, BackgroundJobs: true,
+		MemoryFromDevice:  true, BackgroundJobs: true, BackgroundJobsAutoMove: true, DefaultV2: true, CodeReview: true,
 		DisableAutoCompaction: true, AutoCompactionThreshold: 80, SpecPlan: "full", SpecAskClarification: true,
 		WorkValidation: "on", Workflows: true, WorkflowCreatorEffort: "max", Messaging: true, Awareness: true,
 		ProfileAgentTurns: true, CustomAgents: []marotte.ClientCustomAgent{probeAgent},
@@ -360,12 +364,61 @@ func TestSessionJobs_EnginePinnedOffAndSessionsFollowTheSetting(t *testing.T) {
 	}
 	for _, on := range []bool{false, true} {
 		for door, spawn := range map[string]SessionSpawn{
-			"new":  {OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000", BackgroundJobs: on},
-			"load": {RequireExisting: true, BackgroundJobs: on},
+			"new":  {OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000", BackgroundJobs: on, BackgroundJobsAutoMove: true},
+			"load": {RequireExisting: true, BackgroundJobs: on, BackgroundJobsAutoMove: true},
+		} {
+			want := enabledIf(on)
+			if on {
+				want["autoMoveToBackground"] = true
+			}
+			settings, _ := SessionMeta(&spawn)[settingsKey].(map[string]any)
+			if got := settings["universalBackgroundTool"]; !reflect.DeepEqual(got, want) {
+				t.Errorf("%s door, BackgroundJobs %v: universalBackgroundTool = %#v, want %#v", door, on, got, want)
+			}
+		}
+	}
+}
+
+// TestSessionJobs_AutoMoveRidesOnlyWithJobsOn pins autoMoveToBackground: stated in both positions while jobs are on,
+// since KAS takes stated over persisted on load, and absent while they are off, where KAS never reads it.
+func TestSessionJobs_AutoMoveRidesOnlyWithJobsOn(t *testing.T) {
+	for _, c := range []struct {
+		jobs, autoMove bool
+		want           map[string]any
+	}{
+		{true, true, map[string]any{"enabled": true, "autoMoveToBackground": true}},
+		{true, false, map[string]any{"enabled": true, "autoMoveToBackground": false}},
+		{false, true, map[string]any{"enabled": false}},
+		{false, false, map[string]any{"enabled": false}},
+	} {
+		for door, spawn := range map[string]SessionSpawn{
+			"new":  {OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000", BackgroundJobs: c.jobs, BackgroundJobsAutoMove: c.autoMove},
+			"load": {RequireExisting: true, BackgroundJobs: c.jobs, BackgroundJobsAutoMove: c.autoMove},
 		} {
 			settings, _ := SessionMeta(&spawn)[settingsKey].(map[string]any)
-			if got, want := settings["universalBackgroundTool"], enabledIf(on); !reflect.DeepEqual(got, want) {
-				t.Errorf("%s door, BackgroundJobs %v: universalBackgroundTool = %#v, want %#v", door, on, got, want)
+			if got := settings["universalBackgroundTool"]; !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%s door, jobs %v, auto-move %v: universalBackgroundTool = %#v, want %#v",
+					door, c.jobs, c.autoMove, got, c.want)
+			}
+		}
+	}
+}
+
+// TestDefaultV2_SendsRoutingOnlyWhenOn pins vibeToDefaultV2Routing on both session doors: {enabled:true} while the
+// setting is on, and absent while it is off, so AWS's ramp decides rather than a stated false.
+func TestDefaultV2_SendsRoutingOnlyWhenOn(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		for door, spawn := range map[string]SessionSpawn{
+			"new":  {OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000", DefaultV2: on},
+			"load": {RequireExisting: true, DefaultV2: on},
+		} {
+			settings, _ := SessionMeta(&spawn)[settingsKey].(map[string]any)
+			got, sent := settings["vibeToDefaultV2Routing"]
+			switch {
+			case on && !reflect.DeepEqual(got, enabledIf(true)):
+				t.Errorf("%s door, on: vibeToDefaultV2Routing = %#v, want {enabled:true}", door, got)
+			case !on && sent:
+				t.Errorf("%s door, off: vibeToDefaultV2Routing = %#v, want absent", door, got)
 			}
 		}
 	}
@@ -759,6 +812,26 @@ func TestInitialize_DeclaresSharedModelPicker(t *testing.T) {
 	for _, tc := range sessionMatrix {
 		if _, present := SessionMeta(&tc.spawn)["sharedModelPicker"]; present {
 			t.Errorf("%s: SessionMeta carries sharedModelPicker; KAS reads it at initialize only", tc.name)
+		}
+	}
+}
+
+// TestTable_CodeReviewRowsFollowTheSetting pins codeReview as one gate on two doors: both always carry the setting's
+// boolean, since KAS lets a connection false win and the reviews list reads the connection value alone.
+func TestTable_CodeReviewRowsFollowTheSetting(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		engine, _ := Capabilities(&EngineSpawn{CodeReview: on})[settingsKey].(map[string]any)
+		if got := engine["codeReview"]; !reflect.DeepEqual(got, enabledIf(on)) {
+			t.Errorf("initialize, CodeReview %v: codeReview = %#v, want %#v", on, got, enabledIf(on))
+		}
+		for door, spawn := range map[string]SessionSpawn{
+			"new":  {OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000", CodeReview: on},
+			"load": {RequireExisting: true, CodeReview: on},
+		} {
+			settings, _ := SessionMeta(&spawn)[settingsKey].(map[string]any)
+			if got := settings["codeReview"]; !reflect.DeepEqual(got, enabledIf(on)) {
+				t.Errorf("%s door, CodeReview %v: codeReview = %#v, want %#v", door, on, got, enabledIf(on))
+			}
 		}
 	}
 }

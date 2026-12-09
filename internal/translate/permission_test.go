@@ -846,3 +846,36 @@ func TestHandlePermissionRequest_MCPServerNamedRemoteKeepsItsIdentity(t *testing
 		t.Errorf("title = %q, want %q", got.Title, "@remote/web_search")
 	}
 }
+
+// TestPermissionCard_CodeReviewAskNamesItsCapability pins that the code_review tool's send approval, an ordinary
+// session/request_permission whose consent names capability code_review (KAS's CodeReviewTool approval), reaches the
+// existing card with its capability and subject, so an always answer saves a code_review rule.
+func TestPermissionCard_CodeReviewAskNamesItsCapability(t *testing.T) {
+	deps, events := newEventCaptureDeps()
+	tr := New(rolesOf(deps))
+	id := int64(9201)
+	tr.HandlePermissionRequest(t.Context(), "c1", nopOrigin{}, &marotte.RPCResponse{
+		ID: &id,
+		Params: mustJSON(t, map[string]any{
+			"sessionId": "sess_x",
+			"toolCall":  map[string]any{"toolCallId": "tc-review", "title": "Send changes for code review"},
+			"options": []map[string]any{
+				{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+				{"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+			},
+			"_meta": map[string]any{"kiro": map[string]any{
+				"consent": map[string]any{"capability": "code_review", "resource": "send/review"},
+			}},
+		}),
+	})
+	got, ok := findPermissionNeeded(t, events)
+	if !ok {
+		t.Fatal("no permission_needed event broadcast for the code review ask")
+	}
+	if got.Consent == nil || got.Consent.Capability != "code_review" || got.Consent.Subject != "send/review" {
+		t.Errorf("consent = %+v, want capability code_review on send/review", got.Consent)
+	}
+	if got.Title != "Send changes for code review" || got.ToolCallID != "tc-review" || len(got.Options) != 2 {
+		t.Errorf("card = title %q, call %q, %d options; want the ask's own", got.Title, got.ToolCallID, len(got.Options))
+	}
+}

@@ -49,7 +49,7 @@ func (h *Handler) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	// Without this gate an upload with dir=/config would land inside the sensitive container;
 	// writeUploads checks each final path too.
-	if h.sensitive.protectedDir(dirLoc.abs) {
+	if h.deny().protectedDir(dirLoc.abs) {
 		slog.Warn("filebrowse: upload blocked on protected dir", "dir", dirLoc.abs)
 		httpreply.Forbidden(w, "upload target is protected")
 		return
@@ -80,7 +80,7 @@ func (h *Handler) handleUpload(w http.ResponseWriter, r *http.Request) {
 			uploadErrorJSON(errNoSpaceLeft, nil))
 		return
 	}
-	uploaded, totalBytes, err := writeUploads(r.Context(), dirLoc, formFiles, h.sensitive)
+	uploaded, totalBytes, err := writeUploads(r.Context(), dirLoc, formFiles, h.deny())
 	h.uploadedChange(r.Context(), dir, uploaded)
 	if err != nil {
 		respondUploadError(w, dirLoc.abs, uploaded, err)

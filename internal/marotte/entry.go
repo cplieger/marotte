@@ -42,6 +42,7 @@ const (
 	EntryKindTurnClose        EntryKind = "turn_close"
 	EntryKindStepGraded       EntryKind = "step_graded"
 	EntryKindJobEnded         EntryKind = "job_ended"
+	EntryKindCodeReviewNotice EntryKind = "code_review_notice"
 )
 
 // Entry is one sealed row of a turn's log. Every field but Payload is the
@@ -592,6 +593,18 @@ type EntryStepGraded struct {
 	EndedByHand bool `json:"ended_by_hand,omitempty"`
 }
 
+// EntryCodeReviewNotice is KAS's notice that a chat's code review moved (finished, needs context, or can no longer be
+// watched), filed once per notice row (CodeReviewNoticeID). Text is KAS's words to the model; the review itself is
+// read through GET /api/code-reviews/{id}.
+type EntryCodeReviewNotice struct {
+	ReviewID string `json:"review_id"`
+	Severity string `json:"severity,omitempty"`
+	Text     string `json:"text"`
+}
+
+// CodeReviewNoticeID is the entry id of the notice KAS filed under messageID.
+func CodeReviewNoticeID(messageID string) string { return "code-review:" + messageID }
+
 // ContextBreakdown is what one model request carried, in characters as KAS measures them (the
 // turn_completion contextBreakdown, kiro-cli 2.28). Categories are ordered by size; Key is KAS's
 // category name, an open vocabulary.
@@ -682,6 +695,10 @@ const FailureKindAPIKeyRefused FailureKind = "api_key_refused"
 // FailureKindPromptBlocked is a prompt a UserPromptSubmit hook of the workspace refused before any model call: the
 // prompt was never run, and the remedy is changing the prompt or the hook and sending again.
 const FailureKindPromptBlocked FailureKind = "prompt_blocked"
+
+// FailureKindGatewayKey is a turn the organization's gateway refused because kiro-cli holds no key for it, or the
+// gateway rejected the one held: the remedy is entering a key in Settings.
+const FailureKindGatewayKey FailureKind = "gateway_key"
 
 // SignIn reports a failure of the Kiro sign-in, whichever its cause.
 func (k FailureKind) SignIn() bool {
@@ -851,6 +868,7 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		TerminalID:  tc.TerminalID,
 		WorkflowID:  tc.WorkflowID,
 		OutputSpans: tc.OutputSpans,
+
 		Diffs:       tc.Diffs,
 		Locations:   tc.Locations,
 		DurationMs:  tc.DurationMs,

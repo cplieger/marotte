@@ -6,6 +6,7 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -52,14 +53,18 @@ func (g pathGuard) verdict(rel string) docVerdict {
 }
 
 type rootGuard struct {
-	// dir is the root as EvalSymlinks resolved it (an operator may symlink `.kiro` in), so its
-	// target is the boundary.
+	// base is the root as EvalSymlinks resolved it (an operator may symlink `.kiro` in); entries
+	// are relative to it.
+	base string
+	// dir is the boundary: base itself, or a skills-only source's skills/ directory.
 	dir string
 	// category names the tree in the log line, so a refusal is attributable
 	// without the operator having to guess which walk produced it.
 	category string
 	// sensitive is the file browser's own deny list.
 	sensitive filebrowse.Sensitive
+	// skipSensitive is set for a home skills source's own skills/ only (newSkillsGuard).
+	skipSensitive bool
 }
 
 // An unresolvable dir yields a guard that refuses everything.
@@ -69,12 +74,32 @@ func newRootGuard(dir, category string, sensitive filebrowse.Sensitive) pathGuar
 		slog.Warn("kiro docs: root not resolvable, skipping", "dir", dir, "error", logsafe.Field(err.Error()))
 		return func(string) docVerdict { return docVerdict{} }
 	}
-	g := &rootGuard{dir: resolved, category: category, sensitive: sensitive}
+	g := &rootGuard{base: resolved, dir: resolved, category: category, sensitive: sensitive}
+	return g.allow
+}
+
+// newSkillsGuard confines a skills-only source to its skills/ directory. A home source whose skills/ is its own skips
+// the sensitive list, which denies the whole container HOME: the confinement keeps its credential files out, and its
+// rows are read-only. A skills/ linked elsewhere is judged by the list, and refused whole when it lies in or holds a
+// protected tree, so not even a directory name is listed.
+func newSkillsGuard(root kiroRoot, sensitive filebrowse.Sensitive) pathGuard {
+	base, bErr := filepath.EvalSymlinks(root.fsPath)
+	bound, err := filepath.EvalSymlinks(filepath.Join(root.fsPath, skillsDir))
+	if err = cmp.Or(bErr, err); err != nil {
+		slog.Warn("kiro docs: root not resolvable, skipping", "dir", root.fsPath, "error", logsafe.Field(err.Error()))
+		return func(string) docVerdict { return docVerdict{} }
+	}
+	own := root.scope == scopeHome && bound == filepath.Join(base, skillsDir)
+	if !own && sensitive.ExposedBy(bound) {
+		slog.Warn("kiro docs: refusing a skills source linked into a protected tree", "category", root.prefix)
+		return func(string) docVerdict { return docVerdict{} }
+	}
+	g := &rootGuard{base: base, dir: bound, category: root.prefix, sensitive: sensitive, skipSensitive: own}
 	return g.allow
 }
 
 func (g *rootGuard) allow(rel string) docVerdict {
-	full := filepath.Join(g.dir, rel)
+	full := filepath.Join(g.base, rel)
 	resolved, err := filepath.EvalSymlinks(full)
 	if err != nil {
 		// Dangling, vanished mid-walk, or a permission wall: unreadable either way.
@@ -85,7 +110,7 @@ func (g *rootGuard) allow(rel string) docVerdict {
 			"category", g.category, "path", logsafe.Field(rel), "root", g.dir)
 		return docVerdict{}
 	}
-	if g.sensitive.Blocks(resolved) {
+	if !g.skipSensitive && g.sensitive.Blocks(resolved) {
 		slog.Warn("kiro docs: refusing a path on the sensitive denylist",
 			"category", g.category, "path", logsafe.Field(rel))
 		return docVerdict{}

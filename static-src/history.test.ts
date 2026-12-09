@@ -133,7 +133,8 @@ vi.mock("./actions/close-impact.js", () => ({
 }));
 vi.mock("./notice-subject.js", () => ({ actionNotice }));
 vi.mock("./chat.js", () => ({ openPreviousSession, openChatTab }));
-// Unmocked it builds through actions/index.js, which this suite stubs to one symbol.
+// Unmocked, these build through actions/index.js, which this suite stubs to one symbol.
+vi.mock("./git-status-store.js", () => ({ currentRepos: () => [] }));
 vi.mock("./actions/chat-search.js", () => ({
   searchChats: { dispatch: searchDispatch, cancel: vi.fn() },
 }));

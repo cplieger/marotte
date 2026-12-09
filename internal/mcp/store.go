@@ -204,8 +204,10 @@ type Store struct {
 	signOutIdentityProvider func(context.Context) error
 	// identityProviderStatus answers the organization sign-in's live status; nil serves a zero one.
 	identityProviderStatus IdentityProviderStatusFunc
-	path                   string
-	kasPath                string
+	// clientSecrets takes a pasted OAuth client secret; nil notes every one as not stored.
+	clientSecrets clientSecretSetter
+	path          string
+	kasPath       string
 	// envProbe answers how kiro-cli's environment holds a ${NAME} reference; nil reads every one resolved.
 	envProbe EnvProbe
 	servers  []*Server
@@ -364,6 +366,19 @@ type IdentityProviderStatusFunc func(ctx context.Context, configured *IdentityPr
 func (s *Store) SetIdentityProviderStatus(fn IdentityProviderStatusFunc) {
 	s.mu.Lock()
 	s.identityProviderStatus = fn
+	s.mu.Unlock()
+}
+
+// clientSecretSetter hands an OAuth client secret to kiro-cli, which keeps it. An error's text is a reason a person
+// can read and never carries the secret.
+type clientSecretSetter interface {
+	SetMCPClientSecret(ctx context.Context, client OAuthClient, secret string) error
+}
+
+// SetClientSecretSetter installs what takes a pasted server's OAuth client secret.
+func (s *Store) SetClientSecretSetter(c clientSecretSetter) {
+	s.mu.Lock()
+	s.clientSecrets = c
 	s.mu.Unlock()
 }
 

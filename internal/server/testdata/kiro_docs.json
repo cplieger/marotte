@@ -42,6 +42,8 @@
         "category": "skill",
         "name": "review",
         "path": "ws/.kiro/skills/review/SKILL.md",
+        "group": ".kiro/skills",
+        "scope": "workspace",
         "description": "Review a change",
         "inclusion": "manual",
         "modified_at": "2026-01-02T03:04:05Z",

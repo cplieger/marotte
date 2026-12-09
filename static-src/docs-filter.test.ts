@@ -11,6 +11,15 @@ vi.mock("./api-client.js", () => ({
   apiGetTypedOrError: vi.fn(),
   // Reached through the agent row's Run control; linked, never called.
   apiGetOrError: vi.fn(),
+  // mcp-state.js builds one at import, for the Skills tab's MCP rows.
+  CancellableSlot: class {
+    start(): AbortSignal {
+      return new AbortController().signal;
+    }
+    abort(): void {
+      // Nothing is in flight to abort.
+    }
+  },
 }));
 // Browser Mode links for real, so a name no case calls must still be present.
 vi.mock("./editor-openers.js", () => ({

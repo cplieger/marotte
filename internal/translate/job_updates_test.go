@@ -58,7 +58,7 @@ func jobNotice(t *testing.T, status string) json.RawMessage {
 	t.Helper()
 	text := "[JOB NOTIFICATION]\n\nA background job you started has ended.\n\n" +
 		`<notification id="notification-job-7" jobId="7" tool="execute_bash" kind="shell" status="` + status +
-		`" ranFor="1m 1s" description="sleep 60 &amp;&amp; echo &quot;done&quot;">` + "\n<result>\nslept\n</result>\n</notification>"
+		`" ranFor="1m 1s" description="sleep 60 &amp;&amp; echo &quot;done&quot;">` + "\n<result>\nslept\n\n</result>\n</notification>"
 	return mustJSON(t, map[string]any{
 		"sessionUpdate": "user_message_chunk",
 		"content":       map[string]any{"type": "text", "text": text},
@@ -181,7 +181,7 @@ func TestJobEnd_FiledOnceFromTheCardOrTheNotice(t *testing.T) {
 			card := func() {
 				tr.HandleToolCallUpdate(t.Context(), "c1", jobEndedCard(t, "failed", "timed_out"), FrameAttribution{})
 			}
-			notice := func() { tr.HandleJobNotice(t.Context(), "c1", jobNotice(t, "timed_out"), FrameAttribution{}) }
+			notice := func() { tr.HandleSystemNotice(t.Context(), "c1", jobNotice(t, "timed_out"), FrameAttribution{}) }
 			if tc.noticeFirst {
 				notice()
 				card()
@@ -197,6 +197,10 @@ func TestJobEnd_FiledOnceFromTheCardOrTheNotice(t *testing.T) {
 			got := decodePayload[marotte.EntryJobEnded](t, &ends[0])
 			if got.End.Status != marotte.BackgroundJobTimedOut || got.ToolCallID != jobCallID {
 				t.Errorf("job_ended = %+v, want timed_out on card %s", got, jobCallID)
+			}
+			// The card's output and the notice's <result> are the same job result, so either order files it.
+			if got.Output != "slept\n" {
+				t.Errorf("output = %q, want the job's result", got.Output)
 			}
 			if tc.noticeFirst && got.Description != `sleep 60 && echo "done"` {
 				t.Errorf("description = %q, want the notice's, unescaped", got.Description)
@@ -254,7 +258,7 @@ func TestJobEnd_FailedWriteLeavesTheEndToTheOtherSource(t *testing.T) {
 			card := func() {
 				tr.HandleToolCallUpdate(t.Context(), "c1", jobEndedCard(t, "failed", "timed_out"), FrameAttribution{})
 			}
-			notice := func() { tr.HandleJobNotice(t.Context(), "c1", jobNotice(t, "timed_out"), FrameAttribution{}) }
+			notice := func() { tr.HandleSystemNotice(t.Context(), "c1", jobNotice(t, "timed_out"), FrameAttribution{}) }
 			first, second := card, notice
 			if tc.noticeFirst {
 				first, second = notice, card
@@ -423,4 +427,69 @@ func TestJobState_KeepsEveryKiroCLIStatus(t *testing.T) {
 			}
 		})
 	}
+}
+
+// codeReviewNoticeRow is KAS's row for a finished review (CodeReviewNotices' notificationRow), as replayed, or live
+// with the same _meta on a user_message_chunk.
+func codeReviewNoticeRow() map[string]any {
+	return map[string]any{
+		"source": "steer", "messageId": "notify-code-review-rev-0123456789abcdef01234567-1-completed",
+		"timestamp": "2026-09-15T13:00:00.000Z",
+		"notification": map[string]any{
+			"kind": "system-notification", "status": "success",
+			"notifyId": "notify-code-review-rev-0123456789abcdef01234567-1-completed", "reviewId": "rev-0123456789abcdef01234567",
+		},
+	}
+}
+
+// A row naming itself only by notification.notifyId, with no outer messageId, is the same notice.
+func TestCodeReviewNotice_IsNotASteer(t *testing.T) {
+	notifyIDOnly := codeReviewNoticeRow()
+	delete(notifyIDOnly, "messageId")
+	for rowName, row := range map[string]map[string]any{"with messageId": codeReviewNoticeRow(), "notifyId only": notifyIDOnly} {
+		t.Run(rowName, func(t *testing.T) { testCodeReviewNotice(t, row) })
+	}
+}
+
+func testCodeReviewNotice(t *testing.T, row map[string]any) {
+	t.Helper()
+	const text = "Code review rev-0123456789abcdef01234567 finished with 2 findings."
+	want := marotte.EntryCodeReviewNotice{ReviewID: "rev-0123456789abcdef01234567", Severity: "success", Text: text}
+	wantID := marotte.CodeReviewNoticeID("notify-code-review-rev-0123456789abcdef01234567-1-completed")
+
+	t.Run("live", func(t *testing.T) {
+		deps, _ := newEventCaptureDeps()
+		tr := New(rolesOf(deps))
+		tr.HandleSystemNotice(t.Context(), "c1", mustJSON(t, map[string]any{
+			"sessionUpdate": "user_message_chunk",
+			"content":       map[string]any{"type": "text", "text": text},
+			"_meta":         map[string]any{"kiro": row},
+		}), FrameAttribution{})
+		got := deps.between["c1"]
+		if len(got) != 1 || got[0].Kind != marotte.EntryKindCodeReviewNotice || got[0].ID != wantID {
+			t.Fatalf("between-turns entries = %+v, want exactly one code_review_notice %s and no steer", got, wantID)
+		}
+		if p := decodePayload[marotte.EntryCodeReviewNotice](t, &got[0]); p != want {
+			t.Errorf("payload = %+v, want %+v", p, want)
+		}
+	})
+
+	t.Run("replay", func(t *testing.T) {
+		k, raw := replayFrame(t, UserChunkKind, text, "", row)
+		turns := chatProject([][2]any{turnStartFrame(t), pair(k, raw), turnEndFrame(t, "end_turn")})
+		for _, e := range turns[0].Entries {
+			if e.Kind == marotte.EntryKindSteer {
+				t.Errorf("replay filed a steer %+v for a review notice", e)
+			}
+		}
+		e := entryOfKind(t, turns[0], marotte.EntryKindCodeReviewNotice)
+		if e.ID != wantID {
+			t.Errorf("entry id = %q, want %q", e.ID, wantID)
+		}
+		var p marotte.EntryCodeReviewNotice
+		payloadOf(t, e, &p)
+		if p != want {
+			t.Errorf("payload = %+v, want %+v", p, want)
+		}
+	})
 }

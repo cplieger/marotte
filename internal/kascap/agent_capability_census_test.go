@@ -27,6 +27,7 @@ var (
 		`\("sendMessage","deliveryLimit",\{min:(` + jsIdent + `),max:(` + jsIdent + `)\}\)\}`)
 	creatorEffortRowRe  = regexp.MustCompile(`workflowsCreatorEffort:` + jsIdent + `\("workflowsCreatorEffort",(` + jsIdent + `),`)
 	creatorEffortWireRe = regexp.MustCompile(`=` + jsIdent + `\("workflows","creatorEffort"\)`)
+	codeReviewLaunchRe  = regexp.MustCompile(`="codeReviewLaunch",(` + jsIdent + `)=\[[^\]]*\],` + jsIdent + `="([a-z-]+)"`)
 	infraSafetyRowRe    = regexp.MustCompile(`infraSafety:` + jsIdent + `\("infraSafety",(` + jsIdent + `),`)
 	knowledgeWireRe     = regexp.MustCompile(`\{key:` + jsIdent + `\.knowledge([A-Za-z]+),wire:` + jsIdent + `\("knowledge","([A-Za-z]+)"\)\}`)
 	knowledgeChunkWire  = regexp.MustCompile(`\{keys:\["knowledge"\],read:` + jsIdent + `\(` + jsIdent + `=>\{let ` + jsIdent + `=` + jsIdent +
@@ -57,8 +58,15 @@ var (
 		`)\)\|\|` + jsIdent + `\(` + jsIdent + `\)\?"explicit":"legacy"`)
 	sessionlessMemoryGateRe = regexp.MustCompile(`\?` + jsIdent + `\.memoryEnabled:this\.resolveMemoryEnabled\("legacy"\)\)\)throw new ` +
 		jsIdent + `\("Memory is not enabled\."\)`)
-	lspServerRowRe  = regexp.MustCompile(`([a-z]+):\{name:"([a-z-]+)",command:"[a-z-]+",args:`)
-	languageLabelRe = regexp.MustCompile(`(?m)^  \["([a-z-]+)", "[^"]+"\],$`)
+	memorySyncWantedRe = regexp.MustCompile(`wanted:` + jsIdent + `\(\(\)=>(` + jsIdent + `)\(\{userOptIn:` + jsIdent +
+		`\.optsOut\(\)\?!1:void 0\}\)&&` + jsIdent + `\.value\(` + jsIdent + `\.memoryMode\)!=="disabled","wanted"\)`)
+	memoryEnableRowRe = regexp.MustCompile(`memoryEnable:` + jsIdent + `\("memoryEnable","off",\{hidden:!0\}\)`)
+	autoMoveReaderRe  = regexp.MustCompile(`function (` + jsIdent + `)\(` + jsIdent + `\)\{let (` + jsIdent + `)=` + jsIdent +
+		`\.data\.universalBackgroundTool;return (` + jsIdent + `)\?\.enabled===!0\?(` + jsIdent +
+		`)\.autoMoveToBackground:void 0\}`)
+	autoMoveDefaultRe = regexp.MustCompile(`autoMoveToBackground:` + jsIdent + `\.autoMoveToBackgroundSetting!==!1\}`)
+	lspServerRowRe    = regexp.MustCompile(`([a-z]+):\{name:"([a-z-]+)",command:"[a-z-]+",args:`)
+	languageLabelRe   = regexp.MustCompile(`(?m)^  \["([a-z-]+)", "[^"]+"\],$`)
 )
 
 // TestSessionToolSwitchesMatchTheBundle pins sessionTools' three members: KAS's SessionToolSwitch rows named
@@ -166,6 +174,54 @@ func TestCreatorEffortVocabularyMatchesTheBundle(t *testing.T) {
 			t.Error(`the bundle has no one wire reader <f>("workflows","creatorEffort"); creatorEffort would ride a member KAS does not read`)
 		}
 	})
+}
+
+// TestCensus_CodeReviewLaunchVocabularyMatchesTheBundle pins the codeReviewLaunch option's values and its default
+// against the bundle's own list: KAS ignores a set_config_option value outside it, so the session would keep its own.
+func TestCensus_CodeReviewLaunchVocabularyMatchesTheBundle(t *testing.T) {
+	forEachBundle(t, func(t *testing.T, b bundle) {
+		ms := findAround(codeReviewLaunchRe, `="codeReviewLaunch",`, b.src)
+		if len(ms) != 1 {
+			t.Fatalf(`found %d codeReviewLaunch option declarations <id>="codeReviewLaunch",<values>=[...],<default>="..." in the bundle, want 1`, len(ms))
+		}
+		values, err := stringArrayBinding(b.src, b.src[ms[0][2]:ms[0][3]])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := settings.CodeReviewLaunches(); !slices.Equal(got, values) {
+			t.Errorf("code_review_launch accepts %v, kiro-cli's codeReviewLaunch offers %v", got, values)
+		}
+		if def := b.src[ms[0][4]:ms[0][5]]; def != settings.DefaultCodeReviewLaunch {
+			t.Errorf("kiro-cli's codeReviewLaunch default is %q, settings.DefaultCodeReviewLaunch %q", def, settings.DefaultCodeReviewLaunch)
+		}
+	})
+}
+
+// TestBackgroundJobsAutoMoveMatchesTheBundle pins autoMoveToBackground: KAS reads it from universalBackgroundTool only
+// with enabled true, records it with that key, and an unstated value moves commands, as the default-on setting does.
+func TestBackgroundJobsAutoMoveMatchesTheBundle(t *testing.T) {
+	forEachBundle(t, func(t *testing.T, b bundle) {
+		readers := 0
+		for _, m := range findAround(autoMoveReaderRe, `.data.universalBackgroundTool;`, b.src) {
+			if v := b.src[m[4]:m[5]]; b.src[m[6]:m[7]] == v && b.src[m[8]:m[9]] == v &&
+				strings.Contains(b.src[m[1]:min(len(b.src), m[1]+80)], "("+b.src[m[2]:m[3]]+`,"statedAutoMoveToBackground")`) {
+				readers++
+			}
+		}
+		if readers != 1 {
+			t.Errorf("found %d enabled-gated universalBackgroundTool.autoMoveToBackground readers, want 1; "+
+				"background_jobs_auto_move would send a member KAS does not read", readers)
+		}
+		if !strings.Contains(b.src, `["universalBackgroundTool",["universalBackgroundTool","autoMoveToBackground"]]`) {
+			t.Error("KAS no longer records autoMoveToBackground with universalBackgroundTool; re-read why the member is always stated")
+		}
+		if n := len(findAround(autoMoveDefaultRe, `.autoMoveToBackgroundSetting!==!1}`, b.src)); n != 1 {
+			t.Errorf("found %d `autoMoveToBackground:<s>.autoMoveToBackgroundSetting!==!1}` job shells, want 1 (kiro-cli's default on)", n)
+		}
+	})
+	if !settings.EffectiveDefaults().BackgroundJobsAutoMove {
+		t.Error("background_jobs_auto_move defaults off; kiro-cli's default is on")
+	}
 }
 
 // TestInfraSafetyEnforceMatchesTheBundle pins the CloudFormation check's enforce value: the infraSafety registry
@@ -291,7 +347,9 @@ func TestKnowledgeTuningMatchesTheBundle(t *testing.T) {
 // sends no settings.memory, so captureMemoryConfig marks it legacy and chooseSessionMemory reaches the opt-out, where
 // false would replace the device Memory choice with disabled, before the device read. True grants nothing:
 // resolveMemoryEnabled reads the key for a legacy source only as false, and its gate enables memory for anything else.
-// The sessionless _kiro/memory gate the Memories tab passes resolves as legacy, so false would refuse that tab.
+// The sessionless _kiro/memory gate the Memories tab passes resolves as legacy, so false would refuse that tab, and
+// cloud sync is wanted only through the same gate, so false would force sync off. The gate is the opt-out alone: a
+// bundle that adds an eligibility term fails the gate match, the cue to give marotte a refusal arm again.
 func TestUserMemoryOptInIsALegacyVeto(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		gates := map[string]bool{}
@@ -342,6 +400,15 @@ func TestUserMemoryOptInIsALegacyVeto(t *testing.T) {
 			t.Error(`requireMemoryEnabled no longer resolves a sessionless _kiro/memory call as "legacy"; re-read whether ` +
 				"sending userMemoryOptIn false would still refuse the Memories tab")
 		}
+
+		synced := false
+		for _, m := range findAround(memorySyncWantedRe, `!=="disabled","wanted")`, b.src) {
+			synced = synced || gates[b.src[m[2]:m[3]]]
+		}
+		if !synced {
+			t.Error("memorySyncDecision no longer wants sync exactly when the opt-out gate passes and the device memoryMode " +
+				"is not disabled; re-read what Memories' Cloud sync line shows")
+		}
 	})
 }
 
@@ -355,6 +422,24 @@ func optsOutOfMemory(src, fn string) bool {
 		}
 	}
 	return false
+}
+
+// TestMemoryEnableHasNoReader pins why the table has no memoryEnable row: kiro-cli keeps it as a hidden registry row
+// and a declared settings-wire key, and nothing reads it, so sending it changes nothing.
+func TestMemoryEnableHasNoReader(t *testing.T) {
+	forEachBundle(t, func(t *testing.T, b bundle) {
+		if n := len(findAround(memoryEnableRowRe, `("memoryEnable","off",`, b.src)); n != 1 {
+			t.Fatalf("found %d memoryEnable registry rows, want 1; re-read what the key now does", n)
+		}
+		if !strings.Contains(b.src, `,"memoryEnable",`) {
+			t.Error("memoryEnable left the declared settings-wire key list; re-read where KAS takes it")
+		}
+		// The row's key and name and the declared list are its only three sites.
+		if n := len(memberSites(b.src, "", "memoryEnable")); n != 3 {
+			t.Errorf("memoryEnable occurs %d times, want 3 (registry key, registry name, declared list); a reader may "+
+				"gate memory on it again", n)
+		}
+	})
 }
 
 // TestTangentModeAndCheckpointHaveNoReader pins why the table has no row for tangentMode and checkpoint, the TUI's

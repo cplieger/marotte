@@ -46,13 +46,15 @@ type governanceLocks interface {
 }
 
 // kiroDefaultsReader answers what kiro-cli resolves each unset three-state setting to, keyed by
-// the marotte setting key, its hooks.showStatus, its saved effort level per model, its fallback per model and its
-// device Memory choice (nil until the engine reported a view). *agent.Settings satisfies it.
+// the marotte setting key, its hooks.showStatus, its saved effort level per model, its fallback per model, the
+// account's model picker lists (nil while KAS does not hold them) and its device Memory choice (nil until the engine
+// reported a view). *agent.Settings satisfies it.
 type kiroDefaultsReader interface {
 	KiroDefaults() map[string]marotte.KiroDefault
 	HookStatusShown() bool
 	EffortDefaults() map[string]string
 	ModelFallbacks() []marotte.ModelFallback
+	ModelPicker() *marotte.ModelPicker
 	DeviceMemory() *marotte.DeviceMemory
 }
 

@@ -166,6 +166,35 @@ func FuzzText(f *testing.F) {
 	})
 }
 
+// A refusal whose `error.data` matches no known shape reaches the reader as raw JSON, where a secret holding a quote, a
+// backslash or a control character is escaped; neither spelling survives.
+func TestTextWithout_RedactsTheEscapedSecretInRawData(t *testing.T) {
+	t.Parallel()
+	secret := "pa\"ss\\wo\trd"
+	err := rpcErr("Internal error", `{"input":{"clientSecret":"pa\"ss\\wo\trd"},"reason":"refused"}`)
+	got := TextWithout(err, secret)
+	if strings.Contains(got, `pa\"ss\\wo\trd`) || strings.Contains(got, secret) {
+		t.Errorf("TextWithout = %q, still carries the secret", got)
+	}
+	if !strings.Contains(got, "refused") {
+		t.Errorf("TextWithout = %q, want the raw data's other fields kept", got)
+	}
+}
+
+// An encoder other than Go's may leave U+2028 literal while escaping the quote beside it.
+func TestTextWithout_RedactsAnEscapedSecretWithALiteralLineSeparator(t *testing.T) {
+	t.Parallel()
+	secret := "pa\"ss\u2028word"
+	err := rpcErr("Internal error", "{\"input\":{\"clientSecret\":\"pa\\\"ss\u2028word\"},\"reason\":\"refused\"}")
+	got := TextWithout(err, secret)
+	if strings.Contains(got, "word") {
+		t.Errorf("TextWithout = %q, still carries the secret", got)
+	}
+	if !strings.Contains(got, "refused") {
+		t.Errorf("TextWithout = %q, want the raw data's other fields kept", got)
+	}
+}
+
 func TestMappedOf(t *testing.T) {
 	t.Parallel()
 	env := `{"errorType":"ProxyAuthenticationRequiredError","retryErrorType":"TRANSIENT","requestId":"req-407"}`

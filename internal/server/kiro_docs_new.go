@@ -156,7 +156,7 @@ func (s *Server) createKiroDoc(doc *newDoc) (string, error) {
 		return "", err
 	}
 	// The root handle confines every write below kiroDir, so checking kiroDir covers them all.
-	if s.sensitive.ExposedBy(kiroDir) {
+	if s.sensitive.Now().ExposedBy(kiroDir) {
 		return "", errDocProtected
 	}
 	var tx createTx

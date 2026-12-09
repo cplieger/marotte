@@ -293,6 +293,24 @@ func (s *Store) ConfiguredNames(_ context.Context) map[string]struct{} {
 	return s.namesWhere(func(*Server) bool { return true })
 }
 
+// OAuthClient is a remote server's url and pre-registered OAuth client ID as stored, the key kiro-cli files the
+// client's secret under; both are empty for a local server.
+type OAuthClient struct {
+	URL      string
+	ClientID string
+}
+
+// OAuthClient returns the stored server name's OAuth client; found is false for a name the store does not hold.
+func (s *Store) OAuthClient(name string) (client OAuthClient, found bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sv := s.findByNameLocked(name)
+	if sv == nil {
+		return OAuthClient{}, false
+	}
+	return OAuthClient{URL: sv.URL, ClientID: sv.OAuthClientID}, true
+}
+
 // namesWhere collects the names of the stored servers matching keep. One helper
 // for the two name sets so they cannot drift in how they read the store.
 func (s *Store) namesWhere(keep func(*Server) bool) map[string]struct{} {

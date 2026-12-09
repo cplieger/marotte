@@ -63,6 +63,36 @@ func TestWireTurnEnd_ALatchedContextOverflowKeepsItsRemedy(t *testing.T) {
 	}
 }
 
+// A turn the organization gateway refused for its key carries the gateway_key remedy; a switched account does not.
+func TestEngineAccount_GatewayKeyMissingIsGatewayKeyKind(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		class string
+		want  marotte.FailureKind
+	}{
+		{"GatewayKeyMissingError", marotte.FailureKindGatewayKey},
+		{"GatewayKeyRejectedError", marotte.FailureKindGatewayKey},
+		{"GatewayKeySwitchedError", ""},
+	} {
+		t.Run(tc.class, func(t *testing.T) {
+			t.Parallel()
+			h, cs, _ := newTestHub()
+			_, log := streamingPromptTurn(t, h, "c1", "")
+			log.SetEngineError(marotte.EngineError{Message: "Enter your gateway key to continue.", ErrorType: tc.class, RetryErrorType: "CLIENT_ERROR"})
+
+			h.coord.WireTurnEnd(t.Context(), "c1", marotte.StopReasonError)
+
+			closes := closesOf(t, logOf(t, cs, "c1"))
+			if len(closes) != 1 {
+				t.Fatalf("turn_close entries = %d, want exactly one", len(closes))
+			}
+			if closes[0].FailureKind != tc.want || closes[0].FailureReason != "Enter your gateway key to continue." {
+				t.Errorf("turn_close = {%q %q}, want {%q, kiro-cli's sentence}", closes[0].FailureKind, closes[0].FailureReason, tc.want)
+			}
+		})
+	}
+}
+
 // The model service's byte-cap refusal, which KAS types GenericValidationError, gets the same Compact remedy
 // with its own sentence and the request id KAS wrote into the message.
 func TestCloseTurn_RequestSizeCapIsAContextLimit(t *testing.T) {

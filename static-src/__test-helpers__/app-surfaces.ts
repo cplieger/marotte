@@ -1124,15 +1124,15 @@ function plantFindBar(): void {
   q("#messages-wrap-outer").appendChild(shell.region);
 }
 
-/** A page's find popup over the git page, through the production opener. */
-function plantPageFind(): void {
+/** A page's find popup over a page and its header's tabs, through the production opener. */
+function plantPageFind(view: string, id: string): void {
   const find = createSearchPopup<null>({
-    id: "tt-filter",
+    id,
     kind: "filter",
-    label: "Filter pull requests",
-    placeholder: "Filter pull requests…",
+    label: "Filter",
+    placeholder: "Filter…",
     note: true,
-    host: () => document.getElementById("git-view"),
+    host: () => document.getElementById(view),
     query: () => null,
     render: () => undefined,
   });
@@ -2148,10 +2148,21 @@ export const SURFACES: readonly Surface[] = [
     sizes: TWO,
     setup: () => {
       show("git-view");
-      plantPageFind();
+      plantPageFind("git-view", "tt-filter");
     },
-    controls: ["#tt-filter .page-find-btn, #tt-filter button"],
+    controls: ["#tt-filter .page-find-btn, #tt-filter button", "#git-tab-bar .seg"],
     rows: ["#tt-filter-input"],
+  },
+  {
+    name: "the Docs page's find popup",
+    sizes: TWO,
+    setup: () => {
+      show("docs-view");
+      plantDocs();
+      plantPageFind("docs-view", "tt-docs-filter");
+    },
+    controls: ["#tt-docs-filter .page-find-btn, #tt-docs-filter button", "#docs-tab-bar .seg"],
+    rows: ["#tt-docs-filter-input"],
   },
   {
     name: "Settings, Integrations' forge accounts",

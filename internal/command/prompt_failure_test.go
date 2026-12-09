@@ -628,6 +628,16 @@ func TestHookBlockedPromptIsItsOwnNonRetryableFailure(t *testing.T) {
 	}
 }
 
+// A prompt the organization gateway refused for its key carries the gateway_key remedy.
+func TestGatewayKeyRefusalIsTheGatewayKeyKind(t *testing.T) {
+	err := rpcErr(t, kasServerError, "Enter your gateway key to continue.",
+		rpcerr.Mapped{ErrorType: "GatewayKeyMissingError", RetryErrorType: "CLIENT_ERROR"})
+
+	if _, reason, kind := promptFailureAccount(t.Context(), err, false); kind != marotte.FailureKindGatewayKey || reason != "Enter your gateway key to continue." {
+		t.Errorf("promptFailureAccount reason, kind = %q, %q; want kiro-cli's sentence, %q", reason, kind, marotte.FailureKindGatewayKey)
+	}
+}
+
 // TestPromptFailureReason_SanitizesUpstreamText: a mapped error's reason is composed from upstream
 // text, so it is sanitized.
 func TestPromptFailureReason_SanitizesUpstreamText(t *testing.T) {

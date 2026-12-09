@@ -65,15 +65,7 @@ const keyOAuthScopes = "oauthScopes"
 // The nested object needs its own classification pass: encoding/json drops a
 // key with no matching field, so without one a misspelt `clientIdd` would be
 // accepted and discarded silently.
-var pasteOAuthKeys = []string{"clientId", "clientMetadataUrl", "mode", keyOAuthScopes, "redirectUri", "scopes"}
-
-// pasteOAuthSecretKey is refused by name, before the typo pass: marotte has no path into KAS's
-// client-secret store, so the secret would be dropped and the server fail at its token endpoint
-// with invalid_client rather than at the paste. The refusal never quotes the value.
-const pasteOAuthSecretKey = "clientSecret"
-
-const confidentialClientRefusal = "marotte has no way to enter an OAuth client secret yet, " +
-	"so give a client ID registered as a public client, with no secret"
+var pasteOAuthKeys = []string{"clientId", "clientMetadataUrl", "clientSecret", "mode", keyOAuthScopes, "redirectUri", "scopes"}
 
 // The wrapper and the organization provider are consumed; a single-server object is detected by both
 // being absent.
@@ -93,6 +85,9 @@ type importRequest struct {
 	// identityProvider is the block's organization provider, nil when it names none.
 	identityProvider *IdentityProvider
 	servers          []*Server
+	// clientSecrets is each pasted oauth.clientSecret by the server it came with, handed to kiro-cli once the
+	// records land and never stored on one.
+	clientSecrets map[*Server]string
 	// positions is each server's one-based place in the paste, parallel to servers, which are in name order.
 	positions []int
 	notes     []importNote
@@ -170,6 +165,7 @@ func keyOrder(raw json.RawMessage) map[string]int {
 type pasteOAuth struct {
 	ClientID          string   `json:"clientId"`
 	ClientMetadataURL string   `json:"clientMetadataUrl"`
+	ClientSecret      string   `json:"clientSecret"`
 	RedirectURI       string   `json:"redirectUri"`
 	Mode              string   `json:"mode"`
 	OAuthScopes       []string `json:"oauthScopes"`
@@ -400,9 +396,25 @@ func fillRemote(sv *Server, spec *pasteServer, where string, oauthScope noteScop
 		sv.OAuthRedirectURI = strings.TrimSpace(spec.OAuth.RedirectURI)
 		sv.OAuthMode = oauthMode(spec.OAuth.Mode)
 		scopes = nestedScopes(spec, oauthScope, req)
+		noteOrKeepClientSecret(sv, spec.OAuth.ClientSecret, oauthScope, req)
 	}
 	sv.OAuthScopes = trimmedScopes(scopes)
 	return nil
+}
+
+// noteOrKeepClientSecret keeps a pasted secret for the hand-off, or notes why it cannot go: kiro-cli files a secret
+// under the server's url and client ID.
+func noteOrKeepClientSecret(sv *Server, secret string, oauthScope noteScope, req *importRequest) {
+	switch {
+	case strings.TrimSpace(secret) == "":
+	case sv.OAuthClientID == "":
+		req.note(oauthScope, "clientSecret", `Not stored: a client secret needs the "clientId" it belongs to.`)
+	default:
+		if req.clientSecrets == nil {
+			req.clientSecrets = map[*Server]string{}
+		}
+		req.clientSecrets[sv] = secret
+	}
 }
 
 // nestedScopes is KAS's scope precedence: the server's `oauthScopes`, else `oauth.oauthScopes`,
@@ -525,9 +537,6 @@ func classifyOAuthKeys(where string, oauthScope noteScope, raw json.RawMessage, 
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return fmt.Errorf(`%s"oauth" must be a JSON object`, where)
-	}
-	if _, ok := obj[pasteOAuthSecretKey]; ok {
-		return fmt.Errorf("%soauth: %q is not supported. %s", where, pasteOAuthSecretKey, confidentialClientRefusal)
 	}
 	return classifyKeys(where+"oauth: ", oauthScope, obj, pasteOAuthKeys, nil, req)
 }

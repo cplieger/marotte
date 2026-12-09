@@ -49,7 +49,7 @@ func (h *Handler) handleDownloadZip(w http.ResponseWriter, r *http.Request) {
 	defer zw.Close()
 
 	flusher, _ := w.(http.Flusher)
-	z := &zipStream{zw: zw, flusher: flusher, ctx: r.Context(), sensitive: h.sensitive}
+	z := &zipStream{zw: zw, flusher: flusher, ctx: r.Context(), sensitive: h.deny()}
 	for _, p := range paths {
 		if !z.add(p, filepath.Base(p.abs)) {
 			break

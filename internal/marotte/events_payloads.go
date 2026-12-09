@@ -535,6 +535,8 @@ type GovernanceStatePayload struct {
 	Locks map[string]GovernanceLock `json:"locks,omitempty"`
 	// MCPRegistry is present only while the organization restricts MCP to its registry.
 	MCPRegistry *GovernanceMCPRegistry `json:"mcp_registry,omitempty"`
+	// Gateway is present only while the organization routes AI requests through its own gateway.
+	Gateway *GovernanceGateway `json:"gateway,omitempty"`
 	// DisabledReason is KAS's token for why governance turned a feature off
 	// (admin_disabled, api_failure, no_endpoint), worded by the client; empty on a
 	// normal account.
@@ -591,6 +593,26 @@ type GovernanceMCPRegistry struct {
 	// Unresolved names registry entries the catalog does not carry.
 	Unresolved []string `json:"unresolved"`
 }
+
+// GovernanceGateway is the organization's AI gateway and whether kiro-cli holds a key for it. The key itself never
+// leaves kiro-cli.
+type GovernanceGateway struct {
+	// State is GatewayStateGrace (a key is optional until EnforcedDate) or GatewayStateEnforced.
+	State string `json:"state"`
+	URL   string `json:"url"`
+	// EnforcedDate is when a grace gateway becomes enforced, as kiro-cli sends it; empty when not announced.
+	EnforcedDate string `json:"enforced_date,omitempty"`
+	// KeyUpdatedBy is "user" or "admin"; empty with KeyStored false.
+	KeyUpdatedBy string `json:"key_updated_by,omitempty"`
+	KeyUpdatedAt string `json:"key_updated_at,omitempty"`
+	KeyStored    bool   `json:"key_stored"`
+}
+
+// Gateway states KAS sends besides "disabled", which decodes to no gateway.
+const (
+	GatewayStateGrace    = "grace"
+	GatewayStateEnforced = "enforced"
+)
 
 // GovernanceRegistryServer is one server in the organization's MCP catalog.
 type GovernanceRegistryServer struct {
@@ -791,6 +813,14 @@ type PowersChangedPayload struct{}
 // MemoriesChangedPayload is the payload for type="memories_changed", workspace-global and empty: the memory store
 // changed (KAS's _kiro/memory/changed, or a marotte write answered), so the Memories list refetches.
 type MemoriesChangedPayload struct{}
+
+// CodeReviewChangedPayload is the payload for type="code_review_changed": KAS's _kiro/codeReview/changed, its session
+// mapped to the chat holding it (empty when no chat does).
+type CodeReviewChangedPayload struct {
+	ChatID   ChatID `json:"chat_id"`
+	ReviewID string `json:"review_id"`
+	Status   string `json:"status"`
+}
 
 // MemorySyncChangedPayload is the payload for type="memory_sync_changed", workspace-global and empty: KAS's memory
 // sync state or the cloudMemory choice moved, so the Memories tab's Cloud sync section refetches.

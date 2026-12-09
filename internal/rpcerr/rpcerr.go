@@ -74,6 +74,39 @@ func Details(err error) string {
 // specific text it carries (`error.data`, else `error.message`), sanitized single-line
 // and capped on a rune boundary at maxTextBytes.
 func Text(err error) string {
+	return sanitize(rawText(err), maxTextBytes)
+}
+
+// TextWithout is Text with every occurrence of each secret the request carried redacted, raw and JSON-escaped (the
+// form Details' raw `error.data` fallback carries), for a method whose refusal could echo its input.
+func TextWithout(err error, secrets ...string) string {
+	needles := slices.Clone(secrets)
+	for _, s := range secrets {
+		if esc := jsonEscaped(s); esc != s {
+			needles = append(needles, esc)
+			// Go always escapes U+2028 and U+2029; another encoder may leave them literal.
+			if lit := lineSepLiteral.Replace(esc); lit != esc {
+				needles = append(needles, lit)
+			}
+		}
+	}
+	text, _ := textsafe.RedactSingleLineCapped(rawText(err), maxTextBytes, "...", needles...)
+	return text
+}
+
+var lineSepLiteral = strings.NewReplacer(`\u2028`, "\u2028", `\u2029`, "\u2029")
+
+// jsonEscaped is s as it appears between the quotes of a JSON string.
+func jsonEscaped(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // a string always encodes; invalid UTF-8 becomes U+FFFD
+	quoted := strings.TrimSuffix(b.String(), "\n")
+	return quoted[1 : len(quoted)-1]
+}
+
+func rawText(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -86,7 +119,7 @@ func Text(err error) string {
 			}
 		}
 	}
-	return sanitize(text, maxTextBytes)
+	return text
 }
 
 // Mapped is KAS's typed-error envelope, `error.data` = {errorType,
@@ -130,6 +163,18 @@ const (
 // UserPromptBlockedError is KAS's refusal of a prompt a UserPromptSubmit hook blocked, before any model call;
 // the hook's own output arrives on its hook_update frames, not in this error.
 const UserPromptBlockedError = "UserPromptBlockedError"
+
+// The organization gateway's turn classes whose remedy is entering a key; its other classes' sentences are their
+// own remedy.
+const (
+	gatewayKeyMissingError  = "GatewayKeyMissingError"
+	gatewayKeyRejectedError = "GatewayKeyRejectedError"
+)
+
+// GatewayKeyClass reports whether name is a turn refused for a missing or rejected organization gateway key.
+func GatewayKeyClass(name string) bool {
+	return name == gatewayKeyMissingError || name == gatewayKeyRejectedError
+}
 
 // knownClasses are KAS error class names worth showing a reader: the classes
 // marotte keys a remedy on, every model-call class (kascap's
@@ -180,6 +225,11 @@ var knownClasses = map[string]struct{}{
 	"UsageLimitReachedError":            {},
 	"SessionHeldElsewhereError":         {},
 	UserPromptBlockedError:              {},
+	gatewayKeyMissingError:              {},
+	gatewayKeyRejectedError:             {},
+	"GatewayKeySwitchedError":           {},
+	"GatewayConfigurationError":         {},
+	"GatewayKeyFileUnreadableError":     {},
 	gatewayError:                        {},
 	"GatewayAttestationError":           {},
 	"GatewayNoReplyError":               {},

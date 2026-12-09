@@ -115,7 +115,7 @@ func (in *inbound) kiroSearch(ctx context.Context, msg *marotte.RPCResponse) any
 		})
 	}
 	shown, roots := in.searchRoots(ctx, sessionIDOfParams(msg.Params))
-	s := kirosearch.Searcher{Bin: bin, Shown: shown}
+	s := kirosearch.Searcher{Bin: bin, Shown: shown, Hides: in.lifetime.sensitive.Now().BlocksPath}
 	if msg.Method == methodKiroTextSearch {
 		var p kiroTextSearchParams
 		if err := parseRequest(msg, &p); err != nil {

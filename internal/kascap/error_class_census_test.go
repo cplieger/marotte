@@ -13,7 +13,7 @@ import (
 const modelCallBase = `static{a(this,"KiroQError")}`
 
 // bundleModelCallClasses returns the names of the classes under modelCallBase, at any depth, that name
-// themselves and write their own reader sentence.
+// themselves and write or inherit a reader sentence.
 func bundleModelCallClasses(t *testing.T, src string) []string {
 	t.Helper()
 	classes := jsClasses(src)
@@ -26,18 +26,25 @@ func bundleModelCallClasses(t *testing.T, src string) []string {
 	if len(under) != 1 {
 		t.Fatalf("found %d classes declaring %s, want exactly 1; re-anchor on KAS's model-call error base", len(under), modelCallBase)
 	}
+	readable := make(map[string]bool)
+	for _, c := range classes {
+		readable[c.id] = strings.Contains(c.head, "userFacingSessionErrorMessage") || strings.Contains(c.head, "userMessage")
+	}
+	// A subclass inherits its base's reader sentence (KAS's Gateway* classes under GatewayStateError).
 	for grew := true; grew; {
 		grew = false
 		for _, c := range classes {
 			if !under[c.id] && under[c.base] {
 				under[c.id], grew = true, true
 			}
+			if !readable[c.id] && readable[c.base] {
+				readable[c.id], grew = true, true
+			}
 		}
 	}
 	seen := make(map[string]bool)
 	for _, c := range classes {
-		readable := strings.Contains(c.head, "userFacingSessionErrorMessage") || strings.Contains(c.head, "userMessage")
-		if under[c.id] && c.name != "" && readable {
+		if under[c.id] && c.name != "" && readable[c.id] {
 			seen[c.name] = true
 		}
 	}
@@ -51,9 +58,10 @@ func TestModelCallClassExtractor(t *testing.T) {
 		`Ul=class extends oo{name="UsageLimitReachedError";userMessage;constructor(e){super(e)}},` +
 		`Dp=class extends epe{name="DeepNetworkError";get userFacingSessionErrorMessage(){return"y"}},` +
 		`Qn=class extends oo{name="SilentError"},Qi=class extends epe{get userFacingSessionErrorMessage(){return"z"}},` +
-		`Sx=class extends Wi{name="StringNotFoundError";get userFacingSessionErrorMessage(){return"tool"}}`
+		`Sx=class extends Wi{name="StringNotFoundError";get userFacingSessionErrorMessage(){return"tool"}},` +
+		`Yx=class extends oo{get userFacingSessionErrorMessage(){return this.message}},Gk=class extends Yx{name="InheritedSentenceError"}`
 	got := bundleModelCallClasses(t, src)
-	want := []string{"DeepNetworkError", "NetworkUnreachableError", "UsageLimitReachedError"}
+	want := []string{"DeepNetworkError", "InheritedSentenceError", "NetworkUnreachableError", "UsageLimitReachedError"}
 	if !slices.Equal(got, want) {
 		t.Errorf("bundleModelCallClasses = %v, want %v", got, want)
 	}
