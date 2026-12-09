@@ -1055,7 +1055,7 @@ describe("settings sync ordering", () => {
     expect(timeout.value, "the reader's newer value").toBe("45");
   });
 
-  it("asks no browser permission when the switch is turned off again inside the same write", async () => {
+  it("leaves notifications off when the switch is turned off again inside the same write", async () => {
     const requestPermission = vi.fn(() => Promise.resolve("default"));
     vi.stubGlobal("Notification", { permission: "default", requestPermission });
     await boot({ ...lastKindOn(), notifications_enabled: false });
@@ -1071,7 +1071,7 @@ describe("settings sync ordering", () => {
     });
     commitPatch({ ...lastKindOn(), notifications_enabled: false }, 0);
     await settled();
-    expect(requestPermission).not.toHaveBeenCalled();
+    expect(requestPermission, "raised by the click that turned it on").toHaveBeenCalledOnce();
     expect(masterBox().checked).toBe(false);
     expect(areNotificationsEnabled()).toBe(false);
   });
@@ -1096,7 +1096,7 @@ describe("settings sync ordering", () => {
     expect(requestPermission, "a second registration attempt").toHaveBeenCalledTimes(2);
   });
 
-  it("leaves notifications off and asks no permission when the switch's on write is refused", async () => {
+  it("leaves notifications off when the switch's on write is refused", async () => {
     const requestPermission = vi.fn(() => Promise.resolve("default"));
     vi.stubGlobal("Notification", { permission: "default", requestPermission });
     await boot({ ...lastKindOn(), notifications_enabled: false });
@@ -1107,7 +1107,7 @@ describe("settings sync ordering", () => {
     await settled();
     expect(masterBox().checked).toBe(false);
     expect(areNotificationsEnabled()).toBe(false);
-    expect(requestPermission).not.toHaveBeenCalled();
+    expect(requestPermission, "raised by the click").toHaveBeenCalledOnce();
   });
 
   it("asks browser permission once when the switch is clicked on, off and on inside one debounce", async () => {

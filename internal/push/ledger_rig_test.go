@@ -28,15 +28,19 @@ const (
 // delivered is one push as the subscriber decrypted it.
 type delivered struct {
 	path    string
+	ttl     string
 	payload marotte.NotificationPayload
 }
 
 // decryptingHandler is a push service that decrypts each delivery with the subscriber's keys (RFC 8291), so a test
-// reads the notice a device would show.
+// reads the notice a device would show. refuse, when set, answers the nth request (from 1) with a status of its own
+// in place of a delivery, or 0 to deliver it; tried is the TTL header of every request.
 type decryptingHandler struct {
-	keys map[string]subscriberKeys
-	got  []delivered
-	mu   sync.Mutex
+	keys   map[string]subscriberKeys
+	refuse func(n int) int
+	got    []delivered
+	tried  []string
+	mu     sync.Mutex
 }
 
 type subscriberKeys struct {
@@ -48,6 +52,13 @@ func (h *decryptingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.tried = append(h.tried, r.Header.Get("TTL"))
+	if h.refuse != nil {
+		if code := h.refuse(len(h.tried)); code != 0 {
+			w.WriteHeader(code)
+			return
+		}
+	}
 	k, ok := h.keys[r.URL.Path]
 	if !ok || len(body) < 21 {
 		w.WriteHeader(http.StatusBadRequest)
@@ -77,7 +88,7 @@ func (h *decryptingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var p marotte.NotificationPayload
 	_ = json.Unmarshal(plain[:len(plain)-1], &p)
-	h.got = append(h.got, delivered{path: r.URL.Path, payload: p})
+	h.got = append(h.got, delivered{path: r.URL.Path, ttl: r.Header.Get("TTL"), payload: p})
 	w.WriteHeader(http.StatusCreated)
 }
 
@@ -152,6 +163,24 @@ func (r *ledgerRig) pushes() []delivered {
 	r.h.mu.Lock()
 	defer r.h.mu.Unlock()
 	return slices.Clone(r.h.got)
+}
+
+// ttlsTo is the TTL header of each push ep received, after enough beats for any due one to land.
+func (r *ledgerRig) ttlsTo(ep string) []string {
+	time.Sleep(30 * deferPoll)
+	var out []string
+	for _, d := range r.pushes() {
+		if d.path == pathOf(ep) {
+			out = append(out, d.ttl)
+		}
+	}
+	return out
+}
+
+func (r *ledgerRig) tried() []string {
+	r.h.mu.Lock()
+	defer r.h.mu.Unlock()
+	return slices.Clone(r.h.tried)
 }
 
 // pushesTo is the pushes ep received, after enough beats for any due one to land.

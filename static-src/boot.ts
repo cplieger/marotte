@@ -69,6 +69,7 @@ import { takeResentDraft } from "./composer-state.js";
 import { initGovernance } from "./governance.js";
 import { initRuntimeHealth } from "./runtime-health.js";
 import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
+import { initKiroNotices } from "./kiro-notices.js";
 import { initEngineStatus } from "./engine-status.js";
 import { initStatusVersions, setStatus } from "./status.js";
 import type { ConnectionStatus } from "./types.js";
@@ -382,6 +383,8 @@ export function initPostAuth(): void {
   initRuntimeHealth();
   // The sign-in banner and the account button's mark; the event keeps them current from here.
   initSignInHealth();
+  // Kiro's service notices as app-wide banners; the event keeps them current from here.
+  initKiroNotices();
   // The engine banner and the Settings restart controls; the event keeps it current from here.
   initEngineStatus();
   // The FETCH-ONLY fan-outs a reduced boot withholds, each with a usable empty state; the three

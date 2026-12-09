@@ -20,7 +20,7 @@ vi.mock("../push-util.js", () => ({
 }));
 
 import { unsubscribePush, registerPush } from "./notify.js";
-import { apiGet } from "../api-client.js";
+import { apiGet, apiPost } from "../api-client.js";
 import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
 import { getActionLog as recentLog } from "@cplieger/reactive/actions";
 import * as toast from "../toast.js";
@@ -94,6 +94,35 @@ describe("registerPush", () => {
     const log = recentLog();
     expect(log[0]?.status).toBe("error");
     expect(log[0]?.error?.code).toBe("network");
+  });
+
+  it("unsubscribes by the endpoint it posted when cancelled after the post", async () => {
+    const endpoint = "https://push.example.com/sub1";
+    const sub = { endpoint, toJSON: () => ({ endpoint }), unsubscribe: vi.fn(async () => true) };
+    const reg = { pushManager: { subscribe: vi.fn(async () => sub) } };
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { register: async () => reg, ready: Promise.resolve(reg) },
+      configurable: true,
+    });
+    vi.mocked(apiGet).mockResolvedValue({ publicKey: "key" });
+    let answerPost = (_v: unknown): void => undefined;
+    vi.mocked(apiPost).mockImplementation(async (path: string) =>
+      path === "/api/push/subscribe"
+        ? new Promise((resolve) => {
+            answerPost = resolve;
+          })
+        : {},
+    );
+
+    const done = registerPush.dispatch(undefined);
+    await vi.waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith("/api/push/subscribe", { endpoint }, expect.anything());
+    });
+    registerPush.cancel();
+    answerPost({});
+    await done;
+    expect(apiPost).toHaveBeenCalledWith("/api/push/unsubscribe", { endpoint });
+    expect(sub.unsubscribe).toHaveBeenCalledOnce();
   });
 
   it("rolls back toggle on failure", async () => {

@@ -282,6 +282,25 @@ describe("an arrival on a focused page", () => {
     expect(shown.map((n) => n.title)).toEqual(["title n-gone"]);
   });
 
+  it("raises nothing for a late arrival, whatever is on screen", async () => {
+    onScreen(chatTarget("c2"));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    postFromWorker({
+      type: "push",
+      reason: "arrived",
+      id: "n-late",
+      chatId: "c3",
+      subject: "",
+      kind: "agent_finished",
+      title: "title n-late",
+      body: "Response complete",
+      late: true,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(shown).toEqual([]);
+    expect(reports()).toEqual([]);
+  });
+
   it("raises an arrival for another chat once and reports it shown", async () => {
     onScreen(chatTarget("c2"));
     arrive("n-off", "c3");

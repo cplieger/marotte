@@ -1,6 +1,7 @@
 package push
 
 import (
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -324,5 +325,136 @@ func TestLedger_ANoticeReadAtRaiseLeavesTheDebounceOpen(t *testing.T) {
 	r.raise(t, finished("c1", "unread"), 4)
 	if got := r.awaitPushTo(t, epA); len(got) != 1 || got[0].Title != "unread" {
 		t.Errorf("pushes = %+v, want the unread notice once", got)
+	}
+}
+
+// A notice carries the time it was raised on both channels, and a push also carries when it was sent: a held one is
+// pushed later with its raise time unchanged and the release as its send time, so the worker judges lateness by the
+// time spent at the push service, never by the time the ledger held it.
+func TestLedger_ThePushCarriesTheRaiseTimeAndTheSendTime(t *testing.T) {
+	t.Run("sent at once", func(t *testing.T) {
+		r := newLedgerRig(t, epA)
+		raisedAt := r.clock.Now().UnixMilli()
+		r.raise(t, finished("c1", "done"), 3)
+		got := r.awaitPushTo(t, epA)
+		if len(got) != 1 || got[0].RaisedAt != raisedAt || got[0].PushedAt != raisedAt {
+			t.Errorf("pushes = %+v, want one raised and sent at %d", got, raisedAt)
+		}
+	})
+	t.Run("held, then released", func(t *testing.T) {
+		r := newLedgerRig(t, epA)
+		r.present(epA)
+		r.view(epA, marotte.PageView{Page: "P1"})
+		raisedAt := r.clock.Now().UnixMilli()
+
+		r.raise(t, finished("c1", "done"), 3)
+		r.clock.Advance(90 * time.Second)
+		releasedAt := r.clock.Now().UnixMilli()
+
+		frames := r.framesNow()
+		if len(frames) == 0 || frames[0].RaisedAt != raisedAt || frames[0].PushedAt != 0 {
+			t.Errorf("frames = %+v, want the first stamped raised_at %d and no pushed_at", frames, raisedAt)
+		}
+		got := r.awaitPushTo(t, epA)
+		if len(got) != 1 || got[0].RaisedAt != raisedAt || got[0].PushedAt != releasedAt {
+			t.Errorf("pushes = %+v, want one raised at %d and sent at the release, %d", got, raisedAt, releasedAt)
+		}
+	})
+	t.Run("released together, sent one after another", func(t *testing.T) {
+		r := newLedgerRig(t, epA)
+		r.present(epA)
+		r.raise(t, finished("c1", "first"), 3)
+		r.raise(t, finished("c2", "second"), 3)
+		var sentLate int64
+		r.h.refuse = func(n int) int {
+			if n == 1 {
+				r.clock.Advance(3 * time.Minute)
+				sentLate = r.clock.Now().UnixMilli()
+			}
+			return 0
+		}
+		r.leave()
+		waitFor(t, "both held pushes", func() bool { return len(r.pushes()) == 2 })
+		got := r.pushes()
+		if got[1].payload.Title != "second" || got[1].payload.PushedAt != sentLate {
+			t.Errorf("second push = %+v, want it sent at %d, after the first push's 3 minutes", got[1].payload, sentLate)
+		}
+	})
+}
+
+// One beat sends the profile's released pushes in raise order, so where two share a Topic the push service keeps the
+// newer one.
+func TestLedger_ABeatSendsItsPushesInRaiseOrder(t *testing.T) {
+	r := newLedgerRig(t, epA)
+	r.present(epA)
+	want := []string{"c1", "c2", "c3", "c4", "c5", "c6"}
+	for _, id := range want {
+		r.raise(t, finished(marotte.ChatID(id), id), 3)
+	}
+	r.leave()
+	waitFor(t, "every held push", func() bool { return len(r.pushes()) == len(want) })
+	var got []string
+	for _, d := range r.pushes() {
+		got = append(got, d.payload.Title)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("push order = %v, want the raise order %v", got, want)
+	}
+}
+
+// A held notice released later is pushed with what is left of its TTL, rounded up to a whole second, so the push
+// service never keeps it past raise plus TTL; one with nothing left is dropped.
+func TestLedger_AHeldNoticeIsPushedWithItsRemainingTTL(t *testing.T) {
+	t.Run("time left", func(t *testing.T) {
+		r := newLedgerRig(t, epA)
+		r.present(epA)
+		r.raise(t, finished("c1", "done"), 3)
+		r.clock.Advance(20*time.Minute + 500*time.Millisecond)
+		r.awaitPushTo(t, epA)
+		if got := r.ttlsTo(epA); !slices.Equal(got, []string{"2400"}) {
+			t.Errorf("TTLs = %v, want [2400]: an hour less 20m0.5s, rounded up", got)
+		}
+	})
+	t.Run("none left", func(t *testing.T) {
+		r := newLedgerRig(t, epA)
+		r.present(epA)
+		r.raise(t, finished("c1", "done"), 3)
+		r.clock.Advance(ttlAgentFinished)
+		if got := r.pushesTo(epA); len(got) != 0 {
+			t.Errorf("pushes at the TTL's end = %+v, want none", got)
+		}
+	})
+}
+
+// A push the service refused for now is retried with what is left of its TTL, and once none is left it is not sent
+// again.
+func TestLedger_ARetriedPushSendsItsRemainingTTL(t *testing.T) {
+	restoreBase := pushRetryBase
+	pushRetryBase = time.Microsecond
+	t.Cleanup(func() { pushRetryBase = restoreBase })
+
+	cases := []struct {
+		name   string
+		waited time.Duration
+		want   []string
+	}{
+		{"time left", 10 * time.Minute, []string{"3600", "3000"}},
+		{"none left", ttlAgentFinished, []string{"3600"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLedgerRig(t, epA)
+			r.h.refuse = func(n int) int {
+				if n > 1 {
+					return 0
+				}
+				r.clock.Advance(tc.waited)
+				return http.StatusServiceUnavailable
+			}
+			r.raise(t, finished("c1", "done"), 3)
+			if got := r.tried(); !slices.Equal(got, tc.want) {
+				t.Errorf("TTLs tried = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

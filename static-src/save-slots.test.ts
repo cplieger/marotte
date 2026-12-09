@@ -14,6 +14,7 @@ const EXPECTED_KEYS = [
   // Notifications (settings-notifications.ts)
   "notifications_enabled",
   "notify_agent_finished",
+  "notify_bot_rule",
   "notify_pr_status",
   "notify_run_outcome",
   "notify_sign_in",
