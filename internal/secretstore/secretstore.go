@@ -60,7 +60,7 @@ const (
 // The sign-in report lines (reportLocked).
 const (
 	msgSignInFound   = "mcp sign-in: saved sign-in found"
-	msgSignInMissing = "mcp sign-in: no saved sign-in; the server will ask to sign in"
+	msgSignInMissing = "mcp sign-in: no saved sign-in or token for this server configuration"
 	msgSignInSaved   = "mcp sign-in: sign-in saved"
 	msgSignInCleared = "mcp sign-in: saved sign-in cleared by the engine"
 )

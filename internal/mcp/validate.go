@@ -169,6 +169,7 @@ const (
 
 	fieldOAuthClientMetadataURL = "oauth_client_metadata_url"
 	fieldOAuthRedirectURI       = "oauth_redirect_uri"
+	fieldOAuthIssuer            = "oauth_issuer"
 	fieldOAuthMode              = "oauth_mode"
 	fieldOAuthScopes            = "oauth_scopes"
 	fieldVersionNegotiation     = "version_negotiation"
@@ -374,6 +375,9 @@ func validateStdio(s *Server) error {
 	if s.OAuthRedirectURI != "" {
 		errs.addf(fieldOAuthRedirectURI, "stdio transport cannot have oauth_redirect_uri")
 	}
+	if s.OAuthIssuer != "" {
+		errs.addf(fieldOAuthIssuer, "stdio transport cannot have oauth_issuer")
+	}
 	if s.OAuthMode != "" {
 		errs.addf(fieldOAuthMode, "stdio transport cannot have oauth_mode")
 	}
@@ -444,6 +448,7 @@ func validateRegistry(s *Server) error {
 		{fieldOAuthClientID, s.OAuthClientID != ""},
 		{fieldOAuthClientMetadataURL, s.OAuthClientMetadataURL != ""},
 		{fieldOAuthRedirectURI, s.OAuthRedirectURI != ""},
+		{fieldOAuthIssuer, s.OAuthIssuer != ""},
 		{fieldOAuthMode, s.OAuthMode != ""},
 		{fieldOAuthScopes, len(s.OAuthScopes) > 0},
 	} {
@@ -473,7 +478,8 @@ func validateRemote(s *Server) error {
 	errs.merge(validateOAuthField(fieldOAuthClientID, s.OAuthClientID, oauthClientIDMax))
 	errs.merge(validateOAuthMetadataURL(s.OAuthClientMetadataURL))
 	errs.merge(validateOAuthRedirectURI(s.OAuthRedirectURI))
-	errs.merge(validateOAuthMode(s.OAuthMode, s.OAuthRedirectURI))
+	errs.merge(validateIDPURL(fieldOAuthIssuer, fieldOAuthIssuer, s.OAuthIssuer))
+	errs.merge(validateOAuthMode(s))
 	errs.merge(validateOAuthScopes(s.OAuthScopes))
 	errs.merge(validateKeyPairs(fieldHeaderPairs, s.Headers, maxHeaderEntries, headerValueMax, true))
 	return errs.join()
@@ -623,23 +629,38 @@ func splitOAuthRedirectURI(v string) (host, port, msg string) {
 	return h, p, ""
 }
 
-// validateOAuthMode refuses a value outside KAS's enum, and a redirect URI beside enterprise
-// sign-in, which KAS ignores (it reports it in the server's ignoredFields). auto keeps one,
-// since its browser fallback uses it.
-func validateOAuthMode(mode oauthMode, redirectURI string) error {
-	switch {
-	case !mode.valid():
+// validateOAuthMode mirrors KAS's mode rules: the enum, client-credentials needing a client ID and an issuer, and
+// the pairs KAS ignores (reports in the server's ignoredFields): a redirect URI beside enterprise or
+// client-credentials, an issuer beside enterprise. auto keeps a redirect URI, since its browser fallback uses it.
+func validateOAuthMode(s *Server) error {
+	if !s.OAuthMode.valid() {
 		return &fieldError{
 			Field: fieldOAuthMode,
-			Msg:   fmt.Sprintf("oauth_mode must be %q, %q or %q", oauthModeBrowser, oauthModeEnterprise, oauthModeAuto),
-		}
-	case mode == oauthModeEnterprise && redirectURI != "":
-		return &fieldError{
-			Field: fieldOAuthRedirectURI,
-			Msg:   "oauth_redirect_uri cannot be set with oauth_mode enterprise: the server then signs in through the organization provider, which does not use it",
+			Msg: fmt.Sprintf("oauth_mode must be %q, %q, %q or %q",
+				oauthModeBrowser, oauthModeEnterprise, oauthModeAuto, oauthModeClientCredentials),
 		}
 	}
-	return nil
+	var errs fieldErrs
+	switch s.OAuthMode {
+	case oauthModeEnterprise:
+		if s.OAuthRedirectURI != "" {
+			errs.addf(fieldOAuthRedirectURI, "oauth_redirect_uri cannot be set with oauth_mode enterprise: the server then signs in through the organization provider, which does not use it")
+		}
+		if s.OAuthIssuer != "" {
+			errs.addf(fieldOAuthIssuer, "oauth_issuer cannot be set with oauth_mode enterprise: the server then signs in through the organization provider, which does not use it")
+		}
+	case oauthModeClientCredentials:
+		if s.OAuthClientID == "" {
+			errs.addf(fieldOAuthClientID, "oauth_client_id required with oauth_mode client-credentials")
+		}
+		if s.OAuthIssuer == "" {
+			errs.addf(fieldOAuthIssuer, "oauth_issuer required with oauth_mode client-credentials")
+		}
+		if s.OAuthRedirectURI != "" {
+			errs.addf(fieldOAuthRedirectURI, "oauth_redirect_uri cannot be set with oauth_mode client-credentials: no browser sign-in runs, so nothing uses it")
+		}
+	}
+	return errs.join()
 }
 
 // validateOAuthScopes holds each entry to an RFC 6749 section 3.3 scope-token (1*( %x21 / %x23-5B / %x5D-7E )),
@@ -748,7 +769,8 @@ func validateIdentityProvider(p *IdentityProvider) error {
 	return errs.join()
 }
 
-// validateIDPURL accepts an empty value; else an absolute https URL, or http on a loopback host.
+// validateIDPURL accepts an empty value; else an absolute https URL, or http on a loopback host (KAS's
+// isHttpsOrHttpLoopbackUrl), with no userinfo.
 func validateIDPURL(field, label, raw string) error {
 	if raw == "" {
 		return nil
@@ -760,6 +782,8 @@ func validateIDPURL(field, label, raw string) error {
 	switch {
 	case err != nil || u.Host == "":
 		return &fieldError{Field: field, Msg: label + " must be an absolute https URL"}
+	case u.User != nil:
+		return &fieldError{Field: field, Msg: label + " must not contain userinfo"}
 	case u.Scheme == schemeHTTPS:
 		return nil
 	case u.Scheme == schemeHTTP && kasLoopbackHost(u.Hostname()):

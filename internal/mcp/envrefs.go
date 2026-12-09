@@ -46,7 +46,7 @@ func unresolvedRefs(sv *Server, probe EnvProbe) []EnvRef {
 	case transportHTTP, transportSSE:
 		fields = append(fields, sv.URL)
 		fields = appendValues(fields, sv.Headers)
-		fields = append(fields, sv.OAuthClientID, sv.OAuthRedirectURI, sv.OAuthClientMetadataURL)
+		fields = append(fields, sv.OAuthClientID, sv.OAuthRedirectURI, sv.OAuthClientMetadataURL, sv.OAuthIssuer)
 	case transportRegistry:
 		env = sv.Env
 		fields = appendValues(fields, sv.Headers)

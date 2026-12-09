@@ -83,6 +83,7 @@ func TestUnresolvedRefs(t *testing.T) {
 				Transport: transportHTTP, Name: "r", URL: "https://${HOST}/mcp",
 				Headers:       []keyPair{{Name: "Authorization", Value: "Bearer ${GITHUB_TOKEN}"}},
 				OAuthClientID: "${CLIENT_ID}",
+				OAuthIssuer:   "https://login.example.com/${TENANT}/v2.0",
 				// Env is not rendered for a remote server, so it resolves nothing.
 				Env: []keyPair{{Name: "HOST", Value: "h"}},
 			},
@@ -90,6 +91,7 @@ func TestUnresolvedRefs(t *testing.T) {
 				{Name: "HOST", Cause: EnvRefUnset},
 				{Name: "GITHUB_TOKEN", Cause: EnvRefWithheld},
 				{Name: "CLIENT_ID", Cause: EnvRefUnset},
+				{Name: "TENANT", Cause: EnvRefUnset},
 			},
 		},
 	}

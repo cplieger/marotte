@@ -124,7 +124,7 @@ func (s *Store) handOffClientSecrets(ctx context.Context, req *importRequest) {
 		}
 		reason := "marotte cannot hand it to kiro-cli"
 		if setter != nil {
-			err := setter.SetMCPClientSecret(ctx, OAuthClient{URL: sv.URL, ClientID: sv.OAuthClientID}, secret)
+			err := setter.SetMCPClientSecret(ctx, OAuthClient{URL: sv.URL, ClientID: sv.OAuthClientID, Issuer: sv.OAuthIssuer}, secret)
 			if err == nil {
 				continue
 			}

@@ -161,6 +161,9 @@ func TestValidate_IdentityProvider(t *testing.T) {
 		{&IdentityProvider{Issuer: "https://idp.example", ClientID: "c", Name: strings.Repeat("n", idpNameMax+1)}, fieldIDPName},
 		{&IdentityProvider{Issuer: "https://idp.example", ClientID: "c", AuthorizationEndpoint: "http://idp.example/auth"}, fieldIDPAuthorizationEndpoint},
 		{&IdentityProvider{Issuer: "https://idp.example", ClientID: "c", TokenEndpoint: "ftp://localhost/token"}, fieldIDPTokenEndpoint},
+		{&IdentityProvider{Issuer: "https://u:p@idp.example", ClientID: "c"}, fieldIDPIssuer},
+		{&IdentityProvider{Issuer: "https://idp.example", ClientID: "c", AuthorizationEndpoint: "https://u@idp.example/auth"}, fieldIDPAuthorizationEndpoint},
+		{&IdentityProvider{Issuer: "https://idp.example", ClientID: "c", TokenEndpoint: "http://u:p@localhost/token"}, fieldIDPTokenEndpoint},
 	}
 	for _, tc := range bad {
 		fields := fieldErrors(validateIdentityProvider(tc.p))
