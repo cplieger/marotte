@@ -204,7 +204,7 @@ type Store struct {
 	// only on the write turn under mu.
 	identityProvider *IdentityProvider
 	// beginIdentityProviderChange fences every stored organization session for a provider change; nil leaves them.
-	beginIdentityProviderChange func() (GrantChange, error)
+	beginIdentityProviderChange func(hadProvider bool) (GrantChange, error)
 	// signOutIdentityProvider ends the running engine's organization session; nil when there is none to end.
 	signOutIdentityProvider func(context.Context) error
 	// identityProviderStatus answers the organization sign-in's live status; nil serves a zero one.
@@ -347,8 +347,9 @@ type GrantChange interface {
 
 // SetIdentityProviderChange installs what fences and deletes every stored organization session, run before a save
 // that moves the grant recipient (sameGrantRecipient) or removes the provider, so no grant reaches a recipient it was
-// not issued for. An error from fn refuses the save before anything changes.
-func (s *Store) SetIdentityProviderChange(fn func() (GrantChange, error)) {
+// not issued for. hadProvider says a provider was configured or held, so the running engine may hold its sign-in. An
+// error from fn refuses the save before anything changes.
+func (s *Store) SetIdentityProviderChange(fn func(hadProvider bool) (GrantChange, error)) {
 	s.mu.Lock()
 	s.beginIdentityProviderChange = fn
 	s.mu.Unlock()

@@ -880,7 +880,7 @@ func TestBeginIdentityProviderChangeDeletesOnlyThem(t *testing.T) {
 		}
 	}
 
-	change := s.BeginIdentityProviderChange()
+	change := s.BeginIdentityProviderChange(true)
 	if err := change.DeleteSessions(t.Context()); err != nil {
 		t.Fatalf("DeleteSessions() error = %v", err)
 	}
@@ -907,41 +907,62 @@ func TestBeginIdentityProviderChangeDeletesOnlyThem(t *testing.T) {
 	}
 }
 
-// A sign-in that read its key under the old provider cannot store under the new one, during the change or after it;
-// one that reads after the change can.
-func TestBeginIdentityProviderChangeFencesALateStore(t *testing.T) {
-	s, err := New(t.TempDir())
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	if err := s.Set(t.Context(), 0, idpKey, "old-grant"); err != nil {
-		t.Fatalf("Set() before the change error = %v", err)
-	}
-	if _, ok := s.Get(0, idpKey); !ok {
-		t.Fatal("Get() before the change missed the stored grant")
-	}
-	change := s.BeginIdentityProviderChange()
-	if err := change.DeleteSessions(t.Context()); err != nil {
+// An organization sign-in that ran on an engine generation from before a provider change stores nothing after it, even
+// once a read after the change re-reads its key: only a generation begun after the change reads and stores the
+// organization keys. A generation begun while the change is under way started on the previous provider's file.
+func TestIdentityProviderChange_FencesTheGenerationsThatRanBeforeIt(t *testing.T) {
+	ctx := t.Context()
+	s := newStore(t)
+	s.BeginGeneration(1)
+	first := s.BeginIdentityProviderChange(false)
+	if err := first.DeleteSessions(ctx); err != nil {
 		t.Fatalf("DeleteSessions() error = %v", err)
 	}
-	if err := s.Set(t.Context(), 0, idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
+	first.End()
+	if s.IdentityProviderFenced(1) {
+		t.Error("a first provider install fenced the running generation, want it to keep signing in")
+	}
+	if err := s.Set(ctx, 1, idpKey, "old-grant"); err != nil {
+		t.Fatalf("Set() before the change error = %v", err)
+	}
+	if _, ok := s.Get(1, idpKey); !ok {
+		t.Fatal("Get() before the change missed the stored grant")
+	}
+	change := s.BeginIdentityProviderChange(true)
+	if err := change.DeleteSessions(ctx); err != nil {
+		t.Fatalf("DeleteSessions() error = %v", err)
+	}
+	if err := s.Set(ctx, 1, idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
 		t.Errorf("Set() during the change = %v, want errIdentityProviderChanged", err)
 	}
-	if _, ok := s.Get(0, idpKey); ok {
-		t.Error("Get() during the change found a grant, want none")
-	}
 	change.End()
-	if err := s.Set(t.Context(), 0, idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
-		t.Errorf("Set() after the change by a sign-in read before it = %v, want errIdentityProviderChanged", err)
+	s.Get(1, idpKey)
+	if err := s.Set(ctx, 1, idpKey, "renewed-under-old"); !errors.Is(err, errIdentityProviderChanged) {
+		t.Errorf("the old generation's Set() after a new read = %v, want errIdentityProviderChanged", err)
 	}
-	if v, ok := s.Get(0, idpKey); ok {
-		t.Errorf("Get() after the change = %q, want the old grant gone", v)
+	if !s.IdentityProviderFenced(1) || s.IdentityProviderFenced(2) {
+		t.Errorf("IdentityProviderFenced(1, 2) = %v, %v; want true, false", s.IdentityProviderFenced(1), s.IdentityProviderFenced(2))
 	}
-	if err := s.Set(t.Context(), 0, idpKey, "new-grant"); err != nil {
-		t.Errorf("Set() by a sign-in read after the change = %v, want it stored", err)
+
+	again := s.BeginIdentityProviderChange(true)
+	s.BeginGeneration(2)
+	if err := again.DeleteSessions(ctx); err != nil {
+		t.Fatalf("DeleteSessions() error = %v", err)
 	}
-	if v, _ := s.Get(0, idpKey); v != "new-grant" {
-		t.Errorf("Get() = %q, want the new grant", v)
+	again.End()
+	if err := s.Set(ctx, 2, idpKey, "begun-during-the-change"); !errors.Is(err, errIdentityProviderChanged) {
+		t.Errorf("Set() by a generation begun during the change = %v, want errIdentityProviderChanged", err)
+	}
+
+	s.BeginGeneration(3)
+	if err := s.Set(ctx, 3, idpKey, "new-grant"); err != nil {
+		t.Errorf("Set() by a generation begun after the change = %v, want it stored", err)
+	}
+	if v, _ := s.Get(3, idpKey); v != "new-grant" {
+		t.Errorf("Get() = %q, want the new generation's grant", v)
+	}
+	if err := s.Set(ctx, 3, keyOf("tokens"), "server-grant"); err != nil {
+		t.Errorf("a server's Set() = %v, want the fence on organization keys alone", err)
 	}
 }
 
@@ -959,7 +980,7 @@ func TestIdentityProviderChangeAbandonedKeepsTheGrant(t *testing.T) {
 	if _, ok := s.Get(0, idpKey); !ok {
 		t.Fatal("Get() missed the stored grant")
 	}
-	change := s.BeginIdentityProviderChange()
+	change := s.BeginIdentityProviderChange(true)
 	if _, ok := s.Get(0, idpKey); ok {
 		t.Error("Get() while fenced found the grant, want it hidden")
 	}

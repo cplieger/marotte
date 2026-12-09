@@ -339,7 +339,7 @@ func (f fakeGrant) End() {
 // recordingReset counts the session resets the store runs and the fences it lowers.
 type recordingReset struct{ n, ended int }
 
-func (r *recordingReset) begin() (GrantChange, error) {
+func (r *recordingReset) begin(bool) (GrantChange, error) {
 	r.n++
 	return fakeGrant{end: func() { r.ended++ }}, nil
 }
@@ -404,7 +404,7 @@ func TestUpdateIdentityProvider_TheResetPrecedesThePublish(t *testing.T) {
 	var seenAtReset, seenAtEnd string
 	fail := true
 	resets := 0
-	s.SetIdentityProviderChange(func() (GrantChange, error) {
+	s.SetIdentityProviderChange(func(bool) (GrantChange, error) {
 		resets++
 		return fakeGrant{
 			del: func() error {
@@ -447,7 +447,7 @@ func TestUpdateIdentityProvider_TheResetPrecedesThePublish(t *testing.T) {
 // provider and a first one sign nothing out.
 func TestUpdateIdentityProvider_SignsTheEngineOutBeforeThePublish(t *testing.T) {
 	s, kas := newIsolatedStore(t)
-	s.SetIdentityProviderChange(func() (GrantChange, error) { return fakeGrant{}, nil })
+	s.SetIdentityProviderChange(func(bool) (GrantChange, error) { return fakeGrant{}, nil })
 	var seenAtSignOut []string
 	var refuse error
 	s.SetIdentityProviderSignOut(func(context.Context) error {
@@ -494,7 +494,7 @@ func TestUpdateIdentityProvider_ARefusedChangeKeepsTheSignIn(t *testing.T) {
 	}
 	const grantKey = "kiro.mcp.idp." + "abababababababababababababababababababababababababababababababab" + ".session"
 	s := newTestStore(t)
-	s.SetIdentityProviderChange(func() (GrantChange, error) { return secrets.BeginIdentityProviderChange(), nil })
+	s.SetIdentityProviderChange(func(had bool) (GrantChange, error) { return secrets.BeginIdentityProviderChange(had), nil })
 	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +547,7 @@ func TestUpdateIdentityProvider_ARefusedFenceChangesNothing(t *testing.T) {
 	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
 		t.Fatal(err)
 	}
-	s.SetIdentityProviderChange(func() (GrantChange, error) { return nil, errors.New("store unopened") })
+	s.SetIdentityProviderChange(func(bool) (GrantChange, error) { return nil, errors.New("store unopened") })
 	signOuts := 0
 	s.SetIdentityProviderSignOut(func(context.Context) error { signOuts++; return nil })
 	moved := acme()
@@ -569,7 +569,7 @@ func TestUpdateIdentityProvider_ARefusedFenceChangesNothing(t *testing.T) {
 // A request cancelled while the engine signs out still publishes the change the sign-out was for.
 func TestUpdateIdentityProvider_ACancelAfterTheSignOutStillPublishes(t *testing.T) {
 	s := newTestStore(t)
-	s.SetIdentityProviderChange(func() (GrantChange, error) { return fakeGrant{}, nil })
+	s.SetIdentityProviderChange(func(bool) (GrantChange, error) { return fakeGrant{}, nil })
 	if _, err := s.putIdentityProvider(t.Context(), acme()); err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +591,7 @@ func TestDeleteIdentityProvider_AFailedResetKeepsTheProvider(t *testing.T) {
 	s := newTestStore(t)
 	fail := false
 	resets := 0
-	s.SetIdentityProviderChange(func() (GrantChange, error) {
+	s.SetIdentityProviderChange(func(bool) (GrantChange, error) {
 		resets++
 		return fakeGrant{del: func() error {
 			if fail {
@@ -622,7 +622,7 @@ func TestDeleteIdentityProvider_AFailedResetKeepsTheProvider(t *testing.T) {
 // A paste installing a provider whose reset fails stores nothing, its servers included.
 func TestImport_AFailedResetStoresNothing(t *testing.T) {
 	s := newTestStore(t)
-	s.SetIdentityProviderChange(func() (GrantChange, error) {
+	s.SetIdentityProviderChange(func(bool) (GrantChange, error) {
 		return fakeGrant{del: func() error { return errors.New("disk full") }}, nil
 	})
 	if _, err := s.importServers(t.Context(), &importRequest{identityProvider: acme()}); !errors.Is(err, errSessionReset) {

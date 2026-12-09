@@ -95,11 +95,10 @@ type Store struct {
 	signIn map[string]string
 	// reported is each tokens key's last reported state, true for present.
 	reported map[string]bool
-	// idpReadAt is the idpEpoch each persisted organization key was last read at, at most maxEntries keys.
-	idpReadAt map[string]uint64
-	path      string
-	// idpEpoch advances at both ends of a provider change that deleted its sessions (IdentityProviderChange).
-	idpEpoch uint64
+	path     string
+	// idpFloor is the first generation that may store an organization key: a provider change that deleted its
+	// sessions raises it past every generation begun before the change ended (IdentityProviderChange.End).
+	idpFloor uint64
 	// gen is the engine generation BeginGeneration last admitted, 0 before it; ended is set once EndGeneration ended it.
 	gen uint64
 	mu  sync.Mutex
@@ -112,11 +111,10 @@ type Store struct {
 // an unparseable one is deleted and treated as empty (the credentials are re-derivable), and a failed delete fails New.
 func New(configDir string) (*Store, error) {
 	s := &Store{
-		path:      filepath.Join(configDir, fileName),
-		secrets:   map[string]string{},
-		signIn:    map[string]string{},
-		reported:  map[string]bool{},
-		idpReadAt: map[string]uint64{},
+		path:     filepath.Join(configDir, fileName),
+		secrets:  map[string]string{},
+		signIn:   map[string]string{},
+		reported: map[string]bool{},
 	}
 	if err := s.load(); err != nil {
 		return nil, err
@@ -233,13 +231,8 @@ func (s *Store) Get(gen uint64, key string) (string, bool) {
 	if !s.admitsLocked(gen) {
 		return "", false
 	}
-	if strings.HasPrefix(key, identityProviderKeyPrefix) {
-		if s.idpFenced {
-			return "", false
-		}
-		if _, seen := s.idpReadAt[key]; durableKey.MatchString(key) && (seen || len(s.idpReadAt) < maxEntries) {
-			s.idpReadAt[key] = s.idpEpoch
-		}
+	if s.idpFenced && strings.HasPrefix(key, identityProviderKeyPrefix) {
+		return "", false
 	}
 	if durableKey.MatchString(key) {
 		v, ok := s.secrets[key]
@@ -269,7 +262,7 @@ func (s *Store) Set(ctx context.Context, gen uint64, key, value string) error {
 	if !s.admitsLocked(gen) {
 		return ErrEndedGeneration
 	}
-	if err := s.identityProviderStoreErrLocked(key); err != nil {
+	if err := s.identityProviderStoreErrLocked(gen, key); err != nil {
 		return err
 	}
 	if !durableKey.MatchString(key) {
@@ -433,34 +426,41 @@ const identityProviderKeyPrefix = "kiro.mcp.idp."
 // errIdentityProviderChanged refuses an organization key's store made during or across a provider change.
 var errIdentityProviderChanged = errors.New("secretstore: the organization provider changed; sign in again")
 
-// identityProviderStoreErrLocked refuses an organization key's store while a change is under way, or when the key
-// was last read before one: that sign-in ran against the previous provider. Caller holds s.mu.
-func (s *Store) identityProviderStoreErrLocked(key string) error {
-	if !strings.HasPrefix(key, identityProviderKeyPrefix) {
-		return nil
-	}
-	if at, read := s.idpReadAt[key]; s.idpFenced || (read && at != s.idpEpoch) {
+// identityProviderStoreErrLocked refuses an organization key's store while a change is under way, or from generation
+// gen when it began before a change ended: its sign-in ran against the previous provider. Caller holds s.mu.
+func (s *Store) identityProviderStoreErrLocked(gen uint64, key string) error {
+	if strings.HasPrefix(key, identityProviderKeyPrefix) && (s.idpFenced || gen < s.idpFloor) {
 		return errIdentityProviderChanged
 	}
 	return nil
 }
 
+// IdentityProviderFenced reports whether generation gen began before a provider change ended, so it can no longer
+// store an organization sign-in; the engine that runs it is restarted for the new provider. False on a nil Store.
+func (s *Store) IdentityProviderFenced(gen uint64) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return gen < s.idpFloor
+}
+
 // IdentityProviderChange is an organization provider change under way (BeginIdentityProviderChange).
 type IdentityProviderChange struct {
-	s       *Store
-	epoch   uint64
-	deleted bool
+	s            *Store
+	fenceRunning bool
+	deleted      bool
 }
 
 // BeginIdentityProviderChange fences every organization provider key until End: they read as absent and refuse a
 // store. Nothing is deleted before DeleteSessions, so a change abandoned before it keeps the stored sign-in.
-func (s *Store) BeginIdentityProviderChange() *IdentityProviderChange {
+// fenceRunning says an engine running now may hold a sign-in to the previous provider, so End fences its generation.
+func (s *Store) BeginIdentityProviderChange(fenceRunning bool) *IdentityProviderChange {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := &IdentityProviderChange{s: s, epoch: s.idpEpoch}
-	s.idpEpoch++
 	s.idpFenced = true
-	return c
+	return &IdentityProviderChange{s: s, fenceRunning: fenceRunning}
 }
 
 // DeleteSessions deletes every organization provider key, persisted or in memory. On error nothing changed.
@@ -486,18 +486,16 @@ func (c *IdentityProviderChange) DeleteSessions(ctx context.Context) error {
 	return nil
 }
 
-// End lifts the fence. After DeleteSessions a key read before the change still refuses a store, since that sign-in
-// ran against the previous provider; without it the change did not happen, and those reads stand again (no read is
-// stamped while fenced).
+// End lifts the fence. After DeleteSessions with fenceRunning, every generation begun by now stays fenced from storing
+// an organization key (IdentityProviderFenced), a generation begun during the change included, since its engine may
+// have read the previous provider; without DeleteSessions the change did not happen.
 func (c *IdentityProviderChange) End() {
 	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.idpFenced = false
-	if c.deleted {
-		s.idpEpoch++
-	} else {
-		s.idpEpoch = c.epoch
+	if c.deleted && c.fenceRunning {
+		s.idpFloor = s.gen + 1
 	}
 }
 

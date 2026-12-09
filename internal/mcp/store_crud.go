@@ -634,7 +634,7 @@ func (s *Store) resetGrantLocked(ctx context.Context, hadProvider bool) (end fun
 	if s.beginIdentityProviderChange == nil {
 		return func() {}, nil
 	}
-	change, err := s.beginIdentityProviderChange()
+	change, err := s.beginIdentityProviderChange(hadProvider)
 	if err != nil {
 		slog.Warn("mcp: the stored organization sign-in cannot be reached; the provider is unchanged", "error", err)
 		return nil, fmt.Errorf("%w: %w", errSessionReset, err)
