@@ -1436,7 +1436,7 @@ export interface EngineExit {
   /**
    * Cause is what kiro-cli's last stderr lines prove ended it: no_space, task_limit, js_heap_oom or
    * relay_write_timeout, or workspace_trust_unsupported for a kiro-cli before 3.9.0 refusing the untrusted start's
-   * flag; "" when none is proven.
+   * flag; workspace_trust_unknown for a start marotte held because no read settled the trust; "" when none applies.
    */
   cause?: string;
 }
@@ -1838,6 +1838,7 @@ export interface EntryToolCall {
   source_path?: string;
   classifier_note?: string;
   hook_trigger?: string;
+  hook_plugin?: string;
   checkpoint?: ToolCheckpoint;
   mcp?: MCPToolIdentity;
   disclosed?: ToolDisclosed;
@@ -1876,6 +1877,7 @@ export interface EntryToolResult {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   offload?: ToolOffload;
+  code_index?: ToolCodeIndex;
   /** Interaction is how the call's approval or question was answered. */
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
@@ -2022,7 +2024,8 @@ export interface EntryTurnRevert {
  * EntryTurnWake is the turn_wake payload: what started an agent-initiated turn, filed once at
  * its first agentInitiated frame. It renders nothing at its position; the turn header folds it.
  * Steers is the waking message for a step message and the re-delivered rows for a rewake; Run,
- * RunName (as WakeSteer's), RunStatus, Initiator and StopReason describe a finished run; Note,
+ * RunName (as WakeSteer's), RunStatus, Initiator, StopReason and StopNode (the step whose marked-done end completed
+ * it) describe a finished run; Note,
  * Loop and MaxIterations qualify a step message.
  */
 export interface EntryTurnWake {
@@ -2033,6 +2036,7 @@ export interface EntryTurnWake {
   run_status?: RunStatus;
   initiator?: string;
   stop_reason?: string;
+  stop_node?: string;
   loop?: string;
   steers?: WakeSteer[];
   max_iterations?: number;
@@ -5715,10 +5719,12 @@ export interface ToolCall {
    */
   delegate_stop?: string;
   /**
-   * HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty when
-   * the hook list did not name it.
+   * HookTrigger is a hook card's canonical trigger (CanonicalHookTrigger), empty only when
+   * neither the hook list nor an Agent Plugin handler id names it.
    */
   hook_trigger?: string;
+  /** HookPlugin names the Agent Plugin whose hooks.json handler a hook card ran, empty for any other hook. */
+  hook_plugin?: string;
   /**
    * Checkpoint is KAS's snapshot mapping (_meta.kiro.checkpoint) for a call that
    * wrote a file. Pointers sit ahead of the slices for govet fieldalignment.
@@ -5739,6 +5745,8 @@ export interface ToolCall {
   denial?: ToolDenial;
   /** Offload is set once KAS offloaded the full output to a file; one-way. */
   offload?: ToolOffload;
+  /** CodeIndex is a code_index_explore call's per-folder index state, the newest frame's. */
+  code_index?: ToolCodeIndex;
   /** Interaction is how the call's approval or question was answered; one-way. */
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
@@ -5818,6 +5826,27 @@ export interface ToolCheckpoint {
   modified?: string;
   /** Local is the `file://` URI of the live file on disk. */
   local?: string;
+}
+
+/**
+ * ToolCodeIndex is a code_index_explore call's `_meta.kiro.codeIndex`: the answer's Outcome and each queried
+ * folder's. Outcome is kiro-cli's answered, building, buildFailed, queryFailed or unavailable, kept as sent because
+ * its set is open; a build-progress frame carries Folders' builds alone.
+ */
+export interface ToolCodeIndex {
+  outcome?: string;
+  folders?: ToolCodeIndexFolder[];
+}
+
+/**
+ * ToolCodeIndexFolder is one queried workspace folder: its Outcome, its saved index (Store, on an answered
+ * folder) and its newest build.
+ */
+export interface ToolCodeIndexFolder {
+  store?: CodeIndexStore;
+  build?: CodeIndexBuild;
+  workspace_root: string;
+  outcome?: string;
 }
 
 /**
@@ -5986,6 +6015,7 @@ export interface ToolProgressPayload {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   offload?: ToolOffload;
+  code_index?: ToolCodeIndex;
   job?: BackgroundJob;
   turn: string;
   tool_call_id: string;

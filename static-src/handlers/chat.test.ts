@@ -61,7 +61,7 @@ vi.mock("../composer-state.js", () => ({
   adoptRemoteComposerState: mockAdoptComposer,
   // Present-but-inert so real-ESM linking succeeds: another module in this graph
   // imports the name.
-  restoreFailedSend: vi.fn(),
+  giveBackComposerText: vi.fn(),
 }));
 
 const mockForgetDeletedChat = vi.fn();

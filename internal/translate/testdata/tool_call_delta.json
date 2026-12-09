@@ -344,6 +344,58 @@
           "total_chars": 48213
         }
       }
+    },
+    {
+      "name": "a code index search's per-folder state arrives whole on the frame that settles it",
+      "before": {
+        "id": "c1",
+        "title": "Kiro Code Analysis",
+        "kind": "other",
+        "status": "in_progress",
+        "ts": 1
+      },
+      "delta": {
+        "message_id": "m1",
+        "tool_call_id": "c1",
+        "status": "completed",
+        "code_index": {
+          "outcome": "answered",
+          "folders": [
+            {
+              "store": { "summary": { "files": 120, "functions": 900 }, "state": "ready" },
+              "workspace_root": "/workspace/app",
+              "outcome": "answered"
+            },
+            {
+              "build": { "build_id": "b2", "state": "running", "phase": "parse" },
+              "workspace_root": "/data/lib",
+              "outcome": "building"
+            }
+          ]
+        }
+      },
+      "after": {
+        "id": "c1",
+        "title": "Kiro Code Analysis",
+        "kind": "other",
+        "status": "completed",
+        "ts": 1,
+        "code_index": {
+          "outcome": "answered",
+          "folders": [
+            {
+              "store": { "summary": { "files": 120, "functions": 900 }, "state": "ready" },
+              "workspace_root": "/workspace/app",
+              "outcome": "answered"
+            },
+            {
+              "build": { "build_id": "b2", "state": "running", "phase": "parse" },
+              "workspace_root": "/data/lib",
+              "outcome": "building"
+            }
+          ]
+        }
+      }
     }
   ]
 }

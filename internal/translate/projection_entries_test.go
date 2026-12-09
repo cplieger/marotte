@@ -2802,3 +2802,52 @@ func TestEntryProjection_AnUnnamedTurnTakesItsToolFramesID(t *testing.T) {
 		})
 	}
 }
+
+func TestEntryProjection_AReplayedCodeIndexReachesTheResult(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		toolCallFrame(t, "call-1", nil),
+		toolUpdateFrame(t, "call-1", "completed", map[string]any{
+			"toolId": "code_index_explore",
+			"codeIndex": map[string]any{"outcome": "building", "folders": []any{map[string]any{
+				"workspaceRoot": "/workspace/app", "outcome": "building",
+				"build": map[string]any{"buildId": "b1", "state": "queued"},
+			}}},
+		}),
+	})
+	if len(turns) != 1 {
+		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	var payload marotte.EntryToolResult
+	payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &payload)
+	if c := payload.CodeIndex; c == nil || c.Outcome != "building" || len(c.Folders) != 1 ||
+		c.Folders[0].Build == nil || c.Folders[0].Build.State != "queued" {
+		t.Errorf("tool_result code_index = %+v, want one queued folder", c)
+	}
+}
+
+// A replayed plugin handler's card reads its plugin and trigger from the id, with no live operation observed.
+func TestEntryProjection_AReplayedPluginHandlerNamesItsPluginAndTrigger(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "hook_update", map[string]any{"hook": map[string]any{
+			"hookId": "lint#SessionStart-1", "operationId": "op-1", "name": "lint#SessionStart-1", "status": "completed", "actionType": "runCommand",
+		}})),
+		turnEndFrame(t, "end_turn"),
+	})
+	if len(turns) != 1 {
+		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	var calls []marotte.EntryToolCall
+	for _, e := range turns[0].Entries {
+		if e.Kind == marotte.EntryKindToolCall {
+			var call marotte.EntryToolCall
+			payloadOf(t, e, &call)
+			calls = append(calls, call)
+		}
+	}
+	if len(calls) != 1 || calls[0].HookPlugin != "lint" || calls[0].HookTrigger != "SessionStart" ||
+		calls[0].Title != "Hook fired: lint plugin, SessionStart handler 1" {
+		t.Errorf("replayed cards = %+v, want lint's SessionStart handler 1", calls)
+	}
+}

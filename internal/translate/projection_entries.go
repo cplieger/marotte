@@ -805,6 +805,7 @@ func (p *EntryProjection) ingestToolUpdate(raw json.RawMessage) {
 		Checkpoint: checkpointFrom(tu.Meta.Kiro.Checkpoint),
 		Disclosed:  disclosedFrom(tu.Meta.Kiro.DisclosedContext),
 		Offload:    offloadFrom(tu.Meta.Kiro.OutputTransformation),
+		CodeIndex:  codeIndexFrom(tu.Meta.Kiro.CodeIndex),
 		Job:        jobFrom(tu.Meta.Kiro.Job),
 		// The meta read carries the id on a replay; rawOutput is the live path's spelling.
 		WorkflowID: cmp.Or(tu.Meta.Kiro.WorkflowID, rawOutputWorkflowID(tu.RawOutput)),

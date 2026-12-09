@@ -9,7 +9,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_UPLOAD_FILES, MAX_UPLOAD_TOTAL_BYTES } from "./upload-policy.js";
 
 const dispatch = vi.fn();
-const attachPathsToActiveChat = vi.fn();
+const attachPathsToChat = vi.fn();
+/** Each read mints a new target, so a test can tell whether the attach used the gesture's read. */
+const targetReads: { chatID: string; generation: number }[] = [];
+function attachTarget(): { chatID: string; generation: number } {
+  const target = { chatID: `c-${String(targetReads.length + 1)}`, generation: 0 };
+  targetReads.push(target);
+  return target;
+}
 const toastError = vi.fn();
 
 vi.mock("./actions/files.js", () => ({
@@ -20,7 +27,7 @@ vi.mock("./actions/files.js", () => ({
   },
   partialUploadOf: (): string[] => [],
 }));
-vi.mock("./chat.js", () => ({ attachPathsToActiveChat }));
+vi.mock("./chat.js", () => ({ attachPathsToChat, attachTarget }));
 vi.mock("./toast.js", () => ({ error: toastError, success: vi.fn(), info: vi.fn() }));
 
 /** A File of a given size without allocating the bytes. */
@@ -142,6 +149,15 @@ describe("the file browser's drop door", () => {
     expect(dispatch).toHaveBeenCalledOnce();
     expect(lastArgs()?.targetDir).toBe("/workspace/sub");
     expect(names(lastArgs()?.files)).toEqual(["a.txt"]);
+  });
+
+  it("attaches to the chat read at the drop, not one read when the upload answers", async () => {
+    await dropInBrowser([sized("a.txt", 1)]);
+    const gesture = targetReads.at(-1);
+    const opts = dispatch.mock.calls.at(-1)?.[1] as { onSuccess: (paths: string[]) => void };
+    opts.onSuccess(["/workspace/a.txt"]);
+    expect(attachPathsToChat).toHaveBeenCalledWith(["/workspace/a.txt"], gesture);
+    expect(targetReads.at(-1)).toBe(gesture);
   });
 });
 

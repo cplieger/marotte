@@ -44,13 +44,12 @@ type ForgeSnapshot struct {
 	Providers []ForgeProvider
 }
 
-// ForgeProvider is one connected forge with its repos.
+// ForgeProvider is one connected forge account.
 type ForgeProvider struct {
-	Kind  string   // "github", "gitlab", etc.
-	Host  string   // "github.com", "gitlab.company.com"
-	User  string   // authenticated username
-	Email string   // authenticated email (best-effort, may be "")
-	Repos []string // repo names the forge reported, possibly only its first page
+	Kind  string // "github", "gitlab", etc.
+	Host  string // "github.com", "gitlab.company.com"
+	User  string // authenticated username
+	Email string // authenticated email (best-effort, may be "")
 }
 
 // SSHSnapshot is the aliases ssh resolves through $HOME/.ssh/config.
@@ -77,7 +76,6 @@ type ToolsSnapshot struct {
 
 // InstalledTool is one tools-engine row the engine's live probe reports installed.
 type InstalledTool struct {
-	Version  string   // the installed version, "" when none is recorded
 	Commands []string // what the row puts on PATH; none for a library package
 	Apt      bool     // a Debian package, whose commands can include its auxiliaries
 }
@@ -97,7 +95,6 @@ const (
 	maxGrantedDirs    = 20
 	maxMemoryTags     = 30
 	maxForgeAccounts  = 5
-	maxForgeRepos     = 20
 	maxSSHHosts       = 30
 )
 
@@ -283,7 +280,7 @@ func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, fo
 	writeIntro(&b, g.workDir)
 	writeTools(&b, tools, toolsOK, g.serverAddr)
 	writeRuntime(&b, g.configDir, g.toolsDir)
-	writeToolsEngine(&b, g.configDir, g.toolsDir, g.serverAddr)
+	writeToolsEnginePointer(&b, g.toolsDir, g.serverAddr)
 	if hasMCP {
 		writeMCP(&b, mcp)
 	}
@@ -325,12 +322,13 @@ func (g *Generator) renderChat(forges ForgeSnapshot) string {
 	var b strings.Builder
 	b.WriteString("# Marotte chat\n\n")
 	b.WriteString("This session is a chat in marotte, the browser app the user is looking at. ")
-	b.WriteString("These sections describe what the user sees; the environment steering doc ")
-	b.WriteString("covers the container.\n\n")
+	b.WriteString("These sections describe what the user sees and how to install a tool; the environment ")
+	b.WriteString("steering doc covers the rest of the container.\n\n")
 	writeGitPanel(&b, g.workDir, len(forges.Providers) > 0)
 	writeUIGuide(&b, g.workDir, g.configDir)
 	writeAttachments(&b, marotte.DefaultUploadDir, g.workDir, g.configDir)
 	writeChatCapabilities(&b, g.serverAddr)
+	writeToolsEngine(&b, g.configDir, g.toolsDir, g.serverAddr)
 	return b.String()
 }
 
@@ -352,9 +350,10 @@ func (*Generator) CustomPath() string {
 	return workspace.KiroSteeringPath("custom.md")
 }
 
-// writeTools lists commands, not packages: an apt package's commands need not match its name
-// (ripgrep ships rg). With ok false the engine did not answer: no snapshot command is listed, and
-// the base-userland sentence still says that userland is present.
+// writeTools lists command names, not packages: an apt package's commands need not match its name
+// (ripgrep ships rg). Versions stay with the engine's API, which the closing line names. With ok
+// false the engine did not answer: no snapshot command is listed, and the base-userland sentence
+// still says that userland is present.
 func writeTools(b *strings.Builder, snap ToolsSnapshot, ok bool, serverAddr string) {
 	b.WriteString("## Installed tools\n\n")
 	if !ok {
@@ -362,34 +361,21 @@ func writeTools(b *strings.Builder, snap ToolsSnapshot, ok bool, serverAddr stri
 			"listed: check with `command -v`, and install through the tools engine below.\n\n")
 		return
 	}
-	cmds, libraries := listCommands(snap.Tools)
-	present := map[string]bool{}
-	for _, c := range cmds {
-		present[c.name] = true
-	}
+	cmds, libraries := listCommands(snap)
 	if len(cmds) > 0 {
-		writeCommands(b, cmds, serverAddr)
+		writeCommands(b, cmds)
 	}
-	var baked []string
-	for _, n := range defusedSorted(snap.System) {
-		if !present[n] {
-			baked = append(baked, n)
-		}
-		present[n] = true
-	}
-	if len(baked) > 0 {
-		b.WriteString("Baked into the image: " + strings.Join(baked, ", ") + "\n\n")
-	}
-	writeAbsentLine(b, present)
+	writeAbsentLine(b, cmds)
+	b.WriteString("Versions: `curl -s " + serverAddr + "/api/tools` lists every installed tool with its version and commands")
 	if libraries > 0 {
-		fmt.Fprintf(b, "%d more installed packages ship no command (mostly libraries): ", libraries)
-		b.WriteString("`dpkg -l` or `curl -s " + serverAddr + "/api/tools` lists them.\n\n")
+		fmt.Fprintf(b, ", and the packages that ship no command (%d, mostly libraries)", libraries)
 	}
+	b.WriteString("; `command -v <name>` checks one command.\n\n")
 }
 
-// writeAbsentLine names the utilities the image does not ship, leaving out any that present holds.
-func writeAbsentLine(b *strings.Builder, present map[string]bool) {
-	missing := slices.DeleteFunc(slices.Clone(notShipped), func(n string) bool { return present[n] })
+// writeAbsentLine names the utilities the image does not ship, leaving out any that cmds holds.
+func writeAbsentLine(b *strings.Builder, cmds []string) {
+	missing := slices.DeleteFunc(slices.Clone(notShipped), func(n string) bool { return slices.Contains(cmds, n) })
 	b.WriteString(debianBase)
 	switch n := len(missing); n {
 	case 0:
@@ -410,52 +396,48 @@ const debianBase = "The image is Debian slim: its base userland (coreutils, util
 // is not named.
 var notShipped = []string{"file", "bc", "xxd", "netstat", "ss"}
 
-type command struct{ name, version string }
-
-// listCommands returns each defused command once, an engine row's before an apt row's: the
-// engine's bin dir precedes /usr/bin on PATH, so its copy is the one that runs. It also counts
-// the rows that ship none.
-func listCommands(tools []InstalledTool) (cmds []command, libraries int) {
+// listCommands returns each defused command name once in cap order: engine rows' (the user picked
+// each row), then the image's, then apt rows', which also ship auxiliaries (gcc's gcov-dump). It
+// also counts the rows that ship none.
+func listCommands(snap ToolsSnapshot) (cmds []string, libraries int) {
 	seen := map[string]bool{}
-	for _, apt := range []bool{false, true} {
-		for _, t := range tools {
-			if t.Apt != apt {
-				continue
-			}
-			if len(t.Commands) == 0 {
-				libraries++
-			}
-			cmds = appendNewCommands(cmds, seen, t)
+	var apt []InstalledTool
+	for _, t := range snap.Tools {
+		if t.Apt {
+			apt = append(apt, t)
+		} else {
+			cmds = appendNewCommands(cmds, seen, t.Commands)
 		}
+		if len(t.Commands) == 0 {
+			libraries++
+		}
+	}
+	cmds = appendNewCommands(cmds, seen, snap.System)
+	for _, t := range apt {
+		cmds = appendNewCommands(cmds, seen, t.Commands)
 	}
 	return cmds, libraries
 }
 
-// appendNewCommands appends t's commands that seen lacks. Defused: names and versions come from
-// the catalog, dpkg and --version output.
-func appendNewCommands(cmds []command, seen map[string]bool, t InstalledTool) []command {
-	for _, name := range defusedSorted(t.Commands) {
+// appendNewCommands appends the names seen lacks, defused: they come from the catalog, dpkg and
+// the image probe.
+func appendNewCommands(cmds []string, seen map[string]bool, names []string) []string {
+	for _, name := range defusedSorted(names) {
 		if !seen[name] {
 			seen[name] = true
-			cmds = append(cmds, command{name: name, version: defuse(t.Version)})
+			cmds = append(cmds, name)
 		}
 	}
 	return cmds
 }
 
-// writeCommands fills the cap in listCommands' order, engine commands first: the user picked each
-// engine row, while an apt package also ships auxiliaries (gcc's gcov-dump).
-func writeCommands(b *strings.Builder, cmds []command, serverAddr string) {
+// writeCommands fills the cap in listCommands' order, then sorts what it keeps.
+func writeCommands(b *strings.Builder, cmds []string) {
 	kept := slices.Clone(cmds[:min(len(cmds), maxCommands)])
-	slices.SortFunc(kept, func(x, y command) int { return strings.Compare(x.name, y.name) })
-	entries := make([]string, 0, len(kept))
-	for _, c := range kept {
-		entries = append(entries, strings.TrimSpace(c.name+" "+c.version))
-	}
-	b.WriteString("Commands: " + strings.Join(entries, ", "))
+	slices.Sort(kept)
+	b.WriteString("Commands: " + strings.Join(kept, ", "))
 	if extra := len(cmds) - maxCommands; extra > 0 {
-		fmt.Fprintf(b, ", … and %d more (`command -v <name>` checks one; `curl -s %s/api/tools` "+
-			"lists every row's commands)", extra, serverAddr)
+		fmt.Fprintf(b, ", … and %d more", extra)
 	}
 	b.WriteString("\n\n")
 }
@@ -514,9 +496,9 @@ func writeForges(w io.Writer, snap ForgeSnapshot) {
 	}
 }
 
-// writeForgeProvider renders one connected forge: auth line, clone hint, capped repo list.
+// writeForgeProvider renders one connected forge: its auth line and clone hint. Every field is
+// a remote forge's report, so it is defused.
 func writeForgeProvider(w io.Writer, p *ForgeProvider) {
-	// Every field is a remote forge's report, so it is defused.
 	user := cmp.Or(defuse(p.User), "(authenticated)")
 	fmt.Fprintf(w, "### %s (%s)\n\n", defuse(p.Kind), defuse(p.Host))
 	if p.Email != "" {
@@ -524,17 +506,7 @@ func writeForgeProvider(w io.Writer, p *ForgeProvider) {
 	} else {
 		fmt.Fprintf(w, "- Authenticated as: %s\n", user)
 	}
-	fmt.Fprintf(w, "- Clone via: `git clone https://%s/<owner>/<repo>.git`\n", defuse(p.Host))
-	if len(p.Repos) > 0 {
-		fmt.Fprintf(w, "- Accessible repositories:\n")
-		for _, r := range p.Repos[:min(len(p.Repos), maxForgeRepos)] {
-			fmt.Fprintf(w, "  - %s\n", defuse(r))
-		}
-		if extra := len(p.Repos) - maxForgeRepos; extra > 0 {
-			fmt.Fprintf(w, "  - … and at least %d more (Settings → Integrations lists them)\n", extra)
-		}
-	}
-	fmt.Fprintln(w)
+	fmt.Fprintf(w, "- Clone via: `git clone https://%s/<owner>/<repo>.git`\n\n", defuse(p.Host))
 }
 
 func writeSSHHosts(b *strings.Builder, snap SSHSnapshot) {

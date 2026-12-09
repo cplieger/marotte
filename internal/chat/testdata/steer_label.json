@@ -51,9 +51,9 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2197",
+        "internal/agent/bridge_coord.go:2217",
         "internal/agent/entry_merge.go:962",
-        "internal/agent/runtime.go:936"
+        "internal/agent/runtime.go:946"
       ]
     },
     {
@@ -211,7 +211,7 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:962",
-        "internal/agent/runtime.go:930",
+        "internal/agent/runtime.go:940",
         "internal/chat/store_log.go:140"
       ]
     },
@@ -240,7 +240,7 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2197",
+      "site": "internal/agent/bridge_coord.go:2217",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
@@ -296,14 +296,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:930",
+      "site": "internal/agent/runtime.go:940",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:936",
+      "site": "internal/agent/runtime.go:946",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",

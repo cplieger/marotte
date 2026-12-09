@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/bridge"
+	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 )
@@ -129,14 +131,31 @@ func (rt *Runtime) resumeInterrupted(ctx context.Context, set interruptSet) {
 		rt.lifecycle.goUnlessDraining(func() { rt.resumeParentless(ctx, wf) })
 	}
 	for chatID := range chats {
-		rt.lifecycle.goUnlessDraining(func() {
-			_, release, err := rt.coord.openBridge(ctx, chatID, "")
-			defer release()
-			if err != nil {
-				slog.Warn("an interrupted run's chat could not be reopened to resume it", "chat_id", chatID, "error", err)
-			}
-		})
+		rt.lifecycle.goUnlessDraining(func() { rt.reopenForResume(ctx, chatID) })
 	}
+}
+
+// reopenForResume makes an interrupted run's chat resident, whose rehydrate resumes the chain's runs, and opens it
+// again on Runs.orphanResumeDelay while the open fails: a chat whose load failed holds no session, and nothing else
+// reopens a chat with no tab or prompt. A chat that is gone ends the tries.
+func (rt *Runtime) reopenForResume(ctx context.Context, chatID marotte.ChatID) {
+	reopen := func(ctx context.Context) (failed bool) {
+		_, release, err := rt.coord.openBridge(ctx, chatID, "")
+		release()
+		if err == nil || errors.Is(err, command.ErrChatGone) {
+			return false
+		}
+		slog.Warn("an interrupted run's chat could not be reopened to resume it; trying again later",
+			"chat_id", chatID, "delay", rt.runs.orphanResumeDelay, "error", err)
+		return true
+	}
+	if !reopen(ctx) {
+		return
+	}
+	rt.runs.retryResumeLater(rt.runs.runtimeSweep, reopen, func(tries int) {
+		slog.Error("an interrupted run's chat could not be reopened by any try; its runs stay paused until it opens",
+			"chat_id", chatID, "tries", tries)
+	})
 }
 
 // resumeParentless resumes a parentless run, whose heal loads its host session, trying again as a chat's rehydrate

@@ -166,13 +166,13 @@ func TestForgeNotify_ANewChatSeesTheAccountAtOnce(t *testing.T) {
 	host := strings.TrimPrefix(srv.URL, "http://")
 
 	id := w.signIn(t, srv)
-	if got := hostsOf(forgeSnapshot(t.Context(), w.m)); len(got) != 1 || got[0] != host {
+	if got := hostsOf(forgeSnapshot(w.m)); len(got) != 1 || got[0] != host {
 		t.Fatalf("forgeSnapshot right after the sign-in = %v, want [%s]", got, host)
 	}
 	if rec := w.send(t, http.MethodDelete, "/api/forges/"+id, ""); rec.Code != http.StatusOK {
 		t.Fatalf("DELETE the connection = %d %s", rec.Code, rec.Body)
 	}
-	if got := hostsOf(forgeSnapshot(t.Context(), w.m)); len(got) != 0 {
+	if got := hostsOf(forgeSnapshot(w.m)); len(got) != 0 {
 		t.Fatalf("forgeSnapshot right after the sign-out = %v, want none", got)
 	}
 

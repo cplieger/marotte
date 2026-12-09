@@ -1,7 +1,7 @@
 // A read-through cache over the forge listing routes (repositories, pull requests, affordances),
 // first page only. No ticker: a fill happens only because a caller asked, and the one goroutine is
-// a fill no caller waits on (a get's revalidation of a stale value it served, or a peek's fill of a
-// missing or stale entry), bounded by listFillBudget and owned by the fillPool that close ends.
+// a fill no caller waits on (a get's revalidation of a stale value it served), bounded by
+// listFillBudget and owned by the fillPool that close ends.
 
 package forges
 
@@ -144,13 +144,10 @@ type generation struct {
 type listEntry[T any] struct {
 	// at is the zero time until the first successful fill, which is what
 	// separates "nothing to serve" from "something stale to serve".
-	at time.Time
-	// asked is when peek last started a fill, so a failing one is retried
-	// once a TTL rather than on every peek.
-	asked time.Time
-	val   T
-	gen   generation
-	busy  bool // a revalidation is in flight; do not start a second
+	at   time.Time
+	val  T
+	gen  generation
+	busy bool // a revalidation is in flight; do not start a second
 }
 
 // listCache caches one KIND of listing, keyed by whatever identifies a single
@@ -166,12 +163,10 @@ type listCache[T any] struct {
 	// storing it would strand that change until the TTL.
 	gens  map[string]uint64
 	conns map[string]uint64
-	// stored, when set, is told each key a fill stored, with no lock held.
-	stored func(context.Context, cacheKey)
-	sf     singleflight.Group
-	fills  *fillPool
-	ttl    time.Duration
-	mu     sync.Mutex
+	sf    singleflight.Group
+	fills *fillPool
+	ttl   time.Duration
+	mu    sync.Mutex
 }
 
 func newListCache[T any](ttl time.Duration, fills *fillPool) *listCache[T] {
@@ -216,39 +211,17 @@ func (c *listCache[T]) serve(ctx context.Context, key cacheKey,
 		var zero T
 		return zero, false
 	}
-	c.reviveLocked(ctx, key, e, e.at, fill)
+	c.reviveLocked(ctx, key, e, fill)
 	return e.val, true
 }
 
-// peek answers key's stored value, false when none is, and never waits on the
-// forge: a missing or stale entry is filled behind the caller, detached from
-// ctx's cancellation. A failed fill is retried by the next peek a TTL after the
-// last peek asked for key, or at once if none has (serve stamps no ask).
-func (c *listCache[T]) peek(ctx context.Context, key cacheKey, fill func(context.Context) (T, error)) (T, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.entries[key]
-	if !ok {
-		e = &listEntry[T]{gen: c.genLocked(key)}
-		c.entries[key] = e
-	}
-	since := e.at
-	if e.asked.After(since) {
-		since = e.asked
-	}
-	if c.reviveLocked(ctx, key, e, since, fill) {
-		e.asked = time.Now()
-	}
-	return e.val, !e.at.IsZero()
-}
-
-// reviveLocked starts e's revalidation when since is a TTL old, none is in
-// flight and the pool is open, reporting whether it did.
-func (c *listCache[T]) reviveLocked(ctx context.Context, key cacheKey, e *listEntry[T], since time.Time,
+// reviveLocked starts e's revalidation when e is a TTL old, none is in flight
+// and the pool is open.
+func (c *listCache[T]) reviveLocked(ctx context.Context, key cacheKey, e *listEntry[T],
 	fill func(context.Context) (T, error),
-) bool {
-	if e.busy || time.Since(since) < c.ttl {
-		return false
+) {
+	if e.busy || time.Since(e.at) < c.ttl {
+		return
 	}
 	gen := e.gen
 	revalidate := func(fctx context.Context) error {
@@ -256,21 +229,19 @@ func (c *listCache[T]) reviveLocked(ctx context.Context, key cacheKey, e *listEn
 		if err != nil {
 			return err
 		}
-		c.store(fctx, key, gen, val)
+		c.store(key, gen, val)
 		return nil
 	}
-	// A failure is not reported: the next get retries, and so does the next peek (peek says when).
+	// A failure is not reported: the next get retries.
 	settled := func(err error) {
 		c.clearBusy(key)
 		if err != nil {
 			slog.Debug("forges: listing revalidation failed", "key", key, "error", err)
 		}
 	}
-	if !c.fills.detach(ctx, revalidate, settled) {
-		return false
+	if c.fills.detach(ctx, revalidate, settled) {
+		e.busy = true
 	}
-	e.busy = true
-	return true
 }
 
 // Concurrent callers for one key share a single fetch, as two browser tabs opening one list
@@ -293,7 +264,7 @@ func (c *listCache[T]) fillNow(ctx context.Context, key cacheKey,
 				return err
 			}
 			val = got
-			c.store(fctx, key, gen, val)
+			c.store(key, gen, val)
 			return nil
 		})
 		if err != nil {
@@ -319,7 +290,7 @@ func (c *listCache[T]) fillNow(ctx context.Context, key cacheKey,
 
 // store records a successful fill, unless its generation moved while it was in
 // flight (see listCache.gens).
-func (c *listCache[T]) store(ctx context.Context, key cacheKey, gen generation, val T) {
+func (c *listCache[T]) store(key cacheKey, gen generation, val T) {
 	c.mu.Lock()
 	if gen != c.genLocked(key) {
 		c.mu.Unlock()
@@ -334,9 +305,6 @@ func (c *listCache[T]) store(ctx context.Context, key cacheKey, gen generation, 
 	e.gen = gen
 	e.at = time.Now()
 	c.mu.Unlock()
-	if c.stored != nil {
-		c.stored(ctx, key)
-	}
 }
 
 func (c *listCache[T]) clearBusy(key cacheKey) {

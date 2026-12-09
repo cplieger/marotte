@@ -153,6 +153,10 @@ var ErrSessionClosing = errors.New("the agent engine did not finish closing this
 // ErrSessionClosed refuses a call on a session that is closed.
 var ErrSessionClosed = errors.New("this session is closed")
 
+// ErrSessionDetached fails a session door whose lane overflowed while it ran: frames were dropped, so the session is
+// never opened.
+var ErrSessionDetached = errors.New("marotte fell behind reading this chat's session while it opened and dropped it; send the message again")
+
 // ErrSessionOpening refuses a call on a session whose door has not answered yet: nothing of the chat is on the wire.
 var ErrSessionOpening = errors.New("this chat's session is still opening")
 

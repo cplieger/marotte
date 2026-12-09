@@ -242,7 +242,7 @@ describe("renderDeviceSignIn", () => {
     cancel.click();
     expect(cancel.disabled).toBe(true);
     expect(cancel.getAttribute("aria-busy")).toBe("true");
-    expect(fetchSpy).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledOnce(), 5000);
     expect(fetchSpy.mock.calls[0]![0]).toBe("/api/forges/oauth/github/cancel");
     expect(JSON.parse(fetchSpy.mock.calls[0]![1]!.body as string)).toEqual({
       grant_id: "0123456789abcdef0123456789abcdef",

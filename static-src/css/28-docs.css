@@ -707,6 +707,19 @@
   color: var(--c-text-secondary);
 }
 
+.powers-load-errors {
+  margin: var(--sp-1) 0 0;
+  padding-inline-start: var(--sp-4);
+}
+
+.powers-load-name {
+  color: var(--c-text-primary);
+}
+
+.powers-load-reason {
+  display: block;
+}
+
 .powers-installed {
   font-size: var(--fs-sm);
   color: var(--c-text-secondary);

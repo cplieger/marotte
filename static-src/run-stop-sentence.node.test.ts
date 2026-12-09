@@ -27,6 +27,31 @@ describe("stopSentence", () => {
       want: "Marked complete by you",
     },
     {
+      name: "a run that completed after a step was marked done",
+      s: { status: "completed", stopInitiator: "user", stopNodeId: "review" },
+      want: "Completed after you marked step review done",
+    },
+    {
+      name: "a run that completed after a step was marked done while one other ran",
+      s: {
+        status: "completed",
+        stopInitiator: "user",
+        stopNodeId: "review",
+        stopSiblingNodeIds: ["lint"],
+      },
+      want: "Completed after you marked step review done while 1 other step was running",
+    },
+    {
+      name: "a run that completed after a step was marked done while others ran",
+      s: {
+        status: "completed",
+        stopInitiator: "user",
+        stopNodeId: "review",
+        stopSiblingNodeIds: ["lint", "docs"],
+      },
+      want: "Completed after you marked step review done while 2 other steps were running",
+    },
+    {
       name: "an initiator other than a user",
       s: { status: "aborted", stopInitiator: "parent" },
       want: "Stopped by parent",

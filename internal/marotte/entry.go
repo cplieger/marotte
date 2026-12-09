@@ -202,6 +202,7 @@ type EntryToolCall struct {
 	SourcePath     string           `json:"source_path,omitempty"`
 	ClassifierNote string           `json:"classifier_note,omitempty"`
 	HookTrigger    string           `json:"hook_trigger,omitempty"`
+	HookPlugin     string           `json:"hook_plugin,omitempty"`
 	Checkpoint     *ToolCheckpoint  `json:"checkpoint,omitempty"`
 	MCP            *MCPToolIdentity `json:"mcp,omitempty"`
 	Disclosed      *ToolDisclosed   `json:"disclosed,omitempty"`
@@ -230,6 +231,7 @@ type EntryToolResult struct {
 	Disclosed  *ToolDisclosed  `json:"disclosed,omitempty"`
 	Denial     *ToolDenial     `json:"denial,omitempty"`
 	Offload    *ToolOffload    `json:"offload,omitempty"`
+	CodeIndex  *ToolCodeIndex  `json:"code_index,omitempty"`
 	// Interaction is how the call's approval or question was answered.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is ToolCall's. A result whose job has no End sealed the call while the job ran on.
@@ -752,7 +754,7 @@ func CompactionEntryID(summary []byte, emptyOrdinal int) string {
 }
 
 // EntryToolCallOf is the tool_call payload for a call as the wire created it: the card's
-// fields minus Offload and Interaction, which only a result carries.
+// fields minus Offload, CodeIndex and Interaction, which only a result carries.
 func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 	return EntryToolCall{
 		ID:             tc.ID,
@@ -767,6 +769,7 @@ func EntryToolCallOf(tc *ToolCall) EntryToolCall {
 		TerminalID:     tc.TerminalID,
 		SourcePath:     tc.SourcePath,
 		HookTrigger:    tc.HookTrigger,
+		HookPlugin:     tc.HookPlugin,
 		Checkpoint:     tc.Checkpoint,
 		MCP:            tc.MCP,
 		Disclosed:      tc.Disclosed,
@@ -805,6 +808,7 @@ func ToolCallOfEntry(e *EntryToolCall) ToolCall {
 		TerminalID:     e.TerminalID,
 		SourcePath:     e.SourcePath,
 		HookTrigger:    e.HookTrigger,
+		HookPlugin:     e.HookPlugin,
 		Checkpoint:     e.Checkpoint,
 		MCP:            e.MCP,
 		Disclosed:      e.Disclosed,
@@ -835,6 +839,7 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		Disclosed:   tc.Disclosed,
 		Denial:      tc.Denial,
 		Offload:     tc.Offload,
+		CodeIndex:   tc.CodeIndex,
 		Interaction: tc.Interaction,
 		Job:         tc.Job,
 		HookRefusal: tc.HookRefusal,

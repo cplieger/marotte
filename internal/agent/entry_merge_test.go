@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1669,5 +1670,26 @@ func TestMergeEntries_AReplayedJobEndFillsTheRecordedPartialRow(t *testing.T) {
 				t.Errorf("job_ended %s = %+v, want the recorded row in its turn with the replay's output, card and end", ends[0].Turn, end)
 			}
 		})
+	}
+}
+
+func TestUnionToolResult_FillsACodeIndexOnlyTheReplayHolds(t *testing.T) {
+	t.Parallel()
+	mk := func(r marotte.EntryToolResult) *marotte.Entry {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &marotte.Entry{Kind: marotte.EntryKindToolResult, Payload: raw}
+	}
+	replayed := &marotte.ToolCodeIndex{Outcome: "answered", Folders: []marotte.ToolCodeIndexFolder{{WorkspaceRoot: "/w", Outcome: "answered"}}}
+	rec := mk(marotte.EntryToolResult{Status: marotte.ToolCompleted})
+	unionToolResult(rec, mk(marotte.EntryToolResult{Status: marotte.ToolCompleted, CodeIndex: replayed}), true, false)
+	var r marotte.EntryToolResult
+	if err := json.Unmarshal(rec.Payload, &r); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(r.CodeIndex, replayed) {
+		t.Errorf("record code_index after union = %+v, want the replay's %+v", r.CodeIndex, replayed)
 	}
 }

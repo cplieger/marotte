@@ -85,6 +85,14 @@ const (
 	methodKiroSecretDelete = "_kiro/secret/delete" //nolint:gosec // G101: ACP method name, not a credential
 )
 
+// KAS's spec editor-context pulls, A→C, `{sessionId}`, sent before each non-continuation turn of a spec,
+// quick-spec or bug-fix session under a 250 ms budget. KAS keeps `path` / `paths` only when the result is an
+// object holding that key; null counts as a rejected pull.
+const (
+	methodKiroWorkspaceActiveFile = "_kiro/workspace/active_file"
+	methodKiroWorkspaceOpenFiles  = "_kiro/workspace/currently_open_files"
+)
+
 // `_kiro/spec/*` is deliberately unwired: its invoke verbs drive fire-and-forget turns with no turn-end signal.
 
 // KAS memory verbs, session-less engine requests: list {limit 1..1000, cursor?, scopes?,
@@ -105,11 +113,11 @@ const (
 	methodKiroMemorySyncStatus    = "_kiro/memory/syncStatus"
 )
 
-// KAS memory import and export, session-less too. All three answer -32000 MemoryImportComingSoonError until
-// kiro-cli's memory-import experiment reaches the account.
+// KAS memory import and export, session-less too.
 const (
 	methodKiroMemoryGetImportPrompt = "_kiro/memory/getImportPrompt" // {} → {prompt}
 	methodKiroMemoryImport          = "_kiro/memory/import"          // {content: JSONL} → {totalLines, added[], duplicates[], skipped[], failed[]}
+	methodKiroMemoryPreviewImport   = "_kiro/memory/previewImport"   // import's params and answer; applies nothing, added[] has no id
 	methodKiroMemoryExport          = "_kiro/memory/export"          // {} → {format: "jsonl", content: JSONL, recordCount}
 )
 

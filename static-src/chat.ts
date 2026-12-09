@@ -64,6 +64,7 @@ import { dropCover, holdCover, moveFocusOffTranscript } from "./transcript-cover
 import {
   addAttachment,
   addAttachmentTo,
+  attachmentGeneration,
   toAttached,
   unownedAttachmentPaths,
 } from "./attachments.js";
@@ -152,8 +153,10 @@ function clearChatLoadError(): void {
   }
 }
 
-/** The transcript's failure affordance: the message and one Retry button running `retry`. */
+/** The transcript's failure affordance, one at a time: the message and one Retry button running
+ *  `retry`. */
 function paintChatLoadError(message: string, retry: () => void): void {
+  clearChatLoadError();
   const box = el("div", { className: "load-error" }, el("span", {}, message));
   const btn = el("button", { type: "button", className: "btn-small" }, "Retry");
   btn.addEventListener("click", retry);
@@ -169,7 +172,17 @@ export function showBlankLoadFailure(chatID: string): void {
   if (getPaintedId() !== chatID) {
     return;
   }
-  clearChatLoadError();
+  paintChatLoadError("Failed to load messages.", () => {
+    void retryChatLoad(chatID);
+  });
+}
+
+/** The store's painter for a required newest page that failed (`registerRequiredPageFailure`):
+ *  the Retry box over the painted chat's resident turns. A hidden chat refetches on activation. */
+export function showRequiredPageFailure(chatID: string): void {
+  if (getPaintedId() !== chatID) {
+    return;
+  }
   paintChatLoadError("Failed to load messages.", () => {
     void retryChatLoad(chatID);
   });
@@ -612,15 +625,38 @@ export async function resolveUnknownChat(id: string): Promise<"opened" | "gone" 
   return verdict;
 }
 
+/** The chat an attach gesture is for, with its attachment generation, so a closed chat drops the files. */
+interface AttachTarget {
+  readonly chatID: string;
+  readonly generation: number;
+}
+
+/** The active chat as an attach target, read at the gesture: an upload answers after the reader may have moved on. */
+export function attachTarget(): AttachTarget {
+  const chatID = getActiveId();
+  return { chatID, generation: attachmentGeneration(chatID) };
+}
+
 /**
- * Attach workspace files to the active chat's next prompt as pills, switching to the chat
- * tab if needed. PLURAL: per-file calls would each create a chat on an empty workspace.
+ * Attach workspace files to `target`'s next prompt as pills (a new chat when it names none),
+ * switching to the chat tab if needed; a target the reader has left gets them unseen. PLURAL:
+ * per-file calls would each create a chat on an empty workspace.
  */
-export async function attachPathsToActiveChat(paths: readonly string[]): Promise<void> {
+export async function attachPathsToChat(
+  paths: readonly string[],
+  target: AttachTarget = attachTarget(),
+): Promise<void> {
   if (paths.length === 0) {
     return;
   }
-  let id = getActiveId();
+  // A gesture with no chat open owns none, so the files go where the composer's text goes: the chat open now.
+  let id = target.chatID === "" ? getActiveId() : target.chatID;
+  if (id !== "" && id !== getActiveId()) {
+    for (const p of paths) {
+      addAttachmentTo(id, p, target.generation);
+    }
+    return;
+  }
   if (id === "") {
     id = await createSession();
     if (id === "") {

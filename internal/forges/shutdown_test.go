@@ -42,6 +42,23 @@ func (f *stalledFill) state() (calls int, ended error) {
 	return f.calls, f.ended
 }
 
+// leftGet starts a cold get of key k and cancels its caller, leaving the fill
+// running in c's pool. Call it inside a synctest bubble.
+func leftGet(t *testing.T, c *listCache[[]string], fill func(context.Context) ([]string, error)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.get(ctx, testKey("k"), false, fill)
+		done <- err
+	}()
+	synctest.Wait()
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("get(left) error = %v, want context.Canceled", err)
+	}
+}
+
 func closeAsync(p *fillPool) <-chan error {
 	out := make(chan error, 1)
 	go func() { out <- p.close(context.Background()) }()
@@ -52,26 +69,18 @@ func closeAsync(p *fillPool) <-chan error {
 // it has, and starts nothing after.
 func TestFillPool_CloseCancelsAndWaitsForAFillNoCallerWaitsOn(t *testing.T) {
 	starts := map[string]func(t *testing.T, c *listCache[[]string], fill func(context.Context) ([]string, error)){
-		"a missing entry's peek fill": func(t *testing.T, c *listCache[[]string], fill func(context.Context) ([]string, error)) {
+		"a stale entry's revalidation": func(t *testing.T, c *listCache[[]string], fill func(context.Context) ([]string, error)) {
 			t.Helper()
-			if _, ok := c.peek(t.Context(), testKey("k"), fill); ok {
-				t.Fatal("peek(cold) answered a value, want none")
+			fresh := func(context.Context) ([]string, error) { return []string{"v"}, nil }
+			if _, err := c.get(t.Context(), testKey("k"), false, fresh); err != nil {
+				t.Fatalf("get(cold) error = %v, want nil", err)
+			}
+			synctest.Sleep(time.Hour + time.Nanosecond)
+			if got, err := c.get(t.Context(), testKey("k"), false, fill); err != nil || len(got) != 1 {
+				t.Fatalf("get(stale) = %v, %v, want the stored value at once", got, err)
 			}
 		},
-		"a shared fill its caller left": func(t *testing.T, c *listCache[[]string], fill func(context.Context) ([]string, error)) {
-			t.Helper()
-			ctx, cancel := context.WithCancel(t.Context())
-			done := make(chan error, 1)
-			go func() {
-				_, err := c.get(ctx, testKey("k"), false, fill)
-				done <- err
-			}()
-			synctest.Wait()
-			cancel()
-			if err := <-done; !errors.Is(err, context.Canceled) {
-				t.Fatalf("get(left) error = %v, want context.Canceled", err)
-			}
-		},
+		"a shared fill its caller left": leftGet,
 	}
 	for name, start := range starts {
 		t.Run(name, func(t *testing.T) {
@@ -107,7 +116,6 @@ func TestFillPool_CloseCancelsAndWaitsForAFillNoCallerWaitsOn(t *testing.T) {
 					t.Errorf("the fill's context ended with %v, want context.Canceled (the close, not the budget)", ended)
 				}
 
-				c.peek(t.Context(), testKey("k2"), f.fill)
 				if _, err := c.get(t.Context(), testKey("k"), true, f.fill); !errors.Is(err, errFillsClosed) {
 					t.Errorf("get(after close) error = %v, want errFillsClosed", err)
 				}
@@ -126,7 +134,7 @@ func TestFillPool_CloseGivesUpWithItsContext(t *testing.T) {
 		pool := newFillPool(maxListFills)
 		c := newListCache[[]string](time.Hour, pool)
 		f := newStalledFill()
-		c.peek(t.Context(), testKey("k"), f.fill)
+		leftGet(t, c, f.fill)
 		synctest.Wait()
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -151,18 +159,33 @@ func (s *stalledRepos) ListRepos(ctx context.Context, _ ...forgeapi.ListOption) 
 	return forgeapi.Page[forgeapi.Repository]{}, err
 }
 
-// Shutdown owns the repository read HeldRepoNames leaves behind its caller:
-// it cancels the read and returns once the read has.
+// Shutdown owns a repository read its caller left: it cancels the read and
+// returns once the read has.
 func TestManagerShutdown_CancelsAndWaitsForARepositoryRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		core := &stalledRepos{fakeCore: &fakeCore{}, fill: newStalledFill()}
 		m := recordManager(t, core)
-		if names := m.HeldRepoNames(t.Context(), "github:github.com", testSignIn); names != nil {
-			t.Fatalf("HeldRepoNames() before any read = %v, want nil", names)
+		h, err := m.reader("github:github.com")
+		if err != nil {
+			t.Fatal(err)
 		}
+		req, err := resolveList()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		left := make(chan error, 1)
+		go func() {
+			_, err := m.repoPage(ctx, &h, &req, false)
+			left <- err
+		}()
 		synctest.Wait()
+		cancel()
+		if err := <-left; !errors.Is(err, context.Canceled) {
+			t.Fatalf("repoPage(left) error = %v, want context.Canceled", err)
+		}
 		if calls, _ := core.fill.state(); calls != 1 {
-			t.Fatalf("repository reads HeldRepoNames started = %d, want 1", calls)
+			t.Fatalf("repository reads started = %d, want 1", calls)
 		}
 
 		var returned atomic.Bool

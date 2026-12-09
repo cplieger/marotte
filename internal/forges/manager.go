@@ -33,9 +33,6 @@ type Change struct {
 	// AccountChanged is a sign-in or a sign-out: state keyed by ID's account
 	// is dropped.
 	AccountChanged bool
-	// ReposListed is a first repository page of ID stored in the cache: no
-	// row changed, only what HeldRepoNames answers may have.
-	ReposListed bool
 }
 
 type coreFactory func(spec *connectionSpec, opts []forgeapi.Option) (forgeapi.Core, error)
@@ -122,8 +119,7 @@ const codeConnectionUnusable = "connection_unusable"
 
 // NewManager builds a Manager over the records and the credential store in
 // configDir; Load reads them. notify is required: it is told every change a
-// mutation, a check, a healing Load or a stored repository page makes, and
-// must not block.
+// mutation, a check or a healing Load makes, and must not block.
 func NewManager(configDir string, notify func(context.Context, Change)) *Manager {
 	m := &Manager{
 		notify:     notify,
@@ -135,9 +131,6 @@ func NewManager(configDir string, notify func(context.Context, Change)) *Manager
 		records:    newRecordsFile(configDir),
 		deadlines:  mutationDeadlines{total: mutationDeadline, reserve: durableReserve},
 		locks:      keylock.New(cmp.Compare[string]),
-	}
-	m.lists.repos.stored = func(ctx context.Context, key cacheKey) {
-		m.notify(ctx, Change{ID: key.conn, ReposListed: true})
 	}
 	return m
 }
@@ -563,27 +556,6 @@ func sweep(store creds.Store, keys []string, recs []connectionRecord) {
 			slog.Warn("forges: a credential no connection owns could not be removed", "key", logsafe.Field(k), "error", err)
 		}
 	}
-}
-
-// HeldRepoNames answers the display paths on the cached first page of
-// connection id's repository list: nil when id is unusable, no longer signed
-// in as account, or holds no page. It never waits on the forge: a missing or
-// stale page is read behind the caller, detached from ctx's cancellation, and
-// a Change with ReposListed is notified when it lands.
-func (m *Manager) HeldRepoNames(ctx context.Context, id, account string) []string {
-	h, err := m.reader(id)
-	if err != nil || h.account != account {
-		return nil
-	}
-	page, ok := m.lists.repos.peek(ctx, firstRepoPage(&h), repoFill(&h, nil))
-	if !ok {
-		return nil
-	}
-	names := make([]string, 0, len(page.Repos))
-	for i := range page.Repos {
-		names = append(names, page.Repos[i].FullName)
-	}
-	return names
 }
 
 // capabilities answers what h's instance and credential can do, through the

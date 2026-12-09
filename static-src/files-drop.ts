@@ -2,7 +2,7 @@
 
 import { el } from "@cplieger/reactive";
 import { upload, partialUploadOf } from "./actions/files.js";
-import { attachPathsToActiveChat } from "./chat.js";
+import { attachPathsToChat, attachTarget } from "./chat.js";
 import { byId } from "./dom.js";
 import { iconEl } from "./icon-el.js";
 import { installDropZone } from "./drop-zone.js";
@@ -44,15 +44,16 @@ export function initChatAttach(): void {
     if (screened.files === null) {
       return;
     }
+    const target = attachTarget();
     void upload.dispatch(
       { files: screened.files, targetDir: UPLOADS_DIR },
       {
         onSuccess: (paths) => {
-          void attachPathsToActiveChat(paths);
+          void attachPathsToChat(paths, target);
         },
         onError: (err) => {
           // A partial batch is not rolled back, so attach what landed; the action already toasted.
-          void attachPathsToActiveChat(partialUploadOf(err.cause));
+          void attachPathsToChat(partialUploadOf(err.cause), target);
         },
       },
     );
