@@ -36,7 +36,7 @@ const botHeader = {
   updated_at: 0,
   turn_count: 0,
   run: IDLE_RUN,
-  bot: { state: "draft", idle_minutes: 0, rules: 0, rules_version: 0 },
+  bot: { state: "draft", idle_minutes: 0, rules: 0, rules_version: 0, spec_version: 0 },
 };
 
 let style: HTMLStyleElement;

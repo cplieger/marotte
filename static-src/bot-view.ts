@@ -66,17 +66,25 @@ export function watchAnyBotPageDirty(): boolean {
   return dirty.value.size > 0;
 }
 
-/** The transcript under either Bot screen takes no input while one of them covers it. */
-export function syncTranscriptInert(): void {
-  const wrap = maybeEl("messages-wrap");
-  if (wrap === null) {
-    return;
-  }
-  const covered = ["bot-setup", "bot-advanced"].some((id) => {
+/** The chat view under the Bot screens: the transcript takes no input under either; the composer steps aside for
+ *  the Advanced page, which has its own model and approval controls, and keeps only its box and Send on a draft. */
+export function syncBotCovers(): void {
+  const shown = (id: string): boolean => {
     const cover = maybeEl(id);
     return cover !== null && !cover.classList.contains("hidden");
-  });
-  wrap.inert = covered;
+  };
+  const page = shown("bot-advanced");
+  const setup = shown("bot-setup");
+  const wrap = maybeEl("messages-wrap");
+  if (wrap !== null) {
+    wrap.inert = page || setup;
+  }
+  const form = maybeEl("prompt-form");
+  form?.toggleAttribute("data-bot-page", page);
+  form?.toggleAttribute(
+    "data-bot-draft",
+    setup && maybeEl("bot-setup")?.hasAttribute("data-draft") === true,
+  );
 }
 
 // deadset:ignore DS1001 -- test seam: the open-page set and the unsaved marks, reached only through _resetBotAdvancedForTest

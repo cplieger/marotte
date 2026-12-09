@@ -27,8 +27,14 @@
   gap: var(--sp-3);
 }
 
-.bot-setup-back {
+/* `.bot-adv-link`'s face, laid out as the Advanced page's own back link; the selector outranks its `font`. */
+.bot-setup .bot-setup-back {
   align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-block-size: var(--btn-h);
+  font-size: var(--fs-sm);
 }
 
 .bot-setup-name {
@@ -55,7 +61,8 @@
   color: var(--c-text-primary);
 }
 
-.bot-setup-goal {
+/* The scope outranks `.page-textarea` (18-pages.css, later in the bundle), so the goal keeps the choice's size. */
+.bot-setup .bot-setup-goal {
   min-block-size: 4.75rem;
   field-sizing: content;
   font-size: var(--fs-md);
@@ -496,7 +503,7 @@
   padding: var(--sp-1) var(--sp-3) var(--sp-3);
 }
 
-.bot-rule-prompt {
+.bot-rule .bot-rule-prompt {
   field-sizing: content;
   min-block-size: 4.75rem;
 }
@@ -761,4 +768,13 @@
   .pill-bot-phone {
     display: inline;
   }
+}
+
+/* The composer under the Bot screens (bot-view.ts `syncBotCovers`). A draft keeps its disabled box and Send. The
+   Advanced page has its own model and approval controls, so the composer steps aside, but a waiting question's card
+   stays: a supervised Bot's turn may wait on it. */
+[id="prompt-form"][data-bot-draft] .pill-slot,
+[id="prompt-form"][data-bot-page] > :not(.decision-dock),
+[id="prompt-form"][data-bot-page]:not(:has(> .decision-dock:not(.hidden))) {
+  display: none;
 }

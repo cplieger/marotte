@@ -25,7 +25,7 @@ function session(id: string, bot?: BotState): Session {
     working_label: "Thinking",
     ...(bot === undefined
       ? {}
-      : { bot: { state: bot, idle_minutes: 0, rules: 0, rules_version: 0 } }),
+      : { bot: { state: bot, idle_minutes: 0, rules: 0, rules_version: 0, spec_version: 0 } }),
   };
 }
 

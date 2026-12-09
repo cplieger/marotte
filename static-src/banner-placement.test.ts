@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { page } from "vitest/browser";
 import indexHtml from "../static/index.html?raw";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
-import { syncTranscriptInert } from "./bot-view.js";
+import { syncBotCovers } from "./bot-view.js";
 
 describe("banner band placement (static/index.html)", () => {
   it("puts the banner stack outside the transcript scroller's wrapper", () => {
@@ -246,7 +246,7 @@ describe("the banner band over a Bot's setup or Advanced page", () => {
       const cover = app.querySelector<HTMLElement>(sel)!;
       const band = app.querySelector<HTMLElement>("#banner-stack")!;
       cover.classList.remove("hidden");
-      syncTranscriptInert();
+      syncBotCovers();
       try {
         expect(getComputedStyle(band).position).toBe("static");
         expect(cover.getBoundingClientRect().top).toBeGreaterThanOrEqual(
@@ -259,7 +259,7 @@ describe("the banner band over a Bot's setup or Advanced page", () => {
         );
       } finally {
         cover.classList.add("hidden");
-        syncTranscriptInert();
+        syncBotCovers();
       }
     },
   );

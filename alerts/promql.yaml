@@ -283,7 +283,7 @@ groups:
           description: >
             A Bot's rule started a turn and marotte approved its tool
             request with nobody watching, because approval under Unattended
-            Bot turns in Settings is on. A rule's prompt can carry text
+            Bot turns is on. A rule's prompt can carry text
             other people wrote. Turn the setting off to refuse instead.
 
       # rule_id is the event rule's id. A blocked rule launches nothing until

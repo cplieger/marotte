@@ -549,6 +549,8 @@ export interface BotSummary {
   /** Rules counts the enabled rules. */
   rules: number;
   rules_version: number;
+  /** SpecVersion is Bot.SpecVersion, so a setup screen sees a write it did not make before its next save. */
+  spec_version: number;
 }
 
 /** BusyChat is one chat the handshake states, with the revision of its last liveness decision. */

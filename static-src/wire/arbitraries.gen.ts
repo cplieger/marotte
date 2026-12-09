@@ -747,8 +747,9 @@ const arbModel = fc.letrec<{
       idle_minutes: fc.double({ noNaN: true, noDefaultInfinity: true }),
       rules: fc.double({ noNaN: true, noDefaultInfinity: true }),
       rules_version: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      spec_version: fc.double({ noNaN: true, noDefaultInfinity: true }),
     },
-    { requiredKeys: ["state", "idle_minutes", "rules", "rules_version"] },
+    { requiredKeys: ["state", "idle_minutes", "rules", "rules_version", "spec_version"] },
   ),
   BusyChat: fc.record(
     {

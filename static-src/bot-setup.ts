@@ -19,7 +19,7 @@ import {
   setDraft,
   watchAnyDraftTyped,
 } from "./bot-draft.js";
-import { setBotPageOpen, syncTranscriptInert, watchBotPage } from "./bot-view.js";
+import { setBotPageOpen, syncBotCovers, watchBotPage } from "./bot-view.js";
 import { byId } from "./dom.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CHEVRON_LEFT, ICON_MODEL_UI } from "./icons.js";
@@ -56,6 +56,8 @@ const GOAL_SAVE_MS = 1_000;
 interface Model {
   setup: BotSetup | null;
   version: number;
+  /** The highest header version a catch-up read was sent for. */
+  asked: number;
   goal: string;
   /** A rule the server has not minted yet has id "". */
   rules: Rule[];
@@ -100,6 +102,7 @@ function newModel(): Model {
   return {
     setup: null,
     version: 0,
+    asked: 0,
     goal: "",
     rules: [],
     saving: false,
@@ -130,20 +133,42 @@ function onlyPick(rules: readonly Rule[]): SimplePick | null {
 // ---- reads ----------------------------------------------------------------------------------------
 
 /** Read the setup. `seed` takes the Bot's goal and rules as the screen's own; otherwise only the version and the
- *  fields a save sends back as read move, and the user's edits stay. */
+ *  fields a save sends back as read move, and the user's edits stay. A read older than a save's answer is dropped. */
 async function readSetup(id: string, m: Model, seed: boolean): Promise<void> {
   const s = await loadBotSetup.dispatch(id);
-  if (s === null || models.get(id) !== m) {
+  const version = s?.bot?.spec_version ?? 0;
+  if (s === null || models.get(id) !== m || version < m.version) {
     return;
   }
   m.setup = s;
-  m.version = s.bot?.spec_version ?? 0;
+  m.version = version;
   if (seed) {
     m.goal = s.bot?.goal ?? "";
     m.rules = [...(s.bot?.rules ?? [])];
   }
   bump();
 }
+
+/** Read the setup again once the header says a write this screen did not make moved the Bot's version, unless an
+ *  edit of this screen's is still to save: that save's 409 says so instead. */
+function catchUp(id: string, draft: boolean, version: number): void {
+  const m = models.get(id);
+  if (
+    m?.setup == null ||
+    version <= Math.max(m.version, m.asked) ||
+    m.saving ||
+    m.goalTimer !== null ||
+    m.changed ||
+    m.creating
+  ) {
+    return;
+  }
+  m.asked = version;
+  void readSetup(id, m, !draft);
+}
+
+/** A started Bot's screen before its first read: it shows no choice and takes no edit. */
+const loading = (m: Model, draft: boolean): boolean => !draft && m.setup === null;
 
 function modelFor(id: string): Model {
   let m = models.get(id);
@@ -270,7 +295,7 @@ function settleSave(id: string, m: Model, withRules: boolean, r: BotSaveResult |
   }
   m.status =
     r?.error !== undefined && r.error !== "" ? r.error : "Could not save this Bot. Try again.";
-  void readSetup(id, m, false);
+  void readSetup(id, m, true);
 }
 
 function editRule(id: string, m: Model, draft: boolean, index: number, pick: SimplePick): void {
@@ -423,6 +448,9 @@ function onPickStart(start: string): void {
     return;
   }
   const m = modelFor(v.id);
+  if (loading(m, v.draft)) {
+    return;
+  }
   const fresh = { start, choice: p.defaultChoice };
   const rules = rulesOf(v.id, m, v.draft);
   if (rules.length === 0) {
@@ -448,6 +476,9 @@ function onPickChoice(choice: string): void {
     return;
   }
   const m = modelFor(v.id);
+  if (loading(m, v.draft)) {
+    return;
+  }
   m.choiceError = "";
   const pick = onlyPick(rulesOf(v.id, m, v.draft));
   if (pick !== null) {
@@ -650,15 +681,17 @@ function paint(): void {
   const goal = v.draft ? draftFor(v.id).goal : m.goal;
   const only = rules[0];
   const pick = onlyPick(rules);
+  const waiting = loading(m, v.draft);
 
   r.back.hidden = v.draft;
   r.nameText.textContent = v.draft ? "New Bot" : (m.setup?.name ?? get(v.id)?.name ?? "");
   if (r.goal.value !== goal) {
     r.goal.value = goal;
   }
+  r.goal.readOnly = waiting;
   showError(r.goal, r.goalError, m.goalError);
 
-  const points = cat === null || mode === "list" ? [] : startingPointsFor(cat);
+  const points = cat === null || mode === "list" || waiting ? [] : startingPointsFor(cat);
   r.or.hidden = points.length === 0;
   r.starts.hidden = points.length === 0;
   drawOptions(r, points, pick?.start ?? null);
@@ -681,7 +714,7 @@ function paint(): void {
     drawn.rules = "";
     r.rules.replaceChildren();
   }
-  shownText(r.none, mode === "none" ? NO_RULES : "");
+  shownText(r.none, mode === "none" && !waiting ? NO_RULES : "");
   shownText(r.rulesNote, mode === "list" ? "Change these on the Advanced page." : "");
 
   r.status.textContent = m.status;
@@ -707,6 +740,9 @@ function onGoalInput(): void {
   }
   const value = refs.goal.value;
   const m = modelFor(v.id);
+  if (loading(m, v.draft)) {
+    return;
+  }
   m.goalError = "";
   if (v.draft) {
     setDraft(v.id, { ...draftFor(v.id), goal: value });
@@ -769,7 +805,7 @@ function build(root: HTMLElement): Refs {
       "button",
       {
         type: "button",
-        className: "btn-small bot-setup-back",
+        className: "bot-adv-link bot-setup-back",
         onclick: () => {
           closeBotSetup();
         },
@@ -792,7 +828,7 @@ function build(root: HTMLElement): Refs {
       className: "section-hint field-error",
       hidden: true,
     }),
-    or: el("p", { id: "bot-setup-or", className: "bot-setup-or" }, "Or pick when it acts:"),
+    or: el("p", { id: "bot-setup-or", className: "bot-setup-or" }, "Pick when it acts:"),
     starts: el("div", {
       className: "bot-setup-starts",
       role: "listbox",
@@ -920,7 +956,8 @@ export function initBotSetup(): void {
     untracked(() => {
       const v = current();
       root.classList.toggle("hidden", v === null);
-      syncTranscriptInert();
+      root.toggleAttribute("data-draft", v?.draft === true);
+      syncBotCovers();
       if (key === shownKey) {
         return;
       }
@@ -943,10 +980,13 @@ export function initBotSetup(): void {
     revision.value;
     watchRuleCatalog();
     const v = current();
-    if (v !== null) {
-      watchSession(v.id);
-    }
-    untracked(paint);
+    const version = v === null ? undefined : watchSession(v.id)?.bot?.spec_version;
+    untracked(() => {
+      if (v !== null && version !== undefined) {
+        catchUp(v.id, v.draft, version);
+      }
+      paint();
+    });
   });
 }
 

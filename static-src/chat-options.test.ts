@@ -60,7 +60,8 @@ let messageCount = 3;
 let tangent = false;
 let compacting = false;
 /** The active chat's Bot summary; undefined for a regular chat. */
-let bot: { state: "active"; idle_minutes: 0; rules: 1; rules_version: 1 } | undefined;
+let bot:
+  { state: "active"; idle_minutes: 0; rules: 1; rules_version: 1; spec_version: 0 } | undefined;
 
 /** The active chat as the menu sees it; `message_count` unlocks the tangent row. */
 function session():
@@ -265,7 +266,7 @@ describe("the chat-options menu", () => {
   it("holds the same entries in a Bot's chat, none of them pausing or resuming it", async () => {
     const { card: regular } = await mountMenu();
     const want = Array.from(regular.querySelectorAll(".chat-opt-name")).map((n) => n.textContent);
-    bot = { state: "active", idle_minutes: 0, rules: 1, rules_version: 1 };
+    bot = { state: "active", idle_minutes: 0, rules: 1, rules_version: 1, spec_version: 0 };
     const { card } = await mountMenu();
     const names = Array.from(card.querySelectorAll(".chat-opt-name")).map((n) => n.textContent);
     expect(names).toEqual(want);

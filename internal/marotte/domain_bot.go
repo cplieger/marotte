@@ -279,6 +279,8 @@ type BotSummary struct {
 	// Rules counts the enabled rules.
 	Rules        int `json:"rules"`
 	RulesVersion int `json:"rules_version"`
+	// SpecVersion is Bot.SpecVersion, so a setup screen sees a write it did not make before its next save.
+	SpecVersion int `json:"spec_version"`
 }
 
 // goalLineRunes is how much of the goal's first line GoalLine keeps.
@@ -298,7 +300,7 @@ func (b *Bot) summary(lastTurnEndedAt int64) *BotSummary {
 	if b == nil {
 		return nil
 	}
-	s := &BotSummary{State: b.state(), Goal: GoalLine(b.Goal), RulesVersion: b.RulesVersion}
+	s := &BotSummary{State: b.state(), Goal: GoalLine(b.Goal), RulesVersion: b.RulesVersion, SpecVersion: b.SpecVersion}
 	for i := range b.Rules {
 		r := &b.Rules[i]
 		if r.Status.LastFailure != nil {

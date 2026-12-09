@@ -15,6 +15,7 @@ const bot = (over: Partial<BotSummary> = {}): BotSummary => ({
   idle_minutes: 0,
   rules: 1,
   rules_version: 1,
+  spec_version: 0,
   ...over,
 });
 

@@ -291,7 +291,10 @@ describe("applyRoute for a turn permalink", () => {
 
 // A Bot's Advanced page is `/chat/{id}/bot` (design.md §9.3): the Bot's own tab, then the page.
 describe("applyRoute for a Bot's page", () => {
-  const bot = { id: "c1", bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 1 } };
+  const bot = {
+    id: "c1",
+    bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 1, spec_version: 0 },
+  };
 
   beforeEach(() => {
     vi.mocked(openBotAdvanced).mockClear();

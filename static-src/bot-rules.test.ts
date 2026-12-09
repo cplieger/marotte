@@ -237,6 +237,14 @@ describe("a rule card, folded", () => {
     expect(described(field("Prompt", card))).toContain(PROMPT_HELP);
   });
 
+  it("opens the Prompt box at its own floor, over the page's shared textarea one", async () => {
+    await openBotPage([rule("R1", NESTED)]);
+    const card = cards()[0] as HTMLElement;
+    open(card);
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    expect(getComputedStyle(field("Prompt", card)).minHeight).toBe(`${String(4.75 * rem)}px`);
+  });
+
   it("keeps several cards open at once", async () => {
     await openBotPage(three());
     open(cards()[0] as HTMLElement);
@@ -653,7 +661,10 @@ describe("while the page is open", () => {
     };
     const moved = session("c-bot", "active");
     setSessions([
-      { ...moved, bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 2 } },
+      {
+        ...moved,
+        bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 2, spec_version: 0 },
+      },
       session("c-other"),
     ]);
     await vi.waitFor(() => {

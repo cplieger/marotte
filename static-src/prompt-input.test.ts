@@ -1000,7 +1000,10 @@ describe("the busy placeholder", () => {
 describe("a Bot draft's composer", () => {
   const withBot = (state: "draft" | "active"): void => {
     setSessions([
-      { ...makeSession([]), bot: { state, idle_minutes: 0, rules: 1, rules_version: 1 } },
+      {
+        ...makeSession([]),
+        bot: { state, idle_minutes: 0, rules: 1, rules_version: 1, spec_version: 0 },
+      },
     ]);
     setActive(CHAT);
   };

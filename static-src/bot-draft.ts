@@ -82,7 +82,11 @@ export function watchAnyDraftTyped(): boolean {
   return [...drafts.keys()].some(draftTyped);
 }
 
-/** The Bot's name: the goal's first line, cut on a word at 40 characters (a longer word is cut at 40). */
+/** A joining word a name cut on a word does not end on. */
+const TRAILING_JOINER = /\s+(?:and|or|to|a|the)$/i;
+
+/** The Bot's name: the goal's first line, cut on a word at 40 characters (a longer word is cut at 40), with any
+ *  joining word left at the cut dropped. */
 export function botNameFrom(goal: string): string {
   const line =
     goal
@@ -94,10 +98,14 @@ export function botNameFrom(goal: string): string {
     return line;
   }
   const space = chars.lastIndexOf(" ", NAME_CHARS);
-  return chars
-    .slice(0, space > 0 ? space : NAME_CHARS)
-    .join("")
-    .trimEnd();
+  if (space <= 0) {
+    return chars.slice(0, NAME_CHARS).join("");
+  }
+  let name = chars.slice(0, space).join("").trimEnd();
+  while (TRAILING_JOINER.test(name)) {
+    name = name.replace(TRAILING_JOINER, "");
+  }
+  return name;
 }
 
 /** The one bot_save that starts the draft: only what the draft changed beyond the setup's own picks. */

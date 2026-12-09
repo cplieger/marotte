@@ -29,7 +29,7 @@ import {
   openBotPages,
   setBotPageDirty,
   setBotPageOpen,
-  syncTranscriptInert,
+  syncBotCovers,
   watchAnyBotPageDirty,
   watchBotPage,
 } from "./bot-view.js";
@@ -247,25 +247,31 @@ function edit(fn: (f: Form) => Form): void {
 // ---- reads ---------------------------------------------------------------------------------------
 
 /** Read the setup. "seed" takes it as the form; "rebase" takes it as what is saved, keeping the edits; "refresh"
- *  takes only the statuses and the memory file's size, and flags a version moved by another device. */
+ *  takes only the statuses and the memory file's size, and flags a version moved by another device. A read older
+ *  than a save's answer is dropped. */
 async function readSetup(id: string, p: Page, how: "seed" | "rebase" | "refresh"): Promise<void> {
   const rulesVersion = get(id)?.bot?.rules_version;
   const s = await loadBotSetup.dispatch(id);
-  if (s === null || pages.get(id) !== p) {
+  const version = s?.bot?.spec_version ?? 0;
+  if (s === null || pages.get(id) !== p || version < p.version) {
     return;
   }
   p.setup = s;
   p.rulesVersion = rulesVersion;
-  const version = s.bot?.spec_version ?? 0;
   if (how === "seed" || p.form === null || p.base === null) {
     p.version = version;
     p.base = formOf(s);
     p.form = p.base;
   } else if (how === "rebase") {
+    const was = p.base;
     p.version = version;
-    p.base = formOf(s, p.base.rules);
-    p.form = { ...p.form, rules: withStatuses(p.form.rules, p.base.rules) };
-  } else if (version !== p.version) {
+    p.base = formOf(s, was.rules);
+    p.form = {
+      ...p.form,
+      ...rebaseSettings(was, p.form, p.base),
+      rules: withStatuses(p.form.rules, p.base.rules),
+    };
+  } else if (version > p.version) {
     p.changed = true;
   } else {
     const read = formOf(s, p.base.rules).rules;
@@ -274,6 +280,20 @@ async function readSetup(id: string, p: Page, how: "seed" | "rebase" | "refresh"
   }
   setBotPageDirty(id, unsavedOf(p) > 0);
   bump();
+}
+
+/** The form's model, effort and Supervised rebased on `read`: each is the read's wherever the form still holds what
+ *  was saved. */
+function rebaseSettings(
+  was: Form,
+  form: Form,
+  read: Form,
+): Pick<Form, "model" | "effort" | "supervised"> {
+  return {
+    model: form.model === was.model ? read.model : form.model,
+    effort: form.effort === was.effort ? read.effort : form.effort,
+    supervised: form.supervised === was.supervised ? read.supervised : form.supervised,
+  };
 }
 
 function withStatuses(rules: readonly PageRule[], read: readonly PageRule[]): PageRule[] {
@@ -1005,7 +1025,7 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
     untracked(() => {
       const v = current();
       root.classList.toggle("hidden", v === null);
-      syncTranscriptInert();
+      syncBotCovers();
       const was = shownKey.slice(0, shownKey.lastIndexOf("|"));
       const started = shownKey === `${was}|draft` && key === `${was}|bot`;
       if (key === shownKey) {

@@ -137,6 +137,8 @@ export const server = {
   refuseNext: null as SendResult | null,
   /** The next bot_save waits on this before it answers. */
   holdNext: null as Deferred | null,
+  /** The next setup read answers the setup as it was asked for, once this resolves. */
+  holdSetup: null as Deferred | null,
   runNow: { outcome: "fired", reason: undefined as string | undefined },
   memory: {
     text: "# Memory\n\nThe inbox has three senders worth a reply.\n",
@@ -157,6 +159,7 @@ export function resetServer(): void {
   server.catalog = CATALOG;
   server.refuseNext = null;
   server.holdNext = null;
+  server.holdSetup = null;
   server.runNow = { outcome: "fired", reason: undefined };
   server.tests = [];
   server.testAnswer = { outcome: "fire", text: "", leaves: [], wait: {} };
@@ -173,7 +176,13 @@ function header(id: string, state: BotState): ChatHeader {
     updated_at: 0,
     turn_count: 0,
     run: IDLE_RUN,
-    bot: { state, idle_minutes: 0, rules: 1, rules_version: 1 },
+    bot: {
+      state,
+      idle_minutes: 0,
+      rules: 1,
+      rules_version: 1,
+      spec_version: server.setup.bot?.spec_version ?? 0,
+    },
   };
 }
 
@@ -282,7 +291,13 @@ export function installServer(): void {
       }
       if (/^\/api\/bots\/[^/]+\/setup$/.test(path)) {
         server.setupReads++;
-        return json(structuredClone(server.setup));
+        const read = structuredClone(server.setup);
+        const hold = server.holdSetup;
+        server.holdSetup = null;
+        if (hold !== null) {
+          await hold.promise;
+        }
+        return json(read);
       }
       if (/^\/api\/bots\/[^/]+\/memory$/.test(path)) {
         return json(server.memory);
@@ -314,6 +329,20 @@ export function mountChatView(): HTMLElement {
   return box;
 }
 
+/** `session(id, bot)` as the header reads once a write the screen did not make moved the Bot's version. */
+export function movedSession(id: string, bot: BotState, version: number): Session {
+  const s = session(id, bot);
+  return s.bot === undefined ? s : { ...s, bot: { ...s.bot, spec_version: version } };
+}
+
+/** The server's setup after a write beside the screen: `over` applied and the version moved by one. */
+export function writeBeside(over: Partial<BotSetup> = {}): number {
+  const bot = server.setup.bot as NonNullable<BotSetup["bot"]>;
+  const version = bot.spec_version + 1;
+  server.setup = { ...server.setup, ...over, bot: { ...bot, ...over.bot, spec_version: version } };
+  return version;
+}
+
 export function session(id: string, bot?: BotState): Session {
   return {
     id,
@@ -330,6 +359,6 @@ export function session(id: string, bot?: BotState): Session {
     working_label: "Thinking",
     ...(bot === undefined
       ? {}
-      : { bot: { state: bot, idle_minutes: 0, rules: 1, rules_version: 1 } }),
+      : { bot: { state: bot, idle_minutes: 0, rules: 1, rules_version: 1, spec_version: 0 } }),
   };
 }

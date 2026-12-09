@@ -62,11 +62,13 @@ import {
   installServer,
   mountChatView,
   resetServer,
+  deferred,
   rule,
   saves,
   server,
   session,
   setupOf,
+  writeBeside,
 } from "./__test-helpers__/bot-server.js";
 import {
   announced,
@@ -486,7 +488,10 @@ describe("Save changes", () => {
     const reads = server.setupReads;
     const moved = session("c-bot", "active");
     setSessions([
-      { ...moved, bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 2 } },
+      {
+        ...moved,
+        bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 2, spec_version: 0 },
+      },
       session("c-other"),
     ]);
     await vi.waitFor(() => {
@@ -504,7 +509,10 @@ describe("Save changes", () => {
     };
     const moved = session("c-bot", "active");
     setSessions([
-      { ...moved, bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 2 } },
+      {
+        ...moved,
+        bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 2, spec_version: 0 },
+      },
       session("c-other"),
     ]);
     await vi.waitFor(() => {
@@ -513,6 +521,121 @@ describe("Save changes", () => {
       );
     });
     expect(buttons(page(), "Reload")).toHaveLength(1);
+  });
+});
+
+describe("reads and saves that cross", () => {
+  it("takes its own save's version from a refetch sent before it and answered after", async () => {
+    await openBotPage();
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    const stale = deferred();
+    server.holdSetup = stale;
+    const reads = server.setupReads;
+    const moved = session("c-bot", "active");
+    setSessions([
+      {
+        ...moved,
+        bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 2, spec_version: 0 },
+      },
+      session("c-other"),
+    ]);
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(unsaved()).toBe("");
+      expect(announced()).toContain("Saved");
+    });
+    stale.resolve();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(page().querySelector(".bot-adv-changed")?.textContent).toBe("");
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox twice.");
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(2);
+    });
+    expect(saves()[1]?.base_version).toBe(4);
+  });
+
+  it("keeps a model, effort and Supervised changed elsewhere when a retry follows a failed save", async () => {
+    await openBotPage();
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    writeBeside({ model: "claude-haiku-4.5", effort: "", supervised: true });
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(page().querySelector(".bot-adv-notice")?.textContent.trim()).toBe(
+        "Could not reach marotte.",
+      );
+      expect(field<HTMLSelectElement>("Model").value).toBe("claude-haiku-4.5");
+    });
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(2);
+    });
+    expect(saves()[1]).toMatchObject({
+      goal: "Triage the inbox.",
+      model: "claude-haiku-4.5",
+      effort: "",
+      supervised: true,
+      base_version: 4,
+    });
+  });
+
+  it("drops the read a failed save sent once a retry's answer moved the version past it", async () => {
+    await openBotPage();
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    const stale = deferred();
+    server.holdSetup = stale;
+    const reads = server.setupReads;
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(announced()).toContain("Saved");
+    });
+    stale.resolve();
+    await new Promise((r) => setTimeout(r, 50));
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox twice.");
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(3);
+    });
+    expect(saves()[2]?.base_version).toBe(4);
+  });
+});
+
+describe("the composer beside the page", () => {
+  const shownByCSS = (id: string): boolean | undefined =>
+    document.getElementById(id)?.checkVisibility();
+
+  it("steps aside while the page shows, and comes back with the simple setup", async () => {
+    await openBotPage();
+    expect(shownByCSS("prompt-box")).toBe(false);
+    expect(shownByCSS("prompt-form")).toBe(false);
+    (page().querySelector("a.bot-adv-back") as HTMLAnchorElement).click();
+    await vi.waitFor(() => {
+      expect(pageShown()).toBe(false);
+    });
+    expect(shownByCSS("prompt-box")).toBe(true);
+  });
+
+  it("keeps a waiting question's card in view while the page shows", async () => {
+    await openBotPage();
+    const dock = document.getElementById("decision-dock") as HTMLElement;
+    dock.append(document.createElement("div"));
+    dock.classList.remove("hidden");
+    try {
+      expect(dock.checkVisibility()).toBe(true);
+      expect(shownByCSS("prompt-box")).toBe(false);
+    } finally {
+      dock.classList.add("hidden");
+      dock.replaceChildren();
+    }
   });
 });
 

@@ -47,12 +47,14 @@ import {
   installServer,
   mockSend,
   mountChatView,
+  movedSession,
   resetServer,
   rule,
   saves,
   server,
   session,
   setupOf,
+  writeBeside,
 } from "./__test-helpers__/bot-server.js";
 import { unsavedOwners } from "./unsaved.js";
 
@@ -175,6 +177,9 @@ const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell m
 const ADVANCED = ["Advanced setup", "More ways to act, limits, memory, model and approvals"];
 const OFF = "This is turned off, so it will not run. Turn it on in Advanced setup.";
 const NO_RULES = "This Bot acts only when you or its workflows wake it.";
+/** The chat view's words outside a draft's screen: the composer's box, named and hinted as index.html authors it
+ *  (prompt-input.ts, which writes the draft's hint, is not mounted here), and Send. */
+const AROUND_DRAFT = ["Message", "Message Kiro…", "Send"];
 
 async function showDraft(): Promise<void> {
   server.setup = setupOf("draft", []);
@@ -273,7 +278,7 @@ describe("a draft's simple setup", () => {
   it("draws the starting points as one listbox with one Tab stop, Check in regularly selected", async () => {
     await showDraft();
     const list = screen().querySelector("[role='listbox']") as HTMLElement;
-    expect(described(list, "aria-labelledby")).toEqual(["Or pick when it acts:"]);
+    expect(described(list, "aria-labelledby")).toEqual(["Pick when it acts:"]);
     const [only] = options();
     expect(only?.textContent).toContain("Check in regularly");
     expect(only?.textContent).toContain("Picks up where it left off, on a rhythm");
@@ -362,7 +367,7 @@ describe("a draft's simple setup", () => {
         DESC,
         "What should this Bot do?",
         PLACEHOLDER,
-        "Or pick when it acts:",
+        "Pick when it acts:",
         "Check in regularly",
         "Picks up where it left off, on a rhythm",
         "Check in",
@@ -376,6 +381,62 @@ describe("a draft's simple setup", () => {
   });
 });
 
+describe("the chat view around a draft", () => {
+  /** What the chat view shows outside the setup screen, as the stylesheet draws it. */
+  const around = (): string[] =>
+    labels(
+      document.getElementById("chat-view") as HTMLElement,
+      (el) => el.id === "bot-setup" || !el.checkVisibility(),
+    );
+
+  it("leaves the composer only its box and Send: no model, approval, context or Chat options control", async () => {
+    await showDraft();
+    expect(around()).toEqual(AROUND_DRAFT);
+    for (const id of [
+      "context-indicator",
+      "switch-model-btn",
+      "profile-pill",
+      "chat-options-btn",
+    ]) {
+      expect(document.getElementById(id)?.checkVisibility(), id).toBe(false);
+    }
+  });
+
+  it("gives the composer its controls back in a started Bot's chat", async () => {
+    await showDraft();
+    server.setup = setupOf("active", [rule("R1", checkIn())]);
+    setSessions([session("c-bot", "active"), session("c-other")]);
+    setPainted("c-bot");
+    await vi.waitFor(() => {
+      expect(shown()).toBe(false);
+    });
+    for (const id of ["context-indicator", "switch-model-btn", "chat-options-btn"]) {
+      expect(document.getElementById(id)?.checkVisibility(), id).toBe(true);
+    }
+  });
+
+  it("takes the version a write beside it moved, so Create bot is not refused", async () => {
+    await showDraft();
+    const reads = server.setupReads;
+    const version = writeBeside({ model: "claude-haiku-4.5" });
+    setSessions([movedSession("c-draft", "draft", version), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    typeGoal("Watch the queue");
+    await vi.waitFor(() => {
+      expect((button("Create bot") as HTMLButtonElement).disabled).toBe(false);
+    });
+    (button("Create bot") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(saves()[0]).toMatchObject({ base_version: version, model: "claude-haiku-4.5" });
+    expect(await mockSend.mock.results.at(-1)?.value).toMatchObject({ ok: true });
+  });
+});
+
 describe("Create bot", () => {
   it("sends one bot_save that starts the Bot with the starter rule, memory on and the draft's model", async () => {
     await showDraft();
@@ -386,7 +447,7 @@ describe("Create bot", () => {
     });
     expect(commands("bot_save")[0]?.chat_id).toBe("c-draft");
     expect(saves()[0]).toEqual({
-      name: "Keep my open pull requests reviewed and",
+      name: "Keep my open pull requests reviewed",
       goal: "Keep my open pull requests reviewed and tell me what needs me",
       memory: true,
       model: "claude-sonnet-4.5",
@@ -424,9 +485,14 @@ describe("Create bot", () => {
     ["the goal's first line", "Watch the queue\nand nothing else", "Watch the queue"],
     ["after leading blank lines", "\n\n  Watch the queue  \nmore", "Watch the queue"],
     [
+      "cut on a word at 40 characters, and a joining word left at the cut dropped",
+      "Keep my open pull requests reviewed and tell me what needs me",
+      "Keep my open pull requests reviewed",
+    ],
+    [
       "cut on a word at 40 characters",
-      "Keep my open pull requests reviewed and tell me",
-      "Keep my open pull requests reviewed and",
+      "Answer animap's weekly questions about mapping",
+      "Answer animap's weekly questions about",
     ],
     ["a word longer than 40 characters cut at 40", "x".repeat(50), "x".repeat(40)],
   ])("names the Bot from %s", async (_case, typed, name) => {
@@ -917,6 +983,99 @@ describe("a started Bot's simple setup", () => {
     });
   });
 
+  it("reads the Bot again when a write beside it, such as a model pick in the composer, moves its version", async () => {
+    await showBot([rule("R1", checkIn())]);
+    const reads = server.setupReads;
+    const version = writeBeside({
+      model: "claude-haiku-4.5",
+      bot: { goal: "Triage my inbox twice a day." } as BotSetup["bot"],
+    });
+    setSessions([movedSession("c-bot", "active", version), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(goal().value).toBe("Triage my inbox twice a day.");
+    });
+    expect(server.setupReads).toBe(reads + 1);
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Saved");
+    });
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0]).toMatchObject({ base_version: version, model: "claude-haiku-4.5" });
+  });
+
+  it("keeps an edit still waiting to save over a moved version, and says another device changed the Bot", async () => {
+    await showBot([rule("R1", checkIn())]);
+    const reads = server.setupReads;
+    typeGoal("Triage the inbox.");
+    const version = writeBeside();
+    setSessions([movedSession("c-bot", "active", version), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(labels()).toContain("This Bot was changed on another device.");
+    });
+    expect(server.setupReads).toBe(reads);
+    expect(goal().value).toBe("Triage the inbox.");
+  });
+
+  it("draws no choice and takes no edit until the Bot's setup is read", async () => {
+    server.setup = setupOf("active", [rule("R1", checkIn())]);
+    const read = deferred();
+    server.holdSetup = read;
+    setSessions([session("c-bot", "active"), session("c-other")]);
+    setPainted("c-bot");
+    openBotSetup("c-bot");
+    await vi.waitFor(() => {
+      expect(shown()).toBe(true);
+      expect(server.setupReads).toBe(1);
+    });
+    expect(options()).toEqual([]);
+    expect(labels()).not.toContain(NO_RULES);
+    expect(goal().readOnly).toBe(true);
+    read.resolve();
+    await vi.waitFor(() => {
+      expect(options()).toHaveLength(1);
+    });
+    expect(goal().readOnly).toBe(false);
+    expect(choice()?.value).toBe("every-120");
+    expect(saves()).toEqual([]);
+    expect(unsavedOwners()).not.toContain("a Bot's setup");
+  });
+
+  it("takes the Bot as saved after a save that failed, so the next one cannot undo another device's change", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    writeBeside({ bot: { rules: [rule("R1", checkIn({}, every(360)))] } as BotSetup["bot"] });
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Could not reach marotte.");
+      expect(choice()?.value).toBe("every-360");
+    });
+  });
+
+  it("drops a read older than the version a later save answered", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    const stale = deferred();
+    server.holdSetup = stale;
+    const reads = server.setupReads;
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    pickChoice("every-360");
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Saved");
+    });
+    stale.resolve();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(choice()?.value).toBe("every-360");
+    pickChoice("monday-0900");
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(3);
+      expect(status().textContent).toBe("Saved");
+    });
+    expect(saves()[2]?.base_version).toBe(4);
+  });
+
   it("names a new rule by the id the server minted in the next save", async () => {
     await showBot([]);
     (options()[0] as HTMLElement).click();
@@ -994,7 +1153,7 @@ describe("a started Bot's simple setup", () => {
   describe("says exactly the words design.md §9.3 lists for a created Bot", () => {
     const head = ["Back to chat", "Inbox triage", DESC, "What should this Bot do?", PLACEHOLDER];
     const options = [
-      "Or pick when it acts:",
+      "Pick when it acts:",
       "Check in regularly",
       "Picks up where it left off, on a rhythm",
     ];
@@ -1091,6 +1250,26 @@ describe("centred like the empty chat", () => {
     await showDraft();
     expect(getComputedStyle(screen()).overflowY).toBe("auto");
   });
+  it("draws the goal box and the choice at one text size", async () => {
+    await showDraft();
+    expect(getComputedStyle(goal()).fontSize).toBe(
+      getComputedStyle(choice() as HTMLElement).fontSize,
+    );
+  });
+
+  it("draws Back to chat as a borderless accent link with its chevron, at the hit floor", async () => {
+    await showBot([rule("R1", checkIn())]);
+    const back = button("Back to chat") as HTMLButtonElement;
+    const face = getComputedStyle(back);
+    expect(face.borderTopWidth).toBe("0px");
+    expect(face.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(face.color).toBe(
+      getComputedStyle(screen().querySelector("a.bot-setup-advanced") as HTMLElement).color,
+    );
+    expect(back.querySelector("svg")).not.toBeNull();
+    expect(back.getBoundingClientRect().height).toBeGreaterThanOrEqual(hitFloorPx());
+  });
+
   it("gives Advanced setup, a link on its own line, the hit floor", async () => {
     await showDraft();
     const link = screen().querySelector("a.bot-setup-advanced") as HTMLElement;

@@ -865,7 +865,7 @@
 }
 
 /* A Bot's setup or Advanced page keeps its controls at its top edge (the Advanced page's bar
- * holds Save), so while either covers the transcript (`syncTranscriptInert`, bot-view.ts makes
+ * holds Save), so while either covers the transcript (`syncBotCovers`, bot-view.ts makes
  * it inert) the band takes the phone's in-flow shape at every width. */
 :has(> * > [id="messages-wrap"][inert]) > .banner-stack:not(:empty) {
   position: static;

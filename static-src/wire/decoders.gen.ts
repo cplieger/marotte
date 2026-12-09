@@ -483,6 +483,7 @@ export const decodeBotSummary: Decoder<BotSummary> = (v) => {
     idle_minutes: reqNum(o, "idle_minutes", "$.bot_summary"),
     rules: reqNum(o, "rules", "$.bot_summary"),
     rules_version: reqNum(o, "rules_version", "$.bot_summary"),
+    spec_version: reqNum(o, "spec_version", "$.bot_summary"),
   };
   {
     const $v = own(o, "goal");
