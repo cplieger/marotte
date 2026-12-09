@@ -180,6 +180,7 @@ func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marot
 		handoff:    closer == closerPromptHandoff,
 		emptyRetry: result.WireEnded && result.Stop == marotte.StopReasonEndTurn && result.EmittedNothing,
 		resend:     resendRemedyOf(result.FailureKind, result.EmittedNothing),
+		at:         time.Now(),
 		retryID:    "retry-" + t.ID,
 		outcome:    cf.outcome,
 		throttled:  cf.outcome == marotte.TurnOutcomeFailed && throttledTurn(t),

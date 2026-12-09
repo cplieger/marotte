@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -19,9 +20,15 @@ var remedies = []struct {
 	{name: "sign in", kind: marotte.FailureKindSignIn, remedy: resendSignIn},
 }
 
+// failedAt is when every test's failed turn closed.
+var failedAt = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+
 func refusedFor(remedy resendRemedy) listClose {
-	return listClose{resend: remedy, outcome: marotte.TurnOutcomeFailed}
+	return listClose{resend: remedy, outcome: marotte.TurnOutcomeFailed, at: failedAt}
 }
+
+// soon is a remedy succeeding a minute after the failure.
+var soon = failedAt.Add(time.Minute)
 
 var gatewayRefused = refusedFor(resendGatewayKey)
 
@@ -75,12 +82,12 @@ func TestRunList_AResendIsReleasedOnceByItsRemedy(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			w := failedFor(t, r.remedy)
 			for _, other := range remedies {
-				if other.remedy != r.remedy && w.l.releaseResend(w.facts(), "m-x", other.remedy) {
+				if other.remedy != r.remedy && w.l.releaseResend(w.facts(), "m-x", other.remedy, soon) {
 					t.Fatalf("the %s remedy released a resend owed to %s", other.name, r.name)
 				}
 			}
 
-			if !w.l.releaseResend(w.facts(), "m-r", r.remedy) {
+			if !w.l.releaseResend(w.facts(), "m-r", r.remedy, soon) {
 				t.Fatal("releaseResend = false, want the owed prompt released")
 			}
 			_, e := w.l.find("m-r")
@@ -88,7 +95,7 @@ func TestRunList_AResendIsReleasedOnceByItsRemedy(t *testing.T) {
 				e.row.ID != "m-r" || e.row.Text != "m-a" || !e.byUser() {
 				t.Fatalf("released entry = %+v, want a prompt-only user row m-r carrying m-a's words", e)
 			}
-			if w.l.releaseResend(w.facts(), "m-r2", r.remedy) {
+			if w.l.releaseResend(w.facts(), "m-r2", r.remedy, soon) {
 				t.Error("a second release = true, want nothing owed")
 			}
 			w.advance()
@@ -160,7 +167,7 @@ func TestRunList_AResendLapsesOnTheChatsNextMove(t *testing.T) {
 			t.Run(r.name+" after "+tc.name, func(t *testing.T) {
 				w := failedFor(t, r.remedy)
 				tc.move(w)
-				if w.l.releaseResend(w.facts(), "m-r", r.remedy) {
+				if w.l.releaseResend(w.facts(), "m-r", r.remedy, soon) {
 					t.Errorf("release after %s = true, want the debt lapsed; list %q", tc.name, w.order())
 				}
 				if _, e := w.l.find("m-r"); e != nil {
@@ -177,7 +184,7 @@ func TestRunList_AReleasedResendIsDroppedWhenOvertakenOrRefused(t *testing.T) {
 	t.Run("overtaken", func(t *testing.T) {
 		w := failedFor(t, resendGatewayKey)
 		w.kasRunning = true
-		w.l.releaseResend(w.facts(), "m-r", resendGatewayKey)
+		w.l.releaseResend(w.facts(), "m-r", resendGatewayKey, soon)
 		w.wireOpen("t-w", true)
 		if e := w.l.nextPending(w.facts()); e != nil {
 			t.Errorf("nextPending = %s, want none", e.id)
@@ -188,7 +195,7 @@ func TestRunList_AReleasedResendIsDroppedWhenOvertakenOrRefused(t *testing.T) {
 	})
 	t.Run("refused launch", func(t *testing.T) {
 		w := failedFor(t, resendCompact)
-		w.l.releaseResend(w.facts(), "m-r", resendCompact)
+		w.l.releaseResend(w.facts(), "m-r", resendCompact, soon)
 		w.advance()
 		_, e := w.l.find("m-r")
 		w.l.launched("m-r", e.res.Token, "", launchFailed, errors.New("no session"))
@@ -234,4 +241,79 @@ func TestRunList_AnUnreadCarriersResendCarriesEveryRow(t *testing.T) {
 			t.Errorf("retry = %+v, want both rows' words and parts", e)
 		}
 	})
+}
+
+// A remedy succeeding more than 15 minutes after the failure sends nothing: its sender has moved on, and the failed
+// turn's notice still stands.
+func TestRunList_AResendOlderThanItsWindowIsDropped(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		after time.Duration
+		want  bool
+	}{
+		{name: "inside the window", after: 15 * time.Minute, want: true},
+		{name: "past the window", after: 15*time.Minute + time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := failedFor(t, resendSignIn)
+			if got := w.l.releaseResend(w.facts(), "m-r", resendSignIn, failedAt.Add(tc.after)); got != tc.want {
+				t.Errorf("releaseResend = %v, want %v; list %q", got, tc.want, w.order())
+			}
+			if w.l.owed != nil {
+				t.Errorf("owed = %+v, want the debt spent either way", w.l.owed)
+			}
+		})
+	}
+}
+
+// A released resend is a turn marotte starts on its own, so it waits on the model gate as a run-attention wake does,
+// and records its start there to space the next.
+func TestRunList_AReleasedResendPassesTheModelGate(t *testing.T) {
+	t.Parallel()
+	w := failedFor(t, resendSignIn)
+	opens := failedAt.Add(10 * time.Second)
+	w.gate = func(*runEntry) (bool, time.Time) { return false, opens }
+	w.l.releaseResend(w.facts(), "m-r", resendSignIn, soon)
+	w.advance()
+	if got := w.order(); got != "m-r:pending m-q:paused" {
+		t.Fatalf("list = %q, want the resend held at the gate", got)
+	}
+	if fx := w.l.takeEffects(); !fx.gateAt.Equal(opens) {
+		t.Errorf("gateAt = %v, want the taker re-run when the gate opens at %v", fx.gateAt, opens)
+	}
+
+	var started []string
+	w.gate = nil
+	w.gateStart = func(e *runEntry) (bool, time.Time) { started = append(started, e.id); return true, time.Time{} }
+	w.advance()
+	if got := w.order(); got != "m-r:starting m-q:paused" || !slices.Equal(started, []string{"m-r"}) {
+		t.Errorf("list = %q, gate starts = %v, want m-r taken with its start recorded", got, started)
+	}
+}
+
+// A released resend still waiting when another entry is taken is dropped: the newer send or the rewind went first.
+func TestRunList_AReleasedResendIsDroppedByAnotherTake(t *testing.T) {
+	t.Parallel()
+	held := func(*runEntry) (bool, time.Time) { return false, failedAt.Add(time.Hour) }
+	for _, tc := range []struct {
+		move func(w *tableWorld)
+		name string
+	}{
+		{name: "a send", move: func(w *tableWorld) { w.send("m-n", marotte.SendPlain, "") }},
+		{name: "a rewind", move: func(w *tableWorld) {
+			w.l.takeIdle(&runEntry{id: "rv-1", kind: marotte.RunKindRevert, origin: marotte.RunFromRewind}, w.facts(), 0)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := failedFor(t, resendCompact)
+			w.gate = held
+			w.l.releaseResend(w.facts(), "m-r", resendCompact, soon)
+			w.advance()
+			tc.move(w)
+			if _, e := w.l.find("m-r"); e != nil {
+				t.Errorf("list = %q, want the resend dropped once %s was taken", w.order(), tc.name)
+			}
+		})
+	}
 }

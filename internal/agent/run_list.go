@@ -133,6 +133,14 @@ func (e *runEntry) runEntry() bool {
 	return e.kind == marotte.RunKindTurn && e.origin == marotte.RunFromRun
 }
 
+// resend is a failed prompt's resend its remedy released (runList.releaseResend).
+func (e *runEntry) resend() bool {
+	return e.kind == marotte.RunKindRow && e.origin == marotte.RunFromRetry
+}
+
+// ownStart is a turn marotte starts on its own, which the model gate spaces: a run-attention wake or a resend.
+func (e *runEntry) ownStart() bool { return e.attention() || e.resend() }
+
 // kiroCLI is a turn kiro-cli runs by itself: a wire turn or a run with no turn here.
 func (e *runEntry) kiroCLI() bool { return e.wire() || e.runEntry() }
 
@@ -234,11 +242,16 @@ type runList struct {
 // owedResend is a user's prompt whose turn failed before it ran: no send until its remedy's success releases it
 // (releaseResend), so it is never projected or stored.
 type owedResend struct {
+	at     time.Time
 	row    marotte.QueuedPrompt
 	seq    uint64
 	remedy resendRemedy
 	retry  bool
 }
+
+// resendWindow is how long after its failure a prompt's remedy may still resend it; later, its sender has moved on
+// and the failed turn's notice stands.
+const resendWindow = 15 * time.Minute
 
 // resendRemedy is the remedy whose success releases an owed resend.
 type resendRemedy uint8
@@ -670,7 +683,7 @@ func (l *runList) startPastGate(
 // gateStarts reports whether e's take may go, recording an attention entry's start with the model gate; a refusal
 // arms the taker's re-run for when the gate opens.
 func (l *runList) gateStarts(e *runEntry, f *orderFacts) bool {
-	if !e.attention() || f.gateStart == nil {
+	if !e.ownStart() || f.gateStart == nil {
 		return true
 	}
 	ok, openAt := f.gateStart(e)
@@ -686,7 +699,7 @@ func (l *runList) reserveStarted(e *runEntry, f *orderFacts) bool {
 	if l.reserveFor(e, f) {
 		return true
 	}
-	if e.attention() && f.gateUnstart != nil {
+	if e.ownStart() && f.gateUnstart != nil {
 		f.gateUnstart(e)
 	}
 	return false
@@ -696,7 +709,7 @@ func (l *runList) reserveStarted(e *runEntry, f *orderFacts) bool {
 // behind it is taken instead; held lists them, for the caller to clear once its take is decided.
 func (l *runList) pickPastGate(f *orderFacts) (e *runEntry, dl marotte.Delivery, held []*runEntry) {
 	e, dl = l.pick(f)
-	for e != nil && e.attention() && f.gate != nil {
+	for e != nil && e.ownStart() && f.gate != nil {
 		ok, openAt := f.gate(e)
 		if ok {
 			break
@@ -807,6 +820,11 @@ func (l *runList) nextPending(f *orderFacts) *runEntry {
 
 func (l *runList) take(e *runEntry, at int) {
 	l.owed = nil
+	// A resend still waiting is overtaken by whatever the chat takes first.
+	n := len(l.entries)
+	if l.entries = slices.DeleteFunc(l.entries, func(c *runEntry) bool { return c != e && c.resend() && !c.live() }); len(l.entries) != n {
+		l.touch()
+	}
 	l.remove(e)
 	l.insert(at, e)
 	e.state = marotte.RunStarting
@@ -1483,6 +1501,8 @@ type listClose struct {
 	throttled bool
 	// emptyRetry: the closed turn ended clean on the wire with nothing emitted.
 	emptyRetry bool
+	// at is when the turn closed, which starts its resend's window.
+	at time.Time
 	// resend is the remedy whose success re-sends the closed turn's prompt, which never ran.
 	resend resendRemedy
 }
@@ -1550,19 +1570,20 @@ func (l *runList) oweResend(e *runEntry, c listClose) {
 	row := promptOf(e)
 	// The failed turn's open already carried these steer keys.
 	row.Resends = nil
-	l.owed = &owedResend{row: row, seq: c.seq, remedy: c.resend, retry: e.retry}
+	l.owed = &owedResend{at: c.at, row: row, seq: c.seq, remedy: c.resend, retry: e.retry}
 }
 
-// releaseResend puts the resend remedy releases on the list under id, at the head of the waiting entries, where the
-// failed prompt stood, so the rows its broken close paused stay behind it. It reports false when the owed resend waits
-// on another remedy, which it keeps, or when nothing is owed or a stop was asked for at or after the failed turn.
-func (l *runList) releaseResend(f *orderFacts, id string, remedy resendRemedy) bool {
+// releaseResend puts the resend remedy releases at now on the list under id, at the head of the waiting entries,
+// where the failed prompt stood, so the rows its broken close paused stay behind it. It reports false when the owed
+// resend waits on another remedy, which it keeps, or when nothing is owed, a stop was asked for at or after the failed
+// turn, or the failure is older than resendWindow.
+func (l *runList) releaseResend(f *orderFacts, id string, remedy resendRemedy, now time.Time) bool {
 	owed := l.owed
 	if owed == nil || owed.remedy != remedy {
 		return false
 	}
 	l.owed = nil
-	if f.stopSeq != 0 && f.stopSeq >= owed.seq {
+	if (f.stopSeq != 0 && f.stopSeq >= owed.seq) || now.Sub(owed.at) > resendWindow {
 		return false
 	}
 	row := owed.row
