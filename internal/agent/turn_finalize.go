@@ -173,6 +173,9 @@ func (bc *bridgeCoordinator) closeFactsOf(t *activeTurn, closer turnCloser, outc
 	return cf
 }
 
+// planned reports whether t wrote a plan, which the reader saw.
+func planned(t *activeTurn) bool { return t.Log != nil && t.Log.Planned() }
+
 // promptBound reports whether kiro-cli received t's prompt (its turn_bind landed).
 func promptBound(t *activeTurn) bool {
 	if t.Log == nil {
@@ -194,7 +197,7 @@ func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marot
 		clean:      command.CloseFacts{Outcome: cf.outcome, Unattended: cf.unattended}.Clean(),
 		handoff:    closer == closerPromptHandoff,
 		emptyRetry: result.WireEnded && result.Stop == marotte.StopReasonEndTurn && result.EmittedNothing,
-		resend:     resendRemedyOf(result.FailureKind, result.EmittedNothing),
+		resend:     resendRemedyOf(result.FailureKind, result.EmittedNothing && !planned(t)),
 		unbound:    !promptBound(t),
 		at:         time.Now(),
 		retryID:    "retry-" + t.ID,

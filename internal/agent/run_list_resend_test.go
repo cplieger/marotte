@@ -489,6 +489,19 @@ func TestListCloseOf_UnboundUntilTheTurnBinds(t *testing.T) {
 	}
 }
 
+// A turn that showed a plan before it failed ran: the reader saw it act, so its prompt is owed no resend.
+func TestListCloseOf_APlanBeforeTheFailureOwesNoResend(t *testing.T) {
+	t.Parallel()
+	result := marotte.TurnResult{FailureKind: marotte.FailureKindGatewayKey, EmittedNothing: true}
+	at := &activeTurn{ID: "t-1", Log: turnlog.Open("t-1", bindSink{})}
+	if _, err := at.Log.Plan(t.Context(), marotte.EntryPlan{Entries: []marotte.PlanEntry{{Content: "read the spec"}}}); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	if c := listCloseOf(at, closerPromptFailure, &closeFacts{outcome: marotte.TurnOutcomeInterrupted}, &result); c.resend != resendNone {
+		t.Errorf("resend = %v, want none after a plan", c.resend)
+	}
+}
+
 // A prompt that read a file when it was sent, through an attachment or a `#` reference, is never owed: the file may
 // have changed by the time the remedy succeeds.
 func TestRunList_APromptReadingAFileIsNeverOwed(t *testing.T) {

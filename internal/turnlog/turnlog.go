@@ -176,6 +176,13 @@ func (t *Turn) Emitted() bool {
 	return t.emitted
 }
 
+// Planned reports whether the turn wrote a plan entry, which the reader saw though it is no content.
+func (t *Turn) Planned() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.plan != nil
+}
+
 // Open is lane key's still-coalescing entry, a copy, so a delta's caller can tell
 // the delta that opened the entry (N is 1) from one that extended it.
 func (t *Turn) Open(key string) (marotte.OpenEntry, bool) {
