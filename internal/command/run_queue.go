@@ -76,6 +76,8 @@ var (
 	errSubmitFull = errors.New("this chat already holds the most follow-ups it can queue; wait for one to send, then try again")
 	// ErrSubmitIDInUse refuses a Claim whose id the list or the chat's log holds as another submission.
 	ErrSubmitIDInUse = errors.New("this message id was already sent with other words or by another sender")
+	// ErrSubmitResent refuses the user's send of the words a handed-back resend already took from the message box.
+	ErrSubmitResent = errors.New("this message was already sent again once the sign-in came back")
 	// ErrSubmitStarting refuses a submission whose life a held close kept from starting within its AdmitWait.
 	ErrSubmitStarting = errors.New("the chat is closing or starting; try again in a moment")
 	// ErrTakeWithdrawn refuses a launch's turn open: a stop withdrew the take before it opened.

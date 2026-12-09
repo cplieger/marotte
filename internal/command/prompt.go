@@ -327,6 +327,9 @@ var errSessionClosed = errors.New("this chat was closed by the user")
 // Handling").
 const reasonIDInUse = "id_in_use"
 
+// reasonResent is the 409 refusal class for a send of the words a sign-in resend already took: the client clears them.
+const reasonResent = "resent"
+
 // reasonPromptOnly is the 409 refusal class for prompt-only text that would be steered. The client keeps the text
 // in the composer.
 const reasonPromptOnly = "prompt_only"
@@ -417,6 +420,8 @@ func submitRefusal(err error) error {
 		return StatusErrorReason(http.StatusConflict, reasonFull, err)
 	case errors.Is(err, ErrSubmitStarting):
 		return StatusErrorReason(http.StatusConflict, reasonStarting, err)
+	case errors.Is(err, ErrSubmitResent):
+		return StatusErrorReason(http.StatusConflict, reasonResent, err)
 	case errors.Is(err, marotte.ErrChatClosedDuringCall):
 		return StatusErrorReason(http.StatusConflict, reasonChatClosed, errChatClosed)
 	case errors.Is(err, chat.ErrTombstoned), errors.Is(err, ErrChatNotFound):

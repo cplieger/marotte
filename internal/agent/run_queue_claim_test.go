@@ -93,3 +93,38 @@ func TestSubmit_AnEntryOfTheListsOwnIsNoSubmission(t *testing.T) {
 		t.Errorf("a message under the wire turn's id = %+v, %v; want ErrSubmitIDInUse", ans, err)
 	}
 }
+
+// Once a sign-in resend takes its handed-back words from the message box, the user's send of the same words from
+// another device is the same message and is refused; other words are a new message, which drops the waiting resend.
+func TestSubmit_TheWordsAHandedBackResendTookAreRefused(t *testing.T) {
+	t.Parallel()
+	h, cs := claimHub(t)
+	cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = "hello" })
+	lc := oweOn(h, "c1", resendSignIn)
+	lc.mu.Lock()
+	lc.run.owed.handedBack, lc.run.owed.restored = "hello", true
+	lc.mu.Unlock()
+	h.coord.ReleaseResend("c1", resendSignIn)
+	lc.mu.Lock()
+	waiting := lc.run.resending("hello")
+	lc.mu.Unlock()
+	if !waiting || owes(lc) {
+		t.Fatal("Setup: the release did not put the resend on the list")
+	}
+	typed := func(id, text string) *command.Submission {
+		return &command.Submission{Row: marotte.QueuedPrompt{ID: id, Text: text}, Origin: marotte.RunFromPrompt, Kind: marotte.SendQueuePrompt, NoSteer: true}
+	}
+
+	if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-2", " hello ")); !errors.Is(err, command.ErrSubmitResent) {
+		t.Errorf("a second device's send of the resent words = %v, want ErrSubmitResent", err)
+	}
+	if listed(h, "m-2") != 0 {
+		t.Error("the refused send was placed on the list")
+	}
+	if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-3", "something new")); err != nil {
+		t.Fatalf("a send of other words = %v, want placed", err)
+	}
+	if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-4", "hello")); err != nil {
+		t.Errorf("the resent words once the resend was dropped = %v, want placed", err)
+	}
+}

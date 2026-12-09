@@ -177,3 +177,20 @@ describe("submitPrompt on a Bot's refusal", () => {
     });
   }
 });
+
+describe("submitPrompt on a 409 resent refusal", () => {
+  beforeEach(() => {
+    mockSendPromptTo.mockResolvedValue("resent");
+  });
+
+  it("keeps the words out of the box, since the sign-in's resend already sent them, and says so", async () => {
+    resetStore("c1");
+    expect(await submitPrompt("c1", "hello")).toBe("sent");
+    expect(mockRestoreFailedSend).not.toHaveBeenCalled();
+    expect(mockReportSendRefused).not.toHaveBeenCalled();
+    expect(mockChatNotice).toHaveBeenCalledWith(
+      "c1",
+      "This message was already sent again once the sign-in came back.",
+    );
+  });
+});

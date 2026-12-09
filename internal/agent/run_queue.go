@@ -553,7 +553,11 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		return command.SubmitAnswer{}, marotte.ErrChatClosedDuringCall
 	}
 	// Under mu, so two sends of one id cannot both pass the claim before either is placed.
-	if claimErr := bc.claimLocked(ctx, lc, chatID, s); claimErr != nil {
+	claimErr := bc.claimLocked(ctx, lc, chatID, s)
+	if claimErr == nil && s.Row.Caller == nil && lc.run.resending(s.Row.Text) {
+		claimErr = command.ErrSubmitResent
+	}
+	if claimErr != nil {
 		out := command.SubmitAnswer{Run: lc.runViewLocked()}
 		lc.mu.Unlock()
 		return out, claimErr

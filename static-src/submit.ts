@@ -24,6 +24,9 @@ import type { InterruptMode } from "./wire/types.gen.js";
 
 export type SubmitResult = "sent" | "steered" | "queued" | "held" | "failed";
 
+/** The notice for 409 "resent". */
+export const RESENT_NOTICE = "This message was already sent again once the sign-in came back.";
+
 /** The send-error face for 409 "starting": holder-neutral (a rewind holder is not "starting"). The
  *  next Send retries and clears it. */
 const STARTING_FACE = "The chat is busy right now.";
@@ -265,6 +268,11 @@ async function post(send: Send): Promise<SubmitResult> {
       recordFailure(send);
       reportSendRefused(CLOSED_FACE, { retry: false });
       return "failed";
+    case "resent":
+      // Another device's box held these words and the server already sent them, so they stay gone.
+      settled(send);
+      chatNotice(chatID, RESENT_NOTICE);
+      return "sent";
     case "failed":
       recordFailure(send);
       return "failed";

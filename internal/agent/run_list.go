@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
@@ -109,6 +110,8 @@ type runEntry struct {
 	// kept under a stop's hold, so it outlives a close and the stop's undo; a reader's send that lifts a hold, any
 	// other pause or an unpause clears it.
 	failedLaunch bool
+	// handedBack: a released resend whose words the release took from the message box (owedResend.handedBack).
+	handedBack bool
 }
 
 func (e *runEntry) live() bool { return e.state.Live() }
@@ -1680,8 +1683,17 @@ func (l *runList) release(f *orderFacts, id string, now time.Time, took func(tex
 	l.insert(l.liveLen(), &runEntry{
 		id: id, kind: marotte.RunKindRow, origin: marotte.RunFromRetry, state: marotte.RunPending,
 		want: marotte.RunWantPrompt, row: &row, afterSeq: owed.seq, retry: owed.retry, account: owed.account,
+		handedBack: owed.handedBack != "",
 	})
 	return true
+}
+
+// resending reports a handed-back resend of text on the list: the release took the words from the message box, so
+// another device's send of them is the same message.
+func (l *runList) resending(text string) bool {
+	return slices.ContainsFunc(l.entries, func(e *runEntry) bool {
+		return e.handedBack && strings.TrimSpace(e.row.Text) == strings.TrimSpace(text)
+	})
 }
 
 // dropForeignResends drops the owed resend and every released one not yet taken that another account than now owes,

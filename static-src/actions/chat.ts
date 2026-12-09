@@ -897,7 +897,8 @@ export const switchModel = defineAction<
 // The server answers where the message went (`as`) and the run order after it (`run`), at the take's
 // turn open or at once when it queued. Returns "sent" (it started), "steered", "queued", or a 409's
 // class: "prompt_only" (prompt-only text it would steer), "full" (the queue is
-// at its cap), "gone" (chat_not_found), "closed" (chat_closed), a `SendRefused` (a Bot's
+// at its cap), "gone" (chat_not_found), "closed" (chat_closed), "resent" (the sign-in's resend
+// already sent these words), a `SendRefused` (a Bot's
 // bot_draft or bot_closed), "starting" (starting, or any other 409); null otherwise.
 // `error: false`: transport.send already toasts.
 
@@ -932,6 +933,7 @@ export type SendPromptAnswer =
   | "starting"
   | "gone"
   | "closed"
+  | "resent"
   | SendRefused;
 
 /** The answer's `as`: where the server put the message. */
@@ -997,6 +999,8 @@ export const sendPrompt = defineAction<SendPromptArgs, SendPromptAnswer>({
         case "chat_closed":
           // The chat was closed, so the send never runs; the text stays as its draft.
           return "closed";
+        case "resent":
+          return "resent";
         case "bot_draft":
         case "bot_closed": {
           const words = r.error ?? "This Bot cannot take a message now";

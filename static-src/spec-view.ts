@@ -777,6 +777,7 @@ export function applyResult(ref: string, id: string, result: SendPromptResult): 
       st.failure = "The chat was closed, so the prompt was not sent";
       break;
     case "prompt_only":
+    case "resent":
     case "failed":
       st.failure = "The prompt could not be sent";
       break;
