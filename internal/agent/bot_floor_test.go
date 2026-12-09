@@ -169,7 +169,11 @@ func TestBotFloor_AnAbsentOrUnreadableSettingRefuses(t *testing.T) {
 		{name: "unreadable", body: []byte(`{"bot_auto_approve":true`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, br := floorHubConfig(t, tc.body)
+			h, br := floorHubConfig(t, nil)
+			if tc.body != nil {
+				// Broken after boot: a file never readable since boot starts no engine (errTrustUnknown).
+				rewriteConfigByHand(t, h.lifecycle.configDir, string(tc.body))
+			}
 			openedWith(t, h, policyfile.ProfileTrusted)
 			openRuleTurn(t, h, 1)
 			sendFloorAsk(t, h, 7010, floorPolicyAsk)

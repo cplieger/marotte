@@ -91,7 +91,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		HistoryWindowChoices:  slices.Clone(historyWindowChoices),
 		GuardPayloadLinks:     defaultGuardPayloadLinks,
 		HighThroughput:        defaultHighThroughput,
-		WorkspaceTrust:        WorkspaceTrustTrusted,
+		WorkspaceTrust:        workspaceTrustTrusted,
 		// kiro-cli's own default for hooks.showStatus, until a reader says otherwise.
 		HookStatusShown:   true,
 		InterruptMode:     defaultInterruptMode,

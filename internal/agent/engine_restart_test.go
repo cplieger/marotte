@@ -704,3 +704,30 @@ func TestEngineTrustHook_AFailureFailsTheStart(t *testing.T) {
 	waitGenerations(t, src, 2)
 	waitReady(t, h.engine, 3)
 }
+
+// A spawn reads an unknown trust from a workspace_trust that is neither value, and from defaults no read since boot
+// gave; an absent key is trusted and known.
+func TestResolveEngine_MarksAnUnknownTrust(t *testing.T) {
+	t.Parallel()
+	h, dir, _ := restartFixture(t)
+	for _, tc := range []struct {
+		body        string
+		fresh, want bool
+	}{
+		{body: `{}`},
+		{body: `{"workspace_trust":"untrusted"}`},
+		{body: `{"workspace_trust":"maybe"}`, want: true},
+		{body: `{"workspace_trust":`, fresh: true, want: true},
+	} {
+		if tc.fresh {
+			// As in a process that never read config.json: no readable generation to fall back on.
+			h.configDoc.mu.Lock()
+			h.configDoc.ok = false
+			h.configDoc.mu.Unlock()
+		}
+		rewriteConfigByHand(t, dir, tc.body)
+		if got := h.resolveEngine(t.Context(), "/fake/kiro-cli").trustUnknown; got != tc.want {
+			t.Errorf("trustUnknown over %s (fresh process %v) = %v, want %v", tc.body, tc.fresh, got, tc.want)
+		}
+	}
+}

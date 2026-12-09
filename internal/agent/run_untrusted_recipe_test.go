@@ -105,3 +105,34 @@ func TestLaunchScheduled_ATrustedEngineLaunchesARepositoryRecipe(t *testing.T) {
 		t.Errorf("workflow/new sent %d times, want one", n)
 	}
 }
+
+// While no engine is ready after an untrusted start, or while the newest resolve is untrusted, a repository recipe's
+// event is retried rather than blocked: the next engine may be trusted.
+func TestLaunchTriggered_ARepositoryRecipeRetriesWhileTheTrustIsUnsettled(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                     string
+		lastUntrusted, latestOne bool
+	}{
+		{name: "the last start was untrusted", lastUntrusted: true},
+		{name: "the newest resolve is untrusted", latestOne: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, br := untrustedRecipeHub(t, tc.lastUntrusted)
+			h.engine.mu.Lock()
+			h.engine.state = marotte.EngineDown
+			if tc.latestOne {
+				h.engine.latest = map[marotte.EngineReason]string{reasonWorkspaceTrust: "true"}
+			}
+			h.engine.mu.Unlock()
+			id, err := h.runs.LaunchTriggered(t.Context(), repoRecipeSource, "rule-1", testTriggerKey,
+				testTriggerCoalesce, nil, marotte.RunDefaults{})
+			if id != "" || !errors.Is(err, trigger.ErrLaunchRetryable) || errors.Is(err, errUntrustedRepositoryRecipe) {
+				t.Errorf("LaunchTriggered = %q, %v; want no id, classed retryable, not the untrusted block", id, err)
+			}
+			if n := wireCount(br, methodKiroWorkflowNew); n != 0 {
+				t.Errorf("workflow/new sent %d times, want none", n)
+			}
+		})
+	}
+}

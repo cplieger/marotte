@@ -253,6 +253,18 @@ describe("engine banner", () => {
     );
   });
 
+  it("names a start held because the saved Workspace trust cannot be read", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: { at, reason: "initialize_failed", cause: "workspace_trust_unknown" },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe(
+      "The agent engine could not start. marotte cannot tell which Workspace trust you chose: config.json cannot be read, or its workspace_trust is neither trusted nor untrusted. The engine starts once config.json reads.",
+    );
+  });
+
   it("words a crash with a cause it does not know as restarting", () => {
     adoptEngineStatus(
       status({

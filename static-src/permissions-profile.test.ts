@@ -30,6 +30,11 @@ vi.mock("./bus.js", () => ({
   // names are imported somewhere in it. No case here calls them.
   apiGetTyped: vi.fn(),
 }));
+// permissions-ui reads the engine's trust from engine-status, whose actions need the apiAction the actions mock omits.
+vi.mock("./engine-status.js", async () => {
+  const { signal } = await import("@cplieger/reactive");
+  return { shownEngineStatus: signal(null) };
+});
 vi.mock("./actions/index.js", () => ({
   registerCleanup: vi.fn(),
   bindLoadingState: vi.fn(() => vi.fn()),

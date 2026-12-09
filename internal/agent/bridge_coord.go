@@ -599,10 +599,22 @@ func (bc *bridgeCoordinator) LoadSession(ctx context.Context, chatID marotte.Cha
 	return err
 }
 
+// readyRecord is generationRecord once an engine is ready. Every value a door reads comes from config.json, and no
+// engine starts before a read settles its trust (errTrustUnknown), so the wait keeps a door from pinning or sending
+// the defaults of a file never read since boot.
+func (bc *bridgeCoordinator) readyRecord(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {
+	_, _, release, err := bc.engine.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	release()
+	return bc.generationRecord(ctx, chatID)
+}
+
 func (bc *bridgeCoordinator) openGeneration(
 	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, modelOverride string, stamp uint64,
 ) {
-	rec, refused := bc.generationRecord(ctx, chatID)
+	rec, refused := bc.readyRecord(ctx, chatID)
 	if refused != nil {
 		bc.failGeneration(ctx, chatID, sb, refused)
 		return

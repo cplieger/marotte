@@ -60,6 +60,10 @@ var errLaunchUnconfirmed = errors.New("the run was created and its start was sen
 var errUntrustedRepositoryRecipe = errors.New("the agent engine is untrusted (Settings → Workspace trust), so " +
 	"repository workflow recipes do not load; switch to Trusted or keep the recipe in ~/.kiro/workflows")
 
+// errTrustUnsettled is an unattended launch of a repository recipe while no engine is ready and the next one's trust
+// is not yet known to be trusted; the launch is retried.
+var errTrustUnsettled = errors.New("the agent engine is starting and its Workspace trust is not settled yet")
+
 var errLaunchNewUnconfirmed = errors.New("the engine's answer to the launch was lost or could not be read, " +
 	"so a run may have been created. Check History before launching again")
 
@@ -138,13 +142,28 @@ func (rs *Runs) LaunchTriggered(
 	return workflowID, err
 }
 
+// refuseOnTrust refuses an unattended launch of a recipe under a workspace root by the engine's trust
+// (engineOwner.recipeTrust): blocked on a ready untrusted engine, retried while the trust is unsettled.
+func (rs *Runs) refuseOnTrust(ctx context.Context, source string, o *launchOrigin) error {
+	if o.origin != runlease.OriginScheduled && o.origin != runlease.OriginTriggered {
+		return nil
+	}
+	blocked, unsettled := rs.engine.recipeTrust()
+	switch {
+	case !blocked && !unsettled, !rs.lifecycle.inWorkspaceRoot(ctx, source):
+		return nil
+	case blocked:
+		return errUntrustedRepositoryRecipe
+	}
+	return fmt.Errorf("%w: %w", errEngineSlow, errTrustUnsettled)
+}
+
 func (rs *Runs) launchAs(
 	ctx context.Context, source string, inputs map[string]string, defaults marotte.RunDefaults, o launchOrigin,
 	req *launchRequest,
 ) (id, name string, warnings []string, err error) {
-	if (o.origin == runlease.OriginScheduled || o.origin == runlease.OriginTriggered) &&
-		rs.engine.untrustedNow() && rs.lifecycle.inWorkspaceRoot(ctx, source) {
-		return "", "", nil, errUntrustedRepositoryRecipe
+	if tErr := rs.refuseOnTrust(ctx, source, &o); tErr != nil {
+		return "", "", nil, tErr
 	}
 	// One admission from before workflow/new through invoke, so no run is created that the gate then never starts.
 	a, gErr := rs.admitRunWork(refuseClosed, "", "")

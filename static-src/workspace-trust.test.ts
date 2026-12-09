@@ -140,6 +140,16 @@ describe("the Workspace trust row", () => {
     expect(applied().classList.contains("hidden")).toBe(true);
   });
 
+  // The asks are the agent's, and what still loads is named, so the reader does not take Untrusted for a sandbox.
+  it("names what still loads and what the mode leaves alone", () => {
+    const hint = document.getElementById("workspace-trust-hint")?.textContent ?? "";
+    expect(hint).toContain(
+      "The steering in ~/.kiro/steering and the MCP servers you add in marotte still load.",
+    );
+    expect(hint).toContain("Every agent shell, MCP and power call asks first");
+    expect(hint).toContain("The browser Shell and marotte's own file operations are not affected.");
+  });
+
   it("paints the stored choice", () => {
     shownSettingsSignal.value = settingsPayload({ workspace_trust: "untrusted" });
     expect(select().value).toBe("untrusted");
@@ -164,6 +174,11 @@ describe("the Workspace trust row", () => {
     expect(q?.confirmLabel).toBe("Change and restart");
     expect(q?.variant).toBe("destructive");
     expect(q?.body).toMatch(/^Untrusted loads nothing from your workspace folders/);
+    // The asks are the agent's: the browser Shell and marotte's own operations never ask.
+    expect(q?.body).toContain("every agent shell, MCP and power call asks first");
+    expect(q?.body).toContain(
+      "The browser Shell and marotte's own file operations are not affected",
+    );
     expect(q?.body).toMatch(/repository workflow recipe stop launching\. /);
     expect(q?.body).toMatch(/Restarting stops the reply in 1 chat: A\.$/);
   });
@@ -244,11 +259,18 @@ describe("the Workspace trust row", () => {
 });
 
 describe("notAppliedText", () => {
-  it("says nothing before both the setting and the engine are known, with no engine, or when they agree", () => {
+  it("says nothing before the setting is known, with no engine, or when they agree", () => {
     expect(notAppliedText(undefined, status())).toBeNull();
-    expect(notAppliedText("untrusted", null)).toBeNull();
+    expect(notAppliedText(undefined, null)).toBeNull();
     expect(notAppliedText("untrusted", status({ unavailable: true }))).toBeNull();
     expect(notAppliedText("trusted", status())).toBeNull();
     expect(notAppliedText("untrusted", status({ untrusted: true }))).toBeNull();
+  });
+
+  // A status read still in flight, or one that failed, says nothing about the running trust, so the row does not
+  // let the stored choice pass for the applied one.
+  it("says the running mode is not known while no engine status is read", () => {
+    expect(notAppliedText("untrusted", null)).toBe("Running mode not known yet.");
+    expect(notAppliedText("trusted", null)).toBe("Running mode not known yet.");
   });
 });

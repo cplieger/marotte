@@ -92,6 +92,21 @@ func TestWriteWorkspace_AnUntrustedEngineWithNoRepositoryWritesNoNotice(t *testi
 	}
 }
 
+// A workspace root that is itself a checkout, with no repository under it, still gets the notice: its own `.kiro/` is
+// the one an agent would follow.
+func TestWriteWorkspace_AnUntrustedRootRepositoryGetsTheNotice(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	mustWriteFile(t, filepath.Join(dir, ".kiro", "steering", "always.md"), "---\ninclusion: always\n---\n")
+	for _, untrusted := range []bool{true, false} {
+		var b strings.Builder
+		writeWorkspace(t.Context(), &b, dir, untrusted)
+		if got := strings.Contains(b.String(), untrustedRepoNotice); got != untrusted {
+			t.Errorf("untrusted %v: notice written %v, want %v\n%s", untrusted, got, untrusted, b.String())
+		}
+	}
+}
+
 // UntrustedNotWritten holds from an untrusted SetWorkspaceUntrusted until an untrusted render lands on disk: a failed
 // write leaves the trusted routing table in place, which the caller must not open a session on.
 func TestUntrustedNotWritten_HoldsUntilAnUntrustedRenderLands(t *testing.T) {
@@ -134,5 +149,29 @@ func TestUntrustedNotWritten_HoldsUntilAnUntrustedRenderLands(t *testing.T) {
 	g.SetWorkspaceUntrusted(false)
 	if g.UntrustedNotWritten() {
 		t.Error("a trusted generator reports an unwritten untrusted render")
+	}
+}
+
+// An untrusted render that landed stops counting once the file is replaced from outside and the rewrite fails: what
+// stands there now may be a trusted routing table.
+func TestUntrustedNotWritten_HoldsAgainWhenARewriteOverChangedBytesFails(t *testing.T) {
+	steeringPath := setupKiroHome(t)
+	workDir := t.TempDir()
+	seedKiroRepo(t, workDir, "cloned")
+	g := New(Config{WorkDir: workDir, ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
+	g.SetWorkspaceUntrusted(true)
+	if err := g.Generate(t.Context()); err != nil || g.UntrustedNotWritten() {
+		t.Fatalf("the first untrusted render: err %v, unwritten %v", err, g.UntrustedNotWritten())
+	}
+	steeringDir := filepath.Dir(steeringPath)
+	if err := os.RemoveAll(steeringDir); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, steeringDir, "a restored trusted routing table\n")
+	if err := g.Generate(t.Context()); err == nil {
+		t.Fatal("Generate over a file where the steering dir belongs succeeded")
+	}
+	if !g.UntrustedNotWritten() {
+		t.Error("a failed rewrite over replaced bytes still counts the earlier untrusted render")
 	}
 }

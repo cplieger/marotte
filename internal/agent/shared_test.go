@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
@@ -114,6 +115,12 @@ func bootComing(h *Runtime) bool {
 	}
 	if h.engine.unavailable {
 		return false
+	}
+	// A config.json that does not read holds the first spawn (errTrustUnknown).
+	if dir := h.lifecycle.configDir; dir != "" {
+		if _, _, err := settings.Read(context.Background(), dir); err != nil {
+			return false
+		}
 	}
 	src, ok := h.engine.source.(*fakeEngineSource)
 	if !ok {

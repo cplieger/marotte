@@ -6,25 +6,27 @@ import (
 	"testing"
 )
 
-// Trusted is kiro-cli's own default, so only a stored "untrusted" starts the engine untrusted.
+// Trusted is kiro-cli's own default for an absent key; a present value that is neither is not known, so the engine
+// does not read it as trusted.
 func TestWorkspaceTrust_TrustedUnlessStoredUntrusted(t *testing.T) {
 	for _, tc := range []struct {
 		name, stored string
 		want         string
 		rejected     bool
 	}{
-		{"absent", `{}`, WorkspaceTrustTrusted, false},
-		{"stored trusted", `{"workspace_trust":"trusted"}`, WorkspaceTrustTrusted, false},
+		{"absent", `{}`, workspaceTrustTrusted, false},
+		{"stored trusted", `{"workspace_trust":"trusted"}`, workspaceTrustTrusted, false},
 		{"stored untrusted", `{"workspace_trust":"untrusted"}`, WorkspaceTrustUntrusted, false},
-		{"a wrong type", `{"workspace_trust":true}`, WorkspaceTrustTrusted, true},
-		{"an unknown value", `{"workspace_trust":"no"}`, WorkspaceTrustTrusted, true},
+		{"a wrong type", `{"workspace_trust":true}`, workspaceTrustTrusted, true},
+		{"an unknown value", `{"workspace_trust":"no"}`, workspaceTrustTrusted, true},
+		{"null", `{"workspace_trust":null}`, workspaceTrustTrusted, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeSettings(t, dir, []byte(tc.stored))
 			d, _, _ := Read(t.Context(), dir)
-			if got := WorkspaceTrustIn(d); got != tc.want {
-				t.Errorf("WorkspaceTrustIn(%s) = %q, want %q", tc.stored, got, tc.want)
+			if got, known := WorkspaceTrustIn(d); got != tc.want || known == tc.rejected {
+				t.Errorf("WorkspaceTrustIn(%s) = %q, known %v; want %q, known %v", tc.stored, got, known, tc.want, !tc.rejected)
 			}
 			var stored map[string]json.RawMessage
 			if err := json.Unmarshal([]byte(tc.stored), &stored); err != nil {
@@ -39,7 +41,7 @@ func TestWorkspaceTrust_TrustedUnlessStoredUntrusted(t *testing.T) {
 			}
 		})
 	}
-	if got := EffectiveDefaults().WorkspaceTrust; got != WorkspaceTrustTrusted {
+	if got := EffectiveDefaults().WorkspaceTrust; got != workspaceTrustTrusted {
 		t.Errorf("EffectiveDefaults().WorkspaceTrust = %q, want trusted: the client renders the select from it", got)
 	}
 }

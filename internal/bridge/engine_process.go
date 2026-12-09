@@ -536,8 +536,10 @@ const (
 	taskLimitLine         = "resource temporarily unavailable"
 	jsHeapOOMLine         = "javascript heap out of memory"
 	relayWriteTimeoutLine = "timed out writing to the v3 engine's stdin"
-	// No closing quote: kiro-cli quotes the bare flag, and a shorter refusal would quote the =value too.
-	workspaceTrustRefusedLine = "unexpected argument '--workspace-trust"
+	// kiro-cli quotes the bare flag; a refusal quoting the =value too is the second spelling. A longer option name
+	// starting with the flag (--workspace-trusted) is neither.
+	workspaceTrustRefusedLine      = "unexpected argument '--workspace-trust'"
+	workspaceTrustValueRefusedLine = "unexpected argument '--workspace-trust="
 )
 
 // stderrCausePriority ranks the causes host fault first: a full disk or a refused thread explains a stalled relay or
@@ -558,7 +560,7 @@ func classifyStderrCause(line string) stderrCause {
 		return stderrJSHeapOOM
 	case strings.Contains(low, relayWriteTimeoutLine):
 		return stderrRelayWriteTimeout
-	case strings.Contains(low, workspaceTrustRefusedLine):
+	case strings.Contains(low, workspaceTrustRefusedLine), strings.Contains(low, workspaceTrustValueRefusedLine):
 		return stderrWorkspaceTrustRefused
 	}
 	return ""

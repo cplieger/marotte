@@ -1387,3 +1387,189 @@ func TestEngineOwner_AFailedStartKeepsTheQueue(t *testing.T) {
 		t.Errorf("after a failed Start that resolved the running value: latest k=%q, reasons %v; want v2 and none", latest, reasons)
 	}
 }
+
+// trustScript is a resolve whose trust a test moves: unknown, or a known value.
+type trustScript struct {
+	mu        sync.Mutex
+	unknown   bool
+	untrusted bool
+}
+
+func (s *trustScript) set(unknown, untrusted bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unknown, s.untrusted = unknown, untrusted
+}
+
+func (s *trustScript) resolve(o **engineOwner) func(context.Context, string) engineSpec {
+	return func(context.Context, string) engineSpec {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		// An unknown trust reads as the readers' default, trusted, as resolveEngine builds it.
+		untrusted := s.untrusted && !s.unknown
+		return engineSpec{
+			opts:         &marotte.EngineOpts{Lifetime: (*o).lt.shutdownCtx, Untrusted: untrusted},
+			fingerprint:  map[marotte.EngineReason]string{reasonWorkspaceTrust: strconv.FormatBool(untrusted)},
+			trustUnknown: s.unknown,
+		}
+	}
+}
+
+// Untrusted was saved, but config.json cannot be read at boot: no engine starts on the trusted guess, the start fails
+// naming why, and the engine starts untrusted once config.json reads.
+func TestEngineOwner_AnUnknownTrustAtBootStartsNoEngine(t *testing.T) {
+	t.Parallel()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	script := &trustScript{unknown: true, untrusted: true}
+	var o *engineOwner
+	o = ownerFixture(t, src, engineHooks{resolve: script.resolve(&o)})
+	var retries atomic.Int32
+	o.sleep = func(ctx context.Context, _ time.Duration) bool {
+		retries.Add(1)
+		time.Sleep(time.Millisecond)
+		return ctx.Err() == nil
+	}
+	o.start()
+	deadline := time.Now().Add(5 * time.Second)
+	for retries.Load() < 3 && src.generations() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no start was retried within 5s")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if n := src.generations(); n != 0 {
+		t.Fatalf("generations = %d with the trust unknown, want 0", n)
+	}
+	o.mu.Lock()
+	startErr := o.startErr
+	o.mu.Unlock()
+	if !errors.Is(startErr, errTrustUnknown) {
+		t.Errorf("start error = %v, want errTrustUnknown", startErr)
+	}
+	if st := o.status(); st.LastExit == nil || st.LastExit.Cause != exitCauseTrustUnknown {
+		t.Errorf("status().LastExit = %+v, want cause %q for the banner", st.LastExit, exitCauseTrustUnknown)
+	}
+	script.set(false, true)
+	waitGenerations(t, src, 1)
+	waitReady(t, o, o.gen)
+	if !o.untrustedNow() {
+		t.Error("the engine started once config.json read is trusted, want the saved untrusted")
+	}
+}
+
+// A workspace_trust that stops reading as either value keeps the trust this process last read, so a restart neither
+// queues a trust reason nor spawns trusted.
+func TestEngineOwner_AnUnknownTrustKeepsTheLastKnownOne(t *testing.T) {
+	t.Parallel()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	script := &trustScript{untrusted: true}
+	var o *engineOwner
+	o = ownerFixture(t, src, engineHooks{resolve: script.resolve(&o)})
+	o.start()
+	waitGenerations(t, src, 1)
+	waitReady(t, o, 1)
+	script.set(true, false)
+	o.refresh(t.Context())
+	if st := o.status(); st.Restart.Pending {
+		t.Errorf("restart reasons = %v over an unknown trust, want none", st.Restart.Reasons)
+	}
+	if err := o.confirmRestart(t.Context()); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	waitGenerations(t, src, 2)
+	waitReady(t, o, o.gen)
+	if !o.untrustedNow() {
+		t.Error("the engine respawned over an unknown trust is trusted, want the last known untrusted")
+	}
+}
+
+// Untrusted confirmed while a trusted generation starts: that generation is never admitted. The door waiting at the
+// start and the run held for the next engine both land on the untrusted generation that follows.
+func TestEngineOwner_UntrustedConfirmedDuringAStartAdmitsOnlyTheUntrustedGeneration(t *testing.T) {
+	t.Parallel()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	script := &trustScript{}
+	var mu sync.Mutex
+	var readyGens []uint64
+	resumed := make(chan uint64, 4)
+	var o *engineOwner
+	o = ownerFixture(t, src, engineHooks{
+		resolve: script.resolve(&o),
+		ready: func(gen uint64) {
+			mu.Lock()
+			readyGens = append(readyGens, gen)
+			mu.Unlock()
+		},
+		resume: func(_ context.Context, set interruptSet) {
+			if slices.Equal(set.runs, []string{"wf_held"}) {
+				_, gen := o.current()
+				resumed <- gen
+			}
+		},
+	})
+	o.mu.Lock()
+	o.pending[0] = interruptSet{runs: []string{"wf_held"}}
+	o.mu.Unlock()
+	entered, gate := signalOnStart(src)
+	o.start()
+	awaitStart(t, entered)
+	door := make(chan uint64, 1)
+	go func() {
+		_, gen, release, err := o.acquire(t.Context())
+		if err != nil {
+			door <- 0
+			return
+		}
+		release()
+		door <- gen
+	}()
+
+	script.set(false, true)
+	o.reconcile(t.Context())
+	close(gate)
+
+	if gen := <-door; gen != 2 {
+		t.Errorf("the waiting door opened on generation %d, want 2, the untrusted one", gen)
+	}
+	waitReady(t, o, 2)
+	if !o.untrustedNow() {
+		t.Error("generation 2 is trusted, want untrusted")
+	}
+	select {
+	case gen := <-resumed:
+		if gen != 2 {
+			t.Errorf("the held run resumed on generation %d, want 2", gen)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the held run never resumed")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(readyGens, []uint64{2}) {
+		t.Errorf("ready fired for generations %v, want only [2]", readyGens)
+	}
+}
+
+// Trusted confirmed while an untrusted generation starts is an ordinary queued reason: that generation is admitted.
+func TestEngineOwner_TrustedConfirmedDuringAStartAdmitsTheStartingGeneration(t *testing.T) {
+	t.Parallel()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	script := &trustScript{untrusted: true}
+	readied := make(chan uint64, 4)
+	var o *engineOwner
+	o = ownerFixture(t, src, engineHooks{resolve: script.resolve(&o), ready: func(gen uint64) { readied <- gen }})
+	entered, gate := signalOnStart(src)
+	o.start()
+	awaitStart(t, entered)
+	script.set(false, false)
+	o.refresh(t.Context())
+	close(gate)
+	select {
+	case gen := <-readied:
+		if gen != 1 {
+			t.Errorf("the first ready generation = %d, want 1, the one starting when trust moved", gen)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no generation became ready")
+	}
+}

@@ -14,22 +14,23 @@ type Trust = typeof UNTRUSTED | typeof TRUSTED;
 
 const LEAD: Readonly<Record<Trust, string>> = {
   [UNTRUSTED]:
-    "Untrusted loads nothing from your workspace folders and runs no hook, every command, MCP and power call asks first, and scheduled runs and Bots that use a repository workflow recipe stop launching. ",
+    "Untrusted loads nothing from your workspace folders and runs no hook, every agent shell, MCP and power call asks first, and scheduled runs and Bots that use a repository workflow recipe stop launching. The browser Shell and marotte's own file operations are not affected. ",
   [TRUSTED]:
-    "Trusted loads steering, skills, custom agents, hooks and MCP servers from your workspace folders again, and commands follow your permission rules. ",
+    "Trusted loads steering, skills, custom agents, hooks and MCP servers from your workspace folders again, and the agent's shell, MCP and power calls follow your permission rules. ",
 };
 
 const trustName = (untrusted: boolean): string => (untrusted ? "Untrusted" : "Trusted");
 
-/** The line saying the running engine still has the other trust, or null when the stored choice is applied, no
- *  kiro-cli is installed, or either side is not known yet. */
+/** The line saying the running engine still has the other trust, or that its trust is not read yet; null when the
+ *  stored choice is applied, no kiro-cli is installed, or the stored choice is not known yet. */
 export function notAppliedText(stored: string | undefined, s: EngineStatus | null): string | null {
-  if (
-    stored === undefined ||
-    s === null ||
-    s.unavailable ||
-    (stored === UNTRUSTED) === s.untrusted
-  ) {
+  if (stored === undefined) {
+    return null;
+  }
+  if (s === null) {
+    return "Running mode not known yet.";
+  }
+  if (s.unavailable || (stored === UNTRUSTED) === s.untrusted) {
     return null;
   }
   return `Not applied yet: the agent engine is still ${trustName(s.untrusted)}.`;

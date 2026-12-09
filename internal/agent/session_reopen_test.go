@@ -48,7 +48,9 @@ func reopenFixtureIn(t *testing.T, configDir string, seed func(*fakeBridge), opt
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// The boot observer pass reports the account it read at its door; landing after a test's own report, it would
 	// move the locks back and fire a lock hook the test never awaits.
-	awaitBoot(h)
+	if bootReadable(t, configDir) {
+		awaitBoot(h)
+	}
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	return h
 }
@@ -574,6 +576,14 @@ func TestCustomize_CopiesTheProfileAHandEditPicked(t *testing.T) {
 	if !reflect.DeepEqual(f.Rules, want) {
 		t.Errorf("Customize after a hand edit to guarded saved %+v, want guarded's rules %+v", f.Rules, want)
 	}
+}
+
+// bootReadable reports whether config.json in configDir reads now. Over one that does not, no engine starts
+// (errTrustUnknown), so there is no boot to await.
+func bootReadable(t *testing.T, configDir string) bool {
+	t.Helper()
+	_, _, err := settings.Read(t.Context(), configDir)
+	return err == nil
 }
 
 // rewriteConfigByHand replaces config.json with body as an outside write, then settles it as the

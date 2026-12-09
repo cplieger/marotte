@@ -286,6 +286,13 @@ func TestEngine_StderrNamesTheDeathCause(t *testing.T) {
 			stderr: "error: unexpected argument '--workspace-trust' found\n\nUsage: kiro-cli acp --agent-engine <ENGINE> --auth-method <METHOD>\n",
 			cause:  stderrWorkspaceTrustRefused,
 		},
+		"an older kiro-cli quoting the trust flag's value": {
+			stderr: "error: unexpected argument '--workspace-trust=untrusted' found\n",
+			cause:  stderrWorkspaceTrustRefused,
+		},
+		"a longer option starting with the trust flag names no cause": {
+			stderr: "error: unexpected argument '--workspace-trusted' found\n\nUsage: kiro-cli acp --agent-engine <ENGINE> --auth-method <METHOD>\n",
+		},
 		"another refused argument names no cause": {
 			stderr: "error: unexpected argument '--bogus' found\n\nUsage: kiro-cli acp --agent-engine <ENGINE> --auth-method <METHOD>\n",
 		},

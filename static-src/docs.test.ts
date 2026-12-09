@@ -1033,12 +1033,12 @@ describe("the Hooks tab: staying current", () => {
     // No status yet: nothing says the engine is untrusted.
     expect(hint.hidden).toBe(true);
     let seq = 0;
-    const status = (untrusted: boolean): EngineStatus => {
+    const status = (untrusted: boolean, state: EngineStatus["state"] = "ready"): EngineStatus => {
       seq += 1;
       return {
         version: { boot_ms: 1_760_000_000_000, seq },
         since: "2026-10-16T00:00:00Z",
-        state: "ready",
+        state,
         busy: { turns: [], runs: [] },
         // A stored Untrusted waiting for the restart: the engine running is still trusted.
         restart: {
@@ -1055,6 +1055,9 @@ describe("the Hooks tab: staying current", () => {
     adoptEngineStatus(status(true));
     expect(hint.hidden).toBe(false);
     adoptEngineStatus(status(false));
+    expect(hint.hidden).toBe(true);
+    // A down engine after a failed untrusted start runs nothing, so the hint keys on a running engine only.
+    adoptEngineStatus(status(true, "down"));
     expect(hint.hidden).toBe(true);
   });
 

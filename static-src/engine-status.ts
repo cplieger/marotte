@@ -196,6 +196,10 @@ const CAUSE_TEXT: ReadonlyMap<string, string> = new Map([
     "workspace_trust_unsupported",
     "Workspace trust set to Untrusted needs kiro-cli 3.9.0 or later. Choose Trusted in Settings, or install a newer kiro-cli.",
   ],
+  [
+    "workspace_trust_unknown",
+    "marotte cannot tell which Workspace trust you chose: config.json cannot be read, or its workspace_trust is neither trusted nor untrusted. The engine starts once config.json reads.",
+  ],
 ]);
 
 /** `exit_code=N` or `signal=NAME` as the banner words it, or null for a status it does not know. */

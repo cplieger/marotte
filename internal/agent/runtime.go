@@ -599,6 +599,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.router.replayOpen = runs.stepReplays.isOpen
 	hooks := h.engineHooks()
 	h.engine = newEngineOwner(source, lc, &hooks)
+	lc.kiroDefaultModel.untrusted, lc.kiroModelDefaults.untrusted = h.engine.untrustedNow, h.engine.untrustedNow
 	runs.engine, runs.router = h.engine, h.router
 	runs.answerEarly = h.answerEarly
 	if h.sessionReaper != nil {

@@ -80,6 +80,7 @@ type engineDocument struct {
 	debugLogs         bool
 	throughput        bool
 	untrusted         bool // workspace_trust is untrusted
+	trustInvalid      bool // workspace_trust is present and neither value, so untrusted means nothing
 	ignoreInvalid     bool
 	contentCollection bool // the stored switch, before the organization lock
 }
@@ -155,7 +156,7 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		marotte.EngineReasonAccountSwitch:  strconv.FormatBool(rt.signin.accountPending()),
 		marotte.EngineReasonSignOut:        strconv.FormatBool(rt.signin.signOutPending()),
 	}
-	return engineSpec{opts: opts, fingerprint: fp, source: src}
+	return engineSpec{opts: opts, fingerprint: fp, source: src, trustUnknown: src == fromDefaults || e.trustInvalid}
 }
 
 // terminalTimeout is EngineOpts.TerminalTimeout: the configDoc owner's shell timeout.

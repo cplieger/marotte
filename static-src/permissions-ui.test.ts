@@ -29,6 +29,10 @@ vi.mock("./actions/index.js", () => ({
   // names are imported somewhere in it. No case here calls them.
   apiGetTyped: vi.fn(),
 }));
+vi.mock("./engine-status.js", async () => {
+  const { signal } = await import("@cplieger/reactive");
+  return { shownEngineStatus: signal<{ untrusted: boolean } | null>(null) };
+});
 vi.mock("./actions/permissions.js", () => ({
   editNativeRule: { dispatch: vi.fn() },
   explainPolicy: { dispatch: vi.fn() },
@@ -42,6 +46,7 @@ import {
   AGENT_IGNORE_FLOOR,
 } from "./permissions-ui.js";
 import { byId } from "./dom.js";
+import { shownEngineStatus } from "./engine-status.js";
 import { fill, shippedAddForm } from "./__test-helpers__/add-forms.js";
 
 function div(id: string): HTMLDivElement {
@@ -284,6 +289,47 @@ describe("the agent-ignore hint", () => {
     const empty = textOf(doc.querySelector("#agent-ignore-empty-hint"));
     expect(empty).toContain("away from the file tools");
     expect(empty).not.toContain("off-limits");
+  });
+});
+
+// An untrusted engine drops every ignore file, .kiroignore included, so the floor row and the panel say so while the
+// running engine is untrusted, and only then.
+describe("the floor under the running engine's trust", () => {
+  const engine = shownEngineStatus as unknown as { value: { untrusted: boolean } | null };
+  const shipped = (id: string): Element => {
+    const found = new DOMParser().parseFromString(indexHtml, "text/html").getElementById(id);
+    if (found === null) {
+      throw new Error(`index.html has no #${id}`);
+    }
+    return document.importNode(found, true);
+  };
+  const note = (): string => textOf(byId("agent-ignore-floor").querySelector(".chip-note"));
+  const untrustedHint = (): HTMLElement => byId("agent-ignore-untrusted-hint");
+
+  beforeEach(() => {
+    engine.value = null;
+    document.body.appendChild(shipped("agent-ignore-untrusted-hint"));
+    document.body.appendChild(div("agent-ignore-floor"));
+  });
+
+  it("says always enforced, and hides the untrusted line, while the engine is trusted or not known", () => {
+    initWith([]);
+    expect(note()).toBe("always enforced");
+    expect(untrustedHint().hidden).toBe(true);
+    engine.value = { untrusted: false };
+    expect(note()).toBe("always enforced");
+    expect(untrustedHint().hidden).toBe(true);
+  });
+
+  it("says the list is not enforced while the running engine is untrusted", () => {
+    initWith([]);
+    engine.value = { untrusted: true };
+    expect(note()).toBe("not enforced while Untrusted");
+    expect(untrustedHint().hidden).toBe(false);
+    expect(textOf(untrustedHint())).toContain(".kiroignore included");
+    engine.value = { untrusted: false };
+    expect(note()).toBe("always enforced");
+    expect(untrustedHint().hidden).toBe(true);
   });
 });
 

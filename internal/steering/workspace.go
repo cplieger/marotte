@@ -34,6 +34,9 @@ func writeWorkspace(ctx context.Context, b *strings.Builder, workDir string, unt
 	if len(repos) > 0 {
 		writeRepos(b, workDir, repos, untrusted)
 	}
+	if untrusted && (isRoot || len(repos) > 0) {
+		b.WriteString(untrustedRepoNotice + "\n\n")
+	}
 	if len(foundFiles) > 0 {
 		b.WriteString("### Notable files\n\n")
 		for _, f := range foundFiles {
@@ -60,7 +63,7 @@ func writeRepos(b *strings.Builder, workDir string, repos []string, untrusted bo
 	if untrusted {
 		b.WriteString("- Repositories: ")
 		writeNameList(b, repos, "`ls "+workDir+"`")
-		b.WriteString("\n\n" + untrustedRepoNotice + "\n\n")
+		b.WriteString("\n\n")
 		return
 	}
 	hasKiro := writeRepoList(b, workDir, repos)

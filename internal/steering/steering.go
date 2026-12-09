@@ -252,6 +252,8 @@ func (g *Generator) Generate(ctx context.Context) error {
 	// parent narrowly (MkdirAll would widen it to 0755).
 	if _, err := filesafe.WriteFile(ctx, steeringFile, content,
 		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
+		// The file is no longer the render this generator last wrote, so whatever stands there may be trusted.
+		g.setDiskUntrusted(false)
 		return fmt.Errorf("steering: write %s: %w", steeringFile, err)
 	}
 	g.setDiskUntrusted(untrusted)

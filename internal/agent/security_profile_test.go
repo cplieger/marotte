@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -157,34 +158,32 @@ func TestChatDoor_PinsAChatWithNoProfileToTheSettingsProfile(t *testing.T) {
 	}
 }
 
-// While config.json has never read, the door sends the default profile, so the header names it: a later readable
-// Settings profile is the default for new chats only.
-func TestChatDoor_PinsTheDefaultProfileWhileConfigHasNeverRead(t *testing.T) {
+// While config.json has never read no engine starts (errTrustUnknown), so no chat door opens on the default profile;
+// once it reads, the door pins the profile it read.
+func TestChatDoor_WaitsWhileConfigHasNeverRead(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(configDir, "config.json"), []byte("{not json"), 0o600); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
 	h := reopenFixtureIn(t, configDir, nil)
+	early, cancel := context.WithTimeout(t.Context(), quietWindow)
+	defer cancel()
+	if _, err := h.coord.openReleased(early, "c1", ""); err == nil {
+		t.Fatal("a chat door opened while config.json has never read")
+	}
 
+	rewriteConfigByHand(t, configDir, `{"security_profile":"`+policyfile.ProfileGuarded+`"}`)
+	h.ReconcileSessionSettings(t.Context())
 	sb, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
-		t.Fatalf("OpenBridge: %v", err)
-	}
-	if got, want := fakeOf(sb).lastSessionOpts().Presets, profilePresets(t, policyfile.DefaultProfile); !slices.Equal(got, want) {
-		t.Fatalf("Setup: the door sent %v, want the default profile's %v", got, want)
-	}
-	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.DefaultProfile {
-		t.Errorf("the header's security_profile = %q, want %q, the profile its session opened on", rec.SecurityProfile, policyfile.DefaultProfile)
-	}
-
-	writeProfileSetting(t, configDir, policyfile.ProfileGuarded)
-	h.ReconcileSessionSettings(t.Context())
-	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("OpenBridge after config.json reads: %v", err)
 	}
-	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.DefaultProfile {
-		t.Errorf("a readable guarded config.json moved the header to %q, want it left on %q", rec.SecurityProfile, policyfile.DefaultProfile)
+	if got, want := fakeOf(sb).lastSessionOpts().Presets, profilePresets(t, policyfile.ProfileGuarded); !slices.Equal(got, want) {
+		t.Errorf("the door sent %v, want the read guarded profile's %v", got, want)
+	}
+	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.ProfileGuarded {
+		t.Errorf("the header's security_profile = %q, want %q, the profile its session opened on", rec.SecurityProfile, policyfile.ProfileGuarded)
 	}
 }
 

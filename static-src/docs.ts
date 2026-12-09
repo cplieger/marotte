@@ -450,7 +450,7 @@ function initDocsView(): void {
   });
   // The running engine's trust, not the stored setting: a stored Untrusted waits for the restart.
   subscribe(shownEngineStatus, (s) => {
-    byId("docs-untrusted-hint").hidden = s?.untrusted !== true;
+    byId("docs-untrusted-hint").hidden = s?.state !== "ready" || !s.untrusted;
   });
   // Git letters ride the shared status store; subscribing starts it.
   registerCleanup(

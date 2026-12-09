@@ -333,13 +333,15 @@ func TestSettingsWrite_ProgramOwnerKeyRefused(t *testing.T) {
 	}
 	for _, key := range []string{
 		settings.KeySecurityProfile, settings.KeyScheduledAutoApprove, settings.KeyBotAutoApprove,
-		settings.KeySupervisedDefault, settings.KeyAdditionalDirectories,
+		settings.KeySupervisedDefault, settings.KeyAdditionalDirectories, settings.KeyWorkspaceTrust,
 	} {
 		t.Run(key, func(t *testing.T) {
 			value := `true`
 			switch key {
 			case settings.KeySecurityProfile:
 				value = `"unrestricted"`
+			case settings.KeyWorkspaceTrust:
+				value = `"trusted"`
 			case settings.KeyAdditionalDirectories:
 				value = `["/"]`
 			}

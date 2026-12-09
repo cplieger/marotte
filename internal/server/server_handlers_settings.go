@@ -280,18 +280,6 @@ func mergeSettingsPatch(dirs settings.AgentDirs, patch map[string]json.RawMessag
 	}
 }
 
-// ownerKeysIn lists the settings.OwnerKeys patch names, sorted.
-func ownerKeysIn(patch map[string]json.RawMessage) []string {
-	var owned []string
-	for k := range patch {
-		if _, ok := settings.OwnerKeys[k]; ok {
-			owned = append(owned, k)
-		}
-	}
-	slices.Sort(owned)
-	return owned
-}
-
 // handleSettingsWrite merges the patch into config.json and answers the effective settings of
 // the document it committed, resolved as a GET resolves it.
 func (s *Server) handleSettingsWrite(w http.ResponseWriter, r *http.Request) {
@@ -311,8 +299,7 @@ func (s *Server) handleSettingsWrite(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if owned := ownerKeysIn(patch); len(owned) > 0 &&
-		refuseProgram(w, r, strings.Join(owned, ", ")+" can be changed only from marotte's page; a program cannot change them") {
+	if owned := settings.OwnerKeysIn(patchKeys); len(owned) > 0 && refuseProgram(w, r, settings.OwnerOnlyText(owned)) {
 		return
 	}
 	if r.Context().Err() != nil {
