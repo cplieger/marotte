@@ -88,8 +88,7 @@ export const loadBotSetup = apiAction<string, BotSetup>({
   error: "Could not read this Bot",
 });
 
-/** `loadBotSetup` with no toast, for the setup screens, which draw their own line for a failed read; null when it
- *  failed. */
+/** `loadBotSetup` with no toast, for a caller that reports a failed read itself; null when it failed. */
 export const readBotSetup = apiAction<string, BotSetup>({
   name: "bot.read_setup",
   effect: "read",
