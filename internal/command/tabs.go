@@ -88,13 +88,8 @@ func cmdReorderTabs(ctx context.Context, mem *Membership, cmd *marotte.ClientCom
 	if !validIdent(p.OpID) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
-	if len(p.Order) > tabs.MaxTabs {
-		return nil, StatusError(http.StatusRequestEntityTooLarge, errTooManyOrderIDs)
-	}
-	for _, id := range p.Order {
-		if id == "" || !validTabID(id) {
-			return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
-		}
+	if err := checkOrder(p.Order); err != nil {
+		return nil, err
 	}
 	version, err := mem.reorderTabs(ctx, p.Order, p.OpID)
 	if err != nil {
@@ -103,7 +98,22 @@ func cmdReorderTabs(ctx context.Context, mem *Membership, cmd *marotte.ClientCom
 	return responseWith(map[string]any{keyVersion: version}), nil
 }
 
-// cmdPinTab pins or unpins one tab, idempotent in both directions.
+// checkOrder is the door every client-sent tab order passes: the decode bound (413) and every id
+// the identifier rule (400). The exact-set check is the store's.
+func checkOrder(order []string) error {
+	if len(order) > tabs.MaxTabs {
+		return StatusError(http.StatusRequestEntityTooLarge, errTooManyOrderIDs)
+	}
+	for _, id := range order {
+		if id == "" || !validTabID(id) {
+			return StatusError(http.StatusBadRequest, ErrInvalidPayload)
+		}
+	}
+	return nil
+}
+
+// cmdPinTab pins or unpins one tab, idempotent in both directions. An order, sent by a drop
+// between sections, places the tab in the same write and meets reorder_tabs' checks.
 func cmdPinTab(ctx context.Context, mem *Membership, cmd *marotte.ClientCommand) (any, error) {
 	var p marotte.PinTabCommand
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
@@ -112,7 +122,10 @@ func cmdPinTab(ctx context.Context, mem *Membership, cmd *marotte.ClientCommand)
 	if !validTabID(p.ID) || p.ID == "" || !validIdent(p.OpID) {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
-	version, err := mem.setPinned(ctx, p.ID, p.Pinned, p.OpID)
+	if err := checkOrder(p.Order); err != nil {
+		return nil, err
+	}
+	version, err := mem.setPinned(ctx, p.ID, p.Pinned, p.Order, p.OpID)
 	if err != nil {
 		return nil, err
 	}

@@ -289,7 +289,7 @@ func TestAckTab_ReadsTheBoundWithoutTheCoordinatorLock(t *testing.T) {
 
 	pinned := make(chan error, 1)
 	go func() {
-		_, err := r.mem.setPinned(t.Context(), id, true, "")
+		_, err := r.mem.setPinned(t.Context(), id, true, nil, "")
 		pinned <- err
 	}()
 	select {

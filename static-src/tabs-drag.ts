@@ -1,9 +1,10 @@
 // Twin of web-terminal-ui src/features/tabs/{index,strip}.ts; when changing drag
 // behaviour or its constants, check the other app. Both judge a live drag's viewport
 // against the PRESS-time frame, so a move a hold lifted across still ends the drag.
-// marotte-only: the release hit test over `#tab-sections`, no press on a row in a `data-folded`
-// list, `yieldDragToMenu`, and the touch-hold menu's `context-hold.ts` owning the touch slop and the
-// caught-fling verdict, where the twin listens for a scroll during the press.
+// marotte-only: the drop targets over `#tab-sections` (another `data-drop` section's list or header,
+// History's close), no press on a row in a `data-folded` list, `yieldDragToMenu`, and the touch-hold
+// menu's `context-hold.ts` owning the touch slop and the caught-fling verdict, where the twin
+// listens for a scroll during the press.
 
 import { announce } from "./legacy-ui/announce.js";
 import { TOUCH_SLOP_PX, caughtFling, watchForFlings } from "./context-hold.js";
@@ -93,7 +94,17 @@ export function noteRestSample(rest: RestState, pos: number, now: number): boole
  *  release would otherwise fire on the row; `tap` is a lifted hold released without travel, which is
  *  the reader's tap and activates the row; `abandoned` has no release of its own, so it suppresses
  *  nothing, or the NEXT gesture's click would be swallowed and the strip would stop answering taps. */
-type DragEnd = "commit" | "cancelled" | "tap" | "abandoned";
+type DragEnd = "commit" | "close" | "cancelled" | "tap" | "abandoned";
+
+/** Where the pointer would drop the row. `slot`: before a row of `list` (its own, or an unfolded
+ *  list of another `data-drop="tabs"` section). `end`: the end of another section's list, from its
+ *  header or over its folded rows. `close`: a `data-drop="close"` section, History. `refuse`: a
+ *  section that takes no drop from this row, which keeps the row home and drops nothing. */
+type DropTarget =
+  | { readonly kind: "slot"; readonly list: HTMLElement }
+  | { readonly kind: "end"; readonly list: HTMLElement; readonly section: HTMLElement }
+  | { readonly kind: "close"; readonly section: HTMLElement }
+  | { readonly kind: "refuse" };
 
 /** A press that has not become a drag yet. ONE per controller rather than a
  *  closure per row: a release ANYWHERE has to disarm it, and the strip has one
@@ -114,13 +125,19 @@ function inBox(el: Element, x: number, y: number): boolean {
   return box.width > 0 && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 }
 
+/** A top-level row: a sub-tab is never a slot, folded for the drag in the dragged row's list and
+ *  left as it is in another section's. */
 function isSlotRow(node: Element | null): node is HTMLElement {
   return (
     node instanceof HTMLElement &&
     node.dataset["tabId"] !== undefined &&
-    !node.hasAttribute("data-drag-collapsed") &&
+    !node.classList.contains("tab-child") &&
     !node.classList.contains("exiting")
   );
+}
+
+function sectionName(list: Element): string {
+  return list.closest(".side-section")?.querySelector(".side-section-name")?.textContent ?? "";
 }
 
 function topLevelOrder(list: HTMLElement): string[] {
@@ -171,8 +188,18 @@ class TabDragController {
   private dragFrame: ViewportBox = { offsetLeft: 0, offsetTop: 0, width: 0, height: 0 };
   private releaseViewport: (() => void) | null = null;
   private reorderCallback: ((order: string[]) => readonly string[] | null) | null = null;
+  private moveCallback:
+    ((id: string, into: HTMLElement, order: string[]) => readonly string[] | null) | null = null;
+  private closeCallback: ((id: string) => void) | null = null;
   private reprojectCallback: (() => void) | null = null;
   private pending: PendingPress | null = null;
+  private dragX = 0;
+  /** Where the dragged row was lifted from, so a target that opens no slot puts it back. */
+  private homeNext: HTMLElement | null = null;
+  private markedHead: HTMLElement | null = null;
+  private spokenTarget: HTMLElement | null = null;
+  /** Sections and headers an empty section hid, shown for the drag so they can take a drop. */
+  private shownForDrag: HTMLElement[] = [];
 
   // Bound handlers for add/removeEventListener identity.
   private readonly boundDragMove = (e: PointerEvent): void => {
@@ -287,6 +314,16 @@ class TabDragController {
 
   setReorderCallback(fn: (order: string[]) => readonly string[] | null): void {
     this.reorderCallback = fn;
+  }
+
+  setMoveCallback(
+    fn: (id: string, into: HTMLElement, order: string[]) => readonly string[] | null,
+  ): void {
+    this.moveCallback = fn;
+  }
+
+  setCloseCallback(fn: (id: string) => void): void {
+    this.closeCallback = fn;
   }
 
   setReprojectCallback(fn: () => void): void {
@@ -424,11 +461,13 @@ class TabDragController {
     this.dragFrame = press.frame;
     this.dragOriginX = press.clientX;
     this.dragOriginY = press.clientY;
+    this.dragX = press.clientX;
     this.dragRule = pointerDragActivation(press.pointerType);
     this.dragMoved = false;
     this.rest = { at: null, movedAt: 0 };
     this.setChildrenCollapsed(list, true);
     this.dragStartOrder = list === null ? [] : topLevelOrder(list);
+    this.homeNext = nextSlotSibling(tabEl);
 
     const rect = tabEl.getBoundingClientRect();
     // Cloned BEFORE the row takes the slot's look, so the ghost is the pristine row.
@@ -484,11 +523,13 @@ class TabDragController {
       return;
     }
     this.dragGhost.style.translate = `0 ${String(e.clientY - this.dragOriginY)}px`;
+    this.dragX = e.clientX;
     if (!this.dragMoved) {
       if (!exceedsSlop(e.clientX - this.dragOriginX, e.clientY - this.dragOriginY, this.dragRule)) {
         return;
       }
       this.dragMoved = true;
+      this.showDropSections();
       this.stillTick = setInterval(() => {
         if (this.rest.at !== null) {
           this.trackRest(this.rest.at);
@@ -498,14 +539,10 @@ class TabDragController {
     this.trackRest(e.clientY);
   }
 
-  /** The first row whose layout midpoint is below the pointer, or null for the end.
+  /** The first row of `list` whose layout midpoint is below the pointer, or null for the end.
    *  `scrollTop` is in the sum, which is what lets a wheel scroll during a drag
    *  re-aim the slot. */
-  private dropTargetBefore(clientY: number): HTMLElement | null {
-    const list = this.dragList;
-    if (list === null) {
-      return null;
-    }
+  private dropTargetBefore(list: HTMLElement, clientY: number): HTMLElement | null {
     const y = clientY - list.getBoundingClientRect().top - list.clientTop + list.scrollTop;
     for (const child of list.children) {
       if (child === this.dragEl || !isSlotRow(child)) {
@@ -518,6 +555,25 @@ class TabDragController {
     return null;
   }
 
+  /** The slot a position report aims at: before a row of the target list, the row's own place for a
+   *  target that opens none, or, outside every target, its own list as the twin aims it. */
+  private slotFor(
+    target: DropTarget | null,
+    clientY: number,
+  ): { list: HTMLElement; before: HTMLElement | null } | null {
+    const own = this.dragList;
+    if (own === null) {
+      return null;
+    }
+    if (target === null) {
+      return { list: own, before: this.dropTargetBefore(own, clientY) };
+    }
+    if (target.kind === "slot") {
+      return { list: target.list, before: this.dropTargetBefore(target.list, clientY) };
+    }
+    return { list: own, before: this.homeNext };
+  }
+
   /** A travelling pointer rearranges nothing; the slot opens when it comes to rest. */
   private trackRest(clientY: number): void {
     const dragged = this.dragEl;
@@ -526,24 +582,32 @@ class TabDragController {
     }
     const still = noteRestSample(this.rest, clientY, Date.now());
     // Recomputed from THIS report, never a stored pending target.
-    const before = this.dropTargetBefore(clientY);
-    if (before === nextSlotSibling(dragged)) {
+    const target = this.targetAt(this.dragX, clientY);
+    this.markTarget(target);
+    if (still) {
+      this.speakTarget(target);
+    }
+    const slot = this.slotFor(target, clientY);
+    if (
+      slot === null ||
+      (slot.list === dragged.parentElement && slot.before === nextSlotSibling(dragged))
+    ) {
       this.endRestNet();
       return;
     }
     if (still) {
       this.endRestNet();
-      this.commitSlot(before);
+      this.commitSlot(slot.list, slot.before);
       return;
     }
-    this.armRestNet(before);
+    this.armRestNet(slot.list, slot.before);
   }
 
-  private armRestNet(before: HTMLElement | null): void {
+  private armRestNet(list: HTMLElement, before: HTMLElement | null): void {
     this.endRestNet();
     this.restTimer = setTimeout(() => {
       this.restTimer = null;
-      this.commitSlot(before);
+      this.commitSlot(list, before);
     }, REORDER_REST_MS);
   }
 
@@ -561,11 +625,10 @@ class TabDragController {
     }
   }
 
-  /** Move the dragged row itself into the slot before `before` (null: the end). */
-  private commitSlot(before: HTMLElement | null): void {
+  /** Move the dragged row itself into `list`'s slot before `before` (null: the end). */
+  private commitSlot(list: HTMLElement, before: HTMLElement | null): void {
     const dragged = this.dragEl;
-    const list = this.dragList;
-    if (dragged?.isConnected !== true || list === null) {
+    if (dragged?.isConnected !== true) {
       return;
     }
     // A render can remove a row while the gesture is open, and insertBefore throws
@@ -573,7 +636,10 @@ class TabDragController {
     if (before !== null && before.parentNode !== list) {
       return;
     }
-    if (before === dragged || before === nextSlotSibling(dragged)) {
+    if (
+      dragged.parentElement === list &&
+      (before === dragged || before === nextSlotSibling(dragged))
+    ) {
       return;
     }
     this.flipTo(() => {
@@ -589,17 +655,21 @@ class TabDragController {
   }
 
   /** FLIP a rearranging mutation so every row that ends up somewhere new slides
-   *  there. `hold` is the one row that must not slide. */
+   *  there, in every section a drop can reach. `hold` is the one row that must not slide. */
   private flipTo<T>(mutate: () => T, hold: HTMLElement | null): T {
     const list = this.dragList;
     if (list === null || prefersReducedMotion()) {
       this.endShift();
       return mutate();
     }
+    const column = list.closest("#tab-sections");
+    const lists = column === null ? [list] : [...column.querySelectorAll(".side-section-list")];
     // Rects, because this is VISUAL position, mid-slide included, so a second
     // commit continues from wherever the first got to.
     const first = new Map<HTMLElement, number>();
-    for (const row of list.querySelectorAll<HTMLElement>(":scope > [data-tab-id]")) {
+    for (const row of lists.flatMap((l) => [
+      ...l.querySelectorAll<HTMLElement>(":scope > [data-tab-id]"),
+    ])) {
       if (row !== hold) {
         first.set(row, row.getBoundingClientRect().top);
       }
@@ -678,23 +748,28 @@ class TabDragController {
   /** A slot is a PREVIEW Escape can still undo, so it announces a target and only
    *  the drop announces a move. */
   private announceTarget(row: HTMLElement): void {
-    const list = this.dragList;
+    const list = row.parentElement;
     const at = list === null ? -1 : topLevelOrder(list).indexOf(row.dataset["tabId"] ?? "");
-    if (at >= 0) {
-      announce(`Drop position ${String(at + 1)}`);
+    if (list === null || at < 0) {
+      return;
     }
+    this.spokenTarget = null;
+    const where = list === this.dragList ? "" : ` in ${sectionName(list)}`;
+    announce(`Drop position ${String(at + 1)}${where}`);
   }
 
-  private announceMoved(row: HTMLElement, order: readonly string[]): void {
+  private announceMoved(row: HTMLElement, order: readonly string[], into?: HTMLElement): void {
     const at = order.indexOf(row.dataset["tabId"] ?? "");
     if (at >= 0) {
       const name = row.querySelector(".tab-name")?.textContent ?? "tab";
-      announce(`Moved ${name} to position ${String(at + 1)}`);
+      const where = into === undefined ? "" : `${sectionName(into)}, `;
+      announce(`Moved ${name} to ${where}position ${String(at + 1)}`);
     }
   }
 
   private revertPreview(announceCancel: boolean): void {
     this.flipTo(() => {
+      this.hideDropSections();
       this.reproject();
     }, null);
     if (announceCancel) {
@@ -702,10 +777,116 @@ class TabDragController {
     }
   }
 
-  /** A release decides by POSITION, never by a slot a timer had pending. It commits inside the
-   *  dragged list, or inside `#tab-sections` outside every other section (its own header, the
-   *  empty tail), where the slot is the list's end or its nearest row. Anywhere
-   *  else is a refused drop and reverts, as an HTML5 drop outside its target does. */
+  /** What a release at `(x, y)` drops on, or null outside `#tab-sections`. Inside the dragged list,
+   *  or inside the column outside every other section (its own header, the empty tail), it is a
+   *  slot in the dragged list. Another section takes a drop only by its `data-drop`, and only from a
+   *  row whose own section has `data-drop="tabs"`, so a Bot row never leaves the Bots section. */
+  private targetAt(x: number, y: number): DropTarget | null {
+    const list = this.dragList;
+    if (list === null) {
+      return null;
+    }
+    if (inBox(list, x, y)) {
+      return { kind: "slot", list };
+    }
+    const column = list.closest<HTMLElement>("#tab-sections");
+    if (column === null || !inBox(column, x, y)) {
+      return null;
+    }
+    const own = list.closest<HTMLElement>(".side-section");
+    const over = [...column.querySelectorAll<HTMLElement>(".side-section")].find(
+      (s) => s !== own && inBox(s, x, y),
+    );
+    if (over === undefined) {
+      return { kind: "slot", list };
+    }
+    if (own?.dataset["drop"] !== "tabs") {
+      return { kind: "refuse" };
+    }
+    if (over.dataset["drop"] === "close") {
+      return { kind: "close", section: over };
+    }
+    const into =
+      over.dataset["drop"] === "tabs"
+        ? over.querySelector<HTMLElement>(".side-section-list")
+        : null;
+    if (into === null) {
+      return { kind: "refuse" };
+    }
+    const head = over.querySelector(":scope > .side-section-h");
+    return into.hasAttribute("data-folded") || (head !== null && inBox(head, x, y))
+      ? { kind: "end", list: into, section: over }
+      : { kind: "slot", list: into };
+  }
+
+  /** The section a target lands in, when that is not the dragged row's own. */
+  private targetSection(target: DropTarget | null): HTMLElement | null {
+    if (target === null || target.kind === "refuse") {
+      return null;
+    }
+    if (target.kind !== "slot") {
+      return target.section;
+    }
+    return target.list === this.dragList ? null : target.list.closest<HTMLElement>(".side-section");
+  }
+
+  /** The destination section's header reads as the target, by its `data-drop-label`. */
+  private markTarget(target: DropTarget | null): void {
+    const section = this.targetSection(target);
+    const head = section?.querySelector<HTMLElement>(":scope > .side-section-h") ?? null;
+    if (head !== this.markedHead) {
+      this.markedHead?.removeAttribute("data-drop-target");
+      this.markedHead = head;
+    }
+    if (head !== null && section !== null) {
+      head.dataset["dropTarget"] = section.dataset["dropLabel"] ?? "";
+    }
+  }
+
+  /** A target that opens no slot speaks its label once the pointer rests on it. */
+  private speakTarget(target: DropTarget | null): void {
+    if (target === null || target.kind === "slot" || target.kind === "refuse") {
+      return;
+    }
+    if (target.section !== this.spokenTarget) {
+      this.spokenTarget = target.section;
+      announce(target.section.dataset["dropLabel"] ?? "");
+    }
+  }
+
+  /** An empty section's hidden section or header is shown while a row that may leave its section
+   *  travels, so it can take the drop. A hidden History stays hidden: it has no row to show, and
+   *  with retention off a close deletes the chat, so it is never a target off screen. */
+  private showDropSections(): void {
+    const own = this.dragList?.closest<HTMLElement>(".side-section");
+    const column = own?.closest("#tab-sections");
+    if (own?.dataset["drop"] !== "tabs" || column === null || column === undefined) {
+      return;
+    }
+    for (const s of column.querySelectorAll<HTMLElement>('.side-section[data-drop="tabs"]')) {
+      const head = s.querySelector<HTMLElement>(":scope > .side-section-h");
+      for (const el of s === own || head === null ? [] : [s, head]) {
+        if (el.hidden) {
+          el.hidden = false;
+          this.shownForDrag.push(el);
+        }
+      }
+    }
+  }
+
+  /** Hides what `showDropSections` showed. Inside `flipTo`'s mutation, after the first rects are
+   *  read with the sections shown and before the callback's render paints each section's emptiness
+   *  from the strip it holds. */
+  private hideDropSections(): void {
+    for (const el of this.shownForDrag) {
+      el.hidden = true;
+    }
+    this.shownForDrag = [];
+  }
+
+  /** A release decides by POSITION, never by a slot a timer had pending (`targetAt`). Anywhere
+   *  no target takes the drop is a refused drop and reverts, as an HTML5 drop outside its target
+   *  does. */
   private onRelease(e: PointerEvent): void {
     this.endRestNet();
     if (!this.dragMoved) {
@@ -714,43 +895,37 @@ class TabDragController {
       this.endDrag("tap");
       return;
     }
-    if (!this.releaseCommits(e.clientX, e.clientY)) {
+    const target = this.targetAt(e.clientX, e.clientY);
+    if (target === null || target.kind === "refuse") {
       this.endDrag("cancelled", true);
       return;
     }
-    this.commitSlot(this.dropTargetBefore(e.clientY));
-    this.endDrag("commit");
-  }
-
-  private releaseCommits(x: number, y: number): boolean {
-    const list = this.dragList;
-    if (list === null) {
-      return false;
+    if (target.kind === "close") {
+      this.endDrag("close");
+      return;
     }
-    if (inBox(list, x, y)) {
-      return true;
-    }
-    const column = list.closest<HTMLElement>("#tab-sections");
-    if (column === null || !inBox(column, x, y)) {
-      return false;
-    }
-    const own = list.closest(".side-section");
-    return ![...column.querySelectorAll<HTMLElement>(".side-section")].some(
-      (s) => s !== own && inBox(s, x, y),
+    this.commitSlot(
+      target.list,
+      target.kind === "end" ? null : this.dropTargetBefore(target.list, e.clientY),
     );
+    this.endDrag("commit");
   }
 
   /** Take the strip back to a settled state: every end re-projects (a commit from its order, else
    *  the held order). Idempotent, since several recovery paths can fire in one turn. `refused` is a
-   *  moved pointer released where no drop lands, announced as cancelled whatever the preview did. */
+   *  moved pointer released where no drop lands, announced as cancelled whatever the preview did.
+   *  A commit whose row sits in another section's list is a move; `close` hands the row to the
+   *  close path after the rows are back. */
   private endDrag(end: DragEnd, refused = false): void {
     const tabEl = this.dragEl;
     if (tabEl === null) {
       return;
     }
     const list = this.dragList;
-    // Read BEFORE the children unfold, so it is top-level ids only — which is what
-    // the tab store persists and what reorderTabs re-anchors children against.
+    const into = tabEl.parentElement;
+    const id = tabEl.dataset["tabId"] ?? "";
+    // Top-level ids only (isSlotRow skips sub-tabs): what the tab store persists and what
+    // reorderTabs re-anchors children against.
     const order = list === null ? [...this.dragStartOrder] : topLevelOrder(list);
     const changed = !sameOrder(order, this.dragStartOrder);
     this.stopTick();
@@ -761,15 +936,34 @@ class TabDragController {
     tabEl.classList.remove("dragging");
     this.detachDragListeners(list);
     document.body.classList.remove("tab-dragging");
+    this.markTarget(null);
+    // A spoken header or History target was a preview too, though no row moved.
+    const spoke = this.spokenTarget !== null;
+    this.spokenTarget = null;
+    this.homeNext = null;
     // Over BEFORE any callback, so a render the callbacks cause re-seats rows.
     this.dragEl = null;
     this.dragStartOrder = [];
     this.rest = { at: null, movedAt: 0 };
-    if (end === "commit" && changed) {
-      this.setChildrenCollapsed(list, false);
+    this.setChildrenCollapsed(list, false);
+    if (end === "commit" && into !== null && into !== list) {
+      const intoOrder = topLevelOrder(into);
+      const applied = this.flipTo(() => {
+        this.hideDropSections();
+        const result = this.moveCallback?.(id, into, intoOrder) ?? null;
+        this.reproject();
+        return result;
+      }, null);
+      if (applied === null) {
+        announce("Move cancelled");
+      } else {
+        this.announceMoved(tabEl, applied, into);
+      }
+    } else if (end === "commit" && changed) {
       // The projection may undo the drop, so the order it applied, not the previewed one, is
       // what slides in and what is announced.
       const applied = this.flipTo(() => {
+        this.hideDropSections();
         const result = this.reorderCallback?.(order) ?? null;
         this.reproject();
         return result;
@@ -780,11 +974,13 @@ class TabDragController {
         this.announceMoved(tabEl, applied);
       }
     } else {
-      this.setChildrenCollapsed(list, false);
-      this.revertPreview(changed || refused);
+      this.revertPreview(end !== "close" && (changed || refused || spoke));
+      if (end === "close") {
+        this.closeCallback?.(id);
+      }
     }
     this.dragList = null;
-    if (end === "commit" || end === "cancelled") {
+    if (end === "commit" || end === "close" || end === "cancelled") {
       this.dragHandled = true;
       setTimeout(() => {
         this.dragHandled = false;
@@ -821,6 +1017,21 @@ export function yieldDragToMenu(): boolean {
  *  answers the top-level order it applied, or null when it applied none. */
 export function setReorderCallback(fn: (order: string[]) => readonly string[] | null): void {
   instance.setReorderCallback(fn);
+}
+
+/** Set the callback invoked when a drag drops a row into another section's list `into` (a
+ *  `data-drop="tabs"` section). `order` is `into`'s top-level order with the row in it; it answers
+ *  the order it applied there, or null when it applied none. */
+export function setMoveCallback(
+  fn: (id: string, into: HTMLElement, order: string[]) => readonly string[] | null,
+): void {
+  instance.setMoveCallback(fn);
+}
+
+/** Set the callback invoked when a drag drops a row on a `data-drop="close"` section (History).
+ *  It runs after the rows are back in place, and closes the tab as its × would. */
+export function setCloseCallback(fn: (id: string) => void): void {
+  instance.setCloseCallback(fn);
 }
 
 /** Set the callback that re-renders the strip's rows in the committed order. Every

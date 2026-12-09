@@ -111,7 +111,7 @@ func TestStore_RoundTripsAcrossProcesses(t *testing.T) {
 	first, dir := newTestStore(t)
 	a := mustOpen(t, first, chatSpec("c-a"))
 	b := mustOpen(t, first, marotte.OpenTab{Kind: marotte.TabKindEditor, Ref: "/workspace/a.ts"})
-	if _, err := first.SetPinned(t.Context(), b.ID, true); err != nil {
+	if _, err := first.SetPinned(t.Context(), b.ID, true, nil); err != nil {
 		t.Fatalf("Setup: SetPinned(%q, true): %v", b.ID, err)
 	}
 	wantTabs, wantVersion := first.List()
