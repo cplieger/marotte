@@ -1027,6 +1027,13 @@
   margin-block-start: var(--sp-1);
 }
 
+/* Runs' hairline and inset over every section under a shown header, so Pinned under an empty
+   Open draws none. 10-shell-app.css `--tabs-need` counts it as each section's `--*-rule`. */
+.side-section:not([hidden]):has(> h2:not([hidden])) ~ .side-section {
+  padding-block-start: var(--sp-1);
+  border-block-start: var(--hairline) solid var(--c-border);
+}
+
 .side-section-h {
   margin: 0;
   padding-inline: var(--sp-2);
