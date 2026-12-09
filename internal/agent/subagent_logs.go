@@ -274,16 +274,26 @@ func (l *subagentLogs) openEntries(chatID marotte.ChatID, session string) []maro
 	return nil
 }
 
-// newGeneration ends what the previous engine left: its children's jobs and turns died with it, so each open turn
-// closes interrupted and no child is running until the new engine reports its job.
-func (l *subagentLogs) newGeneration(ctx context.Context) {
+// endGeneration ends what an engine left at its end: its children's jobs and turns died with it, so each open turn
+// closes interrupted, sealing the text it streamed, and each running child's record reads outcome_unknown until a
+// new engine reports its job.
+func (l *subagentLogs) endGeneration(ctx context.Context) {
 	l.mu.Lock()
+	running := slices.Collect(maps.Keys(l.running))
 	clear(l.running)
 	clear(l.staged)
 	open := slices.Collect(maps.Keys(l.open))
 	l.mu.Unlock()
 	for _, k := range open {
 		l.withChild(ctx, k, func() { l.closeChild(ctx, k, marotte.ConcludeStopReason(marotte.StopReasonInterrupted)) })
+	}
+	for _, k := range running {
+		rec := chat.SubagentChild{Session: k.session, State: marotte.BackgroundJobOutcomeUnknown}
+		if _, err := l.store.RecordSubagent(ctx, k.chat, &rec); err != nil &&
+			!errors.Is(err, chat.ErrTombstoned) && !errors.Is(err, chat.ErrChatNotFound) {
+			slog.Warn("sub-agent: the ended engine's child record could not be written",
+				"chat_id", k.chat, "session_id", logsafe.Field(k.session), "error", err)
+		}
 	}
 }
 

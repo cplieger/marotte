@@ -583,3 +583,34 @@ func TestDeleteChat_ReapsChildSessionsWithKiroDown(t *testing.T) {
 		}
 	}
 }
+
+// A restart while a child streams keeps the words already shown: the shutdown seals the child's open turn and its
+// record no longer reads running.
+func TestShutdown_SealsAStreamingChildsTurn(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := childRunning(t)
+	child := string(recChild)
+	br.deliver(childChunk(t, child, "words shown before the restart"))
+	deadline := time.Now().Add(5 * time.Second)
+	for len(h.subagents.openEntries("c1", child)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(h.subagents.openEntries("c1", child)) == 0 {
+		t.Fatal("Setup: the child's words never reached its open turn")
+	}
+	shutdownHub(t, h)
+	entries := childEntries(t, cs, child)
+	if !entriesHold(entries, "words shown before the restart") {
+		t.Errorf("the child's log after the shutdown lacks the streamed words: %v", entries)
+	}
+	if got := closeOutcomes(t, entries); !slices.Equal(got, []marotte.TurnOutcome{marotte.TurnOutcomeInterrupted}) {
+		t.Errorf("the child's turn closes = %v, want one closed interrupted", got)
+	}
+	rec, err := cs.RecordSubagent(t.Context(), "c1", &chat.SubagentChild{Session: child})
+	if err != nil {
+		t.Fatalf("read the child's record: %v", err)
+	}
+	if rec.State == marotte.BackgroundJobRunning {
+		t.Error("the child's record still reads running after the shutdown")
+	}
+}

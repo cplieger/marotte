@@ -53,7 +53,7 @@ func (t *Translator) HandleElicitationCreate(ctx context.Context, chatID marotte
 		Message:         message,
 		URL:             p.Elicitation.URL,
 		ToolCallID:      p.ToolCallID,
-		MCPTool:         t.askingTool(chatID, step, p.ToolCallID),
+		MCPTool:         t.askingTool(chatID, step, p.SessionID, p.ToolCallID),
 		RunID:           step.WorkflowID,
 		NodeID:          step.NodeID,
 		SessionID:       p.SessionID,
@@ -71,17 +71,20 @@ func (t *Translator) HandleElicitationCreate(ctx context.Context, chatID marotte
 	t.push.Notify(ctx, chatID, &n)
 }
 
-// askingTool is the MCP identity of the open call an elicitation names, from the step's run turn
-// or the chat's own; KAS's request carries no server name of its own.
-func (t *Translator) askingTool(chatID marotte.ChatID, step stepRef, toolCallID string) *marotte.MCPToolIdentity {
+// askingTool is the MCP identity of the open call an elicitation names, from the turn of the session that asked: the
+// step's run turn, the sub-agent's or the chat's own; KAS's request carries no server name of its own.
+func (t *Translator) askingTool(chatID marotte.ChatID, step stepRef, session, toolCallID string) *marotte.MCPToolIdentity {
 	if toolCallID == "" {
 		return nil
 	}
 	var turn *turnlog.Turn
 	var ok bool
-	if step.WorkflowID != "" {
+	switch {
+	case step.WorkflowID != "":
 		turn, ok = t.runs.RunOpenTurn(step.WorkflowID, step.NodePath)
-	} else {
+	case t.children.owns(chatID, session):
+		turn, ok = t.subagentLogs.SubagentOpenTurn(chatID, session)
+	default:
 		turn, ok = t.turns.OwnTurn(chatID)
 	}
 	if !ok {

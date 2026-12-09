@@ -24,7 +24,7 @@ func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 	// Before the engine can ask: its sign-in state in memory dies with the previous engine, as KAS's own does.
 	rt.inbound.secrets.BeginGeneration(gen)
 	rt.hookTriggers.newGeneration()
-	rt.subagents.newGeneration(rt.lifecycle.shutdownCtx)
+	rt.subagents.endGeneration(rt.lifecycle.shutdownCtx)
 	rt.lifecycle.goLaneUnlessDraining(func() {
 		lane := laneRef{gen: gen}
 		for n := range h.EngineNotifCh() {
