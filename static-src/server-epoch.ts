@@ -3,7 +3,7 @@
 // api-client.ts, actions/boot.ts and sse-adapter.ts note it without importing build-check.ts's
 // banner graph.
 
-const EPOCH_HEADER = "Marotte-Epoch";
+export const EPOCH_HEADER = "Marotte-Epoch";
 
 let pageEpoch: string | null = null;
 let changed = false;

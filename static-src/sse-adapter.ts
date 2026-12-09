@@ -245,6 +245,12 @@ function applyFrame(frame: Frame): void {
  *  state it certifies is applied, never before. A handler that threw leaves the stamp unobserved
  *  and re-reads the subject, as a refused frame does. */
 function deliver(evt: ServerEvent): void {
+  if (readsStopped()) {
+    // A page leaving for another process certifies no stamp and repairs nothing. The route still
+    // sees the frame, for a `connected` frame's build (build-check.ts `checkingBuild`).
+    onMsg(evt);
+    return;
+  }
   if (evt.type === "subject_changed") {
     // The refused frame's projection moved and nothing carried it; the action is the refetch and
     // the stamp is deliberately NOT observed, so the digest still names it if the refetch fails.
@@ -571,6 +577,10 @@ async function revalidate(ctx: RevalidateContext): Promise<void> {
     return;
   }
   const result: DigestResult = await digest.check(snapshot, ctx.signal);
+  // A hello naming another process can land while the digest is out.
+  if (readsStopped()) {
+    return;
+  }
   if (result.kind === "must_refetch") {
     // A page leaving for another process emits no reconcile whose reads would be refused.
     noteServerEpoch(result.epoch);

@@ -10,7 +10,7 @@ import {
   type ApiActionDefinition,
 } from "@cplieger/reactive/actions";
 import { flushFrames } from "../frame-dispatch.js";
-import { readSignal } from "../read-gate.js";
+import { readSignal, readsStopped } from "../read-gate.js";
 import { captureSubjectNames } from "./subject.js";
 
 /** An action decides from every frame the page has received: its first step (`optimistic`, run
@@ -71,9 +71,11 @@ export function defineAction<TArgs, TResult, TOp = unknown>(
   );
 }
 
-/** A GET's dispatch carries read-gate.ts's signal: once reads stop it settles cancelled, unsent or
- *  aborted, which fires no notification and neither `onSuccess` nor `onError`. `request` also runs
- *  at dispatch, to read the method, so it must build the spec and nothing else. */
+/** A read dispatched once reads stop (read-gate.ts) settles cancelled, unsent, whatever its method,
+ *  which fires no notification and neither `onSuccess` nor `onError`; a GET in flight then is
+ *  aborted to the same. A POST read in flight is left to answer: the library reads any aborted POST
+ *  as a write that may have run and says so (reactive actions/api.ts `leavesUnknown`). `request`
+ *  also runs at dispatch, to read the method, so it must build the spec and nothing else. */
 export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
   def: ApiActionDefinition<TArgs, TResult, TOp> & { readonly effect: Effect },
 ): Action<TArgs, TResult> {
@@ -104,7 +106,7 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
       action.cancel();
     },
     dispatch: (args, opts) =>
-      buildsGet(request, args)
+      effect === "read" && (readsStopped() || buildsGet(request, args))
         ? action.dispatch(args, { ...opts, signal: readSignal(opts?.signal) })
         : action.dispatch(args, opts),
   };

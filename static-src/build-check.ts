@@ -1,13 +1,14 @@
 // A page compiled into one build talking to a server of another build (`connected.build`) or of
-// another process (server-epoch.ts). It stops reading routes, its stores keep what they hold and
-// its writes still send; it reloads itself while hidden and offers Reload while visible, each
-// through page-reload.ts, which drops no input the person did not consent to. Nothing ends it: every
-// build change is also a new process, and no later process is the page's, a rollback's included.
+// another process (server-epoch.ts). It stops reading routes and applying frames, its stores keep
+// what they hold and its writes still send; it reloads itself while hidden and offers Reload while
+// visible, each through page-reload.ts, which drops no input the person did not consent to. Nothing
+// ends it: every build change is also a new process, and no later process is the page's, a
+// rollback's included.
 
 import { effect, signal, untracked } from "@cplieger/reactive";
 import { GLOBAL_BANNER, clearBannerCodes, ensureBound, showBanner } from "./banner-stack.js";
 import { reloadPage } from "./page-reload.js";
-import { _resetForTest as resetReadGate, stopReads } from "./read-gate.js";
+import { _resetForTest as resetReadGate, readsStopped, stopReads } from "./read-gate.js";
 import { bootMode } from "./reload-guard.js";
 import { _resetForTest as forgetServerEpoch, setEpochChangeSink } from "./server-epoch.js";
 import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
@@ -23,15 +24,16 @@ const buildSkewed = signal(false);
 let unwatch: (() => void) | null = null;
 let removals: MutationObserver | null = null;
 
-/** The frame route with every `connected` frame's build compared first, so no `connected`
- *  handler reads from a server of another build. */
+/** The frame route with every `connected` frame's build compared first. Once the page notes
+ *  another build or process it routes no frame: the reload reads all of it, and a frame applied
+ *  meanwhile can drop held input (a pending set removes every open question). */
 export function checkingBuild(route: (evt: ServerEvent) => boolean): (evt: ServerEvent) => boolean {
   return (evt) => {
     if (evt.type === "connected") {
       const build = (evt.payload as { build?: unknown } | undefined)?.build;
       noteServerBuild(typeof build === "string" ? build : "");
     }
-    return route(evt);
+    return readsStopped() ? false : route(evt);
   };
 }
 

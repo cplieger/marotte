@@ -23,6 +23,7 @@ import type {
   RepoAffordances,
 } from "../wire/types.gen.js";
 import { isSegment, seg } from "../path-segment.js";
+import { epochFetch } from "../server-epoch.js";
 
 export interface PRArgs {
   forge_id: string;
@@ -132,7 +133,7 @@ export function sendCloseOnUnload(args: PRArgs): void {
   if (!isSegment(args.forge_id) || !isSegment(args.repo_id)) {
     return;
   }
-  fetch(prPath(args, "close"), {
+  epochFetch(prPath(args, "close"), {
     method: "POST",
     keepalive: true,
     headers: { "Content-Type": "application/json" },

@@ -30,8 +30,8 @@ async function answered<T>(p: Promise<T>): Promise<T> {
   return r;
 }
 
-/** Every GET's answer once reads stop (read-gate.ts), unsent: `cancelled`, which logApiError
- *  leaves silent. A GET in flight then is aborted to the same answer. */
+/** Every read's answer once reads stop (read-gate.ts), unsent: `cancelled`, which logApiError
+ *  leaves silent. A read in flight then is aborted to the same answer. */
 const STOPPED: ApiErr = {
   ok: false,
   status: 0,
@@ -226,7 +226,8 @@ export async function apiGetOrError<T>(path: string, signal?: AbortSignal): Prom
   return toApiResult(await answered(getRaw<T>(path, reqOpts({}, signal))));
 }
 
-/** A binary read: the 2xx body whole as a `Blob`, or fetch's failure envelope. Unlogged: the caller reports the failure. */
+/** A binary read, by GET or by a POST carrying `body`: the 2xx body whole as a `Blob`, or fetch's
+ *  failure envelope; `cancelled` once reads stop, as for a GET. Unlogged: the caller reports the failure. */
 export async function apiBlobOrError(
   method: "GET" | "POST",
   path: string,
@@ -234,16 +235,16 @@ export async function apiBlobOrError(
   signal: AbortSignal,
   timeoutMs: number,
 ): Promise<FetchResult<Blob>> {
-  if (method === "GET" && readsStopped()) {
+  if (readsStopped()) {
     return answered(Promise.resolve(STOPPED));
   }
-  const sent = method === "GET" ? readSignal(signal) : signal;
-  const request = fx.requestRaw(method, path, { as: "blob", body, signal: sent, timeoutMs });
-  return answered(method === "GET" ? request : sentWrite(request));
+  return answered(
+    fx.requestRaw(method, path, { as: "blob", body, signal: readSignal(signal), timeoutMs }),
+  );
 }
 
-/** A raw-body POST whose JSON answer the caller reads, under `timeoutMs`; a read, so no pending write.
- *  Unlogged: the caller reports the failure. */
+/** A raw-body POST whose JSON answer the caller reads, under `timeoutMs`; a read, so no pending write,
+ *  and `cancelled` once reads stop, as for a GET. Unlogged: the caller reports the failure. */
 export async function apiPostRawOrError(
   path: string,
   rawBody: string,
@@ -251,11 +252,14 @@ export async function apiPostRawOrError(
   signal: AbortSignal,
   timeoutMs: number,
 ): Promise<FetchResult<unknown>> {
+  if (readsStopped()) {
+    return answered(Promise.resolve(STOPPED));
+  }
   return answered(
     fx.requestRaw<unknown>("POST", path, {
       rawBody,
       headers: { "Content-Type": contentType },
-      signal,
+      signal: readSignal(signal),
       timeoutMs,
     }),
   );

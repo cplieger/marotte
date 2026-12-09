@@ -1584,6 +1584,43 @@ describe("attached to a worker host", () => {
     expect(mockLoadMessages).toHaveBeenCalledWith("c1", undefined, expect.any(AbortSignal));
   });
 
+  it("the host's stream reconnecting to another process stops this tab's reads and reconciles nothing", async () => {
+    ensureBannerStack();
+    setSessions([makeSession("c1", { residency: "loaded" })]);
+    scripted.respond("/api/sync", () => json({ epoch: EPOCH_B, head: "0", must_refetch: true }));
+    const conn = await connectHosted();
+    markHydrated();
+    conn?.frame(
+      {
+        type: "entry_appended",
+        chat_id: "c1",
+        payload: {
+          entry: { id: "e1", turn: "t1", kind: "text", seq: 1, ts: 1, payload: { text: "hi" } },
+        },
+        subject: { kind: "chat", ref: "c1", version: "4" },
+      },
+      `${EPOCH_A}:1`,
+    );
+    await until(() => seen.length === 1, "the frame to be delivered");
+    await hostRoundTrip();
+    const causes: string[] = [];
+    const off = onBus(BUS_RECONCILE, ({ cause }) => {
+      causes.push(cause);
+    });
+    try {
+      hosted?.stream().reconnect();
+      await until(() => scripted.connections.length === 2, "the host's second connection");
+      scripted.connections[1]?.hello({ epoch: EPOCH_B });
+      await until(() => readsStopped(), "this tab to stop its reads");
+      await hostRoundTrip();
+    } finally {
+      off();
+    }
+    expect(causes).toEqual([]);
+    expect(mockLoadList).not.toHaveBeenCalled();
+    expect(mockLoadMessages).not.toHaveBeenCalled();
+  });
+
   it("adopting the subscription's tag moves SSE-Client on the PROFILE's stream with one resumed reconnect", async () => {
     localStorage.setItem(PROFILE_TAG_KEY, "held-tag_0123456789AB");
     const first = await connectHosted();
@@ -1956,6 +1993,40 @@ describe("a server process other than the page's", () => {
     }
     expect(readsStopped()).toBe(true);
     expect(bus.causes).toEqual([]);
+  });
+
+  it("named by a hello while this tab's digest is out forgets nothing the digest removed", async () => {
+    helloFrom(EPOCH_A);
+    observeStamp({ kind: "chat", ref: "c1", version: "4" });
+    const removedC1 = digestAnswer([], [{ kind: "chat", ref: "c1", reason: "gone" }]);
+    scripted.respond("/api/sync", (req) => {
+      helloFrom(EPOCH_B);
+      return removedC1(req);
+    });
+
+    await _revalidateForTest(ctx({ epoch: EPOCH_A }));
+
+    expect(readsStopped()).toBe(true);
+    expect(hasSubject("chat", "c1")).toBe(true);
+  });
+
+  it("named by a hello leaves a later frame's stamp unobserved", async () => {
+    setSessions([makeSession("c1", { residency: "loaded" })]);
+    const conn = await connect();
+    markHydrated();
+    helloFrom(EPOCH_B);
+
+    conn?.frame({
+      type: "entry_appended",
+      chat_id: "c1",
+      payload: {
+        entry: { id: "e1", turn: "t1", kind: "text", seq: 1, ts: 1, payload: { text: "hi" } },
+      },
+      subject: { kind: "chat", ref: "c1", version: "4" },
+    });
+    await until(() => seen.length === 1, "the frame to reach the route");
+
+    expect(hasSubject("chat", "c1")).toBe(false);
   });
 
   it("is not named by a digest's must_refetch at the page's own epoch, which reconciles once", async () => {

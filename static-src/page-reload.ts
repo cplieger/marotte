@@ -31,6 +31,8 @@ let cover: ModalController | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let watch: (() => void) | null = null;
 let unfail: (() => void) | null = null;
+/** The queues were flushed again since the last write closed. */
+let reflushed = false;
 
 /**
  * Reload the page once no action is running and every write it holds is answered, if `wanted()`
@@ -138,16 +140,25 @@ function showCover(): void {
 
 // A dispatch queued behind its action's scope counts as pending only some promise hops after it
 // is queued, so the wait is judged a task after the flush, and a task after each write settles.
+// A settling write can queue another (an upload's success queues the attachment list behind its
+// debounce), so once quiet the queues are flushed again and judged a task later.
 function settle(): void {
   timer = null;
   watch?.();
   watch = null;
   if (untracked(writesOpen)) {
+    reflushed = false;
     watch = effect(() => {
       if (!writesOpen() && timer === null) {
         timer = setTimeout(settle, 0);
       }
     });
+    return;
+  }
+  if (!reflushed) {
+    reflushed = true;
+    flushWrites();
+    timer = setTimeout(settle, 0);
     return;
   }
   if (pending?.() !== true) {
@@ -181,6 +192,7 @@ function stopWaiting(): void {
   unfail?.();
   unfail = null;
   pending = null;
+  reflushed = false;
 }
 
 function release(): void {

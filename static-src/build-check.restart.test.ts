@@ -6,10 +6,14 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vite
 import { signal } from "@cplieger/reactive";
 import { initActions } from "./actions/boot.js";
 import { apiAction } from "./actions/index.js";
-import { apiGet, apiGetOrError, apiPost } from "./api-client.js";
+import { cloneRepo } from "./actions/forge.js";
+import { grantPreview } from "./actions/preview.js";
+import { ensureTool } from "./actions/tools.js";
+import { apiBlobOrError, apiGet, apiGetOrError, apiPost, apiPostRawOrError } from "./api-client.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import { connectTo, ensureBannerStack, nextTask } from "./__test-helpers__/build-skew.js";
+import { send } from "./transport.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const EPOCH_A = "0123456789abcdef";
@@ -36,6 +40,7 @@ const saveRow = apiAction<undefined, unknown>({
 /** The process answering, as its `Marotte-Epoch`; null answers with no header, as a proxy's 502. */
 let serving: string | null = EPOCH_A;
 let status = 200;
+let body = '{"n":1}';
 let reloads = 0;
 let requests: { method: string; url: string }[] = [];
 let visibility: DocumentVisibilityState = "visible";
@@ -63,6 +68,7 @@ beforeAll(() => {
 beforeEach(() => {
   serving = EPOCH_A;
   status = 200;
+  body = '{"n":1}';
   reloads = 0;
   requests = [];
   visibility = "visible";
@@ -74,8 +80,8 @@ beforeEach(() => {
     if (serving !== null) {
       headers.set("Marotte-Epoch", serving);
     }
-    const body = status === 409 ? '{"error":"refused","code":"conflict"}' : '{"n":1}';
-    return Promise.resolve(new Response(body, { status, headers }));
+    const sent = status === 409 ? '{"error":"refused","code":"conflict"}' : body;
+    return Promise.resolve(new Response(sent, { status, headers }));
   });
   ensureBannerStack();
   _setReloadForTest(() => {
@@ -115,38 +121,197 @@ describe("a read answered by another process", () => {
   });
 });
 
-describe("a write answered by another process", () => {
-  it("settles with the answer the server sent, and stops reads", async () => {
+describe("a read sent as a POST", () => {
+  const GRANT = {
+    url: "/preview/tok/index.html",
+    tab_url: "/preview/tab/tok/index.html",
+    base: "/preview/tok/",
+    expires_at: "2026-10-03T12:00:00Z",
+    epoch: "e1",
+    stamp: "s1",
+    hint: { preset: "phone", source: "meta" },
+  };
+
+  async function stopOnB(): Promise<void> {
     await startOnA();
     serving = EPOCH_B;
+    expect(await apiGet("/api/chats")).toBeNull();
+    requests = [];
+  }
 
-    expect(await apiPost("/api/file", { path: "/w/a.txt" })).toEqual({ n: 1 });
-    expect(await saveRow.dispatch(undefined).outcome).toMatchObject({
+  it("in flight when another process answers settles a preview grant with that answer", async () => {
+    await startOnA();
+    serving = EPOCH_B;
+    body = JSON.stringify(GRANT);
+
+    expect(await grantPreview.dispatch("/w/demo/index.html").outcome).toMatchObject({
       status: "success",
-      value: { n: 1 },
+      value: { kind: "granted", grant: GRANT },
     });
-    status = 409;
-    expect(await saveRow.dispatch(undefined).outcome).toMatchObject({
-      status: "error",
-      error: { status: 409 },
-    });
+    expect(bannerText()).toBe(RESTARTED);
+  });
+
+  it("is not sent once reads stop: a preview grant settles cancelled with no grant", async () => {
+    await stopOnB();
+    body = JSON.stringify(GRANT);
+
+    const grant = grantPreview.dispatch("/w/demo/index.html");
+    expect(await grant).toBeNull();
+    expect(await grant.outcome).toEqual({ status: "cancelled" });
+    expect(requests).toEqual([]);
+  });
+
+  it("is not sent once reads stop: a raw-body read and a binary read settle cancelled", async () => {
+    await stopOnB();
+    const signal = new AbortController().signal;
+
+    expect(
+      await apiPostRawOrError("/api/memory/import-preview", "{}", "text/plain", signal, 1000),
+    ).toMatchObject({ ok: false, code: "cancelled" });
+    expect(
+      await apiBlobOrError("POST", "/api/files/download", { paths: ["/w/a"] }, signal, 1000),
+    ).toMatchObject({ ok: false, code: "cancelled" });
+    expect(requests).toEqual([]);
+  });
+
+  it("answered by another process settles a raw-body read and a binary read cancelled", async () => {
+    await startOnA();
+    serving = EPOCH_B;
+    const signal = new AbortController().signal;
+
+    expect(
+      await apiPostRawOrError("/api/memory/import-preview", "{}", "text/plain", signal, 1000),
+    ).toMatchObject({ ok: false, code: "cancelled" });
+    expect(
+      await apiBlobOrError("POST", "/api/files/download", { paths: ["/w/a"] }, signal, 1000),
+    ).toMatchObject({ ok: false, code: "cancelled" });
+  });
+});
+
+describe("a write answered by another process", () => {
+  async function readsAreStopped(): Promise<void> {
     requests = [];
     expect(await apiGet("/api/chats")).toBeNull();
     expect(requests).toEqual([]);
     expect(bannerText()).toBe(RESTARTED);
+  }
+
+  it("as the first answer from it settles an action with its success, and stops reads", async () => {
+    await startOnA();
+    serving = EPOCH_B;
+
+    expect(await saveRow.dispatch(undefined).outcome).toMatchObject({
+      status: "success",
+      value: { n: 1 },
+    });
+    await readsAreStopped();
+  });
+
+  it("as the first answer from it settles an action with its refusal, and stops reads", async () => {
+    await startOnA();
+    serving = EPOCH_B;
+    status = 409;
+
+    expect(await saveRow.dispatch(undefined).outcome).toMatchObject({
+      status: "error",
+      error: { status: 409 },
+    });
+    status = 200;
+    await readsAreStopped();
+  });
+
+  it("as the first answer from it settles api-client's write with its body, and stops reads", async () => {
+    await startOnA();
+    serving = EPOCH_B;
+
+    expect(await apiPost("/api/file", { path: "/w/a.txt" })).toEqual({ n: 1 });
+    await readsAreStopped();
+  });
+
+  it("still sending its body holds a hidden page's reload until the write settles", async () => {
+    await startOnA();
+    setVisibility("hidden");
+    let finish = (): void => undefined;
+    const held = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        finish = () => {
+          ctrl.enqueue(new TextEncoder().encode('{"n":2}'));
+          ctrl.close();
+        };
+      },
+    });
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(held, {
+          status: 200,
+          headers: { "content-type": "application/json", "Marotte-Epoch": EPOCH_B },
+        }),
+      ),
+    );
+
+    const saved = saveRow.dispatch(undefined).outcome;
+    await vi.waitFor(() => {
+      expect(bannerText()).toBe(RESTARTED);
+    });
+    await nextTask();
+    expect(reloads).toBe(0);
+    finish();
+
+    expect(await saved).toMatchObject({ status: "success", value: { n: 2 } });
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("as a command settles with the command's answer, and stops reads", async () => {
+    await startOnA();
+    serving = EPOCH_B;
+
+    expect(await send({ type: "cancel", chat_id: "c1" })).toMatchObject({ ok: true });
+    await readsAreStopped();
+  });
+
+  it("as a clone's stream settles with the stream's verdict, and stops reads", async () => {
+    await startOnA();
+    serving = EPOCH_B;
+    body = '{"progress":"Receiving objects"}\n{"output":"cloned demo"}\n';
+    const progress: string[] = [];
+
+    expect(
+      await cloneRepo.dispatch({
+        url: "https://example.com/demo.git",
+        onProgress: (p: string) => progress.push(p),
+      }).outcome,
+    ).toMatchObject({ status: "success", value: { output: "cloned demo" } });
+    expect(progress).toEqual(["Receiving objects"]);
+    body = '{"n":1}';
+    await readsAreStopped();
+  });
+
+  it("as a tool install settles with the install's answer, and stops reads", async () => {
+    await startOnA();
+    serving = EPOCH_B;
+    body = '{"job":null}';
+
+    expect(await ensureTool.dispatch({ name: "ripgrep" }).outcome).toMatchObject({
+      status: "success",
+      value: { job: null },
+    });
+    body = '{"n":1}';
+    await readsAreStopped();
   });
 });
 
 describe("an answer naming no process", () => {
-  it("changes nothing", async () => {
+  it("changes nothing: the page stays bound to its process", async () => {
     await startOnA();
     serving = null;
 
     expect(await apiGet("/api/chats")).toEqual({ n: 1 });
-    serving = EPOCH_A;
-    expect(await apiGet("/api/chats")).toEqual({ n: 1 });
-    expect(requests).toHaveLength(2);
     expect(bannerText()).toBe("");
+    serving = EPOCH_B;
+    expect(await apiGet("/api/chats")).toBeNull();
+    expect(bannerText()).toBe(RESTARTED);
   });
 });
 
