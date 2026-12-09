@@ -872,7 +872,7 @@ func (rt *Runtime) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	// Every lane folded its last frame, so the children's open turns seal what they streamed.
+	// Once the lanes are joined, or abandoned at the shutdown bound, the children's open turns seal what they streamed.
 	rt.subagents.endGeneration(durable.Context(ctx))
 
 	// 2a. The unread steers the skipped death closer would have recorded, durably. The gone flag refuses a late fold.

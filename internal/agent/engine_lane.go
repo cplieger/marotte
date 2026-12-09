@@ -61,10 +61,12 @@ func (l *lastUnowned) swap(sid marotte.SessionID) marotte.SessionID {
 	return prev
 }
 
-// engineFrame handles one engine-lane frame. Every request is answered exactly once. A row that does I/O or waits
-// runs on a tracked goroutine, so none blocks the consumer, but for a sign-in ask once Shutdown has begun, answered
-// in place after a vault lookup drainAnswerBound bounds. A connection-level request is answered on h before any peer
-// hold: its answer belongs to h's generation, and a chat lane routes neither the host callback nor openExternalUrl.
+// engineFrame handles one engine-lane frame. Every request is answered exactly once. A row that does I/O or waits runs
+// on a tracked goroutine, so none blocks the consumer, but for two: a sign-in ask once Shutdown has begun, answered in
+// place after a vault lookup drainAnswerBound bounds, and a closed chat's sub-agent frame, whose store write
+// fileClosedChild makes in place so the child's log keeps arrival order. A connection-level request is answered on h
+// before any peer hold: its answer belongs to h's generation, and a chat lane routes neither the host callback nor
+// openExternalUrl.
 func (rt *Runtime) engineFrame(h engineHandle, msg *marotte.RPCResponse) {
 	if msg == nil {
 		return
