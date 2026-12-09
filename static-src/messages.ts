@@ -3160,6 +3160,7 @@ function mountTurnFooter(card: HTMLElement, t: Turn): void {
     recoveries: led.recoveries,
     steering: led.steering,
     engineErrorClass: led.engineErrorClass,
+    engineErrorSource: led.engineErrorSource,
     contextBreakdown: led.contextBreakdown,
   };
   const existing = card.querySelector<HTMLDivElement>(":scope > .turn-footer");

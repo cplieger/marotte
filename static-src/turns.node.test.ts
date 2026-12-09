@@ -755,6 +755,7 @@ describe("turnLedger", () => {
           recoveries: ["empty"],
           steering: ["file:///a.md"],
           engine_error_class: "ModelOverloaded",
+          engine_error_source: "gateway",
         }),
       ]),
     );
@@ -762,6 +763,7 @@ describe("turnLedger", () => {
     expect(led.recoveries).toEqual(["empty"]);
     expect(led.steering).toEqual(["file:///a.md"]);
     expect(led.engineErrorClass).toBe("ModelOverloaded");
+    expect(led.engineErrorSource).toBe("gateway");
   });
 
   it("reports a zeroed ledger for a turn that stamped nothing", () => {

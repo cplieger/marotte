@@ -990,6 +990,7 @@ describe("every reason a footer is earned paints something", () => {
     recoveries: { d: { recoveries: ["empty"] }, earns: false },
     steering: { d: { steering: ["file:///workspace/.kiro/steering/a.md"] }, earns: false },
     engineErrorClass: { d: { engineErrorClass: "ModelOverloaded" }, earns: false },
+    engineErrorSource: { d: { engineErrorSource: "gateway" }, earns: false },
     // Panel-only: a breakdown alone does not earn a footer.
     contextBreakdown: {
       d: {
@@ -1192,6 +1193,7 @@ const FIELD_PROBES = {
   recoveries: { recoveries: ["streamError"] },
   steering: { steering: ["file:///workspace/.kiro/steering/b.md"] },
   engineErrorClass: { engineErrorClass: "ModelOverloaded" },
+  engineErrorSource: { engineErrorSource: "gateway" },
   contextBreakdown: {
     contextBreakdown: {
       total_chars: 900,
@@ -1222,6 +1224,7 @@ const RENDERED_FIELDS = [
   "recoveries",
   "steering",
   "engineErrorClass",
+  "engineErrorSource",
   "contextBreakdown",
 ] as const satisfies readonly (keyof typeof FIELD_PROBES)[];
 
@@ -1367,6 +1370,22 @@ describe("the panel states the turn's KAS facts", () => {
       ["Request IDs", "2"],
     ]);
     expect(listLines(disclosure(el, "Request IDs").list)).toEqual(["req-1", "req-2"]);
+  });
+
+  it("names the organization's gateway as the error source, after the engine class or alone", () => {
+    const withClass = buildTurnFooter({
+      outcome: "failed",
+      engineErrorClass: "GatewayError",
+      engineErrorSource: "gateway",
+    });
+    expect(sectionRows(withClass, "Diagnostics")).toEqual([
+      ["Engine error", "GatewayError"],
+      ["Error source", "Your organization's gateway"],
+    ]);
+    const alone = buildTurnFooter({ outcome: "failed", engineErrorSource: "gateway" });
+    expect(sectionRows(alone, "Diagnostics")).toEqual([
+      ["Error source", "Your organization's gateway"],
+    ]);
   });
 
   it("offers no copy control: the ids are selectable text", () => {
