@@ -220,7 +220,7 @@ func (t *mcpAppMounts) end(m *mcpAppMount) {
 	t.mu.Lock()
 	m.ended = true
 	t.releaseLocked(m.card)
-	more := t.takeCounterLocked(m)
+	more := m.takeCounterLocked()
 	t.mu.Unlock()
 	if more > 0 {
 		t.counter(m, more)
@@ -235,7 +235,7 @@ func (t *mcpAppMounts) releaseLocked(c *mcpAppCard) {
 }
 
 // takeCounterLocked answers the count m's counter files and clears it, zero until m ended with no call in flight.
-func (t *mcpAppMounts) takeCounterLocked(m *mcpAppMount) int {
+func (m *mcpAppMount) takeCounterLocked() int {
 	if !m.ended || m.inflight > 0 {
 		return 0
 	}
@@ -260,10 +260,10 @@ func (t *mcpAppMounts) beginCall(m *mcpAppMount) bool {
 func (t *mcpAppMounts) claimRow(m *mcpAppMount) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.claimRowLocked(m)
+	return m.claimRowLocked()
 }
 
-func (t *mcpAppMounts) claimRowLocked(m *mcpAppMount) bool {
+func (m *mcpAppMount) claimRowLocked() bool {
 	if m.card.filed >= mcpAppCallsPerCard {
 		return false
 	}
@@ -285,12 +285,12 @@ func (t *mcpAppMounts) endCall(m *mcpAppMount, started bool) (file bool, more in
 	defer t.mu.Unlock()
 	m.inflight--
 	if !started {
-		if file = t.claimRowLocked(m); !file {
+		if file = m.claimRowLocked(); !file {
 			m.more++
 		}
 	}
 	t.releaseLocked(m.card)
-	return file, t.takeCounterLocked(m)
+	return file, m.takeCounterLocked()
 }
 
 func (t *mcpAppMounts) noteRevert(m *mcpAppMount, revert string) {

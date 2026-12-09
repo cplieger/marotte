@@ -7,7 +7,7 @@ import { payloadOf } from "./turns.js";
 import type { Entry } from "./types.js";
 import type { AppCallStatePayload, AppCallStatus, EntryAppCall } from "./wire/types.gen.js";
 
-export interface AppCallFold {
+interface AppCallFold {
   rows: EntryAppCall[];
   /** The sum of the card's counter entries: calls past the per-card bound, filed without a row. */
   more: number;
@@ -139,7 +139,7 @@ function row(tool: string | undefined, label: string): HTMLElement {
   );
 }
 
-export interface AppCallRows {
+interface AppCallRows {
   root: HTMLElement;
   dispose(): void;
 }

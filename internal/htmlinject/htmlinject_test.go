@@ -26,8 +26,8 @@ func TestOffset(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(strings.ReplaceAll(tc.name, " ", "_"), func(t *testing.T) {
-			if got := Offset([]byte(tc.in)); got != len(tc.before) {
-				t.Errorf("Offset(%.40q) = %d, want %d", tc.in, got, len(tc.before))
+			if got := offset([]byte(tc.in)); got != len(tc.before) {
+				t.Errorf("offset(%.40q) = %d, want %d", tc.in, got, len(tc.before))
 			}
 		})
 	}
@@ -48,7 +48,7 @@ func FuzzInsert(f *testing.F) {
 	}
 	const script = "<script>s</script>"
 	f.Fuzz(func(t *testing.T, in string) {
-		off := Offset([]byte(in))
+		off := offset([]byte(in))
 		out := Insert([]byte(in), script)
 		if string(out[:off]) != in[:off] || string(out[off:off+len(script)]) != script || string(out[off+len(script):]) != in[off:] {
 			t.Fatalf("Insert(%q) changed the document", in)

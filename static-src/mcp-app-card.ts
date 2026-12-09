@@ -15,7 +15,7 @@ const PREVIEW_CHARS = 200;
 /** How long an ask's dialog must stand still before Allow once takes a click. */
 const ASK_ARM_MS = 500;
 
-export interface LinkTarget {
+interface LinkTarget {
   href: string;
   host: string;
   /** The percent-decoded path, as the reader should judge it. */

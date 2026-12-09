@@ -9,22 +9,22 @@ import (
 	"golang.org/x/net/html"
 )
 
-// Insert returns body with script placed at Offset(body).
+// Insert returns body with script placed at offset(body).
 func Insert(body []byte, script string) []byte {
-	off := Offset(body)
+	off := offset(body)
 	out := make([]byte, 0, len(body)+len(script))
 	out = append(out, body[:off]...)
 	out = append(out, script...)
 	return append(out, body[off:]...)
 }
 
-// Offset picks where an injected script goes: right after a <head> start tag met
+// offset picks where an injected script goes: right after a <head> start tag met
 // before any other element, else after an <html> start tag, else after the
 // doctype, else at 0. It is never before a doctype anywhere in the document,
 // because a script ahead of one puts the page into quirks mode. A tokenizer
 // rather than a byte search, so a "<head>" inside a comment, a script string or
 // an attribute value cannot match.
-func Offset(body []byte) int {
+func offset(body []byte) int {
 	z := html.NewTokenizer(bytes.NewReader(body))
 	pos, chosen, decided := 0, 0, false
 	for {

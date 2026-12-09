@@ -21,7 +21,7 @@ export interface BridgeHost {
   sized(height: number): void;
 }
 
-export interface BridgeOptions {
+interface BridgeOptions {
   payload: { arguments: unknown; result: unknown };
   hostContext: Record<string, unknown>;
   host: BridgeHost;
