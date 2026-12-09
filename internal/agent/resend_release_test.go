@@ -131,3 +131,72 @@ func TestReleaseResends_TheSignInGatesOpeningReleasesEveryChatOwingIt(t *testing
 		t.Error("a lapse released a resend")
 	}
 }
+
+// A sign-in resend whose words the client handed back to the message box goes only while the chat's saved draft is
+// still exactly those words, which it then clears for every device; an edited or emptied draft means the user took
+// the prompt over, so the resend is dropped and the draft left alone. The saved draft judges a chat on no screen too.
+func TestReleaseResend_AHandedBackPromptGoesOnlyFromAnUnchangedDraft(t *testing.T) {
+	for _, tc := range []struct {
+		name, draft, wantDraft string
+		wantSent               bool
+	}{
+		{name: "unchanged", draft: "hello", wantDraft: "", wantSent: true},
+		{name: "edited", draft: "hello, and more", wantDraft: "hello, and more"},
+		{name: "emptied", draft: "", wantDraft: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			h, cs, _ := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			frames := &frameLog{}
+			h.coord.broadcast = frames.Broadcast
+			cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = tc.draft })
+			lc := oweOn(h, "c1", resendSignIn)
+			lc.mu.Lock()
+			lc.run.owed.handedBack = "hello"
+			lc.mu.Unlock()
+
+			h.coord.ReleaseResend("c1", resendSignIn)
+
+			if owes(lc) || resentOn(logs, "c1") != tc.wantSent {
+				t.Errorf("owes %v, sent %v; want nothing owed and sent %v", owes(lc), resentOn(logs, "c1"), tc.wantSent)
+			}
+			rec, _, err := cs.Lookup(t.Context(), "c1")
+			if err != nil || rec.Draft != tc.wantDraft {
+				t.Errorf("draft = %q (%v), want %q", rec.Draft, err, tc.wantDraft)
+			}
+			var taken []string
+			frames.mu.Lock()
+			for _, evt := range frames.events {
+				if p, ok := evt.Payload.(marotte.DraftChangedPayload); ok && evt.Type == marotte.EventDraftChanged {
+					if p.Text != "" || evt.Subject == nil {
+						t.Errorf("draft_changed = %+v, subject %v; want an empty, stamped draft", p, evt.Subject)
+					}
+					taken = append(taken, p.Taken)
+				}
+			}
+			frames.mu.Unlock()
+			if want := tc.wantSent; (len(taken) == 1 && taken[0] == "hello") != want || (!want && len(taken) != 0) {
+				t.Errorf("draft_changed taken = %q, want one naming hello: %v", taken, want)
+			}
+		})
+	}
+}
+
+// A resend nothing was handed back for goes whatever the draft holds.
+func TestReleaseResend_APromptNotHandedBackIgnoresTheDraft(t *testing.T) {
+	logs := captureLogs(t)
+	h, cs, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = "something else" })
+	lc := oweOn(h, "c1", resendGatewayKey)
+
+	h.coord.ReleaseResend("c1", resendGatewayKey)
+
+	if owes(lc) || !resentOn(logs, "c1") {
+		t.Error("a gateway key resend was held on the draft")
+	}
+	if rec, _, _ := cs.Lookup(t.Context(), "c1"); rec.Draft != "something else" {
+		t.Errorf("draft = %q, want it untouched", rec.Draft)
+	}
+}

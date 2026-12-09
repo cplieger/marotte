@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/turnlog"
 )
 
 // remedies are the three remedies an owed resend waits on, by the failure kind that owes it.
@@ -82,12 +84,12 @@ func TestRunList_AResendIsReleasedOnceByItsRemedy(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			w := failedFor(t, r.remedy)
 			for _, other := range remedies {
-				if other.remedy != r.remedy && w.l.releaseResend(w.facts(), "m-x", other.remedy, soon) {
+				if other.remedy != r.remedy && w.l.releaseResend(w.facts(), "m-x", other.remedy, soon, nil) {
 					t.Fatalf("the %s remedy released a resend owed to %s", other.name, r.name)
 				}
 			}
 
-			if !w.l.releaseResend(w.facts(), "m-r", r.remedy, soon) {
+			if !w.l.releaseResend(w.facts(), "m-r", r.remedy, soon, nil) {
 				t.Fatal("releaseResend = false, want the owed prompt released")
 			}
 			_, e := w.l.find("m-r")
@@ -95,7 +97,7 @@ func TestRunList_AResendIsReleasedOnceByItsRemedy(t *testing.T) {
 				e.row.ID != "m-r" || e.row.Text != "m-a" || !e.byUser() {
 				t.Fatalf("released entry = %+v, want a prompt-only user row m-r carrying m-a's words", e)
 			}
-			if w.l.releaseResend(w.facts(), "m-r2", r.remedy, soon) {
+			if w.l.releaseResend(w.facts(), "m-r2", r.remedy, soon, nil) {
 				t.Error("a second release = true, want nothing owed")
 			}
 			w.advance()
@@ -167,7 +169,7 @@ func TestRunList_AResendLapsesOnTheChatsNextMove(t *testing.T) {
 			t.Run(r.name+" after "+tc.name, func(t *testing.T) {
 				w := failedFor(t, r.remedy)
 				tc.move(w)
-				if w.l.releaseResend(w.facts(), "m-r", r.remedy, soon) {
+				if w.l.releaseResend(w.facts(), "m-r", r.remedy, soon, nil) {
 					t.Errorf("release after %s = true, want the debt lapsed; list %q", tc.name, w.order())
 				}
 				if _, e := w.l.find("m-r"); e != nil {
@@ -184,7 +186,7 @@ func TestRunList_AReleasedResendIsDroppedWhenOvertakenOrRefused(t *testing.T) {
 	t.Run("overtaken", func(t *testing.T) {
 		w := failedFor(t, resendGatewayKey)
 		w.kasRunning = true
-		w.l.releaseResend(w.facts(), "m-r", resendGatewayKey, soon)
+		w.l.releaseResend(w.facts(), "m-r", resendGatewayKey, soon, nil)
 		w.wireOpen("t-w", true)
 		if e := w.l.nextPending(w.facts()); e != nil {
 			t.Errorf("nextPending = %s, want none", e.id)
@@ -195,7 +197,7 @@ func TestRunList_AReleasedResendIsDroppedWhenOvertakenOrRefused(t *testing.T) {
 	})
 	t.Run("refused launch", func(t *testing.T) {
 		w := failedFor(t, resendCompact)
-		w.l.releaseResend(w.facts(), "m-r", resendCompact, soon)
+		w.l.releaseResend(w.facts(), "m-r", resendCompact, soon, nil)
 		w.advance()
 		_, e := w.l.find("m-r")
 		w.l.launched("m-r", e.res.Token, "", launchFailed, errors.New("no session"))
@@ -257,7 +259,7 @@ func TestRunList_AResendOlderThanItsWindowIsDropped(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := failedFor(t, resendSignIn)
-			if got := w.l.releaseResend(w.facts(), "m-r", resendSignIn, failedAt.Add(tc.after)); got != tc.want {
+			if got := w.l.releaseResend(w.facts(), "m-r", resendSignIn, failedAt.Add(tc.after), nil); got != tc.want {
 				t.Errorf("releaseResend = %v, want %v; list %q", got, tc.want, w.order())
 			}
 			if w.l.owed != nil {
@@ -274,7 +276,7 @@ func TestRunList_AReleasedResendPassesTheModelGate(t *testing.T) {
 	w := failedFor(t, resendSignIn)
 	opens := failedAt.Add(10 * time.Second)
 	w.gate = func(*runEntry) (bool, time.Time) { return false, opens }
-	w.l.releaseResend(w.facts(), "m-r", resendSignIn, soon)
+	w.l.releaseResend(w.facts(), "m-r", resendSignIn, soon, nil)
 	w.advance()
 	if got := w.order(); got != "m-r:pending m-q:paused" {
 		t.Fatalf("list = %q, want the resend held at the gate", got)
@@ -308,12 +310,95 @@ func TestRunList_AReleasedResendIsDroppedByAnotherTake(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := failedFor(t, resendCompact)
 			w.gate = held
-			w.l.releaseResend(w.facts(), "m-r", resendCompact, soon)
+			w.l.releaseResend(w.facts(), "m-r", resendCompact, soon, nil)
 			w.advance()
 			tc.move(w)
 			if _, e := w.l.find("m-r"); e != nil {
 				t.Errorf("list = %q, want the resend dropped once %s was taken", w.order(), tc.name)
 			}
 		})
+	}
+}
+
+// A sign-in failure whose prompt never reached kiro-cli owes a resend that remembers the words the client handed back
+// to the message box; a bound prompt and the other remedies hand nothing back.
+func TestRunList_ASignInResendRemembersTheHandedBackText(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		remedy  resendRemedy
+		unbound bool
+		want    string
+	}{
+		{name: "sign in, never bound", remedy: resendSignIn, unbound: true, want: "m-a"},
+		{name: "sign in, bound", remedy: resendSignIn},
+		{name: "gateway key, never bound", remedy: resendGatewayKey, unbound: true},
+		{name: "compact, never bound", remedy: resendCompact, unbound: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newTableWorld()
+			w.send("m-a", marotte.SendPlain, "")
+			w.running("m-a")
+			c := refusedFor(tc.remedy)
+			c.unbound = tc.unbound
+			w.closed("m-a", c)
+			if w.l.owed == nil || w.l.owed.handedBack != tc.want {
+				t.Errorf("owed = %+v, want handedBack %q", w.l.owed, tc.want)
+			}
+		})
+	}
+}
+
+// A handed-back resend goes only when its taker still finds the words in the message box; else it is dropped.
+func TestRunList_AHandedBackResendGoesOnlyWhenTheBoxStillHoldsIt(t *testing.T) {
+	t.Parallel()
+	for _, took := range []bool{true, false} {
+		w := newTableWorld()
+		w.send("m-a", marotte.SendPlain, "")
+		w.running("m-a")
+		c := refusedFor(resendSignIn)
+		c.unbound = true
+		w.closed("m-a", c)
+		var asked []string
+		got := w.l.releaseResend(w.facts(), "m-r", resendSignIn, soon, func(text string) bool {
+			asked = append(asked, text)
+			return took
+		})
+		if got != took || !slices.Equal(asked, []string{"m-a"}) || w.l.owed != nil {
+			t.Errorf("took %v: released %v, asked %q, owed %+v; want released %v after one ask for m-a, nothing owed",
+				took, got, asked, w.l.owed, took)
+		}
+	}
+}
+
+// bindSink files every entry, enough for a turn's turn_bind to land.
+type bindSink struct{}
+
+func (bindSink) Append(context.Context, *marotte.Entry) error { return nil }
+func (bindSink) NoteRan(context.Context, string, string, string) (*marotte.Entry, error) {
+	return nil, nil
+}
+func (bindSink) Ran(string, string) bool                    { return false }
+func (bindSink) Owner(string) (turn string, final, ok bool) { return "", false, false }
+
+// A close is unbound until kiro-cli's turn_bind lands, and with no log at all.
+func TestListCloseOf_UnboundUntilTheTurnBinds(t *testing.T) {
+	t.Parallel()
+	result := marotte.TurnResult{FailureKind: marotte.FailureKindSignIn, EmittedNothing: true}
+	closeOf := func(at *activeTurn) *listClose {
+		return listCloseOf(at, closerPromptFailure, &closeFacts{outcome: marotte.TurnOutcomeInterrupted}, &result)
+	}
+	if c := closeOf(&activeTurn{ID: "t-1"}); !c.unbound {
+		t.Error("a turn with no log reads bound")
+	}
+	at := &activeTurn{ID: "t-1", Log: turnlog.Open("t-1", bindSink{})}
+	if c := closeOf(at); !c.unbound {
+		t.Error("a turn before its turn_bind reads bound")
+	}
+	if _, err := at.Log.TurnBind(t.Context(), marotte.EntryTurnBind{KASMessageID: "k-1"}); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	if c := closeOf(at); c.unbound {
+		t.Error("a bound turn reads unbound")
 	}
 }

@@ -242,11 +242,14 @@ type runList struct {
 // owedResend is a user's prompt whose turn failed before it ran: no send until its remedy's success releases it
 // (releaseResend), so it is never projected or stored.
 type owedResend struct {
-	at     time.Time
-	row    marotte.QueuedPrompt
-	seq    uint64
-	remedy resendRemedy
-	retry  bool
+	at time.Time
+	// handedBack is the words the client put back in the message box for a sign-in failure kiro-cli never received
+	// (handlers/turn.ts giveBackUnsentPrompt), so the release must take them from the saved draft first.
+	handedBack string
+	row        marotte.QueuedPrompt
+	seq        uint64
+	remedy     resendRemedy
+	retry      bool
 }
 
 // resendWindow is how long after its failure a prompt's remedy may still resend it; later, its sender has moved on
@@ -1517,6 +1520,8 @@ type listClose struct {
 	at time.Time
 	// resend is the remedy whose success re-sends the closed turn's prompt, which never ran.
 	resend resendRemedy
+	// unbound: kiro-cli never received the closed turn's prompt (no turn_bind).
+	unbound bool
 }
 
 // turnClosed acts on the entry whose turn closed, wherever it sits.
@@ -1583,19 +1588,25 @@ func (l *runList) oweResend(e *runEntry, c listClose) {
 	// The failed turn's open already carried these steer keys.
 	row.Resends = nil
 	l.owed = &owedResend{at: c.at, row: row, seq: c.seq, remedy: c.resend, retry: e.retry}
+	if c.resend == resendSignIn && c.unbound {
+		l.owed.handedBack = row.Text
+	}
 }
 
 // releaseResend puts the resend remedy releases at now on the list under id, at the head of the waiting entries,
 // where the failed prompt stood, so the rows its broken close paused stay behind it. It reports false when the owed
 // resend waits on another remedy, which it keeps, or when nothing is owed, a stop was asked for at or after the failed
-// turn, or the failure is older than resendWindow.
-func (l *runList) releaseResend(f *orderFacts, id string, remedy resendRemedy, now time.Time) bool {
+// turn, the failure is older than resendWindow, or took finds the handed-back words no longer in the message box.
+func (l *runList) releaseResend(f *orderFacts, id string, remedy resendRemedy, now time.Time, took func(text string) bool) bool {
 	owed := l.owed
 	if owed == nil || owed.remedy != remedy {
 		return false
 	}
 	l.owed = nil
 	if (f.stopSeq != 0 && f.stopSeq >= owed.seq) || now.Sub(owed.at) > resendWindow {
+		return false
+	}
+	if owed.handedBack != "" && (took == nil || !took(owed.handedBack)) {
 		return false
 	}
 	row := owed.row

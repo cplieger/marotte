@@ -1064,6 +1064,7 @@ const arbModel = fc.letrec<{
   DraftChangedPayload: fc.record(
     {
       text: fc.string(),
+      taken: fc.string(),
       attachments: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
     },
     { requiredKeys: ["text"] },

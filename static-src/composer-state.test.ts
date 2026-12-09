@@ -34,6 +34,7 @@ import {
   seedComposerState,
   adoptRemoteComposerState,
   dropComposerState,
+  takeResentDraft,
   _resetComposerStateForTest,
 } from "./composer-state.js";
 import {
@@ -387,6 +388,47 @@ describe("adopting the server's draft (the reload case)", () => {
     input().value = "c2 live text";
     seedComposerState("c1");
     expect(input().value).toBe("c2 live text");
+  });
+});
+
+// A resend took the words handed back to the box: they go wherever they still stand untouched, and anything typed since
+// is newer and stays.
+describe("a draft a resend took", () => {
+  it("clears the live chat's box while it still holds the taken words", () => {
+    restoreComposerState("c1");
+    giveBackComposerText("c1", "hello");
+    mockPending.mockReturnValue(true);
+    mockDispatch.mockClear();
+
+    takeResentDraft("c1", "hello");
+
+    expect(input().value).toBe("");
+    expect(composerDraft("c1")).toBe("");
+    expect(mockDispatch).toHaveBeenLastCalledWith({ chatID: "c1", text: "" });
+  });
+
+  it("keeps an edit typed since", () => {
+    restoreComposerState("c1");
+    giveBackComposerText("c1", "hello");
+    type("hello, and more");
+
+    takeResentDraft("c1", "hello");
+
+    expect(input().value).toBe("hello, and more");
+    expect(composerDraft("c1")).toBe("hello, and more");
+  });
+
+  it("clears a chat off screen by its saved draft", () => {
+    restoreComposerState("c2");
+    giveBackComposerText("c1", "hello");
+
+    takeResentDraft("c1", "hello");
+
+    expect(composerDraft("c1")).toBe("");
+    expect(input().value).toBe("");
+    saveComposerState();
+    restoreComposerState("c1");
+    expect(input().value).toBe("");
   });
 });
 

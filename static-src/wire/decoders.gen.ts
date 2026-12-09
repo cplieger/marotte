@@ -1134,6 +1134,10 @@ export const decodeDraftChangedPayload: Decoder<DraftChangedPayload> = (v) => {
     text: reqStr(o, "text", "$.draft_changed_payload"),
   };
   {
+    const $v = own(o, "taken");
+    if ($v !== undefined && $v !== null) out.taken = reqStr(o, "taken", "$.draft_changed_payload");
+  }
+  {
     const $v = own(o, "attachments");
     if ($v !== undefined && $v !== null) out.attachments = own(o, "attachments") === null ? [] : decodeArray(own(o, "attachments"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.draft_changed_payload.attachments");
   }

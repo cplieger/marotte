@@ -257,6 +257,26 @@ export function restoreRefusedEdit(chatID: string, taken: string, before: string
   void debouncedSave?.flush({ chatID, text: before });
 }
 
+/** Clear `chatID`'s draft a resend took from the composer (`draft_changed.taken`) while it is still exactly `taken`,
+ *  the live chat's box included, which `adoptRemoteComposerState` leaves alone. Anything typed since is newer and
+ *  stays. */
+export function takeResentDraft(chatID: string, taken: string): void {
+  if (chatID === "" || drafts.get(chatID) !== taken) {
+    return;
+  }
+  drafts.set(chatID, "");
+  if (chatID !== liveChatID) {
+    return;
+  }
+  // A save still waiting would write the taken words back over the server's clear.
+  if (debouncedSave?.isPending() === true) {
+    debouncedSave({ chatID, text: "" });
+  }
+  if ($.promptInput.value === taken) {
+    writeComposerSilently("");
+  }
+}
+
 /**
  * Adopt a `draft_changed` frame for a chat this device is NOT typing in; ignored for the live chat, whose map entry
  * is authoritative. Unlike the seed it beats the local copy: the frame came from a write the server accepted.

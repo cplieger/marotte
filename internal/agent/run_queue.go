@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/subject"
 )
 
 var _ runEffectsHost = (*bridgeCoordinator)(nil)
@@ -978,17 +979,65 @@ func (bc *bridgeCoordinator) ReleaseResend(chatID marotte.ChatID, remedy resendR
 	if !ok {
 		return
 	}
+	ctx := bc.lifeContext()
+	var taken *marotte.ServerEvent
 	lc.mu.Lock()
-	defer lc.mu.Unlock()
-	if lc.ended || lc.run.owed == nil {
-		return
+	released := false
+	if !lc.ended && lc.run.owed != nil {
+		f := lc.orderFactsLocked()
+		released = lc.run.releaseResend(&f, "m-"+newMessageID(), remedy, time.Now(), func(text string) bool {
+			taken = bc.takeHandedBack(ctx, chatID, text)
+			return taken != nil
+		})
+		if released {
+			lc.wakeLocked()
+		}
 	}
-	f := lc.orderFactsLocked()
-	if !lc.run.releaseResend(&f, "m-"+newMessageID(), remedy, time.Now()) {
-		return
+	lc.mu.Unlock()
+	if taken != nil {
+		bc.broadcast(ctx, *taken)
 	}
-	slog.Info(resendReleasedMsg, "chat_id", chatID, "remedy", remedy.String())
-	lc.wakeLocked()
+	if released {
+		slog.Info(resendReleasedMsg, "chat_id", chatID, "remedy", remedy.String())
+	}
+}
+
+// takeHandedBack clears chatID's saved draft while it is still exactly text, the words the client handed back to
+// the message box, and answers the draft_changed frame that tells every device; nil when the draft moved, since the
+// user then took the prompt over. Lock order lifecycle.mu -> chat record lock.
+func (bc *bridgeCoordinator) takeHandedBack(ctx context.Context, chatID marotte.ChatID, text string) *marotte.ServerEvent {
+	var (
+		took  bool
+		state marotte.ComposerState
+	)
+	version, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
+		if !exists || c.Draft != text {
+			return false
+		}
+		c.Draft, took = "", true
+		state = c.Composer()
+		return true
+	})
+	if err != nil {
+		slog.Warn("resend: the handed-back draft could not be taken", "chat_id", chatID, "error", err)
+		return nil
+	}
+	if !took {
+		return nil
+	}
+	frame := marotte.NewEvent(marotte.EventDraftChanged, chatID, marotte.DraftChangedPayload{
+		Text: "", Taken: text, Attachments: state.Attachments,
+	})
+	frame.Subject = marotte.NewSubjectStamp(string(subject.KindChat), string(chatID), version)
+	return &frame
+}
+
+// lifeContext is the process's lifetime, or a bare one in tests with no lifecycle.
+func (bc *bridgeCoordinator) lifeContext() context.Context {
+	if bc.lifecycle == nil {
+		return context.Background()
+	}
+	return bc.lifecycle.shutdownCtx
 }
 
 // ReleaseResends releases every live chat's resend owed to remedy, which succeeded for the whole engine.

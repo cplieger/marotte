@@ -1085,6 +1085,11 @@ export interface DeviceMemory {
  */
 export interface DraftChangedPayload {
   text: string;
+  /**
+   * Taken is the draft a resend took from the composer: a device whose draft is still exactly it clears it, the
+   * chat it is typing in included, where a plain frame is ignored.
+   */
+  taken?: string;
   attachments?: string[];
 }
 

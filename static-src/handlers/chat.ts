@@ -4,7 +4,7 @@ import { onSSE } from "../bus.js";
 import { upsertHeader, removeChat, getActiveId, setAgentStatus, forgetLiveness } from "../store.js";
 import { noteHeaderFrame } from "../header-frames.js";
 import { dropDecisions } from "../decision-dock.js";
-import { dropComposerState, adoptRemoteComposerState } from "../composer-state.js";
+import { dropComposerState, adoptRemoteComposerState, takeResentDraft } from "../composer-state.js";
 import { parseRoute } from "../route-path.js";
 import { replaceRoute } from "../router.js";
 import { noteTangentMerged, noteTangentMergeFailed, reconcileMerges } from "../tangent-merge.js";
@@ -46,6 +46,9 @@ onSSE("chat_updated", (_chatID, header) => {
 onSSE("draft_changed", (chatID, p) => {
   if (chatID === "" || p === undefined) {
     return;
+  }
+  if (p.taken !== undefined && p.taken !== "") {
+    takeResentDraft(chatID, p.taken);
   }
   adoptRemoteComposerState(chatID, p.text ?? "", p.attachments ?? []);
 });
