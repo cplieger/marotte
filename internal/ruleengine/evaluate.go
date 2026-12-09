@@ -137,11 +137,12 @@ func mark(r *rule.Rule, ev *rule.QueuedEvent, reason string, now time.Time) *rul
 	}
 }
 
-// safeEval is evalCond with a panic turned into an error, so one poisoned event cannot stop every Bot's rules.
+// safeEval is evalCond with a panic turned into an error, so one poisoned event cannot stop every Bot's rules. The
+// error names the panic's type only: it reaches the log and the rule's card, and a value can carry event data.
 func safeEval(c *rule.Cond, s *rule.Snapshot) (res rule.Result, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("%s: %v", evalPanicked, p)
+			err = fmt.Errorf("%s (%T)", evalPanicked, p)
 		}
 	}()
 	return evalCond(c, s), nil
