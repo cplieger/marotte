@@ -162,7 +162,9 @@ type SessionSpawn struct {
 	// DefaultV2 is KAS's vibeToDefaultV2Routing; value-gated, sent {enabled:true} only when on.
 	DefaultV2 bool
 	// CodeReview is KAS's codeReview setting for this session, always sent; EngineSpawn.CodeReview is the same value.
-	CodeReview bool
+	// CodeReviewLaunch rides it as launch while CodeReview is on; empty withholds the member.
+	CodeReview       bool
+	CodeReviewLaunch string
 	// RequireExisting is set by session/load only, which then refuses a session KAS holds no record of instead of
 	// creating it blank.
 	RequireExisting bool

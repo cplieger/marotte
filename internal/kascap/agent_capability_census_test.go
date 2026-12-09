@@ -25,12 +25,13 @@ var (
 		`,(` + jsIdent + `),`)
 	deliveryLimitWireRe = regexp.MustCompile(`\{key:` + jsIdent + `\.sendMessageDeliveryLimit,wire:` + jsIdent +
 		`\("sendMessage","deliveryLimit",\{min:(` + jsIdent + `),max:(` + jsIdent + `)\}\)\}`)
-	creatorEffortRowRe  = regexp.MustCompile(`workflowsCreatorEffort:` + jsIdent + `\("workflowsCreatorEffort",(` + jsIdent + `),`)
-	creatorEffortWireRe = regexp.MustCompile(`=` + jsIdent + `\("workflows","creatorEffort"\)`)
-	codeReviewLaunchRe  = regexp.MustCompile(`="codeReviewLaunch",(` + jsIdent + `)=\[[^\]]*\],` + jsIdent + `="([a-z-]+)"`)
-	infraSafetyRowRe    = regexp.MustCompile(`infraSafety:` + jsIdent + `\("infraSafety",(` + jsIdent + `),`)
-	knowledgeWireRe     = regexp.MustCompile(`\{key:` + jsIdent + `\.knowledge([A-Za-z]+),wire:` + jsIdent + `\("knowledge","([A-Za-z]+)"\)\}`)
-	knowledgeChunkWire  = regexp.MustCompile(`\{keys:\["knowledge"\],read:` + jsIdent + `\(` + jsIdent + `=>\{let ` + jsIdent + `=` + jsIdent +
+	creatorEffortRowRe     = regexp.MustCompile(`workflowsCreatorEffort:` + jsIdent + `\("workflowsCreatorEffort",(` + jsIdent + `),`)
+	creatorEffortWireRe    = regexp.MustCompile(`=` + jsIdent + `\("workflows","creatorEffort"\)`)
+	codeReviewLaunchWireRe = regexp.MustCompile(`=` + jsIdent + `\("codeReview","launch"\)`)
+	codeReviewLaunchRe     = regexp.MustCompile(`="codeReviewLaunch",(` + jsIdent + `)=\[[^\]]*\],` + jsIdent + `="([a-z-]+)"`)
+	infraSafetyRowRe       = regexp.MustCompile(`infraSafety:` + jsIdent + `\("infraSafety",(` + jsIdent + `),`)
+	knowledgeWireRe        = regexp.MustCompile(`\{key:` + jsIdent + `\.knowledge([A-Za-z]+),wire:` + jsIdent + `\("knowledge","([A-Za-z]+)"\)\}`)
+	knowledgeChunkWire     = regexp.MustCompile(`\{keys:\["knowledge"\],read:` + jsIdent + `\(` + jsIdent + `=>\{let ` + jsIdent + `=` + jsIdent +
 		`\.knowledge;if\(!` + jsIdent + `\(` + jsIdent + `\)\)return ` + jsIdent + `;let\{chunkSize:` + jsIdent + `,chunkOverlap:` + jsIdent + `\}=`)
 	knowledgeTableRe    = regexp.MustCompile(`(` + jsIdent + `)=\[\{key:` + jsIdent + `\.knowledge,wire:`)
 	knowledgeChunkRowRe = regexp.MustCompile(`knowledgeChunking:` + jsIdent + `\("knowledgeChunking",(` + jsIdent + `),(` + jsIdent + `),`)
@@ -177,7 +178,8 @@ func TestCreatorEffortVocabularyMatchesTheBundle(t *testing.T) {
 }
 
 // TestCensus_CodeReviewLaunchVocabularyMatchesTheBundle pins the codeReviewLaunch option's values and its default
-// against the bundle's own list: KAS ignores a set_config_option value outside it, so the session would keep its own.
+// against the bundle's own list, since KAS ignores a value outside it and the session keeps its own, and the one
+// wire reader of settings.codeReview.launch the session doors send.
 func TestCensus_CodeReviewLaunchVocabularyMatchesTheBundle(t *testing.T) {
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		ms := findAround(codeReviewLaunchRe, `="codeReviewLaunch",`, b.src)
@@ -193,6 +195,9 @@ func TestCensus_CodeReviewLaunchVocabularyMatchesTheBundle(t *testing.T) {
 		}
 		if def := b.src[ms[0][4]:ms[0][5]]; def != settings.DefaultCodeReviewLaunch {
 			t.Errorf("kiro-cli's codeReviewLaunch default is %q, settings.DefaultCodeReviewLaunch %q", def, settings.DefaultCodeReviewLaunch)
+		}
+		if len(findAround(codeReviewLaunchWireRe, `("codeReview","launch")`, b.src)) != 1 {
+			t.Error(`the bundle has no one wire reader <f>("codeReview","launch"); launch would ride a member KAS does not read`)
 		}
 	})
 }

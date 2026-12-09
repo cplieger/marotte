@@ -125,6 +125,7 @@ func sessionSpawnOf(o *marotte.SessionOpts) kascap.SessionSpawn {
 		BackgroundJobsAutoMove:  o.Features.BackgroundJobsAutoMove,
 		DefaultV2:               o.Features.DefaultV2,
 		CodeReview:              o.Features.CodeReview,
+		CodeReviewLaunch:        o.Features.CodeReviewLaunch,
 	}
 }
 

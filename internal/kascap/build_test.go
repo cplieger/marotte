@@ -83,6 +83,7 @@ var sessionMatrix = []struct {
 	{"background jobs on, auto-move off", SessionSpawn{BackgroundJobs: true}},
 	{"default v2 on", SessionSpawn{DefaultV2: true}},
 	{"code review on", SessionSpawn{CodeReview: true}},
+	{"code review on, launch autofix", SessionSpawn{CodeReview: true, CodeReviewLaunch: "autofix"}},
 	{"auto compaction off", SessionSpawn{DisableAutoCompaction: true}},
 	{"auto compaction at 65", SessionSpawn{AutoCompactionThreshold: 65}},
 	{"spec planning quick", SessionSpawn{SpecPlan: "quick"}},
@@ -99,6 +100,7 @@ var sessionMatrix = []struct {
 		OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000",
 		Presets:           []string{"read-workspace"},
 		MemoryFromDevice:  true, BackgroundJobs: true, BackgroundJobsAutoMove: true, DefaultV2: true, CodeReview: true,
+		CodeReviewLaunch:      "before-pr",
 		DisableAutoCompaction: true, AutoCompactionThreshold: 80, SpecPlan: "full", SpecAskClarification: true,
 		WorkValidation: "on", Workflows: true, WorkflowCreatorEffort: "max", Messaging: true, Awareness: true,
 		ProfileAgentTurns: true, CustomAgents: []marotte.ClientCustomAgent{probeAgent},
@@ -622,6 +624,31 @@ func TestSessionDoor_CreatorEffortRidesWorkflowsWhenStated(t *testing.T) {
 				t.Errorf("workflows = %#v, want %#v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestSessionDoor_CodeReviewLaunchRidesCodeReviewWhenOn pins settings.codeReview.launch: KAS reads it from the
+// session request alone (clientCodeReviewLaunch), so it rides only the session doors and only with the switch on.
+func TestSessionDoor_CodeReviewLaunchRidesCodeReviewWhenOn(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spawn SessionSpawn
+		want  map[string]any
+	}{
+		{"stated", SessionSpawn{CodeReview: true, CodeReviewLaunch: "autofix"}, map[string]any{"enabled": true, "launch": "autofix"}},
+		{"unset", SessionSpawn{CodeReview: true}, map[string]any{"enabled": true}},
+		{"code review off", SessionSpawn{CodeReviewLaunch: "autofix"}, map[string]any{"enabled": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, _ := SessionMeta(&tc.spawn)[settingsKey].(map[string]any)
+			if got := settings["codeReview"]; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("codeReview = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+	engine, _ := Capabilities(&EngineSpawn{CodeReview: true})[settingsKey].(map[string]any)
+	if got := engine["codeReview"]; !reflect.DeepEqual(got, map[string]any{"enabled": true}) {
+		t.Errorf("initialize codeReview = %#v, want {enabled: true} with no launch", got)
 	}
 }
 
