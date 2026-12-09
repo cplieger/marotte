@@ -522,6 +522,15 @@ describe("paintsTheSame reads every field the card's update reads", () => {
     ).toBe(true);
   });
 
+  it("is false when only a folder's code index state differs, since the card lists it", () => {
+    const at = (state: string): ToolCall => ({
+      ...toolCall("c1"),
+      code_index: { folders: [{ workspace_root: "/w", build: { build_id: "b1", state } }] },
+    });
+    expect(paintsTheSame(at("running"), at("succeeded"))).toBe(false);
+    expect(paintsTheSame(at("running"), at("running"))).toBe(true);
+  });
+
   it("is false when only the declined mark differs", () => {
     expect(paintsTheSame(toolCall("c1"), toolCall("c1", { declined: true }))).toBe(false);
   });

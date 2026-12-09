@@ -1,8 +1,8 @@
 // Retry classification of the forge actions:
-// - signOut: retryable with retry config; a repeated DELETE answers as the first did
+// - signOut: retryable with retry config, never resent after a send that may have run
 // - startDeviceFlow: retryable, no auto-retry, no toast
 // - cloneRepo: NOT retryable (a partial destination makes a retry report "already exists")
-// - connectPAT: retryable with retry config; the idempotency key is reused
+// - connectPAT: keyed, never resent automatically after a send that may have run
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("../toast.js", () =>
@@ -32,32 +32,16 @@ function networkError(): never {
 }
 
 describe("forge.signOut retry", () => {
-  it("retries a network error and a cleanup-pending 503, then gives the row the last refusal", async () => {
-    let attempt = 0;
-    const fetchSpy = vi.fn<typeof fetch>(() => {
-      attempt++;
-      if (attempt === 1) {
-        return Promise.reject(new TypeError("Failed to fetch"));
-      }
-      return Promise.resolve(
-        new Response(
-          '{"error":"signed out, but a stored credential could not be deleted","code":"sign_out_cleanup_pending"}',
-          {
-            status: 503,
-          },
-        ),
-      );
-    });
+  it("sends once on a network error, as the sign-out may have run, and gives the row the error", async () => {
+    const fetchSpy = vi.fn<typeof fetch>(networkError);
     vi.stubGlobal("fetch", fetchSpy);
 
     const h = signOut.dispatch({ forgeId: "gh:user" });
-    await vi.advanceTimersByTimeAsync(300);
-    await vi.advanceTimersByTimeAsync(600);
-    await h;
+    await vi.advanceTimersByTimeAsync(1000);
     const o = await h.outcome;
 
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
-    expect(o).toMatchObject({ status: "error", error: { code: "sign_out_cleanup_pending" } });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(o).toMatchObject({ status: "error", error: { mayHaveRun: true } });
     // No toast and so no Retry button: the account row renders the refusal.
     expect(toast.error).not.toHaveBeenCalled();
   });
@@ -116,36 +100,22 @@ describe("forge.cloneRepo retry", () => {
 });
 
 describe("forge.connectPAT retry", () => {
-  it("auto-retries on network error with idempotency key reused", async () => {
-    let attempt = 0;
-    const fetchSpy = vi.fn<typeof fetch>(() => {
-      attempt++;
-      if (attempt < 3) {
-        return Promise.reject(new TypeError("Failed to fetch"));
-      }
-      return Promise.resolve(new Response('{"forge_id":"minted"}', { status: 200 }));
-    });
+  it("sends once, keyed, on a network error, and fails as a connect that may have run", async () => {
+    const fetchSpy = vi.fn<typeof fetch>(networkError);
     vi.stubGlobal("fetch", fetchSpy);
 
-    const p = connectPAT.dispatch({
+    const h = connectPAT.dispatch({
       kind: "github",
       host: "github.com",
       token: "ghp_xxx",
       options: {},
     });
-    await vi.advanceTimersByTimeAsync(300);
-    await vi.advanceTimersByTimeAsync(600);
-    const result = await p;
+    await vi.advanceTimersByTimeAsync(1000);
+    const o = await h.outcome;
 
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
-    expect(result).toEqual({ forge_id: "minted" });
-
-    const key1 = headerValue(fetchSpy.mock.calls[0]![1], IDEMPOTENCY_HEADER);
-    const key2 = headerValue(fetchSpy.mock.calls[1]![1], IDEMPOTENCY_HEADER);
-    const key3 = headerValue(fetchSpy.mock.calls[2]![1], IDEMPOTENCY_HEADER);
-    expect(key1).toBeDefined();
-    expect(key1).toBe(key2);
-    expect(key2).toBe(key3);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(headerValue(fetchSpy.mock.calls[0]![1], IDEMPOTENCY_HEADER)).toBeDefined();
+    expect(o).toMatchObject({ status: "error", error: { mayHaveRun: true } });
   });
 
   // Its meaning is that the same 25-second wait already ran out once.

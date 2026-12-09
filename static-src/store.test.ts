@@ -1724,6 +1724,16 @@ describe("settledToolCall joins a call with its result", () => {
     expect(settledToolCall(toolCall("c1"), toolResult({ offload })).offload).toEqual(offload);
   });
 
+  it("carries the result's per-folder code index onto the card", () => {
+    const code_index = {
+      outcome: "answered",
+      folders: [{ workspace_root: "/w", outcome: "answered" }],
+    };
+    expect(settledToolCall(toolCall("c1"), toolResult({ code_index })).code_index).toEqual(
+      code_index,
+    );
+  });
+
   it("takes the input an update revised", () => {
     const input = { path: "a", text: "x" };
     expect(

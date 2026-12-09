@@ -141,12 +141,30 @@ func writeShellHint(b *strings.Builder, toolsDir string, onPath bool) {
 	b.WriteString("path (`" + toolsDir + "/bin/<tool>`)")
 }
 
+// writeToolsEngineOff is the Tools engine section's whole body while toolsDir is "".
+func writeToolsEngineOff(b *strings.Builder) {
+	b.WriteString("- The tools engine is off because the server cannot use the folder configured for it; ")
+	b.WriteString("Settings → Tools and the boot log say why. Nothing installs through it until the user sets ")
+	b.WriteString("`MAROTTE_TOOLS_DIR` (or `KIRO_CONFIG_DIR`, which holds it by default) to a folder the server accepts\n\n")
+}
+
+// writeToolsEnginePointer is environment.md's Tools engine section: one line, since every
+// session loads the file and only an install needs the API, which writeToolsEngine gives a chat.
+func writeToolsEnginePointer(b *strings.Builder, toolsDir, serverAddr string) {
+	b.WriteString("## Tools engine\n\n")
+	if toolsDir == "" {
+		writeToolsEngineOff(b)
+		return
+	}
+	b.WriteString("- Install a tool through marotte's tools engine, in preference to a bare `apt-get install` (unrecorded, ")
+	b.WriteString("lost on a container recreate): `curl -s '" + serverAddr + "/api/tools/search?q=<name>'` finds it, and in a chat ")
+	b.WriteString("the marotte steering doc's Tools engine section gives the install API\n\n")
+}
+
 func writeToolsEngine(b *strings.Builder, configDir, toolsDir, serverAddr string) {
 	b.WriteString("## Tools engine\n\n")
 	if toolsDir == "" {
-		b.WriteString("- The tools engine is off because the server cannot use the folder configured for it; ")
-		b.WriteString("Settings → Tools and the boot log say why. Nothing installs through it until the user sets ")
-		b.WriteString("`MAROTTE_TOOLS_DIR` (or `KIRO_CONFIG_DIR`, which holds it by default) to a folder the server accepts\n\n")
+		writeToolsEngineOff(b)
 		return
 	}
 	b.WriteString("- marotte's own HTTP server answers on `" + serverAddr + "` inside the container (correct from ")

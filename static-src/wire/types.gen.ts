@@ -1868,6 +1868,7 @@ export interface EntryToolResult {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   offload?: ToolOffload;
+  code_index?: ToolCodeIndex;
   /** Interaction is how the call's approval or question was answered. */
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
@@ -5764,6 +5765,8 @@ export interface ToolCall {
   denial?: ToolDenial;
   /** Offload is set once KAS offloaded the full output to a file; one-way. */
   offload?: ToolOffload;
+  /** CodeIndex is a code_index_explore call's per-folder index state, the newest frame's. */
+  code_index?: ToolCodeIndex;
   /** Interaction is how the call's approval or question was answered; one-way. */
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
@@ -5843,6 +5846,27 @@ export interface ToolCheckpoint {
   modified?: string;
   /** Local is the `file://` URI of the live file on disk. */
   local?: string;
+}
+
+/**
+ * ToolCodeIndex is a code_index_explore call's `_meta.kiro.codeIndex`: the answer's Outcome and each queried
+ * folder's. Outcome is kiro-cli's answered, building, buildFailed, queryFailed or unavailable, kept as sent because
+ * its set is open; a build-progress frame carries Folders' builds alone.
+ */
+export interface ToolCodeIndex {
+  outcome?: string;
+  folders?: ToolCodeIndexFolder[];
+}
+
+/**
+ * ToolCodeIndexFolder is one queried workspace folder: its Outcome, its saved index (Store, on an answered
+ * folder) and its newest build.
+ */
+export interface ToolCodeIndexFolder {
+  store?: CodeIndexStore;
+  build?: CodeIndexBuild;
+  workspace_root: string;
+  outcome?: string;
 }
 
 /**
@@ -6011,6 +6035,7 @@ export interface ToolProgressPayload {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   offload?: ToolOffload;
+  code_index?: ToolCodeIndex;
   job?: BackgroundJob;
   turn: string;
   tool_call_id: string;

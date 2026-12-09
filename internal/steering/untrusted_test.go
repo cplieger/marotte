@@ -101,11 +101,11 @@ func TestGenerate_DefusesEveryUntrustedChannel(t *testing.T) {
 			return nil, nil
 		},
 	}, {
-		name:  "tool command, version and system command from the inventory",
+		name:  "tool command and system command from the inventory",
 		plant: func(_ *testing.T, _, _ string) (func() MCPSnapshot, func() ForgeSnapshot) { return nil, nil },
 		tools: func() (ToolsSnapshot, bool) {
 			return ToolsSnapshot{
-				Tools:  []InstalledTool{{Version: injPayload, Commands: []string{injPayload}}},
+				Tools:  []InstalledTool{{Commands: []string{injPayload}}},
 				System: []string{injPayload},
 			}, true
 		},
@@ -117,7 +117,7 @@ func TestGenerate_DefusesEveryUntrustedChannel(t *testing.T) {
 			}, nil
 		},
 	}, {
-		name: "forge identity and repo list",
+		name: "forge identity",
 		plant: func(_ *testing.T, _, _ string) (func() MCPSnapshot, func() ForgeSnapshot) {
 			return nil, func() ForgeSnapshot {
 				return ForgeSnapshot{Providers: []ForgeProvider{{
@@ -125,7 +125,6 @@ func TestGenerate_DefusesEveryUntrustedChannel(t *testing.T) {
 					Host:  injPayload,
 					User:  injPayload,
 					Email: injPayload,
-					Repos: []string{injPayload},
 				}}}
 			}
 		},

@@ -280,12 +280,12 @@ func TestToolsSnapshot_KeepsWhatTheProbeReportsInstalledAndEnabled(t *testing.T)
 	got := toolsSnapshot(inv)
 
 	want := []steering.InstalledTool{
-		{Version: "1.26.2", Commands: []string{"go", "gofmt"}},
-		{Version: "2.0", Apt: true},
+		{Commands: []string{"go", "gofmt"}},
+		{Apt: true},
 		{},
 	}
 	same := func(a, b steering.InstalledTool) bool {
-		return a.Version == b.Version && slices.Equal(a.Commands, b.Commands) && a.Apt == b.Apt
+		return slices.Equal(a.Commands, b.Commands) && a.Apt == b.Apt
 	}
 	if !slices.EqualFunc(got.Tools, want, same) {
 		t.Errorf("toolsSnapshot rows = %+v, want %+v", got.Tools, want)
@@ -365,7 +365,7 @@ func TestWireToolsSteering_ListsTheEnginesInstalledTools(t *testing.T) {
 	wireToolsSteering(context.WithoutCancel(t.Context()), tools, steering.New(steering.Config{WorkDir: t.TempDir(), ConfigDir: configDir, ToolsDir: toolsDir}))
 
 	path := workspace.KiroSteeringPath("environment.md")
-	want := "## Installed tools\n\nCommands: hello 1.0, hello-cli 1.0\n\n"
+	want := "## Installed tools\n\nCommands: hello, hello-cli\n\n"
 	waitFor(t, "environment.md to list the installed tool", func() bool {
 		data, err := os.ReadFile(path)
 		return err == nil && strings.Contains(string(data), want)

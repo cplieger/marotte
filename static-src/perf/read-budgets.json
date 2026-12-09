@@ -1917,7 +1917,7 @@
           "maxBytes": 42
         },
         "GET /api/runs/{run}?view=glance": {
-          "count": 2,
+          "count": 1,
           "maxBytes": 61788
         },
         "GET /api/runs/{run}/steps/{id}": {
@@ -1991,7 +1991,7 @@
           "maxBytes": 44
         },
         "GET /api/runs/{run}?view=glance": {
-          "count": 2,
+          "count": 1,
           "maxBytes": 61788
         },
         "POST /api/events/alive": {

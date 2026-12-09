@@ -131,6 +131,8 @@ type ToolCall struct {
 	Denial *ToolDenial `json:"denial,omitempty"`
 	// Offload is set once KAS offloaded the full output to a file; one-way.
 	Offload *ToolOffload `json:"offload,omitempty"`
+	// CodeIndex is a code_index_explore call's per-folder index state, the newest frame's.
+	CodeIndex *ToolCodeIndex `json:"code_index,omitempty"`
 	// Interaction is how the call's approval or question was answered; one-way.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is set once kiro-cli moved the call into a background job; one-way.
