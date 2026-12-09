@@ -95,7 +95,7 @@ func availableCommandsFrame(t *testing.T) *marotte.RPCResponse {
 	return &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: mustJSON(t, map[string]any{"update": update})}
 }
 
-// A chat's frame fills GET /api/slash-commands' catalog, announced once; a repeat changes nothing.
+// A chat's frame fills that chat's GET /api/slash-commands catalog, announced once; a repeat changes nothing.
 func TestTranslateV3_AvailableCommandsUpdateFeedsTheCatalog(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
@@ -110,7 +110,7 @@ func TestTranslateV3_AvailableCommandsUpdateFeedsTheCatalog(t *testing.T) {
 		t.Errorf("events = %v, want one slash_commands_changed", types)
 	}
 	rec := httptest.NewRecorder()
-	h.handleSlashCommands(rec, httptest.NewRequest(http.MethodGet, "/api/slash-commands", nil))
+	h.handleSlashCommands(rec, httptest.NewRequest(http.MethodGet, "/api/slash-commands?chat_id=c1", nil))
 	var got marotte.SlashCommandsResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode GET /api/slash-commands: %v", err)
@@ -170,8 +170,8 @@ func TestSlashCatalog_ReadyOnlyAfterAKASCatalog(t *testing.T) {
 	}
 }
 
-// Every session shares the engine's one MCP pool, so the newest list from any session is the workspace's.
-func TestSlashCatalog_TheNewestListFromAnySessionWins(t *testing.T) {
+// The newest observer pass's list is the workspace's.
+func TestSlashCatalog_TheNewestObserverListWins(t *testing.T) {
 	t.Parallel()
 	c := newSlashCatalog()
 	first := []marotte.SlashCommand{{Name: "a", Kind: marotte.SlashKindPrompt}}

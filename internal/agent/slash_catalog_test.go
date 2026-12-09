@@ -67,21 +67,32 @@ func TestSlashCatalog_EachChatReadsItsOwnSessionsList(t *testing.T) {
 	}
 }
 
-// A chat with no session of its own, and a read naming no chat, get the workspace list: the newest any session sent.
-func TestSlashCatalog_AChatWithNoListReadsTheWorkspaces(t *testing.T) {
+// A chat with no session of its own, and a read naming no chat, get the workspace list, which only an observer pass
+// writes: a chat's frame carries its session's own entries (an Agent chat's /review), which a Spec chat must not offer.
+func TestSlashCatalog_AChatWithNoListReadsTheObserversList(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
-	seedSlashChats(t, cs, "c1")
-	h.translateACPEvent("c1", h.originOf("c1"), slashFrameOf(t, "style", "review"))
+	seedSlashChats(t, cs, "c-agent")
+	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review"))
 	for _, chatID := range []marotte.ChatID{"c-new", ""} {
-		if got, ready := slashMenuOf(t, h, chatID); !ready || !slices.Equal(got, []string{"style", "review"}) {
-			t.Errorf("chat %q: menu = %v (ready %v), want the workspace's [style review]", chatID, got, ready)
+		if got, _ := slashMenuOf(t, h, chatID); slices.Contains(got, "review") {
+			t.Errorf("chat %q: menu = %v, want no other chat's review", chatID, got)
 		}
+	}
+	h.observerUpdate(slashFrameOf(t, "style"))
+	for _, chatID := range []marotte.ChatID{"c-new", ""} {
+		if got, ready := slashMenuOf(t, h, chatID); !ready || !slices.Equal(got, []string{"style"}) {
+			t.Errorf("chat %q: menu = %v (ready %v), want the observer's [style]", chatID, got, ready)
+		}
+	}
+	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review", "deploy"))
+	if got, _ := slashMenuOf(t, h, "c-new"); !slices.Equal(got, []string{"style"}) {
+		t.Errorf("after the Agent chat's next frame: a list-less chat's menu = %v, want the observer's [style]", got)
 	}
 }
 
-// A chat's frame that changes only its own list names the chat on slash_commands_changed; one that moves the workspace
-// list names none, so every page reads its chat's list again.
+// A chat's frame that changes its list names the chat on slash_commands_changed; an observer's that moves the
+// workspace list names none, so every page reads its chat's list again.
 func TestSlashCatalog_AnnouncesAChangeToItsChat(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
@@ -90,6 +101,8 @@ func TestSlashCatalog_AnnouncesAChangeToItsChat(t *testing.T) {
 	h.translateACPEvent("c1", h.originOf("c1"), slashFrameOf(t, "style"))
 	h.translateACPEvent("c2", h.originOf("c2"), slashFrameOf(t, "style"))
 	h.translateACPEvent("c2", h.originOf("c2"), slashFrameOf(t, "style"))
+	h.observerUpdate(slashFrameOf(t, "style"))
+	h.observerUpdate(slashFrameOf(t, "style"))
 
 	var got []marotte.ChatID
 	for _, e := range bufferedSince(h, before) {
@@ -101,8 +114,8 @@ func TestSlashCatalog_AnnouncesAChangeToItsChat(t *testing.T) {
 			got = append(got, evt.ChatID)
 		}
 	}
-	if !slices.Equal(got, []marotte.ChatID{"", "c2"}) {
-		t.Errorf("slash_commands_changed chat ids = %q, want [\"\" c2]", got)
+	if !slices.Equal(got, []marotte.ChatID{"c1", "c2", ""}) {
+		t.Errorf("slash_commands_changed chat ids = %q, want [c1 c2 \"\"]", got)
 	}
 }
 
@@ -115,9 +128,9 @@ func TestSlashCatalog_ChatTeardownDropsItsList(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, cs, _ := newTestHub()
-			seedSlashChats(t, cs, "c-agent", "c-spec")
+			seedSlashChats(t, cs, "c-agent")
+			h.observerUpdate(slashFrameOf(t, "style"))
 			h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review"))
-			h.translateACPEvent("c-spec", h.originOf("c-spec"), slashFrameOf(t, "style"))
 			if got, _ := slashMenuOf(t, h, "c-agent"); !slices.Equal(got, []string{"style", "review"}) {
 				t.Fatalf("before the %s: menu = %v, want its own [style review]", name, got)
 			}
@@ -133,9 +146,9 @@ func TestSlashCatalog_ChatTeardownDropsItsList(t *testing.T) {
 func TestSlashCatalog_EngineEndDropsEveryChatsList(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
-	seedSlashChats(t, cs, "c-agent", "c-spec")
+	seedSlashChats(t, cs, "c-agent")
+	h.observerUpdate(slashFrameOf(t, "style"))
 	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review"))
-	h.translateACPEvent("c-spec", h.originOf("c-spec"), slashFrameOf(t, "style"))
 	if got, _ := slashMenuOf(t, h, "c-agent"); !slices.Equal(got, []string{"style", "review"}) {
 		t.Fatalf("before the engine ended: menu = %v, want its own [style review]", got)
 	}

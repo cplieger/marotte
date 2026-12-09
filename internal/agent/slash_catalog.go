@@ -18,12 +18,12 @@ var (
 )
 
 // slashCatalog is the slash menu: each chat's own session list, since KAS lists per session (its bundled /review only
-// for a session with code review), and the workspace list, the newest from any session, which a chat with no
-// session of its own reads.
+// for a session with code review), and the workspace list, the newest from an observer pass, which a chat with no
+// session of its own reads. A chat's list never becomes the workspace list: it carries its session's own entries.
 type slashCatalog struct {
-	// seeded closes on the first list KAS sent, which may be empty.
+	// seeded closes on the first workspace list, which may be empty.
 	seeded chan struct{}
-	// updated closes on every list KAS sends, changed or not, and is then replaced.
+	// updated closes on every workspace list, changed or not, and is then replaced.
 	updated chan struct{}
 	byChat  map[marotte.ChatID][]marotte.SlashCommand
 	cmds    []marotte.SlashCommand
@@ -41,23 +41,31 @@ func (c *slashCatalog) nextUpdate() <-chan struct{} {
 	return c.updated
 }
 
-// Set replaces the workspace list with a session frame's and marks it seeded, reporting whether the list changed.
+// Set replaces the workspace list with an observer pass's and marks it seeded, reporting whether the list changed.
 func (c *slashCatalog) Set(cmds []marotte.SlashCommand) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.setLocked(cmds)
+	close(c.updated)
+	c.updated = make(chan struct{})
+	if isClosed(c.seeded) && slashCommandsEqual(c.cmds, cmds) {
+		return false
+	}
+	if !isClosed(c.seeded) {
+		close(c.seeded)
+	}
+	c.cmds = slices.Clone(cmds)
+	return true
 }
 
-// SetChat takes chatID's session list as that chat's and as the workspace list, reporting which changed.
-func (c *slashCatalog) SetChat(chatID marotte.ChatID, cmds []marotte.SlashCommand) (chat, workspace bool) {
+// SetChat takes chatID's session list as that chat's, reporting whether it changed.
+func (c *slashCatalog) SetChat(chatID marotte.ChatID, cmds []marotte.SlashCommand) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	workspace = c.setLocked(cmds)
 	if prev, ok := c.byChat[chatID]; ok && slashCommandsEqual(prev, cmds) {
-		return false, workspace
+		return false
 	}
 	c.byChat[chatID] = slices.Clone(cmds)
-	return true, workspace
+	return true
 }
 
 // forgetChat drops chatID's list, so the chat reads the workspace list until its session sends one again.
@@ -74,19 +82,6 @@ func (c *slashCatalog) forgetChats() bool {
 	had := len(c.byChat) > 0
 	clear(c.byChat)
 	return had
-}
-
-func (c *slashCatalog) setLocked(cmds []marotte.SlashCommand) bool {
-	close(c.updated)
-	c.updated = make(chan struct{})
-	if isClosed(c.seeded) && slashCommandsEqual(c.cmds, cmds) {
-		return false
-	}
-	if !isClosed(c.seeded) {
-		close(c.seeded)
-	}
-	c.cmds = slices.Clone(cmds)
-	return true
 }
 
 func isClosed(ch <-chan struct{}) bool {
@@ -190,7 +185,7 @@ func (rt *Runtime) handleSteeringIssues(w http.ResponseWriter, _ *http.Request) 
 	httpserver.WriteJSON(w, marotte.SteeringIssuesResponse{Issues: rt.steeringIssues.snapshot()})
 }
 
-// applySlashCommands takes an observer pass's available_commands_update, the menu's seed before any chat opened.
+// applySlashCommands takes an observer pass's available_commands_update as the workspace list.
 func (rt *Runtime) applySlashCommands(update json.RawMessage) {
 	cmds, ok := translate.ReadSlashCatalog(update)
 	if !ok || !rt.slash.Set(cmds) {

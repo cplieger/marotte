@@ -9,10 +9,10 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// SlashCatalog holds the slash-menu entries. SetChat takes a chat session's list as that chat's and as the workspace
-// list, reporting which of the two changed.
+// SlashCatalog holds the slash-menu entries. SetChat takes a chat session's list as that chat's, reporting whether it
+// changed.
 type SlashCatalog interface {
-	SetChat(chatID marotte.ChatID, cmds []marotte.SlashCommand) (chat, workspace bool)
+	SetChat(chatID marotte.ChatID, cmds []marotte.SlashCommand) bool
 }
 
 // SteeringIssues holds KAS's per-document steering configuration issues. Set
@@ -109,9 +109,8 @@ func slashKind(c *kasAvailableCommand) (marotte.SlashCommandKind, bool) {
 	}
 }
 
-// HandleAvailableCommandsUpdate feeds a chat's catalog frame into the slash catalog and announces a change: with no
-// chat when the workspace list moved, since every chat without a list of its own reads it, else with the chat. A
-// step's frame is no chat's.
+// HandleAvailableCommandsUpdate feeds a chat's catalog frame into that chat's slash list and announces a change with
+// the chat. A step's frame is no chat's.
 func (t *Translator) HandleAvailableCommandsUpdate(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	if !attr.ChatOwned() || t.slash == nil {
 		return
@@ -120,10 +119,7 @@ func (t *Translator) HandleAvailableCommandsUpdate(ctx context.Context, chatID m
 	if !ok {
 		return
 	}
-	switch chat, workspace := t.slash.SetChat(chatID, cmds); {
-	case workspace:
-		t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventSlashCommandsChanged, "", marotte.SlashCommandsChangedPayload{}))
-	case chat:
+	if t.slash.SetChat(chatID, cmds) {
 		t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventSlashCommandsChanged, chatID, marotte.SlashCommandsChangedPayload{}))
 	}
 }
