@@ -51,13 +51,13 @@ var ErrSteerFull = errors.New("too many unread messages are waiting in this chat
 type SteerOutcome uint8
 
 const (
-	// SteerUnknown: no answer was read, so KAS may hold the words.
+	// SteerUnknown means no answer was read, so KAS may hold the words.
 	SteerUnknown SteerOutcome = iota
-	// SteerHeld: KAS queued them ({queued: true}).
+	// SteerHeld means KAS queued them ({queued: true}).
 	SteerHeld
-	// SteerDropped: KAS refused them ({queued: false}), or no session took the send.
+	// SteerDropped means KAS refused them ({queued: false}), or no session took the send.
 	SteerDropped
-	// SteerBlocked: a UserPromptSubmit hook refused them; KAS stored nothing.
+	// SteerBlocked means a UserPromptSubmit hook refused them; KAS stored nothing.
 	SteerBlocked
 )
 

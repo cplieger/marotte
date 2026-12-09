@@ -540,9 +540,10 @@ func boundarySteer(w *dockRow) *marotte.EntrySteer {
 }
 
 func blockedSteer(w *dockRow) *marotte.EntrySteer {
-	s := boundarySteer(w)
-	s.Reason = marotte.SteerReasonHookBlocked
-	return s
+	return &marotte.EntrySteer{
+		Text: w.text, Origin: marotte.SteerOriginUser, State: marotte.SteerStateDropped, Reason: marotte.SteerReasonHookBlocked,
+		Caller: w.caller, Typed: w.typed,
+	}
 }
 
 func (r *steerRecords) gone(chatID marotte.ChatID) bool {

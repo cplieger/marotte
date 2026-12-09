@@ -166,9 +166,9 @@ const (
 	McpServerNotConnectedError = "McpServerNotConnectedError"
 )
 
-// UserPromptBlockedError is KAS's refusal of a prompt a UserPromptSubmit hook blocked, before any model call;
+// userPromptBlockedError is KAS's refusal of a prompt a UserPromptSubmit hook blocked, before any model call;
 // the hook's own output arrives on its hook_update frames, not in this error.
-const UserPromptBlockedError = "UserPromptBlockedError"
+const userPromptBlockedError = "UserPromptBlockedError"
 
 // The organization gateway's turn classes whose remedy is entering a key; its other classes' sentences are their
 // own remedy.
@@ -230,7 +230,7 @@ var knownClasses = map[string]struct{}{
 	"UnsupportedMessageTypeError":       {},
 	"UsageLimitReachedError":            {},
 	"SessionHeldElsewhereError":         {},
-	UserPromptBlockedError:              {},
+	userPromptBlockedError:              {},
 	gatewayKeyMissingError:              {},
 	gatewayKeyRejectedError:             {},
 	"GatewayKeySwitchedError":           {},
@@ -324,7 +324,7 @@ func MappedOf(err error) (Mapped, bool) {
 // PromptBlocked reports whether err is KAS's UserPromptBlockedError at any wrapping depth.
 func PromptBlocked(err error) bool {
 	m, ok := MappedOf(err)
-	return ok && m.ErrorType == UserPromptBlockedError
+	return ok && m.ErrorType == userPromptBlockedError
 }
 
 func mappedOf(raw json.RawMessage) (Mapped, bool) {
@@ -360,7 +360,7 @@ func Account(m Mapped, message string) (text string, contextLimit bool) {
 		return withRequestID(contextLimitSentence, id), true
 	case m.ErrorType == genericValidationError && requestSizeRe.MatchString(strings.TrimSpace(message)):
 		return withRequestID(requestSizeSentence, id), true
-	case m.ErrorType == UserPromptBlockedError:
+	case m.ErrorType == userPromptBlockedError:
 		// KAS's sentence points at hook output without saying where marotte shows it.
 		return withRequestID(promptBlockedSentence, id), false
 	}
