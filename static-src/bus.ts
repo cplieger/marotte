@@ -7,6 +7,7 @@ import type {
   BackgroundJobPayload,
   CodeIndexStatusPayload,
   CodeReviewChangedPayload,
+  EnvironmentsView,
   EngineStatus,
   FilesChangedPayload,
   KiroNoticesPayload,
@@ -135,6 +136,7 @@ export interface SSEPayloads {
   readonly safety_properties: SafetyPropertiesPayload;
   readonly knowledge_indexing: KnowledgeIndexingPayload;
   readonly code_index_status: CodeIndexStatusPayload;
+  readonly environments_changed: EnvironmentsView;
   readonly job_update: BackgroundJobPayload;
   readonly governance_state: GovernanceStatePayload;
   readonly open_external_url: OpenExternalURLPayload;
@@ -326,6 +328,9 @@ export const BUS_ENGINE_READY = "engine:ready" as const;
  */
 export const BUS_FILES_REVEAL = "files:reveal" as const;
 
+/** Show a sandbox's opened shell in the Shell panel. On the bus so Settings does not import the panel. */
+export const BUS_SHELL_OPEN = "shell:open" as const;
+
 /** Payload shape per bus event. Events with no payload use `undefined`. */
 interface BusPayloads {
   readonly [BUS_RECONCILE]: { readonly cause: string; readonly signal: AbortSignal };
@@ -345,6 +350,11 @@ interface BusPayloads {
   readonly [BUS_FOLDS_CHANGED]: undefined;
   readonly [BUS_ENGINE_READY]: undefined;
   readonly [BUS_FILES_REVEAL]: { readonly path: string };
+  readonly [BUS_SHELL_OPEN]: {
+    readonly id: string;
+    readonly label: string;
+    readonly focus: boolean;
+  };
 }
 
 // The generic bus is @cplieger/reactive's createBus; the SSE surface stays bespoke

@@ -286,6 +286,7 @@ type Runtime struct {
 	steeringIssues *steeringIssues
 	mcpRegistry    *mcpRegistry
 	shellMgr       *shellManager
+	environments   *environmentList
 	// signInHealth owns the Kiro sign-in's state every surface reports.
 	signInHealth       *signInHealth
 	chatHandlers       map[string]chatHandler
@@ -683,6 +684,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	}
 	h.mcpRegistry.clientSecrets = h.inbound.secrets != nil
 	h.shellMgr = newShellManager(lc.shutdownCtx, workDir)
+	h.environments = newEnvironmentList()
 	h.lines = buffer.NewLineTracker()
 	h.agentTerms = newAgentTerminals(bridgeP.mgr, lc, sseP.Broadcast, h.coord.turns.currentTurn)
 	// A method value on the built Runtime (load_projection.go).
@@ -724,6 +726,8 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	runs.runEnded = h.membership.WakeRetention
 	h.initDispatch()
 	h.signin.onChange(h.onSignInChange)
+	h.shellMgr.account = h.signin.readingAccount
+	h.signin.onChange(h.onShellAccountChange)
 	h.kiroNotices.boot = h.engine.boot
 	h.signInHealth = newSignInHealth(lc, h.signin, h.engine.boot,
 		func(ctx context.Context, s marotte.SignInHealth) {
@@ -802,7 +806,7 @@ func (rt *Runtime) RegisterRoutes(mux *http.ServeMux) {
 	// stream may still narrow, and after the hub's Shutdown the handler answers 404 scope_conn.
 	mux.Handle("/api/events/scope", rt.bus.scope)
 	mux.HandleFunc("/api/shell/ws", rt.shellMgr.handleWS)
-	mux.HandleFunc("POST /api/shell/restart", rt.shellMgr.handleRestart)
+	mux.HandleFunc("POST /api/shell/restart", rt.handleShellRestart)
 	mux.HandleFunc("/api/file-changes", rt.handleFileChanges)
 	rt.config.registerKnowledgeRoutes(mux)
 	rt.config.registerMemoryRoutes(mux)
@@ -812,6 +816,7 @@ func (rt *Runtime) RegisterRoutes(mux *http.ServeMux) {
 	rt.powers.register(mux)
 	rt.runRoutes.register(mux)
 	rt.registerEngineRoutes(mux)
+	rt.registerEnvironmentRoutes(mux)
 	rt.registerBotRoutes(mux)
 	// The pre-session catalog (kiro-cli 2.14 _kiro/config/template).
 	mux.HandleFunc("GET /api/config-template", rt.handleConfigTemplate)

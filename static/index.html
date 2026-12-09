@@ -1594,7 +1594,7 @@
 
           </div>
 
-          <!-- Integrations: forge accounts and their repositories, then SSH hosts -->
+          <!-- Integrations: forge accounts and their repositories, SSH hosts, then Remote environments -->
           <div class="settings-panel hidden" data-settings-panel="integrations">
 
             <div class="page-section" id="integrations-forges-section">
@@ -1683,6 +1683,9 @@
               </form>
               <button id="ssh-host-cancel" class="btn-small ssh-host-cancel" type="button" hidden>Cancel</button>
             </div>
+
+            <!-- Remote environments: settings-environments.ts builds it, hidden until kiro-cli lists sandboxes -->
+            <div class="page-section" id="environments-mount" hidden></div>
 
           </div>
 

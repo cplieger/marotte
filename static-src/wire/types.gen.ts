@@ -2074,6 +2074,54 @@ export interface EntryTurnWake {
   max_iterations?: number;
 }
 
+/** EnvironmentCreateRequest is POST /api/environments; KAS validates every field. */
+export interface EnvironmentCreateRequest {
+  idle_timeout_minutes?: number;
+  extra_volume_size_gib?: number;
+  display_name: string;
+}
+
+/**
+ * EnvironmentNetwork is GET /api/environments/{id}/network: the sandbox's egress as KAS reads it. NetworkAccess is
+ * open_internet, common_dependencies or integrations_only, empty when the service named none.
+ */
+export interface EnvironmentNetwork {
+  network_access?: string;
+  vpc?: string;
+  custom_domains: string[];
+}
+
+/** EnvironmentSandbox is one persistent sandbox. Status is KAS's open set (RUNNING, STOPPED, PENDING, ...). */
+export interface EnvironmentSandbox {
+  id: string;
+  display_name: string;
+  status: string;
+  created_at: string;
+  lifecycle_type?: string;
+  idle_timeout_minutes?: number;
+}
+
+/** EnvironmentUpdateRequest is PATCH /api/environments/{id}; an absent field is unchanged. */
+export interface EnvironmentUpdateRequest {
+  display_name?: string;
+  idle_timeout_minutes?: number;
+}
+
+/**
+ * EnvironmentsView is GET /api/environments and the environments_changed payload: the signed-in account's persistent
+ * Kiro sandboxes as KAS last pushed them. Boot names the marotte process and Seq counts its pushes, so a reader keeps
+ * the view with the newer pair. Unavailable carries KAS's reason (loading, signedOut, turnedOff, notPermitted, ...)
+ * and message, and no sandboxes.
+ */
+export interface EnvironmentsView {
+  boot: string;
+  availability: string;
+  reason?: string;
+  message?: string;
+  sandboxes: EnvironmentSandbox[];
+  seq: number;
+}
+
 /** ErrorPayload is the payload for type="error"; Code lets clients react per-class. */
 export interface ErrorPayload {
   code: ErrorCode;

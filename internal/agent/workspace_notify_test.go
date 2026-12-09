@@ -19,6 +19,7 @@ var workspaceMethods = []string{
 	methodKiroConfigurationState, methodV3PolicyChanged, methodV3PolicyError, methodV3SteeringDocs, methodV3SystemNotify,
 	methodKiroMemoryChanged, methodKiroMemorySyncStatus, methodV3ProgressiveContext, methodKiroCodeIndexStatus,
 	methodKiroInAppNotificationsChanged, methodKiroCodeReviewChanged,
+	methodKiroEnvironmentChanged,
 }
 
 // countedSession is the session id of the frames countWorkspaceHandlers counts.
