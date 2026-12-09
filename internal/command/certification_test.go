@@ -102,7 +102,7 @@ func TestCmdSetDraft_DraftChangedCarriesTheStoresVersion(t *testing.T) {
 	seedEmptyChat(t, store, "c1")
 	bus.events = nil
 
-	if _, err := cmdSetDraft(t.Context(), deps, bus, draftReq(t, "c1", "half a thought")); err != nil {
+	if _, err := cmdSetDraft(t.Context(), deps, bus, &launchingRun{}, draftReq(t, "c1", "half a thought")); err != nil {
 		t.Fatalf("CmdSetDraft: %v", err)
 	}
 	if len(bus.events) != 1 || bus.events[0].Type != marotte.EventDraftChanged {

@@ -22,7 +22,7 @@ type tableWorld struct {
 	offers     uint64
 	// mode is the interrupt_mode a door send takes (doorSubmitLocked).
 	mode marotte.InterruptMode
-	// gate is the model gate's answer for an attention entry's take; nil admits every take.
+	// gate is the model gate's answer for a marotte-started entry's take; nil admits every take.
 	gate func(e *runEntry) (bool, time.Time)
 	// gateStart is the gate's answer when the take starts; nil starts every take.
 	gateStart func(e *runEntry) (bool, time.Time)

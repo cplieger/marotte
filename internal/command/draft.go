@@ -14,10 +14,16 @@ import (
 	"github.com/cplieger/marotte/internal/subject"
 )
 
+// draftWatcher hears every landed draft write.
+type draftWatcher interface {
+	// DraftSaved is chatID's draft saved as text: a sign-in resend waits on the words the client handed back.
+	DraftSaved(chatID marotte.ChatID, text string)
+}
+
 // cmdSetDraft records the chat's unsent composer text. An empty Text is a
 // legitimate value (how a sent or abandoned message clears). The reply
 // carries the byte length rather than the text.
-func cmdSetDraft(ctx context.Context, chats chatStore, bus broadcaster, cmd *marotte.ClientCommand) (any, error) {
+func cmdSetDraft(ctx context.Context, chats chatStore, bus broadcaster, drafts draftWatcher, cmd *marotte.ClientCommand) (any, error) {
 	if err := requireChatID(cmd); err != nil {
 		return nil, err
 	}
@@ -37,6 +43,7 @@ func cmdSetDraft(ctx context.Context, chats chatStore, bus broadcaster, cmd *mar
 		return nil, StatusError(http.StatusInternalServerError, err)
 	}
 	broadcastComposer(ctx, bus, cmd.ChatID, state)
+	drafts.DraftSaved(cmd.ChatID, p.Text)
 
 	// Debug, not Info: fires every 600ms of typing. Never log the text.
 	slog.Debug("draft set", "chat", cmd.ChatID, "bytes", len(p.Text))

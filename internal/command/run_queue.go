@@ -163,6 +163,7 @@ type runQueue interface {
 	StopUndone(chatID marotte.ChatID, stop *TurnStop)
 	// RunView is the chat's run order as the header draws it.
 	RunView(ctx context.Context, chatID marotte.ChatID) marotte.RunView
+	draftWatcher
 }
 
 // LaunchEntry opens the turn of a taken run entry on its reservation and answers the opened turn's id, or the

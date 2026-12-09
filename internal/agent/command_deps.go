@@ -230,6 +230,9 @@ func (rt *Runtime) SendNow(ctx context.Context, chatID marotte.ChatID, stamp uin
 // ClearNext undoes a send-now whose stop was not delivered.
 func (rt *Runtime) ClearNext(chatID marotte.ChatID, id string) { rt.coord.ClearNext(chatID, id) }
 
+// DraftSaved is chatID's draft saved as text.
+func (rt *Runtime) DraftSaved(chatID marotte.ChatID, text string) { rt.coord.DraftSaved(chatID, text) }
+
 // Unqueue removes a waiting row.
 func (rt *Runtime) Unqueue(ctx context.Context, chatID marotte.ChatID, id string) error {
 	return rt.coord.Unqueue(ctx, chatID, id)

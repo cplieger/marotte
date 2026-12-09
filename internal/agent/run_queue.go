@@ -970,24 +970,42 @@ func (bc *bridgeCoordinator) Resume(ctx context.Context, chatID marotte.ChatID, 
 	return nil
 }
 
-// resendReleasedMsg logs a resend its remedy released.
 const resendReleasedMsg = "resending a prompt that failed before it ran, now its remedy succeeded"
 
 // ReleaseResend releases chatID's resend owed to remedy, which succeeded on that chat (runList.releaseResend).
 func (bc *bridgeCoordinator) ReleaseResend(chatID marotte.ChatID, remedy resendRemedy) {
+	bc.releaseOn(chatID, func(l *runList, f *orderFacts, id string, took func(string) draftFind) (resendRemedy, bool) {
+		return remedy, l.releaseResend(f, id, remedy, time.Now(), took)
+	})
+}
+
+// DraftSaved is chatID's draft saved as text, which can release a handed-back resend (runList.draftSaved).
+func (bc *bridgeCoordinator) DraftSaved(chatID marotte.ChatID, text string) {
+	bc.releaseOn(chatID, func(l *runList, f *orderFacts, id string, took func(string) draftFind) (resendRemedy, bool) {
+		remedy := l.owed.remedy
+		return remedy, l.draftSaved(f, id, text, time.Now(), took)
+	})
+}
+
+// releaseOn runs one release of chatID's owed resend under its life's lock, then sends the draft it took and logs it.
+func (bc *bridgeCoordinator) releaseOn(chatID marotte.ChatID, release func(l *runList, f *orderFacts, id string, took func(string) draftFind) (resendRemedy, bool)) {
 	lc, ok := bc.turns.lookup(chatID)
 	if !ok {
 		return
 	}
 	ctx := bc.lifeContext()
-	var taken *marotte.ServerEvent
+	var (
+		taken    *marotte.ServerEvent
+		remedy   resendRemedy
+		released bool
+	)
 	lc.mu.Lock()
-	released := false
 	if !lc.ended && lc.run.owed != nil {
 		f := lc.orderFactsLocked()
-		released = lc.run.releaseResend(&f, "m-"+newMessageID(), remedy, time.Now(), func(text string) bool {
-			taken = bc.takeHandedBack(ctx, chatID, text)
-			return taken != nil
+		remedy, released = release(&lc.run, &f, "m-"+newMessageID(), func(text string) draftFind {
+			var found draftFind
+			taken, found = bc.takeHandedBack(ctx, chatID, text)
+			return found
 		})
 		if released {
 			lc.wakeLocked()
@@ -1003,33 +1021,39 @@ func (bc *bridgeCoordinator) ReleaseResend(chatID marotte.ChatID, remedy resendR
 }
 
 // takeHandedBack clears chatID's saved draft while it is still exactly text, the words the client handed back to
-// the message box, and answers the draft_changed frame that tells every device; nil when the draft moved, since the
-// user then took the prompt over. Lock order lifecycle.mu -> chat record lock.
-func (bc *bridgeCoordinator) takeHandedBack(ctx context.Context, chatID marotte.ChatID, text string) *marotte.ServerEvent {
+// the message box, and answers the draft_changed frame that tells every device. Lock order lifecycle.mu -> chat
+// record lock.
+func (bc *bridgeCoordinator) takeHandedBack(ctx context.Context, chatID marotte.ChatID, text string) (*marotte.ServerEvent, draftFind) {
 	var (
-		took  bool
+		found = draftMoved
 		state marotte.ComposerState
 	)
 	version, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
-		if !exists || c.Draft != text {
+		switch {
+		case !exists:
+			return false
+		case c.Draft == "":
+			found = draftEmpty
+			return false
+		case c.Draft != text:
 			return false
 		}
-		c.Draft, took = "", true
+		c.Draft, found = "", draftTaken
 		state = c.Composer()
 		return true
 	})
 	if err != nil {
 		slog.Warn("resend: the handed-back draft could not be taken", "chat_id", chatID, "error", err)
-		return nil
+		return nil, draftMoved
 	}
-	if !took {
-		return nil
+	if found != draftTaken {
+		return nil, found
 	}
 	frame := marotte.NewEvent(marotte.EventDraftChanged, chatID, marotte.DraftChangedPayload{
 		Text: "", Taken: text, Attachments: state.Attachments,
 	})
 	frame.Subject = marotte.NewSubjectStamp(string(subject.KindChat), string(chatID), version)
-	return &frame
+	return &frame, draftTaken
 }
 
 // lifeContext is the process's lifetime, or a bare one in tests with no lifecycle.

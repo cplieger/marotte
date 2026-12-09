@@ -349,25 +349,111 @@ func TestRunList_ASignInResendRemembersTheHandedBackText(t *testing.T) {
 	}
 }
 
-// A handed-back resend goes only when its taker still finds the words in the message box; else it is dropped.
+// handedBackFor is a world whose user prompt m-a failed on the sign-in before kiro-cli received it, so its words went
+// back to the message box.
+func handedBackFor() *tableWorld {
+	w := newTableWorld()
+	w.send("m-a", marotte.SendPlain, "")
+	w.running("m-a")
+	c := refusedFor(resendSignIn)
+	c.unbound = true
+	w.closed("m-a", c)
+	return w
+}
+
+// A handed-back resend goes when its taker finds the words in the message box, and is dropped when it finds others,
+// or finds it emptied after the client saved the words back. An empty box before that save is the send's own clear,
+// so the debt waits for the save.
 func TestRunList_AHandedBackResendGoesOnlyWhenTheBoxStillHoldsIt(t *testing.T) {
 	t.Parallel()
-	for _, took := range []bool{true, false} {
-		w := newTableWorld()
-		w.send("m-a", marotte.SendPlain, "")
-		w.running("m-a")
-		c := refusedFor(resendSignIn)
-		c.unbound = true
-		w.closed("m-a", c)
-		var asked []string
-		got := w.l.releaseResend(w.facts(), "m-r", resendSignIn, soon, func(text string) bool {
-			asked = append(asked, text)
-			return took
+	for _, tc := range []struct {
+		name     string
+		restored bool
+		found    draftFind
+		sent     bool
+		owed     bool
+	}{
+		{name: "taken", found: draftTaken, sent: true},
+		{name: "moved", found: draftMoved},
+		{name: "empty before the save", found: draftEmpty, owed: true},
+		{name: "emptied after the save", restored: true, found: draftEmpty},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := handedBackFor()
+			if tc.restored {
+				w.l.draftSaved(w.facts(), "m-x", "m-a", soon, nil)
+			}
+			var asked []string
+			got := w.l.releaseResend(w.facts(), "m-r", resendSignIn, soon, func(text string) draftFind {
+				asked = append(asked, text)
+				return tc.found
+			})
+			if got != tc.sent || !slices.Equal(asked, []string{"m-a"}) || (w.l.owed != nil) != tc.owed {
+				t.Errorf("released %v, asked %q, owed %+v; want released %v after one ask for m-a, owed %v",
+					got, asked, w.l.owed, tc.sent, tc.owed)
+			}
 		})
-		if got != took || !slices.Equal(asked, []string{"m-a"}) || w.l.owed != nil {
-			t.Errorf("took %v: released %v, asked %q, owed %+v; want released %v after one ask for m-a, nothing owed",
-				took, got, asked, w.l.owed, took)
-		}
+	}
+}
+
+// A handed-back resend whose sign-in came back before the client saved the words back goes once that save lands, and
+// is dropped when the user saved other words first; a save before the sign-in releases nothing.
+func TestRunList_AHandedBackResendGoesOnTheRestoredDraftsSave(t *testing.T) {
+	t.Parallel()
+	empty := func(string) draftFind { return draftEmpty }
+	w := handedBackFor()
+	if w.l.draftSaved(w.facts(), "m-x", "m-a", soon, empty) || w.l.owed == nil {
+		t.Fatalf("a save before the remedy released or dropped the debt: owed %+v, list %q", w.l.owed, w.order())
+	}
+
+	for _, tc := range []struct {
+		name  string
+		found draftFind
+		sent  bool
+	}{
+		{name: "the words", found: draftTaken, sent: true},
+		{name: "other words", found: draftMoved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := handedBackFor()
+			if w.l.releaseResend(w.facts(), "m-x", resendSignIn, soon, empty) || w.l.owed == nil {
+				t.Fatalf("Setup: release on an empty draft = owed %+v, want the debt kept", w.l.owed)
+			}
+			got := w.l.draftSaved(w.facts(), "m-r", "typed", soon, func(string) draftFind { return tc.found })
+			if _, e := w.l.find("m-r"); got != tc.sent || (e != nil) != tc.sent || w.l.owed != nil {
+				t.Errorf("released %v, list %q, owed %+v; want released %v and nothing owed", got, w.order(), w.l.owed, tc.sent)
+			}
+		})
+	}
+}
+
+// A resend released while the failed turn's close tail still holds the list is overtaken by a send made before the
+// tail ends: the new message goes first and the resend is dropped.
+func TestRunList_AWaitingResendIsDroppedByALaterSend(t *testing.T) {
+	t.Parallel()
+	w := newTableWorld()
+	w.send("m-a", marotte.SendPlain, "")
+	w.running("m-a")
+	_, e := w.l.find("m-a")
+	c := refusedFor(resendGatewayKey)
+	c.turnID, c.seq = e.turnID, w.nextSeq
+	token := e.res.Token
+	w.l.turnClosed(&c, w.facts())
+	if !w.l.releaseResend(w.facts(), "m-r", resendGatewayKey, soon, nil) {
+		t.Fatal("Setup: the remedy released nothing")
+	}
+	w.advance()
+	if got := w.order(); got != "m-a:closing m-r:pending" {
+		t.Fatalf("Setup: list = %q, want the resend waiting behind the closing turn", got)
+	}
+
+	w.send("m-n", marotte.SendPlain, "")
+	w.l.tailEnded("m-a", false)
+	w.held = false
+	w.l.reservationReleased(token)
+	w.advance()
+	if got := w.order(); got != "m-n:starting" {
+		t.Errorf("list = %q, want only the new send, taken", got)
 	}
 }
 

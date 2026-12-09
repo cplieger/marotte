@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -133,8 +134,9 @@ func TestReleaseResends_TheSignInGatesOpeningReleasesEveryChatOwingIt(t *testing
 }
 
 // A sign-in resend whose words the client handed back to the message box goes only while the chat's saved draft is
-// still exactly those words, which it then clears for every device; an edited or emptied draft means the user took
-// the prompt over, so the resend is dropped and the draft left alone. The saved draft judges a chat on no screen too.
+// still exactly those words, which it then clears for every device; an edited draft, or one emptied after the words
+// came back, means the user took the prompt over, so the resend is dropped and the draft left alone. The saved draft
+// judges a chat on no screen too.
 func TestReleaseResend_AHandedBackPromptGoesOnlyFromAnUnchangedDraft(t *testing.T) {
 	for _, tc := range []struct {
 		name, draft, wantDraft string
@@ -153,7 +155,7 @@ func TestReleaseResend_AHandedBackPromptGoesOnlyFromAnUnchangedDraft(t *testing.
 			cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = tc.draft })
 			lc := oweOn(h, "c1", resendSignIn)
 			lc.mu.Lock()
-			lc.run.owed.handedBack = "hello"
+			lc.run.owed.handedBack, lc.run.owed.restored = "hello", true
 			lc.mu.Unlock()
 
 			h.coord.ReleaseResend("c1", resendSignIn)
@@ -198,5 +200,47 @@ func TestReleaseResend_APromptNotHandedBackIgnoresTheDraft(t *testing.T) {
 	}
 	if rec, _, _ := cs.Lookup(t.Context(), "c1"); rec.Draft != "something else" {
 		t.Errorf("draft = %q, want it untouched", rec.Draft)
+	}
+}
+
+// A sign-in that comes back before the client saved the handed-back words keeps the resend until that save: the words
+// saved send it and clear the draft, other words drop it and stay.
+func TestDraftSaved_TheRestoredWordsReleaseAResendTheSignInMet(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, wantDraft string
+		wantSent              bool
+	}{
+		{name: "the words", text: "hello", wantDraft: "", wantSent: true},
+		{name: "other words", text: "hello, and more", wantDraft: "hello, and more"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			h, cs, _ := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = "" })
+			lc := oweOn(h, "c1", resendSignIn)
+			lc.mu.Lock()
+			lc.run.owed.handedBack = "hello"
+			lc.mu.Unlock()
+
+			h.coord.ReleaseResend("c1", resendSignIn)
+			if !owes(lc) || resentOn(logs, "c1") {
+				t.Fatal("an empty draft before the words came back dropped or sent the resend")
+			}
+
+			payload, err := json.Marshal(marotte.SetDraftCommand{Text: tc.text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec := postCmd(t, h, marotte.ClientCommand{Type: marotte.CmdSetDraft, ChatID: "c1", Payload: payload}); rec.Code != http.StatusOK {
+				t.Fatalf("set_draft = %d", rec.Code)
+			}
+			if owes(lc) || resentOn(logs, "c1") != tc.wantSent {
+				t.Errorf("owes %v, sent %v; want nothing owed and sent %v", owes(lc), resentOn(logs, "c1"), tc.wantSent)
+			}
+			if rec, _, err := cs.Lookup(t.Context(), "c1"); err != nil || rec.Draft != tc.wantDraft {
+				t.Errorf("draft = %q (%v), want %q", rec.Draft, err, tc.wantDraft)
+			}
+		})
 	}
 }

@@ -100,7 +100,7 @@ type runEntry struct {
 	// afterSend: the reader's send released this stamped steer kiro-cli holds (releaseHold), so it comes back paused
 	// with pausedBy 0 and waits for the next clean close, never steered into that send's reply (returned).
 	afterSend bool
-	// gateHeld: the model gate holds this attention entry for the advance in progress (advance), which takes another.
+	// gateHeld: the model gate holds this marotte-started entry (ownStart) for the advance in progress (advance), which takes another.
 	gateHeld bool
 	// failedLaunch: a failed launch paused this door entry after its caller was answered, so the caller's next send
 	// puts it back in order while no stop holds it (doorOnto). It is stored with the list (RunEntry.FailedLaunch) and
@@ -164,9 +164,9 @@ type orderFacts struct {
 	// newOffer mints a steer offer's token, unique in the process, so a fate the steer record reports for an earlier
 	// offer, in this life or another, never matches a later one.
 	newOffer func() uint64
-	// gate is the model gate's answer for an attention entry's take (modelGate.check); nil admits every take.
+	// gate is the model gate's answer for a marotte-started entry's take (ownStart, modelGate.check); nil admits every take.
 	gate func(e *runEntry) (ok bool, openAt time.Time)
-	// gateStart is the gate's answer at an attention entry's take, recording the start (modelGate.start); nil starts
+	// gateStart is the gate's answer at a marotte-started entry's take, recording the start (modelGate.start); nil starts
 	// every take.
 	gateStart func(e *runEntry) (ok bool, openAt time.Time)
 	// gateUnstart takes back a start whose take was then refused (modelGate.unstart).
@@ -181,7 +181,7 @@ type orderFacts struct {
 
 // runEffects are what the glue owes once lc.mu is released.
 type runEffects struct {
-	// gateAt is when the model gate next opens for an attention entry it held; zero when it held none.
+	// gateAt is when the model gate next opens for a marotte-started entry it held; zero when it held none.
 	gateAt time.Time
 	// launch lists the entries advance took, in take order.
 	launch []*runEntry
@@ -251,7 +251,23 @@ type owedResend struct {
 	seq        uint64
 	remedy     resendRemedy
 	retry      bool
+	// restored: the client saved handedBack back as the draft, so an empty draft since is the user's.
+	restored bool
+	// met: the remedy succeeded while the draft was still empty, so the client's save of handedBack releases it.
+	met bool
 }
+
+// draftFind is what a handed-back resend's taker found in the chat's saved draft.
+type draftFind uint8
+
+const (
+	// draftMoved: the draft holds other words, so the user took the prompt over.
+	draftMoved draftFind = iota
+	// draftTaken: the draft held the words, and the taker cleared it.
+	draftTaken
+	// draftEmpty: the draft is empty, which before the client saves the words back is the send's own clear.
+	draftEmpty
+)
 
 // resendWindow is how long after its failure a prompt's remedy may still resend it; later, its sender has moved on
 // and the failed turn's notice stands.
@@ -640,7 +656,7 @@ func overtaken(e *runEntry, f *orderFacts, wireSeq uint64) bool {
 
 // advance is the one taker: it takes the first pending entry when the head rule allows, or offers a row as a steer
 // into the running turn, or nothing. marotte.Deliver picks among rows; every other entry keeps its own take rule. An
-// attention entry's take passes the model gate, which marotte's own turn starts all meet here.
+// ownStart entry's take passes the model gate, which marotte's own turn starts all meet here.
 func (l *runList) advance(f *orderFacts) {
 	if l.ended {
 		return
@@ -672,7 +688,7 @@ func (l *runList) advance(f *orderFacts) {
 	}
 }
 
-// startPastGate reports whether e's take may start, recording an attention entry's start with the model gate. When
+// startPastGate reports whether e's take may start, recording a marotte-started entry's start with the model gate. When
 // another chat's start landed between pickPastGate's check and this one, e is held too and what waits behind it is
 // picked once more, so a person's row is never held behind a wake; held gathers every entry held.
 func (l *runList) startPastGate(
@@ -696,7 +712,7 @@ func (l *runList) startPastGate(
 	}
 }
 
-// gateStarts reports whether e's take may go, recording an attention entry's start with the model gate; a refusal
+// gateStarts reports whether e's take may go, recording a marotte-started entry's start with the model gate; a refusal
 // arms the taker's re-run for when the gate opens.
 func (l *runList) gateStarts(e *runEntry, f *orderFacts) bool {
 	if !e.ownStart() || f.gateStart == nil {
@@ -721,7 +737,7 @@ func (l *runList) reserveStarted(e *runEntry, f *orderFacts) bool {
 	return false
 }
 
-// pickPastGate is pick with every attention entry the model gate holds left pending at its place, so a person's row
+// pickPastGate is pick with every marotte-started entry the model gate holds left pending at its place, so a person's row
 // behind it is taken instead; held lists them, for the caller to clear once its take is decided.
 func (l *runList) pickPastGate(f *orderFacts) (e *runEntry, dl marotte.Delivery, held []*runEntry) {
 	e, dl = l.pick(f)
@@ -835,12 +851,7 @@ func (l *runList) nextPending(f *orderFacts) *runEntry {
 }
 
 func (l *runList) take(e *runEntry, at int) {
-	l.owed = nil
-	// A resend still waiting is overtaken by whatever the chat takes first.
-	n := len(l.entries)
-	if l.entries = slices.DeleteFunc(l.entries, func(c *runEntry) bool { return c != e && c.resend() && !c.live() }); len(l.entries) != n {
-		l.touch()
-	}
+	l.dropWaitingResends(e)
 	l.remove(e)
 	l.insert(at, e)
 	e.state = marotte.RunStarting
@@ -848,6 +859,16 @@ func (l *runList) take(e *runEntry, at int) {
 		e.state = marotte.RunRunning
 	}
 	l.fx.launch = append(l.fx.launch, e)
+}
+
+// dropWaitingResends drops the owed resend and every released one not yet taken but keep: whatever the chat sends or
+// takes first overtakes them.
+func (l *runList) dropWaitingResends(keep *runEntry) {
+	l.owed = nil
+	n := len(l.entries)
+	if l.entries = slices.DeleteFunc(l.entries, func(c *runEntry) bool { return c != keep && c.resend() && !c.live() }); len(l.entries) != n {
+		l.touch()
+	}
 }
 
 // answerSteerWaits answers each submitter whose row is not taken by its row's first outcome as a steer: steered once
@@ -922,8 +943,8 @@ type submitAnswer struct {
 // behind the user's paused rows, and paused while the queue is (queuePaused). The caller answers an id already on the
 // list and never submits it.
 func (l *runList) submit(e *runEntry, f *orderFacts, intentStamp uint64, waits bool) submitAnswer {
+	l.dropWaitingResends(e)
 	before := l.fx.changed
-	l.owed = nil
 	e.state, e.submitter, e.launch = marotte.RunPending, waits, newLaunchWait()
 	if !waits {
 		e.opts.composer = false
@@ -1598,17 +1619,48 @@ func (l *runList) oweResend(e *runEntry, c *listClose) {
 // where the failed prompt stood, so the rows its broken close paused stay behind it. It reports false when the owed
 // resend waits on another remedy, which it keeps, or when nothing is owed, a stop was asked for at or after the failed
 // turn, the failure is older than resendWindow, or took finds the handed-back words no longer in the message box.
-func (l *runList) releaseResend(f *orderFacts, id string, remedy resendRemedy, now time.Time, took func(text string) bool) bool {
-	owed := l.owed
-	if owed == nil || owed.remedy != remedy {
+// A draft still empty before the client saved the words back keeps the debt for draftSaved.
+func (l *runList) releaseResend(f *orderFacts, id string, remedy resendRemedy, now time.Time, took func(text string) draftFind) bool {
+	if l.owed == nil || l.owed.remedy != remedy {
 		return false
 	}
+	return l.release(f, id, now, took)
+}
+
+// draftSaved is the chat's draft saved as text: the words handed back mark the debt restored, or release it under
+// id once its remedy has already succeeded (releaseResend's rules).
+func (l *runList) draftSaved(f *orderFacts, id, text string, now time.Time, took func(text string) draftFind) bool {
+	owed := l.owed
+	switch {
+	case owed == nil || owed.handedBack == "":
+		return false
+	case !owed.met:
+		if text == owed.handedBack {
+			owed.restored = true
+		}
+		return false
+	}
+	return l.release(f, id, now, took)
+}
+
+func (l *runList) release(f *orderFacts, id string, now time.Time, took func(text string) draftFind) bool {
+	owed := l.owed
 	l.owed = nil
 	if (f.stopSeq != 0 && f.stopSeq >= owed.seq) || now.Sub(owed.at) > resendWindow {
 		return false
 	}
-	if owed.handedBack != "" && (took == nil || !took(owed.handedBack)) {
-		return false
+	if owed.handedBack != "" {
+		found := draftMoved
+		if took != nil {
+			found = took(owed.handedBack)
+		}
+		if found == draftEmpty && !owed.restored {
+			owed.met, l.owed = true, owed
+			return false
+		}
+		if found != draftTaken {
+			return false
+		}
 	}
 	row := owed.row
 	row.ID = id

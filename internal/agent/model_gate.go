@@ -16,8 +16,9 @@ const (
 	modelGateCap     = 5 * time.Minute
 )
 
-// modelGate spaces the turns marotte starts on its own (run-attention wakes) under the account's model rate limit,
-// one per runtime and shared by every chat. Its mutex is a leaf: check and start run under a chat's lc.mu.
+// modelGate spaces the turns marotte starts on its own (run-attention wakes, released resends) under the account's
+// model rate limit, one per runtime and shared by every chat. Its mutex is a leaf: check and start run under a chat's
+// lc.mu.
 type modelGate struct {
 	now func() time.Time
 	// held is when each entry the gate holds was first held, keyed by entry id.
@@ -102,7 +103,7 @@ func (g *modelGate) admitLocked(id string, starts bool) (bool, time.Time) {
 		return true, time.Time{}
 	}
 	if now.Before(open) {
-		slog.Info("a run-attention wake was held at the model gate for 5 minutes; starting it anyway",
+		slog.Info("a turn marotte starts on its own was held at the model gate for 5 minutes; starting it anyway",
 			"entry", id, "held", len(g.held))
 	}
 	delete(g.held, id)
