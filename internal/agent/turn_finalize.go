@@ -145,6 +145,7 @@ func (bc *bridgeCoordinator) finalizeTurn(ctx context.Context, chatID marotte.Ch
 	// Before finish, whose idle edge asks the release: the tail's hold must already stand there.
 	lifeCtx, done, ok := bc.turns.beginTail(t.lc)
 	bc.turns.finish(t, &result)
+	bc.releaseRemediedDuring(t)
 	bc.publishClose(lifeCtx, t, &cf, done, ok)
 	return true
 }
@@ -199,6 +200,13 @@ func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marot
 		retryID:    "retry-" + t.ID,
 		outcome:    cf.outcome,
 		throttled:  cf.outcome == marotte.TurnOutcomeFailed && throttledTurn(t),
+	}
+}
+
+// releaseRemediedDuring releases t's resend at once when its remedy succeeded while t was open (remediedSince).
+func (bc *bridgeCoordinator) releaseRemediedDuring(t *activeTurn) {
+	if r := t.closeFacts.resend; r != resendNone && bc.remediedSince(t.lc, r, t.Opened) {
+		bc.ReleaseResend(t.Chat, r)
 	}
 }
 

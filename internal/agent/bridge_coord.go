@@ -29,6 +29,8 @@ import (
 // bridgeCoordinator owns bridge lifecycle, notification forwarding, model
 // switching, and turn finalization.
 type bridgeCoordinator struct {
+	// remedied is when each engine-wide resend remedy last succeeded (remediedSince).
+	remedied  remedyMarks
 	bridge    *bridges
 	chatStore bridgeChatRecords
 	// catalog is the workspace mode and model vocabulary.

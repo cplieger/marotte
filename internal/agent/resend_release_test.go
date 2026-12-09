@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/translate"
 )
 
 // oweOn parks a resend on chatID's life that remedy releases, as a failed close parks one (runList.oweResend).
@@ -112,9 +113,10 @@ func TestReleaseResends_TheSignInGatesOpeningReleasesEveryChatOwingIt(t *testing
 	}
 
 	g.signIn(t)
-	waitUntil(t, "the sign-in's release", func() bool { return !owes(a) })
-	if !resentOn(logs, "c1") {
-		t.Error("the opening edge put no resend on c1's list")
+	// The release logs after it unlocks the chat, so the log line is what to wait for.
+	waitUntil(t, "the sign-in's release", func() bool { return resentOn(logs, "c1") })
+	if owes(a) {
+		t.Error("the opening edge left c1's debt owed")
 	}
 	if !owes(gateway) || resentOn(logs, "c2") {
 		t.Error("the sign-in released a resend owed to the gateway key")
@@ -242,5 +244,76 @@ func TestDraftSaved_TheRestoredWordsReleaseAResendTheSignInMet(t *testing.T) {
 				t.Errorf("draft = %q (%v), want %q", rec.Draft, err, tc.wantDraft)
 			}
 		})
+	}
+}
+
+// A remedy that succeeds while the failed turn is still open finds no debt to release, so the close that parks the
+// debt releases it at once; with no success since the turn opened the debt waits.
+func TestFinalizeTurn_ARemedyDuringTheFailedTurnReleasesItsResend(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		remedied bool
+	}{{name: "key saved during the turn", remedied: true}, {name: "no remedy"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			h, _, _ := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			id, log := h.stagePromptTurn(t, "c1")
+			h.coord.WireTurnStart(t.Context(), "c1", translate.TurnStartFrame{Tag: id})
+			log.SetEngineError(marotte.EngineError{Message: "Enter your gateway key to continue.", ErrorType: "GatewayKeyMissingError", RetryErrorType: "CLIENT_ERROR"})
+			lc := h.coord.turns.testLifecycle("c1")
+			lc.mu.Lock()
+			if _, e := lc.run.byTurn(id); e != nil {
+				// The staged turn as the user's typed row, which is what a failed close owes a resend.
+				e.kind, e.origin, e.row = marotte.RunKindRow, marotte.RunFromPrompt, &marotte.QueuedPrompt{ID: "m-c1", Text: "prompt"}
+			} else {
+				t.Fatalf("Setup: no list entry for turn %s", id)
+			}
+			lc.mu.Unlock()
+			if tc.remedied {
+				h.coord.ReleaseResends(resendGatewayKey)
+			}
+
+			h.coord.WireTurnEnd(t.Context(), "c1", marotte.StopReasonError)
+
+			if tc.remedied {
+				waitUntil(t, "the resend's release", func() bool { return resentOn(logs, "c1") })
+				if owes(lc) {
+					t.Error("the debt stayed owed after a remedy that landed during the turn")
+				}
+				return
+			}
+			if !owes(lc) || resentOn(logs, "c1") {
+				t.Errorf("owes %v, resent %v; want the debt waiting for its remedy", owes(lc), resentOn(logs, "c1"))
+			}
+		})
+	}
+}
+
+// kiro-cli's own push of a key stored for the same gateway releases the gateway key resends, as the key route's
+// success does: a write whose reply never came still stored the key. A push that moves nothing releases none.
+func TestReleaseResends_KiroCLIsPushOfAStoredKeyReleasesThem(t *testing.T) {
+	logs := captureLogs(t)
+	h, _ := gatewayHub(t)
+	a := oweOn(h, "c1", resendGatewayKey)
+	grace := marotte.GovernanceStatePayload{
+		Known: true, IsEnterprise: true,
+		Gateway: &marotte.GovernanceGateway{State: marotte.GatewayStateGrace, URL: testGatewayURL},
+	}
+
+	h.config.SetGovernance(t.Context(), grace)
+	joinInflight(h)
+	if !owes(a) || resentOn(logs, "c1") {
+		t.Fatal("a push that moved nothing released the resend")
+	}
+
+	stored := grace
+	g := *grace.Gateway
+	g.KeyStored, g.KeyUpdatedBy, g.KeyUpdatedAt = true, "user", "2026-12-09T10:00:00.000Z"
+	stored.Gateway = &g
+	h.config.SetGovernance(t.Context(), stored)
+	waitUntil(t, "the push's release", func() bool { return resentOn(logs, "c1") })
+	if owes(a) {
+		t.Error("kiro-cli's push of a stored key left c1's debt owed")
 	}
 }

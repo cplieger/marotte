@@ -12,6 +12,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
@@ -977,8 +978,42 @@ func (bc *bridgeCoordinator) Resume(ctx context.Context, chatID marotte.ChatID, 
 
 const resendReleasedMsg = "resending a prompt that failed before it ran, now its remedy succeeded"
 
+// remedyMarks is when each engine-wide remedy last succeeded.
+type remedyMarks struct {
+	at [resendSignIn + 1]time.Time
+	mu sync.Mutex
+}
+
+func (m *remedyMarks) mark(r resendRemedy, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.at[r] = at
+}
+
+func (m *remedyMarks) since(r resendRemedy, t time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.at[r].After(t)
+}
+
+// remediedSince reports whether remedy succeeded for lc's chat after opened: a success that landed while a failed
+// turn was still closing found no debt to release.
+func (bc *bridgeCoordinator) remediedSince(lc *chatLifecycle, remedy resendRemedy, opened time.Time) bool {
+	if remedy != resendCompact {
+		return bc.remedied.since(remedy, opened)
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	return lc.compactedAt.After(opened)
+}
+
 // ReleaseResend releases chatID's resend owed to remedy, which succeeded on that chat (runList.releaseResend).
 func (bc *bridgeCoordinator) ReleaseResend(chatID marotte.ChatID, remedy resendRemedy) {
+	if lc, ok := bc.turns.lookup(chatID); ok && remedy == resendCompact {
+		lc.mu.Lock()
+		lc.compactedAt = time.Now()
+		lc.mu.Unlock()
+	}
 	bc.releaseOn(chatID, func(l *runList, f *orderFacts, id string, took func(string) draftFind) (resendRemedy, bool) {
 		return remedy, l.releaseResend(f, id, remedy, time.Now(), took)
 	})
@@ -1071,6 +1106,7 @@ func (bc *bridgeCoordinator) lifeContext() context.Context {
 
 // ReleaseResends releases every live chat's resend owed to remedy, which succeeded for the whole engine.
 func (bc *bridgeCoordinator) ReleaseResends(remedy resendRemedy) {
+	bc.remedied.mark(remedy, time.Now())
 	for _, chatID := range bc.turns.chatIDs() {
 		bc.ReleaseResend(chatID, remedy)
 	}
