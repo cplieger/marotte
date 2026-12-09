@@ -69,6 +69,7 @@ function notice(id: string, chatID: string, over: Partial<NotificationPayload> =
     kind: "permission",
     title: `title ${id}`,
     body: "Permission required",
+    raised_at: Date.now(),
     ...over,
   } satisfies NotificationPayload;
 }

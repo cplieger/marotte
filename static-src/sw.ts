@@ -148,17 +148,86 @@ interface PushData {
   kind?: string;
   chat_id?: string;
   subject?: string;
+  raised_at?: unknown;
+  pushed_at?: unknown;
 }
 
-/** Read one string field off a notification's `data` bag. The bag is whatever the
- *  browser round-tripped, so every field is checked rather than cast; an absent or
- *  wrong-typed field reads as "", which every consumer treats as unset. */
+/** A push the server sent longer ago than this reached a browser that was closed or asleep: the
+ *  push service stores every push until its TTL and hands over the whole queue at the next start. */
+const LATE_AFTER_MS = 2 * 60_000;
+
+/** The one tray slot every late push folds into. */
+const AWAY_TAG = "marotte:away";
+
+/** The throwaway slot of a push the page handles in-app. */
+const RELAY_TAG = "marotte:relay";
+
+/** A device clock behind the server's gives a negative age, which counts as fresh. */
+function isLate(pushedAt: number): boolean {
+  return Date.now() - pushedAt > LATE_AFTER_MS;
+}
+
+/** One field off a notification's `data` bag. The bag is whatever the browser round-tripped,
+ *  so every field is checked rather than cast. */
+function readField(raw: unknown, field: string): unknown {
+  return typeof raw === "object" && raw !== null
+    ? (raw as Record<string, unknown>)[field]
+    : undefined;
+}
+
+/** An absent or wrong-typed field reads as "", which every consumer treats as unset. */
 function readStringField(raw: unknown, field: string): string {
-  if (typeof raw !== "object" || raw === null) {
-    return "";
-  }
-  const v: unknown = (raw as Record<string, unknown>)[field];
+  const v = readField(raw, field);
   return typeof v === "string" ? v : "";
+}
+
+function readNumberField(raw: unknown, field: string): number {
+  const v = readField(raw, field);
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+
+async function closeTag(tag: string): Promise<void> {
+  for (const n of await sw.registration.getNotifications({ tag })) {
+    n.close();
+  }
+}
+
+/** A push the page handles still shows a notification: Safari revokes a subscription whose push
+ *  shows none (https://webkit.org/blog/12945/meet-web-push/). Closed at once, so it never pops. */
+async function showRelay(): Promise<void> {
+  await sw.registration.showNotification("Marotte", { silent: true, tag: RELAY_TAG });
+  await closeTag(RELAY_TAG);
+}
+
+let awayQueue: Promise<void> = Promise.resolve();
+
+/** Fold one late push into the summary. The count lives in the summary's own `data`, so a worker
+ *  stopped between pushes keeps it; the queue keeps one drain's concurrent pushes from each
+ *  reading the same count. */
+function foldAway(title: string, raisedAt: number): Promise<void> {
+  const run = awayQueue.then(async () => {
+    const [held] = await sw.registration.getNotifications({ tag: AWAY_TAG });
+    const count = readNumberField(held?.data, "count") + 1;
+    const newestAt = readNumberField(held?.data, "newestAt");
+    const newest = raisedAt >= newestAt ? title : readStringField(held?.data, "newestTitle");
+    await sw.registration.showNotification("Marotte", {
+      body: `${String(count)} ${count === 1 ? "update" : "updates"} while you were away · ${newest}`,
+      icon: "/icon-192.png",
+      badge: "/badge-96.png",
+      tag: AWAY_TAG,
+      silent: true,
+      // No chat and no subject: a click opens the app's default route.
+      data: {
+        chatId: "",
+        subject: "",
+        count,
+        newestAt: Math.max(raisedAt, newestAt),
+        newestTitle: newest,
+      },
+    });
+  });
+  awayQueue = run.catch(() => undefined);
+  return run;
 }
 
 /** Whether this client is on the route's pathname, both through the URL parser. An unparseable
@@ -180,6 +249,7 @@ async function windowClients(): Promise<WindowClient[]> {
 
 sw.addEventListener("push", ((event: PushEvent) => {
   if (event.data === null) {
+    event.waitUntil(showRelay());
     return;
   }
   let data: PushData;
@@ -194,27 +264,38 @@ sw.addEventListener("push", ((event: PushEvent) => {
   const kind = data.kind ?? "";
   const chatID = data.chat_id ?? "";
   const subject = data.subject ?? "";
+  const raisedAt = typeof data.raised_at === "number" ? data.raised_at : 0;
+  const tag = pushTargetTag(parsePushTarget({ chatId: chatID, subject }));
+  const late = isLate(typeof data.pushed_at === "number" ? data.pushed_at : 0);
 
   event.waitUntil(
     (async () => {
-      // The focused page shows it (only that page knows which tab is on screen): the one sanctioned
-      // exception to userVisibleOnly (Chrome would substitute a generic notice). Posting to every
-      // window would let each one decide alone.
-      const focused = (await windowClients()).find((c) => c.focused);
-      if (focused !== undefined) {
-        focused.postMessage({
-          type: "push",
-          reason: "arrived",
-          id,
-          chatId: chatID,
-          subject,
-          kind,
-          title,
-          body,
-        } satisfies Required<PushPageMessage>);
-        return;
-      }
       try {
+        if (late) {
+          await closeTag(tag);
+        }
+        // The focused page decides (only it knows which tab is on screen). Posting to every
+        // window would let each one decide alone.
+        const focused = (await windowClients()).find((c) => c.focused);
+        if (focused !== undefined) {
+          focused.postMessage({
+            type: "push",
+            reason: "arrived",
+            id,
+            chatId: chatID,
+            subject,
+            kind,
+            title,
+            body,
+            late,
+          } satisfies Required<PushPageMessage>);
+          await showRelay();
+          return;
+        }
+        if (late) {
+          await foldAway(title, raisedAt);
+          return;
+        }
         await sw.registration.showNotification(title, {
           body,
           // PNG: Chromium draws no SVG notification icon (https://issues.chromium.org/issues/41169211).
@@ -222,7 +303,7 @@ sw.addEventListener("push", ((event: PushEvent) => {
           // Android masks the badge to a monochrome silhouette from its alpha channel, so it is
           // the bare white mark (https://developer.mozilla.org/en-US/docs/Web/API/Notification/badge).
           badge: "/badge-96.png",
-          tag: pushTargetTag(parsePushTarget({ chatId: chatID, subject })),
+          tag,
           // A same-tag replacement is silent by default, and here a replacement always means the
           // chat moved to something else worth a glance.
           renotify: true,
@@ -268,6 +349,7 @@ sw.addEventListener("notificationclick", ((event: NotificationEvent) => {
             kind: "",
             title: event.notification.title,
             body: event.notification.body,
+            late: false,
           } satisfies Required<PushPageMessage>);
           await target.focus();
           return;
@@ -304,6 +386,7 @@ sw.addEventListener("pushsubscriptionchange", ((event: PushSubscriptionChangeEve
             kind: "",
             title: "",
             body: "",
+            late: false,
           } satisfies Required<PushPageMessage>);
         }
       })
