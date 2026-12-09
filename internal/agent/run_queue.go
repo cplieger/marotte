@@ -1011,8 +1011,8 @@ func (bc *bridgeCoordinator) remediedSince(lc *chatLifecycle, remedy resendRemed
 	return lc.compactedAt.After(opened)
 }
 
-// ReleaseResend releases chatID's resend owed to remedy, which succeeded on that chat (runList.releaseResend).
-func (bc *bridgeCoordinator) ReleaseResend(chatID marotte.ChatID, remedy resendRemedy) {
+// releaseResend releases chatID's resend owed to remedy, which succeeded on that chat (runList.releaseResend).
+func (bc *bridgeCoordinator) releaseResend(chatID marotte.ChatID, remedy resendRemedy) {
 	if lc, ok := bc.turns.lookup(chatID); ok && remedy == resendCompact {
 		lc.mu.Lock()
 		lc.compactedAt = time.Now()
@@ -1070,9 +1070,9 @@ func (bc *bridgeCoordinator) releaseOn(chatID marotte.ChatID, release func(l *ru
 	}
 }
 
-// TakenDraft is the words a handed-back resend took from chatID's message box (runList.takenDraft), for the
+// takenDraft is the words a handed-back resend took from chatID's message box (runList.takenDraft), for the
 // transcript GET (chat.WithTakenDraft): a device that missed the draft_changed frame drops them from its box.
-func (bc *bridgeCoordinator) TakenDraft(chatID marotte.ChatID) string {
+func (bc *bridgeCoordinator) takenDraft(chatID marotte.ChatID) string {
 	lc, ok := bc.turns.lookup(chatID)
 	if !ok {
 		return ""
@@ -1129,16 +1129,16 @@ func (bc *bridgeCoordinator) lifeContext() context.Context {
 	return bc.lifecycle.shutdownCtx
 }
 
-// ReleaseResends releases every live chat's resend owed to remedy, which succeeded for the whole engine.
-func (bc *bridgeCoordinator) ReleaseResends(remedy resendRemedy) {
+// releaseResends releases every live chat's resend owed to remedy, which succeeded for the whole engine.
+func (bc *bridgeCoordinator) releaseResends(remedy resendRemedy) {
 	bc.remedied.mark(remedy, time.Now())
 	for _, chatID := range bc.turns.chatIDs() {
-		bc.ReleaseResend(chatID, remedy)
+		bc.releaseResend(chatID, remedy)
 	}
 }
 
-// DropForeignResends drops every chat's resend another account than the signed-in one owes.
-func (bc *bridgeCoordinator) DropForeignResends() {
+// dropForeignResends drops every chat's resend another account than the signed-in one owes.
+func (bc *bridgeCoordinator) dropForeignResends() {
 	now := bc.signin.account()
 	for _, chatID := range bc.turns.chatIDs() {
 		lc, ok := bc.turns.lookup(chatID)

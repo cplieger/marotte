@@ -691,7 +691,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	configP.sessionRoots = h.sessionRoots
 	configP.broadcast = sseP.Broadcast
 	configP.onLocksChanged = h.onGovernanceLocksChanged
-	configP.onGatewayKeyChanged = func() { h.coord.ReleaseResends(resendGatewayKey) }
+	configP.onGatewayKeyChanged = func() { h.coord.releaseResends(resendGatewayKey) }
 	configP.onAdminResolved = h.powers.requestSync
 
 	// Before both consumers.

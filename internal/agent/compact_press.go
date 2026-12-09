@@ -177,7 +177,7 @@ func (bc *bridgeCoordinator) ObserveCompactionFailed(chatID marotte.ChatID) {
 
 // ObserveCompactionCompleted hears kiro-cli's compaction land on chatID, which releases a resend a context limit owed.
 func (bc *bridgeCoordinator) ObserveCompactionCompleted(chatID marotte.ChatID) {
-	bc.ReleaseResend(chatID, resendCompact)
+	bc.releaseResend(chatID, resendCompact)
 }
 
 // ObserveSummaryRunning marks kiro-cli's own summary in the header between its running frame and its outcome.

@@ -25,7 +25,7 @@ import type { InterruptMode } from "./wire/types.gen.js";
 export type SubmitResult = "sent" | "steered" | "queued" | "held" | "failed";
 
 /** The notice for 409 "resent". */
-export const RESENT_NOTICE = "This message was already sent again once the sign-in came back.";
+const RESENT_NOTICE = "This message was already sent again once the sign-in came back.";
 
 /** The send-error face for 409 "starting": holder-neutral (a rewind holder is not "starting"). The
  *  next Send retries and clears it. */

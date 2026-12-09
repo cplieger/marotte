@@ -209,7 +209,7 @@ func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marot
 // releaseRemediedDuring releases t's resend at once when its remedy succeeded while t was open (remediedSince).
 func (bc *bridgeCoordinator) releaseRemediedDuring(t *activeTurn) {
 	if r := t.closeFacts.resend; r != resendNone && bc.remediedSince(t.lc, r, t.Opened) {
-		bc.ReleaseResend(t.Chat, r)
+		bc.releaseResend(t.Chat, r)
 	}
 }
 

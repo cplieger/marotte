@@ -105,7 +105,7 @@ func TestSubmit_TheWordsAHandedBackResendTookAreRefused(t *testing.T) {
 	lc.mu.Lock()
 	lc.run.owed.handedBack, lc.run.owed.restored = "hello", true
 	lc.mu.Unlock()
-	h.coord.ReleaseResend("c1", resendSignIn)
+	h.coord.releaseResend("c1", resendSignIn)
 	lc.mu.Lock()
 	waiting := lc.run.resending("hello", time.Now())
 	lc.mu.Unlock()
@@ -159,16 +159,16 @@ func TestSubmit_TheWordsAHandedBackResendSentStayRefusedAfterItsTurn(t *testing.
 			if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-2", "hello")); !errors.Is(err, command.ErrSubmitResent) {
 				t.Errorf("a stale device's send of the sent words = %v, want ErrSubmitResent", err)
 			}
-			if got := h.coord.TakenDraft("c1"); got != "hello" {
-				t.Errorf("TakenDraft = %q, want hello", got)
+			if got := h.coord.takenDraft("c1"); got != "hello" {
+				t.Errorf("takenDraft = %q, want hello", got)
 			}
 			h.coord.DraftSaved("c1", "")
-			if got := h.coord.TakenDraft("c1"); got != "hello" {
-				t.Errorf("TakenDraft after an emptied box = %q, want hello still claimed", got)
+			if got := h.coord.takenDraft("c1"); got != "hello" {
+				t.Errorf("takenDraft after an emptied box = %q, want hello still claimed", got)
 			}
 			tc.end(t, h)
-			if got := h.coord.TakenDraft("c1"); got != "" {
-				t.Errorf("TakenDraft = %q, want the claim ended", got)
+			if got := h.coord.takenDraft("c1"); got != "" {
+				t.Errorf("takenDraft = %q, want the claim ended", got)
 			}
 			if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-4", "hello")); err != nil {
 				t.Errorf("the words once the claim ended = %v, want placed", err)

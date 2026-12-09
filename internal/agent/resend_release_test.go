@@ -199,7 +199,7 @@ func TestReleaseResend_AHandedBackPromptGoesOnlyFromAnUnchangedDraft(t *testing.
 			lc.run.owed.handedBack, lc.run.owed.restored = "hello", true
 			lc.mu.Unlock()
 
-			h.coord.ReleaseResend("c1", resendSignIn)
+			h.coord.releaseResend("c1", resendSignIn)
 
 			if owes(lc) || resentOn(logs, "c1") != tc.wantSent {
 				t.Errorf("owes %v, sent %v; want nothing owed and sent %v", owes(lc), resentOn(logs, "c1"), tc.wantSent)
@@ -234,7 +234,7 @@ func TestReleaseResend_APromptNotHandedBackIgnoresTheDraft(t *testing.T) {
 	cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = "something else" })
 	lc := oweOn(h, "c1", resendGatewayKey)
 
-	h.coord.ReleaseResend("c1", resendGatewayKey)
+	h.coord.releaseResend("c1", resendGatewayKey)
 
 	if owes(lc) || !resentOn(logs, "c1") {
 		t.Error("a gateway key resend was held on the draft")
@@ -264,7 +264,7 @@ func TestDraftSaved_TheRestoredWordsReleaseAResendTheSignInMet(t *testing.T) {
 			lc.run.owed.handedBack = "hello"
 			lc.mu.Unlock()
 
-			h.coord.ReleaseResend("c1", resendSignIn)
+			h.coord.releaseResend("c1", resendSignIn)
 			if !owes(lc) || resentOn(logs, "c1") {
 				t.Fatal("an empty draft before the words came back dropped or sent the resend")
 			}
@@ -310,7 +310,7 @@ func TestFinalizeTurn_ARemedyDuringTheFailedTurnReleasesItsResend(t *testing.T) 
 			}
 			lc.mu.Unlock()
 			if tc.remedied {
-				h.coord.ReleaseResends(resendGatewayKey)
+				h.coord.releaseResends(resendGatewayKey)
 			}
 
 			h.coord.WireTurnEnd(t.Context(), "c1", marotte.StopReasonError)
