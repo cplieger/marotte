@@ -2,10 +2,14 @@ package bridge_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // catalogLine is one recorded frame offering the model select with the given option objects.
@@ -185,10 +189,212 @@ func TestTempRootTop_NamesTheDirectoryACutPathLeaks(t *testing.T) {
 // purpose, which the steer and delegate corpora quote.
 func TestPublishable_TempRootUnderVar(t *testing.T) {
 	const tempDir = "/var/folders/xy/T/"
-	if _, err := publishable([]byte(`{"text":"The build cache lives in `+notesPath+`."}`+"\n"), tempDir); err != nil {
+	if _, err := publishable([]byte(`{"text":"The build cache lives in `+notesPath+`."}`+"\n"), tempDir, nil); err != nil {
 		t.Errorf("publishable(planted notes path) = %v, want nil", err)
 	}
-	if _, err := publishable([]byte(`{"title":"/var/folders/x"}`+"\n"), tempDir); err == nil || !strings.Contains(err.Error(), `"/var/"`) {
+	if _, err := publishable([]byte(`{"title":"/var/folders/x"}`+"\n"), tempDir, nil); err == nil || !strings.Contains(err.Error(), `"/var/"`) {
 		t.Errorf("publishable(cut scratch path) = %v, want it refused for /var/", err)
+	}
+}
+
+// vaultRecord is a kiro record the kiro backend accepts, every value low-entropy filler.
+func vaultRecord(access string, expiresIn time.Duration) map[string]string {
+	return map[string]string{
+		"startUrl":              "https://example-org.awsapps.com/start",
+		"region":                "eu-west-1",
+		"clientId":              "aaaa-client-id-aaaa",
+		"clientSecret":          "bbbb-client-pass-bbbb-bbbb",
+		"clientSecretExpiresAt": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
+		"refreshToken":          "cccc-renew-value-cccc",
+		"accessToken":           access,
+		"expiresAt":             time.Now().Add(expiresIn).UTC().Format(time.RFC3339),
+		"profileArn":            "arn:aws:codewhisperer:eu-west-1:000000000000:profile/EXAMPLE",
+		"profileName":           "example-profile-name",
+		"provider":              "Enterprise",
+		"email":                 "capture@example.invalid",
+	}
+}
+
+// writeVault writes record as marotte's signin.json under dir, owner-only as the vault requires.
+func writeVault(t *testing.T, dir string, record map[string]string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"backends": map[string]any{"kiro": map[string]any{"data": record}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, signInFile)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func answeredAccess(t *testing.T, result json.RawMessage) string {
+	t.Helper()
+	var a struct {
+		AccessToken string `json:"accessToken"`
+	}
+	if err := json.Unmarshal(result, &a); err != nil {
+		t.Fatalf("decode the answer: %v", err)
+	}
+	return a.AccessToken
+}
+
+// The capture answers from the file as it is at each ask, so a renewal the running marotte saved reaches the next
+// ask, and the file and its directory are as they were after every answer.
+func TestCaptureSignIn_AnswersFromTheFileAtEachAsk(t *testing.T) {
+	dir := t.TempDir()
+	path := writeVault(t, dir, vaultRecord("dddd-first-access-dddd", time.Hour))
+	s, err := openCaptureSignIn(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, access := range []string{"dddd-first-access-dddd", "eeee-renewed-access-eeee"} {
+		if access != "dddd-first-access-dddd" {
+			writeVault(t, dir, vaultRecord(access, time.Hour))
+		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, rpcErr := s.answer(t.Context())
+		if rpcErr != nil {
+			t.Fatalf("answer refused: %s", rpcErr.Message)
+		}
+		if answeredAccess(t, result) != access {
+			t.Errorf("the answer does not carry the access value the file held at the ask")
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Errorf("answering changed %s", signInFile)
+		}
+		ents, err := os.ReadDir(dir)
+		if err != nil || len(ents) != 1 {
+			t.Errorf("the vault directory holds %d entries (%v), want %s alone", len(ents), err, signInFile)
+		}
+	}
+}
+
+// An expired record is refused with the backend's own refusal, never renewed and never served.
+func TestCaptureSignIn_RefusesAnExpiredRecord(t *testing.T) {
+	dir := t.TempDir()
+	path := writeVault(t, dir, vaultRecord("ffff-expired-access-ffff", -time.Minute))
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := openCaptureSignIn(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	result, rpcErr := s.answer(ctx)
+	if rpcErr == nil || rpcErr.Code != -32000 || result != nil {
+		t.Errorf("answer = %d result bytes, error %v; want no result and the -32000 refusal", len(result), rpcErr)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("refusing changed %s (%v)", signInFile, err)
+	}
+}
+
+func TestOpenCaptureSignIn_RefusesAnotherFile(t *testing.T) {
+	for _, path := range []string{"signin.json", "/config/mcp-secrets.json", "/config/"} {
+		if _, err := openCaptureSignIn(path); err == nil {
+			t.Errorf("openCaptureSignIn(%q) = nil error, want a refusal", path)
+		}
+	}
+}
+
+// Every value of the vault's record that names the account or grants access is refused wherever a capture holds
+// it, and the refusal never quotes it; the region and the provider class pass.
+func TestPublishable_RefusesEverySignInValue(t *testing.T) {
+	record := vaultRecord("gggg-held-access-gggg", time.Hour)
+	s, err := openCaptureSignIn(writeVault(t, t.TempDir(), record))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.read()
+	values := s.heldValues()
+	for _, field := range []string{"accessToken", "refreshToken", "clientId", "clientSecret", "profileArn", "profileName", "startUrl", "email"} {
+		t.Run(field, func(t *testing.T) {
+			v := record[field]
+			line := `{"dir":"in","frame":{"text":"seen ` + v + ` here"}}` + "\n"
+			_, err := publishable([]byte(line), "/tmp", values)
+			if err == nil {
+				t.Fatalf("publishable passed a capture holding the record's %s", field)
+			}
+			if strings.Contains(err.Error(), v) {
+				t.Errorf("the refusal quotes the record's %s", field)
+			}
+		})
+	}
+	for _, field := range []string{"region", "provider"} {
+		line := `{"dir":"in","frame":{"text":"seen ` + record[field] + ` here"}}` + "\n"
+		if _, err := publishable([]byte(line), "/tmp", values); err != nil {
+			t.Errorf("publishable refused the record's %s, a word a capture carries: %v", field, err)
+		}
+	}
+}
+
+// Go's encoder escapes & in a recorded frame, so a value holding one is refused in that form too.
+func TestRefuseSignInValues_EscapedForm(t *testing.T) {
+	if err := refuseSignInValues([]byte(`{"text":"iiii\u0026iiii-iiii"}`), [][]byte{[]byte("iiii&iiii-iiii")}); err == nil {
+		t.Error("refuseSignInValues passed the escaped form of a held value")
+	}
+}
+
+// A credential marker's refusal names its offset, never the bytes beside it.
+func TestPublishable_CredentialMarkerQuotesNothing(t *testing.T) {
+	const beside = "hhhh-beside-marker-hhhh"
+	for _, line := range []string{
+		`{"result":{"accessToken":"` + beside + `"}}`,
+		`{"method":"_kiro/auth/getAccessToken","params":{"x":"` + beside + `"}}`,
+	} {
+		_, err := publishable([]byte(line+"\n"), "/tmp", nil)
+		if err == nil || strings.Contains(err.Error(), beside) {
+			t.Errorf("publishable(%s) = %v, want a refusal that quotes nothing beside the marker", line, err)
+		}
+	}
+}
+
+// TestCaptureCorpus_HoldsNoSignInValue checks every committed capture against the vault MAROTTE_CAPTURE_SIGNIN names:
+// none holds a value of its record. It needs that vault, so it skips without it.
+func TestCaptureCorpus_HoldsNoSignInValue(t *testing.T) {
+	path := os.Getenv(captureSignInEnv)
+	if path == "" {
+		t.Skip(captureSignInEnv + " names no marotte sign-in vault to check the committed captures against")
+	}
+	s, err := openCaptureSignIn(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.read()
+	values := s.heldValues()
+	if len(values) == 0 {
+		t.Fatalf("the vault %s names holds no kiro record", captureSignInEnv)
+	}
+	var files []string
+	for _, pattern := range []string{filepath.Join(corpusDir, "*"), modelFallbackFixture, filepath.Join(probeDir, "*")} {
+		matched, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, matched...)
+	}
+	if !slices.Contains(files, modelFallbackFixture) || len(files) < 3 {
+		t.Fatalf("found %d committed captures, want the corpus, the model fallback view and the probes", len(files))
+	}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := refuseSignInValues(raw, values); err != nil {
+			t.Errorf("%s %v", file, err)
+		}
 	}
 }
