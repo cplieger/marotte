@@ -61,7 +61,12 @@ type EngineError struct {
 	Message        string
 	ErrorType      string
 	RetryErrorType string
+	// Source is EngineSourceGateway when the organization's gateway answered the failed call, else empty.
+	Source string
 }
+
+// EngineSourceGateway is the one engine error source marotte reads: KAS's errorSource "gateway".
+const EngineSourceGateway = "gateway"
 
 // TurnOpenSource names what opened a turn.
 type TurnOpenSource int

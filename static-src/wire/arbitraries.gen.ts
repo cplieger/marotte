@@ -1601,6 +1601,7 @@ const arbModel = fc.letrec<{
       model: fc.string(),
       code_references: fc.array(tie("CodeReference"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       engine_error_class: fc.string(),
+      engine_error_source: fc.string(),
       first_output: tie("TurnFirstOutput"),
       request_ids: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       recoveries: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),

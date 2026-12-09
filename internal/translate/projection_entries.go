@@ -1261,6 +1261,7 @@ func (p *EntryProjection) closeTurn() {
 	p.facts.footer.Stamp(&footer)
 	if e != nil {
 		footer.EngineErrorClass = turnlog.EngineClass(e.ErrorType, c.Outcome)
+		footer.EngineErrorSource = turnlog.EngineSource(e.source(), c.Outcome)
 	}
 	p.appendEntry(marotte.EntryKindTurnClose, p.newID(), "", p.facts.endTs, footer)
 }

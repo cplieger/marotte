@@ -840,6 +840,7 @@ func (t *Turn) Close(ctx context.Context, c marotte.TurnConclusion) ([]Sealed, e
 	t.agg.facts.Stamp(&footer)
 	if e := t.agg.engine; e != nil {
 		footer.EngineErrorClass = EngineClass(e.ErrorType, c.Outcome)
+		footer.EngineErrorSource = EngineSource(e.Source, c.Outcome)
 	}
 	s, err := t.append(ctx, "", marotte.EntryKindTurnClose, t.mintID(), footer, "")
 	if err != nil {

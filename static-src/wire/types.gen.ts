@@ -1976,6 +1976,11 @@ export interface EntryTurnClose {
    * for a class rpcerr.KnownClass names: an unmapped error's class is minified.
    */
   engine_error_class?: string;
+  /**
+   * EngineErrorSource is EngineSourceGateway on a broken turn whose engine error the organization's
+   * gateway answered, whatever its class.
+   */
+  engine_error_source?: string;
   /** FirstOutput is KAS's measure of the wait before the turn's first displayed output. */
   first_output?: TurnFirstOutput;
   /** RequestIDs are the backend request ids of the turn's model calls. */

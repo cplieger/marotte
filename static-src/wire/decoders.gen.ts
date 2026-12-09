@@ -2216,6 +2216,10 @@ export const decodeEntryTurnClose: Decoder<EntryTurnClose> = (v) => {
     if ($v !== undefined && $v !== null) out.engine_error_class = reqStr(o, "engine_error_class", "$.entry_turn_close");
   }
   {
+    const $v = own(o, "engine_error_source");
+    if ($v !== undefined && $v !== null) out.engine_error_source = reqStr(o, "engine_error_source", "$.entry_turn_close");
+  }
+  {
     const $v = own(o, "first_output");
     if ($v !== undefined && $v !== null) out.first_output = decodeTurnFirstOutput(own(o, "first_output"));
   }

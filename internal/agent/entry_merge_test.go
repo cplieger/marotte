@@ -1258,14 +1258,15 @@ func TestUnionToolResult_FillsAnInteractionOnlyTheReplayHolds(t *testing.T) {
 func TestUnionTurnClose_PlaceholderTakesTheCompletionFacts(t *testing.T) {
 	t.Parallel()
 	proj := turnCloseEntry(marotte.EntryTurnClose{
-		Outcome:          marotte.TurnOutcomeFailed,
-		StopReasonRaw:    "error",
-		RequestIDs:       []string{"req-1"},
-		Recoveries:       []string{"empty"},
-		Steering:         []string{"file:///w/a.md"},
-		EngineErrorClass: "ModelThrottleError",
-		ContextBreakdown: &marotte.ContextBreakdown{TotalChars: 77},
-		FirstOutput:      &marotte.TurnFirstOutput{TotalMs: 4200, SetupMs: 900},
+		Outcome:           marotte.TurnOutcomeFailed,
+		StopReasonRaw:     "error",
+		RequestIDs:        []string{"req-1"},
+		Recoveries:        []string{"empty"},
+		Steering:          []string{"file:///w/a.md"},
+		EngineErrorClass:  "ModelThrottleError",
+		EngineErrorSource: marotte.EngineSourceGateway,
+		ContextBreakdown:  &marotte.ContextBreakdown{TotalChars: 77},
+		FirstOutput:       &marotte.TurnFirstOutput{TotalMs: 4200, SetupMs: 900},
 	})
 	placeholder := turnCloseEntry(marotte.EntryTurnClose{
 		Outcome:       marotte.TurnOutcomeInterrupted,
@@ -1276,7 +1277,7 @@ func TestUnionTurnClose_PlaceholderTakesTheCompletionFacts(t *testing.T) {
 	decodePayload(t, *placeholder, &got)
 	if !slices.Equal(got.RequestIDs, []string{"req-1"}) ||
 		!slices.Equal(got.Recoveries, []string{"empty"}) || !slices.Equal(got.Steering, []string{"file:///w/a.md"}) ||
-		got.EngineErrorClass != "ModelThrottleError" || got.ContextBreakdown == nil || got.ContextBreakdown.TotalChars != 77 ||
+		got.EngineErrorClass != "ModelThrottleError" || got.EngineErrorSource != marotte.EngineSourceGateway || got.ContextBreakdown == nil || got.ContextBreakdown.TotalChars != 77 ||
 		got.FirstOutput == nil || got.FirstOutput.TotalMs != 4200 {
 		t.Errorf("placeholder after union = %+v, want the replay's completion facts", got)
 	}
