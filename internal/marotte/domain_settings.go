@@ -252,6 +252,8 @@ type EffectiveSettings struct {
 	// refusal on Auto, which the withheld KIRO_FEATURE_MODEL_FALLBACK_AUTO_REFUSAL_ENABLED row leaves
 	// to kiro-cli's experiment default.
 	ModelFallback bool `json:"model_fallback_enabled"`
+	// RateLimitRetry lets marotte continue a chat turn that failed on a model throttle by itself, default on.
+	RateLimitRetry bool `json:"rate_limit_retry_enabled"`
 	// HookStatusShown is kiro-cli's hooks.showStatus as its settings file holds it, default on,
 	// which the transcript applies when it draws hook cards. Read-only here: the Experimental
 	// switch writes it through PUT /api/kiro-settings.

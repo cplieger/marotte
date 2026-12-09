@@ -57,13 +57,19 @@ type launchOpts struct {
 type runEntry struct {
 	row    *marotte.QueuedPrompt
 	launch *launchWait
-	opts   launchOpts
-	id     string
-	kind   marotte.RunEntryKind
-	state  marotte.RunEntryState
-	origin marotte.RunEntryOrigin
-	prior  marotte.RunEntryState
-	turnID string
+	// auto is a continue entry's attempt (autoContinue), its DueAt the queue's release.
+	auto *marotte.AutoContinue
+	// autoDue is when a continue's own backoff ends; the queue across chats may release it later.
+	autoDue time.Time
+	// listedAt is when a sender's entry was submitted, from which a waiting continue counts how long it holds it.
+	listedAt time.Time
+	opts     launchOpts
+	id       string
+	kind     marotte.RunEntryKind
+	state    marotte.RunEntryState
+	origin   marotte.RunEntryOrigin
+	prior    marotte.RunEntryState
+	turnID   string
 	// replaces is a retry's empty turn, passed as TurnOpen.Replaces so a stop during its refresh refuses the open.
 	replaces string
 	want     marotte.RunWant
@@ -107,6 +113,8 @@ type runEntry struct {
 	// kept under a stop's hold, so it outlives a close and the stop's undo; a reader's send that lifts a hold, any
 	// other pause or an unpause clears it.
 	failedLaunch bool
+	// autoEnded: the user sent since this live continue was taken, so its throttled close schedules no next attempt.
+	autoEnded bool
 }
 
 func (e *runEntry) live() bool { return e.state.Live() }
@@ -156,14 +164,19 @@ type orderFacts struct {
 	// newOffer mints a steer offer's token, unique in the process, so a fate the steer record reports for an earlier
 	// offer, in this life or another, never matches a later one.
 	newOffer func() uint64
-	// gate is the model gate's answer for an attention entry's take (modelGate.check); nil admits every take.
+	// gate is the model gate's answer for a gated entry's take (modelGate.check); nil admits every take.
 	gate func(e *runEntry) (ok bool, openAt time.Time)
-	// gateStart is the gate's answer at an attention entry's take, recording the start (modelGate.start); nil starts
+	// gateStart is the gate's answer at a gated entry's take, recording the start (modelGate.start); nil starts
 	// every take.
 	gateStart func(e *runEntry) (ok bool, openAt time.Time)
 	// gateUnstart takes back a start whose take was then refused (modelGate.unstart).
 	gateUnstart func(e *runEntry)
-	stamp       uint64
+	// queueContinue puts continue e in the queue across chats, due in this chat at due (modelGate.queueContinue),
+	// and answers its release; nil releases it at due.
+	queueContinue func(e *runEntry, due time.Time) time.Time
+	// now is the model gate's clock: a continue's attempt is due by it.
+	now   time.Time
+	stamp uint64
 	// nextSeq and stopSeq are the lifecycle's open and stop sequences (chatLifecycle.nextSeq, stopSeq).
 	nextSeq uint64
 	stopSeq uint64
@@ -173,7 +186,7 @@ type orderFacts struct {
 
 // runEffects are what the glue owes once lc.mu is released.
 type runEffects struct {
-	// gateAt is when the model gate next opens for an attention entry it held; zero when it held none.
+	// gateAt is when the model gate next opens for a gated entry it held; zero when it held none.
 	gateAt time.Time
 	// launch lists the entries advance took, in take order.
 	launch []*runEntry
@@ -419,7 +432,8 @@ func sameWakeCaller(e, of *runEntry) bool {
 
 // pauseRows pauses every pending row but send-now's, stamped with the stop that paused it, and fixes it to a turn of
 // its own: a paused row is never steered, even once unpaused. A stop pauses every sender's rows; a broken close (by 0)
-// leaves a wake waiting, which goes once nothing of the user's waits ahead (marotte.Deliver). A steer that came back
+// leaves a wake waiting, which goes once nothing of the user's waits ahead (marotte.Deliver), and a continue, which the
+// user's paused rows wait behind (scheduleContinue). A steer that came back
 // from kiro-cli (unread or refused) is left to holdReturns, so a broken close does not hold it behind the rows it
 // paused.
 func (l *runList) pauseRows(by uint64) {
@@ -428,7 +442,7 @@ func (l *runList) pauseRows(by uint64) {
 	}
 	for _, e := range l.entries[l.liveLen():] {
 		if e.state == marotte.RunPending && e.kind == marotte.RunKindRow && !e.next && e.offer == 0 &&
-			(by != 0 || e.origin != marotte.RunFromNotify) {
+			(by != 0 || (e.origin != marotte.RunFromNotify && !e.autoContinue())) {
 			l.pause(e, by)
 		}
 	}
@@ -569,8 +583,8 @@ func overtaken(e *runEntry, f *orderFacts, wireSeq uint64) bool {
 }
 
 // advance is the one taker: it takes the first pending entry when the head rule allows, or offers a row as a steer
-// into the running turn, or nothing. marotte.Deliver picks among rows; every other entry keeps its own take rule. An
-// attention entry's take passes the model gate, which marotte's own turn starts all meet here.
+// into the running turn, or nothing. marotte.Deliver picks among rows; every other entry keeps its own take rule. A
+// gated entry's take passes the model gate, which marotte's own turn starts all meet here.
 func (l *runList) advance(f *orderFacts) {
 	if l.ended {
 		return
@@ -602,9 +616,10 @@ func (l *runList) advance(f *orderFacts) {
 	}
 }
 
-// startPastGate reports whether e's take may start, recording an attention entry's start with the model gate. When
+// startPastGate reports whether e's take may start, recording a gated entry's start with the model gate. When
 // another chat's start landed between pickPastGate's check and this one, e is held too and what waits behind it is
-// picked once more, so a person's row is never held behind a wake; held gathers every entry held.
+// picked once more, so a person's row is never held behind a wake, but nothing goes ahead of a held continue
+// (pickPastGate); held gathers every entry held.
 func (l *runList) startPastGate(
 	e *runEntry, dl marotte.Delivery, f *orderFacts, by *runEntry, held *[]*runEntry,
 ) (*runEntry, marotte.Delivery, bool) {
@@ -615,7 +630,7 @@ func (l *runList) startPastGate(
 		if l.gateStarts(e, f) {
 			return e, dl, true
 		}
-		if retried {
+		if retried || e.autoContinue() {
 			return nil, dl, false
 		}
 		e.gateHeld = true
@@ -626,10 +641,10 @@ func (l *runList) startPastGate(
 	}
 }
 
-// gateStarts reports whether e's take may go, recording an attention entry's start with the model gate; a refusal
+// gateStarts reports whether e's take may go, recording a gated entry's start with the model gate; a refusal
 // arms the taker's re-run for when the gate opens.
 func (l *runList) gateStarts(e *runEntry, f *orderFacts) bool {
-	if !e.attention() || f.gateStart == nil {
+	if !e.gated() || f.gateStart == nil {
 		return true
 	}
 	ok, openAt := f.gateStart(e)
@@ -645,18 +660,19 @@ func (l *runList) reserveStarted(e *runEntry, f *orderFacts) bool {
 	if l.reserveFor(e, f) {
 		return true
 	}
-	if e.attention() && f.gateUnstart != nil {
+	if e.gated() && f.gateUnstart != nil {
 		f.gateUnstart(e)
 	}
 	return false
 }
 
-// pickPastGate is pick with every attention entry the model gate holds left pending at its place, so a person's row
-// behind it is taken instead; held lists them, for the caller to clear once its take is decided.
+// pickPastGate is pick with every gated entry the model gate holds left pending at its place, so a person's row
+// behind it is taken instead; held lists them, for the caller to clear once its take is decided. A held continue
+// holds everything behind it: what ran first would be the turn its words call interrupted.
 func (l *runList) pickPastGate(f *orderFacts) (e *runEntry, dl marotte.Delivery, held []*runEntry) {
 	e, dl = l.pick(f)
-	for e != nil && e.attention() && f.gate != nil {
-		ok, openAt := f.gate(e)
+	for e != nil && e.gated() {
+		ok, openAt := l.gateCheck(e, f)
 		if ok {
 			break
 		}
@@ -664,6 +680,9 @@ func (l *runList) pickPastGate(f *orderFacts) (e *runEntry, dl marotte.Delivery,
 		held = append(held, e)
 		if l.fx.gateAt.IsZero() || openAt.Before(l.fx.gateAt) {
 			l.fx.gateAt = openAt
+		}
+		if e.autoContinue() {
+			return nil, marotte.Delivery{Kind: marotte.DeliverNothing}, held
 		}
 		e, dl = l.pick(f)
 	}
@@ -842,9 +861,9 @@ type submitAnswer struct {
 }
 
 // submit inserts a sent message as a pending row and runs advance at the POST's intent stamp for that entry only. The
-// user's row goes ahead of the paused rows and releases the reader's hold (releaseHold); a caller's row goes last,
-// behind the user's paused rows, and paused while the queue is (queuePaused). The caller answers an id already on the
-// list and never submits it.
+// user's row ends the continue schedule, goes ahead of the paused rows and releases the reader's hold (releaseHold); a
+// caller's row goes last, behind the user's paused rows, and paused while the queue is (queuePaused). The caller
+// answers an id already on the list and never submits it.
 func (l *runList) submit(e *runEntry, f *orderFacts, intentStamp uint64, waits bool) submitAnswer {
 	before := l.fx.changed
 	e.state, e.submitter, e.launch = marotte.RunPending, waits, newLaunchWait()
@@ -852,9 +871,11 @@ func (l *runList) submit(e *runEntry, f *orderFacts, intentStamp uint64, waits b
 		e.opts.composer = false
 	}
 	if e.byUser() {
+		l.endAutoContinue()
 		l.releaseHold(true)
 		l.insertPending(e)
 	} else {
+		e.listedAt = f.now
 		l.join(e)
 		l.insert(len(l.entries), e)
 	}
@@ -996,7 +1017,8 @@ const (
 	idleWait
 )
 
-// takeIdle places a revert or a tangent summary, which run now or not at all.
+// takeIdle places a revert or a tangent summary, which run now or not at all. A revert ends the continue schedule:
+// the continue would pick up the turn the rewind removes.
 func (l *runList) takeIdle(e *runEntry, f *orderFacts, intentStamp uint64) idleAnswer {
 	if _, have := l.find(e.id); have != nil {
 		if have.live() {
@@ -1022,6 +1044,9 @@ func (l *runList) takeIdle(e *runEntry, f *orderFacts, intentStamp uint64) idleA
 	default:
 		l.insert(0, e)
 	}
+	if e.kind == marotte.RunKindRevert {
+		l.endAutoContinue()
+	}
 	e.state = marotte.RunPending
 	l.intent, l.intentStamp = e, intentStamp
 	l.advance(f)
@@ -1043,7 +1068,8 @@ func (l *runList) idleExpired(e *runEntry) bool {
 
 // sendNow moves a row to the front of the pending entries and names the entry the press stops: stop's entry only
 // while it is the lone live turn, starting or running (hasStop false names RunView.Cancel's target under the same
-// rule). A named entry marks the press for the stop the caller then makes (readerStop).
+// rule). A named entry marks the press for the stop the caller then makes (readerStop). The press ends the continue
+// schedule, as the user's send does.
 func (l *runList) sendNow(id, stop string, hasStop bool) (*runEntry, error) {
 	_, e := l.find(id)
 	switch {
@@ -1054,6 +1080,7 @@ func (l *runList) sendNow(id, stop string, hasStop bool) (*runEntry, error) {
 	case e.live(), e.inFlight():
 		return nil, errRowSending
 	}
+	l.endAutoContinue()
 	l.remove(e)
 	e.state, e.pausedBy, e.pausedBefore, e.next = marotte.RunPending, 0, false, true
 	l.insert(l.liveLen(), e)
@@ -1094,23 +1121,27 @@ func (l *runList) leadSteer(id string) bool {
 	return true
 }
 
-// unqueue removes a pending, paused or held row. A steer kiro-cli holds answers errRowInKAS: only a clear of its
-// buffer takes it back.
-func (l *runList) unqueue(id string) error {
+// unqueue removes a pending, paused or held row, and a continue taken but not opened, whose reservation it answers
+// for the caller to give back, as a stop's withdraw does: the continue's row stays drawn until its turn opens. A
+// steer kiro-cli holds answers errRowInKAS: only a clear of its buffer takes it back.
+func (l *runList) unqueue(id string) (command.Reservation, error) {
 	_, e := l.find(id)
 	switch {
 	case e == nil || e.row == nil:
-		return errRowNotQueued
+		return command.Reservation{}, errRowNotQueued
+	case e.autoContinue() && e.state == marotte.RunStarting && e.turnID == "":
+		l.remove(e)
+		return e.res, nil
 	case e.live(), e.state == marotte.RunOffered:
-		return errRowSending
+		return command.Reservation{}, errRowSending
 	case e.state == marotte.RunInKAS:
-		return errRowInKAS
+		return command.Reservation{}, errRowInKAS
 	}
 	l.remove(e)
 	if e.attention() {
 		l.attentionEnded(e.id, attnDiscarded)
 	}
-	return nil
+	return command.Reservation{}, nil
 }
 
 // openFacts name one turn open for turnOpened.
@@ -1269,8 +1300,12 @@ func (l *runList) steerBack(id string) {
 }
 
 // returned puts a steer kiro-cli gave back on the list at its place: paused when the reader's stop stamped it
-// (holdReturns) or holds the queue, or when the reader's send released its stamp (afterSend), else pending.
+// (holdReturns) or holds the queue, or when the reader's send released its stamp (afterSend), else pending. The
+// user's ends the continue schedule as a send does: it goes as the user's own next prompt.
 func (l *runList) returned(e *runEntry) {
+	if e.byUser() {
+		l.endAutoContinue()
+	}
 	e.state = marotte.RunPending
 	if e.pausedBy == 0 && l.held() {
 		e.pausedBy, _ = l.queuePaused()
@@ -1394,7 +1429,7 @@ func (l *runList) turnEnded(unread []string) {
 }
 
 // doorsBehindUsers moves the pending or paused door entries ahead of the last waiting user entry to just behind it,
-// keeping both senders' own orders.
+// keeping both senders' own orders. A continue stays ahead: it continues the turn the user's rows were sent behind.
 func (l *runList) doorsBehindUsers() {
 	n := l.liveLen()
 	last := -1
@@ -1408,8 +1443,7 @@ func (l *runList) doorsBehindUsers() {
 	rest := l.entries[:n:n]
 	for i := n; i < len(l.entries); i++ {
 		e := l.entries[i]
-		if i < last && !e.byUser() && e.kind == marotte.RunKindRow &&
-			(e.state == marotte.RunPending || e.state == marotte.RunPaused) {
+		if i < last && e.waitingDoor() {
 			doors = append(doors, e)
 			continue
 		}
@@ -1422,6 +1456,12 @@ func (l *runList) doorsBehindUsers() {
 		l.entries = rest
 		l.touch()
 	}
+}
+
+// waitingDoor reports a pending or paused door entry: a row with a caller, a continue excepted.
+func (e *runEntry) waitingDoor() bool {
+	return !e.byUser() && !e.autoContinue() && e.kind == marotte.RunKindRow &&
+		(e.state == marotte.RunPending || e.state == marotte.RunPaused)
 }
 
 // listClose are one turn close's facts for turnClosed.
@@ -1437,6 +1477,8 @@ type listClose struct {
 	handoff bool
 	// throttled: the turn failed on a model throttle, which holds the model gate's starts.
 	throttled bool
+	// autoContinue: the throttled turn is one marotte continues by itself (listCloseOf).
+	autoContinue bool
 	// emptyRetry: the closed turn ended clean on the wire with nothing emitted.
 	emptyRetry bool
 }
@@ -1471,6 +1513,9 @@ func (l *runList) turnClosed(c listClose, f *orderFacts) {
 		l.pauseRule(c.clean || retry, l.stopped)
 	}
 	l.afterHeadClose(e, c, retry)
+	if !stopped && !c.handoff {
+		l.scheduleContinue(e, c, f)
+	}
 }
 
 // retryOwed reports an empty turn of a retry-marked prompt that no later turn or stop overtook: its re-send goes after
@@ -1596,7 +1641,7 @@ func (l *runList) launched(id string, token uint64, turnID string, refusal launc
 		return false
 	}
 	switch {
-	case e.origin == marotte.RunFromSummary, e.kind == marotte.RunKindRetry:
+	case e.origin == marotte.RunFromSummary, e.kind == marotte.RunKindRetry, e.autoContinue():
 		l.remove(e)
 	case e.attention() && refusal == launchFailed:
 		l.endAttention(e)
@@ -1674,13 +1719,14 @@ func (l *runList) stopHead(target string, token uint64) stopPlan {
 	return stopPlan{entry: e, arm: stopRunning}
 }
 
-// readerStop is every stop the reader makes (Cancel, the composer's stop, a send-now press's stop): stopHead, then,
-// when the stop paused the queue, holdReturns. A press (sendNow or leadSteer marked its lead) is the reader's send, so
-// what it paused waits only for the lead's clean close (releaseHold).
+// readerStop is every stop the reader makes (Cancel, the composer's stop, a send-now press's stop): stopHead, the
+// continue schedule's end, then, when the stop paused the queue, holdReturns. A press (sendNow or leadSteer marked its
+// lead) is the reader's send, so what it paused waits only for the lead's clean close (releaseHold).
 func (l *runList) readerStop(target string, token uint64) stopPlan {
 	press := l.pressed
 	l.pressed = false
 	plan := l.stopHead(target, token)
+	l.endAutoContinue()
 	if l.pausing == token {
 		l.holdReturns(token, press)
 	}
@@ -1792,7 +1838,7 @@ func (e *runEntry) project() marotte.RunEntry {
 	return marotte.RunEntry{
 		Row: e.row, ID: e.id, Kind: e.kind, State: e.state, Origin: e.origin, Turn: e.turnID, Next: e.next,
 		Steerable: e.steerable, Yields: e.yields, Admits: e.admits, Want: e.want, Unread: e.unread,
-		StopPaused: e.stopPaused(), FailedLaunch: e.failedLaunch,
+		StopPaused: e.stopPaused(), FailedLaunch: e.failedLaunch, AutoContinue: e.auto,
 	}
 }
 

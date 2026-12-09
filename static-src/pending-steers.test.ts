@@ -1082,6 +1082,71 @@ describe("the steer stack", () => {
     );
   });
 
+  /** marotte's continue of a turn that failed on the rate limit, as the server lists it on an idle chat:
+   *  attempt `attempt` of 6, due `inMs` from now. */
+  function retry(attempt: number, inMs: number): RunEntryView {
+    return rowEntry(
+      "m-c",
+      { after: "next" },
+      {
+        origin: "throttle",
+        want: "prompt",
+        row: {
+          id: "m-c",
+          text: "Continue - your previous turn was interrupted before it finished. Pick up where you left off.",
+          caller: { kind: "marotte", label: "marotte" },
+        },
+        auto_continue: { attempt, attempts: 6, due_at: Date.now() + inMs },
+      },
+    );
+  }
+
+  // The continue is a pending row: it says it retries after the rate limit, which attempt it is and when it
+  // goes, and its one control cancels the retry.
+  it("draws marotte's retry after the rate limit with its attempt, countdown and Cancel", async () => {
+    withRun([retry(2, 45_000)], { send: "prompt" }, false);
+    const row = firstRow();
+
+    expect(textOf(row)).toBe("Retrying after the rate limit, attempt 2 of 6, in 45s");
+    expect(labelOf(row)).toBe("Sent by marotte \u00b7 retrying");
+    expect(row.getAttribute("aria-label")).toBe(
+      "Sent by marotte \u00b7 retrying: Retrying after the rate limit, attempt 2 of 6, in 45s",
+    );
+    expect(actions(row)).toEqual(["Cancel the retry"]);
+
+    mocks.announceMock.mockClear();
+    clickAction(row, "Cancel the retry");
+    expect(mocks.announceMock).toHaveBeenCalledExactlyOnceWith("Cancelling the retry");
+    await vi.waitFor(() => {
+      expect(unqueueDispatch).toHaveBeenCalledExactlyOnceWith({
+        chatID: "chat-1",
+        messageID: "m-c",
+      });
+    });
+  });
+
+  it("counts the retry down every second, in minutes past 90 s, and says shortly once it is due", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      withRun([retry(6, 300_000)], { send: "prompt" }, false);
+      const row = firstRow();
+      expect(textOf(row)).toBe("Retrying after the rate limit, attempt 6 of 6, in 5 min");
+
+      vi.advanceTimersByTime(211_000);
+      expect(textOf(row)).toBe("Retrying after the rate limit, attempt 6 of 6, in 89s");
+      vi.advanceTimersByTime(1_000);
+      expect(textOf(row)).toBe("Retrying after the rate limit, attempt 6 of 6, in 88s");
+      expect(row.getAttribute("aria-label")).toBe(
+        "Sent by marotte \u00b7 retrying: Retrying after the rate limit, attempt 6 of 6, in 88s",
+      );
+
+      vi.advanceTimersByTime(88_000);
+      expect(textOf(row)).toBe("Retrying after the rate limit, attempt 6 of 6, shortly");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // THE PAUSED QUEUE (user ruling 2026-11-13). Stop pauses the whole queue: every sender's rows stay, each with its
   // sender, and nothing goes until the reader sends something or presses Resume on the queue.
   function stoppedQueue(): RunEntryView[] {

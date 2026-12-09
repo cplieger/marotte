@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -60,6 +61,7 @@ func (lc *chatLifecycle) advanceLocked() {
 // Caller holds mu.
 func (lc *chatLifecycle) flushRunLocked() {
 	fx := lc.run.takeEffects()
+	lc.dropGateContinueLocked()
 	if lc.ended || lc.reg == nil || lc.reg.runHost == nil {
 		return
 	}
@@ -91,6 +93,44 @@ func (lc *chatLifecycle) flushRunLocked() {
 	if !fx.gateAt.IsZero() {
 		lc.armGateLocked(fx.gateAt)
 	}
+}
+
+// dropGateContinueLocked takes the continue the life put in the model gate's queue out of it once it no longer waits
+// on the list, or the life ended. Caller holds mu.
+func (lc *chatLifecycle) dropGateContinueLocked() {
+	id := lc.gateContinue
+	if id == "" {
+		return
+	}
+	if _, e := lc.run.find(id); !lc.ended && e != nil && e.state == marotte.RunPending {
+		return
+	}
+	lc.gateContinue = ""
+	lc.reg.gate.dropContinue(id)
+}
+
+// queueContinueLocked puts continue e, due in this chat at due, in the model gate's queue and answers its release.
+// The queue wakes the chat's taker on another goroutine: it runs under another chat's lc.mu. Caller holds mu.
+func (lc *chatLifecycle) queueContinueLocked(e *runEntry, due time.Time) time.Time {
+	r := lc.reg
+	if r.gate == nil {
+		return time.Time{}
+	}
+	if lc.gateContinue != "" && lc.gateContinue != e.id {
+		r.gate.dropContinue(lc.gateContinue)
+	}
+	lc.gateContinue = e.id
+	r.gate.queueContinue(e.id, due, func() {
+		if r.runHost == nil {
+			return
+		}
+		r.runHost.spawnRun(func() {
+			lc.mu.Lock()
+			defer lc.mu.Unlock()
+			lc.wakeLocked()
+		})
+	})
+	return r.gate.release(e.id)
 }
 
 // armGateLocked runs the taker again once the model gate opens at at, unless a run is already due no later. Caller
@@ -147,6 +187,10 @@ func (lc *chatLifecycle) writeRunLocked() bool {
 func (lc *chatLifecycle) orderFactsLocked() orderFacts {
 	r := lc.reg
 	may := lc.kas.may()
+	now := time.Now()
+	if r.gate != nil {
+		now = r.gate.clock()
+	}
 	return orderFacts{
 		reserve: func(e *runEntry, stamp uint64) (command.Reservation, takeAnswer) {
 			a := r.reserveLocked(lc, sourceOfEntry(e), stamp, messageIDOfEntry(e))
@@ -181,10 +225,12 @@ func (lc *chatLifecycle) orderFactsLocked() orderFacts {
 				r.gate.unstart(e.id)
 			}
 		},
-		stamp:   lc.stamp,
-		nextSeq: lc.nextSeq,
-		stopSeq: lc.stopSeq,
-		admit:   may.admit,
+		queueContinue: lc.queueContinueLocked,
+		now:           now,
+		stamp:         lc.stamp,
+		nextSeq:       lc.nextSeq,
+		stopSeq:       lc.stopSeq,
+		admit:         may.admit,
 	}
 }
 
@@ -241,6 +287,7 @@ func (r *turnRegistry) loadRunLocked(lc *chatLifecycle) {
 // starts from is recorded for writeFinalRun. Caller holds mu.
 func (lc *chatLifecycle) endRunLocked() {
 	final, steers, lost := lc.run.endLife()
+	lc.dropGateContinueLocked()
 	lc.runSteers = steers
 	lc.attentionLost = append(lc.attentionLost, lost...)
 	// Per entry, so an empty list matches whether it is stored as nil or as an empty slice.
@@ -929,16 +976,24 @@ func (bc *bridgeCoordinator) leadSteer(chatID marotte.ChatID, id string) bool {
 	return marked
 }
 
-// Unqueue removes a waiting row; an unknown id is success.
+// Unqueue removes a waiting row, giving back the reservation of a continue it withdrew (runList.unqueue); an unknown
+// id is success.
 func (bc *bridgeCoordinator) Unqueue(ctx context.Context, chatID marotte.ChatID, id string) error {
 	lc, err := bc.runLife(ctx, chatID, bc.LifeStamp(), bc.lifecycle.admissionWait)
 	if err != nil {
 		return err
 	}
 	lc.mu.Lock()
-	defer lc.mu.Unlock()
-	err = lc.run.unqueue(id)
+	res, err := lc.run.unqueue(id)
+	var post func()
+	if res.Token != 0 {
+		post = bc.turns.releaseReservationLocked(lc, res)
+	}
 	lc.wakeLocked()
+	lc.mu.Unlock()
+	if post != nil {
+		post()
+	}
 	switch {
 	case errors.Is(err, errRowSending):
 		return command.ErrRowSending
@@ -1094,6 +1149,35 @@ func (lc *chatLifecycle) endTail(turnID string, seq uint64, standDown bool) bool
 	}
 	lc.wakeLocked()
 	return true
+}
+
+// endEveryAutoContinue ends every chat's continue schedule: the Settings switch was turned off.
+func (r *turnRegistry) endEveryAutoContinue() {
+	r.mu.Lock()
+	ids := slices.Collect(maps.Keys(r.chats))
+	r.mu.Unlock()
+	for _, id := range ids {
+		r.endAutoContinue(id, true)
+	}
+}
+
+// endAutoContinue ends the chat's continue schedule (runList.endAutoContinue). wake runs the chat's taker for what
+// waited behind the continue; a dead bridge's caller only flushes, since its engine is gone.
+func (r *turnRegistry) endAutoContinue(chatID marotte.ChatID, wake bool) {
+	lc, ok := r.lookup(chatID)
+	if !ok {
+		return
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if lc.ended || !lc.run.endAutoContinue() {
+		return
+	}
+	if wake {
+		lc.wakeLocked()
+		return
+	}
+	lc.flushRunLocked()
 }
 
 // closeRunEntryLocked places a turn's close on the list (runList.turnClosed), with the close's facts finalizeTurn

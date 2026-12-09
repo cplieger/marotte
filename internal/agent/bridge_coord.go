@@ -2163,7 +2163,7 @@ func (bc *bridgeCoordinator) AppendLate(ctx context.Context, chatID marotte.Chat
 
 // closeTurnOnBridgeDeath closes everything the session hosted: the chat's own and pending
 // turns, every hosted run's open step turns (run lock taken after the chat's, never
-// nested), then the unread steers. The second claim on a closed turn loses.
+// nested), then the unread steers and the continue schedule. The second claim on a closed turn loses.
 func (bc *bridgeCoordinator) closeTurnOnBridgeDeath(ctx context.Context, chatID marotte.ChatID, outcome marotte.TurnOutcome) {
 	// Detached once for all three steps.
 	ctx = durable.Context(ctx)
@@ -2176,6 +2176,7 @@ func (bc *bridgeCoordinator) closeTurnOnBridgeDeath(ctx context.Context, chatID 
 	}
 	bc.closeHostedRuns(ctx, chatID, stop)
 	bc.dropUnreadSteers(ctx, chatID)
+	bc.turns.endAutoContinue(chatID, false)
 }
 
 func (bc *bridgeCoordinator) closeHostedRuns(ctx context.Context, chatID marotte.ChatID, stop marotte.StopReason) {
