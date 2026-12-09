@@ -14,18 +14,19 @@ export function noticeFor(
 ): NotificationPayload {
   // A fresh id per call: a page shows one notice id once, and each call is a new notice.
   const id = `notice-${String(++minted)}`;
+  const raised_at = Date.now();
   switch (target.kind) {
     case "chat":
-      return { id, chat_id: target.chatID, kind, title, body };
+      return { id, chat_id: target.chatID, kind, title, body, raised_at };
     case "run":
-      return { id, subject: `run:${target.workflowID}`, kind, title, body };
+      return { id, subject: `run:${target.workflowID}`, kind, title, body, raised_at };
     case "run_ask":
-      return { id, subject: `runask:${target.position}`, kind, title, body };
+      return { id, subject: `runask:${target.position}`, kind, title, body, raised_at };
     case "pr":
-      return { id, subject: `pr:${target.identity}`, kind, title, body };
+      return { id, subject: `pr:${target.identity}`, kind, title, body, raised_at };
     case "rule":
-      return { id, subject: `rule:${target.ruleID}`, kind, title, body };
+      return { id, subject: `rule:${target.ruleID}`, kind, title, body, raised_at };
     case "workspace":
-      return { id, kind, title, body };
+      return { id, kind, title, body, raised_at };
   }
 }

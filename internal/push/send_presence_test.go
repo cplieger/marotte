@@ -57,11 +57,14 @@ func TestRaise_SkipsAPresentProfileAndPushesTheGoneOne(t *testing.T) {
 	if n := s.Suppressed(marotte.PushKindPermission); n != 1 {
 		t.Errorf("Suppressed(permission) = %d, want 1", n)
 	}
-	if n := capLog.CountExact("push: delivered"); n != 1 {
-		t.Errorf("Info %q lines = %d, want exactly one", "push: delivered", n)
+	if n := capLog.CountExact("push: accepted"); n != 1 {
+		t.Errorf("Info %q lines = %d, want exactly one", "push: accepted", n)
 	}
-	if tag, _ := capLog.AttrValue("push: delivered", "tag"); tag != tagOf(goneEP) {
-		t.Errorf("delivered line tag = %q, want %q", tag, tagOf(goneEP))
+	if n := capLog.CountExact("push: delivered"); n != 0 {
+		t.Errorf("Info %q lines = %d, want none: a 2xx means the push service accepted it", "push: delivered", n)
+	}
+	if tag, _ := capLog.AttrValue("push: accepted", "tag"); tag != tagOf(goneEP) {
+		t.Errorf("accepted line tag = %q, want %q", tag, tagOf(goneEP))
 	}
 	if tag, _ := capLog.AttrValue("push: suppressed, profile present", "tag"); tag != tagOf(presentEP) {
 		t.Errorf("suppressed line tag = %q, want %q", tag, tagOf(presentEP))

@@ -84,7 +84,7 @@ export const registerPush = defineAction<void, ServiceWorkerRegistration>({
       } catch {
         /* best-effort */
       }
-      void apiPost(API_PUSH_UNSUBSCRIBE, {});
+      void apiPost(API_PUSH_UNSUBSCRIBE, { endpoint: sub.endpoint });
       throw new ActionError("cancelled", { code: "cancelled" });
     }
     if (posted === null) {

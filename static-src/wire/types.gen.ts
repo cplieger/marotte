@@ -3192,6 +3192,16 @@ export interface NotificationPayload {
   id: string;
   /** ShowIn lists the pages offered the notice, at most one per browser profile; never set on a push. */
   show_in?: string[];
+  /**
+   * RaisedAt is when the server raised the notice, in Unix milliseconds, on both channels and unchanged however
+   * long the notice was held.
+   */
+  raised_at: number;
+  /**
+   * PushedAt is when the server sent the push, in Unix milliseconds; only a push sets it. The worker measures a
+   * late arrival from it, since a notice the ledger held is pushed long after its raise.
+   */
+  pushed_at?: number;
 }
 
 /**

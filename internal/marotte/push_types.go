@@ -96,6 +96,12 @@ type NotificationPayload struct {
 	Ask string `json:"-"`
 	// ShowIn lists the pages offered the notice, at most one per browser profile; never set on a push.
 	ShowIn []string `json:"show_in,omitempty"`
+	// RaisedAt is when the server raised the notice, in Unix milliseconds, on both channels and unchanged however
+	// long the notice was held.
+	RaisedAt int64 `json:"raised_at"`
+	// PushedAt is when the server sent the push, in Unix milliseconds; only a push sets it. The worker measures a
+	// late arrival from it, since a notice the ledger held is pushed long after its raise.
+	PushedAt int64 `json:"pushed_at,omitempty"`
 }
 
 // Tab is the open tab s names, the one a page showing it is looking at: a chat's, a run's, or the run
@@ -116,6 +122,33 @@ func (s PushSubject) Tab() (kind TabKind, ref string, ok bool) {
 	default:
 		return "", "", false
 	}
+}
+
+// subjectTagPrefix starts every subject's OS notification tag but the workspace's, which is subjectTagGlobal.
+const (
+	subjectTagPrefix = "marotte:"
+	subjectTagGlobal = "marotte"
+)
+
+// Tag is the OS coalescing tag the service worker gives a notification about s, one tray slot per subject. The
+// client's twin is pushTargetTag(parsePushTarget(...)) in push-subject.ts; internal/push/testdata/subject_golden.json
+// holds both to the same answer.
+func (s PushSubject) Tag() string {
+	for _, prefix := range []string{PRSubjectPrefix, RunSubjectPrefix, ruleSubjectPrefix} {
+		if strings.HasPrefix(s.Key, prefix) {
+			if s.Key == prefix {
+				return subjectTagGlobal
+			}
+			return subjectTagPrefix + s.Key
+		}
+	}
+	if strings.HasPrefix(s.Key, runAskSubjectPrefix) {
+		return subjectTagPrefix + s.Key
+	}
+	if s.ChatID == "" || s.ChatID == RunSubjectPrefix {
+		return subjectTagGlobal
+	}
+	return subjectTagPrefix + string(s.ChatID)
 }
 
 // TabRef names a chat or run tab in a page's view report.

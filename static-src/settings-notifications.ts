@@ -4,6 +4,7 @@
 import {
   refusalHint,
   requestPermission,
+  subscribeOnGrant,
   setNotificationsEnabled,
   areNotificationsEnabled,
   unregisterPush,
@@ -15,6 +16,7 @@ import {
 import { KEYED_PUSH_KINDS } from "./push-kinds.js";
 import { newestSettings, patchSettings, settingsAsShown } from "./persist.js";
 import type { EffectiveSettings, PatchAnswer, SettingsSwitch } from "./persist.js";
+import type { PermissionAsk } from "./notify.js";
 import { createDisclosure } from "./legacy-ui/disclosure.js";
 import { $, byId, maybeEl } from "./dom.js";
 import { isIOS, isStandalone } from "./platform.js";
@@ -136,7 +138,8 @@ export function initNotificationToggles(): void {
     const isNewest = (): boolean => click === clicks;
     notifyHint.classList.add("hidden");
     if (notifyToggle.checked) {
-      void enableNotifications(rows, notifyToggle, notifyHint, updateSub, isNewest);
+      const ask = requestPermission();
+      void enableNotifications(rows, notifyToggle, notifyHint, updateSub, isNewest, ask);
       return;
     }
     void patchSettings({ notifications_enabled: false }, masterSwitch(notifyToggle)).then(
@@ -198,13 +201,15 @@ function syncRowInputs(rows: readonly KindRow[], shown: EffectiveSettings | null
   }
 }
 
-/** Switch ON writes the switch alone: the kinds are their own choice, and a keyed kind's push needs both. */
+/** Switch ON writes the switch alone: the kinds are their own choice, and a keyed kind's push needs both.
+ *  The click raised ask; this device subscribes only once the server holds the switch on. */
 async function enableNotifications(
   rows: readonly KindRow[],
   notifyToggle: HTMLInputElement,
   notifyHint: HTMLElement,
   updateSub: () => void,
   isNewest: () => boolean,
+  ask: PermissionAsk,
 ): Promise<void> {
   updateSub(); // show the sub-options optimistically
   const r = await patchSettings({ notifications_enabled: true }, masterSwitch(notifyToggle));
@@ -219,14 +224,14 @@ async function enableNotifications(
       if (!newest?.notifications_enabled) {
         return;
       }
+      setNotificationsEnabled(true);
       break;
     case "unchanged":
       // The switch is stored on, and this click retries a failed registration.
       setNotificationsEnabled(true);
       break;
     case "failed":
-      // persist repaints the switch; tear down any push subscription requestPermission
-      // may have started.
+      // persist repaints the switch; drop any registration an earlier click of this page started.
       setNotificationsEnabled(false);
       unregisterPush();
       return;
@@ -240,13 +245,14 @@ async function enableNotifications(
       }
       break;
   }
-  // Only prompt for browser permission after the server confirms the enable.
-  const hint = requestPermission();
+  // Read again: the reader may have answered the prompt while the write was out.
+  const hint = ask.hint ?? refusalHint();
   if (hint !== null) {
     notifyHint.textContent = hint;
     notifyHint.classList.remove("hidden");
     return;
   }
+  subscribeOnGrant(ask);
   if ("Notification" in window && Notification.permission !== "granted") {
     notifyHint.textContent =
       "Browser permission is pending. You may need to allow notifications when prompted.";

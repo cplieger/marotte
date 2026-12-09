@@ -2409,8 +2409,10 @@ const arbModel = fc.letrec<{
       body: fc.string(),
       id: fc.string(),
       show_in: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
+      raised_at: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      pushed_at: fc.double({ noNaN: true, noDefaultInfinity: true }),
     },
-    { requiredKeys: ["kind", "title", "body", "id"] },
+    { requiredKeys: ["kind", "title", "body", "id", "raised_at"] },
   ),
   OpenEntry: fc.record(
     {

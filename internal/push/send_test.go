@@ -316,10 +316,11 @@ type perKindHeaderRecorder struct {
 	got []deliveryHeaders
 }
 
-// deliveryHeaders holds the two RFC 8030 headers a notification's KIND decides.
+// deliveryHeaders holds the RFC 8030 headers a notification's kind and subject decide.
 type deliveryHeaders struct {
 	urgency string
 	ttl     string
+	topic   string
 }
 
 func (u *perKindHeaderRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -327,6 +328,7 @@ func (u *perKindHeaderRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request
 	u.got = append(u.got, deliveryHeaders{
 		urgency: r.Header.Get("Urgency"),
 		ttl:     r.Header.Get("TTL"),
+		topic:   r.Header.Get("Topic"),
 	})
 	u.mu.Unlock()
 	w.WriteHeader(http.StatusCreated)
@@ -376,8 +378,8 @@ func TestSend_SetsUrgencyPerKind(t *testing.T) {
 	}
 }
 
-// TestSend_SetsTTLPerKind pins the RFC 8030 section 5.2 TTL per kind. Wanted values are
-// literal seconds: reusing ttlFor would assert the table against itself.
+// TestSend_SetsTTLPerKind pins the RFC 8030 section 5.2 TTL of every kind. Wanted values are
+// literal seconds: reusing ttlSeconds(ttlDuration) would assert the table against itself.
 func TestSend_SetsTTLPerKind(t *testing.T) {
 	cases := []struct {
 		kind marotte.PushKind
@@ -385,16 +387,57 @@ func TestSend_SetsTTLPerKind(t *testing.T) {
 	}{
 		{marotte.PushKindPermission, "600"},
 		{marotte.PushKindAgentFinished, "3600"},
-		{marotte.PushKindPRStatus, "86400"},
-		// A run outcome takes ttlFor's DEFAULT arm, so the default's coverage is asserted here.
-		{marotte.PushKindRunOutcome, "86400"},
+		{marotte.PushKindPRStatus, "3600"},
+		{marotte.PushKindRunOutcome, "3600"},
+		{marotte.PushKindSignIn, "3600"},
+		{marotte.PushKindBotRule, "3600"},
 	}
+	covered := make(map[marotte.PushKind]bool, len(cases))
 	for _, tc := range cases {
+		covered[tc.kind] = true
 		t.Run(string(tc.kind), func(t *testing.T) {
 			if got := sendOneAndRecordHeaders(t, tc.kind).ttl; got != tc.want {
 				t.Errorf("TTL for %s = %q seconds, want %q", tc.kind, got, tc.want)
 			}
 		})
+	}
+	for _, kr := range kindRegistry {
+		if !covered[kr.Kind] {
+			t.Errorf("kind %s has no TTL case", kr.Kind)
+		}
+	}
+}
+
+// TestSend_SetsTopicPerSubject pins the RFC 8030 section 5.4 Topic: the subject's tag hashed, so two
+// kinds about one chat share a slot at the push service and two chats do not.
+func TestSend_SetsTopicPerSubject(t *testing.T) {
+	topicOfSend := func(n *marotte.NotificationPayload) string {
+		t.Helper()
+		rec := &perKindHeaderRecorder{}
+		s := newServiceOnTestServer(t, rec)
+		s.Subscribe(pushSubscriptionWithValidKeys(t, "https://fcm.googleapis.com/fcm/send/topic"))
+		send(t, s, n)
+		got := rec.snapshot()
+		if len(got) != 1 {
+			t.Fatalf("deliveries = %d, want 1", len(got))
+		}
+		return got[0].topic
+	}
+	const chatTopic = "WkSwqTg8kpiKhrXeduTGbTxqTuN_d8iD" // subject_golden.json's c-abc123
+	finishedTopic := topicOfSend(&marotte.NotificationPayload{
+		PushSubject: marotte.ChatSubject("c-abc123"), Kind: marotte.PushKindAgentFinished, Title: "t", Body: "b",
+	})
+	askTopic := topicOfSend(&marotte.NotificationPayload{
+		PushSubject: marotte.ChatSubject("c-abc123"), Kind: marotte.PushKindPermission, Title: "t", Body: "b", Ask: "a1",
+	})
+	otherTopic := topicOfSend(&marotte.NotificationPayload{
+		PushSubject: marotte.ChatSubject("c-other"), Kind: marotte.PushKindAgentFinished, Title: "t", Body: "b",
+	})
+	if finishedTopic != chatTopic || askTopic != chatTopic {
+		t.Errorf("Topic for chat c-abc123 = %q (finished), %q (ask), want %q", finishedTopic, askTopic, chatTopic)
+	}
+	if otherTopic == chatTopic || otherTopic == "" {
+		t.Errorf("Topic for another chat = %q, want a distinct non-empty topic", otherTopic)
 	}
 }
 
@@ -472,8 +515,11 @@ func TestSend_OversizeTruncationWarn(t *testing.T) {
 		s := New(t.Context(), t.TempDir(), testSubject)
 		defer s.Close()
 		capLog := capture.Default(t)
-		// Raise mints an id of this length, so the sizing counts it.
-		n := marotte.NotificationPayload{Kind: marotte.PushKindAgentFinished, Body: strings.Repeat("b", 2000), ID: strings.Repeat("i", 22)}
+		// Raise mints an id and raise and send times of these lengths, so the sizing counts them.
+		n := marotte.NotificationPayload{
+			Kind: marotte.PushKindAgentFinished, Body: strings.Repeat("b", 2000), ID: strings.Repeat("i", 22),
+			RaisedAt: time.Now().UnixMilli(), PushedAt: time.Now().UnixMilli(),
+		}
 		n.Title = strings.Repeat("a", pushBodyCap-marshaledLen(&n))
 		if got := marshaledLen(&n); got != pushBodyCap {
 			t.Fatalf("Setup: envelope = %d bytes, want exactly %d", got, pushBodyCap)
@@ -496,7 +542,7 @@ func TestPush_PayloadSizeBoundary(t *testing.T) {
 	sub.Keys.Auth = "AAAA"
 
 	t.Run("exactly_cap_passes_size_guard", func(t *testing.T) {
-		_, _, err := s.push(t.Context(), sub, make([]byte, pushBodyCap), marotte.PushKindAgentFinished)
+		_, _, err := s.push(t.Context(), sub, make([]byte, pushBodyCap), pushMeta{kind: marotte.PushKindAgentFinished}, ttlAgentFinished)
 		if err == nil {
 			t.Fatalf("push(payload=%d) err = nil, want a downstream error", pushBodyCap)
 		}
@@ -510,7 +556,7 @@ func TestPush_PayloadSizeBoundary(t *testing.T) {
 	})
 
 	t.Run("over_cap_rejected", func(t *testing.T) {
-		_, _, err := s.push(t.Context(), sub, make([]byte, pushBodyCap+1), marotte.PushKindAgentFinished)
+		_, _, err := s.push(t.Context(), sub, make([]byte, pushBodyCap+1), pushMeta{kind: marotte.PushKindAgentFinished}, ttlAgentFinished)
 		if err == nil || !strings.Contains(err.Error(), "payload too large") {
 			t.Errorf("push(payload=%d) err = %v, want payload-too-large", pushBodyCap+1, err)
 		}
@@ -537,7 +583,7 @@ func pushExpectNoPanic(t *testing.T, s *Service, sub marotte.PushSubscription, p
 				label, len(payload), r)
 		}
 	}()
-	_, _, err := s.push(t.Context(), sub, payload, marotte.PushKindAgentFinished)
+	_, _, err := s.push(t.Context(), sub, payload, pushMeta{kind: marotte.PushKindAgentFinished}, ttlAgentFinished)
 	if err == nil {
 		t.Errorf("push(%s) err = nil, want forced transport error", label)
 		return
@@ -637,8 +683,8 @@ func TestSend_RetriesThenSucceeds(t *testing.T) {
 		if got := attempts.Load(); got != 2 {
 			t.Errorf("attempts = %d, want 2 (one 429 then one success)", got)
 		}
-		if got, _ := capLog.AttrValue("push: delivered", "attempts"); got != "2" {
-			t.Errorf("the delivered line reports attempts=%q, want \"2\" (one 429 then one success)", got)
+		if got, _ := capLog.AttrValue("push: accepted", "attempts"); got != "2" {
+			t.Errorf("the accepted line reports attempts=%q, want \"2\" (one 429 then one success)", got)
 		}
 	})
 
@@ -689,8 +735,7 @@ func TestSend_RetriesThenSucceeds(t *testing.T) {
 			t.Error("dropped a notification without naming the budget as the reason")
 		}
 	})
-	t.Run("a_first_attempt_delivery_is_not_reported_as_a_retry", func(t *testing.T) {
-		// The retried line must not fire for an ordinary success, or a needed retry is invisible.
+	t.Run("a_first_attempt_delivery_reports_one_attempt", func(t *testing.T) {
 		var attempts atomic.Int32
 		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			attempts.Add(1)
@@ -708,8 +753,8 @@ func TestSend_RetriesThenSucceeds(t *testing.T) {
 		if got := attempts.Load(); got != 1 {
 			t.Fatalf("attempts = %d, want 1: this case has to deliver first try", got)
 		}
-		if n := capLog.CountExact("push: delivered after retry"); n != 0 {
-			t.Errorf("a first-attempt delivery reported %d retry line(s), want 0", n)
+		if got, _ := capLog.AttrValue("push: accepted", "attempts"); got != "1" {
+			t.Errorf("a first-attempt delivery reports attempts=%q, want \"1\"", got)
 		}
 	})
 }
@@ -757,7 +802,7 @@ func TestPush_MergesCancelledServiceCtx(t *testing.T) {
 	callerCtx, callerCancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer callerCancel()
 
-	_, _, err := s.push(callerCtx, sub, []byte(`{"title":"t","body":"b"}`), marotte.PushKindAgentFinished)
+	_, _, err := s.push(callerCtx, sub, []byte(`{"title":"t","body":"b"}`), pushMeta{kind: marotte.PushKindAgentFinished}, ttlAgentFinished)
 	if err == nil {
 		t.Fatalf("push with cancelled service ctx returned nil error")
 	}
