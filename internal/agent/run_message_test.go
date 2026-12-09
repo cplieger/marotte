@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/marotte/internal/command"
@@ -462,6 +463,68 @@ func TestSteerStep_AHookBlockedSteerIsRefusedHookBlocked(t *testing.T) {
 	if len(got) != 1 || got[0].Reason != marotte.SteerReasonHookBlocked || got[0].Text != "drop the tables" {
 		t.Errorf("run log steers = %+v, want one hook_blocked note carrying the words", got)
 	}
+}
+
+// A step turn end waiting on the gate while a hook blocks the steer runs only once the block is recorded, so the
+// note keeps the hook's reason.
+func TestSteerStep_ATurnEndDuringABlockedSteerKeepsTheHookBlockedNote(t *testing.T) {
+	t.Parallel()
+	h, br := messageHub(t, marotte.RunStatusRunning, marotte.RunNodeStatusRunning)
+	br.setCallRPCErr(marotte.MethodSessionSteer, &marotte.RPCError{
+		Code:    -32000,
+		Message: "A UserPromptSubmit hook blocked this prompt. See the hook output for details.",
+		Data:    json.RawMessage(`{"errorType":"UserPromptBlockedError","retryErrorType":"CLIENT_ERROR"}`),
+	})
+	lease, err := h.runs.life.admit("wf_1")
+	if err != nil {
+		t.Fatalf("Setup: lease: %v", err)
+	}
+	defer lease.end()
+	a, err := h.runs.admitRunWork(refuseClosed, "wf_1", "")
+	if err != nil {
+		t.Fatalf("Setup: admission: %v", err)
+	}
+	defer a.settle("wf_1")
+	unlock, err := h.runs.steers.queue.LockSteerOps(t.Context(), stepKey)
+	if err != nil {
+		t.Fatalf("Setup: steer lock: %v", err)
+	}
+	defer unlock()
+	tgt := h.runs.steers.steerTarget(lease, a, "sess_step")
+	ended := make(chan struct{})
+	tgt.Queue = endsBeforeSent{SteerQueue: tgt.Queue, end: func() {
+		go func() {
+			h.runs.steers.end(t.Context(), "wf_1", reviewPath, false)
+			close(ended)
+		}()
+		select {
+		case <-ended:
+		case <-time.After(100 * time.Millisecond):
+		}
+	}}
+
+	_, outcome, _ := command.SteerInto(t.Context(), tgt, command.SteerHolder{Held: true, Live: true},
+		marotte.SteerIDFor("m-hb"), "drop the tables", nil)
+	<-ended
+
+	if outcome != command.SteerBlocked {
+		t.Errorf("outcome = %v, want SteerBlocked", outcome)
+	}
+	got := stepSteersIn(t, h)
+	if len(got) != 1 || got[0].Reason != marotte.SteerReasonHookBlocked || got[0].Text != "drop the tables" {
+		t.Errorf("run log steers = %+v, want one hook_blocked note carrying the words", got)
+	}
+}
+
+// endsBeforeSent runs end as KAS's answer is about to be recorded.
+type endsBeforeSent struct {
+	command.SteerQueue
+	end func()
+}
+
+func (q endsBeforeSent) SteerSent(chatID marotte.ChatID, s command.SteerSend, outcome command.SteerOutcome) {
+	q.end()
+	q.SteerQueue.SteerSent(chatID, s, outcome)
 }
 
 // A finished execution takes no words, so a steer naming no ask goes to the one live execution

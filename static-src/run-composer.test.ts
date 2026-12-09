@@ -59,7 +59,9 @@ function deferNextReply(): (o: Outcome) => void {
   });
   return answer;
 }
-const { recordStepSteerQueued, stepSteers } = await import("./run-step-steers.js");
+const { recordStepSteerQueued, retireStepSteers, stepSteers } = await import(
+  "./run-step-steers.js"
+);
 
 function step(state: ExecState, verb?: RunStepMessageVerb, label = "review"): ExecNode {
   const node: ExecNode = { path: "root/review", label, kind: "step", state, children: [] };
@@ -623,6 +625,45 @@ describe("the box", () => {
     expect(m.notices).toEqual([
       [
         "run:wf_2h",
+        "A UserPromptSubmit hook in this workspace blocked this message. Its output is on the step's Hook fired card; change the message, then send again.",
+        "error",
+      ],
+    ]);
+  });
+
+  it("gives a blocked steer's words back though its row was confirmed and retired first", async () => {
+    m.during = () => {
+      const id = `steer-${String(m.sent[0]?.["message_id"])}`;
+      recordStepSteerQueued("wf_2b", "root/review", { id, text: "drop it", origin: "user" });
+      retireStepSteers("wf_2b", "root/review", {
+        id,
+        turn: "t1",
+        kind: "steer",
+        seq: 1,
+        ts: 2,
+        payload: { text: "drop it", origin: "user", state: "dropped", reason: "hook_blocked" },
+      });
+    };
+    m.outcome = {
+      status: "error",
+      error: { message: "blocked", code: "hook_blocked", status: 409 },
+    };
+    setRunComposerTarget({
+      workflowID: "wf_2b",
+      runLive: true,
+      runPaused: false,
+      step: step("running", "steer"),
+    });
+    ui.input.value = "drop it";
+    ui.form.requestSubmit();
+    await vi.waitFor(() => {
+      expect(m.notices).toHaveLength(1);
+    });
+    expect(ui.input.value).toBe("drop it");
+    expect(stepSteers("wf_2b", "root/review")).toEqual([]);
+    expect(m.notices).toEqual([
+      [
+        "run:wf_2b",
         "A UserPromptSubmit hook in this workspace blocked this message. Its output is on the step's Hook fired card; change the message, then send again.",
         "error",
       ],

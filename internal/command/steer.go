@@ -85,11 +85,13 @@ func sendSteer(ctx context.Context, sb SessionCaller, steerID, text string) (Ste
 
 // SteerTarget is one steering buffer and what reaches it: a chat's own session, or one of a
 // run's step sessions. Key names the buffer's record in Queue and Ledger. Caller is nil when the
-// session is not resident.
+// session is not resident. Gate, when set, is held across each send and the record of its answer, so
+// a turn end taking it too lands before the send or after that record; its error fails the send.
 type SteerTarget struct {
 	Caller SessionCaller
 	Queue  SteerQueue
 	Ledger SteerRecorder
+	Gate   func(context.Context) (unlock func(), err error)
 	Key    marotte.ChatID
 }
 
@@ -201,8 +203,7 @@ func issueSteers(ctx context.Context, t SteerTarget, sends []SteerSend, key stri
 			done(s, SteerDropped)
 			continue
 		}
-		outcome, reply, err := sendSteer(ctx, t.Caller, s.ID, s.Text)
-		done(s, outcome)
+		outcome, reply, err := sendGated(ctx, t, s, done)
 		switch outcome {
 		case SteerUnknown:
 			slog.Warn("steer: bridge call failed", "chat", t.Key, "steer_id", s.ID, "message_ids", steerMessageIDs(s), keyError, err)
@@ -218,6 +219,21 @@ func issueSteers(ctx context.Context, t SteerTarget, sends []SteerSend, key stri
 		}
 	}
 	return keyErr
+}
+
+// sendGated sends s and records its answer with done, both under t.Gate.
+func sendGated(ctx context.Context, t SteerTarget, s SteerSend, done func(SteerSend, SteerOutcome)) (SteerOutcome, steerReply, error) {
+	if t.Gate != nil {
+		unlock, err := t.Gate(ctx)
+		if err != nil {
+			done(s, SteerUnknown)
+			return SteerUnknown, steerReply{}, err
+		}
+		defer unlock()
+	}
+	outcome, reply, err := sendSteer(ctx, t.Caller, s.ID, s.Text)
+	done(s, outcome)
+	return outcome, reply, err
 }
 
 // steerMessageIDs is the message ids of the rows s carries (marotte.SteerIDFor's input), the key a run entry's other

@@ -179,22 +179,38 @@ func (s *stepSteers) event(key marotte.ChatID, p *marotte.SteerQueuedPayload) (m
 // a step's session is mutated only by a caller holding one; a admits its steers (admitRunWork), and a zero a sends
 // none. The steer is an engine call naming the step's session.
 func (s *stepSteers) steerTarget(_ runLease, a runAdmission, session string) command.SteerTarget {
-	t := command.SteerTarget{Queue: s.queue, Ledger: s.ledger, Key: marotte.StepSteerKey(session)}
+	key := marotte.StepSteerKey(session)
+	t := command.SteerTarget{Queue: s.queue, Ledger: s.ledger, Key: key, Gate: func(ctx context.Context) (func(), error) {
+		return s.lockOpen(ctx, key)
+	}}
 	if s.engine != nil {
-		t.Caller = stepCaller{
-			via: engineCaller{o: s.engine}, steers: s, session: marotte.SessionID(session), admission: a,
-		}
+		t.Caller = stepCaller{via: engineCaller{o: s.engine}, session: marotte.SessionID(session), admission: a}
 	}
 	return t
 }
 
 var errStepSteerEnded = errors.New("the step's turn ended before the message was sent")
 
-// A `_session/steer` goes out only while the step's steering turn is bound, carrying admission to the engine's
-// run-work guard (guardRunWork).
+// lockOpen takes the gate of key's run while its steering turn is bound.
+func (s *stepSteers) lockOpen(ctx context.Context, key marotte.ChatID) (unlock func(), err error) {
+	t, ok := s.target(key)
+	if !ok {
+		return nil, errStepSteerEnded
+	}
+	unlock, err = s.lock(ctx, t.workflowID)
+	if err != nil {
+		return nil, err
+	}
+	if !s.recs.stepOpen(key) {
+		unlock()
+		return nil, errStepSteerEnded
+	}
+	return unlock, nil
+}
+
+// A `_session/steer` carries admission to the engine's run-work guard (guardRunWork).
 type stepCaller struct {
 	via       engineCaller
-	steers    *stepSteers
 	admission runAdmission
 	session   marotte.SessionID
 }
@@ -202,23 +218,10 @@ type stepCaller struct {
 var _ command.SessionCaller = stepCaller{}
 
 func (c stepCaller) Call(ctx context.Context, method string, params any) (*marotte.RPCResponse, error) {
-	if method != marotte.MethodSessionSteer {
-		return c.via.Call(ctx, method, params)
+	if method == marotte.MethodSessionSteer {
+		ctx = c.admission.bind(ctx)
 	}
-	key := marotte.StepSteerKey(string(c.session))
-	t, ok := c.steers.target(key)
-	if !ok {
-		return nil, errStepSteerEnded
-	}
-	unlock, err := c.steers.lock(ctx, t.workflowID)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	if !c.steers.recs.stepOpen(key) {
-		return nil, errStepSteerEnded
-	}
-	return c.via.Call(c.admission.bind(ctx), method, params)
+	return c.via.Call(ctx, method, params)
 }
 
 func (c stepCaller) CallAt(ctx context.Context, method string, params any) (*marotte.RPCResponse, uint64, error) {

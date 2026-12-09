@@ -297,11 +297,12 @@ async function submit(): Promise<void> {
     announce(outcome.value.verb === "answer" ? "Answer sent" : "Message sent");
     return;
   }
-  const held = settleStepMessage(send, { kind: "failed" });
   if (outcome.status !== "error") {
+    settleStepMessage(send, { kind: "failed" });
     return;
   }
-  if (held) {
+  const blocked = outcome.error.code === "hook_blocked";
+  if (settleStepMessage(send, { kind: blocked ? "blocked" : "failed" })) {
     // The server already confirmed the row, so the words are delivered whatever the reply said.
     unknownSends.delete(messageID);
     announce("Message sent");
