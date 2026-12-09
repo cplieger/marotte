@@ -294,9 +294,14 @@ function paintGatewayBanners(g: GovernanceStatePayload): void {
   }
 }
 
-/** A date kiro-cli sends as an ISO string, read in the reader's locale; the raw text when it does not parse. */
+/** A date kiro-cli sends as an ISO string, read in the reader's locale; the raw text when it does not parse. A
+ *  date-only value is that calendar day: Date.parse reads it as UTC midnight, the day before west of UTC. */
 function gatewayDate(raw: string): string {
-  const ms = Date.parse(raw);
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(raw);
+  const ms =
+    day === null
+      ? Date.parse(raw)
+      : new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])).getTime();
   return Number.isNaN(ms) ? raw : formatShortDate(ms, { year: true });
 }
 

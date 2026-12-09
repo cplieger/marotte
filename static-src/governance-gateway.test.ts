@@ -47,6 +47,7 @@ vi.mock("./settings-highlight.js", async (importOriginal) => ({
 }));
 
 const { mountChatView, activeTranscriptView } = await import("./messages.js");
+const { formatShortDate } = await import("./locale-time.js");
 const { initGovernance, GATEWAY_KEY_INPUT_ID } = await import("./governance.js");
 const bus = await import("./bus.js");
 const { setSessions, setActive, setPainted, bumpMessages } = await import("./store.js");
@@ -197,8 +198,9 @@ describe("the gateway banners", () => {
     const [banner] = shownBanners();
     expect(banner?.classList.contains("banner-warning")).toBe(true);
     const text = banner?.querySelector(".banner-msg")?.textContent ?? "";
-    expect(text).toMatch(
-      /^Your organization requires a gateway key from .+\. Until then Kiro connects directly; enter the key in Settings before that date\.$/u,
+    const day = new Date(2027, 0, 15);
+    expect(text).toBe(
+      `Your organization requires a gateway key from ${formatShortDate(day.getTime(), { year: true })}. Until then Kiro connects directly; enter the key in Settings before that date.`,
     );
     banner?.querySelector<HTMLButtonElement>(".banner-dismiss")?.click();
     expect(shownBanners()).toEqual([]);
