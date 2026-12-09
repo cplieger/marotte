@@ -1880,6 +1880,11 @@ export interface EntryToolCall {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   truncated?: ToolTruncation;
+  /**
+   * Job is set by a read on the card a sub-agent session's record names, with AgentSubtaskID: kiro-cli names the
+   * child only on the card's move update, which reaches no entry until the result.
+   */
+  job?: BackgroundJob;
   input?: unknown;
   locations?: ToolLocation[];
   steering_docs?: string[];

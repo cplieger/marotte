@@ -209,18 +209,21 @@ type EntryToolCall struct {
 	Disclosed      *ToolDisclosed   `json:"disclosed,omitempty"`
 	Denial         *ToolDenial      `json:"denial,omitempty"`
 	Truncated      *ToolTruncation  `json:"truncated,omitempty"`
-	Input          json.RawMessage  `json:"input,omitempty"`
-	Locations      []ToolLocation   `json:"locations,omitempty"`
-	SteeringDocs   []string         `json:"steering_docs,omitempty"`
-	Diffs          []ToolDiff       `json:"diffs,omitempty"`
-	OutputSpans    []TextSpan       `json:"output_spans,omitempty"`
-	Loaded         []LoadedResource `json:"loaded,omitempty"`
-	Ts             int64            `json:"ts"`
-	DurationMs     int              `json:"duration_ms,omitempty"`
-	OutputBytes    int              `json:"output_bytes,omitempty"`
-	HasFull        bool             `json:"has_full,omitempty"`
-	Declined       bool             `json:"declined,omitempty"`
-	Printed        bool             `json:"printed,omitempty"`
+	// Job is set by a read on the card a sub-agent session's record names, with AgentSubtaskID: kiro-cli names the
+	// child only on the card's move update, which reaches no entry until the result.
+	Job          *BackgroundJob   `json:"job,omitempty"`
+	Input        json.RawMessage  `json:"input,omitempty"`
+	Locations    []ToolLocation   `json:"locations,omitempty"`
+	SteeringDocs []string         `json:"steering_docs,omitempty"`
+	Diffs        []ToolDiff       `json:"diffs,omitempty"`
+	OutputSpans  []TextSpan       `json:"output_spans,omitempty"`
+	Loaded       []LoadedResource `json:"loaded,omitempty"`
+	Ts           int64            `json:"ts"`
+	DurationMs   int              `json:"duration_ms,omitempty"`
+	OutputBytes  int              `json:"output_bytes,omitempty"`
+	HasFull      bool             `json:"has_full,omitempty"`
+	Declined     bool             `json:"declined,omitempty"`
+	Printed      bool             `json:"printed,omitempty"`
 	// ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`
 }

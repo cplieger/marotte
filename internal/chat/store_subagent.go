@@ -180,6 +180,47 @@ func (s *Store) chainWithChildren(chatID marotte.ChatID, chain []string) []strin
 	return slices.Concat(children, chain)
 }
 
+// nameChildCardsLocked stamps each tool_call a child's record names as its card with the child's session and job,
+// for a read of the chat: kiro-cli names a child only on the card's move update, which reaches no entry until the
+// result. An unreadable children directory or record leaves the cards as they are. Caller holds the chat's lock.
+func (s *Store) nameChildCardsLocked(chatID marotte.ChatID, entries []marotte.Entry) {
+	sessions, err := s.childSessions(chatID)
+	if err != nil {
+		slog.Warn("chat read: sub-agent sessions could not be listed; their cards are served unnamed",
+			"chat_id", chatID, "error", err)
+		return
+	}
+	cards := make(map[string]string, len(sessions))
+	for _, session := range sessions {
+		dir, derr := s.subagentDir(chatID, session)
+		if derr != nil {
+			continue
+		}
+		if rec, rerr := readChildRecord(dir); rerr == nil && rec.Card != "" {
+			cards[rec.Card] = rec.Session
+		}
+	}
+	if len(cards) == 0 {
+		return
+	}
+	for i := range entries {
+		e := &entries[i]
+		session, ok := cards[e.ID]
+		if !ok || e.Kind != marotte.EntryKindToolCall {
+			continue
+		}
+		var c marotte.EntryToolCall
+		if json.Unmarshal(e.Payload, &c) != nil || c.AgentSubtaskID != "" {
+			continue
+		}
+		c.AgentSubtaskID = session
+		c.Job = &marotte.BackgroundJob{ID: session}
+		if raw, merr := json.Marshal(&c); merr == nil {
+			e.Payload = raw
+		}
+	}
+}
+
 // withSubagentLog runs op on chatID's child log under the chat's lock, then closes and drops the log when no turn is
 // open in it. A chat with no header, or no record of the child, is refused before anything opens.
 func (s *Store) withSubagentLog(ctx context.Context, chatID marotte.ChatID, session string, op func(l *EntryLog) error) error {

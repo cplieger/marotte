@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -297,4 +298,50 @@ func (s *Store) cachedSubagentLogs() int {
 	n := 0
 	s.subLogs.Range(func(any, any) bool { n++; return true })
 	return n
+}
+
+// kiro-cli names a working child only on its card's move update, which reaches no entry until the result: a read of
+// the chat names the child on the card its record names, so a reader that missed the move still opens it.
+func TestChatReads_NameAWorkingChildOnItsCard(t *testing.T) {
+	s, _ := newTestStore(t)
+	opened, err := s.OpenTurn(t.Context(), "c-parent", &TurnSpec{
+		Source: marotte.TurnOpenNamePrompt, Prompt: &marotte.EntryPrompt{ID: "m-1", Text: "start a helper"},
+	}, func(c *marotte.Chat) { c.Name = "parent" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []marotte.EntryToolCall{
+		{ID: "call-sub", Title: "Sub-agent: general-task-execution", Kind: "other", Status: "pending"},
+		{ID: "call-read", Title: "Read main.go", Kind: "read", Status: "pending"},
+	} {
+		if err := s.Append(t.Context(), "c-parent", entryOf(opened.Turn, "", call.ID, marotte.EntryKindToolCall, call)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.RecordSubagent(t.Context(), "c-parent", &SubagentChild{Session: "sess_child", Card: "call-sub", State: marotte.BackgroundJobRunning}); err != nil {
+		t.Fatal(err)
+	}
+	page, ok, err := s.page(t.Context(), "c-parent", 10, "")
+	if err != nil || !ok {
+		t.Fatalf("page = %v, %v", ok, err)
+	}
+	turn, err := s.TurnPage(t.Context(), "c-parent", opened.Turn, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, entries := range map[string][]marotte.Entry{"page": page.Entries, "turn page": turn.Entries} {
+		calls := map[string]marotte.EntryToolCall{}
+		for i := range entries {
+			var c marotte.EntryToolCall
+			if entries[i].Kind == marotte.EntryKindToolCall && json.Unmarshal(entries[i].Payload, &c) == nil {
+				calls[c.ID] = c
+			}
+		}
+		if c := calls["call-sub"]; c.AgentSubtaskID != "sess_child" || c.Job == nil || c.Job.ID != "sess_child" {
+			t.Errorf("%s: the card = %+v, want it to name sess_child and its job", name, c)
+		}
+		if c := calls["call-read"]; c.AgentSubtaskID != "" || c.Job != nil {
+			t.Errorf("%s: another call = %+v, want it untouched", name, c)
+		}
+	}
 }

@@ -1549,6 +1549,7 @@ const arbModel = fc.letrec<{
       disclosed: tie("ToolDisclosed"),
       denial: tie("ToolDenial"),
       truncated: tie("ToolTruncation"),
+      job: tie("BackgroundJob"),
       input: fc.jsonValue(),
       locations: fc.array(tie("ToolLocation"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       steering_docs: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),

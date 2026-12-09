@@ -1996,6 +1996,10 @@ export const decodeEntryToolCall: Decoder<EntryToolCall> = (v) => {
     if ($v !== undefined && $v !== null) out.truncated = decodeToolTruncation(own(o, "truncated"));
   }
   {
+    const $v = own(o, "job");
+    if ($v !== undefined && $v !== null) out.job = decodeBackgroundJob(own(o, "job"));
+  }
+  {
     const $v = own(o, "input");
     if ($v !== undefined) out.input = own(o, "input");
   }

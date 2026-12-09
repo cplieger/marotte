@@ -370,6 +370,23 @@ describe("a delegate named after its create", () => {
     expect(r.body.querySelector("a.subagent-header")?.getAttribute("href")).toContain("sess-child");
   });
 
+  it("draws the card on a fresh read of a working child, from the create the server names it on", () => {
+    const named = callEntry(
+      "t",
+      1,
+      toolCall("inv-1", {
+        title: "Sub-agent: general-task-execution",
+        kind: "other",
+        status: "pending",
+        agent_subtask_id: "sess-child",
+        job: { id: "sess-child" },
+      }),
+    );
+    const r = render([named], { live: true });
+    expect(shape(r.body)).toEqual(["card(sess-child)"]);
+    expect(r.body.querySelector("a.subagent-header")?.getAttribute("href")).toContain("sess-child");
+  });
+
   it("keeps the card when the result arrives, and draws it from the result on a fresh read", () => {
     const entries = [
       create("t"),

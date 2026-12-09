@@ -429,6 +429,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	if err != nil {
 		return nil, false, err
 	}
+	s.nameChildCardsLocked(chatID, win.Entries)
 	version, _ := s.versions.Current(subject.KindChat, string(chatID))
 	page := &logPage{
 		Chat:        s.wireHeader(chatID, c),
@@ -521,6 +522,7 @@ func (s *Store) TurnPage(ctx context.Context, chatID marotte.ChatID, turn string
 	if err != nil {
 		return nil, err
 	}
+	s.nameChildCardsLocked(chatID, entries)
 	calls, err := callsBefore(l, turn, from)
 	if err != nil {
 		return nil, err
