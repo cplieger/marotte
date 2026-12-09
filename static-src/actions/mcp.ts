@@ -361,14 +361,14 @@ export const relayOAuthCallback = apiAction<{ server: string; redirect_url: stri
   error: false,
 });
 
-// A remote server's OAuth client secret for the url and client ID the form named, handed to kiro-cli and never
-// returned: 204 once stored or cleared, 409 when the server now holds another url or client ID, when marotte has no
+// A remote server's OAuth client secret for the url, client ID and issuer the form named, handed to kiro-cli and never
+// returned: 204 once stored or cleared, 409 when the server now holds another url, client ID or issuer, when marotte has no
 // credential store or kiro-cli pins the client to another authorization server, 503 while the engine
 // is down. The Stored mark arrives on the server's status row.
 const CLIENT_SECRET_API = `${MCP_API}/client-secret`;
 
 export const setClientSecret = apiAction<
-  { server: string; url: string; clientId: string; secret: string },
+  { server: string; url: string; clientId: string; issuer: string; secret: string },
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
   void
 >({
@@ -379,18 +379,19 @@ export const setClientSecret = apiAction<
   error: "Could not store the client secret",
 });
 
-// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
-export const clearClientSecret = apiAction<{ server: string; url: string; clientId: string }, void>(
-  {
-    name: "mcp.clear_client_secret",
-    effect: "write",
-    retryable: retryNetwork,
-    retry: RETRY_STANDARD,
-    scope: (args) => "mcp-client-secret:" + args.server,
-    request: (body) => ({ method: "DELETE", path: CLIENT_SECRET_API, body }),
-    error: "Could not remove the client secret",
-  },
-);
+export const clearClientSecret = apiAction<
+  { server: string; url: string; clientId: string; issuer: string },
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no result
+  void
+>({
+  name: "mcp.clear_client_secret",
+  effect: "write",
+  retryable: retryNetwork,
+  retry: RETRY_STANDARD,
+  scope: (args) => "mcp-client-secret:" + args.server,
+  request: (body) => ({ method: "DELETE", path: CLIENT_SECRET_API, body }),
+  error: "Could not remove the client secret",
+});
 
 // The organization sign-in: marotte's provider record, and kiro-cli's one sign-in per engine.
 
