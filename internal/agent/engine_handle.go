@@ -53,7 +53,7 @@ type engineHandle interface {
 	NewSession(ctx context.Context, o *marotte.SessionOpts, attach func(engineSession) error) (engineSession, error)
 	LoadSession(ctx context.Context, o *marotte.SessionOpts, attach func(engineSession) error) (engineSession, error)
 	StartLive() (ignoreFiles []string, terminalTimeoutMs int)
-	RefreshContentCollection(ctx context.Context) (bool, error)
+	RefreshContentCollection(ctx context.Context) (marotte.ContentCollection, error)
 	KASLogDir() string
 	// Generation is the engine generation this process was spawned as.
 	Generation() uint64
