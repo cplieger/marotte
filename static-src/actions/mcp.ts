@@ -157,9 +157,9 @@ interface SaveArgs {
 export const saveServer = apiAction<SaveArgs, Server>({
   name: "mcp.save_server",
   effect: "write",
+  // A typed env or header value is a plaintext secret until the server masks it.
+  sensitive: true,
   idempotencyKey: true,
-  retryable: retryNetwork,
-  retry: RETRY_STANDARD,
   scope: (args) => "mcp:" + args.id,
   request: ({ id, body }) => ({
     method: id === "" ? "POST" : "PUT",
@@ -221,9 +221,9 @@ export function decodeImportResult(body: unknown): ImportServersResult {
 export const importServers = apiAction<Record<string, unknown>, ImportServersResult>({
   name: "mcp.import_servers",
   effect: "write",
+  // A pasted block can carry env and header secrets.
+  sensitive: true,
   idempotencyKey: true,
-  retryable: retryNetwork,
-  retry: RETRY_STANDARD,
   request: (block) => ({
     method: "POST",
     path: `${MCP_API}/import`,
@@ -350,6 +350,8 @@ export const signInServer = apiAction<{ server: string }, void>({
 export const relayOAuthCallback = apiAction<{ server: string; redirect_url: string }>({
   name: "mcp.relay_oauth_callback",
   effect: "write",
+  // The pasted address holds the authorization code.
+  sensitive: true,
   // NO retry: an authorization code is single-use, and a replay would spend it twice.
   scope: (args) => "mcp-oauth-relay:" + args.server,
   request: ({ server, redirect_url }) => ({
@@ -374,6 +376,7 @@ export const setClientSecret = apiAction<
 >({
   name: "mcp.set_client_secret",
   effect: "write",
+  sensitive: true,
   scope: (args) => "mcp-client-secret:" + args.server,
   request: (body) => ({ method: "PUT", path: CLIENT_SECRET_API, body }),
   error: "Could not store the client secret",

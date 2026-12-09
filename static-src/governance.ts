@@ -219,6 +219,7 @@ const GATEWAY_KEY_API = "/api/governance/gateway-key";
 const setGatewayKey = apiAction<{ url: string; key: string }, void>({
   name: "governance.set_gateway_key",
   effect: "write",
+  sensitive: true,
   scope: () => "governance-gateway-key",
   request: (body) => ({ method: "PUT", path: GATEWAY_KEY_API, body }),
   error: false,

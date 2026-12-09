@@ -2,7 +2,7 @@
 // - signOut: retryable with retry config, never resent after a send that may have run
 // - startDeviceFlow: retryable, no auto-retry, no toast
 // - cloneRepo: NOT retryable (a partial destination makes a retry report "already exists")
-// - connectPAT: keyed, never resent automatically after a send that may have run
+// - connectPAT: keyed and sensitive, so never resent automatically
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("../toast.js", () =>

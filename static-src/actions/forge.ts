@@ -303,13 +303,12 @@ interface ConnectPATArgs {
 }
 
 /** Connect a forge account via PAT; the answer names the connection the server saved. The form renders the error
- *  inline. A `sign_in_timed_out` 504 is not retried: the server's whole sign-in deadline already ran out once. */
+ *  inline. Sensitive, so never retried: the action log keeps no token. */
 export const connectPAT = apiAction<ConnectPATArgs, LoginResult>({
   name: "forge.connect_pat",
   effect: "write",
+  sensitive: true,
   idempotencyKey: true,
-  retryable: (e) => retryNetwork(e) && e.code !== "sign_in_timed_out",
-  retry: RETRY_STANDARD,
   request: ({ kind, host, token, options }) => ({
     method: "POST",
     path: "/api/forges/login",
@@ -331,6 +330,7 @@ interface DetectArgs {
 export const detectForge = apiAction<DetectArgs, Detection>({
   name: "forge.detect",
   effect: "read",
+  sensitive: true,
   request: ({ host, token, options }) => ({
     method: "POST",
     path: "/api/forges/detect",

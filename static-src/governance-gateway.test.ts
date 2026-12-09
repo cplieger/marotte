@@ -113,6 +113,12 @@ describe("the gateway block", () => {
     await vi.waitFor(() => {
       expect(puts).toEqual([{ method: "PUT", body: { url: GATEWAY_URL, key: "gw-key" } }]);
     });
+    const { getActionLog } = await import("@cplieger/reactive/actions");
+    await vi.waitFor(() => {
+      const saves = getActionLog().filter((e) => e.name === "governance.set_gateway_key");
+      expect(saves.some((e) => e.status === "success")).toBe(true);
+      expect(JSON.stringify(saves)).not.toContain("gw-key");
+    });
   });
 
   it("names who stored the key and offers Remove only during the grace period", () => {
