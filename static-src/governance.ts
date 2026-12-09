@@ -12,7 +12,8 @@ import { buildAddForm, wireAddForm } from "./add-form.js";
 import { formatShortDate } from "./locale-time.js";
 import type { GovernanceGateway } from "./wire/types.gen.js";
 import { holdFields } from "./unsaved.js";
-import { GLOBAL_BANNER, clearBannerCodes, showBanner } from "./banner-stack.js";
+import { GLOBAL_BANNER, clearBannerCodes, clearBannerFamily, showBanner } from "./banner-stack.js";
+import { join } from "@cplieger/keyenc";
 import { openSetting } from "./settings-highlight.js";
 
 let current: GovernanceStatePayload | null = null;
@@ -239,8 +240,12 @@ const GATEWAY_GRACE_BANNER = "gateway_grace";
 const GATEWAY_REQUIRED_TEXT =
   "Your organization sends AI requests through its gateway and no gateway key is stored, so chats and workflows fail. Enter the key in Settings.";
 
-/** The grace warning last painted, so a new date shows it again after a dismissal. */
-let graceShown: string | null = null;
+/** The grace warning's code carries its date: a dismissal, kept across page loads, then covers that date only. */
+function graceCode(gw: GovernanceGateway): string {
+  return gw.enforced_date === undefined
+    ? GATEWAY_GRACE_BANNER
+    : join(GATEWAY_GRACE_BANNER, gw.enforced_date);
+}
 
 function graceText(gw: GovernanceGateway): string {
   return gw.enforced_date === undefined
@@ -266,14 +271,13 @@ function paintGatewayBanners(g: GovernanceStatePayload): void {
   } else {
     clearBannerCodes(GLOBAL_BANNER, [GATEWAY_REQUIRED_BANNER]);
   }
-  const grace = gw?.state === "grace" && !gw.key_stored ? graceText(gw) : null;
-  if (grace === null || (graceShown !== null && graceShown !== grace)) {
-    clearBannerCodes(GLOBAL_BANNER, [GATEWAY_GRACE_BANNER]);
+  if (gw?.state === "grace" && !gw.key_stored) {
+    const code = graceCode(gw);
+    clearBannerFamily(GLOBAL_BANNER, GATEWAY_GRACE_BANNER, code);
+    showBanner(GLOBAL_BANNER, code, graceText(gw), "warning", true, link);
+  } else {
+    clearBannerFamily(GLOBAL_BANNER, GATEWAY_GRACE_BANNER, null);
   }
-  if (grace !== null) {
-    showBanner(GLOBAL_BANNER, GATEWAY_GRACE_BANNER, grace, "warning", true, link);
-  }
-  graceShown = grace;
 }
 
 /** A date kiro-cli sends as an ISO string, read in the reader's locale; the raw text when it does not parse. */

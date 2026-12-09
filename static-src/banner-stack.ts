@@ -12,7 +12,7 @@ import { isHttpURL } from "./url-safety.js";
 import { ICON_CLOSE } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 import { el, createCollection, bindList, computed } from "@cplieger/reactive";
-import { join } from "@cplieger/keyenc";
+import { join, split } from "@cplieger/keyenc";
 import type { BannerLevel } from "./types.js";
 
 /** `href` is an EXTERNAL navigation: the server-supplied URL passes isHttpURL (http/https only) and
@@ -278,6 +278,35 @@ function removeBanner(chatID: string, code: string): void {
 export function clearBannerCodes(chatID: string, codes: string[]): void {
   for (const code of codes) {
     removeBanner(chatID, code);
+  }
+}
+
+/** A code `family` names: the family itself, or a keyenc join whose first part it is. A hashed code is no member. */
+function inFamily(code: string, family: string): boolean {
+  if (code === family) {
+    return true;
+  }
+  try {
+    const parts = split(code);
+    return parts.length > 1 && parts[0] === family;
+  } catch {
+    return false;
+  }
+}
+
+/** Clear every code of `family` for a chat except `keep`, in memory and dismissed, so a condition whose code carries
+ *  its subject (`join(family, subject)`) shows again for a new subject and for one it moved off and back to. */
+export function clearBannerFamily(chatID: string, family: string, keep: string | null): void {
+  const codes = new Set<string>(dismissals()[chatID] ?? []);
+  for (const e of banners.items()) {
+    if (e.chatID === chatID) {
+      codes.add(e.code);
+    }
+  }
+  for (const code of codes) {
+    if (code !== keep && inFamily(code, family)) {
+      removeBanner(chatID, code);
+    }
   }
 }
 
