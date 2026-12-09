@@ -666,7 +666,7 @@ func TestRunLog_ATurnThatFailsOnAThrottleIsRemembered(t *testing.T) {
 	}
 	t.Run("no open turn", func(t *testing.T) {
 		r := newRunLog(t.TempDir())
-		if _, ok := r.stepError("wf1", "s", throttle); ok {
+		if r.stepError("wf1", "s", throttle) {
 			t.Error("stepError() landed on a run with no open turn")
 		}
 		if code, ok := r.transientFailure("wf1", "s"); ok {

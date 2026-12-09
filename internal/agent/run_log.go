@@ -967,15 +967,15 @@ func (r *runLog) stopReason(workflowID, nodePath string, raw marotte.StopReason)
 }
 
 // stepError records a model error KAS displayed for a step on its open turn; false with no open turn.
-func (r *runLog) stepError(workflowID, nodePath string, e marotte.EngineError) (askMark uint64, ok bool) {
+func (r *runLog) stepError(workflowID, nodePath string, e marotte.EngineError) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	t := r.openLocked(workflowID, nodePath)
 	if t == nil {
-		return 0, false
+		return false
 	}
 	t.lastError = e
-	return t.askMark, true
+	return true
 }
 
 // transientFailure answers the error class when the step's current KAS turn ended `error` on a model error a retry
@@ -1064,6 +1064,18 @@ func (r *runLog) throttledStop(workflowID, nodePath string) bool {
 // throttled reports a turn whose current KAS turn ended `error` on a model throttle; false for nil.
 func (t *runTurn) throttled() bool {
 	return t != nil && t.errStop && rpcerr.Mapped{ErrorType: t.lastError.ErrorType, RetryErrorType: t.lastError.RetryErrorType}.Throttle()
+}
+
+// refusedStop answers the ask mark of a step whose current KAS turn ended `error` on an auth-class model error; ok is
+// false otherwise or with no open turn.
+func (r *runLog) refusedStop(workflowID, nodePath string) (askMark uint64, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.openLocked(workflowID, nodePath)
+	if t == nil || !t.errStop || !rpcerr.AuthClass(t.lastError.ErrorType) {
+		return 0, false
+	}
+	return t.askMark, true
 }
 
 // stepFailure is an open step turn whose current KAS turn ended `error`: its path, its error class, and whether that

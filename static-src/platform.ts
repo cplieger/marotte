@@ -68,16 +68,27 @@ export function fixIOSViewport(input: HTMLElement): (() => void) | undefined {
 // already-focused field fires no new focus, so no caret shows until a blur and re-focus inside a user
 // gesture (https://github.com/actualbudget/actual/issues/2392). Touch starts editing on its own.
 
-/** On iOS-family WebKit, a non-touch press on `input` while it is focused re-focuses it before the
- *  press places the caret. `ios` is a test seam. */
+/** On iOS-family WebKit, the first non-touch press on `input` after a focus no press started
+ *  re-focuses it before the press places the caret. `ios` is a test seam. */
 export function refocusOnPointerPress(input: HTMLElement, ios: boolean = isIOS): void {
   if (!ios) {
     return;
   }
+  let pressed = false;
+  let scripted = false;
+  input.addEventListener("focus", () => {
+    scripted = !pressed;
+    pressed = false;
+  });
   input.addEventListener("pointerdown", (e: PointerEvent) => {
-    if (e.pointerType === "touch" || document.activeElement !== input) {
+    if (document.activeElement !== input) {
+      pressed = true;
       return;
     }
+    if (e.pointerType === "touch" || !scripted) {
+      return;
+    }
+    pressed = true;
     input.blur();
     input.focus({ preventScroll: true });
   });

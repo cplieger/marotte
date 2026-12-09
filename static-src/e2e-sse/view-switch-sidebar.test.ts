@@ -108,10 +108,9 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a tab switch paints it
     return ids;
   }
 
-  /** Opens a tab of `kind` on `ref` and answers its id. */
-  async function openTab(kind: string, ref: string): Promise<string> {
+  /** Opens a tab of `kind` on `ref`. */
+  async function openTab(kind: string, ref: string): Promise<void> {
     await command("open_tab", { kind, ref });
-    return (await tabs()).find((t) => t.kind === kind && t.ref === ref)?.id ?? "";
   }
 
   /** A file under a fresh folder of the fixture's workspace, answered as its absolute path. */
@@ -126,9 +125,9 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a tab switch paints it
     return path;
   }
 
-  /** Clicks the Open list's row for `tabID` and waits for `view` alone to have a box. */
-  async function switchTo(page: Page, tabID: string, view: string): Promise<void> {
-    await page.click(`#tab-list [data-tab-id="${tabID}"]`);
+  /** Clicks `list`'s row for `tabID` and waits for `view` alone to have a box. */
+  async function switchTo(page: Page, list: string, tabID: string, view: string): Promise<void> {
+    await page.click(`${list} [data-tab-id="${tabID}"]`);
     await expect.poll(() => shownViews(page), { timeout: SWITCH_TIMEOUT_MS }).toEqual([view]);
     if (view === "chat-view") {
       await expect.poll(() => switched(page), { timeout: SWITCH_TIMEOUT_MS }).toBe(true);
@@ -193,11 +192,16 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a tab switch paints it
     await page.close();
   }, 30_000);
 
+  // These two switch to a pinned chat from a view with an Open tab above it: the arrangement in which
+  // the first case's switch re-matches the sidebar's :has() in the switch frame.
   it("keeps switching views after a preview's Open in browser", async () => {
     const tag = Math.random().toString(36).slice(2, 8);
-    const chatTab = await openTab("chat", await chat(`preview ${tag}`));
+    const above = await chat(`above ${tag}`);
+    const to = await chat(`preview ${tag}`);
     const path = workFile("page.html", "<!doctype html><title>preview</title><p>preview</p>");
-    const webTab = await openTab("web", path);
+    await openTab("web", path);
+    const ids = await arrange([above, path, to], to);
+    const chatTab = ids.get(to) ?? "";
     const page = await open(`/web${path}`);
     await expect.poll(() => shownViews(page)).toEqual(["web-view"]);
 
@@ -206,18 +210,21 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a tab switch paints it
       page.click("#web-open-btn[href]"),
     ]);
     await page.bringToFront();
-    await switchTo(page, chatTab, "chat-view");
-    await switchTo(page, webTab, "web-view");
-    await switchTo(page, chatTab, "chat-view");
+    await switchTo(page, "#pinned-list", chatTab, "chat-view");
+    await switchTo(page, "#tab-list", ids.get(path) ?? "", "web-view");
+    await switchTo(page, "#pinned-list", chatTab, "chat-view");
     await popup.close();
     await page.close();
   }, 30_000);
 
   it("keeps switching views after an edit saved in the file editor", async () => {
     const tag = Math.random().toString(36).slice(2, 8);
-    const chatTab = await openTab("chat", await chat(`editor ${tag}`));
+    const above = await chat(`above ${tag}`);
+    const to = await chat(`editor ${tag}`);
     const path = workFile("notes.txt", "first line\n");
-    const editorTab = await openTab("editor", path);
+    await openTab("editor", path);
+    const ids = await arrange([above, path, to], to);
+    const chatTab = ids.get(to) ?? "";
     const page = await open(`/file${path}`);
     await expect.poll(() => shownViews(page)).toEqual(["editor-view"]);
 
@@ -226,10 +233,10 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a tab switch paints it
     await page.keyboard.type(" edited");
     await page.click("#editor-save-btn");
     await expect.poll(() => readFileSync(path, "utf8")).toContain(" edited");
-    await switchTo(page, chatTab, "chat-view");
-    await switchTo(page, editorTab, "editor-view");
+    await switchTo(page, "#pinned-list", chatTab, "chat-view");
+    await switchTo(page, "#tab-list", ids.get(path) ?? "", "editor-view");
     await expect(page.locator("#editor-content").inputValue()).resolves.toContain("edited");
-    await switchTo(page, chatTab, "chat-view");
+    await switchTo(page, "#pinned-list", chatTab, "chat-view");
     await page.close();
   }, 30_000);
 });

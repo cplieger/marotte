@@ -335,9 +335,9 @@ func TestSignInHealth_ADefiniteRefusalGivesSignedOut(t *testing.T) {
 	})
 }
 
-// stepRefused opens a workflow step on a fresh run log and feeds it the auth-class display_error KAS shows when Kiro
-// refuses the step's credential.
-func (s *healthHub) stepRefused(t *testing.T) {
+// stepAuthError opens a workflow step on a fresh run log, feeds it the auth-class display_error KAS shows when Kiro
+// refuses the step's credential, then ends its KAS turn with stop.
+func (s *healthHub) stepAuthError(t *testing.T, stop marotte.StopReason) {
 	t.Helper()
 	s.h.runs.useLog(newRunLog(t.TempDir()))
 	step := &translate.RunStep{RunID: gateRunID, NodePath: workflow.PathKey([]string{gateRunID, "review"}), SessionID: "step-session-a"}
@@ -347,8 +347,14 @@ func (s *healthHub) stepRefused(t *testing.T) {
 	if !s.h.runs.RunStepError(gateRunID, step.NodePath, marotte.EngineError{ErrorType: "TokenInvalidError", RetryErrorType: "CLIENT_ERROR"}) {
 		t.Fatal("Setup: the display_error found no open turn")
 	}
+	if !s.h.runs.RunStopReason(gateRunID, step.NodePath, stop) {
+		t.Fatal("Setup: the turn_end found no open turn")
+	}
 	synctest.Wait()
 }
+
+// stepRefused is a step whose KAS turn Kiro failed on a refused credential.
+func (s *healthHub) stepRefused(t *testing.T) { s.stepAuthError(t, marotte.StopReasonError) }
 
 // A workflow step Kiro refuses a credential for reaches every surface a chat turn's refusal does, and clears by the
 // same rules: an accepted turn or an account change.
@@ -393,6 +399,23 @@ func TestSignInHealth_AStepRefusalReportsAsAChatRefusalDoes(t *testing.T) {
 			}
 		})
 	})
+	t.Run("a display_error on a step turn that recovers is no refusal", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newHealthHub(t)
+			s.signIn(t)
+			head := s.head()
+			s.stepAuthError(t, marotte.StopReasonEndTurn)
+			if got := s.h.SignInHealth(); got.State != marotte.SignInOK || s.h.SignInRefused() {
+				t.Errorf("health = %s/%s (refused %v), want ok: the step's turn ended end_turn", got.State, got.Cause, s.h.SignInRefused())
+			}
+			if got := statesOf(s.events(t, head)); len(got) != 0 {
+				t.Errorf("signin_health states = %v, want none", got)
+			}
+			if p := s.push.signInPushes(); len(p) != 0 {
+				t.Errorf("sign-in pushes = %d, want 0", len(p))
+			}
+		})
+	})
 	t.Run("a step failed for the outage while the provider is down", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := newHealthHub(t)
@@ -401,6 +424,15 @@ func TestSignInHealth_AStepRefusalReportsAsAChatRefusalDoes(t *testing.T) {
 			s.stepRefused(t)
 			if got := s.h.SignInHealth(); got.State != marotte.SignInFailing || got.Cause != marotte.SignInCauseProviderUnreachable {
 				t.Errorf("health = %s/%s, want failing/provider_unreachable: the refusal is the outage's", got.State, got.Cause)
+			}
+			if s.h.SignInRefused() {
+				t.Error("SignInRefused = true for the outage's refusal, want false")
+			}
+			s.b.set(false, false, nil)
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			if got := s.h.SignInHealth(); got.State != marotte.SignInOK || got.Cause != "" || s.h.SignInRefused() {
+				t.Errorf("health after the recovery = %s/%q (refused %v), want ok with no cause", got.State, got.Cause, s.h.SignInRefused())
 			}
 		})
 	})

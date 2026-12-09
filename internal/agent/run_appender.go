@@ -13,7 +13,6 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
-	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
@@ -390,7 +389,8 @@ func (rs *Runs) RunMeter(runID, nodePath string, credits, elapsedMs float64) boo
 }
 
 // RunStopReason records a step's last turn_end stop reason on its open turn; a turn that ended on a model throttle
-// holds the model gate's starts.
+// holds the model gate's starts, and one that ended on a refused credential reaches the sign-in's health as a chat
+// turn's broken close does.
 func (rs *Runs) RunStopReason(runID, nodePath string, raw marotte.StopReason) bool {
 	if rs.log == nil || !rs.log.stopReason(runID, nodePath, raw) {
 		return false
@@ -398,20 +398,15 @@ func (rs *Runs) RunStopReason(runID, nodePath string, raw marotte.StopReason) bo
 	if rs.coord != nil && rs.log.throttledStop(runID, nodePath) {
 		rs.coord.turns.gate.sawThrottle()
 	}
+	if mark, ok := rs.log.refusedStop(runID, nodePath); ok {
+		rs.signIn.noteStepRefusal(mark)
+	}
 	return true
 }
 
-// RunStepError records a model error KAS displayed for a step on its open turn; a refused credential reaches the
-// sign-in's health as a chat turn's does.
+// RunStepError records a model error KAS displayed for a step on its open turn.
 func (rs *Runs) RunStepError(runID, nodePath string, e marotte.EngineError) bool {
-	if rs.log == nil {
-		return false
-	}
-	mark, ok := rs.log.stepError(runID, nodePath, e)
-	if ok && rpcerr.AuthClass(e.ErrorType) {
-		rs.signIn.noteStepRefusal(mark)
-	}
-	return ok
+	return rs.log != nil && rs.log.stepError(runID, nodePath, e)
 }
 
 // RunTurnStart records a step's turn_start on its open turn.
