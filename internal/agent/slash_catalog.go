@@ -26,6 +26,8 @@ type slashCatalog struct {
 	// updated closes on every workspace list, changed or not, and is then replaced.
 	updated chan struct{}
 	byChat  map[marotte.ChatID][]marotte.SlashCommand
+	// refresh re-reads the workspace list through an observer pass (Runtime.RefreshSlashCommands); nil reads none.
+	refresh func()
 	cmds    []marotte.SlashCommand
 	mu      sync.Mutex
 }
@@ -57,14 +59,24 @@ func (c *slashCatalog) Set(cmds []marotte.SlashCommand) bool {
 	return true
 }
 
-// SetChat takes chatID's session list as that chat's, reporting whether it changed.
+// SetChat takes chatID's session list as that chat's, reporting whether it changed. A changed list unlike the
+// workspace list, or one before any workspace list, starts a refresh: KAS's watcher pushes reach resident sessions
+// only, so the list a chat with no session reads would otherwise keep a prompt or skill changed outside marotte.
 func (c *slashCatalog) SetChat(chatID marotte.ChatID, cmds []marotte.SlashCommand) bool {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if prev, ok := c.byChat[chatID]; ok && slashCommandsEqual(prev, cmds) {
+		c.mu.Unlock()
 		return false
 	}
 	c.byChat[chatID] = slices.Clone(cmds)
+	refresh := c.refresh
+	if isClosed(c.seeded) && slashCommandsEqual(c.cmds, cmds) {
+		refresh = nil
+	}
+	c.mu.Unlock()
+	if refresh != nil {
+		refresh()
+	}
 	return true
 }
 

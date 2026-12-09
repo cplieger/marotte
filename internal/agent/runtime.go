@@ -585,6 +585,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	// After the options, so the leases are the durable store's: the first pending_snapshot names every run.
 	runs.asks.seed(runs.leaseStore().List())
 	h.catalog.versions = h.versions
+	h.slash.refresh = h.RefreshSlashCommands
 	// Construction, then wiring, never interleaved: roles bind by value, so a nil at the literal stays nil.
 	// TestNew_EveryTranslateRoleIsWired pins it.
 	h.router = newEngineRouter()

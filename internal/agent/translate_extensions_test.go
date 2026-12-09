@@ -99,6 +99,7 @@ func availableCommandsFrame(t *testing.T) *marotte.RPCResponse {
 func TestTranslateV3_AvailableCommandsUpdateFeedsTheCatalog(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
+	noSlashRefresh(h)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	before := h.bus.fanout.Position().Head
 

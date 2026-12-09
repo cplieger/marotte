@@ -41,6 +41,13 @@ func slashMenuOf(t *testing.T, h *Runtime, chatID marotte.ChatID) (names []strin
 	return names, resp.Ready
 }
 
+// noSlashRefresh keeps h's workspace list as the test sets it: a chat's frame unlike it starts no observer pass.
+func noSlashRefresh(h *Runtime) {
+	h.slash.mu.Lock()
+	defer h.slash.mu.Unlock()
+	h.slash.refresh = nil
+}
+
 func seedSlashChats(t *testing.T, cs *testChatStore, ids ...marotte.ChatID) {
 	t.Helper()
 	for _, id := range ids {
@@ -55,6 +62,7 @@ func seedSlashChats(t *testing.T, cs *testChatStore, ids ...marotte.ChatID) {
 func TestSlashCatalog_EachChatReadsItsOwnSessionsList(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
+	noSlashRefresh(h)
 	seedSlashChats(t, cs, "c-agent", "c-spec")
 	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review"))
 	h.translateACPEvent("c-spec", h.originOf("c-spec"), slashFrameOf(t, "style"))
@@ -72,6 +80,7 @@ func TestSlashCatalog_EachChatReadsItsOwnSessionsList(t *testing.T) {
 func TestSlashCatalog_AChatWithNoListReadsTheObserversList(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
+	noSlashRefresh(h)
 	seedSlashChats(t, cs, "c-agent")
 	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review"))
 	for _, chatID := range []marotte.ChatID{"c-new", ""} {
@@ -96,6 +105,7 @@ func TestSlashCatalog_AChatWithNoListReadsTheObserversList(t *testing.T) {
 func TestSlashCatalog_AnnouncesAChangeToItsChat(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
+	noSlashRefresh(h)
 	seedSlashChats(t, cs, "c1", "c2")
 	before := h.bus.fanout.Position().Head
 	h.translateACPEvent("c1", h.originOf("c1"), slashFrameOf(t, "style"))
@@ -128,6 +138,7 @@ func TestSlashCatalog_ChatTeardownDropsItsList(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, cs, _ := newTestHub()
+			noSlashRefresh(h)
 			seedSlashChats(t, cs, "c-agent")
 			h.observerUpdate(slashFrameOf(t, "style"))
 			h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review"))
@@ -146,6 +157,7 @@ func TestSlashCatalog_ChatTeardownDropsItsList(t *testing.T) {
 func TestSlashCatalog_EngineEndDropsEveryChatsList(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
+	noSlashRefresh(h)
 	seedSlashChats(t, cs, "c-agent")
 	h.observerUpdate(slashFrameOf(t, "style"))
 	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "review"))
@@ -159,5 +171,28 @@ func TestSlashCatalog_EngineEndDropsEveryChatsList(t *testing.T) {
 	}
 	if types := extractTypes(t, bufferedSince(h, before)); !slices.Contains(types, string(marotte.EventSlashCommandsChanged)) {
 		t.Errorf("events = %v, want a slash_commands_changed", types)
+	}
+}
+
+// KAS's watcher pushes a prompt changed outside marotte to resident sessions only, so a chat's list that moves away
+// from the workspace list re-reads it through an observer pass, which a chat with no session then reads; a chat's
+// list equal to the workspace list starts none.
+func TestSlashCatalog_AChatsMovedListRefreshesTheWorkspaceList(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	opened := heldPasses(t, h)
+	seedSlashChats(t, cs, "c-agent")
+	h.observerUpdate(slashFrameOf(t, "style"))
+	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style"))
+	if refreshRunning(h) {
+		t.Fatal("a chat's list equal to the workspace list started a refresh")
+	}
+
+	h.translateACPEvent("c-agent", h.originOf("c-agent"), slashFrameOf(t, "style", "recall"))
+	pass := awaitPasses(t, opened, 1)[0]
+	pass.deliver(recallCommandsFrame(t, string(pass.SessionID())))
+	awaitPassClosed(t, pass)
+	if got, ready := slashMenuOf(t, h, "c-new"); !ready || !slices.Equal(got, []string{"recall"}) {
+		t.Errorf("a list-less chat's menu = %v (ready %v), want the refresh pass's [recall]", got, ready)
 	}
 }

@@ -227,7 +227,7 @@ func (rt *Runtime) onEngineReady(uint64) {
 			ctx, cancel := context.WithTimeout(rt.lifecycle.shutdownCtx, bootSeedTimeout)
 			defer cancel()
 			if err := rt.seedBoot(ctx); err != nil {
-				slog.Warn("the boot observer pass ended before KAS sent all it sends at a session door; the next session door sends it",
+				slog.Warn("the boot observer pass ended before KAS sent all it sends at a session door; the next chat's session door sends it",
 					"error", err)
 			}
 		})
