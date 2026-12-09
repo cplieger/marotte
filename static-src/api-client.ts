@@ -12,6 +12,7 @@ import {
 import { flushFrames } from "./frame-dispatch.js";
 import { sentWrite } from "./pending-writes.js";
 import { readSignal, readsStopped } from "./read-gate.js";
+import { epochFetch } from "./server-epoch.js";
 
 export type { Decoder } from "./wire/validators.gen.js";
 import type { Decoder } from "./wire/validators.gen.js";
@@ -19,7 +20,7 @@ import type { Decoder } from "./wire/validators.gen.js";
 // No baseUrl or prepareHeaders: paths are same-origin and the server checks Origin instead
 // of a CSRF token (internal/server/security.go). An ISOLATED instance, so nothing else can
 // mutate the module-global default.
-const fx = createFetch({ credentials: "same-origin" });
+const fx = createFetch({ credentials: "same-origin", fetchFn: epochFetch });
 
 /** Every read's answer resolves after the frames that arrived before it applied, so its caller
  *  writes the stores in arrival order. */
@@ -34,7 +35,7 @@ async function answered<T>(p: Promise<T>): Promise<T> {
 const STOPPED: ApiErr = {
   ok: false,
   status: 0,
-  error: "reads stopped: the server runs another build",
+  error: "reads stopped: the page must reload",
   code: "cancelled",
 };
 

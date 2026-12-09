@@ -255,7 +255,7 @@ func TestMiddlewareStack_GuardOrder(t *testing.T) {
 	mux, reached := requestPathMux()
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)
-	s := New(WithHostPolicy(policy))
+	s := New(WithHostPolicy(policy), WithAgent(&fakeEngine{}))
 	h := httpserver.Chain(mux, s.middlewareStack(baseCSPPolicy, idem)...)
 
 	post := func(host, origin string) *httptest.ResponseRecorder {

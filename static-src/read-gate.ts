@@ -3,7 +3,8 @@
 
 let gate = new AbortController();
 
-/** True while build-check.ts holds that the server runs another build. */
+/** True once build-check.ts finds the server runs another build or process. Reads never reopen:
+ *  the page reloads. */
 export function readsStopped(): boolean {
   return gate.signal.aborted;
 }
@@ -17,8 +18,7 @@ export function stopReads(): void {
   gate.abort();
 }
 
-export function reopenReads(): void {
-  if (gate.signal.aborted) {
-    gate = new AbortController();
-  }
+// deadset:ignore DS1102 -- test seam: reopens reads; build-check.ts's reset calls it
+export function _resetForTest(): void {
+  gate = new AbortController();
 }

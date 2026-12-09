@@ -35,6 +35,7 @@ import {
 } from "./run-content-scope.js";
 import { requestRunTurnRange } from "./run-turn-range.js";
 import { setSSEStatus } from "./send-state.js";
+import { noteServerEpoch } from "./server-epoch.js";
 import { fetchCatalog } from "./session-catalog.js";
 import { chatHoldingTurn, get } from "./store.js";
 import { loadList, loadMessages, requestTurnRange } from "./store-load.js";
@@ -113,6 +114,7 @@ function onLifecycle(ev: LifecycleEvent): void {
     // non-resumed hello reaches the tab before that connection's frames and runs (`sse-gap-order.test.ts`), and a
     // seat-change record before the new seat delivers.
     case "hello":
+      noteServerEpoch(ev.epoch);
       if (!ev.resumed) {
         emitBus(BUS_FRAME_GAP, { at: stamp() });
       }
@@ -570,6 +572,11 @@ async function revalidate(ctx: RevalidateContext): Promise<void> {
   }
   const result: DigestResult = await digest.check(snapshot, ctx.signal);
   if (result.kind === "must_refetch") {
+    // A page leaving for another process emits no reconcile whose reads would be refused.
+    noteServerEpoch(result.epoch);
+    if (readsStopped()) {
+      return;
+    }
     // Bind FIRST, so the loaders the reconcile runs refill the map at the new epoch instead of
     // being refused as stale.
     versions.bind(result.epoch);
@@ -585,6 +592,7 @@ async function revalidate(ctx: RevalidateContext): Promise<void> {
  *  so the wake refresh runs only in a visible tab. */
 async function tabRevalidate(ctx: TabRevalidateContext): Promise<void> {
   flushFrames();
+  noteServerEpoch(ctx.epoch ?? "");
   if (readsStopped()) {
     return;
   }

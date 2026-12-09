@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RevalidateContext, TabRevalidateContext, WorkerHost } from "@cplieger/sse";
 
 import { BUS_FRAME_GAP, BUS_PAGE_RESUMED, BUS_RECONCILE, onBus } from "./bus.js";
+import { _resetForTest as resetBuildCheck } from "./build-check.js";
+import { ensureBannerStack } from "./__test-helpers__/build-skew.js";
 import { queueFrame } from "./frame-dispatch.js";
 import { stamp, statementStamp } from "./turn-liveness.js";
-import { reopenReads, stopReads } from "./read-gate.js";
+import { readsStopped, _resetForTest as resetReadGate, stopReads } from "./read-gate.js";
 import {
   adoptPushSubscription,
   init,
@@ -218,6 +220,7 @@ beforeEach(() => {
 
 afterEach(() => {
   _resetForTest();
+  resetBuildCheck();
   hosted?.close();
   hosted = null;
 });
@@ -1721,7 +1724,7 @@ describe("every revalidation re-reads the held runs once", () => {
 // apply: the stream is what keeps a stopped page current while it waits to reload.
 describe("a revalidation on a page whose reads stopped", () => {
   afterEach(() => {
-    reopenReads();
+    resetReadGate();
   });
 
   /** Count the bus events a revalidation must not emit while reads are stopped. */
@@ -1788,7 +1791,7 @@ describe("a revalidation on a page whose reads stopped", () => {
       );
       expect(applied).toBe(true);
       await run;
-      await _tabRevalidateForTest(tabCtx({ cause: "hello", epoch: EPOCH_B }));
+      await _tabRevalidateForTest(tabCtx({ cause: "hello", full: true }));
     } finally {
       bus.off();
     }
@@ -1799,18 +1802,6 @@ describe("a revalidation on a page whose reads stopped", () => {
       reconciled: 0,
     });
     expect(scripted.requests).toEqual([]);
-  });
-
-  it("reads again once reads reopen", async () => {
-    observeStamp({ kind: "chat", ref: "X", version: "3" });
-    scripted.respond("/api/sync", digestAnswer([{ kind: "chat", ref: "X", version: "4" }]));
-    stopReads();
-    await _revalidateForTest(ctx());
-    reopenReads();
-    await _revalidateForTest(ctx());
-    expect(syncs()).toBe(1);
-    expect(mockRereadHeldRuns).toHaveBeenCalledTimes(1);
-    expect(mockLoadMessages).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1903,5 +1894,82 @@ describe("the organization sign-in subject re-reads the provider and its status"
         .snapshot()
         .held.find((h) => h.kind === "mcp_identity_provider")?.version,
     ).toBe("2");
+  });
+});
+
+describe("a server process other than the page's", () => {
+  /** The page's hello from process `epoch`, as both stream modes deliver it. */
+  function helloFrom(epoch: string): void {
+    _lifecycleForTest({
+      kind: "hello",
+      verdict: "fresh",
+      wire: 1,
+      resumed: false,
+      epoch,
+      floor: "0",
+      head: "0",
+    });
+  }
+
+  function reconciles(): { causes: string[]; off: () => void } {
+    const causes: string[] = [];
+    const off = onBus(BUS_RECONCILE, ({ cause }) => {
+      causes.push(cause);
+    });
+    return { causes, off };
+  }
+
+  beforeEach(() => {
+    ensureBannerStack();
+  });
+
+  it("named by a hello stops reads", () => {
+    helloFrom(EPOCH_A);
+    expect(readsStopped()).toBe(false);
+    helloFrom(EPOCH_B);
+    expect(readsStopped()).toBe(true);
+  });
+
+  it("named by the run the worker host routes stops reads and reconciles nothing", async () => {
+    helloFrom(EPOCH_A);
+    observeStamp({ kind: "chats", ref: "", version: "2" });
+    const bus = reconciles();
+    try {
+      await _tabRevalidateForTest(tabCtx({ cause: "hello", epoch: EPOCH_B }));
+    } finally {
+      bus.off();
+    }
+    expect(readsStopped()).toBe(true);
+    expect(bus.causes).toEqual([]);
+    expect(mockLoadList).not.toHaveBeenCalled();
+  });
+
+  it("named by this tab's digest stops reads and reconciles nothing", async () => {
+    helloFrom(EPOCH_A);
+    observeStamp({ kind: "chats", ref: "", version: "2" });
+    scripted.respond("/api/sync", () => json({ epoch: EPOCH_B, head: "0", must_refetch: true }));
+    const bus = reconciles();
+    try {
+      await _revalidateForTest(ctx({ epoch: EPOCH_A }));
+    } finally {
+      bus.off();
+    }
+    expect(readsStopped()).toBe(true);
+    expect(bus.causes).toEqual([]);
+  });
+
+  it("is not named by a digest's must_refetch at the page's own epoch, which reconciles once", async () => {
+    helloFrom(EPOCH_A);
+    observeStamp({ kind: "chats", ref: "", version: "2" });
+    scripted.respond("/api/sync", () => json({ epoch: EPOCH_A, head: "0", must_refetch: true }));
+    const bus = reconciles();
+    try {
+      await _revalidateForTest(ctx({ epoch: EPOCH_A }));
+    } finally {
+      bus.off();
+    }
+    expect(readsStopped()).toBe(false);
+    expect(bus.causes).toEqual(["must_refetch"]);
+    expect(versionMap().epoch()).toBe(EPOCH_A);
   });
 });

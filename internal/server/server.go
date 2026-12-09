@@ -487,14 +487,20 @@ var unknownEndpoint = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Reque
 	httpreply.NotFound(w, msgUnknownAPIEndpoint)
 })
 
-// apiNoStore marks every /api answer uncacheable; a handler that sets Cache-Control itself still
-// wins. Scoped by path so a non-API answer keeps its own policy, none included. The cleaned path
-// counts too, as in canonicalAPIPath, so that gate's 400 for /x/../api/version carries it.
-func apiNoStore(next http.Handler) http.Handler {
+// epochHeader names the server process on every /api answer: the hub's epoch, fixed for the process.
+// A page that sees a second one reloads (static-src/server-epoch.ts).
+const epochHeader = "Marotte-Epoch"
+
+// apiHeaders marks every /api answer uncacheable and names its process in epochHeader; a handler that
+// sets Cache-Control itself still wins. Scoped by path so a non-API answer keeps its own policy, none
+// included. The cleaned path counts too, as in canonicalAPIPath, so that gate's 400 for
+// /x/../api/version carries both.
+func (s *Server) apiHeaders(next http.Handler) http.Handler {
 	noStore := httpserver.NoStore()(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clean, _ := httpserver.CanonicalRequestPath(r.URL.Path)
 		if isAPIPath(r.URL.Path) || isAPIPath(clean) {
+			w.Header().Set(epochHeader, s.agent.Epoch())
 			noStore.ServeHTTP(w, r)
 			return
 		}
@@ -503,7 +509,7 @@ func apiNoStore(next http.Handler) http.Handler {
 }
 
 // middlewareStack returns the middleware wrapping the route mux, OUTERMOST FIRST: access log,
-// /api no-store, recovery, security (CSP + ALLOWED_HOSTS + CSRF), notify-token confinement, Fetch Metadata, the no-engine-wait read mark, canonical path, compression,
+// /api headers, recovery, security (CSP + ALLOWED_HOSTS + CSRF), notify-token confinement, Fetch Metadata, the no-engine-wait read mark, canonical path, compression,
 // dedup. A method so the ORDER, a security property, is assertable without a port.
 func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []httpserver.Middleware {
 	return []httpserver.Middleware{
@@ -520,7 +526,7 @@ func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []htt
 			httpserver.WithTemplatePathsUnder(preview.PathPrefix),
 		),
 		// OUTSIDE every gate, so each gate's refusal carries it too.
-		apiNoStore,
+		s.apiHeaders,
 		httpserver.Recoverer(),
 		func(next http.Handler) http.Handler { return securityMiddleware(cspPolicy, s.hostPolicy, next) },
 		confineNotifyToken(s.notifyGate),
