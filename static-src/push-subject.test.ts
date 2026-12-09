@@ -167,7 +167,11 @@ describe("a step question's subject", () => {
 describe("pushTargetTag against marotte.PushSubject.Tag", () => {
   // The server hashes the same tag into the push's Topic (push.topicOf), so a drift here would
   // collapse different tray slots at the push service, or none.
-  const golden = JSON.parse(subjectGoldenRaw) as { chat_id: string; subject: string; tag: string }[];
+  const golden = JSON.parse(subjectGoldenRaw) as {
+    chat_id: string;
+    subject: string;
+    tag: string;
+  }[];
 
   it("derives the Go tag for every golden subject", () => {
     expect(golden.length).toBeGreaterThan(0);
