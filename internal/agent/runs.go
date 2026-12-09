@@ -41,6 +41,10 @@ type Runs struct {
 	launchHosts launchHosts
 	bridges     *bridgeManager
 	coord       *bridgeCoordinator
+	// signIn is the sign-in's health a step's refused credential reports to; signInAsks its ask book, which each step
+	// turn marks at its open, nil with no vault.
+	signIn     *signInHealth
+	signInAsks *signInAsks `wiring:"optional"`
 	// notices queues per launching chat the finished runs whose notice KAS put in its steering buffer (run_notices.go).
 	notices map[marotte.ChatID][]runNotice
 	// plans holds each run's newest plan revision (run_plan.go), under mu.
@@ -171,6 +175,7 @@ type runChatReader interface {
 // useLog installs the run record.
 func (rs *Runs) useLog(l *runLog) {
 	l.admit = rs.admitLog
+	l.asks = rs.signInAsks
 	rs.log = l
 }
 
