@@ -153,6 +153,9 @@ type Engine struct {
 	exitReason exitReason
 	workDir    string
 	cliPath    string
+	// kiroVersion is the active kiro-cli version (WithKiroVersion), whose runtime entry holds the node the launcher
+	// runs; "" when the install is unmanaged.
+	kiroVersion string
 	// stateDir is EngineOpts.StateDir, where the launcher keeps Node's compile cache.
 	stateDir  string
 	extraArgs []string
@@ -226,6 +229,9 @@ func WithExitHook(fn func(ExitInfo)) Option { return func(e *Engine) { e.onExit 
 // WithDetachHandler receives each session lane cut loose for overflow; the handler answers its requests once and
 // closes the session.
 func WithDetachHandler(fn func(DetachedSession)) Option { return func(e *Engine) { e.onDetach = fn } }
+
+// WithKiroVersion names the active kiro-cli version, cliPath's version, "" when the install is unmanaged.
+func WithKiroVersion(v string) Option { return func(e *Engine) { e.kiroVersion = v } }
 
 // WithGeneration labels this engine's log lines with the owner's spawn count.
 func WithGeneration(gen uint64) Option { return func(e *Engine) { e.generation = gen } }
