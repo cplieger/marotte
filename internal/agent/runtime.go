@@ -669,7 +669,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		secrets:  openSecretStore(lc.configDir),
 		openTabs: tabLister(h.tabs),
 	}
-	h.mcpRegistry.clientSecrets = h.inbound.secrets != nil
+	h.mcpRegistry.clientSecrets, h.mcpRegistry.credentials = h.inbound.secrets != nil, h.inbound.secrets.Credentials
 	h.shellMgr = newShellManager(lc.shutdownCtx, workDir)
 	h.lines = buffer.NewLineTracker()
 	h.agentTerms = newAgentTerminals(bridgeP.mgr, lc, sseP.Broadcast, h.coord.turns.currentTurn)

@@ -234,7 +234,8 @@ func TestValidateOAuthRedirectURI_DoesNotEchoTheValue(t *testing.T) {
 	}
 }
 
-// KAS's isHttpsOrHttpLoopbackUrl holds oauth.issuer on every mode; userinfo never matches a discovered issuer.
+// KAS's isHttpsOrHttpLoopbackUrl holds oauth.issuer on every mode; userinfo never matches a discovered issuer, and
+// RFC 8414 section 2 gives an issuer no query or fragment.
 func TestValidate_OAuthIssuer(t *testing.T) {
 	withIssuer := func(issuer string) *Server {
 		sv := remoteWith("", "")
@@ -255,6 +256,12 @@ func TestValidate_OAuthIssuer(t *testing.T) {
 		{name: "oversize", srv: withIssuer("https://login.example.com/" + strings.Repeat("a", urlMax)), wantField: fieldOAuthIssuer},
 		{name: "controlChar", srv: withIssuer("https://login.example.com/\x01"), wantField: fieldOAuthIssuer},
 		{name: "userinfo", srv: withIssuer("https://user:pw@login.example.com"), wantField: fieldOAuthIssuer},
+		{name: "query", srv: withIssuer("https://login.example.com/tenant/v2.0?p=signin"), wantField: fieldOAuthIssuer},
+		{name: "emptyQuery", srv: withIssuer("https://login.example.com/?"), wantField: fieldOAuthIssuer},
+		{name: "fragment", srv: withIssuer("https://login.example.com/tenant#top"), wantField: fieldOAuthIssuer},
+		{name: "explicitPort", srv: withIssuer("https://login.example.com:8443/tenant")},
+		{name: "portOutOfRange", srv: withIssuer("https://login.example.com:84430/tenant"), wantField: fieldOAuthIssuer},
+		{name: "portZero", srv: withIssuer("https://login.example.com:0"), wantField: fieldOAuthIssuer},
 		{name: "stdio", srv: &Server{Transport: TransportStdio, Name: "s", Command: "npx", OAuthIssuer: "https://login.example.com"}, wantField: fieldOAuthIssuer},
 		{name: "registry", srv: &Server{Transport: transportRegistry, Name: "s", OAuthIssuer: "https://login.example.com"}, wantField: fieldOAuthIssuer},
 	} {

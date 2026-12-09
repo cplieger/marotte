@@ -11,9 +11,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -52,8 +54,8 @@ func (rt *Runtime) SetMCPClientSecret(ctx context.Context, client mcp.OAuthClien
 }
 
 // callClientSecret sends set (with secret) or clear for client. A set names the record's issuer as kiro-cli's
-// authorizationServer pin unless it holds a ${VAR}: kiro-cli compares that parameter unexpanded against the running
-// config's expanded issuer, so a placeholder pin would refuse every later connect and set.
+// authorizationServer pin, expanded as kiro-cli expands the running config's issuer: kiro-cli compares the parameter
+// unexpanded, so a literal ${VAR} pin would refuse every later connect and set.
 func (reg *mcpRegistry) callClientSecret(ctx context.Context, method string, client mcp.OAuthClient, secret string) error {
 	if !reg.clientSecrets {
 		return errNoSecretStore
@@ -66,14 +68,23 @@ func (reg *mcpRegistry) callClientSecret(ctx context.Context, method string, cli
 	params := map[string]any{"url": client.URL, "clientId": client.ClientID}
 	if secret != "" {
 		params["clientSecret"] = secret
-		if client.Issuer != "" && !mcp.HasPlaceholder(client.Issuer) {
-			params["authorizationServer"] = client.Issuer
+		if client.Issuer != "" {
+			params["authorizationServer"] = mcp.ExpandLikeKAS(client.Issuer, reg.kiroCLIEnv)
 		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, mcpReconnectTimeout)
 	defer cancel()
 	_, err := h.Call(cctx, method, params)
 	return err
+}
+
+// kiroCLIEnv reads name as kiro-cli inherits it: from this process, after the bridge's credential screen. The
+// variables the bridge sets on top (PATH, locale, kiro-cli's own settings) are not read.
+func (reg *mcpRegistry) kiroCLIEnv(name string) (string, bool) {
+	if bridge.Withholds(name, reg.engine.source.EnvAllow()) {
+		return "", false
+	}
+	return os.LookupEnv(name)
 }
 
 // clientSecretReq names the url, client ID and issuer the form saved or opened, so a secret never reaches a client

@@ -577,32 +577,60 @@ func TestImport_ClientCredentialsBlockLands(t *testing.T) {
 func TestImport_KeysKiroIgnoresForTheModeAreNoted(t *testing.T) {
 	for _, tc := range []struct {
 		name, oauth, note string
+		mode              oauthMode
 	}{
 		{
 			name:  "redirect under client credentials",
-			oauth: `{"clientId":"cid","issuer":"https://login.example.com","mode":"client-credentials","redirectUri":"localhost:7778"}`,
+			oauth: `{"clientId":"cid","issuer":"https://login.example.com","mode":"client-credentials","redirectUri":"localhost:7778","clientSecret":"cs"}`,
 			note:  "oauth.redirectUri: Not stored: Kiro ignores it under client credentials.",
+			mode:  oauthModeClientCredentials,
 		},
 		{
 			name: "issuer under enterprise", oauth: `{"mode":"enterprise","issuer":"https://login.example.com"}`,
 			note: "oauth.issuer: Not stored: Kiro ignores it under organization sign-in.",
+			mode: oauthModeEnterprise,
 		},
 		{
 			name: "redirect under enterprise", oauth: `{"mode":"enterprise","redirectUri":"localhost:7778"}`,
 			note: "oauth.redirectUri: Not stored: Kiro ignores it under organization sign-in.",
+			mode: oauthModeEnterprise,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, mux := newRoutedStore(t)
+			s.SetClientSecretSetter(&fakeSecretSetter{})
 			got := decodeImport(t, postImport(t, mux, `{"mcpServers": {"g": {"url":"https://mcp.example/mcp","oauth":`+tc.oauth+`}}}`))
 			if joined := noteLines(got.Notes); joined != tc.note {
 				t.Errorf("notes = %q, want %q", joined, tc.note)
 			}
 			raw := s.enabledRaw(t.Context())
-			if len(raw) != 1 || raw[0].OAuthRedirectURI != "" || (raw[0].OAuthMode == oauthModeEnterprise && raw[0].OAuthIssuer != "") {
-				t.Errorf("stored = %+v, want the ignored key cleared", raw)
+			if len(raw) != 1 || raw[0].OAuthMode != tc.mode || raw[0].OAuthRedirectURI != "" || (tc.mode == oauthModeEnterprise && raw[0].OAuthIssuer != "") {
+				t.Errorf("stored = %+v, want mode %q with the ignored key cleared", raw, tc.mode)
 			}
 		})
+	}
+}
+
+// A client-credentials server the paste created with no secret cannot connect until one is added, so the paste says
+// so; one already configured may hold a stored secret, and is not noted.
+func TestImport_ClientCredentialsWithNoSecretIsANote(t *testing.T) {
+	s, mux := newRoutedStore(t)
+	s.SetClientSecretSetter(&fakeSecretSetter{})
+	block := `{"mcpServers": {
+	  "m2m": {"url":"https://mcp.example/mcp","oauth": {"clientId":"cid","issuer":"https://login.example.com","mode":"client-credentials"}},
+	  "web": {"url":"https://web.example/mcp","oauth": {"clientId":"cid"}}}}`
+
+	got := decodeImport(t, postImport(t, mux, block))
+
+	want := "oauth.clientSecret: Not stored: the paste has none, and the server cannot connect until you add it from its settings."
+	if joined := noteLines(got.Notes); joined != want {
+		t.Errorf("notes = %q, want %q", joined, want)
+	}
+	if len(got.Notes) != 1 || got.Notes[0].Server != "m2m" {
+		t.Errorf("notes = %+v, want one on m2m", got.Notes)
+	}
+	if again := decodeImport(t, postImport(t, mux, block)); len(again.Notes) != 0 {
+		t.Errorf("re-paste notes = %q, want none for a server already configured", noteLines(again.Notes))
 	}
 }
 

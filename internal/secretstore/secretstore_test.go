@@ -1108,3 +1108,33 @@ func TestSignInReportIsBounded(t *testing.T) {
 		t.Errorf("len(reported) = %d after %d distinct keys, want the cap %d", n, maxEntries+1, maxEntries)
 	}
 }
+
+// Credentials lists what text shown to a person must never carry: a client secret whole, and the tokens and
+// client secret a JSON grant names at any depth; an issuer, a client id and an in-memory key are no credential.
+func TestCredentials(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	target := strings.Repeat("cd", 32)
+	for key, value := range map[string]string{
+		"kiro.mcp.client-secret." + target:                        "cs-value",
+		"kiro.mcp.client-secret-issuer." + sha256Hex(target, "x"): "https://login.example.com",
+		realKey:         `{"client_id":"probe-client","client_secret":"dcr-secret"}`,
+		keyOf("tokens"): `{"access_token":"at-value","refresh_token":"rt-value","expires_in":3600}`,
+		idpKey:          `{"tokens":{"id_token":"idt-value","access_token":"idp-at"},"account":"me"}`,
+		keyOf("pkce"):   "verifier-value",
+	} {
+		if err := s.Set(ctx, 0, key, value); err != nil {
+			t.Fatalf("Set(%s) = %v", key, err)
+		}
+	}
+	got := s.Credentials()
+	slices.Sort(got)
+	want := []string{"at-value", "cs-value", "dcr-secret", "idp-at", "idt-value", "rt-value"}
+	if !slices.Equal(got, want) {
+		t.Errorf("Credentials() = %q, want %q", got, want)
+	}
+	var none *Store
+	if c := none.Credentials(); c != nil {
+		t.Errorf("nil store Credentials() = %q, want nil", c)
+	}
+}

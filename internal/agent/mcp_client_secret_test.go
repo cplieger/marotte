@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,7 +31,10 @@ func clientSecretHub(t *testing.T) (*Runtime, *fakeBridge) {
 		"linear": {URL: "https://mcp.linear.example/mcp", ClientID: "marotte-client"},
 		"issued": {URL: "https://mcp.issued.example/mcp", ClientID: "svc", Issuer: "https://auth.issued.example"},
 		"templated": {
-			URL: "https://mcp.templated.example/mcp", ClientID: "svc", Issuer: "https://login.example.com/${TENANT}/v2.0",
+			URL: "https://mcp.templated.example/mcp", ClientID: "svc", Issuer: "https://login.example.com/${MAROTTE_TEST_TENANT}/v2.0",
+		},
+		"withheld": {
+			URL: "https://mcp.withheld.example/mcp", ClientID: "svc", Issuer: "https://login.example.com/${MAROTTE_TEST_TENANT_TOKEN}/v2.0",
 		},
 		"local": {},
 	})
@@ -121,9 +125,12 @@ func TestClientSecret_MismatchAnswers409WithTheIssuer(t *testing.T) {
 	}
 }
 
-// A set names the record's issuer as kiro-cli's authorizationServer pin, except a ${VAR} issuer, which kiro-cli
-// compares unexpanded against the running config's expanded one; a clear names only the url and client id.
+// A set names the record's issuer as kiro-cli's authorizationServer pin, expanded as kiro-cli expands the running
+// config's (a name its environment lacks stays literal there too), so the pin holds from the first set; a clear
+// names only the url and client id.
 func TestClientSecret_SetPinsTheRecordsIssuer(t *testing.T) {
+	t.Setenv("MAROTTE_TEST_TENANT", "contoso")
+	t.Setenv("MAROTTE_TEST_TENANT_TOKEN", "screened")
 	for _, tc := range []struct{ name, body, want string }{
 		{
 			"issuer", `{"server":"issued","url":"https://mcp.issued.example/mcp","clientId":"svc","issuer":"https://auth.issued.example","secret":"x"}`,
@@ -132,8 +139,13 @@ func TestClientSecret_SetPinsTheRecordsIssuer(t *testing.T) {
 		{"no issuer", `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"x"}`, ""},
 		{
 			"placeholder issuer",
-			`{"server":"templated","url":"https://mcp.templated.example/mcp","clientId":"svc","issuer":"https://login.example.com/${TENANT}/v2.0","secret":"x"}`,
-			"",
+			`{"server":"templated","url":"https://mcp.templated.example/mcp","clientId":"svc","issuer":"https://login.example.com/${MAROTTE_TEST_TENANT}/v2.0","secret":"x"}`,
+			"https://login.example.com/contoso/v2.0",
+		},
+		{
+			"placeholder the credential screen withholds",
+			`{"server":"withheld","url":"https://mcp.withheld.example/mcp","clientId":"svc","issuer":"https://login.example.com/${MAROTTE_TEST_TENANT_TOKEN}/v2.0","secret":"x"}`,
+			"https://login.example.com/${MAROTTE_TEST_TENANT_TOKEN}/v2.0",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -141,6 +153,9 @@ func TestClientSecret_SetPinsTheRecordsIssuer(t *testing.T) {
 
 			if rec := sendClientSecret(h, http.MethodPut, tc.body); rec.Code != http.StatusNoContent {
 				t.Fatalf("PUT = %d, want 204; body %s", rec.Code, rec.Body.String())
+			}
+			if n := countCalls(lane, methodKiroMCPSetClientSecret); n != 1 {
+				t.Fatalf("setClientSecret calls = %d, want 1", n)
 			}
 			got, ok := lane.paramsFor(methodKiroMCPSetClientSecret)["authorizationServer"]
 			if tc.want == "" && ok {
@@ -252,6 +267,48 @@ func TestClientSecret_ReflectingRefusalNeverCarriesTheSecret(t *testing.T) {
 	for name, got := range out {
 		if strings.Contains(got, testClientSecret) {
 			t.Errorf("%s carry the secret: %s", name, got)
+		}
+	}
+}
+
+// A failure text reflecting a credential the store holds, raw or JSON-escaped, reaches no status row, GET or
+// mcp_status frame.
+func TestMCPStatus_FailureTextCarriesNoStoredCredential(t *testing.T) {
+	const quoted = `tok"en-value`
+	h, _ := clientSecretHub(t)
+	h.mcpRegistry.credentials = func() []string { return []string{testClientSecret, quoted} }
+	before := h.bus.fanout.Position().Head
+	text := "invalid_client: " + testClientSecret + ` rejected; body {"access_token":"tok\"en-value"}`
+	msg := &marotte.RPCResponse{Method: "_kiro/mcp/status", Params: mustJSON(t, map[string]any{
+		"sessionId": "s1",
+		"servers": []map[string]any{
+			{"name": "issued", "status": "failed", "errorCode": "client_secret_required", "errorMessage": text},
+			{"name": "linear", "status": "failed", "errorMessage": "refused " + quoted},
+		},
+	})}
+
+	h.translateACPEvent("", h.originOf(""), msg)
+
+	status := httptest.NewRecorder()
+	h.mcpRegistry.handleStatus(status, httptest.NewRequest(http.MethodGet, "/api/mcp/status", nil))
+	var frames strings.Builder
+	for _, e := range bufferedSince(h, before) {
+		frames.Write(e.Event.Data)
+	}
+	snap := h.mcpRegistry.snapshot()
+	if len(snap) != 2 {
+		t.Fatalf("snapshot = %+v, want both failed rows", snap)
+	}
+	for _, r := range snap {
+		if !strings.Contains(r.Error, "[redacted]") {
+			t.Errorf("row %s error = %q, want the credential redacted", r.Name, r.Error)
+		}
+	}
+	for name, got := range map[string]string{"rows": fmt.Sprint(snap), "status": status.Body.String(), "frames": frames.String()} {
+		for _, needle := range []string{testClientSecret, quoted, `tok\"en-value`, `tok\\\"en-value`} {
+			if strings.Contains(got, needle) {
+				t.Errorf("%s carry %q: %s", name, needle, got)
+			}
 		}
 	}
 }

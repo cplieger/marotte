@@ -143,6 +143,7 @@ func TestValidate_IdentityProvider(t *testing.T) {
 		{Issuer: "http://localhost:8080/realms/dev", ClientID: "c"},
 		{Issuer: "http://127.0.0.1:9000", ClientID: "c"},
 		{Issuer: "http://[::1]:9000", ClientID: "c", TokenEndpoint: "http://localhost:9000/token"},
+		{Issuer: "https://idp.example", ClientID: "c", TokenEndpoint: "https://idp.example/token?tenant=a"},
 	}
 	for _, p := range ok {
 		if err := validateIdentityProvider(p); err != nil {
@@ -164,6 +165,10 @@ func TestValidate_IdentityProvider(t *testing.T) {
 		{&IdentityProvider{Issuer: "https://u:p@idp.example", ClientID: "c"}, fieldIDPIssuer},
 		{&IdentityProvider{Issuer: "https://idp.example", ClientID: "c", AuthorizationEndpoint: "https://u@idp.example/auth"}, fieldIDPAuthorizationEndpoint},
 		{&IdentityProvider{Issuer: "https://idp.example", ClientID: "c", TokenEndpoint: "http://u:p@localhost/token"}, fieldIDPTokenEndpoint},
+		{&IdentityProvider{Issuer: "https://idp.example/realm?x=1", ClientID: "c"}, fieldIDPIssuer},
+		{&IdentityProvider{Issuer: "https://idp.example/realm#x", ClientID: "c"}, fieldIDPIssuer},
+		{&IdentityProvider{Issuer: "https://idp.example:70000", ClientID: "c"}, fieldIDPIssuer},
+		{&IdentityProvider{Issuer: "https://idp.example", ClientID: "c", TokenEndpoint: "https://idp.example:0/token"}, fieldIDPTokenEndpoint},
 	}
 	for _, tc := range bad {
 		fields := fieldErrors(validateIdentityProvider(tc.p))

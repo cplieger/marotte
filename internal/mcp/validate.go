@@ -478,7 +478,7 @@ func validateRemote(s *Server) error {
 	errs.merge(validateOAuthField(fieldOAuthClientID, s.OAuthClientID, oauthClientIDMax))
 	errs.merge(validateOAuthMetadataURL(s.OAuthClientMetadataURL))
 	errs.merge(validateOAuthRedirectURI(s.OAuthRedirectURI))
-	errs.merge(validateIDPURL(fieldOAuthIssuer, fieldOAuthIssuer, s.OAuthIssuer))
+	errs.merge(validateIssuerURL(fieldOAuthIssuer, fieldOAuthIssuer, s.OAuthIssuer))
 	errs.merge(validateOAuthMode(s))
 	errs.merge(validateOAuthScopes(s.OAuthScopes))
 	errs.merge(validateKeyPairs(fieldHeaderPairs, s.Headers, maxHeaderEntries, headerValueMax, true))
@@ -756,7 +756,7 @@ func validateIdentityProvider(p *IdentityProvider) error {
 	if p.Issuer == "" {
 		errs.addf(fieldIDPIssuer, "issuer required")
 	} else {
-		errs.merge(validateIDPURL(fieldIDPIssuer, "issuer", p.Issuer))
+		errs.merge(validateIssuerURL(fieldIDPIssuer, "issuer", p.Issuer))
 	}
 	if p.ClientID == "" {
 		errs.addf(fieldIDPClientID, "client_id required")
@@ -769,8 +769,21 @@ func validateIdentityProvider(p *IdentityProvider) error {
 	return errs.join()
 }
 
+// validateIssuerURL is validateIDPURL plus RFC 8414 section 2's rule that an issuer has no query or fragment, which
+// would never match the issuer its discovery document names.
+func validateIssuerURL(field, label, raw string) error {
+	if err := validateIDPURL(field, label, raw); err != nil {
+		return err
+	}
+	if strings.ContainsAny(raw, "?#") {
+		return &fieldError{Field: field, Msg: label + " must not contain a query or fragment"}
+	}
+	return nil
+}
+
 // validateIDPURL accepts an empty value; else an absolute https URL, or http on localhost, 127.0.0.1 or [::1]
-// (kasLoopbackHost, which refuses a non-canonical IPv4 spelling KAS accepts), with no userinfo.
+// (kasLoopbackHost, which refuses a non-canonical IPv4 spelling KAS accepts), with no userinfo and any port in
+// 1-65535.
 func validateIDPURL(field, label, raw string) error {
 	if raw == "" {
 		return nil
@@ -784,10 +797,21 @@ func validateIDPURL(field, label, raw string) error {
 		return &fieldError{Field: field, Msg: label + " must be an absolute https URL"}
 	case u.User != nil:
 		return &fieldError{Field: field, Msg: label + " must not contain userinfo"}
+	case !validPort(u.Port()):
+		return &fieldError{Field: field, Msg: label + " port must be a number between 1 and 65535"}
 	case u.Scheme == schemeHTTPS:
 		return nil
 	case u.Scheme == schemeHTTP && kasLoopbackHost(u.Hostname()):
 		return nil
 	}
 	return &fieldError{Field: field, Msg: label + " must use https, or http on localhost, 127.0.0.1 or [::1]"}
+}
+
+// validPort accepts an absent port or one in 1-65535; url.Parse checks only that a port is digits.
+func validPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
 }
