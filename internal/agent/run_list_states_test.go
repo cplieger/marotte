@@ -633,7 +633,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 				w.l.readerStop("m-a", 7)
 				w.closed("m-a", listClose{})
 				w.door("y", "1 new")
-				if err := w.l.unqueue("u"); err != nil {
+				if _, err := w.l.unqueue("u"); err != nil {
 					t.Fatalf("discard u: %v", err)
 				}
 				w.l.takeEffects()

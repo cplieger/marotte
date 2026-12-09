@@ -1,7 +1,10 @@
 package agent
 
 import (
+	"cmp"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 )
@@ -14,31 +17,119 @@ const (
 	modelGateQuiet   = 30 * time.Second
 	modelGateSpacing = 10 * time.Second
 	modelGateCap     = 5 * time.Minute
+	// continueSpacing is the least time between two continues' starts across chats: the rate limit is the account's,
+	// so chats throttled together and retrying on their own clocks would throttle again together.
+	continueSpacing = time.Minute
 )
 
-// modelGate spaces the turns marotte starts on its own (run-attention wakes, released resends) under the account's
-// model rate limit, one per runtime and shared by every chat. Its mutex is a leaf: check and start run under a chat's
-// lc.mu.
+// modelGate spaces the turns marotte starts on its own (run-attention wakes, released resends, throttle continues)
+// under the account's model rate limit, one per runtime and shared by every chat, and queues the waiting continues
+// across chats. Its mutex is a leaf: check and start run under a chat's lc.mu.
 type modelGate struct {
 	now func() time.Time
 	// held is when each entry the gate holds was first held, keyed by entry id.
-	held         map[string]time.Time
+	held map[string]time.Time
+	// continues is the queue of waiting throttle continues across chats, keyed by entry id.
+	continues    map[string]queuedContinue
 	lastThrottle time.Time
 	lastStart    time.Time
+	lastContinue time.Time
 	// undo is what the newest start replaced, for unstart.
 	undo gateUndo
 	mu   sync.Mutex
 }
 
+// queuedContinue is one waiting continue: when its own backoff ends, and how to run its chat's taker again.
+type queuedContinue struct {
+	due  time.Time
+	wake func()
+}
+
 type gateUndo struct {
-	prevStart time.Time
-	since     time.Time
-	id        string
-	wasHeld   bool
+	prevStart    time.Time
+	since        time.Time
+	prevContinue time.Time
+	cont         queuedContinue
+	id           string
+	wasHeld      bool
+	wasQueued    bool
 }
 
 func newModelGate() *modelGate {
-	return &modelGate{now: time.Now, held: map[string]time.Time{}}
+	return &modelGate{now: time.Now, held: map[string]time.Time{}, continues: map[string]queuedContinue{}}
+}
+
+// queueContinue puts continue id in the queue, its own backoff ending at due; wake runs its chat's taker when the
+// queue's release times move, under the caller's locks, so it must not block. Queueing an id again replaces it, and
+// wakes the others only when its due moved.
+func (g *modelGate) queueContinue(id string, due time.Time, wake func()) {
+	g.mu.Lock()
+	was, ok := g.continues[id]
+	g.continues[id] = queuedContinue{due: due, wake: wake}
+	var wakes []func()
+	if !ok || !was.due.Equal(due) {
+		wakes = g.othersLocked(id)
+	}
+	g.mu.Unlock()
+	runWakes(wakes)
+}
+
+// dropContinue takes continue id out of the queue, so the ones after it may go sooner.
+func (g *modelGate) dropContinue(id string) {
+	g.mu.Lock()
+	_, ok := g.continues[id]
+	delete(g.continues, id)
+	var wakes []func()
+	if ok {
+		wakes = g.othersLocked(id)
+	}
+	g.mu.Unlock()
+	runWakes(wakes)
+}
+
+// release is when the queue releases continue id: its own backoff's end, and at least continueSpacing after the
+// release before it, in due order. Zero for an id not queued.
+func (g *modelGate) release(id string) time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.releaseLocked(id)
+}
+
+func (g *modelGate) releaseLocked(id string) time.Time {
+	if _, ok := g.continues[id]; !ok {
+		return time.Time{}
+	}
+	ids := slices.SortedFunc(maps.Keys(g.continues), func(a, b string) int {
+		return cmp.Or(g.continues[a].due.Compare(g.continues[b].due), cmp.Compare(a, b))
+	})
+	prev := g.lastContinue
+	for _, x := range ids {
+		at := g.continues[x].due
+		if !prev.IsZero() {
+			at = later(at, prev.Add(continueSpacing))
+		}
+		if x == id {
+			return at
+		}
+		prev = at
+	}
+	return time.Time{}
+}
+
+func (g *modelGate) othersLocked(id string) []func() {
+	var wakes []func()
+	for x, c := range g.continues {
+		if x != id && c.wake != nil {
+			wakes = append(wakes, c.wake)
+		}
+	}
+	return wakes
+}
+
+func runWakes(wakes []func()) {
+	for _, w := range wakes {
+		w()
+	}
 }
 
 // clock is the gate's now, which an open time is measured against.
@@ -68,26 +159,40 @@ func (g *modelGate) check(id string) (ok bool, openAt time.Time) {
 // since another chat may have started in between.
 func (g *modelGate) start(id string) (ok bool, openAt time.Time) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.admitLocked(id, true)
+	_, queued := g.continues[id]
+	ok, openAt = g.admitLocked(id, true)
+	var wakes []func()
+	if ok && queued {
+		wakes = g.othersLocked(id)
+	}
+	g.mu.Unlock()
+	runWakes(wakes)
+	return ok, openAt
 }
 
 // unstart takes back entry id's start, whose take the run list refused after it, unless another start came since.
 func (g *modelGate) unstart(id string) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	u := g.undo
-	if u.id != id {
-		return
+	var wakes []func()
+	if u := g.undo; u.id == id {
+		g.lastStart, g.undo = u.prevStart, gateUndo{}
+		if u.wasHeld {
+			g.held[id] = u.since
+		}
+		if u.wasQueued {
+			g.continues[id], g.lastContinue = u.cont, u.prevContinue
+			wakes = g.othersLocked(id)
+		}
 	}
-	g.lastStart, g.undo = u.prevStart, gateUndo{}
-	if u.wasHeld {
-		g.held[id] = u.since
-	}
+	g.mu.Unlock()
+	runWakes(wakes)
 }
 
 func (g *modelGate) admitLocked(id string, starts bool) (bool, time.Time) {
 	now := g.now()
+	if at := g.releaseLocked(id); now.Before(at) {
+		return false, at
+	}
 	since, held := g.held[id]
 	if !held {
 		since = now
@@ -109,6 +214,11 @@ func (g *modelGate) admitLocked(id string, starts bool) (bool, time.Time) {
 	delete(g.held, id)
 	g.undo = gateUndo{id: id, prevStart: g.lastStart, since: since, wasHeld: held}
 	g.lastStart = now
+	if c, queued := g.continues[id]; queued {
+		g.undo.cont, g.undo.wasQueued, g.undo.prevContinue = c, true, g.lastContinue
+		delete(g.continues, id)
+		g.lastContinue = now
+	}
 	return true, time.Time{}
 }
 

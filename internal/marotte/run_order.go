@@ -54,8 +54,8 @@ func (s RunEntryState) Live() bool {
 // RunEntryOrigin is the path that put an entry on the list.
 type RunEntryOrigin string
 
-// The paths that put an entry on the list: a message's (prompt to carried), kiro-cli's (wire, run), a rewind's, and
-// the notify door's.
+// The paths that put an entry on the list: a message's (prompt to carried), kiro-cli's (wire, run), a rewind's, the
+// notify door's, and marotte's continue after a turn that failed on a model throttle.
 const (
 	RunFromPrompt  RunEntryOrigin = "prompt"
 	RunFromQueue   RunEntryOrigin = "queue"
@@ -63,13 +63,18 @@ const (
 	RunFromSummary RunEntryOrigin = "summary"
 	// RunFromRetry is marotte's re-send of a prompt whose turn already closed: the empty retry (kind retry) or an
 	// owed resend its remedy released (kind row). Neither outlives the life that owes it.
-	RunFromRetry   RunEntryOrigin = "retry"
-	RunFromWire    RunEntryOrigin = "wire"
-	RunFromRun     RunEntryOrigin = "run"
-	RunFromCarried RunEntryOrigin = "carried"
-	RunFromRewind  RunEntryOrigin = "rewind"
-	RunFromNotify  RunEntryOrigin = "notify"
+	RunFromRetry    RunEntryOrigin = "retry"
+	RunFromWire     RunEntryOrigin = "wire"
+	RunFromRun      RunEntryOrigin = "run"
+	RunFromCarried  RunEntryOrigin = "carried"
+	RunFromRewind   RunEntryOrigin = "rewind"
+	RunFromNotify   RunEntryOrigin = "notify"
+	RunFromThrottle RunEntryOrigin = "throttle"
 )
+
+// endsWithLife reports an origin whose entries no new life keeps: a re-send and a continue, whose turn or schedule
+// belongs to the life that owed it.
+func (o RunEntryOrigin) endsWithLife() bool { return o == RunFromRetry || o == RunFromThrottle }
 
 // RunWant is how a waiting row may be delivered, fixed when it is placed.
 type RunWant string
@@ -81,14 +86,25 @@ const (
 	RunWantPrompt RunWant = "prompt"
 )
 
+// AutoContinue is one attempt of the continue marotte queues by itself after a turn that failed on a model throttle.
+type AutoContinue struct {
+	// DueAt is when the queue of continues across chats releases the attempt, in Unix milliseconds; the model gate
+	// can hold it longer.
+	DueAt    int64 `json:"due_at"`
+	Attempt  int   `json:"attempt"`
+	Attempts int   `json:"attempts"`
+}
+
 // RunEntry is one entry of Chat.Run, in run order: the live entries first, then what runs after them.
 type RunEntry struct {
 	// Row is a row or retry entry's message.
-	Row    *QueuedPrompt  `json:"row,omitempty"`
-	ID     string         `json:"id"`
-	Kind   RunEntryKind   `json:"kind"`
-	State  RunEntryState  `json:"state"`
-	Origin RunEntryOrigin `json:"origin"`
+	Row *QueuedPrompt `json:"row,omitempty"`
+	// AutoContinue is set on a continue entry (origin throttle).
+	AutoContinue *AutoContinue  `json:"auto_continue,omitempty"`
+	ID           string         `json:"id"`
+	Kind         RunEntryKind   `json:"kind"`
+	State        RunEntryState  `json:"state"`
+	Origin       RunEntryOrigin `json:"origin"`
 	// Turn is the turn id once the entry's turn opened: the transcript then shows its message.
 	Turn string  `json:"turn,omitempty"`
 	Want RunWant `json:"want,omitempty"`
@@ -150,9 +166,10 @@ const sendProbeID = "\x00send"
 // VerbFor is what a user's send of kind does on the list as it stands, by Deliver: prompt (taken now), steer (into
 // the running turn, once its prompt is written and the steer offered ahead is answered) or queue. It reads no
 // HeadFacts but the mode, so the header projected from a stored list answers it too; a held close answers as if
-// resolved, since the send is taken when it is. A queue_prompt answered prompt is a send with nothing to queue
-// behind, which the caller refuses no_turn.
+// resolved, since the send is taken when it is, and a waiting continue as gone, since the send ends it. A queue_prompt
+// answered prompt is a send with nothing to queue behind, which the caller refuses no_turn.
 func VerbFor(entries []RunEntry, mode InterruptMode, kind SendKind) SendVerb {
+	entries = withoutWaitingContinue(entries)
 	send := RunEntry{ID: sendProbeID, Kind: RunKindRow, State: RunPending, Want: WantFor(entries, mode, kind)}
 	at := insertAt(entries)
 	with := slices.Insert(slices.Clone(entries), at, send)
@@ -377,21 +394,30 @@ func RunViewOf(entries []RunEntry, version uint64) RunView {
 		}
 		v.Entries[i] = ev
 	}
-	v.NextWait = waitIfInserted(entries, insertAt(entries), &RunEntry{Kind: RunKindRow, State: RunPending})
+	sent := withoutWaitingContinue(entries)
+	v.NextWait = waitIfInserted(sent, insertAt(sent), &RunEntry{Kind: RunKindRow, State: RunPending})
 	// A steer kiro-cli still holds unsent goes as a turn of its own at the front of the pending entries.
-	v.UnreadWait = waitIfInserted(entries, len(LivePrefix(entries)), &RunEntry{Kind: RunKindRow, State: RunPending})
+	v.UnreadWait = waitIfInserted(sent, len(LivePrefix(sent)), &RunEntry{Kind: RunKindRow, State: RunPending})
 	return v
 }
 
-// SanitizeRun is the list a new life starts from: only rows whose turn never opened and that re-send no turn, and
-// no steer handed to kiro-cli (offered or in its buffer), whose words the life's end or the shutdown recorded. A
-// process's first life drops the notify door's entries (their callers send again while unread) but a rule's, whose engine settles it at boot, and
+// withoutWaitingContinue is entries less a continue not taken yet, which the user's next send ends.
+func withoutWaitingContinue(entries []RunEntry) []RunEntry {
+	return slices.DeleteFunc(slices.Clone(entries), func(e RunEntry) bool {
+		return e.Origin == RunFromThrottle && !e.State.Live()
+	})
+}
+
+// SanitizeRun is the list a new life starts from: only rows whose turn never opened and that re-send no turn, no
+// steer handed to kiro-cli (offered or in its buffer), whose words the life's end or the shutdown recorded, and no
+// continue, whose schedule ends with the life. A process's first life drops the
+// notify door's entries (their callers send again while unread) but a rule's, whose engine settles it at boot, and
 // holds the rest, so a restart sends nothing unasked; a later life keeps a door entry as it was, pending or paused (a close never undoes a stop), keeps held rows
 // held and pauses the rest, so they wait for that life's next clean turn end; a row paused there keeps its StopPaused.
 func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 	var out []RunEntry
 	for _, e := range entries {
-		if e.Kind != RunKindRow || e.Row == nil || e.Turn != "" || e.Origin == RunFromRetry {
+		if e.Kind != RunKindRow || e.Row == nil || e.Turn != "" || e.Origin.endsWithLife() {
 			continue
 		}
 		if (e.State.Live() && e.State != RunStarting) || e.State == RunOffered || e.State == RunInKAS {

@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/sanitize"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
@@ -140,7 +141,8 @@ func (bc *bridgeCoordinator) finalizeTurn(ctx context.Context, chatID marotte.Ch
 	bc.closeSummaryMark(ctx, chatID)
 	cf := bc.closeFactsOf(t, tc.Closer, outcome)
 	cf.answerWait = answerWait
-	t.closeFacts = listCloseOf(t, tc.Closer, &cf, &result)
+	retries := func() bool { return settings.RateLimitRetry(ctx, bc.lifecycle.configDir) }
+	t.closeFacts = listCloseOf(t, tc.Closer, &cf, &result, retries)
 	t.closeFacts.account = bc.signin.account()
 	// Before finish, whose idle edge asks the release: the tail's hold must already stand there.
 	lifeCtx, done, ok := bc.turns.beginTail(t.lc)
@@ -190,9 +192,11 @@ func promptBound(t *activeTurn) bool {
 }
 
 // listCloseOf is the close's facts the run list reads at finish (runList.turnClosed): its grade and outcome, whether it
-// failed on a model throttle, whether the turn ended clean on the wire with nothing emitted, which re-sends a
-// retry-marked prompt once, and the remedy a failure that kept its prompt from running waits on (runList.oweResend).
-func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marotte.TurnResult) *listClose {
+// failed on a model throttle and marotte continues it, whether the turn ended clean on the wire with nothing
+// emitted, which re-sends a retry-marked prompt once, and the remedy a failure that kept its prompt from running
+// waits on (runList.oweResend). retries is the Settings switch, read only for a throttled turn.
+func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marotte.TurnResult, retries func() bool) *listClose {
+	throttled := cf.outcome == marotte.TurnOutcomeFailed && throttledTurn(t)
 	return &listClose{
 		clean:      command.CloseFacts{Outcome: cf.outcome, Unattended: cf.unattended}.Clean(),
 		handoff:    closer == closerPromptHandoff,
@@ -202,7 +206,9 @@ func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marot
 		at:         time.Now(),
 		retryID:    "retry-" + t.ID,
 		outcome:    cf.outcome,
-		throttled:  cf.outcome == marotte.TurnOutcomeFailed && throttledTurn(t),
+		throttled:  throttled,
+		// A Bot turn and a run's host session have nobody to continue for; a step's session has no run list.
+		autoContinue: throttled && !t.automatic && !marotte.IsRunHostChat(t.Chat) && retries(),
 	}
 }
 

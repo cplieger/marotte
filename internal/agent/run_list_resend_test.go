@@ -68,7 +68,7 @@ func TestListCloseOf_OwesAResendOnlyForAPromptThatNeverRan(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			at := &activeTurn{ID: "t-1", Chat: "c1", Seq: 7}
 			// Interrupted: a failed outcome would read the turn's log for a throttle, which this turn has none of.
-			c := listCloseOf(at, closerPromptFailure, &closeFacts{outcome: marotte.TurnOutcomeInterrupted}, &tc.result)
+			c := listCloseOf(at, closerPromptFailure, &closeFacts{outcome: marotte.TurnOutcomeInterrupted}, &tc.result, func() bool { return false })
 			if c.resend != tc.want {
 				t.Errorf("resend = %v, want %v", c.resend, tc.want)
 			}
@@ -507,7 +507,7 @@ func TestListCloseOf_UnboundUntilTheTurnBinds(t *testing.T) {
 	t.Parallel()
 	result := marotte.TurnResult{FailureKind: marotte.FailureKindSignIn, EmittedNothing: true}
 	closeOf := func(at *activeTurn) *listClose {
-		return listCloseOf(at, closerPromptFailure, &closeFacts{outcome: marotte.TurnOutcomeInterrupted}, &result)
+		return listCloseOf(at, closerPromptFailure, &closeFacts{outcome: marotte.TurnOutcomeInterrupted}, &result, func() bool { return false })
 	}
 	if c := closeOf(&activeTurn{ID: "t-1"}); !c.unbound {
 		t.Error("a turn with no log reads bound")
@@ -532,7 +532,7 @@ func TestListCloseOf_APlanBeforeTheFailureOwesNoResend(t *testing.T) {
 	if _, err := at.Log.Plan(t.Context(), marotte.EntryPlan{Entries: []marotte.PlanEntry{{Content: "read the spec"}}}); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
-	if c := listCloseOf(at, closerPromptFailure, &closeFacts{outcome: marotte.TurnOutcomeInterrupted}, &result); c.resend != resendNone {
+	if c := listCloseOf(at, closerPromptFailure, &closeFacts{outcome: marotte.TurnOutcomeInterrupted}, &result, func() bool { return false }); c.resend != resendNone {
 		t.Errorf("resend = %v, want none after a plan", c.resend)
 	}
 }

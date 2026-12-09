@@ -617,9 +617,12 @@ func (rs *Runs) writeHealResume(ctx context.Context, a runAdmission, chatID maro
 	return true, nil
 }
 
-// healContinueText is KAS's own continuation of a step whose turn was interrupted (acp-server.js zlr, KAS 3.1.0),
-// sent as the answer that continues a step paused on a stale question.
-const healContinueText = `Continue - your previous turn was interrupted before it finished. Pick up where you left off. ` +
+// continueText opens KAS's own continuation of a step whose turn was interrupted (acp-server.js zlr, KAS 3.1.0): the
+// part that is not about a step, which continues a chat's throttled turn (scheduleContinue).
+const continueText = `Continue - your previous turn was interrupted before it finished. Pick up where you left off.`
+
+// healContinueText is KAS's whole continuation, sent as the answer that continues a step paused on a stale question.
+const healContinueText = continueText + ` ` +
 	`When the step's assigned work is complete, call send_message with sessionId "parent" and severity "success"; ` +
 	`if you need user input, "warning"; if the work has failed, "error".`
 
