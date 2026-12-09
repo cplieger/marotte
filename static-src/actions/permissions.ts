@@ -1,6 +1,6 @@
 // Actions for the native (Cedar) permission policy, the sole tool-call authorization surface.
 
-import { apiAction, retryNetwork, RETRY_STANDARD } from "./index.js";
+import { apiAction, retryNetwork, REPLAY, RETRY_STANDARD } from "./index.js";
 import type { PolicyExplainResult } from "../types.js";
 
 // These write permissions.yaml, which KAS hot-reloads. No optimistic update: the view is a server
@@ -29,7 +29,7 @@ export const editNativeRule = apiAction<NativeRuleArgs, { ok?: boolean; error?: 
   retry: RETRY_STANDARD,
   idempotencyKey: true,
   scope: "permissions",
-  request: (a) => ({ method: "POST", path: "/api/permissions/rules", body: a }),
+  request: (a) => ({ method: "POST", path: "/api/permissions/rules", body: a, replay: REPLAY }),
   error: "Could not update policy rule",
 });
 
@@ -57,6 +57,13 @@ export const setSecurityProfile = apiAction<
   name: "permissions.set_profile",
   effect: "write",
   scope: "permissions",
-  request: (a) => ({ method: "POST", path: "/api/permissions/profile", body: a }),
+  // internal/server codeLivePolicyUnread: Customize refused before it copied anything.
+  request: (a) => ({
+    method: "POST",
+    path: "/api/permissions/profile",
+    body: a,
+    noEffect: ["live_policy_unread"],
+    preLookup: ["live_policy_unread"],
+  }),
   error: false,
 });

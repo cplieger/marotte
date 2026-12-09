@@ -160,7 +160,7 @@ var (
 		errors.New("this run is already running, so nothing was resumed"))
 	errRunAlreadyPaused = command.StatusErrorReason(http.StatusConflict, "already_paused",
 		errors.New("this run is already paused, so nothing was paused"))
-	errRunStateUnread = command.StatusError(http.StatusServiceUnavailable,
+	errRunStateUnread = command.StatusErrorReason(http.StatusServiceUnavailable, codeRunNotReached,
 		errors.New("this run's state could not be read, so nothing was changed. Try again"))
 	errRunGone           = command.StatusError(http.StatusNotFound, errors.New("run not found"))
 	errRunAwaitingAnswer = command.StatusErrorReason(http.StatusConflict, "awaiting_answer",

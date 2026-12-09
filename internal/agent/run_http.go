@@ -984,16 +984,24 @@ const deleteUnconfirmedText = "The delete was sent, but its answer was lost. " +
 const controlUnreadText = "The run control was sent but its answer could not be read. " +
 	"Refresh the run to see where it is."
 
+// codeRunNotReached is the code of every answer to a verb that never reached its run, which the client reads as a
+// write that ran nothing.
+const codeRunNotReached = "run_not_reached"
+
 // writeHeadErr answers a verb whose gate read of the run failed: 503 when kiro-cli did not answer it, since a later
 // try usually reads it, else 500.
 func writeHeadErr(w http.ResponseWriter, verb, id string, err error) {
 	slog.Warn("run control: status read failed",
 		"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
 	if rErr := runReadErr(err); errors.Is(rErr, errRunUnread) {
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(errRunUnread.Error()))
+		writeNotReached(w, http.StatusServiceUnavailable, errRunUnread.Error())
 		return
 	}
-	httpreply.InternalError(w, errors.New(verb+" failed"))
+	writeNotReached(w, http.StatusInternalServerError, verb+" failed")
+}
+
+func writeNotReached(w http.ResponseWriter, status int, text string) {
+	httpserver.WriteJSONStatus(w, status, httpreply.ErrorJSONWithCode(text, codeRunNotReached))
 }
 
 // gaveUpText is the sentence a verb that gave up waiting answers: on the run's read, else on its session or another
@@ -1088,15 +1096,15 @@ func writeUnsentControlErr(w http.ResponseWriter, verb, id string, err error) bo
 	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread):
 		slog.Warn("run control timed out waiting for the run, so nothing was sent",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(gaveUpText(err)))
+		writeNotReached(w, http.StatusServiceUnavailable, gaveUpText(err))
 	case engineHoldsSession(err):
 		slog.Warn("run control refused: kiro-cli has not released the run's launching session",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(marotte.ErrSessionClosing.Error()))
+		writeNotReached(w, http.StatusServiceUnavailable, marotte.ErrSessionClosing.Error())
 	case errors.Is(err, errRunHostStart):
 		slog.Warn("run control failed",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
-		httpreply.InternalError(w, errors.New(verb+" failed"))
+		writeNotReached(w, http.StatusInternalServerError, verb+" failed")
 	default:
 		return false
 	}

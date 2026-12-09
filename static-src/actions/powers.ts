@@ -3,6 +3,7 @@
 
 import { apiAction } from "./index.js";
 import type { ActionErrorLike } from "./index.js";
+import { withoutMayHaveRun } from "./server-sentence.js";
 import { seg } from "../path-segment.js";
 
 interface PowerArgs {
@@ -10,9 +11,9 @@ interface PowerArgs {
 }
 
 function failure(verb: string, name: string, err: ActionErrorLike): string {
-  // The server's sentence already says the change was made.
+  // The server's sentence already says the change was made, so reactive's may-have-run words would repeat it.
   if (err.code === "render_failed") {
-    return err.message;
+    return withoutMayHaveRun(err.message);
   }
   if (err.code === "timeout") {
     return `Still ${verb === "install" ? "installing" : "removing"} ${name}; the list updates when it finishes`;

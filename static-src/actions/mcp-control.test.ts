@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
 
 vi.mock("../toast.js", () =>
   import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
@@ -52,15 +53,15 @@ describe("reconnectServer", () => {
     const settled = reconnectServer
       .dispatch({ server: "everything" }, { onSuccess: done })
       .catch(() => undefined);
-    // Each retry's delay is armed only after the previous response settles, so step past each one.
-    for (let i = 0; i < 5; i++) {
-      await vi.advanceTimersByTimeAsync(5_000);
-    }
+    await vi.advanceTimersByTimeAsync(5_000);
     await settled;
+    // An unkeyed write that may have run is never resent.
+    expect(mockFetch).toHaveBeenCalledOnce();
     expect(done).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith(
-      `Could not reconnect integration: ${sentence}`,
-      expect.anything(),
+      mayHaveRun(`Could not reconnect integration: ${sentence}`),
+      // Unkeyed, so no Retry.
+      undefined,
     );
   });
 });

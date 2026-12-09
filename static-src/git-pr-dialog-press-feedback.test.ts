@@ -180,7 +180,9 @@ describe("the New PR dialog", () => {
     expectBusy(submit());
     expect(status().textContent).toBe("Opening the pull request…");
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]!.url).toBe(`/api/forges/github%3Agithub.com/repos/${REPO_ID}/prs`);
+    expect(calls[0]!.url).toBe(
+      `${location.origin}/api/forges/github%3Agithub.com/repos/${REPO_ID}/prs`,
+    );
     calls[0]!.answer(
       json({ error: "a pull request already exists for alice:feat/x", code: "conflict" }, 422),
     );
@@ -221,7 +223,9 @@ describe("the New PR dialog", () => {
       "https://github.com/alice/one/pull/12",
     );
     await vi.waitFor(() =>
-      expect(calls.some((c) => c.url === "/api/forges/inventory/refresh")).toBe(true),
+      expect(calls.some((c) => c.url === `${location.origin}/api/forges/inventory/refresh`)).toBe(
+        true,
+      ),
     );
     expect(submit().checkVisibility(), "Open pull request is off screen").toBe(false);
     expect(host.querySelector(".pr-dialog-footer [data-pr-close]")?.textContent).toBe("Close");

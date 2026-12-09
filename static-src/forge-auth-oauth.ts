@@ -132,7 +132,7 @@ export function renderDeviceSignIn(
       start,
       async () => {
         const o = await startDeviceFlow.dispatch(req).outcome;
-        if (o.status === "cancelled") {
+        if (o.status === "cancelled" || o.status === "waiting") {
           return;
         }
         if (o.status === "error") {

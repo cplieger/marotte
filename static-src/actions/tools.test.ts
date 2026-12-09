@@ -74,7 +74,7 @@ describe("tools.load", () => {
     await Promise.all([p1, p2]);
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/tools");
+    expect(url).toBe(`${location.origin}/api/tools`);
     expect(opts.method).toBe("GET");
   });
 
@@ -120,7 +120,7 @@ describe("tools.create", () => {
     expect(createTool.name).toBe("tools.create");
     const d = await createTool.dispatch({ name: "ripgrep" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/tools");
+    expect(url).toBe(`${location.origin}/api/tools`);
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body as string).name).toBe("ripgrep");
     expect(d?.job?.id).toBe("tj-1");
@@ -155,7 +155,7 @@ describe("tools.install", () => {
     mockFetch.mockResolvedValue(new Response(jobBody, { status: 202 }));
     await installTool.dispatch({ name: "@scope/pkg" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/tools/%40scope%2Fpkg/install");
+    expect(url).toBe(`${location.origin}/api/tools/%40scope%2Fpkg/install`);
     expect(opts.method).toBe("POST");
   });
 });
@@ -165,7 +165,7 @@ describe("tools.update", () => {
     mockFetch.mockResolvedValue(new Response(jobBody, { status: 202 }));
     await updateTools.dispatch(undefined);
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/tools/update");
+    expect(url).toBe(`${location.origin}/api/tools/update`);
     expect(JSON.parse(opts.body as string)).toEqual({});
   });
 
@@ -192,7 +192,7 @@ describe("tools.patch", () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     await patchTool.dispatch({ name: "gh", pin: true });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/tools/gh");
+    expect(url).toBe(`${location.origin}/api/tools/gh`);
     expect(opts.method).toBe("PATCH");
     expect(JSON.parse(opts.body as string)).toEqual({ pin: true });
   });
@@ -203,7 +203,7 @@ describe("tools.delete", () => {
     mockFetch.mockResolvedValue(new Response(jobBody, { status: 202 }));
     const d = await deleteTool.dispatch({ name: "gh" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/tools/gh");
+    expect(url).toBe(`${location.origin}/api/tools/gh`);
     expect(opts.method).toBe("DELETE");
     expect(d).toEqual(JSON.parse(jobBody));
   });
@@ -222,7 +222,7 @@ describe("tools.delete", () => {
   it("sends force as a query param when cascading", async () => {
     mockFetch.mockResolvedValue(new Response(jobBody, { status: 202 }));
     await deleteTool.dispatch({ name: "java", force: true });
-    expect(mockFetch.mock.calls[0]![0]).toBe("/api/tools/java?force=1");
+    expect(mockFetch.mock.calls[0]![0]).toBe(`${location.origin}/api/tools/java?force=1`);
   });
 });
 
@@ -359,7 +359,7 @@ describe("tools.search", () => {
     await vi.advanceTimersByTimeAsync(50);
     await Promise.all([p1, p2]);
     expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(mockFetch.mock.calls[0]![0]).toBe("/api/tools/search?q=rip%20grep");
+    expect(mockFetch.mock.calls[0]![0]).toBe(`${location.origin}/api/tools/search?q=rip%20grep`);
   });
 });
 
@@ -367,7 +367,7 @@ describe("tools.jobs", () => {
   it("GETs /api/tools/jobs", async () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ recent: [] }), { status: 200 }));
     await getToolsJobs.dispatch(undefined);
-    expect(mockFetch.mock.calls[0]![0]).toBe("/api/tools/jobs");
+    expect(mockFetch.mock.calls[0]![0]).toBe(`${location.origin}/api/tools/jobs`);
   });
 });
 
@@ -376,7 +376,7 @@ describe("tools.cancel_job", () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     await cancelToolJob.dispatch({ id: "tj-9" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/tools/jobs/tj-9/cancel");
+    expect(url).toBe(`${location.origin}/api/tools/jobs/tj-9/cancel`);
     expect(opts.method).toBe("POST");
   });
 });
@@ -416,7 +416,7 @@ describe("tools.status", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(r1).toEqual({ npx: false, gh: true });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/tools/status");
+    expect(url).toBe(`${location.origin}/api/tools/status`);
     expect(opts.method).toBe("GET");
   });
 });

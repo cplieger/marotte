@@ -138,7 +138,8 @@ describe("downloadFiles action", () => {
     downloadFiles.cancel();
     const result = await promise;
 
-    expect(result).toBeNull();
+    // reactive settles a run() that resolves after its cancel as that run's result.
+    expect(result).toBeUndefined();
     expect(clickSpy).not.toHaveBeenCalled();
     if (createURL.mock.calls.length > 0) {
       expect(revokeURL).toHaveBeenCalledWith("blob:fake-url");
