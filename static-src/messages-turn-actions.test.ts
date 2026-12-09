@@ -355,7 +355,9 @@ describe("Branch from here", () => {
 
   /** The live session behind the card: t1 opened by u1, t2 by u2, with a compaction watermark on
    *  t1's reply, or holding neither turn once `rewound`. */
-  function session(opts: { readonly watermark?: string; readonly rewound?: boolean } = {}): Session {
+  function session(
+    opts: { readonly watermark?: string; readonly rewound?: boolean } = {},
+  ): Session {
     const open = (turn: string, n: number, prompt: string): Entry => ({
       id: `${turn}-open`,
       turn,
@@ -376,9 +378,9 @@ describe("Branch from here", () => {
             ],
       ),
     };
-    return (opts.watermark === undefined
-      ? s
-      : { ...s, compaction_watermark: opts.watermark }) as never;
+    return (
+      opts.watermark === undefined ? s : { ...s, compaction_watermark: opts.watermark }
+    ) as never;
   }
 
   function branchable(f: Fixture): Turn {
