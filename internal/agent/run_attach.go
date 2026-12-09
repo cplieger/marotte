@@ -1,7 +1,7 @@
 package agent
 
-// An attached launch: POST /api/runs with a chat_id creates the run on that chat's session, which parents it, as
-// the chat's own agent's launch is parented. Every refusal answers before any run exists.
+// An attached launch: POST /api/runs creates the run on its chat_id's session, which parents it, as the chat's own
+// agent's launch is parented. Every refusal answers before any run exists.
 
 import (
 	"context"
@@ -43,8 +43,12 @@ var attachRefusals = map[marotte.RunLaunchRefusal]struct {
 	text   string
 	status int
 }{
-	marotte.RunLaunchChatNotFound: {status: http.StatusNotFound, text: "No chat has this id, so no run was created. " +
-		"Take the id from the chat's address (/chat/<id>) or from the ref of its chat tab in GET /api/tabs."},
+	marotte.RunLaunchChatRequired: {status: http.StatusBadRequest, text: "The request names no chat, so no run was " +
+		"created. Pass chat_id, the chat the run reports to: the id in the chat's address (/chat/<id>) or the ref of " +
+		"its chat tab in GET /api/tabs."},
+	marotte.RunLaunchChatNotFound: {status: http.StatusBadRequest, text: "No chat has this id, so no run was created. " +
+		"Pass chat_id, the chat the run reports to: the id in the chat's address (/chat/<id>) or the ref of its chat " +
+		"tab in GET /api/tabs."},
 	marotte.RunLaunchChatClosed: {status: http.StatusConflict, text: "The chat is closed, so no run was created. " +
 		"Reopen it from History, then launch again."},
 	marotte.RunLaunchChatSessionUnavailable: {status: http.StatusServiceUnavailable, text: "The chat's session could not be loaded, " +

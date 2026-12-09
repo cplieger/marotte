@@ -46,8 +46,9 @@ func holdCatalog(t *testing.T, h *Runtime) {
 // run under the one-live-run rule.
 func TestLaunch_ReadsTheRenamedRecipeLiveAfterACatalogChange(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, cs, br := newTestHub()
 	launchableRecipe(br, "wf_second")
+	seedAttachChat(t, cs)
 	holdCatalog(t, h)
 	br.setCallResult(methodKiroWorkflowListRecipes,
 		json.RawMessage(`{"recipes":[{"name":"publish-v2","source":"bundled://publish"}]}`))
@@ -57,7 +58,7 @@ func TestLaunch_ReadsTheRenamedRecipeLiveAfterACatalogChange(t *testing.T) {
 	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
 	br.forgetCalls()
 
-	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
+	_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
 	if busy, ok := errors.AsType[*schedule.BusyError](err); !ok || busy.WorkflowID != "wf_live" {
 		t.Errorf("launch = %v, want the live run wf_live to refuse it", err)
 	}
@@ -71,11 +72,12 @@ func TestLaunch_ReadsTheRenamedRecipeLiveAfterACatalogChange(t *testing.T) {
 func TestLaunch_SendsWorkflowNewFromTheHeldCatalogWhileAListingIsHeld(t *testing.T) {
 	t.Parallel()
 	h, br, mux := runDefaultsHub(t, withAnswerBudget(time.Second))
+	openAttachChat(t, h)
 	holdCatalog(t, h)
 	holdCall(t, br, methodKiroWorkflowListRecipes)
 
 	rec := answeredWithin(t, func(w http.ResponseWriter) {
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(`{"source":"bundled://publish"}`)))
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(`{"source":"bundled://publish","chat_id":"c1"}`)))
 	})
 	if rec.Code != http.StatusOK {
 		t.Errorf("POST /api/runs = %d %s, want 200 from the held catalog", rec.Code, rec.Body.String())
@@ -95,7 +97,7 @@ func TestRecipeRoutes_RefuseASourceGoneSinceTheHold(t *testing.T) {
 		holdCatalog(t, h)
 		br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(`{"recipes":[]}`))
 		br.setCallRPCErr(methodKiroWorkflowNew, &marotte.RPCError{Code: -32603, Message: gone})
-		rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish"}`)
+		rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(errorText(t, rec), "not available") {
 			t.Errorf("POST /api/runs = %d %s, want 400 with KAS's refusal", rec.Code, rec.Body.String())
 		}
@@ -165,7 +167,7 @@ func TestLaunch_AnUnansweredPrepareAnswers503NotStillApplying(t *testing.T) {
 			holdCall(t, br, held)
 			rec := answeredWithin(t, func(w http.ResponseWriter) {
 				mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/runs",
-					strings.NewReader(`{"source":"bundled://publish"}`)))
+					strings.NewReader(`{"source":"bundled://publish","chat_id":"c1"}`)))
 			})
 			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 				t.Errorf("POST /api/runs = %d %s, want 503 with a Retry-After", rec.Code, rec.Body.String())
@@ -180,10 +182,11 @@ func TestLaunch_AnUnansweredPrepareAnswers503NotStillApplying(t *testing.T) {
 // A launch whose workflow/new KAS has not answered may have created a run: 504 still_applying at the answer budget.
 func TestLaunch_AnUnansweredWorkflowNewIsStillApplying(t *testing.T) {
 	t.Parallel()
-	_, br, mux := runDefaultsHub(t, withAnswerBudget(50*time.Millisecond))
+	h, br, mux := runDefaultsHub(t, withAnswerBudget(50*time.Millisecond))
+	openAttachChat(t, h)
 	holdCall(t, br, methodKiroWorkflowNew)
 	rec := answeredWithin(t, func(w http.ResponseWriter) {
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(`{"source":"bundled://publish"}`)))
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(`{"source":"bundled://publish","chat_id":"c1"}`)))
 	})
 	assertStillApplying(t, rec)
 }
@@ -349,7 +352,7 @@ func TestRecipeRoutes_AnUnansweredListingAnswers503WithARetryHint(t *testing.T) 
 		name, method, target, body string
 	}{
 		{"the recipe list", http.MethodGet, "/api/recipes", ""},
-		{"a launch", http.MethodPost, "/api/runs", `{"source":"bundled://publish"}`},
+		{"a launch", http.MethodPost, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`},
 		{
 			"a launch rule save", http.MethodPost, "/api/launch-rules",
 			`{"source":"bundled://publish","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`,
@@ -404,7 +407,7 @@ func TestLaunch_AnEngineDeadlineAnswers503WithARetryHint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, br, mux := runDefaultsHub(t)
 			br.callErrs = map[string]error{methodKiroWorkflowList: tc.fail}
-			rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish"}`)
+			rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`)
 			if rec.Code != http.StatusServiceUnavailable {
 				t.Errorf("status = %d %s, want 503", rec.Code, rec.Body.String())
 			}
@@ -432,12 +435,13 @@ func addedRecipe(br *fakeBridge) {
 func TestRecipeLookup_FindsARecipeAddedSinceTheCatalogWasHeld(t *testing.T) {
 	t.Parallel()
 	t.Run("a launch", func(t *testing.T) {
-		h, _, br := newTestHub()
+		h, cs, br := newTestHub()
 		launchableRecipe(br, "wf_added")
+		seedAttachChat(t, cs)
 		holdCatalog(t, h)
 		addedRecipe(br)
 		br.forgetCalls()
-		if _, name, _, err := h.runs.launch(t.Context(), "bundled://added", nil, marotte.RunDefaults{}, "", nil); err != nil || name != "added" {
+		if _, name, _, err := h.runs.launch(t.Context(), "bundled://added", nil, marotte.RunDefaults{}, attachChat, nil); err != nil || name != "added" {
 			t.Fatalf("launch = (%q, %v), want the added recipe launched", name, err)
 		}
 		if n := listRecipesCalls(br); n != 1 {

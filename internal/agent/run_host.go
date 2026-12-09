@@ -1,8 +1,8 @@
 package agent
 
 // The run host: launching a workflow run and the session that holds it. An agent-launched run is parented on its
-// chat's session by KAS, and an attached launch creates it on that chat's session too; a manual, scheduled or
-// triggered one gets one host session under the synthetic chat id `run:<workflowId>`, which has no chat file.
+// chat's session by KAS, and an attached launch creates it on that chat's session too; a scheduled or triggered one
+// gets one host session under the synthetic chat id `run:<workflowId>`, which has no chat file.
 
 import (
 	"cmp"
@@ -62,19 +62,16 @@ var errLaunchNewUnconfirmed = errors.New("the engine's answer to the launch was 
 var launchTimeout = 120 * time.Second
 
 // launch starts one attended run of the recipe for POST /api/runs and returns its workflow id, its name and KAS's
-// launch warnings: parentless when chatID is empty, else attached to that chat, whose session parents it. An attached
-// launch the chat cannot take is refused with a *attachRefusalError, never launched parentless. lifetime.answerBudget
-// bounds every engine step before workflow/new except the chat record's read after the chat's door, which stays
-// detached (openChatSeat owns why); sent, when set, runs just before workflow/new is written.
+// launch warnings, attached to chatID, whose session parents it. A launch the chat cannot take, an empty chatID
+// included, is refused with a *attachRefusalError. lifetime.answerBudget bounds every engine step before workflow/new
+// except the chat record's read after the chat's door, which stays detached (openChatSeat owns why); sent, when set,
+// runs just before workflow/new is written.
 func (rs *Runs) launch(
 	ctx context.Context, source string, inputs map[string]string, defaults marotte.RunDefaults, chatID marotte.ChatID,
 	sent func(),
 ) (id, name string, warnings []string, err error) {
-	o := manualLaunch()
-	if chatID != "" {
-		o = attachedLaunch(chatID)
-	}
-	return rs.launchAs(ctx, source, inputs, defaults, o, &launchRequest{sent: sent, prepareBy: rs.lifecycle.answerBudget})
+	return rs.launchAs(ctx, source, inputs, defaults, attachedLaunch(chatID),
+		&launchRequest{sent: sent, prepareBy: rs.lifecycle.answerBudget})
 }
 
 // LaunchScheduled launches an unattended run for a schedule. slotAt is its next slot; zero leaves the idle window.
@@ -209,7 +206,7 @@ func (rs *Runs) launchTarget(
 	if err != nil {
 		return marotte.Recipe{}, unanswered(ctx, err)
 	}
-	if (o.origin == runlease.OriginManual || o.origin == runlease.OriginAttached) && !isAgentSource(source) {
+	if o.origin == runlease.OriginAttached && !isAgentSource(source) {
 		// A person's or a script's run yields to its recipe's next slot.
 		o.slotAt = rs.manualSlot(recipe.Source)
 	}
@@ -385,7 +382,7 @@ func logLaunched(wfID, recipe string, dropped []string) {
 	slog.Info("workflow run launched", attrs...)
 }
 
-// invokeFailed settles a launch whose invoke failed and returns its error. For a manual, attached or scheduled launch,
+// invokeFailed settles a launch whose invoke failed and returns its error. For an attached or scheduled launch,
 // an unconfirmed (verdictOf) or deadline-outlived answer may have started the run, so it keeps its lease, route and
 // session under an armed deadline (errLaunchUnconfirmed); a refusal is a run never started (unstarted). A triggered
 // launch returns with its lease and host session kept and its deadline unarmed, whatever the error: a lost reply can
@@ -407,8 +404,8 @@ func (rs *Runs) invokeFailed(ctx context.Context, wfID, recipe string, o *launch
 
 // unstarted settles a leased run that was created and never started, and returns err. A triggered launch keeps its
 // lease with its deadline unarmed, and the attempt table decides from what err proves. Any other run is deleted
-// (removeUninvoked). A scheduled launch first records the failure on its schedule row; a manual or attached launch
-// has no row.
+// (removeUninvoked). A scheduled launch first records the failure on its schedule row; an attached launch has no
+// row.
 func (rs *Runs) unstarted(ctx context.Context, wfID string, o *launchOrigin, err error) error {
 	if o.event != nil {
 		return err

@@ -568,7 +568,7 @@ func TestSignInGate_ALaunchIsRefusedBeforeAnythingIsCreated(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/runs",
-		strings.NewReader(`{"source":"bundled://demo"}`))
+		strings.NewReader(`{"source":"bundled://demo","chat_id":"c1"}`))
 	g.h.runRoutes.handleLaunch(rec, req)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "sign_in_required") {
 		t.Errorf("POST /api/runs signed out = %d %s, want 409 sign_in_required", rec.Code, rec.Body.String())

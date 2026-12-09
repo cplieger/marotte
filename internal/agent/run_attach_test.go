@@ -33,11 +33,17 @@ func attachHub(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fakeBri
 	h, cs, br := newTestHub(opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
-	cs.seed(t, attachChat, func(c *marotte.Chat) {
+	seedAttachChat(t, cs)
+	return h, cs, br
+}
+
+// seedAttachChat records the chat c1 on sess_chat, the chat a POST /api/runs here names.
+func seedAttachChat(tb testing.TB, cs *testChatStore) {
+	tb.Helper()
+	cs.seed(tb, attachChat, func(c *marotte.Chat) {
 		c.Name = attachChatTag
 		c.RecordSession(chatSession)
 	})
-	return h, cs, br
 }
 
 // openAttachChat makes c1's session resident, as an open chat's is.
@@ -157,9 +163,10 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 		status  int
 		sentNew bool
 	}{
-		{name: "an id no chat has", chatID: "c-missing", status: http.StatusNotFound, code: marotte.RunLaunchChatNotFound},
-		{name: "a malformed id", chatID: "c1/../x", status: http.StatusNotFound, code: marotte.RunLaunchChatNotFound},
-		{name: "a run's own lane id", chatID: "run:wf_9", status: http.StatusNotFound, code: marotte.RunLaunchChatNotFound},
+		{name: "no chat id", status: http.StatusBadRequest, code: marotte.RunLaunchChatRequired},
+		{name: "an id no chat has", chatID: "c-missing", status: http.StatusBadRequest, code: marotte.RunLaunchChatNotFound},
+		{name: "a malformed id", chatID: "c1/../x", status: http.StatusBadRequest, code: marotte.RunLaunchChatNotFound},
+		{name: "a run's own lane id", chatID: "run:wf_9", status: http.StatusBadRequest, code: marotte.RunLaunchChatNotFound},
 		{
 			name: "a chat no tab shows", chatID: "c1", status: http.StatusConflict, code: marotte.RunLaunchChatClosed,
 			arrange: func(h *Runtime, _ *testChatStore, _ *fakeBridge) {
@@ -184,7 +191,7 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 			},
 		},
 		{
-			name: "a chat removed during its door", chatID: "c1", status: http.StatusNotFound, code: marotte.RunLaunchChatNotFound,
+			name: "a chat removed during its door", chatID: "c1", status: http.StatusBadRequest, code: marotte.RunLaunchChatNotFound,
 			arrange: func(_ *Runtime, cs *testChatStore, br *fakeBridge) {
 				br.onStart = func() { _, _ = testsupport.DeleteCurrent(context.Background(), cs, attachChat) }
 			},
@@ -241,10 +248,6 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 			name: "a recipe with a live run", chatID: "c1", status: http.StatusConflict, code: marotte.RunLaunchRecipeBusy,
 			arrange: liveRunOfPublish,
 		},
-		{
-			name: "a recipe with a live run, parentless", status: http.StatusConflict, code: marotte.RunLaunchRecipeBusy,
-			arrange: liveRunOfPublish,
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -276,7 +279,7 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 				t.Error("a refused launch left a lease")
 			}
 			if so := br.lastSessionOpts(); so != nil && so.Role == marotte.SessionRoleHost {
-				t.Error("a refused attached launch opened a host session, as a parentless launch would")
+				t.Error("a refused launch opened a host session")
 			}
 		})
 	}
@@ -289,50 +292,44 @@ func liveRunOfPublish(_ *Runtime, _ *testChatStore, br *fakeBridge) {
 	))
 }
 
-// A launch with no chat_id is the parentless launch: a host session parents it, workflow/new carries exactly the
-// parentless parameters, and the lease and the reply are a manual run's.
-func TestLaunch_NoChatIDIsTodaysParentlessLaunch(t *testing.T) {
+// A launch naming no chat is refused as the request it is, before anything touches the engine: no door, no RPC, no
+// lease, and a sentence telling the caller to pass the chat.
+func TestLaunch_ARequestNamingNoChatLaunchesNothing(t *testing.T) {
 	t.Parallel()
-	h, _, br := attachHub(t)
+	for name, body := range map[string]string{
+		"no chat_id":       `{"source":"bundled://publish","inputs":{"lane":"a"}}`,
+		"an empty chat_id": `{"source":"bundled://publish","chat_id":""}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _, br := attachHub(t)
+			doors := br.startCount()
 
-	rec := postLaunch(t, h, `{"source":"bundled://publish","inputs":{"lane":"a"}}`)
+			rec := postLaunch(t, h, body)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST /api/runs = %d %s, want 200", rec.Code, rec.Body.String())
-	}
-	if got, want := strings.TrimSpace(rec.Body.String()), `{"workflow_id":"wf_1","name":"publish"}`; got != want {
-		t.Errorf("reply = %s, want %s", got, want)
-	}
-	so := br.lastSessionOpts()
-	if so == nil || so.Role != marotte.SessionRoleHost || so.SessionID != "" {
-		t.Fatalf("the door = %+v, want a new host session", so)
-	}
-	host := string(br.SessionID())
-	params := br.lastParamsFor(methodKiroWorkflowNew)
-	want := map[string]any{
-		"workflowPath":    "bundled://publish",
-		keyWorkspacePaths: []any{"/tmp/work"},
-		"inputs":          map[string]any{"lane": "a"},
-		"parentSessionId": host,
-	}
-	gotJSON, _ := json.Marshal(params)
-	wantJSON, _ := json.Marshal(want)
-	if string(gotJSON) != string(wantJSON) {
-		t.Errorf("workflow/new params = %s, want %s", gotJSON, wantJSON)
-	}
-	if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) == nil {
-		t.Error("the parentless run has no host session under run:wf_1")
-	}
-	l, held := h.runs.lease("wf_1")
-	if !held {
-		t.Fatal("the parentless launch granted no lease")
-	}
-	if l.Origin != runlease.OriginManual || l.ChatID != "" || l.ParentSessionID != host || len(l.KeepChats) != 0 {
-		t.Errorf("lease = origin %q chat %q parent %q keep %v, want manual, no chat, the host session, no keep",
-			l.Origin, l.ChatID, l.ParentSessionID, l.KeepChats)
-	}
-	if l.Host == nil {
-		t.Error("the parentless lease records no host security, so its session could not be reloaded")
+			var got struct {
+				Error string `json:"error"`
+				Code  string `json:"code"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("POST /api/runs answered %d %q, not the error envelope: %v", rec.Code, rec.Body.String(), err)
+			}
+			if rec.Code != http.StatusBadRequest || got.Code != string(marotte.RunLaunchChatRequired) {
+				t.Errorf("POST /api/runs = %d code %q, want 400 %s", rec.Code, got.Code, marotte.RunLaunchChatRequired)
+			}
+			if !strings.Contains(got.Error, "chat_id") {
+				t.Errorf("error = %q, want it to tell the caller to pass chat_id", got.Error)
+			}
+			if calls := br.callLog(); len(calls) != 0 {
+				t.Errorf("the refused launch called the engine: %v", calls)
+			}
+			if n := br.startCount() - doors; n != 0 {
+				t.Errorf("the refused launch opened %d sessions, want none", n)
+			}
+			if _, held := h.runs.lease("wf_1"); held {
+				t.Error("the refused launch left a lease")
+			}
+		})
 	}
 }
 
@@ -483,27 +480,21 @@ func TestLaunchAttached_AnEngineOutlivingTheBudgetIsEngineSlow(t *testing.T) {
 	}
 }
 
-// A run KAS created and then refused to invoke is deleted, attached or parentless: KAS lists such a run as running
-// (testdata/kas-probe/cancel-uninvoked.json), so left behind unleased it would refuse every later launch of its
-// recipe. One KAS will not delete stays leased under its deadline and answers 502, as a run that may exist.
+// A run KAS created and then refused to invoke is deleted, attached or on a schedule's host session: KAS lists such a
+// run as running (testdata/kas-probe/cancel-uninvoked.json), so left behind unleased it would refuse every later launch
+// of its recipe. One KAS will not delete stays leased under its deadline and answers 502 (errLaunchUnremoved), as a run
+// that may exist.
 func TestLaunch_AnInvokeRefusalDeletesTheCreatedRun(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name      string
-		chatID    string
+		chatID    marotte.ChatID
 		deleteErr *marotte.RPCError
-		status    int
 	}{
-		{name: "attached", chatID: "c1", status: http.StatusBadRequest},
-		{name: "parentless", status: http.StatusBadRequest},
-		{
-			name: "attached, delete refused", chatID: "c1", status: http.StatusBadGateway,
-			deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"},
-		},
-		{
-			name: "parentless, delete refused", status: http.StatusBadGateway,
-			deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"},
-		},
+		{name: "attached", chatID: attachChat},
+		{name: "scheduled"},
+		{name: "attached, delete refused", chatID: attachChat, deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"}},
+		{name: "scheduled, delete refused", deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -526,13 +517,9 @@ func TestLaunch_AnInvokeRefusalDeletesTheCreatedRun(t *testing.T) {
 				}
 				return nil, nil, false
 			})
-			body, _ := json.Marshal(marotte.RunLaunchRequest{Source: "bundled://publish", ChatID: tc.chatID})
 
-			rec := postLaunch(t, h, string(body))
+			launchRefused(t, h, tc.chatID, tc.deleteErr != nil)
 
-			if rec.Code != tc.status {
-				t.Fatalf("POST /api/runs = %d %s, want %d", rec.Code, rec.Body.String(), tc.status)
-			}
 			if got := br.paramsFor(methodKiroWorkflowDelete)[keyWorkflowID]; got != "wf_1" {
 				t.Errorf("workflow/delete params id = %v, want the created run wf_1", got)
 			}
@@ -552,27 +539,55 @@ func TestLaunch_AnInvokeRefusalDeletesTheCreatedRun(t *testing.T) {
 			br.mu.Lock()
 			delete(br.callRPCErrs, methodKiroWorkflowInvoke)
 			br.mu.Unlock()
-			if again := postLaunch(t, h, string(body)); again.Code != http.StatusOK {
-				t.Errorf("the next launch = %d %s, want it launched", again.Code, again.Body.String())
-			}
+			launchAgain(t, h, tc.chatID)
 		})
 	}
 }
 
-// A parentless run whose lane is already taken when workflow/new returns is never started, so it is deleted as an
-// invoke refusal's run is; one KAS will not delete stays leased under its deadline and answers 502.
+// launchRefused launches publish attached to chatID, or as a schedule's fire when chatID is empty, and fails t unless
+// the launch was refused, as a run marotte could not remove when unremoved.
+func launchRefused(t *testing.T, h *Runtime, chatID marotte.ChatID, unremoved bool) {
+	t.Helper()
+	if chatID == "" {
+		_, _, err := launchHosted(t, h, "bundled://publish")
+		if err == nil || errors.Is(err, errLaunchUnremoved) != unremoved {
+			t.Fatalf("LaunchScheduled = %v, want a refusal, errLaunchUnremoved %v", err, unremoved)
+		}
+		return
+	}
+	want := http.StatusBadRequest
+	if unremoved {
+		want = http.StatusBadGateway
+	}
+	if rec := postLaunch(t, h, `{"source":"bundled://publish","chat_id":"`+string(chatID)+`"}`); rec.Code != want {
+		t.Fatalf("POST /api/runs = %d %s, want %d", rec.Code, rec.Body.String(), want)
+	}
+}
+
+// launchAgain launches publish as launchRefused does and fails t unless it launched.
+func launchAgain(t *testing.T, h *Runtime, chatID marotte.ChatID) {
+	t.Helper()
+	if chatID == "" {
+		if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
+			t.Errorf("the next launch = %v, want it launched", err)
+		}
+		return
+	}
+	if rec := postLaunch(t, h, `{"source":"bundled://publish","chat_id":"`+string(chatID)+`"}`); rec.Code != http.StatusOK {
+		t.Errorf("the next launch = %d %s, want it launched", rec.Code, rec.Body.String())
+	}
+}
+
+// A run whose host session lane is already taken when workflow/new returns is never started, so it is deleted as an
+// invoke refusal's run is; one KAS will not delete stays leased under its deadline (errLaunchUnremoved).
 func TestLaunch_ATakenLaneDeletesTheCreatedRun(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		deleteErr *marotte.RPCError
 		name      string
-		status    int
 	}{
-		{name: "deleted", status: http.StatusBadRequest},
-		{
-			name: "delete refused", status: http.StatusBadGateway,
-			deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"},
-		},
+		{name: "deleted"},
+		{name: "delete refused", deleteErr: &marotte.RPCError{Code: -32603, Message: "delete refused"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -594,13 +609,9 @@ func TestLaunch_ATakenLaneDeletesTheCreatedRun(t *testing.T) {
 				}
 				return nil, nil, false
 			})
-			body := `{"source":"bundled://publish"}`
 
-			rec := postLaunch(t, h, body)
+			launchRefused(t, h, "", tc.deleteErr != nil)
 
-			if rec.Code != tc.status {
-				t.Fatalf("POST /api/runs = %d %s, want %d", rec.Code, rec.Body.String(), tc.status)
-			}
 			if got := br.paramsFor(methodKiroWorkflowDelete)[keyWorkflowID]; got != "wf_1" {
 				t.Errorf("workflow/delete params id = %v, want the created run wf_1", got)
 			}
@@ -617,9 +628,7 @@ func TestLaunch_ATakenLaneDeletesTheCreatedRun(t *testing.T) {
 			if held {
 				t.Error("the deleted run's lease survived")
 			}
-			if again := postLaunch(t, h, body); again.Code != http.StatusOK {
-				t.Errorf("the next launch = %d %s, want it launched", again.Code, again.Body.String())
-			}
+			launchAgain(t, h, "")
 		})
 	}
 }

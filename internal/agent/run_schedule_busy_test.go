@@ -20,26 +20,27 @@ func TestLaunchScheduled_TellsABusyEngineFromAFailure(t *testing.T) {
 	deadline := fmt.Errorf("engine call: %w", context.DeadlineExceeded)
 	notReady := fmt.Errorf("%w: the agent engine is not ready", marotte.ErrBridgeExited)
 	cases := []struct {
-		fail   map[string]error
-		name   string
-		manual bool
-		busy   bool
+		fail     map[string]error
+		name     string
+		attached bool
+		busy     bool
 	}{
 		{name: "the recipe listing ran out of time", fail: map[string]error{methodKiroWorkflowListRecipes: deadline}, busy: true},
 		{name: "the run list ran out of time", fail: map[string]error{methodKiroWorkflowList: deadline}, busy: true},
 		{name: "the engine was not ready", fail: map[string]error{methodKiroWorkflowList: notReady}, busy: true},
 		{name: "workflow new ran out of time", fail: map[string]error{methodKiroWorkflowNew: deadline}},
 		{name: "the run list refused", fail: map[string]error{methodKiroWorkflowList: errors.New("kas gone")}},
-		{name: "a manual launch", fail: map[string]error{methodKiroWorkflowListRecipes: deadline}, manual: true},
+		{name: "an attached launch", fail: map[string]error{methodKiroWorkflowListRecipes: deadline}, attached: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, br := newTestHub()
+			h, cs, br := newTestHub()
 			launchableRecipe(br, "wf_new")
+			seedAttachChat(t, cs)
 			br.callErrs = tc.fail
 			var err error
-			if tc.manual {
-				_, _, _, err = h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
+			if tc.attached {
+				_, _, _, err = h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil)
 			} else {
 				_, _, err = h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "s1"},
 					nil, marotte.RunDefaults{}, time.Now().Add(time.Hour))

@@ -391,7 +391,7 @@ const (
 	RunStepHookBlocked RunStepMessageRefusal = "hook_blocked"
 )
 
-// RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
+// RunLaunchRequest is POST /api/runs's body: launch one recipe attached to a chat.
 //
 // Source is `_kiro/workflow/listRecipes`' own value verbatim. The server
 // re-validates it against a fresh listRecipes call rather than trusting it, so the
@@ -403,9 +403,9 @@ type RunLaunchRequest struct {
 	// Model and Effort are the run's step defaults (RunDefaults); empty sends none.
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
-	// ChatID attaches the run to this chat: the chat's session parents it, so the run shows in the chat and its end
-	// wakes the chat's agent. Empty launches the run parentless.
-	ChatID string `json:"chat_id,omitempty"`
+	// ChatID is the chat the run reports to: the chat's session parents it, so the run shows in the chat and its end
+	// wakes the chat's agent. Required: a request naming none is refused (RunLaunchChatRequired).
+	ChatID string `json:"chat_id"`
 }
 
 // RunLaunchRefusal is the `code` of POST /api/runs's refusal of the request's chat or of a recipe with a live run.
@@ -413,6 +413,8 @@ type RunLaunchRequest struct {
 type RunLaunchRefusal string
 
 const (
+	// RunLaunchChatRequired means the request named no chat_id.
+	RunLaunchChatRequired RunLaunchRefusal = "chat_required"
 	// RunLaunchChatNotFound means no chat has the request's chat_id.
 	RunLaunchChatNotFound RunLaunchRefusal = "chat_not_found"
 	// RunLaunchChatClosed means no tab shows the chat.

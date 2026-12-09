@@ -572,8 +572,8 @@ func (rr *runRoutes) handleRecipes(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteJSON(w, marotte.RecipesResponse{Recipes: recipes})
 }
 
-// handleLaunch serves POST /api/runs: one run, parentless or attached to the request's chat_id; a refusal of the chat
-// or of a recipe with a live run answers its marotte.RunLaunchRefusal code.
+// handleLaunch serves POST /api/runs: one run attached to the request's chat_id; a refusal of the chat or of a recipe
+// with a live run answers its marotte.RunLaunchRefusal code.
 func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodPost)
@@ -581,6 +581,10 @@ func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 	var req marotte.RunLaunchRequest
 	if !httpreply.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.ChatID == "" {
+		writeLaunchRefusal(w, refuseAttach(marotte.RunLaunchChatRequired, errors.New("the request named no chat_id")))
 		return
 	}
 	defaults := marotte.RunDefaults{Model: req.Model, Effort: req.Effort}

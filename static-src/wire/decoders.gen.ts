@@ -5466,6 +5466,7 @@ export const decodeRunLaunchRequest: Decoder<RunLaunchRequest> = (v) => {
   const o = asObject(v, "$.run_launch_request");
   const out: RunLaunchRequest = {
     source: reqStr(o, "source", "$.run_launch_request"),
+    chat_id: reqStr(o, "chat_id", "$.run_launch_request"),
   };
   {
     const $v = own(o, "inputs");
@@ -5478,10 +5479,6 @@ export const decodeRunLaunchRequest: Decoder<RunLaunchRequest> = (v) => {
   {
     const $v = own(o, "effort");
     if ($v !== undefined && $v !== null) out.effort = reqStr(o, "effort", "$.run_launch_request");
-  }
-  {
-    const $v = own(o, "chat_id");
-    if ($v !== undefined && $v !== null) out.chat_id = reqStr(o, "chat_id", "$.run_launch_request");
   }
   return out;
 };
