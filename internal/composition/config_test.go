@@ -1,6 +1,7 @@
 package composition
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/filebrowse"
+	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -173,6 +175,17 @@ func TestParseAllowedHosts(t *testing.T) {
 		policy := parseAllowedHosts("localhost, Marotte.Example.COM.")
 		if !policy.Active() || policy.Size() != 2 {
 			t.Fatalf("policy active=%v size=%d, want active with 2 entries", policy.Active(), policy.Size())
+		}
+		req := httptest.NewRequest(http.MethodGet, "http://attacker.evil:8080/x", nil)
+		req.RemoteAddr = "192.168.1.50:44444"
+		rec := httptest.NewRecorder()
+		policy.Middleware()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Error("a refused Host reached the handler")
+		})).ServeHTTP(rec, req)
+		var refusal struct{ Error string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil || rec.Code != http.StatusForbidden || refusal.Error != httpreply.MsgHostNotAllowed {
+			t.Errorf("a refused Host = %d %s (decode error %v), want 403 with error %q",
+				rec.Code, strings.TrimSpace(rec.Body.String()), err, httpreply.MsgHostNotAllowed)
 		}
 		for _, c := range []struct {
 			host, peer string

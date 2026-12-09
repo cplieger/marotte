@@ -223,7 +223,7 @@ func startToolsWatch(ctx context.Context, tools *toolsSlot) (stop func()) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				tools.tick()
+				tools.tick(ctx)
 			}
 		}
 	})

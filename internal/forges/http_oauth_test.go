@@ -2,6 +2,7 @@ package forges
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -66,6 +67,12 @@ func TestOutboundProbes_ShareOneBucketThatPollsDoNotDraw(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
 		t.Errorf("POST %s after %d detections = %d (Retry-After %q), want 429 with a hint",
 			githubGrantStart, outboundBurst, rec.Code, rec.Header().Get("Retry-After"))
+	}
+	var refusal struct{ Error, Code string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil ||
+		refusal.Error != "Too many sign-ins or detections were started. Wait a moment and try again" || refusal.Code != "rate_limited" {
+		t.Errorf("POST %s 429 body = %s (decode error %v), want marotte's envelope with the limiter's text and code",
+			githubGrantStart, strings.TrimSpace(rec.Body.String()), err)
 	}
 	poll := h.pollGrant(t, t.Context(), strings.Repeat("0", 32))
 	if poll.Code == http.StatusTooManyRequests {

@@ -165,7 +165,7 @@ interface EnsureAnswer {
   body: unknown;
 }
 
-function envelopeField(body: unknown, key: "code" | "message"): string | undefined {
+function envelopeField(body: unknown, key: "code" | "error"): string | undefined {
   if (typeof body !== "object" || body === null) {
     return undefined;
   }
@@ -216,13 +216,10 @@ async function runEnsure(
   }
   if (!answer.ok) {
     const code = envelopeField(answer.body, "code");
-    throw new ActionError(
-      envelopeField(answer.body, "message") ?? `HTTP ${String(answer.status)}`,
-      {
-        status: answer.status,
-        ...(code !== undefined && { code }),
-      },
-    );
+    throw new ActionError(envelopeField(answer.body, "error") ?? `HTTP ${String(answer.status)}`, {
+      status: answer.status,
+      ...(code !== undefined && { code }),
+    });
   }
   return decodeJobResponse(answer.body);
 }

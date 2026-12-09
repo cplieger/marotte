@@ -443,3 +443,19 @@ func TestCSPPolicy_StructuralInvariants(t *testing.T) {
 		t.Errorf("script-src = %q, want 'self'", ss)
 	}
 }
+
+func TestMiddlewareStack_APanicAnswersInMarottesEnvelope(t *testing.T) {
+	idem := newIdempotencyCache(idempotencyTTL)
+	t.Cleanup(idem.stop)
+	panics := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })
+	h := httpserver.Chain(panics, (&Server{}).middlewareStack(baseCSPPolicy, idem)...)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/version", http.NoBody))
+
+	var body struct{ Error, Code string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusInternalServerError || body.Error != "internal error" {
+		t.Errorf("a panicking handler = %d %s (decode error %v), want 500 with error %q",
+			rec.Code, strings.TrimSpace(rec.Body.String()), err, "internal error")
+	}
+}

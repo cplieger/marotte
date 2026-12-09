@@ -230,7 +230,7 @@ describe("tools.ensure", () => {
   it("falls back to per-tool install when create says the tool exists", async () => {
     mockFetch
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ code: "tool_exists", message: "tool already exists: gh" }), {
+        new Response(JSON.stringify({ error: "tool already exists: gh", code: "tool_exists" }), {
           status: 409,
         }),
       )
@@ -245,12 +245,12 @@ describe("tools.ensure", () => {
   it("enables a disabled template when its install answers tool_disabled", async () => {
     mockFetch
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ code: "tool_exists", message: "tool already exists: gh" }), {
+        new Response(JSON.stringify({ error: "tool already exists: gh", code: "tool_exists" }), {
           status: 409,
         }),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ code: "tool_disabled", message: "tool is disabled" }), {
+        new Response(JSON.stringify({ error: "tool is disabled", code: "tool_disabled" }), {
           status: 409,
         }),
       )
@@ -262,9 +262,12 @@ describe("tools.ensure", () => {
     expect(d?.job?.id).toBe("tj-1");
   });
 
-  it("fails with the envelope's message on any other refusal", async () => {
+  it.each([
+    ["a toolbelt refusal", "tool_queue_full", "job queue is full"],
+    ["the engine down", "tools_unavailable", "tools.json is invalid: parse: x"],
+  ])("fails with the envelope's error on %s", async (_, code, error) => {
     mockFetch.mockResolvedValue(
-      new Response(JSON.stringify({ code: "tool_queue_full", message: "job queue is full" }), {
+      new Response(JSON.stringify({ error, code }), {
         status: 503,
       }),
     );
@@ -272,7 +275,7 @@ describe("tools.ensure", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(outcome).toMatchObject({
       status: "error",
-      error: { message: "job queue is full", code: "tool_queue_full", status: 503 },
+      error: { message: error, code, status: 503 },
     });
   });
 
