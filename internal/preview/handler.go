@@ -175,7 +175,7 @@ func (h *Handler) openFolder(folder string) (int, error) {
 	if !ok {
 		return -1, refuse(http.StatusForbidden, "the granted folder is outside the workspace")
 	}
-	if h.sensitive.ExposedBy(folder) || h.sensitive.ExposedBy(filepath.Join(h.realWorkDir, rel)) {
+	if deny := h.sensitive.Now(); deny.ExposedBy(folder) || deny.ExposedBy(filepath.Join(h.realWorkDir, rel)) {
 		return -1, refuse(http.StatusForbidden,
 			"This folder would expose marotte's own configuration or credentials, so it cannot be previewed.")
 	}
@@ -193,7 +193,7 @@ func (h *Handler) openFolder(folder string) (int, error) {
 // refuseProtectedObject refuses the open directory dirfd when it lies under a directory the deny
 // list protects by object, which a moved directory escapes by name. A walk that fails refuses too.
 func (h *Handler) refuseProtectedObject(dirfd int) error {
-	if protected, err := h.sensitive.UnderProtectedObject(dirfd); err != nil || protected {
+	if protected, err := h.sensitive.Now().UnderProtectedObject(dirfd); err != nil || protected {
 		return refuse(http.StatusForbidden,
 			"This folder would expose marotte's own configuration or credentials, so it cannot be previewed.")
 	}

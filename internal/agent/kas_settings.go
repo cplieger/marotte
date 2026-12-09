@@ -44,6 +44,23 @@ func sessionFeatures(d settings.Document) marotte.SessionFeatures {
 	f.Awareness = settingBool(d, settings.KeyChatAwareness)
 	f.WorkValidation = settingString(d, settings.KeyWorkValidation, settings.ValidFeatureChoice)
 	f.BackgroundJobs = settingBool(d, settings.KeyBackgroundJobs)
+	f.DefaultV2 = settingBool(d, settings.KeyDefaultV2)
+	f.CodeReview = settingBool(d, settings.KeyCodeReview)
+	// Read only while review is on, so a change with it off reloads no chat.
+	if f.CodeReview {
+		f.CodeReviewLaunch = settingString(d, settings.KeyCodeReviewLaunch, settings.ValidCodeReviewLaunch)
+		if f.CodeReviewLaunch == "" {
+			f.CodeReviewLaunch = settings.DefaultCodeReviewLaunch
+		}
+	}
+	// Read only while jobs are on, so a change with them off reloads no chat.
+	if f.BackgroundJobs {
+		f.BackgroundJobsAutoMove = true
+		var autoMove bool
+		if d.Into(settings.KeyBackgroundJobsAutoMove, &autoMove) {
+			f.BackgroundJobsAutoMove = autoMove
+		}
+	}
 	return f
 }
 
@@ -52,6 +69,7 @@ func engineFeatures(d settings.Document) marotte.EngineFeatures {
 	return marotte.EngineFeatures{
 		SteeringReminders:        settingBool(d, settings.KeySteeringReminders),
 		CodeAnalysis:             settingBool(d, settings.KeyCodeAnalysis),
+		CodeReview:               settingBool(d, settings.KeyCodeReview),
 		InfraSafety:              settingString(d, settings.KeyCloudFormationSafety, settings.ValidCloudFormationChoice),
 		AutoRouting:              settingString(d, settings.KeyAutoRouting, settings.ValidFeatureChoice),
 		AutoDelegation:           settingString(d, settings.KeyAutoDelegation, settings.ValidFeatureChoice),

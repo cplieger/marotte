@@ -21,6 +21,8 @@ describe("Agent capabilities switches before settings load", () => {
     ["flag-steering-reminders", false],
     ["flag-code-analysis", false],
     ["flag-background-jobs", false],
+    ["flag-background-jobs-auto-move", true],
+    ["flag-default-v2", false],
     ["flag-workflows", true],
     ["flag-chat-messaging", false],
     ["flag-chat-awareness", false],

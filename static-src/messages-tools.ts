@@ -28,6 +28,7 @@ import {
 } from "./tool-card.js";
 import { jobEndFor, jobPaintStatus, peekJobEnd, withJobEnd } from "./job-state.js";
 import { syncMoveAction } from "./job-move.js";
+import { syncToolReview } from "./code-review-card.js";
 import type { EntryJobEnded } from "./wire/types.gen.js";
 import { clearSilence, forgetToolSilence } from "./silence.js";
 import { toolCardOptsFor } from "./tool-card-opts.js";
@@ -666,6 +667,9 @@ export function applyToolCallUpdate(
   syncCodeIndex(el, tc.code_index, opts.status);
   syncInteractionFact(el, tc.interaction);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");
+  if (el.dataset["toolName"] === "code_review") {
+    syncToolReview(el, tc.input as Record<string, unknown> | undefined);
+  }
   if (tc.job !== undefined) {
     applyStatusUpdate(el, jobPaintStatus(tc.job.end?.status));
     syncJobMark(el, tc.job);

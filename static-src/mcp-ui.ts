@@ -39,9 +39,10 @@ import {
   configuredServers,
   identityProviderName,
   identityProviderStatus,
+  clientSecretsAvailable,
 } from "./mcp-state.js";
 import { mountIdentityProviderCard } from "./mcp-identity-provider.js";
-import { setEditing, initModal, cleanupModal } from "./mcp-panels.js";
+import { setEditing, initModal, cleanupModal, CLIENT_SECRET_ID } from "./mcp-panels.js";
 import type { MCPEnterpriseAuth, MCPOrigin } from "./wire/types.gen.js";
 import { editModeFor } from "./mcp-panels.js";
 import {
@@ -631,6 +632,7 @@ export function mountRow(s: Server, id: string): HTMLElement {
 
   // Patch surgically, never replaceChildren, so focus and identity are kept.
   const syncOAuth = oauthControls(body, () => (servers.signalFor(id)?.value ?? s).name);
+  const syncClientSecret = clientSecretControl(body, id);
   let prewarmBadge: HTMLSpanElement | null = null;
   cleanups.push(
     effect(() => {
@@ -666,6 +668,13 @@ export function mountRow(s: Server, id: string): HTMLElement {
       const live = carriesLiveReport(st, true);
       reconnectBtn.hidden = !live;
       syncOAuth(st, live, offersOrgSignIn(st));
+      syncClientSecret(
+        live &&
+          lockReason === undefined &&
+          st.state === "failed" &&
+          st.clientSecretRequired === true &&
+          clientSecretsAvailable.value,
+      );
 
       prewarmBadge = applyPrewarm(prewarmBadge, nameEl, pw);
     }),
@@ -748,6 +757,30 @@ function oauthControls(
     } else if (relay === null) {
       relay = renderOAuthRelay(nameOf());
       body.appendChild(relay);
+    }
+  };
+}
+
+/** A failed row's "Add client secret", for a server whose authorization server refused its OAuth client: it opens the
+ *  server's form at the secret field. */
+function clientSecretControl(body: HTMLElement, id: string): (shown: boolean) => void {
+  let btn: HTMLButtonElement | null = null;
+  return (shown) => {
+    if (!shown) {
+      btn?.remove();
+      btn = null;
+      return;
+    }
+    if (btn === null) {
+      btn = el(
+        "button",
+        { type: "button", className: "btn-small mcp-sign-in-btn" },
+        "Add client secret",
+      ) as HTMLButtonElement;
+      btn.addEventListener("click", () => {
+        void openEditModal(id, CLIENT_SECRET_ID);
+      });
+      body.appendChild(btn);
     }
   };
 }
@@ -1241,8 +1274,20 @@ function orFallback(primary: string, fallback: string): string {
   return primary !== "" ? primary : fallback;
 }
 
+/** The served skills kiro-cli does not load, and why, or "" when none. Exported for its test. */
+function skippedSkillsText(disc: ServerDiscovery): string {
+  const parts = disc.skipped_skills.map((s) => {
+    const name = s.name ?? s.uri ?? "";
+    return name === "" ? s.reason : `${name} (${s.reason})`;
+  });
+  if (disc.skills_error !== "") {
+    parts.push(`list failed: ${disc.skills_error}`);
+  }
+  return parts.length === 0 ? "" : `Kiro skipped skills: ${parts.join(", ")}`;
+}
+
 /**
- * (Re)render the per-server prompts/resources disclosure; hidden when disabled or empty. Guarded: the box is a
+ * (Re)render the per-server prompts/resources/skills disclosure; hidden when disabled or empty. Guarded: the box is a
  * `<details>` whose open state nothing else records, and both callers run on state that moves without it.
  */
 function renderDiscovery(
@@ -1255,16 +1300,29 @@ function renderDiscovery(
     return;
   }
   box.replaceChildren();
-  const count = disc.prompts.length + disc.resources.length + disc.resource_templates.length;
-  if (!enabled || count === 0) {
+  const count =
+    disc.prompts.length +
+    disc.resources.length +
+    disc.resource_templates.length +
+    disc.skills.length;
+  const skipped = skippedSkillsText(disc);
+  if (!enabled || (count === 0 && skipped === "")) {
     box.hidden = true;
     return;
   }
   box.hidden = false;
+  if (skipped !== "") {
+    // Outside the disclosure: a skill the user expects and the agent lacks must be seen unopened.
+    box.appendChild(el("p", { className: "mcp-mode-hint" }, iconEl(ICON_WARN), " ", skipped));
+  }
+  if (count === 0) {
+    return;
+  }
 
   const details = el("details", { className: "mcp-discovery-details" });
+  const label = disc.skills.length > 0 ? "Prompts, resources & skills" : "Prompts & resources";
   details.appendChild(
-    el("summary", { className: "mcp-discovery-summary" }, `Prompts & resources (${String(count)})`),
+    el("summary", { className: "mcp-discovery-summary" }, `${label} (${String(count)})`),
   );
   if (disc.prompts.length > 0) {
     details.appendChild(el("div", { className: "mcp-disc-group" }, "Prompts"));
@@ -1286,6 +1344,12 @@ function renderDiscovery(
       );
     }
   }
+  if (disc.skills.length > 0) {
+    details.appendChild(el("div", { className: "mcp-disc-group" }, "Skills"));
+    for (const sk of disc.skills) {
+      details.appendChild(discItem(sk.handle, sk.description));
+    }
+  }
   box.appendChild(details);
 }
 
@@ -1301,8 +1365,9 @@ function discItemLabel(name: string, description: string | undefined): HTMLEleme
   return label;
 }
 
-/** A listed prompt, resource or template: its name and description, nothing to press. The composer reaches
- *  them: a prompt is a slash command and a resource or template a `#mcp:` mention on the engine's pool. */
+/** A listed prompt, resource, template or skill: its name and description, nothing to press. The composer reaches
+ *  them: a prompt is a slash command, a resource or template a `#mcp:` mention on the engine's pool, and a skill
+ *  the agent loads by its handle. */
 function discItem(name: string, description: string | undefined): HTMLElement {
   return el("div", { className: "mcp-disc-item" }, discItemLabel(name, description));
 }
@@ -1313,7 +1378,8 @@ function openAddModal(): void {
   openModal($.mcpModal);
 }
 
-async function openEditModal(id: string): Promise<void> {
+/** focusId names the field the form opens at, the dialog's own first field when absent. */
+async function openEditModal(id: string, focusId?: string): Promise<void> {
   const s = await openEdit.dispatch(id);
   if (s === null) {
     return;
@@ -1321,6 +1387,9 @@ async function openEditModal(id: string): Promise<void> {
   setEditing({ id });
   initModal({ mode: editModeFor(s), server: s });
   openModal($.mcpModal);
+  if (focusId !== undefined) {
+    maybeEl(focusId)?.focus();
+  }
 }
 
 export function initMCP(): void {

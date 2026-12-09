@@ -39,6 +39,7 @@ import { renderMemoriesPanel, setMemoryCountsListener } from "./memories.js";
 import { loadSettings, refreshSettings } from "./persist.js";
 import type { EffectiveSettings } from "./persist.js";
 import { renderPowersPanel, setPowerCountsListener } from "./powers.js";
+import { servedSkills } from "./mcp-state.js";
 import { setDocsTab, subTabOf } from "./tabs.js";
 import { initSegmentedBar, setSegmentHidden } from "./segmented-bar.js";
 import { createSearchPopup } from "./search-popup.js";
@@ -212,7 +213,7 @@ const TAB_CATEGORY: Readonly<Record<Exclude<DocsTab, RpcTab>, string>> = {
 
 const EMPTY_TEXT: Readonly<Record<Exclude<DocsTab, RpcTab>, string>> = {
   steering: "No steering docs in .kiro/steering/.",
-  skills: "No skills in .kiro/skills/.",
+  skills: "No skills in any skills folder or connected MCP server.",
   prompts: "No saved prompts in .kiro/prompts/.",
   agents: "No custom agents in .kiro/agents/.",
   specs: "No specs in .kiro/specs/.",
@@ -447,6 +448,11 @@ function initDocsView(): void {
   subscribe(configStanding, () => {
     renderActive();
   });
+  subscribe(servedSkills, () => {
+    if (shownTab.peek() === "skills") {
+      renderActive();
+    }
+  });
   // Git letters ride the shared status store; subscribing starts it.
   registerCleanup(
     onGitStatusChange(() => {
@@ -565,7 +571,25 @@ const INVENTORY_TABS = DOCS_TABS.filter((t): t is Exclude<DocsTab, RpcTab> => !i
 const TAB_LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
 
 function rowsFor(tab: Exclude<DocsTab, RpcTab>): KiroDoc[] {
-  return tab === "hooks" ? hookRows() : docs.filter((d) => d.category === TAB_CATEGORY[tab]);
+  if (tab === "hooks") {
+    return hookRows();
+  }
+  const rows = docs.filter((d) => d.category === TAB_CATEGORY[tab]);
+  return tab === "skills" ? [...rows, ...mcpSkillRows()] : rows;
+}
+
+/** One read-only row per connected MCP server's skill, grouped under `mcp/<server>`; its path is the handle the agent
+ *  loads it by, which no file route serves. */
+function mcpSkillRows(): KiroDoc[] {
+  return servedSkills.value.map(({ server, skill }) => ({
+    category: TAB_CATEGORY.skills,
+    name: skill.name === "" ? skill.handle : skill.name,
+    path: skill.handle,
+    group: `mcp/${server}`,
+    scope: "mcp",
+    read_only: true,
+    ...(skill.description === undefined ? {} : { description: skill.description }),
+  }));
 }
 
 function matches(doc: KiroDoc): boolean {
@@ -1096,8 +1120,9 @@ function gitLetterChip(letter: string): HTMLElement {
 }
 
 /**
- * Three independent gates resolved once: global hook (container HOME is deny-listed by `internal/filebrowse`, so
- * nothing opens), `read_only` (body stays a door, controls go), `delete_protected` (a symlink).
+ * Three independent gates resolved once: unreachable (a global hook, a home skill the server marks `read_only` because
+ * the file API refuses its file, or an MCP skill, which has no file: nothing opens), `read_only` (body stays a door,
+ * controls go), `delete_protected` (a symlink).
  */
 interface RowGates {
   openable: boolean;
@@ -1108,8 +1133,14 @@ interface RowGates {
 }
 
 function rowGates(doc: KiroDoc, hook: HookState | undefined): RowGates {
-  // The row's own scope, so a global row that joined no state (its file unread) is still unreachable.
-  if (doc.hook_scope === "global" || (hook !== undefined && isGlobalHook(hook))) {
+  // The row's own scope, so a global row that joined no state (its file unread) is still unreachable. A read-only home
+  // skill is too (the file API refuses it), and an MCP skill has no file.
+  if (
+    doc.hook_scope === "global" ||
+    (hook !== undefined && isGlobalHook(hook)) ||
+    (doc.scope === "home" && doc.read_only === true) ||
+    doc.scope === "mcp"
+  ) {
     return { openable: false, editable: false, deletable: false, explainDelete: false };
   }
   if (doc.read_only === true) {

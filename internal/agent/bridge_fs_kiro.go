@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/cplieger/go/filesafe"
@@ -141,6 +143,8 @@ func (in *inbound) respondKiroFSReadDirectory(ctx context.Context, chatID marott
 		in.respondFSError(ctx, chatID, origin, msg, err)
 		return
 	}
+	hidden := in.lifetime.sensitive.Now().EntryFilter(filepath.Join(target.root.Name(), target.rel))
+	dirEntries = slices.DeleteFunc(dirEntries, func(e os.DirEntry) bool { return hidden(e.Name()) })
 	in.respondBridge(ctx, chatID, origin, msg, kiroReadDirBody{
 		Entries: dirEntriesToWire(dirEntries),
 	}, nil)

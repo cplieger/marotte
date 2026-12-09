@@ -92,10 +92,10 @@
    `#docs-view` and `#git-view` are each their own scroller (16-login.css), so a
    box positioned inside one would scroll up out of sight while the list it is
    filtering stays put — and it would scroll away from the toolbar button that
-   opened it. Fixed against the viewport puts it in the SAME place the
-   transcript's box occupies, which is the whole point of sharing the skin: one
-   control, one position, whatever page you are on. The right edge is the
-   viewport's because the content area is flush right; the sidebar is on the
+   opened it. Fixed against the viewport, at the transcript box's right edge, and
+   below the page's sticky header rather than at the transcript box's height: a
+   page header holds tabs the box would otherwise half-cover. The right edge is
+   the viewport's because the content area is flush right; the sidebar is on the
    left.
 
    A COLUMN, unlike the transcript's row: the note here is a sentence ("No
@@ -105,7 +105,8 @@
 
 .page-find {
   position: fixed;
-  inset-block-start: var(--below-chat-toolbar);
+  /* search-popup.ts writes the page header's bottom here, so the box sits under the header's tabs. */
+  inset-block-start: var(--below-page-header, var(--below-chat-toolbar));
   inset-inline-end: var(--sp-3);
   display: flex;
   flex-direction: column;

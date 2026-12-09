@@ -24,7 +24,12 @@ import {
   type Source,
   type Stamp,
 } from "./settings-state.js";
-import type { DeviceMemory, EffectiveSettings, ModelFallback } from "./wire/types.gen.js";
+import type {
+  DeviceMemory,
+  EffectiveSettings,
+  ModelFallback,
+  ModelPicker,
+} from "./wire/types.gen.js";
 
 // The GET /api/settings payload. GENERATED from the Go struct marotte.EffectiveSettings (see
 // internal/wirespec), so it is not maintained here and cannot drift from what the server sends.
@@ -68,6 +73,8 @@ const fallbackAnswers = new Map<
 
 /** The answered PUT /api/memory/mode, held like a fallback answer. */
 let memoryAnswer: { readonly row: DeviceMemory; readonly afterReads: number } | null = null;
+/** The answered PUT /api/model-picker, held like a fallback answer. */
+let pickerAnswer: { readonly row: ModelPicker; readonly afterReads: number } | null = null;
 /** The newest Memory the shown settings carried, kept while the server answers memory null (its engine has not
  *  reported a view yet), so the row keeps showing the choice it last painted. */
 let lastShownMemory: DeviceMemory | null = null;
@@ -94,12 +101,15 @@ function asPayload(s: EffectiveSettings): Payload {
 }
 
 /** The adopted settings with this page's edit and writes in flight laid over them
- *  (settings-state.shownSettings), and each fallback answer showFallbackAnswer holds, or null before
+ *  (settings-state.shownSettings), and each fallback, Memory or model picker answer held, or null before
  *  any. For painting controls only: a consumer that acts on a setting takes a read's answer, which is
  *  what the server holds. */
 export function settingsAsShown(): EffectiveSettings | null {
   const shown = shownSettings(state) as unknown as EffectiveSettings | null;
-  if (shown === null || (fallbackAnswers.size === 0 && memoryAnswer === null)) {
+  if (
+    shown === null ||
+    (fallbackAnswers.size === 0 && memoryAnswer === null && pickerAnswer === null)
+  ) {
     return shown;
   }
   const rows = shown.model_fallbacks.map((f) => fallbackAnswers.get(f.model)?.row ?? f);
@@ -111,6 +121,9 @@ export function settingsAsShown(): EffectiveSettings | null {
   const answered = { ...shown, model_fallbacks: rows };
   if (memoryAnswer !== null) {
     answered.memory = memoryAnswer.row;
+  }
+  if (pickerAnswer !== null) {
+    answered.model_picker = pickerAnswer.row;
   }
   return answered;
 }
@@ -127,6 +140,13 @@ export function showFallbackAnswer(row: ModelFallback): void {
   fallbackAnswers.set(row.model, { row, afterReads: readsSent });
   publishShown();
   // The write's own announce read can go out before this answer arrives, and ends nothing.
+  void (reading === null ? startRead() : readAfter(reading));
+}
+
+/** showFallbackAnswer for an answered PUT /api/model-picker. */
+export function showModelPickerAnswer(row: ModelPicker): void {
+  pickerAnswer = { row, afterReads: readsSent };
+  publishShown();
   void (reading === null ? startRead() : readAfter(reading));
 }
 
@@ -173,6 +193,7 @@ export function __testResetTracking(): void {
   bases.clear();
   fallbackAnswers.clear();
   memoryAnswer = null;
+  pickerAnswer = null;
   lastShownMemory = null;
   readsSent = 0;
   reading = null;
@@ -336,6 +357,9 @@ function startRead(): Promise<EffectiveSettings | null> {
       }
       if (memoryAnswer !== null && memoryAnswer.afterReads < readNo) {
         memoryAnswer = null;
+      }
+      if (pickerAnswer !== null && pickerAnswer.afterReads < readNo) {
+        pickerAnswer = null;
       }
     }
     if (adoptSettings(s)) {

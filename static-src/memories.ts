@@ -57,10 +57,7 @@ interface MemoryList {
 }
 
 type LoadState =
-  | { readonly kind: "loading" }
-  | { readonly kind: "ready" }
-  | { readonly kind: "not_enabled"; readonly message: string }
-  | { readonly kind: "failed" };
+  { readonly kind: "loading" } | { readonly kind: "ready" } | { readonly kind: "failed" };
 
 interface ImportLine {
   readonly line: number;
@@ -358,20 +355,11 @@ async function refresh(): Promise<void> {
       openID = null;
       editing = false;
     }
-  } else if (res.status === 409) {
-    state = { kind: "not_enabled", message: notEnabledText(res.body, res.error) };
   } else {
     state = { kind: "failed" };
   }
   paint();
   settle?.(state.kind !== "failed");
-}
-
-function notEnabledText(body: unknown, error: string): string {
-  const o = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-  return o["code"] === "not_enabled" && error !== ""
-    ? error
-    : "Memory is not available for this account.";
 }
 
 function paint(): void {
@@ -428,8 +416,6 @@ function statusBody(): HTMLElement {
   switch (state.kind) {
     case "loading":
       return el("div", { className: "list-empty" }, "Loading memories…");
-    case "not_enabled":
-      return el("div", { className: "list-empty" }, state.message);
     case "failed": {
       const retry = el("button", { type: "button", className: "btn-small" }, "Retry");
       retry.addEventListener("click", () => {

@@ -115,19 +115,39 @@ type v3MCPServer struct {
 	// connected, {reason, serverDescription?} when failed.
 	EnterpriseAuthorization *v3EnterpriseAuthorization `json:"enterpriseAuthorization"`
 	Meta                    v3MCPServerMeta            `json:"_meta"`
-	Name                    string                     `json:"name"`
-	Status                  string                     `json:"status"`
-	ErrorMessage            string                     `json:"errorMessage"`
-	AuthorizationURL        string                     `json:"authorizationUrl"`
-	AuthType                string                     `json:"authType"`
-	Tools                   []struct {
-		Name string `json:"name"`
-	} `json:"tools"`
+	// AuthorizationServer is the issuer a client_secret_required failure names; OAuthClientSecret is "stored" when
+	// the sign-in used a stored client secret.
+	AuthorizationServer string                  `json:"authorizationServer"`
+	Status              string                  `json:"status"`
+	ErrorMessage        string                  `json:"errorMessage"`
+	ErrorCode           string                  `json:"errorCode"`
+	AuthorizationURL    string                  `json:"authorizationUrl"`
+	AuthType            string                  `json:"authType"`
+	Name                string                  `json:"name"`
+	OAuthClientSecret   string                  `json:"oauthClientSecret"`
+	SkillsListError     string                  `json:"skillsListError"`
 	IgnoredFields       []string                `json:"ignoredFields"`
 	Prompts             []v3MCPPrompt           `json:"prompts"`
 	Resources           []v3MCPResource         `json:"resources"`
 	ResourceTemplates   []v3MCPResourceTemplate `json:"resourceTemplates"`
-	FailedAuthorization bool                    `json:"failedAuthorization"`
+	Skills              []v3MCPSkill            `json:"skills"`
+	SkippedSkills       []v3MCPSkippedSkill     `json:"skippedSkills"`
+	Tools               []struct {
+		Name string `json:"name"`
+	} `json:"tools"`
+	FailedAuthorization bool `json:"failedAuthorization"`
+}
+
+type v3MCPSkill struct {
+	Handle      string `json:"handle"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type v3MCPSkippedSkill struct {
+	Reason string `json:"reason"`
+	Name   string `json:"name"`
+	URI    string `json:"uri"`
 }
 
 type v3EnterpriseAuthorization struct {
@@ -260,16 +280,24 @@ const (
 // Enterprise is set on a server signing in through the organization provider, empty when connected.
 // IgnoredFields, in any state, names the config keys KAS reported it did not use.
 type MCPServerReport struct {
-	Name              string
-	Source            marotte.MCPSource
-	Error             string
-	Enterprise        *marotte.MCPEnterpriseAuth
-	Tools             []string
-	IgnoredFields     []string
-	Prompts           []marotte.MCPPromptInfo
-	Resources         []marotte.MCPResourceInfo
-	ResourceTemplates []marotte.MCPResourceTemplateInfo
-	State             MCPReportState
+	Enterprise  *marotte.MCPEnterpriseAuth
+	Source      marotte.MCPSource
+	SkillsError string
+	Error       string
+	// AuthorizationServer is the issuer a ClientSecretRequired failure names, "" when kiro-cli named none.
+	AuthorizationServer string
+	Name                string
+	IgnoredFields       []string
+	Prompts             []marotte.MCPPromptInfo
+	Resources           []marotte.MCPResourceInfo
+	ResourceTemplates   []marotte.MCPResourceTemplateInfo
+	Skills              []marotte.MCPSkillInfo
+	SkippedSkills       []marotte.MCPSkippedSkill
+	Tools               []string
+	State               MCPReportState
+	// ClientSecretRequired marks a failure whose remedy is storing the OAuth client's secret, not a sign-in.
+	ClientSecretRequired bool
+	ClientSecretStored   bool
 }
 
 // MCPSessionStatus is one session's whole _kiro/mcp/status frame: every server the session
@@ -321,15 +349,21 @@ func (s *v3MCPServer) report() (MCPServerReport, bool) {
 	}
 	r := MCPServerReport{
 		Name: s.Name, Source: s.source(), Enterprise: s.EnterpriseAuthorization.auth(), IgnoredFields: displayNames(s.IgnoredFields),
+		ClientSecretStored: s.OAuthClientSecret == "stored",
 	}
 	switch s.Status {
 	case "connected":
 		r.State = MCPReportConnected
 		r.Tools, r.Prompts = mcpToolNames(s.Tools), mcpPrompts(s.Prompts)
 		r.Resources, r.ResourceTemplates = mcpResources(s.Resources), mcpResourceTemplates(s.ResourceTemplates)
+		r.Skills, r.SkippedSkills, r.SkillsError = mcpSkills(s.Skills), mcpSkippedSkills(s.SkippedSkills), displayText(s.SkillsListError)
 	case "failed":
-		// Sign-in outranks failedAuthorization: an OAuth server needing sign-in carries both.
+		// Sign-in outranks failedAuthorization: an OAuth server needing sign-in carries both. A refused client
+		// outranks sign-in, since a sign-in fails the same way until its secret is stored.
 		switch {
+		case s.ErrorCode == "client_secret_required":
+			r.State, r.Error, r.ClientSecretRequired = MCPReportFailed, s.failureReason(), true
+			r.AuthorizationServer = s.AuthorizationServer
 		case s.waitsForSignIn():
 			r.State = MCPReportNeedsAuth
 		case s.EnterpriseAuthorization.needsOrgSignIn():
@@ -401,6 +435,29 @@ func mcpResources(in []v3MCPResource) []marotte.MCPResourceInfo {
 			continue
 		}
 		out = append(out, marotte.MCPResourceInfo{Name: res.Name, URI: res.URI, Description: res.Description, MimeType: res.MimeType})
+	}
+	return out
+}
+
+// mcpSkills maps the served skills, dropping one with no handle, which the agent cannot load.
+func mcpSkills(in []v3MCPSkill) []marotte.MCPSkillInfo {
+	var out []marotte.MCPSkillInfo
+	for _, sk := range in {
+		if sk.Handle == "" {
+			continue
+		}
+		out = append(out, marotte.MCPSkillInfo{Handle: displayText(sk.Handle), Name: displayText(sk.Name), Description: displayText(sk.Description)})
+	}
+	return out
+}
+
+func mcpSkippedSkills(in []v3MCPSkippedSkill) []marotte.MCPSkippedSkill {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]marotte.MCPSkippedSkill, 0, len(in))
+	for _, sk := range in {
+		out = append(out, marotte.MCPSkippedSkill{Reason: displayText(sk.Reason), Name: displayText(sk.Name), URI: displayText(sk.URI)})
 	}
 	return out
 }

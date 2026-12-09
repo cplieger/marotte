@@ -112,7 +112,7 @@ vi.mock("./actions/chat.js", async (importOriginal) => ({
 
 import * as store from "./store.js";
 import * as chat from "./chat.js";
-import { makeSession } from "./__test-helpers__/model.js";
+import { makeSession, makeTurn } from "./__test-helpers__/model.js";
 import { coverUp, mountShell } from "./__test-helpers__/tab-switch-mocks.js";
 import type { ResumableSession } from "./types.js";
 
@@ -203,7 +203,7 @@ describe("openPreviousSession", () => {
 describe("the load-error Retry", () => {
   it("repaints the box after a second failure and leaves no rejection unhandled", async () => {
     blankB();
-    chat.showBlankLoadFailure("b");
+    chat.showRequiredPageFailure("b");
     expect(boxes()).toHaveLength(1);
     h.loadMessages.mockResolvedValue({ kind: "failed", status: 503 });
 
@@ -214,5 +214,28 @@ describe("the load-error Retry", () => {
     expect(boxes()).toHaveLength(1);
     expect(boxes()[0]?.textContent).toContain("Failed to load messages.");
     expect(coverUp(), "the Retry left the cover up").toBe(false);
+  });
+
+  it("paints one box when a required page fails under a refresh of resident turns", async () => {
+    // The store's required-page failure and the refresh that joined that read both answer the
+    // same failure.
+    store.setSessions([
+      makeSession({ id: "a", name: "a" }),
+      makeSession({ id: "b", name: "b", turns: [makeTurn({ id: "t-1", n: 1 })], turn_count: 1 }),
+    ]);
+    store.setActive("b");
+    store.setPainted("b");
+    let settle: ((r: unknown) => void) | undefined;
+    h.loadMessages.mockReturnValueOnce(
+      new Promise((r) => {
+        settle = r;
+      }),
+    );
+    await chat.refreshChatView("b", new AbortController().signal);
+    chat.showRequiredPageFailure("b");
+    settle?.({ kind: "failed", status: 503 });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(boxes()).toHaveLength(1);
   });
 });

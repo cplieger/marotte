@@ -110,12 +110,11 @@ export function normalizeModeID(id: string): string {
 }
 
 /** Icon (SVG string) for a mode/role, keyed by id. Each mode in `BUILTIN_MODES` gets a distinct
- *  glyph, and default-v2 shares Default's; every other agent shares the hexagon. */
+ *  glyph; every other agent shares the hexagon. */
 export function iconForMode(id: string): string {
   switch (id) {
     case "":
     case "vibe":
-    case "default-v2":
       return ICON_TAB_CHAT;
     case "spec":
       return ICON_TAB_SPEC;

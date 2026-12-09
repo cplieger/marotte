@@ -277,7 +277,7 @@ func TestKiroDocsGuard_ConsultsTheSharedSensitiveDenylist(t *testing.T) {
 			t.Fatalf("fixture wrong: %q is not on the shared denylist", sensitive)
 		}
 	}
-	g := &rootGuard{dir: "/config", category: "test"}
+	g := &rootGuard{base: "/config", dir: "/config", category: "test"}
 	// Inside the root, so only the deny list can refuse it.
 	if g.allow("home/.aws/sso/cache/token.md").allowed {
 		t.Error("a sensitive path inside the scanned root was admitted")
@@ -537,5 +537,36 @@ func TestKiroDocsGuard_RefusesAStaleWriteTempBesideADeniedFile(t *testing.T) {
 	guard := newRootGuard(cfg, "test", filebrowse.NewSensitive(cfg))
 	if guard.allows(".atomicfile-4242.tmp") {
 		t.Error("the stale write temp beside forge-connections.json was admitted")
+	}
+}
+
+// A home skills source keeps the deny list's HOME exception for its own skills/ only: linked into a protected tree,
+// it lists none of that tree's directory names.
+func TestSkillsGuard_HomeSkillsLinkedIntoAProtectedTreeListsNothing(t *testing.T) {
+	scan := func(t *testing.T, cfg string) []KiroDoc {
+		t.Helper()
+		kiroHome := filepath.Join(cfg, "home", ".kiro")
+		root := kiroRoot{fsPath: kiroHome, prefix: strings.TrimPrefix(kiroHome, "/"), scope: scopeHome, skillsOnly: true}
+		return scanDocsSkills(t.Context(), kiroDirFS(kiroHome), root.prefix, newSkillsGuard(root, filebrowse.NewSensitive(cfg))).docs
+	}
+	t.Run("own skills", func(t *testing.T) {
+		cfg := t.TempDir()
+		writeFile(t, cfg, "home/.kiro/skills/keep/SKILL.md", "---\nname: keep\n---\n")
+		if docs := scan(t, cfg); len(docs) != 1 || docs[0].Name != "keep" {
+			t.Errorf("skills = %+v, want keep", docs)
+		}
+	})
+	for _, target := range []string{"forge-store", "home/.ssh"} {
+		t.Run(target, func(t *testing.T) {
+			cfg := t.TempDir()
+			writeFile(t, cfg, target+"/"+leakName+"/x", "x")
+			if err := os.MkdirAll(filepath.Join(cfg, "home", ".kiro"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			symlinkOr(t, filepath.Join(cfg, target), filepath.Join(cfg, "home", ".kiro", "skills"))
+			if docs := scan(t, cfg); len(docs) != 0 {
+				t.Errorf("skills = %+v, want none from the protected %s", docs, target)
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ import { createBus } from "@cplieger/reactive";
 import type {
   BackgroundJobPayload,
   CodeIndexStatusPayload,
+  CodeReviewChangedPayload,
   EngineStatus,
   FilesChangedPayload,
   KiroNoticesPayload,
@@ -151,6 +152,7 @@ export interface SSEPayloads {
   readonly kiro_docs_changed: undefined;
   readonly memories_changed: undefined;
   readonly memory_sync_changed: undefined;
+  readonly code_review_changed: CodeReviewChangedPayload;
   readonly knowledge_changed: undefined;
   readonly recipes_changed: undefined;
   readonly powers_changed: undefined;

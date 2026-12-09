@@ -87,9 +87,13 @@ type FilesQuery struct {
 // Searcher runs the rg binary at Bin, each search within searchDeadline. An empty Bin finds nothing. Shown
 // is the session's roots answer paths are written against (displayPath); nil means the searched roots.
 type Searcher struct {
+	// Hides, when set, drops a file by its absolute path from every answer.
+	Hides func(abs string) bool
 	Bin   string
 	Shown []string
 }
+
+func (s Searcher) hides(abs string) bool { return s.Hides != nil && s.Hides(abs) }
 
 func (s Searcher) shown(searched []string) []string {
 	if s.Shown != nil {
@@ -129,6 +133,7 @@ func (s Searcher) Text(ctx context.Context, roots []string, q TextQuery) []Match
 	slices.SortStableFunc(files, func(a, b *fileHits) int {
 		return cmp.Or(cmp.Compare(b.matchCount, a.matchCount), strings.Compare(a.abs, b.abs))
 	})
+	files = slices.DeleteFunc(files, func(f *fileHits) bool { return s.hides(f.abs) })
 	files = files[:min(len(files), maxTextFiles)]
 	out := make([]Match, 0, maxTextEntries)
 	if notice, ok := textNotice(ctx, ends); ok {
@@ -335,7 +340,7 @@ func (s Searcher) Files(ctx context.Context, roots []string, q FilesQuery) []str
 		out = append(out, deadlineNotice()+": anchor the query to the folder to search, such as ^src/**/, and set no exclude, to search it whole")
 	}
 	for _, found := range f.found {
-		for _, abs := range found {
+		for _, abs := range slices.DeleteFunc(found, s.hides) {
 			if len(out) == limit {
 				return out
 			}

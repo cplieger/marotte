@@ -67,6 +67,20 @@ func TestHandleConfigOptionUpdate_PlumbsEffortTiers(t *testing.T) {
 	}
 }
 
+func TestFlattenModelChoices_IsDefaultModelMarksTheDefault(t *testing.T) {
+	var choices []configChoice
+	raw := `[{"value": "auto", "name": "Auto"},
+	  {"name": "Group", "options": [{"value": "m-kiro", "name": "Kiro's", "_meta": {"kiro": {"isDefaultModel": true}}}]},
+	  {"value": "m-other", "name": "Other", "_meta": {"kiro": {"rateMultiplier": 2}}}]`
+	if err := json.Unmarshal([]byte(raw), &choices); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	got := flattenModelChoices(choices)
+	if len(got) != 3 || got[0].IsDefault || !got[1].IsDefault || got[2].IsDefault {
+		t.Errorf("models = %+v, want only m-kiro marked default", got)
+	}
+}
+
 // configEffortUpdate carries the session's `effortLevel` option.
 func configEffortUpdate(t *testing.T, current string, choices []map[string]any) []byte {
 	t.Helper()

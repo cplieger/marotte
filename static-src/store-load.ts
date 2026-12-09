@@ -44,7 +44,7 @@ import {
 import { clearTurnState } from "./turn-teardown.js";
 import { liveTurnID, newerRun } from "./run-order.js";
 import { framedSince, headerFrameMark } from "./header-frames.js";
-import { observeStamp } from "./subject-versions.js";
+import { forgetSubject, observeStamp } from "./subject-versions.js";
 import { stamp } from "./turn-liveness.js";
 import { mergeOpenTails } from "./open-tails.js";
 import { noteTurnActivity } from "./silence.js";
@@ -236,14 +236,16 @@ function mergeTurn(page: TurnState, held: TurnState): TurnState {
 /** Commit a page's turns into the session's window, and answer whether the page speaks for the
  *  window's LEFT EDGE, which decides whose `has_more` is the answer. A newest page keeps the
  *  resident turns older than its own oldest — pages already fetched that the answer says nothing
- *  about — anchored on that turn id rather than on a count, so no overlap replaces. It also keeps
- *  every turn seated during the flight that it does not carry: those opened after the read. The
- *  held turns it drops lose their signals and input records with them. */
+ *  about — anchored on that turn id rather than on a count, so no overlap replaces — unless it
+ *  `replace`s the window, which keeps none. It also keeps every turn seated during the flight
+ *  that it does not carry: those opened after the read. The held turns it drops lose their
+ *  signals and input records with them. */
 function applyPage(
   session: Session,
   page: PageTurns,
   older: boolean,
   heldAtRequest: ReadonlySet<string>,
+  replace: boolean,
 ): boolean {
   if (older) {
     const fresh = page.order.filter((id) => !session.turns.has(id));
@@ -260,7 +262,7 @@ function applyPage(
   const held = session.turns;
   const oldest = page.order[0];
   const anchor = oldest === undefined ? -1 : session.turn_order.indexOf(oldest);
-  const kept = anchor > 0 ? session.turn_order.slice(0, anchor) : [];
+  const kept = anchor > 0 && !replace ? session.turn_order.slice(0, anchor) : [];
   const turns = new Map<string, TurnState>();
   for (const id of kept) {
     const state = held.get(id);
@@ -296,7 +298,25 @@ let listController: AbortController | null = null;
 /** The page load in flight per chat, and whether it reads the NEWEST page: a revert aborts it
  *  and re-asks for that one, because the frame proves a read issued now is served after the
  *  record (`abortReadsForRevert`). */
-const msgControllers = new Map<string, { controller: AbortController; newest: boolean }>();
+const msgControllers = new Map<
+  string,
+  { controller: AbortController; newest: boolean; load: Promise<PageLoad> }
+>();
+
+/** Chats whose window a range read proved rewound: owed a newest page issued after the record,
+ *  which replaces the window. Held until such a page applies; a failed one leaves it held. */
+const requiredPages = new Set<string>();
+
+let onRequiredPageFailure: ((chatID: string) => void) | undefined;
+
+/** The painter for a required page that failed after its retry; the chat view registers it. */
+export function registerRequiredPageFailure(fn: (chatID: string) => void): void {
+  onRequiredPageFailure = fn;
+}
+
+registerCleanup(() => {
+  requiredPages.clear();
+});
 
 /** The newest-page load that took over from an aborted one (a revert's re-issue, or a newer
  *  `loadMessages` of the same chat), keyed by the aborted load's controller: its caller is
@@ -715,18 +735,34 @@ export function loadOlderTurns(chatID: string): Promise<boolean> {
   if (held !== undefined) {
     return held;
   }
-  const s = get(chatID);
-  const oldest = s?.turn_order[0];
-  if (oldest === undefined && s?.has_more !== true) {
-    return Promise.resolve(false);
-  }
-  const page = loadMessages(chatID, oldest)
-    .then((r) => r.kind === "loaded" && get(chatID)?.turn_order[0] !== oldest)
-    .finally(() => {
-      olderInFlight.delete(chatID);
-    });
+  const page = pageOlder(chatID).finally(() => {
+    olderInFlight.delete(chatID);
+  });
   olderInFlight.set(chatID, page);
   return page;
+}
+
+/** While a newest page is required the window's oldest id is a pre-rewind cursor, so the older
+ *  read waits for that page and pages from the window it leaves; one the seat aborted asks again. */
+async function pageOlder(chatID: string): Promise<boolean> {
+  for (;;) {
+    if (requiredPages.has(chatID)) {
+      if ((await requiredPage(chatID)).kind === "failed") {
+        return false;
+      }
+      continue;
+    }
+    const s = get(chatID);
+    const oldest = s?.turn_order[0];
+    if (oldest === undefined && s?.has_more !== true) {
+      return false;
+    }
+    const r = await loadMessages(chatID, oldest);
+    if (r.kind === "aborted" && requiredPages.has(chatID)) {
+      continue;
+    }
+    return r.kind === "loaded" && get(chatID)?.turn_order[0] !== oldest;
+  }
 }
 
 /** A page load's verdict: `aborted` when the caller's signal stopped it or nothing took its
@@ -749,16 +785,52 @@ export function loadMessages(
   if (!isSegment(chatID)) {
     return Promise.resolve(REFUSED_PAGE);
   }
+  return startPage(chatID, beforeTurnID, signal, false);
+}
+
+/** `retried` marks a required page's one automatic retry. */
+function startPage(
+  chatID: string,
+  beforeTurnID: string | undefined,
+  signal: AbortSignal | undefined,
+  retried: boolean,
+): Promise<PageLoad> {
   const previous = msgControllers.get(chatID);
   previous?.controller.abort();
   const controller = new AbortController();
   const newest = beforeTurnID === undefined;
-  msgControllers.set(chatID, { controller, newest });
-  const load = fetchPage(chatID, controller, beforeTurnID, signal);
+  const load = fetchPage(chatID, controller, beforeTurnID, signal, retried);
+  msgControllers.set(chatID, { controller, newest, load });
   if (newest && previous?.newest === true) {
     reissuedLoads.set(previous.controller, load);
   }
   return load;
+}
+
+/** The newest page a required chat waits on: the one in flight, else a new read. */
+function requiredPage(chatID: string): Promise<PageLoad> {
+  const out = msgControllers.get(chatID);
+  return out?.newest === true ? out.load : loadMessages(chatID);
+}
+
+/** A range read seated a `turn_revert`: the window is replaced by a newest page read after the
+ *  record, since the cut is by ordinal and a turn the stream opened since the hole can hold
+ *  `from_n` too. Until it lands the window is `partial` and the chat subject is dropped, so an
+ *  activation refetches whatever the old stamp said. */
+function requirePage(chatID: string): void {
+  const session = get(chatID);
+  if (session === undefined) {
+    return;
+  }
+  requiredPages.add(chatID);
+  session.residency = "partial";
+  forgetSubject("chat", chatID);
+  abortReadsForRevert(chatID, []);
+  void requiredPage(chatID).then((r) => {
+    if (r.kind === "failed" && requiredPages.has(chatID)) {
+      onRequiredPageFailure?.(chatID);
+    }
+  });
 }
 
 async function fetchPage(
@@ -766,6 +838,7 @@ async function fetchPage(
   controller: AbortController,
   beforeTurnID: string | undefined,
   signal: AbortSignal | undefined,
+  retried: boolean,
 ): Promise<PageLoad> {
   const combined =
     signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]);
@@ -791,6 +864,11 @@ async function fetchPage(
   const d = r.ok ? r.data : null;
   if (d === null) {
     releaseLoad(chatID, controller);
+    if (beforeTurnID === undefined && !retried && requiredPages.has(chatID)) {
+      // A device that just woke often fails its first read, and nothing else re-asks this one.
+      console.warn("chat page: required page failed, retrying", path, r.status, r.error);
+      return startPage(chatID, undefined, signal, true);
+    }
     if (beforeTurnID === undefined) {
       const failed = get(chatID);
       if (failed !== undefined) {
@@ -818,7 +896,16 @@ async function fetchPage(
   // The byte comparison is the refetch-outcome measurement, bounded by the resident window.
   const heldBefore = beforeTurnID === undefined ? snapshotWindow(session) : "";
   const runningBefore = beforeTurnID === undefined ? snapshotRunningTurn(session) : "";
-  const pageStartsWindow = applyPage(session, page, beforeTurnID !== undefined, heldAtRequest);
+  // Any newest page applying while one is required was issued after the record: the seat aborted
+  // every read issued before it (`requirePage`).
+  const replace = beforeTurnID === undefined && requiredPages.delete(chatID);
+  const pageStartsWindow = applyPage(
+    session,
+    page,
+    beforeTurnID !== undefined,
+    heldAtRequest,
+    replace,
+  );
   if (beforeTurnID === undefined) {
     const changed = snapshotWindow(session) !== heldBefore;
     reportLoadOutcome(chatID, changed ? "changed" : "unchanged", path);
@@ -1122,6 +1209,7 @@ function applyTurnRange(
   const state = held ?? { entries: [], openEntries: new Map<string, OpenEntry>() };
   let applied = 0;
   let overlap = 0;
+  let seatedRevert = false;
   for (const e of entries) {
     if (e.seq < state.entries.length) {
       overlap++;
@@ -1139,6 +1227,9 @@ function applyTurnRange(
     if (e.kind === "tool_result") {
       settleToolResult(chatID, state, e);
     }
+    if (e.kind === "turn_revert") {
+      seatedRevert = true;
+    }
   }
   if (state.entries.length === 0) {
     // Nothing to seat and nothing held: the turn's own `turn_open` did not arrive, so there is no
@@ -1153,6 +1244,9 @@ function applyTurnRange(
   );
   if (held === undefined) {
     insertTurnByOrdinal(session, turnID, state);
+  }
+  if (seatedRevert) {
+    requirePage(chatID);
   }
   settleWorkflowMessages(turnsInOrder(session.turn_order, session.turns));
   foldHeldProgress(chatID, turnID);
@@ -1186,6 +1280,9 @@ function applyTurnRange(
 /** Read after one lands, so `residency` goes back to `loaded` only when nothing is missing rather
  *  than after whichever answer arrives last. */
 function repairsPending(chatID: string): boolean {
+  if (requiredPages.has(chatID)) {
+    return true;
+  }
   for (const r of turnRepairs.values()) {
     if (r.chatID === chatID) {
       return true;

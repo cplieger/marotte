@@ -16,6 +16,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -901,5 +902,88 @@ func TestCollectKiroDocs_AnAgentNameJSONCannotCarryIsLeftOut(t *testing.T) {
 	}
 	if want := []string{strings.TrimPrefix(dir, "/") + "/.kiro/agents/x\uFFFD.md"}; !slices.Equal(paths, want) {
 		t.Errorf("agent rows = %q, want %q", paths, want)
+	}
+}
+
+// KAS loads skills from KIRO_HOME/skills, ~/.agents/skills and <ws>/.agents/skills beside the
+// .kiro trees; each row says where it comes from, and a home row is read-only.
+func TestScanDocsSkillsHomeAndAgentsRoots(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	testhome.SetVar(t, "HOME", home)
+	writeFile(t, home, ".kiro/skills/mine/SKILL.md", "---\nname: mine\n---\n")
+	writeFile(t, home, ".agents/skills/shared/SKILL.md", "---\nname: shared\n---\n")
+	writeFile(t, work, ".agents/skills/team/SKILL.md", "---\nname: team\n---\n")
+	writeFile(t, work, ".kiro/skills/local/SKILL.md", "---\nname: local\n---\n")
+	writeFile(t, work, "repo/.kiro/skills/deep/SKILL.md", "---\nname: deep\n---\n")
+	srv := &Server{workDir: work}
+	var got []string
+	for _, d := range docsByCategory(srv.collectKiroDocs(t.Context()).Docs, catSkill) {
+		got = append(got, fmt.Sprintf("%s|%s|%s|%t", d.Name, d.Scope, d.Group, d.ReadOnly))
+	}
+	want := []string{
+		"mine|home|~/.kiro/skills|true",
+		"shared|home|~/.agents/skills|true",
+		"team|workspace|.agents/skills|false",
+		"local|workspace|.kiro/skills|false",
+		"deep|repo|repo/.kiro/skills|false",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("skill rows = %v, want %v", got, want)
+	}
+}
+
+func TestDirSignatureMovesOnAgentsSkillEdit(t *testing.T) {
+	testhome.SetVar(t, "HOME", t.TempDir())
+	work := t.TempDir()
+	writeFile(t, work, ".agents/skills/team/SKILL.md", "---\ndescription: first\n---\n")
+	srv := &Server{workDir: work, kiroDocs: &docsCache{}}
+	if d, ok := findDoc(srv.collectKiroDocs(t.Context()).Docs, "team"); !ok || d.Description != "first" {
+		t.Fatalf("first scan = %+v, want the team skill", d)
+	}
+	writeFile(t, work, ".agents/skills/team/SKILL.md", "---\ndescription: edited again\n---\n")
+	if d, ok := findDoc(srv.collectKiroDocs(t.Context()).Docs, "team"); !ok || d.Description != "edited again" {
+		t.Errorf("after an edit the row = %+v, want the edited description", d)
+	}
+}
+
+// A home skill row is read-only where the file API refuses its file, and keeps its actions where a browse root serves
+// it; scope stays home either way.
+func TestScanDocsSkillsHomeRowsFollowTheFileAPI(t *testing.T) {
+	for name, tc := range map[string]struct {
+		homeInRoot   bool
+		wantReadOnly bool
+	}{
+		"home outside every browse root": {wantReadOnly: true},
+		"home inside a browse root":      {homeInRoot: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			work := filepath.Join(base, "work")
+			home := filepath.Join(base, "home")
+			if tc.homeInRoot {
+				home = filepath.Join(work, "home")
+			}
+			testhome.SetVar(t, "HOME", home)
+			writeFile(t, home, ".kiro/skills/mine/SKILL.md", "---\nname: mine\n---\n")
+			if err := os.MkdirAll(work, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			sensitive := filebrowse.NewSensitive(filepath.Join(base, "config"))
+			files, err := filebrowse.New(sensitive, []filebrowse.Root{{Dir: work, Label: "KIRO_WORK_DIR"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := &Server{workDir: work, sensitive: sensitive, docDeleter: files}
+			// Under a browse root the workspace scan also lists that tree as a repo's; only the home row is judged here.
+			var homeRows []KiroDoc
+			for _, d := range docsByCategory(srv.collectKiroDocs(t.Context()).Docs, catSkill) {
+				if d.Scope == scopeHome {
+					homeRows = append(homeRows, d)
+				}
+			}
+			if len(homeRows) != 1 || homeRows[0].ReadOnly != tc.wantReadOnly {
+				t.Errorf("home skills = %+v, want one row with read_only %t", homeRows, tc.wantReadOnly)
+			}
+		})
 	}
 }

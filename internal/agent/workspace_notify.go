@@ -40,6 +40,7 @@ func (rt *Runtime) initWorkspaceHandlers() {
 		methodKiroMemorySyncStatus: func(_ context.Context, _ marotte.ChatID, _ uint64, _ *marotte.RPCResponse) {
 			rt.config.broadcastMemorySyncChanged()
 		},
+		methodKiroCodeReviewChanged:         anyGeneration(rt.onCodeReviewChanged),
 		methodKiroCodeIndexStatus:           rt.onCodeIndexStatus,
 		methodKiroInAppNotificationsChanged: rt.onKiroNotices,
 		methodV3PolicyChanged:               anyGeneration(rt.translator.HandlePolicyChanged),

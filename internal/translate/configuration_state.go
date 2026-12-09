@@ -353,6 +353,63 @@ func DecodeModelFallbackSetting(raw json.RawMessage) (marotte.ModelFallback, boo
 	return f, true
 }
 
+const (
+	modelPickerHiddenKRN = configurationSettingKRN + "modelPickerHidden"
+	modelPickerOrderKRN  = configurationSettingKRN + "modelPickerOrder"
+)
+
+// DecodeModelPicker reads a CONNECTION view's modelPickerHidden and modelPickerOrder rows. KAS lists them only
+// while it holds the account's picker, so a view with neither decodes to nil. ok is false for a session view or an
+// undecodable frame.
+func DecodeModelPicker(raw json.RawMessage) (*marotte.ModelPicker, bool) {
+	var s struct {
+		View struct {
+			Observer string `json:"observer"`
+		} `json:"view"`
+		Settings []json.RawMessage `json:"settings"`
+	}
+	if json.Unmarshal(raw, &s) != nil || s.View.Observer != observerConnection {
+		return nil, false
+	}
+	var picker *marotte.ModelPicker
+	for _, row := range s.Settings {
+		list, ids, ok := DecodeModelPickerSetting(row)
+		if !ok {
+			continue
+		}
+		if picker == nil {
+			picker = &marotte.ModelPicker{Hidden: []string{}, Order: []string{}}
+		}
+		picker.Set(list, ids)
+	}
+	return picker, true
+}
+
+// DecodeModelPickerSetting reads one picker row, as _kiro/configuration/set answers it, into its list name
+// (marotte.ModelPickerHidden or marotte.ModelPickerOrder) and model ids; ok is false for any other setting.
+func DecodeModelPickerSetting(raw json.RawMessage) (list string, ids []string, ok bool) {
+	var st struct {
+		KRN   string   `json:"krn"`
+		Value []string `json:"value"`
+	}
+	if json.Unmarshal(raw, &st) != nil {
+		return "", nil, false
+	}
+	switch st.KRN {
+	case modelPickerHiddenKRN:
+		list = marotte.ModelPickerHidden
+	case modelPickerOrderKRN:
+		list = marotte.ModelPickerOrder
+	default:
+		return "", nil, false
+	}
+	ids = make([]string, 0, len(st.Value))
+	for _, id := range st.Value {
+		ids = append(ids, displayText(id))
+	}
+	return list, ids, true
+}
+
 // agentDefaultsLayer holds KAS's own helper agents (the wf-* step agents, Explore): subagents a
 // workflow names, never a mode a chat can pick.
 const agentDefaultsLayer = "kiro-agent-defaults"

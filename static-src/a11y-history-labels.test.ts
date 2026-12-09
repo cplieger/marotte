@@ -30,6 +30,8 @@ vi.mock("./actions/runs.js", () => ({ deleteRun: { dispatch: noop } }));
 vi.mock("./actions/bots.js", () => ({ loadBotSetup: { dispatch: noop } }));
 vi.mock("./confirm.js", () => ({ confirm: async () => false }));
 vi.mock("./actions/index.js", () => ({ registerCleanup: noop, retryNetwork: () => false }));
+// Unmocked, it builds through actions/index.js, which this suite stubs.
+vi.mock("./git-status-store.js", () => ({ currentRepos: () => [] }));
 vi.mock("./actions/close-impact.js", () => ({ serverImpactOf: () => undefined }));
 vi.mock("./close-busy.js", () => ({
   deleteStopsWork: () => ({ text: "", impact: { chats: [] } }),

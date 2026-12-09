@@ -102,7 +102,10 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		SpecPlanningAskFirst:      defaultSpecPlanningAskFirst,
 		SteeringReminders:         defaultSteeringReminders,
 		CodeAnalysis:              defaultCodeAnalysis,
+		CodeReviewEnabled:         defaultCodeReview,
 		BackgroundJobs:            defaultBackgroundJobs,
+		BackgroundJobsAutoMove:    defaultBackgroundJobsAutoMove,
+		DefaultV2Enabled:          defaultDefaultV2,
 		WorkflowsEnabled:          DefaultWorkflowsEnabled,
 		ChatMessaging:             defaultChatMessaging,
 		ChatAwareness:             defaultChatAwareness,
@@ -113,6 +116,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		KnowledgeMaxFiles:         DefaultKnowledgeMaxFiles,
 		KnowledgeChunking:         DefaultKnowledgeChunking(),
 		WorkflowLaunch:            DefaultWorkflowLaunch,
+		CodeReviewLaunch:          DefaultCodeReviewLaunch,
 		ModelFallback:             defaultModelFallback,
 		WorkValidation:            defaultWorkValidation,
 		CloudFormationSafetyCheck: defaultCloudFormationSafety,
@@ -225,13 +229,16 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeySpecPlanning: func(r json.RawMessage) error {
 			return decodeChecked(&out.SpecPlanning, r, KeySpecPlanning, ValidSpecPlanning)
 		},
-		KeySpecPlanningAskFirst: func(r json.RawMessage) error { return decodeInto(&out.SpecPlanningAskFirst, r) },
-		KeySteeringReminders:    func(r json.RawMessage) error { return decodeInto(&out.SteeringReminders, r) },
-		KeyCodeAnalysis:         func(r json.RawMessage) error { return decodeInto(&out.CodeAnalysis, r) },
-		KeyBackgroundJobs:       func(r json.RawMessage) error { return decodeInto(&out.BackgroundJobs, r) },
-		KeyWorkflowsEnabled:     func(r json.RawMessage) error { return decodeInto(&out.WorkflowsEnabled, r) },
-		KeyChatMessaging:        func(r json.RawMessage) error { return decodeInto(&out.ChatMessaging, r) },
-		KeyChatAwareness:        func(r json.RawMessage) error { return decodeInto(&out.ChatAwareness, r) },
+		KeySpecPlanningAskFirst:   func(r json.RawMessage) error { return decodeInto(&out.SpecPlanningAskFirst, r) },
+		KeySteeringReminders:      func(r json.RawMessage) error { return decodeInto(&out.SteeringReminders, r) },
+		KeyCodeAnalysis:           func(r json.RawMessage) error { return decodeInto(&out.CodeAnalysis, r) },
+		KeyCodeReview:             func(r json.RawMessage) error { return decodeInto(&out.CodeReviewEnabled, r) },
+		KeyBackgroundJobs:         func(r json.RawMessage) error { return decodeInto(&out.BackgroundJobs, r) },
+		KeyBackgroundJobsAutoMove: func(r json.RawMessage) error { return decodeInto(&out.BackgroundJobsAutoMove, r) },
+		KeyDefaultV2:              func(r json.RawMessage) error { return decodeInto(&out.DefaultV2Enabled, r) },
+		KeyWorkflowsEnabled:       func(r json.RawMessage) error { return decodeInto(&out.WorkflowsEnabled, r) },
+		KeyChatMessaging:          func(r json.RawMessage) error { return decodeInto(&out.ChatMessaging, r) },
+		KeyChatAwareness:          func(r json.RawMessage) error { return decodeInto(&out.ChatAwareness, r) },
 		KeyChatMessageDeliveryLimit: func(r json.RawMessage) error {
 			return decodeChecked(&out.ChatMessageDeliveryLimit, r, KeyChatMessageDeliveryLimit, ValidChatMessageDeliveryLimit)
 		},
@@ -266,6 +273,9 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		},
 		KeyWorkflowLaunch: func(r json.RawMessage) error {
 			return decodeChecked(&out.WorkflowLaunch, r, KeyWorkflowLaunch, ValidWorkflowLaunch)
+		},
+		KeyCodeReviewLaunch: func(r json.RawMessage) error {
+			return decodeChecked(&out.CodeReviewLaunch, r, KeyCodeReviewLaunch, ValidCodeReviewLaunch)
 		},
 		KeyOutputStyle: func(r json.RawMessage) error {
 			return decodeChecked(&out.OutputStyle, r, KeyOutputStyle, ValidOutputStyle)

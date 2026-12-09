@@ -45,7 +45,7 @@ func (o *engineOwner) knowledgeRaw(ctx context.Context, params map[string]any) (
 	return o.rawCall(ctx, "knowledge call", methodKiroKnowledge, params)
 }
 
-// memoryRaw issues a _kiro/memory/* request without a sessionId, so KAS resolves memory from the account entitlement.
+// memoryRaw issues a _kiro/memory/* request without a sessionId, so KAS answers whatever the Memory choice.
 func (o *engineOwner) memoryRaw(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
 	return o.rawCall(ctx, "memory call "+method, method, params)
 }

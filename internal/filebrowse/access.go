@@ -53,11 +53,13 @@ var sensitiveEntries = []sensitivePath{
 
 // Sensitive is the deny list rooted at one config directory. The file
 // browser and the `.kiro` docs scanner share one value, so the two cannot
-// disagree about what is off limits. The zero value is the list rooted at
-// defaultConfigDir.
+// disagree about what is off limits. A consumer checks a request against Now.
+// The zero value is the list rooted at defaultConfigDir.
 type Sensitive struct {
 	list    []sensitivePath
 	objects []dirID
+	// protected holds the clean paths WithProtectedDirs and WithProtectedFiles were given, which Now resolves again.
+	protected []sensitivePath
 }
 
 // NewSensitive builds the deny list under configDir. When configDir is a
@@ -95,31 +97,59 @@ func rootedAt(root string) []sensitivePath {
 // symlink-resolved spelling, and by the object it names now, so the directory stays blocked after a
 // move. s is unchanged.
 func (s Sensitive) WithProtectedDirs(dirs ...string) Sensitive {
-	list := slices.Clone(s.entries())
-	objects := slices.Clone(s.objects)
-	for _, d := range dirs {
-		clean := filepath.Clean(d)
-		list = append(list, sensitivePath{Path: clean + "/", IsDir: true})
-		if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
-			list = append(list, sensitivePath{Path: resolved + "/", IsDir: true})
-		}
-		objects = withObject(objects, clean)
-	}
-	return Sensitive{list: list, objects: objects}
+	return s.withProtected(dirs, true)
 }
 
 // WithProtectedFiles returns s with each file blocked by exact match under its clean and its
 // symlink-resolved spelling. s is unchanged.
 func (s Sensitive) WithProtectedFiles(files ...string) Sensitive {
+	return s.withProtected(files, false)
+}
+
+func (s Sensitive) withProtected(paths []string, isDir bool) Sensitive {
+	added := make([]sensitivePath, 0, len(paths))
 	list := slices.Clone(s.entries())
-	for _, f := range files {
-		clean := filepath.Clean(f)
-		list = append(list, sensitivePath{Path: clean})
-		if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
-			list = append(list, sensitivePath{Path: resolved})
+	for _, p := range paths {
+		sp := sensitivePath{Path: filepath.Clean(p), IsDir: isDir}
+		added = append(added, sp)
+		list = append(list, sp.at(sp.Path))
+	}
+	list, objects := resolveProtected(list, slices.Clone(s.objects), added)
+	return Sensitive{list: list, objects: objects, protected: append(slices.Clone(s.protected), added...)}
+}
+
+// Now returns s with each protected directory and file also blocked where its path resolves at this
+// moment, and each protected directory by the object it names now: a link retargeted, or a directory
+// created, since s was built is blocked at its current target. A consumer calls it once per request.
+func (s Sensitive) Now() Sensitive {
+	if len(s.protected) == 0 {
+		return s
+	}
+	list, objects := resolveProtected(slices.Clone(s.entries()), slices.Clone(s.objects), s.protected)
+	return Sensitive{list: list, objects: objects}
+}
+
+// resolveProtected appends each path's resolved spelling, when it differs from the clean one, and each
+// existing directory's object. A missing path resolves through its nearest existing ancestor, as a
+// request's path does.
+func resolveProtected(list []sensitivePath, objects []dirID, paths []sensitivePath) ([]sensitivePath, []dirID) {
+	for _, p := range paths {
+		if resolved, err := resolveRealPath(p.Path); err == nil && resolved != p.Path {
+			list = append(list, p.at(resolved))
+		}
+		if p.IsDir {
+			objects = withObject(objects, p.Path)
 		}
 	}
-	return Sensitive{list: list, objects: slices.Clone(s.objects)}
+	return list, objects
+}
+
+// at is p's deny entry for the clean path spelling: a directory matches as a prefix.
+func (p sensitivePath) at(spelling string) sensitivePath {
+	if p.IsDir {
+		spelling += "/"
+	}
+	return sensitivePath{Path: spelling, IsDir: p.IsDir}
 }
 
 func (s Sensitive) entries() []sensitivePath {

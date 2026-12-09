@@ -1,6 +1,10 @@
 package translate
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/cplieger/marotte/internal/marotte"
+)
 
 // fullFeatures is the 7-flag governance feature set as it appears on the wire
 // (verified live on a Builder-ID login).
@@ -42,4 +46,46 @@ func TestDecodeGovernanceState(t *testing.T) {
 	if _, ok := DecodeGovernanceState([]byte("{")); ok {
 		t.Error("malformed params should decode to !ok")
 	}
+}
+
+func TestDecodeGovernanceState_Gateway(t *testing.T) {
+	decode := func(t *testing.T, gateway map[string]any) *marotte.GovernanceGateway {
+		t.Helper()
+		g, ok := DecodeGovernanceState(mustJSON(t, map[string]any{
+			"isEnterprise": true, "features": fullFeatures(), "gateway": gateway,
+		}))
+		if !ok {
+			t.Fatal("DecodeGovernanceState returned !ok")
+		}
+		return g.Gateway
+	}
+	t.Run("grace with a date and an admin key", func(t *testing.T) {
+		g := decode(t, map[string]any{
+			"state": "grace", "url": "https://gw.example.com/v1", "enforcedDate": "2027-01-15",
+			"key": map[string]any{"stored": true, "updatedBy": "admin", "updatedAt": "2026-12-01T10:00:00.000Z"},
+		})
+		want := marotte.GovernanceGateway{
+			State: "grace", URL: "https://gw.example.com/v1", EnforcedDate: "2027-01-15",
+			KeyStored: true, KeyUpdatedBy: "admin", KeyUpdatedAt: "2026-12-01T10:00:00.000Z",
+		}
+		if g == nil || *g != want {
+			t.Errorf("gateway = %+v, want %+v", g, want)
+		}
+	})
+	t.Run("enforced with no key", func(t *testing.T) {
+		g := decode(t, map[string]any{"state": "enforced", "url": "https://gw.example.com", "key": map[string]any{"stored": false}})
+		if g == nil || g.State != "enforced" || g.KeyStored || g.KeyUpdatedBy != "" {
+			t.Errorf("gateway = %+v", g)
+		}
+	})
+	t.Run("disabled is no gateway", func(t *testing.T) {
+		if g := decode(t, map[string]any{"state": "disabled"}); g != nil {
+			t.Errorf("gateway = %+v, want nil", g)
+		}
+	})
+	t.Run("absent is no gateway", func(t *testing.T) {
+		if g := decode(t, nil); g != nil {
+			t.Errorf("gateway = %+v, want nil", g)
+		}
+	})
 }

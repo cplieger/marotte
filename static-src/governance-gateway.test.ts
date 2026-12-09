@@ -1,0 +1,218 @@
+// The organization gateway: its block in Settings > General (state, key, a masked field that PUTs {url, key}) and the
+// "Enter gateway key" action on the newest turn the gateway refused for its key, through the real paint.
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { FRAME_BUDGET_MS } from "./__test-helpers__/frame-budget.js";
+import type { GovernanceStatePayload, TurnState } from "./types.js";
+import type { Entry, GovernanceGateway } from "./wire/types.gen.js";
+import { makeSession } from "./__test-helpers__/model.js";
+import type * as Scroll from "./scroll.js";
+import type * as ApiClient from "./api-client.js";
+import type * as Status from "./status.js";
+import type * as SettingsHighlight from "./settings-highlight.js";
+
+for (const id of [
+  "messages",
+  "messages-wrap",
+  "messages-wrap-outer",
+  "chat-view",
+  "scroll-bottom",
+  "banner-stack",
+]) {
+  const d = document.createElement("div");
+  d.id = id;
+  document.body.appendChild(d);
+}
+const section = document.createElement("div");
+section.id = "general-governance-section";
+section.hidden = true;
+document.body.appendChild(section);
+
+vi.mock("./scroll.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Scroll>()),
+  ...(await import("./__test-helpers__/scroll-mock.js")).scrollMock,
+}));
+vi.mock("./api-client.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ApiClient>()),
+  apiGet: vi.fn(() => Promise.resolve(null)),
+  apiGetTyped: vi.fn(() => Promise.resolve(null)),
+}));
+vi.mock("./status.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Status>()),
+  setSignInMark: vi.fn(),
+}));
+const { openSetting } = vi.hoisted(() => ({ openSetting: vi.fn() }));
+vi.mock("./settings-highlight.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof SettingsHighlight>()),
+  openSetting,
+}));
+
+const { mountChatView, activeTranscriptView } = await import("./messages.js");
+const { initGovernance, GATEWAY_KEY_INPUT_ID } = await import("./governance.js");
+const bus = await import("./bus.js");
+const { setSessions, setActive, setPainted, bumpMessages } = await import("./store.js");
+
+mountChatView();
+initGovernance();
+
+const GATEWAY_URL = "https://gw.example.com/v1";
+
+function govern(gateway: GovernanceGateway | undefined): void {
+  const payload: GovernanceStatePayload = {
+    known: true,
+    is_enterprise: true,
+    features: {
+      mcp_enabled: true,
+      web_tools_enabled: true,
+      usage_analytics: false,
+      content_collection: false,
+      prompt_logging: false,
+      code_reference_tracker: false,
+      autonomous_agents: true,
+    },
+    ...(gateway === undefined ? {} : { gateway }),
+  };
+  bus.dispatch({ type: "governance_state", chat_id: "", payload });
+}
+
+const grace: GovernanceGateway = {
+  state: "grace",
+  url: GATEWAY_URL,
+  enforced_date: "2027-01-15",
+  key_stored: false,
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  openSetting.mockClear();
+});
+
+describe("the gateway block", () => {
+  it("shows the grace state and PUTs the key for the painted url", async () => {
+    const puts: { method: string | undefined; body: unknown }[] = [];
+    vi.stubGlobal("fetch", (url: unknown, init?: RequestInit): Promise<Response> => {
+      if (url === "/api/governance/gateway-key") {
+        puts.push({ method: init?.method, body: JSON.parse(String(init?.body)) });
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(new Response("", { status: 404 }));
+    });
+    govern(grace);
+
+    expect(section.hidden).toBe(false);
+    expect(section.textContent).toContain("Organization gateway");
+    expect(section.textContent).toContain("Grace period, enforced from");
+    expect(section.textContent).toContain(GATEWAY_URL);
+    expect(section.textContent).toContain("Not stored");
+    const input = document.getElementById(GATEWAY_KEY_INPUT_ID) as HTMLInputElement;
+    expect(input.type).toBe("password");
+    expect(section.textContent).not.toContain("Remove key");
+
+    input.value = "gw-key";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.form?.requestSubmit();
+    await vi.waitFor(() => {
+      expect(puts).toEqual([{ method: "PUT", body: { url: GATEWAY_URL, key: "gw-key" } }]);
+    });
+  });
+
+  it("names who stored the key and offers Remove", () => {
+    govern({ ...grace, state: "enforced", key_stored: true, key_updated_by: "admin" });
+    expect(section.textContent).toContain("Enforced");
+    expect(section.textContent).toContain("Stored by your administrator");
+    expect(section.textContent).toContain("Remove key");
+  });
+
+  it("is absent with no gateway in force", () => {
+    govern(undefined);
+    expect(document.getElementById(GATEWAY_KEY_INPUT_ID)).toBeNull();
+  });
+});
+
+function sealed(turnID: string, seq: number, kind: Entry["kind"], payload: unknown): Entry {
+  return {
+    id: `${turnID}-e${String(seq)}`,
+    turn: turnID,
+    lane: "",
+    kind,
+    seq,
+    ts: seq + 1,
+    payload,
+  } as Entry;
+}
+
+const KEY_SENTENCE = "Enter your gateway key to continue.";
+
+function failedTurn(id: string, n: number, close: Record<string, unknown>): Entry[] {
+  return [
+    sealed(id, 0, "turn_open", { prompt: { id: `${id}-p`, text: "go" }, source: "prompt", n }),
+    sealed(id, 1, "turn_close", close),
+  ];
+}
+
+const keyFailure = { outcome: "failed", failure_reason: KEY_SENTENCE, failure_kind: "gateway_key" };
+
+function cards(): HTMLElement[] {
+  const root = activeTranscriptView();
+  return root === null ? [] : [...root.querySelectorAll<HTMLElement>(":scope > .turn")];
+}
+
+async function mount(chatID: string, turnRows: Entry[][]): Promise<HTMLElement[]> {
+  const turns = new Map<string, TurnState>();
+  const order: string[] = [];
+  for (const entries of turnRows) {
+    const first = entries[0];
+    if (first !== undefined) {
+      turns.set(first.turn, { entries: [...entries], openEntries: new Map() });
+      order.push(first.turn);
+    }
+  }
+  setSessions([
+    {
+      ...makeSession({ id: chatID, name: chatID }),
+      turns,
+      turn_order: order,
+      turn_count: order.length,
+    },
+  ]);
+  setActive(chatID);
+  setPainted(chatID);
+  bumpMessages(chatID, "load");
+  const deadline = Date.now() + FRAME_BUDGET_MS;
+  while (cards().length !== order.length) {
+    if (Date.now() > deadline) {
+      throw new Error("timed out waiting for cards");
+    }
+    await new Promise((r) => setTimeout(r, 8));
+  }
+  return cards();
+}
+
+const button = (card: HTMLElement | undefined): HTMLButtonElement | null =>
+  card?.querySelector<HTMLButtonElement>(":scope > .turn-notice-actions > button") ?? null;
+
+describe("the gateway key failure row", () => {
+  it("offers Enter gateway key on the newest turn, opening Settings at the key field", async () => {
+    govern(grace);
+    const [card] = await mount("c-gw", [failedTurn("t1", 1, keyFailure)]);
+    expect(card?.querySelector(":scope > .turn-notice")?.textContent).toBe(KEY_SENTENCE);
+    const btn = button(card);
+    expect(btn?.textContent).toBe("Enter gateway key");
+    btn?.click();
+    expect(openSetting).toHaveBeenCalledWith("general", GATEWAY_KEY_INPUT_ID);
+  });
+
+  it("is not offered on an older turn", async () => {
+    govern(grace);
+    const [older] = await mount("c-gw-older", [
+      failedTurn("t1", 1, keyFailure),
+      failedTurn("t2", 2, { outcome: "completed" }),
+    ]);
+    expect(button(older)).toBeNull();
+  });
+
+  it("is not offered once the organization names no gateway", async () => {
+    govern(undefined);
+    const [card] = await mount("c-gw-gone", [failedTurn("t1", 1, keyFailure)]);
+    expect(button(card)).toBeNull();
+  });
+});

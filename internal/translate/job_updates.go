@@ -280,10 +280,14 @@ func (t *Translator) lateJobEnd(ctx context.Context, chatID marotte.ChatID, attr
 // as XML attribute text (KAS's noticeOf).
 var jobNoticeDescription = regexp.MustCompile(`<notification [^>]*\bdescription="([^"]*)"`)
 
-// HandleJobNotice files the end KAS's job notice reports: a user_message_chunk whose notification is a
-// system-notification naming a job. It is never a steer; any other user chunk is ignored. A job check-in's
-// row names the wake KAS starts next (wakeMemory.jobCheckedIn).
-func (t *Translator) HandleJobNotice(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
+// jobNoticeResult reads the job's result off the notice, which KAS writes as "<result>\n" + the result with &, < and >
+// escaped + "\n</result>" (KAS's noticeOf), so the row a notice files first carries the output the card would.
+var jobNoticeResult = regexp.MustCompile(`(?s)<result>\n(.*?)\n</result>`)
+
+// HandleSystemNotice files what a user_message_chunk whose notification is a system-notification states: a job's end
+// or a code review's move. Neither is a steer; any other user chunk is ignored. A job check-in's row names the wake
+// KAS starts next (wakeMemory.jobCheckedIn).
+func (t *Translator) HandleSystemNotice(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var c acpChunkWire
 	if attr.Step || json.Unmarshal(raw, &c) != nil {
 		return
@@ -297,7 +301,26 @@ func (t *Translator) HandleJobNotice(ctx context.Context, chatID marotte.ChatID,
 			t.wakeMem.jobEndNoticed(chatID)
 		}
 		t.fileJobEnd(ctx, chatID, &end)
+		return
 	}
+	if id, notice, ok := codeReviewNoticeOf(&c.Meta, c.Content.Text); ok {
+		t.appendLaneless(durable.Context(ctx), chatID, marotte.EntryKindCodeReviewNotice, id, notice,
+			func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error) {
+				return turn.CodeReviewNotice(ctx, id, &notice)
+			})
+	}
+}
+
+// codeReviewNoticeOf is the entry id and code_review_notice a review notice row states; false when the row is not one.
+func codeReviewNoticeOf(meta *acpKiroMeta, text string) (string, marotte.EntryCodeReviewNotice, bool) {
+	n := &meta.Kiro.Notification
+	id := cmp.Or(meta.Kiro.MessageID, n.NotifyID)
+	if n.Kind != notificationKindSystem || n.ReviewID == "" || n.JobID != "" || id == "" {
+		return "", marotte.EntryCodeReviewNotice{}, false
+	}
+	return marotte.CodeReviewNoticeID(id), marotte.EntryCodeReviewNotice{
+		ReviewID: displayText(n.ReviewID), Severity: n.Status, Text: displayText(text),
+	}, true
 }
 
 // jobCheckInID is the id of KAS's check-in row about a background job still running
@@ -325,6 +348,9 @@ func jobNoticeOf(meta *acpKiroMeta, text string) (marotte.EntryJobEnded, bool) {
 	}
 	if m := jobNoticeDescription.FindStringSubmatch(text); m != nil {
 		e.Description = displayText(html.UnescapeString(m[1]))
+	}
+	if m := jobNoticeResult.FindStringSubmatch(text); m != nil {
+		e.Output = outputTail(sanitize.Output(html.UnescapeString(m[1])))
 	}
 	return e, true
 }

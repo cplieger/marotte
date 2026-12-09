@@ -104,7 +104,38 @@ func (s *Store) handleImport(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, err)
 		return
 	}
+	s.handOffClientSecrets(r.Context(), req)
 	httpserver.WriteJSON(w, map[string]any{"results": results, "notes": req.notes})
+}
+
+// handOffClientSecrets gives kiro-cli each pasted client secret once its record landed, a refusal becoming a note:
+// the server is configured either way, and its form takes the secret again.
+func (s *Store) handOffClientSecrets(ctx context.Context, req *importRequest) {
+	if len(req.clientSecrets) == 0 {
+		return
+	}
+	s.mu.RLock()
+	setter := s.clientSecrets
+	s.mu.RUnlock()
+	for _, sv := range req.servers {
+		secret, ok := req.clientSecrets[sv]
+		if !ok {
+			continue
+		}
+		reason := "marotte cannot hand it to kiro-cli"
+		if setter != nil {
+			err := setter.SetMCPClientSecret(ctx, OAuthClient{URL: sv.URL, ClientID: sv.OAuthClientID}, secret)
+			if err == nil {
+				continue
+			}
+			reason = err.Error()
+		}
+		slog.Warn("mcp: a pasted OAuth client secret was not stored", "server", logsafe.Field(sv.Name), "reason", reason)
+		req.notes = append(req.notes, importNote{
+			Server: sv.Name, Key: "oauth.clientSecret",
+			Text: "Not stored: " + reason + ". Add it from the server's settings.",
+		})
+	}
 }
 
 func (s *Store) handleCollection(w http.ResponseWriter, r *http.Request) {

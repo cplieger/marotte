@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"testing"
 
@@ -24,4 +25,20 @@ func importOf(servers ...*Server) *importRequest {
 		req.addServer(sv, i+1)
 	}
 	return req
+}
+
+type fakeSecretCall struct {
+	client OAuthClient
+	secret string
+}
+
+// fakeSecretSetter records each hand-off and answers err.
+type fakeSecretSetter struct {
+	err   error
+	calls []fakeSecretCall
+}
+
+func (f *fakeSecretSetter) SetMCPClientSecret(_ context.Context, client OAuthClient, secret string) error {
+	f.calls = append(f.calls, fakeSecretCall{client: client, secret: secret})
+	return f.err
 }

@@ -162,7 +162,7 @@ func refuseTaken(w http.ResponseWriter, action string, l loc) error {
 }
 
 func actionMkdir(_ context.Context, w http.ResponseWriter, _ fileAction, l loc, h *Handler) error {
-	if h.sensitive.protectedDir(l.abs) {
+	if h.deny().protectedDir(l.abs) {
 		slog.Warn("filebrowse: mkdir blocked on protected dir", "path", l.abs)
 		httpreply.Forbidden(w, "refusing to mkdir protected directory")
 		return errHandled
@@ -183,7 +183,7 @@ func actionMkdir(_ context.Context, w http.ResponseWriter, _ fileAction, l loc, 
 }
 
 func actionTouch(_ context.Context, w http.ResponseWriter, _ fileAction, l loc, h *Handler) error {
-	if h.sensitive.Blocks(l.abs) || h.sensitive.protectedDir(l.abs) {
+	if deny := h.deny(); deny.Blocks(l.abs) || deny.protectedDir(l.abs) {
 		slog.Warn("filebrowse: touch blocked on protected path", "path", l.abs)
 		httpreply.Forbidden(w, "refusing to touch protected path")
 		return errHandled
@@ -289,7 +289,7 @@ func (h *Handler) refuseRemove(l loc) error {
 		return DeleteRefusedError{Reason: "refusing to delete a granted root"}
 	}
 	// The mount-point check stops `/config` but not `/config/chats`, which protectedDir closes.
-	if h.sensitive.protectedDir(l.abs) {
+	if h.deny().protectedDir(l.abs) {
 		slog.Warn("filebrowse: delete blocked on protected dir", "path", l.abs)
 		return DeleteRefusedError{Reason: "refusing to delete protected directory"}
 	}
@@ -336,7 +336,7 @@ func actionRename(_ context.Context, w http.ResponseWriter, body fileAction, l l
 	if l.isMountPoint() {
 		return refuseMountPoint(w, "rename", l)
 	}
-	if h.sensitive.protectedDir(l.abs) {
+	if h.deny().protectedDir(l.abs) {
 		slog.Warn("filebrowse: rename blocked on protected dir", "path", l.abs)
 		httpreply.Forbidden(w, "refusing to rename protected directory")
 		return errHandled
@@ -361,7 +361,7 @@ func actionRename(_ context.Context, w http.ResponseWriter, body fileAction, l l
 	}
 	// Without the destination check a touch→write→rename could overwrite a sensitive file;
 	// protectedDir covers a decoy directory at a bare-directory sensitive name.
-	if h.sensitive.Blocks(destLoc.abs) || h.sensitive.protectedDir(destLoc.abs) || destLoc.isMountPoint() {
+	if deny := h.deny(); deny.Blocks(destLoc.abs) || deny.protectedDir(destLoc.abs) || destLoc.isMountPoint() {
 		slog.Warn("filebrowse: rename blocked on sensitive dest",
 			"from", l.abs, "to", destLoc.abs)
 		httpreply.Forbidden(w, "rename target is protected")
