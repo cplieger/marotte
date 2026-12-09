@@ -60,6 +60,7 @@ const HELD_BY: Readonly<Record<string, string>> = {
   "#mcp-remote-name": "mcp-panels.ts",
   "#mcp-remote-url": "mcp-panels.ts",
   "#mcp-remote-oauth-client-id": "mcp-panels.ts",
+  "#mcp-remote-oauth-issuer": "mcp-panels.ts",
   "#mcp-remote-oauth-client-secret": "mcp-panels.ts",
   "#mcp-npm-name": "mcp-panels.ts",
   "#mcp-npm-pkg": "mcp-panels.ts",

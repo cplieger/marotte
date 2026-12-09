@@ -78,7 +78,7 @@ describe("the server list decoder", () => {
     expect(servers.get("srv-vn")?.version_negotiation).toBe("legacy");
   });
 
-  it("keeps a record's oauth metadata URL, redirect and mode", async () => {
+  it("keeps a record's oauth metadata URL, redirect, issuer and mode", async () => {
     // The raw-JSON box shows the decoded record, so a dropped field would also be cleared by a raw-edit save.
     wire.body = {
       servers: [
@@ -94,6 +94,18 @@ describe("the server list decoder", () => {
           oauth_redirect_uri: ":7778",
           oauth_mode: "auto",
         },
+        {
+          id: "srv-c",
+          name: "machine",
+          transport: "http",
+          enabled: true,
+          created_at: 1,
+          updated_at: 2,
+          url: "https://mcp.example/mcp",
+          oauth_client_id: "cid-1",
+          oauth_issuer: "https://auth.example.com",
+          oauth_mode: "client-credentials",
+        },
       ],
     };
     mcpState.refetchServers();
@@ -103,6 +115,8 @@ describe("the server list decoder", () => {
     expect(servers.get("srv-o")?.oauth_client_metadata_url).toBe("https://example.com/c.json");
     expect(servers.get("srv-o")?.oauth_redirect_uri).toBe(":7778");
     expect(servers.get("srv-o")?.oauth_mode).toBe("auto");
+    expect(servers.get("srv-c")?.oauth_issuer).toBe("https://auth.example.com");
+    expect(servers.get("srv-c")?.oauth_mode).toBe("client-credentials");
   });
 
   it("keeps a record's oauth scopes", async () => {

@@ -982,8 +982,8 @@ func infoKind(kind string) func(*frameView) bool {
 
 func runContentCollection(ctx context.Context, c *capture) error {
 	var collect atomic.Bool
-	e, err := c.startEngineWith(ctx, &marotte.EngineOpts{ContentCollection: func(context.Context) (bool, bool) {
-		return collect.Load(), true
+	e, err := c.startEngineWith(ctx, &marotte.EngineOpts{ContentCollection: func(context.Context) (marotte.ContentCollection, bool) {
+		return marotte.ContentCollection{Enabled: collect.Load(), OptIn: collect.Load()}, true
 	}})
 	if err != nil {
 		return err
@@ -1000,7 +1000,7 @@ func runContentCollection(ctx context.Context, c *capture) error {
 		collect.Store(want)
 		c.out(lane, map[string]any{
 			"method": marotte.MethodContentCollectionSettingsChanged,
-			"params": marotte.ContentCollectionSettingsParams(want),
+			"params": marotte.ContentCollectionSettingsParams(marotte.ContentCollection{Enabled: want, OptIn: want}),
 		})
 		if _, err := e.RefreshContentCollection(ctx); err != nil {
 			return fmt.Errorf("notify %v: %w", want, err)
@@ -1623,37 +1623,8 @@ func liveKiroCLI(t *testing.T) (bin, pin string) {
 		t.Skip("MAROTTE_LIVE_KIRO_CLI names no kiro-cli binary")
 	}
 	pin = pinnedKiroCLI(t)
-	if dir := os.Getenv("KIRO_RUNTIME_DIR"); dir != "" {
-		if other := foreignRuntimes(dir, pin); len(other) > 0 {
-			t.Fatalf("KIRO_RUNTIME_DIR holds %v, which kiro-cli %s deletes at its start and a running engine may use: "+
-				"point it at a scratch folder or unset it", other, pin)
-		}
-	}
 	checkBinaryVersion(t, bin, pin)
 	return bin, pin
-}
-
-// runtimeEntryRe is a KIRO_RUNTIME_DIR entry's name, <version>-<16 hex>.
-var runtimeEntryRe = regexp.MustCompile(`^(.+)-[0-9a-f]{16}$`)
-
-// foreignRuntimes are dir's complete runtime entries of a kiro-cli version other than pin: a start of pin prunes
-// every one of them.
-func foreignRuntimes(dir, pin string) []string {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, e := range ents {
-		m := runtimeEntryRe.FindStringSubmatch(e.Name())
-		if !e.IsDir() || m == nil || m[1] == pin {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(dir, e.Name(), ".complete")); err == nil {
-			out = append(out, e.Name())
-		}
-	}
-	return out
 }
 
 func pinnedKiroCLI(t *testing.T) string {

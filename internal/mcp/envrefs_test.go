@@ -83,6 +83,7 @@ func TestUnresolvedRefs(t *testing.T) {
 				Transport: transportHTTP, Name: "r", URL: "https://${HOST}/mcp",
 				Headers:       []keyPair{{Name: "Authorization", Value: "Bearer ${GITHUB_TOKEN}"}},
 				OAuthClientID: "${CLIENT_ID}",
+				OAuthIssuer:   "https://login.example.com/${TENANT}/v2.0",
 				// Env is not rendered for a remote server, so it resolves nothing.
 				Env: []keyPair{{Name: "HOST", Value: "h"}},
 			},
@@ -90,6 +91,7 @@ func TestUnresolvedRefs(t *testing.T) {
 				{Name: "HOST", Cause: EnvRefUnset},
 				{Name: "GITHUB_TOKEN", Cause: EnvRefWithheld},
 				{Name: "CLIENT_ID", Cause: EnvRefUnset},
+				{Name: "TENANT", Cause: EnvRefUnset},
 			},
 		},
 	}
@@ -99,5 +101,29 @@ func TestUnresolvedRefs(t *testing.T) {
 				t.Errorf("unresolvedRefs = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// KAS's mM: an unprefixed ${NAME} the environment holds becomes its value; an unset name, a value starting with
+// "()" and an env: or input: spelling stay literal.
+func TestExpandLikeKAS(t *testing.T) {
+	env := map[string]string{"TENANT": "contoso", "FN": "  () { :; }", "EMPTY": ""}
+	lookup := func(name string) (string, bool) {
+		v, ok := env[name]
+		return v, ok
+	}
+	for in, want := range map[string]string{
+		"https://login.example.com/${TENANT}/v2.0":      "https://login.example.com/contoso/v2.0",
+		"https://login.example.com/${TENANT}/${TENANT}": "https://login.example.com/contoso/contoso",
+		"https://login.example.com/${UNSET}/v2.0":       "https://login.example.com/${UNSET}/v2.0",
+		"https://login.example.com/${FN}":               "https://login.example.com/${FN}",
+		"https://login.example.com/x${EMPTY}":           "https://login.example.com/x",
+		"https://login.example.com/${env:TENANT}":       "https://login.example.com/${env:TENANT}",
+		"https://login.example.com/${input:TENANT}":     "https://login.example.com/${input:TENANT}",
+		"https://login.example.com":                     "https://login.example.com",
+	} {
+		if got := ExpandLikeKAS(in, lookup); got != want {
+			t.Errorf("ExpandLikeKAS(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

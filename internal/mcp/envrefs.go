@@ -1,12 +1,35 @@
 package mcp
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // kasPlaceholder is the reference KAS expands in every string of a file-based server entry: its
 // expandEnvironmentVariables regexp (kiro-cli 3.5.0 acp-server.js, the function before resolveServerEnv,
 // near char 3,744,843). Re-check it at a kiro-cli bump. The optional env:/input: prefix is marotte's
 // addition: those VS Code and Cursor spellings never match KAS's regexp, so KAS leaves them literal.
 var kasPlaceholder = regexp.MustCompile(`\$\{(?:(env|input):)?([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// EnvLookup reads one name from the environment kiro-cli runs with; ok is false for a name it does not hold.
+type EnvLookup func(name string) (value string, ok bool)
+
+// ExpandLikeKAS is s as KAS's expandEnvironmentVariables (mM, kiro-cli 3.9.0) expands a field of a server with no
+// env of its own: an unprefixed ${NAME} lookup holds becomes its value unless the value starts with "()" after a
+// trim; every other reference stays literal.
+func ExpandLikeKAS(s string, lookup EnvLookup) string {
+	return kasPlaceholder.ReplaceAllStringFunc(s, func(ref string) string {
+		m := kasPlaceholder.FindStringSubmatch(ref)
+		if m[1] != "" {
+			return ref
+		}
+		v, ok := lookup(m[2])
+		if !ok || strings.HasPrefix(strings.TrimSpace(v), "()") {
+			return ref
+		}
+		return v
+	})
+}
 
 // EnvRefCause says why KAS will hand a server a ${NAME} reference as literal text.
 type EnvRefCause string
@@ -46,7 +69,7 @@ func unresolvedRefs(sv *Server, probe EnvProbe) []EnvRef {
 	case transportHTTP, transportSSE:
 		fields = append(fields, sv.URL)
 		fields = appendValues(fields, sv.Headers)
-		fields = append(fields, sv.OAuthClientID, sv.OAuthRedirectURI, sv.OAuthClientMetadataURL)
+		fields = append(fields, sv.OAuthClientID, sv.OAuthRedirectURI, sv.OAuthClientMetadataURL, sv.OAuthIssuer)
 	case transportRegistry:
 		env = sv.Env
 		fields = appendValues(fields, sv.Headers)

@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -142,6 +143,8 @@ type mcpRegistry struct {
 	oauthClients mcpOAuthClients `wiring:"optional"`
 	// onChange is installed later by SetMCPOnChange.
 	onChange func() `wiring:"optional"`
+	// credentials lists what the credential store holds, which no row's text may carry.
+	credentials func() []string
 	// ignoredDrift is, per marotte-owned server, the ignored keys last logged and since when.
 	ignoredDrift map[string]ignoredFieldsDrift
 	// epoch is the hub epoch GET /api/mcp/status stamps.
@@ -541,6 +544,10 @@ func (reg *mcpRegistry) deriveServerLocked(d *mcpDerived, next map[string]*mcpSe
 	if consentURL != "" {
 		rec.State, rec.OAuthURL, rec.Error = mcpStateSigningIn, consentURL, ""
 	}
+	// kiro-cli's text can quote what a server answered, which can echo the credential it was sent.
+	if creds := reg.credentials(); len(creds) > 0 {
+		rec.Error, rec.SkillsError = redactedText(rec.Error, creds), redactedText(rec.SkillsError, creds)
+	}
 	if rec.State == mcpStateConnected {
 		delete(reg.launchResets, s.Name)
 	}
@@ -551,6 +558,13 @@ func (reg *mcpRegistry) deriveServerLocked(d *mcpDerived, next map[string]*mcpSe
 	if old := reg.servers[s.Name]; old == nil || !sameRecord(old, rec) {
 		d.changed = true
 	}
+}
+
+func redactedText(text string, creds []string) string {
+	if text == "" {
+		return ""
+	}
+	return rpcerr.StringWithout(text, creds...)
 }
 
 // noteIgnoredFieldsLocked logs the standing state "kiro-cli ignores keys of marotte's own server": marotte rendered

@@ -3098,8 +3098,9 @@ export interface MCPServerStatus {
   /** Shadows keeps the client from putting this status on marotte's config row. */
   shadows?: boolean;
   /**
-   * ClientSecretRequired is a failure the server's authorization server gave because it refused the OAuth client:
-   * a confidential client needs its client secret stored. The secret itself never crosses this wire.
+   * ClientSecretRequired is a failure the server's authorization server gave because it refused the OAuth client,
+   * or refused its stored client secret: the client secret needs storing. The secret itself never crosses
+   * this wire.
    */
   client_secret_required?: boolean;
   /** ClientSecretStored says kiro-cli used a stored client secret for this server's sign-in. */

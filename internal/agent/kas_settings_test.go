@@ -164,6 +164,7 @@ done
 
 func (f *engineProcessFake) CLIPath() string             { return f.script }
 func (f *engineProcessFake) Installed() <-chan struct{}  { return f.installed }
+func (*engineProcessFake) Version() string               { return "" }
 func (*engineProcessFake) Env() []string                 { return nil }
 func (*engineProcessFake) EnvAllow() map[string]struct{} { return nil }
 

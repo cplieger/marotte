@@ -119,7 +119,8 @@ func TestOpenBridge_AFailedContentCollectionNotifyIsResentAtTheNextOpen(t *testi
 
 	for i := range 2 {
 		openChat(t, h, "c1")
-		if got := contentCollectionWrites(lane); !slices.Equal(got, []bool{true, true}) {
+		on := marotte.ContentCollection{Enabled: true, OptIn: true}
+		if got := contentCollectionWrites(lane); !slices.Equal(got, []marotte.ContentCollection{on, on}) {
 			t.Errorf("after open %d since the engine healed its content-collection notifications are %v, want the failed "+
 				"one and one resend, [true true]", i+1, got)
 		}
@@ -160,11 +161,11 @@ func TestEngineSpawn_StartsOnTheResolvedContentCollection(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		body string
-		want bool
+		want marotte.ContentCollection
 	}{
-		{name: "absent_follows_kiro_cli_on", body: `{}`, want: true},
+		{name: "absent_follows_kiro_cli_on", body: `{}`, want: marotte.ContentCollection{Enabled: true, OptIn: true}},
 		{name: "stored_off", body: `{"content_collection_enabled":false}`},
-		{name: "stored_on", body: `{"content_collection_enabled":true}`, want: true},
+		{name: "stored_on", body: `{"content_collection_enabled":true}`, want: marotte.ContentCollection{Enabled: true, OptIn: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			configDir := t.TempDir()
@@ -176,7 +177,7 @@ func TestEngineSpawn_StartsOnTheResolvedContentCollection(t *testing.T) {
 			got := e.contentCollection
 			e.mu.Unlock()
 			if got != tc.want {
-				t.Errorf("the engine started on %s with content collection %v, want %v", tc.body, got, tc.want)
+				t.Errorf("the engine started on %s with content collection %+v, want %+v", tc.body, got, tc.want)
 			}
 			if writes := contentCollectionWrites(src.lane); len(writes) != 0 {
 				t.Errorf("the start and first open sent content-collection notifications %v, want none", writes)

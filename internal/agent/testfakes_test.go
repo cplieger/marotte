@@ -81,7 +81,7 @@ type fakeBridge struct {
 	// notifyParams holds each Notify's params as JSON, index-aligned with notifies.
 	notifyParams []string
 	// contentCollectionWrites is every content-collection notification attempted, failed ones included.
-	contentCollectionWrites []bool
+	contentCollectionWrites []marotte.ContentCollection
 	// configOptionHeals is every "id=value" HealConfigOption was handed, in call order.
 	configOptionHeals []string
 	// messagingEnsures is every value EnsureMessaging was asked for, in call order, refused ones included;
@@ -148,7 +148,7 @@ type fakeBridge struct {
 	onRelease func()
 	// beforeRelease runs in Release before the stream ends, so its delivered frames are queued at the release.
 	beforeRelease            func()
-	contentCollectionApplied bool
+	contentCollectionApplied marotte.ContentCollection
 	contentCollectionKnown   bool
 	// streamClosed guards the channel close apart from stopped, so endStream ends the stream without claiming a close.
 	streamClosed bool
