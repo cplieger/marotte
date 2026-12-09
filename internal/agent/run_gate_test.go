@@ -269,8 +269,7 @@ func (g *gateRun) askVault(ctx context.Context, t *testing.T) *marotte.RPCError 
 	if !ok {
 		t.Fatal("the backend's host callback is not answered")
 	}
-	_, rerr := answer(ctx)
-	return rerr
+	return answer(ctx).Err
 }
 
 // resumeLockFree reports whether the run's resume lock is free by taking and dropping it; a held lock answers false

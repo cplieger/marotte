@@ -34,7 +34,7 @@ func signOutFixture(t *testing.T, answered bool) (h *Runtime, src *fakeEngineSou
 	}
 	wait("sign-in")
 	if answered {
-		if rerr := vault.Answer(t.Context(), "test").Err; rerr != nil {
+		if rerr := vault.Answer(t.Context(), vault.Admit("test")).Err; rerr != nil {
 			t.Fatalf("Setup: the sign-in did not answer the engine: %v", rerr)
 		}
 	}

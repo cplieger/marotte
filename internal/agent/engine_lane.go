@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
+	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -347,18 +348,16 @@ func (rt *Runtime) answerUnlessDraining(origin acpResponder, msg *marotte.RPCRes
 
 // answerHostCallback answers one host callback; the vault bounds its own answer (signin.Vault.Answer). A refusal
 // waits in Runs.pauseBeforeRefusal and, when the gate is open, is asked once more: a refusal while the gate stays
-// open has no run pause to wait for.
-func (rt *Runtime) answerHostCallback(
-	origin acpResponder, id int64, answer func(context.Context) (json.RawMessage, *marotte.RPCError),
-) {
+// open has no run pause to wait for. A replaced engine's refusal pauses nothing, since no run waits on its answer.
+func (rt *Runtime) answerHostCallback(origin acpResponder, id int64, answer hostAnswer) {
 	ctx := rt.lifecycle.shutdownCtx
-	result, rpcErr := answer(ctx)
-	for rpcErr != nil && rt.runs.pauseBeforeRefusal(ctx) {
-		if result, rpcErr = answer(ctx); rpcErr != nil && rt.runs.gateOpen() {
+	rep := answer(ctx)
+	for rep.Err != nil && !rep.Replaced && rt.runs.pauseBeforeRefusal(ctx) {
+		if rep = answer(ctx); rep.Err != nil && rt.runs.gateOpen() {
 			break
 		}
 	}
-	respondHostCallback(ctx, origin, id, result, rpcErr)
+	respondHostCallback(ctx, origin, id, rep)
 }
 
 // drainAnswerBound bounds the vault lookup of a host callback answered once Shutdown has begun, on the frame pump's
@@ -369,21 +368,19 @@ const drainAnswerBound = 2 * time.Second
 // answerDrainingHostCallback answers a host callback once Shutdown has begun with the vault's own answer, waiting for
 // no pause: an unknown session's refusal would fail the asking step for good (run_gate.go's var block), where a served
 // credential lets the engine's stop leave the step to the next boot's heal.
-func (rt *Runtime) answerDrainingHostCallback(
-	origin acpResponder, id int64, answer func(context.Context) (json.RawMessage, *marotte.RPCError),
-) {
+func (rt *Runtime) answerDrainingHostCallback(origin acpResponder, id int64, answer hostAnswer) {
 	ctx, cancel := context.WithTimeout(rt.lifecycle.shutdownCtx, drainAnswerBound)
-	result, rpcErr := answer(ctx)
+	rep := answer(ctx)
 	cancel()
-	respondHostCallback(rt.lifecycle.shutdownCtx, origin, id, result, rpcErr)
+	respondHostCallback(rt.lifecycle.shutdownCtx, origin, id, rep)
 }
 
-func respondHostCallback(ctx context.Context, origin acpResponder, id int64, result json.RawMessage, rpcErr *marotte.RPCError) {
+func respondHostCallback(ctx context.Context, origin acpResponder, id int64, rep signin.Reply) {
 	var err error
-	if rpcErr != nil {
-		err = rpcErr
+	if rep.Err != nil {
+		err = rep.Err
 	}
-	if wErr := origin.Respond(ctx, id, result, err); wErr != nil {
+	if wErr := origin.Respond(ctx, id, rep.Result, err); wErr != nil {
 		slog.Warn("engine: the sign-in answer could not be written", "error", wErr)
 	}
 }

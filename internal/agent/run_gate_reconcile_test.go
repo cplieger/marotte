@@ -709,6 +709,87 @@ func TestSignInGate_ARefusedAskIsAskedAgainWhenASignInLandsMidSweep(t *testing.T
 	}
 }
 
+// A credential ask belongs to the engine that sent it from the moment its frame is admitted: once a successor
+// spawned, its answer carries no credential, however late the answering goroutine runs.
+func TestHostCallback_AnAskAdmittedBeforeASpawnGetsNoCredential(t *testing.T) {
+	t.Parallel()
+	g := newGateRun(t, filemodetest.NewDisk())
+	g.signIn(t)
+	answer, ok := g.h.signin.hostCallback(gateCallback)
+	if !ok {
+		t.Fatal("the backend's host callback is not answered")
+	}
+	g.h.signin.engineSpawned()
+	r := &orderedResponder{log: &eventLog{}}
+	g.h.answerHostCallback(r, 7, answer)
+
+	if r.err == nil {
+		t.Error("the replaced engine's ask was answered with its successor's credential")
+	}
+}
+
+// The retry after a refused ask's pause answers the engine that asked: a successor spawned during the pause gets its
+// own ask, and the old one is answered as replaced rather than with the sign-in that landed.
+func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
+	t.Parallel()
+	g := newGateRun(t, filemodetest.NewDisk())
+	g.signIn(t)
+	g.runningNow(t)
+	var pauses atomic.Int32
+	g.br.mu.Lock()
+	prev := g.br.onCall
+	g.br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method == methodKiroWorkflowPause && pauses.Add(1) == 1 {
+			g.b.set(true, true, nil)
+			g.signIn(t)
+			g.h.signin.engineSpawned()
+		}
+		if prev != nil {
+			return prev(method, params)
+		}
+		return nil, nil, false
+	}
+	g.br.mu.Unlock()
+	g.b.set(false, false, func() error { return signin.ErrRejected })
+	answer, _ := g.h.signin.hostCallback(gateCallback)
+	r := &orderedResponder{log: &eventLog{}}
+	g.h.answerHostCallback(r, 7, answer)
+
+	if pauses.Load() == 0 {
+		t.Fatal("Setup: the refused ask paused no run")
+	}
+	if r.err == nil {
+		t.Error("the retry answered the replaced engine with its successor's sign-in")
+	}
+}
+
+// A replaced engine's refusal is written at once: no run waits on that engine's answer, so nothing is paused for it
+// and it is not asked again.
+func TestSignInGate_AReplacedEnginesRefusalPausesNoRun(t *testing.T) {
+	t.Parallel()
+	g := newGateRun(t, filemodetest.NewDisk())
+	g.runningNow(t)
+	log := &eventLog{}
+	g.slowPauses(t, log)
+	var asks atomic.Int32
+	replaced := func(context.Context) signin.Reply {
+		asks.Add(1)
+		return signin.Reply{Err: &marotte.RPCError{Code: -32603, Message: "replaced"}, Replaced: true}
+	}
+	r := &orderedResponder{log: log}
+	g.h.answerHostCallback(r, 7, replaced)
+
+	if got, want := log.snap(), []string{"respond"}; !slices.Equal(got, want) {
+		t.Errorf("events = %v, want the refusal written with no pause", got)
+	}
+	if n := asks.Load(); n != 1 {
+		t.Errorf("asks = %d, want the replaced engine asked once", n)
+	}
+	if r.err == nil {
+		t.Error("the replaced engine's ask was answered with a credential")
+	}
+}
+
 // A renewal whose lease is too short to use closes the gate like an outage: the running run is paused, with the
 // unreachable reason, before the refusal; nothing launches; the next usable renewal resumes it.
 func TestSignInGate_AShortLeaseClosesTheGateUntilAUsableRenewal(t *testing.T) {

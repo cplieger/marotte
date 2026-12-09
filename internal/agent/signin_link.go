@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"time"
 
@@ -69,9 +68,13 @@ func (l signinLink) engineSpawned() {
 	}
 }
 
-// hostCallback reports whether method is a backend's declared host callback, and answers it. Each answer is booked
-// before it is returned, so the turn KAS fails on a refusal is closed after the refusal is booked.
-func (l signinLink) hostCallback(method string) (answer func(context.Context) (json.RawMessage, *marotte.RPCError), ok bool) {
+// hostAnswer answers one admitted host callback; every call answers the engine that sent it or none.
+type hostAnswer func(context.Context) signin.Reply
+
+// hostCallback reports whether method is a backend's declared host callback and admits it, so the caller must call
+// it as the frame arrives. Each answer is booked before it is returned, so the turn KAS fails on a refusal is closed
+// after the refusal is booked.
+func (l signinLink) hostCallback(method string) (answer hostAnswer, ok bool) {
 	if l.vault == nil || method == "" {
 		return nil, false
 	}
@@ -79,12 +82,13 @@ func (l signinLink) hostCallback(method string) (answer func(context.Context) (j
 	if !ok {
 		return nil, false
 	}
-	return func(ctx context.Context) (json.RawMessage, *marotte.RPCError) {
-		rep := l.vault.Answer(ctx, id)
+	ask := l.vault.Admit(id)
+	return func(ctx context.Context) signin.Reply {
+		rep := l.vault.Answer(ctx, ask)
 		if !rep.Replaced {
 			l.asks.answered(rep.Refusal)
 		}
-		return rep.Result, rep.Err
+		return rep
 	}, true
 }
 

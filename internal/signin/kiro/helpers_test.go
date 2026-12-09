@@ -270,7 +270,7 @@ var noProfiles = scripted{status: 200, body: `{"profiles":[]}`}
 
 func (h *vaultHarness) answer() (answer, bool) {
 	h.t.Helper()
-	rep := h.v.Answer(h.t.Context(), ID)
+	rep := h.v.Answer(h.t.Context(), h.v.Admit(ID))
 	if rep.Err != nil {
 		return answer{}, false
 	}
