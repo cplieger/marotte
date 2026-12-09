@@ -231,7 +231,7 @@ func WithExitHook(fn func(ExitInfo)) Option { return func(e *Engine) { e.onExit 
 func WithDetachHandler(fn func(DetachedSession)) Option { return func(e *Engine) { e.onDetach = fn } }
 
 // WithKiroVersion names the active kiro-cli version, cliPath's version, "" when the install is unmanaged.
-func WithKiroVersion(version string) Option { return func(e *Engine) { e.kiroVersion = version } }
+func WithKiroVersion(v string) Option { return func(e *Engine) { e.kiroVersion = v } }
 
 // WithGeneration labels this engine's log lines with the owner's spawn count.
 func WithGeneration(gen uint64) Option { return func(e *Engine) { e.generation = gen } }
