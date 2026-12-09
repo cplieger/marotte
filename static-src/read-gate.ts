@@ -14,6 +14,15 @@ export function readSignal(own: AbortSignal | undefined): AbortSignal {
   return own === undefined ? gate.signal : AbortSignal.any([own, gate.signal]);
 }
 
+/** Call `fn` once reads stop, at once when they already have. */
+export function onReadsStopped(fn: () => void): void {
+  if (gate.signal.aborted) {
+    fn();
+    return;
+  }
+  gate.signal.addEventListener("abort", fn, { once: true });
+}
+
 export function stopReads(): void {
   gate.abort();
 }

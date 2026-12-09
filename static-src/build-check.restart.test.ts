@@ -3,16 +3,26 @@
 // build-change path to a reload, which no later answer ends.
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
+
+vi.mock("./toast.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  error: vi.fn(),
+}));
+
 import { signal } from "@cplieger/reactive";
 import { initActions } from "./actions/boot.js";
 import { apiAction } from "./actions/index.js";
+import { downloadFiles } from "./actions/files.js";
 import { cloneRepo } from "./actions/forge.js";
+import { previewMemoryImport } from "./actions/memory.js";
+import { copyClipboard } from "./actions/messages.js";
 import { grantPreview } from "./actions/preview.js";
 import { ensureTool } from "./actions/tools.js";
 import { apiBlobOrError, apiGet, apiGetOrError, apiPost, apiPostRawOrError } from "./api-client.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import { connectTo, ensureBannerStack, nextTask } from "./__test-helpers__/build-skew.js";
+import { error as toastError } from "./toast.js";
 import { send } from "./transport.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
@@ -73,6 +83,7 @@ beforeEach(() => {
   requests = [];
   visibility = "visible";
   readSettled.mockClear();
+  vi.mocked(toastError).mockClear();
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({ method: init?.method ?? "GET", url: String(input) });
@@ -172,6 +183,45 @@ describe("a read sent as a POST", () => {
       await apiBlobOrError("POST", "/api/files/download", { paths: ["/w/a"] }, signal, 1000),
     ).toMatchObject({ ok: false, code: "cancelled" });
     expect(requests).toEqual([]);
+  });
+
+  it("is not sent once reads stop: an import preview and a download settle cancelled, unsaid", async () => {
+    await stopOnB();
+
+    expect(await previewMemoryImport.dispatch({ content: "{}" }).outcome).toEqual({
+      status: "cancelled",
+    });
+    expect(await downloadFiles.dispatch({ paths: ["/w/a"] }).outcome).toEqual({
+      status: "cancelled",
+    });
+    expect(requests).toEqual([]);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("answered by another process settles an import preview and a download cancelled, unsaid", async () => {
+    await startOnA();
+    serving = EPOCH_B;
+    expect(await previewMemoryImport.dispatch({ content: "{}" }).outcome).toEqual({
+      status: "cancelled",
+    });
+
+    _resetForTest();
+    await startOnA();
+    serving = EPOCH_B;
+    expect(await downloadFiles.dispatch({ paths: ["/w/a"] }).outcome).toEqual({
+      status: "cancelled",
+    });
+    expect(requests).toHaveLength(1);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("does not stop a copy, which reads nothing from the server", async () => {
+    await stopOnB();
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.spyOn(navigator, "clipboard", "get").mockReturnValue({ writeText } as unknown as Clipboard);
+
+    expect(await copyClipboard.dispatch("text").outcome).toMatchObject({ status: "success" });
+    expect(writeText).toHaveBeenCalledWith("text");
   });
 
   it("answered by another process settles a raw-body read and a binary read cancelled", async () => {

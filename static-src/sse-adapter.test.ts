@@ -1584,7 +1584,7 @@ describe("attached to a worker host", () => {
     expect(mockLoadMessages).toHaveBeenCalledWith("c1", undefined, expect.any(AbortSignal));
   });
 
-  it("the host's stream reconnecting to another process stops this tab's reads and reconciles nothing", async () => {
+  it("the host's stream reconnecting to another process stops this tab's reads, reconciles nothing and takes this tab off it, which stops the stream", async () => {
     ensureBannerStack();
     setSessions([makeSession("c1", { residency: "loaded" })]);
     scripted.respond("/api/sync", () => json({ epoch: EPOCH_B, head: "0", must_refetch: true }));
@@ -1612,10 +1612,14 @@ describe("attached to a worker host", () => {
       await until(() => scripted.connections.length === 2, "the host's second connection");
       scripted.connections[1]?.hello({ epoch: EPOCH_B });
       await until(() => readsStopped(), "this tab to stop its reads");
-      await hostRoundTrip();
+      await until(
+        () => hosted?.stream().state().kind === "stopped",
+        "the profile's stream to stop",
+      );
     } finally {
       off();
     }
+    expect(scripted.connections[1]?.aborted()).toBe(true);
     expect(causes).toEqual([]);
     expect(mockLoadList).not.toHaveBeenCalled();
     expect(mockLoadMessages).not.toHaveBeenCalled();
@@ -2010,12 +2014,9 @@ describe("a server process other than the page's", () => {
     expect(hasSubject("chat", "c1")).toBe(true);
   });
 
-  it("named by a hello leaves a later frame's stamp unobserved", async () => {
+  it("named by a hello leaves a frame held for hydration unobserved", async () => {
     setSessions([makeSession("c1", { residency: "loaded" })]);
     const conn = await connect();
-    markHydrated();
-    helloFrom(EPOCH_B);
-
     conn?.frame({
       type: "entry_appended",
       chat_id: "c1",
@@ -2024,9 +2025,35 @@ describe("a server process other than the page's", () => {
       },
       subject: { kind: "chat", ref: "c1", version: "4" },
     });
+    await new Promise((r) => setTimeout(r, 20));
+    helloFrom(EPOCH_B);
+    markHydrated();
     await until(() => seen.length === 1, "the frame to reach the route");
 
     expect(hasSubject("chat", "c1")).toBe(false);
+  });
+
+  it("named by a hello ends this tab's own stream, and the send button keeps its status", async () => {
+    const statuses: string[] = [];
+    init(
+      (evt) => {
+        seen.push(evt);
+      },
+      (s) => {
+        statuses.push(s);
+      },
+    );
+    await until(() => scripted.connections.length === 1, "the first connection");
+    const conn = scripted.connections[0];
+    conn?.hello();
+    await until(() => statuses.at(-1) === "connected", "the stream to open");
+
+    helloFrom(EPOCH_B);
+
+    expect(conn?.aborted()).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(scripted.connections).toHaveLength(1);
+    expect(statuses.at(-1)).toBe("connected");
   });
 
   it("is not named by a digest's must_refetch at the page's own epoch, which reconciles once", async () => {

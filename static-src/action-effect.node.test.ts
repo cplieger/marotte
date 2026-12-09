@@ -105,14 +105,19 @@ describe("every action declares its effect on the server", () => {
     expect(all.length).toBeGreaterThan(100);
   });
 
-  it("declares read or write, as a literal, at every definition", () => {
+  it("declares read, write or local, as a literal, at every definition", () => {
     const undeclared = all
-      .filter((d) => d.effect !== "read" && d.effect !== "write")
+      .filter((d) => d.effect !== "read" && d.effect !== "write" && d.effect !== "local")
       .map((d) => `${d.file}: ${d.name} effect ${d.effect}`);
     expect(undeclared).toEqual([]);
   });
 
-  it("declares the tab switch a read: it only loads the view", () => {
-    expect(all.filter((d) => d.name === "tabs.switch").map((d) => d.effect)).toEqual(["read"]);
+  it("declares local only what runs in the page: stopped reads must not stop them", () => {
+    expect(
+      all
+        .filter((d) => d.effect === "local")
+        .map((d) => d.name)
+        .sort(),
+    ).toEqual(["tabs.switch", "ui.copy_clipboard"]);
   });
 });
