@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +35,34 @@ func rawParams(t *testing.T, v any) json.RawMessage {
 		t.Fatalf("marshal params: %v", err)
 	}
 	return data
+}
+
+// A store that failed to open still answers a provider change, with a refusal: the grant an earlier start wrote stays
+// in the file, and the next start that opens it would serve that grant beside the new provider.
+func TestIdentityProviderChange_AFailedOpenRefusesTheChange(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(target, []byte(`{"secrets":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "mcp-secrets.json")); err != nil {
+		t.Fatal(err)
+	}
+	secrets, openErr := openSecretStore(dir)
+	if secrets != nil || openErr == nil {
+		t.Fatalf("openSecretStore() = %v, %v; want no store and the open's error", secrets, openErr)
+	}
+	rt := &Runtime{inbound: &inbound{secrets: secrets, secretsErr: openErr}}
+	begin := rt.IdentityProviderChange()
+	if begin == nil {
+		t.Fatal("IdentityProviderChange() = nil after a failed open, want a change that refuses")
+	}
+	if change, err := begin(); change != nil || !errors.Is(err, errSecretStoreUnopened) {
+		t.Errorf("begin() = %v, %v; want no change and errSecretStoreUnopened", change, err)
+	}
+	if (&Runtime{inbound: &inbound{}}).IdentityProviderChange() != nil {
+		t.Error("IdentityProviderChange() without a config dir is non-nil, want nil: no file holds a grant")
+	}
 }
 
 // TestSecretGetMissIsExplicitNull pins the wire contract: KAS reads null as no credential yet.

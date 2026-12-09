@@ -178,8 +178,11 @@ func (s *Store) load() error {
 	return nil
 }
 
-// removeFile is os.Remove; a test makes it fail.
-var removeFile = os.Remove
+// removeFile is os.Remove and readDir os.ReadDir; a test makes them fail.
+var (
+	removeFile = os.Remove
+	readDir    = os.ReadDir
+)
 
 // discardCorrupt removes an unparseable store: a truncated file still holds the complete grants before its damage,
 // and a copy no delete reaches would keep them. A failed removal fails the open, so no store serves beside grants it
@@ -198,34 +201,28 @@ func (s *Store) discardCorrupt(size int, cause error) error {
 var legacyCopy = regexp.MustCompile(`^\.corrupt(?:\.\d{8}-\d{6}\.\d+)?$`)
 
 // removeCorruptCopies deletes the regular-file copies earlier builds moved aside, for the same reason, and fails
-// the open when one cannot be deleted.
+// the open when the folder cannot be listed or a copy cannot be deleted. A missing folder is the first run.
 func (s *Store) removeCorruptCopies() error {
-	copies, _ := filepath.Glob(globEscape(s.path) + ".corrupt*")
-	for _, c := range copies {
-		if !legacyCopy.MatchString(strings.TrimPrefix(c, s.path)) {
+	dir := filepath.Dir(s.path)
+	entries, err := readDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("list the folder of %s: %w", fileName, err)
+	}
+	for _, e := range entries {
+		suffix, ok := strings.CutPrefix(e.Name(), fileName)
+		if !ok || !legacyCopy.MatchString(suffix) || !e.Type().IsRegular() {
 			continue
 		}
-		if fi, err := os.Lstat(c); err != nil || !fi.Mode().IsRegular() {
-			continue
-		}
+		c := filepath.Join(dir, e.Name())
 		if err := removeFile(c); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove the moved-aside copy %s: %w", filepath.Base(c), err)
+			return fmt.Errorf("remove the moved-aside copy %s: %w", e.Name(), err)
 		}
 		slog.Info("secretstore: moved-aside copy removed", "path", c)
 	}
 	return nil
-}
-
-// globEscape quotes path's glob metacharacters so filepath.Glob matches it literally.
-func globEscape(path string) string {
-	var b strings.Builder
-	for _, r := range path {
-		if strings.ContainsRune(`*?[\`, r) {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 // Get returns the value for key and whether it was present, a miss for an ended generation. A miss

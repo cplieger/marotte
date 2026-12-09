@@ -21,25 +21,33 @@ import (
 
 // openSecretStore opens the one store every engine generation's sessions share, nil without a config dir or when
 // it cannot open: then the engine is not offered `_meta.kiro.secretStorage` and MCP OAuth re-registers per spawn.
-func openSecretStore(configDir string) *secretstore.Store {
+// The error is the failed open's, nil without a config dir.
+func openSecretStore(configDir string) (*secretstore.Store, error) {
 	if configDir == "" {
-		return nil
+		return nil, nil
 	}
 	s, err := secretstore.New(configDir)
 	if err != nil {
 		slog.Error("secretstore: open failed; MCP credentials will not persist", "error", err)
-		return nil
+		return nil, err
 	}
-	return s
+	return s, nil
 }
 
-// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a secret
-// store.
-func (rt *Runtime) IdentityProviderChange() func() mcp.GrantChange {
+// errSecretStoreUnopened refuses a provider change while the store that holds the organization sign-in is unopened.
+var errSecretStoreUnopened = errors.New("the credential store did not open at start")
+
+// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a config
+// dir. After a failed open it refuses every change: the file may still hold the previous provider's grant, which the
+// next start that opens it would serve beside the new provider.
+func (rt *Runtime) IdentityProviderChange() func() (mcp.GrantChange, error) {
+	if rt.inbound.secretsErr != nil {
+		return func() (mcp.GrantChange, error) { return nil, errSecretStoreUnopened }
+	}
 	if rt.inbound.secrets == nil {
 		return nil
 	}
-	return func() mcp.GrantChange { return rt.inbound.secrets.BeginIdentityProviderChange() }
+	return func() (mcp.GrantChange, error) { return rt.inbound.secrets.BeginIdentityProviderChange(), nil }
 }
 
 // secretKeyParams is the shape of a get/delete request: `{key}`.

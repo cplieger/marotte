@@ -426,7 +426,7 @@ func TestLoad_AnOversizedRecordKeepsTheOrganizationSignIn(t *testing.T) {
 	dir, kas := seedStoreDir(t, record, `{"mcpServers":{}}`)
 	s := openSeeded(t, dir, kas)
 	deleted := 0
-	s.SetIdentityProviderChange(func() GrantChange { deleted++; return fakeGrant{} })
+	s.SetIdentityProviderChange(func() (GrantChange, error) { deleted++; return fakeGrant{}, nil })
 
 	if _, err := s.putIdentityProvider(t.Context(), acme()); !errors.Is(err, errRecordOversized) {
 		t.Errorf("putIdentityProvider = %v, want errRecordOversized", err)

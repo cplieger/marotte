@@ -678,11 +678,12 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.specs = coalesce.New(specChangedWindow, func(dir string) {
 		sseP.Broadcast(context.Background(), marotte.NewEvent(marotte.EventSpecChanged, "", marotte.SpecChangedPayload{Dir: dir}))
 	})
+	secrets, secretsErr := openSecretStore(lc.configDir)
 	h.inbound = &inbound{
 		lifetime: lc, coord: h.coord,
 		bus: sseP, specs: h.specs,
 		signIns: h.mcpRegistry, stepRun: h.router.StepRun,
-		secrets:  openSecretStore(lc.configDir),
+		secrets: secrets, secretsErr: secretsErr,
 		openTabs: tabLister(h.tabs),
 	}
 	h.mcpRegistry.clientSecrets, h.mcpRegistry.credentials = h.inbound.secrets != nil, h.inbound.secrets.Credentials

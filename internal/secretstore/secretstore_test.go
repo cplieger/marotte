@@ -341,6 +341,16 @@ func TestOpenFailsWhenACorruptFileCannotBeRemoved(t *testing.T) {
 	}
 }
 
+// A folder the open cannot list may hold a moved-aside copy no delete reaches, so the open fails.
+func TestOpenFailsWhenTheFolderCannotBeListed(t *testing.T) {
+	orig := readDir
+	t.Cleanup(func() { readDir = orig })
+	readDir = func(string) ([]os.DirEntry, error) { return nil, errors.New("input/output error") }
+	if s, err := New(t.TempDir()); err == nil || s != nil {
+		t.Errorf("New() = %v, %v; want an error and no store", s, err)
+	}
+}
+
 // The handler is global, so this package's tests never run in parallel.
 func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()

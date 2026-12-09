@@ -610,20 +610,24 @@ func providerChangeContext(ctx context.Context) (context.Context, context.Cancel
 
 // resetGrantLocked ends the stored organization sign-in before a provider change is written, and returns what lifts
 // its fence once the change is on disk: it fences the grant, signs the engine out when a provider was configured or
-// held, then deletes the grant. A refused sign-out or a failed delete answers errSessionReset with the grant kept, so
-// a refused change leaves the user signed in. A held oversized record and a cancelled ctx refuse before anything
-// changes. Caller holds the write turn and s.mu.
+// held, then deletes the grant. A refused fence, a refused sign-out or a failed delete answers errSessionReset with the
+// grant kept, so a refused change leaves the user signed in. A held oversized record and a cancelled ctx refuse before
+// anything changes. Caller holds the write turn and s.mu.
 func (s *Store) resetGrantLocked(ctx context.Context, hadProvider bool) (end func(), err error) {
 	if s.recordOversized {
 		return nil, errRecordOversized
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if cErr := ctx.Err(); cErr != nil {
+		return nil, cErr
 	}
 	if s.beginIdentityProviderChange == nil {
 		return func() {}, nil
 	}
-	change := s.beginIdentityProviderChange()
+	change, err := s.beginIdentityProviderChange()
+	if err != nil {
+		slog.Warn("mcp: the stored organization sign-in cannot be reached; the provider is unchanged", "error", err)
+		return nil, fmt.Errorf("%w: %w", errSessionReset, err)
+	}
 	if hadProvider {
 		if err := s.signOutEngineLocked(ctx); err != nil {
 			change.End()
