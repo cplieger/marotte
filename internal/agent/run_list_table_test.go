@@ -81,7 +81,7 @@ func (w *tableWorld) closed(id string, c listClose) {
 	_, e := w.l.find(id)
 	c.turnID, c.seq = e.turnID, w.nextSeq
 	token := e.res.Token
-	w.l.turnClosed(c, w.facts())
+	w.l.turnClosed(&c, w.facts())
 	w.l.tailEnded(id, false)
 	w.held = false
 	w.l.reservationReleased(token)

@@ -135,7 +135,7 @@ func TestRunList_AResendIsOwedOnlyForTheUsersUnstoppedRow(t *testing.T) {
 			})
 			c := gatewayRefused
 			c.turnID, c.seq = "t-1", 7
-			l.turnClosed(c, &orderFacts{nextSeq: 7})
+			l.turnClosed(&c, &orderFacts{nextSeq: 7})
 			if l.owed != nil {
 				t.Errorf("owed = %+v, want nothing for a caller's row", l.owed)
 			}
@@ -230,14 +230,14 @@ func TestRunList_AnUnreadCarriersResendCarriesEveryRow(t *testing.T) {
 		l := unreadCarrier()
 		c := refusedFor(resendSignIn)
 		c.turnID, c.seq = "t-1", 7
-		l.turnClosed(c, &orderFacts{nextSeq: 7})
+		l.turnClosed(&c, &orderFacts{nextSeq: 7})
 		if l.owed == nil || !carriedBoth(&l.owed.row) {
 			t.Errorf("owed = %+v, want both rows' words and parts", l.owed)
 		}
 	})
 	t.Run("empty", func(t *testing.T) {
 		l := unreadCarrier()
-		l.turnClosed(listClose{turnID: "t-1", seq: 7, emptyRetry: true, retryID: "retry-t-1", clean: true}, &orderFacts{nextSeq: 7})
+		l.turnClosed(&listClose{turnID: "t-1", seq: 7, emptyRetry: true, retryID: "retry-t-1", clean: true}, &orderFacts{nextSeq: 7})
 		_, e := l.find("retry-t-1")
 		if e == nil || !carriedBoth(e.row) {
 			t.Errorf("retry = %+v, want both rows' words and parts", e)

@@ -1194,7 +1194,7 @@ func (lc *chatLifecycle) closeRunEntryLocked(t *activeTurn) {
 		lc.reg.gate.sawThrottle()
 	}
 	f := lc.orderFactsLocked()
-	lc.run.turnClosed(c, &f)
+	lc.run.turnClosed(&c, &f)
 }
 
 func (bc *bridgeCoordinator) attentionClosed(chatID marotte.ChatID, closes []attentionClose) {

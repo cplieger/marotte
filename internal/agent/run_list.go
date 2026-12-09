@@ -206,7 +206,8 @@ type attentionClose struct {
 type runList struct {
 	// intent is submit's own entry and stamp for the advance it runs; intentRefused its refusal.
 	intent *runEntry
-	// owed is the prompt a failed close owes one resend, until the chat's next take, submit or wire open.
+	// owed is the prompt a failed close owes one resend, until its remedy releases it or the chat's next take, submit
+	// or wire open drops it.
 	owed *owedResend
 	// attentionCarriers is, per turn id, the attention entries the agent read as steers in that turn, whose close
 	// is theirs.
@@ -1503,6 +1504,8 @@ func (l *runList) doorsBehindUsers() {
 
 // listClose are one turn close's facts for turnClosed.
 type listClose struct {
+	// at is when the turn closed, which starts its resend's window.
+	at     time.Time
 	turnID string
 	// retryID is the message id a retry would take.
 	retryID string
@@ -1516,16 +1519,14 @@ type listClose struct {
 	throttled bool
 	// emptyRetry: the closed turn ended clean on the wire with nothing emitted.
 	emptyRetry bool
-	// at is when the turn closed, which starts its resend's window.
-	at time.Time
-	// resend is the remedy whose success re-sends the closed turn's prompt, which never ran.
-	resend resendRemedy
 	// unbound: kiro-cli never received the closed turn's prompt (no turn_bind).
 	unbound bool
+	// resend is the remedy whose success re-sends the closed turn's prompt, which never ran.
+	resend resendRemedy
 }
 
 // turnClosed acts on the entry whose turn closed, wherever it sits.
-func (l *runList) turnClosed(c listClose, f *orderFacts) {
+func (l *runList) turnClosed(c *listClose, f *orderFacts) {
 	for _, id := range l.attentionCarriers[c.turnID] {
 		l.attentionEnded(id, c.outcome)
 	}
@@ -1561,14 +1562,14 @@ func (l *runList) turnClosed(c listClose, f *orderFacts) {
 
 // retryOwed reports an empty turn of a retry-marked prompt that no later turn or stop overtook: its re-send goes after
 // every row queued before it, so its close unpauses them as a clean close does.
-func retryOwed(e *runEntry, c listClose, f *orderFacts) bool {
+func retryOwed(e *runEntry, c *listClose, f *orderFacts) bool {
 	return e.retry && c.emptyRetry && f.nextSeq <= c.seq && (f.stopSeq == 0 || f.stopSeq < c.seq) &&
 		e.row != nil && c.retryID != ""
 }
 
 // afterHeadClose inserts what the chat's last close owes: the re-send of an empty turn (retry), after the rows already
 // queued.
-func (l *runList) afterHeadClose(e *runEntry, c listClose, retry bool) {
+func (l *runList) afterHeadClose(e *runEntry, c *listClose, retry bool) {
 	if retry {
 		row := promptOf(e)
 		l.insertPending(&runEntry{
@@ -1580,7 +1581,7 @@ func (l *runList) afterHeadClose(e *runEntry, c listClose, retry bool) {
 
 // oweResend parks the prompt e's turn sent as the chat's owed resend: a user's row only, since a door entry and an
 // attention wake have their own redelivery.
-func (l *runList) oweResend(e *runEntry, c listClose) {
+func (l *runList) oweResend(e *runEntry, c *listClose) {
 	if !e.byUser() || e.kind != marotte.RunKindRow || e.row == nil {
 		return
 	}
@@ -1629,7 +1630,7 @@ func promptOf(e *runEntry) marotte.QueuedPrompt {
 // closedBeside is turnClosed's arms for a two-entry prefix, reporting whether one applied: a wire turn closing while
 // the turn taken beside it is live goes at once; the second entry's close happens in place and decides nothing, since
 // the chat's next close does.
-func (l *runList) closedBeside(i int, e *runEntry, c listClose, stopped bool) bool {
+func (l *runList) closedBeside(i int, e *runEntry, c *listClose, stopped bool) bool {
 	other := l.entries[1-i]
 	switch {
 	case i == 0 && e.wire() && !other.kiroCLI() && other.kind.TurnKind() &&

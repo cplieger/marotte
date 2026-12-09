@@ -45,7 +45,7 @@ func TestRunList_AnEmptyTurnIsResentOnlyWhenEveryClauseHolds(t *testing.T) {
 			})
 			c.turnID, c.seq = "t-1", 7
 			nextSeq := max(tc.nextSeq, 7)
-			l.turnClosed(*c, &orderFacts{nextSeq: nextSeq, stopSeq: tc.stopSeq})
+			l.turnClosed(c, &orderFacts{nextSeq: nextSeq, stopSeq: tc.stopSeq})
 
 			var retries []string
 			for _, e := range l.entries {
