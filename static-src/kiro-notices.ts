@@ -108,4 +108,5 @@ export function initKiroNotices(): void {
   void read();
 }
 
+// deadset:ignore DS1102 -- test seam: awaits one read to completion, which the bus-driven re-reads cannot
 export { read as _readForTest };
