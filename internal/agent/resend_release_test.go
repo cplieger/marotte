@@ -1,13 +1,16 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
@@ -21,6 +24,38 @@ func oweOn(h *Runtime, chatID marotte.ChatID, remedy resendRemedy) *chatLifecycl
 	defer lc.mu.Unlock()
 	lc.run.owed = &owedResend{account: h.coord.signin.account(), at: time.Now(), row: marotte.QueuedPrompt{ID: "m-a", Text: "hello"}, seq: 1, remedy: remedy}
 	return lc
+}
+
+// launches records each run-list launch's chat, failing it so the entry ends: a release must wake the list to launch.
+type launches struct {
+	mu    sync.Mutex
+	chats []marotte.ChatID
+}
+
+func recordLaunches(h *Runtime) *launches {
+	l := &launches{}
+	// No model gate, so several chats' resends launch at once rather than one per spacing.
+	h.coord.turns.gate = nil
+	h.coord.launchEntry = func(_ context.Context, chatID marotte.ChatID, _ *command.EntryLaunch) (string, error) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.chats = append(l.chats, chatID)
+		return "", errors.New("not launched in this test")
+	}
+	return l
+}
+
+// of counts chatID's launches.
+func (l *launches) of(chatID marotte.ChatID) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, c := range l.chats {
+		if c == chatID {
+			n++
+		}
+	}
+	return n
 }
 
 func owes(lc *chatLifecycle) bool {
@@ -44,6 +79,7 @@ func resentOn(logs *logCapture, chatID marotte.ChatID) bool {
 func TestReleaseResends_AGatewayKeyChangeReleasesEveryChatOwingIt(t *testing.T) {
 	logs := captureLogs(t)
 	h, lane := gatewayHub(t)
+	launched := recordLaunches(h)
 	put := `{"url":"` + testGatewayURL + `","key":"` + testGatewayKey + `"}`
 	a, b, other := oweOn(h, "c1", resendGatewayKey), oweOn(h, "c2", resendGatewayKey), oweOn(h, "c3", resendCompact)
 
@@ -62,7 +98,8 @@ func TestReleaseResends_AGatewayKeyChangeReleasesEveryChatOwingIt(t *testing.T) 
 	if owes(a) || owes(b) || !resentOn(logs, "c1") || !resentOn(logs, "c2") {
 		t.Errorf("after the stored key: c1 owes %v, c2 owes %v; want both released", owes(a), owes(b))
 	}
-	if !owes(other) || resentOn(logs, "c3") {
+	waitUntil(t, "both resends launched", func() bool { return launched.of("c1") == 1 && launched.of("c2") == 1 })
+	if !owes(other) || resentOn(logs, "c3") || launched.of("c3") != 0 {
 		t.Error("the stored key released a resend owed to a compaction")
 	}
 
@@ -103,7 +140,8 @@ func TestObserveCompactionCompleted_ReleasesThatChatsResend(t *testing.T) {
 func TestReleaseResends_TheSignInGatesOpeningReleasesEveryChatOwingIt(t *testing.T) {
 	logs := captureLogs(t)
 	g := newGateRun(t, filemodetest.NewDisk())
-	a, gateway := oweOn(g.h, "c1", resendSignIn), oweOn(g.h, "c2", resendGatewayKey)
+	launched := recordLaunches(g.h)
+	a, a2, gateway := oweOn(g.h, "c1", resendSignIn), oweOn(g.h, "c5", resendSignIn), oweOn(g.h, "c2", resendGatewayKey)
 
 	if _, err := g.h.runs.admitRunWork(refuseClosed, gateRunID, ""); err == nil {
 		t.Fatal("Setup: the gate reads open with no sign-in")
@@ -114,10 +152,11 @@ func TestReleaseResends_TheSignInGatesOpeningReleasesEveryChatOwingIt(t *testing
 
 	g.signIn(t)
 	// The release logs after it unlocks the chat, so the log line is what to wait for.
-	waitUntil(t, "the sign-in's release", func() bool { return resentOn(logs, "c1") })
-	if owes(a) {
-		t.Error("the opening edge left c1's debt owed")
+	waitUntil(t, "the sign-in's release", func() bool { return resentOn(logs, "c1") && resentOn(logs, "c5") })
+	if owes(a) || owes(a2) {
+		t.Error("the opening edge left a chat's debt owed")
 	}
+	waitUntil(t, "both resends launched", func() bool { return launched.of("c1") == 1 && launched.of("c5") == 1 })
 	if !owes(gateway) || resentOn(logs, "c2") {
 		t.Error("the sign-in released a resend owed to the gateway key")
 	}

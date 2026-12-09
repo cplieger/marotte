@@ -323,13 +323,16 @@ describe("draft_changed", () => {
     expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "", []);
   });
 
-  // Chat-scoped: with no chat id there is nothing to apply the state to, so the
-  // frame is unroutable rather than ambiguous.
   // A resend took the handed-back words: the composer layer clears them where they still stand, the live chat too.
   it("hands a taken draft to the composer layer before the adoption", () => {
+    mockTakeResent.mockClear();
+    mockAdoptComposer.mockClear();
     fireSSE("draft_changed", "c1", { text: "", taken: "hello" });
     expect(mockTakeResent).toHaveBeenCalledWith("c1", "hello");
     expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "", []);
+    const [take] = mockTakeResent.mock.invocationCallOrder;
+    const [adopt] = mockAdoptComposer.mock.invocationCallOrder;
+    expect(take).toBeLessThan(adopt ?? 0);
   });
 
   it("takes nothing for a plain frame", () => {
@@ -337,6 +340,8 @@ describe("draft_changed", () => {
     expect(mockTakeResent).not.toHaveBeenCalled();
   });
 
+  // Chat-scoped: with no chat id there is nothing to apply the state to, so the
+  // frame is unroutable rather than ambiguous.
   it("drops a frame with no chat id", () => {
     fireSSE("draft_changed", "", { text: "nobody's" });
     expect(mockAdoptComposer).not.toHaveBeenCalled();

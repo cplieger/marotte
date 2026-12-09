@@ -69,6 +69,8 @@ type baseDeps struct {
 	failuresObserved int
 	// completionsObserved counts the landed compactions ObserveCompactionCompleted heard.
 	completionsObserved int
+	// compactionsAtObserve is, per ObserveCompactionCompleted call, the compaction entries its chat held then.
+	compactionsAtObserve []int
 	// summaryRunning is each ObserveSummaryRunning call's running, in order.
 	summaryRunning []bool
 	// catalogModels is the last model list SetModels was handed.
@@ -863,7 +865,10 @@ func (d *baseDeps) CompactionFailed(chatID marotte.ChatID, turnID, detail string
 
 func (d *baseDeps) ObserveCompactionFailed(marotte.ChatID) { d.failuresObserved++ }
 
-func (d *baseDeps) ObserveCompactionCompleted(marotte.ChatID) { d.completionsObserved++ }
+func (d *baseDeps) ObserveCompactionCompleted(chatID marotte.ChatID) {
+	d.completionsObserved++
+	d.compactionsAtObserve = append(d.compactionsAtObserve, len(entriesOfKind(d.between[chatID], marotte.EntryKindCompaction)))
+}
 
 func (d *baseDeps) ObserveSummaryRunning(_ context.Context, _ marotte.ChatID, running bool) {
 	d.summaryRunning = append(d.summaryRunning, running)

@@ -3,6 +3,7 @@ package translate
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -374,11 +375,8 @@ func TestHandleV3Summarization_TheHostHearsALandedCompaction(t *testing.T) {
 	}
 
 	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "success", "history summary"), FrameAttribution{})
-	if deps.completionsObserved != 1 {
-		t.Errorf("ObserveCompactionCompleted calls = %d, want 1", deps.completionsObserved)
-	}
-	if got := compactionsOf(t, deps.between["c1"]); len(got) != 1 {
-		t.Errorf("compaction entries = %d, want 1 written before the host heard it", len(got))
+	if !slices.Equal(deps.compactionsAtObserve, []int{1}) {
+		t.Errorf("compaction entries at each ObserveCompactionCompleted = %v, want one call that found the entry written", deps.compactionsAtObserve)
 	}
 }
 
