@@ -84,6 +84,11 @@ export function cleanupModal(): void {
       f.value = "";
     }
   }
+  for (const id of ["mcp-remote-error", "mcp-raw-error"]) {
+    const e = maybeEl(id);
+    e?.replaceChildren();
+    e?.classList.add("hidden");
+  }
   openedFields = [];
 }
 
@@ -154,14 +159,14 @@ function modalFields(modal: HTMLElement): (HTMLInputElement | HTMLTextAreaElemen
 /** Held while the modal is open (closed, it is parked off the page) and a field differs from its
  *  opening value, or a pair row holding text was removed. */
 function holdModal(): void {
-  const modal = $.mcpModal;
-  openedFields = modalFields(modal).map((f) => [f, f.value] as const);
+  openedFields = modalFields($.mcpModal).map((f) => [f, f.value] as const);
   recheckUnsaved();
   if (modalHeld) {
     return;
   }
   modalHeld = true;
   holdUnsaved("an integration being connected", () => {
+    const modal = $.mcpModal;
     if (!modal.isConnected) {
       return false;
     }
@@ -323,11 +328,13 @@ function formCarry(existing: Server | null): Partial<Server> {
   return out;
 }
 
-/** Saves the form's server, closing the modal; false when the save failed and its error is shown. */
+/** Saves the form's server, then runs afterSave on the saved record, closing the modal unless afterSave answers
+ *  false; false when the save failed and its error is shown, or afterSave kept the modal open. */
 async function submitServer(
   body: Partial<Server>,
   errEl: HTMLElement,
   saveBtn: HTMLButtonElement | null,
+  afterSave?: (saved: Server) => Promise<boolean>,
 ): Promise<boolean> {
   errEl.classList.add("hidden");
   errEl.replaceChildren();
@@ -354,11 +361,14 @@ async function submitServer(
     showSubmitError(errEl, o.status === "error" ? o.error : undefined, "Save failed.");
     return false;
   }
-  closeModal($.mcpModal);
+  const done = afterSave === undefined || (await afterSave(o.value));
+  if (done) {
+    closeModal($.mcpModal);
+  }
   mcpState.refetchServers();
   // A save can change what KAS runs, so status is re-read.
   void mcpState.refetchStatus();
-  return true;
+  return done;
 }
 
 setSwitchMode((kind, slug, identifier, fields) => {
@@ -606,6 +616,27 @@ function initRemotePanel(existing: Server | null): void {
   }
   // Write-only: kiro-cli never returns the secret, so the field opens empty.
   clientSecret.value = "";
+  const secretCleared = byId<HTMLSpanElement>("mcp-remote-client-secret-cleared");
+  secretCleared.classList.add("hidden");
+  const recipient = (): Readonly<Record<"url" | "clientId" | "issuer", string>> => ({
+    url: url.value.trim(),
+    clientId: oauthClientID.value.trim(),
+    issuer: withoutTrailingSlashes(issuer.value.trim()),
+  });
+  // The url, client ID and issuer the secret was typed for: one of them changing means another registration.
+  let typedFor: ReturnType<typeof recipient> | null = null;
+  clientSecret.oninput = (): void => {
+    typedFor = clientSecret.value === "" ? null : recipient();
+    secretCleared.classList.add("hidden");
+  };
+  const recipientChanged = (): boolean => {
+    if (typedFor === null || clientSecret.value === "") {
+      return false;
+    }
+    const was = typedFor;
+    const now = recipient();
+    return (["url", "clientId", "issuer"] as const).some((k) => was[k] !== "" && was[k] !== now[k]);
+  };
   byId<HTMLDivElement>("mcp-remote-client-secret-row").classList.toggle(
     "hidden",
     !clientSecretsAvailable.peek(),
@@ -670,6 +701,12 @@ function initRemotePanel(existing: Server | null): void {
     clientSecret.placeholder = cc
       ? "The secret your authorization server issued for this client"
       : "Only for a confidential client";
+    if (recipientChanged()) {
+      clientSecret.value = "";
+      typedFor = null;
+      secretCleared.classList.remove("hidden");
+      recheckUnsaved();
+    }
     const moved = issuerMoved();
     if (moved && clientSecret.value !== "") {
       clientSecret.value = "";
@@ -742,22 +779,33 @@ function initRemotePanel(existing: Server | null): void {
       errEl.classList.remove("hidden");
       return;
     }
-    void submitServer(body, errEl, byId<HTMLButtonElement>("mcp-remote-save")).then((saved) => {
-      // After the save: kiro-cli files the secret under the url and client ID the record now holds, which the
-      // server checks are still the ones sent here, with the issuer.
-      if (saved && hasSecret) {
-        void setClientSecret.dispatch(
-          {
-            server: body.name ?? "",
-            url: body.url ?? "",
-            clientId: oauthID,
-            issuer: body.oauth_issuer ?? "",
-            secret,
-          },
-          { onSuccess: () => void mcpState.refetchStatus() },
-        );
+    // After the save: kiro-cli files the secret under the url and client ID the record now holds, which the server
+    // checks are still the ones sent here, with the issuer.
+    const storeSecret = async (saved: Server): Promise<boolean> => {
+      if (!hasSecret) {
+        return true;
       }
-    });
+      const o = await setClientSecret.dispatch({
+        server: saved.name,
+        url: saved.url ?? "",
+        clientId: saved.oauth_client_id ?? "",
+        issuer: saved.oauth_issuer ?? "",
+        secret,
+      }).outcome;
+      if (o.status === "success") {
+        return true;
+      }
+      // The server is saved, so the form reopens on it: a retry updates it, with the secret still typed.
+      setEditing({ id: saved.id });
+      initModal({ mode: "remote", server: saved });
+      clientSecret.value = secret;
+      clientSecret.dispatchEvent(new Event("input", { bubbles: true }));
+      const reason = o.status === "error" ? o.error.message : "the request was cancelled";
+      errEl.textContent = "The server is saved, but its client secret is not stored: " + reason;
+      errEl.classList.remove("hidden");
+      return false;
+    };
+    void submitServer(body, errEl, byId<HTMLButtonElement>("mcp-remote-save"), storeSecret);
   };
 }
 
@@ -946,8 +994,9 @@ function initRawPanel(existing: Server | null): void {
     let parsed: unknown;
     try {
       parsed = JSON.parse(textarea.value);
-    } catch (e: unknown) {
-      showPasteError(err, "Invalid JSON: " + (e instanceof Error ? e.message : String(e)));
+    } catch {
+      // A parser's message quotes the text around the fault, which can be a pasted secret.
+      showPasteError(err, "This is not valid JSON. Check its quotes, commas and brackets.");
       return;
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {

@@ -2208,6 +2208,7 @@
         <label class="tool-form-label">OAuth client secret <span id="mcp-remote-client-secret-aux" class="tool-form-label-aux">(optional, advanced)</span>
           <input id="mcp-remote-oauth-client-secret" class="tool-form-input" type="password" autocomplete="off" placeholder="Only for a confidential client">
           <span id="mcp-remote-client-secret-hint" class="tool-form-hint">For a client registered with a secret. kiro-cli keeps it in marotte's credential store and sends it only to the server's authorization server; it is never shown again.</span>
+          <span id="mcp-remote-client-secret-cleared" class="tool-form-hint hidden">The client secret was cleared because the URL, OAuth client ID or authorization server changed after you typed it. Enter the secret for this one.</span>
           <span id="mcp-remote-client-secret-moved" class="tool-form-hint hidden">kiro-cli asks for the client secret again on this server's row once it reconnects with the new authorization server.</span>
         </label>
         <div id="mcp-remote-client-secret-stored" class="mcp-form-section-head hidden">

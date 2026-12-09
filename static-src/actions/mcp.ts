@@ -376,7 +376,8 @@ export const setClientSecret = apiAction<
   effect: "write",
   scope: (args) => "mcp-client-secret:" + args.server,
   request: (body) => ({ method: "PUT", path: CLIENT_SECRET_API, body }),
-  error: "Could not store the client secret",
+  // Shown inline on the server's form, which stays open.
+  error: false,
 });
 
 export const clearClientSecret = apiAction<
