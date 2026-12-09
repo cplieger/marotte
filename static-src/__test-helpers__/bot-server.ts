@@ -139,6 +139,8 @@ export const server = {
   holdNext: null as Deferred | null,
   /** The next setup read answers the setup as it was asked for, once this resolves. */
   holdSetup: null as Deferred | null,
+  /** How many of the next setup reads answer 500. */
+  failSetup: 0,
   runNow: { outcome: "fired", reason: undefined as string | undefined },
   memory: {
     text: "# Memory\n\nThe inbox has three senders worth a reply.\n",
@@ -160,6 +162,7 @@ export function resetServer(): void {
   server.refuseNext = null;
   server.holdNext = null;
   server.holdSetup = null;
+  server.failSetup = 0;
   server.runNow = { outcome: "fired", reason: undefined };
   server.tests = [];
   server.testAnswer = { outcome: "fire", text: "", leaves: [], wait: {} };
@@ -291,6 +294,10 @@ export function installServer(): void {
       }
       if (/^\/api\/bots\/[^/]+\/setup$/.test(path)) {
         server.setupReads++;
+        if (server.failSetup > 0) {
+          server.failSetup--;
+          return json({ error: "internal error" }, 500);
+        }
         const read = structuredClone(server.setup);
         const hold = server.holdSetup;
         server.holdSetup = null;

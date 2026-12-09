@@ -521,6 +521,10 @@
   display: flex;
   align-items: center;
   gap: var(--sp-1);
+
+  &[hidden] {
+    display: none;
+  }
 }
 
 .bot-rule-actions,

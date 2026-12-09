@@ -64,6 +64,9 @@ const CHANGED =
 const UNATTENDED =
   "Settings → Permissions → Unattended Bot turns decides what an automatic turn may approve.";
 const WORKFLOWS_OFF = "Workflows are off in Settings, so this Bot can't hand work to a workflow.";
+const UNREAD = "Could not read this Bot.";
+
+type ReadMode = "seed" | "rebase" | "refresh" | "catch-up";
 
 /** Everything the page edits, as one value: what a save sends, and what the unsaved count compares. */
 interface Form {
@@ -84,12 +87,13 @@ interface Page {
   rulesVersion: number | undefined;
   /** The highest header spec_version a catch-up read was sent for. */
   asked: number;
-  /** A started Bot's form as last read or saved, and as edited; a draft keeps neither. */
+  /** The form as last read or saved, and as edited; a draft's edits live in `bot-draft.ts`. */
   base: Form | null;
   form: Form | null;
   saving: boolean;
-  creating: boolean;
   refetchAfterSave: boolean;
+  /** The read that failed twice, which Retry sends again; null while none has. */
+  unread: ReadMode | null;
   notice: string;
   changed: boolean;
   /** The memory file's text while View shows it. */
@@ -133,8 +137,8 @@ function pageFor(id: string): Page {
       base: null,
       form: null,
       saving: false,
-      creating: false,
       refetchAfterSave: false,
+      unread: null,
       notice: "",
       changed: false,
       memoryText: null,
@@ -249,23 +253,26 @@ function edit(fn: (f: Form) => Form): void {
 
 // ---- reads ---------------------------------------------------------------------------------------
 
-/** Read the setup. "seed" takes it as the form; "rebase" takes it as what is saved, keeping the edits; "refresh"
+/** Read the setup, once more if the read fails. "seed" takes it as the form; "rebase" takes it as what is saved, keeping the edits; "refresh"
  *  takes only the statuses and the memory file's size, and flags a version moved by another device; "catch-up" is
- *  "seed" unless the page holds an edit or a save by the time it lands, then "refresh". A read older than a save's
+ *  "seed" unless the page holds an edit by the time it lands, then "refresh". A read older than a save's
  *  answer is dropped. */
-async function readSetup(
-  id: string,
-  p: Page,
-  asked: "seed" | "rebase" | "refresh" | "catch-up",
-): Promise<void> {
+async function readSetup(id: string, p: Page, asked: ReadMode): Promise<void> {
   const rulesVersion = get(id)?.bot?.rules_version;
-  const s = await loadBotSetup.dispatch(id);
-  const version = s?.bot?.spec_version ?? 0;
-  if (s === null || pages.get(id) !== p || version < p.version) {
+  let s = await loadBotSetup.dispatch(id);
+  if (s === null && pages.get(id) === p) {
+    s = await loadBotSetup.dispatch(id);
+  }
+  if (pages.get(id) !== p) {
     return;
   }
-  const how =
-    asked !== "catch-up" ? asked : p.saving || p.creating || unsavedOf(p) > 0 ? "refresh" : "seed";
+  p.unread = s === null ? asked : null;
+  const version = s?.bot?.spec_version ?? 0;
+  if (s === null || version < p.version) {
+    bump();
+    return;
+  }
+  const how = asked !== "catch-up" ? asked : unsavedOf(p) > 0 ? "refresh" : "seed";
   p.setup = s;
   p.rulesVersion = rulesVersion;
   if (how === "seed" || p.form === null || p.base === null) {
@@ -488,10 +495,10 @@ function settle(id: string, p: Page, sent: Form, r: BotSaveResult | null): void 
 async function create(id: string, p: Page): Promise<void> {
   const s = p.setup;
   const d = draftFor(id);
-  if (p.creating || s === null || d.goal.trim() === "" || refs?.rules.validate() === false) {
+  if (s === null || d.goal.trim() === "" || refs?.rules.validate() === false) {
     return;
   }
-  p.creating = true;
+  p.saving = true;
   p.notice = "";
   clearFieldErrors();
   bump();
@@ -500,6 +507,7 @@ async function create(id: string, p: Page): Promise<void> {
   if (pages.get(id) !== p) {
     return;
   }
+  p.saving = false;
   if (r?.ok === true) {
     p.version = r.version;
     forgetDraft(id);
@@ -509,7 +517,6 @@ async function create(id: string, p: Page): Promise<void> {
     bump();
     return;
   }
-  p.creating = false;
   if (r !== null && r.status === 409 && r.reason === "bot_changed") {
     p.changed = true;
   } else if (r?.ok === false && r.status === 400 && r.fields.length > 0) {
@@ -708,12 +715,14 @@ function paint(): void {
   r.create.hidden = !v.draft;
   const goal = f?.goal ?? "";
   const typed = goal.trim() !== "";
-  r.create.disabled = !typed || p.creating || p.setup === null;
+  r.create.disabled = !typed || p.saving || p.setup === null;
   r.createHint.hidden = !v.draft || typed;
   r.notice.textContent = p.notice;
   r.notice.hidden = p.notice === "";
-  if (p.changed !== r.changed.childElementCount > 0) {
-    r.changed.replaceChildren(...(p.changed ? changedNotice(v.id, p) : []));
+  const shows = p.changed ? "changed" : p.unread === null ? "" : "unread";
+  if (r.changed.dataset["shows"] !== shows) {
+    r.changed.dataset["shows"] = shows;
+    r.changed.replaceChildren(...lineFor(shows, v.id, p));
   }
   const catalog = watchRuleCatalog();
   r.root.setAttribute("aria-busy", String(f === null || p.setup === null || catalog === null));
@@ -751,19 +760,31 @@ function paint(): void {
   r.workflowsOff.hidden = shownSettingsSignal.value?.workflows_enabled !== false;
 }
 
-function changedNotice(id: string, p: Page): HTMLElement[] {
+/** The changed notice with Reload, or the failed read's line with Retry. */
+function lineFor(shows: string, id: string, p: Page): HTMLElement[] {
+  if (shows === "") {
+    return [];
+  }
+  const changed = shows === "changed";
   return [
-    el("span", null, CHANGED),
+    el("span", null, changed ? CHANGED : UNREAD),
     el(
       "button",
       {
         type: "button",
         className: "btn-small",
         onclick: () => {
-          void reload(id, p);
+          const mode = p.unread;
+          if (changed) {
+            void reload(id, p);
+          } else if (mode !== null) {
+            p.unread = null;
+            bump();
+            void readSetup(id, p, mode);
+          }
         },
       },
-      "Reload",
+      changed ? "Reload" : "Retry",
     ),
   ];
 }
@@ -1048,7 +1069,12 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
       }
       ensureRuleCatalog();
       const p = pageFor(v.id);
-      if (p.setup === null || (!v.draft && (p.form === null || started))) {
+      if (started) {
+        // The form still holds the draft's record; its edits would save over the Bot just created.
+        p.base = null;
+        p.form = null;
+      }
+      if (p.setup === null || (!v.draft && p.form === null)) {
         void readSetup(v.id, p, "seed");
       } else if (!v.draft && v.id !== was) {
         void readSetup(v.id, p, botPageDirty(v.id) ? "refresh" : "seed");
@@ -1078,14 +1104,7 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
     untracked(() => {
       const p = v === null ? undefined : pages.get(v.id);
       const behind = p?.setup != null && specVersion > Math.max(p.version, p.asked);
-      if (
-        v !== null &&
-        p !== undefined &&
-        behind &&
-        !p.saving &&
-        !p.creating &&
-        unsavedOf(p) === 0
-      ) {
+      if (v !== null && p !== undefined && behind && !p.saving && unsavedOf(p) === 0) {
         p.asked = specVersion;
         void readSetup(v.id, p, "catch-up");
       } else if (v !== null && !v.draft && p?.base != null && rulesVersion !== p.rulesVersion) {

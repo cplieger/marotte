@@ -49,6 +49,7 @@ const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell m
 const CHANGED = "This Bot was changed on another device.";
 const OFF = "This is turned off, so it will not run. Turn it on in Advanced setup.";
 const NO_RULES = "This Bot acts only when you or its workflows wake it.";
+const UNREAD = "Could not read this Bot.";
 const GOAL_SAVE_MS = 1_000;
 
 /** What the screen holds for one Bot. A draft's goal and rules live in `bot-draft.ts`; a started Bot's in `goal` and
@@ -65,7 +66,8 @@ interface Model {
   dirty: boolean;
   rulesDirty: boolean;
   goalTimer: ReturnType<typeof setTimeout> | null;
-  creating: boolean;
+  /** The read that failed twice, which Retry sends again; null while none has. */
+  unread: { seed: boolean; above: number } | null;
   status: string;
   statusWarn: boolean;
   notice: string;
@@ -109,7 +111,7 @@ function newModel(): Model {
     dirty: false,
     rulesDirty: false,
     goalTimer: null,
-    creating: false,
+    unread: null,
     status: "",
     statusWarn: false,
     notice: "",
@@ -132,17 +134,31 @@ function onlyPick(rules: readonly Rule[]): SimplePick | null {
 
 // ---- reads ----------------------------------------------------------------------------------------
 
-/** Read the setup. `seed` takes the Bot's goal and rules as the screen's own when the read is above `above`, and
- *  drops the read if an edit of the screen's is pending by the time it lands, so that edit's save 409s; otherwise
- *  only the version and the fields a save sends back as read move. A read older than a save's answer is dropped. */
+/** Read the setup, once more if the read fails. `seed` takes the Bot's goal and rules as the screen's own when the
+ *  read is above `above`, and drops the read if an edit of the screen's is pending by the time it lands, so that
+ *  edit's save 409s; otherwise only the version and the fields a save sends back as read move. `above` is a failed
+ *  save's base_version: that save's read seeds over the edit it left unsent. A read older than a save's answer is
+ *  dropped. */
 async function readSetup(id: string, m: Model, seed: boolean, above = -1): Promise<void> {
-  const s = await loadBotSetup.dispatch(id);
-  const version = s?.bot?.spec_version ?? 0;
-  if (s === null || models.get(id) !== m || version < m.version) {
+  let s = await loadBotSetup.dispatch(id);
+  if (s === null && models.get(id) === m) {
+    s = await loadBotSetup.dispatch(id);
+  }
+  if (models.get(id) !== m) {
     return;
   }
+  m.unread = s === null ? { seed, above } : null;
+  if (s !== null) {
+    landRead(m, s, seed, above);
+  }
+  bump();
+}
+
+function landRead(m: Model, s: BotSetup, seed: boolean, above: number): void {
+  const version = s.bot?.spec_version ?? 0;
   const take = seed && version > above;
-  if (take && (m.goalTimer !== null || m.saving || m.changed)) {
+  const pending = m.goalTimer !== null || m.saving || m.changed || (m.dirty && above < 0);
+  if (version < m.version || (take && pending)) {
     return;
   }
   m.setup = s;
@@ -150,8 +166,9 @@ async function readSetup(id: string, m: Model, seed: boolean, above = -1): Promi
   if (take) {
     m.goal = s.bot?.goal ?? "";
     m.rules = [...(s.bot?.rules ?? [])];
+    m.dirty = false;
+    m.rulesDirty = false;
   }
-  bump();
 }
 
 /** Read the setup again once the header says a write this screen did not make moved the Bot's version, unless an
@@ -162,9 +179,9 @@ function catchUp(id: string, draft: boolean, version: number): void {
     m?.setup == null ||
     version <= Math.max(m.version, m.asked) ||
     m.saving ||
+    m.dirty ||
     m.goalTimer !== null ||
-    m.changed ||
-    m.creating
+    m.changed
   ) {
     return;
   }
@@ -267,21 +284,25 @@ async function flush(id: string, m: Model): Promise<void> {
     if (models.get(id) !== m) {
       return;
     }
-    settleSave(id, m, withRules, r, payload.base_version);
+    const saved = settleSave(id, m, withRules, r, payload.base_version);
     bump();
+    if (!saved) {
+      break;
+    }
   }
   m.saving = false;
   bump();
   recheckUnsaved();
 }
 
+/** Settle one save's answer; false when it saved nothing, an edit it carried left marked to send with the next. */
 function settleSave(
   id: string,
   m: Model,
   withRules: boolean,
   r: BotSaveResult | null,
   sent: number,
-): void {
+): boolean {
   m.goalError = "";
   m.choiceError = "";
   if (r?.ok === true) {
@@ -292,22 +313,25 @@ function settleSave(
     m.status = "Saved";
     m.statusWarn = false;
     announce("Saved");
-    return;
+    return true;
   }
   m.statusWarn = true;
   if (r !== null && r.status === 409 && r.reason === "bot_changed") {
     m.changed = true;
     m.dirty = false;
     m.status = "";
-    return;
+    return false;
   }
+  m.dirty = true;
+  m.rulesDirty ||= withRules;
   if (r !== null && r.status === 400) {
     m.status = placeErrors(m, m.rules, r.fields, r.error).join(" ");
-    return;
+    return false;
   }
   m.status =
     r?.error !== undefined && r.error !== "" ? r.error : "Could not save this Bot. Try again.";
   void readSetup(id, m, true, sent);
+  return false;
 }
 
 function editRule(id: string, m: Model, draft: boolean, index: number, pick: SimplePick): void {
@@ -336,6 +360,7 @@ async function reload(id: string, m: Model, draft: boolean): Promise<void> {
     m.goalTimer = null;
   }
   m.dirty = false;
+  m.rulesDirty = false;
   m.changed = false;
   m.status = "";
   m.notice = "";
@@ -348,10 +373,10 @@ async function reload(id: string, m: Model, draft: boolean): Promise<void> {
 async function createBot(id: string, m: Model): Promise<void> {
   const d = draftFor(id);
   const s = m.setup;
-  if (m.creating || s === null || d.goal.trim() === "") {
+  if (s === null || d.goal.trim() === "") {
     return;
   }
-  m.creating = true;
+  m.saving = true;
   m.notice = "";
   m.goalError = "";
   m.choiceError = "";
@@ -363,16 +388,21 @@ async function createBot(id: string, m: Model): Promise<void> {
   if (models.get(id) !== m) {
     return;
   }
+  m.saving = false;
   if (r?.ok === true) {
-    m.version = r.version;
-    m.creating = false;
     forgetDraft(id);
+    const started = newModel();
+    models.set(id, started);
+    // The cover may have opened while the create was in flight, and its first read was held back then.
+    if (viewKey.value === `${id}|bot`) {
+      void readSetup(id, started, true);
+    }
     if (r.kickoffError !== "") {
       toastError(r.kickoffError);
     }
+    bump();
     return;
   }
-  m.creating = false;
   if (r !== null && r.status === 409 && r.reason === "bot_changed") {
     m.changed = true;
   } else if (r !== null && r.status === 400) {
@@ -739,15 +769,20 @@ function paint(): void {
   r.status.textContent = m.status;
   r.status.hidden = m.status === "";
   r.status.classList.toggle("warn", m.statusWarn);
-  if (m.changed !== r.changed.childElementCount > 0) {
-    r.changed.replaceChildren(...(m.changed ? changedNotice() : []));
+  const shows = m.changed ? "changed" : m.unread === null ? "" : "unread";
+  if (r.changed.dataset["shows"] !== shows) {
+    r.changed.dataset["shows"] = shows;
+    r.changed.replaceChildren(
+      ...(shows === "changed" ? lineWith(CHANGED, "Reload", onReload) : []),
+      ...(shows === "unread" ? lineWith(UNREAD, "Retry", onRetry) : []),
+    );
   }
   r.notice.textContent = m.notice;
   r.notice.hidden = m.notice === "";
 
   r.cta.hidden = !v.draft;
   const typed = goal.trim() !== "";
-  r.create.disabled = !typed || m.creating || m.setup === null;
+  r.create.disabled = !typed || m.saving || m.setup === null;
   r.createHint.hidden = typed;
   r.advanced.href = buildPath({ kind: "chat", id: v.id, bot: true });
 }
@@ -797,24 +832,29 @@ function shownText(p: HTMLElement, text: string): void {
   p.hidden = text === "";
 }
 
-function changedNotice(): HTMLElement[] {
+function lineWith(text: string, label: string, onPress: () => void): HTMLElement[] {
   return [
-    el("span", null, CHANGED),
-    el(
-      "button",
-      {
-        type: "button",
-        className: "btn-small",
-        onclick: () => {
-          const v = current();
-          if (v !== null) {
-            void reload(v.id, modelFor(v.id), v.draft);
-          }
-        },
-      },
-      "Reload",
-    ),
+    el("span", null, text),
+    el("button", { type: "button", className: "btn-small", onclick: onPress }, label),
   ];
+}
+
+function onReload(): void {
+  const v = current();
+  if (v !== null) {
+    void reload(v.id, modelFor(v.id), v.draft);
+  }
+}
+
+function onRetry(): void {
+  const v = current();
+  const m = v === null ? undefined : models.get(v.id);
+  const u = m?.unread;
+  if (v !== null && m !== undefined && u != null) {
+    m.unread = null;
+    bump();
+    void readSetup(v.id, m, u.seed, u.above);
+  }
 }
 
 function build(root: HTMLElement): Refs {

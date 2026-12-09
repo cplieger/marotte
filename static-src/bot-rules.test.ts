@@ -237,6 +237,16 @@ describe("a rule card, folded", () => {
     expect(described(field("Prompt", card))).toContain(PROMPT_HELP);
   });
 
+  it("draws none of an open card's error lines while they are hidden", async () => {
+    await openBotPage([rule("R1", NESTED)]);
+    const card = cards()[0] as HTMLElement;
+    open(card);
+    const lines = [...card.querySelectorAll<HTMLElement>(".field-error")];
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((l) => l.hidden)).toBe(true);
+    expect(lines.filter((l) => l.checkVisibility())).toEqual([]);
+  });
+
   it("opens the Prompt box at its own floor, over the page's shared textarea one", async () => {
     await openBotPage([rule("R1", NESTED)]);
     const card = cards()[0] as HTMLElement;

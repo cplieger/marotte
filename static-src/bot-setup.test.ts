@@ -174,6 +174,8 @@ const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell m
 const ADVANCED = ["Advanced setup", "More ways to act, limits, memory, model and approvals"];
 const OFF = "This is turned off, so it will not run. Turn it on in Advanced setup.";
 const NO_RULES = "This Bot acts only when you or its workflows wake it.";
+const CHANGED = "This Bot was changed on another device.";
+const UNREAD = "Could not read this Bot.";
 /** The chat view's words outside a draft's screen: the composer's box, named and hinted as index.html authors it
  *  (prompt-input.ts, which writes the draft's hint, is not mounted here), and Send. */
 const AROUND_DRAFT = ["Message", "Message Kiro…", "Send"];
@@ -611,7 +613,8 @@ describe("Create bot", () => {
     });
   });
 
-  it("reads the Bot it created again when a write beside its setup moves the version", async () => {
+  /** Create bot from a draft, then open the started Bot's cover over its transcript; `read` holds its first read. */
+  async function createThenOpen(read: ReturnType<typeof deferred> | null = null): Promise<void> {
     await showDraft();
     typeGoal("Watch the queue");
     (button("Create bot") as HTMLButtonElement).click();
@@ -624,23 +627,82 @@ describe("Create bot", () => {
     await vi.waitFor(() => {
       expect(shown()).toBe(false);
     });
+    server.holdSetup = read;
+    const reads = server.setupReads;
     openBotSetup("c-draft");
     await vi.waitFor(() => {
-      expect(goal().value).toBe("Watch the queue");
-      expect(options()).toHaveLength(1);
+      expect(server.setupReads).toBe(reads + 1);
     });
+    if (read === null) {
+      await vi.waitFor(() => {
+        expect(goal().value).toBe("Watch the queue");
+        expect(options()).toHaveLength(1);
+      });
+    }
+  }
+
+  it.each([
+    ["a model pick in the composer", { model: "claude-haiku-4.5" }],
+    ["Supervised switched on in the composer", { supervised: true }],
+    ["a tab rename", { name: "Queue watcher" }],
+  ])(
+    "reads the Bot it created again after %s, so the next save is not refused",
+    async (_case, over) => {
+      await createThenOpen();
+      const reads = server.setupReads;
+      const version = writeBeside(over);
+      setSessions([movedSession("c-draft", "active", version), session("c-other")]);
+      await vi.waitFor(() => {
+        expect(server.setupReads).toBe(reads + 1);
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      pickChoice("every-60");
+      await vi.waitFor(() => {
+        expect(status().textContent).toBe("Saved");
+      });
+      const { supervised: _supervised, ...sent } = over as Partial<BotSetup>;
+      expect(saves()[1]).toMatchObject({ ...sent, base_version: version });
+      expect(labels()).not.toContain(CHANGED);
+    },
+  );
+
+  it("keeps an edit made during the catch-up read after Create bot, and says another device changed the Bot", async () => {
+    await createThenOpen();
+    const read = deferred();
+    server.holdSetup = read;
     const reads = server.setupReads;
-    const version = writeBeside({ supervised: true });
+    const version = writeBeside({
+      bot: { goal: "Triage my inbox twice a day." } as BotSetup["bot"],
+    });
     setSessions([movedSession("c-draft", "active", version), session("c-other")]);
     await vi.waitFor(() => {
       expect(server.setupReads).toBe(reads + 1);
     });
+    goal().focus();
+    typeGoal("Triage the inbox.");
+    read.resolve();
     await new Promise((r) => setTimeout(r, 50));
-    pickChoice("every-60");
+    expect(goal().value).toBe("Triage the inbox.");
+    goal().blur();
     await vi.waitFor(() => {
-      expect(status().textContent).toBe("Saved");
+      expect(labels()).toContain(CHANGED);
     });
-    expect(saves()[1]?.base_version).toBe(version);
+    expect(goal().value).toBe("Triage the inbox.");
+  });
+
+  it("takes no edit on the Bot it created until its first read lands", async () => {
+    const read = deferred();
+    await createThenOpen(read);
+    expect(goal().readOnly).toBe(true);
+    expect(options()).toEqual([]);
+    typeGoal("Triage the inbox.");
+    read.resolve();
+    await vi.waitFor(() => {
+      expect(goal().value).toBe("Watch the queue");
+      expect(options()).toHaveLength(1);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(saves()).toHaveLength(1);
   });
 });
 
@@ -1003,6 +1065,33 @@ describe("a started Bot's simple setup", () => {
     expect(saves(), "an edit over a stale read is not sent").toHaveLength(1);
   });
 
+  it("drops a pick made after another device changed the Bot on Reload, even when the read fails", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = {
+      ok: false,
+      status: 409,
+      reason: "bot_changed",
+      error: "this Bot was changed elsewhere",
+    };
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(labels()).toContain(CHANGED);
+    });
+    pickChoice("every-360");
+    server.failSetup = 2;
+    (button("Reload") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(buttons("Retry")).toHaveLength(1);
+    });
+    goal().focus();
+    typeGoal("Triage the inbox.");
+    goal().blur();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(2);
+    });
+    expect(saves()[1]).not.toHaveProperty("rules");
+  });
+
   it("replaces edits made after another device changed the Bot when Reload reads it again", async () => {
     await showBot([rule("R1", checkIn())]);
     server.refuseNext = { ok: false, status: 409, reason: "bot_changed", error: "changed" };
@@ -1158,6 +1247,40 @@ describe("a started Bot's simple setup", () => {
       expect(status().textContent).toBe("Could not reach marotte.");
       expect(choice()?.value).toBe("every-360");
     });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(unsavedOwners()).not.toContain("a Bot's setup");
+  });
+
+  it("keeps a choice the server refused when a read sent before it lands after", async () => {
+    await showBot([rule("R1", checkIn())]);
+    const read = deferred();
+    server.holdSetup = read;
+    const reads = server.setupReads;
+    const version = writeBeside({
+      bot: { goal: "Triage my inbox twice a day." } as BotSetup["bot"],
+    });
+    setSessions([movedSession("c-bot", "active", version), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    server.refuseNext = {
+      ok: false,
+      status: 400,
+      reason: "bot_invalid",
+      error: "this Bot's setup has errors",
+      body: {
+        fields: [{ field: "rules[0].triggers[0].every.minutes", error: "Pick a longer interval" }],
+      },
+    };
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(described(choice() as HTMLSelectElement)).toContain("Pick a longer interval");
+    });
+    read.resolve();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(choice()?.value).toBe("every-60");
+    expect(goal().value).not.toBe("Triage my inbox twice a day.");
+    expect(unsavedOwners()).toContain("a Bot's setup");
   });
 
   it("keeps the goal it typed after a save that failed while nobody else wrote", async () => {
@@ -1173,6 +1296,107 @@ describe("a started Bot's simple setup", () => {
     });
     await new Promise((r) => setTimeout(r, 50));
     expect(goal().value).toBe("Triage the inbox.");
+    expect(unsavedOwners()).toContain("a Bot's setup");
+  });
+
+  it("keeps a choice whose save failed unsaved, and sends it with the next edit", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    const reads = server.setupReads;
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Could not reach marotte.");
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(choice()?.value).toBe("every-60");
+    expect(saves()).toHaveLength(1);
+    expect(unsavedOwners()).toContain("a Bot's setup");
+    goal().focus();
+    typeGoal("Triage the inbox.");
+    goal().blur();
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Saved");
+    });
+    expect(saves()[1]?.rules).toEqual(saves()[0]?.rules);
+    expect(server.setup.bot?.rules?.[0]?.spec).toEqual(checkIn({}, every(60)));
+    expect(unsavedOwners()).not.toContain("a Bot's setup");
+  });
+
+  it("keeps a choice the server refused unsaved, and sends it again with the next edit", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = {
+      ok: false,
+      status: 400,
+      reason: "bot_invalid",
+      error: "this Bot's setup has errors",
+      body: {
+        fields: [{ field: "rules[0].triggers[0].every.minutes", error: "Pick a longer interval" }],
+      },
+    };
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(described(choice() as HTMLSelectElement)).toContain("Pick a longer interval");
+    });
+    expect(unsavedOwners()).toContain("a Bot's setup");
+    goal().focus();
+    typeGoal("Triage the inbox.");
+    goal().blur();
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("Saved");
+    });
+    expect(saves()[1]?.rules).toEqual(saves()[0]?.rules);
+  });
+
+  it("reads nothing over a choice whose save failed, so its next save says another device changed the Bot", async () => {
+    await showBot([rule("R1", checkIn())]);
+    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    const reads = server.setupReads;
+    pickChoice("every-60");
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    const version = writeBeside();
+    setSessions([movedSession("c-bot", "active", version), session("c-other")]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(server.setupReads).toBe(reads + 1);
+    expect(choice()?.value).toBe("every-60");
+    goal().focus();
+    typeGoal("Triage the inbox.");
+    goal().blur();
+    await vi.waitFor(() => {
+      expect(labels()).toContain(CHANGED);
+    });
+    expect(choice()?.value).toBe("every-60");
+  });
+
+  it("reads the Bot a second time when its first read fails, and shows it", async () => {
+    server.failSetup = 1;
+    await showBot([rule("R1", checkIn())]);
+    expect(server.setupReads).toBe(2);
+    expect(button("Retry")).toBeUndefined();
+  });
+
+  it("says it could not read the Bot after a second failed read, and Retry reads it again", async () => {
+    server.setup = setupOf("active", [rule("R1", checkIn())]);
+    server.failSetup = 2;
+    setSessions([session("c-bot", "active"), session("c-other")]);
+    setPainted("c-bot");
+    openBotSetup("c-bot");
+    await vi.waitFor(() => {
+      expect(button("Retry")).toBeDefined();
+    });
+    expect(server.setupReads).toBe(2);
+    expect(labels()).toContain(UNREAD);
+    expect(goal().readOnly).toBe(true);
+    (button("Retry") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(goal().value).toBe(server.setup.bot?.goal);
+    });
+    expect(server.setupReads).toBe(3);
+    expect(button("Retry")).toBeUndefined();
+    expect(labels()).not.toContain(UNREAD);
   });
 
   it("drops a read older than the version a later save answered", async () => {
