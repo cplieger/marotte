@@ -583,7 +583,8 @@ func TestSessionDoor_WithholdsSteeringSupervisor(t *testing.T) {
 // TestSessionDoor_SessionToolsFollowTheSettings pins settings.sessionTools.messaging and .awareness in every state,
 // the shape KAS's session-tools reader takes (`keys:["sessionTools"]`, then `.<switch>.enabled` as a boolean): on
 // load a stated false clears the persisted sessionMessagingEnabled or sessionAwarenessEnabled, so off is sent too.
-// cloud is false in every state, which clears a persisted cloudSessionsEnabled whatever layer set it.
+// cloud and local are false in every state, which clears a persisted cloudSessionsEnabled or localSessionsEnabled
+// whatever layer set it.
 func TestSessionDoor_SessionToolsFollowTheSettings(t *testing.T) {
 	for _, messaging := range []bool{false, true} {
 		for _, awareness := range []bool{false, true} {
@@ -592,6 +593,7 @@ func TestSessionDoor_SessionToolsFollowTheSettings(t *testing.T) {
 				"messaging": map[string]any{"enabled": messaging},
 				"awareness": map[string]any{"enabled": awareness},
 				"cloud":     map[string]any{"enabled": false},
+				"local":     map[string]any{"enabled": false},
 			}
 			if got := settings["sessionTools"]; !reflect.DeepEqual(got, want) {
 				t.Errorf("SessionMeta(Messaging=%v, Awareness=%v) sessionTools = %#v, want %#v", messaging, awareness, got, want)

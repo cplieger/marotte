@@ -317,17 +317,20 @@ var table = []decl{
 		send:        true,
 	},
 	{
-		// KAS's sessionToolsMessaging, sessionToolsAwareness and sessionToolsCloud switches, read as
-		// settings.sessionTools.<switch>.enabled (record fields sessionMessagingEnabled, sessionAwarenessEnabled,
-		// cloudSessionsEnabled). All always present: on load a stated value replaces the persisted field, so an explicit
-		// false is what turns a resumed chat's switch off. cloud is always false: it overrides every other settings
-		// layer (~/.kiro, Kiro's synced and organization config) that could turn create_session on.
-		// session/set_config_option sessionToolsMessaging writes the same record field live, refused while a turn runs.
+		// KAS's sessionToolsMessaging, sessionToolsAwareness, sessionToolsCloud and sessionToolsLocal switches, read
+		// as settings.sessionTools.<switch>.enabled (record fields sessionMessagingEnabled, sessionAwarenessEnabled,
+		// cloudSessionsEnabled, localSessionsEnabled). All always present: on load a stated value replaces the persisted
+		// field, so an explicit false is what turns a resumed chat's switch off. cloud and local are always false: each
+		// overrides every other settings layer (~/.kiro, Kiro's synced and organization config) that could turn
+		// create_session on. session/set_config_option sessionToolsMessaging writes its record field live.
 		key:      "sessionTools",
 		door:     doorSession,
 		resolver: resolverSettingObject,
 		sessionGate: func(s *SessionSpawn) (any, bool) {
-			return map[string]any{"messaging": enabledIf(s.Messaging), "awareness": enabledIf(s.Awareness), "cloud": enabledIf(false)}, true
+			return map[string]any{
+				"messaging": enabledIf(s.Messaging), "awareness": enabledIf(s.Awareness),
+				"cloud": enabledIf(false), "local": enabledIf(false),
+			}, true
 		},
 		send: true,
 	},
@@ -339,6 +342,12 @@ var table = []decl{
 			return map[string]any{"deliveryLimit": s.MessageDeliveryLimit}, s.MessageDeliveryLimit > 0
 		},
 		send: true,
+	},
+	{
+		key:      "localSessions",
+		door:     doorConnection,
+		resolver: resolverSettingObject,
+		send:     false,
 	},
 	{
 		key:      "backgroundExecution",
@@ -661,12 +670,6 @@ var table = []decl{
 	},
 	{
 		key:      "KIRO_FEATURE_CGS_DELEGATION_V2_ENABLED",
-		door:     doorEnvironment,
-		resolver: resolverEnv,
-		send:     false,
-	},
-	{
-		key:      "KIRO_FEATURE_GATEWAY_ATTESTATION_ENABLED",
 		door:     doorEnvironment,
 		resolver: resolverEnv,
 		send:     false,

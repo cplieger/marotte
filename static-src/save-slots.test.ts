@@ -42,6 +42,7 @@ const EXPECTED_KEYS = [
   "knowledge_max_files",
   "knowledge_chunking",
   "model_fallback_enabled",
+  "rate_limit_retry_enabled",
   "spec_planning",
   "spec_planning_ask_first",
   "steering_reminders_enabled",

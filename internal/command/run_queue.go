@@ -151,8 +151,9 @@ type runQueue interface {
 	SendNow(ctx context.Context, chatID marotte.ChatID, stamp uint64, id, stop string, hasStop bool) (RunStop, error)
 	// ClearNext undoes a send-now whose stop was not delivered.
 	ClearNext(chatID marotte.ChatID, id string)
-	// Unqueue removes a waiting row; a row whose turn starts or runs, or whose steer is being sent, answers
-	// ErrRowSending, a steer kiro-cli holds ErrRowInKAS, an unknown id nil.
+	// Unqueue removes a waiting row; a row whose turn starts or runs (except a throttle continue not yet opened,
+	// which is withdrawn), or whose steer is being sent, answers ErrRowSending, a steer kiro-cli holds ErrRowInKAS,
+	// an unknown id nil.
 	Unqueue(ctx context.Context, chatID marotte.ChatID, id string) error
 	// Resume lets the rows a stop paused go in order, and a row sent from now on joins the queue unpaused. stamp is
 	// where the press's intent began: a close since refuses it.

@@ -24,6 +24,7 @@ import {
   ICON_PAUSE,
   ICON_QUEUE,
   ICON_QUEUE_UI,
+  ICON_REFRESH,
   ICON_RESUME,
   ICON_STEER,
   ICON_TRASH,
@@ -36,7 +37,7 @@ import { dockEntries, entryLive, rowIsSteer, waitWords } from "./run-order.js";
 import { pendingSteerRow, steerIDFor } from "./steer-rows.js";
 import { truncate } from "./strings.js";
 import type { PendingSteer, QueuedPrompt, RunEntryView, RunView, RunWait } from "./types.js";
-import type { Attachment, SendNowKind } from "./wire/types.gen.js";
+import type { Attachment, AutoContinue, SendNowKind } from "./wire/types.gen.js";
 import { readQuoted, splitQuotes } from "./message-quote.js";
 import { drawParts } from "./quote-band.js";
 import {
@@ -912,8 +913,11 @@ function buildCompactRow(): HTMLElement {
 /** A queued row's state in words, and the ONE spelling of it, led by who sent the row when an API
  *  caller did, as stateWords leads a steer's. */
 function queuedWords(entry: RunEntryView): StateWords {
-  const word = waitWords(entry.wait);
   const caller = entry.row?.caller;
+  if (entry.auto_continue !== undefined && caller !== undefined) {
+    return { sender: sentBy(caller), rest: " \u00b7 retrying" };
+  }
+  const word = waitWords(entry.wait);
   if (caller === undefined) {
     return { rest: word };
   }
@@ -921,10 +925,13 @@ function queuedWords(entry: RunEntryView): StateWords {
 }
 
 function queuedName(entry: RunEntryView, row: QueuedPrompt): string {
-  return `${joined(queuedWords(entry))}: ${queuedShown(row)}`;
+  return `${joined(queuedWords(entry))}: ${queuedShown(entry, row)}`;
 }
 
-function queuedShown(row: QueuedPrompt): string {
+function queuedShown(entry: RunEntryView, row: QueuedPrompt): string {
+  if (entry.auto_continue !== undefined) {
+    return continueWords(entry.auto_continue, Date.now());
+  }
   const text = oneLine(row.label ?? readQuoted(row.text));
   const files = row.attachments ?? [];
   const first = files[0];
@@ -949,9 +956,56 @@ function queuedTooltip(row: QueuedPrompt): string {
   return text === "" ? attached : `${attached}\n${text}`;
 }
 
+/** The continue's words while it waits: its attempt, and how long until it may start. Past that, the
+ *  model gate may hold it a little longer, so it says shortly. */
+function continueWords(auto: AutoContinue, now: number): string {
+  const lead = `Retrying after the rate limit, attempt ${String(auto.attempt)} of ${String(auto.attempts)}`;
+  const s = Math.ceil((auto.due_at - now) / 1000);
+  if (s <= 0) {
+    return `${lead}, shortly`;
+  }
+  return s < 90 ? `${lead}, in ${String(s)}s` : `${lead}, in ${String(Math.ceil(s / 60))} min`;
+}
+
+/** The continue rows on screen, repainted every second while any is: their countdown moves. */
+const continueRows = new Set<HTMLElement>();
+let continueTimer: ReturnType<typeof setInterval> | undefined;
+
+function tickContinues(): void {
+  for (const li of continueRows) {
+    const at = queuedRowOf.get(li);
+    if (!li.isConnected || at?.entry.auto_continue === undefined) {
+      continueRows.delete(li);
+      continue;
+    }
+    paintQueuedText(li, at.entry, at.row);
+  }
+  if (continueRows.size === 0) {
+    clearInterval(continueTimer);
+    continueTimer = undefined;
+  }
+}
+
+/** A row that left the page since the last tick no longer holds the timer, so a first row arms a new one. */
+function holdContinueTick(li: HTMLElement): void {
+  for (const r of continueRows) {
+    if (!r.isConnected) {
+      continueRows.delete(r);
+    }
+  }
+  if (continueRows.size === 0) {
+    clearInterval(continueTimer);
+    continueTimer = setInterval(tickContinues, 1000);
+  }
+  continueRows.add(li);
+}
+
 /** What Discard does to this row, which differs by kind: a carried row was already sent once as
  *  a steer the agent never read, and the notify door's caller sends again while its news is unread. */
 function discardHint(entry: RunEntryView, row: QueuedPrompt): string {
+  if (entry.auto_continue !== undefined) {
+    return "marotte stops retrying this turn. Send a message to go on";
+  }
   if ((row.resends ?? []).length > 0) {
     return "It will not be sent again";
   }
@@ -974,6 +1028,7 @@ const queuedRowOf = new WeakMap<
 function buildQueuedRow(entry: RunEntryView, stop: string | undefined): HTMLElement {
   const row = entry.row ?? { id: entry.id, text: "" };
   const caller = row.caller;
+  const retry = entry.auto_continue !== undefined;
   const edit =
     caller === undefined
       ? [
@@ -993,7 +1048,11 @@ function buildQueuedRow(entry: RunEntryView, stop: string | undefined): HTMLElem
     el(
       "span",
       { className: "steer-state" },
-      el("span", { className: "steer-state-icon", "aria-hidden": "true" }, iconEl(ICON_QUEUE_UI)),
+      el(
+        "span",
+        { className: "steer-state-icon", "aria-hidden": "true" },
+        iconEl(retry ? ICON_REFRESH : ICON_QUEUE_UI),
+      ),
       el("span", { className: "steer-state-label" }),
     ),
     el("div", { className: "steer-text" }),
@@ -1003,12 +1062,14 @@ function buildQueuedRow(entry: RunEntryView, stop: string | undefined): HTMLElem
       ...edit,
       actionButton(
         ICON_TRASH,
-        caller === undefined
-          ? "Discard this follow-up"
-          : `Discard this message from ${callerName(caller)}`,
+        retry
+          ? "Cancel the retry"
+          : caller === undefined
+            ? "Discard this follow-up"
+            : `Discard this message from ${callerName(caller)}`,
         discardHint(entry, row),
         () => {
-          void discardQueued(row.id);
+          void discardQueued(row.id, retry);
         },
         "steer-act-danger",
       ),
@@ -1034,11 +1095,28 @@ function updateQueuedRow(li: HTMLElement, entry: RunEntryView, stop: string | un
   if (label !== null) {
     setStateLabel(label, queuedWords(entry));
   }
-  const text = li.querySelector<HTMLElement>(".steer-text");
-  if (text !== null) {
-    fillText(text, row.label ?? row.text, row.attachments ?? []);
+  paintQueuedText(li, entry, row);
+  if (entry.auto_continue !== undefined) {
+    holdContinueTick(li);
   }
   syncQueuedArrow(li, entry);
+}
+
+/** The row's text, and a continue's countdown with the accessible name that carries it. */
+function paintQueuedText(li: HTMLElement, entry: RunEntryView, row: QueuedPrompt): void {
+  const text = li.querySelector<HTMLElement>(".steer-text");
+  if (text === null) {
+    return;
+  }
+  if (entry.auto_continue === undefined) {
+    fillText(text, row.label ?? row.text, row.attachments ?? []);
+    return;
+  }
+  const words = continueWords(entry.auto_continue, Date.now());
+  if (text.textContent !== words) {
+    text.textContent = words;
+    li.setAttribute("aria-label", queuedName(entry, row));
+  }
 }
 
 /** The send-now arrow's words per `send_now`: the tooltip and the accessible name are one string. */
@@ -1112,12 +1190,12 @@ async function editQueued(row: QueuedPrompt): Promise<void> {
   reportRefusal(chatID, name, "Couldn't confirm the follow-up was taken back");
 }
 
-async function discardQueued(messageID: string): Promise<void> {
+async function discardQueued(messageID: string, retry: boolean): Promise<void> {
   const chatID = getActiveId();
   if (chatID === "") {
     return;
   }
-  announce("Discarding the follow-up");
+  announce(retry ? "Cancelling the retry" : "Discarding the follow-up");
   await unqueuePrompt.dispatch({ chatID, messageID }).outcome;
 }
 
