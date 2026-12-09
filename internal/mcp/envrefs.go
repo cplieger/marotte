@@ -8,6 +8,9 @@ import "regexp"
 // addition: those VS Code and Cursor spellings never match KAS's regexp, so KAS leaves them literal.
 var kasPlaceholder = regexp.MustCompile(`\$\{(?:(env|input):)?([A-Za-z_][A-Za-z0-9_]*)\}`)
 
+// HasPlaceholder reports whether s holds a reference kasPlaceholder matches, env: and input: spellings included.
+func HasPlaceholder(s string) bool { return kasPlaceholder.MatchString(s) }
+
 // EnvRefCause says why KAS will hand a server a ${NAME} reference as literal text.
 type EnvRefCause string
 

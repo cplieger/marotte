@@ -28,7 +28,11 @@ func clientSecretHub(t *testing.T) (*Runtime, *fakeBridge) {
 	h.mcpRegistry.clientSecrets = true
 	h.SetMCPOAuthClients(fakeOAuthClients{
 		"linear": {URL: "https://mcp.linear.example/mcp", ClientID: "marotte-client"},
-		"local":  {},
+		"issued": {URL: "https://mcp.issued.example/mcp", ClientID: "svc", Issuer: "https://auth.issued.example"},
+		"templated": {
+			URL: "https://mcp.templated.example/mcp", ClientID: "svc", Issuer: "https://login.example.com/${TENANT}/v2.0",
+		},
+		"local": {},
 	})
 	return h, fakeSourceOf(t, h).lane
 }
@@ -117,6 +121,46 @@ func TestClientSecret_MismatchAnswers409WithTheIssuer(t *testing.T) {
 	}
 }
 
+// A set names the record's issuer as kiro-cli's authorizationServer pin, except a ${VAR} issuer, which kiro-cli
+// compares unexpanded against the running config's expanded one; a clear names only the url and client id.
+func TestClientSecret_SetPinsTheRecordsIssuer(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{
+			"issuer", `{"server":"issued","url":"https://mcp.issued.example/mcp","clientId":"svc","issuer":"https://auth.issued.example","secret":"x"}`,
+			"https://auth.issued.example",
+		},
+		{"no issuer", `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"x"}`, ""},
+		{
+			"placeholder issuer",
+			`{"server":"templated","url":"https://mcp.templated.example/mcp","clientId":"svc","issuer":"https://login.example.com/${TENANT}/v2.0","secret":"x"}`,
+			"",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, lane := clientSecretHub(t)
+
+			if rec := sendClientSecret(h, http.MethodPut, tc.body); rec.Code != http.StatusNoContent {
+				t.Fatalf("PUT = %d, want 204; body %s", rec.Code, rec.Body.String())
+			}
+			got, ok := lane.paramsFor(methodKiroMCPSetClientSecret)["authorizationServer"]
+			if tc.want == "" && ok {
+				t.Errorf("authorizationServer = %v, want none", got)
+			}
+			if tc.want != "" && got != tc.want {
+				t.Errorf("authorizationServer = %v, want %q", got, tc.want)
+			}
+		})
+	}
+	h, lane := clientSecretHub(t)
+	rec := sendClientSecret(h, http.MethodDelete, `{"server":"issued","url":"https://mcp.issued.example/mcp","clientId":"svc","issuer":"https://auth.issued.example"}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE = %d, want 204; body %s", rec.Code, rec.Body.String())
+	}
+	if p := lane.paramsFor(methodKiroMCPClearClientSecret); len(p) != 2 {
+		t.Errorf("clearClientSecret params = %v, want url and clientId only", p)
+	}
+}
+
 // The secret reaches kiro-cli and nothing else: no log line, response body or status row carries it.
 func TestClientSecret_NeverLogged(t *testing.T) {
 	logs := captureLogs(t)
@@ -140,8 +184,8 @@ func TestClientSecret_NeverLogged(t *testing.T) {
 	}
 }
 
-// A form that opened or saved one client sends its secret for that client only: after another device repoints the
-// name, neither set nor clear reaches kiro-cli.
+// A form that opened or saved one client sends its secret for that client and authorization server only: after
+// another device repoints the name, neither set nor clear reaches kiro-cli.
 func TestClientSecret_RepointedServerAnswers409(t *testing.T) {
 	for _, tc := range []struct{ name, method, body string }{
 		{
@@ -153,6 +197,14 @@ func TestClientSecret_RepointedServerAnswers409(t *testing.T) {
 			`{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"old-client","secret":"x"}`,
 		},
 		{"set naming no client", http.MethodPut, `{"server":"linear","secret":"x"}`},
+		{
+			"set for the old issuer", http.MethodPut,
+			`{"server":"issued","url":"https://mcp.issued.example/mcp","clientId":"svc","issuer":"https://old.issued.example","secret":"x"}`,
+		},
+		{
+			"set naming no issuer", http.MethodPut,
+			`{"server":"issued","url":"https://mcp.issued.example/mcp","clientId":"svc","secret":"x"}`,
+		},
 		{
 			"clear for the old url", http.MethodDelete,
 			`{"server":"linear","url":"https://old.linear.example/mcp","clientId":"marotte-client"}`,
