@@ -64,8 +64,12 @@ func (r *engineRouter) route(h *bridge.FrameHead, gen uint64) marotte.SessionID 
 	if strings.HasPrefix(h.Method, workflowMethodPrefix) && h.WorkflowID != "" {
 		return r.routeWorkflowLocked(h, gen)
 	}
-	if h.JobKind == jobKindSubagent && h.JobID != "" && h.SessionID != "" {
-		r.children[marotte.SessionID(h.JobID)] = h.SessionID
+	// A replay names a delegation another session ran (a tangent's history load carries its parent's), so only a live
+	// frame teaches a child's chat, and the first one keeps it.
+	if h.JobKind == jobKindSubagent && h.JobID != "" && h.SessionID != "" && !h.Replay {
+		if _, known := r.children[marotte.SessionID(h.JobID)]; !known {
+			r.children[marotte.SessionID(h.JobID)] = h.SessionID
+		}
 	}
 	if parent, ok := r.children[h.SessionID]; ok {
 		return parent

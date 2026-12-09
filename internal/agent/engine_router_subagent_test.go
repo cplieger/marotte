@@ -43,6 +43,27 @@ func TestRouter_ChildFramesRouteToTheParentsLane(t *testing.T) {
 	}
 }
 
+// A tangent's history load replays the parent's delegation (subagent_session.jsonl's replayed move names the child),
+// and a second session naming a learned child must not take its frames: the child's asks stay on its own chat.
+func TestRouter_AReplayedOrConflictingMoveLeavesTheChildsChat(t *testing.T) {
+	t.Parallel()
+	const tangent marotte.SessionID = "sess_tangent"
+	r := newEngineRouter()
+	replayed := bridge.FrameHead{Method: marotte.MethodSessionUpdate, SessionID: tangent, JobID: string(recChild), JobKind: "subagent", Replay: true}
+	r.route(&replayed, 1)
+	if parent, ok := r.childParent(recChild); ok {
+		t.Fatalf("a replayed move taught the router the child's chat %q, want nothing learned", parent)
+	}
+	r.route(&recJobRunning, 1)
+	r.route(&replayed, 1)
+	live := bridge.FrameHead{Method: marotte.MethodSessionUpdate, SessionID: tangent, JobID: string(recChild), JobKind: "subagent"}
+	r.route(&live, 1)
+	ask := &bridge.FrameHead{Method: marotte.MethodRequestPermission, SessionID: recChild}
+	if got := r.route(ask, 1); got != recParent {
+		t.Errorf("the child's ask after another session named it routed to %q, want its chat %q", got, recParent)
+	}
+}
+
 func TestRouter_AJobOfAnotherKindLearnsNoChild(t *testing.T) {
 	t.Parallel()
 	r := newEngineRouter()

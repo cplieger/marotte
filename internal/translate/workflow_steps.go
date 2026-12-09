@@ -216,14 +216,15 @@ func (t *Translator) RecordStepSession(sessionID, workflowID, nodeID, nodePath s
 
 // classifyFrame decides who a frame belongs to from its chat and session id; the single
 // classifier. Any id other than the chat's own is a step's unless the chat owns it as a sub-agent session: the router
-// routes nothing else to a chat's lane, so a cold step registry still classifies it.
+// routes nothing else to a chat's lane, so a cold step registry still classifies it. A known child is resolved first,
+// since a closed chat has no session and its child's last frames still arrive.
 func (t *Translator) classifyFrame(chatID marotte.ChatID, sessionID string) frameOwner {
+	if sessionID != "" && t.children.owns(chatID, sessionID) {
+		return ownerSubagent
+	}
 	parent := t.sessions.ParentACPSession(chatID)
 	if sessionID == "" || parent == "" || sessionID == parent {
 		return ownerChat
-	}
-	if t.children.owns(chatID, sessionID) {
-		return ownerSubagent
 	}
 	return ownerStep
 }

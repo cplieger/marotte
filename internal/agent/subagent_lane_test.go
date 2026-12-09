@@ -462,8 +462,21 @@ func TestChildFrames_ParentClosed_ReachTheChildLog(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if got := closeOutcomes(t, childEntries(t, cs, child)); !slices.Equal(got, []marotte.TurnOutcome{marotte.TurnOutcomeCancelled}) {
+	entries := childEntries(t, cs, child)
+	if got := closeOutcomes(t, entries); !slices.Equal(got, []marotte.TurnOutcome{marotte.TurnOutcomeCancelled}) {
 		t.Errorf("the child's turn closes = %v, want its one turn closed cancelled", got)
+	}
+	// The recorded close fails the child's running command before its turn end.
+	const failedCall = "run_command_toolu_bdrk_015ELeX8wobZPgMXUG6jHNLF"
+	if !slices.ContainsFunc(entries, func(e marotte.Entry) bool {
+		var r marotte.EntryToolResult
+		return e.Kind == marotte.EntryKindToolResult && json.Unmarshal(e.Payload, &r) == nil &&
+			e.ID == marotte.ToolResultID(failedCall) && r.Status == marotte.ToolFailed && e.Turn == entries[0].Turn
+	}) {
+		t.Errorf("the child's log lacks the failed result of %s in its turn: %v", failedCall, entries)
+	}
+	if entriesHold(logOf(t, cs, "c1"), failedCall) {
+		t.Error("the child's command reached the chat's own log")
 	}
 	if h.subagents.working("c1", child) {
 		t.Error("the child still works after its job ended cancelled")
