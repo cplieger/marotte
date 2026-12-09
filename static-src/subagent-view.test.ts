@@ -2,7 +2,9 @@
 // Release properties are asked of `messages-blocks.ts`'s render registry: a render left registered
 // outlives its DOM.
 
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from "vitest";
+import { http, HttpResponse } from "msw";
+import { setupWorker } from "msw/browser";
 import { signal, touch } from "@cplieger/reactive";
 import type { Session } from "./types.js";
 import type { Entry, EntryToolCall } from "./wire/types.gen.js";
@@ -846,5 +848,188 @@ describe("a long delegate's page", () => {
     });
 
     expect(content.scrollTop).toBe(parked);
+  });
+});
+
+// A sub-agent kiro-cli runs as its own session: KAS names the child on the move update (with its job), the page reads
+// the child's own log, and the composer redirects that one child, keeping each child's words apart.
+describe("a sub-agent session's page", () => {
+  const worker = setupWorker();
+  const posts: { path: string; text: string }[] = [];
+  /** A failing redirect waits for this before it answers. */
+  let releaseFailure: (() => void) | undefined;
+
+  const childLog = (session: string, words: string) => ({
+    session,
+    entries: [
+      {
+        id: `${session}-open`,
+        turn: `${session}-t1`,
+        kind: "turn_open",
+        seq: 0,
+        ts: 1,
+        payload: { source: "prompt", n: 1, prompt: { id: `${session}-p`, text: "the task" } },
+      },
+      {
+        id: `${session}-e1`,
+        turn: `${session}-t1`,
+        kind: "text",
+        seq: 1,
+        ts: 2,
+        payload: { text: `${words}\n\n` },
+      },
+    ],
+    open_entries: [],
+  });
+
+  beforeAll(async () => {
+    const form = document.createElement("form");
+    form.id = "subagent-composer";
+    const box = document.createElement("textarea");
+    box.id = "subagent-composer-input";
+    form.append(box);
+    document.body.append(form);
+    await worker.start({ quiet: true });
+  });
+
+  beforeEach(() => {
+    posts.length = 0;
+    worker.use(
+      http.get("/api/chats/:chat/subagents/:session", ({ params }) =>
+        HttpResponse.json(
+          childLog(String(params["session"]), `child ${String(params["session"])} says`),
+        ),
+      ),
+      http.post("/api/chats/:chat/subagents/:session/prompt", async ({ request, params }) => {
+        const body = (await request.json()) as { text: string };
+        posts.push({
+          path: `${String(params["chat"])}/${String(params["session"])}`,
+          text: body.text,
+        });
+        if (body.text.startsWith("fail")) {
+          await new Promise<void>((resolve) => {
+            releaseFailure = resolve;
+          });
+          return HttpResponse.json({ error: "kiro-cli refused it" }, { status: 409 });
+        }
+        return new HttpResponse(null, { status: 202 });
+      }),
+    );
+  });
+
+  afterEach(() => {
+    worker.resetHandlers();
+    closeSubagentTabs();
+  });
+
+  afterAll(() => {
+    worker.stop();
+  });
+
+  const input = (): HTMLTextAreaElement =>
+    document.getElementById("subagent-composer-input") as HTMLTextAreaElement;
+  const composerShown = (): boolean =>
+    !(document.getElementById("subagent-composer") as HTMLElement).classList.contains("hidden");
+
+  /** A chat whose turn created the invocation unnamed and whose move update named `child` with its job. */
+  function movedChild(chat: string, turn: string, child: string): void {
+    seedChats({ chat, turn });
+    moveChild(chat, turn, child);
+  }
+
+  /** `movedChild` into a chat already seeded. */
+  function moveChild(chat: string, turn: string, child: string): void {
+    const created = makeToolCall({
+      id: `inv-${child}`,
+      title: "Sub-agent: general-task-execution",
+      kind: "other",
+      status: "pending",
+      input: { name: "general-task-execution" },
+    });
+    push(chat, turn, "tool_call", created, { id: `inv-${child}` });
+    store.applyToolProgress(chat, turn, {
+      turn,
+      tool_call_id: `inv-${child}`,
+      status: "in_progress",
+      agent_subtask_id: child,
+      job: { id: child },
+    });
+  }
+
+  it("opens the child named only by the move, reads its own log, and still finds it once the result lands", async () => {
+    movedChild("c-move", "t-move", "sess-m");
+    show("c-move", "sess-m");
+    await vi.waitFor(() => {
+      expect(body().textContent).toContain("child sess-m says");
+    });
+    expect(composerShown()).toBe(true);
+    push(
+      "c-move",
+      "t-move",
+      "tool_result",
+      { status: "completed", agent_subtask_id: "sess-m", job: { id: "sess-m" } },
+      {
+        id: "inv-sess-m:result",
+      },
+    );
+    show("c-move", "sess-m");
+    await vi.waitFor(() => {
+      expect(body().textContent).toContain("child sess-m says");
+    });
+  });
+
+  it("keeps a draft under its child: A's words are not B's, across chats, and A's late failure lands under A", async () => {
+    // One seed: each `seedChats` replaces the session list.
+    seedChats({ chat: "c-a", turn: "t-a" }, { chat: "c-b", turn: "t-b" });
+    moveChild("c-a", "t-a", "sess-a");
+    moveChild("c-b", "t-b", "sess-b");
+    setSubagentTabs([subagentRef("c-a", "sess-a"), subagentRef("c-b", "sess-b")]);
+    showSubagent("c-a", "sess-a");
+    await vi.waitFor(() => {
+      expect(composerShown()).toBe(true);
+    });
+    input().value = "fail: words for A";
+    (document.getElementById("subagent-composer") as HTMLFormElement).requestSubmit();
+    await vi.waitFor(() => {
+      expect(posts).toEqual([{ path: "c-a/sess-a", text: "fail: words for A" }]);
+    });
+
+    showSubagent("c-b", "sess-b");
+    await vi.waitFor(() => {
+      expect(body().textContent).toContain("child sess-b says");
+    });
+    expect(input().value).toBe("");
+    releaseFailure?.();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(input().value).toBe("");
+
+    showSubagent("c-a", "sess-a");
+    await vi.waitFor(() => {
+      expect(input().value).toBe("fail: words for A");
+    });
+  });
+
+  it("sends B's words to B when two children of one chat are open", async () => {
+    movedChild("c-two", "t-two", "sess-1");
+    moveChild("c-two", "t-two", "sess-2");
+    setSubagentTabs([subagentRef("c-two", "sess-1"), subagentRef("c-two", "sess-2")]);
+    showSubagent("c-two", "sess-1");
+    await vi.waitFor(() => {
+      expect(composerShown()).toBe(true);
+    });
+    input().value = "words for one";
+    showSubagent("c-two", "sess-2");
+    await vi.waitFor(() => {
+      expect(body().textContent).toContain("child sess-2 says");
+    });
+    input().value = "words for two";
+    (document.getElementById("subagent-composer") as HTMLFormElement).requestSubmit();
+    await vi.waitFor(() => {
+      expect(posts).toEqual([{ path: "c-two/sess-2", text: "words for two" }]);
+    });
+    showSubagent("c-two", "sess-1");
+    await vi.waitFor(() => {
+      expect(input().value).toBe("words for one");
+    });
   });
 });
