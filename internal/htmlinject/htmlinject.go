@@ -4,6 +4,7 @@ package htmlinject
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -12,10 +13,7 @@ import (
 // Insert returns body with script placed at offset(body).
 func Insert(body []byte, script string) []byte {
 	off := offset(body)
-	out := make([]byte, 0, len(body)+len(script))
-	out = append(out, body[:off]...)
-	out = append(out, script...)
-	return append(out, body[off:]...)
+	return slices.Concat(body[:off], []byte(script), body[off:])
 }
 
 // offset picks where an injected script goes: right after a <head> start tag met
