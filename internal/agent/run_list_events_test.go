@@ -273,7 +273,7 @@ func TestRunList_Events(t *testing.T) {
 				w.wantOrder(t, "at the stop", "m-a:stopping u1:paused d:paused")
 				w.closed("m-a", listClose{})
 				w.wantOrder(t, "after the stopped close", "u1:paused d:paused")
-				if err := w.l.unqueue("u1"); err != nil {
+				if _, err := w.l.unqueue("u1"); err != nil {
 					t.Fatalf("unqueue u1: %v", err)
 				}
 				w.advance()
@@ -353,11 +353,11 @@ func TestRunList_Events(t *testing.T) {
 			run: func(t *testing.T, w *tableWorld) {
 				w.head()
 				w.door("d", "1 new")
-				if err := w.l.unqueue("d"); !errors.Is(err, errRowSending) {
+				if _, err := w.l.unqueue("d"); !errors.Is(err, errRowSending) {
 					t.Errorf("unqueue while offered = %v, want already sending", err)
 				}
 				w.queued("d")
-				if err := w.l.unqueue("d"); !errors.Is(err, errRowInKAS) {
+				if _, err := w.l.unqueue("d"); !errors.Is(err, errRowInKAS) {
 					t.Errorf("unqueue while in kiro-cli's buffer = %v, want left to a clear of that buffer", err)
 				}
 			},

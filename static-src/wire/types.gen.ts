@@ -106,7 +106,7 @@ export type RunAskText = "asked" | "last_message" | "unseen";
 
 export type RunEntryKind = "turn" | "row" | "retry" | "revert";
 
-export type RunEntryOrigin = "prompt" | "queue" | "tangent" | "summary" | "retry" | "wire" | "run" | "carried" | "rewind" | "notify";
+export type RunEntryOrigin = "prompt" | "queue" | "tangent" | "summary" | "retry" | "wire" | "run" | "carried" | "rewind" | "notify" | "throttle";
 
 export type RunEntryState = "pending" | "paused" | "held" | "offered" | "in_kas" | "starting" | "running" | "stopping" | "closing";
 
@@ -345,6 +345,17 @@ export interface AtTrigger {
 export interface Attachment {
   path: string;
   name: string;
+}
+
+/** AutoContinue is one attempt of the continue marotte queues by itself after a turn that failed on a model throttle. */
+export interface AutoContinue {
+  /**
+   * DueAt is when the queue of continues across chats releases the attempt, in Unix milliseconds; the model gate
+   * can hold it longer.
+   */
+  due_at: number;
+  attempt: number;
+  attempts: number;
 }
 
 /**
@@ -1334,6 +1345,8 @@ export interface EffectiveSettings {
    * to kiro-cli's experiment default.
    */
   model_fallback_enabled: boolean;
+  /** RateLimitRetry lets marotte continue a chat turn that failed on a model throttle by itself, default on. */
+  rate_limit_retry_enabled: boolean;
   /**
    * HookStatusShown is kiro-cli's hooks.showStatus as its settings file holds it, default on,
    * which the transcript applies when it draws hook cards. Read-only here: the Experimental
@@ -3068,8 +3081,9 @@ export interface MCPServerStatus {
   /** Shadows keeps the client from putting this status on marotte's config row. */
   shadows?: boolean;
   /**
-   * ClientSecretRequired is a failure the server's authorization server gave because it refused the OAuth client:
-   * a confidential client needs its client secret stored. The secret itself never crosses this wire.
+   * ClientSecretRequired is a failure the server's authorization server gave because it refused the OAuth client,
+   * or refused its stored client secret: the client secret needs storing. The secret itself never crosses
+   * this wire.
    */
   client_secret_required?: boolean;
   /** ClientSecretStored says kiro-cli used a stored client secret for this server's sign-in. */
@@ -4376,6 +4390,8 @@ export interface RunControlsResponse {
 export interface RunEntry {
   /** Row is a row or retry entry's message. */
   row?: QueuedPrompt;
+  /** AutoContinue is set on a continue entry (origin throttle). */
+  auto_continue?: AutoContinue;
   id: string;
   kind: RunEntryKind;
   state: RunEntryState;
@@ -4410,6 +4426,8 @@ export interface RunEntryView {
   send_now?: SendNowKind;
   /** Row is a row or retry entry's message. */
   row?: QueuedPrompt;
+  /** AutoContinue is set on a continue entry (origin throttle). */
+  auto_continue?: AutoContinue;
   id: string;
   kind: RunEntryKind;
   state: RunEntryState;

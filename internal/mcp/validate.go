@@ -169,6 +169,7 @@ const (
 
 	fieldOAuthClientMetadataURL = "oauth_client_metadata_url"
 	fieldOAuthRedirectURI       = "oauth_redirect_uri"
+	fieldOAuthIssuer            = "oauth_issuer"
 	fieldOAuthMode              = "oauth_mode"
 	fieldOAuthScopes            = "oauth_scopes"
 	fieldVersionNegotiation     = "version_negotiation"
@@ -374,6 +375,9 @@ func validateStdio(s *Server) error {
 	if s.OAuthRedirectURI != "" {
 		errs.addf(fieldOAuthRedirectURI, "stdio transport cannot have oauth_redirect_uri")
 	}
+	if s.OAuthIssuer != "" {
+		errs.addf(fieldOAuthIssuer, "stdio transport cannot have oauth_issuer")
+	}
 	if s.OAuthMode != "" {
 		errs.addf(fieldOAuthMode, "stdio transport cannot have oauth_mode")
 	}
@@ -444,6 +448,7 @@ func validateRegistry(s *Server) error {
 		{fieldOAuthClientID, s.OAuthClientID != ""},
 		{fieldOAuthClientMetadataURL, s.OAuthClientMetadataURL != ""},
 		{fieldOAuthRedirectURI, s.OAuthRedirectURI != ""},
+		{fieldOAuthIssuer, s.OAuthIssuer != ""},
 		{fieldOAuthMode, s.OAuthMode != ""},
 		{fieldOAuthScopes, len(s.OAuthScopes) > 0},
 	} {
@@ -473,7 +478,8 @@ func validateRemote(s *Server) error {
 	errs.merge(validateOAuthField(fieldOAuthClientID, s.OAuthClientID, oauthClientIDMax))
 	errs.merge(validateOAuthMetadataURL(s.OAuthClientMetadataURL))
 	errs.merge(validateOAuthRedirectURI(s.OAuthRedirectURI))
-	errs.merge(validateOAuthMode(s.OAuthMode, s.OAuthRedirectURI))
+	errs.merge(validateIssuerURL(fieldOAuthIssuer, fieldOAuthIssuer, s.OAuthIssuer))
+	errs.merge(validateOAuthMode(s))
 	errs.merge(validateOAuthScopes(s.OAuthScopes))
 	errs.merge(validateKeyPairs(fieldHeaderPairs, s.Headers, maxHeaderEntries, headerValueMax, true))
 	return errs.join()
@@ -557,9 +563,9 @@ const (
 // loopbackIPv4 is the IPv4 loopback host KAS accepts beside localhost.
 const loopbackIPv4 = "127.0.0.1"
 
-// kasLoopbackHost mirrors KAS's isHttpsOrLocalhost host test, the hosts it lets plain http reach:
-// localhost, 127.0.0.1, or any spelling of the IPv6 loopback, which WHATWG canonicalises to [::1].
-// A zoned or IPv4-mapped address is refused, as in KAS.
+// kasLoopbackHost reports the hosts KAS's isHttpsOrLocalhost lets plain http reach: localhost, 127.0.0.1, or any
+// spelling of the IPv6 loopback, which WHATWG canonicalises to [::1]. A zoned or IPv4-mapped address is refused, as
+// in KAS. A non-canonical IPv4 spelling (127.1) is refused too, though KAS's WHATWG parser reads it as 127.0.0.1.
 func kasLoopbackHost(host string) bool {
 	host = strings.ToLower(host)
 	if host == "localhost" || host == loopbackIPv4 {
@@ -623,23 +629,38 @@ func splitOAuthRedirectURI(v string) (host, port, msg string) {
 	return h, p, ""
 }
 
-// validateOAuthMode refuses a value outside KAS's enum, and a redirect URI beside enterprise
-// sign-in, which KAS ignores (it reports it in the server's ignoredFields). auto keeps one,
-// since its browser fallback uses it.
-func validateOAuthMode(mode oauthMode, redirectURI string) error {
-	switch {
-	case !mode.valid():
+// validateOAuthMode mirrors KAS's mode rules: the enum, client-credentials needing a client ID and an issuer, and
+// the pairs KAS ignores (reports in the server's ignoredFields): a redirect URI beside enterprise or
+// client-credentials, an issuer beside enterprise. auto keeps a redirect URI, since its browser fallback uses it.
+func validateOAuthMode(s *Server) error {
+	if !s.OAuthMode.valid() {
 		return &fieldError{
 			Field: fieldOAuthMode,
-			Msg:   fmt.Sprintf("oauth_mode must be %q, %q or %q", oauthModeBrowser, oauthModeEnterprise, oauthModeAuto),
-		}
-	case mode == oauthModeEnterprise && redirectURI != "":
-		return &fieldError{
-			Field: fieldOAuthRedirectURI,
-			Msg:   "oauth_redirect_uri cannot be set with oauth_mode enterprise: the server then signs in through the organization provider, which does not use it",
+			Msg: fmt.Sprintf("oauth_mode must be %q, %q, %q or %q",
+				oauthModeBrowser, oauthModeEnterprise, oauthModeAuto, oauthModeClientCredentials),
 		}
 	}
-	return nil
+	var errs fieldErrs
+	switch s.OAuthMode {
+	case oauthModeEnterprise:
+		if s.OAuthRedirectURI != "" {
+			errs.addf(fieldOAuthRedirectURI, "oauth_redirect_uri cannot be set with oauth_mode enterprise: the server then signs in through the organization provider, which does not use it")
+		}
+		if s.OAuthIssuer != "" {
+			errs.addf(fieldOAuthIssuer, "oauth_issuer cannot be set with oauth_mode enterprise: the server then signs in through the organization provider, which does not use it")
+		}
+	case oauthModeClientCredentials:
+		if s.OAuthClientID == "" {
+			errs.addf(fieldOAuthClientID, "oauth_client_id required with oauth_mode client-credentials")
+		}
+		if s.OAuthIssuer == "" {
+			errs.addf(fieldOAuthIssuer, "oauth_issuer required with oauth_mode client-credentials")
+		}
+		if s.OAuthRedirectURI != "" {
+			errs.addf(fieldOAuthRedirectURI, "oauth_redirect_uri cannot be set with oauth_mode client-credentials: no browser sign-in runs, so nothing uses it")
+		}
+	}
+	return errs.join()
 }
 
 // validateOAuthScopes holds each entry to an RFC 6749 section 3.3 scope-token (1*( %x21 / %x23-5B / %x5D-7E )),
@@ -735,7 +756,7 @@ func validateIdentityProvider(p *IdentityProvider) error {
 	if p.Issuer == "" {
 		errs.addf(fieldIDPIssuer, "issuer required")
 	} else {
-		errs.merge(validateIDPURL(fieldIDPIssuer, "issuer", p.Issuer))
+		errs.merge(validateIssuerURL(fieldIDPIssuer, "issuer", p.Issuer))
 	}
 	if p.ClientID == "" {
 		errs.addf(fieldIDPClientID, "client_id required")
@@ -748,7 +769,21 @@ func validateIdentityProvider(p *IdentityProvider) error {
 	return errs.join()
 }
 
-// validateIDPURL accepts an empty value; else an absolute https URL, or http on a loopback host.
+// validateIssuerURL is validateIDPURL plus RFC 8414 section 2's rule that an issuer has no query or fragment, which
+// would never match the issuer its discovery document names.
+func validateIssuerURL(field, label, raw string) error {
+	if err := validateIDPURL(field, label, raw); err != nil {
+		return err
+	}
+	if strings.ContainsAny(raw, "?#") {
+		return &fieldError{Field: field, Msg: label + " must not contain a query or fragment"}
+	}
+	return nil
+}
+
+// validateIDPURL accepts an empty value; else an absolute https URL, or http on localhost, 127.0.0.1 or [::1]
+// (kasLoopbackHost, which refuses a non-canonical IPv4 spelling KAS accepts), with no userinfo and any port in
+// 1-65535.
 func validateIDPURL(field, label, raw string) error {
 	if raw == "" {
 		return nil
@@ -760,10 +795,23 @@ func validateIDPURL(field, label, raw string) error {
 	switch {
 	case err != nil || u.Host == "":
 		return &fieldError{Field: field, Msg: label + " must be an absolute https URL"}
+	case u.User != nil:
+		return &fieldError{Field: field, Msg: label + " must not contain userinfo"}
+	case !validPort(u.Port()):
+		return &fieldError{Field: field, Msg: label + " port must be a number between 1 and 65535"}
 	case u.Scheme == schemeHTTPS:
 		return nil
 	case u.Scheme == schemeHTTP && kasLoopbackHost(u.Hostname()):
 		return nil
 	}
-	return &fieldError{Field: field, Msg: label + " must use https, or http on localhost"}
+	return &fieldError{Field: field, Msg: label + " must use https, or http on localhost, 127.0.0.1 or [::1]"}
+}
+
+// validPort accepts an absent port or one in 1-65535; url.Parse checks only that a port is digits.
+func validPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
 }

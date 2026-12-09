@@ -300,3 +300,22 @@ func TestEffective_AnExplicitOffSurvivesTheDefaultChange(t *testing.T) {
 		t.Errorf("EffectiveFrom(stored off).ContentCollection = %v, rejected %v; want false, none", got.ContentCollection, rejected)
 	}
 }
+
+// Retry after the rate limit is on by default, takes a stored boolean and refuses anything else.
+func TestRateLimitRetry_DefaultsOnAndTakesABoolean(t *testing.T) {
+	t.Parallel()
+	if !EffectiveDefaults().RateLimitRetry {
+		t.Error("RateLimitRetry defaults off, want on")
+	}
+	got, rejected := EffectiveFrom(map[string]json.RawMessage{KeyRateLimitRetry: json.RawMessage(`false`)})
+	if len(rejected) != 0 || got.RateLimitRetry {
+		t.Errorf("EffectiveFrom(rate_limit_retry_enabled: false) = %t, rejected %v; want false, none", got.RateLimitRetry, rejected)
+	}
+	if err := validateAgentPatch(map[string]json.RawMessage{KeyRateLimitRetry: json.RawMessage(`"off"`)}); err == nil {
+		t.Error("a string value was accepted")
+	}
+	dir := t.TempDir()
+	if !RateLimitRetry(t.Context(), dir) {
+		t.Error("RateLimitRetry over no config.json = off, want the default on")
+	}
+}

@@ -26,6 +26,10 @@ type tableWorld struct {
 	gate func(e *runEntry) (bool, time.Time)
 	// gateStart is the gate's answer when the take starts; nil starts every take.
 	gateStart func(e *runEntry) (bool, time.Time)
+	// now is the model gate's clock a continue is due by.
+	now time.Time
+	// release is the queue across chats' release of continue e due at due; nil releases it at due.
+	release func(e *runEntry, due time.Time) time.Time
 }
 
 func newTableWorld() *tableWorld { return &tableWorld{l: &runList{}} }
@@ -42,6 +46,7 @@ func (w *tableWorld) facts() *orderFacts {
 		},
 		newOffer: func() uint64 { w.offers++; return w.offers },
 		nextSeq:  w.nextSeq, stopSeq: w.stopSeq, admit: !w.kasRunning, gate: w.gate, gateStart: w.gateStart,
+		now: w.now, queueContinue: w.release,
 	}
 }
 

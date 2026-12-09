@@ -1072,6 +1072,7 @@ const agentCapabilities: readonly {
   key:
     | "knowledge_enabled"
     | "model_fallback_enabled"
+    | "rate_limit_retry_enabled"
     | "spec_planning_ask_first"
     | "steering_reminders_enabled"
     | "code_analysis_enabled"
@@ -1087,6 +1088,7 @@ const agentCapabilities: readonly {
 }[] = [
   { key: "knowledge_enabled", inputID: "flag-knowledge" },
   { key: "model_fallback_enabled", inputID: "flag-model-fallback" },
+  { key: "rate_limit_retry_enabled", inputID: "flag-rate-limit-retry" },
   { key: "spec_planning_ask_first", inputID: "flag-spec-ask-first" },
   { key: "steering_reminders_enabled", inputID: "flag-steering-reminders" },
   { key: "code_analysis_enabled", inputID: "flag-code-analysis" },

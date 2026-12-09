@@ -346,6 +346,8 @@ var configWrites = []struct {
 	{key: settings.KeyHistoryWindowHours, value: 6, reach: reachNoChat},
 	{key: settings.KeyTheme, value: "light", reach: reachNoChat},
 	{key: settings.KeyLastMergeMethod, value: "squash", reach: reachNoChat},
+	// Read at a throttled turn's close and at the settings reconcile, which ends the waiting continues; no session door.
+	{key: settings.KeyRateLimitRetry, value: false, reach: reachNoChat},
 	// Read only by the fallback seeder, at each configuration view.
 	{key: settings.KeyModelFallbackSeeded, value: []string{"model-a"}, reach: reachNoChat},
 	// Read only by the server's lock application, which writes kiro-cli's store itself.

@@ -80,6 +80,12 @@ func Text(err error) string {
 // TextWithout is Text with every occurrence of each secret the request carried redacted, raw and JSON-escaped (the
 // form Details' raw `error.data` fallback carries), for a method whose refusal could echo its input.
 func TextWithout(err error, secrets ...string) string {
+	return StringWithout(rawText(err), secrets...)
+}
+
+// StringWithout is text sanitized single-line, with every occurrence of each secret redacted, raw and JSON-escaped,
+// and capped as Text caps.
+func StringWithout(text string, secrets ...string) string {
 	needles := slices.Clone(secrets)
 	for _, s := range secrets {
 		if esc := jsonEscaped(s); esc != s {
@@ -90,8 +96,8 @@ func TextWithout(err error, secrets ...string) string {
 			}
 		}
 	}
-	text, _ := textsafe.RedactSingleLineCapped(rawText(err), maxTextBytes, "...", needles...)
-	return text
+	out, _ := textsafe.RedactSingleLineCapped(text, maxTextBytes, "...", needles...)
+	return out
 }
 
 var lineSepLiteral = strings.NewReplacer(`\u2028`, "\u2028", `\u2029`, "\u2029")
@@ -232,6 +238,7 @@ var knownClasses = map[string]struct{}{
 	"GatewayKeyFileUnreadableError":     {},
 	gatewayError:                        {},
 	"GatewayAttestationError":           {},
+	"GatewayAttestationNoIdentityError": {},
 	"GatewayNoReplyError":               {},
 }
 

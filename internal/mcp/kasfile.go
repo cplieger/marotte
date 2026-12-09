@@ -68,12 +68,13 @@ type kasServer struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 
-// kasOAuth is the part of KAS's oauth schema marotte renders; kascap's mcpOAuthExclusions names the keys it leaves out.
+// kasOAuth is KAS's oauth schema; kascap's TestMCPFileSchemaOAuthKeysMatchRender holds it to the bundle's keys.
 type kasOAuth struct {
 	ClientID          string `json:"clientId,omitempty"`
 	RedirectURI       string `json:"redirectUri,omitempty"`
 	ClientMetadataURL string `json:"clientMetadataUrl,omitempty"`
 	Mode              string `json:"mode,omitempty"`
+	Issuer            string `json:"issuer,omitempty"`
 }
 
 // kasIdentityProvider is KAS's identityProvider schema. Each optional member is omitted when unset: KAS refuses an
@@ -118,6 +119,7 @@ func renderKASServers(servers []*Server, policy kasRenderPolicy) map[string]kasS
 				RedirectURI:       s.OAuthRedirectURI,
 				ClientMetadataURL: s.OAuthClientMetadataURL,
 				Mode:              string(s.OAuthMode),
+				Issuer:            s.OAuthIssuer,
 			}
 			if oauth != (kasOAuth{}) {
 				entry.OAuth = &oauth
