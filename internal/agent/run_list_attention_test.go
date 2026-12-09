@@ -108,7 +108,7 @@ func TestRunList_EveryAttentionEntryEndsOnce(t *testing.T) {
 		w.user("m-b", marotte.RunWantPrompt)
 		w.wake("d")
 		w.closes()
-		if err := w.l.unqueue("d"); err != nil {
+		if _, err := w.l.unqueue("d"); err != nil {
 			t.Fatalf("unqueue: %v", err)
 		}
 		wantCloses(t, w.closes(), attentionClose{entryID: "d", outcome: attnDiscarded})

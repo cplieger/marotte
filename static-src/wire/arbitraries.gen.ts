@@ -62,7 +62,7 @@ export const arbRunAskBlocker: fc.Arbitrary<RunAskBlocker> = fc.constantFrom("st
 export const arbRunAskRefusal: fc.Arbitrary<RunAskRefusal> = fc.constantFrom("ask_stopping", "ask_pending", "ask_stale", "ask_gone", "ask_branch_running", "ask_unsettled", "ask_settling", "ask_unreadable", "ask_unnamed", "run_answer_pending");
 export const arbRunAskText: fc.Arbitrary<RunAskText> = fc.constantFrom("asked", "last_message", "unseen");
 export const arbRunEntryKind: fc.Arbitrary<RunEntryKind> = fc.constantFrom("turn", "row", "retry", "revert");
-export const arbRunEntryOrigin: fc.Arbitrary<RunEntryOrigin> = fc.constantFrom("prompt", "queue", "tangent", "summary", "retry", "wire", "run", "carried", "rewind", "notify");
+export const arbRunEntryOrigin: fc.Arbitrary<RunEntryOrigin> = fc.constantFrom("prompt", "queue", "tangent", "summary", "retry", "wire", "run", "carried", "rewind", "notify", "throttle");
 export const arbRunEntryState: fc.Arbitrary<RunEntryState> = fc.constantFrom("pending", "paused", "held", "offered", "in_kas", "starting", "running", "stopping", "closing");
 export const arbRunLaunchRefusal: fc.Arbitrary<RunLaunchRefusal> = fc.constantFrom("chat_not_found", "chat_closed", "chat_session_unavailable", "chat_autonomous", "chat_no_folder", "recipe_busy");
 export const arbRunNodeStatus: fc.Arbitrary<RunNodeStatus> = fc.constantFrom("pending", "running", "paused", "completed", "failed", "aborted", "skipped");
@@ -117,6 +117,7 @@ const arbModel = fc.letrec<{
   AptPackage: AptPackage;
   AtTrigger: AtTrigger;
   Attachment: Attachment;
+  AutoContinue: AutoContinue;
   BackgroundJob: BackgroundJob;
   BackgroundJobEnd: BackgroundJobEnd;
   BackgroundJobMove: BackgroundJobMove;
@@ -580,6 +581,14 @@ const arbModel = fc.letrec<{
       name: fc.string(),
     },
     { requiredKeys: ["path", "name"] },
+  ),
+  AutoContinue: fc.record(
+    {
+      due_at: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      attempt: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      attempts: fc.double({ noNaN: true, noDefaultInfinity: true }),
+    },
+    { requiredKeys: ["due_at", "attempt", "attempts"] },
   ),
   BackgroundJob: fc.record(
     {
@@ -1153,9 +1162,10 @@ const arbModel = fc.letrec<{
       debug_logs: fc.boolean(),
       high_throughput_optimizations: fc.boolean(),
       model_fallback_enabled: fc.boolean(),
+      rate_limit_retry_enabled: fc.boolean(),
       hook_status_shown: fc.boolean(),
     },
-    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "theme", "last_merge_method", "interrupt_mode", "spec_planning", "work_validation", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "code_review_launch", "knowledge_index_type", "knowledge_include_patterns", "knowledge_exclude_patterns", "agent_ignore_files", "additional_directories", "rejected_keys", "rejected_values", "model_fallbacks", "model_picker", "history_window_choices", "chat_retention_days", "history_window_hours", "auto_compact_pct", "auto_compact_pct_range", "terminal_command_timeout_ms", "engine_heap_mib", "trigger_max_live_runs", "trigger_max_launches_per_hour", "chat_message_delivery_limit", "knowledge_max_files", "knowledge_chunking", "settings_epoch", "settings_revision", "auto_compaction_enabled", "knowledge_enabled", "content_collection_enabled", "guard_payload_links", "prune_step_logs", "mcp_wait_for_ready", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "code_review_enabled", "background_jobs", "background_jobs_auto_move", "default_v2_enabled", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "supervised_default", "scheduled_auto_approve", "bot_auto_approve", "debug_logs", "high_throughput_optimizations", "model_fallback_enabled", "hook_status_shown"] },
+    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "theme", "last_merge_method", "interrupt_mode", "spec_planning", "work_validation", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "code_review_launch", "knowledge_index_type", "knowledge_include_patterns", "knowledge_exclude_patterns", "agent_ignore_files", "additional_directories", "rejected_keys", "rejected_values", "model_fallbacks", "model_picker", "history_window_choices", "chat_retention_days", "history_window_hours", "auto_compact_pct", "auto_compact_pct_range", "terminal_command_timeout_ms", "engine_heap_mib", "trigger_max_live_runs", "trigger_max_launches_per_hour", "chat_message_delivery_limit", "knowledge_max_files", "knowledge_chunking", "settings_epoch", "settings_revision", "auto_compaction_enabled", "knowledge_enabled", "content_collection_enabled", "guard_payload_links", "prune_step_logs", "mcp_wait_for_ready", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "code_review_enabled", "background_jobs", "background_jobs_auto_move", "default_v2_enabled", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "supervised_default", "scheduled_auto_approve", "bot_auto_approve", "debug_logs", "high_throughput_optimizations", "model_fallback_enabled", "rate_limit_retry_enabled", "hook_status_shown"] },
   ),
   ElicitationEnumOption: fc.record(
     {
@@ -3280,6 +3290,7 @@ const arbModel = fc.letrec<{
   RunEntry: fc.record(
     {
       row: tie("QueuedPrompt"),
+      auto_continue: tie("AutoContinue"),
       id: fc.string(),
       kind: arbRunEntryKind,
       state: arbRunEntryState,
@@ -3300,6 +3311,7 @@ const arbModel = fc.letrec<{
     {
       send_now: arbSendNowKind,
       row: tie("QueuedPrompt"),
+      auto_continue: tie("AutoContinue"),
       id: fc.string(),
       kind: arbRunEntryKind,
       state: arbRunEntryState,
@@ -4505,6 +4517,7 @@ export const arbApprovalFile: fc.Arbitrary<ApprovalFile> = arbModel.ApprovalFile
 export const arbAptPackage: fc.Arbitrary<AptPackage> = arbModel.AptPackage;
 export const arbAtTrigger: fc.Arbitrary<AtTrigger> = arbModel.AtTrigger;
 export const arbAttachment: fc.Arbitrary<Attachment> = arbModel.Attachment;
+export const arbAutoContinue: fc.Arbitrary<AutoContinue> = arbModel.AutoContinue;
 export const arbBackgroundJob: fc.Arbitrary<BackgroundJob> = arbModel.BackgroundJob;
 export const arbBackgroundJobEnd: fc.Arbitrary<BackgroundJobEnd> = arbModel.BackgroundJobEnd;
 export const arbBackgroundJobMove: fc.Arbitrary<BackgroundJobMove> = arbModel.BackgroundJobMove;
@@ -4901,6 +4914,7 @@ export const ARBITRARY_BY_TYPE: globalThis.Record<string, fc.Arbitrary<unknown>>
   AtDays: arbAtDays,
   AtTrigger: arbAtTrigger,
   Attachment: arbAttachment,
+  AutoContinue: arbAutoContinue,
   BackgroundJob: arbBackgroundJob,
   BackgroundJobEnd: arbBackgroundJobEnd,
   BackgroundJobMove: arbBackgroundJobMove,

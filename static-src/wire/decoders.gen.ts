@@ -61,7 +61,7 @@ const RULE_WAIT_REASONS = ["bot_busy", "gap", "hour", "day", "bot", "not_ready"]
 const RUN_ASK_BLOCKERS = ["stopping", "pending", "branch_running", "unsettled", "settling"] as const;
 const RUN_ASK_TEXTS = ["asked", "last_message", "unseen"] as const;
 const RUN_ENTRY_KINDS = ["turn", "row", "retry", "revert"] as const;
-const RUN_ENTRY_ORIGINS = ["prompt", "queue", "tangent", "summary", "retry", "wire", "run", "carried", "rewind", "notify"] as const;
+const RUN_ENTRY_ORIGINS = ["prompt", "queue", "tangent", "summary", "retry", "wire", "run", "carried", "rewind", "notify", "throttle"] as const;
 const RUN_ENTRY_STATES = ["pending", "paused", "held", "offered", "in_kas", "starting", "running", "stopping", "closing"] as const;
 const RUN_PROGRESS_KINDS = ["node_start", "node_complete", "node_paused", "loop_iteration", "watch_poll", "paused", "steps_queued", "silence"] as const;
 const RUN_STANDING_KINDS = ["step", "watch", "pass_limit"] as const;
@@ -242,6 +242,16 @@ export const decodeAttachment: Decoder<Attachment> = (v) => {
   const out: Attachment = {
     path: reqStr(o, "path", "$.attachment"),
     name: reqStr(o, "name", "$.attachment"),
+  };
+  return out;
+};
+
+export const decodeAutoContinue: Decoder<AutoContinue> = (v) => {
+  const o = asObject(v, "$.auto_continue");
+  const out: AutoContinue = {
+    due_at: reqNum(o, "due_at", "$.auto_continue"),
+    attempt: reqNum(o, "attempt", "$.auto_continue"),
+    attempts: reqNum(o, "attempts", "$.auto_continue"),
   };
   return out;
 };
@@ -1223,6 +1233,7 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     debug_logs: reqBool(o, "debug_logs", "$.effective_settings"),
     high_throughput_optimizations: reqBool(o, "high_throughput_optimizations", "$.effective_settings"),
     model_fallback_enabled: reqBool(o, "model_fallback_enabled", "$.effective_settings"),
+    rate_limit_retry_enabled: reqBool(o, "rate_limit_retry_enabled", "$.effective_settings"),
     hook_status_shown: reqBool(o, "hook_status_shown", "$.effective_settings"),
   };
   return out;
@@ -5272,6 +5283,10 @@ export const decodeRunEntry: Decoder<RunEntry> = (v) => {
     if ($v !== undefined && $v !== null) out.row = decodeQueuedPrompt(own(o, "row"));
   }
   {
+    const $v = own(o, "auto_continue");
+    if ($v !== undefined && $v !== null) out.auto_continue = decodeAutoContinue(own(o, "auto_continue"));
+  }
+  {
     const $v = own(o, "turn");
     if ($v !== undefined && $v !== null) out.turn = reqStr(o, "turn", "$.run_entry");
   }
@@ -5326,6 +5341,10 @@ export const decodeRunEntryView: Decoder<RunEntryView> = (v) => {
   {
     const $v = own(o, "row");
     if ($v !== undefined && $v !== null) out.row = decodeQueuedPrompt(own(o, "row"));
+  }
+  {
+    const $v = own(o, "auto_continue");
+    if ($v !== undefined && $v !== null) out.auto_continue = decodeAutoContinue(own(o, "auto_continue"));
   }
   {
     const $v = own(o, "turn");

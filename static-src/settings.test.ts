@@ -525,6 +525,24 @@ describe("the Model fallback switch", () => {
   });
 });
 
+describe("the Retry after the rate limit switch", () => {
+  it("shows the stored value and writes rate_limit_retry_enabled on a flip", async () => {
+    const { patchSettings } = await import("./persist.js");
+    document.body.innerHTML = `<input type="checkbox" id="flag-rate-limit-retry">`;
+    const box = document.getElementById("flag-rate-limit-retry") as HTMLInputElement;
+    initRetention(settingsPayload({ rate_limit_retry_enabled: true }));
+    expect(box.checked).toBe(true);
+
+    box.checked = false;
+    box.dispatchEvent(new Event("change"));
+
+    expect(patchSettings).toHaveBeenLastCalledWith(
+      { rate_limit_retry_enabled: false },
+      { el: box, key: "rate_limit_retry_enabled", on: true },
+    );
+  });
+});
+
 describe("the Messages between chats switch", () => {
   it("shows the stored value and writes chat_messaging_enabled on a flip", async () => {
     const { patchSettings } = await import("./persist.js");
