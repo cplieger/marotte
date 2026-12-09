@@ -131,8 +131,10 @@ type activeTurn struct {
 }
 
 type chatLifecycle struct {
-	// gateAt is when armGateLocked runs the taker again: the model gate opens then for an attention entry it held.
+	// gateAt is when armGateLocked runs the taker again: the model gate opens then for a gated entry it held.
 	gateAt time.Time
+	// gateContinue is the id of the list's continue last put in the model gate's queue; empty for none.
+	gateContinue string
 	// ctx is the life's: cancelled with marotte.ErrChatClosedDuringCall when the life ends, and every wait of the
 	// life's work selects on it.
 	ctx   context.Context

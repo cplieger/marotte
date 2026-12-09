@@ -17,6 +17,7 @@ describe("Agent capabilities switches before settings load", () => {
   it.each([
     ["flag-knowledge", true],
     ["flag-model-fallback", true],
+    ["flag-rate-limit-retry", true],
     ["flag-spec-ask-first", false],
     ["flag-steering-reminders", false],
     ["flag-code-analysis", false],

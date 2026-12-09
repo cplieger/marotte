@@ -153,6 +153,8 @@ type fakeBridge struct {
 	// streamClosed guards the channel close apart from stopped, so endStream ends the stream without claiming a close.
 	streamClosed bool
 	started      bool
+	// messagingHang holds every EnsureMessaging until its context ends, as a wedged set_config_option does.
+	messagingHang bool
 	// account is the profile an observer's door reports; nil is ungovernedAccount.
 	account *fakeAccount
 	// noGovernance withholds the governance frame an observer's door delivers, leaving the cache cold.
@@ -1030,12 +1032,16 @@ func (b *fakeBridge) ObserveThinking(value string) {
 	b.mu.Unlock()
 }
 
-func (b *fakeBridge) EnsureMessaging(_ context.Context, on bool) error {
+func (b *fakeBridge) EnsureMessaging(ctx context.Context, on bool) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.messagingEnsures = append(b.messagingEnsures, on)
-	err := b.messagingErr
+	err, hang := b.messagingErr, b.messagingHang
 	b.messagingErr = nil
+	b.mu.Unlock()
+	if hang {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	return err
 }
 
