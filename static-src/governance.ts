@@ -1,5 +1,5 @@
 // The one client owner of the governance snapshot (GET /api/governance plus the governance_state SSE), the
-// org-policy disclosure and the setting locks.
+// org-policy disclosure, the gateway banners and the setting locks.
 
 import { el } from "@cplieger/reactive";
 import { onSSE } from "./bus.js";
@@ -12,6 +12,8 @@ import { buildAddForm, wireAddForm } from "./add-form.js";
 import { formatShortDate } from "./locale-time.js";
 import type { GovernanceGateway } from "./wire/types.gen.js";
 import { holdFields } from "./unsaved.js";
+import { GLOBAL_BANNER, clearBannerCodes, showBanner } from "./banner-stack.js";
+import { openSetting } from "./settings-highlight.js";
 
 let current: GovernanceStatePayload | null = null;
 const listeners = new Set<(g: GovernanceStatePayload) => void>();
@@ -62,6 +64,7 @@ export function onGovernanceChange(fn: (g: GovernanceStatePayload) => void): voi
 function set(g: GovernanceStatePayload): void {
   current = g;
   renderOrgPolicy(g);
+  paintGatewayBanners(g);
   paintSettingLocks();
   maybeEl("security-profile-admin")?.classList.toggle("hidden", g.admin_restricted !== true);
   for (const fn of listeners) {
@@ -228,6 +231,50 @@ const removeGatewayKey = apiAction<{ url: string }, void>({
   request: (body) => ({ method: "DELETE", path: GATEWAY_KEY_API, body }),
   error: false,
 });
+
+// Two codes, because a dismissal is kept per code: one code would let a dismissed grace warning hide the enforced error.
+const GATEWAY_REQUIRED_BANNER = "gateway_key_required";
+const GATEWAY_GRACE_BANNER = "gateway_grace";
+
+const GATEWAY_REQUIRED_TEXT =
+  "Your organization sends AI requests through its gateway and no gateway key is stored, so chats and workflows fail. Enter the key in Settings.";
+
+/** The grace warning last painted, so a new date shows it again after a dismissal. */
+let graceShown: string | null = null;
+
+function graceText(gw: GovernanceGateway): string {
+  return gw.enforced_date === undefined
+    ? "Your organization is moving AI requests to its gateway. Enter its key in Settings."
+    : `Your organization requires a gateway key from ${gatewayDate(gw.enforced_date)}. Until then Kiro connects directly; enter the key in Settings before that date.`;
+}
+
+/** The app-wide banners for a gateway with no key stored. A snapshot that does not know the policy paints nothing,
+ *  so a cold read keeps a grace dismissal. */
+function paintGatewayBanners(g: GovernanceStatePayload): void {
+  if (!g.known) {
+    return;
+  }
+  const gw = g.gateway;
+  const link = {
+    label: "Enter gateway key",
+    onClick: () => {
+      openSetting("general", GATEWAY_KEY_INPUT_ID);
+    },
+  };
+  if (gw?.state === "enforced" && !gw.key_stored) {
+    showBanner(GLOBAL_BANNER, GATEWAY_REQUIRED_BANNER, GATEWAY_REQUIRED_TEXT, "error", false, link);
+  } else {
+    clearBannerCodes(GLOBAL_BANNER, [GATEWAY_REQUIRED_BANNER]);
+  }
+  const grace = gw?.state === "grace" && !gw.key_stored ? graceText(gw) : null;
+  if (grace === null || (graceShown !== null && graceShown !== grace)) {
+    clearBannerCodes(GLOBAL_BANNER, [GATEWAY_GRACE_BANNER]);
+  }
+  if (grace !== null) {
+    showBanner(GLOBAL_BANNER, GATEWAY_GRACE_BANNER, grace, "warning", true, link);
+  }
+  graceShown = grace;
+}
 
 /** A date kiro-cli sends as an ISO string, read in the reader's locale; the raw text when it does not parse. */
 function gatewayDate(raw: string): string {

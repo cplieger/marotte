@@ -131,6 +131,85 @@ describe("the gateway block", () => {
   });
 });
 
+function governUnknown(): void {
+  const payload: GovernanceStatePayload = {
+    known: false,
+    features: {
+      mcp_enabled: false,
+      web_tools_enabled: false,
+      usage_analytics: false,
+      content_collection: false,
+      prompt_logging: false,
+      code_reference_tracker: false,
+      autonomous_agents: false,
+    },
+  };
+  bus.dispatch({ type: "governance_state", chat_id: "", payload });
+}
+
+const shownBanners = (): HTMLElement[] => [
+  ...document.querySelectorAll<HTMLElement>("#banner-stack > .banner"),
+];
+
+describe("the gateway banners", () => {
+  it("raises a standing error while enforced with no key, cleared once a key is stored", () => {
+    govern(undefined);
+    govern({ ...grace, state: "enforced" });
+    const [banner, ...rest] = shownBanners();
+    expect(rest).toEqual([]);
+    expect(banner?.classList.contains("banner-error")).toBe(true);
+    expect(banner?.querySelector(".banner-msg")?.textContent).toBe(
+      "Your organization sends AI requests through its gateway and no gateway key is stored, so chats and workflows fail. Enter the key in Settings.",
+    );
+    expect(banner?.querySelector(".banner-dismiss")).toBeNull();
+    banner?.querySelector<HTMLButtonElement>(".banner-link")?.click();
+    expect(openSetting).toHaveBeenCalledWith("general", GATEWAY_KEY_INPUT_ID);
+
+    govern({ ...grace, state: "enforced", key_stored: true });
+    expect(shownBanners()).toEqual([]);
+  });
+
+  it("warns during the grace period with the date, and shows again when the date moves", () => {
+    govern(undefined);
+    govern(grace);
+    const [banner] = shownBanners();
+    expect(banner?.classList.contains("banner-warning")).toBe(true);
+    const text = banner?.querySelector(".banner-msg")?.textContent ?? "";
+    expect(text).toMatch(
+      /^Your organization requires a gateway key from .+\. Until then Kiro connects directly; enter the key in Settings before that date\.$/u,
+    );
+    banner?.querySelector<HTMLButtonElement>(".banner-dismiss")?.click();
+    expect(shownBanners()).toEqual([]);
+    govern(grace);
+    expect(shownBanners()).toEqual([]);
+
+    govern({ ...grace, enforced_date: "2027-03-01" });
+    const moved = shownBanners()[0]?.querySelector(".banner-msg")?.textContent;
+    expect(moved).toMatch(/^Your organization requires a gateway key from /u);
+    expect(moved).not.toBe(text);
+  });
+
+  it("words a grace period with no date, and clears with no gateway", () => {
+    govern(undefined);
+    const { enforced_date: _, ...undated } = grace;
+    govern(undated);
+    expect(shownBanners()[0]?.querySelector(".banner-msg")?.textContent).toBe(
+      "Your organization is moving AI requests to its gateway. Enter its key in Settings.",
+    );
+    govern(undefined);
+    expect(shownBanners()).toEqual([]);
+  });
+
+  it("keeps a grace dismissal through a snapshot that does not know the policy", () => {
+    govern(undefined);
+    govern(grace);
+    shownBanners()[0]?.querySelector<HTMLButtonElement>(".banner-dismiss")?.click();
+    governUnknown();
+    govern(grace);
+    expect(shownBanners()).toEqual([]);
+  });
+});
+
 function sealed(turnID: string, seq: number, kind: Entry["kind"], payload: unknown): Entry {
   return {
     id: `${turnID}-e${String(seq)}`,
