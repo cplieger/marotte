@@ -329,13 +329,13 @@ function formCarry(existing: Server | null): Partial<Server> {
 }
 
 /** Saves the form's server, then runs afterSave on the saved record, closing the modal unless afterSave answers
- *  false; false when the save failed and its error is shown, or afterSave kept the modal open. */
+ *  false. A failed save shows its error and keeps the modal open. */
 async function submitServer(
   body: Partial<Server>,
   errEl: HTMLElement,
   saveBtn: HTMLButtonElement | null,
   afterSave?: (saved: Server) => Promise<boolean>,
-): Promise<boolean> {
+): Promise<void> {
   errEl.classList.add("hidden");
   errEl.replaceChildren();
   clearFieldMarks();
@@ -359,16 +359,14 @@ async function submitServer(
 
   if (o.status !== "success") {
     showSubmitError(errEl, o.status === "error" ? o.error : undefined, "Save failed.");
-    return false;
+    return;
   }
-  const done = afterSave === undefined || (await afterSave(o.value));
-  if (done) {
+  if (afterSave === undefined || (await afterSave(o.value))) {
     closeModal($.mcpModal);
   }
   mcpState.refetchServers();
   // A save can change what KAS runs, so status is re-read.
   void mcpState.refetchStatus();
-  return done;
 }
 
 setSwitchMode((kind, slug, identifier, fields) => {
