@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -75,7 +76,7 @@ func TestToolsAPI_ServesAnEngineThatCameUpAfterTheRoutesWereMounted(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(engine.Close)
+	t.Cleanup(func() { stopEngine(t, engine) })
 
 	src.bringUp(engine)
 	rec := serveTools(t, api, "/api/tools")
@@ -97,7 +98,7 @@ func TestToolsAPI_AnErrorBodyServedThroughTheMiddlewareStackCarriesTheRequestID(
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(engine.Close)
+	t.Cleanup(func() { stopEngine(t, engine) })
 	mux := http.NewServeMux()
 	api := &toolsAPI{src: &switchableTools{engine: engine}}
 	mux.Handle(toolsAPIPrefix+"/", api)
@@ -145,7 +146,7 @@ func TestToolsAPI_AnAptRowWhereAptCannotInstallSaysWhy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(engine.Close)
+	t.Cleanup(func() { stopEngine(t, engine) })
 	api := &toolsAPI{src: &switchableTools{engine: engine}}
 	send := func(method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -182,5 +183,13 @@ func TestToolsAPI_AnAptRowWhereAptCannotInstallSaysWhy(t *testing.T) {
 	}
 	if got := inv.Tools[i].LastError; got != want {
 		t.Errorf("sl row last_error = %q, want %q", got, want)
+	}
+}
+
+// stopEngine shuts engine down and fails t if its cleanup did not finish.
+func stopEngine(t *testing.T, engine *toolbelt.Engine) {
+	t.Helper()
+	if err := engine.Shutdown(context.Background()); err != nil {
+		t.Errorf("engine Shutdown: %v", err)
 	}
 }

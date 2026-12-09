@@ -86,7 +86,7 @@ func TestToolsSeed_IsTheFourLanguageServerTemplates(t *testing.T) {
 	if err != nil || engine == nil {
 		t.Fatalf("buildToolsEngine over a fit root = (%v, %v), want an engine", engine, err)
 	}
-	t.Cleanup(engine.Close)
+	t.Cleanup(func() { stopEngine(t, engine) })
 
 	raw, err := os.ReadFile(filepath.Join(configDir, "tools.json"))
 	if err != nil {
@@ -177,7 +177,7 @@ func TestToolsReconcile_KeepsInstalledForgeCLIsWithoutTheirOverlayRows(t *testin
 		}
 		waitDone(t, before, jv, "install "+c.name)
 	}
-	before.Close()
+	stopEngine(t, before)
 
 	var mu sync.Mutex
 	var lines []string
@@ -186,7 +186,7 @@ func TestToolsReconcile_KeepsInstalledForgeCLIsWithoutTheirOverlayRows(t *testin
 		defer mu.Unlock()
 		lines = append(lines, l)
 	})
-	t.Cleanup(after.Close)
+	t.Cleanup(func() { stopEngine(t, after) })
 	jv, enqueued, err := after.Reconcile(toolbelt.ReconcileMissing)
 	if err != nil || !enqueued {
 		t.Fatalf("Reconcile = (%v, %v, %v), want an enqueued job over a non-empty manifest", jv, enqueued, err)

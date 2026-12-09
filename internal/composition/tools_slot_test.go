@@ -646,7 +646,7 @@ func seedAsNewWritesIt(t *testing.T) []byte {
 	if err != nil {
 		t.Fatalf("Setup: a second engine for the seed: %v", err)
 	}
-	engine.Close()
+	stopEngine(t, engine)
 	data, err := os.ReadFile(filepath.Join(dir, toolsManifestName))
 	if err != nil {
 		t.Fatal(err)
@@ -732,4 +732,12 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 			t.Errorf("jobs = %v, want none (nothing was seeded)", got)
 		}
 	})
+}
+
+// stopEngine shuts engine down and fails t if its cleanup did not finish.
+func stopEngine(t *testing.T, engine *toolbelt.Engine) {
+	t.Helper()
+	if err := engine.Shutdown(context.Background()); err != nil {
+		t.Errorf("engine Shutdown: %v", err)
+	}
 }

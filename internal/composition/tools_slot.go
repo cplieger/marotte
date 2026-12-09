@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/filebrowse"
@@ -183,16 +184,20 @@ func (s *toolsSlot) wroteLocked(content []byte) {
 }
 
 func manifestSaveError(err error, content []byte) error {
-	switch {
-	case errors.Is(err, toolbelt.ErrManifestInvalid):
+	if errors.Is(err, toolbelt.ErrManifestInvalid) {
 		return filebrowse.SaveRefusalError{Err: fmt.Errorf("tools.json was not saved: %s", manifestRefusal(err, content))}
-	case errors.Is(err, toolbelt.ErrEssential):
-		name := strings.TrimPrefix(err.Error(), toolbelt.ErrEssential.Error()+": ")
-		return filebrowse.SaveRefusalError{
-			Err: fmt.Errorf("tools.json was not saved: %s is essential to this application; disable it instead", name),
-		}
 	}
-	return err
+	ess, ok := errors.AsType[*toolbelt.EssentialError](err)
+	switch {
+	case !ok:
+		return err
+	case ess.Dependent != "":
+		return filebrowse.SaveRefusalError{Err: fmt.Errorf(
+			"tools.json was not saved: %s needs %s and is essential to this application", ess.Dependent, ess.Tool)}
+	}
+	return filebrowse.SaveRefusalError{
+		Err: fmt.Errorf("tools.json was not saved: %s is essential to this application; disable it instead", ess.Tool),
+	}
 }
 
 // tick is one pass of the tools.json watch: it acts on a read ownedfile.Gate lets through and the
@@ -221,8 +226,8 @@ func (s *toolsSlot) syncLocked(r ownedfile.Read, data []byte, problem error) {
 	_, err := s.engine.SyncManifest(data, seenKind(r.Kind))
 	switch {
 	case r.Kind == ownedfile.Unreadable && err != nil:
-		s.engine.Close()
-		s.engine = nil
+		// No host stop is pending, so an apt install the engine cancels keeps its whole grace.
+		s.shutdownEngineLocked(context.Background())
 		s.down = refuseManifest(problem)
 	case err != nil:
 		slog.Warn("tools: tools.json change not applied", "file", manifestLabel, "error", logsafe.Field(s.labels.replaceIn(err.Error())))
@@ -260,15 +265,29 @@ func seenKind(k ownedfile.Kind) toolbelt.SeenKind {
 	return toolbelt.SeenUnreadable
 }
 
-// Close stops the engine and keeps it from starting again.
+// toolsShutdownGrace bounds the engine's stop in Close, which runs after the HTTP drain's 9 s
+// shutdownGrace: the two stay within Docker's default 10 s stop timeout. An install still running
+// then has its commands killed, and an apt install cut short leaves dpkg interrupted for the next.
+const toolsShutdownGrace = time.Second
+
+// Close stops the engine within toolsShutdownGrace and keeps it from starting again.
 func (s *toolsSlot) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
-	if s.engine != nil {
-		s.engine.Close()
-		s.engine = nil
+	ctx, cancel := context.WithTimeout(context.Background(), toolsShutdownGrace)
+	defer cancel()
+	s.shutdownEngineLocked(ctx)
+}
+
+func (s *toolsSlot) shutdownEngineLocked(ctx context.Context) {
+	if s.engine == nil {
+		return
 	}
+	if err := s.engine.Shutdown(ctx); err != nil {
+		slog.Warn("tools engine did not stop in time; the commands it still ran were killed", "error", err)
+	}
+	s.engine = nil
 }
 
 // survivableToolsFailure returns the reader-facing reason for a toolbelt.New failure marotte
