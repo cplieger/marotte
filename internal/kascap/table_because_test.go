@@ -244,7 +244,7 @@ object without the member records no effort, so unset leaves the planning step
 of a run started from a prose request (wf-workflow-creator) at that agent's own
 effortLevel, and a stated value replaces the record on load.`,
 	"setting-object.sessionTools": `SENT on both session doors as {"messaging": {"enabled": bool},
-"awareness": {"enabled": bool}, "cloud": {"enabled": false}}. messaging is the Messages between chats
+"awareness": {"enabled": bool}, "cloud": {"enabled": false}, "local": {"enabled": false}}. messaging is the Messages between chats
 setting (chat_messaging_enabled, default off, kiro-cli's own
 sessionToolsMessaging default); awareness is Search other chats
 (chat_awareness_enabled, default off, kiro-cli's own sessionToolsAwareness
@@ -274,6 +274,14 @@ can resolve it on at session/new, which KAS persists as cloudSessionsEnabled;
 on load an absent member leaves that in force. marotte therefore states it false
 on every session/new and session/load: the session layer overrides every other
 one, and a stated false clears the persisted field. There is no setting for it.
+
+local is sessionToolsLocal (default off, record field localSessionsEnabled), which
+gives the agent create_session for a new session on the same engine, opened and
+first prompted by KAS itself (localSessionCreation). marotte opens every session
+it hosts, so a session the agent made would have no chat, and its permission asks
+would reach the engine lane, which answers them cancelled. It is the same layered
+setting as cloud, so marotte states it false on both doors for the same reason.
+There is no setting for it.
 `,
 	"setting-object.sendMessage": `SENT on the engine's initialize as {"deliveryLimit": n} when "Messages per
 exchange" (chat_message_delivery_limit) holds a value other than kiro-cli's own
@@ -282,6 +290,11 @@ from the initialize block only (the kiroAgent table, readPeerDeliveryLimit off t
 startup configuration), clamps it into 1..500, and refuses a peer send_message once
 one exchange between two sessions passes it, until either side's user sends a new
 prompt. Initialize-only, so a change applies when the engine restarts.`,
+	"setting-object.localSessions": `Withheld. KAS reads settings.localSessions {maxChildren, maxDepth} from the
+initialize block (the localSessionsMaxChildren and localSessionsMaxDepth registry
+rows) as the limits on sessions the agent creates with the local create_session.
+The sessionTools row states local false on every session door, so no session
+marotte opens can create one and the limits bound nothing.`,
 	"setting.backgroundExecution": `SENT {"enabled": true} on both session doors, so every session marotte
 creates (chat, run host, observer) and every workflow step (KAS copies the
 parent's resolved value into run state) uses KAS's control_process class: a start
@@ -737,11 +750,6 @@ row already pins it, and a session setting outranks this arm.`,
 	"env.KIRO_FEATURE_CGS_DELEGATION_V2_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 Subagent delegation v2; no marotte surface depends on which version runs.`,
-	"env.KIRO_FEATURE_GATEWAY_ATTESTATION_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
-(decision: pin only where a marotte setting owns the behaviour).
-The gateway_attestation_enabled experiment (default off). kiro-cli 3.8.0 maps it to this
-variable and reads it nowhere else; the backend request schema gains attestationSecrets
-beside it, and no marotte surface sends or shows one.`,
 	"env.KIRO_FEATURE_IN_APP_NOTIFICATIONS_ENABLED": `Withheld so the arm follows AWS's experiment ramp, as it does in kiro-cli's own TUI
 (decision: pin only where a marotte setting owns the behaviour).
 The in_app_notifications experiment. On, KAS fetches the account's notifications from the control

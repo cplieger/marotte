@@ -108,6 +108,9 @@ const (
 	KeyAutoRouting          = "auto_routing"
 	KeyAutoDelegation       = "auto_delegation"
 	KeyModelFallback        = "model_fallback_enabled"
+	// KeyRateLimitRetry lets marotte continue a chat turn that failed on a model throttle by itself, default on
+	// (internal/agent's scheduleContinue); turning it off ends every waiting continue.
+	KeyRateLimitRetry = "rate_limit_retry_enabled"
 	// KeyModelFallbackSeeded lists the models whose account fallback marotte no longer fills with Kiro's default
 	// (internal/agent's seedModelFallbacks): it filled the row once, or found one already chosen.
 	KeyModelFallbackSeeded = "model_fallback_seeded"
@@ -228,6 +231,7 @@ var KnownKeys = map[string]struct{}{
 	KeyKnowledgeChunking:        {},
 	KeyModelFallback:            {},
 	KeyModelFallbackSeeded:      {},
+	KeyRateLimitRetry:           {},
 	KeyContentCollectionEnabled: {},
 	KeyLastMergeMethod:          {},
 	KeyMCPWaitForReady:          {},

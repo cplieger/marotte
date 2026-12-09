@@ -72,6 +72,7 @@ const (
 	defaultAutoRouting              = FeatureFollowKiro
 	defaultAutoDelegation           = FeatureFollowKiro
 	defaultModelFallback            = true
+	defaultRateLimitRetry           = true
 	DefaultWorkflowLaunch           = marotte.WorkflowLaunchWhenAsked
 	DefaultCodeReviewLaunch         = marotte.CodeReviewLaunchWhenAsked
 	defaultTerminalCommandTimeoutMs = 0
@@ -234,6 +235,7 @@ var agentPatchChecks = map[string]func(json.RawMessage) error{
 	KeyChatMessaging:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyChatAwareness:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyModelFallback:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyRateLimitRetry:         func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyInterruptMode: func(r json.RawMessage) error {
 		var m marotte.InterruptMode
 		return decodeInterruptMode(&m, r)

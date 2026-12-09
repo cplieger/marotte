@@ -21,6 +21,7 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     prune_step_logs: true,
     interrupt_mode: "steer",
     model_fallback_enabled: true,
+    rate_limit_retry_enabled: true,
     memory: { mode: "off", lock: null },
     auto_compaction_enabled: true,
     auto_compact_pct: 80,

@@ -119,6 +119,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		WorkflowLaunch:            DefaultWorkflowLaunch,
 		CodeReviewLaunch:          DefaultCodeReviewLaunch,
 		ModelFallback:             defaultModelFallback,
+		RateLimitRetry:            defaultRateLimitRetry,
 		WorkValidation:            defaultWorkValidation,
 		CloudFormationSafetyCheck: defaultCloudFormationSafety,
 		AutoRouting:               defaultAutoRouting,
@@ -163,6 +164,13 @@ func RetentionEnabled(ctx context.Context, configDir string) bool {
 // stored true is off. readable is false over an unreadable config.json, where off is no answer.
 func MCPWaitForReady(ctx context.Context, configDir string) (on, readable bool) {
 	return fieldOr(ctx, configDir, KeyMCPWaitForReady, false)
+}
+
+// RateLimitRetry reports whether marotte continues a chat turn that failed on a model throttle; a config.json that
+// cannot be read, or a value that is not a boolean, answers the default, on.
+func RateLimitRetry(ctx context.Context, configDir string) bool {
+	on, _ := fieldOr(ctx, configDir, KeyRateLimitRetry, defaultRateLimitRetry)
+	return on
 }
 
 // DebugLogs reports whether the process logs at debug level; anything but a readable true is
@@ -260,6 +268,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		},
 		KeyKnowledgeChunking: func(r json.RawMessage) error { return decodeKnowledgeChunking(&out.KnowledgeChunking, r) },
 		KeyModelFallback:     func(r json.RawMessage) error { return decodeInto(&out.ModelFallback, r) },
+		KeyRateLimitRetry:    func(r json.RawMessage) error { return decodeInto(&out.RateLimitRetry, r) },
 		KeyWorkValidation: func(r json.RawMessage) error {
 			return decodeChecked(&out.WorkValidation, r, KeyWorkValidation, ValidFeatureChoice)
 		},

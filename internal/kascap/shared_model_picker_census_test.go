@@ -107,8 +107,10 @@ var pickerListMutators = map[string]bool{
 }
 
 // noPickerListWrites fails on any write to a `hidden` or `order` member anywhere in the source, on any receiver
-// but a bare `this`, whose list of that name is its own field: an assignment to it, to its element or its length, or a call of a pickerListMutators method.
-// The unset picker's lists can reach any binding once handed on, so every list of those names must stay unwritten.
+// but a bare `this`, whose list of that name is its own field: an assignment to it, to its element or its length,
+// or a call of a pickerListMutators method. The unset picker's lists can reach any binding once handed on, so every
+// list of those names must stay unwritten. A member set to `void 0` is let through: it puts no list there and
+// changes none, so it hides no model (KAS clears a PreTaskExec hook slot's `hidden` that way).
 func (s *jsScope) noPickerListWrites() error {
 	for i, tok := range s.toks {
 		key, end := "", i
@@ -123,7 +125,7 @@ func (s *jsScope) noPickerListWrites() error {
 		if key != "hidden" && key != "order" || i >= 2 && s.toks[i-2].text == "this" && s.toks[i-1].is(".") {
 			continue
 		}
-		if s.writes(end + 1) {
+		if s.writes(end+1) && !s.clearsMember(end+1) {
 			return fmt.Errorf("a %s list is changed in place at token %d; the unset picker's lists may be among them",
 				key, i)
 		}
@@ -147,6 +149,15 @@ func (s *jsScope) writes(j int) bool {
 		return name == "length" && assigns(j+2) || pickerListMutators[name] && s.toks[j+2].is("(")
 	}
 	return false
+}
+
+// clearsMember reports whether the tokens from j are a whole `= void 0` assignment, ended by `,`, `;`, `}` or `)`.
+func (s *jsScope) clearsMember(j int) bool {
+	if j+3 >= len(s.toks) || !s.toks[j].is("=") || s.toks[j+1].text != "void" || s.toks[j+2].text != "0" {
+		return false
+	}
+	end := s.toks[j+3]
+	return end.is(",") || end.is(";") || end.is("}") || end.is(")")
 }
 
 // matchTokens matches want from token at, returning the names its $ captures bound.
@@ -229,6 +240,11 @@ func TestDeclaringPicker_ReadsTheDeclaringBranch(t *testing.T) {
 			method + `}`, false},
 		{"a list read and copied", `var u;u={hidden:[],order:[]};n=x.hidden.filter(r=>r);n.push("B");` +
 			`x.hidden==y;this.order=n;class A{` + method + `}`, true},
+		{"a hook slot's hidden cleared", `var u;u={hidden:[],order:[]};p.instruction={key:i},p.hidden=void 0,c="staged";` +
+			`d.instruction=d.hidden,d.hidden=void 0;if(r)return r.hidden=void 0,{ready:!0};class A{` + method + `}`, true},
+		{"a hidden list replaced through void", `var u;u={hidden:[],order:[]};p.hidden=void 0||["B"];class A{` +
+			method + `}`, false},
+		{"a hidden element cleared", `var u;u={hidden:[],order:[]};p.hidden[0]=void 0;class A{` + method + `}`, false},
 		{"a shadowing parameter writes its own", `var u;u={hidden:[],order:[]};function g(u){u.label="B"}` +
 			`class A{` + method + `}`, true},
 	}
