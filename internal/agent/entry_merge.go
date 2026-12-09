@@ -1192,14 +1192,12 @@ func queueUnpaired(rec, proj []marotte.Entry, idx *recordEntryIndex, pairing []e
 	head := turnHead(rec, idx.turnOpen, unioned)
 	after := head
 	var preceding []int // the record indexes of the twins KAS replayed so far, ascending
-	nearest := -1
 	closed := false
 	for j := range proj {
 		closed = closed || proj[j].Kind == marotte.EntryKindTurnClose
 		if g := pairing[j].group; len(g) > 0 {
 			// A say's position is its last segment, so a following entry lands after all of it.
 			last := g[len(g)-1]
-			nearest = last
 			at, _ := slices.BinarySearch(preceding, last)
 			preceding = slices.Insert(preceding, at, last)
 			// The latest twin, not the nearest: the record can hold two of KAS's entries in the other order. A twin
@@ -1213,37 +1211,52 @@ func queueUnpaired(rec, proj []marotte.Entry, idx *recordEntryIndex, pairing []e
 		if carriedSteer(&proj[j], carried) {
 			continue
 		}
-		slot := boundedSlot(preceding, nearest, following[j], after, head)
+		slot := after
+		// The live path seals a moved job's result where the turn's work ends, after its text, whatever KAS's order.
+		if !movedJobResult(&proj[j]) {
+			slot = boundedSlot(preceding, following[j], after, head)
+		}
 		queued[slot] = append(queued[slot], j)
 	}
 	return queued
 }
 
-// boundedSlot answers the slot of an unpaired entry. When the twins KAS replayed right before and right after it are
-// in record order, they bound it: it goes after the latest twin KAS replayed before it inside that interval, so a twin
-// replayed out of record order elsewhere never pushes it past the following one. Otherwise the record holds the two
-// neighbours in the other order (a job result it sealed after the turn's text), and the slot is after. The opening
-// metadata the live path wrote after turn_open still comes first.
-func boundedSlot(preceding []int, nearest, following, after, head int) int {
-	if nearest < 0 || following < nearest || after < following {
+// boundedSlot answers the slot of an unpaired entry: after the latest twin KAS replayed before it that the record holds
+// ahead of every twin KAS replayed after it, so a twin the record sealed after the turn's text (a moved job's result)
+// never pushes it past that text. A twin past every in-turn one (a job end that outlived the turn) gives after. The
+// opening metadata the live path wrote after turn_open still comes first.
+func boundedSlot(preceding []int, following, after, head int) int {
+	if following < 0 {
 		return after
 	}
 	at, _ := slices.BinarySearch(preceding, following)
-	return max(preceding[at-1], head)
+	if at == 0 {
+		return head
+	}
+	return max(min(preceding[at-1], after), head)
 }
 
-// followingTwins answers, per projected entry, the first record index of the nearest later projected entry with a
-// twin, or -1 when none follows.
+// followingTwins answers, per projected entry, the earliest record index among the later projected entries' twins, or
+// -1 when none follows.
 func followingTwins(pairing []entryPairing) []int {
 	following := make([]int, len(pairing))
 	next := -1
 	for j := len(pairing) - 1; j >= 0; j-- {
 		following[j] = next
-		if g := pairing[j].group; len(g) > 0 {
+		if g := pairing[j].group; len(g) > 0 && (next < 0 || g[0] < next) {
 			next = g[0]
 		}
 	}
 	return following
+}
+
+// movedJobResult reports whether e is a tool_result that sealed its call while the call's job ran on.
+func movedJobResult(e *marotte.Entry) bool {
+	if e.Kind != marotte.EntryKindToolResult {
+		return false
+	}
+	var r marotte.EntryToolResult
+	return json.Unmarshal(e.Payload, &r) == nil && r.Job != nil
 }
 
 // turnHead is the slot for what KAS replayed ahead of every entry the record shares with it: after turn_open and

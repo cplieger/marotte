@@ -1693,3 +1693,48 @@ func TestUnionToolResult_FillsACodeIndexOnlyTheReplayHolds(t *testing.T) {
 		t.Errorf("record code_index after union = %+v, want the replay's %+v", r.CodeIndex, replayed)
 	}
 }
+
+// movedResultRow is a result that sealed its call while the call's job ran on.
+func movedResultRow(callID string) entryRow {
+	return entryRow{
+		kind:    marotte.EntryKindToolResult,
+		id:      marotte.ToolResultID(callID),
+		payload: marotte.EntryToolResult{Status: marotte.ToolCompleted, Job: &marotte.BackgroundJob{ID: "job-" + callID}},
+	}
+}
+
+// Two calls moved to jobs one after the other: the record files each call before the turn's text and seals each
+// result after it, while KAS replays call, result, call, result, text. A lost call returns ahead of the text, and a
+// lost result where the live path sealed it, after the text.
+func TestMergeEntries_ALostMovedJobsEntryReturnsWhereTheLivePathFiledIt(t *testing.T) {
+	t.Parallel()
+	live := []entryRow{
+		openRow("T1", 1, &marotte.EntryPrompt{ID: "m-1", Text: "start two"}),
+		bindRow("T1:e1", "kas-1", "sid-1"),
+		callRow("A", "", ""),
+		callRow("B", "", ""),
+		textRow("S", "", "started"),
+		movedResultRow("A"),
+		movedResultRow("B"),
+		liveClose("T1:e2", marotte.TurnOutcomeCompleted, marotte.StopReasonEndTurn),
+	}
+	projected := []translate.ProjectedTurn{projTurn(t, "P1",
+		openRow("P1", 0, &marotte.EntryPrompt{ID: "kas-1", Text: "start two"}),
+		callRow("A", "", ""),
+		movedResultRow("A"),
+		callRow("B", "", ""),
+		movedResultRow("B"),
+		textRow("S", "", "started"),
+		closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+	)}
+	want := []string{"T1", "T1:e1", "A", "B", "S", marotte.ToolResultID("A"), marotte.ToolResultID("B"), "T1:e2"}
+	for _, lost := range []string{"B", marotte.ToolResultID("B")} {
+		t.Run(lost, func(t *testing.T) {
+			rows := slices.DeleteFunc(slices.Clone(live), func(r entryRow) bool { return r.id == lost })
+			merged, _ := mergeEntries([]recordTurn{recTurn(t, "T1", rows...)}, projected, "sid-1")
+			if len(merged) != 1 || !slices.Equal(idsOf(merged[0]), want) {
+				t.Errorf("merged %s, want one turn ordered %q", dumpMerged(merged), want)
+			}
+		})
+	}
+}

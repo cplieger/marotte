@@ -64,6 +64,8 @@ var (
 	emailRe      = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z][A-Za-z.]+`)
 	// A capture holding one of these would publish the host's layout or a credential: marotte is public.
 	forbiddenInCapture = []string{"/config/", "/workspace/", "/root/", "/home/"}
+	// kasWorkspaceMethods is KAS's editor-context method namespace, which holds /workspace/ and names no host path.
+	kasWorkspaceMethods = []byte("_kiro/workspace/")
 	// credentialMarkers sit next to a credential, so a refusal names their offset, never the bytes around them.
 	credentialMarkers = []string{"_kiro/auth/", "accessToken"}
 )
@@ -636,9 +638,10 @@ func publishable(out []byte, tempDir string, signIn [][]byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	paths := bytes.ReplaceAll(out, kasWorkspaceMethods, nil)
 	for _, bad := range forbiddenInCapture {
-		if i := bytes.Index(out, []byte(bad)); i >= 0 {
-			return nil, fmt.Errorf("holds %q near %q", bad, excerpt(out, i))
+		if i := bytes.Index(paths, []byte(bad)); i >= 0 {
+			return nil, fmt.Errorf("holds %q near %q", bad, excerpt(paths, i))
 		}
 	}
 	if top, ok := tempRootTop(tempDir); ok {
@@ -943,6 +946,17 @@ func (f *frameView) text() string {
 	return block.Text
 }
 
+// agentText is the agent_message_chunk text from frame from on, joined: KAS splits a reply at any byte.
+func agentText(frames []frameView, from int) string {
+	var b strings.Builder
+	for i := max(from, 0); i < len(frames); i++ {
+		if frames[i].Params.Update.SessionUpdate == "agent_message_chunk" {
+			b.WriteString(frames[i].text())
+		}
+	}
+	return b.String()
+}
+
 // indexOf is the first frame at or after from that match accepts, or -1.
 func indexOf(frames []frameView, from int, match func(*frameView) bool) int {
 	for i := max(from, 0); i < len(frames); i++ {
@@ -1088,11 +1102,11 @@ func runSteer(ctx context.Context, c *capture) error {
 	injected := indexOf(live, queued, func(f *frameView) bool {
 		return infoKind("steering_injected")(f) && f.metaString("messageId") == steerID
 	})
-	marker := indexOf(live, injected, func(f *frameView) bool { return strings.Contains(f.text(), "[STEERING") })
+	marker := injected >= 0 && strings.Contains(agentText(live, injected), "[STEERING "+steerID)
 	end := indexOf(live, 0, infoKind("turn_end"))
 	cleared := indexOf(live, end, infoKind("steering_cleared"))
-	if queued < 0 || injected < 0 || marker < 0 || cleared < 0 {
-		return fmt.Errorf("live half: steering_queued %d, steering_injected %d, [STEERING marker %d, steering_cleared after turn_end %d", queued, injected, marker, cleared)
+	if queued < 0 || injected < 0 || !marker || cleared < 0 {
+		return fmt.Errorf("live half: steering_queued %d, steering_injected %d, [STEERING marker after it %t, steering_cleared after turn_end %d", queued, injected, marker, cleared)
 	}
 	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
 		if indexOf(replay, 0, func(f *frameView) bool {
@@ -1337,7 +1351,7 @@ func runJobCheckIn(ctx context.Context, c *capture) error {
 		return err
 	}
 	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{
-		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true},
+		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true, BackgroundJobsAutoMove: true},
 	})
 	if err != nil {
 		return err
@@ -1489,7 +1503,7 @@ func runTwoWakes(ctx context.Context, c *capture) error {
 		return err
 	}
 	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{
-		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true},
+		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true, BackgroundJobsAutoMove: true},
 	})
 	if err != nil {
 		return err

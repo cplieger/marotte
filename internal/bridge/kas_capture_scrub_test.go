@@ -197,6 +197,17 @@ func TestPublishable_TempRootUnderVar(t *testing.T) {
 	}
 }
 
+// KAS's editor-context methods pass, and a host path under /workspace/ beside them is still refused.
+func TestPublishable_KASWorkspaceMethods(t *testing.T) {
+	line := `{"method":"_kiro/workspace/active_file"}` + "\n" + `{"method":"_kiro/workspace/currently_open_files"}` + "\n"
+	if _, err := publishable([]byte(line), "/tmp", nil); err != nil {
+		t.Errorf("publishable(editor-context pulls) = %v, want nil", err)
+	}
+	if _, err := publishable([]byte(`{"method":"_kiro/workspace/active_file","path":"/workspace/x"}`+"\n"), "/tmp", nil); err == nil {
+		t.Error("publishable passed a /workspace/ path beside an editor-context pull")
+	}
+}
+
 // vaultRecord is a kiro record the kiro backend accepts, every value low-entropy filler.
 func vaultRecord(access string, expiresIn time.Duration) map[string]string {
 	return map[string]string{
