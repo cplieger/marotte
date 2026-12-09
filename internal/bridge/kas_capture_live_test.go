@@ -936,8 +936,8 @@ func infoKind(kind string) func(*frameView) bool {
 
 func runContentCollection(ctx context.Context, c *capture) error {
 	var collect atomic.Bool
-	e, err := c.startEngineWith(ctx, &marotte.EngineOpts{ContentCollection: func(context.Context) (bool, bool) {
-		return collect.Load(), true
+	e, err := c.startEngineWith(ctx, &marotte.EngineOpts{ContentCollection: func(context.Context) (marotte.ContentCollection, bool) {
+		return marotte.ContentCollection{Enabled: collect.Load(), OptIn: collect.Load()}, true
 	}})
 	if err != nil {
 		return err
@@ -954,7 +954,7 @@ func runContentCollection(ctx context.Context, c *capture) error {
 		collect.Store(want)
 		c.out(lane, map[string]any{
 			"method": marotte.MethodContentCollectionSettingsChanged,
-			"params": marotte.ContentCollectionSettingsParams(want),
+			"params": marotte.ContentCollectionSettingsParams(marotte.ContentCollection{Enabled: want, OptIn: want}),
 		})
 		if _, err := e.RefreshContentCollection(ctx); err != nil {
 			return fmt.Errorf("notify %v: %w", want, err)

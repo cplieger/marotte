@@ -161,7 +161,7 @@ A knowledge base keeps the index type and patterns it was added with, so remove 
 
 ## Content sharing with AWS
 
-Whether AWS may use your content to improve its service is a setting, not a variable: **Share content with AWS for service improvement** under **Data sharing** on the **General** tab in **Settings**. It covers what marotte sends the model, which is your chats and workflow runs. It is on by default, as in kiro-cli, and a switch you turned off stays off. On an enterprise account, the organization's setting decides it instead, and the switch is locked. A change applies at the next model request, in open chats too.
+Whether AWS may use your content to improve its service is a setting, not a variable: **Share content with AWS for service improvement** under **Data sharing** on the **General** tab in **Settings**. It covers what marotte sends the model, which is your chats and workflow runs. It is on by default, as in kiro-cli, and a switch you turned off stays off. On an enterprise account, the organization's setting decides it instead, and the switch is locked. kiro-cli's usage telemetry also records whether the switch is on, and records it as off on an enterprise account once kiro-cli reports the account, as kiro-cli does. A change applies at the next model request, in open chats too.
 
 The switch does not cover kiro-cli run in the Shell panel, which follows its own `codeWhisperer.shareCodeWhispererContentWithAWS` setting. An install that ran an earlier version of marotte may still have that setting off. Those versions kept it on marotte's switch, which was off by default. To turn it on, run `kiro-cli settings codeWhisperer.shareCodeWhispererContentWithAWS true` in the Shell panel.
 

@@ -122,7 +122,7 @@ type Engine struct {
 	reapSession  func(marotte.SessionID)
 	// contentCollection is EngineOpts.ContentCollection, immutable after Start. contentCollectionMu spans a resolve and
 	// its notification, so KAS always ends on the newest resolution.
-	contentCollection func(context.Context) (enabled, readable bool)
+	contentCollection func(context.Context) (marotte.ContentCollection, bool)
 	// stdin is the process's write end, published atomically: startProcess assigns it, writeFrame writes, teardown and
 	// cmd.Cancel close it, on different goroutines.
 	stdin      atomic.Pointer[stdinPipe]
@@ -199,7 +199,7 @@ type Engine struct {
 	// contentCollectionApplied is the value KAS last took, at initialize or by notification; contentCollectionKnown is
 	// false until initialize lands and again after a notification fails, which may or may not have reached KAS.
 	// Guarded by mu.
-	contentCollectionApplied bool
+	contentCollectionApplied marotte.ContentCollection
 	contentCollectionKnown   bool
 	debugLogs                bool
 	highThroughput           bool
@@ -381,9 +381,9 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	ignoreFiles := e.applyIgnoreFiles(hctx, o.IgnoreFiles)
 	terminalTimeoutMs := e.reapplyTerminalTimeout(hctx, o.TerminalTimeout)
 	// A save landing during the start has no other channel; an unmoved value sends nothing.
-	if enabled, err := e.RefreshContentCollection(hctx); err != nil {
+	if cc, err := e.RefreshContentCollection(hctx); err != nil {
 		slog.Error("content collection not pushed; model requests may still be opted in",
-			"generation", e.generation, "enabled", enabled, "error", err)
+			"generation", e.generation, "enabled", cc.Enabled, "opt_in", cc.OptIn, "error", err)
 	}
 	e.mu.Lock()
 	e.startIgnoreFiles, e.startTerminalTimeoutMs = ignoreFiles, terminalTimeoutMs
@@ -516,22 +516,22 @@ func (e *Engine) reapplyTerminalTimeout(ctx context.Context, resolve func(contex
 // RefreshContentCollection notifies KAS of the resolved content-collection value when KAS does not hold it. KAS keeps
 // one value per process, so no session carries it. Over unreadable settings it keeps the value KAS holds. It reports
 // the resolved value; no resolver sends nothing.
-func (e *Engine) RefreshContentCollection(ctx context.Context) (bool, error) {
+func (e *Engine) RefreshContentCollection(ctx context.Context) (marotte.ContentCollection, error) {
 	if e.contentCollection == nil {
-		return false, nil
+		return marotte.ContentCollection{}, nil
 	}
 	e.contentCollectionMu.Lock()
 	defer e.contentCollectionMu.Unlock()
-	enabled, readable := e.contentCollection(ctx)
+	cc, readable := e.contentCollection(ctx)
 	e.mu.Lock()
 	applied, known := e.contentCollectionApplied, e.contentCollectionKnown
 	e.mu.Unlock()
-	if known && (!readable || applied == enabled) {
-		return enabled, nil
+	if known && (!readable || applied == cc) {
+		return cc, nil
 	}
-	err := e.Notify(ctx, marotte.MethodContentCollectionSettingsChanged, marotte.ContentCollectionSettingsParams(enabled))
+	err := e.Notify(ctx, marotte.MethodContentCollectionSettingsChanged, marotte.ContentCollectionSettingsParams(cc))
 	e.mu.Lock()
-	e.contentCollectionApplied, e.contentCollectionKnown = enabled, err == nil
+	e.contentCollectionApplied, e.contentCollectionKnown = cc, err == nil
 	e.mu.Unlock()
-	return enabled, err
+	return cc, err
 }

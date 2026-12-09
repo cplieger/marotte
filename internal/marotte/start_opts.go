@@ -39,11 +39,11 @@ type EngineOpts struct {
 	// reason. Start reads it before initialize and again after, and sends
 	// MethodTerminalSettingsChanged when the two differ. Nil keeps Features.TerminalCommandTimeoutMs.
 	TerminalTimeout func(context.Context) int
-	// ContentCollection RESOLVES whether model requests may be used for service improvement, at
-	// initialize and on every live sync. readable false means the settings could not be read:
-	// initialize sends the answer anyway, a live sync keeps the value KAS holds. Nil sends
-	// disabled at initialize and nothing live.
-	ContentCollection func(context.Context) (enabled, readable bool)
+	// ContentCollection RESOLVES the content-collection value, at initialize and on every live
+	// sync. readable false means the settings could not be read: initialize sends the answer
+	// anyway, a live sync keeps the value KAS holds. Nil sends both members false at initialize
+	// and nothing live.
+	ContentCollection func(context.Context) (c ContentCollection, readable bool)
 	// StateDir is marotte's own state directory, where the launcher keeps Node's compile cache; empty turns it off.
 	StateDir string
 	// ExtraArgs are the operator's kiro-cli flags (MAROTTE_KIRO_ACP_ARGS, bridge.ParseACPArgs),
