@@ -833,7 +833,7 @@ class ToolsManager {
       return true;
     }
     const d = await send(false);
-    const derived = d?.code === "has_dependents" ? d.dependents : undefined;
+    const derived = d?.code === "tool_has_dependents" ? d.dependents : undefined;
     if (derived === undefined) {
       return true;
     }
@@ -903,7 +903,7 @@ class ToolsManager {
           name: t.name,
           ...(force ? { force: true } : {}),
         });
-        if (d?.code === "essential") {
+        if (d?.code === "tool_essential") {
           // Reaching this means the row predates the essential flag; the refetch replaces it, so the refusal
           // is reported off the row.
           toastError(

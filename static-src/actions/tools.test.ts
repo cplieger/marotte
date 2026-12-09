@@ -208,14 +208,14 @@ describe("tools.delete", () => {
     expect(d).toEqual(JSON.parse(jobBody));
   });
 
-  it("returns the 409 has_dependents envelope instead of failing", async () => {
+  it("returns the 409 tool_has_dependents envelope instead of failing", async () => {
     mockFetch.mockResolvedValue(
-      new Response(JSON.stringify({ code: "has_dependents", dependents: ["jdtls"] }), {
+      new Response(JSON.stringify({ code: "tool_has_dependents", dependents: ["jdtls"] }), {
         status: 409,
       }),
     );
     const d = await deleteTool.dispatch({ name: "java" });
-    expect(d?.code).toBe("has_dependents");
+    expect(d?.code).toBe("tool_has_dependents");
     expect(d?.dependents).toEqual(["jdtls"]);
   });
 
@@ -230,7 +230,9 @@ describe("tools.ensure", () => {
   it("falls back to per-tool install when create says the tool exists", async () => {
     mockFetch
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: 'tool "gh" already exists' }), { status: 400 }),
+        new Response(JSON.stringify({ code: "tool_exists", message: "tool already exists: gh" }), {
+          status: 409,
+        }),
       )
       .mockResolvedValueOnce(new Response(jobBody, { status: 202 }));
     const d = await ensureTool.dispatch({ name: "gh" });
@@ -238,6 +240,40 @@ describe("tools.ensure", () => {
     expect(mockFetch.mock.calls[0]![0]).toBe("/api/tools");
     expect(mockFetch.mock.calls[1]![0]).toBe("/api/tools/gh/install");
     expect(d?.job?.id).toBe("tj-1");
+  });
+
+  it("enables a disabled template when its install answers tool_disabled", async () => {
+    mockFetch
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "tool_exists", message: "tool already exists: gh" }), {
+          status: 409,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "tool_disabled", message: "tool is disabled" }), {
+          status: 409,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(jobBody, { status: 202 }));
+    const d = await ensureTool.dispatch({ name: "gh" });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(mockFetch.mock.calls[2]![0]).toBe("/api/tools/gh");
+    expect(mockFetch.mock.calls[2]![1].method).toBe("PATCH");
+    expect(d?.job?.id).toBe("tj-1");
+  });
+
+  it("fails with the envelope's message on any other refusal", async () => {
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ code: "tool_queue_full", message: "job queue is full" }), {
+        status: 503,
+      }),
+    );
+    const outcome = await ensureTool.dispatch({ name: "gh" }).outcome;
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(outcome).toMatchObject({
+      status: "error",
+      error: { message: "job queue is full", code: "tool_queue_full", status: 503 },
+    });
   });
 
   it("returns the job directly when create succeeds", async () => {

@@ -311,7 +311,7 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "java" })]));
     mocks.confirm.mockResolvedValue(true);
     mocks.deleteDispatch
-      .mockResolvedValueOnce({ code: "has_dependents", dependents: ["jdtls"] })
+      .mockResolvedValueOnce({ code: "tool_has_dependents", dependents: ["jdtls"] })
       .mockResolvedValueOnce({ job: { id: "tj-2" } });
 
     rowFor("java")?.querySelector<HTMLButtonElement>('button[aria-label="Remove java"]')?.click();
@@ -338,7 +338,7 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "java" })]));
     mocks.confirm.mockResolvedValue(true);
     mocks.deleteDispatch
-      .mockResolvedValueOnce({ code: "has_dependents", dependents: ["jdtls"] })
+      .mockResolvedValueOnce({ code: "tool_has_dependents", dependents: ["jdtls"] })
       .mockResolvedValueOnce({ job: { id: "tj-10" } });
     rowFor("java")?.querySelector<HTMLButtonElement>('button[aria-label="Remove java"]')?.click();
     await flush();
@@ -365,8 +365,8 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "gh" })]));
     mocks.confirm.mockResolvedValue(true);
     mocks.deleteDispatch.mockResolvedValue({
-      code: "essential",
-      error: "tool is essential to this application: gh",
+      code: "tool_essential",
+      message: "tool is essential to this application: gh",
     });
     const loadsBefore = mocks.loadDispatch.mock.calls.length;
 
@@ -396,7 +396,7 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "java" })]));
     mocks.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     mocks.deleteDispatch.mockResolvedValue({
-      code: "has_dependents",
+      code: "tool_has_dependents",
       dependents: ["jdtls"],
     });
     rowFor("java")?.querySelector<HTMLButtonElement>('button[aria-label="Remove java"]')?.click();
@@ -464,7 +464,7 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "java" })]));
     mocks.confirm.mockResolvedValue(true);
     mocks.patchDispatch
-      .mockResolvedValueOnce({ code: "has_dependents", dependents: ["jdtls"] })
+      .mockResolvedValueOnce({ code: "tool_has_dependents", dependents: ["jdtls"] })
       .mockResolvedValueOnce({ job: { id: "tj-6" } });
 
     rowFor("java")?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
