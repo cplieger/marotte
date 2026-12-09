@@ -394,6 +394,37 @@ describe("the menu follows the active chat", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(listed()).not.toContain("/review");
   });
+
+  it("shows no other chat's list while the switched-to chat's read is pending", async () => {
+    await vi.waitFor(() => {
+      expect(listed()).toContain("/review");
+    });
+    mockApiGetTyped.mockImplementation(() => new Promise(() => undefined));
+    setActive("c-spec");
+    expect(listed()).not.toContain("/review");
+    expect(invokesCatalogCommand("c-spec", "/unknown")).toBe(true);
+  });
+
+  it("keeps the newest read when two reads for one chat answer out of order", async () => {
+    await vi.waitFor(() => {
+      expect(slashReads()).toHaveLength(1);
+    });
+    const answers: ((v: unknown) => void)[] = [];
+    mockApiGetTyped.mockImplementation(
+      () =>
+        new Promise((r) => {
+          answers.push(r);
+        }),
+    );
+    dispatch({ type: "slash_commands_changed", chat_id: "c-agent", payload: undefined });
+    dispatch({ type: "slash_commands_changed", chat_id: "c-agent", payload: undefined });
+    expect(answers).toHaveLength(2);
+    answers[1]!({ commands: lists["c-spec"], ready: true });
+    await new Promise((r) => setTimeout(r, 0));
+    answers[0]!({ commands: lists["c-agent"], ready: true });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(listed()).not.toContain("/review");
+  });
 });
 
 describe("the # context menu", () => {

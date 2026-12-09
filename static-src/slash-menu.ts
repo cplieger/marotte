@@ -36,9 +36,12 @@ export const BUSY_REASON =
   "A steer cannot run this. Press Queue instead, beside Steer, to queue it, or send it when the turn ends";
 
 const catalog = signal<readonly SlashCommand[]>([]);
-/** The chat the menu follows, the active one, and the chat whose list `catalog` holds ("" for the workspace's). */
+/** The active chat, whose list the menu reads ("" while none is active). */
 let menuChat = "";
+/** The chat whose list `catalog` holds, null until a read for the active chat is applied. */
 let catalogFor: string | null = null;
+/** Numbers each catalog read, so only the newest one is applied. */
+let catalogGen = 0;
 
 /** The upload picker, injected by the composition root: files-picker reaches chat.ts, which
  *  reaches this module through submit.ts, so importing it here is a cycle. */
@@ -48,12 +51,13 @@ let openFilePicker: () => void = () => undefined;
 // while it is, because an unknown name might be a saved prompt a steer would leak.
 let catalogReady = false;
 
-/** Refetch the followed chat's catalog. A failed read keeps the last good one; a read the chat moved past is dropped. */
+/** Refetch the active chat's catalog. A failed read keeps the last good one; a read a newer one overtook is dropped. */
 function loadSlashCatalog(): void {
   const chat = menuChat;
+  const gen = ++catalogGen;
   const query = chat === "" ? "" : `?${new URLSearchParams({ chat_id: chat }).toString()}`;
   void apiGetTyped(`/api/slash-commands${query}`, decodeSlashCommandsResponse).then((d) => {
-    if (d !== null && chat === menuChat) {
+    if (d !== null && gen === catalogGen) {
       catalog.value = d.commands;
       catalogFor = chat;
       catalogReady = d.ready;
@@ -61,7 +65,7 @@ function loadSlashCatalog(): void {
   });
 }
 
-/** slash_commands_changed: the followed chat's list, or the workspace list every list-less chat reads, moved. */
+/** slash_commands_changed: the active chat's list, or the workspace list every list-less chat reads, moved. */
 function onSlashCommandsChanged(chatID: string): void {
   if (chatID === "" || chatID === menuChat) {
     loadSlashCatalog();
@@ -117,9 +121,9 @@ export function entryEnabled(entry: MenuEntry, steers: boolean): boolean {
   return entry.kind === "marotte" || !steers;
 }
 
-/** Whether `text`, sent to `chatID`, invokes a catalog command, which a steer cannot carry. Before
- *  that chat's catalog has loaded, any command-shaped name that is not a marotte verb counts, so a
- *  saved prompt is never steered as prose. */
+/** Whether `text`, sent to `chatID`, invokes a catalog command, which a steer cannot carry. Until
+ *  a ready read for that chat is applied (the workspace list while its session has sent none), any
+ *  command-shaped name that is not a marotte verb counts, so a saved prompt is never steered as prose. */
 export function invokesCatalogCommand(chatID: string, text: string): boolean {
   const m = /^\s*\/(\S+)/.exec(text);
   if (m === null) {
@@ -514,8 +518,16 @@ export function initSlashMenu(openPicker: () => void): void {
   onBus(BUS_RECONCILE, loadSlashCatalog);
   stopChatFollow?.();
   stopChatFollow = effect(() => {
-    menuChat = watchActiveId();
-    untracked(loadSlashCatalog);
+    const chat = watchActiveId();
+    untracked(() => {
+      if (chat !== menuChat) {
+        menuChat = chat;
+        catalog.value = [];
+        catalogFor = null;
+        catalogReady = false;
+      }
+      loadSlashCatalog();
+    });
   });
 }
 
