@@ -43,8 +43,8 @@ func (c *slashCatalog) nextUpdate() <-chan struct{} {
 	return c.updated
 }
 
-// Set replaces the workspace list with an observer pass's and marks it seeded, reporting whether the list changed.
-func (c *slashCatalog) Set(cmds []marotte.SlashCommand) bool {
+// setWorkspace replaces the workspace list with an observer pass's and marks it seeded, reporting whether the list changed.
+func (c *slashCatalog) setWorkspace(cmds []marotte.SlashCommand) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	close(c.updated)
@@ -200,7 +200,7 @@ func (rt *Runtime) handleSteeringIssues(w http.ResponseWriter, _ *http.Request) 
 // applySlashCommands takes an observer pass's available_commands_update as the workspace list.
 func (rt *Runtime) applySlashCommands(update json.RawMessage) {
 	cmds, ok := translate.ReadSlashCatalog(update)
-	if !ok || !rt.slash.Set(cmds) {
+	if !ok || !rt.slash.setWorkspace(cmds) {
 		return
 	}
 	rt.Broadcast(rt.lifecycle.shutdownCtx, marotte.NewEvent(marotte.EventSlashCommandsChanged, "", marotte.SlashCommandsChangedPayload{}))

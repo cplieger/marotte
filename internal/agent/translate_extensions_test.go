@@ -160,14 +160,14 @@ func TestSlashCatalog_ReadyOnlyAfterAKASCatalog(t *testing.T) {
 	if cmds, ready := c.snapshot(""); ready || len(cmds) != 0 {
 		t.Fatalf("Snapshot() before any frame = (%+v, %v), want ([], false)", cmds, ready)
 	}
-	if !c.Set([]marotte.SlashCommand{}) {
-		t.Error("Set(empty) on an unready catalog = false, want true so clients refetch")
+	if !c.setWorkspace([]marotte.SlashCommand{}) {
+		t.Error("setWorkspace(empty) on an unready catalog = false, want true so clients refetch")
 	}
 	if cmds, ready := c.snapshot(""); !ready || len(cmds) != 0 {
 		t.Errorf("Snapshot() after an empty catalog = (%+v, %v), want ([], true)", cmds, ready)
 	}
-	if c.Set([]marotte.SlashCommand{}) {
-		t.Error("Set(empty) again = true, want false: nothing changed")
+	if c.setWorkspace([]marotte.SlashCommand{}) {
+		t.Error("setWorkspace(empty) again = true, want false: nothing changed")
 	}
 }
 
@@ -177,15 +177,15 @@ func TestSlashCatalog_TheNewestObserverListWins(t *testing.T) {
 	c := newSlashCatalog()
 	first := []marotte.SlashCommand{{Name: "a", Kind: marotte.SlashKindPrompt}}
 	second := []marotte.SlashCommand{{Name: "b", Kind: marotte.SlashKindPrompt}}
-	c.Set(first)
-	if !c.Set(second) {
-		t.Fatal("Set(a new list) = false, want true so clients refetch")
+	c.setWorkspace(first)
+	if !c.setWorkspace(second) {
+		t.Fatal("setWorkspace(a new list) = false, want true so clients refetch")
 	}
 	if got, _ := c.snapshot(""); len(got) != 1 || got[0].Name != "b" {
 		t.Errorf("Snapshot() = %+v, want the newest list", got)
 	}
-	if c.Set(second) {
-		t.Error("Set(the same list) = true, want false: nothing changed")
+	if c.setWorkspace(second) {
+		t.Error("setWorkspace(the same list) = true, want false: nothing changed")
 	}
 }
 
@@ -205,7 +205,7 @@ func TestHandleSlashCommands_ReportsReadiness(t *testing.T) {
 	if resp := get(); resp.Ready || len(resp.Commands) != 0 {
 		t.Errorf("before any frame: %+v, want {commands:[] ready:false}", resp)
 	}
-	h.slash.Set([]marotte.SlashCommand{{Name: "review", Kind: marotte.SlashKindPrompt}})
+	h.slash.setWorkspace([]marotte.SlashCommand{{Name: "review", Kind: marotte.SlashKindPrompt}})
 	if resp := get(); !resp.Ready || len(resp.Commands) != 1 {
 		t.Errorf("after a catalog: %+v, want ready with one command", resp)
 	}
