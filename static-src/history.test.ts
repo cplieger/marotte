@@ -2470,7 +2470,9 @@ describe("history: the per-row delete", () => {
     expect(dispatch.mock.calls).toHaveLength(before);
     expect(closeTab).not.toHaveBeenCalled();
   });
-  const busy = { chats: [{ ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [], children: [] }] };
+  const busy = {
+    chats: [{ ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [], children: [] }],
+  };
   const stale = (impact: unknown): DeleteOutcome => ({
     status: "error",
     error: {
@@ -2511,7 +2513,9 @@ describe("history: the per-row delete", () => {
   });
 
   it("an idle subtree keeps today's text and still sends the impact", async () => {
-    const idle = { chats: [{ ref: "d", turns: [], asks: [], runs: [], steers: [], queued: [], children: [] }] };
+    const idle = {
+      chats: [{ ref: "d", turns: [], asks: [], runs: [], steers: [], queued: [], children: [] }],
+    };
     deleteStopsWork.mockImplementation(() => ({ text: "", impact: idle }));
     await clickDelete();
     await vi.waitFor(() => {

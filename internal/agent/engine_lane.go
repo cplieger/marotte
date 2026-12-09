@@ -57,7 +57,7 @@ func (rt *Runtime) seedChildren() {
 func (rt *Runtime) unownedSessionFrame(msg *marotte.RPCResponse) {
 	obs.UnownedSessionFrame()
 	sid := sessionIDOfParams(msg.Params)
-	if rt.unowned.Swap(sid) == sid {
+	if rt.unowned.swap(sid) == sid {
 		return
 	}
 	slog.Warn("engine: dropped a frame for a session no chat, step or sub-agent owns",
@@ -69,8 +69,8 @@ type lastUnowned struct {
 	mu  sync.Mutex
 }
 
-// Swap records sid and returns the session recorded before it.
-func (l *lastUnowned) Swap(sid marotte.SessionID) marotte.SessionID {
+// swap records sid and returns the session recorded before it.
+func (l *lastUnowned) swap(sid marotte.SessionID) marotte.SessionID {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	prev := l.sid

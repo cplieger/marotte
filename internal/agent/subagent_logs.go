@@ -132,7 +132,8 @@ func (l *subagentLogs) promptLocked(ctx context.Context, k subagentKey, p *marot
 }
 
 // SubagentAccepted takes the child's redirect as kiro-cli accepted it, under the user message id it assigned: its
-// words are the prompt of the child's next turn.
+// words are the prompt of the child's next turn. accepted closes only once they are filed, because it releases the
+// POST's 202 and a read after that must find them.
 func (l *subagentLogs) SubagentAccepted(ctx context.Context, chatID marotte.ChatID, session, messageID string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -142,8 +143,8 @@ func (l *subagentLogs) SubagentAccepted(ctx context.Context, chatID marotte.Chat
 		return
 	}
 	delete(l.redirects, k)
-	close(r.accepted)
 	l.promptLocked(ctx, k, &marotte.EntryPrompt{ID: cmp.Or(messageID, ids.New(16, ids.StdLower)), Text: r.text})
+	close(r.accepted)
 }
 
 // beginRedirect records a redirect about to be written to the child; false while another is still being taken.

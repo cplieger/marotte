@@ -183,7 +183,9 @@ function stopsClauses(ref: string, work: WorkByKind): string[] {
     parts.push(`drops ${count(work.queued, "queued message", "queued messages")}`);
   }
   if (work.children > 0) {
-    parts.push(work.children === 1 ? "stops the sub-agent" : `stops ${String(work.children)} sub-agents`);
+    parts.push(
+      work.children === 1 ? "stops the sub-agent" : `stops ${String(work.children)} sub-agents`,
+    );
   }
   return parts;
 }

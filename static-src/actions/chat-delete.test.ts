@@ -52,7 +52,9 @@ function makeSession(id: string): Session {
   };
 }
 
-const named = { chats: [{ ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [], children: [] }] };
+const named = {
+  chats: [{ ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [], children: [] }],
+};
 
 beforeEach(() => {
   resetActionFramework();

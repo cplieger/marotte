@@ -277,7 +277,15 @@ function openTurn(chat: string, turn: string, promptID = `${turn}-msg`): void {
   });
 }
 
-const idle = (ref: string) => ({ ref, turns: [], asks: [], runs: [], steers: [], queued: [], children: [] });
+const idle = (ref: string) => ({
+  ref,
+  turns: [],
+  asks: [],
+  runs: [],
+  steers: [],
+  queued: [],
+  children: [],
+});
 
 describe("the impact the close sends", () => {
   it("names every chat the close takes, with the ids of its open turns, its own in-flight sends, its asks, its runs, its unread steers and its queued follow-ups", () => {
@@ -374,7 +382,9 @@ describe("the impact the close sends", () => {
     const asked = confirmBusyClose("Alpha", "a", [A], { sent, server });
     expect(asked.impact).toEqual({ chats: [{ ...idle("a"), children: ["sess_child"] }] });
     await asked.verdict;
-    expect(confirmText(mockConfirm.mock.calls[0]?.[0])).toBe("Close Alpha? It stops the sub-agent.");
+    expect(confirmText(mockConfirm.mock.calls[0]?.[0])).toBe(
+      "Close Alpha? It stops the sub-agent.",
+    );
   });
 });
 
@@ -382,7 +392,15 @@ describe("mergeImpact", () => {
   it("unions each id list per chat and keeps every chat of either side", () => {
     const sent = {
       chats: [
-        { ref: "a", turns: ["t1"], asks: ["1"], runs: ["r1"], steers: ["s1"], queued: ["q1"], children: [] },
+        {
+          ref: "a",
+          turns: ["t1"],
+          asks: ["1"],
+          runs: ["r1"],
+          steers: ["s1"],
+          queued: ["q1"],
+          children: [],
+        },
       ],
     };
     const server = {
