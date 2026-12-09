@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // apiStack wraps mux in the production middleware stack, so a test answers what a browser gets.

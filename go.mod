@@ -4,12 +4,10 @@ go 1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/cplieger/go/errcode v1.0.0-dev.3 // indirect
 	github.com/cplieger/go/httpcache v1.1.0 // indirect
 	github.com/cplieger/go/httpclient v1.2.0 // indirect
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.2 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 // indirect
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.8 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.1 // indirect
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.3 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
@@ -23,9 +21,10 @@ require (
 	github.com/coder/websocket v1.8.16
 	github.com/cplieger/forgeapi/v3 v3.0.0-dev.14
 	github.com/cplieger/go/envx/v3 v3.0.0-dev.2
+	github.com/cplieger/go/errcode v1.0.0-dev.3
 	github.com/cplieger/go/filesafe v1.3.0-dev.2
 	github.com/cplieger/go/health/v2 v2.1.0-dev.3
-	github.com/cplieger/go/httpserver v1.5.0
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.9
 	github.com/cplieger/go/keyenc v1.4.0-dev.1
 	github.com/cplieger/go/keylock v1.2.0-dev.1
 	github.com/cplieger/go/masked v1.0.0

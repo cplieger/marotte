@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/buffer"

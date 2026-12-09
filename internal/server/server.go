@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/kirorelease"
@@ -521,7 +521,7 @@ func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []htt
 		),
 		// OUTSIDE every gate, so each gate's refusal carries it too.
 		apiNoStore,
-		httpserver.Recoverer(),
+		httpserver.Recoverer(httpserver.WithRecoverResponder(httpreply.Refuse)),
 		func(next http.Handler) http.Handler { return securityMiddleware(cspPolicy, s.hostPolicy, next) },
 		confineNotifyToken(s.notifyGate),
 		fetchMetadataGate,

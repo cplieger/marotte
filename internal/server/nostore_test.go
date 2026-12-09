@@ -7,7 +7,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
+
+	"github.com/cplieger/marotte/internal/httpreply"
 )
 
 // noStoreStack is the production route table and middleware stack with one allowed host and a
@@ -15,7 +17,7 @@ import (
 func noStoreStack(t *testing.T) http.Handler {
 	t.Helper()
 	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
-		httpserver.WithHostAllowlistError("", "host not allowed"))
+		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid)
 	}

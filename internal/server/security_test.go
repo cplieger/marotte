@@ -10,7 +10,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
+
+	"github.com/cplieger/marotte/internal/httpreply"
 )
 
 func helloMux() http.Handler {
@@ -188,8 +190,7 @@ func TestOriginBase(t *testing.T) {
 func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
 	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
 		httpserver.WithLoopbackExempt(true),
-		httpserver.WithHostAllowlistError("",
-			"host not allowed. Add it to ALLOWED_HOSTS to serve this hostname"))
+		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid)
 	}

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx/capture"
 )
 
@@ -242,4 +242,55 @@ func TestDecodeBodyOptional_RefusesAnOversizeBody(t *testing.T) {
 	if !strings.Contains(buf.String(), "httpreply: decode body too large") {
 		t.Errorf("DecodeBodyOptional(oversize) logged %q, want the too-large Warn line", buf.String())
 	}
+}
+
+// TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals pins the body httpserver's gates and
+// Recoverer write through Refuse and RefuseHost: marotte's {"error"} key with the code and the
+// request id, never httpserver v3's {"message"} envelope.
+func TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	withID := req.WithContext(httpserver.WithRequestID(req.Context(), "rid1"))
+	tests := []struct {
+		name     string
+		handler  http.Handler
+		wantBody string
+		wantCode int
+	}{
+		{
+			name: "recovered panic",
+			handler: httpserver.Recoverer(httpserver.WithRecoverResponder(Refuse))(
+				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })),
+			wantCode: http.StatusInternalServerError,
+			wantBody: `{"error":"internal error","code":"internal_error","request_id":"rid1"}`,
+		},
+		{
+			name: "host refusal",
+			handler: mustHostPolicy(t).Middleware()(
+				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("refused host reached the handler") })),
+			wantCode: http.StatusForbidden,
+			wantBody: `{"error":"` + MsgHostNotAllowed + `","code":"host_not_allowed","request_id":"rid1"}`,
+		},
+	}
+	captureSlog(t)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			tc.handler.ServeHTTP(rec, withID)
+			if rec.Code != tc.wantCode {
+				t.Errorf("status = %d, want %d", rec.Code, tc.wantCode)
+			}
+			if got := strings.TrimSpace(rec.Body.String()); got != tc.wantBody {
+				t.Errorf("body = %s, want %s", got, tc.wantBody)
+			}
+		})
+	}
+}
+
+func mustHostPolicy(t *testing.T) *httpserver.HostPolicy {
+	t.Helper()
+	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"}, httpserver.WithHostResponder(RefuseHost))
+	if len(invalid) > 0 {
+		t.Fatalf("invalid entries at %v", invalid)
+	}
+	return policy
 }

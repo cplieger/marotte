@@ -4,9 +4,8 @@
 //
 // httpserver owns the headers, the status and the encode; this package owns
 // marotte's error taxonomy. Every helper writes the bare {"error": "msg"}
-// envelope marotte's clients decode, leaving httpserver.ErrorResponse's Code and
-// RequestID empty, so a handler must use these helpers rather than hand-roll
-// the envelope.
+// envelope marotte's clients decode, so a handler must use these helpers
+// rather than hand-roll the envelope.
 package httpreply
 
 import (
@@ -16,11 +15,37 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // jsonKeyError is the standard JSON error response key.
 const jsonKeyError = "error"
+
+type errorBody struct {
+	Error string `json:"error"`
+}
+
+type codedBody struct {
+	Error     string       `json:"error"`
+	Code      errcode.Code `json:"code,omitempty"`
+	RequestID string       `json:"request_id,omitempty"`
+}
+
+// Refuse is the httpserver.ErrorResponder every httpserver middleware and gate marotte mounts is
+// given, so their refusals carry marotte's envelope: {"error": msg, "code": code, "request_id": id},
+// the request id read from r's context and both omitted when empty.
+func Refuse(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
+	httpserver.WriteJSONStatus(w, status, codedBody{Error: msg, Code: code, RequestID: httpserver.RequestIDFromContext(r.Context())})
+}
+
+// MsgHostNotAllowed is the ALLOWED_HOSTS refusal's text.
+const MsgHostNotAllowed = "host not allowed. Add it to ALLOWED_HOSTS to serve this hostname"
+
+// RefuseHost is the HostPolicy responder: Refuse with MsgHostNotAllowed in place of httpserver's text.
+func RefuseHost(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, _ string) {
+	Refuse(w, r, status, code, MsgHostNotAllowed)
+}
 
 // ErrorJSON returns the canonical error response map for JSON encoding.
 // Use with httpserver.WriteJSONStatus to write error responses consistently.
@@ -60,22 +85,22 @@ func WriteRawJSON(w http.ResponseWriter, data []byte) {
 
 // BadRequest writes a 400 with {"error": msg}.
 func BadRequest(w http.ResponseWriter, msg string) {
-	httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpserver.ErrorResponse{Error: msg})
+	httpserver.WriteJSONStatus(w, http.StatusBadRequest, errorBody{Error: msg})
 }
 
 // Forbidden writes a 403 with {"error": msg}.
 func Forbidden(w http.ResponseWriter, msg string) {
-	httpserver.WriteJSONStatus(w, http.StatusForbidden, httpserver.ErrorResponse{Error: msg})
+	httpserver.WriteJSONStatus(w, http.StatusForbidden, errorBody{Error: msg})
 }
 
 // NotFound writes a 404 with {"error": msg}.
 func NotFound(w http.ResponseWriter, msg string) {
-	httpserver.WriteJSONStatus(w, http.StatusNotFound, httpserver.ErrorResponse{Error: msg})
+	httpserver.WriteJSONStatus(w, http.StatusNotFound, errorBody{Error: msg})
 }
 
 // Conflict writes a 409 with {"error": msg}.
 func Conflict(w http.ResponseWriter, msg string) {
-	httpserver.WriteJSONStatus(w, http.StatusConflict, httpserver.ErrorResponse{Error: msg})
+	httpserver.WriteJSONStatus(w, http.StatusConflict, errorBody{Error: msg})
 }
 
 // headerAllow is the response-header name RFC 9110 §10.2.1 reserves for the
@@ -106,7 +131,7 @@ func setAllow(w http.ResponseWriter, method string, more ...string) {
 // and HEAD also lands here.
 func MethodNotAllowed(w http.ResponseWriter, method string, more ...string) {
 	setAllow(w, method, more...)
-	httpserver.WriteJSONStatus(w, http.StatusMethodNotAllowed, httpserver.ErrorResponse{Error: "method not allowed"})
+	httpserver.WriteJSONStatus(w, http.StatusMethodNotAllowed, errorBody{Error: "method not allowed"})
 }
 
 // InternalError writes a 500 with {"error": "internal error"} and logs
@@ -116,7 +141,7 @@ func InternalError(w http.ResponseWriter, err error) {
 	if err != nil {
 		slog.Error("httpreply: internal error", "error", err)
 	}
-	httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpserver.ErrorResponse{Error: msgInternalError})
+	httpserver.WriteJSONStatus(w, http.StatusInternalServerError, errorBody{Error: msgInternalError})
 }
 
 // ServerError writes a 500 with a caller-specified client-visible message
@@ -127,7 +152,7 @@ func ServerError(w http.ResponseWriter, clientMsg string, err error) {
 	if err != nil {
 		slog.Error("httpreply: server error", "client_msg", clientMsg, "error", err)
 	}
-	httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpserver.ErrorResponse{Error: clientMsg})
+	httpserver.WriteJSONStatus(w, http.StatusInternalServerError, errorBody{Error: clientMsg})
 }
 
 // Unavailable writes a retryable 503 with Retry-After and logs err at slog.Warn. Use for a read that failed, so the
@@ -137,7 +162,7 @@ func Unavailable(w http.ResponseWriter, clientMsg string, err error) {
 		slog.Warn("httpreply: unavailable", "client_msg", clientMsg, "error", err)
 	}
 	w.Header().Set("Retry-After", retryAfterSeconds)
-	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpserver.ErrorResponse{Error: clientMsg})
+	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, errorBody{Error: clientMsg})
 }
 
 // retryAfterSeconds is short: a read fault is usually a transient storage error.
