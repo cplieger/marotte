@@ -28,8 +28,8 @@ export function noteServerEpoch(epoch: string): void {
   }
 }
 
-/** Install (or with `null` remove) what a change of process calls. */
-export function setEpochChangeSink(fn: (() => void) | null): void {
+/** Install what a change of process calls. */
+export function setEpochChangeSink(fn: () => void): void {
   sink = fn;
 }
 

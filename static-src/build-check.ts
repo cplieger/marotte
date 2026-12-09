@@ -20,7 +20,6 @@ const RESTARTED = "marotte restarted. Reload to keep working.";
 const RESTARTED_SAVE_FIRST = "marotte restarted. Save your changes, then reload.";
 
 const buildSkewed = signal(false);
-const restarted = signal(false);
 let unwatch: (() => void) | null = null;
 let removals: MutationObserver | null = null;
 
@@ -51,10 +50,7 @@ function noteServerBuild(build: string): void {
   }
 }
 
-setEpochChangeSink(() => {
-  restarted.value = true;
-  enterSkew();
-});
+setEpochChangeSink(enterSkew);
 
 function bannerText(held: boolean): string {
   if (buildSkewed.value) {
@@ -115,7 +111,6 @@ export function _resetForTest(): void {
   document.removeEventListener("visibilitychange", onVisibility);
   clearBannerCodes(GLOBAL_BANNER, [BANNER_CODE]);
   buildSkewed.value = false;
-  restarted.value = false;
   forgetServerEpoch();
   resetReadGate();
 }

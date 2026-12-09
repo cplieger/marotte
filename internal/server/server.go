@@ -488,7 +488,6 @@ var unknownEndpoint = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Reque
 })
 
 // epochHeader names the server process on every /api answer: the hub's epoch, fixed for the process.
-// A page that sees a second one reloads (static-src/server-epoch.ts).
 const epochHeader = "Marotte-Epoch"
 
 // apiHeaders marks every /api answer uncacheable and names its process in epochHeader; a handler that
