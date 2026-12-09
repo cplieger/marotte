@@ -54,7 +54,7 @@ func (s *Store) handleIdentityProvider(w http.ResponseWriter, r *http.Request) {
 			s.writeErr(w, err)
 			return
 		}
-		httpserver.WriteJSON(w, saved)
+		httpserver.WriteJSON(w, servedIdentityProvider(saved))
 	case http.MethodDelete:
 		if err := s.deleteIdentityProvider(r.Context()); err != nil {
 			s.writeErr(w, err)
@@ -68,7 +68,7 @@ func (s *Store) handleIdentityProvider(w http.ResponseWriter, r *http.Request) {
 
 func (s *Store) identityProviderView(ctx context.Context) IdentityProviderResponse {
 	cfg, unreadable := s.getIdentityProvider()
-	out := IdentityProviderResponse{Config: cfg, Unreadable: unreadable}
+	out := IdentityProviderResponse{Config: servedIdentityProvider(cfg), Unreadable: unreadable}
 	s.mu.RLock()
 	status := s.identityProviderStatus
 	s.mu.RUnlock()

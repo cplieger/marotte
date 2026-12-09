@@ -65,8 +65,14 @@ func (s *idpState) clear() {
 	s.signIn, s.status, s.known, s.signInError, s.warmedFor = orgSignIn{}, nil, false, "", ""
 }
 
-// recordIdentityProviderLocked takes a frame's provider block as the engine's.
+// recordIdentityProviderLocked takes a frame's provider block as the engine's, its issuer in the served form
+// (mcp.MaskedURL), since KAS echoes the configured one.
 func (reg *mcpRegistry) recordIdentityProviderLocked(status *marotte.MCPIdentityProviderStatus) {
+	if status != nil {
+		cp := *status
+		cp.Issuer = mcp.MaskedURL(cp.Issuer)
+		status = &cp
+	}
 	reg.idp.status, reg.idp.known = status, true
 	if reg.idp.recorded != nil {
 		close(reg.idp.recorded)
@@ -175,7 +181,7 @@ func idpConfigKey(cfg *mcp.IdentityProvider) string {
 // idpShowsLocked reports whether the status already describes cfg: invalid-config names no issuer.
 func (reg *mcpRegistry) idpShowsLocked(cfg *mcp.IdentityProvider) bool {
 	st := reg.idp.status
-	return reg.idp.known && st != nil && (st.State == marotte.MCPIdentityProviderInvalidConfig || st.Issuer == cfg.Issuer)
+	return reg.idp.known && st != nil && (st.State == marotte.MCPIdentityProviderInvalidConfig || st.Issuer == mcp.MaskedURL(cfg.Issuer))
 }
 
 // warmIdentityProvider holds an observer pass open until a status arrives or ctx ends.

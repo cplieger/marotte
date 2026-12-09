@@ -312,3 +312,20 @@ func TestMCPStatus_FailureTextCarriesNoStoredCredential(t *testing.T) {
 		}
 	}
 }
+
+// The form names a URL as the list served it, its secret query values masked: that names the stored server, and
+// kiro-cli gets the stored URL.
+func TestClientSecret_TheServedURLNamesTheStoredOne(t *testing.T) {
+	h, lane := clientSecretHub(t)
+	stored := "https://mcp.query.example/mcp?api_key=CANARY-client-url"
+	h.SetMCPOAuthClients(fakeOAuthClients{"query": {URL: stored, ClientID: "marotte-client"}})
+
+	rec := sendClientSecret(h, http.MethodPut, `{"server":"query","url":"https://mcp.query.example/mcp?api_key=***","clientId":"marotte-client","secret":"x"}`)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("PUT = %d, want 204; body %s", rec.Code, rec.Body.String())
+	}
+	if p := lane.paramsFor(methodKiroMCPSetClientSecret); p["url"] != stored {
+		t.Errorf("setClientSecret url = %v, want the stored url", p["url"])
+	}
+}

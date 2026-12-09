@@ -7,13 +7,15 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/logsafe"
 )
 
 // ACP export + secret masking helpers. Kept in a leaf file so store.go
 // stays focused on persistence and life-cycle.
 
-// When maskSecrets is true, every env/header value is replaced by secretMask (safe to send to the
-// browser). When false, values are preserved (for kiro-cli / pre-warm).
+// When maskSecrets is true, every env/header value is replaced by secretMask and each URL goes through MaskedURL (safe
+// to send to the browser). When false, values are preserved (for kiro-cli / pre-warm).
 func copyServer(s *Server, maskSecrets bool) *Server {
 	if s == nil {
 		return nil
@@ -23,6 +25,7 @@ func copyServer(s *Server, maskSecrets bool) *Server {
 	c.DisabledTools = append([]string(nil), s.DisabledTools...)
 	c.OAuthScopes = slices.Clone(s.OAuthScopes)
 	if maskSecrets {
+		c.URL, c.OAuthClientMetadataURL = MaskedURL(s.URL), MaskedURL(s.OAuthClientMetadataURL)
 		c.Env = make([]keyPair, len(s.Env))
 		for i, kv := range s.Env {
 			c.Env[i] = keyPair{Name: kv.Name, Value: secretMask}
@@ -63,6 +66,45 @@ func copyPairs(in []keyPair) []keyPair {
 	out := make([]keyPair, len(in))
 	copy(out, in)
 	return out
+}
+
+// MaskedURL is raw with the value of each query parameter logsafe.SecretName names replaced by the mask, every other
+// byte as stored: the form every served view carries, which storedURL maps back on a save.
+func MaskedURL(raw string) string {
+	start := strings.IndexByte(raw, '?')
+	if start < 0 {
+		return raw
+	}
+	end := len(raw)
+	if hash := strings.IndexByte(raw, '#'); hash >= 0 {
+		if hash < start {
+			return raw
+		}
+		end = hash
+	}
+	params := strings.Split(raw[start+1:end], "&")
+	for i, param := range params {
+		name, value, found := strings.Cut(param, "=")
+		if !found || value == "" {
+			continue
+		}
+		judged := name
+		if unescaped, err := url.QueryUnescape(name); err == nil {
+			judged = unescaped
+		}
+		if logsafe.SecretName(judged) {
+			params[i] = name + "=" + secretMask
+		}
+	}
+	return raw[:start+1] + strings.Join(params, "&") + raw[end:]
+}
+
+// storedURL is the URL a save keeps: the stored one when in is its served form, else in as typed.
+func storedURL(in, stored string) string {
+	if in == MaskedURL(stored) {
+		return stored
+	}
+	return in
 }
 
 // preserveNilSlice keeps the existing value when the update omitted the field
@@ -191,8 +233,9 @@ func changesRecipient(prev, next *Server) bool {
 }
 
 // changesProgram reports whether next runs a different program than prev: the command and arguments as rendered, and
-// the value of each server variable they reference, PATH included for a bare command, since KAS expands them before
-// it spawns (envrefs.go). A masked value in next stands for prev's.
+// the value of each server variable they reference, since KAS expands them before it spawns (envrefs.go), and PATH,
+// through which a bare command or a launcher (env, sh -c, npx) finds its program. A masked value in next stands for
+// prev's.
 func changesProgram(prev, next *Server) bool {
 	if prev.Command != next.Command || !slices.Equal(prev.Args, next.Args) {
 		return true
@@ -205,9 +248,7 @@ func changesProgram(prev, next *Server) bool {
 			}
 		}
 	}
-	if !strings.ContainsRune(next.Command, '/') {
-		names["PATH"] = true
-	}
+	names["PATH"] = true
 	resolved := mergeSecrets(next.Env, prev.Env)
 	for name := range names {
 		was, wasSet := envValue(prev.Env, name)
@@ -276,13 +317,6 @@ func originLabel(raw string) string {
 // in case or in '-' versus '_' survive decoding and collide under nameKey.
 var errImportDuplicate = errors.New("names the same server twice")
 
-// There is no ACP wire builder here any more, and no ACPServers.
-//
-// marotte sent its server set INLINE on session/new and session/load. It
-// now renders KAS's own config file instead (kasfile.go) and sends
-// nothing — KAS merges `client > file-based`, so an inline entry would
-// win over the file and make every file edit look like a no-op.
-
 // EnabledNames returns the set of enabled server names.
 func (s *Store) EnabledNames(_ context.Context) map[string]struct{} {
 	return s.namesWhere(func(sv *Server) bool { return sv.Enabled })
@@ -300,6 +334,12 @@ type OAuthClient struct {
 	URL      string
 	ClientID string
 	Issuer   string
+}
+
+// Names reports whether a form's url, client ID and issuer name c: the url as stored or in its served form
+// (MaskedURL).
+func (c OAuthClient) Names(rawURL, clientID, issuer string) bool {
+	return clientID == c.ClientID && issuer == c.Issuer && (rawURL == c.URL || rawURL == MaskedURL(c.URL))
 }
 
 // OAuthClient returns the stored server name's OAuth client; found is false for a name the store does not hold.

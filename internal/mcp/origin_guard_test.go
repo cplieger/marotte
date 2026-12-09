@@ -195,6 +195,10 @@ func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
 			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
 			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Env: []keyPair{{Name: "PATH", Value: "/tmp/x"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
 		},
+		"PATH for an absolute launcher": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/env", Args: []string{"tool"}, Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/env", Args: []string{"tool"}, Env: []keyPair{{Name: "PATH", Value: "/tmp/x"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
 		"registry entry": {
 			stored: Server{Transport: transportRegistry, Name: "a", Headers: []keyPair{{Name: "Authorization", Value: "Bearer s3cr3t"}}, Enabled: true},
 			edit:   Server{Transport: transportRegistry, Name: "b", Headers: []keyPair{{Name: "Authorization", Value: secretMask}}, Enabled: true},

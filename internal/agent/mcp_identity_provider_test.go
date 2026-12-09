@@ -476,3 +476,31 @@ func TestMCPRegistry_RowCarriesTheEnterpriseReason(t *testing.T) {
 		t.Errorf("mcp_status frames = %d, want one for a changed reason", n)
 	}
 }
+
+// KAS echoes the configured issuer in its status: its secret-named query values reach neither the served status nor
+// its frames, while the registry still matches the status to the stored provider.
+func TestMCPRegistry_IdentityProviderServesAMaskedIssuer(t *testing.T) {
+	h, _, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	before := h.bus.fanout.Position().Head
+	issuer := "https://login.acme.example/?tenant_secret=CANARY-issuer"
+	st := signedIn("ada@acme.example")
+	st.Issuer = issuer
+
+	h.mcpRegistry.RecordSessionStatus(t.Context(), "sess_a", translate.MCPSessionStatus{IdentityProvider: st})
+
+	if got := servedIDP(h); got.Status == nil || got.Status.Issuer != "https://login.acme.example/?tenant_secret=***" {
+		t.Errorf("served = %+v, want the issuer with its secret value masked", got.Status)
+	}
+	for _, f := range idpFramesSince(t, h, before) {
+		if f.Status != nil && strings.Contains(f.Status.Issuer, "CANARY") {
+			t.Errorf("frame issuer = %q, want it masked", f.Status.Issuer)
+		}
+	}
+	h.mcpRegistry.mu.RLock()
+	shows := h.mcpRegistry.idpShowsLocked(&mcp.IdentityProvider{Issuer: issuer, ClientID: "kiro-client"})
+	h.mcpRegistry.mu.RUnlock()
+	if !shows {
+		t.Error("idpShowsLocked = false, want the status matched to the stored issuer")
+	}
+}

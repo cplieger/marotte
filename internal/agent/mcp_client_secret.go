@@ -137,7 +137,7 @@ func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Reques
 	case client.URL == "" || client.ClientID == "":
 		httpreply.BadRequest(w, "Only a remote server with an OAuth client ID takes a client secret.")
 		return
-	case client != mcp.OAuthClient{URL: body.URL, ClientID: body.ClientID, Issuer: body.Issuer}:
+	case !client.Names(body.URL, body.ClientID, body.Issuer):
 		httpreply.Conflict(w, "This server's address, OAuth client ID or authorization server changed. Reopen it, then try again.")
 		return
 	}
