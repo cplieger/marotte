@@ -22,9 +22,8 @@ import (
 // memoryPageLimit is KAS's largest _kiro/memory/list page (limit 1 to 1000).
 const memoryPageLimit = 1000
 
-// memoryStoreCap is KAS's cap on a person's adds (it refuses _kiro/memory/create and plans an import's quota
-// against it) and the size from which the model's adds evict. kiro-cli 3.10.0's model memory tool adds past it,
-// evicting a retention victim or storing anyway, up to its own limit of 1,200, so the label can read above the cap.
+// memoryStoreCap is KAS's cap on a person's adds: it refuses _kiro/memory/create and plans an import's quota
+// against it. kiro-cli 3.10.0's model memory tool stores past it, up to 1,200.
 const memoryStoreCap = 1000
 
 // memoryMaxPages stops a cursor that never ends; a store past one page, up to the model's 1,200 rows, is two.
@@ -100,8 +99,8 @@ func (st *Settings) memoryCall(ctx context.Context, method string, params map[st
 	return st.engine.memoryRaw(cctx, method, params)
 }
 
-// A store past one page takes a second. A record a later page repeats is listed once, at its first place, so the
-// Memories section never reconciles one id twice.
+// A record a later page repeats is listed once, at its first place, so the Memories section never reconciles one id
+// twice.
 func (st *Settings) memoryList(ctx context.Context) ([]memoryRow, error) {
 	out := []memoryRow{}
 	seen := map[string]struct{}{}
