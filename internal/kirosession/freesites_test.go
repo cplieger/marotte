@@ -106,14 +106,14 @@ var reviewedCalls = set(
 
 // reviewedAgentCalls is the same for internal/agent's own functions outside its three guarded files.
 var reviewedAgentCalls = set(
-	"(*Runs).admitRunWork", "(*Runs).armDeadline", "(*Runs).attachableChat", "(*Runs).bounded", "(*Runs).cellFor",
-	"(*Runs).chatForSession", "(*Runs).checkRunDefaults", "(*Runs).claimTermination",
+	"(*Runs).admitRunWork", "(*Runs).armDeadline", "(*Runs).attachableChat", "(*Runs).attachedSlot", "(*Runs).bounded",
+	"(*Runs).cellFor", "(*Runs).chatForSession", "(*Runs).checkRunDefaults", "(*Runs).claimTermination",
 	"(*Runs).clearBlockingOrphan", "(*Runs).clearCancelRetries", "(*Runs).clearEnd", "(*Runs).clearHeals",
 	"(*Runs).clearPending", "(*Runs).clearStopping", "(*Runs).controlSerialized", "(*Runs).deleteRunLog",
 	"(*Runs).ensureResident", "(*Runs).findHoldsAsync", "(*Runs).finishTermination", "(*Runs).forgetBounds", "(*Runs).freeRunLog",
 	"(*Runs).grantAttached", "(*Runs).grantEventRetryLease", "(*Runs).grantLease", "(*Runs).grantRetryLease",
 	"(*Runs).handBackAbandoned", "(*Runs).healsSpent", "(*Runs).kickCell", "(*Runs).kickChat", "(*Runs).lease",
-	"(*Runs).leaseStore", "(*Runs).list", "(*Runs).manualSlot", "(*Runs).markRunAlive", "(*Runs).onNotify",
+	"(*Runs).leaseStore", "(*Runs).list", "(*Runs).markRunAlive", "(*Runs).onNotify",
 	"(*Runs).openChatSeat", "(*Runs).parentlessHost", "(*Runs).rawInspect", "(*Runs).readAsks", "(*Runs).readEnding",
 	"(*Runs).rearmRetried", "(*Runs).reconcileLeasePresence", "(*Runs).recordHost", "(*Runs).recordKeepChats",
 	"(*Runs).recordedNow",

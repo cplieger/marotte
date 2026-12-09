@@ -26,7 +26,7 @@ import (
 
 // A struct because the scheduled fields only make sense together.
 type launchOrigin struct {
-	// slotAt is this run's next slot, an input to the deadline; launch fills it for an attached run (manualSlot).
+	// slotAt is this run's next slot, an input to the deadline; launch fills it for an attached run (attachedSlot).
 	slotAt time.Time
 	// row is the schedule row a scheduled run reports to, nil for any other.
 	row *launchrule.Row
@@ -194,9 +194,9 @@ func runLabelFor(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// manualSlot is the next slot an attached run of this recipe must yield to, matched on the launch source and
+// attachedSlot is the next slot an attached run of this recipe must yield to, matched on the launch source and
 // floored at now via schedule.NextRunFrom (as the REST view). Zero when nothing schedules it.
-func (rs *Runs) manualSlot(source string) time.Time {
+func (rs *Runs) attachedSlot(source string) time.Time {
 	if rs.launchRules == nil || source == "" {
 		return time.Time{}
 	}

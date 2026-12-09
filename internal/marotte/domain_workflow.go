@@ -36,7 +36,7 @@ const (
 // client that has never fetched the run.
 //
 // Unattended is "scheduled" or "triggered" for a run that began with nobody looking, and empty otherwise. Only the
-// launch path knows it, since a manual launch is parentless too.
+// launch path knows it, since a parentless retry or a legacy parentless run is parentless too.
 //
 // Initiator and InitiatorReason are KAS's attribution on the `run_start` a resume emits, verbatim; a launch carries
 // neither.

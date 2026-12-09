@@ -208,7 +208,7 @@ func (rs *Runs) launchTarget(
 	}
 	if o.origin == runlease.OriginAttached && !isAgentSource(source) {
 		// A person's or a script's run yields to its recipe's next slot.
-		o.slotAt = rs.manualSlot(recipe.Source)
+		o.slotAt = rs.attachedSlot(recipe.Source)
 	}
 	return recipe, nil
 }
