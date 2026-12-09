@@ -33,7 +33,7 @@ func TestRunList_AnEmptyTurnIsResentOnlyWhenEveryClauseHolds(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			at := &activeTurn{ID: "t-1", Chat: "c1", Seq: 7}
-			c := listCloseOf(at, closerWireEnd, &closeFacts{outcome: marotte.TurnOutcomeEmpty}, &tc.result)
+			c := listCloseOf(at, closerWireEnd, &closeFacts{outcome: marotte.TurnOutcomeEmpty}, &tc.result, func() bool { return true })
 			l := &runList{}
 			l.insert(0, &runEntry{
 				id: "m-1", kind: marotte.RunKindRow, origin: marotte.RunFromPrompt, state: marotte.RunRunning,

@@ -85,6 +85,7 @@ var wireTypes = []wiregen.Type{
 	// Registered so the pre-session catalog fetch reads a generated decoder, not a cast.
 	wiregen.TypeRef[marotte.ConfigTemplateResponse](),
 	wiregen.TypeRef[marotte.QueuedPrompt](),
+	wiregen.TypeRef[marotte.AutoContinue](),
 	wiregen.TypeRef[marotte.RunEntry](),
 	wiregen.TypeRef[marotte.RunWait](),
 	wiregen.TypeRef[marotte.RunEntryView](),
