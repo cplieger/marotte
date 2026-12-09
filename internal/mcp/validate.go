@@ -563,9 +563,9 @@ const (
 // loopbackIPv4 is the IPv4 loopback host KAS accepts beside localhost.
 const loopbackIPv4 = "127.0.0.1"
 
-// kasLoopbackHost mirrors KAS's isHttpsOrLocalhost host test, the hosts it lets plain http reach:
-// localhost, 127.0.0.1, or any spelling of the IPv6 loopback, which WHATWG canonicalises to [::1].
-// A zoned or IPv4-mapped address is refused, as in KAS.
+// kasLoopbackHost reports the hosts KAS's isHttpsOrLocalhost lets plain http reach: localhost, 127.0.0.1, or any
+// spelling of the IPv6 loopback, which WHATWG canonicalises to [::1]. A zoned or IPv4-mapped address is refused, as
+// in KAS. A non-canonical IPv4 spelling (127.1) is refused too, though KAS's WHATWG parser reads it as 127.0.0.1.
 func kasLoopbackHost(host string) bool {
 	host = strings.ToLower(host)
 	if host == "localhost" || host == loopbackIPv4 {
@@ -769,8 +769,8 @@ func validateIdentityProvider(p *IdentityProvider) error {
 	return errs.join()
 }
 
-// validateIDPURL accepts an empty value; else an absolute https URL, or http on a loopback host (KAS's
-// isHttpsOrHttpLoopbackUrl), with no userinfo.
+// validateIDPURL accepts an empty value; else an absolute https URL, or http on localhost, 127.0.0.1 or [::1]
+// (kasLoopbackHost, which refuses a non-canonical IPv4 spelling KAS accepts), with no userinfo.
 func validateIDPURL(field, label, raw string) error {
 	if raw == "" {
 		return nil
@@ -789,5 +789,5 @@ func validateIDPURL(field, label, raw string) error {
 	case u.Scheme == schemeHTTP && kasLoopbackHost(u.Hostname()):
 		return nil
 	}
-	return &fieldError{Field: field, Msg: label + " must use https, or http on localhost"}
+	return &fieldError{Field: field, Msg: label + " must use https, or http on localhost, 127.0.0.1 or [::1]"}
 }

@@ -295,8 +295,7 @@ func (s *Store) ConfiguredNames(_ context.Context) map[string]struct{} {
 }
 
 // OAuthClient is a remote server's url and pre-registered OAuth client ID, the key kiro-cli files the client's
-// secret under, and the authorization server the record pins that secret to; all empty for a local server. The
-// issuer is not part of the key, so nothing keys a cache or a stored-secret comparison on all three.
+// secret under, and the authorization server the record pins that secret to; all empty for a local server.
 type OAuthClient struct {
 	URL      string
 	ClientID string

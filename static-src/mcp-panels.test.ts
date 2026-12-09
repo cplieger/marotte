@@ -620,6 +620,24 @@ describe("the remote form's client credentials", () => {
     expect(hidden("mcp-remote-client-secret-moved")).toBe(true);
   });
 
+  for (const [label, issuerTyped] of [
+    ["is cleared", ""],
+    ["changes on a server with no stored secret", "https://login.example.com"],
+  ] as const) {
+    it(`stores the secret when the issuer ${label}`, async () => {
+      open(remote({ oauth_mode: "browser" }));
+      type("mcp-remote-oauth-issuer", issuerTyped);
+      expect(secret().disabled).toBe(false);
+      expect(hidden("mcp-remote-client-secret-moved")).toBe(true);
+      secret().value = "csecret-1";
+      await submit();
+      await vi.waitFor(() => {
+        expect(setSecretDispatch).toHaveBeenCalledTimes(1);
+      });
+      expect(setSecretDispatch.mock.calls[0]?.[0]).toMatchObject({ issuer: issuerTyped });
+    });
+  }
+
   it("stores the secret when an issuer is added to a record that had none", async () => {
     open(remote({ oauth_mode: "browser", oauth_issuer: "" }));
     type("mcp-remote-oauth-issuer", ISSUER);

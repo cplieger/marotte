@@ -652,10 +652,10 @@ function initRemotePanel(existing: Server | null): void {
     existing !== null &&
     (existing.oauth_issuer ?? "") !== "" &&
     !issuerRow.classList.contains("hidden") &&
-    url.value.trim() === (existing.url ?? "") &&
-    oauthClientID.value.trim() === (existing.oauth_client_id ?? "") &&
+    issuer.value.trim() !== "" &&
     withoutTrailingSlashes(issuer.value.trim()) !==
-      withoutTrailingSlashes(existing.oauth_issuer ?? "");
+      withoutTrailingSlashes(existing.oauth_issuer ?? "") &&
+    secretStoredFor(existing, url.value.trim(), oauthClientID.value.trim());
   const syncSignInFields = (): void => {
     const cc = signIn.select.value === "client-credentials";
     issuerRow.classList.toggle("hidden", signIn.select.value === "enterprise");
@@ -733,7 +733,6 @@ function initRemotePanel(existing: Server | null): void {
       body.oauth_mode === "client-credentials" &&
       clientSecretsAvailable.peek() &&
       !hasSecret &&
-      !issuerMoved() &&
       !secretStoredFor(existing, body.url ?? "", oauthID)
     ) {
       clearFieldMarks();
