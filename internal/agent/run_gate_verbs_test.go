@@ -106,6 +106,12 @@ func steeredStepHub(t *testing.T) (*Runtime, *fakeBridge) {
 var closedGateVerbs = []closedGateVerb{
 	{
 		name: "a launch", route: "POST /api/runs", want: gateRefuses,
+		// The chat is checked before the sign-in gate, so the launch names a chat that can take a run.
+		hub: func(t *testing.T) (*Runtime, *fakeBridge) {
+			t.Helper()
+			h, _, br := attachHub(t)
+			return h, br
+		},
 		call: func(ctx context.Context, _ *testing.T, h *Runtime) error {
 			_, _, _, err := h.runs.launch(ctx, "bundled://demo", nil, marotte.RunDefaults{}, attachChat, nil)
 			return err

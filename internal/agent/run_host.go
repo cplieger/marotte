@@ -63,15 +63,22 @@ var launchTimeout = 120 * time.Second
 
 // launch starts one attended run of the recipe for POST /api/runs and returns its workflow id, its name and KAS's
 // launch warnings, attached to chatID, whose session parents it. A launch the chat cannot take, an empty chatID
-// included, is refused with a *attachRefusalError. lifetime.answerBudget bounds every engine step before workflow/new
-// except the chat record's read after the chat's door, which stays detached (openChatSeat owns why); sent, when set,
-// runs just before workflow/new is written.
+// included, is refused with a *attachRefusalError before defaults' model is checked or the sign-in gate is read.
+// lifetime.answerBudget bounds every engine step before workflow/new except the chat record's read after the chat's
+// door, which stays detached (openChatSeat owns why); sent, when set, runs just before workflow/new is written.
 func (rs *Runs) launch(
 	ctx context.Context, source string, inputs map[string]string, defaults marotte.RunDefaults, chatID marotte.ChatID,
 	sent func(),
 ) (id, name string, warnings []string, err error) {
+	stamp, err := rs.attachableChat(ctx, chatID)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if err := rs.checkRunDefaults(ctx, defaults); err != nil {
+		return "", "", nil, err
+	}
 	return rs.launchAs(ctx, source, inputs, defaults, attachedLaunch(chatID),
-		&launchRequest{sent: sent, prepareBy: rs.lifecycle.answerBudget})
+		&launchRequest{sent: sent, prepareBy: rs.lifecycle.answerBudget, chatStamp: stamp})
 }
 
 // LaunchScheduled launches an unattended run for a schedule. slotAt is its next slot; zero leaves the idle window.
@@ -161,7 +168,7 @@ func (rs *Runs) launchAs(
 		rs.resetFailedMCP(pctx)
 	}
 
-	seat, err := rs.openSeat(ctx, pctx, &o)
+	seat, err := rs.openSeat(ctx, pctx, &o, req.stamp())
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -169,6 +176,8 @@ func (rs *Runs) launchAs(
 	parent := seat.sb.SessionID()
 	if seat.hosted() {
 		defer rs.launchHosts.claim(string(parent))()
+	} else if seat.life.endedNow() {
+		return "", "", nil, refuseAttach(marotte.RunLaunchChatClosed)
 	}
 	req.markSent()
 	var wfID string
@@ -192,16 +201,10 @@ func (rs *Runs) launchAs(
 	return wfID, recipe.Name, warnings, nil
 }
 
-// launchTarget resolves the recipe o launches, refusing an attached launch's chat before anything else. ctx is the
-// caller's, for unanswered.
+// launchTarget resolves the recipe o launches. ctx is the caller's, for unanswered.
 func (rs *Runs) launchTarget(
 	ctx, pctx context.Context, source string, inputs map[string]string, o *launchOrigin,
 ) (marotte.Recipe, error) {
-	if o.origin == runlease.OriginAttached {
-		if err := rs.attachableChat(pctx, marotte.ChatID(o.chatID)); err != nil {
-			return marotte.Recipe{}, err
-		}
-	}
 	recipe, err := rs.launchRecipe(pctx, source, inputs)
 	if err != nil {
 		return marotte.Recipe{}, unanswered(ctx, err)
@@ -222,6 +225,8 @@ type launchSeat struct {
 	host *runlease.HostSecurity
 	// release ends the launch's open hold on a chat's session (openBridge); a no-op for a host session.
 	release func()
+	// life is the attached chat's life, which counts the launch as its work (openChatSeat); nil for a host session.
+	life *chatLifecycle
 	// chat is the attached chat, "" for a host session.
 	chat marotte.ChatID
 }
@@ -229,10 +234,11 @@ type launchSeat struct {
 // hosted reports a host session the launch opened and owns, as opposed to a chat's session, which stays the chat's.
 func (s *launchSeat) hosted() bool { return s.chat == "" }
 
-// openSeat opens the session o's run is created on. ctx is the caller's, for unanswered.
-func (rs *Runs) openSeat(ctx, pctx context.Context, o *launchOrigin) (*launchSeat, error) {
+// openSeat opens the session o's run is created on, an attached chat's door at stamp. ctx is the caller's, for
+// unanswered.
+func (rs *Runs) openSeat(ctx, pctx context.Context, o *launchOrigin, stamp uint64) (*launchSeat, error) {
 	if o.origin == runlease.OriginAttached {
-		return rs.openChatSeat(ctx, pctx, marotte.ChatID(o.chatID))
+		return rs.openChatSeat(ctx, pctx, marotte.ChatID(o.chatID), stamp)
 	}
 	return rs.openHostSeat(ctx, pctx)
 }
@@ -335,7 +341,7 @@ func (rs *Runs) startLaunched(
 	}
 	parent := seat.sb.SessionID()
 	rs.recordParentSession(ctx, wfID, string(parent))
-	rs.recordHost(ctx, wfID, string(parent), seat.host)
+	rs.recordHost(ctx, wfID, string(parent), seat.host, o.origin)
 	// Visible to Route before invoke is written, so the run's first frame reaches its parent session's lane.
 	rs.router.registerOwner(wfID, parent)
 	if _, err := rs.write(ctx, a, seat.sb, wfID, methodKiroWorkflowInvoke,
@@ -922,7 +928,8 @@ func (rs *Runs) retry(
 }
 
 // retryOrigin is the origin a retry hosts the run from and the chats holding its marks, from the gate's read (aff):
-// reused throughout, since nothing can learn it once the run re-drives, and two reads can disagree.
+// reused throughout, since nothing can learn it once the run re-drives, and two reads can disagree. A run nothing
+// live reports on is refused (unreported).
 func (rs *Runs) retryOrigin(
 	ctx context.Context, workflowID string, aff *runAffordance,
 ) (runOrigin, []marotte.ChatID, error) {
@@ -934,7 +941,7 @@ func (rs *Runs) retryOrigin(
 	if err != nil {
 		return origin, nil, err
 	}
-	if err := rs.refuseClosedLauncher(workflowID, launchers); err != nil {
+	if err := rs.unreported(ctx, workflowID, origin.parent.session, launchers); err != nil {
 		return origin, nil, err
 	}
 	if err := rs.retryHostSecurity(ctx, workflowID, &origin); err != nil {
@@ -1434,10 +1441,10 @@ func (rs *Runs) launchRecipe(ctx context.Context, source string, inputs map[stri
 	}
 	name := strings.TrimPrefix(source, agentSourcePrefix)
 	if !agentNamePattern.MatchString(name) {
-		return marotte.Recipe{}, fmt.Errorf("invalid agent name %q", name)
+		return marotte.Recipe{}, errAgentNameInvalid
 	}
 	if strings.TrimSpace(inputs["prompt"]) == "" {
-		return marotte.Recipe{}, errors.New("an agent run needs a prompt")
+		return marotte.Recipe{}, errAgentPromptRequired
 	}
 	return marotte.Recipe{Name: "agent-" + name, Source: source}, nil
 }

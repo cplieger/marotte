@@ -44,6 +44,8 @@ type launchRequest struct {
 	sent func()
 	// prepareBy bounds every step before workflow/new.
 	prepareBy time.Duration
+	// chatStamp is an attached launch's chat gate stamp (attachableChat), which its door presents.
+	chatStamp uint64
 }
 
 // prepareContext bounds the steps before workflow/new by the request's prepareBy: a timeout there is an engine that
@@ -53,6 +55,14 @@ func (q *launchRequest) prepareContext(ctx context.Context) (context.Context, co
 		return context.WithCancel(ctx)
 	}
 	return context.WithTimeout(ctx, q.prepareBy)
+}
+
+// stamp is the chat gate stamp the request's door presents; 0 for a launch nobody waits on.
+func (q *launchRequest) stamp() uint64 {
+	if q == nil {
+		return 0
+	}
+	return q.chatStamp
 }
 
 func (q *launchRequest) markSent() {

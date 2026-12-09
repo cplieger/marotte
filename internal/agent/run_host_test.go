@@ -424,23 +424,24 @@ func TestLaunchRun_AnAgentSourceGoesStraightToNew(t *testing.T) {
 func TestLaunchRun_AnAgentSourceIsValidatedBeforeAnyCall(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
+		want   error
 		source string
 		inputs map[string]string
 	}{
-		"no prompt":          {source: "agent://wf-coder"},
-		"a blank prompt":     {source: "agent://wf-coder", inputs: map[string]string{"prompt": "  "}},
-		"a path in the name": {source: "agent://../x", inputs: map[string]string{"prompt": "go"}},
-		"an empty name":      {source: "agent://", inputs: map[string]string{"prompt": "go"}},
+		"no prompt":          {source: "agent://wf-coder", want: errAgentPromptRequired},
+		"a blank prompt":     {source: "agent://wf-coder", inputs: map[string]string{"prompt": "  "}, want: errAgentPromptRequired},
+		"a path in the name": {source: "agent://../x", inputs: map[string]string{"prompt": "go"}, want: errAgentNameInvalid},
+		"an empty name":      {source: "agent://", inputs: map[string]string{"prompt": "go"}, want: errAgentNameInvalid},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			h, cs, br := newTestHub()
 			seedAttachChat(t, cs)
-			if _, _, _, err := h.runs.launch(t.Context(), tc.source, tc.inputs, marotte.RunDefaults{}, attachChat, nil); err == nil {
-				t.Errorf("Launch(%q, %v) = nil, want an error", tc.source, tc.inputs)
+			if _, _, _, err := h.runs.launch(t.Context(), tc.source, tc.inputs, marotte.RunDefaults{}, attachChat, nil); !errors.Is(err, tc.want) {
+				t.Errorf("Launch(%q, %v) = %v, want %v", tc.source, tc.inputs, err, tc.want)
 			}
-			if calls := br.callLog(); slices.Contains(calls, methodKiroWorkflowNew) {
-				t.Errorf("Launch(%q) reached new, calls %v", tc.source, calls)
+			if calls := br.callLog(); len(calls) != 0 {
+				t.Errorf("Launch(%q) called the engine before refusing: %v", tc.source, calls)
 			}
 		})
 	}
@@ -1084,7 +1085,12 @@ func TestHandleLaunch_AStalledEngineAnswersStillApplyingAndTheLaunchLands(t *tes
 	assertStillApplying(t, rec)
 	walkAway()
 	release()
-	waitUntil(t, "the late launch's lease", func() bool { _, held := h.runs.lease("wf_9"); return held })
+	waitUntil(t, "the late launch's invoke of wf_9", func() bool {
+		return br.paramsFor(methodKiroWorkflowInvoke)[keyWorkflowID] == "wf_9"
+	})
+	if _, held := h.runs.lease("wf_9"); !held {
+		t.Error("the late launch's run holds no lease")
+	}
 }
 
 // declaringRecipe lists bundled://publish declaring lane and cap, with an idle run list and a launch that succeeds.

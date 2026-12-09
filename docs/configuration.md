@@ -111,7 +111,12 @@ An error answer's body is `{"error":"<what happened and what to do>","code":"<co
 | Answer | Meaning |
 | --- | --- |
 | `200 {"workflow_id":"…","name":"…"}` | The run started. `warnings` lists kiro-cli's advisories, when it has any. |
-| `400` | The body is not a JSON object, kiro-cli refused the workflow or its inputs, or `model` or `effort` is not one it offers, and the error says why. |
+| `400` | The body is not a JSON object, or `model` or `effort` is not one kiro-cli offers, and the error says why. |
+| `400` `source_required` | The body names no `source`. Take one from `GET /api/recipes`. |
+| `400` `recipe_unknown` | No workflow has this `source`. Take one from `GET /api/recipes`. |
+| `400` `agent_name_invalid` | An `agent://` source names no agent kiro-cli accepts: the name is letters, digits, `.`, `_` or `-`. |
+| `400` `agent_prompt_required` | An `agent://` run carries no `prompt` in `inputs`. |
+| `400` `launch_refused` | kiro-cli refused the workflow or its inputs. The answer does not repeat kiro-cli's words, which can echo what the request sent; check the workflow and its inputs in `GET /api/recipes`. |
 | `400` `chat_required` | The body names no `chat_id`. No run was started; send again with the chat the run reports to. |
 | `400` `chat_not_found` | No chat has this `chat_id`. No run was started; send again with the chat the run reports to. |
 | `409` `chat_closed` | The chat's tab is closed. Reopen the chat from **History**, then send again. |
@@ -125,6 +130,10 @@ An error answer's body is `{"error":"<what happened and what to do>","code":"<co
 | `504` `still_applying` | kiro-cli has not answered yet and may still start the run, which then shows in marotte. |
 
 No refusal starts the run without its chat: an answer other than `200`, `502` or `504` means no run was started.
+
+A refusal answers its code and a fixed sentence only, and marotte's log records only the code: neither repeats the `chat_id`, `source`, agent name or kiro-cli's words, since any of them can carry a credential.
+
+A run that reports to no chat, which a script could start before `chat_id` was required, can still be stopped, paused and deleted, but **Retry**, **Resume**, more loop passes, ending a loop, an answer and a message to one of its steps answer `409` `run_no_chat`. The same controls answer `409` `run_chat_closed` while the chat a run reports to has no open tab; reopen the chat from **History**, then try again. A scheduled or triggered run reports to its rule and takes every control.
 
 ## Pruning old workflow logs
 

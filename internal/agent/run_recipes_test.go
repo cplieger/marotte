@@ -88,7 +88,8 @@ func TestLaunch_SendsWorkflowNewFromTheHeldCatalogWhileAListingIsHeld(t *testing
 }
 
 // A source the held catalog names but KAS no longer has in force is refused by KAS's workflow/new, and the launch
-// answers 400 with KAS's sentence. A launch rule save reads live, so it refuses the source itself.
+// answers 400 launch_refused without KAS's words, which can echo what the request sent. A launch rule save reads
+// live, so it refuses the source itself.
 func TestRecipeRoutes_RefuseASourceGoneSinceTheHold(t *testing.T) {
 	t.Parallel()
 	const gone = "_kiro/workflow/new: the workflow recipe at 'bundled://publish' is not available in this session's configuration."
@@ -98,8 +99,9 @@ func TestRecipeRoutes_RefuseASourceGoneSinceTheHold(t *testing.T) {
 		br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(`{"recipes":[]}`))
 		br.setCallRPCErr(methodKiroWorkflowNew, &marotte.RPCError{Code: -32603, Message: gone})
 		rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(errorText(t, rec), "not available") {
-			t.Errorf("POST /api/runs = %d %s, want 400 with KAS's refusal", rec.Code, rec.Body.String())
+		if body := rec.Body.String(); rec.Code != http.StatusBadRequest || !strings.Contains(body, `"code":"launch_refused"`) ||
+			strings.Contains(body, "not available") {
+			t.Errorf("POST /api/runs = %d %s, want 400 launch_refused without KAS's sentence", rec.Code, body)
 		}
 		if slices.Contains(br.callLog(), methodKiroWorkflowInvoke) {
 			t.Errorf("calls = %v, want no invoke for a refused launch", br.callLog())

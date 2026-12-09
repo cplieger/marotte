@@ -110,7 +110,7 @@ export type RunEntryOrigin = "prompt" | "queue" | "tangent" | "summary" | "retry
 
 export type RunEntryState = "pending" | "paused" | "held" | "offered" | "in_kas" | "starting" | "running" | "stopping" | "closing";
 
-export type RunLaunchRefusal = "chat_required" | "chat_not_found" | "chat_closed" | "chat_session_unavailable" | "chat_autonomous" | "chat_no_folder" | "recipe_busy";
+export type RunLaunchRefusal = "chat_required" | "chat_not_found" | "chat_closed" | "chat_session_unavailable" | "chat_autonomous" | "chat_no_folder" | "recipe_busy" | "source_required" | "recipe_unknown" | "agent_name_invalid" | "agent_prompt_required" | "launch_refused";
 
 export type RunNodeStatus = "pending" | "running" | "paused" | "completed" | "failed" | "aborted" | "skipped";
 

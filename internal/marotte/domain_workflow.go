@@ -427,6 +427,27 @@ const (
 	RunLaunchChatNoFolder RunLaunchRefusal = "chat_no_folder"
 	// RunLaunchRecipeBusy means the recipe already has a live run.
 	RunLaunchRecipeBusy RunLaunchRefusal = "recipe_busy"
+	// RunLaunchSourceRequired means the request named no recipe source.
+	RunLaunchSourceRequired RunLaunchRefusal = "source_required"
+	// RunLaunchRecipeUnknown means no recipe has the request's source.
+	RunLaunchRecipeUnknown RunLaunchRefusal = "recipe_unknown"
+	// RunLaunchAgentNameInvalid means an agent:// source names no agent kiro-cli accepts.
+	RunLaunchAgentNameInvalid RunLaunchRefusal = "agent_name_invalid"
+	// RunLaunchAgentPromptRequired means an agent:// launch carried no prompt input.
+	RunLaunchAgentPromptRequired RunLaunchRefusal = "agent_prompt_required"
+	// RunLaunchRefused means kiro-cli refused the launch; its words are not relayed, since they can echo the request.
+	RunLaunchRefused RunLaunchRefusal = "launch_refused"
+)
+
+// RunControlRefusal is the `code` of a 409 refusing a person's verb that restarts or advances a run (retry, resume,
+// extend, finish-loop, an answer, a step's message or end) because nothing live reports on the run.
+type RunControlRefusal string
+
+const (
+	// RunControlNoChat means the run reports to no chat and to no launch rule: a legacy parentless run.
+	RunControlNoChat RunControlRefusal = "run_no_chat"
+	// RunControlChatClosed means no tab shows the chat the run reports to.
+	RunControlChatClosed RunControlRefusal = "run_chat_closed"
 )
 
 // RunDefaults are `_kiro/workflow/new`'s `modelId` and `effortLevel`: the model and effort tier

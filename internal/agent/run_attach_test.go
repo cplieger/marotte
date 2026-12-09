@@ -19,6 +19,9 @@ import (
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
+// reportingChatGuide is the instruction every refusal of a launch's missing or unknown chat gives its caller.
+const reportingChatGuide = "Pass chat_id, the chat the run reports to"
+
 // The chat every attached launch here names, recorded on chatSession.
 const attachChat marotte.ChatID = "c1"
 
@@ -159,23 +162,24 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 		arrange func(h *Runtime, cs *testChatStore, br *fakeBridge)
 		name    string
 		chatID  string
-		code    marotte.RunLaunchRefusal
+		code    string
+		guide   string
 		status  int
 		sentNew bool
 	}{
-		{name: "no chat id", status: http.StatusBadRequest, code: marotte.RunLaunchChatRequired},
-		{name: "an id no chat has", chatID: "c-missing", status: http.StatusBadRequest, code: marotte.RunLaunchChatNotFound},
-		{name: "a malformed id", chatID: "c1/../x", status: http.StatusBadRequest, code: marotte.RunLaunchChatNotFound},
-		{name: "a run's own lane id", chatID: "run:wf_9", status: http.StatusBadRequest, code: marotte.RunLaunchChatNotFound},
+		{name: "no chat id", status: http.StatusBadRequest, code: "chat_required", guide: reportingChatGuide},
+		{name: "an id no chat has", chatID: "c-missing", status: http.StatusBadRequest, code: "chat_not_found", guide: reportingChatGuide},
+		{name: "a malformed id", chatID: "c1/../x", status: http.StatusBadRequest, code: "chat_not_found", guide: reportingChatGuide},
+		{name: "a run's own lane id", chatID: "run:wf_9", status: http.StatusBadRequest, code: "chat_not_found", guide: reportingChatGuide},
 		{
-			name: "a chat no tab shows", chatID: "c1", status: http.StatusConflict, code: marotte.RunLaunchChatClosed,
+			name: "a chat no tab shows", chatID: "c1", status: http.StatusConflict, code: "chat_closed",
 			arrange: func(h *Runtime, _ *testChatStore, _ *fakeBridge) {
 				h.coord.chatHasTab = func(marotte.ChatID) bool { return false }
 			},
 		},
 		{
 			name: "a session that cannot be loaded", chatID: "c1", status: http.StatusServiceUnavailable,
-			code: marotte.RunLaunchChatSessionUnavailable,
+			code: "chat_session_unavailable",
 			arrange: func(_ *Runtime, _ *testChatStore, br *fakeBridge) {
 				br.mu.Lock()
 				br.startErr = errors.New("kiro-cli refused the session")
@@ -184,20 +188,21 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 		},
 		{
 			name: "a record unreadable before its door", chatID: "c1", status: http.StatusServiceUnavailable,
-			code: marotte.RunLaunchChatSessionUnavailable,
+			code: "chat_session_unavailable",
 			arrange: func(_ *Runtime, cs *testChatStore, _ *fakeBridge) {
 				fault := errors.New("chat header unreadable")
 				cs.lookupFault.Store(&fault)
 			},
 		},
 		{
-			name: "a chat removed during its door", chatID: "c1", status: http.StatusBadRequest, code: marotte.RunLaunchChatNotFound,
+			name: "a chat removed during its door", chatID: "c1", status: http.StatusBadRequest, code: "chat_not_found",
+			guide: reportingChatGuide,
 			arrange: func(_ *Runtime, cs *testChatStore, br *fakeBridge) {
 				br.onStart = func() { _, _ = testsupport.DeleteCurrent(context.Background(), cs, attachChat) }
 			},
 		},
 		{
-			name: "a chat closed during its door", chatID: "c1", status: http.StatusConflict, code: marotte.RunLaunchChatClosed,
+			name: "a chat closed during its door", chatID: "c1", status: http.StatusConflict, code: "chat_closed",
 			arrange: func(_ *Runtime, _ *testChatStore, br *fakeBridge) {
 				br.mu.Lock()
 				br.startErr = fmt.Errorf("session/load: %w", marotte.ErrChatClosedDuringCall)
@@ -206,7 +211,7 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 		},
 		{
 			name: "a Bot not yet created", chatID: "c1", status: http.StatusServiceUnavailable,
-			code: marotte.RunLaunchChatSessionUnavailable,
+			code: "chat_session_unavailable",
 			arrange: func(_ *Runtime, cs *testChatStore, _ *fakeBridge) {
 				_, _ = cs.Mutate(context.Background(), attachChat, func(c *marotte.Chat, _ bool) bool {
 					c.Bot = &marotte.Bot{Goal: "keep the docs tidy"}
@@ -216,14 +221,14 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 		},
 		{
 			name: "a record unreadable once its session opened", chatID: "c1", status: http.StatusServiceUnavailable,
-			code: marotte.RunLaunchChatSessionUnavailable,
+			code: "chat_session_unavailable",
 			arrange: func(_ *Runtime, cs *testChatStore, br *fakeBridge) {
 				fault := errors.New("chat header unreadable")
 				br.onStart = func() { cs.lookupFault.Store(&fault) }
 			},
 		},
 		{
-			name: "a chat in Autonomous mode", chatID: "c1", status: http.StatusConflict, code: marotte.RunLaunchChatAutonomous,
+			name: "a chat in Autonomous mode", chatID: "c1", status: http.StatusConflict, code: "chat_autonomous",
 			arrange: func(_ *Runtime, _ *testChatStore, br *fakeBridge) {
 				br.mu.Lock()
 				br.currentMode = marotte.AutonomousModeID
@@ -231,7 +236,7 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 			},
 		},
 		{
-			name: "a session with no folder", chatID: "c1", status: http.StatusConflict, code: marotte.RunLaunchChatNoFolder,
+			name: "a session with no folder", chatID: "c1", status: http.StatusConflict, code: "chat_no_folder",
 			sentNew: true,
 			arrange: func(_ *Runtime, _ *testChatStore, br *fakeBridge) {
 				br.setCallRPCErr(methodKiroWorkflowNew, kasSessionRefusal("WorkflowSessionRootlessError"))
@@ -239,13 +244,13 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 		},
 		{
 			name: "a session kiro-cli does not hold", chatID: "c1", status: http.StatusServiceUnavailable,
-			code: marotte.RunLaunchChatSessionUnavailable, sentNew: true,
+			code: "chat_session_unavailable", sentNew: true,
 			arrange: func(_ *Runtime, _ *testChatStore, br *fakeBridge) {
 				br.setCallRPCErr(methodKiroWorkflowNew, kasSessionRefusal("WorkflowSessionUnknownError"))
 			},
 		},
 		{
-			name: "a recipe with a live run", chatID: "c1", status: http.StatusConflict, code: marotte.RunLaunchRecipeBusy,
+			name: "a recipe with a live run", chatID: "c1", status: http.StatusConflict, code: "recipe_busy",
 			arrange: liveRunOfPublish,
 		},
 	} {
@@ -266,11 +271,14 @@ func TestLaunchAttached_RefusesWithItsCode(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatalf("POST /api/runs answered %d %q, not the error envelope: %v", rec.Code, rec.Body.String(), err)
 			}
-			if rec.Code != tc.status || got.Code != string(tc.code) {
+			if rec.Code != tc.status || got.Code != tc.code {
 				t.Errorf("POST /api/runs = %d code %q, want %d code %q (%s)", rec.Code, got.Code, tc.status, tc.code, got.Error)
 			}
 			if got.Error == "" {
 				t.Error("the refusal carries no sentence naming its fix")
+			}
+			if !strings.Contains(got.Error, tc.guide) {
+				t.Errorf("error = %q, want it to tell the caller %q", got.Error, tc.guide)
 			}
 			if sent := br.called(methodKiroWorkflowNew); sent != tc.sentNew {
 				t.Errorf("workflow/new sent = %v, want %v", sent, tc.sentNew)
@@ -297,8 +305,9 @@ func liveRunOfPublish(_ *Runtime, _ *testChatStore, br *fakeBridge) {
 func TestLaunch_ARequestNamingNoChatLaunchesNothing(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
-		"no chat_id":       `{"source":"bundled://publish","inputs":{"lane":"a"}}`,
-		"an empty chat_id": `{"source":"bundled://publish","chat_id":""}`,
+		"no chat_id":             `{"source":"bundled://publish","inputs":{"lane":"a"}}`,
+		"an empty chat_id":       `{"source":"bundled://publish","chat_id":""}`,
+		"a model and no chat_id": `{"source":"bundled://publish","model":"claude-sonnet-4.5","effort":"high"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -314,11 +323,11 @@ func TestLaunch_ARequestNamingNoChatLaunchesNothing(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatalf("POST /api/runs answered %d %q, not the error envelope: %v", rec.Code, rec.Body.String(), err)
 			}
-			if rec.Code != http.StatusBadRequest || got.Code != string(marotte.RunLaunchChatRequired) {
-				t.Errorf("POST /api/runs = %d code %q, want 400 %s", rec.Code, got.Code, marotte.RunLaunchChatRequired)
+			if rec.Code != http.StatusBadRequest || got.Code != "chat_required" {
+				t.Errorf("POST /api/runs = %d code %q, want 400 chat_required", rec.Code, got.Code)
 			}
-			if !strings.Contains(got.Error, "chat_id") {
-				t.Errorf("error = %q, want it to tell the caller to pass chat_id", got.Error)
+			if !strings.Contains(got.Error, reportingChatGuide) {
+				t.Errorf("error = %q, want it to tell the caller %q", got.Error, reportingChatGuide)
 			}
 			if calls := br.callLog(); len(calls) != 0 {
 				t.Errorf("the refused launch called the engine: %v", calls)
@@ -458,13 +467,13 @@ func TestLaunchAttached_AnEngineOutlivingTheBudgetIsEngineSlow(t *testing.T) {
 			tc.arrange(t, h, br)
 
 			_, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{},
-				attachedLaunch(attachChat), &launchRequest{prepareBy: engineSlowBudget})
+				attachedLaunch(attachChat), &launchRequest{prepareBy: engineSlowBudget, chatStamp: h.coord.turns.gates.stamp()})
 
 			if !errors.Is(err, errEngineSlow) {
 				t.Fatalf("launch = %v, want errEngineSlow", err)
 			}
 			rec := httptest.NewRecorder()
-			writeLaunchErr(rec, "bundled://publish", err)
+			writeLaunchErr(rec, err)
 			if !strings.Contains(rec.Body.String(), `"code":"`+engineSlowCode+`"`) || rec.Code != http.StatusServiceUnavailable ||
 				rec.Header().Get("Retry-After") == "" {
 				t.Errorf("answer = %d %s Retry-After %q, want 503 %s with a Retry-After",
@@ -629,6 +638,100 @@ func TestLaunch_ATakenLaneDeletesTheCreatedRun(t *testing.T) {
 				t.Error("the deleted run's lease survived")
 			}
 			launchAgain(t, h, "")
+		})
+	}
+}
+
+// refusalEnvelope decodes a POST /api/runs refusal's envelope.
+func refusalEnvelope(t *testing.T, rec *httptest.ResponseRecorder) (code, text string) {
+	t.Helper()
+	var got struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("POST /api/runs answered %d %q, not the error envelope: %v", rec.Code, rec.Body.String(), err)
+	}
+	return got.Code, got.Error
+}
+
+// A launch naming a deleted chat is refused as chat_not_found before its model override is checked against the
+// catalog, so it makes no engine call at all.
+func TestLaunchAttached_ADeletedChatIsRefusedBeforeItsModel(t *testing.T) {
+	t.Parallel()
+	h, cs, br := attachHub(t)
+	if _, err := testsupport.DeleteCurrent(t.Context(), cs, attachChat); err != nil {
+		t.Fatalf("Setup: deleting the chat: %v", err)
+	}
+
+	rec := postLaunch(t, h, `{"source":"bundled://publish","chat_id":"c1","model":"claude-sonnet-4.5","effort":"high"}`)
+
+	code, text := refusalEnvelope(t, rec)
+	if rec.Code != http.StatusBadRequest || code != "chat_not_found" {
+		t.Errorf("POST /api/runs = %d code %q, want 400 chat_not_found (%s)", rec.Code, code, text)
+	}
+	if calls := br.callLog(); len(calls) != 0 {
+		t.Errorf("the refused launch called the engine: %v", calls)
+	}
+}
+
+// A refusal of a launch logs and answers its fixed code only: nothing the request sent (its chat_id, its source, an
+// agent's name) and nothing kiro-cli answered reaches the log or the body, since either can carry a credential.
+func TestLaunch_ARefusalEchoesNothingTheRequestOrTheEngineSent(t *testing.T) {
+	const secret = "ghp_testtoken0000000000000000000000" // gitleaks:allow
+	for _, tc := range []struct {
+		arrange func(br *fakeBridge)
+		req     marotte.RunLaunchRequest
+		name    string
+		code    string
+	}{
+		{
+			name: "a chat_id no chat has", code: "chat_not_found",
+			req: marotte.RunLaunchRequest{Source: "bundled://publish", ChatID: secret},
+		},
+		{
+			name: "a malformed chat_id", code: "chat_not_found",
+			req: marotte.RunLaunchRequest{Source: "bundled://publish", ChatID: "x/" + secret},
+		},
+		{
+			name: "a source no recipe has", code: "recipe_unknown",
+			req: marotte.RunLaunchRequest{Source: "https://u:" + secret + "@example.invalid/r.yaml", ChatID: "c1"},
+		},
+		{
+			name: "an invalid agent name", code: "agent_name_invalid",
+			req: marotte.RunLaunchRequest{Source: "agent://" + secret + "/x", ChatID: "c1", Inputs: map[string]string{"prompt": "go"}},
+		},
+		{
+			name: "kiro-cli's own refusal", code: "launch_refused",
+			req: marotte.RunLaunchRequest{Source: "bundled://publish", ChatID: "c1"},
+			arrange: func(br *fakeBridge) {
+				br.setCallRPCErr(methodKiroWorkflowNew, &marotte.RPCError{
+					Code:    -32602,
+					Message: "Invalid params: token " + secret, Data: json.RawMessage(`{"details":"near ` + secret + `"}`),
+				})
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			h, _, br := attachHub(t)
+			openAttachChat(t, h)
+			if tc.arrange != nil {
+				tc.arrange(br)
+			}
+			body, _ := json.Marshal(tc.req)
+
+			rec := postLaunch(t, h, string(body))
+
+			if code, text := refusalEnvelope(t, rec); code != tc.code {
+				t.Errorf("POST /api/runs = %d code %q, want code %s (%s)", rec.Code, code, tc.code, text)
+			}
+			if strings.Contains(rec.Body.String(), secret) {
+				t.Errorf("the body echoes the secret: %s", rec.Body.String())
+			}
+			if strings.Contains(logs.String(), secret) {
+				t.Errorf("the log echoes the secret: %s", logs.String())
+			}
 		})
 	}
 }

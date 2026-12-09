@@ -577,6 +577,15 @@ func TestSignInGate_ALaunchIsRefusedBeforeAnythingIsCreated(t *testing.T) {
 		t.Errorf("calls = %v, want no workflow/new", calls)
 	}
 
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/runs",
+		strings.NewReader(`{"source":"bundled://demo","chat_id":"c-gone"}`))
+	g.h.runRoutes.handleLaunch(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"chat_not_found"`) {
+		t.Errorf("POST /api/runs signed out naming no chat = %d %s, want 400 chat_not_found, which the gate must not mask",
+			rec.Code, rec.Body.String())
+	}
+
 	g.signIn(t)
 	if _, _, err := g.h.runs.LaunchScheduled(t.Context(), "bundled://no-such-recipe", launchrule.Row{ID: "s1"}, nil, marotte.RunDefaults{}, time.Time{}); err == nil || errors.Is(err, schedule.ErrNoRunCanStart) {
 		t.Errorf("LaunchScheduled of a missing recipe signed in = %v, want a failure the schedule runner records", err)
