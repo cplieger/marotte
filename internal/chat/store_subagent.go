@@ -84,6 +84,7 @@ var errLinkedSubagentDir = errors.New("chat: a sub-agent directory is a link")
 
 // plainDir is nil for a directory that is no link, os.ErrNotExist for none, else errLinkedSubagentDir.
 func plainDir(path string) error {
+	//nolint:gosec,nolintlint // G703: the path is <root>/<chat>/subagents[/<session>] over ids subagentDir and pathFor admitted
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -178,10 +179,10 @@ func (s *Store) childSessions(chatID marotte.ChatID) ([]string, error) {
 		return nil, err
 	}
 	sub := filepath.Join(dir, subagentDirName)
-	if err := plainDir(sub); errors.Is(err, os.ErrNotExist) {
+	if perr := plainDir(sub); errors.Is(perr, os.ErrNotExist) {
 		return nil, nil
-	} else if err != nil {
-		return nil, err
+	} else if perr != nil {
+		return nil, perr
 	}
 	entries, err := os.ReadDir(sub)
 	if errors.Is(err, os.ErrNotExist) {
@@ -195,6 +196,7 @@ func (s *Store) childSessions(chatID marotte.ChatID) ([]string, error) {
 		if !e.IsDir() || !ids.ValidChatID(e.Name()) {
 			continue
 		}
+		//nolint:gosec,nolintlint // G703: e.Name() passed ids.ValidChatID above, under the chat's own subagents directory
 		if info, lerr := os.Lstat(filepath.Join(sub, e.Name(), childRecordName)); lerr == nil && info.Mode().IsRegular() {
 			out = append(out, e.Name())
 		}
@@ -233,24 +235,23 @@ func (s *Store) nameChildCardsLocked(chatID marotte.ChatID, entries []marotte.En
 			cards[rec.Card] = rec.Session
 		}
 	}
-	if len(cards) == 0 {
+	for i := range entries {
+		if session, ok := cards[entries[i].ID]; ok && entries[i].Kind == marotte.EntryKindToolCall {
+			nameChildCard(&entries[i], session)
+		}
+	}
+}
+
+// nameChildCard stamps the tool_call e with session and its job, unless the call names a delegate already.
+func nameChildCard(e *marotte.Entry, session string) {
+	var c marotte.EntryToolCall
+	if json.Unmarshal(e.Payload, &c) != nil || c.AgentSubtaskID != "" {
 		return
 	}
-	for i := range entries {
-		e := &entries[i]
-		session, ok := cards[e.ID]
-		if !ok || e.Kind != marotte.EntryKindToolCall {
-			continue
-		}
-		var c marotte.EntryToolCall
-		if json.Unmarshal(e.Payload, &c) != nil || c.AgentSubtaskID != "" {
-			continue
-		}
-		c.AgentSubtaskID = session
-		c.Job = &marotte.BackgroundJob{ID: session}
-		if raw, merr := json.Marshal(&c); merr == nil {
-			e.Payload = raw
-		}
+	c.AgentSubtaskID = session
+	c.Job = &marotte.BackgroundJob{ID: session}
+	if raw, err := json.Marshal(&c); err == nil {
+		e.Payload = raw
 	}
 }
 
