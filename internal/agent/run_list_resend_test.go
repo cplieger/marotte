@@ -488,3 +488,30 @@ func TestListCloseOf_UnboundUntilTheTurnBinds(t *testing.T) {
 		t.Error("a bound turn reads unbound")
 	}
 }
+
+// A prompt that read a file when it was sent, through an attachment or a `#` reference, is never owed: the file may
+// have changed by the time the remedy succeeds.
+func TestRunList_APromptReadingAFileIsNeverOwed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		row  marotte.QueuedPrompt
+		name string
+	}{
+		{name: "an attachment", row: marotte.QueuedPrompt{ID: "m-1", Text: "look", Attachments: []marotte.Attachment{{Path: "shot.png"}}}},
+		{name: "a file reference", row: marotte.QueuedPrompt{ID: "m-1", Text: "read #[[file:report.md]] please"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &runList{}
+			row := tc.row
+			l.insert(0, &runEntry{
+				id: "m-1", kind: marotte.RunKindRow, origin: marotte.RunFromPrompt, state: marotte.RunRunning, turnID: "t-1", row: &row,
+			})
+			c := gatewayRefused
+			c.turnID, c.seq = "t-1", 7
+			l.turnClosed(&c, &orderFacts{nextSeq: 7})
+			if l.owed != nil {
+				t.Errorf("owed = %+v, want nothing for a prompt with %s", l.owed, tc.name)
+			}
+		})
+	}
+}

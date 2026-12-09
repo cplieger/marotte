@@ -1601,12 +1601,16 @@ func (l *runList) afterHeadClose(e *runEntry, c *listClose, retry bool) {
 }
 
 // oweResend parks the prompt e's turn sent as the chat's owed resend: a user's row only, since a door entry and an
-// attention wake have their own redelivery.
+// attention wake have their own redelivery, and never one with an attachment or a `#` reference, whose file may have
+// changed by the remedy's success.
 func (l *runList) oweResend(e *runEntry, c *listClose) {
 	if !e.byUser() || e.kind != marotte.RunKindRow || e.row == nil {
 		return
 	}
 	row := promptOf(e)
+	if len(row.Attachments) > 0 || command.HasMention(row.Text) {
+		return
+	}
 	// The failed turn's open already carried these steer keys.
 	row.Resends = nil
 	l.owed = &owedResend{at: c.at, row: row, seq: c.seq, remedy: c.resend, retry: e.retry}
