@@ -1,7 +1,7 @@
 package agent
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -236,6 +236,37 @@ func TestSubagentPrompt_RedirectsAChild(t *testing.T) {
 	}
 }
 
+// kiro-cli's answer to a redirect skips the lane its acceptance rides: an answer read while the chat's lane still
+// holds the acceptance waits for it, so the words kiro-cli took reach the child's log and their turn closes failed.
+func TestSubagentPrompt_TheAnswerWaitsForTheAcceptanceOnTheLane(t *testing.T) {
+	t.Parallel()
+	h, cs, br, parent := childRunning(t)
+	release := make(chan struct{})
+	park := func(child chat.SubagentChild) {
+		if child.Session == recChildB && child.State == marotte.BackgroundJobCompleted {
+			<-release
+		}
+	}
+	cs.onRecordSubagent.Store(&park)
+	br.deliver(subagentJob(t, parent, recChildB, marotte.BackgroundJobCompleted))
+	br.mu.Lock()
+	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+		if method != marotte.MethodPrompt {
+			return nil, nil, false, nil
+		}
+		br.deliver(childInfo(t, string(recChild), map[string]any{"kind": "user_message_id_assigned", "userMessageId": "um-lane"}))
+		time.AfterFunc(100*time.Millisecond, func() { close(release) })
+		return nil, nil, false, errors.New("the model failed")
+	}
+	br.mu.Unlock()
+
+	subagentRequest(t, h, http.MethodPost, "/api/chats/c1/subagents/"+string(recChild)+"/prompt", `{"text":"words kiro-cli took"}`)
+	a := awaitChildEntries(t, cs, string(recChild), func(a []marotte.Entry) bool { return failedCloses(t, a) > 0 })
+	if !entriesHold(a, "words kiro-cli took") || failedCloses(t, a) != 1 {
+		t.Errorf("the child's log = %v, want the taken words' turn closed failed", a)
+	}
+}
+
 func mustString(t *testing.T, v any) string {
 	t.Helper()
 	raw, err := json.Marshal(v)
@@ -354,140 +385,131 @@ func TestCloseImpact_CountsARunningChild(t *testing.T) {
 	}
 }
 
-// restartedWithChild is a fresh runtime over a store recording chat c1 on recParent with child recChild; the chat
-// is not open.
-func restartedWithChild(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
+func closeOutcomes(t *testing.T, entries []marotte.Entry) []marotte.TurnOutcome {
 	t.Helper()
-	cs := newTestChatStore()
-	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
-		c.Name = "A"
-		c.RecordSession(string(recParent))
-		return true
-	}); err != nil {
-		t.Fatal(err)
+	var out []marotte.TurnOutcome
+	for _, e := range entries {
+		var c marotte.EntryTurnClose
+		if e.Kind == marotte.EntryKindTurnClose && json.Unmarshal(e.Payload, &c) == nil {
+			out = append(out, c.Outcome)
+		}
 	}
-	if _, err := cs.RecordSubagent(t.Context(), "c1", chat.SubagentChild{Session: string(recChild), State: marotte.BackgroundJobRunning}); err != nil {
-		t.Fatal(err)
-	}
-	br := newFakeBridge()
-	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return br }, br), cs)
-	cs.wire(h)
-	awaitBoot(h)
-	return h, cs, br
+	return out
 }
 
-// After a restart a child speaks before its chat attaches: its frames are held, the chat is made resident on its
-// session, and the child's text reaches its log and its ask the chat's dock.
-func TestChildFrames_BeforeParentAttachAfterRestart(t *testing.T) {
+// parentCloseFrames is subagent_parent_close.jsonl's inbound notifications split at the chat's session/close, up to
+// the capture's reload, the recorded parent's id rewritten to parent.
+func parentCloseFrames(t *testing.T, parent string) (before, after []*marotte.RPCResponse) {
+	t.Helper()
+	const recordedParent = "sess_d7166088-cf1f-4eda-89f9-0af7d91d209d"
+	closed := false
+	for _, l := range loadKASCorpusFile(t, "subagent_parent_close").Live {
+		f := l.frame(t)
+		if l.Dir == "out" && f.Method == marotte.MethodSessionClose {
+			closed = true
+		}
+		if l.Dir != "in" || f.ID != nil || f.Method == "" {
+			continue
+		}
+		var msg marotte.RPCResponse
+		if err := json.Unmarshal(bytes.ReplaceAll(l.Frame, []byte(recordedParent), []byte(parent)), &msg); err != nil {
+			t.Fatal(err)
+		}
+		if closed {
+			after = append(after, &msg)
+		} else {
+			before = append(before, &msg)
+		}
+	}
+	return before, after
+}
+
+// Closing a chat stops its working sub-agent (the recorded close): the child's last frames, which KAS sends once the
+// chat's lane is gone, reach the child's log from the engine lane, an ask it sends then is answered cancelled there,
+// and the chat stays closed.
+func TestChildFrames_ParentClosed_ReachTheChildLog(t *testing.T) {
 	t.Parallel()
-	h, cs, br := restartedWithChild(t)
+	const child = "sess_d7bdcb23-b48c-455a-a244-bfd1b3019ceb"
+	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
+	openChat(t, h, "c1")
+	parent := h.coord.ParentACPSession("c1")
+	before, after := parentCloseFrames(t, parent)
+	origin := h.originOf("c1")
+	for _, msg := range before {
+		h.translateACPEvent("c1", origin, msg)
+	}
+	if !h.subagents.working("c1", child) {
+		t.Fatal("Setup: the recorded child is not working before the close")
+	}
+	h.coord.closeBridge(t.Context(), "c1", marotte.TurnOutcomeInterrupted)
+	door := br.lastSessionOpts()
+
 	src := fakeSourceOf(t, h)
-	ask := int64(77)
-	h.engineFrame(src.current(), childChunk(t, string(recChild), "spoken before the attach"))
-	h.engineFrame(src.current(), &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &ask, Params: mustJSON(t, map[string]any{
-		"sessionId": string(recChild), "toolCall": map[string]any{"toolCallId": "t-child"},
+	for _, msg := range after {
+		src.current().deliver(msg)
+	}
+	ask := int64(91)
+	src.current().deliver(&marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &ask, Params: mustJSON(t, map[string]any{
+		"sessionId": child, "toolCall": map[string]any{"toolCallId": "t-after-close"},
 		"options": []map[string]any{{"optionId": "allow", "name": "Allow", "kind": "allow_once"}},
 	})})
-	h.engineFrame(src.current(), childTurnEnd(t, string(recChild)))
 	deadline := time.Now().Add(5 * time.Second)
-	for (len(h.bus.pendingPerms.idsForChat("c1")) == 0 || !entriesHold(childEntries(t, cs, string(recChild)), "spoken before the attach")) &&
-		time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if opts := br.lastSessionOpts(); opts == nil || opts.SessionID != string(recParent) {
-		t.Fatalf("the door was %+v, want the chat loaded on its own session", opts)
-	}
-	if !entriesHold(childEntries(t, cs, string(recChild)), "spoken before the attach") {
-		t.Error("the child's held text is not in its log")
-	}
-	if ids := h.bus.pendingPerms.idsForChat("c1"); len(ids) != 1 {
-		t.Errorf("the chat's asks = %v, want the child's one", ids)
-	}
-	if _, answered := src.lane.responseTo(ask); answered {
-		t.Error("the child's ask was answered on the engine lane")
-	}
-	if entriesHold(logOf(t, cs, "c1"), "spoken before the attach") {
-		t.Error("the child's text reached the chat's own log")
-	}
-}
-
-// A chat that does not come up within the hold's bound: the held notifications are filed in the child's log without
-// it and the held ask is answered cancelled, once.
-func TestChildHold_ExpiryFilesNotificationsAndCancelsAsks(t *testing.T) {
-	t.Parallel()
-	h, cs, br := restartedWithChild(t)
-	gate := make(chan struct{})
-	br.mu.Lock()
-	br.startGate = gate
-	br.mu.Unlock()
-	t.Cleanup(func() { close(gate); shutdownHub(t, h) })
-	src := fakeSourceOf(t, h)
-	ask := int64(78)
-	h.engineFrame(src.current(), childChunk(t, string(recChild), "filed without the chat"))
-	h.engineFrame(src.current(), &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &ask, Params: mustJSON(t, map[string]any{
-		"sessionId": string(recChild), "toolCall": map[string]any{"toolCallId": "t-child"},
-	})})
-	deadline := time.Now().Add(childHoldFor + 5*time.Second)
 	for {
-		if _, answered := src.lane.responseTo(ask); answered || time.Now().After(deadline) {
+		_, answered := src.lane.responseTo(ask)
+		if answered && h.subagents.workingChildren("c1") == nil || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	r, answered := src.lane.responseTo(ask)
-	if !answered || !isCancelledOutcome(r.result) {
-		t.Fatalf("the held ask = %+v (answered %v), want answered cancelled", r, answered)
+	if got := closeOutcomes(t, childEntries(t, cs, child)); !slices.Equal(got, []marotte.TurnOutcome{marotte.TurnOutcomeCancelled}) {
+		t.Errorf("the child's turn closes = %v, want its one turn closed cancelled", got)
 	}
-	if got := slices.Collect(func(yield func(int64) bool) {
-		for _, id := range src.lane.answeredIDs() {
-			if id == ask && !yield(id) {
-				return
-			}
-		}
-	}); len(got) != 1 {
-		t.Errorf("the ask was answered %d times, want once", len(got))
+	if h.subagents.working("c1", child) {
+		t.Error("the child still works after its job ended cancelled")
 	}
-	filed := func() bool {
-		return slices.ContainsFunc(h.subagents.openEntries("c1", string(recChild)), func(e marotte.OpenEntry) bool {
-			return strings.Contains(mustString(t, e), "filed without the chat")
-		})
+	if r, answered := src.lane.responseTo(ask); !answered || !isCancelledOutcome(r.result) {
+		t.Errorf("the child's ask after the close = %+v (answered %v), want answered cancelled", r, answered)
 	}
-	for deadline := time.Now().Add(5 * time.Second); !filed() && time.Now().Before(deadline); {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !filed() {
-		t.Error("the held text is not in the child's open turn")
-	}
-	if len(logOf(t, cs, "c1")) != 0 && entriesHold(logOf(t, cs, "c1"), "filed without the chat") {
-		t.Error("the held text reached the chat's own log")
+	if br.lastSessionOpts() != door || h.bridge.mgr.get("c1") != nil {
+		t.Error("the closed chat's session was opened again")
 	}
 }
 
-// Shutdown with a child's ask still held answers it exactly once.
-func TestChildHold_ShutdownAnswersHeldRequestsOnce(t *testing.T) {
+// A finishing child's last output lands in its log whichever comes first on the chat's lane, its last frames or the
+// job update ending it, and none of it reaches the chat's own log.
+func TestChildFrames_LastOutputBeforeAndAfterJobEnd(t *testing.T) {
 	t.Parallel()
-	h, _, br := restartedWithChild(t)
-	gate := make(chan struct{})
-	br.mu.Lock()
-	br.startGate = gate
-	br.mu.Unlock()
-	defer close(gate)
-	src := fakeSourceOf(t, h)
-	lane := src.lane
-	ask := int64(79)
-	h.engineFrame(src.current(), &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &ask, Params: mustJSON(t, map[string]any{
-		"sessionId": string(recChild), "toolCall": map[string]any{"toolCallId": "t-child"},
-	})})
-	shutdownHub(t, h)
-	n := 0
-	for _, id := range lane.answeredIDs() {
-		if id == ask {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("the held ask was answered %d times by Shutdown, want once", n)
+	for name, jobFirst := range map[string]bool{"frames then job end": false, "job end then frames": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, cs, br, parent := childRunning(t)
+			child := string(recChild)
+			end := subagentJob(t, parent, child, marotte.BackgroundJobCompleted)
+			frames := []*marotte.RPCResponse{childChunk(t, child, "first words "), childChunk(t, child, "last words"), childTurnEnd(t, child)}
+			if jobFirst {
+				frames = append([]*marotte.RPCResponse{frames[0], end}, frames[1:]...)
+			} else {
+				frames = append(frames, end)
+			}
+			for _, msg := range frames {
+				br.deliver(msg)
+			}
+			got := awaitChildEntries(t, cs, child, func(e []marotte.Entry) bool {
+				return entriesHold(e, "last words") && !h.subagents.working("c1", child)
+			})
+			for _, want := range []string{"first words", "last words"} {
+				if !entriesHold(got, want) {
+					t.Errorf("the child's log lacks %q: %v", want, got)
+				}
+			}
+			if h.subagents.working("c1", child) {
+				t.Error("the child still has a turn open after its turn end and its job's end")
+			}
+			if entriesHold(logOf(t, cs, "c1"), "words") {
+				t.Error("the child's words reached the chat's own log")
+			}
+		})
 	}
 }
 

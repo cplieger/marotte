@@ -63,15 +63,14 @@ type childCard struct {
 	ordinal int
 }
 
-// withChildItems splices a sub-agent's items in right after the parent card naming its session, by the call's
-// agent_subtask_id or its result's (the move update names it after the create), behind any child already spliced
-// there. A child no drawn card names has nowhere to land: its items are left out and placed is false.
-func withChildItems(items []searchItem, session string, child []searchItem) (out []searchItem, placed bool) {
-	at := slices.IndexFunc(items, func(it searchItem) bool { return it.under == nil && namesChild(&it, session) })
+// withChildItems splices a sub-agent's items in right after its parent card, behind any child already spliced there.
+// A child no drawn card names has nowhere to land: its items are left out and placed is false.
+func withChildItems(items []searchItem, sub *SubagentChild, child []searchItem) (out []searchItem, placed bool) {
+	at := slices.IndexFunc(items, func(it searchItem) bool { return it.under == nil && namesChild(&it, sub) })
 	if at < 0 {
 		return items, false
 	}
-	card := &childCard{session: session, turn: items[at].turn, entry: items[at].entries[0], lane: items[at].lane, ordinal: items[at].ordinal}
+	card := &childCard{session: sub.Session, turn: items[at].turn, entry: items[at].entries[0], lane: items[at].lane, ordinal: items[at].ordinal}
 	for i := range child {
 		child[i].under = card
 	}
@@ -82,11 +81,15 @@ func withChildItems(items []searchItem, session string, child []searchItem) (out
 	return slices.Insert(items, at, child...), true
 }
 
-func namesChild(it *searchItem, session string) bool {
+// namesChild reports the card the child's record names, or one whose call or result carries the child's session.
+func namesChild(it *searchItem, sub *SubagentChild) bool {
 	if it.kind != itemTool {
 		return false
 	}
-	return (it.call != nil && it.call.AgentSubtaskID == session) || (it.result != nil && it.result.AgentSubtaskID == session)
+	if it.call != nil && (sub.Card != "" && it.call.ID == sub.Card || it.call.AgentSubtaskID == sub.Session) {
+		return true
+	}
+	return it.result != nil && it.result.AgentSubtaskID == sub.Session
 }
 
 // searchItems lists the items of the drawn turns in log order of their first member. Boundaries are the client's:

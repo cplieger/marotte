@@ -114,7 +114,7 @@ type RunAppender interface {
 type SubagentAppender interface {
 	// SubagentRecord writes the chat's record of the child, merged over the one held; it runs before anything is
 	// filed for the child.
-	SubagentRecord(ctx context.Context, chatID marotte.ChatID, session, description string, state marotte.BackgroundJobState) error
+	SubagentRecord(ctx context.Context, chatID marotte.ChatID, child *chat.SubagentChild) error
 	// SubagentFoldTarget returns the child's open turn, opening one when none is open; false when the open was refused.
 	SubagentFoldTarget(ctx context.Context, chatID marotte.ChatID, session string) (*turnlog.Turn, bool)
 	// SubagentOpenTurn returns the child's open turn without opening one.

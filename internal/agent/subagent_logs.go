@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -26,7 +27,7 @@ var _ translate.SubagentAppender = (*subagentLogs)(nil)
 
 // subagentStore is the chat store's child records and logs.
 type subagentStore interface {
-	RecordSubagent(ctx context.Context, chatID marotte.ChatID, child chat.SubagentChild) (chat.SubagentChild, error)
+	RecordSubagent(ctx context.Context, chatID marotte.ChatID, child *chat.SubagentChild) (chat.SubagentChild, error)
 	OpenSubagentTurn(ctx context.Context, chatID marotte.ChatID, session string, spec *chat.TurnSpec) (*marotte.Entry, error)
 	AppendSubagentLate(ctx context.Context, chatID marotte.ChatID, session string, late *chat.LateResult) ([]*marotte.Entry, error)
 	SubagentSink(chatID marotte.ChatID, session string) chat.SubagentSink
@@ -37,6 +38,10 @@ type subagentKey struct {
 	session string
 }
 
+func compareSubagentKeys(a, b subagentKey) int {
+	return cmp.Or(cmp.Compare(a.chat, b.chat), cmp.Compare(a.session, b.session))
+}
+
 // subagentRedirect is a redirect written to a child and not yet taken: kiro-cli takes it with the child's
 // user_message_id_assigned (it echoes no redirect), and only then do its words become the next turn's prompt.
 type subagentRedirect struct {
@@ -44,10 +49,12 @@ type subagentRedirect struct {
 	text     string
 }
 
-// subagentLogs' mutex serializes a child's turn opens and closes with the log writes they make.
+// subagentLogs' children lock orders one child's turn opens and closes with the log writes they make; mu guards only
+// the maps, so no child's store write holds up another child or a read.
 type subagentLogs struct {
 	store     subagentStore
 	bus       translate.Broadcaster
+	children  *keylock.Set[subagentKey]
 	open      map[subagentKey]*turnlog.Turn
 	staged    map[subagentKey]*marotte.EntryPrompt
 	redirects map[subagentKey]*subagentRedirect
@@ -58,25 +65,35 @@ type subagentLogs struct {
 
 func newSubagentLogs(store subagentStore, bus translate.Broadcaster) *subagentLogs {
 	return &subagentLogs{
-		store: store, bus: bus,
+		store: store, bus: bus, children: keylock.New(compareSubagentKeys),
 		open: make(map[subagentKey]*turnlog.Turn), staged: make(map[subagentKey]*marotte.EntryPrompt),
 		redirects: make(map[subagentKey]*subagentRedirect), running: make(map[subagentKey]bool),
 	}
+}
+
+// withChild runs fn holding k's child lock; nothing runs once ctx ended.
+func (l *subagentLogs) withChild(ctx context.Context, k subagentKey, fn func()) {
+	unlock, err := l.children.Lock(ctx, k)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	fn()
 }
 
 func (l *subagentLogs) moved(ctx context.Context, chatID marotte.ChatID, session string) {
 	l.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventSubagentLog, chatID, marotte.SubagentLogPayload{Session: session}))
 }
 
-func (l *subagentLogs) SubagentRecord(ctx context.Context, chatID marotte.ChatID, session, description string, state marotte.BackgroundJobState) error {
-	if _, err := l.store.RecordSubagent(ctx, chatID, chat.SubagentChild{Session: session, Description: description, State: state}); err != nil {
+func (l *subagentLogs) SubagentRecord(ctx context.Context, chatID marotte.ChatID, child *chat.SubagentChild) error {
+	if _, err := l.store.RecordSubagent(ctx, chatID, child); err != nil {
 		return err
 	}
-	if state != "" {
+	if child.State != "" {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		k := subagentKey{chatID, session}
-		if state == marotte.BackgroundJobRunning {
+		k := subagentKey{chatID, child.Session}
+		if child.State == marotte.BackgroundJobRunning {
 			l.running[k] = true
 		} else {
 			delete(l.running, k)
@@ -85,19 +102,23 @@ func (l *subagentLogs) SubagentRecord(ctx context.Context, chatID marotte.ChatID
 	return nil
 }
 
-func (l *subagentLogs) SubagentFoldTarget(ctx context.Context, chatID marotte.ChatID, session string) (*turnlog.Turn, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (l *subagentLogs) SubagentFoldTarget(ctx context.Context, chatID marotte.ChatID, session string) (t *turnlog.Turn, ok bool) {
 	k := subagentKey{chatID, session}
-	if t := l.open[k]; t != nil {
-		return t, true
-	}
-	p := l.staged[k]
-	delete(l.staged, k)
-	return l.openLocked(ctx, k, p, marotte.TurnOpenNameWireTurnStart)
+	l.withChild(ctx, k, func() {
+		if t, ok = l.openTurn(k); ok {
+			return
+		}
+		l.mu.Lock()
+		p := l.staged[k]
+		delete(l.staged, k)
+		l.mu.Unlock()
+		t, ok = l.openChild(ctx, k, p, marotte.TurnOpenNameWireTurnStart)
+	})
+	return t, ok
 }
 
-func (l *subagentLogs) openLocked(ctx context.Context, k subagentKey, p *marotte.EntryPrompt, source marotte.TurnOpenSourceName) (*turnlog.Turn, bool) {
+// openChild opens k's next turn on p; the caller holds k's child lock.
+func (l *subagentLogs) openChild(ctx context.Context, k subagentKey, p *marotte.EntryPrompt, source marotte.TurnOpenSourceName) (*turnlog.Turn, bool) {
 	e, err := l.store.OpenSubagentTurn(ctx, k.chat, k.session, &chat.TurnSpec{Prompt: p, Source: source, SessionID: k.session})
 	if err != nil {
 		slog.Warn("sub-agent log: a turn could not be opened; the frame is dropped",
@@ -105,46 +126,57 @@ func (l *subagentLogs) openLocked(ctx context.Context, k subagentKey, p *marotte
 		return nil, false
 	}
 	t := turnlog.Open(e.ID, l.store.SubagentSink(k.chat, k.session))
+	l.mu.Lock()
 	l.open[k] = t
+	l.mu.Unlock()
 	l.moved(ctx, k.chat, k.session)
 	return t, true
 }
 
-func (l *subagentLogs) SubagentOpenTurn(chatID marotte.ChatID, session string) (*turnlog.Turn, bool) {
+func (l *subagentLogs) openTurn(k subagentKey) (*turnlog.Turn, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	t := l.open[subagentKey{chatID, session}]
+	t := l.open[k]
 	return t, t != nil
 }
 
-func (l *subagentLogs) SubagentPrompt(ctx context.Context, chatID marotte.ChatID, session string, p *marotte.EntryPrompt) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.promptLocked(ctx, subagentKey{chatID, session}, p)
+func (l *subagentLogs) SubagentOpenTurn(chatID marotte.ChatID, session string) (*turnlog.Turn, bool) {
+	return l.openTurn(subagentKey{chatID, session})
 }
 
-func (l *subagentLogs) promptLocked(ctx context.Context, k subagentKey, p *marotte.EntryPrompt) {
+func (l *subagentLogs) SubagentPrompt(ctx context.Context, chatID marotte.ChatID, session string, p *marotte.EntryPrompt) {
+	k := subagentKey{chatID, session}
+	l.withChild(ctx, k, func() { l.promptChild(ctx, k, p) })
+}
+
+// promptChild opens k's next turn on p, or holds p for it while a turn is open; the caller holds k's child lock.
+func (l *subagentLogs) promptChild(ctx context.Context, k subagentKey, p *marotte.EntryPrompt) {
+	l.mu.Lock()
 	if l.open[k] != nil {
 		l.staged[k] = p
+		l.mu.Unlock()
 		return
 	}
-	l.openLocked(ctx, k, p, marotte.TurnOpenNamePrompt)
+	l.mu.Unlock()
+	l.openChild(ctx, k, p, marotte.TurnOpenNamePrompt)
 }
 
 // SubagentAccepted takes the child's redirect as kiro-cli accepted it, under the user message id it assigned: its
 // words are the prompt of the child's next turn. accepted closes only once they are filed, because it releases the
 // POST's 202 and a read after that must find them.
 func (l *subagentLogs) SubagentAccepted(ctx context.Context, chatID marotte.ChatID, session, messageID string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	k := subagentKey{chatID, session}
-	r := l.redirects[k]
-	if r == nil {
-		return
-	}
-	delete(l.redirects, k)
-	l.promptLocked(ctx, k, &marotte.EntryPrompt{ID: cmp.Or(messageID, ids.New(16, ids.StdLower)), Text: r.text})
-	close(r.accepted)
+	l.withChild(ctx, k, func() {
+		l.mu.Lock()
+		r := l.redirects[k]
+		delete(l.redirects, k)
+		l.mu.Unlock()
+		if r == nil {
+			return
+		}
+		l.promptChild(ctx, k, &marotte.EntryPrompt{ID: cmp.Or(messageID, ids.New(16, ids.StdLower)), Text: r.text})
+		close(r.accepted)
+	})
 }
 
 // beginRedirect records a redirect about to be written to the child; false while another is still being taken.
@@ -180,20 +212,20 @@ func (l *subagentLogs) endRedirect(ctx context.Context, chatID marotte.ChatID, s
 	if err == nil || pending && !shown {
 		return
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	k := subagentKey{chatID, session}
-	if pending {
-		if l.open[k] != nil {
-			slog.Warn("sub-agent redirect: kiro-cli failed words it never took while the child's turn runs",
-				"chat_id", chatID, "session_id", logsafe.Field(session), "error", err)
-			return
+	l.withChild(ctx, k, func() {
+		if pending {
+			if _, open := l.openTurn(k); open {
+				slog.Warn("sub-agent redirect: kiro-cli failed words it never took while the child's turn runs",
+					"chat_id", chatID, "session_id", logsafe.Field(session), "error", err)
+				return
+			}
+			if _, ok := l.openChild(ctx, k, &marotte.EntryPrompt{ID: ids.New(16, ids.StdLower), Text: r.text}, marotte.TurnOpenNamePrompt); !ok {
+				return
+			}
 		}
-		if _, ok := l.openLocked(ctx, k, &marotte.EntryPrompt{ID: ids.New(16, ids.StdLower), Text: r.text}, marotte.TurnOpenNamePrompt); !ok {
-			return
-		}
-	}
-	l.closeLocked(ctx, k, marotte.TurnConclusion{Outcome: marotte.TurnOutcomeFailed, Reason: redirectFailure(err), Known: true})
+		l.closeChild(ctx, k, marotte.TurnConclusion{Outcome: marotte.TurnOutcomeFailed, Reason: redirectFailure(err), Known: true})
+	})
 }
 
 // redirectFailure is a failed redirect's account, in kiro-cli's words when it refused.
@@ -246,26 +278,29 @@ func (l *subagentLogs) openEntries(chatID marotte.ChatID, session string) []maro
 // closes interrupted and no child is running until the new engine reports its job.
 func (l *subagentLogs) newGeneration(ctx context.Context) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	clear(l.running)
 	clear(l.staged)
-	for k := range l.open {
-		l.closeLocked(ctx, k, marotte.ConcludeStopReason(marotte.StopReasonInterrupted))
+	open := slices.Collect(maps.Keys(l.open))
+	l.mu.Unlock()
+	for _, k := range open {
+		l.withChild(ctx, k, func() { l.closeChild(ctx, k, marotte.ConcludeStopReason(marotte.StopReasonInterrupted)) })
 	}
 }
 
 func (l *subagentLogs) SubagentTurnEnd(ctx context.Context, chatID marotte.ChatID, session string, c marotte.TurnConclusion) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.closeLocked(ctx, subagentKey{chatID, session}, c)
+	k := subagentKey{chatID, session}
+	l.withChild(ctx, k, func() { l.closeChild(ctx, k, c) })
 }
 
-func (l *subagentLogs) closeLocked(ctx context.Context, k subagentKey, c marotte.TurnConclusion) {
+// closeChild closes k's open turn with c; the caller holds k's child lock.
+func (l *subagentLogs) closeChild(ctx context.Context, k subagentKey, c marotte.TurnConclusion) {
+	l.mu.Lock()
 	t := l.open[k]
+	delete(l.open, k)
+	l.mu.Unlock()
 	if t == nil {
 		return
 	}
-	delete(l.open, k)
 	if _, err := t.Close(ctx, c); err != nil {
 		slog.Warn("sub-agent log: closing a turn", "chat_id", k.chat, "session_id", logsafe.Field(k.session), "error", err)
 	}

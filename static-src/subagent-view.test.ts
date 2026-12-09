@@ -55,6 +55,7 @@ const { subagentTabProjectsChat, showSubagent, refreshSubagent, openSubagentView
 const { refreshChatView } = await import("./chat.js");
 const { clearAllEntrySigs } = await import("./store-signals.js");
 const { mountedWindow } = await import("./messages-blocks.js");
+const { recheckUnsaved, unsavedOwners } = await import("./unsaved.js");
 const mockHasTab = vi.mocked(hasTab);
 
 /** `messages-blocks.ts`'s unexported `renderIDFor`, mirrored: the registry is the only observable
@@ -955,6 +956,53 @@ describe("a sub-agent session's page", () => {
       job: { id: child },
     });
   }
+
+  // First in this block: the drafts later cases leave would hold the page on their own.
+  it("drops the unsent words of a child that stops working, so they no longer hold the page", async () => {
+    movedChild("c-stop", "t-stop", "sess-stop");
+    worker.use(
+      http.get("/api/chats/:chat/subagents/:session", ({ params }) => {
+        const log = childLog(String(params["session"]), "a finished child");
+        return HttpResponse.json({
+          ...log,
+          entries: [
+            ...log.entries,
+            {
+              id: "sess-stop-close",
+              turn: "sess-stop-t1",
+              kind: "turn_close",
+              seq: 2,
+              ts: 3,
+              payload: { outcome: "completed" },
+            },
+          ],
+        });
+      }),
+    );
+    show("c-stop", "sess-stop");
+    await vi.waitFor(() => {
+      expect(composerShown()).toBe(true);
+    });
+    input().value = "words it will never take";
+    recheckUnsaved();
+    expect(unsavedOwners()).toContain("a message to a sub-agent");
+    push(
+      "c-stop",
+      "t-stop",
+      "tool_result",
+      {
+        status: "completed",
+        agent_subtask_id: "sess-stop",
+        job: { id: "sess-stop", end: { status: "completed", duration_ms: 5 } },
+      },
+      { id: "inv-sess-stop:result" },
+    );
+    show("c-stop", "sess-stop");
+    await vi.waitFor(() => {
+      expect(composerShown()).toBe(false);
+    });
+    expect(unsavedOwners()).not.toContain("a message to a sub-agent");
+  });
 
   it("opens the child named only by the move, reads its own log, and still finds it once the result lands", async () => {
     movedChild("c-move", "t-move", "sess-m");

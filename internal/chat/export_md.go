@@ -37,7 +37,7 @@ func renderChatMarkdown(c *marotte.Chat, entries []marotte.Entry, children ...su
 	byTurn := make(map[string][]*subagentRead)
 	var unplaced []*subagentRead
 	for i := range children {
-		if turn, ok := cards[children[i].child.Session]; ok {
+		if turn, ok := cards.of(&children[i].child); ok {
 			byTurn[turn] = append(byTurn[turn], &children[i])
 		} else {
 			unplaced = append(unplaced, &children[i])
@@ -56,10 +56,22 @@ func renderChatMarkdown(c *marotte.Chat, entries []marotte.Entry, children ...su
 	return b.String()
 }
 
-// subagentCardTurns maps each sub-agent session a tool card names, by its call's agent_subtask_id or its result's,
-// to the card's turn; the first card naming a session wins.
-func subagentCardTurns(entries []marotte.Entry) map[string]string {
-	out := make(map[string]string)
+// cardTurns is the turn of each tool card by its call id, and by each sub-agent session a call or result names.
+type cardTurns struct {
+	byCall, bySession map[string]string
+}
+
+// of is the turn of the card the child's record names, else of the first card naming its session.
+func (c cardTurns) of(child *SubagentChild) (string, bool) {
+	if turn, ok := c.byCall[child.Card]; ok && child.Card != "" {
+		return turn, true
+	}
+	turn, ok := c.bySession[child.Session]
+	return turn, ok
+}
+
+func subagentCardTurns(entries []marotte.Entry) cardTurns {
+	out := cardTurns{byCall: make(map[string]string), bySession: make(map[string]string)}
 	for i := range entries {
 		e := &entries[i]
 		var named string
@@ -67,6 +79,7 @@ func subagentCardTurns(entries []marotte.Entry) map[string]string {
 		case marotte.EntryKindToolCall:
 			var call marotte.EntryToolCall
 			if decodePayload(e, &call) {
+				out.byCall[call.ID] = e.Turn
 				named = call.AgentSubtaskID
 			}
 		case marotte.EntryKindToolResult:
@@ -75,8 +88,8 @@ func subagentCardTurns(entries []marotte.Entry) map[string]string {
 				named = res.AgentSubtaskID
 			}
 		}
-		if _, seen := out[named]; named != "" && !seen {
-			out[named] = e.Turn
+		if _, seen := out.bySession[named]; named != "" && !seen {
+			out.bySession[named] = e.Turn
 		}
 	}
 	return out

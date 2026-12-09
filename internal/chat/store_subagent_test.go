@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +15,7 @@ import (
 
 func recordChild(t *testing.T, s *Store, chatID marotte.ChatID, session string, state marotte.BackgroundJobState) {
 	t.Helper()
-	if _, err := s.RecordSubagent(t.Context(), chatID, SubagentChild{Session: session, Agent: "worker", State: state}); err != nil {
+	if _, err := s.RecordSubagent(t.Context(), chatID, &SubagentChild{Session: session, Agent: "worker", State: state}); err != nil {
 		t.Fatalf("record child %s: %v", session, err)
 	}
 }
@@ -81,30 +80,6 @@ func TestHeldSessions_RefusesWhenAChatsChildrenCannotBeRead(t *testing.T) {
 	}
 }
 
-func TestSubagentOwners_NamesEachChildWithItsChatsCurrentSession(t *testing.T) {
-	s, _ := newTestStore(t)
-	seedChat(t, s, "c1", "sess_old", "sess_parent")
-	recordChild(t, s, "c1", "sess_running", marotte.BackgroundJobRunning)
-	recordChild(t, s, "c1", "sess_ended", marotte.BackgroundJobCompleted)
-	seedChat(t, s, "c2", "sess_other")
-	if err := os.WriteFile(filepath.Join(s.dir, "c2", subagentDirName), []byte("not a directory"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	owners, err := s.SubagentOwners(t.Context())
-	if err == nil {
-		t.Error("SubagentOwners over an unreadable children directory returned no error")
-	}
-	slices.SortFunc(owners, func(a, b SubagentOwner) int { return strings.Compare(string(a.Child), string(b.Child)) })
-	want := []SubagentOwner{
-		{Chat: "c1", Parent: "sess_parent", Child: "sess_ended"},
-		{Chat: "c1", Parent: "sess_parent", Child: "sess_running"},
-	}
-	if !slices.Equal(owners, want) {
-		t.Errorf("SubagentOwners = %+v, want %+v", owners, want)
-	}
-}
-
 func TestSubagentLog_DeletedWithItsChat(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChat(t, s, "c1", "sess_old", "sess_parent")
@@ -158,7 +133,7 @@ func TestSubagentLog_RefusesAPathSessionID(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChat(t, s, "c1", "sess_parent")
 	for _, session := range []string{"", "..", "../c2", "a/b", `a\b`, "sess.x"} {
-		if _, err := s.RecordSubagent(t.Context(), "c1", SubagentChild{Session: session}); !errors.Is(err, ErrInvalidSubagentSession) {
+		if _, err := s.RecordSubagent(t.Context(), "c1", &SubagentChild{Session: session}); !errors.Is(err, ErrInvalidSubagentSession) {
 			t.Errorf("RecordSubagent(%q) = %v, want ErrInvalidSubagentSession", session, err)
 		}
 		if _, err := s.SubagentEntries(t.Context(), "c1", session); !errors.Is(err, ErrInvalidSubagentSession) {
@@ -206,7 +181,7 @@ func TestSubagentEntries_UnknownChildIsNotFound(t *testing.T) {
 
 func TestRecordSubagent_RefusesAMissingChat(t *testing.T) {
 	s, _ := newTestStore(t)
-	if _, err := s.RecordSubagent(t.Context(), "c1", SubagentChild{Session: "sess_child"}); !errors.Is(err, ErrChatNotFound) {
+	if _, err := s.RecordSubagent(t.Context(), "c1", &SubagentChild{Session: "sess_child"}); !errors.Is(err, ErrChatNotFound) {
 		t.Errorf("RecordSubagent with no chat = %v, want ErrChatNotFound", err)
 	}
 	if _, err := os.Stat(filepath.Join(s.dir, "c1")); !errors.Is(err, os.ErrNotExist) {
@@ -217,23 +192,30 @@ func TestRecordSubagent_RefusesAMissingChat(t *testing.T) {
 func TestRecordSubagent_KeepsWhatAnUpdateLeavesOut(t *testing.T) {
 	s, _ := newTestStore(t)
 	seedChat(t, s, "c1", "sess_parent")
-	if _, err := s.RecordSubagent(t.Context(), "c1", SubagentChild{Session: "sess_child", Agent: "worker", Description: "do it", State: marotte.BackgroundJobRunning}); err != nil {
+	if _, err := s.RecordSubagent(t.Context(), "c1", &SubagentChild{Session: "sess_child", Description: "do it", State: marotte.BackgroundJobRunning}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.RecordSubagent(t.Context(), "c1", SubagentChild{Session: "sess_child", State: marotte.BackgroundJobCancelled})
+	if _, err := s.RecordSubagent(t.Context(), "c1", &SubagentChild{Session: "sess_child", Agent: "worker", Card: "tc-card"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.RecordSubagent(t.Context(), "c1", &SubagentChild{Session: "sess_child", State: marotte.BackgroundJobCancelled})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Agent != "worker" || got.Description != "do it" || got.State != marotte.BackgroundJobCancelled || got.CreatedAt == 0 {
-		t.Errorf("record after the update = %+v", got)
+	want := SubagentChild{Session: "sess_child", Agent: "worker", Card: "tc-card", Description: "do it", State: marotte.BackgroundJobCancelled, CreatedAt: got.CreatedAt}
+	if got != want || got.CreatedAt == 0 {
+		t.Errorf("record after the updates = %+v, want %+v", got, want)
 	}
 	fresh, err := NewStore(s.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	children, err := fresh.Subagents(t.Context(), "c1")
-	if err != nil || len(children) != 1 || children[0] != got {
-		t.Errorf("Subagents from a fresh store = %+v, %v; want [%+v]", children, err, got)
+	dir, err := fresh.subagentDir("c1", "sess_child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read, err := readChildRecord(dir); err != nil || read != got {
+		t.Errorf("record from a fresh store = %+v, %v; want %+v", read, err, got)
 	}
 }
 
@@ -259,6 +241,27 @@ func TestSubagentLogs_EvictedAfterTheyEnd(t *testing.T) {
 	}
 	if cached := s.cachedSubagentLogs(); cached != 0 {
 		t.Errorf("cached child logs after reading ended children = %d, want 0", cached)
+	}
+}
+
+// A child whose record still says running, as one an engine end left, is cached only while a turn is open in it.
+func TestSubagentLogs_ARunningChildIsEvictedBetweenTurns(t *testing.T) {
+	s, _ := newTestStore(t)
+	seedChat(t, s, "c1", "sess_parent")
+	recordChild(t, s, "c1", "sess_child", marotte.BackgroundJobRunning)
+	writeChildTurn(t, s, "c1", "sess_child", "first turn")
+	if cached := s.cachedSubagentLogs(); cached != 0 {
+		t.Errorf("cached child logs after the running child's turn closed = %d, want 0", cached)
+	}
+	if entries, err := s.SubagentEntries(t.Context(), "c1", "sess_child"); err != nil || len(childText(t, entries)) != 1 {
+		t.Fatalf("SubagentEntries = %d entries, %v", len(entries), err)
+	}
+	if cached := s.cachedSubagentLogs(); cached != 0 {
+		t.Errorf("cached child logs after a read of the running child = %d, want 0", cached)
+	}
+	writeChildTurn(t, s, "c1", "sess_child", "second turn")
+	if entries, err := s.SubagentEntries(t.Context(), "c1", "sess_child"); err != nil || len(childText(t, entries)) != 2 {
+		t.Errorf("SubagentEntries after a reopen = %d texts, %v; want both turns", len(childText(t, entries)), err)
 	}
 }
 

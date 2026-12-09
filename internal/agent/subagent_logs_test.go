@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -190,23 +189,5 @@ func TestChildren_KeptByACloseForgottenByADelete(t *testing.T) {
 	h.DeleteChatStateByChain(t.Context(), "c1", []string{parent}, command.RunStopChatDeleted)
 	if h.translator.IsSubagent("c1", string(recChild)) {
 		t.Error("the delete kept the child")
-	}
-}
-
-// An engine start names every recorded child to the translator as well as the router, so a child's frame that beats
-// its parent's attach after a restart is still the child's.
-func TestSeedChildren_NamesRecordedChildrenToTheTranslator(t *testing.T) {
-	t.Parallel()
-	h, cs, _ := newTestHub()
-	openChat(t, h, "c1")
-	if _, err := cs.RecordSubagent(t.Context(), "c1", chat.SubagentChild{Session: string(recChild), State: marotte.BackgroundJobRunning}); err != nil {
-		t.Fatalf("Setup: RecordSubagent: %v", err)
-	}
-	if h.translator.IsSubagent("c1", string(recChild)) {
-		t.Fatal("Setup: the translator already names the child")
-	}
-	h.seedChildren()
-	if !h.translator.IsSubagent("c1", string(recChild)) {
-		t.Error("the engine start did not name the recorded child to the translator")
 	}
 }

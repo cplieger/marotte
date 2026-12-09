@@ -35,10 +35,12 @@ var ErrInvalidSubagentSession = errors.New("chat: invalid sub-agent session id")
 // ErrSubagentNotFound is a chat that exists with no record of the named child.
 var ErrSubagentNotFound = errors.New("chat: no such sub-agent session")
 
-// SubagentChild is a child session's record: the agent it runs, the task KAS gave its job, and the job's state.
+// SubagentChild is a child session's record: the agent it runs, the parent's tool card that delegated to it, the task
+// KAS gave its job, and the job's state.
 type SubagentChild struct {
 	Session     string                     `json:"session"`
 	Agent       string                     `json:"agent,omitempty"`
+	Card        string                     `json:"card,omitempty"`
 	Description string                     `json:"description,omitempty"`
 	State       marotte.BackgroundJobState `json:"state,omitempty"`
 	CreatedAt   int64                      `json:"created_at"`
@@ -52,12 +54,6 @@ func (c *SubagentChild) Ended() bool {
 type subagentKey struct {
 	chat    marotte.ChatID
 	session string
-}
-
-// childLog is a cached child log with its record's job state. Both are read and written under the parent's lock.
-type childLog struct {
-	log   *EntryLog
-	ended bool
 }
 
 func (s *Store) subagentDir(chatID marotte.ChatID, session string) (string, error) {
@@ -111,7 +107,7 @@ func readChildRecord(dir string) (SubagentChild, error) {
 // RecordSubagent writes chatID's record of child, merged over the one held: an empty field keeps its held value. It
 // answers the record now on disk. A chat with no header is refused (ErrChatNotFound, ErrTombstoned), so a child of a
 // deleted chat never recreates its directory.
-func (s *Store) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child SubagentChild) (SubagentChild, error) {
+func (s *Store) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child *SubagentChild) (SubagentChild, error) {
 	if err := ctx.Err(); err != nil {
 		return SubagentChild{}, err
 	}
@@ -134,6 +130,7 @@ func (s *Store) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child
 	}
 	next := held
 	next.Agent = cmp.Or(child.Agent, held.Agent)
+	next.Card = cmp.Or(child.Card, held.Card)
 	next.Description = cmp.Or(child.Description, held.Description)
 	next.State = cmp.Or(child.State, held.State)
 	if next != held || errors.Is(err, ErrSubagentNotFound) {
@@ -146,47 +143,7 @@ func (s *Store) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child
 			return SubagentChild{}, fmt.Errorf("write sub-agent record %s: %w", dir, werr)
 		}
 	}
-	key := subagentKey{chatID, child.Session}
-	if v, ok := s.subLogs.Load(key); ok {
-		cl, _ := v.(*childLog)
-		cl.ended = next.Ended()
-		s.evictIdleLocked(key, cl)
-	}
 	return next, nil
-}
-
-// Subagents answers chatID's child records, oldest first.
-func (s *Store) Subagents(ctx context.Context, chatID marotte.ChatID) ([]SubagentChild, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	m := s.lock(chatID)
-	m.Lock()
-	defer m.Unlock()
-	if err := s.presentLocked(chatID); err != nil {
-		return nil, err
-	}
-	sessions, err := s.childSessions(chatID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]SubagentChild, 0, len(sessions))
-	for _, session := range sessions {
-		dir, derr := s.subagentDir(chatID, session)
-		if derr != nil {
-			return nil, derr
-		}
-		c, rerr := readChildRecord(dir)
-		if errors.Is(rerr, ErrSubagentNotFound) {
-			continue
-		}
-		if rerr != nil {
-			return nil, rerr
-		}
-		out = append(out, c)
-	}
-	slices.SortFunc(out, func(a, b SubagentChild) int { return cmp.Compare(a.CreatedAt, b.CreatedAt) })
-	return out, nil
 }
 
 // childSessions lists the session ids under chatID's subagents directory, none when it has none. It takes no lock:
@@ -212,39 +169,6 @@ func (s *Store) childSessions(chatID marotte.ChatID) ([]string, error) {
 	return out, nil
 }
 
-// SubagentOwner is a recorded child session and the session of the chat it belongs to.
-type SubagentOwner struct {
-	Chat   marotte.ChatID
-	Parent marotte.SessionID
-	Child  marotte.SessionID
-}
-
-// SubagentOwners lists every recorded child of every chat that has a session. A chat whose children cannot be read
-// is left out and named in the joined error; the rest are still returned.
-func (s *Store) SubagentOwners(ctx context.Context) ([]SubagentOwner, error) {
-	headers, complete := s.listWithCompleteness(ctx)
-	var errs []error
-	if !complete {
-		errs = append(errs, errChatsUnread)
-	}
-	var out []SubagentOwner
-	for i := range headers {
-		h := &headers[i]
-		if h.ACPSessionID == "" {
-			continue
-		}
-		children, err := s.childSessions(marotte.ChatID(h.ID))
-		if err != nil {
-			errs = append(errs, fmt.Errorf("chat %s: %w", h.ID, err))
-			continue
-		}
-		for _, c := range children {
-			out = append(out, SubagentOwner{Chat: marotte.ChatID(h.ID), Parent: marotte.SessionID(h.ACPSessionID), Child: marotte.SessionID(c)})
-		}
-	}
-	return out, errors.Join(errs...)
-}
-
 // chainWithChildren is c's session chain with its recorded children first, so the current session stays last. An
 // unreadable children directory leaves them out with a warning: once the chat is gone the orphan sweep removes them.
 func (s *Store) chainWithChildren(chatID marotte.ChatID, chain []string) []string {
@@ -256,8 +180,8 @@ func (s *Store) chainWithChildren(chatID marotte.ChatID, chain []string) []strin
 	return slices.Concat(children, chain)
 }
 
-// withSubagentLog runs op on chatID's child log under the chat's lock, then closes and drops the log when the child's
-// job ended and no turn is open. A chat with no header, or no record of the child, is refused before anything opens.
+// withSubagentLog runs op on chatID's child log under the chat's lock, then closes and drops the log when no turn is
+// open in it. A chat with no header, or no record of the child, is refused before anything opens.
 func (s *Store) withSubagentLog(ctx context.Context, chatID marotte.ChatID, session string, op func(l *EntryLog) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -279,23 +203,21 @@ func (s *Store) withSubagentLog(ctx context.Context, chatID marotte.ChatID, sess
 // the child's directory.
 func (s *Store) withSubagentLogLocked(ctx context.Context, chatID marotte.ChatID, session, dir string, op func(l *EntryLog) error) error {
 	key := subagentKey{chatID, session}
-	var cl *childLog
+	var l *EntryLog
 	if v, ok := s.subLogs.Load(key); ok {
-		cl, _ = v.(*childLog)
+		l, _ = v.(*EntryLog)
 	} else {
-		rec, rerr := readChildRecord(dir)
-		if rerr != nil {
+		if _, rerr := readChildRecord(dir); rerr != nil {
 			return rerr
 		}
-		l, oerr := OpenEntryLog(ctx, dir, NoHeader(), withEntryFileCap(int64(s.fileCap)))
-		if oerr != nil {
+		var oerr error
+		if l, oerr = OpenEntryLog(ctx, dir, NoHeader(), withEntryFileCap(int64(s.fileCap))); oerr != nil {
 			return oerr
 		}
-		cl = &childLog{log: l, ended: rec.Ended()}
-		s.subLogs.Store(key, cl)
+		s.subLogs.Store(key, l)
 	}
-	err := op(cl.log)
-	s.evictIdleLocked(key, cl)
+	err := op(l)
+	s.evictIdleLocked(key, l)
 	return err
 }
 
@@ -316,7 +238,7 @@ type subagentRead struct {
 }
 
 // subagentReadsLocked reads every recorded child of chatID, oldest first. The caller holds the chat's lock and has
-// checked its header. A child directory with no record yet is skipped, as Subagents skips it; any other unreadable
+// checked its header. A child directory with no record yet is skipped; any other unreadable
 // child fails the read, so a search never reports a miss for text it did not read.
 func (s *Store) subagentReadsLocked(ctx context.Context, chatID marotte.ChatID) ([]subagentRead, error) {
 	sessions, err := s.childSessions(chatID)
@@ -353,14 +275,14 @@ func (s *Store) subagentReadsLocked(ctx context.Context, chatID marotte.ChatID) 
 	return out, nil
 }
 
-// evictIdleLocked closes and drops an ended child's log with no open turn; the next use reopens it. Caller holds the
-// chat's lock.
-func (s *Store) evictIdleLocked(key subagentKey, cl *childLog) {
-	if !cl.ended || cl.log.hasOpenTurn() {
+// evictIdleLocked closes and drops a child log with no open turn; the next use reopens it. Caller holds the chat's
+// lock.
+func (s *Store) evictIdleLocked(key subagentKey, l *EntryLog) {
+	if l.hasOpenTurn() {
 		return
 	}
 	s.subLogs.Delete(key)
-	if err := cl.log.Close(); err != nil {
+	if err := l.Close(); err != nil {
 		slog.Warn("sub-agent log: closing an idle log", "chat_id", key.chat, "session_id", logsafe.Field(key.session), "error", err)
 	}
 }
@@ -370,8 +292,8 @@ func (s *Store) evictIdleLocked(key subagentKey, cl *childLog) {
 func (s *Store) removeSubagentLogs(chatID marotte.ChatID) {
 	s.subLogs.Range(func(k, v any) bool {
 		if key, _ := k.(subagentKey); key.chat == chatID {
-			if cl, ok := v.(*childLog); ok {
-				_ = cl.log.Remove()
+			if l, ok := v.(*EntryLog); ok {
+				_ = l.Remove()
 			}
 			s.subLogs.Delete(k)
 		}

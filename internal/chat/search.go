@@ -203,7 +203,7 @@ func searchEntries(entries []marotte.Entry, drawn map[string]struct{}, raw strin
 		ch := &children[i]
 		ct := indexSearchTurns(ch.entries, ch.drawn)
 		var placed bool
-		if items, placed = withChildItems(items, ch.child.Session, searchItems(ch.entries, ct)); placed {
+		if items, placed = withChildItems(items, &ch.child, searchItems(ch.entries, ct)); placed {
 			scanned += drawnEntries(ch.entries, ct)
 		}
 	}

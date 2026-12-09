@@ -164,7 +164,7 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	t.applyToolCallUpdate(ctx, chatID, attr, turn, &open, &tc, &tu, content)
 	if tc.Job != nil && sc.chatLog() {
 		t.jobs.noteCard(chatID, tc.Job.ID, tc.ID)
-		t.noteSubagentCard(ctx, chatID, tu.Meta.Kiro.Job)
+		t.noteSubagentCard(ctx, chatID, &tc, tu.Meta.Kiro.Job)
 	}
 	if !tc.Status.Terminal() {
 		turn.SetOpenCall(tu.ToolCallID, &tc)

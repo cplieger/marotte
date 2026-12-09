@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/cplieger/marotte/internal/bridge"
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -66,7 +65,7 @@ func (r *engineRouter) route(h *bridge.FrameHead, gen uint64) marotte.SessionID 
 		return r.routeWorkflowLocked(h, gen)
 	}
 	if h.JobKind == jobKindSubagent && h.JobID != "" && h.SessionID != "" {
-		r.learnChildLocked(marotte.SessionID(h.JobID), h.SessionID)
+		r.children[marotte.SessionID(h.JobID)] = h.SessionID
 	}
 	if parent, ok := r.children[h.SessionID]; ok {
 		return parent
@@ -95,23 +94,6 @@ func (r *engineRouter) routeWorkflowLocked(h *bridge.FrameHead, gen uint64) maro
 		delete(r.started[gen], h.WorkflowID)
 	}
 	return r.owner[h.WorkflowID]
-}
-
-// learnChildLocked maps child to the chat session its issuer's frames reach, so a grandchild lands on the chat too.
-func (r *engineRouter) learnChildLocked(child, issuer marotte.SessionID) {
-	if parent, ok := r.children[issuer]; ok {
-		issuer = parent
-	}
-	r.children[child] = issuer
-}
-
-// seedChildren adds the recorded child → chat session rows; it runs before an engine generation's first frame.
-func (r *engineRouter) seedChildren(owners []chat.SubagentOwner) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, o := range owners {
-		r.children[o.Child] = o.Parent
-	}
 }
 
 // forgetChildren drops every child row keyed by, or routed to, a session of a deleted chat's chain.

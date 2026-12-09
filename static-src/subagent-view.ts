@@ -358,7 +358,11 @@ function paint(chatID: string, subtaskID: string, slice: SubagentSlice | undefin
   const turns = backed ? (childTurns(chatID, subtaskID) ?? []) : [];
   // A redirect's turn runs past its job's end, so an open turn of the child's own log works too.
   const working = inFlight(run.state) || turns.some((t) => t.outcome === "running");
-  paintComposer(backed && working ? { chatID, session: subtaskID } : undefined);
+  if (backed && working) {
+    paintComposer({ chatID, session: subtaskID });
+  } else {
+    dropDraft({ chatID, session: subtaskID });
+  }
   syncShown(m, backed, turns);
   wireDoor();
   if (kept === undefined) {
@@ -608,6 +612,21 @@ function paintComposer(next: ComposerTarget | undefined): void {
   composerTarget = next;
   input.readOnly = sending.has(now);
   form.classList.toggle("hidden", next === undefined);
+}
+
+/** Hide the composer for a child that takes no more messages, discarding its unsent words: nothing can send them. */
+function dropDraft(t: ComposerTarget): void {
+  const key = draftKey(t);
+  const parts = composerParts();
+  let held = drafts.delete(key);
+  if (parts !== undefined && draftKey(composerTarget) === key) {
+    held ||= parts.input.value.trim() !== "";
+    parts.input.value = "";
+  }
+  paintComposer(undefined);
+  if (held) {
+    recheckUnsaved();
+  }
 }
 
 function saveDraft(key: string, text: string): void {

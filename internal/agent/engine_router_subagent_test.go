@@ -1,12 +1,10 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/bridge"
-	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -72,41 +70,6 @@ func TestRouter_ChildRowSurvivesTheJobEndUntilTheChatIsDeleted(t *testing.T) {
 	}
 	if parent, ok := r.childParent(recChild); ok {
 		t.Errorf("childParent after the delete = %q, want no row", parent)
-	}
-}
-
-// A grandchild's frames go where its parent child's go: the chat's lane.
-func TestRouter_ANestedChildRoutesToTheChatsLane(t *testing.T) {
-	t.Parallel()
-	r := newEngineRouter()
-	r.route(&recJobRunning, 1)
-	r.route(&bridge.FrameHead{Method: methodKiroJobUpdate, SessionID: recChild, JobID: "sess_grandchild", JobKind: "subagent"}, 1)
-	if got := r.route(&bridge.FrameHead{Method: marotte.MethodSessionUpdate, SessionID: "sess_grandchild"}, 1); got != recParent {
-		t.Errorf("a grandchild frame routed to %q, want the chat's lane %q", got, recParent)
-	}
-}
-
-// After a restart, the recorded children are routed before KAS re-sends a single job update: a fresh runtime over a
-// store holding a child routes the child's frame to its chat's session from the engine's first frame.
-func TestRouter_SeedsRecordedChildrenAtEngineStart(t *testing.T) {
-	t.Parallel()
-	cs := newTestChatStore()
-	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
-		c.Name, c.ACPSessionID = "A", string(recParent)
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cs.RecordSubagent(t.Context(), "c1", chat.SubagentChild{Session: string(recChild), State: marotte.BackgroundJobRunning}); err != nil {
-		t.Fatal(err)
-	}
-	br := newFakeBridge()
-	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return br }, br), cs)
-	cs.wire(h)
-	awaitBoot(h)
-	t.Cleanup(func() { shutdownHub(t, h) })
-	if got := h.router.route(&bridge.FrameHead{Method: marotte.MethodSessionUpdate, SessionID: recChild}, 1); got != recParent {
-		t.Errorf("a recorded child's frame routed to %q, want its chat's session %q", got, recParent)
 	}
 }
 

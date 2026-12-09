@@ -28,7 +28,7 @@ func TestOrphanSweep_SparesAWaitingChildAfterRestart(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := before.RecordSubagent(t.Context(), "c1", chat.SubagentChild{Session: "sess_child", State: marotte.BackgroundJobRunning}); err != nil {
+	if _, err := before.RecordSubagent(t.Context(), "c1", &chat.SubagentChild{Session: "sess_child", State: marotte.BackgroundJobRunning}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := chat.NewStore(chats)

@@ -1,9 +1,11 @@
 package translate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/chat"
@@ -17,7 +19,7 @@ type childLogs struct {
 	open    map[string]*turnlog.Turn
 	staged  map[string]*marotte.EntryPrompt
 	prompts map[string][]string
-	records map[string]marotte.BackgroundJobState
+	records map[string]chat.SubagentChild
 	// accepted is each child's user message ids kiro-cli assigned to a redirect.
 	accepted  map[string][]string
 	recordErr error
@@ -26,7 +28,7 @@ type childLogs struct {
 func newChildLogs(tl *turnLogs) *childLogs {
 	return &childLogs{
 		tl: tl, open: map[string]*turnlog.Turn{}, staged: map[string]*marotte.EntryPrompt{},
-		prompts: map[string][]string{}, records: map[string]marotte.BackgroundJobState{}, accepted: map[string][]string{},
+		prompts: map[string][]string{}, records: map[string]chat.SubagentChild{}, accepted: map[string][]string{},
 	}
 }
 
@@ -34,21 +36,18 @@ var _ SubagentAppender = (*childLogs)(nil)
 
 func childKey(chatID marotte.ChatID, session string) string { return string(chatID) + "/" + session }
 
-func (c *childLogs) SubagentRecord(_ context.Context, chatID marotte.ChatID, session, _ string, state marotte.BackgroundJobState) error {
+// SubagentRecord merges child over the held record as the chat store does: an empty field keeps its held value.
+func (c *childLogs) SubagentRecord(_ context.Context, chatID marotte.ChatID, child *chat.SubagentChild) error {
 	if c.recordErr != nil {
 		return c.recordErr
 	}
-	if held, ok := c.records[childKey(chatID, session)]; !ok || state != "" {
-		c.records[childKey(chatID, session)] = cmpState(state, held)
+	k := childKey(chatID, child.Session)
+	held := c.records[k]
+	c.records[k] = chat.SubagentChild{
+		Session: child.Session, Agent: cmp.Or(child.Agent, held.Agent), Card: cmp.Or(child.Card, held.Card),
+		Description: cmp.Or(child.Description, held.Description), State: cmp.Or(child.State, held.State),
 	}
 	return nil
-}
-
-func cmpState(a, b marotte.BackgroundJobState) marotte.BackgroundJobState {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func (c *childLogs) openTurn(k string, p *marotte.EntryPrompt) *turnlog.Turn {
@@ -157,7 +156,7 @@ func TestSubagent_LearnedFromItsJobAndKeptPastTheJobEnd(t *testing.T) {
 	if !attr.Subagent || attr.Step || attr.ChatOwned() || attr.SessionID != "child-1" {
 		t.Errorf("Attribute(child-1) = %+v, want the chat's sub-agent", attr)
 	}
-	if got := children.records["c1/child-1"]; got != marotte.BackgroundJobRunning {
+	if got := children.records["c1/child-1"].State; got != marotte.BackgroundJobRunning {
 		t.Errorf("record state = %q, want running", got)
 	}
 	if !tr.foreignSession("c1", "child-1") {
@@ -171,7 +170,7 @@ func TestSubagent_LearnedFromItsJobAndKeptPastTheJobEnd(t *testing.T) {
 	if !tr.Attribute("c1", "child-1", nil).Subagent {
 		t.Error("child-1 is no longer the chat's after its job ended")
 	}
-	if got := children.records["c1/child-1"]; got != marotte.BackgroundJobCancelled {
+	if got := children.records["c1/child-1"].State; got != marotte.BackgroundJobCancelled {
 		t.Errorf("record state after the end = %q, want cancelled", got)
 	}
 
@@ -203,15 +202,11 @@ func TestSubagent_ARefusedRecordLearnsNoChild(t *testing.T) {
 	}
 }
 
-// A child's own sub-agent is learned as the chat's, and no job of the child's joins the chat's job list.
-func TestSubagent_AGrandchildIsTheChatsAndNotOnItsJobList(t *testing.T) {
+// No job of a child's joins the chat's job list.
+func TestSubagent_AChildsJobIsNotOnTheChatsJobList(t *testing.T) {
 	tr, _, events := newChildFixture(t)
 	before := len(*events)
-	tr.HandleJobUpdate(t.Context(), "c1", subagentJobMsg(t, "child-1", "grandchild-1", "running"))
 	tr.HandleJobUpdate(t.Context(), "c1", jobUpdateMsg(t, "child-1", "shell-of-child", "running"))
-	if !tr.Attribute("c1", "grandchild-1", nil).Subagent {
-		t.Error("the grandchild is not the chat's sub-agent")
-	}
 	for _, e := range (*events)[before:] {
 		if e.Type == marotte.EventJobUpdate {
 			t.Errorf("a child's job reached the chat's job list: %+v", e.Payload)
@@ -245,6 +240,50 @@ func TestSubagent_TheMovedCardNamesItsChildAsTheDelegate(t *testing.T) {
 	}
 	if !named {
 		t.Error("no tool_progress named child-1 as the card's delegate")
+	}
+}
+
+// The recorded delegation, its job update before its move as KAS sends them, records the child with the agent its
+// call names and the card that delegated, beside the job's task and state.
+func TestSubagent_TheRecordNamesTheAgentAndTheCard(t *testing.T) {
+	const (
+		parent = "sess_ac017629-1652-4100-9846-2d0da4429b06"
+		child  = "sess_c2fbb7e1-047b-486f-a77e-98ecc730d6c7"
+		card   = "invoke_subagent_toolu_bdrk_01D2sSTPj9WY3ktpXcWQfXLK"
+	)
+	deps, _ := newEventCaptureDeps()
+	deps.parent = parent
+	tr := New(rolesOf(deps))
+	ctx := t.Context()
+	attr := FrameAttribution{SessionID: parent}
+	moved := false
+	for _, l := range loadKASLines(t, "subagent_session") {
+		if l.Dir != "in" || moved {
+			continue
+		}
+		switch l.Frame.Method {
+		case "_kiro/job/update":
+			tr.HandleJobUpdate(ctx, "c1", &marotte.RPCResponse{Method: l.Frame.Method, Params: l.Frame.Params})
+		case marotte.MethodSessionUpdate:
+			env, base, ok := DecodeSessionUpdate(l.Frame.Params)
+			if !ok || env.SessionID != parent {
+				continue
+			}
+			switch base.Kind {
+			case marotte.ACPUpdateToolCall:
+				tr.HandleToolCall(ctx, "c1", env.Update, attr)
+			case marotte.ACPUpdateToolUpdate:
+				tr.HandleToolCallUpdate(ctx, "c1", env.Update, attr)
+				moved = true
+			}
+		}
+	}
+	got := deps.children.records["c1/"+child]
+	if got.Agent != "general-task-execution" || got.Card != card {
+		t.Errorf("record = %+v, want agent general-task-execution and card %s", got, card)
+	}
+	if got.State != marotte.BackgroundJobRunning || !strings.HasPrefix(got.Description, "general-task-execution") {
+		t.Errorf("record = %+v, want the running job's task", got)
 	}
 }
 

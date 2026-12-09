@@ -3,8 +3,7 @@ package translate
 // The sub-agent sessions kiro-cli opens for a client declaring subagentSessions: each runs as a background job of
 // its parent's session, under a session id equal to the job id. The parent's _kiro/job/update of kind subagent and
 // the moved card's job mark name the child; the chat store's record (SubagentAppender.SubagentRecord) is the durable
-// copy, which seeds this index at each engine start. A child stays its chat's until the chat is deleted: it can run a
-// redirected turn after its job ended.
+// copy. A child stays its chat's until the chat is deleted: it can run a redirected turn after its job ended.
 
 import (
 	"cmp"
@@ -19,43 +18,50 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// subagentSessions is each known child session's chat.
+// subagentSessions is each known child session's chat, and whether its record names its card yet.
 type subagentSessions struct {
-	by map[string]marotte.ChatID
+	by map[string]childEntry
 	mu sync.RWMutex
 }
 
-func (s *subagentSessions) learn(session string, chatID marotte.ChatID) {
+type childEntry struct {
+	chat   marotte.ChatID
+	carded bool
+}
+
+func (s *subagentSessions) learn(session string, chatID marotte.ChatID, carded bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.by == nil {
-		s.by = make(map[string]marotte.ChatID)
+		s.by = make(map[string]childEntry)
 	}
-	s.by[session] = chatID
+	e := s.by[session]
+	if e.chat != chatID {
+		e = childEntry{chat: chatID}
+	}
+	e.carded = e.carded || carded
+	s.by[session] = e
+}
+
+func (s *subagentSessions) entry(session string) (childEntry, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.by[session]
+	return e, ok
 }
 
 func (s *subagentSessions) owns(chatID marotte.ChatID, session string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	c, ok := s.by[session]
-	return ok && c == chatID
+	e, ok := s.entry(session)
+	return ok && e.chat == chatID
 }
 
 func (s *subagentSessions) forgetChat(chatID marotte.ChatID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for id, c := range s.by {
-		if c == chatID {
+	for id, e := range s.by {
+		if e.chat == chatID {
 			delete(s.by, id)
 		}
-	}
-}
-
-// SeedSubagent records a child the chat store holds for chatID; the host calls it before an engine generation's
-// first frame.
-func (t *Translator) SeedSubagent(chatID marotte.ChatID, session string) {
-	if chatID != "" && session != "" {
-		t.children.learn(session, chatID)
 	}
 }
 
@@ -64,46 +70,70 @@ func (t *Translator) IsSubagent(chatID marotte.ChatID, session string) bool {
 	return t.children.owns(chatID, session)
 }
 
-// ForgetSubagents drops a deleted chat's children. A close keeps them: KAS can still send a child's frames, which
-// the parent's next attach takes.
+// SubagentChat is the chat a sub-agent session belongs to.
+func (t *Translator) SubagentChat(session string) (marotte.ChatID, bool) {
+	e, ok := t.children.entry(session)
+	return e.chat, ok
+}
+
+// ForgetSubagents drops a deleted chat's children; a close keeps them, whose logs stay readable.
 func (t *Translator) ForgetSubagents(chatID marotte.ChatID) {
 	t.children.forgetChat(chatID)
 }
 
 // noteSubagentJob records the child a job update of kind subagent names, and closes the child's open turn from the
-// job's outcome when the job ended: by pipe order every frame the child sent before the end is already filed.
+// job's outcome when the job ended.
 func (t *Translator) noteSubagentJob(ctx context.Context, chatID marotte.ChatID, p *kasJobUpdate) {
 	state := JobState(p.Status)
-	t.recordChild(ctx, chatID, p.ID, displayText(p.Description), state)
+	t.recordChild(ctx, chatID, &chat.SubagentChild{Session: p.ID, Description: displayText(p.Description), State: state})
 	if state != marotte.BackgroundJobRunning {
 		t.subagentLogs.SubagentTurnEnd(ctx, chatID, p.ID, jobEndConclusion(state))
 	}
 }
 
-// noteSubagentCard records the child a moved card's job mark names, the second source beside the job update.
-func (t *Translator) noteSubagentCard(ctx context.Context, chatID marotte.ChatID, job *acpJobMeta) {
+// noteSubagentCard records the child a moved card's job mark names with the card and the agent its call runs, once
+// per child; the job update is the other source.
+func (t *Translator) noteSubagentCard(ctx context.Context, chatID marotte.ChatID, tc *marotte.ToolCall, job *acpJobMeta) {
 	id := subagentJobID(job)
-	if id == "" || t.children.owns(chatID, id) {
+	if id == "" {
 		return
 	}
-	state := marotte.BackgroundJobRunning
-	if job.End != nil {
-		state = JobState(job.End.Status)
+	e, known := t.children.entry(id)
+	if known && e.chat == chatID && e.carded {
+		return
 	}
-	t.recordChild(ctx, chatID, id, "", state)
+	rec := chat.SubagentChild{Session: id, Card: tc.ID, Agent: subagentAgent(tc.Input)}
+	if !known || e.chat != chatID {
+		rec.State = marotte.BackgroundJobRunning
+		if job.End != nil {
+			rec.State = JobState(job.End.Status)
+		}
+	}
+	t.recordChild(ctx, chatID, &rec)
+}
+
+// subagentAgent is the agent a delegation's input names (rawInput.name).
+func subagentAgent(input json.RawMessage) string {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	return displayText(in.Name)
 }
 
 // recordChild writes the child's record before the index names it, so nothing is filed for a child the store does
 // not hold.
-func (t *Translator) recordChild(ctx context.Context, chatID marotte.ChatID, session, description string, state marotte.BackgroundJobState) {
-	if err := t.subagentLogs.SubagentRecord(ctx, chatID, session, description, state); err != nil {
+func (t *Translator) recordChild(ctx context.Context, chatID marotte.ChatID, rec *chat.SubagentChild) {
+	if err := t.subagentLogs.SubagentRecord(ctx, chatID, rec); err != nil {
 		if !errors.Is(err, chat.ErrTombstoned) && !errors.Is(err, chat.ErrChatNotFound) && ctx.Err() == nil {
 			slog.Warn("sub-agent: the child's record could not be written; its frames are dropped",
-				"chat_id", chatID, "session_id", logsafe.Field(session), "error", err)
+				"chat_id", chatID, "session_id", logsafe.Field(rec.Session), "error", err)
 		}
 		return
 	}
-	t.children.learn(session, chatID)
+	t.children.learn(rec.Session, chatID, rec.Card != "")
 }
 
 // jobEndConclusion is the outcome a child's turn closes with when its job ended before its turn_end.

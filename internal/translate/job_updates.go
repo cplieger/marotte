@@ -217,17 +217,11 @@ type kasJobUpdate struct {
 // HandleJobUpdate keeps a chat's running list and announces the change as job_update.
 func (t *Translator) HandleJobUpdate(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse) {
 	p, ok := unmarshalParams[kasJobUpdate](msg, "job/update")
-	if !ok || p.ID == "" {
+	if !ok || p.ID == "" || t.foreignSession(chatID, p.SessionID) {
 		return
 	}
-	// A child's own sub-agent is the chat's too (the router puts a grandchild on the chat's lane); no job of a
-	// child's joins the chat's running list.
-	owner := t.classifyFrame(chatID, p.SessionID)
-	if p.Kind == jobKindSubagent && (owner == ownerChat || owner == ownerSubagent) {
+	if p.Kind == jobKindSubagent {
 		t.noteSubagentJob(ctx, chatID, &p)
-	}
-	if owner != ownerChat {
-		return
 	}
 	job := marotte.BackgroundJobPayload{
 		ID: displayText(p.ID), Kind: displayText(p.Kind), Description: displayText(p.Description),

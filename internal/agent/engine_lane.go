@@ -24,7 +24,6 @@ func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 	// Before the engine can ask: its sign-in state in memory dies with the previous engine, as KAS's own does.
 	rt.inbound.secrets.BeginGeneration(gen)
 	rt.hookTriggers.newGeneration()
-	rt.seedChildren()
 	rt.subagents.newGeneration(rt.lifecycle.shutdownCtx)
 	rt.lifecycle.goLaneUnlessDraining(func() {
 		lane := laneRef{gen: gen}
@@ -35,22 +34,6 @@ func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 		}
 		rt.runs.stepReplays.settleConsumed(drainPoint{gen: gen}, true)
 	})
-}
-
-// seedChildren routes every recorded sub-agent session to its chat's lane before the engine sends a frame, since a
-// child can speak before its parent chat attaches and KAS re-sends its job update.
-func (rt *Runtime) seedChildren() {
-	ctx, cancel := rt.lifecycle.derivedContext()
-	defer cancel()
-	owners, err := rt.chatStore.SubagentOwners(ctx)
-	if err != nil {
-		slog.Warn("engine start: some sub-agent sessions could not be read; their frames reach no chat until KAS names them again",
-			"error", err)
-	}
-	rt.router.seedChildren(owners)
-	for _, o := range owners {
-		rt.translator.SeedSubagent(o.Chat, string(o.Child))
-	}
 }
 
 // unownedSessionFrame counts a session frame nothing owns and names its session once per run of them.
@@ -90,7 +73,7 @@ func (rt *Runtime) engineFrame(h engineHandle, msg *marotte.RPCResponse) {
 	if isRequest && rt.answerConnectionRequest(h, msg) {
 		return
 	}
-	if rt.peerHeld(h, msg) || rt.childHeld(h, msg) {
+	if rt.peerHeld(h, msg) || !isRequest && rt.fileClosedChild(msg) {
 		return
 	}
 	if msg.Method == methodKiroSessionNotify && rt.hostPeerTarget(h, msg) {
