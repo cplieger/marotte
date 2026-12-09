@@ -153,8 +153,10 @@ function clearChatLoadError(): void {
   }
 }
 
-/** The transcript's failure affordance: the message and one Retry button running `retry`. */
+/** The transcript's failure affordance, one at a time: the message and one Retry button running
+ *  `retry`. */
 function paintChatLoadError(message: string, retry: () => void): void {
+  clearChatLoadError();
   const box = el("div", { className: "load-error" }, el("span", {}, message));
   const btn = el("button", { type: "button", className: "btn-small" }, "Retry");
   btn.addEventListener("click", retry);
@@ -170,7 +172,17 @@ export function showBlankLoadFailure(chatID: string): void {
   if (getPaintedId() !== chatID) {
     return;
   }
-  clearChatLoadError();
+  paintChatLoadError("Failed to load messages.", () => {
+    void retryChatLoad(chatID);
+  });
+}
+
+/** The store's painter for a required newest page that failed (`registerRequiredPageFailure`):
+ *  the Retry box over the painted chat's resident turns. A hidden chat refetches on activation. */
+export function showRequiredPageFailure(chatID: string): void {
+  if (getPaintedId() !== chatID) {
+    return;
+  }
   paintChatLoadError("Failed to load messages.", () => {
     void retryChatLoad(chatID);
   });

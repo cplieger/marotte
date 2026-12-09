@@ -129,6 +129,8 @@ const m = vi.hoisted(() => {
     registerRevertReadAbort: vi.fn(),
     requestTurnRange: vi.fn(),
     abortReadsForRevert: vi.fn(),
+    registerRequiredPageFailure: vi.fn(),
+    showRequiredPageFailure: vi.fn(),
     registerRunTurnRepair: vi.fn(),
     registerRunLogObserver: vi.fn(),
     requestRunTurnRange: vi.fn(),
@@ -163,6 +165,7 @@ vi.mock("./store-load.js", () => ({
   loadList: m.loadList,
   requestTurnRange: m.requestTurnRange,
   abortReadsForRevert: m.abortReadsForRevert,
+  registerRequiredPageFailure: m.registerRequiredPageFailure,
 }));
 vi.mock("./persist.js", () => ({}));
 vi.mock("./store.js", () => ({
@@ -206,7 +209,10 @@ vi.mock("./route-path.js", async (importOriginal) => ({
   ...(await importOriginal<typeof RoutePath>()),
   parseRoute: m.parseRoute,
 }));
-vi.mock("./chat.js", () => ({ createSession: m.createSession }));
+vi.mock("./chat.js", () => ({
+  createSession: m.createSession,
+  showRequiredPageFailure: m.showRequiredPageFailure,
+}));
 vi.mock("./governance.js", () => ({ initGovernance: m.initGovernance }));
 vi.mock("./runtime-health.js", () => ({ initRuntimeHealth: m.initRuntimeHealth }));
 vi.mock("./engine-status.js", () => ({ initEngineStatus: m.initEngineStatus }));
@@ -1238,6 +1244,15 @@ describe("the turn-repair registration", () => {
 
     // Unregistered, a read out during a revert would re-seat the dropped turn.
     expect(m.registerRevertReadAbort.mock.calls.flat()).toEqual([m.abortReadsForRevert]);
+  });
+
+  it("hands the chat view's Retry painter to the loader, for a rewind's page that failed", async () => {
+    const { startBoot } = await freshBoot();
+    await startBoot({ applyRoute: m.applyRoute });
+
+    // Unregistered, a required page that fails after its retry paints nothing over the
+    // stale window.
+    expect(m.registerRequiredPageFailure.mock.calls.flat()).toEqual([m.showRequiredPageFailure]);
   });
 
   it("hands the run log's range read to the run store, the chat twin's seam", async () => {
