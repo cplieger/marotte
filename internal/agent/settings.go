@@ -21,6 +21,8 @@ type Settings struct {
 	broadcast func(context.Context, marotte.ServerEvent)
 	// onLocksChanged runs when the lock map moves; it reads the locks itself, since two runs can finish in either order.
 	onLocksChanged func(context.Context)
+	// onGatewayKeyChanged runs once kiro-cli stored or removed the gateway key.
+	onGatewayKeyChanged func()
 	// onAdminResolved runs once, when the administrator rules first become known; publishGovernance calls it inline, so it must not block.
 	onAdminResolved func()
 	// kiroAccount reports whether a Kiro account, not an API key, signs the engine in now.

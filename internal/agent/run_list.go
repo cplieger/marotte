@@ -266,6 +266,18 @@ const (
 	resendSignIn
 )
 
+func (r resendRemedy) String() string {
+	switch r {
+	case resendGatewayKey:
+		return "gateway_key"
+	case resendCompact:
+		return "compact"
+	case resendSignIn:
+		return "sign_in"
+	}
+	return "none"
+}
+
 // resendRemedyOf is the remedy a failed turn's prompt waits on: none once the turn emitted anything, since the prompt
 // then ran.
 func resendRemedyOf(kind marotte.FailureKind, emittedNothing bool) resendRemedy {

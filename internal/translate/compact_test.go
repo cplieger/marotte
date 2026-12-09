@@ -363,6 +363,25 @@ func TestHandleV3Summarization_ALandedCompactionIsSilent(t *testing.T) {
 	}
 }
 
+// The host hears each landed compaction once, after its entry was written, and no failed or refused one.
+func TestHandleV3Summarization_TheHostHearsALandedCompaction(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "the model timed out", ""), FrameAttribution{})
+	if deps.completionsObserved != 0 {
+		t.Fatalf("ObserveCompactionCompleted calls after a failed summary = %d, want 0", deps.completionsObserved)
+	}
+
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "success", "history summary"), FrameAttribution{})
+	if deps.completionsObserved != 1 {
+		t.Errorf("ObserveCompactionCompleted calls = %d, want 1", deps.completionsObserved)
+	}
+	if got := compactionsOf(t, deps.between["c1"]); len(got) != 1 {
+		t.Errorf("compaction entries = %d, want 1 written before the host heard it", len(got))
+	}
+}
+
 // A summary kiro-cli reports failed logs one WARN carrying its reason.
 func TestHandleV3Summarization_AFailedSummaryLogsWarnWithItsReason(t *testing.T) {
 	var logs bytes.Buffer

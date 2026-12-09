@@ -969,6 +969,35 @@ func (bc *bridgeCoordinator) Resume(ctx context.Context, chatID marotte.ChatID, 
 	return nil
 }
 
+// resendReleasedMsg logs a resend its remedy released.
+const resendReleasedMsg = "resending a prompt that failed before it ran, now its remedy succeeded"
+
+// ReleaseResend releases chatID's resend owed to remedy, which succeeded on that chat (runList.releaseResend).
+func (bc *bridgeCoordinator) ReleaseResend(chatID marotte.ChatID, remedy resendRemedy) {
+	lc, ok := bc.turns.lookup(chatID)
+	if !ok {
+		return
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if lc.ended || lc.run.owed == nil {
+		return
+	}
+	f := lc.orderFactsLocked()
+	if !lc.run.releaseResend(&f, "m-"+newMessageID(), remedy, time.Now()) {
+		return
+	}
+	slog.Info(resendReleasedMsg, "chat_id", chatID, "remedy", remedy.String())
+	lc.wakeLocked()
+}
+
+// ReleaseResends releases every live chat's resend owed to remedy, which succeeded for the whole engine.
+func (bc *bridgeCoordinator) ReleaseResends(remedy resendRemedy) {
+	for _, chatID := range bc.turns.chatIDs() {
+		bc.ReleaseResend(chatID, remedy)
+	}
+}
+
 // Stop stops the live entry target names, or RunView.Cancel's with target "" (command.runQueue.Stop).
 func (bc *bridgeCoordinator) Stop(_ context.Context, chatID marotte.ChatID, target string) command.RunStop {
 	lc, ok := bc.turns.lookup(chatID)
