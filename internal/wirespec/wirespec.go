@@ -335,6 +335,10 @@ var wireTypes = []wiregen.Type{
 	// GET /api/whoami's health and the signin_health event.
 	wiregen.TypeRef[marotte.SignInHealthVersion](),
 	wiregen.TypeRef[marotte.SignInHealth](),
+	// GET /api/kiro-notices and the kiro_notices event.
+	wiregen.TypeRef[marotte.KiroNotice](),
+	wiregen.TypeRef[marotte.KiroNoticesVersion](),
+	wiregen.TypeRef[marotte.KiroNoticesPayload](),
 	// GET /api/config/standing.
 	wiregen.TypeRef[marotte.ConfigStanding](),
 	wiregen.TypeRef[marotte.AgentLoadError](),
@@ -466,6 +470,8 @@ var wireEnums = []wiregen.EnumRef{
 	// The sign-in banner, the account button and the status card branch on both.
 	wiregen.StringEnum[marotte.SignInState](),
 	wiregen.StringEnum[marotte.SignInCause](),
+	// The notice banner's level is mapped from it, so the decoder refuses any other value.
+	wiregen.StringEnum[marotte.KiroNoticeSeverity](),
 	// Five client surfaces branch on it.
 	wiregen.StringEnum[marotte.TurnSeverity](),
 	// The entry dispatcher's switch; the decoder rejects a kind with no arm.
@@ -692,6 +698,7 @@ var wireEvents = []wiregen.Event{
 	{Name: "forge_inventory", Data: wiregen.TypeRef[forges.InventoryChangedPayload]()},
 	{Name: "engine_status", Data: wiregen.TypeRef[marotte.EngineStatus]()},
 	{Name: "signin_health", Data: wiregen.TypeRef[marotte.SignInHealth]()},
+	{Name: "kiro_notices", Data: wiregen.TypeRef[marotte.KiroNoticesPayload]()},
 }
 
 // Registry returns marotte's wire contract. It holds no output layout: cmd/wire-codegen

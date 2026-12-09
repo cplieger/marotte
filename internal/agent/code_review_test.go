@@ -139,7 +139,7 @@ func TestCodeReviewChanged_BroadcastsForItsChat(t *testing.T) {
 	msg := &marotte.RPCResponse{Method: methodKiroCodeReviewChanged, Params: json.RawMessage(
 		`{"sessionId":"sess_review","reviewId":"rev-0123456789abcdef01234567","status":"COMPLETED","iteration":1}`,
 	)}
-	if !h.dispatchWorkspace(t.Context(), "", msg) {
+	if !h.dispatchWorkspace(t.Context(), "", nil, msg) {
 		t.Fatal("_kiro/codeReview/changed is not a workspace notification")
 	}
 	got := eventsOfType(h, marotte.EventCodeReviewChanged)

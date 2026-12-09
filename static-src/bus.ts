@@ -9,6 +9,7 @@ import type {
   CodeReviewChangedPayload,
   EngineStatus,
   FilesChangedPayload,
+  KiroNoticesPayload,
   MCPIdentityProviderPayload,
   MCPPrewarmPayload,
   MCPSignInClosedPayload,
@@ -176,6 +177,8 @@ export interface SSEPayloads {
   readonly engine_status: EngineStatus;
   // The Kiro sign-in's state, on every move. Workspace-global.
   readonly signin_health: SignInHealth;
+  // The whole current list of Kiro service notices, replaced on every change. Workspace-global.
+  readonly kiro_notices: KiroNoticesPayload;
   // GET /api/config/standing changed. Workspace-global.
   readonly config_standing_changed: undefined;
 }

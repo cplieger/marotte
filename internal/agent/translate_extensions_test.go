@@ -421,7 +421,7 @@ func TestTranslateSystemNotify_AHostSessionLaneNamesItsRun(t *testing.T) {
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	before := h.bus.fanout.Position().Head
-	if !h.dispatchWorkspace(t.Context(), marotte.RunHostChatID("wf_1"), systemNotifyMsg(t)) {
+	if !h.dispatchWorkspace(t.Context(), marotte.RunHostChatID("wf_1"), nil, systemNotifyMsg(t)) {
 		t.Fatal("the workspace table did not claim _kiro/system/notify")
 	}
 	var got []marotte.ChatID
