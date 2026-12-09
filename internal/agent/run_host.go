@@ -1380,7 +1380,7 @@ func (rt *Runtime) dispatch(ctx context.Context, chatID marotte.ChatID, origin a
 		return
 	}
 	// Keeps the run's chat id, so a toast names the run.
-	if rt.dispatchWorkspace(ctx, chatID, msg) {
+	if rt.dispatchWorkspace(ctx, chatID, origin, msg) {
 		return
 	}
 	if strings.HasPrefix(msg.Method, "_kiro/workflow/") {

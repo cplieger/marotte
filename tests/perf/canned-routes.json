@@ -16,6 +16,7 @@
   "GET /api/governance": "GovernanceStatePayload",
   "GET /api/hooks": null,
   "GET /api/jobs": "BackgroundJobsView",
+  "GET /api/kiro-notices": "KiroNoticesPayload",
   "GET /api/kiro-settings?keys": null,
   "GET /api/launch-rules": null,
   "GET /api/mcp": null,

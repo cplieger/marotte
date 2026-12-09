@@ -50,6 +50,8 @@ export type InterruptMode = "steer" | "queue";
 
 export type ItemKind = "header" | "message" | "reasoning" | "tool" | "steer" | "plan" | "notice" | "turn_failure" | "turn";
 
+export type KiroNoticeSeverity = "info" | "warning" | "critical";
+
 export type KnowledgeIndexingPhase = "started" | "completed";
 
 export type KnowledgeIndexingStatus = "success" | "failed";
@@ -2721,6 +2723,35 @@ export interface KiroDoc {
 export interface KiroDocsResponse {
   docs: KiroDoc[];
   truncated: boolean;
+}
+
+/**
+ * KiroNotice is one Kiro service notice (_kiro/inAppNotifications/changed), already bounded and made plain
+ * single-line text by marotte. LearnMoreURL is an https URL, or absent.
+ */
+export interface KiroNotice {
+  id: string;
+  severity: KiroNoticeSeverity;
+  text: string;
+  learn_more_url?: string;
+}
+
+/**
+ * KiroNoticesPayload is the kiro_notices event's payload and GET /api/kiro-notices: the whole current list, which
+ * replaces the one held. Notices is never null; an empty list withdraws every notice.
+ */
+export interface KiroNoticesPayload {
+  notices: KiroNotice[];
+  version: KiroNoticesVersion;
+}
+
+/**
+ * KiroNoticesVersion orders lists that reach a reader by two paths, GET /api/kiro-notices and the kiro_notices
+ * event, as EngineStatusVersion does: newer is the higher (BootMS, Seq), compared in that order.
+ */
+export interface KiroNoticesVersion {
+  boot_ms: number;
+  seq: number;
 }
 
 /**

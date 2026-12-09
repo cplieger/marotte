@@ -56,7 +56,7 @@ func (rt *Runtime) engineFrame(h engineHandle, msg *marotte.RPCResponse) {
 		rt.engineRequest(h, msg)
 		return
 	}
-	rt.engineNotification(msg)
+	rt.engineNotification(h, msg)
 }
 
 // A peer message (KAS's send_message between two chats, `sender: "peer"`) to a chat marotte holds no session for
@@ -393,11 +393,12 @@ func (rt *Runtime) answerUnknownSession(origin acpResponder, msg *marotte.RPCRes
 }
 
 // engineNotification dispatches a notification no session lane took: workspace state, agent load errors, knowledge
-// indexing, a step replay's frames, and the lifecycle and step frames of a run whose owner is not resident.
-func (rt *Runtime) engineNotification(msg *marotte.RPCResponse) {
+// indexing, a step replay's frames, and the lifecycle and step frames of a run whose owner is not resident. h is the
+// engine that sent it.
+func (rt *Runtime) engineNotification(h acpResponder, msg *marotte.RPCResponse) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
-	if rt.dispatchWorkspace(ctx, "", msg) {
+	if rt.dispatchWorkspace(ctx, "", h, msg) {
 		return
 	}
 	switch msg.Method {
@@ -486,7 +487,7 @@ func (rt *Runtime) observerForward(s engineSession) error {
 				if !rt.answerConnectionRequest(s, msg) {
 					rt.answerUnknownSession(s, msg)
 				}
-			case rt.dispatchWorkspace(ctx, "", msg):
+			case rt.dispatchWorkspace(ctx, "", s, msg):
 			case msg.Method == methodV3MCPStatus:
 				rt.mcpRegistry.observeIdentityProvider(msg)
 			case msg.Method == marotte.MethodSessionUpdate:

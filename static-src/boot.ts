@@ -67,6 +67,7 @@ import { createSession, showRequiredPageFailure } from "./chat.js";
 import { initGovernance } from "./governance.js";
 import { initRuntimeHealth } from "./runtime-health.js";
 import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
+import { initKiroNotices } from "./kiro-notices.js";
 import { initEngineStatus } from "./engine-status.js";
 import { initWorkspaceTrust } from "./workspace-trust.js";
 import { initStatusVersions, setStatus } from "./status.js";
@@ -381,6 +382,8 @@ export function initPostAuth(): void {
   initRuntimeHealth();
   // The sign-in banner and the account button's mark; the event keeps them current from here.
   initSignInHealth();
+  // Kiro's service notices as app-wide banners; the event keeps them current from here.
+  initKiroNotices();
   // The engine banner and the Settings restart controls; the event keeps it current from here.
   initEngineStatus();
   // Its Settings row shows the running engine's trust beside the stored one.
