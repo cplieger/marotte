@@ -1,23 +1,44 @@
 {
  "last": {
-  "commit": "877f4e0083de2918100bd4a04307a9e4e365f7f6",
-  "date": "2026-12-09T01:30:20Z",
+  "commit": "445466ad2132a84f37f6ae2314e72a2ccff1c310",
+  "date": "2026-12-09T09:35:16Z",
   "guard_behind": null,
-  "run_url": "https://github.com/cplieger/marotte/actions/runs/48204040269",
+  "run_url": "https://github.com/cplieger/marotte/actions/runs/48270976828",
   "runner": "ubuntu-26.04"
  },
  "scenarios": {
+  "files": {
+   "bad_runs": [
+    "https://github.com/cplieger/marotte/actions/runs/48270976828"
+   ],
+   "first_bad": {
+    "commit": "445466ad2132a84f37f6ae2314e72a2ccff1c310",
+    "date": "2026-12-09T09:35:16Z",
+    "run_url": "https://github.com/cplieger/marotte/actions/runs/48270976828"
+   },
+   "items": [
+    "files/x10/webkit/desktop/back/cpu_ms"
+   ],
+   "last_good": {
+    "commit": "877f4e0083de2918100bd4a04307a9e4e365f7f6",
+    "date": "2026-12-09T01:30:20Z",
+    "run_url": "https://github.com/cplieger/marotte/actions/runs/48204040269"
+   },
+   "runner": "ubuntu-26.04",
+   "status": "suspect"
+  },
   "shell": {
    "bad_runs": [
-    "https://github.com/cplieger/marotte/actions/runs/48204040269"
+    "https://github.com/cplieger/marotte/actions/runs/48204040269",
+    "https://github.com/cplieger/marotte/actions/runs/48270976828"
    ],
+   "body": "<!-- perf-trend:dev:shell -->\nThe scheduled performance trend of `dev` measured **shell** past its thresholds at two consecutive points.\n\n| Cell | Before | After | Ratio |\n|---|---|---|---|\n| shell/x10/webkit/desktop/away/cpu_ms | 3040 | 7760 | 2.55x |\n\nCommits from the last good point `6fc292644209` to the first bad point `877f4e0083de`: https://github.com/cplieger/marotte/compare/6fc292644209c475bea288e1257e5d9e1595aa06...877f4e0083de2918100bd4a04307a9e4e365f7f6\n\nRuns of the bad points:\n\n- https://github.com/cplieger/marotte/actions/runs/48204040269\n- https://github.com/cplieger/marotte/actions/runs/48270976828\n\nCounts that changed: `shell/x1/chromium/desktop/back/dom` 7228 to 8345, `shell/x1/chromium/desktop/cold/max_bytes:GET /api/git/status-all` 5187 to 5186, `shell/x1/chromium/desktop/cold/max_bytes:GET /api/mcp/status` 97 to 119, `shell/x1/chromium/desktop/cold/max_bytes:GET /api/settings` 1714 to 1856, `shell/x1/chromium/desktop/cold/reads:GET /api/code-index` 1 to 2, `shell/x1/chromium/desktop/cold/sse_frames` 9 to 4, `shell/x1/chromium/phone/back/dom` 9333 to 8697, `shell/x1/chromium/phone/cold/max_bytes:GET /api/mcp/status` 97 to 119, `shell/x1/chromium/phone/cold/max_bytes:GET /api/settings` 1714 to 1856, `shell/x1/chromium/phone/cold/reads:GET /api/code-index` 1 to 2, `shell/x1/chromium/phone/cold/sse_frames` 4 to 9, `shell/x1/webkit/desktop/back/dom` 4437 to 6111, `shell/x1/webkit/desktop/cold/max_bytes:GET /api/mcp/status` 97 to 119, `shell/x1/webkit/desktop/cold/max_bytes:GET /api/settings` 1714 to 1856, `shell/x1/webkit/desktop/cold/reads:GET /api/code-index` 1 to 2, `shell/x1/webkit/phone/back/dom` 3899 to 3464, `shell/x1/webkit/phone/cold/max_bytes:GET /api/mcp/status` 97 to 119, `shell/x1/webkit/phone/cold/max_bytes:GET /api/settings` 1714 to 1856, `shell/x1/webkit/phone/cold/reads:GET /api/code-index` 1 to 2, `shell/x10/chromium/desktop/back/dom` 11870 to 11860, `shell/x10/chromium/desktop/cold/max_bytes:GET /api/mcp/status` 97 to 119, `shell/x10/chromium/desktop/cold/max_bytes:GET /api/settings` 1714 to 1856, `shell/x10/chromium/desktop/cold/reads:GET /api/code-index` 1 to 2, `shell/x10/chromium/phone/back/dom` 9245 to 9349, `shell/x10/chromium/phone/cold/max_bytes:GET /api/mcp/status` 97 to 119, `shell/x10/chromium/phone/cold/max_bytes:GET /api/settings` 1714 to 1856, `shell/x10/chromium/phone/cold/reads:GET /api/code-index` 1 to 2, `shell/x10/webkit/desktop/back/dom` 11065 to 11914, `shell/x10/webkit/desktop/cold/max_bytes:GET /api/git/status-all` 51493 to 51492, `shell/x10/webkit/desktop/cold/max_bytes:GET /api/mcp/status` 97 to 119, `shell/x10/webkit/desktop/cold/max_bytes:GET /api/settings` 1714 to 1856, `shell/x10/webkit/desktop/cold/reads:GET /api/code-index` 1 to 2, `shell/x10/webkit/phone/back/dom` 9365 to 9303, `shell/x10/webkit/phone/cold/max_bytes:GET /api/mcp/status` 97 to 119, `shell/x10/webkit/phone/cold/max_bytes:GET /api/settings` 1714 to 1856, `shell/x10/webkit/phone/cold/reads:GET /api/code-index` 1 to 2.\n\nBefore is the cell's baseline, the median of up to 7 earlier good points; After is the latest point. A cell is bad at cpu_ms over 2.0x and more than 250 ms over, server_cpu_ms over 2.0x and more than 10 ms over, heap_mb over 1.25x and more than 2 MB over, rss_mb over 1.25x and more than 50 MB over. This issue closes itself after two consecutive good points; closing it by hand accepts the new values as the baseline.\n",
    "first_bad": {
     "commit": "877f4e0083de2918100bd4a04307a9e4e365f7f6",
     "date": "2026-12-09T01:30:20Z",
     "run_url": "https://github.com/cplieger/marotte/actions/runs/48204040269"
    },
    "items": [
-    "shell/x1/webkit/phone/away/cpu_ms",
     "shell/x10/webkit/desktop/away/cpu_ms"
    ],
    "last_good": {
@@ -25,8 +46,9 @@
     "date": "2026-12-08T17:29:36Z",
     "run_url": "https://github.com/cplieger/marotte/actions/runs/48117304119"
    },
+   "opened": "2026-12-09T09:35:16Z",
    "runner": "ubuntu-26.04",
-   "status": "suspect"
+   "status": "open"
   }
  },
  "schema": 1,
