@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"strings"
 )
 
 // KASLookup is the environment kiro-cli resolves its unpacked KAS runtime (node and the agent
@@ -37,19 +35,47 @@ type KASRuntime struct {
 // kasServerRel is the agent server's path inside a runtime's kas/ tree.
 var kasServerRel = filepath.Join("node_modules", "@kiro", "agent", "dist", "server", "acp-server.js")
 
-// runtimeEntryRe is a runtime-dir entry's name, <version>-<16 hex>.
+// runtimeEntryRe is a runtime entry's name, <version>-<16 hex>.
 var runtimeEntryRe = regexp.MustCompile(`^(.+)-[0-9a-f]{16}$`)
 
-// Find returns where kiro-cli runs KAS from for version, resolved as kiro-cli 3.0.0 resolves it
-// (crates/chat-cli/src/embedded_tui/runtime_dir.rs): KIRO_KAS_NODE_PATH as given for the node;
-// else, when KIRO_RUNTIME_DIR is absolute, its complete <version>-<id> entry; else the data dir
-// ($XDG_DATA_HOME, else $HOME/.local/share, then kiro-cli/), which kiro-cli also falls back to
-// when it cannot write the runtime dir. An empty version accepts only a sole candidate. Call it
-// per use: kiro-cli names the entry at its first start, and that start deletes the data-dir node.
+// Roots are the folders kiro-cli unpacks its runtime into, in the order it tries them
+// (crates/chat-cli/src/embedded_tui/runtime_dir.rs): KIRO_RUNTIME_DIR when absolute, then the
+// data dir's runtime/ ($XDG_DATA_HOME, else $HOME/.local/share, then kiro-cli/runtime), which
+// kiro-cli falls back to when it cannot write the first. None when neither resolves.
+func (l KASLookup) Roots() []string {
+	var roots []string
+	if filepath.IsAbs(l.RuntimeDir) {
+		roots = append(roots, l.RuntimeDir)
+	}
+	data := l.DataHome
+	if data == "" && l.Home != "" {
+		data = filepath.Join(l.Home, ".local", "share")
+	}
+	if data != "" {
+		roots = append(roots, filepath.Join(data, "kiro-cli", "runtime"))
+	}
+	return roots
+}
+
+// Entries are the complete <version>-<16 hex> entries of version ("" for any version), by name,
+// under the first root that holds one. Each kiro-cli start deletes every other version's entry
+// that no running kiro-cli holds, so a stopped version's entry can vanish between calls.
+func (l KASLookup) Entries(version string) []KASRuntime {
+	for _, root := range l.Roots() {
+		if rts := runtimeEntries(root, version); len(rts) > 0 {
+			return rts
+		}
+	}
+	return nil
+}
+
+// Find returns where kiro-cli runs KAS from for version: KIRO_KAS_NODE_PATH as given for the
+// node, and version's first entry (Entries). An empty version accepts only a sole entry. Call it
+// per use: kiro-cli unpacks the entry at its first start.
 func (l KASLookup) Find(version string) KASRuntime {
-	rt, ok := l.runtimeEntry(version)
-	if !ok {
-		rt = l.dataDirRuntime(version)
+	var rt KASRuntime
+	if rts := l.Entries(version); len(rts) > 0 && (version != "" || len(rts) == 1) {
+		rt = rts[0]
 	}
 	if l.NodeOverride != "" {
 		rt.Node = l.NodeOverride
@@ -57,65 +83,25 @@ func (l KASLookup) Find(version string) KASRuntime {
 	return rt
 }
 
-// runtimeEntry is version's complete entry under the runtime dir, false when there is none.
-func (l KASLookup) runtimeEntry(version string) (KASRuntime, bool) {
-	if !filepath.IsAbs(l.RuntimeDir) {
-		return KASRuntime{}, false
-	}
-	dir, ok := soleEntry(l.RuntimeDir, func(name string) bool {
-		m := runtimeEntryRe.FindStringSubmatch(name)
-		return len(m) == 2 && (version == "" || m[1] == version) &&
-			isFile(filepath.Join(l.RuntimeDir, name, ".complete"))
-	}, version == "")
-	if !ok {
-		return KASRuntime{}, false
-	}
-	return KASRuntime{
-		Node:   existing(filepath.Join(dir, "node")),
-		Server: existing(filepath.Join(dir, "kas", kasServerRel)),
-	}, true
-}
-
-// dataDirRuntime is version's runtime in kiro-cli's data dir, where the node is shared by every
-// version and each version's agent server sits in kas/<version>-<hash>/.
-func (l KASLookup) dataDirRuntime(version string) KASRuntime {
-	data := l.DataHome
-	if data == "" {
-		if l.Home == "" {
-			return KASRuntime{}
-		}
-		data = filepath.Join(l.Home, ".local", "share")
-	}
-	data = filepath.Join(data, "kiro-cli")
-	kas := filepath.Join(data, "kas")
-	dir, _ := soleEntry(kas, func(name string) bool {
-		return (version == "" || strings.HasPrefix(name, version+"-")) &&
-			isFile(filepath.Join(kas, name, kasServerRel))
-	}, version == "")
-	rt := KASRuntime{Node: existing(filepath.Join(data, "node"))}
-	if dir != "" {
-		rt.Server = filepath.Join(dir, kasServerRel)
-	}
-	return rt
-}
-
-// soleEntry is the first, by name, of root's directories that match accepts; with onlyOne, the
-// match only when it is the sole one.
-func soleEntry(root string, accept func(name string) bool, onlyOne bool) (string, bool) {
+// runtimeEntries are root's complete entries of version, by name.
+func runtimeEntries(root, version string) []KASRuntime {
 	ents, err := os.ReadDir(root)
 	if err != nil {
-		return "", false
+		return nil
 	}
-	var names []string
+	var rts []KASRuntime
 	for _, e := range ents {
-		if e.IsDir() && accept(e.Name()) {
-			names = append(names, e.Name())
+		m := runtimeEntryRe.FindStringSubmatch(e.Name())
+		dir := filepath.Join(root, e.Name())
+		if !e.IsDir() || m == nil || (version != "" && m[1] != version) || !isFile(filepath.Join(dir, ".complete")) {
+			continue
 		}
+		rts = append(rts, KASRuntime{
+			Node:   existing(filepath.Join(dir, "node")),
+			Server: existing(filepath.Join(dir, "kas", kasServerRel)),
+		})
 	}
-	if len(names) == 0 || (onlyOne && len(names) > 1) {
-		return "", false
-	}
-	return filepath.Join(root, slices.Min(names)), true
+	return rts
 }
 
 func isFile(p string) bool {

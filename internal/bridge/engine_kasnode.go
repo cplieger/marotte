@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -59,48 +58,26 @@ func (e *Engine) withKASNodeLauncher(env []string) (out, nodeArgs []string) {
 	return env, slices.Clone(kasnode.Flags)
 }
 
-// kasNodeLaunch returns the launcher and the node it runs, or why the launcher must not be used. The node must be
-// the one kiro-cli extracted for the active kiro-cli (the hash embedded in the binary agrees with the file, and so
-// does node.sha256 in the data dir, where it is the extraction marker) and report kasnode.ValidatedNodeVersion: in
-// the data dir kiro-cli extracts nothing while KIRO_KAS_NODE_PATH is set, so a bump that ships a new node would
-// otherwise keep running the old one. The node is found as kiro-cli finds it (workspace.KASLookup): the sole
-// complete entry under an absolute KIRO_RUNTIME_DIR, else the data dir. A start prunes the runtime dir to the
-// running version, so after a bump the sole entry is the old version's until that start, whose hash then fails.
+// kasNodeLaunch returns the launcher and the node it runs, or why the launcher must not be used. The node is the one
+// kiro-cli extracted for the active kiro-cli, picked from the runtime entries kiro-cli finds (workspace.KASLookup.Entries)
+// by the hash embedded in the binary, and must report kasnode.ValidatedNodeVersion. Picking by hash rather than by
+// name is what keeps a bump that ships a new node off the old one: until the bumped kiro-cli's first start unpacks
+// its entry, only other versions' entries exist, and their nodes fail the hash.
 func (e *Engine) kasNodeLaunch(env []string) (launcher, node, reason string) {
 	if _, ok := envValue(env, kasnode.NodePathVar); ok {
 		return "", "", kasnode.NodePathVar + " is already set in marotte's environment"
 	}
 	lookup := kasLookup(env)
-	dataNode := kasnode.EmbeddedNodePath(lookup.DataHome, lookup.Home)
-	if dataNode == "" && !filepath.IsAbs(lookup.RuntimeDir) {
-		return "", "", "neither KIRO_RUNTIME_DIR, HOME nor XDG_DATA_HOME is set, so kiro-cli's node cannot be located"
+	if len(lookup.Roots()) == 0 {
+		return "", "", "neither an absolute KIRO_RUNTIME_DIR, HOME nor XDG_DATA_HOME is set, so kiro-cli's node cannot be located"
 	}
 	want, err := cliNodeHash(e.cliPath)
 	if err != nil {
 		return "", "", fmt.Sprintf("cannot read the node hash in kiro-cli: %v", pathless.Cause(err))
 	}
-	node = lookup.Find("").Node
-	if node == "" {
-		return "", "", "kiro-cli has not extracted its node yet; the next engine start checks again"
-	}
-	// Only the data-dir node has a node.sha256; a runtime-dir entry is checked by its file hash alone.
-	recorded, hashes := want, ""
-	if node == dataNode {
-		b, readErr := os.ReadFile(node + ".sha256")
-		if readErr != nil {
-			return "", "", fmt.Sprintf("kiro-cli has not extracted its node yet (node.sha256: %v); the next engine start checks again",
-				pathless.Cause(readErr))
-		}
-		recorded = strings.TrimSpace(string(b))
-		hashes = " or its node.sha256"
-	}
-	got, err := kasnode.FileSHA256(node)
-	if err != nil {
-		return "", "", fmt.Sprintf("cannot hash kiro-cli's node: %v", pathless.Cause(err))
-	}
-	if got != want || recorded != want {
-		return "", "", fmt.Sprintf("kiro-cli's extracted node is not the node this kiro-cli bundles (its file hash%s "+
-			"differs from kiro-cli's); kiro-cli extracts its own at this start and the next start checks again", hashes)
+	node, reason = bundledNode(lookup.Entries(""), want)
+	if reason != "" {
+		return "", "", reason
 	}
 	version, err := nodeVersion(e.lifecycleCtx, node)
 	if err != nil {
@@ -115,6 +92,33 @@ func (e *Engine) kasNodeLaunch(env []string) (launcher, node, reason string) {
 		return "", "", fmt.Sprintf("cannot locate marotte's own binary: %v", err)
 	}
 	return launcher, node, ""
+}
+
+// bundledNode is the node of the first entry whose file hash is want, or why there is none.
+func bundledNode(entries []workspace.KASRuntime, want string) (node, reason string) {
+	var hashErr error
+	extracted := false
+	for _, rt := range entries {
+		if rt.Node == "" {
+			continue
+		}
+		extracted = true
+		got, err := kasnode.FileSHA256(rt.Node)
+		if err == nil && got == want {
+			return rt.Node, ""
+		}
+		if err != nil && hashErr == nil {
+			hashErr = err
+		}
+	}
+	switch {
+	case !extracted:
+		return "", "kiro-cli has not extracted its node yet; the next engine start checks again"
+	case hashErr != nil:
+		return "", fmt.Sprintf("cannot hash kiro-cli's node: %v", pathless.Cause(hashErr))
+	}
+	return "", "no node kiro-cli extracted is the node this kiro-cli bundles (each file hash differs from kiro-cli's); " +
+		"kiro-cli extracts its own at this start and the next start checks again"
 }
 
 func cliNodeHash(cliPath string) (string, error) {

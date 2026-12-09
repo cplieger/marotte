@@ -161,7 +161,7 @@ func forEachBundle(t *testing.T, check func(t *testing.T, b bundle)) {
 	}
 }
 
-// bundleRel is the agent server's path inside a kas/<version>-<hash>/ runtime tree.
+// bundleRel is the agent server's path inside a runtime entry's kas/ tree.
 var bundleRel = filepath.Join("node_modules", "@kiro", "agent", "dist", "server", "acp-server.js")
 
 // bundles returns the pinned agent server kiro-cli unpacked on this machine
@@ -183,7 +183,7 @@ func bundles(t *testing.T, active string) []bundle {
 	}
 	if len(fetchedBundles) == 0 {
 		t.Skipf(`no agent-server bundle for kiro-cli %s under KIRO_RUNTIME_DIR (%q) or kiro-cli's data dir
-(~/.local/share/kiro-cli/kas/). It is fetched only on a pull request that changes the pin;
+(~/.local/share/kiro-cli/runtime/). It is fetched only on a pull request that changes the pin;
 elsewhere unpack it as CONTRIBUTING.md's census paragraph describes.`, active, os.Getenv("KIRO_RUNTIME_DIR"))
 	}
 	return fetchedBundles
@@ -209,7 +209,7 @@ func TestBundles_PrefersThePristineSibling(t *testing.T) {
 		t.Fatalf("write %s: %v", orig, err)
 	}
 
-	got := bundles(t, active)
+	got := bundlesInSubtest(t, active)
 	want := []bundle{{name: "local", src: "pristine", path: orig}}
 	if !slices.Equal(got, want) {
 		t.Errorf("bundles(%q) = %+v, want %+v (the .orig sibling)", active, got, want)
@@ -222,24 +222,34 @@ func TestBundles_FallsBackToTheLiveBundle(t *testing.T) {
 	const active = "9.9.9"
 	live := fakeBundle(t, active, "stock")
 
-	got := bundles(t, active)
+	got := bundlesInSubtest(t, active)
 	want := []bundle{{name: "local", src: "stock", path: live}}
 	if !slices.Equal(got, want) {
 		t.Errorf("bundles(%q) = %+v, want %+v", active, got, want)
 	}
 }
 
+// bundlesInSubtest runs bundles in a subtest, so a lookup that misses the fixture skips only the subtest and the
+// caller's comparison fails.
+func bundlesInSubtest(t *testing.T, active string) []bundle {
+	t.Helper()
+	var got []bundle
+	t.Run("lookup", func(t *testing.T) { got = bundles(t, active) })
+	return got
+}
+
 func fakeBundle(t *testing.T, active, content string) string {
 	t.Helper()
 	home := t.TempDir()
-	dir := filepath.Join(home, ".local", "share", "kiro-cli", "kas",
-		active+"-0000", "node_modules", "@kiro", "agent", "dist", "server")
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		t.Fatalf("mkdir %s: %v", dir, err)
+	entry := filepath.Join(home, ".local", "share", "kiro-cli", "runtime", active+"-0000000000000000")
+	path := filepath.Join(entry, "kas", bundleRel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
 	}
-	path := filepath.Join(dir, "acp-server.js")
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("write %s: %v", path, err)
+	for f, body := range map[string]string{path: content, filepath.Join(entry, ".complete"): ""} {
+		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+			t.Fatalf("write %s: %v", f, err)
+		}
 	}
 	testhome.SetVar(t, "HOME", home)
 	t.Setenv("XDG_DATA_HOME", "")
@@ -266,9 +276,7 @@ func TestBundles_FindsTheRuntimeDirEntry(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("KIRO_RUNTIME_DIR", rt)
 
-	// In a subtest, so a lookup that misses the entry skips only the subtest and fails here.
-	var got []bundle
-	t.Run("lookup", func(t *testing.T) { got = bundles(t, active) })
+	got := bundlesInSubtest(t, active)
 	want := []bundle{{name: "local", src: "runtime-dir", path: path}}
 	if !slices.Equal(got, want) {
 		t.Errorf("bundles(%q) = %+v, want %+v (the runtime-dir entry)", active, got, want)

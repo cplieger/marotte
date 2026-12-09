@@ -111,12 +111,6 @@ for gone in install_kiro_cli needs_kiro_cli_install kiro_cli_version \
     || ok "$gone() is gone from the entrypoint"
 done
 
-# kiro-cli prunes its unpacked runtime to the running version only in KIRO_RUNTIME_DIR, an absolute
-# path; without it every version's runtime stays in the data dir and nothing in marotte reclaims it.
-grep -Eq '^ENV KIRO_RUNTIME_DIR="/' "$DOCKERFILE" \
-  && ok "the image sets an absolute KIRO_RUNTIME_DIR, so kiro-cli keeps only the running version's runtime" \
-  || no "runtime dir" "the Dockerfile sets no absolute KIRO_RUNTIME_DIR; each kiro-cli version's ~425 MB runtime then stays in the data dir"
-
 # pin's version directories are never rewritten, so kiro-cli's per-session copy of the binary
 # under the data dir's run/ protects nothing and costs a copy per version.
 grep -Eq '^ENV KIRO_SKIP_BINARY_PINNING=1$' "$DOCKERFILE" \
