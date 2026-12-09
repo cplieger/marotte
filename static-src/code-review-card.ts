@@ -1,4 +1,4 @@
-// The review card a Kiro code review draws on its code_review tool call, on its wake notice and in the Code reviews
+// The review card a Kiro reviewer review draws on its code_review tool call, on its wake notice and in the Code reviews
 // list: status, counts and each open finding as a file:line comment that opens the file there.
 
 import { el } from "@cplieger/reactive";
@@ -144,7 +144,7 @@ async function paintHost(host: HTMLElement, id: string): Promise<void> {
         el(
           "div",
           { className: "code-review-status" },
-          "Kiro code review is off, so this review cannot be read.",
+          "Kiro reviewer is off, so this review cannot be read.",
         ),
       );
       return;

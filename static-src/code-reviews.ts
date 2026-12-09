@@ -1,5 +1,5 @@
-// Git > Reviews: every Kiro code review on the connection, each opening to its findings. Each read reaches the review
-// service, so the list reads on arriving at the tab, on Refresh and on a review change, never on a repaint.
+// Git > Reviews: every Kiro reviewer review on the connection, each opening to its findings. Each read reaches the
+// review service, so the list reads on arriving at the tab, on Refresh and on a review change, never on a repaint.
 
 import { el } from "@cplieger/reactive";
 import { join as joinKey } from "@cplieger/keyenc";
@@ -123,7 +123,7 @@ function statusBody(): HTMLElement | null {
       return message("Loading code reviews\u2026");
     case "off":
       return message(
-        "Kiro code review is off. Turn it on in Settings, Agent capabilities, to see your reviews here.",
+        "Kiro reviewer is off. Turn it on in Settings, Agent capabilities, to see your reviews here.",
       );
     case "failed": {
       const retry = el("button", { type: "button", className: "btn-small" }, "Retry");

@@ -1002,15 +1002,15 @@
               </div>
               <div class="section-option">
                 <label class="toggle">
-                  <input type="checkbox" id="flag-code-review" aria-label="Kiro code review" aria-describedby="flag-code-review-hint">
+                  <input type="checkbox" id="flag-code-review" aria-label="Kiro reviewer" aria-describedby="flag-code-review-hint">
                   <span class="toggle-slider"></span>
                 </label>
                 <div>
                   <div class="section-title-status-row">
-                    <span class="section-option-label">Kiro code review</span>
+                    <span class="section-option-label">Kiro reviewer</span>
                     <span class="settings-save-status sr-only" data-save-status="code_review_enabled" aria-live="polite"></span>
                   </div>
-                  <p class="section-hint" id="flag-code-review-hint">Lets the agent send the chat's git changes, with secrets removed, to Kiro's hosted code review service once you approve, and shows the findings on the files and lines they name. Work validation stays inside the chat; this sends your changes to Kiro. Off by default, as in kiro-cli.</p>
+                  <p class="section-hint" id="flag-code-review-hint">Lets the agent send the chat's git changes, with secrets removed, to Kiro reviewer, Kiro's hosted review service, once you approve, and shows the findings on the files and lines they name. Work validation stays inside the chat; this sends your changes to Kiro. Off by default, as in kiro-cli.</p>
                 </div>
               </div>
               <div class="section-option section-option-fixed" id="code-review-launch-row">
@@ -1766,7 +1766,7 @@
             <div id="git-prs-mount" class="git-multirepo-mount" aria-live="polite"></div>
           </div>
 
-          <!-- Reviews tab: Kiro code reviews on the connection (code-reviews.ts) -->
+          <!-- Reviews tab: Kiro reviewer reviews on the connection (code-reviews.ts) -->
           <div data-git-panel="reviews" class="git-panel hidden">
             <div class="page-toolbar">
               <button type="button" id="git-refresh-reviews-btn" class="action-pill" data-tooltip="Refresh code reviews" aria-label="Refresh code reviews"></button>

@@ -496,6 +496,19 @@ describe("code_review_notice", () => {
     expect(node.querySelector(".steer-note, .message.user")).toBeNull();
   });
 
+  it("names Kiro reviewer and the review when KAS sent no words", () => {
+    const node = buildEvent(
+      event("code_review_notice", {
+        review_id: "rev-0123456789abcdef01234567",
+        severity: "info",
+        text: "",
+      }),
+    );
+    expect(labelOf(node.querySelector<HTMLElement>(".boundary")!)).toBe(
+      "Kiro reviewer rev-0123456789abcdef01234567 changed",
+    );
+  });
+
   it("takes the failed tone for an error notice", () => {
     const node = buildEvent(
       event("code_review_notice", {
