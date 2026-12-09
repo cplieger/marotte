@@ -38,10 +38,11 @@ var kasServerRel = filepath.Join("node_modules", "@kiro", "agent", "dist", "serv
 // runtimeEntryRe is a runtime entry's name, <version>-<16 hex>.
 var runtimeEntryRe = regexp.MustCompile(`^(.+)-[0-9a-f]{16}$`)
 
-// Roots are the folders kiro-cli unpacks its runtime into, in the order it tries them
+// Roots are the folders kiro-cli can unpack its runtime into, in the order it tries them
 // (crates/chat-cli/src/embedded_tui/runtime_dir.rs): KIRO_RUNTIME_DIR when absolute, then the
-// data dir's runtime/ ($XDG_DATA_HOME, else $HOME/.local/share, then kiro-cli/runtime), which
-// kiro-cli falls back to when it cannot write the first. None when neither resolves.
+// data dir's runtime/ ($XDG_DATA_HOME, else $HOME/.local/share, then kiro-cli/runtime). kiro-cli
+// uses the data dir only when it cannot write KIRO_RUNTIME_DIR; Entries reads the first root that
+// holds an entry. None when neither resolves.
 func (l KASLookup) Roots() []string {
 	var roots []string
 	if filepath.IsAbs(l.RuntimeDir) {
@@ -58,7 +59,7 @@ func (l KASLookup) Roots() []string {
 }
 
 // Entries are the complete <version>-<16 hex> entries of version ("" for any version), by name,
-// under the first root that holds one. Each kiro-cli start deletes every other version's entry
+// under the first root that holds one, whether or not kiro-cli could write an earlier root. Each kiro-cli start deletes every other version's entry
 // that no running kiro-cli holds, so a stopped version's entry can vanish between calls.
 func (l KASLookup) Entries(version string) []KASRuntime {
 	for _, root := range l.Roots() {

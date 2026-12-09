@@ -58,14 +58,16 @@ func (e *Engine) withKASNodeLauncher(env []string) (out, nodeArgs []string) {
 	return env, slices.Clone(kasnode.Flags)
 }
 
-// kasNodeLaunch returns the launcher and the node it runs, or why the launcher must not be used. The node is the one
-// kiro-cli extracted for the active kiro-cli, picked from the runtime entries kiro-cli finds (workspace.KASLookup.Entries)
-// by the hash embedded in the binary, and must report kasnode.ValidatedNodeVersion. Picking by hash rather than by
-// name is what keeps a bump that ships a new node off the old one: until the bumped kiro-cli's first start unpacks
-// its entry, only other versions' entries exist, and their nodes fail the hash.
+// kasNodeLaunch returns the launcher and the node it runs, or why the launcher must not be used. The node is the node
+// of the active kiro-cli version's runtime entry (workspace.KASLookup.Entries), checked against the hash embedded in
+// the binary, and must report kasnode.ValidatedNodeVersion. Another version's entry is never used, even with the
+// same node: this start prunes it.
 func (e *Engine) kasNodeLaunch(env []string) (launcher, node, reason string) {
 	if _, ok := envValue(env, kasnode.NodePathVar); ok {
 		return "", "", kasnode.NodePathVar + " is already set in marotte's environment"
+	}
+	if e.kiroVersion == "" {
+		return "", "", "the active kiro-cli version is unknown (marotte does not manage this kiro-cli), so its node cannot be located"
 	}
 	lookup := kasLookup(env)
 	if len(lookup.Roots()) == 0 {
@@ -75,7 +77,7 @@ func (e *Engine) kasNodeLaunch(env []string) (launcher, node, reason string) {
 	if err != nil {
 		return "", "", fmt.Sprintf("cannot read the node hash in kiro-cli: %v", pathless.Cause(err))
 	}
-	node, reason = bundledNode(lookup.Entries(""), want)
+	node, reason = bundledNode(lookup.Entries(e.kiroVersion), want)
 	if reason != "" {
 		return "", "", reason
 	}

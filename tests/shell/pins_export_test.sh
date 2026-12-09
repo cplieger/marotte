@@ -117,6 +117,10 @@ grep -Eq '^ENV KIRO_SKIP_BINARY_PINNING=1$' "$DOCKERFILE" \
   && ok "the image sets KIRO_SKIP_BINARY_PINNING=1, so kiro-cli copies no binary into its data dir" \
   || no "binary pinning" "the Dockerfile does not set KIRO_SKIP_BINARY_PINNING=1; each TUI start then copies the ~219 MB kiro-cli binary into ~/.local/share/kiro-cli/run/"
 
+grep -Eq '^ENV KIRO_RUNTIME_DIR=' "$DOCKERFILE" \
+  && no "runtime dir" "the image sets KIRO_RUNTIME_DIR; kiro-cli's default data-dir runtime/ is the layout marotte documents" \
+  || ok "the image leaves KIRO_RUNTIME_DIR unset"
+
 # Every process in the image inherits it; the Dockerfile ENV comment says why.
 grep -Eq '^ENV KIRO_NO_AUTO_UPDATE=1$' "$DOCKERFILE" \
   && ok "the image sets KIRO_NO_AUTO_UPDATE=1, so no kiro-cli run under another HOME replaces the pinned binary" \
