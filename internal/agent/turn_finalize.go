@@ -172,13 +172,14 @@ func (bc *bridgeCoordinator) closeFactsOf(t *activeTurn, closer turnCloser, outc
 }
 
 // listCloseOf is the close's facts the run list reads at finish (runList.turnClosed): its grade and outcome, whether it
-// failed on a model throttle, and whether the turn ended clean on the wire with nothing emitted, which re-sends a
-// retry-marked prompt once.
+// failed on a model throttle, whether the turn ended clean on the wire with nothing emitted, which re-sends a
+// retry-marked prompt once, and the remedy a failure that kept its prompt from running waits on (runList.oweResend).
 func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marotte.TurnResult) *listClose {
 	return &listClose{
 		clean:      command.CloseFacts{Outcome: cf.outcome, Unattended: cf.unattended}.Clean(),
 		handoff:    closer == closerPromptHandoff,
 		emptyRetry: result.WireEnded && result.Stop == marotte.StopReasonEndTurn && result.EmittedNothing,
+		resend:     resendRemedyOf(result.FailureKind, result.EmittedNothing),
 		retryID:    "retry-" + t.ID,
 		outcome:    cf.outcome,
 		throttled:  cf.outcome == marotte.TurnOutcomeFailed && throttledTurn(t),

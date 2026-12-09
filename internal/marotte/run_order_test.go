@@ -484,6 +484,8 @@ func TestSanitizeRun(t *testing.T) {
 		// A kind an earlier build stored and this one no longer writes.
 		{ID: "u-1", Kind: "unread", State: RunPending, Row: &QueuedPrompt{ID: "u-1"}},
 		{ID: "r-1", Kind: RunKindRetry, State: RunPending, Row: &QueuedPrompt{ID: "r-1"}},
+		// A released gateway resend re-sends a turn of the life that owed it.
+		{ID: "m-g", Kind: RunKindRow, Origin: RunFromRetry, State: RunPending, Row: &QueuedPrompt{ID: "m-g"}},
 		next, row("m-q0", RunPaused), row("m-h", RunHeld), carried,
 	}
 	ids := func(es []RunEntry) (out []string) {

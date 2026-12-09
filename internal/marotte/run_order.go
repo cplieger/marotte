@@ -61,6 +61,8 @@ const (
 	RunFromQueue   RunEntryOrigin = "queue"
 	RunFromTangent RunEntryOrigin = "tangent"
 	RunFromSummary RunEntryOrigin = "summary"
+	// RunFromRetry is marotte's re-send of a prompt whose turn already ran: the empty retry (kind retry) or the
+	// gateway resend (kind row). Neither outlives the life that owes it.
 	RunFromRetry   RunEntryOrigin = "retry"
 	RunFromWire    RunEntryOrigin = "wire"
 	RunFromRun     RunEntryOrigin = "run"
@@ -381,15 +383,15 @@ func RunViewOf(entries []RunEntry, version uint64) RunView {
 	return v
 }
 
-// SanitizeRun is the list a new life starts from: only rows whose turn never opened, and no steer handed to kiro-cli
-// (offered or in its buffer), whose words the life's end or the shutdown recorded. A process's first life drops the
+// SanitizeRun is the list a new life starts from: only rows whose turn never opened and that re-send no turn, and no
+// steer handed to kiro-cli (offered or in its buffer), whose words the life's end or the shutdown recorded. A process's first life drops the
 // notify door's entries (their callers send again while unread) but a rule's, whose engine settles it at boot, and
 // holds the rest, so a restart sends nothing unasked; a later life keeps a door entry as it was, pending or paused (a close never undoes a stop), keeps held rows
 // held and pauses the rest, so they wait for that life's next clean turn end; a row paused there keeps its StopPaused.
 func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 	var out []RunEntry
 	for _, e := range entries {
-		if e.Kind != RunKindRow || e.Row == nil || e.Turn != "" {
+		if e.Kind != RunKindRow || e.Row == nil || e.Turn != "" || e.Origin == RunFromRetry {
 			continue
 		}
 		if (e.State.Live() && e.State != RunStarting) || e.State == RunOffered || e.State == RunInKAS {

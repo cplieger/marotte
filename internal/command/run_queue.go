@@ -247,7 +247,7 @@ func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 	}
 	p := &marotte.PromptCommand{
 		Text: l.Row.Text, MessageID: l.Row.ID, DisplayText: l.Row.Label, Attachments: l.Row.Attachments,
-		Caller: l.Row.Caller, Model: l.Row.Model, Typed: l.Row.Typed,
+		Caller: l.Row.Caller, Model: l.Row.Model, Typed: l.Row.Typed, Parts: l.Row.Parts,
 	}
 	params, _ := buildPromptParams(ctx, roles.workspace, sb, p, l.Replaces, historyInlineImages(ctx, roles.chats, chatID))
 	slog.Warn("empty turn detected, recreating session", "chat_id", chatID)

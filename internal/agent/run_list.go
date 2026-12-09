@@ -198,6 +198,8 @@ type attentionClose struct {
 type runList struct {
 	// intent is submit's own entry and stamp for the advance it runs; intentRefused its refusal.
 	intent *runEntry
+	// owed is the prompt a failed close owes one resend, until the chat's next take, submit or wire open.
+	owed *owedResend
 	// attentionCarriers is, per turn id, the attention entries the agent read as steers in that turn, whose close
 	// is theirs.
 	attentionCarriers map[string][]string
@@ -227,6 +229,45 @@ type runList struct {
 	stopped bool
 	dirty   bool
 	ended   bool
+}
+
+// owedResend is a user's prompt whose turn failed before it ran: no send until its remedy's success releases it
+// (releaseResend), so it is never projected or stored.
+type owedResend struct {
+	row    marotte.QueuedPrompt
+	seq    uint64
+	remedy resendRemedy
+	retry  bool
+}
+
+// resendRemedy is the remedy whose success releases an owed resend.
+type resendRemedy uint8
+
+const (
+	resendNone resendRemedy = iota
+	// resendGatewayKey: the gateway key was stored or removed.
+	resendGatewayKey
+	// resendCompact: kiro-cli compacted the chat.
+	resendCompact
+	// resendSignIn: the engine's sign-in can be answered again.
+	resendSignIn
+)
+
+// resendRemedyOf is the remedy a failed turn's prompt waits on: none once the turn emitted anything, since the prompt
+// then ran.
+func resendRemedyOf(kind marotte.FailureKind, emittedNothing bool) resendRemedy {
+	if !emittedNothing {
+		return resendNone
+	}
+	switch kind {
+	case marotte.FailureKindGatewayKey:
+		return resendGatewayKey
+	case marotte.FailureKindContextLimit:
+		return resendCompact
+	case marotte.FailureKindSignIn, marotte.FailureKindSignInUnreachable:
+		return resendSignIn
+	}
+	return resendNone
 }
 
 var (
@@ -756,7 +797,7 @@ func (l *runList) nextPending(f *orderFacts) *runEntry {
 		switch {
 		case e == nil:
 			return nil
-		case e.kind == marotte.RunKindRetry && overtaken(e, f, l.wireSeq):
+		case e.origin == marotte.RunFromRetry && overtaken(e, f, l.wireSeq):
 			l.remove(e)
 		default:
 			return e
@@ -765,6 +806,7 @@ func (l *runList) nextPending(f *orderFacts) *runEntry {
 }
 
 func (l *runList) take(e *runEntry, at int) {
+	l.owed = nil
 	l.remove(e)
 	l.insert(at, e)
 	e.state = marotte.RunStarting
@@ -847,6 +889,7 @@ type submitAnswer struct {
 // list and never submits it.
 func (l *runList) submit(e *runEntry, f *orderFacts, intentStamp uint64, waits bool) submitAnswer {
 	before := l.fx.changed
+	l.owed = nil
 	e.state, e.submitter, e.launch = marotte.RunPending, waits, newLaunchWait()
 	if !waits {
 		e.opts.composer = false
@@ -1146,6 +1189,7 @@ func (l *runList) turnOpened(o openFacts) bool {
 // wireOpened places a wire turn in two steps: it replaces a closing or run entry, then goes behind a running revert,
 // else first.
 func (l *runList) wireOpened(o openFacts) bool {
+	l.owed = nil
 	for _, h := range l.entries[:l.liveLen()] {
 		if h.wire() && h.state != marotte.RunClosing {
 			return false
@@ -1439,6 +1483,8 @@ type listClose struct {
 	throttled bool
 	// emptyRetry: the closed turn ended clean on the wire with nothing emitted.
 	emptyRetry bool
+	// resend is the remedy whose success re-sends the closed turn's prompt, which never ran.
+	resend resendRemedy
 }
 
 // turnClosed acts on the entry whose turn closed, wherever it sits.
@@ -1459,6 +1505,9 @@ func (l *runList) turnClosed(c listClose, f *orderFacts) {
 	stopped := e.state == marotte.RunStopping
 	e.state, e.steerable, e.clean = marotte.RunClosing, false, c.clean
 	l.touch()
+	if c.resend != resendNone && !stopped {
+		l.oweResend(e, c)
+	}
 	if c.clean {
 		l.steerRefused = nil
 	}
@@ -1484,12 +1533,53 @@ func retryOwed(e *runEntry, c listClose, f *orderFacts) bool {
 // queued.
 func (l *runList) afterHeadClose(e *runEntry, c listClose, retry bool) {
 	if retry {
-		row := *e.row
+		row := promptOf(e)
 		l.insertPending(&runEntry{
 			id: c.retryID, kind: marotte.RunKindRetry, origin: marotte.RunFromRetry, state: marotte.RunPending,
 			row: &row, afterSeq: c.seq, replaces: c.turnID,
 		})
 	}
+}
+
+// oweResend parks the prompt e's turn sent as the chat's owed resend: a user's row only, since a door entry and an
+// attention wake have their own redelivery.
+func (l *runList) oweResend(e *runEntry, c listClose) {
+	if !e.byUser() || e.kind != marotte.RunKindRow || e.row == nil {
+		return
+	}
+	row := promptOf(e)
+	// The failed turn's open already carried these steer keys.
+	row.Resends = nil
+	l.owed = &owedResend{row: row, seq: c.seq, remedy: c.resend, retry: e.retry}
+}
+
+// releaseResend puts the resend remedy releases on the list under id, at the head of the waiting entries, where the
+// failed prompt stood, so the rows its broken close paused stay behind it. It reports false when the owed resend waits
+// on another remedy, which it keeps, or when nothing is owed or a stop was asked for at or after the failed turn.
+func (l *runList) releaseResend(f *orderFacts, id string, remedy resendRemedy) bool {
+	owed := l.owed
+	if owed == nil || owed.remedy != remedy {
+		return false
+	}
+	l.owed = nil
+	if f.stopSeq != 0 && f.stopSeq >= owed.seq {
+		return false
+	}
+	row := owed.row
+	row.ID = id
+	l.insert(l.liveLen(), &runEntry{
+		id: id, kind: marotte.RunKindRow, origin: marotte.RunFromRetry, state: marotte.RunPending,
+		want: marotte.RunWantPrompt, row: &row, afterSeq: owed.seq, retry: owed.retry,
+	})
+	return true
+}
+
+// promptOf is the prompt e's take sent: an Unread lead's composed with the rows it joined (composedRow), else its row.
+func promptOf(e *runEntry) marotte.QueuedPrompt {
+	if e.unread {
+		return composedRow(e)
+	}
+	return *e.row
 }
 
 // closedBeside is turnClosed's arms for a two-entry prefix, reporting whether one applied: a wire turn closing while
@@ -1596,7 +1686,7 @@ func (l *runList) launched(id string, token uint64, turnID string, refusal launc
 		return false
 	}
 	switch {
-	case e.origin == marotte.RunFromSummary, e.kind == marotte.RunKindRetry:
+	case e.origin == marotte.RunFromSummary, e.origin == marotte.RunFromRetry:
 		l.remove(e)
 	case e.attention() && refusal == launchFailed:
 		l.endAttention(e)

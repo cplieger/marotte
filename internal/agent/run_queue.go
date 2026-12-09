@@ -357,21 +357,29 @@ func (bc *bridgeCoordinator) startEntry(lc *chatLifecycle, e *runEntry) {
 
 var errLaunchUnwired = errors.New("agent: no launcher for the chat's run list")
 
-// carryUnread makes l the one prompt of an Unread lead and the rows it joined: their words in order, under a new message
-// id, naming their dock keys. Each row stays a part with its own id, words and typed record, and the prompt is typed
-// only when every row is.
+// carryUnread makes l the one prompt of an Unread lead and the rows it joined (composedRow), naming their dock keys.
 func carryUnread(l *command.EntryLaunch, lead *runEntry) {
+	l.Row = composedRow(lead)
+	l.Resends = make([]string, 0, 1+len(lead.joined))
+	for _, m := range append([]*runEntry{lead}, lead.joined...) {
+		l.Resends = append(l.Resends, marotte.SteerIDFor(m.id))
+	}
+}
+
+// composedRow is the one prompt of an Unread lead and the rows it joined: their words in order, under a new message
+// id. Each row stays a part with its own id, words and typed record, and the prompt is typed only when every row is.
+func composedRow(lead *runEntry) marotte.QueuedPrompt {
+	row := *lead.row
 	members := append([]*runEntry{lead}, lead.joined...)
 	texts := make([]string, 0, len(members))
-	l.Resends = make([]string, 0, len(members))
-	l.Row.Parts = make([]marotte.PromptPart, 0, len(members))
+	row.Parts = make([]marotte.PromptPart, 0, len(members))
 	for _, m := range members {
 		texts = append(texts, m.row.Text)
-		l.Resends = append(l.Resends, marotte.SteerIDFor(m.id))
-		l.Row.Parts = append(l.Row.Parts, marotte.PromptPart{ID: m.row.ID, Text: m.row.Text, Typed: m.row.Typed})
-		l.Row.Typed = l.Row.Typed && m.row.Typed
+		row.Parts = append(row.Parts, marotte.PromptPart{ID: m.row.ID, Text: m.row.Text, Typed: m.row.Typed})
+		row.Typed = row.Typed && m.row.Typed
 	}
-	l.Row.ID, l.Row.Text = "m-"+newMessageID(), joinSteers(texts)
+	row.ID, row.Text = "m-"+newMessageID(), joinSteers(texts)
+	return row
 }
 
 // steerEntry carries out one offer of a row as a steer. A refusal before any send puts the row back on the list at
