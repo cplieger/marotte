@@ -15,7 +15,7 @@ vi.mock("./editor-openers.js", () => ({
   openFileInBackground: vi.fn(),
 }));
 // chat.ts mounts the transcript view at import time.
-vi.mock("./chat.js", () => ({ attachPathsToActiveChat: vi.fn() }));
+vi.mock("./chat.js", () => ({ attachPathsToChat: vi.fn(), attachTarget: vi.fn() }));
 
 import { _repaintRowsForTest } from "./files.js";
 import { FB_ROOT, joinPath } from "./files-shared.js";

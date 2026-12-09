@@ -82,7 +82,7 @@ vi.mock("./composer-state.js", () => ({
   adoptUnownedComposer: vi.fn(),
   composerDraft: mocks.composerDraftMock,
   restoreRefusedEdit: mocks.restoreRefusedEditMock,
-  restoreFailedSend: vi.fn(),
+  giveBackComposerText: vi.fn(),
 }));
 // The refusal is a chat notice; the message is what these cases read.
 vi.mock("./notice-subject.js", async () => {

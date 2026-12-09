@@ -81,6 +81,7 @@ vi.mock("./transcript-cover.js", () => ({
 vi.mock("./attachments.js", () => ({
   addAttachment: vi.fn(),
   addAttachmentTo: vi.fn(),
+  attachmentGeneration: vi.fn(() => 0),
   toAttached: vi.fn(),
   unownedAttachmentPaths: vi.fn(() => []),
 }));

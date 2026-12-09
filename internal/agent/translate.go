@@ -204,6 +204,9 @@ func (rt *Runtime) routeInboundRequest(ctx context.Context, chatID marotte.ChatI
 	if rt.inbound.handleKiroSecretRequest(ctx, chatID, origin, msg) {
 		return true
 	}
+	if rt.inbound.handleKiroWorkspaceRequest(ctx, chatID, origin, msg) {
+		return true
+	}
 	if strings.HasPrefix(msg.Method, methodTermPrefix) {
 		rt.handleTerminalRequest(ctx, chatID, origin, msg.Method, msg)
 		return true

@@ -28,7 +28,7 @@ import {
   saveComposerState,
   restoreComposerState,
   retargetComposer,
-  restoreFailedSend,
+  giveBackComposerText,
   restoreRefusedEdit,
   composerDraft,
   seedComposerState,
@@ -393,8 +393,10 @@ describe("adopting the server's draft (the reload case)", () => {
 describe("restoring a send that the server refused", () => {
   it("puts the text back when the failing chat is the one on screen", () => {
     restoreComposerState("c1");
-    restoreFailedSend("c1", "the refused message");
+    giveBackComposerText("c1", "the refused message");
     expect(input().value).toBe("the refused message");
+    expect(mockDispatch).toHaveBeenLastCalledWith({ chatID: "c1", text: "the refused message" });
+    expect(mockFlush).not.toHaveBeenCalled();
   });
 
   it("parks it under the failing chat when the reader has moved on", () => {
@@ -402,7 +404,7 @@ describe("restoring a send that the server refused", () => {
     saveComposerState();
     restoreComposerState("c2");
 
-    restoreFailedSend("c1", "the refused message");
+    giveBackComposerText("c1", "the refused message");
     expect(input().value).toBe("");
 
     saveComposerState();
@@ -413,8 +415,8 @@ describe("restoring a send that the server refused", () => {
   it("persists it under the failing chat, so a reload keeps it", () => {
     restoreComposerState("c2");
     mockDispatch.mockClear();
-    restoreFailedSend("c1", "the refused message");
-    expect(mockDispatch).toHaveBeenLastCalledWith({
+    giveBackComposerText("c1", "the refused message");
+    expect(mockFlush).toHaveBeenLastCalledWith({
       chatID: "c1",
       text: "the refused message",
     });
@@ -423,21 +425,37 @@ describe("restoring a send that the server refused", () => {
   it("loses to a draft the user has started since the send", () => {
     restoreComposerState("c1");
     type("already typing the next thing");
-    restoreFailedSend("c1", "the refused message");
+    giveBackComposerText("c1", "the refused message");
     expect(input().value).toBe("already typing the next thing");
+  });
+
+  // One debounce slot serves every chat: a background save scheduled on it replaces the live chat's pending one.
+  it("sends a background chat's text and the live chat's pending save, leaving nothing pending", () => {
+    restoreComposerState("c2");
+    type("hello");
+    mockPending.mockReturnValue(true);
+    mockDispatch.mockClear();
+
+    giveBackComposerText("c1", "the refused message");
+
+    expect(mockFlush).toHaveBeenCalledWith({ chatID: "c2", text: "hello" });
+    expect(mockFlush).toHaveBeenLastCalledWith({ chatID: "c1", text: "the refused message" });
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(composerDraft("c1")).toBe("the refused message");
+    expect(input().value).toBe("hello");
   });
 
   it("leaves a non-empty box alone even with no recorded draft", () => {
     restoreComposerState("c1");
     input().value = "a prompt recalled from history";
-    restoreFailedSend("c1", "the refused message");
+    giveBackComposerText("c1", "the refused message");
     expect(input().value).toBe("a prompt recalled from history");
   });
 
   it("ignores an empty chat id and empty text", () => {
     restoreComposerState("c1");
-    restoreFailedSend("", "the refused message");
-    restoreFailedSend("c1", "");
+    giveBackComposerText("", "the refused message");
+    giveBackComposerText("c1", "");
     expect(input().value).toBe("");
   });
 });

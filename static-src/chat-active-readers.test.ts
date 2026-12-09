@@ -175,7 +175,7 @@ describe("readers in a switch's gap act on the chat the strip shows", () => {
 
   it("attaches to the target chat without switching back to the painted one", async () => {
     inTheGap();
-    await chat.attachPathsToActiveChat(["/w/a.ts"]);
+    await chat.attachPathsToChat(["/w/a.ts"]);
     expect(activateTabMock, "attaching switched the strip away from B").not.toHaveBeenCalled();
     expect(vi.mocked(addAttachment)).toHaveBeenCalledWith("/w/a.ts");
   });

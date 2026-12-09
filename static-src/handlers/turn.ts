@@ -4,7 +4,7 @@
 import { onSSE } from "../bus.js";
 import { appendEntry, setWorkingLabel, get, getActiveId, stateTurnIdle } from "../store.js";
 import { payloadOf, turnOpenOf } from "../turns.js";
-import { restoreFailedSend } from "../composer-state.js";
+import { giveBackComposerText } from "../composer-state.js";
 import { isSignInFailure } from "../signin-health.js";
 import type { EntryTurnClose } from "../wire/types.gen.js";
 import { closeNotificationsFor } from "../notify.js";
@@ -65,7 +65,7 @@ function giveBackUnsentPrompt(
   if (prompt === undefined || prompt.caller !== undefined) {
     return;
   }
-  restoreFailedSend(chatID, prompt.text);
+  giveBackComposerText(chatID, prompt.text);
 }
 
 // ONE arm. The frame names its turn in the entry and every turn a chat's log holds is the

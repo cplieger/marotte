@@ -270,9 +270,9 @@ func (e *Engine) dispatch(msg *marotte.RPCResponse) bool {
 		e.lanesMu.Unlock()
 	}
 	if s != nil {
-		return e.appendSession(s, msg)
+		return e.appendSession(s, msg, head.Replay)
 	}
-	return e.appendEngine(msg)
+	return e.appendEngine(msg, head.Replay)
 }
 
 // deliverResponse hands a response to its pending entry under pendingMu, so a caller giving up at the same instant
@@ -302,12 +302,12 @@ func (e *Engine) deliverResponse(msg *marotte.RPCResponse) {
 
 // appendSession queues msg on s's lane. At the hard cap the session alone fails: its lane is detached and its queued
 // requests go to the detach handler, which answers each once.
-func (e *Engine) appendSession(s *Session, msg *marotte.RPCResponse) bool {
-	switch s.lane.push(msg) {
+func (e *Engine) appendSession(s *Session, msg *marotte.RPCResponse, replay bool) bool {
+	switch s.lane.push(msg, replay) {
 	case appendedBacklog:
 		slog.Warn("engine lane backlog", "session_id", s.id, "queued", laneWarnAt)
 	case refusedClosed:
-		return e.appendEngine(msg)
+		return e.appendEngine(msg, replay)
 	case refusedFull:
 		e.detachSession(s, msg)
 	}
@@ -315,9 +315,9 @@ func (e *Engine) appendSession(s *Session, msg *marotte.RPCResponse) bool {
 }
 
 // appendEngine queues msg on the engine lane. At the hard cap a request is answered at once instead of queued, and
-// a notification ends the engine: the engine lane carries workspace state a fresh engine re-sends.
-func (e *Engine) appendEngine(msg *marotte.RPCResponse) bool {
-	switch e.engineLane.push(msg) {
+// a live notification ends the engine: the engine lane carries workspace state a fresh engine re-sends.
+func (e *Engine) appendEngine(msg *marotte.RPCResponse, replay bool) bool {
+	switch e.engineLane.push(msg, replay) {
 	case appendedBacklog:
 		slog.Warn("engine lane backlog", "session_id", "", "queued", laneWarnAt)
 	case refusedFull:
@@ -347,6 +347,7 @@ func (e *Engine) detachSession(s *Session, overflow *marotte.RPCResponse) {
 		delete(e.sessions, s.id)
 	}
 	e.lanesMu.Unlock()
+	s.loseLane()
 	queued := s.lane.detach()
 	e.goBackground(func() {
 		frames := make([]marotte.Notification, 0, len(queued)+2)

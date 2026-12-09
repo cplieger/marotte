@@ -17,4 +17,6 @@ type inbound struct {
 	signIns consentAnchorer
 	// stepRun names the run a step session belongs to (engineRouter.StepRun).
 	stepRun func(marotte.SessionID) (string, bool)
+	// openTabs lists the open tabs in tab-strip order; nil without a tab store.
+	openTabs func() []marotte.TabSubject `wiring:"optional"`
 }

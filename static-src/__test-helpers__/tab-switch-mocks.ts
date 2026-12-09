@@ -126,7 +126,7 @@ export function composerStateMock(): Record<string, Mock> {
   return {
     retargetComposer: vi.fn(),
     adoptUnownedComposer: vi.fn(),
-    restoreFailedSend: vi.fn(),
+    giveBackComposerText: vi.fn(),
     saveComposerState: vi.fn(),
     restoreComposerState: vi.fn(),
     flushComposerDraft: vi.fn(),
