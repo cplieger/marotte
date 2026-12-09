@@ -196,7 +196,7 @@ func (r *steerRecords) takeEntryFates(chatID marotte.ChatID) []entryFate {
 
 // settleEntries records each entry row's new fate for the run list, and retires a row whose words went back to the
 // list: KAS refused it, a clear of the user's handed it back, or a turn end left it unread with no copy a session/load
-// may re-inject. It runs before prune, which drops a read or removed row.
+// may re-inject. A hook-blocked row is retired with its note. It runs before prune, which drops a read or removed row.
 func (rec *steerRecord) settleEntries(fx *steerFx) (moved bool) {
 	for i := range rec.rows {
 		w := &rec.rows[i]
@@ -209,9 +209,14 @@ func (rec *steerRecord) settleEntries(fx *steerFx) (moved bool) {
 		}
 		w.fate = f
 		rec.fates = append(rec.fates, entryFate{id: w.entry, offer: w.offer, fate: f})
-		if f == fateBack || f == fateUnread || f == fateCleared {
+		switch f {
+		case fateBack, fateUnread, fateCleared:
 			w.owner = ""
 			retire(w, nil, fx)
+		case fateBlocked:
+			w.owner = ""
+			retire(w, blockedSteer(w), fx)
+		case fateNone, fateInKAS, fateRead, fateGone:
 		}
 		moved = true
 	}
@@ -532,6 +537,12 @@ func boundarySteer(w *dockRow) *marotte.EntrySteer {
 		Text: w.text, Origin: marotte.SteerOriginUser, State: marotte.SteerStateDropped, Reason: marotte.SteerReasonBoundary,
 		Caller: w.caller, Typed: w.typed,
 	}
+}
+
+func blockedSteer(w *dockRow) *marotte.EntrySteer {
+	s := boundarySteer(w)
+	s.Reason = marotte.SteerReasonHookBlocked
+	return s
 }
 
 func (r *steerRecords) gone(chatID marotte.ChatID) bool {

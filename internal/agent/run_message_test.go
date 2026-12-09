@@ -440,6 +440,30 @@ func TestMessageStep_WordsForAnAskItsStepNoLongerHoldsAreGone(t *testing.T) {
 	}
 }
 
+// KAS runs UserPromptSubmit hooks on a steer too: a blocked step steer is refused with the hook's reason, never
+// as an unknown failure, and its words are noted not delivered in the step's log.
+func TestSteerStep_AHookBlockedSteerIsRefusedHookBlocked(t *testing.T) {
+	t.Parallel()
+	h, br := messageHub(t, marotte.RunStatusRunning, marotte.RunNodeStatusRunning)
+	br.setCallRPCErr(marotte.MethodSessionSteer, &marotte.RPCError{
+		Code:    -32000,
+		Message: "A UserPromptSubmit hook blocked this prompt. See the hook output for details.",
+		Data:    json.RawMessage(`{"errorType":"UserPromptBlockedError","retryErrorType":"CLIENT_ERROR"}`),
+	})
+
+	_, err := h.runs.messageStep(t.Context(), h.runs.residentUntil(h.lifecycle.answerDeadline()), "wf_1", reviewPath, "drop the tables", "m-hb", "", nil)
+
+	rec := httptest.NewRecorder()
+	h.runRoutes.writeStepErr(rec, "message", "wf_1", reviewPath, err)
+	if rec.Code != http.StatusConflict || reasonOf(t, rec.Body.Bytes()) != string(marotte.RunStepHookBlocked) {
+		t.Errorf("reply = %d %s, want 409 with reason %s", rec.Code, rec.Body.String(), marotte.RunStepHookBlocked)
+	}
+	got := stepSteersIn(t, h)
+	if len(got) != 1 || got[0].Reason != marotte.SteerReasonHookBlocked || got[0].Text != "drop the tables" {
+		t.Errorf("run log steers = %+v, want one hook_blocked note carrying the words", got)
+	}
+}
+
 // A finished execution takes no words, so a steer naming no ask goes to the one live execution
 // beside it.
 func TestMessageStep_AFinishedSiblingLeavesTheLiveExecutionAddressable(t *testing.T) {

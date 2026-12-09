@@ -720,7 +720,8 @@ type SteerQueue interface {
 	// RouteEntry answers the sends that steer a run-list entry the chat's list offered, or the refusal class, in which
 	// case nothing was recorded and the entry is the list's again.
 	RouteEntry(chatID marotte.ChatID, s *EntrySteer, h SteerHolder) (sends []SteerSend, refuse string)
-	SteerSent(chatID marotte.ChatID, s SteerSend, queued bool, err error)
+	// SteerSent records KAS's answer to the send s.
+	SteerSent(chatID marotte.ChatID, s SteerSend, outcome SteerOutcome)
 	// BeginRemove decides a delete. A row KAS does not hold is deleted at once and
 	// needsClear is false; otherwise the op owns its rows until EndOp.
 	BeginRemove(chatID marotte.ChatID, key, opID string) (needsClear bool, refuse string)
@@ -734,7 +735,8 @@ type SteerQueue interface {
 	BeginDiscard(chatID marotte.ChatID, opID string) (needsClear bool, refuse string)
 	// DiscardCleared re-reads after the discard's clear, or settles it with none.
 	DiscardCleared(chatID marotte.ChatID, opID string, landed bool) SteerOpResult
-	OpSent(chatID marotte.ChatID, opID string, s SteerSend, queued bool, err error)
+	// OpSent records KAS's answer to the op's resubmit s.
+	OpSent(chatID marotte.ChatID, opID string, s SteerSend, outcome SteerOutcome)
 	// EndOp releases every row the op still owns. When a turn closed under the op
 	// its rows go to a pending end that close's pipeline resolves; when a stale
 	// bind ended the op's channel they are settled at once.

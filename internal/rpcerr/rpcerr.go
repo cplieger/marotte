@@ -314,6 +314,12 @@ func MappedOf(err error) (Mapped, bool) {
 	return mappedOf(d.ErrorData())
 }
 
+// PromptBlocked reports whether err is KAS's UserPromptBlockedError at any wrapping depth.
+func PromptBlocked(err error) bool {
+	m, ok := MappedOf(err)
+	return ok && m.ErrorType == UserPromptBlockedError
+}
+
 func mappedOf(raw json.RawMessage) (Mapped, bool) {
 	if len(raw) == 0 {
 		return Mapped{}, false

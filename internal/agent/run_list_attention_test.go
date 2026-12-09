@@ -201,3 +201,21 @@ func TestRunList_TheModelGateHoldsAWakesTake(t *testing.T) {
 		t.Error("the hold from a refused start outlived the advance")
 	}
 }
+
+// A wake a UserPromptSubmit hook refused stays owed: its items are re-delivered on the ledger's backoff, as a blocked
+// attention prompt's failed close leaves them.
+func TestRunList_AHookBlockedAttentionSteerStaysOwed(t *testing.T) {
+	t.Parallel()
+	w := newTableWorld()
+	w.head()
+	w.wake("d")
+	w.advance()
+	w.closes()
+
+	w.l.steerFates([]entryFate{{id: "d", offer: w.entry(t, "d").offer, fate: fateBlocked}})
+
+	wantCloses(t, w.closes(), attentionClose{entryID: "d", outcome: attnLost})
+	if _, e := w.l.find("d"); e != nil {
+		t.Errorf("d stayed on the list as %s", e.state)
+	}
+}
