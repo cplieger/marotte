@@ -854,6 +854,19 @@
                   <p class="section-hint" id="flag-model-fallback-hint">When a model declines a request or is unavailable, Kiro retries the turn on another model from its fallback chain, and the chat may move to that model unless you picked one. On by default, as in Kiro.</p>
                 </div>
               </div>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="flag-rate-limit-retry" checked aria-label="Retry after the rate limit" aria-describedby="flag-rate-limit-retry-hint">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Retry after the rate limit</span>
+                    <span class="settings-save-status sr-only" data-save-status="rate_limit_retry_enabled" aria-live="polite"></span>
+                  </div>
+                  <p class="section-hint" id="flag-rate-limit-retry-hint">When a chat turn stops on a rate limit, a busy service or a model out of capacity, continue it automatically, up to 6 times over about two hours.</p>
+                </div>
+              </div>
               <div class="section-option section-option-fixed">
                 <div class="section-field">
                   <div class="section-title-status-row">

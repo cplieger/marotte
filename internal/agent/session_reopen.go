@@ -99,7 +99,12 @@ func (rt *Runtime) reconcileSessionSettings(ctx context.Context, reason string, 
 	b.mu.Unlock()
 	syncCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	// Read before the messaging push, which can spend the deadline and leave the read answering the default.
+	retry := settings.RateLimitRetry(syncCtx, rt.lifecycle.configDir)
 	rt.syncChatMessaging(syncCtx)
+	if !retry {
+		rt.coord.turns.endEveryAutoContinue()
+	}
 	rt.engine.reconcile(ctx)
 	rt.syncProcessLive(syncCtx)
 }
