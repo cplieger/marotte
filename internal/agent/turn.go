@@ -599,7 +599,7 @@ func (lc *chatLifecycle) openTurnLocked(
 		t.bracketed = bracketed
 		wake = lc.takeWakeLocked()
 	}
-	of := openFacts{turnID: t.ID, admission: t.admission, seq: t.Seq, bracketed: bracketed}
+	of := openFacts{at: t.Opened, turnID: t.ID, admission: t.admission, seq: t.Seq, bracketed: bracketed}
 	of.wire = source == marotte.TurnSourceWireTurnStart
 	if (of.wire || source.Acknowledgeable()) && !lc.run.turnOpened(of) {
 		slog.Debug("run list: a turn opened that no entry was taken for", "chat_id", chatID, "turn", t.ID)

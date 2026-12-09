@@ -427,6 +427,41 @@ func TestRunList_AHandedBackResendGoesOnTheRestoredDraftsSave(t *testing.T) {
 	}
 }
 
+// A handed-back resend's turn open claims its words: they stay the resend's after its turn closed, until
+// resendWindow has passed or other words are saved; an emptied box or the same words keep the claim.
+func TestRunList_AHandedBackResendsWordsStayClaimedPastItsTurn(t *testing.T) {
+	t.Parallel()
+	w := handedBackFor()
+	if !w.l.releaseResend(w.facts(), "m-r", resendSignIn, soon, func(string) draftFind { return draftTaken }) {
+		t.Fatal("Setup: the handed-back resend was not released")
+	}
+	w.advance()
+	_, e := w.l.find("m-r")
+	w.nextSeq++
+	w.l.turnOpened(openFacts{at: soon, turnID: "t-m-r", admission: e.res.Token, seq: w.nextSeq})
+	w.l.turnSent("t-m-r")
+	w.closed("m-r", listClose{clean: true, outcome: marotte.TurnOutcomeCompleted})
+	if _, e := w.l.find("m-r"); e != nil {
+		t.Fatalf("Setup: the resend is still on the list: %q", w.order())
+	}
+
+	if !w.l.resending(" m-a ", soon) || w.l.takenDraft(soon) != "m-a" {
+		t.Errorf("after its turn, resending = %v, taken %q; want m-a claimed", w.l.resending("m-a", soon), w.l.takenDraft(soon))
+	}
+	if w.l.resending("m-a", soon.Add(resendWindow+time.Second)) {
+		t.Error("the claim outlived resendWindow")
+	}
+	w.l.draftWritten("")
+	w.l.draftWritten("m-a")
+	if !w.l.resending("m-a", soon) {
+		t.Error("an emptied box or the same words ended the claim")
+	}
+	w.l.draftWritten("typed")
+	if w.l.resending("m-a", soon) {
+		t.Error("other words saved left the claim")
+	}
+}
+
 // A resend released while the failed turn's close tail still holds the list is overtaken by a send made before the
 // tail ends: the new message goes first and the resend is dropped.
 func TestRunList_AWaitingResendIsDroppedByALaterSend(t *testing.T) {

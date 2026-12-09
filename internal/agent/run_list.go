@@ -216,6 +216,8 @@ type runList struct {
 	// owed is the prompt a failed close owes one resend, until its remedy releases it or the chat's next take, submit
 	// or wire open drops it.
 	owed *owedResend
+	// resent is the words the newest handed-back resend sent, from its turn's open (resentClaim).
+	resent *resentClaim
 	// attentionCarriers is, per turn id, the attention entries the agent read as steers in that turn, whose close
 	// is theirs.
 	attentionCarriers map[string][]string
@@ -264,6 +266,14 @@ type owedResend struct {
 	restored bool
 	// met: the remedy succeeded while the draft was still empty, so the client's save of handedBack releases it.
 	met bool
+}
+
+// resentClaim is the words a handed-back resend took from the message box and sent: a device that missed the take
+// still holds them, so its send of them is the same message until resendWindow has passed, the user sends another
+// message or saves other words (runList.takenDraft).
+type resentClaim struct {
+	at   time.Time
+	text string
 }
 
 // draftFind is what a handed-back resend's taker found in the chat's saved draft.
@@ -1222,6 +1232,7 @@ func (l *runList) unqueue(id string) error {
 
 // openFacts name one turn open for turnOpened.
 type openFacts struct {
+	at     time.Time
 	turnID string
 	// admission is the reservation token a prompt-class open presents; zero for a wire open.
 	admission uint64
@@ -1244,6 +1255,9 @@ func (l *runList) turnOpened(o openFacts) bool {
 			return false
 		}
 		e.turnID = o.turnID
+		if e.handedBack {
+			l.resent = &resentClaim{at: o.at, text: e.row.Text}
+		}
 		l.touch()
 		return true
 	}
@@ -1688,12 +1702,32 @@ func (l *runList) release(f *orderFacts, id string, now time.Time, took func(tex
 	return true
 }
 
-// resending reports a handed-back resend of text on the list: the release took the words from the message box, so
-// another device's send of them is the same message.
-func (l *runList) resending(text string) bool {
-	return slices.ContainsFunc(l.entries, func(e *runEntry) bool {
-		return e.handedBack && strings.TrimSpace(e.row.Text) == strings.TrimSpace(text)
-	})
+// takenDraft is the words a handed-back resend took from the message box, at now: its own while it is on the list,
+// then the claim its turn's open left; "" when neither stands.
+func (l *runList) takenDraft(now time.Time) string {
+	for _, e := range l.entries {
+		if e.handedBack {
+			return e.row.Text
+		}
+	}
+	if l.resent != nil && now.Sub(l.resent.at) <= resendWindow {
+		return l.resent.text
+	}
+	return ""
+}
+
+// resending reports text as the words a handed-back resend took (takenDraft), so another device's send of them is
+// the same message.
+func (l *runList) resending(text string, now time.Time) bool {
+	taken := l.takenDraft(now)
+	return taken != "" && strings.TrimSpace(taken) == strings.TrimSpace(text)
+}
+
+// draftWritten drops the resend's claim once the user saves other words in the message box.
+func (l *runList) draftWritten(text string) {
+	if l.resent != nil && strings.TrimSpace(text) != "" && strings.TrimSpace(text) != strings.TrimSpace(l.resent.text) {
+		l.resent = nil
+	}
 }
 
 // dropForeignResends drops the owed resend and every released one not yet taken that another account than now owes,

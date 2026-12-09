@@ -374,7 +374,9 @@ func (s *Store) AwaitsRunName(ctx context.Context, chatID marotte.ChatID, run st
 // read is in Entries with no stamp and no tail, and the client learns it from
 // its own turn_opened frame.
 type logPage struct {
-	Draft       string
+	Draft string
+	// Taken is the words a resend took from the message box (WithTakenDraft), on the newest page only.
+	Taken       string
 	Entries     []marotte.Entry
 	OpenEntries []marotte.OpenEntry
 	Subject     []*marotte.SubjectStamp
@@ -382,6 +384,18 @@ type logPage struct {
 	Chat        marotte.ChatHeader
 	HasMore     bool
 	Live        bool
+}
+
+// runtimeTails is what the runtime holds beside the newest page's log: the open turns' tails and the words a resend
+// took from the message box.
+func (s *Store) runtimeTails(chatID marotte.ChatID) (tails []OpenTurnTail, taken string) {
+	if s.openTurns != nil {
+		tails = s.openTurns(chatID)
+	}
+	if s.takenDraft != nil {
+		taken = s.takenDraft(chatID)
+	}
+	return tails, taken
 }
 
 // pageBytes caps the log bytes of a page's turns after its newest, which is served whole however large; a page never
@@ -403,9 +417,12 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 		return nil, false, ctx.Err()
 	}
 	live, liveRev := s.isLiveChat(chatID)
-	var tails []OpenTurnTail
-	if before == "" && s.openTurns != nil {
-		tails = s.openTurns(chatID)
+	var (
+		tails []OpenTurnTail
+		taken string
+	)
+	if before == "" {
+		tails, taken = s.runtimeTails(chatID)
 	}
 	m := s.lock(chatID)
 	m.Lock()
@@ -433,6 +450,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	page := &logPage{
 		Chat:        s.wireHeader(chatID, c),
 		Draft:       c.Draft,
+		Taken:       taken,
 		Entries:     win.Entries,
 		OpenEntries: []marotte.OpenEntry{},
 		HasMore:     win.HasMore,

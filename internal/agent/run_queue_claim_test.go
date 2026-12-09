@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
@@ -106,7 +107,7 @@ func TestSubmit_TheWordsAHandedBackResendTookAreRefused(t *testing.T) {
 	lc.mu.Unlock()
 	h.coord.ReleaseResend("c1", resendSignIn)
 	lc.mu.Lock()
-	waiting := lc.run.resending("hello")
+	waiting := lc.run.resending("hello", time.Now())
 	lc.mu.Unlock()
 	if !waiting || owes(lc) {
 		t.Fatal("Setup: the release did not put the resend on the list")
@@ -126,5 +127,52 @@ func TestSubmit_TheWordsAHandedBackResendTookAreRefused(t *testing.T) {
 	}
 	if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-4", "hello")); err != nil {
 		t.Errorf("the resent words once the resend was dropped = %v, want placed", err)
+	}
+}
+
+// The words a handed-back resend sent stay its own once its turn is off the list, for a device that missed the clear:
+// their send is refused and the GET names them, until the user saves other words or sends another message.
+func TestSubmit_TheWordsAHandedBackResendSentStayRefusedAfterItsTurn(t *testing.T) {
+	t.Parallel()
+	typed := func(id, text string) *command.Submission {
+		return &command.Submission{Row: marotte.QueuedPrompt{ID: id, Text: text}, Origin: marotte.RunFromPrompt, Kind: marotte.SendQueuePrompt, NoSteer: true}
+	}
+	for _, tc := range []struct {
+		name string
+		end  func(t *testing.T, h *Runtime)
+	}{
+		{name: "other words saved", end: func(_ *testing.T, h *Runtime) { h.coord.DraftSaved("c1", "something else") }},
+		{name: "another message sent", end: func(t *testing.T, h *Runtime) {
+			if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-3", "something new")); err != nil {
+				t.Fatalf("a send of other words = %v, want placed", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, _ := claimHub(t)
+			lc := h.coord.turns.testLifecycle("c1")
+			lc.mu.Lock()
+			lc.run.resent = &resentClaim{at: time.Now(), text: "hello"}
+			lc.mu.Unlock()
+
+			if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-2", "hello")); !errors.Is(err, command.ErrSubmitResent) {
+				t.Errorf("a stale device's send of the sent words = %v, want ErrSubmitResent", err)
+			}
+			if got := h.coord.TakenDraft("c1"); got != "hello" {
+				t.Errorf("TakenDraft = %q, want hello", got)
+			}
+			h.coord.DraftSaved("c1", "")
+			if got := h.coord.TakenDraft("c1"); got != "hello" {
+				t.Errorf("TakenDraft after an emptied box = %q, want hello still claimed", got)
+			}
+			tc.end(t, h)
+			if got := h.coord.TakenDraft("c1"); got != "" {
+				t.Errorf("TakenDraft = %q, want the claim ended", got)
+			}
+			if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-4", "hello")); err != nil {
+				t.Errorf("the words once the claim ended = %v, want placed", err)
+			}
+		})
 	}
 }

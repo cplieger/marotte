@@ -116,6 +116,7 @@ func (rt *router) serveChatPage(w http.ResponseWriter, r *http.Request, id marot
 		"live_rev":     page.LiveRev,
 		keySubject:     page.Subject,
 		"draft":        page.Draft,
+		"taken":        page.Taken,
 	})
 }
 

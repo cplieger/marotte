@@ -14,6 +14,7 @@ import {
   abortReadsForRevert,
   loadList,
   registerRequiredPageFailure,
+  registerTakenDraft,
   requestTurnRange,
 } from "./store-load.js";
 import {
@@ -64,6 +65,7 @@ import {
 } from "./router.js";
 import type { RouteOrigin } from "./router.js";
 import { createSession, showRequiredPageFailure } from "./chat.js";
+import { takeResentDraft } from "./composer-state.js";
 import { initGovernance } from "./governance.js";
 import { initRuntimeHealth } from "./runtime-health.js";
 import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
@@ -399,6 +401,7 @@ export function initPostAuth(): void {
   // already out for one of them are this module's to cancel.
   registerRevertReadAbort(abortReadsForRevert);
   registerRequiredPageFailure(showRequiredPageFailure);
+  registerTakenDraft(takeResentDraft);
   // The run log's twin: `run-store.ts` detects the `seq` hole and `run-turn-range.ts`
   // owns the read, so the repair is injected here rather than imported.
   registerRunTurnRepair(requestRunTurnRange);

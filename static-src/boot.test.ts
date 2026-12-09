@@ -131,6 +131,8 @@ const m = vi.hoisted(() => {
     abortReadsForRevert: vi.fn(),
     registerRequiredPageFailure: vi.fn(),
     showRequiredPageFailure: vi.fn(),
+    registerTakenDraft: vi.fn(),
+    takeResentDraft: vi.fn(),
     registerRunTurnRepair: vi.fn(),
     registerRunLogObserver: vi.fn(),
     requestRunTurnRange: vi.fn(),
@@ -166,7 +168,9 @@ vi.mock("./store-load.js", () => ({
   requestTurnRange: m.requestTurnRange,
   abortReadsForRevert: m.abortReadsForRevert,
   registerRequiredPageFailure: m.registerRequiredPageFailure,
+  registerTakenDraft: m.registerTakenDraft,
 }));
+vi.mock("./composer-state.js", () => ({ takeResentDraft: m.takeResentDraft }));
 vi.mock("./persist.js", () => ({}));
 vi.mock("./store.js", () => ({
   getActive: m.getActive,
@@ -1253,6 +1257,13 @@ describe("the turn-repair registration", () => {
     // Unregistered, a required page that fails after its retry paints nothing over the
     // stale window.
     expect(m.registerRequiredPageFailure.mock.calls.flat()).toEqual([m.showRequiredPageFailure]);
+  });
+
+  it("hands the composer's drop of a resend's words to the loader, for a device that missed the frame", async () => {
+    const { startBoot } = await freshBoot();
+    await startBoot({ applyRoute: m.applyRoute });
+
+    expect(m.registerTakenDraft.mock.calls.flat()).toEqual([m.takeResentDraft]);
   });
 
   it("hands the run log's range read to the run store, the chat twin's seam", async () => {

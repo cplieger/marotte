@@ -364,6 +364,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// the agent.
 	chat.WithLiveTurn(h.TurnLiveAt)(chatStore)
 	chat.WithOpenTurns(h.OpenTurns)(chatStore)
+	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
 	purgeScheduler, startKeepState, err := wireRetention(appCtx, cfg, chatStore, h,
 		retentionStores{tabs: tabStore, leases: leaseStore, reaper: sessionReaper})

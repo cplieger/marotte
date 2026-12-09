@@ -70,12 +70,13 @@ type OpenTurnTail struct {
 type Store struct {
 	// broadcast is atomic because the composition root wires it after construction, beside a header flush the
 	// coalescer's timer may already run (publishHeader).
-	broadcast atomic.Pointer[broadcaster]
-	tombstone map[marotte.ChatID]tombstone
-	versions  *subject.Versions
-	epoch     func() string
-	live      func(chatID marotte.ChatID) (bool, marotte.LiveRev)
-	openTurns func(chatID marotte.ChatID) []OpenTurnTail
+	broadcast  atomic.Pointer[broadcaster]
+	tombstone  map[marotte.ChatID]tombstone
+	versions   *subject.Versions
+	epoch      func() string
+	live       func(chatID marotte.ChatID) (bool, marotte.LiveRev)
+	openTurns  func(chatID marotte.ChatID) []OpenTurnTail
+	takenDraft func(chatID marotte.ChatID) string
 	// hookStatusShown is kiro-cli's hooks.showStatus; nil reads as its default, on.
 	hookStatusShown func() bool
 	locks           sync.Map
@@ -185,6 +186,13 @@ func WithLiveTurn(fn func(chatID marotte.ChatID) (bool, marotte.LiveRev)) StoreO
 // subject per open turn it serves.
 func WithOpenTurns(fn func(chatID marotte.ChatID) []OpenTurnTail) StoreOption {
 	return func(s *Store) { s.openTurns = fn }
+}
+
+// WithTakenDraft registers the runtime's reader of the words a resend took from a chat's message box: the GET serves
+// them as `taken` beside the draft, so a device that missed the draft_changed frame drops them from its box.
+// Injected post-construction for the reason WithLiveTurn states.
+func WithTakenDraft(fn func(chatID marotte.ChatID) string) StoreOption {
+	return func(s *Store) { s.takenDraft = fn }
 }
 
 // WithHookStatusShown registers the reader of kiro-cli's hooks.showStatus, so search skips the hooks the transcript

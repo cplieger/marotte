@@ -110,7 +110,7 @@ function decodeStamps(v: unknown, path: string): SubjectStamp[] {
 }
 
 /** The single-chat GET: `{chat, entries, open_entries, has_more, live, live_rev, subject,
- *  draft}`. `entries` is every entry of a window of WHOLE turns in FILE order and `open_entries`
+ *  draft, taken}`. `entries` is every entry of a window of WHOLE turns in FILE order and `open_entries`
  *  the in-memory tails of the open turns inside it, so the in-flight turn travels on the same
  *  channel as everything else and nothing is pushed on connect. */
 const decodeChatGetResponseLocal: Decoder<{
@@ -122,6 +122,7 @@ const decodeChatGetResponseLocal: Decoder<{
   live_rev: LiveRev;
   subject: SubjectStamp[];
   draft: string;
+  taken: string;
 }> = (v) => {
   const o = asObject(v, "$.chat_get");
   return {
@@ -137,6 +138,8 @@ const decodeChatGetResponseLocal: Decoder<{
     // carries the `chat` stamp alone. Observed after the commit.
     subject: decodeStamps(o["subject"], "$.chat_get.subject"),
     draft: typeof o["draft"] === "string" ? o["draft"] : "",
+    // The words a resend took from the message box, which a device that missed the frame still holds.
+    taken: typeof o["taken"] === "string" ? o["taken"] : "",
   };
 };
 
@@ -308,6 +311,13 @@ const msgControllers = new Map<
 const requiredPages = new Set<string>();
 
 let onRequiredPageFailure: ((chatID: string) => void) | undefined;
+
+let onTakenDraft: ((chatID: string, taken: string) => void) | undefined;
+
+/** The composer's drop of the words a resend took, for a newest page naming them; the boot registers it. */
+export function registerTakenDraft(fn: (chatID: string, taken: string) => void): void {
+  onTakenDraft = fn;
+}
 
 /** The painter for a required page that failed after its retry; the chat view registers it. */
 export function registerRequiredPageFailure(fn: (chatID: string) => void): void {
@@ -948,6 +958,9 @@ async function fetchPage(
   // an older page fetch is a scroll-up, not an open.
   if (beforeTurnID === undefined) {
     session.draft = d.draft;
+    if (d.taken !== "") {
+      onTakenDraft?.(chatID, d.taken);
+    }
     // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
     // answer, so an activation may trust it. An older-page prepend extends an already-trusted
     // window and asserts nothing new.

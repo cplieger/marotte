@@ -1381,6 +1381,9 @@ func (rt *Runtime) OpenTurns(chatID marotte.ChatID) []chat.OpenTurnTail {
 	return out
 }
 
+// TakenDraft is the words a resend took from the chat's message box, for the GET (chat.WithTakenDraft).
+func (rt *Runtime) TakenDraft(chatID marotte.ChatID) string { return rt.coord.TakenDraft(chatID) }
+
 // closeBridge removes the chat's entry and releases its session, waits for the chat's forward to drain what its lane
 // had queued and exit, then closes every turn still open with outcome, and forgets a run chat. The release, then
 // the exit, precede every turn close, so no frame queued on the lane lands after the turns were closed. It must not

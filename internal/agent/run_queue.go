@@ -555,7 +555,8 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 	}
 	// Under mu, so two sends of one id cannot both pass the claim before either is placed.
 	claimErr := bc.claimLocked(ctx, lc, chatID, s)
-	if claimErr == nil && s.Row.Caller == nil && lc.run.resending(s.Row.Text) {
+	byUser := s.Row.Caller == nil
+	if claimErr == nil && byUser && lc.run.resending(s.Row.Text, time.Now()) {
 		claimErr = command.ErrSubmitResent
 	}
 	if claimErr != nil {
@@ -564,6 +565,9 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		return out, claimErr
 	}
 	out, e, err := lc.submitLocked(stamp, s, mode)
+	if err == nil && byUser {
+		lc.run.resent = nil
+	}
 	lc.wakeLocked()
 	out.Run = lc.runViewLocked()
 	var w *launchWait
@@ -1019,8 +1023,14 @@ func (bc *bridgeCoordinator) ReleaseResend(chatID marotte.ChatID, remedy resendR
 	})
 }
 
-// DraftSaved is chatID's draft saved as text, which can release a handed-back resend (runList.draftSaved).
+// DraftSaved is chatID's draft saved as text, which can release a handed-back resend (runList.draftSaved) or end
+// the claim of one that was sent (runList.draftWritten).
 func (bc *bridgeCoordinator) DraftSaved(chatID marotte.ChatID, text string) {
+	if lc, ok := bc.turns.lookup(chatID); ok {
+		lc.mu.Lock()
+		lc.run.draftWritten(text)
+		lc.mu.Unlock()
+	}
 	bc.releaseOn(chatID, func(l *runList, f *orderFacts, id string, took func(string) draftFind) (resendRemedy, bool) {
 		remedy := l.owed.remedy
 		return remedy, l.draftSaved(f, id, text, time.Now(), took)
@@ -1058,6 +1068,21 @@ func (bc *bridgeCoordinator) releaseOn(chatID marotte.ChatID, release func(l *ru
 	if released {
 		slog.Info(resendReleasedMsg, "chat_id", chatID, "remedy", remedy.String())
 	}
+}
+
+// TakenDraft is the words a handed-back resend took from chatID's message box (runList.takenDraft), for the
+// transcript GET (chat.WithTakenDraft): a device that missed the draft_changed frame drops them from its box.
+func (bc *bridgeCoordinator) TakenDraft(chatID marotte.ChatID) string {
+	lc, ok := bc.turns.lookup(chatID)
+	if !ok {
+		return ""
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if lc.ended {
+		return ""
+	}
+	return lc.run.takenDraft(time.Now())
 }
 
 // takeHandedBack clears chatID's saved draft while it is still exactly text, the words the client handed back to
