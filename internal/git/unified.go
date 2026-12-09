@@ -39,7 +39,6 @@ func unifiedHunks(oldText, newText []byte) []byte {
 		if len(h.ctext) > 0 {
 			n := min(end.x-start.x, contextLines)
 			h.add(" ", x[start.x:start.x+n], pair{1, 1})
-			done = pair{start.x + n, start.y + n}
 			h.flush()
 		}
 		if end.x >= len(x) && end.y >= len(y) {
