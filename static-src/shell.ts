@@ -1,7 +1,7 @@
-// Shell panel: one global server-side PTY, rendered by @cplieger/web-terminal-ui's
-// createTerminal over the existing WebSocket at /api/shell/ws. The UI package and
-// engine own input, rendering, the wire protocol and reconnect; marotte keeps only
-// the panel chrome and its lifecycle (device-view persistence, bounded reattach).
+// Shell panel: the server's shared PTY for one target (Local or a sandbox this device opened), rendered by
+// @cplieger/web-terminal-ui's createTerminal over /api/shell/ws. The UI package and engine own input, rendering, the
+// wire protocol and reconnect; marotte keeps only the panel chrome and its lifecycle (device-view persistence,
+// bounded reattach, the target choice).
 
 import { createTerminal, localScrollbackStorage } from "@cplieger/web-terminal-ui";
 import { presetSingle } from "@cplieger/web-terminal-ui/presets/single";
@@ -13,7 +13,11 @@ import type {
   TerminalFeature,
   TerminalHandle,
 } from "@cplieger/web-terminal-ui";
+import { el } from "@cplieger/reactive";
 import { $ } from "./dom.js";
+import { BUS_SHELL_OPEN, onBus, onSSE } from "./bus.js";
+import { showToast } from "./toast.js";
+import type { EnvironmentsView } from "./wire/types.gen.js";
 import { getScrollEl } from "./messages.js";
 import { shiftScroll } from "./scroll.js";
 import { setShellRunCallback } from "./code-blocks.js";
@@ -37,7 +41,30 @@ import { attachSplitter, type Splitter } from "./splitter.js";
 import { touchCapable } from "./pointer-tier.js";
 import { appFieldChord, trackShellPresses } from "./shell-keys.js";
 
-const SHELL_WS_PATH = "/api/shell/ws";
+/** The container's own shell; every other target is a sandbox id. */
+const LOCAL_SHELL = "local";
+
+/** The socket path of one target. */
+export function shellWsPath(t: string): string {
+  return t === LOCAL_SHELL ? "/api/shell/ws" : `/api/shell/ws?target=${encodeURIComponent(t)}`;
+}
+
+/** Whether `view` takes `id`'s shell away: absent from an available list, or the list unavailable for any reason but
+ *  `loading`, which KAS publishes on a reload and an identity change (the server retires on the same rule). */
+function environmentLost(view: EnvironmentsView, id: string): boolean {
+  if (view.availability === "available") {
+    return !view.sandboxes.some((s) => s.id === id);
+  }
+  return view.reason !== "loading";
+}
+
+let target = LOCAL_SHELL;
+/** Bumped each time the terminal is rebuilt; a queued Run carries the one it was clicked under. */
+let targetEpoch = 0;
+/** The sandboxes this device opened, id to label, in the target choice's order. */
+const openTargets = new Map<string, string>();
+/** The shown sandbox's session ended; its credential is single-use, so only Restart or Open brings it back. */
+let remoteEnded = false;
 // Awaited before the first server resize so the PTY is sized on real cell metrics. ONE family — the
 // one the width probe measures — declared in css/00-fonts.css, and never --font-mono's stack:
 // `@cplieger/web-terminal-ui`'s `fontReady` owns why.
@@ -67,8 +94,14 @@ const SHELL_THEME: Readonly<Record<string, string>> = {
 const encoder = new TextEncoder();
 const CR = new Uint8Array([0x0d]);
 
-/** Runs clicked while the shell's input was not ready, oldest first. */
-const pendingRuns: string[] = [];
+interface PendingRun {
+  readonly cmd: string;
+  readonly target: string;
+  readonly epoch: number;
+}
+
+/** Runs clicked while the shell's input was not ready, oldest first, each bound to the target shown at its click. */
+const pendingRuns: PendingRun[] = [];
 /** The run queue's context; null until the terminal exists. */
 let runCtx: TerminalContext | null = null;
 /** Restart POSTs in flight: the server kills the PTY with whatever it was sent meanwhile. */
@@ -102,8 +135,27 @@ function flushRuns(): void {
   if (runCtx === null || !inputReady(runCtx)) {
     return;
   }
-  for (const cmd of pendingRuns.splice(0)) {
-    sendRun(runCtx, cmd);
+  for (const run of pendingRuns.splice(0)) {
+    if (run.target === target && run.epoch === targetEpoch) {
+      sendRun(runCtx, run.cmd);
+    }
+  }
+}
+
+function targetLabel(t: string): string {
+  return t === LOCAL_SHELL ? "Local" : (openTargets.get(t) ?? t);
+}
+
+function runNotSent(t: string): void {
+  showToast(`Run not sent: the ${targetLabel(t)} shell closed.`, "error");
+}
+
+/** Drop every queued Run with one notice: none is ever redirected onto another shell. */
+function dropRuns(): void {
+  const dropped = pendingRuns.splice(0);
+  const first = dropped[0];
+  if (first !== undefined) {
+    runNotSent(first.target);
   }
 }
 
@@ -115,7 +167,11 @@ function runQueue(): TerminalFeature {
       ctx.on("input:ready", flushRuns);
       return {
         teardown: () => {
-          runCtx = null;
+          // A terminal destroyed in the task that built it tears this down a microtask late (the library awaits
+          // setup), after its successor installed its own context.
+          if (runCtx === ctx) {
+            runCtx = null;
+          }
         },
       };
     },
@@ -192,15 +248,25 @@ function reattachShell(): void {
   handle?.reattach();
 }
 
-/** Kill the PTY and get a fresh one. Confirmed, because unlike the clear it destroys whatever is
- *  running. */
-async function hostRestart(): Promise<void> {
-  const ok = await confirmDialog({
-    title: "Restart the shell?",
-    body: "Anything running in it is killed.",
+/** A sandbox Restart replaces only the session: marotte can end the local plugin but not the SSM session's work on the
+ *  sandbox, which can go on after a disconnect (AWS Session Manager, "End a session"). */
+function restartQuestion(t: string): { title: string; body: string; confirmLabel: string } {
+  return {
+    title: `Restart the ${targetLabel(t)} shell?`,
+    body:
+      t === LOCAL_SHELL
+        ? "Anything running in it is killed."
+        : "This opens a new shell in the sandbox. Programs already running there may keep running: Stop the sandbox to end them.",
     confirmLabel: "Restart",
-  });
-  if (!ok) {
+  };
+}
+
+/** Kill the PTY and get a fresh one, for the target shown when Restart was pressed. Confirmed, because unlike the
+ *  clear it destroys whatever is running. */
+async function hostRestart(): Promise<void> {
+  const shown = target;
+  const epoch = targetEpoch;
+  if (!(await confirmDialog(restartQuestion(shown))) || epoch !== targetEpoch) {
     return;
   }
   const seq = reattachSeq;
@@ -209,12 +275,24 @@ async function hostRestart(): Promise<void> {
   // at release. A failed restart sends them on to the same shell.
   const release = runCtx === null ? undefined : shownPane(runCtx)?.holdInput();
   restartsInFlight++;
-  const restarted = (await restartShell.dispatch()) !== null;
+  const out = await restartShell.dispatch({ target: shown }).outcome;
   restartsInFlight--;
-  if (restarted && reattachSeq === seq) {
+  release?.();
+  if (epoch !== targetEpoch) {
+    flushRuns(); // the panel moved to another target meanwhile, whose Runs this POST held
+    return;
+  }
+  if (out.status === "error" && out.error.code === "environment_not_found") {
+    forgetShellTarget(shown);
+    return;
+  }
+  const restarted = out.status === "success";
+  if (restarted && shown !== LOCAL_SHELL) {
+    remoteEnded = false;
+    reattachShell();
+  } else if (restarted && reattachSeq === seq) {
     scheduleReattach("restart");
   }
-  release?.();
   flushRuns();
 }
 
@@ -318,8 +396,22 @@ export function initShellPanel(): void {
     if (!shellOpen) {
       setShellOpen(true, { focus: false });
     }
-    pendingRuns.push(cmd);
+    if (remoteEnded) {
+      runNotSent(target);
+      return;
+    }
+    pendingRuns.push({ cmd, target, epoch: targetEpoch });
     flushRuns();
+  });
+  onBus(BUS_SHELL_OPEN, ({ id, label, focus }) => {
+    showShellTarget(id, label, { focus });
+  });
+  onSSE("environments_changed", (_chat, view) => {
+    for (const id of [...openTargets.keys()]) {
+      if (environmentLost(view, id)) {
+        forgetShellTarget(id);
+      }
+    }
   });
 
   initShellResize();
@@ -384,9 +476,9 @@ function initShellResize(): void {
   splitter.syncAria(clampShellH(SHELL_DEFAULT_H));
 }
 
-/** Build the terminal exactly once, into the (empty) #shell-terminal root. The server PTY
- *  persists across WS reconnects, so this is safe to call on the first open and never again;
- *  reopening the panel reuses the same terminal and its live connection. */
+/** Build the current target's terminal into the (empty) #shell-terminal root, once per target: the
+ *  server PTY persists across WS reconnects, so reopening the panel reuses the same terminal and its
+ *  live connection, and only rebuildTerminal, on a target switch, replaces it. */
 function ensureTerminal(): void {
   if (handle !== null) {
     return;
@@ -397,17 +489,106 @@ function ensureTerminal(): void {
       return [runQueue(), appChords(), ...presetSingle(), keys];
     },
     layout: "container",
-    wsPath: SHELL_WS_PATH,
+    wsPath: shellWsPath(target),
     fontReady: SHELL_FONT_READY,
     theme: SHELL_THEME,
-    // On this server that is recoverable (the next connect gets a fresh PTY), so typing `exit` or
-    // wedging a child ends with a new prompt rather than a dead panel.
+    // Local's end is recoverable (the next connect gets a fresh PTY), so typing `exit` or wedging a child ends with
+    // a new prompt rather than a dead panel. A sandbox's has no successor until Restart or Open, so a Run waiting
+    // for it would otherwise run minutes later on whatever replaces it.
     onSessionEnded: () => {
-      scheduleReattach("ended");
+      if (target === LOCAL_SHELL) {
+        scheduleReattach("ended");
+        return;
+      }
+      remoteEnded = true;
+      dropRuns();
     },
-    // Restore the shell's scrollback from this device rather than pulling it back over the wire.
-    persistScrollback: shellScrollback,
+    // Restore Local's scrollback from this device rather than pulling it back over the wire; a sandbox's comes from
+    // the server's replay.
+    ...(target === LOCAL_SHELL && { persistScrollback: shellScrollback }),
   });
+}
+
+/** Connect the panel to the current target afresh, dropping every Run queued for the shell it leaves. */
+function rebuildTerminal(): void {
+  dropRuns();
+  targetEpoch++;
+  remoteEnded = false;
+  // The library holds one terminal per document, so the old one goes before the new one is built.
+  handle?.destroy();
+  handle = null;
+  keys = null;
+  if (reattachTimer !== null) {
+    clearTimeout(reattachTimer);
+    reattachTimer = null;
+  }
+  reattachAttempts = 0;
+  if (shellOpen) {
+    ensureTerminal();
+  }
+}
+
+function switchTarget(t: string): void {
+  if (t === target) {
+    return;
+  }
+  target = t;
+  if (targetSelect !== null) {
+    targetSelect.value = t;
+  }
+  rebuildTerminal();
+}
+
+/** Built with the first sandbox shell and removed with the last: while the chat is shown the page holds no field
+ *  outside its view (surface-parking.test.ts). */
+let targetSelect: HTMLSelectElement | null = null;
+
+function ensureTargetSelect(): HTMLSelectElement {
+  if (targetSelect !== null) {
+    return targetSelect;
+  }
+  const select = el(
+    "select",
+    { id: "shell-target", className: "rf-select shell-target", "aria-label": "Shell target" },
+    el("option", { value: LOCAL_SHELL }, "Local"),
+  ) as HTMLSelectElement;
+  select.addEventListener("change", () => {
+    switchTarget(select.value);
+  });
+  $.shellKeysBtn.before(select);
+  targetSelect = select;
+  return select;
+}
+
+/** Show a sandbox's opened shell in the panel, adding it to the target choice. Open on the shown, ended target
+ *  reconnects to the session the server just minted. */
+export function showShellTarget(id: string, label: string, opts: { focus?: boolean } = {}): void {
+  openTargets.set(id, label);
+  const select = ensureTargetSelect();
+  const option =
+    [...select.options].find((o) => o.value === id) ??
+    select.appendChild(el("option", { value: id }) as HTMLOptionElement);
+  option.textContent = label;
+  if (target !== id) {
+    switchTarget(id);
+  } else if (remoteEnded) {
+    remoteEnded = false;
+    reattachShell();
+  }
+  setShellOpen(true, opts);
+}
+
+/** Drop a sandbox whose shell is gone from the target choice, back to Local if it was shown. */
+function forgetShellTarget(id: string): void {
+  if (target === id) {
+    switchTarget(LOCAL_SHELL);
+  }
+  openTargets.delete(id);
+  [...(targetSelect?.options ?? [])].find((o) => o.value === id)?.remove();
+  if (openTargets.size === 0) {
+    targetSelect?.remove();
+    targetSelect = null;
+  }
 }
 
 let shellOpen = false;

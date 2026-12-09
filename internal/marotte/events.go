@@ -180,6 +180,8 @@ const (
 	EventKnowledgeIndexing EventType = "knowledge_indexing"
 	// EventCodeIndexStatus is one workspace root's code-index status (GET /api/code-index's row).
 	EventCodeIndexStatus EventType = "code_index_status"
+	// EventEnvironmentsChanged carries the whole EnvironmentsView on each accepted _kiro/environment/changed.
+	EventEnvironmentsChanged EventType = "environments_changed"
 	// EventJobUpdate is one background job's state change (GET /api/jobs's row), chat-scoped: the row's chat is the
 	// event's ChatID.
 	EventJobUpdate EventType = "job_update"

@@ -26,8 +26,23 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// pushMeta is what one push's headers are made from besides its body: the kind decides the Urgency, the subject the
+// Topic, and each attempt's TTL is what is left until expiresAt.
+type pushMeta struct {
+	expiresAt time.Time
+	kind      marotte.PushKind
+	topic     string
+}
+
+// metaAt is the headers of a push about n that is worth showing until expiresAt.
+func metaAt(n *marotte.NotificationPayload, expiresAt time.Time) pushMeta {
+	return pushMeta{kind: n.Kind, topic: topicOf(n.PushSubject), expiresAt: expiresAt}
+}
+
+// fanOut sends body to each of subs, stamped as sent when its slot frees, so a send queued behind a slow one is not
+// judged late by the stamp of the batch.
 func (s *Service) fanOut(
-	ctx context.Context, subs []marotte.PushSubscription, payload []byte, kind marotte.PushKind,
+	ctx context.Context, subs []marotte.PushSubscription, body *marotte.NotificationPayload, meta pushMeta,
 ) {
 	var (
 		mu      sync.Mutex
@@ -37,7 +52,7 @@ func (s *Service) fanOut(
 	g.SetLimit(pushFanOutLimit)
 	for _, sub := range subs {
 		g.Go(func() error {
-			d := s.deliver(ctx, sub, payload, kind)
+			d := s.deliver(ctx, sub, pushPayload(body, s.now().UnixMilli()), meta)
 			mu.Lock()
 			outcome.record(d, sub.Endpoint)
 			mu.Unlock()
@@ -82,13 +97,13 @@ func (s *Service) PresenceTransitions() (alive, expired uint64) {
 type fanOut struct {
 	gone         []string // 404/410: over, whatever this server's keys are
 	authRejected []string // 401/403: either their key is stale or ours is wrong
-	delivered    int
+	accepted     int
 }
 
 func (f *fanOut) record(d disposition, endpoint string) {
 	switch d {
-	case dispDelivered:
-		f.delivered++
+	case dispAccepted:
+		f.accepted++
 	case dispPrune:
 		f.gone = append(f.gone, endpoint)
 	case dispAuthReject:
@@ -106,13 +121,13 @@ func (f *fanOut) prunable() []string {
 	switch {
 	case len(f.authRejected) == 0:
 		return f.gone
-	case f.delivered == 0:
+	case f.accepted == 0:
 		slog.Error("push: every subscriber refused the VAPID authorization",
 			"refused", len(f.authRejected), "hint", pushResubscribeHint)
 		return f.gone
 	default:
 		slog.Warn("push: pruning subscriptions this server has no key for",
-			"pruned", len(f.authRejected), "delivered", f.delivered,
+			"pruned", len(f.authRejected), "accepted", f.accepted,
 			"hint", pushResubscribeHint)
 		return append(f.gone, f.authRejected...)
 	}
@@ -125,7 +140,7 @@ const pushResubscribeHint = "re-subscribe from a browser tab; a subscription bou
 type disposition int
 
 const (
-	dispDelivered  disposition = iota // 2xx: the service accepted it
+	dispAccepted   disposition = iota // 2xx: the service took it, delivered or stored for an offline device
 	dispPrune                         // the subscription is gone; forget it
 	dispAuthReject                    // VAPID refused; whose key is wrong is not stated
 	dispPermanent                     // retrying cannot help; this one is ours to fix
@@ -142,7 +157,7 @@ const (
 func classify(code int) disposition {
 	switch {
 	case code >= 200 && code < 300:
-		return dispDelivered
+		return dispAccepted
 	case code == http.StatusNotFound, code == http.StatusGone:
 		return dispPrune
 	case code == http.StatusUnauthorized, code == http.StatusForbidden:
@@ -163,14 +178,19 @@ func (s *Service) deliver(
 	ctx context.Context,
 	sub marotte.PushSubscription,
 	payload []byte,
-	kind marotte.PushKind,
+	meta pushMeta,
 ) disposition {
 	tag := tagOf(sub.Endpoint)
 	deadline := time.Now().Add(pushRetryBudget)
 	backoff := pushRetryBase
 
 	for attempt := 1; ; attempt++ {
-		code, retryAfter, err := s.push(ctx, sub, payload, kind)
+		left := meta.expiresAt.Sub(s.now())
+		if left <= 0 {
+			slog.Warn("push: giving up, its TTL ran out", "tag", tag, "attempts", attempt-1)
+			return dispRetry
+		}
+		code, retryAfter, err := s.push(ctx, sub, payload, meta, left)
 		if err != nil {
 			// A transport failure has no status: treat it as transient and let the budget decide.
 			slog.Warn("push: send failed", "tag", tag, "code", code,
@@ -182,10 +202,10 @@ func (s *Service) deliver(
 		}
 
 		switch classify(code) {
-		case dispDelivered:
-			slog.Info("push: delivered", "kind", string(kind), "tag", tag,
+		case dispAccepted:
+			slog.Info("push: accepted", "kind", string(meta.kind), "tag", tag,
 				"code", code, "attempts", attempt)
-			return dispDelivered
+			return dispAccepted
 		case dispPrune:
 			slog.Info("push: subscription invalidated", "tag", tag, "code", code)
 			return dispPrune
@@ -395,52 +415,55 @@ func urgencyFor(kind marotte.PushKind) string {
 	return urgencyNormal
 }
 
-// RFC 8030 section 5.2 TTLs: how long a push service may hold a notification for an
-// OFFLINE device. Not pushRetryBudget (this server's retrying); do not derive one from the
-// other. Each value is how long the notification is still worth showing.
+// RFC 8030 section 5.2 TTLs: how long a push service may hold a notification for an OFFLINE device. Not
+// pushRetryBudget (this server's retrying); do not derive one from the other. Each value is how long an OS alert is
+// still worth popping, not how long its fact stays true.
 const (
 	// The dock replays an unanswered permission ask on reconnect, so this buys only promptness.
 	ttlPermission = 10 * time.Minute
-	// A finished turn is moot an hour later: by then the reader has either come back
-	// to the chat or stopped waiting.
+	// An hour later the reader has come back or stopped waiting.
 	ttlAgentFinished = time.Hour
-	// A pull request's verdict does not expire — it is still true tomorrow — so
-	// this is the one kind worth delivering to a device that was away all day.
-	ttlPRStatus = 24 * time.Hour
+	ttlPRStatus      = time.Hour
+	ttlRunOutcome    = time.Hour
+	ttlSignIn        = time.Hour
+	ttlBotRule       = time.Hour
 )
 
-// An unknown kind (the wire grew one this build lacks) takes the longest window: delivering late
-// beats dropping it.
-func ttlFor(kind marotte.PushKind) string {
-	return ttlSeconds(ttlDuration(kind))
-}
-
-// ttlDuration is the window ttlFor renders, as a duration: how long a
-// notification of this kind is still worth showing.
+// ttlDuration is how long a notification of kind is worth showing. A kind outside the switch is refused by
+// pushGates, so its zero is never sent.
 func ttlDuration(kind marotte.PushKind) time.Duration {
 	switch kind {
 	case marotte.PushKindPermission:
 		return ttlPermission
 	case marotte.PushKindAgentFinished:
 		return ttlAgentFinished
-	default:
+	case marotte.PushKindPRStatus:
 		return ttlPRStatus
+	case marotte.PushKindRunOutcome:
+		return ttlRunOutcome
+	case marotte.PushKindSignIn:
+		return ttlSignIn
+	case marotte.PushKindBotRule:
+		return ttlBotRule
 	}
+	return 0
 }
 
+// ttlSeconds renders d as RFC 8030's whole seconds, rounded up so a push is never cut short of its window.
 func ttlSeconds(d time.Duration) string {
-	return strconv.FormatInt(int64(d/time.Second), 10)
+	return strconv.FormatInt(int64((d+time.Second-1)/time.Second), 10)
 }
 
-// push performs RFC 8291 encryption and delivers the payload to a
-// single subscriber endpoint via HTTP POST with VAPID authentication.
+// push performs RFC 8291 encryption and delivers the payload, which the push service may hold
+// for ttl, to a single subscriber endpoint via HTTP POST with VAPID authentication.
 // It returns the status code and, for a rate-limited or unavailable
 // service, the Retry-After delay it asked for (0 when absent).
 func (s *Service) push(
 	ctx context.Context,
 	sub marotte.PushSubscription,
 	payload []byte,
-	kind marotte.PushKind,
+	meta pushMeta,
+	ttl time.Duration,
 ) (int, time.Duration, error) {
 	// Bound the payload before any allocation; this is what bounds encryptPayload's
 	// len(payload)+1. pushBodyCap is the pre-pad ceiling under the spec's 4096-byte record.
@@ -468,8 +491,9 @@ func (s *Service) push(
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Content-Encoding", "aes128gcm")
 	req.Header.Set("Authorization", vapidAuth)
-	req.Header.Set("TTL", ttlFor(kind))
-	req.Header.Set("Urgency", urgencyFor(kind))
+	req.Header.Set("TTL", ttlSeconds(ttl))
+	req.Header.Set("Urgency", urgencyFor(meta.kind))
+	req.Header.Set("Topic", meta.topic)
 	req.ContentLength = int64(len(body))
 
 	resp, err := s.client.Do(req)

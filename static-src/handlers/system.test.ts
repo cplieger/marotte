@@ -1051,6 +1051,7 @@ describe("a client that missed a run's final run_asks", () => {
         title: "c1",
         body: "Ship it?",
         subject,
+        raised_at: Date.now(),
       }),
     ).toBe(true);
     tray.push({ tag: askTag("wf_1", a), closed: false });

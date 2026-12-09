@@ -7,7 +7,9 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import type { EffectiveSettings, PatchAnswer } from "./persist.js";
 import { LS_NOTIFY_ASK_KEY } from "./ls-keys.js";
+import { KEYED_PUSH_DEFAULTS, KEYED_PUSH_KINDS } from "./push-kinds.js";
 import type * as ActionsIndex from "./actions/index.js";
+import indexHtml from "../static/index.html?raw";
 
 const mocks = vi.hoisted(() => ({
   patches: [] as Record<string, unknown>[],
@@ -15,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   /** Whether the newest settings have notifications on; null when they cannot be read. */
   newestOn: null as boolean | null,
   unregisters: 0,
+  registers: 0,
   /** While set, every settings write waits for it before answering. */
   hold: null as Promise<void> | null,
 }));
@@ -32,7 +35,10 @@ vi.mock("./persist.js", () => ({
 
 vi.mock("./actions/notify.js", () => ({
   registerPush: {
-    dispatch: async (): Promise<null> => null,
+    dispatch: async (): Promise<null> => {
+      mocks.registers += 1;
+      return null;
+    },
     cancel: (): void => {
       mocks.unregisters += 1;
     },
@@ -47,7 +53,7 @@ vi.mock("./actions/index.js", async (importOriginal) => ({
 }));
 
 const notify = await import("./notify.js");
-const { initNotificationToggles } = await import("./settings-notifications.js");
+const { initNotificationToggles, KIND_INPUT_IDS } = await import("./settings-notifications.js");
 
 const KIND_IDS = {
   agent_finished: "notify-finished-toggle",
@@ -80,6 +86,34 @@ function input(id: string): HTMLInputElement {
   return el as HTMLInputElement;
 }
 
+async function settle(): Promise<void> {
+  for (let i = 0; i < 12; i++) {
+    await Promise.resolve();
+  }
+}
+
+/** A browser that has not been asked yet, answering the prompt with answer. */
+function promptable(answer = "default"): ReturnType<typeof vi.fn> {
+  const fake = {
+    permission: "default",
+    requestPermission: vi.fn(async (): Promise<string> => {
+      fake.permission = answer;
+      return answer;
+    }),
+  };
+  vi.stubGlobal("Notification", fake);
+  return fake.requestPermission;
+}
+
+/** Holds every settings write until the returned function is called. */
+function holdWrites(): () => void {
+  let release = (): void => undefined;
+  mocks.hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  return release;
+}
+
 async function turnMasterOn(): Promise<void> {
   const master = input("notify-toggle");
   master.checked = true;
@@ -103,6 +137,7 @@ beforeEach(() => {
   mocks.patchResult = committed(settingsPayload({ notifications_enabled: true }));
   mocks.newestOn = null;
   mocks.unregisters = 0;
+  mocks.registers = 0;
   mocks.hold = null;
   localStorage.removeItem(LS_NOTIFY_ASK_KEY);
   // Granted, so requestPermission neither prompts nor returns a hint — the prompt is
@@ -177,12 +212,6 @@ describe("a refused write tears the feature down", () => {
 });
 
 describe("a write newer settings superseded", () => {
-  function promptable(): ReturnType<typeof vi.fn> {
-    const requestPermission = vi.fn(() => Promise.resolve("default"));
-    vi.stubGlobal("Notification", { permission: "default", requestPermission });
-    return requestPermission;
-  }
-
   beforeEach(() => {
     mocks.patchResult = { outcome: "superseded" };
   });
@@ -195,11 +224,11 @@ describe("a write newer settings superseded", () => {
     expect(input("notify-hint").textContent).toContain("Browser permission is pending");
   });
 
-  it("asks nothing when the newest settings turned notifications off", async () => {
-    const requestPermission = promptable();
+  it("subscribes nothing when the newest settings turned notifications off", async () => {
+    promptable("granted");
     mocks.newestOn = false;
     await turnMasterOn();
-    expect(requestPermission).not.toHaveBeenCalled();
+    expect(mocks.registers).toBe(0);
   });
 
   it("spends this device's ask when the master switch went off and the newest settings agree", async () => {
@@ -220,12 +249,6 @@ describe("a write newer settings superseded", () => {
 });
 
 describe("a kind write that committed", () => {
-  async function settle(): Promise<void> {
-    for (let i = 0; i < 12; i++) {
-      await Promise.resolve();
-    }
-  }
-
   it("notifies by the kind the write committed, not by the box painted since", async () => {
     let release = (): void => undefined;
     mocks.hold = new Promise((resolve) => {
@@ -239,5 +262,90 @@ describe("a kind write that committed", () => {
     release();
     await settle();
     expect(notify.isKindEnabled("agent_finished")).toBe(false);
+  });
+});
+
+// Firefox refuses a prompt raised more than 5 s after the click (dom.user_activation.transient.timeout),
+// and a settings write can take longer than that.
+describe("the browser prompt", () => {
+  it("is raised inside the click, before the switch's write is answered", () => {
+    const release = holdWrites();
+    const requestPermission = promptable();
+    const master = input("notify-toggle");
+    master.checked = true;
+    master.dispatchEvent(new Event("change"));
+    expect(requestPermission).toHaveBeenCalledOnce();
+    release();
+  });
+
+  it("subscribes this device only once the server holds the switch on", async () => {
+    const release = holdWrites();
+    promptable("granted");
+    await turnMasterOn();
+    expect(mocks.registers, "granted, but the write is not answered").toBe(0);
+    release();
+    await settle();
+    expect(mocks.registers).toBe(1);
+  });
+
+  it("subscribes nothing when the switch's write is refused", async () => {
+    mocks.patchResult = { outcome: "failed" };
+    promptable("granted");
+    await turnMasterOn();
+    expect(mocks.registers).toBe(0);
+  });
+
+  it("subscribes nothing when the switch is turned off before the reader answers", async () => {
+    let answer = (_v: string): void => undefined;
+    vi.stubGlobal("Notification", {
+      permission: "default",
+      requestPermission: (): Promise<string> =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    await turnMasterOn();
+    mocks.patchResult = committed(settingsPayload({ notifications_enabled: false }));
+    await flipped("notify-toggle", false);
+    answer("granted");
+    await settle();
+    expect(mocks.registers).toBe(0);
+  });
+
+  it("names the block when the reader refused before the write was answered", async () => {
+    const release = holdWrites();
+    promptable("denied");
+    await turnMasterOn();
+    release();
+    await settle();
+    expect(input("notify-hint").textContent).toBe(
+      "Notifications were blocked on this device. Allow them in your browser settings.",
+    );
+  });
+});
+
+describe("the notification panel in index.html", () => {
+  const page = new DOMParser().parseFromString(indexHtml, "text/html");
+
+  it.each(Object.entries(KEYED_PUSH_KINDS))(
+    "has a switch for %s, checked as its default, with its save status",
+    (kind, settingsKey) => {
+      const id = KIND_INPUT_IDS[kind] ?? "";
+      const box = page.querySelector<HTMLInputElement>(`#notify-sub-options input#${id}`);
+      expect(box, `#${id} is not in the notification panel`).not.toBeNull();
+      expect(box?.type).toBe("checkbox");
+      expect(box?.hasAttribute("checked")).toBe(KEYED_PUSH_DEFAULTS[kind]);
+      expect(page.querySelector(`[data-save-status="${settingsKey}"]`)).not.toBeNull();
+    },
+  );
+
+  // A page with marotte in front still raises an OS notification (notify.ts raise); only a page
+  // showing the notice's own chat or run stays quiet (handlers/push-message.ts, the ledger's views).
+  it("says the switch's alerts reach this device unless their chat or run is on screen", () => {
+    const option = page.querySelector("#notify-toggle")?.closest(".section-option");
+    const hint = option?.querySelector("p.section-hint:not(#notify-hint)");
+    expect(hint?.textContent).toBe(
+      "Get notified on your devices even when Marotte is closed. Nothing pops up for the chat or run on your screen.",
+    );
   });
 });

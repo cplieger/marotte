@@ -54,15 +54,20 @@ vi.mock("./confirm.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Confirm>()),
   confirm: (): Promise<boolean> => Promise.resolve(true),
 }));
-vi.mock("./actions/shell.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof ShellActions>()),
-  restartShell: {
-    dispatch: (): Promise<{ ok: boolean } | null> =>
-      new Promise((resolve) => {
-        live.answer = resolve;
-      }),
-  },
-}));
+vi.mock("./actions/shell.js", async (importOriginal) => {
+  const { restartHandle } = await import("./__test-helpers__/shell-socket.js");
+  return {
+    ...(await importOriginal<typeof ShellActions>()),
+    restartShell: {
+      dispatch: () =>
+        restartHandle(
+          new Promise<{ ok: boolean } | null>((resolve) => {
+            live.answer = resolve;
+          }),
+        ),
+    },
+  };
+});
 
 const styles = mountShellCSS();
 

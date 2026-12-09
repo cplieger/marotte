@@ -569,7 +569,7 @@
                     <span class="section-option-label">Push notifications</span>
                     <span class="settings-save-status sr-only" data-save-status="notifications_enabled" aria-live="polite"></span>
                   </div>
-                  <p class="section-hint">Get notified on your devices even when Marotte is closed. While this tab is in front, alerts appear inside the app instead.</p>
+                  <p class="section-hint">Get notified on your devices even when Marotte is closed. Nothing pops up for the chat or run on your screen.</p>
                   <p id="notify-hint" class="section-hint hidden"></p>
                 </div>
               </div>
@@ -624,6 +624,19 @@
                       <span class="settings-save-status sr-only" data-save-status="notify_sign_in" aria-live="polite"></span>
                     </div>
                     <p class="section-hint">When marotte cannot renew your Kiro sign-in for 2 minutes, or the sign-in ends. Once per problem, until it works again.</p>
+                  </div>
+                </div>
+                <div class="section-option">
+                  <label class="toggle">
+                    <input type="checkbox" id="notify-bot-rule-toggle" aria-label="Bot turns">
+                    <span class="toggle-slider"></span>
+                  </label>
+                  <div>
+                    <div class="section-title-status-row">
+                      <span class="section-option-label">Bot turns</span>
+                      <span class="settings-save-status sr-only" data-save-status="notify_bot_rule" aria-live="polite"></span>
+                    </div>
+                    <p class="section-hint">When a Bot finishes a turn one of its rules started, or the turn after a run it launched. Off by default, because a Bot's rules can start a turn every few minutes.</p>
                   </div>
                 </div>
                 <div class="section-option section-option-fixed">
@@ -1566,7 +1579,7 @@
 
           </div>
 
-          <!-- Integrations: forge accounts and their repositories, then SSH hosts -->
+          <!-- Integrations: forge accounts and their repositories, SSH hosts, then Remote environments -->
           <div class="settings-panel hidden" data-settings-panel="integrations">
 
             <div class="page-section" id="integrations-forges-section">
@@ -1655,6 +1668,9 @@
               </form>
               <button id="ssh-host-cancel" class="btn-small ssh-host-cancel" type="button" hidden>Cancel</button>
             </div>
+
+            <!-- Remote environments: settings-environments.ts builds it, hidden until kiro-cli lists sandboxes -->
+            <div class="page-section" id="environments-mount" hidden></div>
 
           </div>
 
