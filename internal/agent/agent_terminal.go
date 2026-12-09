@@ -138,15 +138,20 @@ type termEnvVar struct {
 // Twin of internal/bridge's localeEnvVar: change both.
 const termLocaleEnvVar = "LANG"
 
+const ripgrepConfigEnvVar = "RIPGREP_CONFIG_PATH"
+
 // termLocaleEnv pins C.UTF-8: the image ships no locales, so the C locale would octal-escape non-ASCII paths.
 func termLocaleEnv() []string {
 	return []string{termLocaleEnvVar + "=C.UTF-8"}
 }
 
 // termEnv layers the requested vars over the process environment, then the locale pin
-// (last wins in os/exec).
+// (last wins in os/exec). RIPGREP_CONFIG_PATH is dropped: rg would add the flags in its file to a
+// read the shell guard judged by its argv.
 func termEnv(vars []termEnvVar) []string {
-	env := os.Environ()
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, ripgrepConfigEnvVar+"=")
+	})
 	for _, v := range vars {
 		env = append(env, v.Name+"="+v.Value)
 	}
@@ -542,7 +547,7 @@ func permissionFilesRefusal(kiroHome string) string {
 	return "refused: this command names Kiro's permission files (" + user + ", " +
 		filepath.Join(kiroHome, "workspace-roots", "*", "permissions.yaml") +
 		"), which Kiro reloads into every chat; only the person changes them, in Settings > Permissions " +
-		"or by answering a request with Always allow. To read one, run a single plain command such as `cat " + user + "`."
+		"or by answering a request with Always allow. To read one, run a single plain command with no quotes, `~` or `$`, such as `cat " + user + "`."
 }
 
 // refusedProgram names a refused line's program for the log: the line can carry what the guard refused it for, so
