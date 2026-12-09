@@ -33,7 +33,7 @@ vi.mock("./composer-state.js", () => ({
   restoreComposerState: vi.fn(),
   retargetComposer: vi.fn(),
   seedComposerState: vi.fn(),
-  restoreFailedSend: vi.fn(),
+  giveBackComposerText: vi.fn(),
   composerDraft: vi.fn(() => ""),
   restoreRefusedEdit: vi.fn(),
   adoptRemoteComposerState: vi.fn(),

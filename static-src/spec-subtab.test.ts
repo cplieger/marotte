@@ -112,7 +112,7 @@ vi.mock("./run-store.js", () => ({ runLabelOf: vi.fn(() => "") }));
 vi.mock("./composer-state.js", () => ({
   adoptUnownedComposer: vi.fn(),
   retargetComposer: vi.fn(),
-  restoreFailedSend: vi.fn(),
+  giveBackComposerText: vi.fn(),
   saveComposerState: vi.fn(),
   restoreComposerState: vi.fn(),
   flushComposerDraft: vi.fn(),

@@ -171,6 +171,7 @@ vi.mock("./transcript-cover.js", () => ({
 vi.mock("./attachments.js", () => ({
   addAttachment: vi.fn(),
   addAttachmentTo: vi.fn(),
+  attachmentGeneration: vi.fn(() => 0),
   toAttached: (path: string) => ({ path, name: path.split("/").at(-1) ?? path }),
   unownedAttachmentPaths: vi.fn(() => []),
 }));
@@ -249,7 +250,12 @@ import {
   openChatRefs,
   refreshActiveView,
 } from "./tabs.js";
-import { addAttachment, addAttachmentTo, unownedAttachmentPaths } from "./attachments.js";
+import {
+  addAttachment,
+  addAttachmentTo,
+  attachmentGeneration,
+  unownedAttachmentPaths,
+} from "./attachments.js";
 import { dropDecisions } from "./decision-dock.js";
 import { get, watchSession, removeChat, setActive, setPainted, upsertHeader } from "./store.js";
 import { transcriptStale } from "./store.js";
@@ -520,7 +526,7 @@ describe("createSession is async, and what that means for its callers", () => {
 
 describe("attaching several paths at once", () => {
   it("creates ONE chat for the whole batch", async () => {
-    await chatModule.attachPathsToActiveChat(["/w/a.ts", "/w/b.ts", "/w/c.ts"]);
+    await chatModule.attachPathsToChat(["/w/a.ts", "/w/b.ts", "/w/c.ts"]);
 
     expect(createDispatch).toHaveBeenCalledTimes(1);
     expect(vi.mocked(addAttachment).mock.calls.flat()).toEqual(["/w/a.ts", "/w/b.ts", "/w/c.ts"]);
@@ -528,7 +534,7 @@ describe("attaching several paths at once", () => {
 
   it("creates nothing when a chat is already active", async () => {
     activeId = "c-live";
-    await chatModule.attachPathsToActiveChat(["/w/a.ts"]);
+    await chatModule.attachPathsToChat(["/w/a.ts"]);
 
     expect(createDispatch).not.toHaveBeenCalled();
     expect(vi.mocked(addAttachment)).toHaveBeenCalledWith("/w/a.ts");
@@ -536,14 +542,14 @@ describe("attaching several paths at once", () => {
 
   it("attaches nothing when the create is refused", async () => {
     createDispatch.mockResolvedValueOnce(null);
-    await chatModule.attachPathsToActiveChat(["/w/a.ts"]);
+    await chatModule.attachPathsToChat(["/w/a.ts"]);
 
     expect(vi.mocked(addAttachment)).not.toHaveBeenCalled();
   });
 
   it("stashes the batch on a chat created while the user moved elsewhere", async () => {
     vi.mocked(navigationHeld).mockReturnValueOnce(false);
-    await chatModule.attachPathsToActiveChat(["/w/a.ts", "/w/b.ts"]);
+    await chatModule.attachPathsToChat(["/w/a.ts", "/w/b.ts"]);
 
     expect(vi.mocked(addAttachmentTo).mock.calls).toEqual([
       ["c-created", "/w/a.ts"],
@@ -554,9 +560,33 @@ describe("attaching several paths at once", () => {
   });
 
   it("does not ask for a chat for an empty batch", async () => {
-    await chatModule.attachPathsToActiveChat([]);
+    await chatModule.attachPathsToChat([]);
 
     expect(createDispatch).not.toHaveBeenCalled();
+  });
+
+  it("gives an upload's files to the chat it started on when the reader moved on", async () => {
+    activeId = "c-dropped-on";
+    vi.mocked(attachmentGeneration).mockReturnValueOnce(4);
+    const target = chatModule.attachTarget();
+    activeId = "c-elsewhere";
+    await chatModule.attachPathsToChat(["/w/a.ts", "/w/b.ts"], target);
+
+    expect(vi.mocked(addAttachmentTo).mock.calls).toEqual([
+      ["c-dropped-on", "/w/a.ts", 4],
+      ["c-dropped-on", "/w/b.ts", 4],
+    ]);
+    expect(vi.mocked(addAttachment)).not.toHaveBeenCalled();
+    expect(vi.mocked(activateTab)).not.toHaveBeenCalled();
+  });
+
+  it("gives an upload started with no chat open to the chat open when it lands", async () => {
+    const target = chatModule.attachTarget();
+    activeId = "c-live";
+    await chatModule.attachPathsToChat(["/w/a.ts"], target);
+
+    expect(createDispatch).not.toHaveBeenCalled();
+    expect(vi.mocked(addAttachment)).toHaveBeenCalledWith("/w/a.ts");
   });
 });
 

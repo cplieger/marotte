@@ -59,6 +59,8 @@ const { resetActionFramework } = await import("./actions/__test-helpers__/action
 const store = await import("./store.js");
 const { observeStamp } = await import("./subject-versions.js");
 const messages = await import("./messages.js");
+const { selectChat } = await import("./chat.js");
+const { composerDraft, noteComposerText } = await import("./composer-state.js");
 const mockSend = vi.mocked(transport.send);
 
 messages.mountChatView();
@@ -161,7 +163,7 @@ async function paintChat(
       },
     },
   ]);
-  store.setActive(id);
+  selectChat(id);
   store.setPainted(id);
   await until(() => cards().length === count, `${String(count)} cards for ${id}`);
   return id;
@@ -169,6 +171,12 @@ async function paintChat(
 
 function composer(): HTMLTextAreaElement {
   return document.getElementById("prompt-input") as HTMLTextAreaElement;
+}
+
+/** A keystroke as the draft layer sees it: the box and the chat's draft, which a bare `.value` write skips. */
+function type(text: string): void {
+  composer().value = text;
+  noteComposerText(text);
 }
 
 function rewindButtonOf(card: HTMLElement | undefined): HTMLButtonElement {
@@ -224,29 +232,25 @@ describe("a confirmed rewind", () => {
     expect(composer().selectionEnd).toBe("prompt t2".length);
   });
 
-  it("announces the prefill to the draft layer with an input event", async () => {
-    await paintChat(3);
-    const seen: string[] = [];
-    const onInput = (): void => {
-      seen.push(composer().value);
-    };
-    composer().addEventListener("input", onInput);
-    try {
-      await rewindFirstTurn();
-      await until(() => seen.length > 0, "the input event");
-    } finally {
-      composer().removeEventListener("input", onInput);
-    }
-    expect(seen).toEqual(["prompt t2"]);
+  it("records the prefill as the chat's draft", async () => {
+    const chatID = await paintChat(3);
+    await rewindFirstTurn();
+    await until(() => composer().value !== "", "the prefill");
+
+    expect(composerDraft(chatID)).toBe("prompt t2");
   });
 
   it("never overwrites a draft in the composer", async () => {
-    await paintChat(3);
-    composer().value = "my next idea";
+    const chatID = await paintChat(3);
+    type("my next idea");
     await rewindFirstTurn();
     await until(() => mockSend.mock.calls.length === 1, "the rewind command");
     await new Promise((r) => setTimeout(r, 0));
 
+    expect(composer().value).toBe("my next idea");
+    expect(composerDraft(chatID)).toBe("my next idea");
+    selectChat("another-chat");
+    selectChat(chatID);
     expect(composer().value).toBe("my next idea");
   });
 
@@ -356,8 +360,33 @@ describe("a rewind that does not happen prefills nothing", () => {
   });
 });
 
+describe("a rewind the reader switched away from", () => {
+  it("lands in the rewound chat's composer when the reader comes back after its answer", async () => {
+    const chatID = await paintChat(3);
+    let reply: (r: { ok: boolean; status: number }) => void = () => undefined;
+    mockSend.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    );
+    await rewindFirstTurn();
+    await until(() => mockSend.mock.calls.length === 1, "the rewind command");
+    await paintChat(1);
+    reply({ ok: true, status: 200 });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(composer().value, "the other chat's composer").toBe("");
+
+    selectChat(chatID);
+    store.setPainted(chatID);
+
+    expect(composer().value).toBe("prompt t2");
+  });
+});
+
 describe("a rewind prefill", () => {
-  it("writes nothing when the composer moved to another chat before the cut painted", async () => {
+  it("waits under its chat when the composer moved to another chat before the cut painted", async () => {
     const chatID = await paintChat(3);
     let reply: (r: { ok: boolean; status: number }) => void = () => undefined;
     mockSend.mockImplementation(
@@ -369,23 +398,25 @@ describe("a rewind prefill", () => {
     await rewindFirstTurn();
     await until(() => mockSend.mock.calls.length === 1, "the rewind command");
     // The composer moves to another chat while the transcript still paints this one.
-    store.setActive("another-chat");
+    selectChat("another-chat");
     reply({ ok: true, status: 200 });
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
-
     expect(composer().value).toBe("");
-    store.setActive(chatID);
+
+    selectChat(chatID);
+    expect(composer().value).toBe("prompt t2");
   });
 
   it("keeps a whitespace draft: only an empty box takes the prompt back", async () => {
-    await paintChat(3);
-    composer().value = "  ";
+    const chatID = await paintChat(3);
+    type("  ");
     await rewindFirstTurn();
     await until(() => mockSend.mock.calls.length === 1, "the rewind command");
     await new Promise((r) => setTimeout(r, 0));
 
     expect(composer().value).toBe("  ");
+    expect(composerDraft(chatID)).toBe("  ");
   });
 
   it("prefills nothing when the prompt was found not to be the reader's while the confirm was open", async () => {

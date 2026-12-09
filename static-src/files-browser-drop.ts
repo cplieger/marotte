@@ -1,6 +1,6 @@
 import { $ } from "./dom.js";
 import { type FileEntry, joinPath } from "./files-shared.js";
-import { attachPathsToActiveChat } from "./chat.js";
+import { attachPathsToChat, attachTarget } from "./chat.js";
 import { installDropZone } from "./drop-zone.js";
 import { upload } from "./actions/files.js";
 import { screenUploads } from "./upload-policy.js";
@@ -62,13 +62,14 @@ export function initBrowserDragDrop(ctx: DragDropContext): void {
       if (screened.files === null) {
         return;
       }
+      const target = attachTarget();
       void upload.dispatch(
         { files: screened.files, targetDir },
         {
           onSuccess: (paths) => {
             ctx.reload();
-            // Detached, one call for the batch (see attachPathsToActiveChat).
-            void attachPathsToActiveChat(paths);
+            // Detached, one call for the batch (see attachPathsToChat).
+            void attachPathsToChat(paths, target);
           },
         },
       );

@@ -54,6 +54,7 @@ const { resetActionFramework } = await import("./actions/__test-helpers__/action
 const store = await import("./store.js");
 const { observeStamp } = await import("./subject-versions.js");
 const messages = await import("./messages.js");
+const { selectChat } = await import("./chat.js");
 const mockSend = vi.mocked(transport.send);
 
 messages.mountChatView();
@@ -133,7 +134,7 @@ async function paintChat(): Promise<string> {
       },
     },
   ]);
-  store.setActive(id);
+  selectChat(id);
   store.setPainted(id);
   await until(() => cards().length === 3, `3 cards for ${id}`);
   return id;

@@ -207,10 +207,12 @@ export function seedComposerState(chatID: string): void {
 }
 
 /**
- * Put a failed send's text back under the chat that sent it. Loses to a live draft (the user may be typing the next
- * message), and the box is written only when empty (it may show a history preview). Persisted like a keystroke.
+ * Put text that left the composer back under its chat, keyed by id so a reader on another chat finds it on return: a
+ * failed send's, or a rewound prompt's. Loses to a live draft (the user may be typing the next message), and the box
+ * is written only when empty (it may show a history preview). Persisted like a keystroke, or at once for a chat off
+ * screen.
  */
-export function restoreFailedSend(chatID: string, text: string): void {
+export function giveBackComposerText(chatID: string, text: string): void {
   if (chatID === "" || text === "") {
     return;
   }
@@ -218,10 +220,16 @@ export function restoreFailedSend(chatID: string, text: string): void {
     return;
   }
   drafts.set(chatID, text);
-  debouncedSave?.({ chatID, text });
-  if (chatID === liveChatID && $.promptInput.value === "") {
-    writeComposerSilently(text);
+  if (chatID === liveChatID) {
+    debouncedSave?.({ chatID, text });
+    if ($.promptInput.value === "") {
+      writeComposerSilently(text);
+    }
+    return;
   }
+  // One debounce slot serves every chat, so a pending live save must go out first.
+  flushComposerDraft();
+  void debouncedSave?.flush({ chatID, text });
 }
 
 /** The draft recorded for `chatID`: the map, never the box, which can hold history. */

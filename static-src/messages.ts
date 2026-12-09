@@ -167,7 +167,7 @@ import { showLoginModal } from "./modals.js";
 import { apiKeySignsIn, signInMendsFailure } from "./signin-health.js";
 import { CHROME_ATTR } from "./chrome-attr.js";
 import { confirmRewind } from "./rewind-confirm.js";
-import { setComposerValue } from "./composer-value.js";
+import { giveBackComposerText } from "./composer-state.js";
 import { chatNotice } from "./notice-subject.js";
 import { registerCleanup } from "./actions/index.js";
 import {
@@ -1607,9 +1607,9 @@ function refreshToolTurn(session: Session, turnID: string | undefined): boolean 
 }
 
 /** Refused mid-turn: KAS throws on a session with a live abortController. `mountRewind` disables the
- *  button; this is the second gate. A revert that lands while its chat is still active puts the prompt's
- *  text (never its attachments) in the composer when the reader typed it and the composer holds no text,
- *  and focuses the composer. */
+ *  button; this is the second gate. A revert that lands gives the prompt's text (never its attachments)
+ *  back to its chat's composer when the reader typed it (`giveBackComposerText`), and focuses the composer
+ *  while that chat is still on screen. */
 async function handleRewindClick(
   target: EntryPrompt,
   anchor: HTMLElement,
@@ -1637,11 +1637,11 @@ async function handleRewindClick(
     return;
   }
   // The prompt as the page holds it now, before the cut: its sender can have been learned while the confirm was open.
-  const painted = getPainted();
+  const now = get(session.id);
   const current =
-    painted?.id === session.id
-      ? projectTurns(painted).find((t) => t.trigger?.id === target.id)?.trigger
-      : undefined;
+    now === undefined
+      ? undefined
+      : projectTurns(now).find((t) => t.trigger?.id === target.id)?.trigger;
   rewindInFlight.set(session.id, target.id);
   paintRewinds(session.id);
   let outcome: Awaited<ReturnType<typeof rewindChat.dispatch>["outcome"]>;
@@ -1655,20 +1655,17 @@ async function handleRewindClick(
       focusAs(back, opened);
     }
   }
-  // The composer follows the active chat, which can move before the painted transcript does.
-  if (
-    outcome.status !== "success" ||
-    getPaintedId() !== session.id ||
-    getActiveId() !== session.id
-  ) {
+  if (outcome.status !== "success") {
     return;
   }
-  const input = $.promptInput;
-  if (promptTypedByReader(target) && promptTypedByReader(current) && input.value === "") {
-    setComposerValue(current.text);
+  if (promptTypedByReader(target) && promptTypedByReader(current)) {
+    giveBackComposerText(session.id, current.text);
   }
-  // Also over a draft: the cut is about to remove the clicked button, which would leave focus on <body>.
-  input.focus();
+  // The composer follows the active chat, which can move before the painted transcript does.
+  if (getPaintedId() === session.id && getActiveId() === session.id) {
+    // Also over a draft: the cut is about to remove the clicked button, which would leave focus on <body>.
+    $.promptInput.focus();
+  }
 }
 
 /** True, with a notice saying why, when `chatID` already has a rewind in flight. */
