@@ -248,20 +248,28 @@ function reattachShell(): void {
   handle?.reattach();
 }
 
-/** Kill the PTY and get a fresh one. Confirmed, because unlike the clear it destroys whatever is
- *  running. */
-async function hostRestart(): Promise<void> {
-  const ok = await confirmDialog({
-    title: "Restart the shell?",
-    body: "Anything running in it is killed.",
+/** A sandbox Restart replaces only the session: marotte can end the local plugin but not the SSM session's work on the
+ *  sandbox, which can go on after a disconnect (AWS Session Manager, "End a session"). */
+function restartQuestion(t: string): { title: string; body: string; confirmLabel: string } {
+  return {
+    title: `Restart the ${targetLabel(t)} shell?`,
+    body:
+      t === LOCAL_SHELL
+        ? "Anything running in it is killed."
+        : "This opens a new shell in the sandbox. Programs already running there may keep running: Stop the sandbox to end them.",
     confirmLabel: "Restart",
-  });
-  if (!ok) {
+  };
+}
+
+/** Kill the PTY and get a fresh one, for the target shown when Restart was pressed. Confirmed, because unlike the
+ *  clear it destroys whatever is running. */
+async function hostRestart(): Promise<void> {
+  const shown = target;
+  const epoch = targetEpoch;
+  if (!(await confirmDialog(restartQuestion(shown))) || epoch !== targetEpoch) {
     return;
   }
   const seq = reattachSeq;
-  const shown = target;
-  const epoch = targetEpoch;
   // Keys typed during the POST wait. On success, those typed before the replacement's resume are
   // dropped with the old shell, and those typed at its prompt while the POST is still out reach it
   // at release. A failed restart sends them on to the same shell.
@@ -271,7 +279,8 @@ async function hostRestart(): Promise<void> {
   restartsInFlight--;
   release?.();
   if (epoch !== targetEpoch) {
-    return; // the panel moved to another target meanwhile, and its terminal is already a new one
+    flushRuns(); // the panel moved to another target meanwhile, whose Runs this POST held
+    return;
   }
   if (out.status === "error" && out.error.code === "environment_not_found") {
     forgetShellTarget(shown);

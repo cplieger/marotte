@@ -7,6 +7,7 @@ import {
   FakeShellSocket,
   buildShellPanel,
   inputAt,
+  isResize,
   mountShellCSS,
   resumedSocket,
 } from "./__test-helpers__/shell-socket.js";
@@ -32,6 +33,13 @@ const live = vi.hoisted(() => ({
   toasts: [] as string[],
   restarts: [] as string[],
   restartAnswer: null as unknown,
+  questions: [] as { title: string; body?: string }[],
+  /** Set, the confirmation stays open until the test resolves it; else it confirms at once. */
+  answerConfirm: null as ((yes: boolean) => void) | null,
+  holdConfirm: false,
+  /** Set, the restart POST stays out until the test resolves it. */
+  answerRestart: null as (() => void) | null,
+  holdRestart: false,
 }));
 
 vi.mock("./dom.js", async (importOriginal) => ({
@@ -67,14 +75,32 @@ vi.mock("./toast.js", async (importOriginal) => ({
 }));
 vi.mock("./confirm.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Confirm>()),
-  confirm: (): Promise<boolean> => Promise.resolve(true),
+  confirm: (q: { title: string; body?: string }): Promise<boolean> => {
+    live.questions.push(q);
+    if (!live.holdConfirm) {
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      live.answerConfirm = resolve;
+    });
+  },
 }));
 vi.mock("./actions/shell.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ShellActions>()),
   restartShell: {
     dispatch: ({ target }: { target: string }) => {
       live.restarts.push(target);
-      return { outcome: Promise.resolve(live.restartAnswer as RestartAnswer) };
+      const answer = live.restartAnswer as RestartAnswer;
+      if (!live.holdRestart) {
+        return { outcome: Promise.resolve(answer) };
+      }
+      return {
+        outcome: new Promise<RestartAnswer>((resolve) => {
+          live.answerRestart = () => {
+            resolve(answer);
+          };
+        }),
+      };
     },
   },
 }));
@@ -152,6 +178,11 @@ beforeEach(() => {
   live.toasts = [];
   live.restarts = [];
   live.restartAnswer = { status: "success", value: undefined };
+  live.questions = [];
+  live.holdConfirm = false;
+  live.answerConfirm = null;
+  live.holdRestart = false;
+  live.answerRestart = null;
   FakeShellSocket.silent = false;
   FakeShellSocket.gone = false;
 });
@@ -326,6 +357,60 @@ describe("the Shell panel's target", () => {
     const back = await resumedSocket(remote);
     expect(live.restarts).toEqual(["local", "env-1"]);
     expect(targetOf(back)).toBeNull();
+    expect(select()).toBeNull();
+    local = back;
+  });
+
+  it("names the target in the Restart confirmation, and says a sandbox's programs may keep running", async () => {
+    live.els["shellRestartBtn"]?.click();
+    await vi.waitUntil(() => live.restarts.length === 1);
+    expect(live.questions[0]?.title).toBe("Restart the Local shell?");
+    expect(live.questions[0]?.body).toBe("Anything running in it is killed.");
+    local = await resumedSocket(local);
+
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    live.els["shellRestartBtn"]?.click();
+    const restarted = await resumedSocket(remote);
+    expect(live.restarts).toEqual(["local", "env-1"]);
+    expect(live.questions[1]?.title).toBe("Restart the dev box shell?");
+    expect(live.questions[1]?.body).toMatch(/may keep running: Stop the sandbox to end them\.$/);
+    expect(live.questions[1]?.body).not.toMatch(/killed/);
+    await backToLocal(restarted);
+  });
+
+  it("restarts nothing when the panel falls back to Local while the confirmation is open", async () => {
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    live.holdConfirm = true;
+    live.els["shellRestartBtn"]?.click();
+    await vi.waitUntil(() => live.answerConfirm !== null);
+    push(view("available", []));
+    const back = await resumedSocket(remote);
+    expect(targetOf(back)).toBeNull();
+    live.answerConfirm?.(true);
+    await settle();
+    expect(live.restarts, "the confirmed Restart reached Local").toEqual([]);
+    local = back;
+  });
+
+  it("sends a Run clicked on another target while a sandbox Restart is out", async () => {
+    shell.showShellTarget("env-1", "dev box");
+    const remote = await resumedSocket(local);
+    live.holdRestart = true;
+    live.els["shellRestartBtn"]?.click();
+    await vi.waitUntil(() => live.answerRestart !== null);
+    choose("local");
+    const back = await resumedSocket(remote);
+    await vi.waitUntil(() => back.frames.some(isResize));
+    await settle();
+    live.runCb?.("ls");
+    await settle();
+    expect(back.hasInput(), "the Run went before the Restart answered").toBe(false);
+    live.answerRestart?.();
+    await settle();
+    expect(back.inputIncludes("ls"), "the Run waits past the Restart's answer").toBe(true);
+    push(view("available", []));
     expect(select()).toBeNull();
     local = back;
   });

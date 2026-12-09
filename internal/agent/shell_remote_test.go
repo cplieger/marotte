@@ -105,6 +105,38 @@ func socketClose(t *testing.T, h *Runtime, target string) websocket.StatusCode {
 	}
 }
 
+// attachSocket opens target's shell socket as a browser does and holds it, sending nothing, until the test ends.
+func attachSocket(t *testing.T, h *Runtime, target string) *websocket.Conn {
+	t.Helper()
+	srv := httptest.NewServer(shellMux(h))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	//nolint:bodyclose // coder/websocket Dial nils resp.Body on success
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/shell/ws?target="+target, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {srv.URL}},
+	})
+	if err != nil {
+		t.Fatalf("socket on %s: %v", target, err)
+	}
+	t.Cleanup(func() { _ = ws.CloseNow() })
+	return ws
+}
+
+// socketEnded closes once ws's server end has closed it.
+func socketEnded(ws *websocket.Conn) <-chan struct{} {
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			if _, _, err := ws.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}()
+	return ended
+}
+
 func remoteOf(h *Runtime, id string) *remoteShell {
 	h.shellMgr.mu.Lock()
 	defer h.shellMgr.mu.Unlock()
@@ -172,10 +204,46 @@ func TestStartShell_ReadyBuildsPluginArgv(t *testing.T) {
 	if resp["SessionId"] != "sess-1" || resp["StreamUrl"] != stream || resp["TokenValue"] != testSSMToken {
 		t.Errorf("response = %v, want the session id, stream URL and token", resp)
 	}
-	for _, bad := range []string{"wss://evil.example/v1", "https://ssmmessages.eu-west-1.amazonaws.com/v1", "wss://ssmmessages.eu-west-1.amazonaws.com.evil.example/v1"} {
-		if _, _, err := ssmPluginCommand("/usr/bin/env", "/usr/bin/session-manager-plugin", "env-1", &ssmSession{SessionID: "s", StreamURL: bad, TokenValue: "t"}); err == nil {
-			t.Errorf("ssmPluginCommand(%q) took a stream URL that is not an SSM data channel", bad)
-		}
+}
+
+// Only a well-formed session for its own data channel reaches the plugin: the stream URL's authority is the SSM host
+// alone, its path names the session, and the id and token keep to bounds.
+func TestSSMPluginCommand_RefusesMalformedSession(t *testing.T) {
+	t.Parallel()
+	const channel = "wss://ssmmessages.eu-west-1.amazonaws.com/v1/data-channel/"
+	ok := []struct{ name, url string }{
+		{"query kept", channel + "sess-1?role=publish_subscribe"},
+		{"china endpoint", "wss://ssmmessages.cn-north-1.amazonaws.com.cn/v1/data-channel/sess-1"},
+	}
+	for _, c := range ok {
+		t.Run(c.name, func(t *testing.T) {
+			if _, _, err := ssmPluginCommand("/usr/bin/env", "/usr/bin/session-manager-plugin", "env-1", &ssmSession{SessionID: "sess-1", StreamURL: c.url, TokenValue: "t"}); err != nil {
+				t.Errorf("ssmPluginCommand(%q) = %v, want accepted", c.url, err)
+			}
+		})
+	}
+	bad := []struct {
+		name, id, url, token string
+	}{
+		{"other host", "sess-1", "wss://evil.example/v1/data-channel/sess-1", "t"},
+		{"not wss", "sess-1", "https://ssmmessages.eu-west-1.amazonaws.com/v1/data-channel/sess-1", "t"},
+		{"host suffix", "sess-1", "wss://ssmmessages.eu-west-1.amazonaws.com.evil.example/v1/data-channel/sess-1", "t"},
+		{"userinfo", "sess-1", "wss://user:pw@ssmmessages.eu-west-1.amazonaws.com/v1/data-channel/sess-1", "t"},
+		{"port", "sess-1", "wss://ssmmessages.eu-west-1.amazonaws.com:8443/v1/data-channel/sess-1", "t"},
+		{"other session", "sess-1", channel + "sess-2", "t"},
+		{"other path", "sess-1", "wss://ssmmessages.eu-west-1.amazonaws.com/v1/other/sess-1", "t"},
+		{"empty id", "", channel, "t"},
+		{"id past 96", strings.Repeat("a", 97), channel + strings.Repeat("a", 97), "t"},
+		{"id with a slash", "a/b", channel + "a/b", "t"},
+		{"empty token", "sess-1", channel + "sess-1", ""},
+		{"runaway token", "sess-1", channel + "sess-1", strings.Repeat("t", 4097)},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			if _, _, err := ssmPluginCommand("/usr/bin/env", "/usr/bin/session-manager-plugin", "env-1", &ssmSession{SessionID: c.id, StreamURL: c.url, TokenValue: c.token}); err == nil {
+				t.Errorf("ssmPluginCommand(%q, %q) took a malformed session", c.id, c.url)
+			}
+		})
 	}
 }
 
@@ -231,8 +299,9 @@ func TestStartShell_TokenNeverLogged(t *testing.T) {
 // A second Open, from any device, attaches to the live shell: no new session and nothing shut down. Two concurrent
 // Opens mint one session, and an ended shell's Open mints a fresh one.
 func TestEnvironmentShell_SecondOpenAttaches(t *testing.T) {
-	h, br, _ := newShellHub(t, "true")
+	h, br, _ := newShellHub(t, longPlugin(t))
 	first := openShell(t, h, "env-1")
+	attachSocket(t, h, "env-1")
 	if second := openShell(t, h, "env-1"); second != first {
 		t.Error("a second Open replaced the live shell")
 	}
@@ -240,7 +309,15 @@ func TestEnvironmentShell_SecondOpenAttaches(t *testing.T) {
 		t.Errorf("start_ssh_session calls = %d, want 1", n)
 	}
 
-	spend(t, h, first)
+	if err := first.handler.StartEager(); err != nil {
+		t.Fatalf("StartEager: %v", err)
+	}
+	first.handler.Close()
+	waitFor(t, func() bool {
+		h.shellMgr.mu.Lock()
+		defer h.shellMgr.mu.Unlock()
+		return first.spent
+	})
 	gate := make(chan struct{})
 	br.setBlockOn(methodKiroEnvironmentStartSSH, gate)
 	var wg sync.WaitGroup
@@ -256,6 +333,16 @@ func TestEnvironmentShell_SecondOpenAttaches(t *testing.T) {
 	}
 	if rs := remoteOf(h, "env-1"); rs == nil || rs == first || rs.spent {
 		t.Error("the ended shell was not replaced by a live one")
+	}
+}
+
+// An Open nobody attached to holds a credential that expires within moments, so the next Open mints afresh.
+func TestEnvironmentShell_AbandonedOpenMintsAfresh(t *testing.T) {
+	h, br, _ := newShellHub(t, "true")
+	first := openShell(t, h, "env-1")
+	second := openShell(t, h, "env-1")
+	if second == first || br.callCount(methodKiroEnvironmentStartSSH) != 2 {
+		t.Errorf("an Open after an abandoned one reused its session (%d calls), want a fresh mint", br.callCount(methodKiroEnvironmentStartSSH))
 	}
 }
 
@@ -337,6 +424,51 @@ func TestEnvironmentShell_AccountChangeRetires(t *testing.T) {
 	}
 }
 
+// An account change closes every sandbox shell's socket before it waits on any teardown: a live socket on each of two
+// shells whose teardown hangs, and a socket that never sent its first resize, so the child never started.
+func TestEnvironmentShell_AccountChangeClosesEverySocket(t *testing.T) {
+	h, _, _ := newShellHub(t, longPlugin(t))
+	pushEnvironments(h, `{"kind":"sandbox","availability":"available","sandboxes":[`+
+		`{"executionEnvironmentId":"env-1","displayName":"a","status":"RUNNING","createdAt":"2026-12-01T10:00:00.000Z"},`+
+		`{"executionEnvironmentId":"env-2","displayName":"b","status":"RUNNING","createdAt":"2026-12-01T10:00:00.000Z"},`+
+		`{"executionEnvironmentId":"env-3","displayName":"c","status":"RUNNING","createdAt":"2026-12-01T10:00:00.000Z"}]}`)
+	gate := make(chan struct{})
+	var released sync.Once
+	release := func() { released.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+	var ended []<-chan struct{}
+	for _, id := range []string{"env-1", "env-2"} {
+		rs := openShell(t, h, id)
+		hung := terminal.NewHandler([]string{"sleep", "30"}, terminal.WithOnProcessExit(func(error) { <-gate }))
+		h.shellMgr.mu.Lock()
+		rs.handler = hung
+		h.shellMgr.mu.Unlock()
+		if err := hung.StartEager(); err != nil {
+			t.Fatalf("StartEager: %v", err)
+		}
+		ended = append(ended, socketEnded(attachSocket(t, h, id)))
+	}
+	openShell(t, h, "env-3")
+	ended = append(ended, socketEnded(attachSocket(t, h, "env-3")))
+
+	retired := make(chan struct{})
+	go func() {
+		defer close(retired)
+		h.onShellAccountChange(signin.Change{})
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for i, e := range ended {
+		select {
+		case <-e:
+		case <-ctx.Done():
+			t.Errorf("socket %d stayed open while another shell's teardown hung", i)
+		}
+	}
+	release()
+	<-retired
+}
+
 // A pushed list ends the shells it no longer grants, a mint in flight included; a loading push, which a reload
 // sends, ends none.
 func TestEnvironmentList_DropRetires(t *testing.T) {
@@ -370,19 +502,33 @@ func TestEnvironmentList_DropRetires(t *testing.T) {
 	}
 }
 
-// The replaced shell's exit, which its retirement causes, leaves the replacement live.
+// The replaced shell's exit, which its retirement causes, leaves the replacement live and ends a socket on the old
+// shell 4001, so the device holding it shows the session ended rather than reconnecting into the successor.
 func TestShellRemote_ExitKeepsReplacement(t *testing.T) {
 	h, _, _ := newShellHub(t, longPlugin(t))
 	first := openShell(t, h, "env-1")
 	if err := first.handler.StartEager(); err != nil {
 		t.Fatalf("StartEager: %v", err)
 	}
+	other := attachSocket(t, h, "env-1")
+	closed := make(chan websocket.StatusCode, 1)
+	go func() {
+		for {
+			if _, _, err := other.Read(context.Background()); err != nil {
+				closed <- websocket.CloseStatus(err)
+				return
+			}
+		}
+	}()
 	if rec := shellRequest(t, h, http.MethodPost, "/api/shell/restart?target=env-1"); rec.Code != http.StatusNoContent {
 		t.Fatalf("restart = %d %q, want 204", rec.Code, rec.Body.String())
 	}
 	waitFor(t, first.handler.Exited)
 	if rs := remoteOf(h, "env-1"); rs == nil || rs == first || rs.spent {
 		t.Error("the old shell's exit marked or dropped its replacement")
+	}
+	if code := <-closed; code != 4001 {
+		t.Errorf("a socket on the restarted shell closed %d, want 4001", code)
 	}
 }
 
