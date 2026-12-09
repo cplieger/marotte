@@ -274,7 +274,9 @@ func TestCmdForkChat_AtAnUnknownTurnIsRefusedAndCreatesNothing(t *testing.T) {
 
 func TestCmdForkChat_AtATurnKASRefusedCreatesNoChat(t *testing.T) {
 	store := branchStore(t, map[string]marotte.PromptTarget{"u3": {Turn: "t3", KASMessageID: "kas-3"}})
-	refusal := fmt.Errorf("ACP error -32603: %w", &marotte.RPCError{Code: -32603, Message: "Message not found"})
+	refusal := fmt.Errorf("ACP error -32603: %w", &marotte.RPCError{
+		Code: -32603, Message: "Internal error", Data: json.RawMessage(`{"details":"Message \"kas-3\" not found"}`),
+	})
 	br := &recordingBridge{sessionID: "sess_parent", callErr: refusal}
 	host := newForkHost(store, br, "c-parent")
 
@@ -283,7 +285,8 @@ func TestCmdForkChat_AtATurnKASRefusedCreatesNoChat(t *testing.T) {
 	if statusOf(err) != http.StatusConflict {
 		t.Errorf("status = %d, want 409 (body %s)", statusOf(err), errText(err))
 	}
-	if got := errText(err); !strings.Contains(got, "Message not found") || !strings.Contains(got, errBranchTurnUnknown.Error()) {
+	const unknown = `the agent no longer holds this turn, because it was rewound or ran on an earlier agent session`
+	if got := errText(err); !strings.Contains(got, `Message "kas-3" not found`) || !strings.HasSuffix(got, ": "+unknown) {
 		t.Errorf("refusal = %q, want KAS's text and the account of an unknown turn", got)
 	}
 	if _, ok, _ := store.Lookup(t.Context(), "c-tangent"); ok {

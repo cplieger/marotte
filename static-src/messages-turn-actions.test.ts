@@ -353,8 +353,9 @@ describe("Branch from here", () => {
     openTangentChat.mockClear();
   });
 
-  /** The live session behind the card: t1 opened by u1, t2 by u2, and an optional watermark. */
-  function session(watermark?: string): Session {
+  /** The live session behind the card: t1 opened by u1, t2 by u2, with a compaction watermark on
+   *  t1's reply, or holding neither turn once `rewound`. */
+  function session(opts: { readonly watermark?: string; readonly rewound?: boolean } = {}): Session {
     const open = (turn: string, n: number, prompt: string): Entry => ({
       id: `${turn}-open`,
       turn,
@@ -365,13 +366,19 @@ describe("Branch from here", () => {
     });
     const s = {
       id: "c1",
-      turn_order: ["t1", "t2"],
-      turns: new Map([
-        ["t1", { entries: [open("t1", 1, "u1"), text(1, "reply")], openEntries: new Map() }],
-        ["t2", { entries: [open("t2", 2, "u2")], openEntries: new Map() }],
-      ]),
+      turn_order: opts.rewound === true ? [] : ["t1", "t2"],
+      turns: new Map(
+        opts.rewound === true
+          ? []
+          : [
+              ["t1", { entries: [open("t1", 1, "u1"), text(1, "reply")], openEntries: new Map() }],
+              ["t2", { entries: [open("t2", 2, "u2")], openEntries: new Map() }],
+            ],
+      ),
     };
-    return (watermark === undefined ? s : { ...s, compaction_watermark: watermark }) as never;
+    return (opts.watermark === undefined
+      ? s
+      : { ...s, compaction_watermark: opts.watermark }) as never;
   }
 
   function branchable(f: Fixture): Turn {
@@ -412,14 +419,25 @@ describe("Branch from here", () => {
     expect(labels(f.footer)).not.toContain("Branch from here");
   });
 
-  it("a click on a turn summarized since its paint notices instead of forking", async () => {
+  it("a click on a turn a compaction summarized forks after it", async () => {
     const f = fixture(prose());
-    getSession.mockReturnValue(session("e1"));
+    getSession.mockReturnValue(session({ watermark: "e1" }));
+    mountTurnFooterActions(f.footer, f.card, branchable(f));
+    buttons(f.footer)[3]?.click();
+    await vi.waitFor(() => {
+      expect(openTangentChat).toHaveBeenCalledWith("c1", "u1");
+    });
+    expect(chatNotice).not.toHaveBeenCalled();
+  });
+
+  it("a click on a turn rewound since its paint notices instead of forking", async () => {
+    const f = fixture(prose());
+    getSession.mockReturnValue(session({ rewound: true }));
     mountTurnFooterActions(f.footer, f.card, branchable(f));
     buttons(f.footer)[3]?.click();
     expect(chatNotice).toHaveBeenCalledWith(
       "c1",
-      expect.stringContaining("nothing to branch from"),
+      "This turn was rewound since it was shown, so there is nothing to branch from.",
     );
     await new Promise((r) => setTimeout(r, 0));
     expect(openTangentChat).not.toHaveBeenCalled();

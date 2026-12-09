@@ -50,7 +50,7 @@ var (
 	errBranchNoBridge          = errors.New("this chat's agent session could not be started, so the branch was not attempted")
 	errBranchNotReturned       = errors.New("the agent did not return the branched conversation, so no chat was opened")
 	// Appended to KAS's refusal of a branch point.
-	errBranchTurnUnknown = errors.New("the agent no longer holds this turn, because a compaction summarized it or it ran on an earlier agent session")
+	errBranchTurnUnknown = errors.New("the agent no longer holds this turn, because it was rewound or ran on an earlier agent session")
 	// errAlreadyAnswered is the 409 for a decision another surface settled
 	// first. A code rather than prose: the client keys off it.
 	errAlreadyAnswered = errors.New("already_answered")
