@@ -1892,7 +1892,12 @@ func (l *runList) stopHead(target string, token uint64) stopPlan {
 	case e.state == marotte.RunStarting && e.turnID == "":
 		res := e.res
 		l.pauseRows(token)
-		l.requeue(e, token)
+		// A stopped resend is the user's no to it: requeued, a later Resume would send it after all.
+		if e.resend() {
+			l.remove(e)
+		} else {
+			l.requeue(e, token)
+		}
 		return stopPlan{entry: e, res: res, arm: stopWithdraw}
 	case e.state == marotte.RunStarting:
 		mark(e)

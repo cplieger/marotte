@@ -590,3 +590,23 @@ func TestRunList_AResendGoesOnlyUnderTheAccountItFailedUnder(t *testing.T) {
 		}
 	})
 }
+
+// A resend stopped after its take but before its turn opened is gone, where another take goes back paused.
+func TestRunList_AResendStoppedBeforeItsTurnOpenedIsDropped(t *testing.T) {
+	t.Parallel()
+	w := failedFor(t, resendGatewayKey)
+	if !w.l.releaseResend(w.facts(), "m-r", resendGatewayKey, soon, nil) {
+		t.Fatal("Setup: release = false")
+	}
+	w.advance()
+	if _, e := w.l.find("m-r"); e == nil || e.state != marotte.RunStarting {
+		t.Fatalf("Setup: list = %q, want m-r taken", w.order())
+	}
+	w.stopSeq = w.nextSeq + 1
+	if plan := w.l.stopHead("m-r", 1); plan.arm != stopWithdraw {
+		t.Fatalf("stop plan = %+v, want the take withdrawn", plan)
+	}
+	if _, e := w.l.find("m-r"); e != nil {
+		t.Errorf("list = %q, want the stopped resend gone, so no Resume sends it", w.order())
+	}
+}
