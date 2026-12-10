@@ -65,6 +65,7 @@ const CONTEXT_RESET_LABELS: Record<ContextResetCause, string> = {
   session_missing: `Context reset${SEP}the agent had lost this chat's earlier turns, so a new session started`,
   load_failed: `Context reset${SEP}the agent could not reopen this chat, so a new session started`,
   empty_retry: `Context reset${SEP}an empty reply was retried in a new session`,
+  launching_session: `Context reset${SEP}the chat went back to the session its running workflows started from`,
 };
 
 /** The row one event entry draws, total over `EventEntry` by type: a new kind fails the type check. */

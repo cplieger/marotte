@@ -612,8 +612,9 @@ type Chat struct {
 	// merge back; a fork that fell back to a fresh session is not one. Which chat it merges into
 	// is KAS's parent session link, never this record.
 	Tangent bool `json:"tangent,omitempty"`
-	// SpendInherited marks a tangent whose forked session's totals include the parent's spend up to
-	// the fork, until its first session_usage settles the baseline (SetSessionCredits).
+	// SpendInherited marks a current session whose first replayed total is already counted elsewhere: a tangent's
+	// fork carries the parent's spend, a returned session its own from before the chat left it. The first
+	// session_usage settles the baseline (SetSessionCredits).
 	SpendInherited bool `json:"spend_inherited,omitempty"`
 	// Compacting is set while a compaction runs: the reader's Compact call, or kiro-cli's own summary between its
 	// running and outcome frames. It goes with the process that set it: the log's first open in a process clears one
@@ -623,8 +624,8 @@ type Chat struct {
 
 // SetSessionCredits records KAS's running credit total for session id and reports whether the record
 // changed. A total for any session but the current one is a straggler and is ignored. On a SpendInherited
-// chat the first total settles the baseline: a replayed (load-time) one is the parent's spend, which the
-// tangent does not own; a live one is already the tangent's own.
+// chat the first total settles the baseline: a replayed (load-time) one is already counted, so it is
+// subtracted; a live one is new spend.
 func (c *Chat) SetSessionCredits(id string, total float64, replay bool) bool {
 	if id == "" || id != c.ACPSessionID || (total == c.SessionCredits && !c.SpendInherited) {
 		return false
@@ -786,6 +787,19 @@ func (c *Chat) RecordSession(id string) {
 	if id != "" {
 		c.PriorACPSessionIDs = slices.DeleteFunc(c.PriorACPSessionIDs, func(s string) bool { return s == id })
 	}
+}
+
+// ReturnToSession points the chat back at id, an earlier session of its chain, and answers the session it left
+// ("" when the chat was detached). An id outside PriorACPSessionIDs is a no-op answering "".
+func (c *Chat) ReturnToSession(id string) (left string) {
+	if id == "" || !slices.Contains(c.PriorACPSessionIDs, id) {
+		return ""
+	}
+	left = c.ACPSessionID
+	c.RecordSession(id)
+	// id's load replays its whole total, which RecordSession already folded into CreditOffset when the chat left it.
+	c.SpendInherited = true
+	return left
 }
 
 // Header returns the chat's metadata: the list endpoints' row and the

@@ -211,6 +211,70 @@ func TestRecordSession(t *testing.T) {
 	}
 }
 
+// A return moves the chat back onto an id of its own chain and nowhere else, and the figure still counts each
+// session's spend once: s1 spent 10 before the chat left it, s2 spent 5, and s1's load replays its 10.
+func TestReturnToSession(t *testing.T) {
+	spent := func() Chat {
+		var c Chat
+		c.RecordSession("s1")
+		c.SetSessionCredits("s1", 10, false)
+		c.RecordSession("s2")
+		c.SetSessionCredits("s2", 5, false)
+		return c
+	}
+	cases := []struct {
+		name      string
+		start     Chat
+		to        string
+		wantLeft  string
+		wantCur   string
+		wantPrior []string
+	}{
+		{name: "a prior session becomes current", start: spent(), to: "s1",
+			wantLeft: "s2", wantCur: "s1", wantPrior: []string{"s2"}},
+		{name: "an id outside the chain is a no-op", start: spent(), to: "s9",
+			wantCur: "s2", wantPrior: []string{"s1"}},
+		{name: "the current id is a no-op", start: spent(), to: "s2",
+			wantCur: "s2", wantPrior: []string{"s1"}},
+		{name: "an empty id is a no-op", start: spent(), to: "",
+			wantCur: "s2", wantPrior: []string{"s1"}},
+		{name: "a detached chat returns and leaves nothing", start: Chat{PriorACPSessionIDs: []string{"s1", "s2"}},
+			to: "s1", wantCur: "s1", wantPrior: []string{"s2"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := tc.start
+			before := c.Usage.Credits
+			left := c.ReturnToSession(tc.to)
+			if left != tc.wantLeft {
+				t.Errorf("left = %q, want %q", left, tc.wantLeft)
+			}
+			if c.ACPSessionID != tc.wantCur {
+				t.Errorf("ACPSessionID = %q, want %q", c.ACPSessionID, tc.wantCur)
+			}
+			if !slices.Equal(c.PriorACPSessionIDs, tc.wantPrior) {
+				t.Errorf("PriorACPSessionIDs = %v, want %v", c.PriorACPSessionIDs, tc.wantPrior)
+			}
+			if left == "" && c.Usage.Credits != before {
+				t.Errorf("a no-op moved Usage.Credits from %v to %v", before, c.Usage.Credits)
+			}
+		})
+	}
+
+	t.Run("the returned session's replayed total is not counted twice", func(t *testing.T) {
+		c := spent()
+		c.ReturnToSession("s1")
+		c.SetSessionCredits("s1", 10, true)
+		if c.Usage.Credits != 15 {
+			t.Errorf("after the replay Usage.Credits = %v, want s1's 10 plus s2's 5", c.Usage.Credits)
+		}
+		c.SetSessionCredits("s1", 12, false)
+		if c.Usage.Credits != 17 {
+			t.Errorf("after 2 more on s1 Usage.Credits = %v, want 17", c.Usage.Credits)
+		}
+	})
+}
+
 // Copy-on-return on BOTH branches: a caller mutating the chain it was handed must not
 // rewrite the chat's retention set.
 func TestSessionChain_ReturnsACopy(t *testing.T) {

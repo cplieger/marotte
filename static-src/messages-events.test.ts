@@ -382,7 +382,7 @@ describe("turn_revert", () => {
 
 describe("context_reset", () => {
   it("draws one reset boundary per cause, each in its own words", () => {
-    const causes = ["session_missing", "load_failed", "empty_retry"] as const;
+    const causes = ["session_missing", "load_failed", "empty_retry", "launching_session"] as const;
     const labels = causes.map((cause) => {
       const node = buildEvent(event("context_reset", { cause }));
       expect(node.className, cause).toContain("boundary-reset");
