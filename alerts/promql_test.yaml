@@ -30,6 +30,9 @@ tests:
       - series: 'up{job="other",instance="c:9100"}'
         values: "1x10"
     alert_rule_test:
+      - eval_time: 4m
+        alertname: MarotteDown
+        exp_alerts: []
       - eval_time: 5m
         alertname: MarotteDown
         exp_alerts:
@@ -737,14 +740,14 @@ tests:
   - name: MarotteRetentionStalled fires once a deadline is two hours past, not before
     interval: 1m
     input_series:
-      # Due at 60s and never re-armed: 7200s past from 2h1m, so pending until 2h11m.
+      # Due at 60s and never re-armed: over 7200s past from 2h2m, so pending until 2h12m.
       - series: 'marotte_retention_deadline_timestamp_seconds{job="marotte",instance="a:9847"}'
         values: "60x200"
       # Re-armed on the hour ceiling: always ahead.
       - series: 'marotte_retention_deadline_timestamp_seconds{job="marotte",instance="b:9847"}'
         values: "3600+60x200"
     alert_rule_test:
-      - eval_time: 2h10m
+      - eval_time: 2h11m
         alertname: MarotteRetentionStalled
         exp_alerts: []
       - eval_time: 2h12m
@@ -794,7 +797,7 @@ tests:
       - series: 'marotte_retention_index_signal_missing{job="marotte",instance="b:9847"}'
         values: "0x5 1x20 0x20"
     alert_rule_test:
-      - eval_time: 30m
+      - eval_time: 35m
         alertname: MarotteStepIndexSignalMissing
         exp_alerts: []
       - eval_time: 36m
