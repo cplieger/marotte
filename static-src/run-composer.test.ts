@@ -59,9 +59,8 @@ function deferNextReply(): (o: Outcome) => void {
   });
   return answer;
 }
-const { recordStepSteerQueued, retireStepSteers, stepSteers } = await import(
-  "./run-step-steers.js"
-);
+const { recordStepSteerQueued, retireStepSteers, stepSteers } =
+  await import("./run-step-steers.js");
 
 function step(state: ExecState, verb?: RunStepMessageVerb, label = "review"): ExecNode {
   const node: ExecNode = { path: "root/review", label, kind: "step", state, children: [] };

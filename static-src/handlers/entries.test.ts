@@ -373,7 +373,12 @@ describe("what an appended entry means beside its position", () => {
 // A steer a UserPromptSubmit hook blocked never reached the agent, so the reader's own words go back to the composer,
 // as a blocked prompt's do. Only the live append does it, so a reload never hands them back twice.
 describe("a hook-blocked steer", () => {
-  const blocked = { text: "drop the tables", origin: "user", state: "dropped", reason: "hook_blocked" };
+  const blocked = {
+    text: "drop the tables",
+    origin: "user",
+    state: "dropped",
+    reason: "hook_blocked",
+  };
 
   it("gives the reader's words back to the composer", () => {
     send("entry_appended", { entry: entry("steer", blocked) });
