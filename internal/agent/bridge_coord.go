@@ -133,6 +133,8 @@ type bridgeCoordinator struct {
 	chatHasLiveRun func(marotte.ChatID) bool `wiring:"optional"`
 	// sessionHasLiveRun reports whether a live run of the chat keeps the session (sessionHoldsLiveRun). Nil means none.
 	sessionHasLiveRun func(chatID marotte.ChatID, acpSessionID string) bool `wiring:"optional"`
+	// returnTo names the earlier session rec's chat goes back to for its live runs (returnSession). Nil means none.
+	returnTo func(chatID marotte.ChatID, rec *marotte.Chat) string `wiring:"optional"`
 	// chatHasTab reports an open tab on the chat; it answers true when no tab set is wired, so nothing is released.
 	chatHasTab func(marotte.ChatID) bool
 	// chatHasAsk reports a pending ask of the chat's own session; a launched run's asks are not the chat's.
@@ -200,6 +202,9 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		signin: h.signin,
 		sessionHasLiveRun: func(chatID marotte.ChatID, acpSessionID string) bool {
 			return sessionHoldsLiveRun(h.runs.leaseStore().List(), chatID, acpSessionID)
+		},
+		returnTo: func(chatID marotte.ChatID, rec *marotte.Chat) string {
+			return returnSession(h.runs.leaseStore().List(), chatID, rec.ACPSessionID, rec.PriorACPSessionIDs)
 		},
 		chatHasTab: func(chatID marotte.ChatID) bool {
 			if h.tabs == nil {
@@ -633,10 +638,32 @@ func (bc *bridgeCoordinator) openGeneration(
 	held := bc.holdUnservedModel(ctx, chatID, ask.withheld, ask.withheldReason)
 	steering := bc.renderChatSteering(ctx)
 
+	back := ""
+	if bc.returnTo != nil {
+		back = bc.returnTo(chatID, rec)
+	}
+	if back != "" {
+		so := bc.sessionOpts(ctx, rec, &ask, steering)
+		so.SessionID = back
+		loaded, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp, false)
+		switch {
+		case loaded:
+			sb.recordOpenedPresets(so.Presets)
+			bc.settleResumed(ctx, lc, chatID, sb)
+			return
+		case err != nil:
+			bc.restoreUnservedModel(ctx, chatID, held)
+			bc.failGeneration(ctx, chatID, sb, err)
+			return
+		}
+		slog.Warn("the session a chat's running workflows were launched from did not load; the chat stays on its own",
+			"chat_id", chatID, "launch_session", back, "acp_session", rec.ACPSessionID)
+	}
+
 	if rec.ACPSessionID != "" {
 		so := bc.sessionOpts(ctx, rec, &ask, steering)
 		so.SessionID = rec.ACPSessionID
-		loaded, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp)
+		loaded, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp, true)
 		switch {
 		case loaded:
 			sb.recordOpenedPresets(so.Presets)
@@ -996,10 +1023,11 @@ func (bc *bridgeCoordinator) reportSupervisedNotApplied(ctx context.Context, cha
 
 // tryLoadSession loads so.SessionID for chatID and reports loaded true only with a nil error, once the replay has
 // merged. An error keeps the chat's session for the next open (failedLoad decides which failures do); loaded false
-// with a nil error means failedLoad retired the session, so the generation opens session/new.
+// with a nil error means the generation goes on to the next door: session/new after failedLoad retired the current
+// session, or the chat's own session after a return to an earlier one (current false) did not load.
 func (bc *bridgeCoordinator) tryLoadSession(
 	ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat, so *marotte.SessionOpts,
-	held unservedSelection, stamp uint64,
+	held unservedSelection, stamp uint64, current bool,
 ) (loaded bool, err error) {
 	// Open the projection first: KAS replays inside the door. The forward attaches before the door writes; a failed
 	// load closed its session, and the generation still owns its entry (bridgeManager.removeIfBridge).
@@ -1011,7 +1039,7 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	session, gen, err := bc.loadOnEngine(ctx, chatID, sb, so, replayed, stamp)
 	err = closeCut(ctx, err)
 	if err != nil {
-		return false, bc.failedLoad(ctx, chatID, acpSessionID, err)
+		return false, bc.failedLoad(ctx, chatID, acpSessionID, err, current)
 	}
 	bc.markReplayLoaded(chatID, gen, session, replayed)
 	switch verdict := replayed.wait(bc.lifecycle.shutdownCtx); {
@@ -1026,16 +1054,24 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	title := session.SessionTitle()
 	bc.catalog.setModes(session.Modes())
 	bc.catalog.SetModels(session.Catalog())
-	var renameTo string
+	var renameTo, left string
 	var dropped unservedSelection
 	if _, mErr := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
 		if !ex {
 			return false
 		}
+		if !current {
+			left = c.ReturnToSession(acpSessionID)
+		}
 		renameTo, dropped = applyLoadedSessionFacts(c, session, title)
 		return true
 	}); mErr != nil {
 		slog.Error("refresh session metadata", "chat_id", chatID, "error", mErr)
+	}
+	if !current {
+		slog.Info("a chat went back to the session its running workflows were launched from",
+			"chat_id", chatID, "acp_session", acpSessionID, "left_session", left)
+		bc.recordContextReset(ctx, chatID, left, marotte.ContextResetLaunchingSession)
 	}
 	if held.model == "" {
 		// The drop is found after the load, so picks made during it are counted against the record read before it.
@@ -1054,10 +1090,12 @@ func (bc *bridgeCoordinator) tryLoadSession(
 }
 
 // failedLoad settles tryLoadSession's failed load and returns its error: non-nil keeps the chat's session, nil means
-// the session was retired for session/new. A chat leaves a session only on evidence about the session, and never
-// while a non-terminal run it launched names it unless KAS holds no record of it: KAS lets only the launching
-// session drive a run.
-func (bc *bridgeCoordinator) failedLoad(ctx context.Context, chatID marotte.ChatID, acpSessionID string, err error) error {
+// the session was retired for session/new, or, for an earlier session (current false), that the chat stays on its
+// own. A chat leaves a session only on evidence about the session, and never while a non-terminal run it launched
+// names it unless KAS holds no record of it: KAS lets only the launching session drive a run.
+func (bc *bridgeCoordinator) failedLoad(
+	ctx context.Context, chatID marotte.ChatID, acpSessionID string, err error, current bool,
+) error {
 	// A failed load must not keep a partial replay.
 	if bc.replayProjection != nil {
 		bc.replayProjection.DiscardReplayProjection(chatID)
@@ -1065,6 +1103,8 @@ func (bc *bridgeCoordinator) failedLoad(ctx context.Context, chatID marotte.Chat
 	switch {
 	case loadSaysNothing(err) || bc.draining():
 		return err
+	case !current:
+		return nil
 	case marotte.SessionRecordGone(err, acpSessionID):
 		slog.Warn("kiro-cli holds no record of the chat's session, starting new",
 			"chat_id", chatID, "acp_session", acpSessionID)

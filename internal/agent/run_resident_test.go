@@ -484,8 +484,9 @@ func TestEnsureResident_AChatParentedRunIsMadeResidentThroughItsChat(t *testing.
 func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
-		lease runlease.Lease
-		chain []string
+		lease     runlease.Lease
+		otherRuns []runlease.Lease
+		chain     []string
 		// want is the refusal; nil is errLaunchSessionUnavailable.
 		want error
 	}{
@@ -496,9 +497,10 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 			lease: runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession},
 			want:  runlease.ErrNoHostSecurity,
 		},
-		"the run came from a segment the chat has retired": {
-			lease: runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_launched_from"},
-			chain: []string{"sess_launched_from", "sess_now"},
+		"the run came from a segment the chat has retired, and the current one launched a run too": {
+			lease:     runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_launched_from"},
+			otherRuns: []runlease.Lease{{WorkflowID: "wf_2", ChatID: "c1", ParentSessionID: "sess_now"}},
+			chain:     []string{"sess_launched_from", "sess_now"},
 		},
 	}
 	for name, tc := range cases {
@@ -517,6 +519,9 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 				}
 			}
 			leaseRun(t, h, tc.lease)
+			for _, l := range tc.otherRuns {
+				leaseRun(t, h, l)
+			}
 
 			want := tc.want
 			if want == nil {
@@ -545,11 +550,13 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 	}
 }
 
-// Retry is never sent under another session.
+// Retry is never sent under another session. The chat's current session launched a run of its own, so the chat does
+// not go back to the retried run's.
 func TestRetry_RefusesARunWhoseLaunchingSegmentTheChatRetired(t *testing.T) {
 	t.Parallel()
 	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_2", ChatID: "c1", ParentSessionID: "sess_now"})
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList: kasRuns(t, map[string]any{
 			"workflowId": "wf_1", "status": "aborted", "parentSessionId": "sess_launched_from",

@@ -78,3 +78,70 @@ func TestChatHoldsLiveRun(t *testing.T) {
 		})
 	}
 }
+
+func TestReturnSession(t *testing.T) {
+	t.Parallel()
+	lease := func(wf, chat, parent string) runlease.Lease {
+		return runlease.Lease{WorkflowID: wf, ChatID: chat, ParentSessionID: parent}
+	}
+	tests := map[string]struct {
+		leases  []runlease.Lease
+		current string
+		prior   []string
+		want    string
+		why     string
+	}{
+		"no leases": {
+			current: "s_now", prior: []string{"s_old"},
+			why: "no run waits on an earlier session, so the chat stays where it is",
+		},
+		"one prior session launched a live run": {
+			leases: []runlease.Lease{lease("wf_1", "c1", "s_old")}, current: "s_now", prior: []string{"s_old"},
+			want: "s_old",
+			why:  "only the launching session can drive the run, and the current one launched nothing",
+		},
+		"the current session launched a live run too": {
+			leases:  []runlease.Lease{lease("wf_1", "c1", "s_old"), lease("wf_2", "c1", "s_now")},
+			current: "s_now", prior: []string{"s_old"},
+			why: "leaving the current session would orphan its own run",
+		},
+		"a lease with no recorded parent blocks the return": {
+			leases:  []runlease.Lease{lease("wf_1", "c1", "s_old"), lease("wf_2", "c1", "")},
+			current: "s_now", prior: []string{"s_old"},
+			why: "that run may be the current session's",
+		},
+		"two prior sessions launched live runs": {
+			leases:  []runlease.Lease{lease("wf_1", "c1", "s_a"), lease("wf_2", "c1", "s_b")},
+			current: "s_now", prior: []string{"s_a", "s_b"},
+			why: "the chat can go back to only one of them, and neither is the better pick",
+		},
+		"several runs of one prior session": {
+			leases:  []runlease.Lease{lease("wf_1", "c1", "s_old"), lease("wf_2", "c1", "s_old")},
+			current: "s_now", prior: []string{"s_first", "s_old"},
+			want: "s_old",
+			why:  "one session launching many runs is still one session to go back to",
+		},
+		"a detached chat returns past a lease with no recorded parent": {
+			leases:  []runlease.Lease{lease("wf_1", "c1", "s_old"), lease("wf_2", "c1", "")},
+			current: "", prior: []string{"s_old"},
+			want: "s_old",
+			why:  "with no current session there is none to protect, and a new one would orphan the named run",
+		},
+		"another chat's run of the same id": {
+			leases: []runlease.Lease{lease("wf_1", "c2", "s_old")}, current: "s_now", prior: []string{"s_old"},
+			why: "one chat's run never moves another chat",
+		},
+		"a run of a session outside the chain": {
+			leases: []runlease.Lease{lease("wf_1", "c1", "s_elsewhere")}, current: "s_now", prior: []string{"s_old"},
+			why: "only a session the chat ran can be gone back to",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := returnSession(tc.leases, "c1", tc.current, tc.prior); got != tc.want {
+				t.Errorf("returnSession(current %q, prior %v) = %q, want %q (%s)", tc.current, tc.prior, got, tc.want, tc.why)
+			}
+		})
+	}
+}

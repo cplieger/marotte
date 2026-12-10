@@ -2,7 +2,10 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,7 +60,7 @@ func TestEnsureResident_ARunFromTheChatsEarlierSessionReturnsTheChatToIt(t *test
 		t.Errorf("chat runs %q with prior chain %v, want %q with [%s]",
 			rec.ACPSessionID, rec.PriorACPSessionIDs, launchedSession, currentSession)
 	}
-	if got := contextResets(t, cs, "c1"); !slices.Equal(got, []marotte.ContextResetCause{"launching_session"}) {
+	if got := contextResets(t, cs, "c1"); !slices.Equal(got, []marotte.ContextResetCause{marotte.ContextResetLaunchingSession}) {
 		t.Errorf("context resets = %v, want exactly [launching_session]", got)
 	}
 	if !holdsTurnsOf(logOf(t, cs, "c1"), currentSession) {
@@ -92,5 +95,62 @@ func TestRehydrate_AReturnToTheLaunchingSessionResumesItsPausedRuns(t *testing.T
 			t.Fatalf("the paused run was never resumed; calls were %v", br.callLog())
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// A refusal of the launching session's load leaves the chat on its own session in the same door; a failure that says
+// nothing about the session fails the door, so the next one tries the return again.
+func TestSessionLoad_ALaunchingSessionThatDoesNotLoad(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		loadErr   error
+		wantOpen  bool
+		wantDoors int32
+	}{
+		"KAS refuses it, so the chat opens on its own session": {
+			loadErr:  fmt.Errorf("session/load: %w", &marotte.RPCError{Code: -32603, Message: "Internal error"}),
+			wantOpen: true, wantDoors: 2,
+		},
+		"the engine is not available, so the door fails": {
+			loadErr:   &marotte.TransportError{Err: errors.New("kiro-cli is not available yet"), Retryable: true},
+			wantDoors: 1,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, cs, br := returnHub(t)
+			var doors atomic.Int32
+			br.loadErr = tc.loadErr
+			br.onStart = func() {
+				if doors.Add(1) == 2 {
+					br.mu.Lock()
+					br.loadErr = nil
+					br.mu.Unlock()
+				}
+			}
+
+			sb, err := h.coord.openReleased(t.Context(), "c1", "")
+
+			switch {
+			case tc.wantOpen && err != nil:
+				t.Fatalf("openBridge = %v, want the chat opened on its own session", err)
+			case tc.wantOpen && sb.SessionID() != currentSession:
+				t.Errorf("the chat opened on %q, want its own session %q", sb.SessionID(), currentSession)
+			case !tc.wantOpen && !errors.Is(err, tc.loadErr):
+				t.Errorf("openBridge = %v, want the load's error %v", err, tc.loadErr)
+			}
+			if got := doors.Load(); got != tc.wantDoors {
+				t.Errorf("%d doors ran, want %d", got, tc.wantDoors)
+			}
+			rec := chatRecord(t, cs, "c1")
+			if rec.ACPSessionID != currentSession || !slices.Equal(rec.PriorACPSessionIDs, []string{launchedSession}) {
+				t.Errorf("chat runs %q with prior chain %v, want %q with [%s]",
+					rec.ACPSessionID, rec.PriorACPSessionIDs, currentSession, launchedSession)
+			}
+			if got := contextResets(t, cs, "c1"); len(got) != 0 {
+				t.Errorf("context resets = %v, want none", got)
+			}
+		})
 	}
 }
