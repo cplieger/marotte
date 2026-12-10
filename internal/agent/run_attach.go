@@ -158,7 +158,7 @@ func (rs *Runs) closedSinceCheck(ctx context.Context, chatID marotte.ChatID) err
 }
 
 // attachNewRefusal is workflow/new's typed refusal of the chat's session as the launch's refusal, nil for any other
-// failure. KAS refuses Autonomous mode untyped, so that refusal keeps KAS's own sentence.
+// failure. KAS refuses Autonomous mode untyped, so that refusal answers launch_refused (writeLaunchErr).
 func attachNewRefusal(err error) error {
 	m, ok := rpcerr.MappedOf(err)
 	switch {
