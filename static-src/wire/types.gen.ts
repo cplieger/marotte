@@ -5965,11 +5965,14 @@ export interface TangentMergedPayload {
   op_id?: string;
 }
 
-/** TerminalCreatedPayload is the payload for type="terminal_created". */
+/**
+ * TerminalCreatedPayload is the payload for type="terminal_created". It names the command by its program's base
+ * name and argument count, never the line, which can carry a credential.
+ */
 export interface TerminalCreatedPayload {
   terminal_id: string;
-  command: string;
-  args: string[];
+  program: string;
+  arg_count: number;
 }
 
 /**

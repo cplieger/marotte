@@ -30,7 +30,7 @@ func TestRespondCreate_LogsARefusedLineByProgram(t *testing.T) {
 	if err == nil {
 		t.Fatal("the create was not refused")
 	}
-	if out := logs.String(); strings.Contains(out, "M4RK3R") || !strings.Contains(out, `"program":"tee","args":2`) {
+	if out := logs.String(); strings.Contains(out, "M4RK3R") || !strings.Contains(out, `"program":"tee","args":1`) {
 		t.Errorf("log = %s, want the program and argument count without the line", out)
 	}
 }

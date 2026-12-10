@@ -5,7 +5,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -550,23 +552,45 @@ func permissionFilesRefusal(kiroHome string) string {
 		"or by answering a request with Always allow. To read one, run a single plain command with no quotes, `~` or `$`, such as `cat " + user + "`."
 }
 
-// refusedProgram names a refused line's program for the log: the line can carry what the guard refused it for, so
-// only the base name of its first word that is not a variable assignment (`TOKEN=x tee …`) is kept.
-func refusedProgram(words []string) string {
-	for _, w := range words {
+// commandShape names a terminal command for logs and events by the base name of its first word that is not a
+// variable assignment (`TOKEN=x tee …`) and the count of words and args after it: the line can carry a credential
+// (`curl https://u:token@host`), so no other part of it leaves.
+func commandShape(line string, args *[]string) (program string, argc int) {
+	words := strings.Fields(line)
+	for i, w := range words {
 		if !strings.Contains(w, "=") {
-			return logsafe.Field(filepath.Base(w))
+			return logsafe.Field(filepath.Base(w)), len(words) - i - 1 + len(derefArgs(args))
 		}
 	}
-	return ""
+	return "", len(derefArgs(args))
 }
 
-// failCreate answers and logs a terminal/create that could not start; without it a failed exec leaves no server-side trace.
+// causeText is err without the path or program name os/exec quotes in it, which with args is the agent's whole
+// command.
+func causeText(err error) string {
+	if ee, ok := errors.AsType[*exec.Error](err); ok {
+		return "exec: " + ee.Err.Error()
+	}
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return pe.Op + ": " + pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// failCreate answers a terminal/create that could not start with reason followed by cause, and logs it; without it
+// a failed exec leaves no server-side trace.
 func (at *agentTerminals) failCreate(
-	ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse, line, reason string,
+	ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse,
+	line string, args *[]string, reason string, cause error,
 ) {
-	slog.Warn("agent terminal create failed", "chat_id", chatID, "cmd", line, "reason", reason)
-	at.fail(ctx, chatID, origin, msg, reason)
+	answer, logged := reason, reason
+	if cause != nil {
+		answer += cause.Error()
+		logged += causeText(cause)
+	}
+	program, argc := commandShape(line, args)
+	slog.Warn("agent terminal create failed", "chat_id", chatID, "program", program, "args", argc, "reason", logged)
+	at.fail(ctx, chatID, origin, msg, answer)
 }
 
 // failParse answers and logs a request whose params did not decode: KAS awaits these with no timeout.
@@ -602,19 +626,19 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 		OutputByteLimit int          `json:"outputByteLimit"`
 	}
 	if parseRequest(msg, &params) != nil {
-		at.failCreate(ctx, chatID, origin, msg, params.Command, "invalid params")
+		at.failCreate(ctx, chatID, origin, msg, params.Command, params.Args, "invalid params", nil)
 		return
 	}
 	if params.Command == "" {
-		at.failCreate(ctx, chatID, origin, msg, params.Command, "command is required")
+		at.failCreate(ctx, chatID, origin, msg, params.Command, params.Args, "command is required", nil)
 		return
 	}
 	dir := at.lifecycle.workDir
 	if params.Cwd != "" {
 		abs, err := at.lifecycle.resolveCwd(ctx, params.Cwd)
 		if err != nil {
-			at.failCreate(ctx, chatID, origin, msg, params.Command,
-				"cwd is outside the workspace and every additional directory: "+err.Error())
+			at.failCreate(ctx, chatID, origin, msg, params.Command, params.Args,
+				"cwd is outside the workspace and every additional directory: ", err)
 			return
 		}
 		dir = abs
@@ -624,9 +648,9 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 		KiroHome: home, Cwd: dir, Line: params.Command, Args: params.Args,
 	})
 	if refused {
-		words := strings.Fields(params.Command)
+		program, argc := commandShape(params.Command, params.Args)
 		slog.Warn("agent terminal create refused: the command names a permission file", "chat_id", chatID,
-			"program", refusedProgram(words), "args", len(words)-1+len(derefArgs(params.Args)))
+			"program", program, "args", argc)
 		at.fail(ctx, chatID, origin, msg, permissionFilesRefusal(home))
 		return
 	}
@@ -657,7 +681,7 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	if err != nil {
 		stop()
 		cmdCancel()
-		at.failCreate(ctx, chatID, origin, msg, params.Command, "pipe: "+err.Error())
+		at.failCreate(ctx, chatID, origin, msg, params.Command, params.Args, "pipe: ", err)
 		return
 	}
 	cmd.Stdout = pw
@@ -677,7 +701,7 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 		_ = pr.Close()
 		stop()
 		cmdCancel()
-		at.failCreate(ctx, chatID, origin, msg, params.Command, err.Error())
+		at.failCreate(ctx, chatID, origin, msg, params.Command, params.Args, "", err)
 		return
 	}
 	// The child holds its own write end; closing ours lets the reader see EOF.
@@ -697,12 +721,10 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	at.byChatID[chatID] = append(at.byChatID[chatID], termID)
 	at.mu.Unlock()
 
-	slog.Info("agent terminal created", "chat_id", chatID, "term_id", termID, "cmd", params.Command)
+	program, argc := commandShape(params.Command, params.Args)
+	slog.Info("agent terminal created", "chat_id", chatID, "term_id", termID, "program", program, "args", argc)
 	at.broadcast(ctx, marotte.NewEvent(marotte.EventTerminalCreated, chatID, marotte.TerminalCreatedPayload{
-		TerminalID: termID,
-		Command:    params.Command,
-		// A plain slice on the wire: the client only labels the tab with it.
-		Args: derefArgs(params.Args),
+		TerminalID: termID, Program: program, ArgCount: argc,
 	}))
 	at.answer(ctx, chatID, origin, msg, map[string]string{"terminalId": termID})
 

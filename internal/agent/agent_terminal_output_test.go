@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1016,5 +1018,101 @@ func TestKillForTurn_NothingOpenIsANoOp(t *testing.T) {
 
 	if !processAlive(idle.cmd.Process.Pid) {
 		t.Error("KillForTurn(no turn named) killed a terminal")
+	}
+}
+
+const termCanaryLine = "true https://u:CANARY@h/x"
+
+// createdPayloads returns the raw payload of every terminal_created event in the replay ring.
+func createdPayloads(t *testing.T, h *Runtime) []json.RawMessage {
+	t.Helper()
+	var out []json.RawMessage
+	for _, e := range h.bus.fanout.Snapshot() {
+		var env struct {
+			Type    string          `json:"type"`
+			Payload json.RawMessage `json:"payload"`
+		}
+		if err := json.Unmarshal(e.Event.Data, &env); err != nil {
+			t.Fatalf("unmarshal ring event: %v", err)
+		}
+		if env.Type == string(marotte.EventTerminalCreated) {
+			out = append(out, env.Payload)
+		}
+	}
+	return out
+}
+
+func TestTermCreate_NamesTheProgramNeverTheLine(t *testing.T) {
+	logs := captureLogs(t) // not parallel: swaps the slog default
+	h := hubWithBridge(t, t.TempDir(), newRecordingTermBridge())
+
+	waitForTermExit(t, h, termCreateMsgArgs(t, 1, termCanaryLine, nil))
+
+	if strings.Contains(logs.String(), "CANARY") {
+		t.Errorf("the created log holds the line's credential:\n%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), `"program":"true","args":1`) {
+		t.Errorf("the created log names no program and argument count:\n%s", logs.String())
+	}
+	created := createdPayloads(t, h)
+	if len(created) != 1 {
+		t.Fatalf("terminal_created events = %d, want 1", len(created))
+	}
+	var got map[string]any
+	if err := json.Unmarshal(created[0], &got); err != nil {
+		t.Fatal(err)
+	}
+	delete(got, "terminal_id")
+	if want := map[string]any{"program": "true", "arg_count": float64(1)}; !maps.Equal(got, want) {
+		t.Errorf("terminal_created = %v, want %v", got, want)
+	}
+}
+
+// notExecutable returns a path, under a folder named like a URL credential, to a file that cannot be run.
+func notExecutable(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "u:CANARY@h")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "tool")
+	if err := os.WriteFile(p, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestTermCreate_AFailedCreateLogsNoLine(t *testing.T) {
+	cases := map[string]*marotte.RPCResponse{
+		"cwd outside the workspace": {Method: methodTermCreate, Params: mustJSON(t,
+			map[string]any{"command": termCanaryLine, "cwd": "/etc"})},
+		// exec names the whole command in its error when args are given.
+		"program not found": termCreateMsgArgs(t, 1, "nope-xyz https://u:CANARY@h/x", &[]string{}),
+		// os.StartProcess names the path it could not run.
+		"program not executable": termCreateMsgArgs(t, 1, notExecutable(t), &[]string{"x"}),
+	}
+	for name, msg := range cases {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			br := newRecordingTermBridge()
+			h := hubWithBridge(t, t.TempDir(), br)
+			id := int64(1)
+			msg.ID = &id
+
+			h.translateACPEvent("c1", h.originOf("c1"), msg)
+
+			if !strings.Contains(logs.String(), "agent terminal create failed") {
+				t.Fatalf("no create-failed line:\n%s", logs.String())
+			}
+			if strings.Contains(logs.String(), "CANARY") {
+				t.Errorf("the create-failed log holds the line's credential:\n%s", logs.String())
+			}
+			if !strings.Contains(logs.String(), `"args":1`) {
+				t.Errorf("the create-failed log names no argument count:\n%s", logs.String())
+			}
+			if resp, ok := br.lastResponse(); !ok || resp.err == nil {
+				t.Errorf("the agent got no error response (resp=%+v ok=%v)", resp, ok)
+			}
+		})
 	}
 }
