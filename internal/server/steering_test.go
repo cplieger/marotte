@@ -20,7 +20,7 @@ func (f fakeSteering) CustomPath() string { return f.path }
 func steeringServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "custom.md")
-	return &Server{steering: fakeSteering{path: path}}, path
+	return &Server{steering: fakeSteering{path: path}, agent: &fakeEngine{}}, path
 }
 
 func getSteering(t *testing.T, s *Server) *httptest.ResponseRecorder {

@@ -132,6 +132,79 @@ async function wake(owner: WorkerHost, first: Tab, ...others: Tab[]): Promise<vo
   send(first, { type: "visibility", ev: "visible" });
 }
 
+/** Wait out the host's handling of a message sent on a port that the message itself closes. */
+async function settled(): Promise<void> {
+  await new Promise((r) => setTimeout(r, 20));
+}
+
+describe("a profile whose pages left for another process", () => {
+  /** Open the host's stream on process A, then move it to process B. */
+  async function movedToB(): Promise<void> {
+    await until(() => scripted.connections.length === 1, "the first connection");
+    scripted.connections[0]?.hello();
+    await until(() => host?.stream().state().kind === "open", "the host's stream to open");
+    host?.stream().reconnect();
+    await until(() => scripted.connections.length === 2, "the second connection");
+    scripted.connections[1]?.hello({ epoch: EPOCH_B });
+    await until(() => host?.stream().state().kind === "open", "the stream to open on B");
+  }
+
+  it("the last tab leaving stops the stream, so the new process reads the profile gone; the next tab starts it", async () => {
+    host = createSSEHost();
+    const a = attach("a");
+    await movedToB();
+
+    send(a, { type: "detach", cause: "unload" });
+    await until(() => host?.stream().state().kind === "stopped", "the stream to stop");
+    expect(scripted.connections[1]?.aborted()).toBe(true);
+
+    attach("b");
+    await until(() => scripted.connections.length === 3, "the reloaded page's connection");
+    expect(host.stream().state().kind).not.toBe("stopped");
+  });
+
+  it("a hello naming another process with no tab left stops the stream", async () => {
+    host = createSSEHost();
+    const a = attach("a");
+    await until(() => scripted.connections.length === 1, "the first connection");
+    scripted.connections[0]?.hello();
+    await until(() => host?.stream().state().kind === "open", "the host's stream to open");
+    send(a, { type: "detach", cause: "unload" });
+    await settled();
+
+    host.stream().reconnect();
+    await until(() => scripted.connections.length === 2, "the second connection");
+    scripted.connections[1]?.hello({ epoch: EPOCH_B });
+    await until(() => host?.stream().state().kind === "stopped", "the stream to stop");
+    expect(scripted.connections[1]?.aborted()).toBe(true);
+  });
+
+  it("a tab still attached keeps the stream", async () => {
+    host = createSSEHost();
+    const a = attach("a");
+    const b = attach("b");
+    await movedToB();
+
+    send(a, { type: "detach", cause: "unload" });
+    await roundTrip(b);
+    expect(host.stream().state().kind).toBe("open");
+    expect(scripted.connections.at(-1)?.aborted()).toBe(false);
+  });
+
+  it("with no process change, the last tab leaving keeps the stream for the page coming back", async () => {
+    host = createSSEHost();
+    const a = attach("a");
+    await until(() => scripted.connections.length === 1, "the first connection");
+    scripted.connections[0]?.hello();
+    await until(() => host?.stream().state().kind === "open", "the host's stream to open");
+
+    send(a, { type: "detach", cause: "unload" });
+    await settled();
+    expect(host.stream().state().kind).toBe("open");
+    expect(scripted.connections[0]?.aborted()).toBe(false);
+  });
+});
+
 describe("reconnectForAttach", () => {
   it("a tab attaching to an OPEN stream reconnects it in place, cursor kept", async () => {
     host = createSSEHost();

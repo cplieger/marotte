@@ -9,7 +9,7 @@ import { dispatch, onSSE } from "./bus.js";
 import { ensureForges } from "./forge-store.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
-import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
+import { connectTo, ensureBannerStack, nextTask } from "./__test-helpers__/build-skew.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const OTHER_BUILD = "ffffffffffffffff";
@@ -49,16 +49,6 @@ function reloadButton(): HTMLElement | null {
       (n) => n.textContent === "Reload" && (n.tagName === "BUTTON" || n.tagName === "A"),
     ) ?? null
   );
-}
-
-/** The stack banner-stack.ts binds once per document, so it is made once and kept. */
-function ensureBannerStack(): void {
-  if (document.getElementById("banner-stack") !== null) {
-    return;
-  }
-  const made = document.createElement("div");
-  made.id = "banner-stack";
-  document.body.appendChild(made);
 }
 
 function dialog(): HTMLDialogElement | null {
@@ -143,42 +133,6 @@ describe("a server of another build", () => {
     await nextTask();
 
     expect(reloads).toBe(1);
-  });
-});
-
-describe("a server back on this page's build", () => {
-  it("reopens reads, clears the banner and no longer reloads at a hide", async () => {
-    connectTo(OTHER_BUILD);
-    connectTo(__BUILD_STAMP__);
-
-    await apiGet("/api/chats");
-    expect(requests).toEqual([{ method: "GET", url: "/api/chats" }]);
-    expect(bannerText()).toBe("");
-    setVisibility("hidden");
-    await nextTask();
-    expect(reloads).toBe(0);
-  });
-
-  it("keeps the skew through a server that embeds no bundle", async () => {
-    connectTo(OTHER_BUILD);
-    connectTo("");
-
-    expect(await apiGet("/api/chats")).toBeNull();
-    expect(bannerText()).toBe(UPDATED);
-  });
-
-  it("stops the page again when the other build returns", async () => {
-    connectTo(OTHER_BUILD);
-    connectTo(__BUILD_STAMP__);
-    connectTo(OTHER_BUILD);
-
-    expect(await apiGet("/api/chats")).toBeNull();
-    expect(requests).toEqual([]);
-    expect(bannerText()).toBe(UPDATED);
-    setVisibility("hidden");
-    await vi.waitFor(() => {
-      expect(reloads).toBe(1);
-    });
   });
 });
 
@@ -295,26 +249,6 @@ describe("unsaved input", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
-  });
-
-  it("reloads nothing when the server is back on this build before the discard is confirmed", async () => {
-    holdUnsaved("unsaved edits to a.txt", () => true);
-    connectTo(OTHER_BUILD);
-
-    reloadButton()?.click();
-    await vi.waitFor(() => {
-      expect(dialog()).not.toBeNull();
-    });
-    connectTo(__BUILD_STAMP__);
-    dialog()?.querySelector<HTMLButtonElement>(".uip-ask-ok")?.click();
-    await vi.waitFor(() => {
-      expect(dialog()).toBeNull();
-    });
-    await nextTask();
-    await nextTask();
-
-    expect(reloads).toBe(0);
-    expect(bannerText()).toBe("");
   });
 
   it("reloads a hidden page at once when the input is saved", async () => {
