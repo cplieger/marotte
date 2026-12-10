@@ -246,6 +246,16 @@ describe("the list", () => {
     expect(panel.querySelector(".memories-count")?.textContent).toBe("5 of 1,000");
   });
 
+  // The model's memory tool can grow the store past the cap a person's adds stop at.
+  it("shows a count past the cap against the cap", async () => {
+    listReply = ok({
+      memories: Array.from({ length: 1150 }, (_, i) => record(`m${i}`, null, `Memory ${i}`)),
+      cap: 1000,
+    });
+    await mount();
+    expect(panel.querySelector(".memories-count")?.textContent).toBe("1,150 of 1,000");
+  });
+
   it("reports counts for the page note and filters without refetching", async () => {
     const seen: { total: number; shown: number }[] = [];
     setMemoryCountsListener((c) => seen.push(c));

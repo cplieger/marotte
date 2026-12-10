@@ -65,7 +65,7 @@ const keyOAuthScopes = "oauthScopes"
 // The nested object needs its own classification pass: encoding/json drops a
 // key with no matching field, so without one a misspelt `clientIdd` would be
 // accepted and discarded silently.
-var pasteOAuthKeys = []string{"clientId", "clientMetadataUrl", "clientSecret", "mode", keyOAuthScopes, "redirectUri", "scopes"}
+var pasteOAuthKeys = []string{"clientId", "clientMetadataUrl", "clientSecret", "issuer", "mode", keyOAuthScopes, "redirectUri", "scopes"}
 
 // The wrapper and the organization provider are consumed; a single-server object is detected by both
 // being absent.
@@ -167,6 +167,7 @@ type pasteOAuth struct {
 	ClientMetadataURL string   `json:"clientMetadataUrl"`
 	ClientSecret      string   `json:"clientSecret"`
 	RedirectURI       string   `json:"redirectUri"`
+	Issuer            string   `json:"issuer"`
 	Mode              string   `json:"mode"`
 	OAuthScopes       []string `json:"oauthScopes"`
 	Scopes            []string `json:"scopes"`
@@ -394,12 +395,36 @@ func fillRemote(sv *Server, spec *pasteServer, where string, oauthScope noteScop
 		sv.OAuthClientID = strings.TrimSpace(spec.OAuth.ClientID)
 		sv.OAuthClientMetadataURL = strings.TrimSpace(spec.OAuth.ClientMetadataURL)
 		sv.OAuthRedirectURI = strings.TrimSpace(spec.OAuth.RedirectURI)
+		sv.OAuthIssuer = strings.TrimSpace(spec.OAuth.Issuer)
 		sv.OAuthMode = oauthMode(spec.OAuth.Mode)
+		dropKeysKiroIgnores(sv, oauthScope, req)
 		scopes = nestedScopes(spec, oauthScope, req)
 		noteOrKeepClientSecret(sv, spec.OAuth.ClientSecret, oauthScope, req)
 	}
 	sv.OAuthScopes = trimmedScopes(scopes)
 	return nil
+}
+
+// dropKeysKiroIgnores clears and notes what KAS lists in ignoredFields for the mode while keeping the server, so a
+// block kiro-cli accepts lands instead of failing validateOAuthMode, which refuses those pairs from the form.
+func dropKeysKiroIgnores(sv *Server, oauthScope noteScope, req *importRequest) {
+	var under string
+	switch sv.OAuthMode {
+	case oauthModeEnterprise:
+		under = "organization sign-in"
+		if sv.OAuthIssuer != "" {
+			sv.OAuthIssuer = ""
+			req.note(oauthScope, "issuer", "Not stored: Kiro ignores it under "+under+".")
+		}
+	case oauthModeClientCredentials:
+		under = "client credentials"
+	default:
+		return
+	}
+	if sv.OAuthRedirectURI != "" {
+		sv.OAuthRedirectURI = ""
+		req.note(oauthScope, "redirectUri", "Not stored: Kiro ignores it under "+under+".")
+	}
 }
 
 // noteOrKeepClientSecret keeps a pasted secret for the hand-off, or notes why it cannot go: kiro-cli files a secret

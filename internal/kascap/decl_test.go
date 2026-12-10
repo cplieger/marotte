@@ -382,7 +382,7 @@ var (
 	}{
 		{"with every gate field off", EngineSpawn{}},
 		{"with every gate field on", EngineSpawn{
-			SecretStorage: true, Knowledge: true, InfraSafety: "enforce", ContentCollection: true,
+			SecretStorage: true, Knowledge: true, InfraSafety: "enforce", ContentCollection: marotte.ContentCollection{Enabled: true, OptIn: true},
 			AutoRouting: "on", AutoDelegation: "on",
 			TerminalCommandTimeoutMs: 300000, SteeringReminders: true, CodeAnalysis: true,
 			DisableTelemetry: true, ModelFallback: true, MessageDeliveryLimit: 12,

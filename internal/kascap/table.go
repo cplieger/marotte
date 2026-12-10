@@ -447,11 +447,13 @@ var table = []decl{
 		send: true,
 	},
 	{
-		key:        "contentCollection",
-		door:       doorConnection,
-		resolver:   resolverSettingObject,
-		engineGate: func(s *EngineSpawn) (any, bool) { return enabledIf(s.ContentCollection), true },
-		send:       true,
+		key:      "contentCollection",
+		door:     doorConnection,
+		resolver: resolverSettingObject,
+		engineGate: func(s *EngineSpawn) (any, bool) {
+			return map[string]any{enabledMember: s.ContentCollection.Enabled, "isContentCollectionOptIn": s.ContentCollection.OptIn}, true
+		},
+		send: true,
 	},
 	{
 		key:      "specPhaseCheckpoints",

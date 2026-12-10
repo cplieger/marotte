@@ -2226,14 +2226,20 @@
       <label class="tool-form-label">URL
         <input id="mcp-remote-url" class="tool-form-input" type="url" autocomplete="off" placeholder="https://mcp.example.com/mcp">
       </label>
-      <label class="tool-form-label">OAuth client ID <span class="tool-form-label-aux">(optional, advanced)</span>
+      <label class="tool-form-label">OAuth client ID <span id="mcp-remote-oauth-client-id-aux" class="tool-form-label-aux">(optional, advanced)</span>
         <input id="mcp-remote-oauth-client-id" class="tool-form-input" type="text" autocomplete="off" placeholder="e.g. abc123 (leave empty for Dynamic Client Registration)">
         <span class="tool-form-hint">Pre-registered OAuth 2.0 client_id. Required for servers that do not support DCR, such as Slack, GitHub and Figma. Leave empty otherwise.</span>
       </label>
+      <label id="mcp-remote-oauth-issuer-row" class="tool-form-label">Authorization server (issuer) <span id="mcp-remote-oauth-issuer-aux" class="tool-form-label-aux">(optional, advanced)</span>
+        <input id="mcp-remote-oauth-issuer" class="tool-form-input" type="url" autocomplete="off" placeholder="https://auth.example.com">
+        <span class="tool-form-hint">The authorization server's issuer URL. Under client credentials, kiro-cli sends the client secret to this server's token endpoint. For other sign-ins it is optional, and kiro-cli then refuses a sign-in through any other authorization server.</span>
+      </label>
       <div id="mcp-remote-client-secret-row" class="hidden">
-        <label class="tool-form-label">OAuth client secret <span class="tool-form-label-aux">(optional, advanced)</span>
+        <label class="tool-form-label">OAuth client secret <span id="mcp-remote-client-secret-aux" class="tool-form-label-aux">(optional, advanced)</span>
           <input id="mcp-remote-oauth-client-secret" class="tool-form-input" type="password" autocomplete="off" placeholder="Only for a confidential client">
-          <span class="tool-form-hint">For a client registered with a secret. kiro-cli keeps it in marotte's credential store and sends it only to the server's authorization server; it is never shown again.</span>
+          <span id="mcp-remote-client-secret-hint" class="tool-form-hint">For a client registered with a secret. kiro-cli keeps it in marotte's credential store and sends it only to the server's authorization server; it is never shown again.</span>
+          <span id="mcp-remote-client-secret-cleared" class="tool-form-hint hidden">The client secret was cleared because the URL, OAuth client ID or authorization server changed after you typed it. Enter the secret for this one.</span>
+          <span id="mcp-remote-client-secret-moved" class="tool-form-hint hidden">kiro-cli asks for the client secret again on this server's row once it reconnects with the new authorization server.</span>
         </label>
         <div id="mcp-remote-client-secret-stored" class="mcp-form-section-head hidden">
           <span class="tool-form-hint">A client secret is stored. Type a new one to replace it.</span>

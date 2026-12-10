@@ -121,8 +121,6 @@ export function closeOfBody(body: readonly Entry[]): EntryTurnClose | undefined 
 export interface TurnSource {
   readonly turns: ReadonlyMap<string, TurnState>;
   readonly turn_order: readonly string[];
-  /** The entry the newest compaction summarized through. */
-  readonly compaction_watermark?: string;
 }
 
 export interface Turn {
@@ -150,8 +148,7 @@ export interface Turn {
    *  last turn and when the next turn has no prompt. */
   rewindTo: EntryPrompt | undefined;
   /** This turn's own prompt, which a branch from its footer forks after: KAS keeps the addressed
-   *  turn through its end. Undefined when the turn has no prompt, and on a turn at or before the one
-   *  holding the compaction watermark, because KAS forks only the messages a compaction left. */
+   *  turn through its end. Undefined when the turn has no prompt. */
   branchFrom: EntryPrompt | undefined;
   /** What started an agent-initiated turn: its first lane-`""` `turn_wake`, with every run the chat's
    *  `run_named` entries name filled in (`namedWake`). Undefined for a prompt turn. */
@@ -273,15 +270,14 @@ export function bodyOf(state: TurnState): readonly Entry[] {
   return body;
 }
 
-/** The `Turn` one source turn projects to. `rewindTo` and `summarized` are the CALLER's, because
- *  the two projections resolve them from different things: the whole pass reads the list it is
- *  building, a keyed read walks the source from the turn's own index. */
+/** The `Turn` one source turn projects to. `rewindTo` is the CALLER's, because the two projections
+ *  resolve it from different things: the whole pass reads the list it is building, a keyed read
+ *  walks the source from the turn's own index. */
 function turnOf(
   id: string,
   state: TurnState,
   open: EntryTurnOpen,
   rewindTo: EntryPrompt | undefined,
-  summarized: boolean,
   names: () => ReadonlyMap<string, string>,
 ): Turn {
   const body = bodyOf(state);
@@ -296,7 +292,7 @@ function turnOf(
     ts: state.entries[0]?.ts ?? 0,
     outcome: closeOfBody(body)?.outcome ?? "running",
     rewindTo,
-    branchFrom: summarized ? undefined : open.prompt,
+    branchFrom: open.prompt,
   };
 }
 
@@ -305,8 +301,7 @@ function turnOf(
 export function projectTurns(src: TurnSource): Turn[] {
   const turns: Turn[] = [];
   const names = lazyRunNames(src);
-  const summarizedThrough = watermarkTurnAt(src, 0);
-  for (const [i, id] of src.turn_order.entries()) {
+  for (const id of src.turn_order) {
     const state = src.turns.get(id);
     if (state === undefined) {
       continue;
@@ -315,7 +310,7 @@ export function projectTurns(src: TurnSource): Turn[] {
     if (open === undefined || !turnIsDrawn(state)) {
       continue;
     }
-    turns.push(turnOf(id, state, open, undefined, i <= summarizedThrough, names));
+    turns.push(turnOf(id, state, open, undefined, names));
   }
   for (let i = 0; i < turns.length; i++) {
     const t = turns[i];
@@ -345,31 +340,12 @@ export function projectTurn(
   if (open === undefined || !turnIsDrawn(state)) {
     return undefined;
   }
-  const summarized = watermarkTurnAt(src, at) >= 0;
-  return turnOf(turnID, state, open, nextTrigger(src, at), summarized, lazyRunNames(src));
+  return turnOf(turnID, state, open, nextTrigger(src, at), lazyRunNames(src));
 }
 
 function lazyRunNames(src: TurnSource): () => ReadonlyMap<string, string> {
   let names: ReadonlyMap<string, string> | undefined;
   return () => (names ??= runNamesOf(src));
-}
-
-/** The `turn_order` index, at or after `from`, of the turn holding the compaction watermark, or -1.
- *  A watermark in no resident turn is older than all of them, because the window is a contiguous
- *  tail, so -1 leaves every resident turn branchable. */
-function watermarkTurnAt(src: TurnSource, from: number): number {
-  const watermark = src.compaction_watermark ?? "";
-  if (watermark === "") {
-    return -1;
-  }
-  for (let i = from; i < src.turn_order.length; i++) {
-    const id = src.turn_order[i];
-    const state = id === undefined ? undefined : src.turns.get(id);
-    if (state?.entries.some((e) => e.id === watermark) === true) {
-      return i;
-    }
-  }
-  return -1;
 }
 
 /** The trigger of the first DRAWN turn after `at` in file order — a rewind from turn N's

@@ -493,6 +493,42 @@ func TestMCPStatus_ClientSecretRequiredAndStoredDecode(t *testing.T) {
 	}
 }
 
+// KAS's failed-row projection (kiro-cli 3.9.0 acp-server.js near char 17,700,414) carries no clientSecretRefused: a
+// refused stored secret shows as authorizationServer on a row with no errorCode. Under client credentials a 401 whose
+// secret was not refused carries neither, and stays a plain failure, never a sign-in.
+func TestMCPStatus_RefusedStoredClientSecretAsksForTheSecret(t *testing.T) {
+	const refused = "invalid_client. The MCP server refused the access token the authorization server https://auth.example issued to its OAuth client."
+	const browser = "invalid_client: client authentication failed"
+	const denied = "HTTP 401. The MCP server refused the access token the authorization server https://auth.example issued to its OAuth client."
+	got := recordedFrame(t, map[string]any{"sessionId": "s1", "servers": []map[string]any{
+		{
+			"name": "machine", "status": "failed", "authType": "oauth", "failedAuthorization": false, "errorMessage": refused,
+			"authorizationServer": "https://auth.example", "oauthClientSecret": "stored",
+		},
+		{
+			"name": "browser", "status": "failed", "authType": "oauth", "failedAuthorization": true, "errorMessage": browser,
+			"authorizationUrl": "https://auth.example/authorize?state=x", "authorizationServer": "https://auth.example",
+			"oauthClientSecret": "stored",
+		},
+		{"name": "denied", "status": "failed", "authType": "oauth", "failedAuthorization": false, "errorMessage": denied, "oauthClientSecret": "stored"},
+	}}).Servers
+
+	want := []MCPServerReport{
+		{
+			Name: "machine", State: MCPReportFailed, Error: refused, ClientSecretRequired: true,
+			AuthorizationServer: "https://auth.example", ClientSecretStored: true,
+		},
+		{
+			Name: "browser", State: MCPReportFailed, Error: browser, ClientSecretRequired: true,
+			AuthorizationServer: "https://auth.example", ClientSecretStored: true,
+		},
+		{Name: "denied", State: MCPReportFailed, Error: denied, ClientSecretStored: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("servers = %+v, want %+v", got, want)
+	}
+}
+
 // A connected row carries KAS's served skills, the ones it skipped and a list error; a skill with no handle is dropped.
 func TestV3MCPStatusDecodesSkills(t *testing.T) {
 	got := recordedFrame(t, map[string]any{"sessionId": "s1", "servers": []map[string]any{{
