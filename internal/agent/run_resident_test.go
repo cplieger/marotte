@@ -488,8 +488,6 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 		chain []string
 		// want is the refusal; nil is errLaunchSessionUnavailable.
 		want error
-		// failLoads makes every session the factory builds refuse a named load.
-		failLoads bool
 	}{
 		"the lease records no launching session": {
 			lease: runlease.Lease{WorkflowID: "wf_1", Host: hostSec()},
@@ -497,11 +495,6 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 		"the lease records no security profile": {
 			lease: runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession},
 			want:  runlease.ErrNoHostSecurity,
-		},
-		"the chat's load fell back to a fresh session": {
-			lease:     runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned"},
-			chain:     []string{"sess_owned"},
-			failLoads: true,
 		},
 		"the run came from a segment the chat has retired": {
 			lease: runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_launched_from"},
@@ -523,18 +516,6 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 					t.Fatalf("Setup: seeding the chat: %s", err)
 				}
 			}
-			var built []*fakeBridge
-			var mu sync.Mutex
-			if tc.failLoads {
-				fakeSourceOf(t, h).setFactory(func() engineSession {
-					f := newFakeBridge()
-					f.loadErr = errors.New("session/load: refused")
-					mu.Lock()
-					built = append(built, f)
-					mu.Unlock()
-					return f
-				})
-			}
 			leaseRun(t, h, tc.lease)
 
 			want := tc.want
@@ -548,13 +529,7 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 			if errors.Is(err, errRunHostStart) {
 				t.Error("a state of the run was reported as a load fault on this server")
 			}
-			calls := slices.Clone(br.callLog())
-			mu.Lock()
-			for _, f := range built {
-				calls = append(calls, f.callLog()...)
-			}
-			mu.Unlock()
-			if slices.Contains(calls, marotte.MethodPrompt) {
+			if calls := br.callLog(); slices.Contains(calls, marotte.MethodPrompt) {
 				t.Errorf("the answer was sent although no session holds the launching session; calls were %v", calls)
 			}
 			if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
@@ -637,6 +612,33 @@ func TestEnsureResident_AFailedLoadIsAFaultOnThisServer(t *testing.T) {
 				t.Error("the resume was sent although no session holds the launching session")
 			}
 		})
+	}
+}
+
+// A refused load of the chat that launched a live run is a fault on this server, and the chat keeps its session: a
+// fresh one could never drive the run.
+func TestEnsureResident_AChatParentedRunsFailedLoadKeepsTheChatsSession(t *testing.T) {
+	t.Parallel()
+	h, cs, fakes := lostRecordHub(t, func(b *fakeBridge) {
+		b.loadErr = fmt.Errorf("session/load: %w", &marotte.RPCError{Code: -32603, Message: "Internal error"})
+	})
+	onSession(t, cs, "c1", "sess_owned")
+	boundTurn(t, cs, "c1", "sess_owned")
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned"})
+
+	err := h.runs.answerInput(t.Context(), "wf_1", "a1", "the main branch", nil)
+
+	if !errors.Is(err, errRunHostStart) {
+		t.Errorf("AnswerInput = %v, want errRunHostStart", err)
+	}
+	if rec := chatRecord(t, cs, "c1"); rec.ACPSessionID != "sess_owned" {
+		t.Errorf("chat runs %q, want sess_owned kept", rec.ACPSessionID)
+	}
+	if _, loads := fakes.doors(); slices.Contains(loads, false) {
+		t.Errorf("doors (load?) = %v, want no session/new", loads)
+	}
+	if got := contextResets(t, cs, "c1"); len(got) != 0 {
+		t.Errorf("context resets = %v, want none", got)
 	}
 }
 

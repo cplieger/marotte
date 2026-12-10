@@ -322,6 +322,10 @@ func (bc *bridgeCoordinator) openBridgeBy(
 func (bc *bridgeCoordinator) generationAt(
 	ctx context.Context, chatID marotte.ChatID, modelOverride string, stamp uint64,
 ) (sb *sharedBridge, existed bool, err error) {
+	// A door started after Shutdown's drain races the engine's stop and learns nothing about the session.
+	if bc.draining() {
+		return nil, false, errRuntimeDraining
+	}
 	lc, err := bc.turns.lifecycleAt(ctx, chatID, stamp)
 	if err != nil {
 		return nil, false, err
@@ -991,13 +995,8 @@ func (bc *bridgeCoordinator) reportSupervisedNotApplied(ctx context.Context, cha
 }
 
 // tryLoadSession loads so.SessionID for chatID and reports loaded true only with a nil error, once the replay has
-// merged. An error keeps the chat's session for the next open: it wraps ErrBridgeExited when the engine ended under
-// the load and its one retry, under the replay or as the session opened, or before any engine became ready, wraps
-// ErrChatClosedDuringCall when the chat's close refused the door's forward, wraps ErrSessionDetached when the
-// session's lane overflowed during the door (KAS still holds it), is a load kiro-cli left unanswered that
-// sessionHoldsLiveRun keeps (failedLoad), and otherwise is the replay's merge failing. Any other failed load, KAS's
-// refusal of a lost record included, returns loaded false with a nil error after retireSession, so the generation
-// opens session/new.
+// merged. An error keeps the chat's session for the next open (failedLoad decides which failures do); loaded false
+// with a nil error means failedLoad retired the session, so the generation opens session/new.
 func (bc *bridgeCoordinator) tryLoadSession(
 	ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat, so *marotte.SessionOpts,
 	held unservedSelection, stamp uint64,
@@ -1055,33 +1054,46 @@ func (bc *bridgeCoordinator) tryLoadSession(
 }
 
 // failedLoad settles tryLoadSession's failed load and returns its error: non-nil keeps the chat's session, nil means
-// the session was retired for session/new.
+// the session was retired for session/new. A chat leaves a session only on evidence about the session, and never
+// while a non-terminal run it launched names it unless KAS holds no record of it: KAS lets only the launching
+// session drive a run.
 func (bc *bridgeCoordinator) failedLoad(ctx context.Context, chatID marotte.ChatID, acpSessionID string, err error) error {
 	// A failed load must not keep a partial replay.
 	if bc.replayProjection != nil {
 		bc.replayProjection.DiscardReplayProjection(chatID)
 	}
-	if marotte.SessionRecordGone(err, acpSessionID) {
+	switch {
+	case loadSaysNothing(err) || bc.draining():
+		return err
+	case marotte.SessionRecordGone(err, acpSessionID):
 		slog.Warn("kiro-cli holds no record of the chat's session, starting new",
 			"chat_id", chatID, "acp_session", acpSessionID)
-		bc.retireSession(ctx, chatID, marotte.ContextResetSessionMissing)
-		return nil
-	}
-	if errors.Is(err, marotte.ErrBridgeExited) || errors.Is(err, marotte.ErrChatClosedDuringCall) ||
-		errors.Is(err, marotte.ErrSessionDetached) {
-		return err
-	}
-	unanswered := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, marotte.ErrSessionClosing)
-	if unanswered && bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(chatID, acpSessionID) {
-		// KAS may still hold the session, and a new one may cut a run off from its launching session (sessionHoldsLiveRun).
-		slog.Warn("session/load was not answered; the chat keeps its session for the run it launched",
+		return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetSessionMissing, err)
+	case bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(chatID, acpSessionID):
+		slog.Warn("session/load failed; the chat keeps its session for the run it launched",
 			"chat_id", chatID, "acp_session", acpSessionID, "error", err)
 		return err
 	}
 	slog.Warn("session/load failed, starting new",
 		"chat_id", chatID, "acp_session", acpSessionID, "error", err)
-	bc.retireSession(ctx, chatID, marotte.ContextResetLoadFailed)
-	return nil
+	return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetLoadFailed, err)
+}
+
+// loadSaysNothing reports a load failure caused by the engine, the transport, the chat's close or the runtime's stop,
+// never by the session. A non-retryable TransportError (an oversized frame) recurs on every load, so it is not one.
+func loadSaysNothing(err error) bool {
+	if te, ok := errors.AsType[*marotte.TransportError](err); ok && te.Retryable {
+		return true
+	}
+	for _, target := range []error{
+		marotte.ErrBridgeExited, marotte.ErrChatClosedDuringCall, marotte.ErrSessionDetached, marotte.ErrNotWritten,
+		marotte.ErrSessionResident, context.Canceled, errRuntimeDraining,
+	} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // loadOnEngine runs chatID's session/load and reports the forward attachment its lane position is comparable within
@@ -1122,23 +1134,28 @@ func (bc *bridgeCoordinator) loadOnEngine(
 
 // retireSession blanks chatID's session id so its next open runs session/new, then records the context reset. It is
 // the one place a chat leaves a session the agent no longer holds. RecordSession keeps the retired id in the chain,
-// so the reaper keeps its transcript.
-func (bc *bridgeCoordinator) retireSession(ctx context.Context, chatID marotte.ChatID, cause marotte.ContextResetCause) {
-	var retired string
+// so the reaper keeps its transcript. It acts only while the record still names sessionID and answers nil once it
+// retired it; otherwise it answers loadErr, so the generation fails and the next open reads the moved record.
+func (bc *bridgeCoordinator) retireSession(
+	ctx context.Context, chatID marotte.ChatID, sessionID string, cause marotte.ContextResetCause, loadErr error,
+) error {
+	retired := false
 	if _, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
-		if !ex || c.ACPSessionID == "" {
+		if !ex || c.ACPSessionID != sessionID {
 			return false
 		}
-		retired = c.ACPSessionID
+		retired = true
 		c.RecordSession("")
 		return true
 	}); err != nil {
 		slog.Error("clear stale acp_session_id", "chat_id", chatID, "error", err)
-		return
+		return loadErr
 	}
-	if retired != "" {
-		bc.recordContextReset(ctx, chatID, retired, cause)
+	if !retired {
+		return loadErr
 	}
+	bc.recordContextReset(ctx, chatID, sessionID, cause)
+	return nil
 }
 
 // recordContextReset appends one context_reset with cause between turns when the chat still shows turns sessionID

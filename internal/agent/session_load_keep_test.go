@@ -24,7 +24,7 @@ var loadsSayNothing = map[string]error{
 		Err: errors.New("kiro-cli is not available yet"), Retryable: true,
 	},
 	"the engine ended before the request was written": marotte.ErrNotWritten,
-	"the engine still holds the session open":         errors.New("bridge: that session is already open on the engine"),
+	"the engine still holds the session open":         marotte.ErrSessionResident,
 }
 
 func TestSessionLoad_AFailureThatSaysNothingAboutTheSessionKeepsIt(t *testing.T) {
@@ -138,5 +138,27 @@ func TestSessionLoad_AShutdownDuringTheLoadKeepsALiveRunsLaunchingSession(t *tes
 	}
 	if n := doors.Load() - before; n != 1 {
 		t.Errorf("doors started = %d, want only the one load: no session/new", n)
+	}
+}
+
+func TestOpenBridge_NoDoorOpensOnceTheRuntimeDrains(t *testing.T) {
+	t.Parallel()
+	var doors atomic.Int32
+	h, cs, _ := lostRecordHub(t, func(b *fakeBridge) { b.onStart = func() { doors.Add(1) } })
+	const chatID marotte.ChatID = "c1"
+	onSession(t, cs, chatID, keptSession)
+	before := doors.Load()
+	h.lifecycle.draining.Store(true)
+
+	_, err := h.coord.openReleased(t.Context(), chatID, "")
+
+	if !errors.Is(err, errRuntimeDraining) {
+		t.Errorf("openBridge once draining = %v, want errRuntimeDraining", err)
+	}
+	if n := doors.Load() - before; n != 0 {
+		t.Errorf("doors started once draining = %d, want none", n)
+	}
+	if rec := chatRecord(t, cs, chatID); rec.ACPSessionID != keptSession {
+		t.Errorf("chat runs %q, want %q untouched", rec.ACPSessionID, keptSession)
 	}
 }

@@ -157,6 +157,10 @@ var ErrSessionClosed = errors.New("this session is closed")
 // never opened.
 var ErrSessionDetached = errors.New("marotte fell behind reading this chat's session while it opened and dropped it; send the message again")
 
+// ErrSessionResident refuses a session door for an id the engine still holds open, so it says nothing about the
+// session itself.
+var ErrSessionResident = errors.New("that session is already open on the agent engine")
+
 // ErrSessionOpening refuses a call on a session whose door has not answered yet: nothing of the chat is on the wire.
 var ErrSessionOpening = errors.New("this chat's session is still opening")
 
