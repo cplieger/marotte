@@ -204,7 +204,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 			return sessionHoldsLiveRun(h.runs.leaseStore().List(), chatID, acpSessionID)
 		},
 		returnTo: func(chatID marotte.ChatID, rec *marotte.Chat) string {
-			return returnSession(h.runs.leaseStore().List(), chatID, rec.ACPSessionID, rec.PriorACPSessionIDs)
+			return returnSession(h.runs.leaseStore().List(), chatID, rec.ACPSessionID, rec.ReturnableSessionIDs())
 		},
 		chatHasTab: func(chatID marotte.ChatID) bool {
 			if h.tabs == nil {
@@ -707,6 +707,7 @@ func (bc *bridgeCoordinator) returnGeneration(
 	if bc.loadGeneration(ctx, lc, chatID, sb, rec, so, held, stamp, false) {
 		return true
 	}
+	sb.noteReturnFailed(back)
 	slog.Warn("the session a chat's running workflows were launched from did not load; the chat stays on its own",
 		"chat_id", chatID, "launch_session", back, "acp_session", rec.ACPSessionID)
 	return false
@@ -732,8 +733,9 @@ func (bc *bridgeCoordinator) loadGeneration(
 	return false
 }
 
-// returnPending reads chatID's record and the earlier session its next door goes back to (returnTo), "" for none.
-// rec is nil when the record cannot be read.
+// returnPending reads chatID's record and the earlier session a reload of the chat goes back to (returnTo), "" for
+// none or for the one its resident generation's door already failed to load. rec is nil when the record cannot be
+// read.
 func (bc *bridgeCoordinator) returnPending(ctx context.Context, chatID marotte.ChatID) (rec *marotte.Chat, back string) {
 	if chatID == "" {
 		return nil, ""
@@ -744,6 +746,9 @@ func (bc *bridgeCoordinator) returnPending(ctx context.Context, chatID marotte.C
 	}
 	if bc.returnTo != nil {
 		back = bc.returnTo(chatID, rec)
+	}
+	if sb := bc.bridge.mgr.get(chatID); sb != nil && sb.triedReturn(back) {
+		back = ""
 	}
 	return rec, back
 }
@@ -802,10 +807,21 @@ func (bc *bridgeCoordinator) publishGeneration(ctx context.Context, chatID marot
 }
 
 // settleResumed publishes a generation that loaded its session. Only a published one resumes runs: a resume on a
-// failed one would open the next one, which would fail and resume again.
+// failed one would open the next one, which would fail and resume again. The resume is a sweep of the life's apart
+// from the door, since a run verb may reload the chat (hostOnChat), and a reload waits for the door's work to end.
 func (bc *bridgeCoordinator) settleResumed(ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge) {
-	if bc.publishGeneration(ctx, chatID, sb) && bc.onSessionRehydrated != nil {
-		bc.onSessionRehydrated(ctx, lc, chatID)
+	if !bc.publishGeneration(ctx, chatID, sb) || bc.onSessionRehydrated == nil {
+		return
+	}
+	sweepCtx, done, ok := lc.beginWork(workSweep)
+	if !ok {
+		return
+	}
+	if !bc.goUnlessDraining(func() {
+		defer done()
+		bc.onSessionRehydrated(sweepCtx, lc, chatID)
+	}) {
+		done()
 	}
 }
 
@@ -1136,6 +1152,11 @@ func (bc *bridgeCoordinator) failedLoad(
 	switch {
 	case loadSaysNothing(err) || bc.draining():
 		return err
+	case !current && marotte.SessionRecordGone(err, acpSessionID):
+		slog.Warn("kiro-cli holds no record of the session a chat's running workflows were launched from",
+			"chat_id", chatID, "launch_session", acpSessionID)
+		bc.loseSession(ctx, chatID, acpSessionID)
+		return nil
 	case !current:
 		return nil
 	case marotte.SessionRecordGone(err, acpSessionID):
@@ -1145,22 +1166,27 @@ func (bc *bridgeCoordinator) failedLoad(
 	case bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(chatID, acpSessionID):
 		slog.Warn("session/load failed; the chat keeps its session for the run it launched",
 			"chat_id", chatID, "acp_session", acpSessionID, "error", err)
-		return err
+		return fmt.Errorf("%w: %w", errSessionKeptForRuns, err)
 	}
 	slog.Warn("session/load failed, starting new",
 		"chat_id", chatID, "acp_session", acpSessionID, "error", err)
 	return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetLoadFailed, err)
 }
 
-// loadSaysNothing reports a load failure caused by the engine, the transport, the chat's close or the runtime's stop,
-// never by the session. A non-retryable TransportError (an oversized frame) recurs on every load, so it is not one.
+// errSessionKeptForRuns heads a failed load of a session that live runs were launched from, which the chat keeps.
+var errSessionKeptForRuns = errors.New("kiro-cli could not reopen this chat's session, which its paused or running " +
+	"workflows need, so the chat keeps it and tries again at your next message")
+
+// loadSaysNothing reports a load failure caused by the engine, the transport or the chat's close, never by the
+// session. An oversized frame the load's own answer or its session sent recurs on every load, so it is not one; an
+// unattributed one (marotte.ErrFrameUnattributed) failed every pending call and is.
 func loadSaysNothing(err error) bool {
 	if te, ok := errors.AsType[*marotte.TransportError](err); ok && te.Retryable {
 		return true
 	}
 	for _, target := range []error{
 		marotte.ErrBridgeExited, marotte.ErrChatClosedDuringCall, marotte.ErrSessionDetached, marotte.ErrNotWritten,
-		marotte.ErrSessionResident, context.Canceled, errRuntimeDraining,
+		marotte.ErrSessionResident, marotte.ErrFrameUnattributed, context.Canceled,
 	} {
 		if errors.Is(err, target) {
 			return true
@@ -1219,6 +1245,9 @@ func (bc *bridgeCoordinator) retireSession(
 		}
 		retired = true
 		c.RecordSession("")
+		if cause == marotte.ContextResetSessionMissing {
+			c.LoseSession(sessionID)
+		}
 		return true
 	}); err != nil {
 		slog.Error("clear stale acp_session_id", "chat_id", chatID, "error", err)
@@ -1229,6 +1258,20 @@ func (bc *bridgeCoordinator) retireSession(
 	}
 	bc.recordContextReset(ctx, chatID, sessionID, cause)
 	return nil
+}
+
+// loseSession records that kiro-cli holds no record of sessionID, an earlier session of chatID, so no door returns
+// to it (marotte.Chat.LoseSession).
+func (bc *bridgeCoordinator) loseSession(ctx context.Context, chatID marotte.ChatID, sessionID string) {
+	if _, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
+		if !ex || slices.Contains(c.LostACPSessionIDs, sessionID) {
+			return false
+		}
+		c.LoseSession(sessionID)
+		return slices.Contains(c.LostACPSessionIDs, sessionID)
+	}); err != nil {
+		slog.Error("record a lost earlier session", "chat_id", chatID, "acp_session", sessionID, "error", err)
+	}
 }
 
 // recordContextReset appends one context_reset with cause between turns when the chat still shows turns sessionID

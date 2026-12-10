@@ -32,8 +32,8 @@ const launchSessionUnavailableText = "This run's launching session cannot be ope
 var errLaunchedFromEarlierSession = fmt.Errorf("%w: it was launched from an earlier session of its chat",
 	errLaunchSessionUnavailable)
 
-const launchedEarlierText = "This run was started from an earlier session of its chat. The chat goes back to that " +
-	"session once no run started from another of its sessions is still going and it is not replying."
+const launchedEarlierText = "This run was started from an earlier session of its chat. marotte tries to take the " +
+	"chat back to that session once no run started from another of its sessions is still going and it is not replying."
 
 // errRunNotListed means KAS's inventory does not list the run. Answered 404.
 var errRunNotListed = errors.New("run not found")
@@ -128,9 +128,9 @@ func (rs *Runs) residentUntil(answerBy time.Time) residentFn {
 }
 
 // hostOnChat reaches a chat-parented run through the chat's own session, never a second one: that session must be
-// the run's launching session, since openBridge can fall back to a new one. A chat resident on another session that
-// its next door would take back to the run's (returnTo) reloads for this verb, unless a reply holds it. release is
-// never nil.
+// the run's launching session, since openBridge can fall back to a new one. A chat resident on another session that a
+// reload would take back to the run's (returnPending) reloads for this verb, unless a reply holds it. release is never
+// nil.
 func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runParent) (*sharedBridge, func(), error) {
 	held, release, err := rs.coord.openBridge(ctx, parent.chat, "")
 	if err != nil {
@@ -160,14 +160,14 @@ func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runPar
 	return nil, func() {}, errLaunchSessionUnavailable
 }
 
-// launchedEarlier reports whether parent.session, the session the run's lease names, is in its chat's prior chain,
-// and back when the chat's next door goes back to it.
+// launchedEarlier reports whether parent.session, the session the run's lease names, is one its chat can return to
+// (marotte.Chat.ReturnableSessionIDs), and back when a reload of the chat goes back to it (returnPending).
 func (rs *Runs) launchedEarlier(ctx context.Context, workflowID string, parent runParent) (earlier, back bool) {
 	if l, held := rs.lease(workflowID); !held || l.ParentSessionID != parent.session {
 		return false, false
 	}
 	rec, to := rs.coord.returnPending(ctx, parent.chat)
-	if rec == nil || !slices.Contains(rec.PriorACPSessionIDs, parent.session) {
+	if rec == nil || !slices.Contains(rec.ReturnableSessionIDs(), parent.session) {
 		return false, false
 	}
 	return true, to == parent.session

@@ -3,6 +3,7 @@ package marotte
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 )
 
@@ -110,6 +111,10 @@ var ErrNotWritten = errors.New("the request was not written to kiro-cli")
 // The engine and session live, so nothing is torn down; the text is user-facing. Not retryable: the
 // same turn would likely overflow again.
 var ErrFrameTooLarge = errors.New("a message from kiro-cli was too large to read and was dropped, so this turn was stopped")
+
+// ErrFrameUnattributed is ErrFrameTooLarge, with its words, for a dropped frame whose head named no request or
+// session: it failed every pending call, so it says nothing about the one it failed.
+var ErrFrameUnattributed = fmt.Errorf("%w", ErrFrameTooLarge)
 
 // ErrReplyUndecoded is the sentinel a Call returns, beside its -32700 *RPCError, when this call's answer arrived but
 // could not be decoded. Unlike a -32700 kiro-cli sends, it does not mean the request was refused: it may have taken effect.

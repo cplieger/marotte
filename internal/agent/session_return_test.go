@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -242,4 +243,128 @@ func TestRunComplete_TheLastRunOfTheCurrentSessionSendsTheChatBack(t *testing.T)
 		t.Errorf("the next open = (%v, %v), want the chat on its runs' launching session %s", sb, err, launchedSession)
 	}
 	wantChatOn(t, cs, launchedSession, currentSession)
+}
+
+// A return whose load kiro-cli refused leaves the chat on its own session. The run sweep that door starts must not
+// reload the chat back to the session that just failed, or no later open of the chat ever answers.
+func TestRehydrate_AReturnThatDidNotLoadLeavesTheChatOpenable(t *testing.T) {
+	t.Parallel()
+	h, cs, br := returnHub(t)
+	br.callResults = map[string]json.RawMessage{
+		methodKiroWorkflowList: kasRuns(t, map[string]any{
+			"workflowId": "wf_1", "status": "paused", "parentSessionId": launchedSession,
+		}),
+		methodKiroWorkflowInspect: fromParent(t, inspectPaused(t, "wf_1", stalePauseReason), launchedSession),
+		methodKiroWorkflowResume:  json.RawMessage(`{}`),
+	}
+	refusal := fmt.Errorf("session/load: %w", &marotte.RPCError{Code: -32603, Message: "Internal error"})
+	var doors atomic.Int32
+	br.onStart = func() {
+		br.mu.Lock()
+		defer br.mu.Unlock()
+		br.loadErr = nil
+		if doors.Add(1)%2 == 1 {
+			br.loadErr = refusal
+		}
+	}
+	if sb, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || sb.SessionID() != currentSession {
+		t.Fatalf("Setup: opening the chat = (%v, %v), want it on its own session %s", sb, err, currentSession)
+	}
+	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(br.callLog(), methodKiroWorkflowInspect); {
+		if time.Now().After(deadline) {
+			t.Fatalf("Setup: the rehydrate sweep never read the paused run; calls were %v", br.callLog())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	err := h.runs.resume(ctx, "wf_1", callerPage)
+	sb, openErr := h.coord.openReleased(ctx, "c1", "")
+
+	if !errors.Is(err, errLaunchedFromEarlierSession) {
+		t.Errorf("resume = %v, want errLaunchedFromEarlierSession at once", err)
+	}
+	if openErr != nil || sb.SessionID() != currentSession {
+		t.Errorf("a later open = (%v, %v), want the chat on %s", sb, openErr, currentSession)
+	}
+	if n := doors.Load(); n != 2 {
+		t.Errorf("%d doors ran, want 2: the refused return and the chat's own session", n)
+	}
+	if slices.Contains(br.callLog(), methodKiroWorkflowResume) {
+		t.Error("the resume was sent on a session the run was not launched from")
+	}
+	wantChatOn(t, cs, currentSession, launchedSession)
+}
+
+// kiro-cli holds no record of the launching session: the chat stays on its own, no later door tries that session
+// again, and a verb on the run says the session cannot be opened instead of promising a return.
+func TestSessionLoad_ALaunchingSessionKiroCLILostIsNotTriedAgain(t *testing.T) {
+	t.Parallel()
+	h, cs, br := returnHub(t)
+	br.callResults = map[string]json.RawMessage{
+		methodKiroWorkflowInspect: inspectLaunched(t, "wf_1", marotte.RunStatusPaused, launchedSession, "publish"),
+		methodKiroWorkflowResume:  json.RawMessage(`{}`),
+	}
+	var doors atomic.Int32
+	br.onStart = func() {
+		br.mu.Lock()
+		defer br.mu.Unlock()
+		br.loadErr = nil
+		if doors.Add(1) == 1 {
+			br.loadErr = strictRefusal(launchedSession)
+		}
+	}
+	if sb, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || sb.SessionID() != currentSession {
+		t.Fatalf("Setup: opening the chat = (%v, %v), want it on its own session %s", sb, err, currentSession)
+	}
+
+	h.coord.markChatReload("c1")
+	sb, err := h.coord.openReleased(t.Context(), "c1", "")
+	req := httptest.NewRequest(http.MethodPost, "/api/runs/wf_1/resume", nil)
+	req.SetPathValue("id", "wf_1")
+	rec := httptest.NewRecorder()
+	h.runRoutes.handleResume(rec, req)
+
+	if err != nil || sb.SessionID() != currentSession {
+		t.Errorf("the next door = (%v, %v), want the chat's own session %s", sb, err, currentSession)
+	}
+	if n := doors.Load(); n != 3 {
+		t.Errorf("%d doors ran, want 3: the lost return, then the chat's own session twice", n)
+	}
+	wantChatOn(t, cs, currentSession, launchedSession)
+	if body := rec.Body.String(); rec.Code != http.StatusConflict || !strings.Contains(body, launchSessionUnavailableText) {
+		t.Errorf("resume = %d %s, want 409 saying the launching session cannot be opened", rec.Code, body)
+	}
+	if got := contextResets(t, cs, "c1"); len(got) != 0 {
+		t.Errorf("context resets = %v, want none", got)
+	}
+}
+
+// The returned session's load replays its whole credit total before the return is recorded; that total is the
+// spend the chat already counted when it left the session, so it counts once.
+func TestSessionLoad_AReturnCountsTheReturnedSessionsCreditsOnce(t *testing.T) {
+	t.Parallel()
+	h, cs, br := returnHub(t)
+	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+		c.ACPSessionID, c.PriorACPSessionIDs = "", nil
+		c.RecordSession(launchedSession)
+		c.SetSessionCredits(launchedSession, 10, false)
+		c.RecordSession(currentSession)
+		c.SetSessionCredits(currentSession, 5, false)
+		return true
+	}); err != nil {
+		t.Fatalf("Setup: seed the spend: %v", err)
+	}
+	br.notifsOnStart = []*marotte.RPCResponse{sessionUsageFrame(t, launchedSession, 10, true)}
+
+	sb, err := h.coord.openReleased(t.Context(), "c1", "")
+	if err != nil || sb.SessionID() != launchedSession {
+		t.Fatalf("opening the chat = (%v, %v), want it back on %s", sb, err, launchedSession)
+	}
+	h.handleSessionUpdate(t.Context(), "c1", sessionUsageFrame(t, launchedSession, 12, false))
+
+	if got := chatRecord(t, cs, "c1").Usage.Credits; got != 17 {
+		t.Errorf("Usage.Credits = %v, want 17: the launching session's 12 and the left session's 5", got)
+	}
 }

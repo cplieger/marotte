@@ -238,8 +238,9 @@ func launchQueuedRow(ctx context.Context, roles *promptRoles, l *EntryLaunch) (s
 	return turnID, nil
 }
 
-// launchRetry re-sends a prompt whose turn produced nothing, once, as a turn of its own on a recreated session. Its
-// open names the empty turn (Replaces), so a stop pressed since refuses it.
+// launchRetry re-sends a prompt whose turn produced nothing, once, as a turn of its own: on a recreated session, or on
+// the same one when that session launched a live run. Its open names the empty turn (Replaces), so a stop pressed
+// since refuses it.
 func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, l *EntryLaunch) (string, error) {
 	defer roles.admission.ReleaseTurnReservation(l.Res)
 	sb := roles.bridges.Bridge(chatID)

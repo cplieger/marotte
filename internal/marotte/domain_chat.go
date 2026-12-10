@@ -571,6 +571,12 @@ type Chat struct {
 	// Never trimmed: each still holds history on disk, so the reaper spares the whole
 	// chain. Maintained by RecordSession.
 	PriorACPSessionIDs []string `json:"prior_acp_session_ids,omitempty"`
+	// LostACPSessionIDs are the ids of PriorACPSessionIDs kiro-cli holds no record of, so no return names one
+	// (LoseSession).
+	LostACPSessionIDs []string `json:"lost_acp_session_ids,omitempty"`
+	// ReplayedCredits is a prior session's replayed credit total, which a return's load delivers before the return
+	// is recorded (ReturnToSession). Any session move clears it.
+	ReplayedCredits *SessionCreditTotal `json:"replayed_credits,omitempty"`
 	// Run is the chat's ordered list of what runs next, as its live lifecycle last wrote it (agent's runList owns it);
 	// a life starts from SanitizeRun of it.
 	Run []RunEntry `json:"run,omitempty"`
@@ -622,11 +628,22 @@ type Chat struct {
 	Compacting bool `json:"compacting,omitempty"`
 }
 
+// SessionCreditTotal is one session's running credit total.
+type SessionCreditTotal struct {
+	SessionID string  `json:"session_id"`
+	Credits   float64 `json:"credits"`
+}
+
 // SetSessionCredits records KAS's running credit total for session id and reports whether the record
-// changed. A total for any session but the current one is a straggler and is ignored. On a SpendInherited
-// chat the first total settles the baseline: a replayed (load-time) one is already counted, so it is
-// subtracted; a live one is new spend.
+// changed. A replayed total for a session in PriorACPSessionIDs is held for a return (ReplayedCredits); any
+// other total for a session but the current one is a straggler and is ignored. On a SpendInherited chat the
+// first total settles the baseline: a replayed (load-time) one is already counted, so it is subtracted; a
+// live one is new spend.
 func (c *Chat) SetSessionCredits(id string, total float64, replay bool) bool {
+	if replay && id != "" && id != c.ACPSessionID && slices.Contains(c.PriorACPSessionIDs, id) {
+		c.ReplayedCredits = &SessionCreditTotal{SessionID: id, Credits: total}
+		return true
+	}
 	if id == "" || id != c.ACPSessionID || (total == c.SessionCredits && !c.SpendInherited) {
 		return false
 	}
@@ -778,6 +795,7 @@ func (c *Chat) RecordSession(id string) {
 	c.CreditOffset += c.SessionCredits
 	c.SessionCredits = 0
 	c.SpendInherited = false
+	c.ReplayedCredits = nil
 	c.recomputeCredits()
 	if c.ACPSessionID != "" && !slices.Contains(c.PriorACPSessionIDs, c.ACPSessionID) {
 		c.PriorACPSessionIDs = append(c.PriorACPSessionIDs, c.ACPSessionID)
@@ -790,16 +808,38 @@ func (c *Chat) RecordSession(id string) {
 }
 
 // ReturnToSession points the chat back at id, an earlier session of its chain, and answers the session it left
-// ("" when the chat was detached). An id outside PriorACPSessionIDs is a no-op answering "".
+// ("" when the chat was detached). An id outside ReturnableSessionIDs is a no-op answering "".
 func (c *Chat) ReturnToSession(id string) (left string) {
-	if id == "" || !slices.Contains(c.PriorACPSessionIDs, id) {
+	if id == "" || !slices.Contains(c.ReturnableSessionIDs(), id) {
 		return ""
 	}
+	replayed := c.ReplayedCredits
 	left = c.ACPSessionID
 	c.RecordSession(id)
 	// id's load replays its whole total, which RecordSession already folded into CreditOffset when the chat left it.
-	c.SpendInherited = true
+	if replayed != nil && replayed.SessionID == id {
+		c.CreditOffset -= replayed.Credits
+		c.SessionCredits = replayed.Credits
+		c.recomputeCredits()
+	} else {
+		c.SpendInherited = true
+	}
 	return left
+}
+
+// LoseSession records that kiro-cli holds no record of id, a session of PriorACPSessionIDs. The id stays in the
+// chain, which the reaper and the run sweep read.
+func (c *Chat) LoseSession(id string) {
+	if slices.Contains(c.PriorACPSessionIDs, id) && !slices.Contains(c.LostACPSessionIDs, id) {
+		c.LostACPSessionIDs = append(c.LostACPSessionIDs, id)
+	}
+}
+
+// ReturnableSessionIDs are the ids of PriorACPSessionIDs the chat can return to: every one kiro-cli has not lost.
+func (c *Chat) ReturnableSessionIDs() []string {
+	return slices.DeleteFunc(slices.Clone(c.PriorACPSessionIDs), func(id string) bool {
+		return slices.Contains(c.LostACPSessionIDs, id)
+	})
 }
 
 // Header returns the chat's metadata: the list endpoints' row and the

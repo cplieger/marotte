@@ -271,18 +271,48 @@ func TestReturnToSession(t *testing.T) {
 		})
 	}
 
-	t.Run("the returned session's replayed total is not counted twice", func(t *testing.T) {
-		c := spent()
-		c.ReturnToSession("s1")
-		c.SetSessionCredits("s1", 10, true)
-		if c.Usage.Credits != 15 {
-			t.Errorf("after the replay Usage.Credits = %v, want s1's 10 plus s2's 5", c.Usage.Credits)
-		}
-		c.SetSessionCredits("s1", 12, false)
-		if c.Usage.Credits != 17 {
-			t.Errorf("after 2 more on s1 Usage.Credits = %v, want 17", c.Usage.Credits)
-		}
-	})
+	// The load replays s1's total before or after the return is recorded, depending on when KAS sends it.
+	orders := map[string]func(c *Chat){
+		"the replay lands before the return": func(c *Chat) {
+			c.SetSessionCredits("s1", 10, true)
+			c.ReturnToSession("s1")
+		},
+		"the replay lands after the return": func(c *Chat) {
+			c.ReturnToSession("s1")
+			c.SetSessionCredits("s1", 10, true)
+		},
+	}
+	for name, returnTo := range orders {
+		t.Run(name+", s1's total counts once", func(t *testing.T) {
+			c := spent()
+			returnTo(&c)
+			if c.Usage.Credits != 15 {
+				t.Errorf("after the return Usage.Credits = %v, want s1's 10 plus s2's 5", c.Usage.Credits)
+			}
+			c.SetSessionCredits("s1", 12, false)
+			if c.Usage.Credits != 17 {
+				t.Errorf("after 2 more on s1 Usage.Credits = %v, want 17", c.Usage.Credits)
+			}
+		})
+	}
+}
+
+// A session kiro-cli lost stays in the chain, so the transcript reads and the run sweep still see it, but no return
+// names it.
+func TestLoseSession(t *testing.T) {
+	c := Chat{ACPSessionID: "s3", PriorACPSessionIDs: []string{"s1", "s2"}}
+	c.LoseSession("s1")
+	c.LoseSession("s9")
+	c.LoseSession("s1")
+	if !slices.Equal(c.PriorACPSessionIDs, []string{"s1", "s2"}) {
+		t.Errorf("PriorACPSessionIDs = %v, want the chain kept whole", c.PriorACPSessionIDs)
+	}
+	if got := c.ReturnableSessionIDs(); !slices.Equal(got, []string{"s2"}) {
+		t.Errorf("ReturnableSessionIDs = %v, want [s2]", got)
+	}
+	if left := c.ReturnToSession("s1"); left != "" || c.ACPSessionID != "s3" {
+		t.Errorf("ReturnToSession(lost s1) left %q and the chat runs %q, want a no-op on s3", left, c.ACPSessionID)
+	}
 }
 
 // Copy-on-return on BOTH branches: a caller mutating the chain it was handed must not

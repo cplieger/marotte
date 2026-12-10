@@ -173,6 +173,11 @@ var abandonableWriteSites = []durableSite{{
 	because: "session-chain bookkeeping — a lost retire leaves the id, whose next load is refused or restores nothing again and retires it",
 }, {
 	file:    "internal/agent/bridge_coord.go",
+	fn:      "loseSession",
+	calls:   []string{"Mutate"},
+	because: "session-chain bookkeeping — a lost mark leaves the session a return target, whose next load is refused again and marks it",
+}, {
+	file:    "internal/agent/bridge_coord.go",
 	fn:      "detachRetried",
 	calls:   []string{"Mutate"},
 	because: "the empty-turn retry's detach on its lease's context: a detach the chat's close cut keeps the id, so the reopen loads the session, and a shutdown ends the retry it was for",

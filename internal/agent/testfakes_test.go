@@ -94,6 +94,9 @@ type fakeBridge struct {
 	engineOpts  *marotte.EngineOpts
 	// startGate holds a door open, so a session-ready test is not saved by an instantaneous door.
 	startGate chan struct{}
+	// gateErr is what a door held at startGate answers once the gate opens, as kiro-cli answering a load its own stop
+	// cut; nil goes on with the door.
+	gateErr error
 	// stopGate holds a Close open, as a slow session teardown does.
 	stopGate chan struct{}
 	// closeErr refuses every Close, leaving the session open.
@@ -254,7 +257,7 @@ func (b *fakeBridge) door(ctx context.Context, so *marotte.SessionOpts, eo *maro
 		b.onStart()
 	}
 	b.mu.Lock()
-	gate := b.startGate
+	gate, gateErr := b.startGate, b.gateErr
 	startErr := b.startErr
 	if load && b.loadErr != nil {
 		startErr = b.loadErr
@@ -266,6 +269,9 @@ func (b *fakeBridge) door(ctx context.Context, so *marotte.SessionOpts, eo *maro
 	if gate != nil {
 		select {
 		case <-gate:
+			if gateErr != nil {
+				return gateErr
+			}
 		case <-ctx.Done():
 			return ctx.Err()
 		}
