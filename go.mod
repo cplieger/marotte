@@ -5,8 +5,9 @@ go 1.27.5
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/cplieger/go/errcode v1.0.0-dev.4 // indirect
-	github.com/cplieger/go/httpcache v1.2.0-dev.1 // indirect
+	github.com/cplieger/go/httpcache v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/httpclient v1.2.0 // indirect
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.4 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.3 // indirect
 	github.com/cplieger/go/scheduler v1.1.0 // indirect
@@ -44,10 +45,10 @@ require (
 	github.com/tailscale/hujson v0.0.0-20261128205455-cb690bbf4833
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/image v0.48.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.44.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 	golang.org/x/tools v0.53.0
 	pgregory.net/rapid v1.3.0
 )
