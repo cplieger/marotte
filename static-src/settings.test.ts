@@ -1633,7 +1633,7 @@ describe("the agent-capability selects and the shell timeout", () => {
       <input type="number" id="shell-command-timeout">`;
   });
 
-  it("paints the Kiro code review switch and When to review, disabled while the switch is off", () => {
+  it("paints the Kiro reviewer switch and When to review, disabled while the switch is off", () => {
     applyGeneralPanel(
       settingsPayload({ code_review_enabled: true, code_review_launch: "autofix" }),
     );
@@ -1648,7 +1648,7 @@ describe("the agent-capability selects and the shell timeout", () => {
     expect(sel("code-review-launch").disabled).toBe(true);
   });
 
-  it("stores the code review switch and When to review, enabling the choice as the switch turns on", async () => {
+  it("stores the Kiro reviewer switch and When to review, enabling the choice as the switch turns on", async () => {
     const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ code_review_enabled: false }));
     vi.mocked(patchSettings).mockClear();

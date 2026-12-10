@@ -22,7 +22,7 @@ export type CondOp = "all" | "any";
 
 export type ContentKind = "text" | "binary" | "not_utf8" | "too_large";
 
-export type ContextResetCause = "session_missing" | "load_failed" | "empty_retry";
+export type ContextResetCause = "session_missing" | "load_failed" | "empty_retry" | "launching_session";
 
 export type DecisionKind = "permission" | "elicitation" | "user_input";
 
@@ -1560,8 +1560,8 @@ export interface EntryCompactionFailed {
 }
 
 /**
- * EntryContextReset is the context_reset payload: the chat moved to a new engine session that
- * holds none of the turns above this entry, so the agent does not remember them.
+ * EntryContextReset is the context_reset payload: the chat moved to another engine session that
+ * lacks turns above this entry, so the agent does not remember them.
  */
 export interface EntryContextReset {
   cause: ContextResetCause;
@@ -5388,9 +5388,9 @@ export interface SlashCommand {
 }
 
 /**
- * SlashCommandsResponse is GET /api/slash-commands's reply. Ready is false until
- * KAS has sent a catalog, so an empty Commands then means "not known yet" rather
- * than "none".
+ * SlashCommandsResponse is GET /api/slash-commands?chat_id=<id>'s reply: the chat's own
+ * session list, else the workspace list. Ready is false until KAS has sent that
+ * list, so an empty Commands then means "not known yet" rather than "none".
  */
 export interface SlashCommandsResponse {
   commands: SlashCommand[];

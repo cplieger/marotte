@@ -724,15 +724,19 @@ whose id is a child session of role subagent, owned by the parent, with its own 
 to redirect it. marotte routes the child's frames to its parent chat, writes them to the child's own
 log under that chat and lists the child's asks in the chat. With background jobs off, KAS keeps the
 agentSubtaskId lane on the parent's frames whatever the declaration.`,
-	"setting.codeReview": `SENT on initialize and on both session doors from "Kiro code review" (code_review_enabled,
+	"setting.codeReview": `SENT on initialize and on both session doors from "Kiro reviewer" (code_review_enabled,
 default off, matching KAS's registry row), {"enabled": false} included. The two rows are one gate:
 KAS's codeReviewEnabled lets a connection false win and otherwise takes the session value over the
 connection one, and _kiro/codeReview/list and get check the connection value alone, so the
 connection row is what makes the reviews list answer and the session row restates the value on
-session/load over the recorded codeReviewEnabled. On, KAS adds the code_review tool, which sends the
-session's redacted change set to the hosted review service behind an approval, the
-_kiro/codeReview/changed notification and the codeReviewLaunch option, and a finished review wakes
-the session. The engine half applies at restart, the session half at reload.`,
+session/load over the recorded codeReviewEnabled. While on, the session row also carries launch from
+When to review (code_review_launch): KAS 3.9.0 reads settings.codeReview.launch from the session
+request alone, stores it at session/new and applies it at session/load only to a session that has
+code review, so the codeReviewLaunch heal still sets it when a chat moves into a review mode. On,
+KAS adds the code_review tool, which sends the session's redacted change set to the hosted review
+service behind an approval, the _kiro/codeReview/changed notification and the codeReviewLaunch
+option, and a finished review wakes the session. The engine half applies at restart, the session
+half at reload.`,
 	"capability.sharedModelPicker": `SENT true. kiro-cli 3.8.0 reads _meta.kiro.sharedModelPicker === true in one place,
 pickerForModelOption: with its model_picker experiment on, an undeclaring client's Model select
 leaves out every model the account hid in another Kiro client (keeping the default, Auto and the

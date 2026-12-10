@@ -6,6 +6,7 @@ package command
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -282,6 +283,47 @@ func TestCmdPinTab_RefusesAnAbsentTab(t *testing.T) {
 				t.Errorf("status = %d, want %d (%s)", statusOf(err), tc.want, errText(err))
 			}
 		})
+	}
+}
+
+// TestCmdPinTab_ValidatesTheOrderAsReorderDoes: a drop between sections sends its landing order
+// on the pin, so the order meets reorder_tabs' door: every id the identifier rule, the decode
+// bound 413, and a set the server does not hold 409.
+func TestCmdPinTab_ValidatesTheOrderAsReorderDoes(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	mem, st, _ := newTabbedMembership(t, store)
+	a := createChat(t, mem, "op-a")
+	b := createChat(t, mem, "op-b")
+	long := make([]string, tabs.MaxTabs+1)
+	for i := range long {
+		long[i] = "x"
+	}
+
+	cases := []struct {
+		desc  string
+		order []string
+		want  int
+	}{
+		{desc: "an id outside the identifier rule", order: []string{b.Subject.ID, "a/b"}, want: http.StatusBadRequest},
+		{desc: "an empty id", order: []string{b.Subject.ID, ""}, want: http.StatusBadRequest},
+		{desc: "an order longer than the decode bound", order: long, want: http.StatusRequestEntityTooLarge},
+		{desc: "a short list", order: []string{b.Subject.ID}, want: http.StatusConflict},
+		{desc: "an id that is not open", order: []string{b.Subject.ID, "ghost"}, want: http.StatusConflict},
+		{desc: "the open set", order: []string{b.Subject.ID, a.Subject.ID}, want: http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.desc, func(t *testing.T) {
+			_, err := cmdPinTab(t.Context(), mem, tabCmd(t, marotte.CmdPinTab,
+				marotte.PinTabCommand{ID: b.Subject.ID, Pinned: true, Order: tc.order, OpID: "op-drop"}))
+
+			if statusOf(err) != tc.want {
+				t.Errorf("status = %d, want %d (%s)", statusOf(err), tc.want, errText(err))
+			}
+		})
+	}
+	open, _ := st.List()
+	if got := subjectIDs(open); !slices.Equal(got, []string{b.Subject.ID, a.Subject.ID}) || !open[0].Pinned {
+		t.Errorf("after the accepted drop: order %v pinned %v, want b first and pinned", got, open[0].Pinned)
 	}
 }
 

@@ -1,6 +1,10 @@
 package agent
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/cplieger/marotte/internal/marotte"
+)
 
 type bridgeState int
 
@@ -11,8 +15,10 @@ const (
 
 // mu guards the fields and state encodes the lifecycle phase.
 type sharedBridge struct {
-	// leased is the entry's session; only session_lease.go reads or writes it.
+	// leased is the entry's session and lane its lane at the attach: a handle a later door reuses gets a new lane, so
+	// the pair, not the handle, names this entry's session. Only session_lease.go reads or writes them.
 	leased engineSession
+	lane   <-chan marotte.Notification
 	// life is the life the entry's leases are counted on (newSharedBridge).
 	life leaseLife
 	// settled is the generation's readiness from the session open's first instant: openBridge hands sb to

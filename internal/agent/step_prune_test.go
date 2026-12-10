@@ -644,7 +644,7 @@ func TestPruneStepLogs_KeepsWhatTheAgePassKeeps(t *testing.T) {
 			t.Fatalf("Setup: OpenTab(%s): %v", id, err)
 		}
 		if id == "wf_pin" {
-			if _, err := p.tabs.SetPinned(t.Context(), opened.Subject.ID, true); err != nil {
+			if _, err := p.tabs.SetPinned(t.Context(), opened.Subject.ID, true, nil); err != nil {
 				t.Fatalf("Setup: SetPinned: %v", err)
 			}
 		}

@@ -98,11 +98,13 @@ describe("the Code reviews list", () => {
     expect(first.querySelector(".entry-sub")?.textContent).toBe("1 blocking \u00b7 3 open");
   });
 
-  it("says code review is off while the switch is off", async () => {
+  it("says Kiro reviewer is off while the switch is off", async () => {
     listReply = { ok: false, status: 409, data: null, error: "off", code: "code_review_off" };
     void refreshReviews();
     await vi.waitFor(() => {
-      expect(panel.textContent).toContain("Kiro code review is off");
+      expect(panel.textContent).toContain(
+        "Kiro reviewer is off. Turn it on in Settings, Agent capabilities, to see your reviews here.",
+      );
     });
     expect(rows()).toEqual([]);
   });

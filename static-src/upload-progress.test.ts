@@ -28,6 +28,11 @@ vi.mock("./dom.js", () => ({
   },
 }));
 
+import {
+  _resetForTest as forgetServerEpoch,
+  noteServerEpoch,
+  setEpochChangeSink,
+} from "./server-epoch.js";
 import { uploadFiles } from "./upload.js";
 
 type Listener = (e: Event) => void;
@@ -37,6 +42,7 @@ class FakeXHR {
   static last: FakeXHR | null = null;
   status = 200;
   responseText = "{}";
+  readonly responseHeaders = new Map<string, string>();
   timeout = 0;
   readonly upload = {
     listeners: new Map<string, Listener[]>(),
@@ -68,6 +74,10 @@ class FakeXHR {
 
   abort(): void {
     this.fire("abort");
+  }
+
+  getResponseHeader(name: string): string | null {
+    return this.responseHeaders.get(name.toLowerCase()) ?? null;
   }
 
   addEventListener(type: string, fn: Listener): void {
@@ -145,6 +155,7 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.replaceChildren();
+  forgetServerEpoch();
 });
 
 describe("the container is a plain layout div", () => {
@@ -255,5 +266,28 @@ describe("the request", () => {
     const parts = form.getAll("files");
     expect(parts.every((p) => p instanceof File)).toBe(true);
     expect(parts.map((p) => (p instanceof File ? p.name : p))).toEqual(["a.png", "b.txt"]);
+  });
+});
+
+describe("the answer's process", () => {
+  it("is noted, and the upload still completes with the server's names", () => {
+    let changes = 0;
+    setEpochChangeSink(() => {
+      changes++;
+    });
+    noteServerEpoch("0123456789abcdef");
+    const done = vi.fn();
+    mountRow();
+    uploadFiles({ files: fileList("a.png"), targetDir: "/uploads", onComplete: done });
+    const xhr = FakeXHR.last;
+    if (xhr === null) {
+      throw new Error("no xhr");
+    }
+    xhr.responseHeaders.set("marotte-epoch", "fedcba9876543210");
+    xhr.responseText = '{"uploaded":["a-1.png"]}';
+    xhr.fire("load");
+
+    expect(changes).toBe(1);
+    expect(done).toHaveBeenCalledWith(["/uploads/a-1.png"]);
   });
 });

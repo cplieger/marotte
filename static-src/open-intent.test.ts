@@ -183,6 +183,8 @@ vi.mock("./tabs-drag.js", () => ({
   attachDrag: vi.fn(),
   isDragHandled: vi.fn(() => false),
   setReorderCallback: vi.fn(),
+  setMoveCallback: vi.fn(),
+  setCloseCallback: vi.fn(),
   setReprojectCallback: vi.fn(),
   dragOwnsStrip: vi.fn(() => false),
   exceedsSlop: vi.fn(() => false),

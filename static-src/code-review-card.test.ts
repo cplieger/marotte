@@ -167,7 +167,7 @@ describe("the review card", () => {
     expect(host.querySelectorAll(".code-review-finding")).toHaveLength(1);
   });
 
-  it("says the review cannot be read while code review is off", async () => {
+  it("says the review cannot be read while Kiro reviewer is off", async () => {
     reply = {
       ok: false,
       status: 409,
@@ -177,7 +177,7 @@ describe("the review card", () => {
     };
     const host = codeReviewHost(ID);
     await vi.waitFor(() => {
-      expect(host.textContent).toContain("Kiro code review is off");
+      expect(host.textContent).toContain("Kiro reviewer is off, so this review cannot be read.");
     });
   });
 });

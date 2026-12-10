@@ -1,9 +1,10 @@
-// Universal file upload with progress. XMLHttpRequest, because fetch exposes no upload progress; one
-// of two places that bypass api-client.ts (the other is transport.ts's SSE).
+// Universal file upload with progress. XMLHttpRequest, because fetch exposes no upload progress, so
+// it notes the answer's process itself, as epochFetch does for every fetch.
 
 import { $ } from "./dom.js";
 import { hasErrorString } from "./actions/index.js";
 import { joinPath } from "./files-shared.js";
+import { EPOCH_HEADER, noteServerEpoch } from "./server-epoch.js";
 
 interface UploadOptions {
   files: FileList;
@@ -120,6 +121,7 @@ export function uploadFiles(opts: UploadOptions): void {
     }
   });
   xhr.addEventListener("load", () => {
+    noteServerEpoch(xhr.getResponseHeader(EPOCH_HEADER) ?? "");
     teardownCancelUI();
     if (xhr.status >= 200 && xhr.status < 300) {
       bar.value = 100;

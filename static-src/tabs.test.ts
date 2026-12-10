@@ -125,6 +125,8 @@ vi.mock("./tabs-drag.js", async (importOriginal) => ({
   attachDrag: vi.fn(),
   isDragHandled: vi.fn(() => false),
   setReorderCallback: vi.fn(),
+  setMoveCallback: vi.fn(),
+  setCloseCallback: vi.fn(),
   yieldDragToMenu: vi.fn(() => true),
 }));
 // The COMPLETE store helper (the factory's name stores, the close's active-pointer writers, and
@@ -229,6 +231,8 @@ import {
   attachDrag,
   pointerDragActivation,
   setReorderCallback,
+  setMoveCallback,
+  setCloseCallback,
   yieldDragToMenu,
 } from "./tabs-drag.js";
 import { loadCSS, mountAppCSS, ruleBody } from "./__test-helpers__/css-rules.js";
@@ -266,6 +270,9 @@ bindTabsSync({ ingest: ingestTabsChanged, list: listTabs });
 // at module load and every suite below clears mocks in its beforeEach. Driving it
 // is exactly what a completed drag does.
 const commitDrop = vi.mocked(setReorderCallback).mock.calls[0]?.[0];
+// The same for a drop into another section and a drop on History.
+const commitMove = vi.mocked(setMoveCallback).mock.calls[0]?.[0];
+const commitCloseDrop = vi.mocked(setCloseCallback).mock.calls[0]?.[0];
 
 // `materializeTab` needs openers registered; a spec's `onClose` is the FACTORY's, so a teardown is
 // watched through the opener it delegates to.
@@ -2903,6 +2910,133 @@ describe("tab sections", () => {
     });
     await settleTabs();
     expect(await sectionRefs()).toEqual({ open: ["b"], pinned: ["a"] });
+  });
+});
+
+// A drop into the other section pins or unpins at the drop position: one `pin_tab` carrying the
+// whole order, shown before the server answers and put back if it refuses.
+describe("a drop between sections", () => {
+  const pinnedList = (): HTMLElement => $.pinnedList;
+  const openList = (): HTMLElement => $.tabList;
+
+  async function twoOpenTwoPinned(): Promise<void> {
+    await openChats("a", "b", "p", "q");
+    await setTabPinned(chatID("p"), true);
+    await setTabPinned(chatID("q"), true);
+    expect(await sectionRefs()).toEqual({ open: ["a", "b"], pinned: ["p", "q"] });
+  }
+
+  it("pins an Open tab dropped among the pinned at its position, in one pin_tab", async () => {
+    expect.assertions(7);
+    await twoOpenTwoPinned();
+    const pinsBefore = tabServer.sentOfType("pin_tab").length;
+    expect(
+      commitMove?.(chatID("b"), pinnedList(), [chatID("p"), chatID("b"), chatID("q")]),
+    ).toEqual([chatID("p"), chatID("b"), chatID("q")]);
+    expect(await sectionRefs(), "shown before the answer").toEqual({
+      open: ["a"],
+      pinned: ["p", "b", "q"],
+    });
+    await settleTabs();
+    const sent = tabServer.sentOfType("pin_tab").slice(pinsBefore);
+    expect(sent.map((c) => c.payload)).toEqual([
+      expect.objectContaining({
+        id: chatID("b"),
+        pinned: true,
+        order: [chatID("a"), chatID("p"), chatID("b"), chatID("q")],
+      }),
+    ]);
+    expect(tabServer.sentOfType("reorder_tabs")).toHaveLength(0);
+    expect(await sectionRefs()).toEqual({ open: ["a"], pinned: ["p", "b", "q"] });
+    expect(tabServer.subjects().find((t) => t.ref === "b")?.pinned).toBe(true);
+  });
+
+  it("unpins a pinned tab dropped among the open at its position", async () => {
+    expect.assertions(4);
+    await twoOpenTwoPinned();
+    commitMove?.(chatID("q"), openList(), [chatID("a"), chatID("q"), chatID("b")]);
+    await settleTabs();
+    expect(tabServer.sentOfType("pin_tab").at(-1)?.payload).toEqual(
+      expect.objectContaining({
+        id: chatID("q"),
+        pinned: false,
+        order: [chatID("a"), chatID("q"), chatID("b"), chatID("p")],
+      }),
+    );
+    expect(await sectionRefs()).toEqual({ open: ["a", "q", "b"], pinned: ["p"] });
+    expect(tabServer.subjects().find((t) => t.ref === "q")?.pinned).toBe(false);
+  });
+
+  it("only reorders on a drop inside one section", async () => {
+    expect.assertions(3);
+    await twoOpenTwoPinned();
+    const pinsBefore = tabServer.sentOfType("pin_tab").length;
+    commitDrop?.([chatID("b"), chatID("a")]);
+    await settleTabs();
+    expect(tabServer.sentOfType("pin_tab")).toHaveLength(pinsBefore);
+    expect(tabServer.sentOfType("reorder_tabs")).toHaveLength(1);
+  });
+
+  it("puts the tab back, shows the pin error and re-lists when the order went stale (409)", async () => {
+    expect.assertions(4);
+    await twoOpenTwoPinned();
+    const listsBefore = tabServer.listCalls();
+    tabServer.failNext("pin_tab", 409, "set moved");
+    tabServer.queueList(null);
+    commitMove?.(chatID("b"), pinnedList(), [chatID("p"), chatID("b"), chatID("q")]);
+    await settleTabs();
+    expect(await sectionRefs()).toEqual({ open: ["a", "b"], pinned: ["p", "q"] });
+    expect(tabServer.listCalls()).toBe(listsBefore + 1);
+    expect(vi.mocked(toastErrorFn).mock.calls.map((c) => c[0])).toEqual([
+      expect.stringContaining("Could not pin that tab"),
+    ]);
+  });
+
+  it("puts the tab back and shows the pin error when the command fails", async () => {
+    expect.assertions(3);
+    await twoOpenTwoPinned();
+    tabServer.failNext("pin_tab", 500, "boom");
+    commitMove?.(chatID("q"), openList(), [chatID("q"), chatID("a"), chatID("b")]);
+    await settleTabs();
+    expect(await sectionRefs()).toEqual({ open: ["a", "b"], pinned: ["p", "q"] });
+    expect(vi.mocked(toastErrorFn).mock.calls.map((c) => c[0])).toEqual([
+      expect.stringContaining("Could not pin that tab"),
+    ]);
+  });
+
+  it("refuses a Bot's tab dropped into another section, sending nothing", async () => {
+    expect.assertions(3);
+    tabServer.markBots("x");
+    await openChats("a", "x");
+    expect(commitMove?.(chatID("x"), pinnedList(), [chatID("x")])).toBeNull();
+    await settleTabs();
+    expect(tabServer.sentOfType("pin_tab")).toHaveLength(0);
+    expect(await botRefs()).toEqual(["x"]);
+  });
+
+  it("closes an idle tab dropped on History through the close path", async () => {
+    expect.assertions(2);
+    await openChats("a", "b");
+    const id = chatID("a");
+    commitCloseDrop?.(id);
+    await settleTabs();
+    expect(tabServer.sentOfType("close_tab").map((c) => c.payload["id"])).toEqual([id]);
+    expect(hasTab("chat", "a")).toBe(false);
+  });
+
+  it("asks the close gate on a History drop, and a Cancel keeps the tab", async () => {
+    expect.assertions(4);
+    await openChats("a", "b");
+    const gate = vi.fn<Parameters<typeof registerCloseGate>[0]>(() => ({
+      verdict: Promise.resolve(false),
+    }));
+    registerCloseGate(gate);
+    commitCloseDrop?.(chatID("a"));
+    await settleTabs();
+    expect(gate).toHaveBeenCalledTimes(1);
+    expect(gate.mock.calls[0]?.[1]).toBe("a");
+    expect(hasTab("chat", "a")).toBe(true);
+    expect(tabServer.sentOfType("close_tab")).toHaveLength(0);
   });
 });
 

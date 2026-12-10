@@ -86,6 +86,7 @@ const NOT_A_SEGMENT = new Set([
   "git-changes-tab.ts pathsQuery(moved)",
   "git-status-store.ts scopeQuery(paths)",
   "run-turn-range.ts params",
+  "slash-menu.ts query",
   "store-load.ts params",
   'store-load.ts query === "" ? "" : `?${query}`',
 ]);

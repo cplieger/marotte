@@ -10,6 +10,8 @@ import {
   dragOwnsStrip,
   setReorderCallback,
   setReprojectCallback,
+  setMoveCallback,
+  setCloseCallback,
   attachDrag,
   pointerDragActivation,
   exceedsSlop,
@@ -1418,26 +1420,45 @@ describe("ending a live drag", () => {
   });
 });
 
-/** The sectioned column: `#tab-sections` scrolls and holds `#open-section` (the harness strip
- *  under a header) above `#pinned-section` (p and q under a header), then `#history-section`, then
- *  empty tail down to 500px. */
+/** The sectioned column, as `index.html` holds it: `#tab-sections` scrolls and holds
+ *  `#open-section` (the harness strip), `#pinned-section` (p and q), `#bot-section` (x) and
+ *  `#history-section`, each under a 30px header, then empty tail down to 500px. */
 describe("a strip split into sections", () => {
   let sections: HTMLElement;
+  let openHead: HTMLElement;
   let pinnedSection: HTMLElement;
   let pinnedList: HTMLElement;
   let pinnedHead: HTMLElement;
+  let botList: HTMLElement;
+  let botHead: HTMLElement;
   let historySection: HTMLElement;
+  let historyHead: HTMLElement;
   let transcript: HTMLElement;
   let committedPinned: string[];
+  let committedBots: string[];
+  let move: ReturnType<typeof vi.fn>;
+  let closeDrop: ReturnType<typeof vi.fn>;
 
-  function sectionOf(id: string, into: HTMLElement, name: string): HTMLElement {
+  function sectionOf(
+    id: string,
+    into: HTMLElement,
+    name: string,
+    drop?: { readonly kind: string; readonly label: string },
+  ): HTMLElement {
     const section = document.createElement("section");
     section.id = id;
     section.className = "side-section";
+    if (drop !== undefined) {
+      section.dataset["drop"] = drop.kind;
+      section.dataset["dropLabel"] = drop.label;
+    }
     const head = document.createElement("h2");
-    head.className = "side-section-head";
+    head.className = "side-section-h";
     head.style.cssText = `margin:0;height:${String(ROW_H)}px`;
-    head.textContent = name;
+    const label = document.createElement("span");
+    label.className = "side-section-name";
+    label.textContent = name;
+    head.append(label);
     section.append(head, into);
     return section;
   }
@@ -1452,9 +1473,14 @@ describe("a strip split into sections", () => {
     });
   }
 
-  const pinnedOrder = (): string[] =>
-    [...pinnedList.children].map((r) => (r as HTMLElement).dataset["tabId"] ?? "");
-  const tailY = 400;
+  const orderOf = (into: HTMLElement): string[] =>
+    [...into.children].map((r) => (r as HTMLElement).dataset["tabId"] ?? "");
+  const pinnedOrder = (): string[] => orderOf(pinnedList);
+  const tailY = 450;
+  const targets = (): string[] =>
+    [...sections.querySelectorAll<HTMLElement>(".side-section-h[data-drop-target]")].map(
+      (h) => h.dataset["dropTarget"] ?? "",
+    );
 
   function build(withPinned: boolean): void {
     sections = document.createElement("div");
@@ -1464,34 +1490,78 @@ describe("a strip split into sections", () => {
     list.style.cssText = "display:block";
     pinnedList = document.createElement("div");
     pinnedList.id = "pinned-list";
+    pinnedList.className = "side-section-list";
     pinnedList.style.cssText = "display:block";
     stubPointerCapture(pinnedList);
     if (withPinned) {
       addRow(pinnedList, "p");
       addRow(pinnedList, "q");
     }
-    pinnedSection = sectionOf("pinned-section", pinnedList, "Pinned");
+    botList = document.createElement("div");
+    botList.id = "bot-list";
+    botList.className = "side-section-list";
+    botList.style.cssText = "display:block";
+    stubPointerCapture(botList);
+    addRow(botList, "x");
+    const openSection = sectionOf("open-section", list, "Open", {
+      kind: "tabs",
+      label: "Unpin tab",
+    });
+    openHead = openSection.firstElementChild as HTMLElement;
+    pinnedSection = sectionOf("pinned-section", pinnedList, "Pinned", {
+      kind: "tabs",
+      label: "Pin tab",
+    });
     pinnedSection.hidden = !withPinned;
     pinnedHead = pinnedSection.firstElementChild as HTMLElement;
-    historySection = sectionOf("history-section", document.createElement("ul"), "History");
-    sections.append(sectionOf("open-section", list, "Open"), pinnedSection, historySection);
+    const botSection = sectionOf("bot-section", botList, "Bots");
+    botHead = botSection.firstElementChild as HTMLElement;
+    historySection = sectionOf("history-section", document.createElement("ul"), "History", {
+      kind: "close",
+      label: "Close tab",
+    });
+    historyHead = historySection.firstElementChild as HTMLElement;
+    sections.append(openSection, pinnedSection, botSection, historySection);
     document.body.appendChild(sections);
     transcript = document.createElement("div");
     transcript.style.cssText =
       "position:absolute;top:0;left:300px;width:200px;height:100px;overflow-y:auto";
     document.body.appendChild(transcript);
     committedPinned = pinnedOrder();
+    committedBots = ["x"];
     reorder.mockImplementation((order: string[]): readonly string[] | null => {
-      if (order.includes("p")) {
+      if (order.includes("x")) {
+        committedBots = order;
+      } else if (order.includes("p")) {
         committedPinned = order;
       } else {
         committed = order.flatMap((id) => (id === "a" ? ["a", "s"] : [id]));
       }
       return order;
     });
+    move = vi.fn((id: string, into: HTMLElement, order: string[]): readonly string[] | null => {
+      committed = committed.filter((r) => r !== id);
+      committedPinned = committedPinned.filter((r) => r !== id);
+      if (into === pinnedList) {
+        committedPinned = order;
+      } else {
+        committed = order.flatMap((r) => (r === "a" ? ["a", "s"] : [r]));
+      }
+      return order;
+    });
+    closeDrop = vi.fn();
+    setMoveCallback(
+      move as unknown as (
+        id: string,
+        into: HTMLElement,
+        order: string[],
+      ) => readonly string[] | null,
+    );
+    setCloseCallback(closeDrop as unknown as (id: string) => void);
     reproject.mockImplementation(() => {
       reseat(list, committed);
       reseat(pinnedList, committedPinned);
+      reseat(botList, committedBots);
     });
   }
 
@@ -1520,8 +1590,8 @@ describe("a strip split into sections", () => {
     }
 
     it.each([
-      { over: "a pinned row", y: (): number => mid(rows["p"] as HTMLElement) },
-      { over: "the Pinned header", y: (): number => mid(pinnedHead) },
+      { over: "a Bot row", y: (): number => mid(rows["x"] as HTMLElement) },
+      { over: "the Bots header", y: (): number => mid(botHead) },
       { over: "the column's foot, outside #tab-sections", y: (): number => 520 },
     ])("cancels an Open row released over $over", ({ y }) => {
       build(true);
@@ -1530,35 +1600,70 @@ describe("a strip split into sections", () => {
 
       expectStripQuiet(START);
       expect(reorder).not.toHaveBeenCalled();
+      expect(move).not.toHaveBeenCalled();
       expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Move cancelled");
     });
 
-    it("cancels a pinned row released over an Open row", () => {
+    it("shows no drop target while a row rests over the Bots section", () => {
       build(true);
-      const row = rows["q"] as HTMLElement;
-      startRealDrag(row, mid(rows["p"] as HTMLElement) - 1);
+      const row = rows["b"] as HTMLElement;
+      startRealDrag(row, mid(rows["x"] as HTMLElement));
       vi.advanceTimersByTime(REORDER_STILL_MS);
-      expect(pinnedOrder(), "the preview moved the row").toEqual(["q", "p"]);
-      document.body.dispatchEvent(
-        ptr("pointerup", { clientX: 10, clientY: mid(rows["b"] as HTMLElement) }),
-      );
+      expect(targets()).toEqual([]);
+      expect(orderOf(botList), "no slot opened among the Bots").toEqual(["x"]);
+      expect(domOrder(), "no slot opened in its own list either").toEqual(START);
+      row.dispatchEvent(ptr("pointermove", { clientY: mid(botHead), buttons: 1 }));
+      vi.advanceTimersByTime(REORDER_STILL_MS);
+      expect(targets()).toEqual([]);
+      expect(domOrder()).toEqual(START);
+      expect(vi.mocked(announce).mock.calls.flat().join("|")).not.toContain("Drop position");
+    });
 
-      expect(pinnedOrder()).toEqual(["p", "q"]);
+    it("opens no slot among the Bots while a Bot row rests over another section", () => {
+      build(true);
+      addRow(botList, "y");
+      committedBots = ["x", "y"];
+      const row = rows["y"] as HTMLElement;
+      startRealDrag(row, mid(rows["b"] as HTMLElement));
+      vi.advanceTimersByTime(REORDER_STILL_MS);
+
+      expect(orderOf(botList)).toEqual(["x", "y"]);
+      expect(targets()).toEqual([]);
+      expect(vi.mocked(announce).mock.calls.flat().join("|")).not.toContain("Drop position");
+      row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: mid(rows["b"] as HTMLElement) }));
       expect(reorder).not.toHaveBeenCalled();
       expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Move cancelled");
     });
 
-    it("cancels a release on the History section, which holds no tab", () => {
-      build(false);
-      const row = rows["a"] as HTMLElement;
-      const y = mid(historySection);
+    it("takes no close on a release where a hidden History would sit", () => {
+      build(true);
+      const y = mid(historyHead);
+      historySection.hidden = true;
+      const row = rows["b"] as HTMLElement;
       startRealDrag(row, y);
       vi.advanceTimersByTime(REORDER_STILL_MS);
-      expect(domOrder(), "the preview moved the row").not.toEqual(START);
+      expect(targets()).toEqual([]);
       row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: y }));
 
-      expect(reorder).not.toHaveBeenCalled();
-      expect(domOrder()).toEqual(START);
+      expect(closeDrop).not.toHaveBeenCalled();
+      expect(reorder.mock.calls).toEqual([[["a", "c", "b"]]]);
+    });
+
+    it.each([
+      { over: "an Open row", y: (): number => mid(rows["b"] as HTMLElement) },
+      { over: "the Pinned header", y: (): number => mid(pinnedHead) },
+      { over: "the History header", y: (): number => mid(historyHead) },
+    ])("cancels a Bot row released over $over: it never leaves its section", ({ y }) => {
+      build(true);
+      const row = rows["x"] as HTMLElement;
+      startRealDrag(row, y());
+      vi.advanceTimersByTime(REORDER_STILL_MS);
+      expect(targets(), "no section reads as its destination").toEqual([]);
+      row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: y() }));
+
+      expect(orderOf(botList)).toEqual(["x"]);
+      expect(move).not.toHaveBeenCalled();
+      expect(closeDrop).not.toHaveBeenCalled();
       expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Move cancelled");
     });
 
@@ -1569,6 +1674,7 @@ describe("a strip split into sections", () => {
       row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: tailY }));
 
       expect(reorder.mock.calls).toEqual([[["b", "c", "a"]]]);
+      expect(move).not.toHaveBeenCalled();
       expect(domOrder()).toEqual(["b", "c", "a", "s"]);
       expect(vi.mocked(announce)).not.toHaveBeenCalledWith("Move cancelled");
       expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Moved a to position 3");
@@ -1581,20 +1687,191 @@ describe("a strip split into sections", () => {
       row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: tailY }));
 
       expect(reorder.mock.calls).toEqual([[["q", "p"]]]);
+      expect(move).not.toHaveBeenCalled();
       expect(row.parentElement, "it stays pinned").toBe(pinnedList);
       expect(pinnedOrder()).toEqual(["q", "p"]);
       expect(domOrder(), "Open is untouched").toEqual(START);
       expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Moved p to position 2");
     });
 
-    it("lands a release on its own header first in its section", () => {
+    it("lands a release on its own header first in its section, as a reorder", () => {
       build(true);
       const row = rows["q"] as HTMLElement;
       startRealDrag(row, mid(pinnedHead));
+      vi.advanceTimersByTime(REORDER_STILL_MS);
+      expect(targets(), "its own section is no destination").toEqual([]);
       row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: mid(pinnedHead) }));
 
       expect(reorder.mock.calls).toEqual([[["q", "p"]]]);
+      expect(move).not.toHaveBeenCalled();
       expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Moved q to position 1");
+    });
+  });
+
+  describe("a drop between sections", () => {
+    it("pins an Open row released over a pinned row at that position", () => {
+      build(true);
+      const row = rows["c"] as HTMLElement;
+      const y = mid(rows["p"] as HTMLElement) - 1;
+      startRealDrag(row, y);
+      row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: y }));
+
+      expect(move.mock.calls).toEqual([["c", pinnedList, ["c", "p", "q"]]]);
+      expect(reorder).not.toHaveBeenCalled();
+      expect(row.parentElement).toBe(pinnedList);
+      expect(pinnedOrder()).toEqual(["c", "p", "q"]);
+      expect(domOrder()).toEqual(["a", "s", "b"]);
+      expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Moved c to Pinned, position 1");
+    });
+
+    it("unpins a pinned row released over an Open row at that position", () => {
+      build(true);
+      const row = rows["q"] as HTMLElement;
+      const y = mid(rows["b"] as HTMLElement) - 1;
+      startRealDrag(row, y);
+      row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: y }));
+
+      expect(move.mock.calls).toEqual([["q", list, ["a", "q", "b", "c"]]]);
+      expect(reorder).not.toHaveBeenCalled();
+      expect(row.parentElement).toBe(list);
+      expect(pinnedOrder()).toEqual(["p"]);
+      expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Moved q to Open, position 2");
+    });
+
+    it("opens the slot in the other section at rest, its header reading as the destination", () => {
+      build(true);
+      const row = rows["c"] as HTMLElement;
+      startRealDrag(row, mid(rows["p"] as HTMLElement) - 1);
+      vi.advanceTimersByTime(REORDER_STILL_MS);
+
+      expect(row.parentElement, "the dragged row is the slot").toBe(pinnedList);
+      expect(pinnedOrder()).toEqual(["c", "p", "q"]);
+      expect(targets()).toEqual(["Pin tab"]);
+      expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Drop position 1 in Pinned");
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expectStripQuiet(START);
+      expect(pinnedOrder()).toEqual(["p", "q"]);
+      expect(targets(), "the marker ends with the drag").toEqual([]);
+      expect(move).not.toHaveBeenCalled();
+    });
+
+    it.each([{ folded: false }, { folded: true }])(
+      "pins an Open row released on the Pinned header at the end of Pinned (folded: $folded)",
+      ({ folded }) => {
+        build(true);
+        pinnedList.toggleAttribute("data-folded", folded);
+        const row = rows["c"] as HTMLElement;
+        startRealDrag(row, mid(pinnedHead));
+        vi.advanceTimersByTime(REORDER_STILL_MS);
+        expect(targets()).toEqual(["Pin tab"]);
+        expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Pin tab");
+        row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: mid(pinnedHead) }));
+
+        expect(move.mock.calls).toEqual([["c", pinnedList, ["p", "q", "c"]]]);
+        expect(pinnedList.hasAttribute("data-folded"), "the drop leaves the fold as it was").toBe(
+          folded,
+        );
+        expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Moved c to Pinned, position 3");
+      },
+    );
+
+    it.each([
+      { over: "the Pinned header", head: (): HTMLElement => pinnedHead, label: "Pin tab" },
+      { over: "the History header", head: (): HTMLElement => historyHead, label: "Close tab" },
+    ])("announces Escape over $over as cancelled, the row never having left", ({ head, label }) => {
+      build(true);
+      const row = rows["c"] as HTMLElement;
+      startRealDrag(row, mid(head()));
+      vi.advanceTimersByTime(REORDER_STILL_MS);
+      expect(vi.mocked(announce)).toHaveBeenLastCalledWith(label);
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Move cancelled");
+      expect(move).not.toHaveBeenCalled();
+      expect(closeDrop).not.toHaveBeenCalled();
+      expectStripQuiet(START);
+    });
+
+    it("lands at the end of a folded Pinned when released over its rows", () => {
+      build(true);
+      pinnedList.dataset["folded"] = "";
+      const row = rows["c"] as HTMLElement;
+      const y = mid(rows["p"] as HTMLElement) - 1;
+      startRealDrag(row, y);
+      vi.advanceTimersByTime(REORDER_STILL_MS);
+      expect(pinnedOrder(), "a folded list opens no slot").toEqual(["p", "q"]);
+      expect(targets()).toEqual(["Pin tab"]);
+      row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: y }));
+
+      expect(move.mock.calls).toEqual([["c", pinnedList, ["p", "q", "c"]]]);
+    });
+
+    it.each([{ folded: false }, { folded: true }])(
+      "unpins a pinned row released on the Open header at the end of Open (folded: $folded)",
+      ({ folded }) => {
+        build(true);
+        list.toggleAttribute("data-folded", folded);
+        const row = rows["q"] as HTMLElement;
+        startRealDrag(row, mid(openHead));
+        vi.advanceTimersByTime(REORDER_STILL_MS);
+        expect(targets()).toEqual(["Unpin tab"]);
+        row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: mid(openHead) }));
+
+        expect(move.mock.calls).toEqual([["q", list, ["a", "b", "c", "q"]]]);
+        expect(list.hasAttribute("data-folded")).toBe(folded);
+        expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Moved q to Open, position 4");
+      },
+    );
+
+    it("shows an empty Pinned section as a target while a drag is live, and hides it after", () => {
+      build(false);
+      const row = rows["c"] as HTMLElement;
+      startRealDrag(row);
+      expect(pinnedSection.hidden, "shown for the drag").toBe(false);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(pinnedSection.hidden, "hidden again once it ends").toBe(true);
+
+      startRealDrag(row);
+      row.dispatchEvent(ptr("pointermove", { clientY: mid(pinnedHead), buttons: 1 }));
+      row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: mid(pinnedHead) }));
+      expect(move.mock.calls).toEqual([["c", pinnedList, ["c"]]]);
+    });
+
+    it("lands a first pin in place, not sliding in from the hidden Pinned's origin", () => {
+      build(false);
+      const paintStrip = reproject.getMockImplementation() as () => void;
+      reproject.mockImplementation(() => {
+        paintStrip();
+        pinnedSection.hidden = committedPinned.length === 0;
+      });
+      const row = rows["c"] as HTMLElement;
+      startRealDrag(row);
+      row.dispatchEvent(ptr("pointermove", { clientY: mid(pinnedHead), buttons: 1 }));
+      row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: mid(pinnedHead) }));
+
+      expect(row.parentElement).toBe(pinnedList);
+      expect(row.style.translate, "no slide toward the row's place").toBe("");
+    });
+
+    it.each([
+      { over: "the History header", y: (): number => mid(historyHead) },
+      { over: "the History section below it", y: (): number => mid(historyHead) + ROW_H },
+    ])("closes a row released on $over through the close path", ({ y }) => {
+      build(true);
+      historySection.style.minHeight = `${String(ROW_H * 3)}px`;
+      const row = rows["c"] as HTMLElement;
+      startRealDrag(row, y());
+      vi.advanceTimersByTime(REORDER_STILL_MS);
+      expect(targets()).toEqual(["Close tab"]);
+      expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Close tab");
+      row.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: y() }));
+
+      expect(closeDrop.mock.calls).toEqual([["c"]]);
+      expect(move).not.toHaveBeenCalled();
+      expect(reorder).not.toHaveBeenCalled();
+      expectStripQuiet(START);
+      expect(targets()).toEqual([]);
     });
   });
 
