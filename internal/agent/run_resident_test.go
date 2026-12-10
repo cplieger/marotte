@@ -501,6 +501,7 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 			lease:     runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_launched_from"},
 			otherRuns: []runlease.Lease{{WorkflowID: "wf_2", ChatID: "c1", ParentSessionID: "sess_now"}},
 			chain:     []string{"sess_launched_from", "sess_now"},
+			want:      errLaunchedFromEarlierSession,
 		},
 	}
 	for name, tc := range cases {
@@ -742,11 +743,13 @@ func TestControlHandler_SplitsAnUnavailableLaunchSessionFromAFailedLoad(t *testi
 	}
 }
 
-// A run from a retired segment is refused even with its chat open: that session is another one.
+// A run from a retired segment is refused even with its chat open, while the chat's current session launched a run
+// of its own.
 func TestRetry_RefusesARetiredSegmentRunWhileItsChatIsOpen(t *testing.T) {
 	t.Parallel()
 	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_2", ChatID: "c1", ParentSessionID: "sess_now"})
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList: kasRuns(t, map[string]any{
 			"workflowId": "wf_1", "status": "aborted", "parentSessionId": "sess_launched_from",
@@ -766,8 +769,8 @@ func TestRetry_RefusesARetiredSegmentRunWhileItsChatIsOpen(t *testing.T) {
 	}
 
 	_, err = h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("aborted", "sess_launched_from", "publish")), h.runs.retrySends.at("wf_1"))
-	if !errors.Is(err, errLaunchSessionUnavailable) {
-		t.Fatalf("Retry = %v, want errLaunchSessionUnavailable", err)
+	if !errors.Is(err, errLaunchedFromEarlierSession) {
+		t.Fatalf("Retry = %v, want errLaunchedFromEarlierSession", err)
 	}
 	if slices.Contains(br.callLog(), methodKiroWorkflowRetry) {
 		t.Error("the retry was sent on a chat open on a session the run was not launched from")

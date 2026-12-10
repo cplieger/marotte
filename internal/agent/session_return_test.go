@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,20 +24,40 @@ const (
 	currentSession  = "sess_now"
 )
 
-// returnHub is a chat on currentSession, with a turn the chat shows from it, that earlier ran launchedSession, and a
-// run launched from launchedSession that a restart paused.
-func returnHub(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
+// returnChat is a chat on currentSession, with a turn the chat shows from it, that earlier ran launchedSession.
+func returnChat(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
 	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
-	const chatID marotte.ChatID = "c1"
-	onSession(t, cs, chatID, launchedSession)
-	onSession(t, cs, chatID, currentSession)
-	boundTurn(t, cs, chatID, currentSession)
-	leaseRun(t, h, runlease.Lease{
-		WorkflowID: "wf_1", ChatID: string(chatID), ParentSessionID: launchedSession, Origin: runlease.OriginAgent,
-	})
+	onSession(t, cs, "c1", launchedSession)
+	onSession(t, cs, "c1", currentSession)
+	boundTurn(t, cs, "c1", currentSession)
 	return h, cs, br
+}
+
+// returnHub is returnChat with a run launched from launchedSession that a restart paused.
+func returnHub(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
+	t.Helper()
+	h, cs, br := returnChat(t)
+	leaseLaunched(t, h, "wf_1", launchedSession)
+	return h, cs, br
+}
+
+func leaseLaunched(t *testing.T, h *Runtime, workflowID, session string) {
+	t.Helper()
+	leaseRun(t, h, runlease.Lease{
+		WorkflowID: workflowID, ChatID: "c1", ParentSessionID: session, Origin: runlease.OriginAgent,
+	})
+}
+
+// wantChatOn fails t unless c1's record runs session with prior as its chain.
+func wantChatOn(t *testing.T, cs *testChatStore, session string, prior ...string) {
+	t.Helper()
+	rec := chatRecord(t, cs, "c1")
+	if rec.ACPSessionID != session || !slices.Equal(rec.PriorACPSessionIDs, prior) {
+		t.Errorf("chat runs %q with prior chain %v, want %q with %v",
+			rec.ACPSessionID, rec.PriorACPSessionIDs, session, prior)
+	}
 }
 
 func TestEnsureResident_ARunFromTheChatsEarlierSessionReturnsTheChatToIt(t *testing.T) {
@@ -55,11 +78,7 @@ func TestEnsureResident_ARunFromTheChatsEarlierSessionReturnsTheChatToIt(t *test
 	if !slices.Contains(br.callLog(), methodKiroWorkflowResume) {
 		t.Errorf("the resume never reached KAS; calls were %v", br.callLog())
 	}
-	rec := chatRecord(t, cs, "c1")
-	if rec.ACPSessionID != launchedSession || !slices.Equal(rec.PriorACPSessionIDs, []string{currentSession}) {
-		t.Errorf("chat runs %q with prior chain %v, want %q with [%s]",
-			rec.ACPSessionID, rec.PriorACPSessionIDs, launchedSession, currentSession)
-	}
+	wantChatOn(t, cs, launchedSession, currentSession)
 	if got := contextResets(t, cs, "c1"); !slices.Equal(got, []marotte.ContextResetCause{marotte.ContextResetLaunchingSession}) {
 		t.Errorf("context resets = %v, want exactly [launching_session]", got)
 	}
@@ -143,14 +162,84 @@ func TestSessionLoad_ALaunchingSessionThatDoesNotLoad(t *testing.T) {
 			if got := doors.Load(); got != tc.wantDoors {
 				t.Errorf("%d doors ran, want %d", got, tc.wantDoors)
 			}
-			rec := chatRecord(t, cs, "c1")
-			if rec.ACPSessionID != currentSession || !slices.Equal(rec.PriorACPSessionIDs, []string{launchedSession}) {
-				t.Errorf("chat runs %q with prior chain %v, want %q with [%s]",
-					rec.ACPSessionID, rec.PriorACPSessionIDs, currentSession, launchedSession)
-			}
+			wantChatOn(t, cs, currentSession, launchedSession)
 			if got := contextResets(t, cs, "c1"); len(got) != 0 {
 				t.Errorf("context resets = %v, want none", got)
 			}
 		})
 	}
+}
+
+// The chat's current session launched a run still going, so the chat stays on it and the verb says why.
+func TestEnsureResident_AChatWhoseCurrentSessionLaunchedALiveRunStaysOnIt(t *testing.T) {
+	t.Parallel()
+	h, cs, br := returnHub(t)
+	leaseLaunched(t, h, "wf_2", currentSession)
+	br.callResults = map[string]json.RawMessage{
+		methodKiroWorkflowInspect: inspectLaunched(t, "wf_1", marotte.RunStatusPaused, launchedSession, "publish"),
+		methodKiroWorkflowResume:  json.RawMessage(`{}`),
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/runs/wf_1/resume", nil)
+	req.SetPathValue("id", "wf_1")
+	rec := httptest.NewRecorder()
+	h.runRoutes.handleResume(rec, req)
+
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "earlier session of its chat") {
+		t.Errorf("resume = %d %s, want 409 naming the chat's earlier session", rec.Code, rec.Body)
+	}
+	if opts := br.lastSessionOpts(); opts == nil || opts.SessionID != currentSession || br.startCount() != 1 {
+		t.Errorf("the doors were %d, the last %+v, want the chat's own session loaded once", br.startCount(), opts)
+	}
+	wantChatOn(t, cs, currentSession, launchedSession)
+	if slices.Contains(br.callLog(), methodKiroWorkflowResume) {
+		t.Error("the resume was sent on a session the run was not launched from")
+	}
+}
+
+// A chat resident on its own session, which launched nothing still going, goes back to the run's at the run's verb.
+func TestEnsureResident_AResidentChatReturnsAtTheRunsVerb(t *testing.T) {
+	t.Parallel()
+	h, cs, br := returnChat(t)
+	br.callResults = map[string]json.RawMessage{
+		methodKiroWorkflowInspect: inspectLaunched(t, "wf_1", marotte.RunStatusPaused, launchedSession, "publish"),
+		methodKiroWorkflowResume:  json.RawMessage(`{}`),
+	}
+	if sb, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || sb.SessionID() != currentSession {
+		t.Fatalf("Setup: opening the chat = (%v, %v), want it resident on %s", sb, err, currentSession)
+	}
+	leaseLaunched(t, h, "wf_1", launchedSession)
+
+	if err := h.runs.resume(t.Context(), "wf_1", callerPage); err != nil {
+		t.Fatalf("resume = %v, want the run driven from its launching session", err)
+	}
+
+	if opts := br.lastSessionOpts(); opts == nil || opts.SessionID != launchedSession {
+		t.Errorf("the last door was %+v, want the launching session loaded", opts)
+	}
+	wantChatOn(t, cs, launchedSession, currentSession)
+	if !slices.Contains(br.callLog(), methodKiroWorkflowResume) {
+		t.Errorf("the resume never reached KAS; calls were %v", br.callLog())
+	}
+	if got := contextResets(t, cs, "c1"); !slices.Equal(got, []marotte.ContextResetCause{marotte.ContextResetLaunchingSession}) {
+		t.Errorf("context resets = %v, want exactly [launching_session]", got)
+	}
+}
+
+// Once the last run of the chat's current session ends, the chat's next door goes back to the earlier runs' session.
+func TestRunComplete_TheLastRunOfTheCurrentSessionSendsTheChatBack(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := returnHub(t)
+	leaseLaunched(t, h, "wf_2", currentSession)
+	if sb, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || sb.SessionID() != currentSession {
+		t.Fatalf("Setup: opening the chat = (%v, %v), want it resident on %s", sb, err, currentSession)
+	}
+
+	h.runs.releaseLease(t.Context(), "wf_2")
+	sb, err := h.coord.openReleased(t.Context(), "c1", "")
+
+	if err != nil || sb.SessionID() != launchedSession {
+		t.Errorf("the next open = (%v, %v), want the chat on its runs' launching session %s", sb, err, launchedSession)
+	}
+	wantChatOn(t, cs, launchedSession, currentSession)
 }

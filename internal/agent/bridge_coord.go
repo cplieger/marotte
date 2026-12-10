@@ -715,6 +715,22 @@ func (bc *bridgeCoordinator) openGeneration(
 	bc.publishGeneration(ctx, chatID, sb)
 }
 
+// returnPending reads chatID's record and the earlier session its next door goes back to (returnTo), "" for none.
+// rec is nil when the record cannot be read.
+func (bc *bridgeCoordinator) returnPending(ctx context.Context, chatID marotte.ChatID) (rec *marotte.Chat, back string) {
+	if chatID == "" {
+		return nil, ""
+	}
+	rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "session return")
+	if !ok {
+		return nil, ""
+	}
+	if bc.returnTo != nil {
+		back = bc.returnTo(chatID, rec)
+	}
+	return rec, back
+}
+
 // generationRecord reads the record a door generation opens from: 503 when it cannot be read, 409 bot_draft for a
 // draft, which has no role to open a session on.
 func (bc *bridgeCoordinator) generationRecord(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {

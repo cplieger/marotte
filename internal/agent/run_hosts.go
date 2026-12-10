@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -26,6 +27,13 @@ var errRunHostSlow = errors.New(
 var errLaunchSessionUnavailable = errors.New("the run's launching session cannot be opened here")
 
 const launchSessionUnavailableText = "This run's launching session cannot be opened on this server."
+
+// errLaunchedFromEarlierSession is a leased run whose launching session its chat left. Answered 409.
+var errLaunchedFromEarlierSession = fmt.Errorf("%w: it was launched from an earlier session of its chat",
+	errLaunchSessionUnavailable)
+
+const launchedEarlierText = "This run was started from an earlier session of its chat. The chat goes back to that " +
+	"session once no run started from another of its sessions is still going and it is not replying."
 
 // errRunNotListed means KAS's inventory does not list the run. Answered 404.
 var errRunNotListed = errors.New("run not found")
@@ -120,20 +128,49 @@ func (rs *Runs) residentUntil(answerBy time.Time) residentFn {
 }
 
 // hostOnChat reaches a chat-parented run through the chat's own session, never a second one: that session must be
-// the run's launching session, since openBridge can fall back to a new one. release is never nil.
+// the run's launching session, since openBridge can fall back to a new one. A chat resident on another session that
+// its next door would take back to the run's (returnTo) reloads for this verb, unless a reply holds it. release is
+// never nil.
 func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runParent) (*sharedBridge, func(), error) {
 	held, release, err := rs.coord.openBridge(ctx, parent.chat, "")
 	if err != nil {
 		return nil, release, fmt.Errorf("%w: %w", errRunHostStart, err)
 	}
-	if got := string(held.SessionID()); got != parent.session {
-		release()
-		slog.Warn("a run's launching chat is open on another session, so the run was not driven",
-			"workflow_id", workflowID, "chat_id", parent.chat,
-			"launch_session", parent.session, "chat_session", got)
-		return nil, func() {}, errLaunchSessionUnavailable
+	if held.SessionID() == marotte.SessionID(parent.session) {
+		return held, release, nil
 	}
-	return held, release, nil
+	release()
+	earlier, back := rs.launchedEarlier(ctx, workflowID, parent)
+	if back {
+		rs.coord.markChatReload(parent.chat)
+		if held, release, err = rs.coord.openBridge(ctx, parent.chat, ""); err != nil {
+			return nil, release, fmt.Errorf("%w: %w", errRunHostStart, err)
+		}
+		if held.SessionID() == marotte.SessionID(parent.session) {
+			return held, release, nil
+		}
+		release()
+	}
+	slog.Warn("a run's launching chat is open on another session, so the run was not driven",
+		"workflow_id", workflowID, "chat_id", parent.chat,
+		"launch_session", parent.session, "chat_session", held.SessionID())
+	if earlier {
+		return nil, func() {}, errLaunchedFromEarlierSession
+	}
+	return nil, func() {}, errLaunchSessionUnavailable
+}
+
+// launchedEarlier reports whether parent.session, the session the run's lease names, is in its chat's prior chain,
+// and back when the chat's next door goes back to it.
+func (rs *Runs) launchedEarlier(ctx context.Context, workflowID string, parent runParent) (earlier, back bool) {
+	if l, held := rs.lease(workflowID); !held || l.ParentSessionID != parent.session {
+		return false, false
+	}
+	rec, to := rs.coord.returnPending(ctx, parent.chat)
+	if rec == nil || !slices.Contains(rec.PriorACPSessionIDs, parent.session) {
+		return false, false
+	}
+	return true, to == parent.session
 }
 
 // loadHost loads a parentless run's host session under run:<id>, its forward attached before the door, and makes the
