@@ -1226,7 +1226,7 @@ func (s *testChatStore) seed(tb testing.TB, id marotte.ChatID, fill func(c *maro
 
 // Forward runs one session's forward loop in the caller, taking the chat's forward attachment first.
 func (bc *bridgeCoordinator) Forward(chatID marotte.ChatID, bridge engineSession) {
-	bc.forwardAt(chatID, bridge, bc.turns.attachForwardNow(chatID))
+	bc.forwardAt(chatID, bridge, bridge.NotifCh(), bc.turns.attachForwardNow(chatID))
 }
 
 func waitFor(t *testing.T, cond func() bool) {

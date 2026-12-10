@@ -129,8 +129,8 @@ func (rs *Runs) residentUntil(answerBy time.Time) residentFn {
 
 // hostOnChat reaches a chat-parented run through the chat's own session, never a second one: that session must be
 // the run's launching session, since openBridge can fall back to a new one. A chat resident on another session that a
-// reload would take back to the run's (returnPending) reloads for this verb, unless a reply holds it or, for
-// marotte's own verb (asAutomaticVerb), autoReturns refuses it. release is never nil.
+// reload would take back to the run's (returnPending) reloads for this verb, unless a reply holds it; for marotte's
+// own verb (asAutomaticVerb) only autoReturns' one retry reloads it. release is never nil.
 func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runParent) (*sharedBridge, func(), error) {
 	held, release, err := rs.coord.openBridge(ctx, parent.chat, "")
 	if err != nil {
@@ -141,12 +141,17 @@ func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runPar
 	}
 	release()
 	earlier, back := rs.launchedEarlier(ctx, workflowID, parent)
-	if back && automaticVerb(ctx) && !rs.coord.autoReturns.take(parent.chat, parent.session) {
-		back = false
+	claim, finish := autoRetry, func() {}
+	if back && automaticVerb(ctx) {
+		claim, finish = rs.coord.autoReturns.claim(ctx, parent.chat, parent.session)
 	}
-	if back {
-		rs.coord.markChatReload(parent.chat)
-		if held, release, err = rs.coord.openBridge(ctx, parent.chat, ""); err != nil {
+	if back && claim != autoSpent {
+		if claim == autoRetry {
+			rs.coord.markChatReload(parent.chat)
+		}
+		held, release, err = rs.coord.openBridge(ctx, parent.chat, "")
+		finish()
+		if err != nil {
 			return nil, release, fmt.Errorf("%w: %w", errRunHostStart, err)
 		}
 		if held.SessionID() == marotte.SessionID(parent.session) {
@@ -167,7 +172,7 @@ func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runPar
 type automaticVerbKey struct{}
 
 // asAutomaticVerb is ctx for marotte's own verbs on runs, whose reloads of a chat back to a run's launching session
-// autoReturns rations.
+// autoReturns rations to one retry per failed door.
 func asAutomaticVerb(ctx context.Context) context.Context {
 	return context.WithValue(ctx, automaticVerbKey{}, true)
 }

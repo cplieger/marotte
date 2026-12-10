@@ -124,8 +124,12 @@ func (sb *sharedBridge) closeOwned(fn func(s engineSession)) {
 
 // attach makes s the session sb holds, before its door writes.
 func (sb *sharedBridge) attach(s engineSession) {
+	var lane <-chan marotte.Notification
+	if s != nil {
+		lane = s.NotifCh()
+	}
 	sb.mu.Lock()
-	sb.leased = s
+	sb.leased, sb.lane = s, lane
 	sb.mu.Unlock()
 }
 
@@ -152,10 +156,10 @@ func (sb *sharedBridge) open() bool {
 }
 
 // endedOnItsOwn reports whether session, ending now, is sb's and nobody owns its end.
-func (sb *sharedBridge) endedOnItsOwn(session engineSession) bool {
+func (sb *sharedBridge) endedOnItsOwn(session engineSession, lane <-chan marotte.Notification) bool {
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
-	return sb.leased == session && sb.state != bridgeStarting && !sb.life.closingSession(sb)
+	return sb.leased == session && sb.lane == lane && sb.state != bridgeStarting && !sb.life.closingSession(sb)
 }
 
 // SessionID is the entry's session id, "" while it has none.
