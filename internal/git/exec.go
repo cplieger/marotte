@@ -147,6 +147,7 @@ const (
 var allowedSubcommands = map[string]struct{}{
 	subAdd:         {},
 	"branch":       {},
+	"cat-file":     {},
 	subCheckout:    {},
 	subClean:       {},
 	"clone":        {},
