@@ -176,33 +176,79 @@ func TestWriteRuntime_UnsetHomeIsNeitherListedNorPinned(t *testing.T) {
 // A value carrying a backtick would close the code span it is quoted in, so
 // the variable is dropped rather than rendered.
 func TestWriteRuntime_NamesTheRuntimeDirAndItsRule(t *testing.T) {
-	t.Run("set", func(t *testing.T) {
-		fakeEnv(t, map[string]string{"HOME": "/h", "KIRO_RUNTIME_DIR": "/h/.cache/kiro-cli-runtime"})
-		var b strings.Builder
-		writeRuntime(&b, "/cfg", "/cfg/tools")
-		out := b.String()
-		for _, want := range []string{"`KIRO_RUNTIME_DIR=/h/.cache/kiro-cli-runtime`", "with `KIRO_RUNTIME_DIR` unset"} {
-			if !strings.Contains(out, want) {
-				t.Errorf("writeRuntime output missing %q:\n%s", want, out)
+	const rule = "every kiro-cli start deletes every other version's folder that no running kiro-cli holds"
+	for _, tc := range []struct {
+		name   string
+		env    map[string]string
+		want   []string
+		forbid []string
+	}{
+		{
+			name: "set",
+			env:  map[string]string{"HOME": "/h", "KIRO_RUNTIME_DIR": "/h/.cache/kiro-cli-runtime"},
+			want: []string{"`KIRO_RUNTIME_DIR=/h/.cache/kiro-cli-runtime` holds kiro-cli's unpacked runtime", rule},
+		},
+		{
+			name:   "unset",
+			env:    map[string]string{"HOME": "/h"},
+			want:   []string{"`/h/.local/share/kiro-cli/runtime` holds kiro-cli's unpacked runtime", rule},
+			forbid: []string{"KIRO_RUNTIME_DIR"},
+		},
+		{
+			name:   "XDG_DATA_HOME",
+			env:    map[string]string{"HOME": "/h", "XDG_DATA_HOME": "/xdg"},
+			want:   []string{"`/xdg/kiro-cli/runtime` holds kiro-cli's unpacked runtime"},
+			forbid: []string{"/h/.local/share"},
+		},
+		{
+			name:   "relative, which kiro-cli ignores",
+			env:    map[string]string{"HOME": "/h", "KIRO_RUNTIME_DIR": "ghp_s3cr3t"},
+			want:   []string{"`/h/.local/share/kiro-cli/runtime` holds kiro-cli's unpacked runtime", rule},
+			forbid: []string{"s3cr3t", "KIRO_RUNTIME_DIR"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeEnv(t, tc.env)
+			var b strings.Builder
+			writeRuntime(&b, "/cfg", "/cfg/tools")
+			out := b.String()
+			line := runtimeLine(out)
+			for _, want := range tc.want {
+				if !strings.Contains(line, want) {
+					t.Errorf("runtime line %q missing %q", line, want)
+				}
 			}
-		}
-	})
-	t.Run("unset", func(t *testing.T) {
-		fakeEnv(t, map[string]string{"HOME": "/h"})
+			for _, bad := range tc.forbid {
+				if strings.Contains(out, bad) {
+					t.Errorf("writeRuntime output names %q:\n%s", bad, out)
+				}
+			}
+			for _, bad := range []string{"deletes the live engine's runtime", "unset"} {
+				if strings.Contains(line, bad) {
+					t.Errorf("runtime line %q says %q", line, bad)
+				}
+			}
+		})
+	}
+	// A root that would close its code span drops the line, as envSpan drops such a variable.
+	t.Run("a root with a backtick", func(t *testing.T) {
+		fakeEnv(t, map[string]string{"HOME": "/h", "XDG_DATA_HOME": "/x`y"})
 		var b strings.Builder
 		writeRuntime(&b, "/cfg", "/cfg/tools")
-		if out := b.String(); strings.Contains(out, "KIRO_RUNTIME_DIR") {
-			t.Errorf("writeRuntime named KIRO_RUNTIME_DIR, which was unset:\n%s", out)
+		if out := b.String(); strings.Contains(out, "unpacked runtime") || strings.Contains(out, "/x`y") {
+			t.Errorf("writeRuntime rendered a runtime root holding a backtick:\n%s", out)
 		}
 	})
-	t.Run("relative, which kiro-cli ignores", func(t *testing.T) {
-		fakeEnv(t, map[string]string{"HOME": "/h", "KIRO_RUNTIME_DIR": "ghp_s3cr3t"})
-		var b strings.Builder
-		writeRuntime(&b, "/cfg", "/cfg/tools")
-		if out := b.String(); strings.Contains(out, "s3cr3t") {
-			t.Errorf("writeRuntime rendered a relative KIRO_RUNTIME_DIR, which runtime discovery ignores:\n%s", out)
+}
+
+// runtimeLine is out's line naming kiro-cli's unpacked runtime, or "".
+func runtimeLine(out string) string {
+	for line := range strings.Lines(out) {
+		if strings.Contains(line, "kiro-cli's unpacked runtime") {
+			return line
 		}
-	})
+	}
+	return ""
 }
 
 func TestWriteRuntime_BacktickInValueDropsTheVariable(t *testing.T) {

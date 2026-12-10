@@ -123,7 +123,7 @@ type livePushesSeen struct {
 	prefs             []map[marotte.PushKind]bool
 	ignore            []string
 	terminal          []string
-	contentCollection []bool
+	contentCollection []marotte.ContentCollection
 	mcpWaits          []bool
 	debug             []bool
 }
@@ -162,7 +162,7 @@ func TestOpenBridge_AHandEditPushesExactlyTheLiveSurfacesItMoved(t *testing.T) {
 		{name: "terminal_timeout", body: `{"terminal_command_timeout_ms":300000}`, want: livePushesSeen{terminal: []string{terminalFrame}}},
 		{
 			name: "content_collection", body: `{"content_collection_enabled":false}`,
-			want: livePushesSeen{contentCollection: []bool{false}},
+			want: livePushesSeen{contentCollection: []marotte.ContentCollection{{}}},
 		},
 		{name: "mcp_wait", body: `{"mcp_wait_for_ready":true}`, want: livePushesSeen{mcpWaits: []bool{true}}},
 		{

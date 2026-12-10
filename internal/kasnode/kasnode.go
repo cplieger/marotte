@@ -23,7 +23,7 @@ import (
 
 const (
 	// NodePathVar is read by kiro-cli (undocumented; it sits beside KIRO_KAS_SERVER_PATH in the binary) and names
-	// the node it runs the agent server on. While it is set, kiro-cli does not extract its embedded node.
+	// the node it runs the agent server on.
 	NodePathVar = "KIRO_KAS_NODE_PATH"
 	// LaunchVar carries the real node's path to the re-executed marotte binary; its presence selects Exec.
 	LaunchVar = "MAROTTE_KAS_NODE"
@@ -211,19 +211,6 @@ func isLowerHex(b []byte) bool {
 		}
 	}
 	return true
-}
-
-// EmbeddedNodePath is where kiro-cli extracts the node it runs the agent server on: its data dir is
-// $XDG_DATA_HOME/kiro-cli, else $HOME/.local/share/kiro-cli. "" when neither is set. The node's sha256 is written
-// beside it, in node.sha256.
-func EmbeddedNodePath(dataHome, home string) string {
-	if dataHome == "" {
-		if home == "" {
-			return ""
-		}
-		dataHome = filepath.Join(home, ".local", "share")
-	}
-	return filepath.Join(dataHome, "kiro-cli", "node")
 }
 
 // FileSHA256 returns the lowercase hex sha256 of the file at path.

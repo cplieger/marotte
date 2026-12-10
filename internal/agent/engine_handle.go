@@ -12,6 +12,8 @@ import (
 type EngineSource interface {
 	// CLIPath is the kiro-cli binary the engine runs `acp` on, "" while none is available.
 	CLIPath() string
+	// Version is the active kiro-cli version, "" when none is active or the install is unmanaged.
+	Version() string
 	// Installed closes once a managed install is active; nil means an unmanaged runtime that starts at once.
 	Installed() <-chan struct{}
 	// Env is appended to the engine's environment, so the active install directory leads PATH.
@@ -24,6 +26,7 @@ type EngineSource interface {
 type noEngine struct{}
 
 func (noEngine) CLIPath() string               { return "" }
+func (noEngine) Version() string               { return "" }
 func (noEngine) Installed() <-chan struct{}    { return nil }
 func (noEngine) Env() []string                 { return nil }
 func (noEngine) EnvAllow() map[string]struct{} { return nil }
@@ -50,7 +53,7 @@ type engineHandle interface {
 	NewSession(ctx context.Context, o *marotte.SessionOpts, attach func(engineSession) error) (engineSession, error)
 	LoadSession(ctx context.Context, o *marotte.SessionOpts, attach func(engineSession) error) (engineSession, error)
 	StartLive() (ignoreFiles []string, terminalTimeoutMs int)
-	RefreshContentCollection(ctx context.Context) (bool, error)
+	RefreshContentCollection(ctx context.Context) (marotte.ContentCollection, error)
 	KASLogDir() string
 	// Generation is the engine generation this process was spawned as.
 	Generation() uint64

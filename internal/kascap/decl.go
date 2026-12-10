@@ -114,9 +114,9 @@ type EngineSpawn struct {
 	CodeReview bool
 	// DisableTelemetry sends telemetryEnabled false at initialize; the zero value is KAS's own default, on.
 	DisableTelemetry bool
-	// ContentCollection is sent at initialize as settings.contentCollection.enabled, always present; KAS reads a
-	// malformed value as off.
-	ContentCollection bool
+	// ContentCollection is sent at initialize as settings.contentCollection, both members always present; KAS reads a
+	// malformed enabled as off.
+	ContentCollection marotte.ContentCollection
 	// ModelFallback writes KIRO_FEATURE_MODEL_FALLBACK_{REFUSAL,AVAILABILITY}_ENABLED as "true" or "false", both
 	// positions, since KAS defaults them on: the zero value turns fallback off.
 	ModelFallback bool

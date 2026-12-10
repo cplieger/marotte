@@ -54,9 +54,10 @@ var engineMatrix = []struct {
 		MaxFiles: 200, Chunking: marotte.KnowledgeChunking{Size: 256, Overlap: 32},
 	}}},
 	{"telemetry off", EngineSpawn{DisableTelemetry: true}},
-	{"content collection on", EngineSpawn{ContentCollection: true}},
+	{"content collection on", EngineSpawn{ContentCollection: marotte.ContentCollection{Enabled: true, OptIn: true}}},
+	{"content collection on, opt-in withdrawn", EngineSpawn{ContentCollection: marotte.ContentCollection{Enabled: true}}},
 	{"every gate on", EngineSpawn{
-		SecretStorage: true, Knowledge: true, InfraSafety: "enforce", ContentCollection: true,
+		SecretStorage: true, Knowledge: true, InfraSafety: "enforce", ContentCollection: marotte.ContentCollection{Enabled: true, OptIn: true},
 		AutoRouting: "on", AutoDelegation: "on",
 		TerminalCommandTimeoutMs: 300000, SteeringReminders: true, CodeAnalysis: true, CodeReview: true,
 		DisableTelemetry: true, ModelFallback: true, MessageDeliveryLimit: 12,
@@ -807,17 +808,18 @@ func TestAutomaticTurnProfiling_MatchesAChatPrompt(t *testing.T) {
 	}
 }
 
-// TestInitialize_ContentCollectionAlwaysSent pins that initialize states the switch in both positions, as the object
-// KAS reads, and that no session door carries it: KAS holds it per process.
+// TestInitialize_ContentCollectionAlwaysSent pins that initialize states both members in every combination, as the
+// object KAS reads, and that no session door carries it: KAS holds it per process.
 func TestInitialize_ContentCollectionAlwaysSent(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		settings, ok := Capabilities(&EngineSpawn{ContentCollection: on})[settingsKey].(map[string]any)
+	for _, c := range []marotte.ContentCollection{{}, {Enabled: true}, {OptIn: true}, {Enabled: true, OptIn: true}} {
+		settings, ok := Capabilities(&EngineSpawn{ContentCollection: c})[settingsKey].(map[string]any)
 		if !ok {
-			t.Fatalf("Capabilities(ContentCollection: %v) carries no settings object", on)
+			t.Fatalf("Capabilities(ContentCollection: %+v) carries no settings object", c)
 		}
 		cc, ok := settings["contentCollection"].(map[string]any)
-		if !ok || cc["enabled"] != on || len(cc) != 1 {
-			t.Errorf("Capabilities(ContentCollection: %v) settings.contentCollection = %#v, want {enabled: %v}", on, settings["contentCollection"], on)
+		if !ok || cc["enabled"] != c.Enabled || cc["isContentCollectionOptIn"] != c.OptIn || len(cc) != 2 {
+			t.Errorf("Capabilities(ContentCollection: %+v) settings.contentCollection = %#v, want {enabled: %v, isContentCollectionOptIn: %v}",
+				c, settings["contentCollection"], c.Enabled, c.OptIn)
 		}
 	}
 	for _, tc := range sessionMatrix {

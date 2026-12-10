@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -57,7 +58,7 @@ const (
 // The sign-in report lines (reportLocked).
 const (
 	msgSignInFound   = "mcp sign-in: saved sign-in found"
-	msgSignInMissing = "mcp sign-in: no saved sign-in; the server will ask to sign in"
+	msgSignInMissing = "mcp sign-in: no saved sign-in or token for this server configuration"
 	msgSignInSaved   = "mcp sign-in: sign-in saved"
 	msgSignInCleared = "mcp sign-in: saved sign-in cleared by the engine"
 )
@@ -325,6 +326,53 @@ func (s *Store) Delete(ctx context.Context, gen uint64, key string) error {
 	}
 	s.reportLocked(key, false, msgSignInCleared)
 	return nil
+}
+
+// clientSecretKeyPrefix starts a confidential client's secret key, whose value is the secret itself.
+const clientSecretKeyPrefix = "kiro.mcp.client-secret." //nolint:gosec // G101: a key prefix, not a credential
+
+// credentialMembers are the JSON members of a grant value that hold a credential.
+var credentialMembers = []string{"access_token", "refresh_token", "id_token", "client_secret"}
+
+// Credentials returns each credential the persisted grant holds, for a caller keeping them out of text a person
+// reads: a client secret whole, and every credentialMembers string a JSON value names at any depth. Nil on a nil
+// Store.
+func (s *Store) Credentials() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for key, value := range s.secrets {
+		if strings.HasPrefix(key, clientSecretKeyPrefix) {
+			out = append(out, value)
+			continue
+		}
+		var doc any
+		if json.Unmarshal([]byte(value), &doc) == nil {
+			out = appendCredentialMembers(out, doc)
+		}
+	}
+	return out
+}
+
+func appendCredentialMembers(out []string, v any) []string {
+	switch v := v.(type) {
+	case map[string]any:
+		for name, member := range v {
+			if str, ok := member.(string); ok && str != "" && slices.Contains(credentialMembers, name) {
+				out = append(out, str)
+				continue
+			}
+			out = appendCredentialMembers(out, member)
+		}
+	case []any:
+		for _, member := range v {
+			out = appendCredentialMembers(out, member)
+		}
+	}
+	return out
 }
 
 // BeginGeneration admits engine generation gen, ending every earlier one, and drops every key held

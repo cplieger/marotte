@@ -467,7 +467,12 @@ content-collection value per process, the opt-out header on every model request,
 and initialize applies settings.contentCollection before startupRecovery, so a run
 resumed at startup never sends on the relay's environment default (unset reads
 on). A malformed value turns collection off. Read field by field, not through
-isSettingEnabled. A change reaches the running engine through
+isSettingEnabled. isContentCollectionOptIn rides beside enabled, always sent:
+it only sets the isContentCollectionOptIn attribute on KAS's usage metrics
+(enabled and opt-in both true), which kiro-cli reports true only for a
+non-enterprise account with collection on, so it equals enabled unless an
+organization lock decides (then false); an absent member keeps KAS's prior
+value. A change to either reaches the running engine through
 _kiro/contentCollection/settings_changed (bridge.Engine.RefreshContentCollection);
 no session door carries it.`,
 	"setting-object.terminal": `SENT when "Shell command timeout" is set (terminal_command_timeout_ms).
