@@ -142,6 +142,13 @@ func (rs *Runs) launchAs(
 		return "", "", nil, gErr
 	}
 	defer func() { a.settle(id) }()
+	// Counted before the launch's first engine door (recipeIdle's list): until the invoke is written nothing else
+	// counts the run as busy, and an automatic restart would end the seat's session under workflow/new.
+	rs.launching.Add(1)
+	defer func() {
+		rs.launching.Add(-1)
+		rs.engine.poke()
+	}()
 	budgetEnd := time.Now().Add(launchTimeout)
 	cctx, cancel := rs.engine.stallAware(ctx, launchTimeout)
 	defer cancel()
@@ -261,7 +268,6 @@ func (rs *Runs) openHostSeat(ctx, pctx context.Context) (*launchSeat, error) {
 	if oErr != nil {
 		return nil, unanswered(ctx, fmt.Errorf("%w: %w", errRunHostStart, oErr))
 	}
-	// The launch's run work from here is held by its run admission, not by the door.
 	release()
 	if seat.sb.SessionID() == "" {
 		seat.sb.closeOwned(rs.bridges.closeSession)

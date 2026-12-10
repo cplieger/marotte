@@ -148,6 +148,67 @@ func TestEngineRestart_WaitsForASessionOpenToFinish(t *testing.T) {
 	}
 }
 
+// An automatic restart that comes due while a run launches, after its seat opened and before its invoke, waits for
+// the launch, on a host session and on an attached chat's resident session alike.
+func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		chatID marotte.ChatID
+	}{{"host", ""}, {"attached", "c1"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var (
+				h           *Runtime
+				dir         string
+				due         sync.Once
+				newAfterDue atomic.Bool
+				runSession  atomic.Pointer[fakeBridge]
+			)
+			h, dir = reopenFixtureWith(t, func(b *fakeBridge) {
+				b.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+					switch method {
+					case methodKiroWorkflowNew:
+						due.Do(func() {
+							writeSetting(t, dir, settings.KeyEngineHeapMiB, 1024)
+							h.engine.reconcile(t.Context())
+							// restartMu is held by an admitted restart until its engine has ended.
+							h.engine.restartMu.Lock()
+							h.engine.restartMu.Unlock()
+							newAfterDue.Store(b.Open())
+							runSession.Store(b)
+						})
+						return json.RawMessage(`{"workflowId":"wf_1"}`), nil, true
+					case methodKiroWorkflowInvoke:
+						return json.RawMessage(`{}`), nil, true
+					}
+					return nil, nil, false
+				}
+			})
+			src := fakeSourceOf(t, h)
+			launchableRecipe(src.lane, "wf_1")
+			if tc.chatID != "" {
+				if _, err := h.coord.openReleased(t.Context(), tc.chatID, ""); err != nil {
+					t.Fatalf("Setup: OpenBridge: %v", err)
+				}
+			}
+
+			if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, tc.chatID, nil); err != nil {
+				t.Fatalf("a launch the restart came due during = %v, want it launched", err)
+			}
+			if !newAfterDue.Load() {
+				t.Error("the restart ended the session the launch was creating its run on")
+			}
+			// A later frame for the run on its session's lane settles the invoke, so only the lease still holds the restart.
+			runSession.Load().deliver(runNotif(methodWFNodeStart, map[string]any{
+				keyWorkflowID: "wf_1", "nodeId": "review", "nodePath": []string{"wf_1", "review"}, "type": stepNodeType,
+			}))
+			h.runs.releaseLease(t.Context(), "wf_1")
+			waitGenerations(t, src, 2)
+		})
+	}
+}
+
 func TestEngineRestart_DoesNotFireWhileARunExecutes(t *testing.T) {
 	t.Parallel()
 	h, dir, src := restartFixture(t)

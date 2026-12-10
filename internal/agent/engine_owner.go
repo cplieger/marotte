@@ -100,10 +100,14 @@ type engineBusy struct {
 	runs  []marotte.EngineBusyRun
 	// unsettled is true while a run mutation is in flight or unsettled.
 	unsettled bool
+	// launching is true while a run launch is in flight (Runs.launching).
+	launching bool
 	sessions  int
 }
 
-func (b *engineBusy) quiet() bool { return len(b.turns) == 0 && len(b.runs) == 0 && !b.unsettled }
+func (b *engineBusy) quiet() bool {
+	return len(b.turns) == 0 && len(b.runs) == 0 && !b.unsettled && !b.launching
+}
 
 // interruptSet is what an engine end interrupted: the runs to resume and the chats whose open turns it ended.
 type interruptSet struct {
@@ -661,8 +665,8 @@ func (o *engineOwner) releaseDoor() {
 }
 
 // openSession creates a session on the engine under an id it mints; see engineHandle.NewSession for attach. An
-// opened session comes with its door still held: the caller releases it once the session is readied, and no
-// restart stops the engine before then. A failed open has released it.
+// opened session comes with its door still held, and the caller releases it; until then an automatic restart waits
+// for it. A failed open has released it.
 func (o *engineOwner) openSession(
 	ctx context.Context, so *marotte.SessionOpts, attach func(engineSession) error,
 ) (session engineSession, release func(), err error) {
