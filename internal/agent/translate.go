@@ -347,7 +347,7 @@ func (rt *Runtime) childSessionNotice(chatID marotte.ChatID, msg *marotte.RPCRes
 		return false
 	}
 	slog.Debug("sub-agent session: dropping a notification about the child's own session",
-		"method", msg.Method, "chat_id", chatID, "session_id", logsafe.Field(string(sid)))
+		"method", logsafe.Field(msg.Method), "chat_id", logsafe.Field(string(chatID)), "session_id", logsafe.Field(string(sid)))
 	return true
 }
 

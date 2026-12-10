@@ -210,7 +210,7 @@ func (s *Store) chainWithChildren(chatID marotte.ChatID, chain []string) []strin
 	children, err := s.childSessions(chatID)
 	if err != nil {
 		slog.Warn("chat delete: sub-agent sessions could not be listed; the orphan sweep removes them",
-			"chat_id", chatID, "error", err)
+			"chat_id", logsafe.Field(string(chatID)), "error", logsafe.Field(err.Error()))
 	}
 	return slices.Concat(children, chain)
 }
@@ -222,7 +222,7 @@ func (s *Store) nameChildCardsLocked(chatID marotte.ChatID, entries []marotte.En
 	sessions, err := s.childSessions(chatID)
 	if err != nil {
 		slog.Warn("chat read: sub-agent sessions could not be listed; their cards are served unnamed",
-			"chat_id", chatID, "error", err)
+			"chat_id", logsafe.Field(string(chatID)), "error", logsafe.Field(err.Error()))
 		return
 	}
 	cards := make(map[string]string, len(sessions))
@@ -358,7 +358,8 @@ func (s *Store) evictIdleLocked(key subagentKey, l *EntryLog) {
 	}
 	s.subLogs.Delete(key)
 	if err := l.Close(); err != nil {
-		slog.Warn("sub-agent log: closing an idle log", "chat_id", key.chat, "session_id", logsafe.Field(key.session), "error", err)
+		slog.Warn("sub-agent log: closing an idle log", "chat_id", logsafe.Field(string(key.chat)),
+			"session_id", logsafe.Field(key.session), "error", logsafe.Field(err.Error()))
 	}
 }
 

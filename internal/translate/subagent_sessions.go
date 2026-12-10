@@ -129,7 +129,7 @@ func (t *Translator) recordChild(ctx context.Context, chatID marotte.ChatID, rec
 	if err := t.subagentLogs.SubagentRecord(ctx, chatID, rec); err != nil {
 		if !errors.Is(err, chat.ErrTombstoned) && !errors.Is(err, chat.ErrChatNotFound) && ctx.Err() == nil {
 			slog.Warn("sub-agent: the child's record could not be written; its frames are dropped",
-				"chat_id", chatID, "session_id", logsafe.Field(rec.Session), "error", err)
+				"chat_id", logsafe.Field(string(chatID)), "session_id", logsafe.Field(rec.Session), "error", logsafe.Field(err.Error()))
 		}
 		return
 	}

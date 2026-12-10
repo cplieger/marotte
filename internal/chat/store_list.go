@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
 )
@@ -105,7 +106,8 @@ func (s *Store) HeldSessions(ctx context.Context) ([]string, error) {
 	for i := range headers {
 		children, err := s.childSessions(marotte.ChatID(headers[i].ID))
 		if err != nil {
-			slog.Warn("chat list: sub-agent sessions unreadable; orphan sweep refused", "chat_id", headers[i].ID, "error", err)
+			slog.Warn("chat list: sub-agent sessions unreadable; orphan sweep refused",
+				"chat_id", logsafe.Field(headers[i].ID), "error", logsafe.Field(err.Error()))
 			return nil, errChatsUnread
 		}
 		held = append(held, children...)

@@ -129,7 +129,7 @@ func (l *subagentLogs) openChild(ctx context.Context, k subagentKey, p *marotte.
 	e, err := l.store.OpenSubagentTurn(ctx, k.chat, k.session, &chat.TurnSpec{Prompt: p, Source: source, SessionID: k.session})
 	if err != nil {
 		slog.Warn("sub-agent log: a turn could not be opened; the frame is dropped",
-			"chat_id", k.chat, "session_id", logsafe.Field(k.session), "error", err)
+			"chat_id", logsafe.Field(string(k.chat)), "session_id", logsafe.Field(k.session), "error", logsafe.Field(err.Error()))
 		return nil, false
 	}
 	t := turnlog.Open(e.ID, l.store.SubagentSink(k.chat, k.session))
@@ -224,7 +224,7 @@ func (l *subagentLogs) endRedirect(ctx context.Context, chatID marotte.ChatID, s
 		if pending {
 			if _, open := l.openTurn(k); open {
 				slog.Warn("sub-agent redirect: kiro-cli failed words it never took while the child's turn runs",
-					"chat_id", chatID, "session_id", logsafe.Field(session), "error", err)
+					"chat_id", logsafe.Field(string(chatID)), "session_id", logsafe.Field(session), "error", logsafe.Field(err.Error()))
 				return
 			}
 			if _, ok := l.openChild(ctx, k, &marotte.EntryPrompt{ID: ids.New(16, ids.StdLower), Text: r.text}, marotte.TurnOpenNamePrompt); !ok {
@@ -300,7 +300,7 @@ func (l *subagentLogs) endGeneration(ctx context.Context) {
 		if _, err := l.store.RecordSubagent(ctx, k.chat, &rec); err != nil &&
 			!errors.Is(err, chat.ErrTombstoned) && !errors.Is(err, chat.ErrChatNotFound) {
 			slog.Warn("sub-agent: the ended engine's child record could not be written",
-				"chat_id", k.chat, "session_id", logsafe.Field(k.session), "error", err)
+				"chat_id", logsafe.Field(string(k.chat)), "session_id", logsafe.Field(k.session), "error", logsafe.Field(err.Error()))
 		}
 	}
 }
@@ -320,7 +320,8 @@ func (l *subagentLogs) closeChild(ctx context.Context, k subagentKey, c marotte.
 		return
 	}
 	if _, err := t.Close(ctx, c); err != nil {
-		slog.Warn("sub-agent log: closing a turn", "chat_id", k.chat, "session_id", logsafe.Field(k.session), "error", err)
+		slog.Warn("sub-agent log: closing a turn", "chat_id", logsafe.Field(string(k.chat)),
+			"session_id", logsafe.Field(k.session), "error", logsafe.Field(err.Error()))
 	}
 	l.moved(ctx, k.chat, k.session)
 }
