@@ -297,24 +297,6 @@ func TestReturnToSession(t *testing.T) {
 	}
 }
 
-// A session kiro-cli lost stays in the chain, so the transcript reads and the run sweep still see it, but no return
-// names it.
-func TestLoseSession(t *testing.T) {
-	c := Chat{ACPSessionID: "s3", PriorACPSessionIDs: []string{"s1", "s2"}}
-	c.LoseSession("s1")
-	c.LoseSession("s9")
-	c.LoseSession("s1")
-	if !slices.Equal(c.PriorACPSessionIDs, []string{"s1", "s2"}) {
-		t.Errorf("PriorACPSessionIDs = %v, want the chain kept whole", c.PriorACPSessionIDs)
-	}
-	if got := c.ReturnableSessionIDs(); !slices.Equal(got, []string{"s2"}) {
-		t.Errorf("ReturnableSessionIDs = %v, want [s2]", got)
-	}
-	if left := c.ReturnToSession("s1"); left != "" || c.ACPSessionID != "s3" {
-		t.Errorf("ReturnToSession(lost s1) left %q and the chat runs %q, want a no-op on s3", left, c.ACPSessionID)
-	}
-}
-
 // Copy-on-return on BOTH branches: a caller mutating the chain it was handed must not
 // rewrite the chat's retention set.
 func TestSessionChain_ReturnsACopy(t *testing.T) {

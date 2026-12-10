@@ -126,8 +126,9 @@ func ReplyUnread(err error) bool {
 	return errors.Is(err, ErrReplyUndecoded) || errors.Is(err, ErrFrameTooLarge)
 }
 
-// SessionRecordGone reports KAS's refusal of a strict session/load (_meta.kiro.requireExisting): it holds no record
-// of sessionID, and created nothing. KAS's SessionNotFoundError carries no data, so the code and the id-bearing
+// SessionRecordGone reports KAS's refusal of a strict session/load (_meta.kiro.requireExisting): it could not read
+// sessionID's record, and created nothing. KAS 3.10.0's sessionExistsIn answers that for any error reading
+// session.json, not only its absence. KAS's SessionNotFoundError carries no data, so the code and the id-bearing
 // message are the whole discriminator; every other -32000 carries other text.
 func SessionRecordGone(err error, sessionID string) bool {
 	rpcErr, ok := errors.AsType[*RPCError](err)

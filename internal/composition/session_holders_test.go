@@ -115,8 +115,6 @@ func TestSessionHolders_HoldEveryPersistedSessionField(t *testing.T) {
 	exempt := map[string]string{
 		"Lease.ParentSessionID": "held through KAS's run state: every lease's run has state naming the same parent " +
 			"(grantLease runs after _kiro/workflow/new)",
-		"Chat.LostACPSessionIDs": "held through Chat.PriorACPSessionIDs: LoseSession records only an id of that chain, " +
-			"which is never trimmed",
 		"Chat.ReplayedCredits.SessionID": "held through Chat.PriorACPSessionIDs: SetSessionCredits holds only a total " +
 			"of an id of that chain, and every session move clears it",
 	}

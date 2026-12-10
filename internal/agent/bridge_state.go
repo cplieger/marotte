@@ -18,8 +18,6 @@ type sharedBridge struct {
 	// settled is the generation's readiness from the session open's first instant: openBridge hands sb to
 	// no caller before it settles.
 	settled *sessionSettle
-	// returnFailed is the earlier session the generation's door tried to return to and could not load (returnGeneration).
-	returnFailed string
 	// openedPresets are the presets the session door sent, once presetsKnown (recordOpenedPresets).
 	openedPresets []string
 	state         bridgeState
@@ -29,20 +27,6 @@ type sharedBridge struct {
 	// roleMissing is KAS reporting a Bot's role absent from its session since setBotRole's last send (noteBotRoleMissing).
 	roleMissing  bool
 	presetsKnown bool
-}
-
-// noteReturnFailed records that the door could not load session, the earlier session it tried to return to.
-func (sb *sharedBridge) noteReturnFailed(session string) {
-	sb.mu.Lock()
-	sb.returnFailed = session
-	sb.mu.Unlock()
-}
-
-// triedReturn reports whether the generation's door already failed to load session as a return.
-func (sb *sharedBridge) triedReturn(session string) bool {
-	sb.mu.Lock()
-	defer sb.mu.Unlock()
-	return session != "" && sb.returnFailed == session
 }
 
 // The manager registers the record before the door, so map presence is not liveness.

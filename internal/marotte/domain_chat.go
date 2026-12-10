@@ -571,9 +571,6 @@ type Chat struct {
 	// Never trimmed: each still holds history on disk, so the reaper spares the whole
 	// chain. Maintained by RecordSession.
 	PriorACPSessionIDs []string `json:"prior_acp_session_ids,omitempty"`
-	// LostACPSessionIDs are the ids of PriorACPSessionIDs kiro-cli holds no record of, so no return names one
-	// (LoseSession).
-	LostACPSessionIDs []string `json:"lost_acp_session_ids,omitempty"`
 	// ReplayedCredits is a prior session's replayed credit total, which a return's load delivers before the return
 	// is recorded (ReturnToSession). Any session move clears it.
 	ReplayedCredits *SessionCreditTotal `json:"replayed_credits,omitempty"`
@@ -808,9 +805,9 @@ func (c *Chat) RecordSession(id string) {
 }
 
 // ReturnToSession points the chat back at id, an earlier session of its chain, and answers the session it left
-// ("" when the chat was detached). An id outside ReturnableSessionIDs is a no-op answering "".
+// ("" when the chat was detached). An id outside PriorACPSessionIDs is a no-op answering "".
 func (c *Chat) ReturnToSession(id string) (left string) {
-	if id == "" || !slices.Contains(c.ReturnableSessionIDs(), id) {
+	if id == "" || !slices.Contains(c.PriorACPSessionIDs, id) {
 		return ""
 	}
 	replayed := c.ReplayedCredits
@@ -825,21 +822,6 @@ func (c *Chat) ReturnToSession(id string) (left string) {
 		c.SpendInherited = true
 	}
 	return left
-}
-
-// LoseSession records that kiro-cli holds no record of id, a session of PriorACPSessionIDs. The id stays in the
-// chain, which the reaper and the run sweep read.
-func (c *Chat) LoseSession(id string) {
-	if slices.Contains(c.PriorACPSessionIDs, id) && !slices.Contains(c.LostACPSessionIDs, id) {
-		c.LostACPSessionIDs = append(c.LostACPSessionIDs, id)
-	}
-}
-
-// ReturnableSessionIDs are the ids of PriorACPSessionIDs the chat can return to: every one kiro-cli has not lost.
-func (c *Chat) ReturnableSessionIDs() []string {
-	return slices.DeleteFunc(slices.Clone(c.PriorACPSessionIDs), func(id string) bool {
-		return slices.Contains(c.LostACPSessionIDs, id)
-	})
 }
 
 // Header returns the chat's metadata: the list endpoints' row and the

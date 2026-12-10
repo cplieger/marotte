@@ -161,13 +161,13 @@ func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runPar
 }
 
 // launchedEarlier reports whether parent.session, the session the run's lease names, is one its chat can return to
-// (marotte.Chat.ReturnableSessionIDs), and back when a reload of the chat goes back to it (returnPending).
+// (lostSessions.returnable), and back when a reload of the chat goes back to it (returnPending).
 func (rs *Runs) launchedEarlier(ctx context.Context, workflowID string, parent runParent) (earlier, back bool) {
 	if l, held := rs.lease(workflowID); !held || l.ParentSessionID != parent.session {
 		return false, false
 	}
 	rec, to := rs.coord.returnPending(ctx, parent.chat)
-	if rec == nil || !slices.Contains(rec.ReturnableSessionIDs(), parent.session) {
+	if rec == nil || !slices.Contains(rs.coord.lost.returnable(parent.chat, rec.PriorACPSessionIDs), parent.session) {
 		return false, false
 	}
 	return true, to == parent.session

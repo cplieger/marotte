@@ -1691,17 +1691,19 @@ const defaultOrphanResumeDelay = 165 * time.Second
 
 // resumeInterruptedRuns resumes the restart-paused runs this chat's session chain launched, and sweeps again after
 // Runs.orphanResumeDelay while KAS has not yet reconciled one; never resumeAll, which would undo deliberate pauses. Each
-// later sweep is lc's work, so once the chat's life ended the sweeps stand down: its next open runs its own.
+// later sweep is lc's work, so once the chat's life ended the sweeps stand down: its next open runs its own. Each
+// carries ctx's failed return (withFailedReturn).
 func (rs *Runs) resumeInterruptedRuns(ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID) {
 	if s := rs.resumeChainRuns(ctx, chatID, lc.endedNow); s.running || s.failed {
 		slog.Info("rehydrate: a run is still listed running, or the chat's runs could not be listed or resumed; sweeping again later",
 			"chat_id", chatID, "delay", rs.orphanResumeDelay)
 		begin := func() (context.Context, func(), bool) {
-			ctx, done, ok := lc.beginWork(workSweep)
+			sweepCtx, done, ok := lc.beginWork(workSweep)
 			if !ok {
 				slog.Debug("rehydrate: the chat closed; its later run sweeps stand down", "chat_id", chatID)
+				return nil, done, false
 			}
-			return ctx, done, ok
+			return carryFailedReturn(ctx, sweepCtx), done, true
 		}
 		rs.retryResumeLater(begin, func(ctx context.Context) bool { return rs.resumeChainRuns(ctx, chatID, lc.endedNow).failed },
 			func(sweeps int) {
