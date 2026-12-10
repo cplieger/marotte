@@ -128,6 +128,51 @@ func TestToolsAPI_AnErrorBodyServedThroughTheMiddlewareStackCarriesTheRequestID(
 	}
 }
 
+// toolbelt writes a refusal with detail through its own writer, so the request id must match there too.
+func TestToolsAPI_ADependentsRefusalServedThroughTheMiddlewareStackCarriesTheRequestID(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := toolbelt.New(&toolbelt.Config{ConfigDir: dir, ToolsDir: filepath.Join(dir, "tools")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopEngine(t, engine) })
+	mux := http.NewServeMux()
+	mux.Handle(toolsAPIPrefix+"/", &toolsAPI{src: &switchableTools{engine: engine}})
+	mux.Handle(toolsAPIPrefix, &toolsAPI{src: &switchableTools{engine: engine}})
+	idem := newIdempotencyCache(idempotencyTTL)
+	t.Cleanup(idem.stop)
+	h := httpserver.Chain(mux, (&Server{}).middlewareStack(baseCSPPolicy, idem)...)
+	for _, add := range []string{
+		`{"name":"base","source":"manual","install":"true","version":"1.0","pin":true}`,
+		`{"name":"top","source":"manual","install":"true","version":"1.0","pin":true,"requires":["base"]}`,
+	} {
+		if rec := sendTools(h, http.MethodPost, toolsAPIPrefix, add); rec.Code != http.StatusAccepted {
+			t.Fatalf("Setup: POST %s = %d %s, want 202", add, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := sendTools(h, http.MethodDelete, toolsAPIPrefix+"/base", "")
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("DELETE base, which the enabled top requires = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Code       string   `json:"code"`
+		RequestID  string   `json:"request_id"`
+		Dependents []string `json:"dependents"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if body.Code != "tool_has_dependents" || !slices.Equal(body.Dependents, []string{"top"}) {
+		t.Errorf("DELETE base body = %s, want code tool_has_dependents naming top", strings.TrimSpace(rec.Body.String()))
+	}
+	logged := rec.Header().Get(httpserver.HeaderRequestID)
+	if logged == "" || body.RequestID != logged {
+		t.Errorf("body request_id = %q, header %s = %q, want the same non-empty id", body.RequestID, httpserver.HeaderRequestID, logged)
+	}
+}
+
 // toolsRefusal is marotte's error envelope, which the client reads a refusal's text from.
 type toolsRefusal struct {
 	Error     string `json:"error"`

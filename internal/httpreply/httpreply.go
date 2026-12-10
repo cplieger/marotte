@@ -9,11 +9,13 @@
 package httpreply
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
@@ -32,6 +34,29 @@ type envelope struct {
 // httpserver.ErrorResponder, the request id read from r's context and both omitted when empty.
 func Refuse(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 	httpserver.WriteJSONStatus(w, status, envelope{Error: msg, Code: code, RequestID: httpserver.RequestIDFromContext(r.Context())})
+}
+
+// codeTimeout is RouteTimeout's code, the one httpserver.RouteTimeout answers.
+const codeTimeout errcode.Code = "timeout"
+
+// RouteTimeout is httpserver.RouteTimeout answering in marotte's envelope: 503 with code
+// "timeout" and msg once h has run longer than d. h keeps running with its context cancelled and
+// its late answer is dropped, so h must not change state.
+func RouteTimeout(h http.Handler, d time.Duration, msg string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := json.Marshal(envelope{Error: msg, Code: codeTimeout, RequestID: httpserver.RequestIDFromContext(r.Context())})
+		http.TimeoutHandler(h, d, string(body)).ServeHTTP(timeoutWriter{w}, r)
+	})
+}
+
+// timeoutWriter labels http.TimeoutHandler's 503, which carries no Content-Type, as JSON.
+type timeoutWriter struct{ http.ResponseWriter }
+
+func (w timeoutWriter) WriteHeader(code int) {
+	if code == http.StatusServiceUnavailable && w.Header().Get("Content-Type") == "" {
+		httpserver.JSONHeaders(w)
+	}
+	w.ResponseWriter.WriteHeader(code)
 }
 
 // MsgHostNotAllowed is the ALLOWED_HOSTS refusal's text.

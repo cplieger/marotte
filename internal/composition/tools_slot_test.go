@@ -741,3 +741,100 @@ func stopEngine(t *testing.T, engine *toolbelt.Engine) {
 		t.Errorf("engine Shutdown: %v", err)
 	}
 }
+
+func TestToolsSlot_ASaveWhileATakenDownEngineStopsWaitsForTheStop(t *testing.T) {
+	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: `{"version":2,"tools":{}}`})
+	stopping, release := make(chan struct{}), make(chan struct{})
+	realShutdown := shutdownEngine
+	shutdownEngine = func(ctx context.Context, e *toolbelt.Engine) {
+		close(stopping)
+		<-release
+		realShutdown(ctx, e)
+	}
+	t.Cleanup(func() { shutdownEngine = realShutdown })
+	broken := []byte(`{"version":3,"tools":{}}`)
+	writeConfig(t, fx.manifest, string(broken))
+	fx.tools.tick(t.Context())
+	ticked := make(chan struct{})
+	go func() { defer close(ticked); fx.tools.tick(t.Context()) }()
+	<-stopping
+
+	repair := manifestOf(disabledRow("mine"))
+	saved := make(chan error, 1)
+	go func() {
+		_, err := fx.tools.Replace(t.Context(), []byte(repair), nil)
+		saved <- err
+	}()
+	select {
+	case err := <-saved:
+		t.Fatalf("Replace while the taken-down engine stops returned %v, want it to wait for the stop", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	within(t, time.Second, "Engine() while a save waits on the stop", func() {
+		if engine, reason := fx.tools.Engine(); engine != nil || reason == nil {
+			t.Errorf("Engine() while the taken-down engine stops = (%v, %v), want down with its reason", engine, reason)
+		}
+	})
+	if got, _ := os.ReadFile(fx.manifest); !bytes.Equal(got, broken) {
+		t.Errorf("tools.json while the taken-down engine stops = %q, want the unsaved %q", got, broken)
+	}
+
+	close(release)
+	<-ticked
+	if err := <-saved; err != nil {
+		t.Fatalf("Replace after the stop = %v, want written", err)
+	}
+	if got, _ := os.ReadFile(fx.manifest); string(got) != repair {
+		t.Errorf("tools.json after the stop = %q, want the save %q", got, repair)
+	}
+	if engine, reason := fx.tools.Engine(); engine == nil {
+		t.Errorf("Engine() after the save = (nil, %v), want the engine up", reason)
+	}
+}
+
+func TestToolsSlot_ASaveWaitingOnAStopEndsWithItsContext(t *testing.T) {
+	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: `{"version":2,"tools":{}}`})
+	stopping, release := make(chan struct{}), make(chan struct{})
+	realShutdown := shutdownEngine
+	shutdownEngine = func(ctx context.Context, e *toolbelt.Engine) {
+		close(stopping)
+		<-release
+		realShutdown(ctx, e)
+	}
+	t.Cleanup(func() { shutdownEngine = realShutdown })
+	writeConfig(t, fx.manifest, `{"version":3,"tools":{}}`)
+	fx.tools.tick(t.Context())
+	ticked := make(chan struct{})
+	go func() { defer close(ticked); fx.tools.tick(t.Context()) }()
+	t.Cleanup(func() { close(release); <-ticked })
+	<-stopping
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := fx.tools.Replace(ctx, []byte(manifestOf(disabledRow("mine"))), nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Replace whose context ends during the stop = %v, want %v", err, context.DeadlineExceeded)
+	}
+}
+
+func TestToolsSlotReplace_ARefusedSaveSaysWhyWithoutQuotingIt(t *testing.T) {
+	for name, tc := range map[string]struct{ doc, want string }{
+		"a misspelled member": {
+			doc:  `{"version":2,"tools":{"mine":{"source":"manual","install":"true","unknown_s3cr3t":true}}}`,
+			want: "it has a member tools.json does not define",
+		},
+		"a probe that is a path": {
+			doc:  `{"version":2,"tools":{"mine_s3cr3t":{"source":"manual","install":"true","probe":"/bin/s3cr3t"}}}`,
+			want: "or probe is not accepted",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for state, initial := range map[string]string{"up": `{"version":2,"tools":{}}`, "down": `{"version":1,"tools":{}}`} {
+				fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: initial})
+				_, err := fx.tools.Replace(t.Context(), []byte(tc.doc), nil)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "s3cr3t") {
+					t.Errorf("Replace with the engine %s = %v, want a refusal saying %q, quoting nothing", state, err, tc.want)
+				}
+			}
+		})
+	}
+}

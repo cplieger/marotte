@@ -92,7 +92,12 @@ export const updateTools = apiAction<{ names?: string[] } | undefined, JobRespon
   error: "Could not start update",
 });
 
-/** PATCH result: a 409 tool_has_dependents envelope resolves as a success payload for the
+/** The 409 a disable answers when enabled tools need the row: the force-confirm flow's question. */
+const TOOL_HAS_DEPENDENTS = "tool_has_dependents";
+/** The 409 a remove answers when the row, or a dependent the cascade would take, is essential. */
+const TOOL_ESSENTIAL = "tool_essential";
+
+/** PATCH result: the 409 tool_has_dependents envelope resolves as a success payload for the
  *  force-confirm flow. */
 interface PatchToolResult {
   code?: string;
@@ -127,15 +132,20 @@ export const patchTool = apiAction<
   }),
   decode: (data) => data ?? {},
   decodeError: (info) =>
-    info.status === 409 ? { kind: "success", value: info.body ?? {} } : undefined,
+    info.status === 409 && info.code === TOOL_HAS_DEPENDENTS
+      ? { kind: "success", value: info.body ?? {} }
+      : undefined,
   error: "Could not update tool",
 });
 
-// decodeError resolves the 409 tool_has_dependents envelope as a success payload for the cascade
-// confirm; every other failure keeps the default mapping.
+/** DELETE result: the 409 tool_has_dependents and tool_essential envelopes resolve as a success
+ *  payload for the cascade confirm and the essential notice. `tool` is the row refused, and
+ *  `dependent` the essential tool a cascade would have taken with it. */
 interface DeleteToolResult {
   code?: string;
   dependents?: string[];
+  tool?: string;
+  dependent?: string;
 }
 
 const DELETE_TIMEOUT_MS = 30_000;
@@ -152,8 +162,10 @@ export const deleteTool = apiAction<{ name: string; force?: boolean }, DeleteToo
   // Callers never see undefined on an empty-body 2xx.
   decode: (data) => data ?? {},
   decodeError: (info) =>
-    info.status === 409 ? { kind: "success", value: info.body ?? {} } : undefined,
-  error: false, // 409 cascade is a normal flow, handled by the caller
+    info.status === 409 && (info.code === TOOL_HAS_DEPENDENTS || info.code === TOOL_ESSENTIAL)
+      ? { kind: "success", value: info.body ?? {} }
+      : undefined,
+  error: "Could not remove tool",
 });
 
 const TOOL_EXISTS = "tool_exists";
@@ -216,9 +228,11 @@ async function runEnsure(
   }
   if (!answer.ok) {
     const code = envelopeField(answer.body, "code");
+    // The rate limit's body says whether the refused request carried a token, as createTool's does.
     throw new ActionError(envelopeField(answer.body, "error") ?? `HTTP ${String(answer.status)}`, {
       status: answer.status,
       ...(code !== undefined && { code }),
+      ...(code === RATE_LIMITED && { cause: answer.body }),
     });
   }
   return decodeJobResponse(answer.body);

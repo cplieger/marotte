@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/sse/v2"
 )
 
@@ -92,12 +92,16 @@ func TestHandleAlive_RefusesAnAbsentOrMalformedTag(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want 400", rec.Code)
 			}
-			var body httpserver.ErrorResponse
+			var body struct {
+				Error string       `json:"error"`
+				Code  errcode.Code `json:"code"`
+			}
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 				t.Fatalf("body is not the error envelope: %v: %q", err, rec.Body.String())
 			}
-			if body.Code != aliveInvalidCode {
-				t.Errorf("code = %q, want %q", body.Code, aliveInvalidCode)
+			const want = "SSE-Client header absent or outside [A-Za-z0-9_-]{1,64}"
+			if body.Code != aliveInvalidCode || body.Error != want {
+				t.Errorf("body = %q, want code %q and error %q", rec.Body.String(), aliveInvalidCode, want)
 			}
 			if _, alive := table.snapshot(); len(alive) != 0 {
 				t.Errorf("table.Alive calls = %q, want none for a refused tag", alive)

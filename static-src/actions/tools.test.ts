@@ -196,6 +196,28 @@ describe("tools.patch", () => {
     expect(opts.method).toBe("PATCH");
     expect(JSON.parse(opts.body as string)).toEqual({ pin: true });
   });
+
+  it("returns the 409 tool_has_dependents envelope instead of failing", async () => {
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ code: "tool_has_dependents", dependents: ["jdtls"] }), {
+        status: 409,
+      }),
+    );
+    const d = await patchTool.dispatch({ name: "java", disabled: true });
+    expect(d).toEqual({ code: "tool_has_dependents", dependents: ["jdtls"] });
+  });
+
+  it.each([
+    [409, "tool_apt_unavailable"],
+    [400, "bad_request"],
+    [500, "internal_error"],
+  ])("fails on a %i %s", async (status, code) => {
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ error: "refused", code }), { status }),
+    );
+    const outcome = await patchTool.dispatch({ name: "gh", disabled: false }).outcome;
+    expect(outcome).toMatchObject({ status: "error", error: { code, status } });
+  });
 });
 
 describe("tools.delete", () => {
@@ -217,6 +239,23 @@ describe("tools.delete", () => {
     const d = await deleteTool.dispatch({ name: "java" });
     expect(d?.code).toBe("tool_has_dependents");
     expect(d?.dependents).toEqual(["jdtls"]);
+  });
+
+  it("returns the 409 tool_essential envelope with the tool and its essential dependent", async () => {
+    const refusal = { code: "tool_essential", tool: "node", dependent: "npm" };
+    mockFetch.mockResolvedValue(new Response(JSON.stringify(refusal), { status: 409 }));
+    expect(await deleteTool.dispatch({ name: "node", force: true })).toEqual(refusal);
+  });
+
+  it.each([
+    [409, "tool_exists"],
+    [503, "tool_queue_full"],
+  ])("fails on a %i %s", async (status, code) => {
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ error: "refused", code }), { status }),
+    );
+    const outcome = await deleteTool.dispatch({ name: "gh" }).outcome;
+    expect(outcome).toMatchObject({ status: "error", error: { code, status } });
   });
 
   it("sends force as a query param when cascading", async () => {
@@ -259,7 +298,46 @@ describe("tools.ensure", () => {
     expect(mockFetch).toHaveBeenCalledTimes(3);
     expect(mockFetch.mock.calls[2]![0]).toBe("/api/tools/gh");
     expect(mockFetch.mock.calls[2]![1].method).toBe("PATCH");
+    expect(JSON.parse(mockFetch.mock.calls[2]![1].body as string)).toEqual({ disabled: false });
     expect(d?.job?.id).toBe("tj-1");
+  });
+
+  it.each([
+    ["create", 1],
+    ["the install fallback", 2],
+  ])("ends at a tool_apt_unavailable answer to %s", async (_, calls) => {
+    const apt = new Response(
+      JSON.stringify({ error: "apt cannot install here", code: "tool_apt_unavailable" }),
+      { status: 409 },
+    );
+    if (calls === 2) {
+      mockFetch.mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "tool already exists: gh", code: "tool_exists" }), {
+          status: 409,
+        }),
+      );
+    }
+    mockFetch.mockResolvedValueOnce(apt);
+    const outcome = await ensureTool.dispatch({ name: "gh" }).outcome;
+    expect(mockFetch).toHaveBeenCalledTimes(calls);
+    expect(outcome).toMatchObject({
+      status: "error",
+      error: { code: "tool_apt_unavailable", status: 409 },
+    });
+  });
+
+  it("carries a rate limit's body as the error's cause", async () => {
+    const body = {
+      error: "GitHub API rate limit exceeded",
+      code: "github_rate_limited",
+      rate_limit: { authenticated: false },
+    };
+    mockFetch.mockResolvedValue(new Response(JSON.stringify(body), { status: 503 }));
+    const outcome = await ensureTool.dispatch({ name: "gh" }).outcome;
+    expect(outcome).toMatchObject({
+      status: "error",
+      error: { code: "github_rate_limited", cause: body },
+    });
   });
 
   it.each([
