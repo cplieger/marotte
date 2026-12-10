@@ -15,7 +15,7 @@ import (
 )
 
 // Settle is the one code that advances a journal entry: the journal phase of each object decides what recovery may
-// do, then the disk at the object's two names, compared by inode with the record (design section 3, "The table").
+// do, then the disk at the object's two names, compared by inode with the record.
 // A check reruns only in the intent phase: once moved, final or freeing is durable, freeTree may already have
 // unlinked the files a check would read.
 
