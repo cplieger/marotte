@@ -24,13 +24,19 @@ func (rt *Runtime) markSessionsForReload(reason string) {
 	slog.Info("open chats reload their session at their next message", "reason", reason, "marked", marked)
 }
 
-// MarkBotReload marks chatID's resident session for a reload, so an edited Bot's next open re-sends its role
-// (markSessionsForReload's one-chat form).
+// MarkBotReload marks chatID's resident session for a reload, so an edited Bot's next open re-sends its role.
 func (rt *Runtime) MarkBotReload(chatID marotte.ChatID) {
-	sb := rt.bridge.mgr.get(chatID)
-	if lc, ok := rt.coord.turns.closeOwner(chatID, sb); ok && lc.markReload(sb) {
+	if rt.coord.markChatReload(chatID) {
 		slog.Info("bots: an edited Bot reloads its session at its next message", "chat_id", chatID)
 	}
+}
+
+// markChatReload is markSessionsForReload's one-chat form. It reports whether it marked a resident session that was
+// not marked yet.
+func (bc *bridgeCoordinator) markChatReload(chatID marotte.ChatID) bool {
+	sb := bc.bridge.mgr.get(chatID)
+	lc, ok := bc.turns.closeOwner(chatID, sb)
+	return ok && lc.markReload(sb)
 }
 
 // SecurityProfileChanged applies a persisted Settings profile change, the default for new chats: it reloads no

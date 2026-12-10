@@ -332,7 +332,12 @@ func (rs *Runs) releaseLease(ctx context.Context, workflowID string) {
 	rs.endAsks(ctx, workflowID)
 	rs.quietEdge()
 	if held && rs.coord != nil {
-		rs.coord.releaseIfUnheld(marotte.ChatID(l.ChatID))
+		chatID := marotte.ChatID(l.ChatID)
+		if _, back := rs.coord.returnPending(ctx, chatID); back != "" && rs.coord.markChatReload(chatID) {
+			slog.Info("a chat goes back at its next message to the session its running workflows were launched from",
+				"chat_id", chatID, "launch_session", back)
+		}
+		rs.coord.releaseIfUnheld(chatID)
 	}
 }
 
