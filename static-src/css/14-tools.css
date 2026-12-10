@@ -2100,7 +2100,7 @@ a.subagent-header {
 /* The question head, the answer box and the button row are the SHARED ask card's
    (`.dock-ask-*`, 26-dock.css, built by `dock-ask.ts`). */
 
-/* A Kiro code review (code-review-card.ts): on its tool card, under its notice row and in Git > Reviews. */
+/* A Kiro reviewer review (code-review-card.ts): on its tool card, under its notice row and in Git > Reviews. */
 .code-review {
   padding: var(--sp-2) 0.75rem;
   font-size: var(--fs-sm);

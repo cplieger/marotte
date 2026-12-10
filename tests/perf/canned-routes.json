@@ -33,6 +33,7 @@
   "GET /api/sessions": "SessionListResponse",
   "GET /api/settings": "EffectiveSettings",
   "GET /api/slash-commands": "SlashCommandsResponse",
+  "GET /api/slash-commands?chat_id": "SlashCommandsResponse",
   "GET /api/steering/issues": "SteeringIssuesResponse",
   "GET /api/tabs": "TabList",
   "GET /api/tools": "Inventory",

@@ -34,9 +34,9 @@ func (e *Engine) depthsLocked(chatID marotte.ChatID) *chatDepths {
 	return d
 }
 
-// openDepthLocked records turnID's depth and answers the waking lease's depth (§9 guard 2): a rule's prompt
-// carries its caller's depth and a person's 0; a wake turn takes the highest pending lease depth, one deeper when
-// that is 1 or more; any other prompt-less turn continues the last prompt's. Caller holds mu.
+// openDepthLocked records turnID's depth and answers the waking lease's depth: a rule's prompt carries its caller's
+// depth and a person's 0; a wake turn takes the highest pending lease depth, one deeper when that is 1 or more; any
+// other prompt-less turn continues the last prompt's. Caller holds mu.
 func (d *chatDepths) openDepthLocked(turnID string, source marotte.TurnOpenSource, caller *marotte.Caller, wake bool,
 	now time.Time,
 ) (leaseDepth int) {

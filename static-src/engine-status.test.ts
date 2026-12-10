@@ -521,6 +521,14 @@ describe("restart reasons", () => {
     );
   });
 
+  it("name Kiro reviewer as its switch on the shipped page does", () => {
+    const page = new DOMParser().parseFromString(indexHtml, "text/html");
+    expect(page.getElementById("flag-code-review")?.getAttribute("aria-label")).toBe(
+      "Kiro reviewer",
+    );
+    expect(restartPendingText(["code_review_enabled"])).toContain(": Kiro reviewer.");
+  });
+
   it("name a new kiro-cli version, and list several settings by name", () => {
     expect(
       restartPendingText(["model_fallback_enabled", "auto_delegation", "kiro_cli_version"]),

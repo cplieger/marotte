@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -115,4 +116,23 @@ func TestBootPass_ClosesOnAFailedSteeringFrame(t *testing.T) {
 	if got := h.steeringIssues.snapshot(); len(got) != 0 {
 		t.Errorf("steering issues = %+v, want none from a failed frame", got)
 	}
+}
+
+// A boot pass that ended before KAS sent the slash menu leaves the workspace list unseeded, so the first chat frame
+// starts a refresh pass, whose menu seeds the list a chat with no session reads.
+func TestBootPass_AChatFrameSeedsAnUnseededWorkspaceList(t *testing.T) {
+	h, boot := heldBootPass(t)
+	opened := heldPasses(t, h)
+	h.translateACPEvent("c-agent", h.originOf("c-agent"), availableCommandsFrame(t))
+	pass := awaitPasses(t, opened, 1)[0]
+	pass.deliver(recallCommandsFrame(t, string(pass.SessionID())))
+	awaitPassClosed(t, pass)
+
+	if got, ready := slashMenuOf(t, h, "c-new"); !ready || !slices.Equal(got, []string{"recall"}) {
+		t.Errorf("a list-less chat's menu = %v (ready %v), want the refresh pass's [recall], ready", got, ready)
+	}
+	boot.deliver(&marotte.RPCResponse{Method: methodV3SteeringDocs, Params: mustJSON(t, map[string]any{
+		"sessionId": string(boot.SessionID()), "status": "success", "documents": []any{},
+	})})
+	awaitBoot(h)
 }

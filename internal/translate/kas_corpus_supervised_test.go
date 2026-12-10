@@ -49,9 +49,9 @@ func answerAfter(lines []kasLine, from int, id int64) int {
 }
 
 // TestKASCorpus_ARefusedTurnReviewRestoresTheFile pins KAS's recorded answer to the floor's refusal of a supervised
-// turn's review (Bots design §15 P6): the review names the file the turn changed, the reject_once answer carries the
-// floor's note, and KAS then writes the file's original bytes back through the client, as it does for a person's
-// Reject, and fails the write's tool call.
+// turn's review: the review names the file the turn changed, the reject_once answer carries the floor's note, and
+// KAS then writes the file's original bytes back through the client, as it does for a person's Reject, and fails the
+// write's tool call.
 func TestKASCorpus_ARefusedTurnReviewRestoresTheFile(t *testing.T) {
 	lines := loadKASLines(t, "supervised_refused")
 	review := slices.IndexFunc(lines, func(l kasLine) bool {

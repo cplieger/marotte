@@ -17,19 +17,23 @@ var (
 	_ translate.SteeringIssues = (*steeringIssues)(nil)
 )
 
-// slashCatalog is the workspace slash menu, held once: every session runs on one engine in one cwd, and the kinds do
-// not depend on mode.
+// slashCatalog is the slash menu: each chat's own session list, since KAS lists per session (its bundled /review only
+// for a session with code review), and the workspace list, the newest from an observer pass, which a chat with no
+// session of its own reads. A chat's list never becomes the workspace list: it carries its session's own entries.
 type slashCatalog struct {
-	// seeded closes on the first list KAS sent, which may be empty.
+	// seeded closes on the first workspace list, which may be empty.
 	seeded chan struct{}
-	// updated closes on every list KAS sends, changed or not, and is then replaced.
+	// updated closes on every workspace list, changed or not, and is then replaced.
 	updated chan struct{}
+	byChat  map[marotte.ChatID][]marotte.SlashCommand
+	// refresh re-reads the workspace list through an observer pass (Runtime.RefreshSlashCommands); nil reads none.
+	refresh func()
 	cmds    []marotte.SlashCommand
 	mu      sync.Mutex
 }
 
 func newSlashCatalog() *slashCatalog {
-	return &slashCatalog{seeded: make(chan struct{}), updated: make(chan struct{})}
+	return &slashCatalog{seeded: make(chan struct{}), updated: make(chan struct{}), byChat: map[marotte.ChatID][]marotte.SlashCommand{}}
 }
 
 // nextUpdate closes on the next list Set takes after this call.
@@ -39,8 +43,8 @@ func (c *slashCatalog) nextUpdate() <-chan struct{} {
 	return c.updated
 }
 
-// Set replaces the list with a session frame's and marks it seeded, reporting whether the list changed.
-func (c *slashCatalog) Set(cmds []marotte.SlashCommand) bool {
+// setWorkspace replaces the workspace list with an observer pass's and marks it seeded, reporting whether the list changed.
+func (c *slashCatalog) setWorkspace(cmds []marotte.SlashCommand) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	close(c.updated)
@@ -53,6 +57,43 @@ func (c *slashCatalog) Set(cmds []marotte.SlashCommand) bool {
 	}
 	c.cmds = slices.Clone(cmds)
 	return true
+}
+
+// SetChat takes chatID's session list as that chat's, reporting whether it changed. A changed list unlike the
+// workspace list, or one before any workspace list, starts a refresh: KAS's watcher pushes reach resident sessions
+// only, so the list a chat with no session reads would otherwise keep a prompt or skill changed outside marotte.
+func (c *slashCatalog) SetChat(chatID marotte.ChatID, cmds []marotte.SlashCommand) bool {
+	c.mu.Lock()
+	if prev, ok := c.byChat[chatID]; ok && slashCommandsEqual(prev, cmds) {
+		c.mu.Unlock()
+		return false
+	}
+	c.byChat[chatID] = slices.Clone(cmds)
+	refresh := c.refresh
+	if isClosed(c.seeded) && slashCommandsEqual(c.cmds, cmds) {
+		refresh = nil
+	}
+	c.mu.Unlock()
+	if refresh != nil {
+		refresh()
+	}
+	return true
+}
+
+// forgetChat drops chatID's list, so the chat reads the workspace list until its session sends one again.
+func (c *slashCatalog) forgetChat(chatID marotte.ChatID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.byChat, chatID)
+}
+
+// forgetChats drops every chat's list, reporting whether there was one: the lists die with the engine's sessions.
+func (c *slashCatalog) forgetChats() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	had := len(c.byChat) > 0
+	clear(c.byChat)
+	return had
 }
 
 func isClosed(ch <-chan struct{}) bool {
@@ -78,13 +119,17 @@ func slashCommandsEqual(a, b []marotte.SlashCommand) bool {
 	return true
 }
 
-// snapshot returns a copy of the list, never nil, and whether KAS has sent one.
-func (c *slashCatalog) snapshot() (cmds []marotte.SlashCommand, ready bool) {
+// snapshot returns a copy of chatID's list, else of the workspace list, never nil, and whether KAS has sent it.
+func (c *slashCatalog) snapshot(chatID marotte.ChatID) (cmds []marotte.SlashCommand, ready bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := make([]marotte.SlashCommand, len(c.cmds))
-	copy(out, c.cmds)
-	return out, isClosed(c.seeded)
+	src, ok := c.byChat[chatID]
+	if !ok {
+		src = c.cmds
+	}
+	out := make([]marotte.SlashCommand, len(src))
+	copy(out, src)
+	return out, ok || isClosed(c.seeded)
 }
 
 type steeringIssues struct {
@@ -141,9 +186,9 @@ func (s *steeringIssues) snapshot() map[string][]marotte.SteeringIssue {
 	return out
 }
 
-// handleSlashCommands: GET /api/slash-commands.
-func (rt *Runtime) handleSlashCommands(w http.ResponseWriter, _ *http.Request) {
-	cmds, ready := rt.slash.snapshot()
+// handleSlashCommands: GET /api/slash-commands[?chat_id=<id>].
+func (rt *Runtime) handleSlashCommands(w http.ResponseWriter, r *http.Request) {
+	cmds, ready := rt.slash.snapshot(marotte.ChatID(r.URL.Query().Get("chat_id")))
 	httpserver.WriteJSON(w, marotte.SlashCommandsResponse{Commands: cmds, Ready: ready})
 }
 
@@ -152,10 +197,10 @@ func (rt *Runtime) handleSteeringIssues(w http.ResponseWriter, _ *http.Request) 
 	httpserver.WriteJSON(w, marotte.SteeringIssuesResponse{Issues: rt.steeringIssues.snapshot()})
 }
 
-// applySlashCommands takes an observer pass's available_commands_update, the menu's seed before any chat opened.
+// applySlashCommands takes an observer pass's available_commands_update as the workspace list.
 func (rt *Runtime) applySlashCommands(update json.RawMessage) {
 	cmds, ok := translate.ReadSlashCatalog(update)
-	if !ok || !rt.slash.Set(cmds) {
+	if !ok || !rt.slash.setWorkspace(cmds) {
 		return
 	}
 	rt.Broadcast(rt.lifecycle.shutdownCtx, marotte.NewEvent(marotte.EventSlashCommandsChanged, "", marotte.SlashCommandsChangedPayload{}))

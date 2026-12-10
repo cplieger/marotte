@@ -277,7 +277,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.ToolRemoveResponse](),
 	wiregen.TypeRef[marotte.ToolsJobsResponse](),
 	wiregen.TypeRef[marotte.ToolCatalogInfo](),
-	// GET /api/slash-commands and GET /api/steering/issues.
+	// GET /api/slash-commands (one chat's list with ?chat_id=) and GET /api/steering/issues.
 	wiregen.TypeRef[marotte.SlashArgument](),
 	wiregen.TypeRef[marotte.SlashCommand](),
 	wiregen.TypeRef[marotte.SlashCommandsResponse](),
