@@ -112,6 +112,8 @@ import {
   exceedsSlop,
   isDragHandled,
   pointerDragActivation,
+  setCloseCallback,
+  setMoveCallback,
   setReorderCallback,
   setReprojectCallback,
   yieldDragToMenu,
@@ -2050,19 +2052,13 @@ export async function setTabParent(id: string, parent: string): Promise<boolean>
 
 const idOfRow = (t: TabRow): string => t.subject.id;
 
-/** Commit one section's dropped top-level order: every other section's groups keep their places,
- *  and the whole set is expanded and section-partitioned BEFORE shown or sent, so the server gets
- *  what every device will render. A 409 rolls back and re-lists, never re-sends: the set moved
- *  under the gesture. Answers the dropped section's group heads in their new order (a drop's
- *  "position N" counts inside its own list), or null when nothing moved. */
-function publishReorder(order: readonly string[]): readonly string[] | null {
-  const first = rowOfID(order[0] ?? "");
-  if (first === undefined) {
-    return null;
-  }
-  const key = sectionOf(first);
+/** The whole expanded order with `key`'s group heads in `order`'s order (a head it does not name
+ *  keeps its place, after those it does) and every other section's as it is, partitioned by
+ *  section: what every device will render. */
+function landingOrder(key: SectionKey, order: readonly string[]): string[] {
   const heads = groupHeads();
-  const inSection = heads.filter((h) => sectionOf(h) === key).map(idOfRow);
+  const headsOf = (k: SectionKey): string[] => heads.filter((h) => sectionOf(h) === k).map(idOfRow);
+  const inSection = headsOf(key);
   const named = new Set(inSection);
   const dropped = [...new Set(order.filter((id) => named.has(id)))];
   for (const id of inSection) {
@@ -2070,11 +2066,19 @@ function publishReorder(order: readonly string[]): readonly string[] | null {
       dropped.push(id);
     }
   }
-  let slot = 0;
-  const full = heads.map((h) =>
-    sectionOf(h) === key ? (dropped[slot++] ?? idOfRow(h)) : idOfRow(h),
-  );
-  const prior = state.tabs.map(idOfRow);
+  return expandOrder(SECTION_ORDER.flatMap((k) => (k === key ? dropped : headsOf(k))));
+}
+
+/** `key`'s group heads in strip order: a drop's "position N" counts inside its own list. */
+function sectionHeads(key: SectionKey): string[] {
+  return groupHeads()
+    .filter((h) => sectionOf(h) === key)
+    .map(idOfRow);
+}
+
+/** Show `next` before the server answers, as a pending reorder whose refusal runs `undo` and puts
+ *  the order back. Answers the op id the command carries. */
+function showOrder(next: readonly string[], undo: () => void = () => undefined): string {
   const storedBefore = [...state.tabs]
     .sort(
       (a, b) =>
@@ -2082,10 +2086,6 @@ function publishReorder(order: readonly string[]): readonly string[] | null {
         (storedRank.get(b.subject.id) ?? Number.MAX_SAFE_INTEGER),
     )
     .map(idOfRow);
-  const next = permute(state.tabs, idOfRow, expandOrder(full)).map(idOfRow);
-  if (next.length === prior.length && next.every((id, i) => id === prior[i])) {
-    return null;
-  }
   const opID = newOpID();
   markLocalOp(opID);
   beginReorder(opID, {
@@ -2093,6 +2093,7 @@ function publishReorder(order: readonly string[]): readonly string[] | null {
     // The captured order with any NEWER pending reorder re-applied on top, so
     // rolling back an older drop never undoes a newer one.
     rollback: () => {
+      undo();
       state.tabs = permute(state.tabs, idOfRow, overlayOrder(storedBefore));
       noteStoredOrder(state.tabs.map(idOfRow));
       applySectionOrder();
@@ -2102,6 +2103,24 @@ function publishReorder(order: readonly string[]): readonly string[] | null {
   state.tabs = permute(state.tabs, idOfRow, next);
   noteStoredOrder(next);
   emit();
+  return opID;
+}
+
+/** Commit one section's dropped top-level order (`landingOrder`). A 409 rolls back and re-lists,
+ *  never re-sends: the set moved under the gesture. Answers the dropped section's group heads in
+ *  their new order, or null when nothing moved. */
+function publishReorder(order: readonly string[]): readonly string[] | null {
+  const first = rowOfID(order[0] ?? "");
+  if (first === undefined) {
+    return null;
+  }
+  const key = sectionOf(first);
+  const prior = state.tabs.map(idOfRow);
+  const next = permute(state.tabs, idOfRow, landingOrder(key, order)).map(idOfRow);
+  if (next.length === prior.length && next.every((id, i) => id === prior[i])) {
+    return null;
+  }
+  const opID = showOrder(next);
   void (async () => {
     const outcome = await reorderTabsCommand.dispatch({ order: next, opID });
     if (outcome === REORDER_STALE) {
@@ -2113,9 +2132,50 @@ function publishReorder(order: readonly string[]): readonly string[] | null {
       reorderCommitted(opID, outcome.version);
     }
   })();
-  return groupHeads()
-    .filter((h) => sectionOf(h) === key)
-    .map(idOfRow);
+  return sectionHeads(key);
+}
+
+/** Commit a drop of top-level tab `id` into the other tab section's list `into`, landing in
+ *  `order` there: ONE `pin_tab` carrying the pin and the whole order, shown before the answer. A
+ *  refusal puts the tab back with the pin error, and a 409 (the set moved) re-lists. A Bot's tab
+ *  and a sub-tab never move. Answers `into`'s group heads in their new order, or null. */
+function publishMove(
+  id: string,
+  into: HTMLElement,
+  order: readonly string[],
+): readonly string[] | null {
+  const row = rowOfID(id);
+  const pinned = into === $.pinnedList ? true : into === $.tabList ? false : null;
+  if (
+    row === undefined ||
+    pinned === null ||
+    row.subject.parent !== "" ||
+    row.subject.bot === true ||
+    row.subject.pinned === pinned
+  ) {
+    return null;
+  }
+  row.subject = { ...row.subject, pinned };
+  const key = sectionOf(row);
+  const next = landingOrder(key, order);
+  const opID = showOrder(next, () => {
+    const now = rowOfID(id);
+    if (now !== undefined) {
+      now.subject = { ...now.subject, pinned: !pinned };
+    }
+  });
+  void (async () => {
+    const outcome = await pinTabCommand.dispatch({ id, pinned, order: next, opID }).outcome;
+    if (outcome.status === "success") {
+      reorderCommitted(opID, outcome.value.version);
+      return;
+    }
+    opFailed(opID);
+    if (outcome.status === "error" && outcome.error.status === 409) {
+      await listTabs();
+    }
+  })();
+  return sectionHeads(key);
 }
 
 /** Every group's head, in strip order. */
@@ -2124,6 +2184,8 @@ function groupHeads(): TabRow[] {
 }
 
 setReorderCallback(publishReorder);
+setMoveCallback(publishMove);
+setCloseCallback(requestCloseTab);
 setReprojectCallback(renderDOM);
 
 /** Where the menu's Move up / Move down would take a tab: its group swapped with the

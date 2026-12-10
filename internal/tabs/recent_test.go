@@ -66,7 +66,7 @@ func TestClose_ListsAChatWhoseLastTabClosed(t *testing.T) {
 	s, dir := newTestStore(t)
 	clock := withClock(s)
 	tab := mustOpen(t, s, chatSpec("c-a"))
-	if _, err := s.SetPinned(t.Context(), tab.ID, true); err != nil {
+	if _, err := s.SetPinned(t.Context(), tab.ID, true, nil); err != nil {
 		t.Fatalf("Setup: SetPinned: %v", err)
 	}
 
@@ -228,7 +228,7 @@ func TestRecent_ExpiresOnlyInsideARealChange(t *testing.T) {
 			return f.s.SetSeen(t.Context(), f.open.ID, 0)
 		}},
 		{name: "pin to the flag it has", do: func(t *testing.T, f fixture) (uint64, error) {
-			return f.s.SetPinned(t.Context(), f.open.ID, false)
+			return f.s.SetPinned(t.Context(), f.open.ID, false, nil)
 		}},
 		{name: "reorder to the same order", do: func(t *testing.T, f fixture) (uint64, error) {
 			return f.s.Reorder(t.Context(), []string{f.open.ID, f.other.ID})
@@ -257,7 +257,7 @@ func TestRecent_ExpiresOnlyInsideARealChange(t *testing.T) {
 			return v, err
 		}},
 		{name: "seen advanced", do: func(t *testing.T, f fixture) (uint64, error) { return f.s.SetSeen(t.Context(), f.open.ID, 3) }},
-		{name: "pin", do: func(t *testing.T, f fixture) (uint64, error) { return f.s.SetPinned(t.Context(), f.open.ID, true) }},
+		{name: "pin", do: func(t *testing.T, f fixture) (uint64, error) { return f.s.SetPinned(t.Context(), f.open.ID, true, nil) }},
 		{name: "reorder", do: func(t *testing.T, f fixture) (uint64, error) {
 			return f.s.Reorder(t.Context(), []string{f.other.ID, f.open.ID})
 		}},
@@ -282,7 +282,7 @@ func TestRecent_ExpiresOnlyInsideARealChange(t *testing.T) {
 	t.Run("a change one millisecond inside the window keeps the entry", func(t *testing.T) {
 		f := setup(t)
 		f.clock.advance(-time.Millisecond)
-		if _, err := f.s.SetPinned(t.Context(), f.open.ID, true); err != nil {
+		if _, err := f.s.SetPinned(t.Context(), f.open.ID, true, nil); err != nil {
 			t.Fatalf("SetPinned: %v", err)
 		}
 		if got := recentRefs(f.s.Recent()); !slices.Equal(got, []string{"c-a"}) {
@@ -301,7 +301,7 @@ func TestRecent_RealChangesInsideTheWindowLeaveTheList(t *testing.T) {
 
 	steps := []func() error{
 		func() error { _, err := s.Reorder(t.Context(), []string{b.ID, a.ID}); return err },
-		func() error { _, err := s.SetPinned(t.Context(), a.ID, true); return err },
+		func() error { _, err := s.SetPinned(t.Context(), a.ID, true, nil); return err },
 		func() error { _, err := s.SetSeen(t.Context(), a.ID, 7); return err },
 		func() error { _, err := s.Reparent(t.Context(), b.ID, a.ID); return err },
 	}
@@ -366,7 +366,7 @@ func TestOpen_RestoresPinnedOnlyAtTopLevel(t *testing.T) {
 		s, _ := newTestStore(t)
 		withClock(s)
 		tab := mustOpen(t, s, chatSpec("c-a"))
-		if _, err := s.SetPinned(t.Context(), tab.ID, true); err != nil {
+		if _, err := s.SetPinned(t.Context(), tab.ID, true, nil); err != nil {
 			t.Fatalf("Setup: SetPinned: %v", err)
 		}
 		mustClose(t, s, tab.ID, nil)
@@ -543,7 +543,7 @@ func TestNewStore_RoundTripsTheRecentList(t *testing.T) {
 	s, dir := newTestStore(t)
 	clock := withClock(s)
 	tab := mustOpen(t, s, chatSpec("c-a"))
-	if _, err := s.SetPinned(t.Context(), tab.ID, true); err != nil {
+	if _, err := s.SetPinned(t.Context(), tab.ID, true, nil); err != nil {
 		t.Fatalf("Setup: SetPinned: %v", err)
 	}
 	mustClose(t, s, tab.ID, map[string]RecentFacts{"c-a": {Name: "Alpha"}})
@@ -843,7 +843,7 @@ func TestSetRecentWindow_NeverBringsBackAPrunedEntry(t *testing.T) {
 	closedChat(t, s, "c-forgotten")
 	clock.advance(time.Second)
 	reopened := mustOpen(t, s, chatSpec("c-reopened"))
-	if _, err := s.SetPinned(t.Context(), reopened.ID, true); err != nil {
+	if _, err := s.SetPinned(t.Context(), reopened.ID, true, nil); err != nil {
 		t.Fatalf("Setup: SetPinned: %v", err)
 	}
 	mustClose(t, s, reopened.ID, nil)
