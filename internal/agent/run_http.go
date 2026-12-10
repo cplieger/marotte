@@ -672,14 +672,14 @@ func launchLogErr(err error) error {
 
 // launchErrCode names err as writeLaunchErr answers it, in the same order.
 func launchErrCode(err error) string {
-	if r, ok := errors.AsType[*attachRefusalError](err); ok {
-		return string(r.code)
-	}
 	switch {
 	case errors.Is(err, errDefaultsRefused):
 		return "defaults_refused"
 	case errors.Is(err, errDefaultsUncheckable):
 		return modelListUnreadableCode
+	}
+	if r, ok := errors.AsType[*attachRefusalError](err); ok {
+		return string(r.code)
 	}
 	if status, reason, ok := command.StatusOf(err); ok {
 		if reason != "" {
