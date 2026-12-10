@@ -120,8 +120,8 @@ func New(sessionsDir, workspaceRoot string) *Reaper {
 	return &Reaper{sessionsDir: sessionsDir, workspaceRoot: root, guard: defaultGuard}
 }
 
-// authority answers nil only while this process holds its storage alone (design section 3, "Storage
-// authority"); every destructive entry point calls it before any write.
+// authority answers nil only while this process holds its storage alone; every destructive entry point calls it
+// before any write.
 func (r *Reaper) authority(work ...*dirHandle) error {
 	if r.auth == nil {
 		return &NotExclusiveError{Reason: "no storage authority opened"}
