@@ -22,6 +22,8 @@ Every answer under `/api`, refusals included, carries `Cache-Control: no-store`,
 
 The file browser shows only the folders it is given, `/workspace`, `/config`, `/uploads` and the agent's additional directories by default. Credential and internal files under `/config`, such as SSH keys, cloud tokens, forge credentials, the Kiro sign-in, the chat store and the MCP configuration, stay hidden. The preview tab follows the same list. It refuses a page whose folder holds those files or sits among them.
 
+When a git action in the git panel fails, the panel shows git's own message, so you can act on it. marotte removes the credentials it recognises in that message, such as a password or token in a URL, a token query value and an `Authorization` header's value, before the panel or the log gets it. That removal is best-effort: git, a hook or a remote can word a credential in a way it misses. A successful git command's output, such as the commit list, is shown as git wrote it, without git's warnings.
+
 ## The container user
 
 The example `compose.yaml` runs the container as user 1000, or as the `PUID` and `PGID` from `.env`. The files it writes on the host then belong to you. You can run it as root instead with `user: "0:0"`. You then no longer give the host folders to user 1000, and you can install Debian packages from [OS packages](os-packages.md), which install only as root. It also makes the agent's terminal a root shell inside the container.

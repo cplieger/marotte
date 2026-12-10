@@ -689,11 +689,12 @@ var gitMarkers = map[string]string{
 	"userinfo": "https://alice:U53R1NF0M4RK@github.com/org/repo.git",
 	"token":    "https://github.com/org/repo.git?access_token=T0K3NM4RK&x=1",
 	"header":   "Authorization: Bearer H34D3RM4RK",
+	"labelled": `Authorization: 'label' L4B3LM4RK`,
 }
 
 func assertNoGitMarker(t *testing.T, where, text string) {
 	t.Helper()
-	for _, m := range []string{"U53R1NF0M4RK", "T0K3NM4RK", "H34D3RM4RK"} {
+	for _, m := range []string{"U53R1NF0M4RK", "T0K3NM4RK", "H34D3RM4RK", "L4B3LM4RK"} {
 		if strings.Contains(text, m) {
 			t.Errorf("%s holds %q: %s", where, m, text)
 		}
@@ -2775,6 +2776,51 @@ func TestHandleLog_RefResolution(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(resp.Entries, "\n"), "second commit") {
 		t.Errorf("entries %v missing 'second commit' (origin/main ref not used)", resp.Entries)
+	}
+}
+
+// A warning git writes to stderr beside a successful log is not a log entry.
+func TestHandleLog_AStderrWarningIsNoEntry(t *testing.T) {
+	stageFakeGitExiting(t, `case "$*" in *" log "*)
+	echo "warning: https://alice:U53R1NF0M4RK@github.com/org/repo.git" >&2
+	echo "abc1234 first";;
+esac`, 0)
+	rec := httptest.NewRecorder()
+	newTestHandler(t, t.TempDir()).handleLog(rec, httptest.NewRequest(http.MethodGet, "/api/git/log", nil))
+	var resp struct {
+		Entries []string `json:"entries"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !slices.Equal(resp.Entries, []string{"abc1234 first"}) {
+		t.Errorf("entries = %q, want git's stdout alone", resp.Entries)
+	}
+}
+
+// A warning git writes to stderr beside a successful status is not a porcelain record.
+func TestReadStatus_AStderrWarningIsNotParsed(t *testing.T) {
+	stageFakeGitExiting(t, `printf 'warning: unable to read attributes\n' >&2
+printf '# branch.head topic\0'`, 0)
+	st, err := readStatus(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatalf("readStatus: %v", err)
+	}
+	if st.Branch != "topic" {
+		t.Errorf("branch = %q, want topic from git's stdout", st.Branch)
+	}
+}
+
+// A failed command's body carries the stderr git wrote, now that stdout is read apart from it.
+func TestWriteCmdResult_AFailedPushShowsGitsStderr(t *testing.T) {
+	stageFakeGit(t, `echo "Everything up-to-date"
+echo "error: failed to push some refs to 'origin'" >&2
+exit 1`)
+	rec := httptest.NewRecorder()
+	newTestHandler(t, t.TempDir()).handlePush(rec, httptest.NewRequest(http.MethodPost, "/api/git/push", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, "failed to push some refs") || !strings.Contains(body, "Everything up-to-date") {
+		t.Errorf("body = %s, want git's stdout and stderr", body)
 	}
 }
 
