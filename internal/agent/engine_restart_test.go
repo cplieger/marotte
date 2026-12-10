@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -98,6 +99,52 @@ func TestEngineRestart_FiresAtQuiescence(t *testing.T) {
 	assertOneRestart(t, h, src)
 	if h.engine.restartPending() {
 		t.Error("restart still pending on the engine spawned with the new value")
+	}
+}
+
+// An automatic restart that comes due while a chat's session opens waits for the open, on a load and on a new
+// session alike: the opening session survives to its ready, and the restart applies once the open is done.
+func TestEngineRestart_WaitsForASessionOpenToFinish(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, recorded string }{{"load", "sess-recorded"}, {"new", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var (
+				h            *Runtime
+				dir          string
+				due          sync.Once
+				openAfterDue atomic.Bool
+			)
+			h, dir = reopenFixtureWith(t, func(b *fakeBridge) {
+				// The open's last reads before ready: the restart comes due inside the generation, past its door RPC.
+				b.onTitle = func() {
+					due.Do(func() {
+						writeSetting(t, dir, settings.KeyEngineHeapMiB, 1024)
+						h.engine.reconcile(t.Context())
+						// restartMu is held by an admitted restart until its engine has ended.
+						h.engine.restartMu.Lock()
+						h.engine.restartMu.Unlock()
+						openAfterDue.Store(b.Open())
+					})
+				}
+			})
+			if tc.recorded != "" {
+				if _, err := h.coord.chatStore.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+					c.RecordSession(tc.recorded)
+					return true
+				}); err != nil {
+					t.Fatalf("record session: %v", err)
+				}
+			}
+
+			if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
+				t.Fatalf("an open the restart came due during = %v, want it to open", err)
+			}
+			if !openAfterDue.Load() {
+				t.Error("the restart ended the session the open was readying")
+			}
+			waitGenerations(t, fakeSourceOf(t, h), 2)
+		})
 	}
 }
 

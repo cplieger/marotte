@@ -252,14 +252,17 @@ func (rs *Runs) openHostSeat(ctx, pctx context.Context) (*launchSeat, error) {
 	door := &marotte.SessionOpts{
 		Role: marotte.SessionRoleHost, Presets: settings.RunPresets, AdditionalDirectories: settings.AdditionalDirectories,
 	}
-	if _, oErr := rs.engine.openSession(pctx, door,
+	_, release, oErr := rs.engine.openSession(pctx, door,
 		func(s engineSession) error {
 			seat.relay = newHostRelay(s, func(msg *marotte.RPCResponse) { rs.answerEarly(s, msg) })
 			seat.sb.attach(seat.relay)
 			return nil
-		}); oErr != nil {
+		})
+	if oErr != nil {
 		return nil, unanswered(ctx, fmt.Errorf("%w: %w", errRunHostStart, oErr))
 	}
+	// The launch's run work from here is held by its run admission, not by the door.
+	release()
 	if seat.sb.SessionID() == "" {
 		seat.sb.closeOwned(rs.bridges.closeSession)
 		return nil, fmt.Errorf("%w: the host session's door answered no session id", errRunHostStart)
