@@ -292,7 +292,8 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, errSessionReset):
 		// resetGrantLocked or the engine's sign-out logged the cause.
 		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSONWithCode(
-			"the previous organization sign-in could not be deleted, so the provider was not changed", codeSignInNotReset))
+			"the previous organization sign-in could not be deleted, so the provider was not changed", codeSignInNotReset,
+		))
 	case errors.Is(err, errPersist):
 		if errors.Is(err, errPersistMarshal) {
 			slog.Error("mcp: http persist marshal failure (programmer bug)", "error", err)

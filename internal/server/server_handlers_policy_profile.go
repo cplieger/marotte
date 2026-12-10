@@ -115,7 +115,8 @@ func (s *Server) writeCustomizeError(ctx context.Context, w http.ResponseWriter,
 	switch {
 	case errors.Is(err, securityprofile.ErrNoLivePolicy):
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(
-			"the current profile's rules could not be read to copy them, so nothing was changed", codeLivePolicyUnread))
+			"the current profile's rules could not be read to copy them, so nothing was changed", codeLivePolicyUnread,
+		))
 	case errors.Is(err, securityprofile.ErrUserFileUnreadable):
 		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON(
 			"the user permissions file could not be read, so nothing was changed. Fix the file by hand and try again",
