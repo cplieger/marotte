@@ -638,40 +638,14 @@ func (bc *bridgeCoordinator) openGeneration(
 	held := bc.holdUnservedModel(ctx, chatID, ask.withheld, ask.withheldReason)
 	steering := bc.renderChatSteering(ctx)
 
-	back := ""
-	if bc.returnTo != nil {
-		back = bc.returnTo(chatID, rec)
-	}
-	if back != "" {
-		so := bc.sessionOpts(ctx, rec, &ask, steering)
-		so.SessionID = back
-		loaded, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp, false)
-		switch {
-		case loaded:
-			sb.recordOpenedPresets(so.Presets)
-			bc.settleResumed(ctx, lc, chatID, sb)
-			return
-		case err != nil:
-			bc.restoreUnservedModel(ctx, chatID, held)
-			bc.failGeneration(ctx, chatID, sb, err)
-			return
-		}
-		slog.Warn("the session a chat's running workflows were launched from did not load; the chat stays on its own",
-			"chat_id", chatID, "launch_session", back, "acp_session", rec.ACPSessionID)
+	if bc.returnGeneration(ctx, lc, chatID, sb, rec, &ask, steering, held, stamp) {
+		return
 	}
 
 	if rec.ACPSessionID != "" {
 		so := bc.sessionOpts(ctx, rec, &ask, steering)
 		so.SessionID = rec.ACPSessionID
-		loaded, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp, true)
-		switch {
-		case loaded:
-			sb.recordOpenedPresets(so.Presets)
-			bc.settleResumed(ctx, lc, chatID, sb)
-			return
-		case err != nil:
-			bc.restoreUnservedModel(ctx, chatID, held)
-			bc.failGeneration(ctx, chatID, sb, err)
+		if bc.loadGeneration(ctx, lc, chatID, sb, rec, so, held, stamp, true) {
 			return
 		}
 		bc.replaceFailedLoad(rec, &ask)
@@ -713,6 +687,49 @@ func (bc *bridgeCoordinator) openGeneration(
 	bc.reportSupervisedNotApplied(ctx, chatID, rec.SupervisedMode, session.SupervisedApplied())
 	sb.setReady()
 	bc.publishGeneration(ctx, chatID, sb)
+}
+
+// returnGeneration loads the earlier session chatID's live runs were launched from (returnTo), answering like
+// loadGeneration; a return that did not load falls through to the chat's own session.
+func (bc *bridgeCoordinator) returnGeneration(
+	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat,
+	ask *sessionAsk, steering []marotte.ClientSteeringDoc, held unservedSelection, stamp uint64,
+) bool {
+	if bc.returnTo == nil {
+		return false
+	}
+	back := bc.returnTo(chatID, rec)
+	if back == "" {
+		return false
+	}
+	so := bc.sessionOpts(ctx, rec, ask, steering)
+	so.SessionID = back
+	if bc.loadGeneration(ctx, lc, chatID, sb, rec, so, held, stamp, false) {
+		return true
+	}
+	slog.Warn("the session a chat's running workflows were launched from did not load; the chat stays on its own",
+		"chat_id", chatID, "launch_session", back, "acp_session", rec.ACPSessionID)
+	return false
+}
+
+// loadGeneration loads so.SessionID into sb (tryLoadSession) and answers true once the generation has settled or
+// failed; false means the load fell through and openGeneration goes on to its next door.
+func (bc *bridgeCoordinator) loadGeneration(
+	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat,
+	so *marotte.SessionOpts, held unservedSelection, stamp uint64, current bool,
+) bool {
+	loaded, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp, current)
+	switch {
+	case loaded:
+		sb.recordOpenedPresets(so.Presets)
+		bc.settleResumed(ctx, lc, chatID, sb)
+		return true
+	case err != nil:
+		bc.restoreUnservedModel(ctx, chatID, held)
+		bc.failGeneration(ctx, chatID, sb, err)
+		return true
+	}
+	return false
 }
 
 // returnPending reads chatID's record and the earlier session its next door goes back to (returnTo), "" for none.

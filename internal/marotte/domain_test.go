@@ -230,16 +230,26 @@ func TestReturnToSession(t *testing.T) {
 		wantCur   string
 		wantPrior []string
 	}{
-		{name: "a prior session becomes current", start: spent(), to: "s1",
-			wantLeft: "s2", wantCur: "s1", wantPrior: []string{"s2"}},
-		{name: "an id outside the chain is a no-op", start: spent(), to: "s9",
-			wantCur: "s2", wantPrior: []string{"s1"}},
-		{name: "the current id is a no-op", start: spent(), to: "s2",
-			wantCur: "s2", wantPrior: []string{"s1"}},
-		{name: "an empty id is a no-op", start: spent(), to: "",
-			wantCur: "s2", wantPrior: []string{"s1"}},
-		{name: "a detached chat returns and leaves nothing", start: Chat{PriorACPSessionIDs: []string{"s1", "s2"}},
-			to: "s1", wantCur: "s1", wantPrior: []string{"s2"}},
+		{
+			name: "a prior session becomes current", start: spent(), to: "s1",
+			wantLeft: "s2", wantCur: "s1", wantPrior: []string{"s2"},
+		},
+		{
+			name: "an id outside the chain is a no-op", start: spent(), to: "s9",
+			wantCur: "s2", wantPrior: []string{"s1"},
+		},
+		{
+			name: "the current id is a no-op", start: spent(), to: "s2",
+			wantCur: "s2", wantPrior: []string{"s1"},
+		},
+		{
+			name: "an empty id is a no-op", start: spent(), to: "",
+			wantCur: "s2", wantPrior: []string{"s1"},
+		},
+		{
+			name: "a detached chat returns and leaves nothing", start: Chat{PriorACPSessionIDs: []string{"s1", "s2"}},
+			to: "s1", wantCur: "s1", wantPrior: []string{"s2"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
