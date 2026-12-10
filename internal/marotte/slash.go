@@ -33,16 +33,17 @@ type SlashCommand struct {
 	Arguments []SlashArgument `json:"arguments,omitempty"`
 }
 
-// SlashCommandsResponse is GET /api/slash-commands's reply. Ready is false until
-// KAS has sent a catalog, so an empty Commands then means "not known yet" rather
-// than "none".
+// SlashCommandsResponse is GET /api/slash-commands?chat_id=<id>'s reply: the chat's own
+// session list, else the workspace list. Ready is false until KAS has sent that
+// list, so an empty Commands then means "not known yet" rather than "none".
 type SlashCommandsResponse struct {
 	Commands []SlashCommand `json:"commands"`
 	Ready    bool           `json:"ready"`
 }
 
 // SlashCommandsChangedPayload is the empty payload of type="slash_commands_changed":
-// the client refetches GET /api/slash-commands.
+// a page showing the event's chat, or any page when it names none, refetches GET
+// /api/slash-commands.
 type SlashCommandsChangedPayload struct{}
 
 // SteeringIssue is one configuration problem KAS found in a steering document.

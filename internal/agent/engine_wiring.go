@@ -227,7 +227,7 @@ func (rt *Runtime) onEngineReady(uint64) {
 			ctx, cancel := context.WithTimeout(rt.lifecycle.shutdownCtx, bootSeedTimeout)
 			defer cancel()
 			if err := rt.seedBoot(ctx); err != nil {
-				slog.Warn("the boot observer pass ended before KAS sent all it sends at a session door; the next session door sends it",
+				slog.Warn("the boot observer pass ended before KAS sent all it sends at a session door; the next chat's session door sends it",
 					"error", err)
 			}
 		})
@@ -278,6 +278,9 @@ func (rt *Runtime) onEngineEnded(gen uint64) {
 	rt.runs.askEngineEnded()
 	rt.runs.recipes.invalidate()
 	rt.mcpRegistry.clearAll()
+	if rt.slash.forgetChats() {
+		rt.Broadcast(rt.lifecycle.shutdownCtx, marotte.NewEvent(marotte.EventSlashCommandsChanged, "", marotte.SlashCommandsChangedPayload{}))
+	}
 }
 
 // onEngineExit retires the state generation gen held in KAS's process memory as the engine exits, a failed start

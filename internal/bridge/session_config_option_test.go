@@ -3,6 +3,7 @@ package bridge
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -229,5 +230,23 @@ func TestHealConfigOption_EachOptionLatchesOnItsOwn(t *testing.T) {
 	}
 	if err := s.HealConfigOption(t.Context(), "outputStyle", "concise"); err != nil {
 		t.Errorf("HealConfigOption(an option the session does not assert) = %v, want nil", err)
+	}
+}
+
+// TestSessionDoors_CarryCodeReviewLaunch pins When to review on both doors: KAS stores settings.codeReview.launch as
+// the session's codeReviewLaunch, so a new session starts at the user's choice with no set_config_option after it.
+func TestSessionDoors_CarryCodeReviewLaunch(t *testing.T) {
+	features := marotte.SessionFeatures{CodeReview: true, CodeReviewLaunch: marotte.CodeReviewLaunchBeforePR}
+	want := map[string]any{"enabled": true, "launch": marotte.CodeReviewLaunchBeforePR}
+	for method, opts := range map[string]*marotte.SessionOpts{
+		"session/new":  {Model: "m", Features: features},
+		"session/load": {Model: "m", SessionID: "sess_launch_door", Features: features},
+	} {
+		t.Run(method, func(t *testing.T) {
+			line := captureRequest(t, method, opts)
+			if got := metaKiroSettings(t, line)["codeReview"]; !reflect.DeepEqual(got, want) {
+				t.Errorf("%s codeReview = %#v, want %#v", method, got, want)
+			}
+		})
 	}
 }

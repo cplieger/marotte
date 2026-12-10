@@ -5371,9 +5371,9 @@ export interface SlashCommand {
 }
 
 /**
- * SlashCommandsResponse is GET /api/slash-commands's reply. Ready is false until
- * KAS has sent a catalog, so an empty Commands then means "not known yet" rather
- * than "none".
+ * SlashCommandsResponse is GET /api/slash-commands?chat_id=<id>'s reply: the chat's own
+ * session list, else the workspace list. Ready is false until KAS has sent that
+ * list, so an empty Commands then means "not known yet" rather than "none".
  */
 export interface SlashCommandsResponse {
   commands: SlashCommand[];
