@@ -129,8 +129,8 @@ func (rs *Runs) residentUntil(answerBy time.Time) residentFn {
 
 // hostOnChat reaches a chat-parented run through the chat's own session, never a second one: that session must be
 // the run's launching session, since openBridge can fall back to a new one. A chat resident on another session that a
-// reload would take back to the run's (returnPending) reloads for this verb, unless a reply holds it. release is never
-// nil.
+// reload would take back to the run's (returnPending) reloads for this verb, unless a reply holds it or, for
+// marotte's own verb (asAutomaticVerb), autoReturns refuses it. release is never nil.
 func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runParent) (*sharedBridge, func(), error) {
 	held, release, err := rs.coord.openBridge(ctx, parent.chat, "")
 	if err != nil {
@@ -141,6 +141,9 @@ func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runPar
 	}
 	release()
 	earlier, back := rs.launchedEarlier(ctx, workflowID, parent)
+	if back && automaticVerb(ctx) && !rs.coord.autoReturns.take(parent.chat, parent.session) {
+		back = false
+	}
 	if back {
 		rs.coord.markChatReload(parent.chat)
 		if held, release, err = rs.coord.openBridge(ctx, parent.chat, ""); err != nil {
@@ -158,6 +161,20 @@ func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runPar
 		return nil, func() {}, errLaunchedFromEarlierSession
 	}
 	return nil, func() {}, errLaunchSessionUnavailable
+}
+
+// automaticVerbKey marks a context as marotte's own verb on a run, one no person waits on (asAutomaticVerb).
+type automaticVerbKey struct{}
+
+// asAutomaticVerb is ctx for marotte's own verbs on runs, whose reloads of a chat back to a run's launching session
+// autoReturns rations.
+func asAutomaticVerb(ctx context.Context) context.Context {
+	return context.WithValue(ctx, automaticVerbKey{}, true)
+}
+
+func automaticVerb(ctx context.Context) bool {
+	marked, _ := ctx.Value(automaticVerbKey{}).(bool)
+	return marked
 }
 
 // launchedEarlier reports whether parent.session, the session the run's lease names, is one its chat can return to

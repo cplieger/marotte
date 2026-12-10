@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 )
@@ -26,9 +27,9 @@ const (
 )
 
 // returnChat is a chat on currentSession, with a turn the chat shows from it, that earlier ran launchedSession.
-func returnChat(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
+func returnChat(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := newTestHub()
+	h, cs, br := newTestHub(opts...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	onSession(t, cs, "c1", launchedSession)
 	onSession(t, cs, "c1", currentSession)
@@ -37,9 +38,9 @@ func returnChat(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
 }
 
 // returnHub is returnChat with a run launched from launchedSession that a restart paused.
-func returnHub(t *testing.T) (*Runtime, *testChatStore, *fakeBridge) {
+func returnHub(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fakeBridge) {
 	t.Helper()
-	h, cs, br := returnChat(t)
+	h, cs, br := returnChat(t, opts...)
 	leaseLaunched(t, h, "wf_1", launchedSession)
 	return h, cs, br
 }
@@ -373,6 +374,79 @@ func TestRunComplete_AFailedReturnStillSendsTheChatBackAtTheLastRunsEnd(t *testi
 		t.Errorf("the next open = (%v, %v), want the chat on its runs' launching session %s", sb, err, launchedSession)
 	}
 	wantChatOn(t, cs, launchedSession, currentSession)
+}
+
+// The boot pass reads each of the chat's runs launched from the session kiro-cli refuses to return to: marotte's own
+// verbs try that return once more for all of them together, so a chat with many such runs is not reloaded per run.
+func TestRehydrate_TheBootPassTriesARefusedReturnOnceMoreForAllTheChatsRuns(t *testing.T) {
+	t.Parallel()
+	h, _, br := returnHub(t)
+	for _, id := range []string{"wf_2", "wf_3", "wf_4"} {
+		leaseLaunched(t, h, id, launchedSession)
+	}
+	sweptPausedRun(t, br)
+	sweeps := sweepsDone(h)
+	doors := refuseReturns(br, func(door int32) bool { return door%2 == 1 })
+
+	h.runs.askBootPass(t.Context())
+	awaitSweeps(t, sweeps, 2)
+	time.Sleep(quietWindow)
+
+	if n := doors.Load(); n != 4 {
+		t.Errorf("%d doors ran for 4 leases, want 4: a refused return and the chat's own session, at the first "+
+			"lease's open and at its one retry", n)
+	}
+	if slices.Contains(br.callLog(), methodKiroWorkflowResume) {
+		t.Error("the resume was sent on a session the run was not launched from")
+	}
+}
+
+// The sign-in gate's release of two held runs launched from the session kiro-cli refuses to return to tries that
+// return once more after the sign-in's own door, for both runs and every one of their tries together.
+func TestSignInGate_TheReleaseOfHeldRunsTriesARefusedReturnOnceMore(t *testing.T) {
+	t.Parallel()
+	b := newGateBackend()
+	vault := openVault(t, filemodetest.NewDisk(), b)
+	h, _, br := returnHub(t, WithSignIn(vault, gateBackendID), fastGateRetries())
+	leaseLaunched(t, h, "wf_2", launchedSession)
+	br.setCallResult(methodKiroWorkflowList, kasRuns(t,
+		map[string]any{"workflowId": "wf_1", "status": "paused", "parentSessionId": launchedSession},
+		map[string]any{"workflowId": "wf_2", "status": "paused", "parentSessionId": launchedSession},
+	))
+	var resumes atomic.Int32
+	br.mu.Lock()
+	br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		switch method {
+		case methodKiroWorkflowInspect:
+			id, _ := params[keyWorkflowID].(string)
+			return fromParent(t, inspectPaused(t, id, stalePauseReason), launchedSession), nil, true
+		case methodKiroWorkflowResume:
+			resumes.Add(1)
+			return json.RawMessage(`{}`), nil, true
+		}
+		return nil, nil, false
+	}
+	br.mu.Unlock()
+	sweeps := sweepsDone(h)
+	doors := refuseReturns(br, func(door int32) bool { return door%2 == 1 })
+	if sb, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || sb.SessionID() != currentSession {
+		t.Fatalf("Setup: opening the chat = (%v, %v), want it on its own session %s", sb, err, currentSession)
+	}
+	awaitSweeps(t, sweeps, 1)
+	var tries atomic.Int32
+	onReleaseTry(t, h, func(resumeOutcome) { tries.Add(1) })
+
+	(&gateRun{h: h, br: br, vault: vault, b: b}).signIn(t)
+	waitUntil(t, "every try of both releases", func() bool { return tries.Load() >= 2*maxReleaseAttempts })
+	time.Sleep(quietWindow)
+
+	if n := doors.Load(); n != 6 {
+		t.Errorf("%d doors ran, want 6: a refused return and the chat's own session at the open, at the door the "+
+			"sign-in's reload mark opens and at the releases' one retry", n)
+	}
+	if n := resumes.Load(); n != 0 {
+		t.Errorf("_kiro/workflow/resume written %d times on a session the runs were not launched from, want 0", n)
+	}
 }
 
 // kiro-cli holds no record of the launching session: the chat stays on its own, no later door of this process tries

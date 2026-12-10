@@ -138,6 +138,8 @@ type bridgeCoordinator struct {
 	returnTo func(chatID marotte.ChatID, current string, returnable []string) string `wiring:"optional"`
 	// lost are the earlier sessions kiro-cli held no record of (lostSessions).
 	lost lostSessions
+	// autoReturns rations marotte's own verbs' reloads of a chat back to an earlier session (autoReturns).
+	autoReturns autoReturns
 	// chatHasTab reports an open tab on the chat; it answers true when no tab set is wired, so nothing is released.
 	chatHasTab func(marotte.ChatID) bool
 	// chatHasAsk reports a pending ask of the chat's own session; a launched run's asks are not the chat's.
@@ -642,6 +644,7 @@ func (bc *bridgeCoordinator) openGeneration(
 	steering := bc.renderChatSteering(ctx)
 
 	done, failed := bc.returnGeneration(ctx, lc, chatID, sb, rec, &ask, steering, held, stamp)
+	bc.autoReturns.afterDoor(chatID, failed)
 	if done {
 		return
 	}
@@ -1284,6 +1287,52 @@ func (bc *bridgeCoordinator) retireSession(
 	}
 	bc.recordContextReset(ctx, chatID, sessionID, cause)
 	return nil
+}
+
+// autoReturns rations, per chat, the reloads marotte's own verbs make to take the chat back to a run's launching
+// session (hostOnChat): one for each door that failed to return there, and none for the door that reload opened, so a
+// return kiro-cli keeps refusing costs no load per run or per try. A person's verb, a lease release's mark and any
+// door are not rationed.
+type autoReturns struct {
+	chats map[marotte.ChatID]autoReturn
+	mu    sync.Mutex
+}
+
+// autoReturn is the return a chat's last door failed, and whether a verb's reload took its one retry (taken) or that
+// retry's door failed it too (spent).
+type autoReturn struct {
+	failed       string
+	taken, spent bool
+}
+
+// take claims chatID's one reload back to session, false when it is already taken or spent.
+func (r *autoReturns) take(chatID marotte.ChatID, session string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.chats[chatID]; e.failed == session && (e.taken || e.spent) {
+		return false
+	}
+	if r.chats == nil {
+		r.chats = make(map[marotte.ChatID]autoReturn)
+	}
+	r.chats[chatID] = autoReturn{failed: session, taken: true}
+	return true
+}
+
+// afterDoor records a door of chatID that failed to return to failed, "" for a door that tried no return or ended
+// it otherwise.
+func (r *autoReturns) afterDoor(chatID marotte.ChatID, failed string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if failed == "" {
+		delete(r.chats, chatID)
+		return
+	}
+	e := r.chats[chatID]
+	if r.chats == nil {
+		r.chats = make(map[marotte.ChatID]autoReturn)
+	}
+	r.chats[chatID] = autoReturn{failed: failed, spent: e.failed == failed && e.taken}
 }
 
 // lostSessions are per chat the earlier sessions whose strict load KAS refused as holding no record, so no return

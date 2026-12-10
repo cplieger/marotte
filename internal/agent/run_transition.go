@@ -527,6 +527,7 @@ func (rs *Runs) heal(ctx context.Context, workflowID string, req *runRequest, r 
 	}
 	var wrote bool
 	var wErr error
+	ctx = asAutomaticVerb(ctx)
 	if len(r.throttled) > 0 {
 		wrote, wErr = rs.writeHealAnswer(ctx, a, req.chatID, workflowID, r.throttled)
 	} else {

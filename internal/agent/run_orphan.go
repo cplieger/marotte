@@ -124,6 +124,7 @@ func (rs *Runs) BootSweep(ctx context.Context) (reached bool) {
 // askBootPass reads each leased run through the engine, one at a time. A chat-parented run's chat session is made
 // resident for it, which resumes that chat's restart-paused runs now rather than at the user's return.
 func (rs *Runs) askBootPass(ctx context.Context) {
+	ctx = asAutomaticVerb(ctx)
 	leases := rs.leaseStore().List()
 	if len(leases) == 0 {
 		return

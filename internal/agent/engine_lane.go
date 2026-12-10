@@ -363,7 +363,7 @@ func respondHostCallback(ctx context.Context, origin acpResponder, id int64, res
 func (rt *Runtime) heldStepRequest(h engineHandle, workflowID string, msg *marotte.RPCResponse) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
-	host, release, err := rt.runs.ensureResident(ctx, workflowID)
+	host, release, err := rt.runs.ensureResident(asAutomaticVerb(ctx), workflowID)
 	defer release()
 	if err != nil {
 		slog.Warn("engine: a resumed run's launching session could not be made resident to answer its step",
