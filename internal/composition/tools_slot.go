@@ -39,8 +39,8 @@ type toolsSlot struct {
 	build  func() (*toolbelt.Engine, error)
 	engine *toolbelt.Engine
 	// retired is open while tick stops an engine the slot took down, and closed once it has
-	// stopped. That engine's jobs still write tools.json and tools-state.json until then, so no
-	// other engine starts and the slot writes nothing while it is open.
+	// stopped. That engine's jobs still write tools.json and tools-state.json until then, so
+	// Replace waits on it before it writes or starts an engine.
 	retired  chan struct{}
 	down     error
 	manifest string
@@ -71,7 +71,7 @@ func (s *toolsSlot) start() error {
 }
 
 func (s *toolsSlot) startLocked() error {
-	if s.closed || s.engine != nil || s.retired != nil {
+	if s.closed || s.engine != nil {
 		return nil
 	}
 	engine, err := s.build()

@@ -323,15 +323,16 @@ func writeIdempotentReplay(w http.ResponseWriter, r *http.Request, e *idempotenc
 		w.Header().Set("Allow", e.allow)
 	}
 	body := e.body
-	if id := httpserver.RequestIDFromContext(r.Context()); e.status >= 400 && e.requestID != "" && id != "" {
+	id := httpserver.RequestIDFromContext(r.Context())
+	if e.status >= 400 && httpserver.ValidRequestID(e.requestID) && httpserver.ValidRequestID(id) {
 		body = bytes.Replace(body, requestIDMember(e.requestID), requestIDMember(id), 1)
 	}
 	w.WriteHeader(e.status)
 	_, _ = w.Write(body)
 }
 
-// requestIDMember is the request_id member as an envelope's JSON encoding writes it; a request id
-// is [A-Za-z0-9_-], so it needs no escaping.
+// requestIDMember is the request_id member as an envelope's JSON encoding writes it, for an id
+// httpserver.ValidRequestID accepts, which needs no escaping.
 func requestIDMember(id string) []byte { return []byte(`"request_id":"` + id + `"`) }
 
 // idempotencyWriter writes through to the client while buffering status and body. It

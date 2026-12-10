@@ -1312,19 +1312,23 @@ function ensureFailureText(err: ActionErrorLike): string {
   return limit !== null ? rateLimitText(limit) : err.message;
 }
 
-/** The reason a banner's install settles with when its job is gone after a reconnect. */
+/** The reason a banner's install settles with when the jobs list lacks its job while no job runs. */
 const INSTALL_INTERRUPTED = "the install was interrupted, likely by a server restart. Try again.";
 
 /** Install a tool by name (creating it from the catalog if needed) and resolve at its terminal
  *  state, streaming lines into onLine. Listeners register BEFORE the dispatch, buffering until the
  *  job id is known. After each SSE reconnect the jobs list settles a job whose terminal event the
- *  drop lost, or one the server no longer knows (a restart empties its job history). */
+ *  drop lost, or one it lacks while no job runs (a restart empties its job history). The list
+ *  shows only the running or first queued job, so while another one runs the check waits for that
+ *  job to finish. */
 export async function installToolAndWait(
   name: string,
   onLine: (line: string) => void,
 ): Promise<{ ok: boolean; error?: string }> {
   const jobRef: { id: string | undefined } = { id: undefined };
   let settled = false;
+  // The other job whose end re-runs the jobs check, or "" for a reconnect before the id was known.
+  let awaitingOther: string | undefined;
   let settle: (r: { ok: boolean; error?: string }) => void = () => {
     /* replaced below */
   };
@@ -1370,30 +1374,35 @@ export async function installToolAndWait(
       return;
     }
     if (job.id !== jobRef.id) {
+      if (awaitingOther === job.id && job.state !== "queued" && job.state !== "running") {
+        checkJobs();
+      }
       return;
     }
     settleFromState(job.state, job.error);
   });
-  const unConnected = onSSE("connected", () => {
+  const checkJobs = (): void => {
     const id = jobRef.id;
     if (id === undefined) {
+      awaitingOther = "";
       return;
     }
+    awaitingOther = undefined;
     void getToolsJobs.dispatch(undefined).then((jobs) => {
-      if (jobs === null) {
-        return;
-      }
-      if (jobs.active?.id === id) {
+      if (jobs === null || jobs.active?.id === id) {
         return;
       }
       const job = jobs.recent.find((j) => j?.id === id);
-      if (job === undefined || job === null) {
+      if (job !== undefined && job !== null) {
+        settleFromState(job.state, job.error);
+      } else if (jobs.active !== undefined) {
+        awaitingOther = jobs.active.id;
+      } else {
         settle({ ok: false, error: INSTALL_INTERRUPTED });
-        return;
       }
-      settleFromState(job.state, job.error);
     });
-  });
+  };
+  const unConnected = onSSE("connected", checkJobs);
 
   const o = await ensureTool.dispatch({ name }).outcome;
   if (o.status !== "success") {
@@ -1420,6 +1429,8 @@ export async function installToolAndWait(
   const t = terminal.get(id);
   if (t !== undefined) {
     settleFromState(t.state, t.error);
+  } else if (awaitingOther === "") {
+    checkJobs();
   }
   return result;
 }

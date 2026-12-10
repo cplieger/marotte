@@ -991,6 +991,70 @@ describe("a feature banner's install", () => {
     expect(await result).toEqual({ ok: false, error: "exit 1" });
   });
 
+  it("keeps waiting after a reconnect while its job is queued behind another", async () => {
+    mocks.ensureDispatch.mockReturnValue(started("tj-9"));
+    mocks.jobsDispatch.mockResolvedValue({
+      active: { id: "tj-other", kind: "update", state: "running", created_at: 1 },
+      recent: [],
+    });
+    const result = installToolAndWait("node", () => undefined);
+    await flush();
+    mocks.sseHandlers.get("connected")?.("", {});
+    await flush();
+
+    mocks.sseHandlers.get("tool_job_changed")?.("", {
+      job: { id: "tj-9", kind: "install", state: "done" },
+    });
+
+    expect(await result).toEqual({ ok: true });
+  });
+
+  it("settles a job missing once the jobs ahead of it finish", async () => {
+    mocks.ensureDispatch.mockReturnValue(started("tj-lost"));
+    mocks.jobsDispatch.mockResolvedValue({
+      active: { id: "tj-boot", kind: "reconcile", state: "running", created_at: 1 },
+      recent: [],
+    });
+    const result = installToolAndWait("node", () => undefined);
+    await flush();
+    mocks.sseHandlers.get("connected")?.("", {});
+    await flush();
+
+    mocks.jobsDispatch.mockResolvedValue({
+      recent: [{ id: "tj-boot", kind: "reconcile", state: "done", created_at: 1 }],
+    });
+    mocks.sseHandlers.get("tool_job_changed")?.("", {
+      job: { id: "tj-boot", kind: "reconcile", state: "done" },
+    });
+    const r = await result;
+
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("interrupted");
+  });
+
+  it("checks the jobs list when a reconnect came before the job id", async () => {
+    let accept: (v: unknown) => void = () => undefined;
+    mocks.ensureDispatch.mockReturnValue({
+      outcome: new Promise((resolve) => {
+        accept = resolve;
+      }),
+    });
+    mocks.jobsDispatch.mockResolvedValue({
+      recent: [{ id: "tj-10", kind: "install", state: "done", created_at: 1 }],
+    });
+    const result = installToolAndWait("node", () => undefined);
+    await flush();
+    mocks.sseHandlers.get("connected")?.("", {});
+    accept({ status: "success", value: { job: { id: "tj-10" } } });
+
+    const r = await Promise.race([
+      result,
+      new Promise((resolve) => setTimeout(() => resolve("pending"), 50)),
+    ]);
+
+    expect(r).toEqual({ ok: true });
+  });
+
   it("says GitHub's rate limit stopped the request", async () => {
     mocks.ensureDispatch.mockReturnValue({
       outcome: Promise.resolve({

@@ -210,6 +210,32 @@ func TestIdempotency_aReplayedRefusalNamesTheRetrysRequestAndKeepsAllow(t *testi
 	}
 }
 
+// A retry whose context id is not a well-formed request id gets the cached body unchanged, never the id spliced in.
+func TestIdempotency_aReplayKeepsTheCachedIDForAMalformedRetryID(t *testing.T) {
+	c := newIdempotencyCache(idempotencyTTL)
+	defer c.stop()
+	mw := c.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpserver.WriteJSONStatus(w, http.StatusConflict, map[string]string{
+			"error": "conflict", "request_id": httpserver.RequestIDFromContext(r.Context()),
+		})
+	}))
+	send := func(id string) *httptest.ResponseRecorder {
+		req := idemReq(http.MethodPost, "/api/git/stash", "r1")
+		return serveIdem(mw, req.WithContext(httpserver.WithRequestID(req.Context(), id)))
+	}
+
+	send("firstRequest01")
+	rec := send(`x","injected":"1`)
+
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if _, ok := body["injected"]; ok || body["request_id"] != "firstRequest01" {
+		t.Errorf("replayed body = %q, want the cached body under request_id firstRequest01", rec.Body.String())
+	}
+}
+
 // A 429 asks the client to retry, so a retry under the same key must reach the handler again;
 // a 400 beside it stays a replayed outcome.
 func TestIdempotency_tooManyRequestsNotReplayed(t *testing.T) {
