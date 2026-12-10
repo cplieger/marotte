@@ -1486,12 +1486,16 @@ func awaitForwardExit(ctx context.Context, exit <-chan struct{}) bool {
 // sb still holds it and nobody else owns its end), wait for its forward, close the turns it hosted `interrupted`, and
 // detach the record from it (detachRetried). A context check precedes each step, and a step skipped for a cut answers
 // the cut, so a close that commits during it leaves the rest to its teardown. The detach is the line: a close
-// committed before the closure's check keeps the id, and one after it is ordered after the refresh.
+// committed before the closure's check keeps the id, and one after it is ordered after the refresh. A session that
+// launched a live run is kept whole and answers command.ErrSessionLaunchedRun.
 func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge) error {
 	return sb.use(ctx, func(ctx context.Context, s engineSession) error {
 		cut := func() error { return fmt.Errorf("empty-turn refresh: %w", context.Cause(ctx)) }
 		if ctx.Err() != nil {
 			return cut()
+		}
+		if bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(chatID, string(s.SessionID())) {
+			return command.ErrSessionLaunchedRun
 		}
 		exit := bc.turns.forwardExit(chatID)
 		if bc.bridge.mgr.removeIfBridge(chatID, s) {
