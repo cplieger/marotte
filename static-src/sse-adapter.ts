@@ -35,11 +35,12 @@ import {
 } from "./run-content-scope.js";
 import { requestRunTurnRange } from "./run-turn-range.js";
 import { setSSEStatus } from "./send-state.js";
+import { noteServerEpoch } from "./server-epoch.js";
 import { fetchCatalog } from "./session-catalog.js";
 import { chatHoldingTurn, get } from "./store.js";
 import { loadList, loadMessages, requestTurnRange } from "./store-load.js";
 import { adoptSubscriptionTag, persistedTag, tagWrittenElsewhere } from "./sse-tag.js";
-import { readsStopped } from "./read-gate.js";
+import { onReadsStopped, readsStopped } from "./read-gate.js";
 import { observeStamp, setObserveSink, versionMap } from "./subject-versions.js";
 import { listTabs } from "./tabs-sync.js";
 import type { ConnectionStatus, ServerEvent, SubjectStamp } from "./types.js";
@@ -71,6 +72,10 @@ let onStatus: StatusHandler = () => {
 /** This tab's seat: attached to the profile's worker host, or running the per-tab stream when
  *  the ladder gave up on the worker. */
 let attachment: TabAttachment | null = null;
+
+/** Set once this tab left the stream for a reload (`leaveStream`). Its status stays the last one
+ *  the stream reported: its writes still reach the server. */
+let left = false;
 
 /** The SSE-Client tag this tab presents for the profile, whichever seat it holds. */
 let presented = "";
@@ -113,6 +118,7 @@ function onLifecycle(ev: LifecycleEvent): void {
     // non-resumed hello reaches the tab before that connection's frames and runs (`sse-gap-order.test.ts`), and a
     // seat-change record before the new seat delivers.
     case "hello":
+      noteServerEpoch(ev.epoch);
       if (!ev.resumed) {
         emitBus(BUS_FRAME_GAP, { at: stamp() });
       }
@@ -140,6 +146,9 @@ function onLifecycle(ev: LifecycleEvent): void {
       console.debug("[sse]", JSON.stringify(ev));
       return;
     case "state":
+      if (left) {
+        return;
+      }
       onStatus(statusOf(ev.to));
       if (ev.to === "open") {
         rescopeOwed();
@@ -243,6 +252,12 @@ function applyFrame(frame: Frame): void {
  *  state it certifies is applied, never before. A handler that threw leaves the stamp unobserved
  *  and re-reads the subject, as a refused frame does. */
 function deliver(evt: ServerEvent): void {
+  if (readsStopped()) {
+    // A page leaving for another process certifies no stamp and repairs nothing. The route still
+    // sees the frame, for a `connected` frame's build (build-check.ts `checkingBuild`).
+    onMsg(evt);
+    return;
+  }
   if (evt.type === "subject_changed") {
     // The refused frame's projection moved and nothing carried it; the action is the refetch and
     // the stamp is deliberately NOT observed, so the digest still names it if the refetch fails.
@@ -569,7 +584,16 @@ async function revalidate(ctx: RevalidateContext): Promise<void> {
     return;
   }
   const result: DigestResult = await digest.check(snapshot, ctx.signal);
+  // A hello naming another process can land while the digest is out.
+  if (readsStopped()) {
+    return;
+  }
   if (result.kind === "must_refetch") {
+    // A page leaving for another process emits no reconcile whose reads would be refused.
+    noteServerEpoch(result.epoch);
+    if (readsStopped()) {
+      return;
+    }
     // Bind FIRST, so the loaders the reconcile runs refill the map at the new epoch instead of
     // being refused as stale.
     versions.bind(result.epoch);
@@ -585,6 +609,7 @@ async function revalidate(ctx: RevalidateContext): Promise<void> {
  *  so the wake refresh runs only in a visible tab. */
 async function tabRevalidate(ctx: TabRevalidateContext): Promise<void> {
   flushFrames();
+  noteServerEpoch(ctx.epoch ?? "");
   if (readsStopped()) {
     return;
   }
@@ -652,6 +677,7 @@ export function init(msg: MsgHandler, status: StatusHandler): void {
     setSSEStatus(s);
     status(s);
   };
+  left = false;
   holdUntilHydrated();
   helloAsked.clear();
   presented = persistedTag();
@@ -676,6 +702,15 @@ export function init(msg: MsgHandler, status: StatusHandler): void {
     // Broadcasts only until a run tab scopes the page to its run.
     scope: [],
   });
+  onReadsStopped(leaveStream);
+}
+
+/** A page whose reads stopped routes no frame, so it gives up its seat: the server then reads the
+ *  profile gone and pushes its notices. In worker mode the host stops the profile's stream once no
+ *  tab is left on it (sse-worker-host.ts). */
+function leaveStream(): void {
+  left = true;
+  attachment?.detach();
 }
 
 /** Ask the stream to deliver `run`'s topic to this tab ("" for broadcasts only). Never rejects:
@@ -744,6 +779,7 @@ function onStorage(event: StorageEvent): void {
 export function _resetForTest(): void {
   attachment?.detach();
   attachment = null;
+  left = false;
   storageListener?.abort();
   storageListener = null;
   spawnOverride = null;

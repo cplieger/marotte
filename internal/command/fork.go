@@ -379,7 +379,7 @@ func branchRefusal(branch bool, err error) error {
 		return nil
 	}
 	if _, ok := errors.AsType[*marotte.RPCError](err); ok {
-		return StatusError(http.StatusConflict, fmt.Errorf("%s: %w", rpcerr.Text(err), errBranchTurnUnknown))
+		return StatusError(http.StatusConflict, fmt.Errorf("%s: %w", rpcerr.Text(err), errBranchRefused))
 	}
 	return StatusError(http.StatusBadGateway, errBranchNotReturned)
 }

@@ -18,9 +18,12 @@ import (
 
 const fakeLauncher = "/app/marotte"
 
-// kasNodeFixture is a HOME holding kiro-cli's extracted node (a script answering --version), its node.sha256, and a
-// kiro-cli embedding the node's hash before KIRO_KAS_NODE_PATH, as 3.0.0 does. It returns the cli and node
-// paths. Not parallel: it sets HOME and swaps selfExecutable.
+// fixtureVersion is the active kiro-cli version kasNodeFixture's entry belongs to.
+const fixtureVersion = "9.9.9"
+
+// kasNodeFixture is a HOME whose data-dir runtime holds one complete entry with kiro-cli's extracted node (a script
+// answering --version), and a kiro-cli embedding the node's hash before KIRO_KAS_NODE_PATH, as 3.0.0 does. It returns
+// the cli and node paths. Not parallel: it sets HOME and swaps selfExecutable.
 func kasNodeFixture(t *testing.T, version string) (cli, node string) {
 	t.Helper()
 	home := t.TempDir()
@@ -37,23 +40,10 @@ func kasNodeFixture(t *testing.T, version string) (cli, node string) {
 	selfExecutable = func() (string, error) { return fakeLauncher, nil }
 	t.Cleanup(func() { selfExecutable = prev })
 
-	dir := filepath.Join(home, ".local", "share", "kiro-cli")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	node = filepath.Join(dir, "node")
 	script := []byte("#!/bin/sh\necho " + version + "\n")
-	syscall.ForkLock.RLock()
-	err := os.WriteFile(node, script, 0o700)
-	syscall.ForkLock.RUnlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	node = runtimeEntryNode(t, filepath.Join(home, ".local", "share", "kiro-cli", "runtime", fixtureVersion+"-0000000000000000"), script)
 	sum := sha256.Sum256(script)
 	hash := hex.EncodeToString(sum[:])
-	if err := os.WriteFile(node+".sha256", []byte(hash), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	cli = filepath.Join(t.TempDir(), "kiro-cli")
 	if err := os.WriteFile(cli, []byte("\x7fELF..."+hash+kasnode.NodePathVar+"KIRO_KAS_SERVER_PATH"), 0o600); err != nil {
 		t.Fatal(err)
@@ -61,9 +51,34 @@ func kasNodeFixture(t *testing.T, version string) (cli, node string) {
 	return cli, node
 }
 
+// runtimeEntryNode lays out a complete runtime entry at dir whose node is script, and returns the node.
+func runtimeEntryNode(t *testing.T, dir string, script []byte) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	node := filepath.Join(dir, "node")
+	writeNode(t, node, script)
+	if err := os.WriteFile(filepath.Join(dir, ".complete"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return node
+}
+
+// writeNode writes an executable under ForkLock, so no concurrent fork inherits its write descriptor (ETXTBSY).
+func writeNode(t *testing.T, node string, script []byte) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(node, script, 0o700)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func kasNodeEngine(t *testing.T, cli string, on bool) *Engine {
 	t.Helper()
-	e := NewEngine(cli, t.TempDir())
+	e := NewEngine(cli, t.TempDir(), WithKiroVersion(fixtureVersion))
 	e.lifecycleCtx = t.Context()
 	e.highThroughput = on
 	return e
@@ -156,33 +171,26 @@ func TestProcessEnv_AnInheritedHeapPercentageKeepsTheLimitInNodeOptions(t *testi
 	}
 }
 
-// runtimeDirFixture moves kasNodeFixture's node into a KIRO_RUNTIME_DIR entry laid out as kiro-cli 3.0.0 unpacks it
-// (<version>-<16 hex>/node, no node.sha256), with its .complete marker when complete is set. It returns the node.
+// runtimeDirFixture moves kasNodeFixture's entry into a KIRO_RUNTIME_DIR, keeping its .complete marker only when
+// complete is set. It returns the node.
 func runtimeDirFixture(t *testing.T, dataNode string, complete bool) string {
 	t.Helper()
 	rt := t.TempDir()
 	t.Setenv("KIRO_RUNTIME_DIR", rt)
-	entry := filepath.Join(rt, "3.0.0-0123456789abcdef")
-	if err := os.MkdirAll(entry, 0o700); err != nil {
+	entry := filepath.Join(rt, fixtureVersion+"-0123456789abcdef")
+	if err := os.Rename(filepath.Dir(dataNode), entry); err != nil {
 		t.Fatal(err)
 	}
-	node := filepath.Join(entry, "node")
-	if err := os.Rename(dataNode, node); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(dataNode + ".sha256"); err != nil {
-		t.Fatal(err)
-	}
-	if complete {
-		if err := os.WriteFile(filepath.Join(entry, ".complete"), nil, 0o600); err != nil {
+	if !complete {
+		if err := os.Remove(filepath.Join(entry, ".complete")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return node
+	return filepath.Join(entry, "node")
 }
 
-// With KIRO_RUNTIME_DIR set kiro-cli runs the node of its runtime entry, which carries no node.sha256; the launch
-// checks that node against the hash in the binary.
+// With KIRO_RUNTIME_DIR set kiro-cli runs the node of its entry there; the launch checks that node against the hash in
+// the binary.
 func TestProcessEnv_TheLauncherRunsTheRuntimeDirNode(t *testing.T) {
 	t.Run("a complete entry", func(t *testing.T) {
 		cli, dataNode := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
@@ -223,12 +231,11 @@ func TestProcessEnv_TheLauncherRunsTheRuntimeDirNode(t *testing.T) {
 		if got := launcherEnv(mustProcessEnv(t, e)); len(got) != 0 {
 			t.Errorf("launcher variables = %q, want none for a node this kiro-cli does not bundle", got)
 		}
-		if !logs.AttrContains("starting without the high throughput optimizations", "reason", "is not the node this kiro-cli bundles") {
+		if !logs.AttrContains("starting without the high throughput optimizations", "reason", "is the node this kiro-cli bundles") {
 			t.Error("the warning's reason does not say the node is not this kiro-cli's")
 		}
-		// A runtime entry has no node.sha256, so the reason must not quote one.
 		if logs.AttrContains("starting without the high throughput optimizations", "reason", "node.sha256") {
-			t.Error("the warning's reason quotes a node.sha256 for a runtime entry, which has none")
+			t.Error("the warning's reason quotes a node.sha256, which no runtime entry has")
 		}
 	})
 }
@@ -249,17 +256,15 @@ func TestProcessEnv_AFailedCheckStartsTheStockEngine(t *testing.T) {
 		{
 			name: "a node kiro-cli did not extract", version: kasnode.ValidatedNodeVersion,
 			mutate: func(t *testing.T, _, node string) {
-				if err := os.WriteFile(node+".sha256", []byte(strings.Repeat("0", 64)), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeNode(t, node, []byte("#!/bin/sh\necho "+kasnode.ValidatedNodeVersion+"\n# patched\n"))
 			},
-			reason: []string{"is not the node this kiro-cli bundles", "node.sha256"},
-			forbid: []string{strings.Repeat("0", 64), "/node"},
+			reason: []string{"is the node this kiro-cli bundles"},
+			forbid: []string{"node.sha256", "/node", "has not extracted"},
 		},
 		{
 			name: "no node extracted yet", version: kasnode.ValidatedNodeVersion,
 			mutate: func(t *testing.T, _, node string) {
-				if err := os.Remove(node + ".sha256"); err != nil {
+				if err := os.Remove(filepath.Join(filepath.Dir(node), ".complete")); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -314,4 +319,71 @@ func TestProcessEnv_AFailedCheckStartsTheStockEngine(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A start spares another version's entry while a kiro-cli of that version runs, so the runtime can hold two complete
+// entries: the launch runs the active version's entry, whichever its name sorts, and never another version's, which
+// this start prunes even when its node is the same.
+func TestProcessEnv_TheLauncherPicksTheEntryHoldingTheBundledNode(t *testing.T) {
+	spare := func(t *testing.T, node string) {
+		t.Helper()
+		runtimeEntryNode(t, filepath.Join(filepath.Dir(filepath.Dir(node)), "3.9.0-1111111111111111"),
+			[]byte("#!/bin/sh\necho v22.0.0\n"))
+	}
+	t.Run("the second-named entry holds it", func(t *testing.T) {
+		cli, node := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
+		spare(t, node)
+		logs := capture.Default(t)
+		e := kasNodeEngine(t, cli, true)
+		want := []string{kasnode.NodePathVar + "=" + fakeLauncher, kasnode.LaunchVar + "=" + node}
+		if got := launcherEnv(mustProcessEnv(t, e)); !slices.Equal(got, want) {
+			t.Errorf("launcher variables = %q, want %q", got, want)
+		}
+		if n := logs.CountLevel(slog.LevelWarn, "high throughput"); n != 0 {
+			t.Errorf("%d high throughput warnings, want none", n)
+		}
+	})
+	t.Run("no entry holds it", func(t *testing.T) {
+		cli, node := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
+		spare(t, node)
+		writeNode(t, node, []byte("#!/bin/sh\necho "+kasnode.ValidatedNodeVersion+"\n# patched\n"))
+		logs := capture.Default(t)
+		e := kasNodeEngine(t, cli, true)
+		if got := launcherEnv(mustProcessEnv(t, e)); len(got) != 0 {
+			t.Errorf("launcher variables = %q, want none for a node this kiro-cli does not bundle", got)
+		}
+		if !logs.AttrContains("starting without the high throughput optimizations", "reason", "is the node this kiro-cli bundles") {
+			t.Error("the warning's reason does not say no extracted node is this kiro-cli's")
+		}
+		if logs.AttrContains("starting without the high throughput optimizations", "reason", "has not extracted") {
+			t.Error("the warning's reason says kiro-cli has not extracted its node, but two entries hold one")
+		}
+	})
+	t.Run("only another version's entry holds the same node", func(t *testing.T) {
+		cli, node := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
+		entry := filepath.Dir(node)
+		if err := os.Rename(entry, filepath.Join(filepath.Dir(entry), "3.10.0-2222222222222222")); err != nil {
+			t.Fatal(err)
+		}
+		logs := capture.Default(t)
+		e := kasNodeEngine(t, cli, true)
+		if got := launcherEnv(mustProcessEnv(t, e)); len(got) != 0 {
+			t.Errorf("launcher variables = %q, want none: the only entry is another version's, which this start prunes", got)
+		}
+		if !logs.AttrContains("starting without the high throughput optimizations", "reason", "has not extracted its node yet") {
+			t.Error("the warning's reason does not say the active version's node is not extracted yet")
+		}
+	})
+	t.Run("an unknown active version", func(t *testing.T) {
+		cli, _ := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
+		logs := capture.Default(t)
+		e := kasNodeEngine(t, cli, true)
+		e.kiroVersion = ""
+		if got := launcherEnv(mustProcessEnv(t, e)); len(got) != 0 {
+			t.Errorf("launcher variables = %q, want none without the active version", got)
+		}
+		if !logs.AttrContains("starting without the high throughput optimizations", "reason", "version is unknown") {
+			t.Error("the warning's reason does not say the active version is unknown")
+		}
+	})
 }

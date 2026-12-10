@@ -288,6 +288,24 @@ func TestLedger_GoneTagIgnoresItsPageRows(t *testing.T) {
 	}
 }
 
+// A page that left the stream for a reload (another server process) keeps reporting its view while it shows the
+// restart banner: its profile still reads gone, so a notice for the chat on screen is pushed, not held for it.
+func TestLedger_APageOffTheStreamStillReportingIsPushed(t *testing.T) {
+	r := newLedgerRig(t, epA)
+	r.present(epA)
+	r.s.presence.Observe(disconnected(tagOf(epA), sse.PresenceClosed))
+	r.clock.Advance(liveness.ReconnectDelay + time.Millisecond)
+	r.view(epA, marotte.PageView{Page: "P1", Visible: true, Focused: true, Tab: chatTab("c1")})
+
+	r.raise(t, finished("c1", "done"), 3)
+	if got := r.pushes(); len(got) != 1 {
+		t.Fatalf("pushes = %+v, want one at raise", got)
+	}
+	if frames := r.framesNow(); len(frames) != 0 {
+		t.Errorf("frames = %+v, want none offered to the page off the stream", frames)
+	}
+}
+
 // A silence verdict on a socket still connected is no departure: once acks resume, the profile's hidden page, which
 // re-reports only on a change, is offered the next notice.
 func TestLedger_ASilenceFlapKeepsAHiddenPageOffered(t *testing.T) {

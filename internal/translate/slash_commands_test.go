@@ -94,17 +94,28 @@ func TestReadSlashCatalog_EmptyFrameIsNotACatalog(t *testing.T) {
 	}
 }
 
-type slashCatalogDouble struct{ chat int }
+// slashCatalogDouble counts SetChat calls and reports the chat's list as changed unless unchanged is set.
+type slashCatalogDouble struct {
+	chat      int
+	unchanged bool
+}
 
-func (s *slashCatalogDouble) Set([]marotte.SlashCommand) bool { s.chat++; return true }
+func (s *slashCatalogDouble) SetChat(marotte.ChatID, []marotte.SlashCommand) bool {
+	s.chat++
+	return !s.unchanged
+}
 
-type countingBus struct{ events []marotte.EventType }
+type countingBus struct {
+	events []marotte.EventType
+	chats  []marotte.ChatID
+}
 
 func (b *countingBus) Broadcast(_ context.Context, evt marotte.ServerEvent) {
 	b.events = append(b.events, evt.Type)
+	b.chats = append(b.chats, evt.ChatID)
 }
 
-// Only a chat's own frame feeds the workspace catalog.
+// Only a chat's own frame feeds its catalog.
 func TestAvailableCommandsUpdate_StepFramesAreIgnored(t *testing.T) {
 	slash := &slashCatalogDouble{}
 	bus := &countingBus{}
@@ -118,6 +129,29 @@ func TestAvailableCommandsUpdate_StepFramesAreIgnored(t *testing.T) {
 	tr.HandleAvailableCommandsUpdate(t.Context(), "c1", raw, FrameAttribution{})
 	if slash.chat != 1 || len(bus.events) != 1 || bus.events[0] != marotte.EventSlashCommandsChanged {
 		t.Errorf("after a chat frame: Set calls = %d, events = %v, want 1 and one slash_commands_changed", slash.chat, bus.events)
+	}
+}
+
+// A chat's frame changes only that chat's list, so its slash_commands_changed names the chat, and an unchanged list
+// announces nothing.
+func TestAvailableCommandsUpdate_AnnouncesItsChat(t *testing.T) {
+	raw := slashFrame(t, kasCmd("review", "prompt", nil))
+	for _, tc := range []struct {
+		name      string
+		unchanged bool
+		want      []marotte.ChatID
+	}{
+		{"a changed list", false, []marotte.ChatID{"c1"}},
+		{"an unchanged list", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := &countingBus{}
+			tr := New(&Roles{Bus: bus, Slash: &slashCatalogDouble{unchanged: tc.unchanged}})
+			tr.HandleAvailableCommandsUpdate(t.Context(), "c1", raw, FrameAttribution{})
+			if !slices.Equal(bus.chats, tc.want) {
+				t.Errorf("slash_commands_changed chat ids = %q, want %q", bus.chats, tc.want)
+			}
+		})
 	}
 }
 

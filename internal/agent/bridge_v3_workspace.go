@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/spec"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -68,12 +69,13 @@ func (in *inbound) openFilesResult(ctx context.Context) map[string]any {
 
 // openFilePaths is the editor tabs' files and each spec tab's documents, in the tab store's order (the sidebar
 // draws pinned and bot tabs in sections of their own; KAS reads no order), each named once and only when
-// workspaceTabPath admits it. Never nil, so an empty answer encodes as [].
+// workspaceTabPath admits it against one deny-list snapshot. Never nil, so an empty answer encodes as [].
 func (in *inbound) openFilePaths(ctx context.Context) []string {
 	paths := []string{}
 	if in.openTabs == nil || in.lifetime.workRoot == nil {
 		return paths
 	}
+	deny := in.lifetime.sensitive.Now()
 	seen := map[string]struct{}{}
 	tabs := in.openTabs()
 	for i := range tabs {
@@ -81,7 +83,7 @@ func (in *inbound) openFilePaths(ctx context.Context) []string {
 			break
 		}
 		for _, candidate := range in.tabCandidates(&tabs[i]) {
-			rel, ok := in.workspaceTabPath(candidate)
+			rel, ok := in.workspaceTabPath(candidate, deny)
 			if _, dup := seen[rel]; ok && !dup {
 				seen[rel] = struct{}{}
 				paths = append(paths, rel)
@@ -138,15 +140,12 @@ func (in *inbound) specDocuments(dir string) []string {
 }
 
 // workspaceTabPath is the workspace-relative, slash-separated name the clean absolute file p leaves the client
-// under, or false when it must not be named. It is named only when, at the pull, it lies in the workspace by
-// spelling (either spelling of the workspace) and by symlink resolution, opens through the workspace root as a
-// regular file, and every lookup succeeded: a deleted, dangling, looping or non-regular entry is dropped. It is
-// also dropped inside kiro-cli's state directory, in the .kiro/settings mcp.json family (judged on the whole
-// path, so a workspace rooted inside .kiro still drops it), when it is not valid UTF-8 (JSON would rewrite it to
-// a sibling's spelling) or holds a control, bidi or line-separator rune (a context provider writes one prompt
-// line per name), or when it feeds KAS a spec name KAS would misresolve. Boot refuses a workspace holding
-// marotte's config directory, so confinement excludes that one.
-func (in *inbound) workspaceTabPath(p string) (string, bool) {
+// under, or false when it must not be named. At the pull it must lie in the workspace by either spelling and by
+// symlink resolution, open through the workspace root as a regular file (a failed lookup drops it), and pass
+// sendableName and deny. It is also dropped inside kiro-cli's state directory and in the .kiro/settings mcp.json
+// family, judged on the whole path, so a workspace rooted inside .kiro still drops it. Boot refuses a workspace
+// holding marotte's config directory, so confinement excludes that one.
+func (in *inbound) workspaceTabPath(p string, deny filebrowse.Sensitive) (string, bool) {
 	work := pathSpellings(in.lifetime.workDir)
 	rel, ok := workspaceRel(work, p)
 	if !ok || !sendableName(rel) {
@@ -162,14 +161,18 @@ func (in *inbound) workspaceTabPath(p string) (string, bool) {
 	if info, err := in.lifetime.workRoot.Stat(filepath.FromSlash(rel)); err != nil || !info.Mode().IsRegular() {
 		return "", false
 	}
+	if deny.RefusesInRoot(in.lifetime.workRoot, in.lifetime.workDir, filepath.FromSlash(rel)) {
+		return "", false
+	}
 	if in.inStateDir(p) || in.inStateDir(resolved) || mcpSettingsFamily(p) || mcpSettingsFamily(resolved) {
 		return "", false
 	}
 	return rel, true
 }
 
-// sendableName reports whether rel may go on the wire: a file below the workspace, valid UTF-8, with no
-// control, bidi or line-separator rune, and naming no spec but a root one KAS would resolve.
+// sendableName reports whether rel may go on the wire: a file below the workspace, valid UTF-8 (JSON would
+// rewrite it to a sibling's spelling), with no control, bidi or line-separator rune (a context provider writes
+// one prompt line per name), and naming no spec but a root one KAS would resolve.
 func sendableName(rel string) bool {
 	if rel == "." || !utf8.ValidString(rel) || strings.ContainsFunc(rel, textsafe.IsUnsafeSingleLine) {
 		return false

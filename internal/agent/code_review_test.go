@@ -77,8 +77,9 @@ func TestCodeReviewGet_NotEnabledIsTheOffState(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch {
-			case tc.reason == codeReviewNotEnabledReason && body["code"] != codeReviewOffCode:
-				t.Errorf("body = %v, want code %q", body, codeReviewOffCode)
+			case tc.reason == codeReviewNotEnabledReason && (body["code"] != codeReviewOffCode ||
+				body["error"] != "Kiro reviewer is off. Turn it on in Settings, Agent capabilities."):
+				t.Errorf("body = %v, want code %q and the switch's name", body, codeReviewOffCode)
 			case tc.reason != codeReviewNotEnabledReason && body["error"] != "The service said no.":
 				t.Errorf("body = %v, want KAS's message as the error", body)
 			}

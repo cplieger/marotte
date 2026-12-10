@@ -97,13 +97,13 @@ func (bm *bridgeManager) removeIfSame(chatID marotte.ChatID, sb *sharedBridge) b
 	return false
 }
 
-// removeIfBridge removes chatID only if the entry holds session and nobody owns its end: a generation still opening
-// and a granted close each retire the entry themselves.
-func (bm *bridgeManager) removeIfBridge(chatID marotte.ChatID, session engineSession) bool {
+// removeIfBridge removes chatID only if the entry holds session on lane and nobody owns its end: a generation still
+// opening and a granted close each retire the entry themselves.
+func (bm *bridgeManager) removeIfBridge(chatID marotte.ChatID, session engineSession, lane <-chan marotte.Notification) bool {
 	bm.mu.Lock()
 	defer bm.mu.Unlock()
 	sb, ok := bm.bridges[chatID]
-	if !ok || !sb.endedOnItsOwn(session) {
+	if !ok || !sb.endedOnItsOwn(session, lane) {
 		return false
 	}
 	delete(bm.bridges, chatID)

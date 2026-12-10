@@ -170,8 +170,8 @@ func TestReadLoop_OversizeUnattributedFailsAllPending(t *testing.T) {
 			a, b := pendingCall(e, 7, "sess-a"), pendingCall(e, 8, "")
 			writeFrames(t, w, oversize(head))
 			drainEngineLane(t, e, w)
-			gotReply(t, a, frameTooLargeResp, "pending request a")
-			gotReply(t, b, frameTooLargeResp, "pending request b")
+			gotReply(t, a, frameUnattributedResp, "pending request a")
+			gotReply(t, b, frameUnattributedResp, "pending request b")
 		})
 	}
 }
@@ -246,36 +246,53 @@ func TestReadLoop_ResumesDispatchAfterAnOversizeFrame(t *testing.T) {
 }
 
 // Call returns a non-retryable transport error carrying marotte.ErrFrameTooLarge: a retry would re-run an expensive
-// turn into the same payload. promptFailureReason shows the wording.
+// turn into the same payload. promptFailureReason shows the wording. Only a frame no head attributes is
+// marotte.ErrFrameUnattributed, which says nothing about the call it failed.
 func TestCall_FrameTooLargeIsNonRetryableAndNamed(t *testing.T) {
-	b := NewEngine("/nonexistent", "/work")
-	b.stdin.Store(&stdinPipe{w: &captureWriter{}})
+	for name, tc := range map[string]struct {
+		resp         *marotte.RPCResponse
+		unattributed bool
+	}{
+		"the call's own frame":  {resp: frameTooLargeResp},
+		"an unattributed frame": {resp: frameUnattributedResp, unattributed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := NewEngine("/nonexistent", "/work")
+			b.stdin.Store(&stdinPipe{w: &captureWriter{}})
 
-	done := make(chan error, 1)
-	go func() {
-		_, _, _, err := b.request(t.Context(), b.engineLane, "", marotte.MethodPrompt, nil, nil, nil)
-		done <- err
-	}()
-	waitPending(t, b, 1)
-	b.failPending(frameTooLargeResp, matchAll)
+			done := make(chan error, 1)
+			go func() {
+				_, _, _, err := b.request(t.Context(), b.engineLane, "", marotte.MethodPrompt, nil, nil, nil)
+				done <- err
+			}()
+			waitPending(t, b, 1)
+			b.failPending(tc.resp, matchAll)
 
-	select {
-	case err := <-done:
-		if !errors.Is(err, marotte.ErrFrameTooLarge) {
-			t.Fatalf("Call error = %v, want marotte.ErrFrameTooLarge", err)
-		}
-		if errors.Is(err, marotte.ErrBridgeExited) {
-			t.Error("a dropped frame must not read as a dead engine: the process and the session are still alive")
-		}
-		te, ok := errors.AsType[*marotte.TransportError](err)
-		if !ok {
-			t.Fatalf("Call error %T, want *marotte.TransportError", err)
-		}
-		if te.Retryable {
-			t.Error("frame-too-large was marked retryable; the same prompt reproduces the same oversize payload")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Call did not return after the pending answer")
+			select {
+			case err := <-done:
+				if !errors.Is(err, marotte.ErrFrameTooLarge) {
+					t.Fatalf("Call error = %v, want marotte.ErrFrameTooLarge", err)
+				}
+				if got := errors.Is(err, marotte.ErrFrameUnattributed); got != tc.unattributed {
+					t.Errorf("errors.Is(err, ErrFrameUnattributed) = %v, want %v", got, tc.unattributed)
+				}
+				if err.Error() != marotte.ErrFrameTooLarge.Error() {
+					t.Errorf("Call error reads %q, want ErrFrameTooLarge's words", err)
+				}
+				if errors.Is(err, marotte.ErrBridgeExited) {
+					t.Error("a dropped frame must not read as a dead engine: the process and the session are still alive")
+				}
+				te, ok := errors.AsType[*marotte.TransportError](err)
+				if !ok {
+					t.Fatalf("Call error %T, want *marotte.TransportError", err)
+				}
+				if te.Retryable {
+					t.Error("frame-too-large was marked retryable; the same prompt reproduces the same oversize payload")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("Call did not return after the pending answer")
+			}
+		})
 	}
 }
 

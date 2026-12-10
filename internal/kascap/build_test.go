@@ -54,9 +54,10 @@ var engineMatrix = []struct {
 		MaxFiles: 200, Chunking: marotte.KnowledgeChunking{Size: 256, Overlap: 32},
 	}}},
 	{"telemetry off", EngineSpawn{DisableTelemetry: true}},
-	{"content collection on", EngineSpawn{ContentCollection: true}},
+	{"content collection on", EngineSpawn{ContentCollection: marotte.ContentCollection{Enabled: true, OptIn: true}}},
+	{"content collection on, opt-in withdrawn", EngineSpawn{ContentCollection: marotte.ContentCollection{Enabled: true}}},
 	{"every gate on", EngineSpawn{
-		SecretStorage: true, Knowledge: true, InfraSafety: "enforce", ContentCollection: true,
+		SecretStorage: true, Knowledge: true, InfraSafety: "enforce", ContentCollection: marotte.ContentCollection{Enabled: true, OptIn: true},
 		AutoRouting: "on", AutoDelegation: "on",
 		TerminalCommandTimeoutMs: 300000, SteeringReminders: true, CodeAnalysis: true, CodeReview: true,
 		DisableTelemetry: true, ModelFallback: true, MessageDeliveryLimit: 12,
@@ -83,6 +84,7 @@ var sessionMatrix = []struct {
 	{"background jobs on, auto-move off", SessionSpawn{BackgroundJobs: true}},
 	{"default v2 on", SessionSpawn{DefaultV2: true}},
 	{"code review on", SessionSpawn{CodeReview: true}},
+	{"code review on, launch autofix", SessionSpawn{CodeReview: true, CodeReviewLaunch: "autofix"}},
 	{"auto compaction off", SessionSpawn{DisableAutoCompaction: true}},
 	{"auto compaction at 65", SessionSpawn{AutoCompactionThreshold: 65}},
 	{"spec planning quick", SessionSpawn{SpecPlan: "quick"}},
@@ -99,6 +101,7 @@ var sessionMatrix = []struct {
 		OverrideSessionID: "sess_00000000-0000-4000-8000-000000000000",
 		Presets:           []string{"read-workspace"},
 		MemoryFromDevice:  true, BackgroundJobs: true, BackgroundJobsAutoMove: true, DefaultV2: true, CodeReview: true,
+		CodeReviewLaunch:      "before-pr",
 		DisableAutoCompaction: true, AutoCompactionThreshold: 80, SpecPlan: "full", SpecAskClarification: true,
 		WorkValidation: "on", Workflows: true, WorkflowCreatorEffort: "max", Messaging: true, Awareness: true,
 		ProfileAgentTurns: true, CustomAgents: []marotte.ClientCustomAgent{probeAgent},
@@ -627,6 +630,31 @@ func TestSessionDoor_CreatorEffortRidesWorkflowsWhenStated(t *testing.T) {
 	}
 }
 
+// TestSessionDoor_CodeReviewLaunchRidesCodeReviewWhenOn pins settings.codeReview.launch: KAS reads it from the
+// session request alone (clientCodeReviewLaunch), so it rides only the session doors and only with the switch on.
+func TestSessionDoor_CodeReviewLaunchRidesCodeReviewWhenOn(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spawn SessionSpawn
+		want  map[string]any
+	}{
+		{"stated", SessionSpawn{CodeReview: true, CodeReviewLaunch: "autofix"}, map[string]any{"enabled": true, "launch": "autofix"}},
+		{"unset", SessionSpawn{CodeReview: true}, map[string]any{"enabled": true}},
+		{"code review off", SessionSpawn{CodeReviewLaunch: "autofix"}, map[string]any{"enabled": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, _ := SessionMeta(&tc.spawn)[settingsKey].(map[string]any)
+			if got := settings["codeReview"]; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("codeReview = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+	engine, _ := Capabilities(&EngineSpawn{CodeReview: true})[settingsKey].(map[string]any)
+	if got := engine["codeReview"]; !reflect.DeepEqual(got, map[string]any{"enabled": true}) {
+		t.Errorf("initialize codeReview = %#v, want {enabled: true} with no launch", got)
+	}
+}
+
 // TestInitialize_CloudFormationChoiceDrivesMonitorAndEnforce pins the CloudFormation check's four choices on the
 // initialize settings: enforce turns both keys on, and every other choice withholds infraSafetyEnforce, which KAS
 // reads as off, so the value stays kiro-cli's.
@@ -780,17 +808,18 @@ func TestAutomaticTurnProfiling_MatchesAChatPrompt(t *testing.T) {
 	}
 }
 
-// TestInitialize_ContentCollectionAlwaysSent pins that initialize states the switch in both positions, as the object
-// KAS reads, and that no session door carries it: KAS holds it per process.
+// TestInitialize_ContentCollectionAlwaysSent pins that initialize states both members in every combination, as the
+// object KAS reads, and that no session door carries it: KAS holds it per process.
 func TestInitialize_ContentCollectionAlwaysSent(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		settings, ok := Capabilities(&EngineSpawn{ContentCollection: on})[settingsKey].(map[string]any)
+	for _, c := range []marotte.ContentCollection{{}, {Enabled: true}, {OptIn: true}, {Enabled: true, OptIn: true}} {
+		settings, ok := Capabilities(&EngineSpawn{ContentCollection: c})[settingsKey].(map[string]any)
 		if !ok {
-			t.Fatalf("Capabilities(ContentCollection: %v) carries no settings object", on)
+			t.Fatalf("Capabilities(ContentCollection: %+v) carries no settings object", c)
 		}
 		cc, ok := settings["contentCollection"].(map[string]any)
-		if !ok || cc["enabled"] != on || len(cc) != 1 {
-			t.Errorf("Capabilities(ContentCollection: %v) settings.contentCollection = %#v, want {enabled: %v}", on, settings["contentCollection"], on)
+		if !ok || cc["enabled"] != c.Enabled || cc["isContentCollectionOptIn"] != c.OptIn || len(cc) != 2 {
+			t.Errorf("Capabilities(ContentCollection: %+v) settings.contentCollection = %#v, want {enabled: %v, isContentCollectionOptIn: %v}",
+				c, settings["contentCollection"], c.Enabled, c.OptIn)
 		}
 	}
 	for _, tc := range sessionMatrix {

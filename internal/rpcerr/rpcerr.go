@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cplieger/go/textsafe"
 )
@@ -91,7 +92,7 @@ func StringWithout(text string, secrets ...string) string {
 		if esc := jsonEscaped(s); esc != s {
 			needles = append(needles, esc)
 			// Go always escapes U+2028 and U+2029; another encoder may leave them literal.
-			if lit := lineSepLiteral.Replace(esc); lit != esc {
+			if lit := jsonEscapedLineSepsLiteral(s); lit != esc {
 				needles = append(needles, lit)
 			}
 		}
@@ -100,7 +101,22 @@ func StringWithout(text string, secrets ...string) string {
 	return out
 }
 
-var lineSepLiteral = strings.NewReplacer(`\u2028`, "\u2028", `\u2029`, "\u2029")
+// jsonEscapedLineSepsLiteral is jsonEscaped(s) with U+2028 and U+2029 left raw. It escapes the pieces between them,
+// because rewriting `\u2028` in jsonEscaped(s) would also rewrite the tail of a secret's own text `\u2028` (escaped
+// `\\u2028`).
+func jsonEscapedLineSepsLiteral(s string) string {
+	var b strings.Builder
+	start := 0
+	for i, r := range s {
+		if r == '\u2028' || r == '\u2029' {
+			b.WriteString(jsonEscaped(s[start:i]))
+			b.WriteRune(r)
+			start = i + utf8.RuneLen(r)
+		}
+	}
+	b.WriteString(jsonEscaped(s[start:]))
+	return b.String()
+}
 
 // jsonEscaped is s as it appears between the quotes of a JSON string.
 func jsonEscaped(s string) string {

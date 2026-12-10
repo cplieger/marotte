@@ -649,7 +649,13 @@ func parkPick(t *testing.T, d *effortDrift, model string) {
 func detach(t *testing.T, h *Runtime) {
 	t.Helper()
 	h.coord.closeBridge(t.Context(), "c1", marotte.TurnOutcomeInterrupted)
-	h.coord.retireSession(t.Context(), "c1", marotte.ContextResetEmptyRetry)
+	rec, _, err := h.coord.chatStore.Lookup(t.Context(), "c1")
+	if err != nil || rec == nil {
+		t.Fatalf("read the chat: %v", err)
+	}
+	if err := h.coord.retireSession(t.Context(), "c1", rec.ACPSessionID, marotte.ContextResetEmptyRetry, nil); err != nil {
+		t.Fatalf("retire the session: %v", err)
+	}
 }
 
 // The tier fake-model's session reported is fake-model's: after a move onto m-flat (listed with no

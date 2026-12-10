@@ -2,9 +2,17 @@
 // and asks first, and a reload with no person behind it waits while input is held.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
 import { ActionError, apiAction, defineAction } from "./actions/index.js";
+import { addAttachment } from "./attachments.js";
+import {
+  initComposerState,
+  restoreComposerState,
+  retargetComposer,
+  _resetComposerStateForTest,
+} from "./composer-state.js";
 import { _resetForTest, _setReloadForTest, reloadPage } from "./page-reload.js";
-import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
+import { holdUnsaved, unsavedOwners, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const saveRow = apiAction<undefined, unknown>({
   name: "page-reload-test.save_row",
@@ -27,7 +35,23 @@ const listRows = apiAction<undefined, unknown>({
   request: () => ({ method: "GET", path: "/api/rows" }),
 });
 
+/** An upload the test finishes, attaching its file as a drop's success does. */
+let finishUpload: (() => void) | null = null;
+const uploadHeld = defineAction<undefined, string[]>({
+  name: "page-reload-test.upload",
+  effect: "write",
+  success: false,
+  run: () =>
+    new Promise<string[]>((resolve) => {
+      finishUpload = () => {
+        resolve(["uploads/a.png"]);
+      };
+    }),
+});
+
 let answers: (() => void)[] = [];
+/** The command type of each write sent, and the reload count when it was sent. */
+let sent: { type: string; reloads: number }[] = [];
 let reloads = 0;
 
 function nextTask(): Promise<void> {
@@ -50,6 +74,7 @@ async function answerDialog(button: ".uip-ask-ok" | ".uip-ask-cancel"): Promise<
 
 beforeEach(() => {
   answers = [];
+  sent = [];
   reloads = 0;
   if (document.getElementById("app") === null) {
     document.body.appendChild(Object.assign(document.createElement("div"), { id: "app" }));
@@ -59,6 +84,9 @@ beforeEach(() => {
     (init?.method ?? "GET") === "GET"
       ? Promise.resolve(new Response("{}", { status: 503 }))
       : new Promise<Response>((resolve) => {
+          const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+          const type = (body as { type?: unknown }).type;
+          sent.push({ type: typeof type === "string" ? type : "", reloads });
           answers.push(() => {
             resolve(new Response("{}", { headers: { "content-type": "application/json" } }));
           });
@@ -187,5 +215,107 @@ describe("a read that fails while a reload is pending", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
+  });
+});
+
+describe("a save queued after the reload's flush", () => {
+  beforeEach(() => {
+    for (const id of ["prompt-input", "attachment-row"]) {
+      document.getElementById(id)?.remove();
+    }
+    document.body.append(
+      Object.assign(document.createElement("textarea"), { id: "prompt-input" }),
+      Object.assign(document.createElement("ul"), { id: "attachment-row" }),
+    );
+    finishUpload = null;
+    // The attachment list is a command sent over the transport.
+    resetActionFramework();
+    initComposerState();
+    restoreComposerState("c1");
+  });
+
+  afterEach(() => {
+    _resetComposerStateForTest();
+  });
+
+  it("sends the attachment list an upload settling queued, and reloads once it is answered", async () => {
+    void uploadHeld.dispatch(undefined, {
+      onSuccess: (paths) => {
+        for (const p of paths) {
+          addAttachment(p);
+        }
+      },
+    });
+    await expect(reloadPage("page", () => true)).resolves.toBe(true);
+    await nextTask();
+    finishUpload?.();
+
+    await vi.waitFor(() => {
+      expect(sent.map((s) => s.type)).toContain("set_attachments");
+    });
+    expect(sent.find((s) => s.type === "set_attachments")?.reloads).toBe(0);
+    for (let i = 0; i < 4; i++) {
+      await nextTask();
+    }
+    expect(reloads).toBe(0);
+    answers[0]?.();
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+});
+
+describe("text typed with no chat open", () => {
+  let box: HTMLTextAreaElement;
+
+  function type(text: string): void {
+    box.value = text;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  beforeEach(() => {
+    for (const id of ["prompt-input", "attachment-row"]) {
+      document.getElementById(id)?.remove();
+    }
+    box = Object.assign(document.createElement("textarea"), { id: "prompt-input" });
+    document.body.append(
+      box,
+      Object.assign(document.createElement("ul"), { id: "attachment-row" }),
+    );
+    resetActionFramework();
+    initComposerState();
+  });
+
+  afterEach(() => {
+    _resetComposerStateForTest();
+  });
+
+  it("holds a reload with no person behind it, naming the message", async () => {
+    type("a message for the next chat");
+
+    await expect(reloadPage("page", () => true)).resolves.toBe(false);
+    await nextTask();
+    expect(reloads).toBe(0);
+    expect(unsavedOwners()).toEqual(["a message you typed"]);
+  });
+
+  it("holds it for a file staged with no chat open", async () => {
+    addAttachment("uploads/a.png");
+
+    await expect(reloadPage("page", () => true)).resolves.toBe(false);
+    expect(reloads).toBe(0);
+    expect(unsavedOwners()).toEqual(["a message you typed"]);
+  });
+
+  it("lets go once a chat adopts the text, or once the box is emptied", () => {
+    type("a message for the next chat");
+    retargetComposer("c1");
+    expect(unsavedOwners()).toEqual([]);
+
+    retargetComposer("");
+    type("another");
+    expect(unsavedOwners()).toEqual(["a message you typed"]);
+    type("");
+    expect(unsavedOwners()).toEqual([]);
   });
 });

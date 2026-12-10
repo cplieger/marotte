@@ -91,6 +91,39 @@ function onHostLifecycle(ev: LifecycleEvent, stream: HostStream): void {
   restateAfterGap(ev, stream);
 }
 
+/** Stops the profile's stream once no tab is on it and its process is not the one the last tab
+ *  attached to: those tabs left it for a reload (sse-adapter.ts `leaveStream`), and a stream no
+ *  page reads keeps the profile present, so the server holds its notices instead of pushing them.
+ *  A tab attaching later starts the stream again. */
+function vacancyWatch(): (ev: LifecycleEvent, stream: HostStream) => void {
+  let tabs = 0;
+  let streamEpoch: string | null = null;
+  // null: the next hello names the process the attached tabs read.
+  let attachEpoch: string | null = null;
+  return (ev, stream) => {
+    switch (ev.kind) {
+      case "tab_attached":
+        tabs++;
+        if (!ev.replaced) {
+          attachEpoch = ev.state === "open" ? streamEpoch : null;
+        }
+        return;
+      case "tab_detached":
+        tabs--;
+        break;
+      case "hello":
+        streamEpoch = ev.epoch;
+        attachEpoch ??= ev.epoch;
+        break;
+      default:
+        return;
+    }
+    if (tabs === 0 && attachEpoch !== null && streamEpoch !== attachEpoch) {
+      stream.stop();
+    }
+  };
+}
+
 /** Feed `host` one lifecycle record as its stream would. */
 // deadset:ignore DS1102 -- test seam: drives the host's lifecycle handling without a port to expire
 export function _hostLifecycleForTest(host: WorkerHost, ev: LifecycleEvent): void {
@@ -114,6 +147,7 @@ function deliverToTab(frame: Frame, scope: ReadonlySet<string>): boolean {
 export function createSSEHost(): WorkerHost {
   const versions = createVersionMap();
   const digest = createDigestClient({ url: "/api/sync", timeoutMs: DIGEST_TIMEOUT_MS });
+  const vacancy = vacancyWatch();
   const created: WorkerHost = createWorkerHost({
     url: "/api/events",
     // `SSE-Client` is filled by the host from the first attaching tab's tag, before the first
@@ -125,6 +159,7 @@ export function createSSEHost(): WorkerHost {
     revalidate: (ctx, tabs) => profileRevalidate(ctx, tabs, versions, digest, created.stream()),
     onLifecycle(ev) {
       onHostLifecycle(ev, created.stream());
+      vacancy(ev, created.stream());
     },
   });
   return created;

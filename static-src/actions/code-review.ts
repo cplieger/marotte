@@ -1,4 +1,4 @@
-// Kiro code review reads (GET /api/code-reviews and /api/code-reviews/{id}). KAS owns the reviews: nothing is cached,
+// Kiro reviewer reads (GET /api/code-reviews and /api/code-reviews/{id}). KAS owns the reviews: nothing is cached,
 // and a view refetches on code_review_changed.
 
 import { apiGetTypedOrError } from "../api-client.js";

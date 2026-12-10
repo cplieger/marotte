@@ -31,6 +31,7 @@ func (rt *Runtime) cleanupChatState(ctx context.Context, chatID marotte.ChatID) 
 	rt.translator.ForgetChatJobs(chatID)
 	rt.coord.turns.forget(chatID)
 	rt.lines.Clear(chatID)
+	rt.slash.forgetChat(chatID)
 	// The ledger and the record are separate; neither clears the other.
 	rt.steerLedger.ForgetChat(chatID)
 	rt.teardownStep("forgotten")

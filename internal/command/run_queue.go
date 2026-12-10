@@ -239,8 +239,9 @@ func launchQueuedRow(ctx context.Context, roles *promptRoles, l *EntryLaunch) (s
 	return turnID, nil
 }
 
-// launchRetry re-sends a prompt whose turn produced nothing, once, as a turn of its own on a recreated session. Its
-// open names the empty turn (Replaces), so a stop pressed since refuses it.
+// launchRetry re-sends a prompt whose turn produced nothing, once, as a turn of its own: on a recreated session, or on
+// the same one when that session launched a live run. Its open names the empty turn (Replaces), so a stop pressed
+// since refuses it.
 func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, l *EntryLaunch) (string, error) {
 	defer roles.admission.ReleaseTurnReservation(l.Res)
 	sb := roles.bridges.Bridge(chatID)
@@ -252,13 +253,16 @@ func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 		Caller: l.Row.Caller, Model: l.Row.Model, Typed: l.Row.Typed,
 	}
 	params, _ := buildPromptParams(ctx, roles.workspace, sb, p, l.Replaces, historyInlineImages(ctx, roles.chats, chatID))
-	slog.Warn("empty turn detected, recreating session", "chat_id", chatID)
-	if err := roles.bridges.RefreshForRetry(ctx, chatID, sb); err != nil {
-		if errors.Is(err, marotte.ErrChatClosedDuringCall) {
-			slog.Info("empty turn: the chat closed, not retrying", "chat_id", chatID)
-		} else {
-			slog.Error("empty turn: clear session ID", "chat_id", chatID, keyError, err)
-		}
+	slog.Warn("empty turn detected, retrying it", "chat_id", chatID)
+	switch err := roles.bridges.RefreshForRetry(ctx, chatID, sb); {
+	case err == nil:
+	case errors.Is(err, ErrSessionLaunchedRun):
+		slog.Info("empty turn: its session launched a running workflow; retrying on it", "chat_id", chatID)
+	case errors.Is(err, marotte.ErrChatClosedDuringCall):
+		slog.Info("empty turn: the chat closed, not retrying", "chat_id", chatID)
+		return "", err
+	default:
+		slog.Error("empty turn: clear session ID", "chat_id", chatID, keyError, err)
 		return "", err
 	}
 	return retryEmptyTurnPrompt(ctx, roles, l.Res, l.Replaces, p, params)

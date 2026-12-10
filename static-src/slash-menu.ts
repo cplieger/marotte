@@ -1,6 +1,6 @@
-// The composer's completion listbox, in two modes. `/` at the start lists the catalog the server
-// keeps from KAS's `available_commands_update` (already narrowed to what KAS resolves before the
-// model: saved prompts, steering docs, /goal) beside marotte's own verbs.
+// The composer's completion listbox, in two modes. `/` at the start lists the active chat's catalog
+// the server keeps from KAS's `available_commands_update` (already narrowed to what KAS resolves
+// before the model: saved prompts, steering docs, /goal) beside marotte's own verbs.
 
 import { computed, effect, el, signal, touch, untracked } from "@cplieger/reactive";
 import { ask } from "./legacy-ui/ask.js";
@@ -36,6 +36,12 @@ export const BUSY_REASON =
   "A steer cannot run this. Press Queue instead, beside Steer, to queue it, or send it when the turn ends";
 
 const catalog = signal<readonly SlashCommand[]>([]);
+/** The active chat, whose list the menu reads ("" while none is active). */
+let menuChat = "";
+/** The chat whose list `catalog` holds, null until a read for the active chat is applied. */
+let catalogFor: string | null = null;
+/** Numbers each catalog read, so only the newest one is applied. */
+let catalogGen = 0;
 
 /** The upload picker, injected by the composition root: files-picker reaches chat.ts, which
  *  reaches this module through submit.ts, so importing it here is a cycle. */
@@ -45,14 +51,25 @@ let openFilePicker: () => void = () => undefined;
 // while it is, because an unknown name might be a saved prompt a steer would leak.
 let catalogReady = false;
 
-/** Refetch the catalog. A failed read keeps the last good one. */
+/** Refetch the active chat's catalog. A failed read keeps the last good one; a read a newer one overtook is dropped. */
 function loadSlashCatalog(): void {
-  void apiGetTyped("/api/slash-commands", decodeSlashCommandsResponse).then((d) => {
-    if (d !== null) {
+  const chat = menuChat;
+  const gen = ++catalogGen;
+  const query = chat === "" ? "" : `?${new URLSearchParams({ chat_id: chat }).toString()}`;
+  void apiGetTyped(`/api/slash-commands${query}`, decodeSlashCommandsResponse).then((d) => {
+    if (d !== null && gen === catalogGen) {
       catalog.value = d.commands;
+      catalogFor = chat;
       catalogReady = d.ready;
     }
   });
+}
+
+/** slash_commands_changed: the active chat's list, or the workspace list every list-less chat reads, moved. */
+function onSlashCommandsChanged(chatID: string): void {
+  if (chatID === "" || chatID === menuChat) {
+    loadSlashCatalog();
+  }
 }
 
 /** The menu's rows: marotte's verbs first, then the catalog with any entry that shares a verb's
@@ -104,16 +121,16 @@ export function entryEnabled(entry: MenuEntry, steers: boolean): boolean {
   return entry.kind === "marotte" || !steers;
 }
 
-/** Whether `text` invokes a catalog command, which a steer cannot carry. Before a catalog
- *  has loaded, any command-shaped name that is not a marotte verb counts, so a saved prompt is
- *  never steered as prose. */
-export function invokesCatalogCommand(text: string): boolean {
+/** Whether `text`, sent to `chatID`, invokes a catalog command, which a steer cannot carry. Until
+ *  a ready read for that chat is applied (the workspace list while its session has sent none), any
+ *  command-shaped name that is not a marotte verb counts, so a saved prompt is never steered as prose. */
+export function invokesCatalogCommand(chatID: string, text: string): boolean {
   const m = /^\s*\/(\S+)/.exec(text);
   if (m === null) {
     return false;
   }
   const name = (m[1] ?? "").toLowerCase();
-  if (!catalogReady) {
+  if (!catalogReady || catalogFor !== chatID) {
     // A name with a `/` in it is a path, never a command.
     return !name.includes("/") && !MAROTTE_COMMANDS.some((c) => c.name === name);
   }
@@ -458,6 +475,7 @@ function onKeydown(ev: KeyboardEvent): void {
 }
 
 let stopVerbRender: (() => void) | null = null;
+let stopChatFollow: (() => void) | null = null;
 
 /** Wire the menu to the composer and keep the catalog fresh. `openPicker` is what the Attach
  *  file provider row opens. */
@@ -496,20 +514,34 @@ export function initSlashMenu(openPicker: () => void): void {
     mcpGen++;
     refreshMcpRows();
   });
-  onSSE("slash_commands_changed", loadSlashCatalog);
+  onSSE("slash_commands_changed", onSlashCommandsChanged);
   onBus(BUS_RECONCILE, loadSlashCatalog);
-  loadSlashCatalog();
+  stopChatFollow?.();
+  stopChatFollow = effect(() => {
+    const chat = watchActiveId();
+    untracked(() => {
+      if (chat !== menuChat) {
+        menuChat = chat;
+        catalog.value = [];
+        catalogFor = null;
+        catalogReady = false;
+      }
+      loadSlashCatalog();
+    });
+  });
 }
 
 // deadset:ignore DS1102 -- test seam: seeds the slash command catalog without a fetch
-export function _setCatalogForTest(commands: readonly SlashCommand[]): void {
+export function _setCatalogForTest(commands: readonly SlashCommand[], chatID = ""): void {
   catalog.value = commands;
+  catalogFor = chatID;
   catalogReady = true;
 }
 
 // deadset:ignore DS1102 -- test seam: resets the slash command catalog
 export function _resetCatalogForTest(): void {
   catalog.value = [];
+  catalogFor = null;
   catalogReady = false;
 }
 
@@ -518,4 +550,6 @@ export function _resetCatalogForTest(): void {
 export function _stopSlashMenuForTest(): void {
   stopVerbRender?.();
   stopVerbRender = null;
+  stopChatFollow?.();
+  stopChatFollow = null;
 }
