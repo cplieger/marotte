@@ -6,8 +6,8 @@ github.com/cplieger/forgeapi/v3 v3.0.0-dev.16 h1:1LX1qNAtZyLiWY/VgiVyCrUMmFX0sLy
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.16/go.mod h1:NhsE8T2A/Fwe+sCkq/vHb3w/dXFb5SUCnAtTKr5oy4w=
 github.com/cplieger/go/envx/v3 v3.0.0-dev.2 h1:kQjmE6fijL8IjVQ43KR0iSUbOROdciQzuKau/5V/hIo=
 github.com/cplieger/go/envx/v3 v3.0.0-dev.2/go.mod h1:mWnOtpgARLWyFfYOnC/impRp17CGtx0ITBk026k9/UA=
-github.com/cplieger/go/errcode v1.0.0-dev.4 h1:jVnRQNBCfokIFNt8tQpWKdJ60vzw3+r6bR49mTEd3ZE=
-github.com/cplieger/go/errcode v1.0.0-dev.4/go.mod h1:kyOTv+X5E9WRY3yS184oHZSnwU0g2m83IScx8a1mqMw=
+github.com/cplieger/go/errcode v1.0.0-dev.5 h1:Q3UpQEozF9vr/xZg3PLPctx63H7/zA8WNk7KYOROTsQ=
+github.com/cplieger/go/errcode v1.0.0-dev.5/go.mod h1:kyOTv+X5E9WRY3yS184oHZSnwU0g2m83IScx8a1mqMw=
 github.com/cplieger/go/filesafe v1.3.0-dev.2 h1:mrPts+KxdrGB3ZQyacN8IbhljVtUbVQp1qwwhsPKTFk=
 github.com/cplieger/go/filesafe v1.3.0-dev.2/go.mod h1:mBUmKnS8ppoHjE3nfEz2GW7AGfbzG0j9dombWfLbaZU=
 github.com/cplieger/go/health/v2 v2.0.0 h1:WHZiSYIyvmaFvkohJopPptEg9oW4QxRSV5HUxaeFUKo=
