@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
@@ -82,8 +81,16 @@ func TestLaunchAttached_ACloseOrDeleteBeforeTheDoorLeavesNoRun(t *testing.T) {
 				rec = postLaunch(t, h, attachLaunchBody)
 			}
 
-			if rec.Code == http.StatusOK {
-				t.Errorf("POST /api/runs = 200 %s, want a refusal: the chat was gone before its door", rec.Body.String())
+			want := marotte.RunLaunchChatClosed
+			if tc.deleted {
+				want = marotte.RunLaunchChatNotFound
+			}
+			var body struct {
+				Code marotte.RunLaunchRefusal `json:"code"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code != want {
+				t.Errorf("POST /api/runs = %d %s, want code %s: the chat was gone before its door", rec.Code,
+					rec.Body.String(), want)
 			}
 			if br.called(methodKiroWorkflowNew) {
 				t.Error("workflow/new was sent on a chat closed or deleted before its door")

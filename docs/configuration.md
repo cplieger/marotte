@@ -131,9 +131,9 @@ An error answer's body is `{"error":"<what happened and what to do>","code":"<co
 
 No refusal starts the run without its chat: an answer other than `200`, `502` or `504` means no run was started.
 
-A refusal answers its code and a fixed sentence only, and marotte's log records only the code: neither repeats the `chat_id`, `source`, agent name or kiro-cli's words, since any of them can carry a credential.
+A refusal answers its code and a fixed sentence only, and marotte's log records only the code, with kiro-cli's error class when kiro-cli refused the launch: neither repeats the `chat_id`, `source`, agent name or kiro-cli's words, since any of them can carry a credential.
 
-A run that reports to no chat, which a script could start before `chat_id` was required, can still be stopped, paused and deleted, but **Retry**, **Resume**, more loop passes, ending a loop, an answer and a message to one of its steps answer `409` `run_no_chat`. The same controls answer `409` `run_chat_closed` while the chat a run reports to has no open tab; reopen the chat from **History**, then try again. A scheduled or triggered run reports to its rule and takes every control.
+A run that reports to no chat, which a script could start before `chat_id` was required, can still be stopped, paused and deleted, but **Retry**, **Resume**, more loop passes, ending a loop, an answer, a message to one of its steps and ending a step answer `409` `run_no_chat`. The same controls answer `409` `run_chat_closed` while the chat a run reports to has no open tab; reopen the chat from **History**, then try again. A scheduled or triggered run reports to its rule and takes every control.
 
 ## Pruning old workflow logs
 

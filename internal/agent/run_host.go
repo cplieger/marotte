@@ -177,7 +177,7 @@ func (rs *Runs) launchAs(
 	if seat.hosted() {
 		defer rs.launchHosts.claim(string(parent))()
 	} else if seat.life.endedNow() {
-		return "", "", nil, refuseAttach(marotte.RunLaunchChatClosed)
+		return "", "", nil, rs.closedSinceCheck(ctx, seat.chat)
 	}
 	req.markSent()
 	var wfID string

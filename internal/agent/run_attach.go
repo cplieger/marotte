@@ -104,12 +104,12 @@ func (rs *Runs) openChatSeat(ctx, pctx context.Context, chatID marotte.ChatID, s
 	life, ok := rs.coord.turns.lookup(chatID)
 	if !ok {
 		release()
-		return nil, refuseAttach(marotte.RunLaunchChatClosed)
+		return nil, rs.closedSinceCheck(ctx, chatID)
 	}
 	_, done, ok := life.beginWork(workLaunch)
 	if !ok {
 		release()
-		return nil, refuseAttach(marotte.RunLaunchChatClosed)
+		return nil, rs.closedSinceCheck(ctx, chatID)
 	}
 	held := release
 	release = func() { done(); held() }
@@ -134,21 +134,27 @@ func (rs *Runs) openChatSeat(ctx, pctx context.Context, chatID marotte.ChatID, s
 }
 
 // attachDoorErr classes a failed open of the chat's session; an engine that did not answer stays errEngineSlow, which
-// the caller may retry. A close the door refused is the chat's deletion when its record is gone.
+// the caller may retry.
 func (rs *Runs) attachDoorErr(ctx context.Context, chatID marotte.ChatID, err error) error {
 	switch {
 	case errors.Is(err, command.ErrChatGone):
 		return refuseAttach(marotte.RunLaunchChatNotFound)
 	case errors.Is(err, marotte.ErrChatClosedDuringCall):
-		if _, found, lErr := rs.chats.Lookup(context.WithoutCancel(ctx), chatID); lErr == nil && !found {
-			return refuseAttach(marotte.RunLaunchChatNotFound)
-		}
-		return refuseAttach(marotte.RunLaunchChatClosed)
+		return rs.closedSinceCheck(ctx, chatID)
 	}
 	if slow := unanswered(ctx, err); errors.Is(slow, errEngineSlow) {
 		return slow
 	}
 	return refuseAttach(marotte.RunLaunchChatSessionUnavailable)
+}
+
+// closedSinceCheck refuses a launch whose chat closed after attachableChat checked it: chat_not_found when the close
+// was the chat's deletion, its record gone, else chat_closed.
+func (rs *Runs) closedSinceCheck(ctx context.Context, chatID marotte.ChatID) error {
+	if _, found, err := rs.chats.Lookup(context.WithoutCancel(ctx), chatID); err == nil && !found {
+		return refuseAttach(marotte.RunLaunchChatNotFound)
+	}
+	return refuseAttach(marotte.RunLaunchChatClosed)
 }
 
 // attachNewRefusal is workflow/new's typed refusal of the chat's session as the launch's refusal, nil for any other
