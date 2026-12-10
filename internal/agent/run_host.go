@@ -142,7 +142,7 @@ func (rs *Runs) launchAs(
 		return "", "", nil, gErr
 	}
 	defer func() { a.settle(id) }()
-	// Counted before the launch's first engine door (recipeIdle's list): until the invoke is written nothing else
+	// Counted before the launch's first engine call: until the invoke is written nothing else
 	// counts the run as busy, and an automatic restart would end the seat's session under workflow/new.
 	rs.launching.Add(1)
 	defer func() {
