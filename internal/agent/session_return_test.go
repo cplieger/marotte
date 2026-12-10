@@ -328,6 +328,33 @@ func TestRehydrate_AReturnThatDidNotLoadLeavesTheChatOpenable(t *testing.T) {
 	wantChatOn(t, cs, currentSession, launchedSession)
 }
 
+// The later sweeps a refused return's door schedules carry its failed return too, so none of them reloads the chat
+// back to the session that just failed.
+func TestRehydrate_TheSweepsAfterARefusedReturnDoNotReloadTheChat(t *testing.T) {
+	t.Parallel()
+	h, cs, br := returnHub(t, withOrphanResumeDelay(30*time.Millisecond))
+	sweptPausedRun(t, br)
+	doors := refuseReturns(br, func(door int32) bool { return door%2 == 1 })
+	if sb, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || sb.SessionID() != currentSession {
+		t.Fatalf("Setup: opening the chat = (%v, %v), want it on its own session %s", sb, err, currentSession)
+	}
+
+	for deadline := time.Now().Add(5 * time.Second); countCalls(br, methodKiroWorkflowList) < maxResweeps; {
+		if time.Now().After(deadline) {
+			t.Fatalf("Setup: %d run sweeps ran, want %d", countCalls(br, methodKiroWorkflowList), maxResweeps)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if n := doors.Load(); n != 2 {
+		t.Errorf("%d doors ran, want 2: the refused return and the chat's own session", n)
+	}
+	if slices.Contains(br.callLog(), methodKiroWorkflowResume) {
+		t.Error("a sweep sent the resume on a session the run was not launched from")
+	}
+	wantChatOn(t, cs, currentSession, launchedSession)
+}
+
 // A return kiro-cli refused once is tried again at a person's verb on the run, which then drives it.
 func TestEnsureResident_AReturnRefusedOnceLoadsAtTheRunsVerb(t *testing.T) {
 	t.Parallel()
@@ -532,11 +559,15 @@ func TestSessionLoad_ALaunchingSessionKiroCLILostIsNotTriedAgain(t *testing.T) {
 		t.Errorf("context resets = %v, want none", got)
 	}
 
-	h.coord.lost.mu.Lock()
-	clear(h.coord.lost.ids)
-	h.coord.lost.mu.Unlock()
-	h.coord.markChatReload("c1")
-	if sb, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil || sb.SessionID() != launchedSession {
+	shutdownHub(t, h)
+	next := newFakeBridge()
+	next.callResults = br.callResults
+	restarted := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return next }, next), cs)
+	cs.wire(restarted)
+	t.Cleanup(func() { shutdownHub(t, restarted) })
+	awaitBoot(restarted)
+	leaseLaunched(t, restarted, "wf_1", launchedSession)
+	if sb, err := restarted.coord.openReleased(t.Context(), "c1", ""); err != nil || sb.SessionID() != launchedSession {
 		t.Errorf("a new process's door = (%v, %v), want the launching session %s tried again", sb, err, launchedSession)
 	}
 }

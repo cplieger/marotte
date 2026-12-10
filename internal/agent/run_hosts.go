@@ -33,7 +33,8 @@ var errLaunchedFromEarlierSession = fmt.Errorf("%w: it was launched from an earl
 	errLaunchSessionUnavailable)
 
 const launchedEarlierText = "This run was started from an earlier session of its chat. marotte tries to take the " +
-	"chat back to that session once no run started from another of its sessions is still going and it is not replying."
+	"chat back to that session once no run started from another of its sessions is still going and it is not replying. " +
+	"If that session could not be reopened, resuming the run tries again."
 
 // errRunNotListed means KAS's inventory does not list the run. Answered 404.
 var errRunNotListed = errors.New("run not found")

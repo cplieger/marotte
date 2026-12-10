@@ -1296,8 +1296,8 @@ func (bc *bridgeCoordinator) retireSession(
 // launching session that a door failed (hostOnChat), so a return kiro-cli keeps refusing costs one more load for all
 // of them together rather than one per run or per try. Only a door changes a chat's state: a failed return starts a
 // new one (doorFailed), unless it is the first failed door after that state's retry marked its reload, whoever opens
-// it; a door that returned ends it (returned); a door that tried no return leaves it. A person's verb and a lease release's mark are not rationed, and their doors change
-// the state as any door does.
+// it; a door that returned ends it (returned); a door that tried no return leaves it. A person's verb and a lease
+// release's mark are not rationed, and their doors change the state as any door does.
 type autoReturns struct {
 	chats map[marotte.ChatID]*autoReturn
 	mu    sync.Mutex
