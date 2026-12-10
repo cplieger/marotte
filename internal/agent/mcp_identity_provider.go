@@ -16,7 +16,6 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
-	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -151,7 +150,7 @@ func (reg *mcpRegistry) identityProviderStatus(ctx context.Context, cfg *mcp.Ide
 		if warm {
 			wctx, cancel := context.WithTimeout(ctx, idpWarmTimeout)
 			if err := reg.warmIdentityProvider(wctx); err != nil {
-				slog.Warn("mcp: the observer pass that reads the organization sign-in failed", "error", err)
+				slog.Warn("mcp: the observer pass that reads the organization sign-in failed", rpcFailureAttrs(err)...)
 			}
 			cancel()
 		}
@@ -214,7 +213,7 @@ func (reg *mcpRegistry) refreshIdentityProvider() {
 		ctx, cancel := context.WithTimeout(reg.lifetime.shutdownCtx, idpWarmTimeout)
 		defer cancel()
 		if err := reg.warmIdentityProvider(ctx); err != nil {
-			slog.Debug("mcp: re-reading the organization sign-in failed", "error", err)
+			slog.Debug("mcp: re-reading the organization sign-in failed", rpcFailureAttrs(err)...)
 		}
 	})
 }
@@ -257,8 +256,8 @@ func (reg *mcpRegistry) sendOrgSignIn(h engineHandle, attempt uint64) {
 	_, err := h.Call(ctx, methodKiroMCPIdPSignIn, map[string]any{})
 	reason := ""
 	if err != nil {
-		reason = rpcerr.Text(err)
-		slog.Info("mcp: the organization sign-in ended without signing in", "error", err)
+		reason = orgSignInRefusedReason
+		slog.Info("mcp: the organization sign-in ended without signing in", rpcFailureAttrs(err)...)
 	}
 	if reg.endOrgSignIn(attempt, reason) {
 		reg.refreshIdentityProvider()
@@ -286,6 +285,10 @@ func (reg *mcpRegistry) dropOrgSignInLocked() {
 	}
 	reg.idp.signIn = orgSignIn{}
 }
+
+// orgSignInRefusedReason is the card's reason for a Sign in kiro-cli ended without signing in; its own text is only
+// logged by size.
+const orgSignInRefusedReason = "kiro-cli ended the organization sign-in without signing in; try Sign in again"
 
 // errOrgSignOutFailed is a sign-out the engine refused or did not answer; the engine's own text is only logged by size.
 var errOrgSignOutFailed = errors.New("kiro-cli did not sign out of the organization")

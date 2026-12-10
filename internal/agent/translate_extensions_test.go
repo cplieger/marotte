@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -42,8 +43,8 @@ func TestTranslateMCPStatus(t *testing.T) {
 				if len(snap) != 1 || snap[0].State != mcpStateFailed {
 					t.Fatalf("snapshot = %+v", snap)
 				}
-				if snap[0].Error != "connection refused" {
-					t.Errorf("error = %q", snap[0].Error)
+				if snap[0].Error == "" || strings.Contains(snap[0].Error, "connection refused") {
+					t.Errorf("error = %q, want the class without kiro-cli's message", snap[0].Error)
 				}
 			},
 			wantEvents: []string{"mcp_status"},

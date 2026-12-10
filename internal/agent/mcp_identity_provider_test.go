@@ -178,21 +178,26 @@ func TestMCPIdentityProviderSignIn_RefusesASecondWhileOneStands(t *testing.T) {
 	}
 }
 
-// KAS's refusal ends the Sign in and stays on the card in KAS's words until the next press.
-func TestMCPIdentityProviderSignIn_ARefusalKeepsKiroCLIsReason(t *testing.T) {
+// KAS's refusal ends the Sign in and stays on the card as a fixed reason until the next press: its text can echo a
+// credential, so the card and the log never carry it.
+func TestMCPIdentityProviderSignIn_ARefusalShowsAFixedReason(t *testing.T) {
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	lane := fakeSourceOf(t, h).lane
-	lane.setCallRPCErr(methodKiroMCPIdPSignIn, &marotte.RPCError{Code: -32603, Message: "No identity provider is configured."})
+	lane.setCallRPCErr(methodKiroMCPIdPSignIn, &marotte.RPCError{Code: -32603, Message: "Authorization: Bearer CANARY"})
+	logs := captureLogs(t)
 
 	if code := postIDP(h.mcpRegistry.handleIdentityProviderSignIn); code != http.StatusAccepted {
 		t.Fatalf("sign-in = %d, want 202", code)
 	}
 	joinInflight(h)
 	got := servedIDP(h)
-	if got.SigningIn || got.SignInError == "" {
-		t.Errorf("served = %+v, want the sign-in ended with kiro-cli's reason", got)
+	if got.SigningIn || got.SignInError != orgSignInRefusedReason {
+		t.Errorf("served = %+v, want the sign-in ended with %q", got, orgSignInRefusedReason)
+	}
+	if out := logs.String(); strings.Contains(out, "CANARY") || !strings.Contains(out, `"rpc_code":-32603`) {
+		t.Errorf("log = %s, want the RPC code and no engine text", out)
 	}
 	lane.setCallRPCErr(methodKiroMCPIdPSignIn, nil)
 }
