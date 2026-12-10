@@ -597,7 +597,7 @@ func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 			id, name, warnings, err := rr.runs.launch(ctx, req.Source, req.Inputs, defaults,
 				marotte.ChatID(req.ChatID), func() { close(sent) })
 			if err != nil {
-				return engineReply{err: err, write: func(w http.ResponseWriter) { writeLaunchErr(w, err) }}
+				return engineReply{err: launchLogErr(err), write: func(w http.ResponseWriter) { writeLaunchErr(w, err) }}
 			}
 			body := marotte.RunLaunchedResponse{WorkflowID: id, Name: name, Warnings: warnings}
 			return engineReply{write: func(w http.ResponseWriter) { httpserver.WriteJSON(w, body) }, applied: true}
@@ -644,7 +644,7 @@ func writeLaunchErr(w http.ResponseWriter, err error) {
 		}
 	}
 	m, _ := rpcerr.MappedOf(err)
-	for _, lost := range []error{errLaunchUnconfirmed, errLaunchNewUnconfirmed, errLaunchUnremoved} {
+	for _, lost := range launchUnconfirmed {
 		if errors.Is(err, lost) {
 			slog.Warn("run launch failed", "kind", "unconfirmed", "engine_class", m.ErrorType)
 			httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(lost.Error()))
@@ -657,6 +657,54 @@ func writeLaunchErr(w http.ResponseWriter, err error) {
 	slog.Warn("run launch failed", "code", marotte.RunLaunchRefused, "engine_class", m.ErrorType)
 	httpserver.WriteJSONStatus(w, http.StatusBadRequest,
 		httpreply.ErrorJSONWithCode(launchRefusedText, string(marotte.RunLaunchRefused)))
+}
+
+// launchUnconfirmed are the launch failures that leave whether a run exists unknown (502).
+var launchUnconfirmed = []error{errLaunchUnconfirmed, errLaunchNewUnconfirmed, errLaunchUnremoved}
+
+// launchLogErr is a failed launch as the log holds it once its request was answered still_applying
+// (engineReply.err): the code writeLaunchErr would answer and kiro-cli's error class, for the reason launchFailures
+// gives.
+func launchLogErr(err error) error {
+	m, _ := rpcerr.MappedOf(err)
+	return fmt.Errorf("the run launch failed: %s (engine class %q)", launchErrCode(err), m.ErrorType)
+}
+
+// launchErrCode names err as writeLaunchErr answers it, in the same order.
+func launchErrCode(err error) string {
+	if r, ok := errors.AsType[*attachRefusalError](err); ok {
+		return string(r.code)
+	}
+	switch {
+	case errors.Is(err, errDefaultsRefused):
+		return "defaults_refused"
+	case errors.Is(err, errDefaultsUncheckable):
+		return modelListUnreadableCode
+	}
+	if status, reason, ok := command.StatusOf(err); ok {
+		if reason != "" {
+			return reason
+		}
+		return strconv.Itoa(status)
+	}
+	if _, ok := errors.AsType[*schedule.BusyError](err); ok {
+		return string(marotte.RunLaunchRecipeBusy)
+	}
+	for _, f := range launchFailures {
+		if errors.Is(err, f.err) {
+			return string(f.code)
+		}
+	}
+	if slices.ContainsFunc(launchUnconfirmed, func(lost error) bool { return errors.Is(err, lost) }) {
+		return "unconfirmed"
+	}
+	switch {
+	case errors.Is(err, errRecipeListSlow):
+		return recipeListSlowCode
+	case errors.Is(err, errEngineSlow):
+		return engineSlowCode
+	}
+	return string(marotte.RunLaunchRefused)
 }
 
 // The reply confirms the ask; the terminal frame follows the stop.
