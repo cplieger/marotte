@@ -11,7 +11,7 @@ require (
 	github.com/cplieger/go/jsonx v1.2.0-dev.3 // indirect
 	github.com/cplieger/go/scheduler v1.1.0 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
-	github.com/cplieger/go/urlform v1.3.0-dev.1 // indirect
+	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
 	github.com/expr-lang/expr v1.18.1 // indirect
 	github.com/hashicorp/go-version v1.9.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
