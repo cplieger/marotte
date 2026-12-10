@@ -324,7 +324,7 @@ func TestReorder_IsAcceptedAfterAnUnrelatedPinBumpedTheVersion(t *testing.T) {
 	want := []string{b.ID, a.ID}
 
 	// ...and another device pins something in between.
-	pinned, err := s.SetPinned(t.Context(), a.ID, true)
+	pinned, err := s.SetPinned(t.Context(), a.ID, true, nil)
 	if err != nil {
 		t.Fatalf("Setup: SetPinned(%q, true): %v", a.ID, err)
 	}
@@ -355,7 +355,7 @@ func TestSetPinned_BumpsOnceAndIsIdempotent(t *testing.T) {
 	s, _ := newTestStore(t)
 	a := mustOpen(t, s, chatSpec("c-a"))
 
-	v1, err := s.SetPinned(t.Context(), a.ID, true)
+	v1, err := s.SetPinned(t.Context(), a.ID, true, nil)
 	if err != nil || v1 != 2 {
 		t.Fatalf("SetPinned(%q, true) = (v%d, %v), want version 2", a.ID, v1, err)
 	}
@@ -363,7 +363,7 @@ func TestSetPinned_BumpsOnceAndIsIdempotent(t *testing.T) {
 		t.Errorf("List()[0].Pinned = false after SetPinned(true)")
 	}
 
-	v2, err := s.SetPinned(t.Context(), a.ID, true)
+	v2, err := s.SetPinned(t.Context(), a.ID, true, nil)
 	if err != nil {
 		t.Fatalf("SetPinned(%q, true) again: %v", a.ID, err)
 	}
@@ -371,7 +371,7 @@ func TestSetPinned_BumpsOnceAndIsIdempotent(t *testing.T) {
 		t.Errorf("SetPinned(%q, true) again = version %d, want %d unchanged", a.ID, v2, v1)
 	}
 
-	v3, err := s.SetPinned(t.Context(), "not-open", true)
+	v3, err := s.SetPinned(t.Context(), "not-open", true, nil)
 	if err != nil {
 		t.Errorf("SetPinned on a tab that is not open = %v, want no error: a pin racing a close is not a failure", err)
 	}
@@ -379,9 +379,77 @@ func TestSetPinned_BumpsOnceAndIsIdempotent(t *testing.T) {
 		t.Errorf("SetPinned on a tab that is not open = version %d, want %d unchanged", v3, v1)
 	}
 
-	v4, err := s.SetPinned(t.Context(), a.ID, false)
+	v4, err := s.SetPinned(t.Context(), a.ID, false, nil)
 	if err != nil || v4 != v1+1 {
 		t.Errorf("SetPinned(%q, false) = (v%d, %v), want version %d", a.ID, v4, err, v1+1)
+	}
+}
+
+// TestSetPinned_WithAnOrderPinsAndPlacesInOneBump is the drop between sections: the pin and the
+// order it lands in are one write, on disk too, so no device ever sees one without the other.
+func TestSetPinned_WithAnOrderPinsAndPlacesInOneBump(t *testing.T) {
+	s, dir := newTestStore(t)
+	a := mustOpen(t, s, chatSpec("c-a"))
+	b := mustOpen(t, s, chatSpec("c-b"))
+	cee := mustOpen(t, s, chatSpec("c-c"))
+	_, before := s.List()
+
+	want := []string{a.ID, cee.ID, b.ID}
+	version, err := s.SetPinned(t.Context(), cee.ID, true, want)
+	if err != nil {
+		t.Fatalf("SetPinned(%q, true, %v): %v", cee.ID, want, err)
+	}
+	if version != before+1 {
+		t.Errorf("SetPinned with an order = version %d, want %d (one bump)", version, before+1)
+	}
+	tabs, _ := s.List()
+	if got := idsOf(tabs); !slices.Equal(got, want) {
+		t.Errorf("List() order = %v, want %v", got, want)
+	}
+	if !tabs[1].Pinned || tabs[0].Pinned || tabs[2].Pinned {
+		t.Errorf("pinned = %v %v %v, want only %q pinned", tabs[0].Pinned, tabs[1].Pinned, tabs[2].Pinned, cee.ID)
+	}
+	disk := onDisk(t, dir).Tabs
+	if got := idsOf(disk); !slices.Equal(got, want) || !disk[1].Pinned {
+		t.Errorf("tabs.json = %v (pinned %v), want %v with %q pinned", got, disk[1].Pinned, want, cee.ID)
+	}
+
+	// An unpin back to where it started is the mirror, again one bump.
+	back := []string{a.ID, b.ID, cee.ID}
+	unpinned, err := s.SetPinned(t.Context(), cee.ID, false, back)
+	if err != nil || unpinned != version+1 {
+		t.Fatalf("SetPinned(%q, false, %v) = (v%d, %v), want version %d", cee.ID, back, unpinned, err, version+1)
+	}
+	if tabs, _ := s.List(); !slices.Equal(idsOf(tabs), back) || tabs[2].Pinned {
+		t.Errorf("after the unpin: order %v pinned %v, want %v unpinned", idsOf(tabs), tabs[2].Pinned, back)
+	}
+
+	// The same pin and the same order again is no news.
+	same, err := s.SetPinned(t.Context(), cee.ID, false, back)
+	if err != nil || same != unpinned {
+		t.Errorf("a repeat = (v%d, %v), want version %d unchanged", same, err, unpinned)
+	}
+}
+
+// TestSetPinned_WithAnOrderThatIsNotTheOpenSetAppliesNothing: the order carries the exact-set
+// precondition Reorder has, and a refusal leaves the pin unapplied too.
+func TestSetPinned_WithAnOrderThatIsNotTheOpenSetAppliesNothing(t *testing.T) {
+	s, _ := newTestStore(t)
+	a := mustOpen(t, s, chatSpec("c-a"))
+	b := mustOpen(t, s, chatSpec("c-b"))
+	wantOrder, wantVersion := s.List()
+
+	for _, ids := range [][]string{{b.ID}, {b.ID, a.ID, "not-open"}, {b.ID, b.ID}, {}} {
+		version, err := s.SetPinned(t.Context(), b.ID, true, ids)
+		if !errors.Is(err, ErrOrderMismatch) {
+			t.Errorf("SetPinned(%v) error = %v, want ErrOrderMismatch", ids, err)
+		}
+		if version != 0 {
+			t.Errorf("SetPinned(%v) = version %d on a refusal, want 0", ids, version)
+		}
+		if tabs, v := s.List(); !reflect.DeepEqual(tabs, wantOrder) || v != wantVersion {
+			t.Errorf("SetPinned(%v) applied something: %v at version %d", ids, idsOf(tabs), v)
+		}
 	}
 }
 
@@ -471,7 +539,7 @@ func TestRetarget_MovesTheRefAndKeepsTheRow(t *testing.T) {
 	parent := mustOpen(t, s, chatSpec("c-parent"))
 	editor := mustOpen(t, s, marotte.OpenTab{Kind: marotte.TabKindEditor, Ref: "/w/a.md", Parent: parent.ID})
 	other := mustOpen(t, s, chatSpec("c-other"))
-	if _, err := s.SetPinned(t.Context(), editor.ID, true); err != nil {
+	if _, err := s.SetPinned(t.Context(), editor.ID, true, nil); err != nil {
 		t.Fatalf("Setup: SetPinned = %v", err)
 	}
 	_, before := s.List()

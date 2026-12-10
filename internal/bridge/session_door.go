@@ -128,9 +128,6 @@ func sessionSpawnOf(o *marotte.SessionOpts) kascap.SessionSpawn {
 	}
 }
 
-// errSessionResident refuses a door for an id whose session is open on this engine.
-var errSessionResident = errors.New("bridge: that session is already open on the engine")
-
 var (
 	errInvalidModelIdent = errors.New("invalid model identifier")
 	errInvalidSessionID  = errors.New("invalid acp session id")
@@ -165,7 +162,7 @@ func (e *Engine) newSessionHandle(ctx context.Context, id marotte.SessionID, o *
 		}
 		e.lanesMu.Unlock()
 		if !prev.closePending() {
-			return nil, errSessionResident
+			return nil, marotte.ErrSessionResident
 		}
 		if err := prev.awaitPredecessor(ctx); err != nil {
 			return nil, err

@@ -32,24 +32,31 @@ func TestBridgeManager_RemoveIfSame(t *testing.T) {
 	}
 }
 
-// removeIfBridge removes only when the stored session instance matches.
+// removeIfBridge removes only when the stored session instance and its lane at the attach match: a handle a later
+// door reused on a new lane is that door's session, which an earlier forward's exit must not remove.
 func TestBridgeManager_RemoveIfBridge(t *testing.T) {
 	t.Parallel()
 	bm := newTestBridgeManager()
 	sb, _ := bm.orInsertNow("c1")
 	stored := newFakeBridge()
+	earlier := stored.NotifCh()
+	stored.end()
+	stored.reopen()
 	sb.attach(stored)
 	sb.setReady()
 	other := newFakeBridge()
 
-	if removed := bm.removeIfBridge("c1", other); removed {
+	if removed := bm.removeIfBridge("c1", other, other.NotifCh()); removed {
 		t.Errorf("removeIfBridge(c1, other) = true, want false")
 	}
+	if removed := bm.removeIfBridge("c1", stored, earlier); removed {
+		t.Errorf("removeIfBridge(c1, stored on its earlier lane) = true, want false")
+	}
 	if bm.get("c1") == nil {
-		t.Errorf("removeIfBridge(c1, other) wrongly removed c1")
+		t.Errorf("removeIfBridge wrongly removed c1")
 	}
 
-	if removed := bm.removeIfBridge("c1", stored); !removed {
+	if removed := bm.removeIfBridge("c1", stored, stored.NotifCh()); !removed {
 		t.Errorf("removeIfBridge(c1, stored) = false, want true")
 	}
 	if bm.get("c1") != nil {

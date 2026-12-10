@@ -3,6 +3,7 @@ package marotte
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 )
 
@@ -111,6 +112,10 @@ var ErrNotWritten = errors.New("the request was not written to kiro-cli")
 // same turn would likely overflow again.
 var ErrFrameTooLarge = errors.New("a message from kiro-cli was too large to read and was dropped, so this turn was stopped")
 
+// ErrFrameUnattributed is ErrFrameTooLarge, with its words, for a dropped frame whose head named no request or
+// session: it failed every pending call, so it says nothing about the one it failed.
+var ErrFrameUnattributed = fmt.Errorf("%w", ErrFrameTooLarge)
+
 // ErrReplyUndecoded is the sentinel a Call returns, beside its -32700 *RPCError, when this call's answer arrived but
 // could not be decoded. Unlike a -32700 kiro-cli sends, it does not mean the request was refused: it may have taken effect.
 var ErrReplyUndecoded = errors.New("kiro-cli's answer arrived but could not be decoded")
@@ -121,8 +126,9 @@ func ReplyUnread(err error) bool {
 	return errors.Is(err, ErrReplyUndecoded) || errors.Is(err, ErrFrameTooLarge)
 }
 
-// SessionRecordGone reports KAS's refusal of a strict session/load (_meta.kiro.requireExisting): it holds no record
-// of sessionID, and created nothing. KAS's SessionNotFoundError carries no data, so the code and the id-bearing
+// SessionRecordGone reports KAS's refusal of a strict session/load (_meta.kiro.requireExisting): it could not read
+// sessionID's record, and created nothing. KAS 3.10.0's sessionExistsIn answers that for any error reading
+// session.json, not only its absence. KAS's SessionNotFoundError carries no data, so the code and the id-bearing
 // message are the whole discriminator; every other -32000 carries other text.
 func SessionRecordGone(err error, sessionID string) bool {
 	rpcErr, ok := errors.AsType[*RPCError](err)
@@ -156,6 +162,10 @@ var ErrSessionClosed = errors.New("this session is closed")
 // ErrSessionDetached fails a session door whose lane overflowed while it ran: frames were dropped, so the session is
 // never opened.
 var ErrSessionDetached = errors.New("marotte fell behind reading this chat's session while it opened and dropped it; send the message again")
+
+// ErrSessionResident refuses a session door for an id the engine still holds open, so it says nothing about the
+// session itself.
+var ErrSessionResident = errors.New("that session is already open on the agent engine")
 
 // ErrSessionOpening refuses a call on a session whose door has not answered yet: nothing of the chat is on the wire.
 var ErrSessionOpening = errors.New("this chat's session is still opening")

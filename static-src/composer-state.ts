@@ -11,6 +11,7 @@ import { setAttachments, setDraft, suggestDraft } from "./actions/chat.js";
 import { debouncedDispatch, registerCleanup, type DebouncedDispatch } from "./actions/index.js";
 import { onFlushWrites } from "./pending-writes.js";
 import { holdRefusedSaves, type RefusedSaves } from "./refused-saves.js";
+import { holdUnsaved } from "./unsaved.js";
 import {
   stashAttachments,
   restoreAttachments,
@@ -18,6 +19,7 @@ import {
   seedAttachments,
   addAttachmentTo,
   takeAttachments,
+  unownedAttachmentPaths,
   adoptRemoteAttachments,
   flushAttachments,
   _resetAttachmentsForTest,
@@ -50,6 +52,7 @@ let debouncedSave: DebouncedDispatch<{ chatID: string; text: string }> | null = 
 /** The draft and attachment saves the server refused, per chat. */
 let refused: { drafts: RefusedSaves; attachments: RefusedSaves } | null = null;
 let unflush: (() => void) | null = null;
+let unhold: (() => void) | null = null;
 
 /**
  * Wire the autosave, blur flush and unload flush. Called from app.ts, not prompt-input, to avoid an import cycle
@@ -82,6 +85,12 @@ export function initComposerState(): void {
     attachments: holdRefusedSaves(setAttachments, "list of attached files", ({ chatID }) => chatID),
   };
   unflush = onFlushWrites(onPageHide);
+  // With no chat open the box has no draft to save into, so only the page holds what it shows; adoption by a chat
+  // (`adoptUnownedComposer`) or emptying the box ends the hold.
+  unhold = holdUnsaved(
+    "a message you typed",
+    () => liveChatID === "" && (el.value !== "" || unownedAttachmentPaths().length > 0),
+  );
   registerCleanup(() => {
     unwire();
     el.removeEventListener("input", onInput);
@@ -96,6 +105,8 @@ export function initComposerState(): void {
 function unwire(): void {
   unflush?.();
   unflush = null;
+  unhold?.();
+  unhold = null;
   refused?.drafts.release();
   refused?.attachments.release();
   refused = null;

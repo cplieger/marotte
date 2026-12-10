@@ -1,9 +1,10 @@
 // Wires @cplieger/reactive/actions to marotte's toast, api-client and transport layers. Import once at
 // startup (app.ts) before any action dispatch.
 
-import { configure, configureTransport } from "@cplieger/reactive/actions";
+import { configure, configureApi, configureTransport } from "@cplieger/reactive/actions";
 import { actionNotice, subjectName } from "../notice-subject.js";
 import { configureSubjectNotice, takeSubject } from "./subject.js";
+import { epochFetch } from "../server-epoch.js";
 import { send as transportSend } from "../transport.js";
 import { forAction } from "./transport-result.js";
 
@@ -19,6 +20,7 @@ export function initActions(): void {
     },
   });
   configureSubjectNotice(actionNotice, subjectName);
+  configureApi({ fetchFn: epochFetch, credentials: "same-origin" });
 
   configureTransport(async (cmd, { signal }) =>
     forAction(

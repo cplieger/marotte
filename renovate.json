@@ -1,1 +1,10 @@
-{ "extends": ["github>cplieger/.github:two-branch"] }
+{
+  "extends": ["github>cplieger/.github:two-branch"],
+  "packageRules": [
+    {
+      "description": "Hold forgeapi/v3 below v3.0.0-dev.17. That tag rebuilds the API on the same module path and removes creds, gitcred, families and the per-forge packages marotte imports, along with the pull-request, check, run, merge and release operations. Lift this when forgeapi's credential track, B2 and B4 have brought them back.",
+      "matchPackageNames": ["github.com/cplieger/forgeapi/v3"],
+      "allowedVersions": "<3.0.0-dev.17"
+    }
+  ]
+}

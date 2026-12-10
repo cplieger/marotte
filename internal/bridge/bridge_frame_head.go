@@ -166,7 +166,7 @@ func (e *Engine) reportDroppedFrame(dropped int, head []byte) {
 		})
 	case droppedNotification:
 		if h.sessionID == "" {
-			failed = e.failPending(frameTooLargeResp, matchAll)
+			failed = e.failPending(frameUnattributedResp, matchAll)
 			break
 		}
 		e.lanesMu.Lock()
@@ -183,7 +183,7 @@ func (e *Engine) reportDroppedFrame(dropped int, head []byte) {
 			}
 		}
 	default:
-		failed = e.failPending(frameTooLargeResp, matchAll)
+		failed = e.failPending(frameUnattributedResp, matchAll)
 	}
 	slog.Error("ACP read: frame exceeds the size cap; dropped it and failed the pending requests",
 		append(attrs, "failed_requests", failed)...)

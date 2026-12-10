@@ -3402,7 +3402,7 @@ func TestGateHold_EachDoorOpensItsOwnHandleOverTheCellsRun(t *testing.T) {
 		t.Error("the reload's door handed out the closed generation's session handle")
 	}
 
-	if c.h.bridge.mgr.removeIfBridge(c.chat, first) {
+	if c.h.bridge.mgr.removeIfBridge(c.chat, first, first.NotifCh()) {
 		t.Error("the closed generation's late exit removed its replacement")
 	}
 	if got := c.h.bridge.mgr.get(c.chat); got != sb {

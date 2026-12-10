@@ -350,7 +350,13 @@ func TestMcpAppMount_RetiringTheSessionEndsTheChatsMounts(t *testing.T) {
 		t.Fatalf("answer = %d %s, want a mount", rec.Code, rec.Body.String())
 	}
 
-	h.coord.retireSession(t.Context(), "c1", marotte.ContextResetLoadFailed)
+	c, _, err := cs.Lookup(t.Context(), "c1")
+	if err != nil || c == nil || c.ACPSessionID == "" {
+		t.Fatalf("Setup: Lookup = %v, %v, want c1 on a session", c, err)
+	}
+	if err := h.coord.retireSession(t.Context(), "c1", c.ACPSessionID, marotte.ContextResetLoadFailed, nil); err != nil {
+		t.Fatalf("retireSession: %v", err)
+	}
 
 	if mountOf(h, got.Mount) != nil || !mountEnded(m) {
 		t.Error("the mount outlived its session's retirement, want it ended")

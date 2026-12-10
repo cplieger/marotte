@@ -10,6 +10,7 @@ export type ContextSubcommand = "add" | "remove" | "clear" | "show";
 import { BUS_COMMAND_FAILED, emitBus } from "./bus.js";
 import { flushFrames } from "./frame-dispatch.js";
 import { sentWrite } from "./pending-writes.js";
+import { epochFetch } from "./server-epoch.js";
 import { get } from "./store.js";
 import {
   registerCleanup,
@@ -128,7 +129,10 @@ type TypedCommand =
     }
   | { type: "close_tab"; payload: { id: string; op_id: string } }
   | { type: "reorder_tabs"; payload: { order: string[]; op_id: string } }
-  | { type: "pin_tab"; payload: { id: string; pinned: boolean; op_id: string } }
+  | {
+      type: "pin_tab";
+      payload: { id: string; pinned: boolean; order?: string[]; op_id: string };
+    }
   | { type: "reparent_tab"; payload: { id: string; parent: string; op_id: string } }
   | { type: "ack_tab"; payload: { id: string; seen: number; op_id: string } }
   // A human sign-off on one phase of one spec, with no `chat_id` for the tab
@@ -243,7 +247,7 @@ export async function send(cmd: TypedCommand | Command, opts?: SendOptions): Pro
 
   try {
     const r = await sentWrite(
-      fetch("/api/command", {
+      epochFetch("/api/command", {
         method: "POST",
         // A 3xx is never the command's answer: it is a proxy's sign-in page or a moved route, whose
         // followed 200 would read as success.

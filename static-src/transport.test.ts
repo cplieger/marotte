@@ -61,11 +61,13 @@ describe("the command request", () => {
   });
 
   it("fails a redirected command with its error", async () => {
-    // fetch with redirect "manual" answers a 3xx as this opaque, status-0 response.
+    // fetch with redirect "manual" answers a 3xx as this opaque, status-0 response, whose headers
+    // the browser filters to none.
     const opaque = {
       type: "opaqueredirect",
       ok: false,
       status: 0,
+      headers: new Headers(),
       json: () => Promise.reject(new SyntaxError("opaque")),
     };
     vi.stubGlobal("fetch", () => Promise.resolve(opaque));

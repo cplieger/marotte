@@ -1085,6 +1085,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The section a dragged tab would land in (tabs-drag.ts `markTarget`): its header takes the slot
+   row's dashes and wash (10-shell-app.css), and says what the drop does in the count's place. */
+.side-section-h[data-drop-target] {
+  position: relative;
+
+  & > .side-section-toggle {
+    color: var(--c-text-primary);
+  }
+
+  & :is(.side-section-count, .side-section-dot) {
+    visibility: hidden;
+  }
+
+  &::after {
+    content: attr(data-drop-target);
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: calc(var(--sp-2) * 2);
+    display: flex;
+    align-items: center;
+    color: var(--c-text-primary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    pointer-events: none;
+  }
+}
+
 .history-list,
 .runs-list {
   margin: 0;

@@ -36,3 +36,28 @@ func sessionHoldsLiveRun(leases []runlease.Lease, chatID marotte.ChatID, acpSess
 		return marotte.ChatID(l.ChatID) == chatID && (l.ParentSessionID == "" || l.ParentSessionID == acpSessionID)
 	})
 }
+
+// returnSession is the earlier session chatID goes back to: the one id in prior that a lease of chatID names as its
+// launching session. It answers "" while current launched a live run (sessionHoldsLiveRun), or when no prior id or
+// several qualify, since a chat can hold only one session and KAS lets only the launching session drive a run.
+func returnSession(leases []runlease.Lease, chatID marotte.ChatID, current string, prior []string) string {
+	if chatID == "" || (current != "" && sessionHoldsLiveRun(leases, chatID, current)) {
+		return ""
+	}
+	back := ""
+	for _, id := range prior {
+		if id == "" || id == current || id == back {
+			continue
+		}
+		if !slices.ContainsFunc(leases, func(l runlease.Lease) bool {
+			return marotte.ChatID(l.ChatID) == chatID && l.ParentSessionID == id
+		}) {
+			continue
+		}
+		if back != "" {
+			return ""
+		}
+		back = id
+	}
+	return back
+}

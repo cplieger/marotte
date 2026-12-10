@@ -21,7 +21,7 @@ func TestSetPinned_ABotsTabIsRefusedEitherWay(t *testing.T) {
 			_, before := st.List()
 			mark := len(bus.frames(t))
 
-			_, err := mem.setPinned(t.Context(), tab.ID, pinned, "op-pin")
+			_, err := mem.setPinned(t.Context(), tab.ID, pinned, nil, "op-pin")
 
 			if statusOf(err) != http.StatusConflict || reasonOf(err) != "bot_tab" {
 				t.Errorf("status %d reason %q, want 409 bot_tab", statusOf(err), reasonOf(err))
@@ -44,7 +44,7 @@ func TestSetPinned_ATabUnderABotPinsAsToday(t *testing.T) {
 	bot := openChatTab(t, mem, "c-bot", "")
 	tangent := openChatTab(t, mem, "c-tangent", bot.ID)
 
-	if _, err := mem.setPinned(t.Context(), tangent.ID, true, "op-pin"); err != nil {
+	if _, err := mem.setPinned(t.Context(), tangent.ID, true, nil, "op-pin"); err != nil {
 		t.Fatalf("setPinned(tangent) = %v, want the tab under the Bot pinned", err)
 	}
 

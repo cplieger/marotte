@@ -529,15 +529,37 @@ function handle(type: string, payload: Record<string, unknown>, chatID: string):
         // A pin is a statement ABOUT a tab, so an unknown id is a mistake, not a race.
         return { ok: false, status: 404, error: "no such tab" };
       }
+      const order = payload["order"] as string[] | undefined;
+      const held = state.subjects.map((s) => s.id);
+      if (
+        order !== undefined &&
+        (order.length !== held.length ||
+          new Set(order).size !== order.length ||
+          !order.every((o) => held.includes(o)))
+      ) {
+        // The order carries reorder_tabs' exact-set precondition, and a refusal pins nothing.
+        return { ok: false, status: 409, error: "set moved" };
+      }
       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- guarded by the index check
       const before = state.subjects[at]!;
-      if (before.pinned === pinned) {
+      const moved = order !== undefined && order.some((o, i) => o !== held[i]);
+      if (before.pinned === pinned && !moved) {
         return { ok: true, status: 200, body: { version: state.version } };
       }
       const after: TabSubject = { ...before, pinned };
       state.subjects[at] = after;
+      if (order !== undefined) {
+        state.subjects = order.map(
+          // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- exactness checked above
+          (o) => state.subjects.find((s) => s.id === o)!,
+        );
+      }
       state.version++;
-      state.pending.push({ changed: after, version: state.version });
+      state.pending.push({
+        changed: after,
+        ...(moved && order !== undefined ? { order: [...order] } : {}),
+        version: state.version,
+      });
       stamp(payload);
       return { ok: true, status: 200, body: { version: state.version } };
     }
