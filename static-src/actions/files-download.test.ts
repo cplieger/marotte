@@ -138,8 +138,8 @@ describe("downloadFiles action", () => {
     downloadFiles.cancel();
     const result = await promise;
 
-    // reactive settles a run() that resolves after its cancel as that run's result.
-    expect(result).toBeUndefined();
+    // epochFetch throws on the aborted signal after the response arrives, so the run settles cancelled.
+    expect(result).toBeNull();
     expect(clickSpy).not.toHaveBeenCalled();
     if (createURL.mock.calls.length > 0) {
       expect(revokeURL).toHaveBeenCalledWith("blob:fake-url");
