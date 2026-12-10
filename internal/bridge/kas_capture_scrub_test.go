@@ -321,33 +321,62 @@ func TestOpenCaptureSignIn_RefusesAnotherFile(t *testing.T) {
 }
 
 // Every value of the vault's record that names the account or grants access is refused wherever a capture holds
-// it, and the refusal never quotes it; the region and the provider class pass.
+// it, whatever its length, and the refusal never quotes it; the region and the provider class pass, whatever theirs.
 func TestPublishable_RefusesEverySignInValue(t *testing.T) {
-	record := vaultRecord("gggg-held-access-gggg", time.Hour)
-	s, err := openCaptureSignIn(writeVault(t, t.TempDir(), record))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.read()
-	values := s.heldValues()
-	for _, field := range []string{"accessToken", "refreshToken", "clientId", "clientSecret", "profileArn", "profileName", "startUrl", "email"} {
-		t.Run(field, func(t *testing.T) {
-			v := record[field]
-			line := `{"dir":"in","frame":{"text":"seen ` + v + ` here"}}` + "\n"
-			_, err := publishable([]byte(line), "/tmp", values)
-			if err == nil {
-				t.Fatalf("publishable passed a capture holding the record's %s", field)
+	long := vaultRecord("gggg-held-access-gggg", time.Hour)
+	long["region"], long["profileName"] = "ap-southeast-1", "sbx"
+	for name, record := range map[string]map[string]string{
+		"filler":                     vaultRecord("gggg-held-access-gggg", time.Hour),
+		"long region, short profile": long,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := openCaptureSignIn(writeVault(t, t.TempDir(), record))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if strings.Contains(err.Error(), v) {
-				t.Errorf("the refusal quotes the record's %s", field)
+			s.read()
+			values := s.heldValues()
+			for _, field := range []string{"accessToken", "refreshToken", "clientId", "clientSecret", "profileArn", "profileName", "startUrl", "email"} {
+				v := record[field]
+				line := `{"dir":"in","frame":{"text":"seen ` + v + ` here"}}` + "\n"
+				_, err := publishable([]byte(line), "/tmp", values)
+				if err == nil {
+					t.Errorf("publishable passed a capture holding the record's %s", field)
+				} else if strings.Contains(err.Error(), v) {
+					t.Errorf("the refusal quotes the record's %s", field)
+				}
+			}
+			for _, field := range []string{"region", "provider"} {
+				line := `{"dir":"in","frame":{"text":"seen ` + record[field] + ` here"}}` + "\n"
+				if _, err := publishable([]byte(line), "/tmp", values); err != nil {
+					t.Errorf("publishable refused the record's %s, a word a capture carries: %v", field, err)
+				}
 			}
 		})
 	}
-	for _, field := range []string{"region", "provider"} {
-		line := `{"dir":"in","frame":{"text":"seen ` + record[field] + ` here"}}` + "\n"
-		if _, err := publishable([]byte(line), "/tmp", values); err != nil {
-			t.Errorf("publishable refused the record's %s, a word a capture carries: %v", field, err)
-		}
+}
+
+// A vault wider than owner-only is refused, and the capture leaves its mode as it found it: the file is marotte's.
+func TestCaptureSignIn_LeavesAWiderModeAlone(t *testing.T) {
+	path := writeVault(t, t.TempDir(), vaultRecord("jjjj-wide-access-jjjj", time.Hour))
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openCaptureSignIn(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	if result, rpcErr := s.answer(ctx); rpcErr == nil || result != nil {
+		t.Errorf("answer = %d result bytes, error %v; want a refusal", len(result), rpcErr)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o640 {
+		t.Errorf("the vault's mode after the capture read it = %v, want 0640 unchanged", fi.Mode().Perm())
 	}
 }
 

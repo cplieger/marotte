@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,11 +25,11 @@ const (
 	// captureSignInEnv names the marotte sign-in vault file a capture answers kiro-cli's credential ask from.
 	captureSignInEnv = "MAROTTE_CAPTURE_SIGNIN"
 	signInFile       = "signin.json"
-	// signInValueMin is the shortest record value a capture must not hold: the region and the provider class are
-	// shorter, and a capture carries them as ordinary words.
-	signInValueMin = 12
-	signInPrecheck = 5 * time.Second
+	signInPrecheck   = 5 * time.Second
 )
+
+// signInWords are the record's keys whose values a capture carries as ordinary words, so it may hold them.
+var signInWords = []string{"region", "provider"}
 
 var errVaultReadOnly = errors.New("the capture opens the sign-in vault read-only")
 
@@ -41,6 +42,19 @@ func (readOnlyDisk) SyncDir(string) error { return errVaultReadOnly }
 func (readOnlyDisk) Stage(context.Context, string) (filemode.Staged, error) {
 	return nil, errVaultReadOnly
 }
+
+// OpenNoFollow refuses a chmod on the handle too: the vault's read narrows a wider-than-private file to 0600 on it.
+func (d readOnlyDisk) OpenNoFollow(path string) (filemode.Handle, error) {
+	h, err := d.Disk.OpenNoFollow(path)
+	if err != nil {
+		return nil, err
+	}
+	return readOnlyHandle{h}, nil
+}
+
+type readOnlyHandle struct{ filemode.Handle }
+
+func (readOnlyHandle) Chmod(fs.FileMode) error { return errVaultReadOnly }
 
 // captureBackend is marotte's kiro backend with renewal refused: marotte is the account's one refresher, and a
 // second refresher of its rotating refresh token would invalidate marotte's. Validate hands every record the
@@ -136,12 +150,14 @@ func (s *captureSignIn) note(c signin.Credential) {
 func addSignInValues(v any, into map[string]struct{}) {
 	switch t := v.(type) {
 	case string:
-		if len(t) >= signInValueMin {
+		if t != "" {
 			into[t] = struct{}{}
 		}
 	case map[string]any:
-		for _, child := range t {
-			addSignInValues(child, into)
+		for key, child := range t {
+			if !slices.Contains(signInWords, key) {
+				addSignInValues(child, into)
+			}
 		}
 	case []any:
 		for _, child := range t {

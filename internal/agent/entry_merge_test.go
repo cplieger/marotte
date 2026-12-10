@@ -1694,6 +1694,16 @@ func TestUnionToolResult_FillsACodeIndexOnlyTheReplayHolds(t *testing.T) {
 	}
 }
 
+// endedResultRow is a result filed by its job's end, which came before the turn's close.
+func endedResultRow(callID string) entryRow {
+	end := &marotte.BackgroundJobEnd{Status: marotte.BackgroundJobCompleted, EndedAt: "2026-09-15T12:00:02.000Z"}
+	return entryRow{
+		kind:    marotte.EntryKindToolResult,
+		id:      marotte.ToolResultID(callID),
+		payload: marotte.EntryToolResult{Status: marotte.ToolCompleted, Job: &marotte.BackgroundJob{ID: "job-" + callID, End: end}},
+	}
+}
+
 // movedResultRow is a result that sealed its call while the call's job ran on.
 func movedResultRow(callID string) entryRow {
 	return entryRow{
@@ -1703,37 +1713,50 @@ func movedResultRow(callID string) entryRow {
 	}
 }
 
-// Two calls moved to jobs one after the other: the record files each call before the turn's text and seals each
-// result after it, while KAS replays call, result, call, result, text. A lost call returns ahead of the text, and a
-// lost result where the live path sealed it, after the text.
+// Calls moved to jobs one after the other: the record files each call before the turn's text and seals each result
+// after it, while KAS replays call, result, call, result, text. A lost call returns ahead of the text, and a lost
+// result where the live path sealed it, after the text. A job that ended mid-turn filed its result where the end
+// arrived, so that result keeps its replay slot.
 func TestMergeEntries_ALostMovedJobsEntryReturnsWhereTheLivePathFiledIt(t *testing.T) {
 	t.Parallel()
-	live := []entryRow{
-		openRow("T1", 1, &marotte.EntryPrompt{ID: "m-1", Text: "start two"}),
-		bindRow("T1:e1", "kas-1", "sid-1"),
-		callRow("A", "", ""),
-		callRow("B", "", ""),
-		textRow("S", "", "started"),
-		movedResultRow("A"),
-		movedResultRow("B"),
-		liveClose("T1:e2", marotte.TurnOutcomeCompleted, marotte.StopReasonEndTurn),
+	open := openRow("T1", 1, &marotte.EntryPrompt{ID: "m-1", Text: "start"})
+	bind := bindRow("T1:e1", "kas-1", "sid-1")
+	popen := openRow("P1", 0, &marotte.EntryPrompt{ID: "kas-1", Text: "start"})
+	pclose := closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"})
+	lclose := liveClose("T1:e2", marotte.TurnOutcomeCompleted, marotte.StopReasonEndTurn)
+	a, b, s := callRow("A", "", ""), callRow("B", "", ""), textRow("S", "", "started")
+	ar, br, er := marotte.ToolResultID("A"), marotte.ToolResultID("B"), endedResultRow("A")
+	two := struct{ live, replay []entryRow }{
+		live:   []entryRow{open, bind, a, b, s, movedResultRow("A"), movedResultRow("B"), lclose},
+		replay: []entryRow{popen, a, movedResultRow("A"), b, movedResultRow("B"), s, pclose},
 	}
-	projected := []translate.ProjectedTurn{projTurn(t, "P1",
-		openRow("P1", 0, &marotte.EntryPrompt{ID: "kas-1", Text: "start two"}),
-		callRow("A", "", ""),
-		movedResultRow("A"),
-		callRow("B", "", ""),
-		movedResultRow("B"),
-		textRow("S", "", "started"),
-		closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
-	)}
-	want := []string{"T1", "T1:e1", "A", "B", "S", marotte.ToolResultID("A"), marotte.ToolResultID("B"), "T1:e2"}
-	for _, lost := range []string{"B", marotte.ToolResultID("B")} {
-		t.Run(lost, func(t *testing.T) {
-			rows := slices.DeleteFunc(slices.Clone(live), func(r entryRow) bool { return r.id == lost })
-			merged, _ := mergeEntries([]recordTurn{recTurn(t, "T1", rows...)}, projected, "sid-1")
-			if len(merged) != 1 || !slices.Equal(idsOf(merged[0]), want) {
-				t.Errorf("merged %s, want one turn ordered %q", dumpMerged(merged), want)
+	one := struct{ live, replay []entryRow }{
+		live:   []entryRow{open, bind, a, s, movedResultRow("A"), lclose},
+		replay: []entryRow{popen, a, movedResultRow("A"), s, pclose},
+	}
+	ended := struct{ live, replay []entryRow }{
+		live:   []entryRow{open, bind, a, er, s, lclose},
+		replay: []entryRow{popen, a, er, s, pclose},
+	}
+	for _, tc := range []struct {
+		name         string
+		live, replay []entryRow
+		lost         []string
+		want         []string
+	}{
+		{"A", two.live, two.replay, []string{"A"}, []string{"T1", "T1:e1", "A", "B", "S", ar, br, "T1:e2"}},
+		{"A result", two.live, two.replay, []string{ar}, []string{"T1", "T1:e1", "A", "B", "S", ar, br, "T1:e2"}},
+		{"B", two.live, two.replay, []string{"B"}, []string{"T1", "T1:e1", "A", "B", "S", ar, br, "T1:e2"}},
+		{"B result", two.live, two.replay, []string{br}, []string{"T1", "T1:e1", "A", "B", "S", ar, br, "T1:e2"}},
+		{"both results", two.live, two.replay, []string{ar, br}, []string{"T1", "T1:e1", "A", "B", "S", ar, br, "T1:e2"}},
+		{"one job's result", one.live, one.replay, []string{ar}, []string{"T1", "T1:e1", "A", "S", ar, "T1:e2"}},
+		{"ended job's result", ended.live, ended.replay, []string{ar}, []string{"T1", "T1:e1", "A", ar, "S", "T1:e2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := slices.DeleteFunc(slices.Clone(tc.live), func(r entryRow) bool { return slices.Contains(tc.lost, r.id) })
+			merged, _ := mergeEntries([]recordTurn{recTurn(t, "T1", rows...)}, []translate.ProjectedTurn{projTurn(t, "P1", tc.replay...)}, "sid-1")
+			if len(merged) != 1 || !slices.Equal(idsOf(merged[0]), tc.want) {
+				t.Errorf("merged %s, want one turn ordered %q", dumpMerged(merged), tc.want)
 			}
 		})
 	}

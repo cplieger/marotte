@@ -1439,6 +1439,7 @@ func runSteerBlocked(ctx context.Context, c *capture) error {
 	var once sync.Once
 	steerErrs := make(chan [2]error, 1)
 	var blockedFrom atomic.Int64
+	var steered atomic.Bool
 	c.mu.Lock()
 	c.onFrame = func(s *bridge.Session, msg *marotte.RPCResponse) {
 		var f frameView
@@ -1446,6 +1447,7 @@ func runSteerBlocked(ctx context.Context, c *capture) error {
 			return
 		}
 		once.Do(func() {
+			steered.Store(true)
 			go func() {
 				blockedFrom.Store(int64(len(c.inFrames(lane))))
 				var errs [2]error
@@ -1465,11 +1467,14 @@ func runSteerBlocked(ctx context.Context, c *capture) error {
 	c.mu.Lock()
 	c.onFrame = nil
 	c.mu.Unlock()
+	if !steered.Load() {
+		return errors.New("the turn made no tool call to steer on")
+	}
 	var errs [2]error
 	select {
 	case errs = <-steerErrs:
-	default:
-		return errors.New("the turn made no tool call to steer on")
+	case <-ctx.Done():
+		return fmt.Errorf("the steers sent on the turn's tool call never returned: %w", ctx.Err())
 	}
 	var rpcErr *marotte.RPCError
 	if !errors.As(errs[0], &rpcErr) || rpcErr.Code != -32000 || !bytes.Contains(rpcErr.Data, []byte(`"UserPromptBlockedError"`)) {

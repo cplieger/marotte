@@ -1191,6 +1191,7 @@ func queueUnpaired(rec, proj []marotte.Entry, idx *recordEntryIndex, pairing []e
 	following := followingTwins(pairing)
 	head := turnHead(rec, idx.turnOpen, unioned)
 	after := head
+	workEnd := inTurnWorkEnd(rec, idx.turnClose, unioned)
 	var preceding []int // the record indexes of the twins KAS replayed so far, ascending
 	closed := false
 	for j := range proj {
@@ -1211,10 +1212,10 @@ func queueUnpaired(rec, proj []marotte.Entry, idx *recordEntryIndex, pairing []e
 		if carriedSteer(&proj[j], carried) {
 			continue
 		}
-		slot := after
-		// The live path seals a moved job's result where the turn's work ends, after its text, whatever KAS's order.
-		if !movedJobResult(&proj[j]) {
-			slot = boundedSlot(preceding, following[j], after, head)
+		slot := boundedSlot(preceding, following[j], after, head)
+		// The live close seals a moved job's result after the turn's work, its text included, whatever KAS's order.
+		if movedJobResult(&proj[j]) {
+			slot = max(after, workEnd)
 		}
 		queued[slot] = append(queued[slot], j)
 	}
@@ -1250,13 +1251,26 @@ func followingTwins(pairing []entryPairing) []int {
 	return following
 }
 
-// movedJobResult reports whether e is a tool_result that sealed its call while the call's job ran on.
+// movedJobResult reports whether e is a tool_result the close sealed while the call's job ran on. A result whose job
+// had ended (Job.End set) was filed where its terminal update arrived, which can be before the turn's text.
 func movedJobResult(e *marotte.Entry) bool {
 	if e.Kind != marotte.EntryKindToolResult {
 		return false
 	}
 	var r marotte.EntryToolResult
-	return json.Unmarshal(e.Payload, &r) == nil && r.Job != nil
+	return json.Unmarshal(e.Payload, &r) == nil && r.Job != nil && r.Job.End == nil
+}
+
+// inTurnWorkEnd answers the largest record index of a shared entry, moved-job results aside, ahead of the closer at
+// closeAt (anywhere when closeAt < 0), or -1 when there is none.
+func inTurnWorkEnd(rec []marotte.Entry, closeAt int, unioned map[int]int) int {
+	end := -1
+	for i := range unioned {
+		if i > end && (closeAt < 0 || i < closeAt) && !movedJobResult(&rec[i]) {
+			end = i
+		}
+	}
+	return end
 }
 
 // turnHead is the slot for what KAS replayed ahead of every entry the record shares with it: after turn_open and
