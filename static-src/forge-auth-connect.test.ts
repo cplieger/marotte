@@ -348,7 +348,7 @@ describe("forge-auth: the connect dialog", () => {
     expect(spy).toHaveBeenCalledOnce();
   });
 
-  it("sends a sign-in that met an outage three times before saying so", async () => {
+  it("sends a sign-in that met an outage once, since a token is never resent, and says so", async () => {
     useSteppableClock();
     const slot = await openPane("gitlab");
     const spy = vi.fn<typeof fetch>(() =>
@@ -361,7 +361,7 @@ describe("forge-auth: the connect dialog", () => {
 
     await waitForOnClock(() => expect(statusLine(slot)).toBe("the forge did not answer"), 3000);
     await vi.runAllTimersAsync();
-    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("shows Connect busy from the press and re-enables it with the refusal's sentence", async () => {

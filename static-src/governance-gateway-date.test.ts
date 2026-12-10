@@ -11,7 +11,8 @@ document.body.appendChild(stack);
 const { handlers } = vi.hoisted(() => ({
   handlers: new Map<string, (chatID: string, payload: unknown) => void>(),
 }));
-vi.mock("./bus.js", () => ({
+vi.mock("./bus.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   BUS_RECONCILE: "transport:reconcile",
   onBus: () => () => undefined,
   onSSE: (type: string, fn: (chatID: string, payload: unknown) => void) => {
@@ -19,10 +20,14 @@ vi.mock("./bus.js", () => ({
     return () => undefined;
   },
 }));
-vi.mock("./api-client.js", () => ({
+vi.mock("./api-client.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   apiGetTyped: vi.fn(() => Promise.resolve(null)),
 }));
-vi.mock("./settings-highlight.js", () => ({ openSetting: vi.fn() }));
+vi.mock("./settings-highlight.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  openSetting: vi.fn(),
+}));
 
 await cdp().send("Emulation.setTimezoneOverride", { timezoneId: "America/Los_Angeles" });
 afterAll(async () => {

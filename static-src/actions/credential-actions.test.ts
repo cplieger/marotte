@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-vi.mock("../toast.js", () =>
-  import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
-);
+vi.mock("../toast.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...(await import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock())),
+}));
 
 import { getActionLog, type Action } from "@cplieger/reactive/actions";
 import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
