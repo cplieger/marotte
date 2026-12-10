@@ -401,6 +401,45 @@ func TestRehydrate_TheBootPassTriesARefusedReturnOnceMoreForAllTheChatsRuns(t *t
 	}
 }
 
+// marotte's own verb retries a refused return once even when a hold defers the reload its retry marked: the door
+// that mark opens later, whoever opens it, is the retry's own, so its failure grants no second retry.
+func TestEnsureResident_ARetryWhoseReloadAHoldDefersStillSpendsIt(t *testing.T) {
+	t.Parallel()
+	h, _, br := returnHub(t)
+	sweptPausedRun(t, br)
+	sweeps := sweepsDone(h)
+	doors := refuseReturns(br, func(door int32) bool { return door%2 == 1 })
+	sb, hold, err := h.coord.openBridge(t.Context(), "c1", "")
+	if err != nil || sb.SessionID() != currentSession {
+		hold()
+		t.Fatalf("Setup: opening the chat = (%v, %v), want it on its own session %s", sb, err, currentSession)
+	}
+	awaitSweeps(t, sweeps, 1)
+	verb := asAutomaticVerb(t.Context())
+
+	_, err = h.runs.residentReleased(verb, "wf_1")
+	if !errors.Is(err, errLaunchedFromEarlierSession) || doors.Load() != 2 {
+		hold()
+		t.Fatalf("Setup: the retry under a hold = %v after %d doors, want errLaunchedFromEarlierSession after 2: "+
+			"the hold defers the reload it marked", err, doors.Load())
+	}
+	hold()
+	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
+		t.Fatalf("Setup: the open that runs the retry's marked door = %v", err)
+	}
+	awaitSweeps(t, sweeps, 2)
+	_, err = h.runs.residentReleased(verb, "wf_1")
+	time.Sleep(quietWindow)
+
+	if !errors.Is(err, errLaunchedFromEarlierSession) {
+		t.Errorf("a verb after the retry's door failed = %v, want errLaunchedFromEarlierSession", err)
+	}
+	if n := doors.Load(); n != 4 {
+		t.Errorf("%d doors ran, want 4: a refused return and the chat's own session at the open and at the door "+
+			"the retry's mark opens", n)
+	}
+}
+
 // The sign-in gate's release of two held runs launched from the session kiro-cli refuses to return to tries that
 // return once more after the sign-in's own door, for both runs and every one of their tries together.
 func TestSignInGate_TheReleaseOfHeldRunsTriesARefusedReturnOnceMore(t *testing.T) {

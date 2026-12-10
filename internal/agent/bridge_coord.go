@@ -1295,8 +1295,8 @@ func (bc *bridgeCoordinator) retireSession(
 // autoReturns is, per chat, the one retry marotte's own verbs (asAutomaticVerb) make of a return to a run's
 // launching session that a door failed (hostOnChat), so a return kiro-cli keeps refusing costs one more load for all
 // of them together rather than one per run or per try. Only a door changes a chat's state: a failed return starts a
-// new one (doorFailed), unless it is the door of that state's retry; a door that returned ends it (returned); a door
-// that tried no return leaves it. A person's verb and a lease release's mark are not rationed, and their doors change
+// new one (doorFailed), unless it is the first failed door after that state's retry marked its reload, whoever opens
+// it; a door that returned ends it (returned); a door that tried no return leaves it. A person's verb and a lease release's mark are not rationed, and their doors change
 // the state as any door does.
 type autoReturns struct {
 	chats map[marotte.ChatID]*autoReturn
@@ -1306,19 +1306,21 @@ type autoReturns struct {
 }
 
 // autoReturn is a chat's failed return to target at door (0 for no failed door yet: the verbs' first return), whether
-// a verb claimed its one retry, and flight, open while that retry's reload runs.
+// a verb claimed its one retry, flight, open while that retry's open runs, and marked, set while the reload the retry
+// marked has not yet failed its return.
 type autoReturn struct {
 	flight  chan struct{}
 	target  string
 	door    uint64
 	claimed bool
+	marked  bool
 }
 
 // autoClaim is what claim answers a verb about to reload a chat back to a run's launching session.
 type autoClaim int
 
 const (
-	// autoRetry: the verb reloads the chat, then calls the finish claim answered once its open returned.
+	// autoRetry: claim marked the chat's reload; the verb opens the chat, then calls finish once its open returned.
 	autoRetry autoClaim = iota
 	// autoJoined: another verb's retry ran while this one waited; the verb opens the chat again without a mark.
 	autoJoined
@@ -1326,12 +1328,15 @@ const (
 	autoSpent
 )
 
-// claim asks for chatID's retry of the return to target. A verb that finds the retry in flight waits for it (or for
-// ctx, answering autoSpent), so concurrent verbs make one retry door. finish is never nil.
-func (r *autoReturns) claim(ctx context.Context, chatID marotte.ChatID, target string) (claim autoClaim, finish func()) {
+// claim asks for chatID's retry of the return to target, marking the reload with mark on autoRetry. A verb that finds
+// the retry in flight waits for it (or for ctx, answering autoSpent), so concurrent verbs make one retry door. finish
+// is never nil.
+func (r *autoReturns) claim(
+	ctx context.Context, chatID marotte.ChatID, target string, mark func(marotte.ChatID) bool,
+) (claim autoClaim, finish func()) {
 	waited := false
 	for {
-		claim, flight, finish := r.claimOnce(chatID, target, waited)
+		claim, flight, finish := r.claimOnce(chatID, target, waited, mark)
 		if flight == nil {
 			return claim, finish
 		}
@@ -1346,11 +1351,15 @@ func (r *autoReturns) claim(ctx context.Context, chatID marotte.ChatID, target s
 
 // claimOnce is one claim step: flight is the in-flight retry to wait for, nil once the answer is final.
 func (r *autoReturns) claimOnce(
-	chatID marotte.ChatID, target string, waited bool,
+	chatID marotte.ChatID, target string, waited bool, mark func(marotte.ChatID) bool,
 ) (claim autoClaim, flight <-chan struct{}, finish func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.chats[chatID]
+	// Only returned removes a state, so the retry waited on took the chat back: a fresh state would reload it again.
+	if e == nil && waited {
+		return autoJoined, nil, func() {}
+	}
 	if e == nil || e.target != target {
 		e = &autoReturn{target: target}
 		if r.chats == nil {
@@ -1367,6 +1376,9 @@ func (r *autoReturns) claimOnce(
 		return autoSpent, nil, func() {}
 	}
 	e.claimed = true
+	// Marked under mu, so no door can fail between the mark and the state learning of it. A mark that did not take
+	// was already set by another reload, whose door is not this retry's.
+	e.marked = mark(chatID)
 	open := make(chan struct{})
 	e.flight = open
 	slog.Info("marotte tries once more to take a chat back to the session its workflows were launched from",
@@ -1379,12 +1391,14 @@ func (r *autoReturns) claimOnce(
 	})
 }
 
-// doorFailed records a door of chatID that failed to return to target. A failure while a retry of target is in flight
-// is that retry's own door, which grants none; any other starts a new state with its retry unclaimed.
+// doorFailed records a door of chatID that failed to return to target. The first failure after a retry of target
+// marked its reload is that retry's own door, which grants none, even when a hold deferred the reload past the retry's
+// open; any other starts a new state with its retry unclaimed.
 func (r *autoReturns) doorFailed(chatID marotte.ChatID, target string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if e := r.chats[chatID]; e != nil && e.flight != nil && e.target == target {
+	if e := r.chats[chatID]; e != nil && e.marked && e.target == target {
+		e.marked = false
 		return
 	}
 	if r.chats == nil {

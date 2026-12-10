@@ -142,13 +142,13 @@ func (rs *Runs) hostOnChat(ctx context.Context, workflowID string, parent runPar
 	release()
 	earlier, back := rs.launchedEarlier(ctx, workflowID, parent)
 	claim, finish := autoRetry, func() {}
-	if back && automaticVerb(ctx) {
-		claim, finish = rs.coord.autoReturns.claim(ctx, parent.chat, parent.session)
+	switch {
+	case back && automaticVerb(ctx):
+		claim, finish = rs.coord.autoReturns.claim(ctx, parent.chat, parent.session, rs.coord.markChatReload)
+	case back:
+		rs.coord.markChatReload(parent.chat)
 	}
 	if back && claim != autoSpent {
-		if claim == autoRetry {
-			rs.coord.markChatReload(parent.chat)
-		}
 		held, release, err = rs.coord.openBridge(ctx, parent.chat, "")
 		finish()
 		if err != nil {
