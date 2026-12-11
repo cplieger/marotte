@@ -43,7 +43,7 @@ var engineReasonLabels = map[marotte.EngineReason]string{
 	reasonKnowledge:                    "Knowledge",
 	reasonSteeringReminders:            "Steering reminders",
 	reasonCodeAnalysis:                 "Kiro Code Analysis",
-	reasonCodeReview:                   "Kiro code review",
+	reasonCodeReview:                   "Kiro reviewer",
 	reasonCloudFormation:               "CloudFormation safety check",
 	reasonModelFallback:                "Model fallback",
 	reasonAutoRouting:                  "Auto routing",

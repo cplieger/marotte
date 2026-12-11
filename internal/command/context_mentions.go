@@ -481,7 +481,13 @@ func mentionGitDiff(ctx context.Context, query string, ws Workspace) ([]mentionP
 		return nil, err
 	}
 	defer r.Close()
-	staged, unstaged, err := git.WorkingDiff(ctx, r, name, maxMentionReadBytes)
+	deny := ws.deny()
+	hides := func(p string) bool { return deny.RefusesInRoot(r, r.Name(), filepath.Join(name, p)) }
+	refusesDir := func(fd int) bool {
+		protected, walkErr := deny.UnderProtectedObject(fd)
+		return walkErr != nil || protected
+	}
+	staged, unstaged, err := git.WorkingDiff(ctx, r, name, maxMentionReadBytes, hides, refusesDir)
 	if err != nil {
 		if errors.Is(err, git.ErrNotARepo) {
 			return nil, err

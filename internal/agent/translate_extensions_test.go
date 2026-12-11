@@ -95,10 +95,11 @@ func availableCommandsFrame(t *testing.T) *marotte.RPCResponse {
 	return &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: mustJSON(t, map[string]any{"update": update})}
 }
 
-// A chat's frame fills GET /api/slash-commands' catalog, announced once; a repeat changes nothing.
+// A chat's frame fills that chat's GET /api/slash-commands catalog, announced once; a repeat changes nothing.
 func TestTranslateV3_AvailableCommandsUpdateFeedsTheCatalog(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
+	noSlashRefresh(h)
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 	before := h.bus.fanout.Position().Head
 
@@ -110,7 +111,7 @@ func TestTranslateV3_AvailableCommandsUpdateFeedsTheCatalog(t *testing.T) {
 		t.Errorf("events = %v, want one slash_commands_changed", types)
 	}
 	rec := httptest.NewRecorder()
-	h.handleSlashCommands(rec, httptest.NewRequest(http.MethodGet, "/api/slash-commands", nil))
+	h.handleSlashCommands(rec, httptest.NewRequest(http.MethodGet, "/api/slash-commands?chat_id=c1", nil))
 	var got marotte.SlashCommandsResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode GET /api/slash-commands: %v", err)
@@ -156,35 +157,35 @@ func TestSteeringDocumentsChanged_ProducesIssuesKeyedByDocsPath(t *testing.T) {
 func TestSlashCatalog_ReadyOnlyAfterAKASCatalog(t *testing.T) {
 	t.Parallel()
 	c := newSlashCatalog()
-	if cmds, ready := c.snapshot(); ready || len(cmds) != 0 {
+	if cmds, ready := c.snapshot(""); ready || len(cmds) != 0 {
 		t.Fatalf("Snapshot() before any frame = (%+v, %v), want ([], false)", cmds, ready)
 	}
-	if !c.Set([]marotte.SlashCommand{}) {
-		t.Error("Set(empty) on an unready catalog = false, want true so clients refetch")
+	if !c.setWorkspace([]marotte.SlashCommand{}) {
+		t.Error("setWorkspace(empty) on an unready catalog = false, want true so clients refetch")
 	}
-	if cmds, ready := c.snapshot(); !ready || len(cmds) != 0 {
+	if cmds, ready := c.snapshot(""); !ready || len(cmds) != 0 {
 		t.Errorf("Snapshot() after an empty catalog = (%+v, %v), want ([], true)", cmds, ready)
 	}
-	if c.Set([]marotte.SlashCommand{}) {
-		t.Error("Set(empty) again = true, want false: nothing changed")
+	if c.setWorkspace([]marotte.SlashCommand{}) {
+		t.Error("setWorkspace(empty) again = true, want false: nothing changed")
 	}
 }
 
-// Every session shares the engine's one MCP pool, so the newest list from any session is the workspace's.
-func TestSlashCatalog_TheNewestListFromAnySessionWins(t *testing.T) {
+// The newest observer pass's list is the workspace's.
+func TestSlashCatalog_TheNewestObserverListWins(t *testing.T) {
 	t.Parallel()
 	c := newSlashCatalog()
 	first := []marotte.SlashCommand{{Name: "a", Kind: marotte.SlashKindPrompt}}
 	second := []marotte.SlashCommand{{Name: "b", Kind: marotte.SlashKindPrompt}}
-	c.Set(first)
-	if !c.Set(second) {
-		t.Fatal("Set(a new list) = false, want true so clients refetch")
+	c.setWorkspace(first)
+	if !c.setWorkspace(second) {
+		t.Fatal("setWorkspace(a new list) = false, want true so clients refetch")
 	}
-	if got, _ := c.snapshot(); len(got) != 1 || got[0].Name != "b" {
+	if got, _ := c.snapshot(""); len(got) != 1 || got[0].Name != "b" {
 		t.Errorf("Snapshot() = %+v, want the newest list", got)
 	}
-	if c.Set(second) {
-		t.Error("Set(the same list) = true, want false: nothing changed")
+	if c.setWorkspace(second) {
+		t.Error("setWorkspace(the same list) = true, want false: nothing changed")
 	}
 }
 
@@ -204,7 +205,7 @@ func TestHandleSlashCommands_ReportsReadiness(t *testing.T) {
 	if resp := get(); resp.Ready || len(resp.Commands) != 0 {
 		t.Errorf("before any frame: %+v, want {commands:[] ready:false}", resp)
 	}
-	h.slash.Set([]marotte.SlashCommand{{Name: "review", Kind: marotte.SlashKindPrompt}})
+	h.slash.setWorkspace([]marotte.SlashCommand{{Name: "review", Kind: marotte.SlashKindPrompt}})
 	if resp := get(); !resp.Ready || len(resp.Commands) != 1 {
 		t.Errorf("after a catalog: %+v, want ready with one command", resp)
 	}

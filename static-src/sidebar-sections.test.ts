@@ -1752,7 +1752,7 @@ describe("the Bots section", () => {
       await arrange();
       const r = await lift("y", y());
       await slotAt(r, y());
-      expect(refsIn("bot-list"), "the preview moved the row").toEqual(["y", "x"]);
+      expect(refsIn("bot-list"), "the preview stays home").toEqual(["x", "y"]);
       pointerAt("pointerup", r, r.getBoundingClientRect().left + 10, y());
       await paint();
       expect(tabServer.sentOfType("reorder_tabs")).toHaveLength(0);

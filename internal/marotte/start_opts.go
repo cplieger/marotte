@@ -174,8 +174,8 @@ type SessionFeatures struct {
 	WorkflowLaunch string
 	// WorkflowCreatorEffort is the effort level of the step KAS runs to draft a workflow; empty sends none.
 	WorkflowCreatorEffort string
-	// CodeReviewLaunch is the codeReviewLaunch value the session doors assert where KAS offers the option, empty
-	// while CodeReview is off.
+	// CodeReviewLaunch is When to review, empty while CodeReview is off: both doors send it as settings.codeReview.launch,
+	// and the doors and the heal assert it where KAS offers codeReviewLaunch at another value.
 	CodeReviewLaunch string
 	// Workflows gives the agent its workflow tools; the zero value withholds them.
 	Workflows bool

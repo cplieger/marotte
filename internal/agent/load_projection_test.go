@@ -526,7 +526,7 @@ func TestForward_ReportsEachFramesOwnPosition(t *testing.T) {
 	h.replay.OpenReplayProjection(t.Context(), chatID, "old-acp", nil)
 	att := h.coord.turns.attachForwardNow(chatID)
 	gen := att.gen
-	go h.coord.forwardAt(chatID, br, att)
+	go h.coord.forwardAt(chatID, br, br.NotifCh(), att)
 
 	// The load answered at the last frame's position, before anything was folded.
 	h.replay.MarkReplayLoadedAt(chatID, drainPoint{gen: gen, seq: uint64(len(frames))})

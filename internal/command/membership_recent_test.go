@@ -200,7 +200,7 @@ func TestOpenTab_AReopenFrameCarriesTheRestoredPinAndTheList(t *testing.T) {
 	mem, st, bus := newTabbedMembership(t, store)
 	seedNamed(t, store, "c-a", "Alpha")
 	tab := openChatTab(t, mem, "c-a", "")
-	if _, err := mem.setPinned(t.Context(), tab.ID, true, ""); err != nil {
+	if _, err := mem.setPinned(t.Context(), tab.ID, true, nil, ""); err != nil {
 		t.Fatalf("Setup: pin: %v", err)
 	}
 	if _, _, err := mem.closeTab(t.Context(), tab.ID, "", true, nil); err != nil {
@@ -241,7 +241,7 @@ func TestTabMutations_AReorderAPinAndAnAckCarryNoRecent(t *testing.T) {
 	if _, err := r.mem.reorderTabs(t.Context(), []string{b, a}, "op-drag"); err != nil {
 		t.Fatalf("reorderTabs = %v", err)
 	}
-	if _, err := r.mem.setPinned(t.Context(), a, true, "op-pin"); err != nil {
+	if _, err := r.mem.setPinned(t.Context(), a, true, nil, "op-pin"); err != nil {
 		t.Fatalf("setPinned = %v", err)
 	}
 	if _, _, err := r.mem.ackTab(t.Context(), a, 3, "op-ack"); err != nil {
@@ -415,7 +415,7 @@ func TestTabMutations_PastTheWindowOnlyARealChangeDropsTheEntry(t *testing.T) {
 		_, before := st.List()
 		mark := len(bus.frames(t))
 
-		if _, err := mem.setPinned(t.Context(), a.ID, false, "op-noop-pin"); err != nil {
+		if _, err := mem.setPinned(t.Context(), a.ID, false, nil, "op-noop-pin"); err != nil {
 			t.Fatalf("no-op setPinned = %v", err)
 		}
 		if _, err := mem.reorderTabs(t.Context(), []string{a.ID}, "op-noop-drag"); err != nil {
@@ -434,7 +434,7 @@ func TestTabMutations_PastTheWindowOnlyARealChangeDropsTheEntry(t *testing.T) {
 			t.Errorf("Recent() after no-op mutations = %v, want [c-old] kept", got)
 		}
 
-		version, err := mem.setPinned(t.Context(), a.ID, true, "op-pin")
+		version, err := mem.setPinned(t.Context(), a.ID, true, nil, "op-pin")
 		if err != nil {
 			t.Fatalf("setPinned = %v", err)
 		}

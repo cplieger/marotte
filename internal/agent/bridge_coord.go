@@ -133,6 +133,13 @@ type bridgeCoordinator struct {
 	chatHasLiveRun func(marotte.ChatID) bool `wiring:"optional"`
 	// sessionHasLiveRun reports whether a live run of the chat keeps the session (sessionHoldsLiveRun). Nil means none.
 	sessionHasLiveRun func(chatID marotte.ChatID, acpSessionID string) bool `wiring:"optional"`
+	// returnTo names the session of returnable, the chat's earlier sessions, it goes back to from current for its live
+	// runs (returnSession). Nil means none.
+	returnTo func(chatID marotte.ChatID, current string, returnable []string) string `wiring:"optional"`
+	// lost are the earlier sessions kiro-cli held no record of (lostSessions).
+	lost lostSessions
+	// autoReturns is marotte's own verbs' one retry of a chat's failed return to an earlier session (autoReturns).
+	autoReturns autoReturns
 	// chatHasTab reports an open tab on the chat; it answers true when no tab set is wired, so nothing is released.
 	chatHasTab func(marotte.ChatID) bool
 	// chatHasAsk reports a pending ask of the chat's own session; a launched run's asks are not the chat's.
@@ -200,6 +207,9 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		signin: h.signin,
 		sessionHasLiveRun: func(chatID marotte.ChatID, acpSessionID string) bool {
 			return sessionHoldsLiveRun(h.runs.leaseStore().List(), chatID, acpSessionID)
+		},
+		returnTo: func(chatID marotte.ChatID, current string, returnable []string) string {
+			return returnSession(h.runs.leaseStore().List(), chatID, current, returnable)
 		},
 		chatHasTab: func(chatID marotte.ChatID) bool {
 			if h.tabs == nil {
@@ -322,6 +332,10 @@ func (bc *bridgeCoordinator) openBridgeBy(
 func (bc *bridgeCoordinator) generationAt(
 	ctx context.Context, chatID marotte.ChatID, modelOverride string, stamp uint64,
 ) (sb *sharedBridge, existed bool, err error) {
+	// A door started after Shutdown's drain races the engine's stop and learns nothing about the session.
+	if bc.draining() {
+		return nil, false, errRuntimeDraining
+	}
 	lc, err := bc.turns.lifecycleAt(ctx, chatID, stamp)
 	if err != nil {
 		return nil, false, err
@@ -644,18 +658,16 @@ func (bc *bridgeCoordinator) openGeneration(
 	held := bc.holdUnservedModel(ctx, chatID, ask.withheld, ask.withheldReason)
 	steering := bc.renderChatSteering(ctx)
 
+	done, failed := bc.returnGeneration(ctx, lc, chatID, sb, rec, &ask, steering, held, stamp)
+	if done {
+		return
+	}
+	ctx = withFailedReturn(ctx, failed)
+
 	if rec.ACPSessionID != "" {
 		so := bc.sessionOpts(ctx, rec, &ask, steering)
 		so.SessionID = rec.ACPSessionID
-		loaded, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp)
-		switch {
-		case loaded:
-			sb.recordOpenedPresets(so.Presets)
-			bc.settleResumed(ctx, lc, chatID, sb)
-			return
-		case err != nil:
-			bc.restoreUnservedModel(ctx, chatID, held)
-			bc.failGeneration(ctx, chatID, sb, err)
+		if done, _ := bc.loadGeneration(ctx, lc, chatID, sb, rec, so, held, stamp, true); done {
 			return
 		}
 		bc.replaceFailedLoad(rec, &ask)
@@ -697,6 +709,94 @@ func (bc *bridgeCoordinator) openGeneration(
 	bc.reportSupervisedNotApplied(ctx, chatID, rec.SupervisedMode, session.SupervisedApplied())
 	sb.setReady()
 	bc.publishGeneration(ctx, chatID, sb)
+}
+
+// returnGeneration loads the earlier session chatID's live runs were launched from (returnTarget), answering done
+// like loadGeneration; a return that did not load names that session as failed and falls through to the chat's own.
+func (bc *bridgeCoordinator) returnGeneration(
+	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat,
+	ask *sessionAsk, steering []marotte.ClientSteeringDoc, held unservedSelection, stamp uint64,
+) (done bool, failed string) {
+	back := bc.returnTarget(chatID, rec)
+	if back == "" {
+		return false, ""
+	}
+	so := bc.sessionOpts(ctx, rec, ask, steering)
+	so.SessionID = back
+	if done, loaded := bc.loadGeneration(ctx, lc, chatID, sb, rec, so, held, stamp, false); done {
+		if loaded {
+			bc.autoReturns.returned(chatID)
+		}
+		return true, ""
+	}
+	bc.autoReturns.doorFailed(chatID, back)
+	slog.Warn("the session a chat's running workflows were launched from did not load; the chat stays on its own",
+		"chat_id", chatID, "launch_session", back, "acp_session", rec.ACPSessionID)
+	return false, back
+}
+
+// failedReturnKey carries the earlier session a door could not return to into the rehydrate sweep that door starts
+// and that sweep's later sweeps (returnPending). Each of those would otherwise reload the chat back to the session
+// that just failed, and each reload's door would start another sweep.
+type failedReturnKey struct{}
+
+// withFailedReturn is ctx carrying session as its failed return; "" answers ctx.
+func withFailedReturn(ctx context.Context, session string) context.Context {
+	if session == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, failedReturnKey{}, session)
+}
+
+// carryFailedReturn is to carrying from's failed return (withFailedReturn).
+func carryFailedReturn(from, to context.Context) context.Context {
+	session, _ := from.Value(failedReturnKey{}).(string)
+	return withFailedReturn(to, session)
+}
+
+// loadGeneration loads so.SessionID into sb (tryLoadSession) and answers done once the generation has settled
+// (loaded) or failed; not done means the load fell through and openGeneration goes on to its next door.
+func (bc *bridgeCoordinator) loadGeneration(
+	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat,
+	so *marotte.SessionOpts, held unservedSelection, stamp uint64, current bool,
+) (done, loaded bool) {
+	loaded, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp, current)
+	switch {
+	case loaded:
+		sb.recordOpenedPresets(so.Presets)
+		bc.settleResumed(ctx, lc, chatID, sb)
+		return true, true
+	case err != nil:
+		bc.restoreUnservedModel(ctx, chatID, held)
+		bc.failGeneration(ctx, chatID, sb, err)
+		return true, false
+	}
+	return false, false
+}
+
+// returnPending reads chatID's record and the earlier session a reload of the chat goes back to (returnTarget), ""
+// for none or for the failed return ctx carries (withFailedReturn). rec is nil when the record cannot be read.
+func (bc *bridgeCoordinator) returnPending(ctx context.Context, chatID marotte.ChatID) (rec *marotte.Chat, back string) {
+	if chatID == "" {
+		return nil, ""
+	}
+	rec, ok := recordOrSkip(ctx, bc.chatStore, chatID, "session return")
+	if !ok {
+		return nil, ""
+	}
+	back = bc.returnTarget(chatID, rec)
+	if failed, _ := ctx.Value(failedReturnKey{}).(string); failed == back {
+		back = ""
+	}
+	return rec, back
+}
+
+// returnTarget is the earlier session rec's chat goes back to for its live runs (returnTo), "" for none.
+func (bc *bridgeCoordinator) returnTarget(chatID marotte.ChatID, rec *marotte.Chat) string {
+	if bc.returnTo == nil {
+		return ""
+	}
+	return bc.returnTo(chatID, rec.ACPSessionID, bc.lost.returnable(chatID, rec.PriorACPSessionIDs))
 }
 
 // generationRecord reads the record a door generation opens from: 503 when it cannot be read, 409 bot_draft for a
@@ -753,10 +853,22 @@ func (bc *bridgeCoordinator) publishGeneration(ctx context.Context, chatID marot
 }
 
 // settleResumed publishes a generation that loaded its session. Only a published one resumes runs: a resume on a
-// failed one would open the next one, which would fail and resume again.
+// failed one would open the next one, which would fail and resume again. The resume is a sweep of the life's apart
+// from the door, since a run verb may reload the chat (hostOnChat), and a reload waits for the door's work to end.
 func (bc *bridgeCoordinator) settleResumed(ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge) {
-	if bc.publishGeneration(ctx, chatID, sb) && bc.onSessionRehydrated != nil {
-		bc.onSessionRehydrated(ctx, lc, chatID)
+	if !bc.publishGeneration(ctx, chatID, sb) || bc.onSessionRehydrated == nil {
+		return
+	}
+	sweepCtx, done, ok := lc.beginWork(workSweep)
+	if !ok {
+		return
+	}
+	sweepCtx = carryFailedReturn(ctx, sweepCtx)
+	if !bc.goUnlessDraining(func() {
+		defer done()
+		bc.onSessionRehydrated(sweepCtx, lc, chatID)
+	}) {
+		done()
 	}
 }
 
@@ -1006,16 +1118,12 @@ func (bc *bridgeCoordinator) reportSupervisedNotApplied(ctx context.Context, cha
 }
 
 // tryLoadSession loads so.SessionID for chatID and reports loaded true only with a nil error, once the replay has
-// merged. An error keeps the chat's session for the next open: it wraps ErrBridgeExited when the engine ended under
-// the load and its one retry, under the replay or as the session opened, or before any engine became ready, wraps
-// ErrChatClosedDuringCall when the chat's close refused the door's forward, wraps ErrSessionDetached when the
-// session's lane overflowed during the door (KAS still holds it), is a load kiro-cli left unanswered that
-// sessionHoldsLiveRun keeps (failedLoad), and otherwise is the replay's merge failing. Any other failed load, KAS's
-// refusal of a lost record included, returns loaded false with a nil error after retireSession, so the generation
-// opens session/new.
+// merged. An error keeps the chat's session for the next open (failedLoad decides which failures do); loaded false
+// with a nil error means the generation goes on to the next door: session/new after failedLoad retired the current
+// session, or the chat's own session after a return to an earlier one (current false) did not load.
 func (bc *bridgeCoordinator) tryLoadSession(
 	ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat, so *marotte.SessionOpts,
-	held unservedSelection, stamp uint64,
+	held unservedSelection, stamp uint64, current bool,
 ) (loaded bool, err error) {
 	// Open the projection first: KAS replays inside the door. The forward attaches before the door writes; a failed
 	// load closed its session, and the generation still owns its entry (bridgeManager.removeIfBridge).
@@ -1027,7 +1135,7 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	session, gen, err := bc.loadOnEngine(ctx, chatID, sb, so, replayed, stamp)
 	err = closeCut(ctx, err)
 	if err != nil {
-		return false, bc.failedLoad(ctx, chatID, acpSessionID, err)
+		return false, bc.failedLoad(ctx, chatID, acpSessionID, err, current)
 	}
 	bc.markReplayLoaded(chatID, gen, session, replayed)
 	switch verdict := replayed.wait(bc.lifecycle.shutdownCtx); {
@@ -1042,16 +1150,24 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	title := session.SessionTitle()
 	bc.catalog.setModes(session.Modes())
 	bc.catalog.SetModels(session.Catalog())
-	var renameTo string
+	var renameTo, left string
 	var dropped unservedSelection
 	if _, mErr := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
 		if !ex {
 			return false
 		}
+		if !current {
+			left = c.ReturnToSession(acpSessionID)
+		}
 		renameTo, dropped = applyLoadedSessionFacts(c, session, title)
 		return true
 	}); mErr != nil {
 		slog.Error("refresh session metadata", "chat_id", chatID, "error", mErr)
+	}
+	if !current {
+		slog.Info("a chat went back to the session its running workflows were launched from",
+			"chat_id", chatID, "acp_session", acpSessionID, "left_session", left)
+		bc.recordContextReset(ctx, chatID, left, marotte.ContextResetLaunchingSession)
 	}
 	if held.model == "" {
 		// The drop is found after the load, so picks made during it are counted against the record read before it.
@@ -1070,33 +1186,60 @@ func (bc *bridgeCoordinator) tryLoadSession(
 }
 
 // failedLoad settles tryLoadSession's failed load and returns its error: non-nil keeps the chat's session, nil means
-// the session was retired for session/new.
-func (bc *bridgeCoordinator) failedLoad(ctx context.Context, chatID marotte.ChatID, acpSessionID string, err error) error {
+// the session was retired for session/new, or, for an earlier session (current false), that the chat stays on its
+// own. A chat leaves a session only on evidence about the session, and never while a non-terminal run it launched
+// names it unless KAS holds no record of it: KAS lets only the launching session drive a run.
+func (bc *bridgeCoordinator) failedLoad(
+	ctx context.Context, chatID marotte.ChatID, acpSessionID string, err error, current bool,
+) error {
 	// A failed load must not keep a partial replay.
 	if bc.replayProjection != nil {
 		bc.replayProjection.DiscardReplayProjection(chatID)
 	}
-	if marotte.SessionRecordGone(err, acpSessionID) {
+	switch {
+	case loadSaysNothing(err) || bc.draining():
+		return err
+	case !current && marotte.SessionRecordGone(err, acpSessionID):
+		slog.Warn("kiro-cli holds no record of the session a chat's running workflows were launched from",
+			"chat_id", chatID, "launch_session", acpSessionID)
+		bc.lost.add(chatID, acpSessionID)
+		return nil
+	case !current:
+		return nil
+	case marotte.SessionRecordGone(err, acpSessionID):
 		slog.Warn("kiro-cli holds no record of the chat's session, starting new",
 			"chat_id", chatID, "acp_session", acpSessionID)
-		bc.retireSession(ctx, chatID, marotte.ContextResetSessionMissing)
-		return nil
-	}
-	if errors.Is(err, marotte.ErrBridgeExited) || errors.Is(err, marotte.ErrChatClosedDuringCall) ||
-		errors.Is(err, marotte.ErrSessionDetached) {
-		return err
-	}
-	unanswered := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, marotte.ErrSessionClosing)
-	if unanswered && bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(chatID, acpSessionID) {
-		// KAS may still hold the session, and a new one may cut a run off from its launching session (sessionHoldsLiveRun).
-		slog.Warn("session/load was not answered; the chat keeps its session for the run it launched",
+		return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetSessionMissing, err)
+	case bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(chatID, acpSessionID):
+		slog.Warn("session/load failed; the chat keeps its session for the run it launched",
 			"chat_id", chatID, "acp_session", acpSessionID, "error", err)
-		return err
+		return fmt.Errorf("%w: %w", errSessionKeptForRuns, err)
 	}
 	slog.Warn("session/load failed, starting new",
 		"chat_id", chatID, "acp_session", acpSessionID, "error", err)
-	bc.retireSession(ctx, chatID, marotte.ContextResetLoadFailed)
-	return nil
+	return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetLoadFailed, err)
+}
+
+// errSessionKeptForRuns heads a failed load of a session that live runs were launched from, which the chat keeps.
+var errSessionKeptForRuns = errors.New("kiro-cli could not reopen this chat's session, which its paused or running " +
+	"workflows need, so the chat keeps it and tries again at your next message")
+
+// loadSaysNothing reports a load failure caused by the engine, the transport or the chat's close, never by the
+// session. An oversized frame the load's own answer or its session sent recurs on every load, so it is not one; an
+// unattributed one (marotte.ErrFrameUnattributed) failed every pending call and is.
+func loadSaysNothing(err error) bool {
+	if te, ok := errors.AsType[*marotte.TransportError](err); ok && te.Retryable {
+		return true
+	}
+	for _, target := range []error{
+		marotte.ErrBridgeExited, marotte.ErrChatClosedDuringCall, marotte.ErrSessionDetached, marotte.ErrNotWritten,
+		marotte.ErrSessionResident, marotte.ErrFrameUnattributed, context.Canceled,
+	} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
 }
 
 // loadOnEngine runs chatID's session/load and reports the forward attachment its lane position is comparable within
@@ -1137,23 +1280,182 @@ func (bc *bridgeCoordinator) loadOnEngine(
 
 // retireSession blanks chatID's session id so its next open runs session/new, then records the context reset. It is
 // the one place a chat leaves a session the agent no longer holds. RecordSession keeps the retired id in the chain,
-// so the reaper keeps its transcript.
-func (bc *bridgeCoordinator) retireSession(ctx context.Context, chatID marotte.ChatID, cause marotte.ContextResetCause) {
-	var retired string
+// so the reaper keeps its transcript. It acts only while the record still names sessionID and answers nil once it
+// retired it; otherwise it answers loadErr, so the generation fails and the next open reads the moved record.
+func (bc *bridgeCoordinator) retireSession(
+	ctx context.Context, chatID marotte.ChatID, sessionID string, cause marotte.ContextResetCause, loadErr error,
+) error {
+	retired := false
 	if _, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
-		if !ex || c.ACPSessionID == "" {
+		if !ex || c.ACPSessionID != sessionID {
 			return false
 		}
-		retired = c.ACPSessionID
+		retired = true
 		c.RecordSession("")
 		return true
 	}); err != nil {
 		slog.Error("clear stale acp_session_id", "chat_id", chatID, "error", err)
+		return loadErr
+	}
+	if !retired {
+		return loadErr
+	}
+	if cause == marotte.ContextResetSessionMissing {
+		bc.lost.add(chatID, sessionID)
+	}
+	bc.recordContextReset(ctx, chatID, sessionID, cause)
+	return nil
+}
+
+// autoReturns is, per chat, the one retry marotte's own verbs (asAutomaticVerb) make of a return to a run's
+// launching session that a door failed (hostOnChat), so a return kiro-cli keeps refusing costs one more load for all
+// of them together rather than one per run or per try. Only a door changes a chat's state: a failed return starts a
+// new one (doorFailed), unless it is the first failed door after that state's retry marked its reload, whoever opens
+// it; a door that returned ends it (returned); a door that tried no return leaves it. A person's verb and a lease
+// release's mark are not rationed, and their doors change the state as any door does.
+type autoReturns struct {
+	chats map[marotte.ChatID]*autoReturn
+	mu    sync.Mutex
+	// doors numbers the failed returns, so each state names the door it is for.
+	doors uint64
+}
+
+// autoReturn is a chat's failed return to target at door (0 for no failed door yet: the verbs' first return), whether
+// a verb claimed its one retry, flight, open while that retry's open runs, and marked, set while the reload the retry
+// marked has not yet failed its return.
+type autoReturn struct {
+	flight  chan struct{}
+	target  string
+	door    uint64
+	claimed bool
+	marked  bool
+}
+
+// autoClaim is what claim answers a verb about to reload a chat back to a run's launching session.
+type autoClaim int
+
+const (
+	// autoRetry: claim marked the chat's reload; the verb opens the chat, then calls finish once its open returned.
+	autoRetry autoClaim = iota
+	// autoJoined: another verb's retry ran while this one waited; the verb opens the chat again without a mark.
+	autoJoined
+	// autoSpent: the retry was already made, so the verb leaves the chat where it is.
+	autoSpent
+)
+
+// claim asks for chatID's retry of the return to target, marking the reload with mark on autoRetry. A verb that finds
+// the retry in flight waits for it (or for ctx, answering autoSpent), so concurrent verbs make one retry door. finish
+// is never nil.
+func (r *autoReturns) claim(
+	ctx context.Context, chatID marotte.ChatID, target string, mark func(marotte.ChatID) bool,
+) (claim autoClaim, finish func()) {
+	waited := false
+	for {
+		claim, flight, finish := r.claimOnce(chatID, target, waited, mark)
+		if flight == nil {
+			return claim, finish
+		}
+		select {
+		case <-flight:
+			waited = true
+		case <-ctx.Done():
+			return autoSpent, func() {}
+		}
+	}
+}
+
+// claimOnce is one claim step: flight is the in-flight retry to wait for, nil once the answer is final.
+func (r *autoReturns) claimOnce(
+	chatID marotte.ChatID, target string, waited bool, mark func(marotte.ChatID) bool,
+) (claim autoClaim, flight <-chan struct{}, finish func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.chats[chatID]
+	// Only returned removes a state, so the retry waited on took the chat back: a fresh state would reload it again.
+	if e == nil && waited {
+		return autoJoined, nil, func() {}
+	}
+	if e == nil || e.target != target {
+		e = &autoReturn{target: target}
+		if r.chats == nil {
+			r.chats = make(map[marotte.ChatID]*autoReturn)
+		}
+		r.chats[chatID] = e
+	}
+	switch {
+	case e.flight != nil:
+		return autoSpent, e.flight, nil
+	case e.claimed && waited:
+		return autoJoined, nil, func() {}
+	case e.claimed:
+		return autoSpent, nil, func() {}
+	}
+	e.claimed = true
+	// Marked under mu, so no door can fail between the mark and the state learning of it. A mark that did not take
+	// was already set by another reload, whose door is not this retry's.
+	e.marked = mark(chatID)
+	open := make(chan struct{})
+	e.flight = open
+	slog.Info("marotte tries once more to take a chat back to the session its workflows were launched from",
+		"chat_id", chatID, "launch_session", target, "failed_door", e.door)
+	return autoRetry, nil, sync.OnceFunc(func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		e.flight = nil
+		close(open)
+	})
+}
+
+// doorFailed records a door of chatID that failed to return to target. The first failure after a retry of target
+// marked its reload is that retry's own door, which grants none, even when a hold deferred the reload past the retry's
+// open; any other starts a new state with its retry unclaimed.
+func (r *autoReturns) doorFailed(chatID marotte.ChatID, target string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.chats[chatID]; e != nil && e.marked && e.target == target {
+		e.marked = false
 		return
 	}
-	if retired != "" {
-		bc.recordContextReset(ctx, chatID, retired, cause)
+	if r.chats == nil {
+		r.chats = make(map[marotte.ChatID]*autoReturn)
 	}
+	r.doors++
+	r.chats[chatID] = &autoReturn{target: target, door: r.doors}
+}
+
+// returned ends chatID's state: a door took the chat back.
+func (r *autoReturns) returned(chatID marotte.ChatID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.chats, chatID)
+}
+
+// lostSessions are per chat the earlier sessions whose strict load KAS refused as holding no record, so no return
+// names them. In memory only: KAS answers that for any error reading a session's record, not only its absence, so a
+// new process tries each once more.
+type lostSessions struct {
+	ids map[marotte.ChatID][]string
+	mu  sync.Mutex
+}
+
+func (l *lostSessions) add(chatID marotte.ChatID, sessionID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if slices.Contains(l.ids[chatID], sessionID) {
+		return
+	}
+	if l.ids == nil {
+		l.ids = make(map[marotte.ChatID][]string)
+	}
+	l.ids[chatID] = append(l.ids[chatID], sessionID)
+}
+
+// returnable is prior, chatID's earlier sessions, without the ones lost.
+func (l *lostSessions) returnable(chatID marotte.ChatID, prior []string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	lost := l.ids[chatID]
+	return slices.DeleteFunc(slices.Clone(prior), func(id string) bool { return slices.Contains(lost, id) })
 }
 
 // recordContextReset appends one context_reset with cause between turns when the chat still shows turns sessionID
@@ -1428,15 +1730,19 @@ func awaitForwardExit(ctx context.Context, exit <-chan struct{}) bool {
 // sb still holds it and nobody else owns its end), wait for its forward, close the turns it hosted `interrupted`, and
 // detach the record from it (detachRetried). A context check precedes each step, and a step skipped for a cut answers
 // the cut, so a close that commits during it leaves the rest to its teardown. The detach is the line: a close
-// committed before the closure's check keeps the id, and one after it is ordered after the refresh.
+// committed before the closure's check keeps the id, and one after it is ordered after the refresh. A session that
+// launched a live run is kept whole and answers command.ErrSessionLaunchedRun.
 func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge) error {
 	return sb.use(ctx, func(ctx context.Context, s engineSession) error {
 		cut := func() error { return fmt.Errorf("empty-turn refresh: %w", context.Cause(ctx)) }
 		if ctx.Err() != nil {
 			return cut()
 		}
+		if bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(chatID, string(s.SessionID())) {
+			return command.ErrSessionLaunchedRun
+		}
 		exit := bc.turns.forwardExit(chatID)
-		if bc.bridge.mgr.removeIfBridge(chatID, s) {
+		if bc.bridge.mgr.removeIfBridge(chatID, s, s.NotifCh()) {
 			s.Release()
 			if !awaitForwardExit(ctx, exit) || ctx.Err() != nil {
 				return cut()
@@ -1480,29 +1786,32 @@ type replayProjector interface {
 
 // goForward starts a forward loop on the group Shutdown waits on: the loop's tail
 // (closeTurnOnBridgeDeath) must land before shutdown completes. No deadlock: Shutdown
-// stops the engine before the wait, which closes every lane and ends the range. The attachment is taken before the
-// goroutine runs: a settle that captured the old generation reads a later attach as a gone forward
-// and drops its close.
+// stops the engine before the wait, which closes every lane and ends the range. The attachment and the lane are taken
+// before the goroutine runs: a settle that captured the old generation reads a later attach as a gone forward and
+// drops its close, and a forward that read its lane only once it ran could drain a later door's lane on a reused
+// handle and never exit when its own session closed, which a reload waits for (closeHeldSessionTurns).
 func (bc *bridgeCoordinator) goForward(ctx context.Context, chatID marotte.ChatID, bridge engineSession, stamp uint64) (uint64, error) {
 	att, err := bc.turns.attachForward(ctx, chatID, stamp)
 	if err != nil {
 		return 0, err
 	}
-	bc.lifecycle.inflight.Go(func() { bc.forwardAt(chatID, bridge, att) })
+	lane := bridge.NotifCh()
+	bc.lifecycle.inflight.Go(func() { bc.forwardAt(chatID, bridge, lane, att) })
 	return att.gen, nil
 }
 
 // goRunForward is goForward for a run chat's host session, which no close holds.
 func (bc *bridgeCoordinator) goRunForward(chatID marotte.ChatID, bridge engineSession) {
 	att := bc.turns.attachRunForward(chatID)
-	bc.lifecycle.inflight.Go(func() { bc.forwardAt(chatID, bridge, att) })
+	lane := bridge.NotifCh()
+	bc.lifecycle.inflight.Go(func() { bc.forwardAt(chatID, bridge, lane, att) })
 }
 
 // forwardAt is Forward on an attachment the caller already took: tryLoadSession orders its
-// read-loop position against it.
-func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSession, att forwardAttachment) {
+// read-loop position against it. lane is bridge's lane as it was at the attach.
+func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSession, lane <-chan marotte.Notification, att forwardAttachment) {
 	gen := att.gen
-	bc.drainLane(chatID, bridge, gen)
+	bc.drainLane(chatID, bridge, lane, gen)
 	// No frame can advance the position now: seal the settle so a load missing its trailing frames still completes.
 	if bc.replayProjection != nil {
 		bc.replayProjection.SettleReplayProjection(chatID, drainPoint{gen: gen}, true)
@@ -1518,7 +1827,7 @@ func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSessi
 
 	// Still registered means the session ended on its own (the engine ended, or its lane overflowed), so this closer
 	// owns the open turn.
-	endedItself := bc.bridge.mgr.removeIfBridge(chatID, bridge)
+	endedItself := bc.bridge.mgr.removeIfBridge(chatID, bridge, lane)
 	cause := "closed"
 	if endedItself {
 		cause = "ended"
@@ -1548,10 +1857,10 @@ func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSessi
 	att.done()
 }
 
-// drainLane consumes bridge's frames until its lane closes. The generation keeps a straggler from the previous
+// drainLane consumes bridge's frames from lane until it closes. The generation keeps a straggler from the previous
 // bridge off a restarted counter.
-func (bc *bridgeCoordinator) drainLane(chatID marotte.ChatID, bridge engineSession, gen uint64) {
-	for n := range bridge.NotifCh() {
+func (bc *bridgeCoordinator) drainLane(chatID marotte.ChatID, bridge engineSession, lane <-chan marotte.Notification, gen uint64) {
+	for n := range lane {
 		bc.consumeFrame(chatID, bridge, gen, n)
 		if bc.observeLaneFrame != nil {
 			bc.observeLaneFrame(bridge, n.Seq, n.Msg)

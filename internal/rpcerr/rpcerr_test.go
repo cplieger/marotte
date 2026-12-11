@@ -181,17 +181,27 @@ func TestTextWithout_RedactsTheEscapedSecretInRawData(t *testing.T) {
 	}
 }
 
-// An encoder other than Go's may leave U+2028 literal while escaping the quote beside it.
+// An encoder other than Go's (Node's JSON.stringify) may leave U+2028 and U+2029 literal while escaping the quote or
+// backslash beside them. The last case's secret also holds the six-character text `\u2028`, which Go escapes to
+// `\\u2028`.
 func TestTextWithout_RedactsAnEscapedSecretWithALiteralLineSeparator(t *testing.T) {
 	t.Parallel()
-	secret := "pa\"ss\u2028word"
-	err := rpcErr("Internal error", "{\"input\":{\"clientSecret\":\"pa\\\"ss\u2028word\"},\"reason\":\"refused\"}")
-	got := TextWithout(err, secret)
-	if strings.Contains(got, "word") {
-		t.Errorf("TextWithout = %q, still carries the secret", got)
-	}
-	if !strings.Contains(got, "refused") {
-		t.Errorf("TextWithout = %q, want the raw data's other fields kept", got)
+	for _, tc := range []struct{ name, secret, data string }{
+		{"U+2028 beside a quote", "pa\"ss\u2028word", "{\"input\":{\"clientSecret\":\"pa\\\"ss\u2028word\"},\"reason\":\"refused\"}"},
+		{"U+2029 beside a quote", "pa\"ss\u2029word", "{\"input\":{\"clientSecret\":\"pa\\\"ss\u2029word\"},\"reason\":\"refused\"}"},
+		{"both and a control character", "a\u2028b\"c\u0001\u2029word", "{\"k\":\"a\u2028b\\\"c\\u0001\u2029word\",\"reason\":\"refused\"}"},
+		{"the text \\u2028 and a raw U+2028", "x\\u2028y\u2028word", "{\"k\":\"x\\\\u2028y\u2028word\",\"reason\":\"refused\"}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := TextWithout(rpcErr("Internal error", tc.data), tc.secret)
+			if strings.Contains(got, "word") {
+				t.Errorf("TextWithout = %q, still carries the secret", got)
+			}
+			if !strings.Contains(got, "refused") {
+				t.Errorf("TextWithout = %q, want the raw data's other fields kept", got)
+			}
+		})
 	}
 }
 

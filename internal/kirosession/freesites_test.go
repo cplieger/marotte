@@ -146,8 +146,8 @@ var reviewedAgentCalls = set(
 	"(runAdmission).settle", "(runChatReader).Get", "(runChatReader).Lookup", "(runChatReader).SessionOwners",
 	"(runDiskStore).RemoveFinishedRun", "(runDiskStore).RunsOnDisk", "(runLease).end",
 	"(runTranslator).ForgetRunSteps", "(stepCalls).titles", "askByID", "attachNewRefusal", "attachedLaunch",
-	"chatHeld", "classLaunch", "classifyRecipeListErr", "containerNode", "dockText", "headOf", "hostSecurityOf",
-	"isHoldReason", "logRemoved", "manualLaunch", "newHostRelay", "newSharedBridge", "nodeIDOf", "printedLine",
+	"carryFailedReturn", "chatHeld", "classLaunch", "classifyRecipeListErr", "containerNode", "dockText", "headOf",
+	"hostSecurityOf", "isHoldReason", "logRemoved", "manualLaunch", "newHostRelay", "newSharedBridge", "nodeIDOf", "printedLine",
 	"removalWaitable", "respondOn", "scheduledLaunch", "scrubLog", "stepCloseOf", "topStepOf", "triggeredLaunch",
 	"turnCloseOf", "turnVersion", "verdictOf", "workflowNotFound",
 )

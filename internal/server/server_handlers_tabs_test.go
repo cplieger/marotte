@@ -238,7 +238,7 @@ func TestTabs_GetReturnsTheRecentlyClosedList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if _, err := st.SetPinned(t.Context(), tab.ID, true); err != nil {
+	if _, err := st.SetPinned(t.Context(), tab.ID, true, nil); err != nil {
 		t.Fatalf("pin: %v", err)
 	}
 	if _, _, _, err := st.Close(t.Context(), tab.ID, nil, map[string]tabs.RecentFacts{"c-a": {Name: "Alpha"}}); err != nil {
