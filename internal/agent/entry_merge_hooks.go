@@ -8,12 +8,6 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
-// KAS replays a blocked attempt's UserPromptSubmit run (it has no KAS turn) ahead of the next accepted prompt, or
-// after the last turn. The recorded blocked attempts there, plus the accepted turn for a pre-prompt run, own the
-// cards only when they are at least two and the cards form one run per owner, a repeated hook ID starting the next,
-// that agrees with every card the record holds; the accepted turn's run must hold no failed card. Any other lost card
-// goes into its own closed carrier, never under a neighbouring turn.
-
 // hookCarrierSuffix derives a carrier's turn id from its first card, so a second merge of the same replay is a no-op.
 const hookCarrierSuffix = ":hooks"
 
@@ -42,6 +36,13 @@ type hookWindow struct {
 // selfOwner stands for an unpaired projected turn as an owner: its cards stay in it.
 const selfOwner = -2
 
+// planReplayedHooks files each window's lost hook cards. KAS replays a blocked attempt's UserPromptSubmit run (it has
+// no KAS turn) ahead of the next accepted prompt, or after the last turn. The recorded blocked attempts there, plus the
+// accepted turn for a pre-prompt run, own the cards when they form one run per owner, a repeated hook ID starting the
+// next, that agrees with every card the record holds. The accepted turn owns only a run with no failed card, which
+// every attempt's run holds, so it may own a window alone; a lone attempt never does, as a lost attempt blocked by
+// another hook reads as the same run. Any other lost card goes into its own closed carrier, never under a neighbouring
+// turn.
 func planReplayedHooks(w *hookWindow) hookPlan {
 	plan := hookPlan{
 		into: map[int][]marotte.Entry{}, before: map[int][]marotte.Entry{}, after: map[int][]marotte.Entry{},
@@ -103,10 +104,8 @@ func (w *hookWindow) blockedRun(from, step int) []int {
 
 // place files p's lost cards among owners and answers those no split can own, which the caller puts in a carrier.
 func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, owners []int, self int, plan *hookPlan) []marotte.Entry {
-	runs, ok := hookRuns(hooks, len(owners))
-	var ownable []bool
-	if ok && w.agrees(hooks, runs, owners) {
-		ownable = acceptedRunClean(p, hooks, runs, owners, self)
+	runs, ownable := w.ownership(p, hooks, owners, self)
+	if ownable != nil {
 		plan.noteRuns(hooks, runs, owners, ownable, self)
 	}
 	var unowned []marotte.Entry
@@ -133,6 +132,16 @@ func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.Replaye
 		plan.into[owner] = append(plan.into[owner], card)
 	}
 	return unowned
+}
+
+// ownership answers each card's run and, per run, whether its owner can take it; ownable is nil when the window
+// proves no owner, as for a lone owner other than the turn itself (planReplayedHooks).
+func (w *hookWindow) ownership(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, owners []int, self int) (runs []int, ownable []bool) {
+	runs, ok := hookRuns(hooks, len(owners))
+	if !ok || (len(owners) == 1 && owners[0] != self) || !w.agrees(hooks, runs, owners) {
+		return nil, nil
+	}
+	return runs, acceptedRunClean(p, hooks, runs, owners, self)
 }
 
 // agrees reports whether every card the record holds outside a reverted turn sits in the owner its run names.
@@ -170,7 +179,7 @@ func (plan *hookPlan) noteRuns(hooks []translate.ReplayedHook, runs, owners []in
 }
 
 // hookRuns answers each card's run when hooks form exactly n runs of one identical hook-ID sequence, a run ending
-// where a hook ID repeats. n below 2 proves nothing: any window is one run, a lost attempt's cards included.
+// where a hook ID repeats.
 func hookRuns(hooks []translate.ReplayedHook, n int) ([]int, bool) {
 	size := len(hooks)
 	for k := 1; k < len(hooks); k++ {
@@ -179,7 +188,7 @@ func hookRuns(hooks []translate.ReplayedHook, n int) ([]int, bool) {
 			break
 		}
 	}
-	if n < 2 || size == 0 || len(hooks) != n*size {
+	if n < 1 || size == 0 || len(hooks) != n*size {
 		return nil, false
 	}
 	runs := make([]int, len(hooks))
