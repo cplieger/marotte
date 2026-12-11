@@ -40,7 +40,7 @@
           "at": "2026-11-16T09:00:00+01:00",
           "due_at": "2026-11-16T09:00:00+01:00",
           "event_id": "every:sample",
-          "late_by": "0s",
+          "late_by": 0,
           "rule": "Sample",
           "trigger": "every",
           "trigger_name": "every 1 h"
@@ -78,7 +78,7 @@
           "at": "2026-11-16T09:00:00+01:00",
           "due_at": "2026-11-16T09:00:00+01:00",
           "event_id": "at:sample",
-          "late_by": "0s",
+          "late_by": 0,
           "rule": "Sample",
           "trigger": "at",
           "trigger_name": "every day at 09:00"
@@ -210,57 +210,82 @@
         "op": "is",
         "phrase": "is {value}",
         "negative": "is not {value}",
-        "value": true,
-        "list": true
+        "types": [
+          "text",
+          "number",
+          "list"
+        ],
+        "value": true
       },
       {
         "op": "one_of",
         "phrase": "is one of {values}",
         "negative": "is not one of {values}",
-        "value": false,
-        "list": true
+        "types": [
+          "text",
+          "number",
+          "list"
+        ],
+        "value": false
       },
       {
         "op": "contains",
         "phrase": "contains {value}",
         "negative": "does not contain {value}",
-        "value": true,
-        "list": true
+        "types": [
+          "text",
+          "list"
+        ],
+        "value": true
       },
       {
         "op": "starts_with",
         "phrase": "starts with {value}",
         "negative": "does not start with {value}",
-        "value": true,
-        "list": true
+        "types": [
+          "text",
+          "list"
+        ],
+        "value": true
       },
       {
         "op": "matches",
         "phrase": "matches {value}",
         "negative": "does not match {value}",
-        "value": true,
-        "list": true
+        "types": [
+          "text",
+          "list"
+        ],
+        "value": true
       },
       {
         "op": "above",
         "phrase": "is above {value}",
         "negative": "is at most {value}",
-        "value": true,
-        "list": false
+        "types": [
+          "number"
+        ],
+        "value": true
       },
       {
         "op": "below",
         "phrase": "is below {value}",
         "negative": "is at least {value}",
-        "value": true,
-        "list": false
+        "types": [
+          "number"
+        ],
+        "value": true
       },
       {
         "op": "is_set",
         "phrase": "is set",
         "negative": "is not set",
-        "value": false,
-        "list": true
+        "types": [
+          "text",
+          "number",
+          "list"
+        ],
+        "value": false
       }
     ],
     "common_fields": [
@@ -269,6 +294,9 @@
       "trigger_name",
       "rule",
       "at",
+      "late_by"
+    ],
+    "common_numbers": [
       "late_by"
     ],
     "limits": {
