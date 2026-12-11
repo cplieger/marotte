@@ -185,6 +185,16 @@ func Unavailable(w http.ResponseWriter, clientMsg string, err error) {
 	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, envelope{Error: clientMsg})
 }
 
+// CodeEngineDown marks EngineDown's 503: no agent engine ran, so the request reached nothing.
+const CodeEngineDown = "engine_down"
+
+// EngineDown writes the 503 for a request no agent engine was running to take: nothing reached kiro-cli, so the
+// client may send it again once the engine is back.
+func EngineDown(w http.ResponseWriter) {
+	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
+		ErrorJSONWithCode("The agent engine is not running. Try again once it is back.", CodeEngineDown))
+}
+
 // retryAfterSeconds is short: a read fault is usually a transient storage error.
 const retryAfterSeconds = "1"
 

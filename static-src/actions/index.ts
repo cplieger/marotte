@@ -55,6 +55,9 @@ export const REPLAY_WINDOW_MS = 300_000;
  *  `pressAgainReplays` (press-again.ts) instead. */
 export const REPLAY = { windowMs: REPLAY_WINDOW_MS } as const;
 
+/** internal/httpreply EngineDown's code: no agent engine ran, so the request reached nothing. Spread into a request. */
+export const ENGINE_DOWN = { noEffect: ["engine_down"], preLookup: ["engine_down"] } as const;
+
 /** A defineAction's definition with its effect. */
 export type EffectDefinition<TArgs, TResult, TOp = unknown> = ActionDefinition<
   TArgs,

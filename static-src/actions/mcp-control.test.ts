@@ -40,30 +40,53 @@ describe("reconnectServer", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [503, "The agent engine is not running. Try again once it is back."],
-    [502, "kiro-cli did not reset the server."],
-  ])("a %i shows the server's sentence and never reports success", async (status, sentence) => {
+  // internal/httpreply EngineDown: nothing reached kiro-cli, so the reset is resent and then worded as refused.
+  it("a 503 engine_down is resent, then shows the server's sentence", async () => {
     const toast = await import("../toast.js");
     vi.mocked(toast.error).mockClear();
+    const sentence = "The agent engine is not running. Try again once it is back.";
     mockFetch.mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify({ error: sentence }), { status })),
+      Promise.resolve(
+        new Response(JSON.stringify({ error: sentence, code: "engine_down" }), { status: 503 }),
+      ),
     );
+    vi.useRealTimers();
     const done = vi.fn();
-    const settled = reconnectServer
-      .dispatch({ server: "everything" }, { onSuccess: done })
-      .catch(() => undefined);
-    await vi.advanceTimersByTimeAsync(5_000);
-    await settled;
-    // An unkeyed write that may have run is never resent.
-    expect(mockFetch).toHaveBeenCalledOnce();
+    await reconnectServer.dispatch({ server: "everything" }, { onSuccess: done }).outcome;
+    expect(mockFetch.mock.calls.length).toBeGreaterThan(1);
     expect(done).not.toHaveBeenCalled();
-    expect(toast.error).toHaveBeenCalledWith(
-      `Could not reconnect integration: ${IN_DOUBT}`,
-      // Unkeyed, so no Retry.
-      undefined,
-    );
+    expect(vi.mocked(toast.error).mock.calls.map((c) => c[0])).toEqual([
+      `Could not reconnect integration: ${sentence}`,
+    ]);
   });
+
+  it.each([
+    [503, "Service Unavailable"],
+    [502, "kiro-cli did not reset the server."],
+  ])(
+    "an uncoded %i may have run: worded so, and never reports success",
+    async (status, sentence) => {
+      const toast = await import("../toast.js");
+      vi.mocked(toast.error).mockClear();
+      mockFetch.mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ error: sentence }), { status })),
+      );
+      const done = vi.fn();
+      const settled = reconnectServer
+        .dispatch({ server: "everything" }, { onSuccess: done })
+        .catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await settled;
+      // An unkeyed write that may have run is never resent.
+      expect(mockFetch).toHaveBeenCalledOnce();
+      expect(done).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith(
+        `Could not reconnect integration: ${IN_DOUBT}`,
+        // Unkeyed, so no Retry.
+        undefined,
+      );
+    },
+  );
 });
 
 describe("signInServer", () => {

@@ -1,4 +1,11 @@
-import { ActionError, apiAction, retryNetwork, REPLAY, RETRY_STANDARD } from "./index.js";
+import {
+  ActionError,
+  apiAction,
+  ENGINE_DOWN,
+  retryNetwork,
+  REPLAY,
+  RETRY_STANDARD,
+} from "./index.js";
 import type { ActionErrorLike, ApiErrorInfo, ApiErrorDecision } from "./index.js";
 
 import {
@@ -336,6 +343,7 @@ export const reconnectServer = apiAction<{ server: string }, void>({
     method: "POST",
     path: `${MCP_API}/reconnect`,
     body: { server },
+    ...ENGINE_DOWN,
   }),
   error: "Could not reconnect integration",
 });
@@ -352,6 +360,7 @@ export const signInServer = apiAction<{ server: string }, void>({
     method: "POST",
     path: `${MCP_API}/sign-in`,
     body: { server },
+    ...ENGINE_DOWN,
   }),
   error: "Could not start the sign-in",
 });
@@ -388,7 +397,7 @@ export const setClientSecret = apiAction<
   name: "mcp.set_client_secret",
   effect: "write",
   scope: (args) => "mcp-client-secret:" + args.server,
-  request: (body) => ({ method: "PUT", path: CLIENT_SECRET_API, body }),
+  request: (body) => ({ method: "PUT", path: CLIENT_SECRET_API, body, ...ENGINE_DOWN }),
   // Shown inline on the server's form, which stays open.
   error: false,
 });
@@ -404,7 +413,13 @@ export const clearClientSecret = apiAction<
   retry: RETRY_STANDARD,
   idempotencyKey: true,
   scope: (args) => "mcp-client-secret:" + args.server,
-  request: (body) => ({ method: "DELETE", path: CLIENT_SECRET_API, body, replay: REPLAY }),
+  request: (body) => ({
+    method: "DELETE",
+    path: CLIENT_SECRET_API,
+    body,
+    replay: REPLAY,
+    ...ENGINE_DOWN,
+  }),
   error: "Could not remove the client secret",
 });
 
@@ -446,7 +461,7 @@ export const signInOrganization = apiAction<void, void>({
   effect: "write",
   // NO retry: kiro-cli starts a new browser round trip for each one.
   scope: () => "mcp-identity-provider-session",
-  request: () => ({ method: "POST", path: `${IDP_API}/sign-in` }),
+  request: () => ({ method: "POST", path: `${IDP_API}/sign-in`, ...ENGINE_DOWN }),
   error: "Could not start the organization sign-in",
 });
 
@@ -456,6 +471,6 @@ export const signOutOrganization = apiAction<void, void>({
   name: "mcp.sign_out_organization",
   effect: "write",
   scope: () => "mcp-identity-provider-session",
-  request: () => ({ method: "POST", path: `${IDP_API}/sign-out` }),
+  request: () => ({ method: "POST", path: `${IDP_API}/sign-out`, ...ENGINE_DOWN }),
   error: "Could not sign out of the organization",
 });
