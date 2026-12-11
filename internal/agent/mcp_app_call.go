@@ -367,7 +367,14 @@ func appCallCancelledLine() marotte.McpAppCallLine {
 
 // appCallDeniedLine is a refusal as the view's SDK expects one from a tool: a result with isError.
 func appCallDeniedLine(msg string) marotte.McpAppCallLine {
-	raw, _ := json.Marshal(map[string]any{"content": []any{map[string]string{"type": "text", "text": msg}}, "isError": true})
+	type block struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	raw, _ := json.Marshal(struct {
+		Content []block `json:"content"`
+		IsError bool    `json:"isError"`
+	}{Content: []block{{Type: marotte.ContentTypeText, Text: msg}}, IsError: true})
 	return marotte.McpAppCallLine{Result: raw}
 }
 
