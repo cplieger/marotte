@@ -12,14 +12,17 @@ import (
 
 // engineRouter places the frames no session lane claims: a run's lifecycle frames on its owner's lane (the session
 // that launched it, or a chat's), a step's live frames and requests on its run's owner, a step's replay frames on the
-// engine lane, read open or not. Its tables are written on the read loop, in pipe order, and through three methods
-// that do no I/O under its mutex; the read loop takes the engine's lane table and releases it before Route, and no
+// engine lane, read open or not, and a sub-agent session's frames on its chat's lane. Its tables are written on the
+// read loop, in pipe order, and through methods that do no I/O under its mutex; the read loop takes the engine's lane table and releases it before Route, and no
 // method here calls back into the engine, so the two mutexes never nest.
 type engineRouter struct {
 	// owner: workflowId → the session whose lane takes the run's frames.
 	owner map[string]marotte.SessionID
 	// steps: step session → its run.
 	steps map[marotte.SessionID]string
+	// children: a sub-agent session kiro-cli opened → the chat session whose lane takes its frames. A row outlives its
+	// job, since a child can run a redirected turn after the job ended; only the chat's delete forgets it.
+	children map[marotte.SessionID]marotte.SessionID
 	// started journals, per engine generation, every run a run_start or node_start was read for and no run_complete
 	// or paused since: the read loop records it before the frame's lane is consumed, so an engine end snapshots a start no
 	// consumer saw yet.
@@ -33,9 +36,10 @@ var _ bridge.Router = genRouter{}
 
 func newEngineRouter() *engineRouter {
 	return &engineRouter{
-		owner:   map[string]marotte.SessionID{},
-		steps:   map[marotte.SessionID]string{},
-		started: map[uint64]map[string]bool{},
+		owner:    map[string]marotte.SessionID{},
+		steps:    map[marotte.SessionID]string{},
+		children: map[marotte.SessionID]marotte.SessionID{},
+		started:  map[uint64]map[string]bool{},
 	}
 }
 
@@ -58,27 +62,61 @@ func (r *engineRouter) route(h *bridge.FrameHead, gen uint64) marotte.SessionID 
 		return ""
 	}
 	if strings.HasPrefix(h.Method, workflowMethodPrefix) && h.WorkflowID != "" {
-		switch h.Method {
-		case methodWFRunStart:
-			if h.ParentSessionID != "" {
-				r.owner[h.WorkflowID] = h.ParentSessionID
-			}
-			r.journalLocked(gen, h.WorkflowID)
-		case methodWFNodeStart:
-			if h.SessionID != "" {
-				r.steps[h.SessionID] = h.WorkflowID
-			}
-			r.journalLocked(gen, h.WorkflowID)
-		case methodWFRunComplete, methodWFPaused:
-			// A paused run is settled for the snapshot; the start frames of its resume journal it again.
-			delete(r.started[gen], h.WorkflowID)
+		return r.routeWorkflowLocked(h, gen)
+	}
+	// A replay names a delegation another session ran (a tangent's history load carries its parent's), so only a live
+	// frame teaches a child's chat, and the first one keeps it.
+	if h.JobKind == jobKindSubagent && h.JobID != "" && h.SessionID != "" && !h.Replay {
+		if _, known := r.children[marotte.SessionID(h.JobID)]; !known {
+			r.children[marotte.SessionID(h.JobID)] = h.SessionID
 		}
-		return r.owner[h.WorkflowID]
+	}
+	if parent, ok := r.children[h.SessionID]; ok {
+		return parent
 	}
 	if wf, ok := r.steps[h.SessionID]; ok {
 		return r.owner[wf]
 	}
 	return ""
+}
+
+// routeWorkflowLocked learns a run's owner and steps from its lifecycle frame and returns the owner.
+func (r *engineRouter) routeWorkflowLocked(h *bridge.FrameHead, gen uint64) marotte.SessionID {
+	switch h.Method {
+	case methodWFRunStart:
+		if h.ParentSessionID != "" {
+			r.owner[h.WorkflowID] = h.ParentSessionID
+		}
+		r.journalLocked(gen, h.WorkflowID)
+	case methodWFNodeStart:
+		if h.SessionID != "" {
+			r.steps[h.SessionID] = h.WorkflowID
+		}
+		r.journalLocked(gen, h.WorkflowID)
+	case methodWFRunComplete, methodWFPaused:
+		// A paused run is settled for the snapshot; the start frames of its resume journal it again.
+		delete(r.started[gen], h.WorkflowID)
+	}
+	return r.owner[h.WorkflowID]
+}
+
+// forgetChildren drops every child row keyed by, or routed to, a session of a deleted chat's chain.
+func (r *engineRouter) forgetChildren(chain []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, id := range chain {
+		sid := marotte.SessionID(id)
+		delete(r.children, sid)
+		maps.DeleteFunc(r.children, func(_, parent marotte.SessionID) bool { return parent == sid })
+	}
+}
+
+// childParent reports the chat session a sub-agent session's frames are routed to.
+func (r *engineRouter) childParent(sessionID marotte.SessionID) (marotte.SessionID, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	parent, ok := r.children[sessionID]
+	return parent, ok
 }
 
 func (r *engineRouter) journalLocked(gen uint64, workflowID string) {
@@ -143,3 +181,6 @@ func (r *engineRouter) StepRun(sessionID marotte.SessionID) (string, bool) {
 }
 
 const workflowMethodPrefix = "_kiro/workflow/"
+
+// jobKindSubagent is the kind of a background job kiro-cli runs as a sub-agent session (details.kind).
+const jobKindSubagent = "subagent"

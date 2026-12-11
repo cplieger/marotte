@@ -210,8 +210,9 @@ func (rt *router) handleTurns(w http.ResponseWriter, r *http.Request, chatID mar
 	httpserver.WriteJSON(w, map[string]any{"turns": rows})
 }
 
-// handleSearch serves GET /api/chats/{id}/search?q=: a lexical scan of the log's sealed entries, server-side for
-// the same reason. Open entries are in the DOM, searched by the client, so the two counts are reported side by side.
+// handleSearch serves GET /api/chats/{id}/search?q=: a lexical scan of the log's sealed entries and its sub-agents'
+// logs, server-side for the same reason. Open entries are in the DOM, searched by the client, so the two counts are
+// reported side by side.
 func (rt *router) handleSearch(w http.ResponseWriter, r *http.Request, chatID marotte.ChatID) {
 	if r.Method != http.MethodGet {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
@@ -221,7 +222,7 @@ func (rt *router) handleSearch(w http.ResponseWriter, r *http.Request, chatID ma
 		httpreply.BadRequest(w, ids.ErrMsgInvalidChatID)
 		return
 	}
-	entries, drawn, err := rt.store.searchable(r.Context(), chatID)
+	entries, drawn, children, err := rt.store.searchable(r.Context(), chatID)
 	if err != nil {
 		if isAbsence(err) {
 			httpreply.NotFound(w, errMsgChatNotFound)
@@ -232,7 +233,7 @@ func (rt *router) handleSearch(w http.ResponseWriter, r *http.Request, chatID ma
 	}
 	// Both halves of in-chat search share the match-case toggle.
 	caseSensitive := r.URL.Query().Get("case") == "1"
-	httpserver.WriteJSON(w, search(entries, drawn, r.URL.Query().Get("q"), caseSensitive))
+	httpserver.WriteJSON(w, search(entries, drawn, r.URL.Query().Get("q"), caseSensitive, children...))
 }
 
 // defaultPageTurns is a page's turns when no limit is named: a few screens, one read for the common chat.
@@ -271,7 +272,7 @@ const (
 )
 
 // handleExport serves GET /api/chats/{id}/export?format=md|json as a download: Markdown (default) or the header plus
-// every entry as JSON.
+// every entry as JSON, each with every sub-agent's log.
 func (rt *router) handleExport(w http.ResponseWriter, r *http.Request, chatID marotte.ChatID) {
 	if r.Method != http.MethodGet {
 		httpreply.MethodNotAllowed(w, http.MethodGet)
@@ -286,7 +287,7 @@ func (rt *router) handleExport(w http.ResponseWriter, r *http.Request, chatID ma
 		httpreply.BadRequest(w, "unsupported export format (use md or json)")
 		return
 	}
-	c, entries, found, err := rt.loadForExport(r.Context(), chatID)
+	c, entries, children, found, err := rt.loadForExport(r.Context(), chatID)
 	if err != nil {
 		httpreply.ServerError(w, "chat read failed", fmt.Errorf("chat export %s: %w", logsafe.Field(string(chatID)), err))
 		return
@@ -297,15 +298,20 @@ func (rt *router) handleExport(w http.ResponseWriter, r *http.Request, chatID ma
 	}
 	if format == exportFormatJSON {
 		marotte.ServeToolEntries(entries, nil)
+		subagents := make([]exportedSubagent, 0, len(children))
+		for i := range children {
+			marotte.ServeToolEntries(children[i].entries, nil)
+			subagents = append(subagents, exportedSubagent{SubagentChild: children[i].child, Entries: nonNilEntries(children[i].entries)})
+		}
 		w.Header().Set("Content-Disposition",
 			dispositionAttachment(exportFilename(c.Name, string(chatID), ".json")))
-		httpserver.WriteJSON(w, map[string]any{"chat": c, keyEntries: nonNilEntries(entries)})
+		httpserver.WriteJSON(w, map[string]any{"chat": c, keyEntries: nonNilEntries(entries), "subagents": subagents})
 		return
 	}
 	w.Header().Set("Content-Disposition",
 		dispositionAttachment(exportFilename(c.Name, string(chatID), ".md")))
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	if _, err := io.WriteString(w, renderChatMarkdown(c, entries)); err != nil {
+	if _, err := io.WriteString(w, renderChatMarkdown(c, entries, children...)); err != nil {
 		slog.Debug("chat export: markdown write failed",
 			"chat_id", logsafe.Field(string(chatID)), "error", err)
 	}
@@ -325,19 +331,25 @@ func parseExportFormat(v string) (exportFormat, bool) {
 }
 
 // False for a chat with no header; an unreadable one is an error.
-func (rt *router) loadForExport(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, []marotte.Entry, bool, error) {
+func (rt *router) loadForExport(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, []marotte.Entry, []subagentRead, bool, error) {
 	c, ok, err := rt.store.Lookup(ctx, chatID)
 	if err != nil || !ok {
-		return nil, nil, false, err
+		return nil, nil, nil, false, err
 	}
-	entries, err := rt.store.All(ctx, chatID)
+	entries, children, err := rt.store.transcript(ctx, chatID)
 	if err != nil {
 		if isAbsence(err) {
-			return nil, nil, false, nil
+			return nil, nil, nil, false, nil
 		}
-		return nil, nil, false, err
+		return nil, nil, nil, false, err
 	}
-	return c, entries, true, nil
+	return c, entries, children, true, nil
+}
+
+// exportedSubagent is one sub-agent in the JSON export: its record and every entry of its log.
+type exportedSubagent struct {
+	SubagentChild
+	Entries []marotte.Entry `json:"entries"`
 }
 
 func dispositionAttachment(filename string) string {

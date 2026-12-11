@@ -40,7 +40,13 @@ const {
 } = await import("./messages-blocks.js");
 const { runCardOwners, setRunCardOwners, sliceTurn } = await import("./block-window.js");
 const { toolResultID } = await import("./entry-ids.js");
-const { clearAllEntrySigs, ensureToolCallSig, toolCallSigs } = await import("./store-signals.js");
+const {
+  clearAllEntrySigs,
+  ensureToolCallSig,
+  toolCallSigs,
+  holdRunningToolCall,
+  forgetRunningToolCalls,
+} = await import("./store-signals.js");
 const { setActive, setPainted } = await import("./store.js");
 const { liveRenderCount } = await import("./markdown.js");
 const { clampObservationCount } = await import("./clamp-text.js");
@@ -328,6 +334,66 @@ describe("a delegate's card is its invocation, and its own entries are dropped",
     const r = render([invocation("t", 1, "sub-A"), text("t", 2, "delegate", "sub-A")]);
     expect(blockElement(r.turnID, 1)).toBeInstanceOf(HTMLElement);
     expect(blockElement(r.turnID, 2)).toBeUndefined();
+  });
+});
+
+// KAS creates a sub-agent session's invocation without naming the child; the move update names it (with the job),
+// and the result carries it from then on.
+describe("a delegate named after its create", () => {
+  const create = (turnID: string): Entry =>
+    callEntry(
+      turnID,
+      1,
+      toolCall("inv-1", {
+        title: "Sub-agent: general-task-execution",
+        kind: "other",
+        status: "pending",
+      }),
+    );
+
+  afterEach(() => {
+    forgetRunningToolCalls(CHAT_ID);
+  });
+
+  it("mounts as a tool row, then as the delegate's card once the move's running value names it", () => {
+    const r = render([create("t")], { live: true });
+    expect(shape(r.body)).toEqual(["group(1)"]);
+    const call = r.turn.body[0]?.payload as EntryToolCall;
+    holdRunningToolCall(CHAT_ID, r.turnID, {
+      ...call,
+      status: "in_progress",
+      agent_subtask_id: "sess-child",
+      job: { id: "sess-child" },
+    });
+    update(r, [create("t")], true);
+    expect(shape(r.body)).toEqual(["card(sess-child)"]);
+    expect(r.body.querySelector("a.subagent-header")?.getAttribute("href")).toContain("sess-child");
+  });
+
+  it("draws the card on a fresh read of a working child, from the create the server names it on", () => {
+    const named = callEntry(
+      "t",
+      1,
+      toolCall("inv-1", {
+        title: "Sub-agent: general-task-execution",
+        kind: "other",
+        status: "pending",
+        agent_subtask_id: "sess-child",
+        job: { id: "sess-child" },
+      }),
+    );
+    const r = render([named], { live: true });
+    expect(shape(r.body)).toEqual(["card(sess-child)"]);
+    expect(r.body.querySelector("a.subagent-header")?.getAttribute("href")).toContain("sess-child");
+  });
+
+  it("keeps the card when the result arrives, and draws it from the result on a fresh read", () => {
+    const entries = [
+      create("t"),
+      resultEntry("t", 2, 1, { status: "completed", agent_subtask_id: "sess-child" }),
+    ];
+    const r = render(entries);
+    expect(shape(r.body)).toEqual(["card(sess-child)"]);
   });
 });
 

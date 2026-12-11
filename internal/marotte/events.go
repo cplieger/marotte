@@ -182,6 +182,8 @@ const (
 	EventCodeIndexStatus EventType = "code_index_status"
 	// EventEnvironmentsChanged carries the whole EnvironmentsView on each accepted _kiro/environment/changed.
 	EventEnvironmentsChanged EventType = "environments_changed"
+	// EventSubagentLog says a sub-agent session's log under the chat moved (SubagentLogPayload); its page refetches.
+	EventSubagentLog EventType = "subagent_log"
 	// EventJobUpdate is one background job's state change (GET /api/jobs's row), chat-scoped: the row's chat is the
 	// event's ChatID.
 	EventJobUpdate EventType = "job_update"

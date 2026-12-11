@@ -1,13 +1,12 @@
-// One SUBAGENT execution on its own page (/chat/{id}/subagent/{taskId}): the second surface over
-// the card's blocks. It IS the shared exec view (`subagent-exec-source.ts` folds into its model), so
-// no layout or status vocabulary lives here. View-only: a run dock with no verbs, no composer. The
-// close stops nothing but RELEASES: the demand effect drops the page once no open subagent tab
-// names its delegate. Nothing is fetched: blocks persist with `agent_subtask_id`. The page projects
-// one delegate (`sliceSubagent`); its body mounts on first `onShowNode` and is kept, as a window from
-// the lane's head that grows a slice at a time as the reader nears its end. Paged-out turns
-// say so; unopened chats fill in later.
+// One SUBAGENT execution on its own page (/chat/{id}/subagent/{taskId}), the shared exec view
+// (`subagent-exec-source.ts` folds into its model). A run dock with no verbs; a sub-agent kiro-cli runs
+// as its own session also gets a composer that redirects it while it works. The close RELEASES: the
+// demand effect drops the page once no open subagent tab names its delegate. A delegate inside the
+// chat's session is projected from the chat (`sliceSubagent`), its body a window from the lane's head
+// that grows a slice at a time as the reader nears its end; a session-backed delegate's turns are its
+// own log's (`subagent-log.ts`), each mounted whole.
 
-import { join } from "@cplieger/keyenc";
+import { join, split } from "@cplieger/keyenc";
 import { batch, el, effect, signal, touch } from "@cplieger/reactive";
 import { hasTab, openSubagentRefs, openSubagentTab } from "./tabs.js";
 import { buildExecPage, type ExecPageView } from "./exec-view/page.js";
@@ -22,9 +21,23 @@ import {
 } from "./messages-blocks.js";
 import { refreshChatView } from "./chat.js";
 import { chatTurnLive, get, isThinking, messagesVersionOf } from "./store.js";
+import {
+  childTurns,
+  childWorking,
+  forgetChildLog,
+  readChildWorking,
+  sessionBacked,
+} from "./subagent-log.js";
+import { apiAction } from "./actions/index.js";
+import { onSSE } from "./bus.js";
+import { seg } from "./path-segment.js";
+import { showToast } from "./toast.js";
+import { holdUnsaved, recheckUnsaved } from "./unsaved.js";
+import { iconEl } from "./icon-el.js";
+import type { SubagentPromptRequest } from "./wire/types.gen.js";
 import { laneSig } from "./store-signals.js";
 import { onHookVisibility } from "./hook-fold.js";
-import { ICON_TAB_AGENT } from "./icons.js";
+import { ICON_SEND, ICON_TAB_AGENT } from "./icons.js";
 import { blockShape, shapeExtends, sliceSubagent, type SubagentSlice } from "./subagent-slice.js";
 import { subagentToExec } from "./subagent-exec-source.js";
 import { parseSubagentRef, subagentRef } from "./tab-materialize.js";
@@ -41,6 +54,7 @@ import {
 } from "./block-window.js";
 import type { Turn } from "./turns.js";
 import { onViewHidden } from "./view-swap.js";
+import { buildRequestHeader } from "./fundamentals/turn-header.js";
 
 /** A detached render is addressed `(turn, lane)`, `messages-blocks.ts`'s render key; the
  *  transcript holds the same turn under the EMPTY lane, so the two cannot clobber each other. */
@@ -91,7 +105,16 @@ interface MountedPage {
   readonly view: ExecPageView;
   slice: SubagentSlice;
   readonly bodies: Map<string, BodyRender>;
+  /** A session-backed delegate's turns as mounted, by turn id. */
+  readonly childBodies: Map<string, ChildRender>;
   shownNodePath: string;
+}
+
+/** One turn of a session-backed delegate's own log, mounted whole under the delegate's body. */
+interface ChildRender {
+  host: HTMLElement;
+  shape: readonly string[];
+  sealed: boolean;
 }
 let mounted: MountedPage | undefined;
 
@@ -296,7 +319,9 @@ function installEffects(): void {
     touch(messagesVersionOf(chatID));
     const session = get(chatID);
     const slice =
-      session === undefined ? undefined : sliceSubagent(session, subtaskID, isThinking(chatID));
+      session === undefined
+        ? undefined
+        : sliceSubagent(session, subtaskID, isThinking(chatID), chatID);
     // The LANE signal too: a delta bumps the lane, not the chat's version.
     const turnID = slice?.turn?.id;
     if (turnID !== undefined) {
@@ -329,13 +354,23 @@ function paint(chatID: string, subtaskID: string, slice: SubagentSlice | undefin
   const m = kept ?? mountPage(host, dockHost, key, chatID, subtaskID, slice);
   // AFTER `mountPage`, which drops the previous page and with it its own slice.
   m.slice = slice;
+  const run = subagentToExec(subtaskID, slice, chatID, chatTurnLive(chatID));
   inPaint = true;
   try {
-    m.view.render(subagentToExec(subtaskID, slice, chatTurnLive(chatID)));
+    m.view.render(run);
   } finally {
     inPaint = false;
   }
-  syncBodies(m);
+  const backed = sessionBacked(subtaskID, slice.invocation?.job);
+  const turns = backed ? (childTurns(chatID, subtaskID) ?? []) : [];
+  // The child's own log answers once read: a redirect's turn runs past its job's end.
+  const working = childWorking(chatID, subtaskID) ?? inFlight(run.state);
+  if (backed && working) {
+    paintComposer({ chatID, session: subtaskID });
+  } else {
+    dropDraft({ chatID, session: subtaskID });
+  }
+  syncShown(m, backed, turns);
   wireDoor();
   if (kept === undefined) {
     restoreScroll(m);
@@ -365,6 +400,54 @@ function syncBodies(m: MountedPage): void {
   }
   for (const [id, rec] of m.bodies) {
     renderBody(rec, m.chatID, id, slice);
+  }
+}
+
+/** The shown delegate's body: its own log's turns for a session-backed one, else its lane of the chat. */
+function syncShown(m: MountedPage, backed: boolean, turns: readonly Turn[]): void {
+  if (backed) {
+    syncChild(m, turns);
+  } else {
+    syncBodies(m);
+  }
+}
+
+/** Mount and bring current each turn of a session-backed delegate's own log, once its node is shown. */
+function syncChild(m: MountedPage, turns: readonly Turn[]): void {
+  if (m.shownNodePath !== m.subtaskID || turns.length === 0) {
+    return;
+  }
+  const box = m.view.bodyFor(m.subtaskID);
+  for (const turn of turns) {
+    const shape = blockShape(turn.body);
+    const live = turn.outcome === "running";
+    let rec = m.childBodies.get(turn.id);
+    if (rec === undefined) {
+      const host = el("div", { className: "subagent-child-turn" });
+      const words = turn.trigger?.text.trim() ?? "";
+      if (words !== "") {
+        box.append(buildRequestHeader(words));
+      }
+      box.append(host);
+      rec = { host, shape, sealed: false };
+      m.childBodies.set(turn.id, rec);
+      buildDetachedBody(host, turn, m.chatID, "", live);
+    } else if (shapeExtends(rec.shape, shape) && rec.shape.length > 0) {
+      updateDetachedBody(rec.host, turn, m.chatID, "", live);
+    } else {
+      const host = rec.host;
+      rebuildDetached(() => {
+        disposeDetachedBody(turn.id, "");
+        host.replaceChildren();
+        buildDetachedBody(host, turn, m.chatID, "", live);
+      });
+      rec.sealed = false;
+    }
+    rec.shape = shape;
+    if (!live && !rec.sealed) {
+      rec.sealed = true;
+      finalizeDetachedBody(turn.id, "");
+    }
   }
 }
 
@@ -440,7 +523,8 @@ function mountPage(
       }
       m.shownNodePath = node?.path ?? "";
       if (!inPaint) {
-        syncBodies(m);
+        const backed = sessionBacked(m.subtaskID, m.slice.invocation?.job);
+        syncShown(m, backed, backed ? (childTurns(m.chatID, m.subtaskID) ?? []) : []);
       }
     },
   });
@@ -451,6 +535,7 @@ function mountPage(
     view: built,
     slice,
     bodies: new Map(),
+    childBodies: new Map(),
     shownNodePath: "",
   };
   host.replaceChildren(built.root);
@@ -468,8 +553,216 @@ function unmount(): void {
   for (const [subtaskID, rec] of m.bodies) {
     disposeDetachedBody(rec.turnID, subtaskID);
   }
+  for (const turnID of m.childBodies.keys()) {
+    disposeDetachedBody(turnID, "");
+  }
+  forgetChildLog(m.chatID, m.subtaskID);
+  paintComposer(undefined);
   m.view.dispose();
   m.view.root.remove();
+}
+
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+const redirect = apiAction<{ chatID: string; session: string; text: string }, void>({
+  name: "subagent.redirect",
+  effect: "write",
+  request: ({ chatID, session, text }) => ({
+    method: "POST",
+    path: `/api/chats/${seg(chatID)}/subagents/${seg(session)}/prompt`,
+    body: { text } satisfies SubagentPromptRequest,
+  }),
+  error: false,
+});
+
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+const stopChild = apiAction<{ chatID: string; session: string }, void>({
+  name: "subagent.stop",
+  effect: "write",
+  request: ({ chatID, session }) => ({
+    method: "POST",
+    path: `/api/chats/${seg(chatID)}/subagents/${seg(session)}/cancel`,
+  }),
+  error: false,
+});
+
+interface ComposerTarget {
+  readonly chatID: string;
+  readonly session: string;
+}
+
+/** The child the composer redirects, undefined while it is hidden. */
+let composerTarget: ComposerTarget | undefined;
+let composerWired = false;
+/** Each child's unsent words, keyed by chat and child: a switch saves the box under the child it showed and loads
+ *  the next one's, and a failed send restores under the child it was sent to. */
+const drafts = new Map<string, string>();
+/** Children with a send awaiting its answer. Their box is read-only meanwhile, so a failure restores into an empty
+ *  draft and overwrites nothing. */
+const sending = new Set<string>();
+/** Children that stopped while no page showed them: their drafts are gone and a late failure restores nothing. */
+const retired = new Set<string>();
+
+function draftKey(t: ComposerTarget | undefined): string {
+  return t === undefined ? "" : join(t.chatID, t.session);
+}
+
+function composerParts(): { form: HTMLFormElement; input: HTMLTextAreaElement } | undefined {
+  const form = maybeEl("subagent-composer");
+  const input = maybeEl("subagent-composer-input");
+  return form instanceof HTMLFormElement && input instanceof HTMLTextAreaElement
+    ? { form, input }
+    : undefined;
+}
+
+function paintComposer(next: ComposerTarget | undefined): void {
+  const parts = composerParts();
+  if (parts === undefined) {
+    return;
+  }
+  const { form, input } = parts;
+  wireComposer(form, input);
+  const was = draftKey(composerTarget);
+  const now = draftKey(next);
+  if (was !== now) {
+    if (was !== "") {
+      saveDraft(was, input.value);
+    }
+    input.value = drafts.get(now) ?? "";
+  }
+  composerTarget = next;
+  retired.delete(now);
+  input.readOnly = sending.has(now);
+  form.classList.toggle("hidden", next === undefined);
+}
+
+/** Hide the composer for a child that takes no more messages, discarding its unsent words: nothing can send them. */
+function dropDraft(t: ComposerTarget): void {
+  const key = draftKey(t);
+  const parts = composerParts();
+  let held = drafts.delete(key);
+  if (parts !== undefined && draftKey(composerTarget) === key) {
+    held ||= parts.input.value.trim() !== "";
+    parts.input.value = "";
+  }
+  paintComposer(undefined);
+  if (held) {
+    recheckUnsaved();
+  }
+}
+
+/** Retire a hidden child's draft: its child stopped, or its chat is gone, so nothing can send it. */
+function retireDraft(key: string): void {
+  if (key === draftKey(composerTarget)) {
+    return;
+  }
+  retired.add(key);
+  if (drafts.delete(key)) {
+    recheckUnsaved();
+  }
+}
+
+/** A move of a hidden child holding a draft rereads whether it still works. */
+function recheckHiddenDraft(chatID: string, session: string): void {
+  const key = join(chatID, session);
+  if (!drafts.has(key) || key === draftKey(composerTarget)) {
+    return;
+  }
+  void readChildWorking(chatID, session).then((working) => {
+    if (!working) {
+      retireDraft(key);
+    }
+  });
+}
+
+function saveDraft(key: string, text: string): void {
+  if (text.trim() === "") {
+    drafts.delete(key);
+  } else {
+    drafts.set(key, text);
+  }
+}
+
+function wireComposer(form: HTMLFormElement, input: HTMLTextAreaElement): void {
+  if (composerWired) {
+    return;
+  }
+  composerWired = true;
+  holdUnsaved(
+    "a message to a sub-agent",
+    () => (input.isConnected && input.value.trim() !== "") || drafts.size > 0,
+  );
+  onSSE("subagent_log", (chatID, p) => {
+    recheckHiddenDraft(chatID, p.session);
+  });
+  onSSE("chat_deleted", (_chatID, p) => {
+    for (const key of [...drafts.keys(), ...sending]) {
+      if (split(key)[0] === p.id) {
+        retireDraft(key);
+      }
+    }
+  });
+  form.querySelector(".send-btn")?.replaceChildren(iconEl(ICON_SEND));
+  const stop = form.querySelector<HTMLButtonElement>(".subagent-stop");
+  stop?.addEventListener("click", () => {
+    const target = composerTarget;
+    if (target === undefined || stop.disabled) {
+      return;
+    }
+    stop.disabled = true;
+    void stopChild.dispatch(target).outcome.then((o) => {
+      stop.disabled = false;
+      if (o.status === "error") {
+        showToast(o.error.message || "The sub-agent did not stop", "error");
+      }
+    });
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    sendRedirect(input);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+}
+
+function sendRedirect(input: HTMLTextAreaElement): void {
+  const target = composerTarget;
+  const text = input.value.trim();
+  if (target === undefined || text === "") {
+    return;
+  }
+  const key = draftKey(target);
+  if (sending.has(key)) {
+    return;
+  }
+  input.value = "";
+  drafts.delete(key);
+  sending.add(key);
+  input.readOnly = true;
+  recheckUnsaved();
+  void redirect
+    .dispatch({ chatID: target.chatID, session: target.session, text })
+    .outcome.then((o) => {
+      sending.delete(key);
+      const shown = draftKey(composerTarget) === key;
+      if (shown) {
+        input.readOnly = false;
+      }
+      if (o.status !== "error") {
+        return;
+      }
+      // Back under the child it was sent to, and into the box only while that child is the one shown.
+      if (shown) {
+        input.value = text;
+      } else if (!retired.has(key)) {
+        drafts.set(key, text);
+      }
+      recheckUnsaved();
+      showToast(o.error.message || "The sub-agent did not take the message", "error");
+    });
 }
 
 /** What a node with an empty transcript host says. Two cases (blocks persist in the chat file).

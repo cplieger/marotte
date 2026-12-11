@@ -120,7 +120,7 @@ func (s *Store) searchOneChat(ctx context.Context, ce chatEntry, query string, w
 	if f, ok := s.index.lookup(id); ok && !f.holdsAll(want) {
 		return chatScan{}
 	}
-	c, entries, drawn, err := s.indexedRead(ctx, ce)
+	c, entries, drawn, children, err := s.indexedRead(ctx, ce)
 	if err != nil {
 		// Deleted since the listing is a covered skip; anything else, a log fault after the header read included, is an
 		// unread chat the answer must report.
@@ -131,7 +131,7 @@ func (s *Store) searchOneChat(ctx context.Context, ce chatEntry, query string, w
 		return chatScan{unread: true}
 	}
 	// Always case-insensitive: the question is asked from memory.
-	sc := searchEntries(s.searchView(entries), drawn, query, false)
+	sc := searchEntries(s.searchView(entries), drawn, query, false, s.searchViews(children)...)
 	res := sc.res
 	// A title naming the subject is a result even if the body never repeats it, and a one-place match even when the
 	// body only spreads the words.
@@ -155,33 +155,37 @@ func (s *Store) searchOneChat(ctx context.Context, ce chatEntry, query string, w
 	return chatScan{match: m}
 }
 
-// indexedRead reads one chat's header, log and rail under its lock and records its filter when it has none. Writers
-// append under the same lock, so the filter matches the bytes on disk. Two concurrent builds cost only hashing.
-func (s *Store) indexedRead(ctx context.Context, ce chatEntry) (c *marotte.Chat, entries []marotte.Entry, drawn map[string]struct{}, err error) {
+// indexedRead reads one chat's header, log, rail and sub-agent logs under its lock and records its filter when it has
+// none. Writers append under the same lock, so the filter matches the bytes on disk. Two concurrent builds cost only
+// hashing.
+func (s *Store) indexedRead(ctx context.Context, ce chatEntry) (c *marotte.Chat, entries []marotte.Entry, drawn map[string]struct{}, children []subagentRead, err error) {
 	id := marotte.ChatID(ce.id)
 	m := s.lock(id)
 	m.Lock()
 	defer m.Unlock()
 	c, err = s.load(ctx, id)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil, s.absentErr(id)
+		return nil, nil, nil, nil, s.absentErr(id)
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	l, err := s.logFor(ctx, id)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	entries, err = l.All()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	drawn = drawnSet(l.RailRows())
-	if _, indexed := s.index.lookup(id); !indexed {
-		s.index.put(id, buildChatFilter(c.Name, entries))
+	if children, err = s.subagentReadsLocked(ctx, id); err != nil {
+		return nil, nil, nil, nil, err
 	}
-	return c, entries, drawn, nil
+	if _, indexed := s.index.lookup(id); !indexed {
+		s.index.put(id, buildChatFilter(c.Name, entries, children...))
+	}
+	return c, entries, drawn, children, nil
 }
 
 // chatEntries lists every chat directory (a valid id with chat.json). A failed listing, an unread header or a dying

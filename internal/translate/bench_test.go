@@ -94,6 +94,8 @@ type baseDeps struct {
 	stopped map[string]marotte.TurnStopCause
 	// sessionChats is the chat each live ACP session id belongs to, for ChatForACPSession.
 	sessionChats map[string]marotte.ChatID
+	// children stands in for the sub-agent logs, over turns.
+	children *childLogs
 }
 
 type termRendered struct {
@@ -112,6 +114,14 @@ func newBaseDeps() *baseDeps {
 		runBetween:  map[string][]marotte.Entry{},
 		prompts:     map[marotte.ChatID]*turnlog.Turn{},
 	}
+}
+
+// SubagentLogs is the double's child logs, opened on first use.
+func (d *baseDeps) SubagentLogs() SubagentAppender {
+	if d.children == nil {
+		d.children = newChildLogs(d.turns)
+	}
+	return d.children
 }
 
 func (d *baseDeps) SteerWaiting(chatID marotte.ChatID, in *marotte.SteerQueuedPayload) (marotte.SteerQueuedPayload, bool) {

@@ -21,13 +21,13 @@ import (
 
 // list returns a deep copy of every server with secrets masked. Safe to
 // serve directly over the wire.
-func (s *Store) list(ctx context.Context) []*serverView {
+func (s *Store) list(ctx context.Context) []*ServerView {
 	if ctx.Err() != nil {
 		return nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]*serverView, 0, len(s.servers))
+	out := make([]*ServerView, 0, len(s.servers))
 	for _, sv := range s.servers {
 		out = append(out, s.publicView(sv))
 	}
@@ -54,7 +54,7 @@ func (s *Store) enabledRaw(ctx context.Context) []*Server {
 }
 
 // get returns a masked copy of one server, or nil.
-func (s *Store) get(_ context.Context, id serverID) *serverView {
+func (s *Store) get(_ context.Context, id serverID) *ServerView {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, sv := range s.servers {
@@ -68,7 +68,7 @@ func (s *Store) get(_ context.Context, id serverID) *serverView {
 // Create inserts a new server, assigning a fresh ID and timestamps.
 // Validates shape before persisting. Returns a masked copy of the
 // stored record.
-func (s *Store) Create(ctx context.Context, in *Server) (*serverView, error) {
+func (s *Store) Create(ctx context.Context, in *Server) (*ServerView, error) {
 	now := time.Now().UnixMilli()
 	rec := &Server{
 		ID:                     newID(),
@@ -319,7 +319,7 @@ func (s *Store) importOneLocked(sv *Server, position int, now int64) (importResu
 // secretMask are preserved from the existing record, so a client can
 // edit non-secret fields without re-submitting the secret. Returns a
 // masked copy of the stored record.
-func (s *Store) update(ctx context.Context, id serverID, in *Server) (*serverView, error) {
+func (s *Store) update(ctx context.Context, id serverID, in *Server) (*ServerView, error) {
 	if err := s.acquireWrite(ctx); err != nil {
 		return nil, err
 	}
@@ -394,7 +394,7 @@ func (s *Store) update(ctx context.Context, id serverID, in *Server) (*serverVie
 
 // setEnabled flips the enabled flag for one server. Returns the updated
 // masked copy. An unchanged flag writes no record but heals KAS's file.
-func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*serverView, error) {
+func (s *Store) setEnabled(ctx context.Context, id serverID, enabled bool) (*ServerView, error) {
 	if err := s.acquireWrite(ctx); err != nil {
 		return nil, err
 	}

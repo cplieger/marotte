@@ -39,16 +39,57 @@ type searchItem struct {
 	// call and result are a tool item's payloads, which `file:` reads; title is its drawn title, which `tool:` reads.
 	call   *marotte.EntryToolCall
 	result *marotte.EntryToolResult
-	title  string
-	kind   ItemKind
-	turn   string
-	lane   string
+	// under is set on an item of a sub-agent's log: the child session and the parent card that opens it.
+	under *childCard
+	title string
+	kind  ItemKind
+	turn  string
+	lane  string
 	// entries are every member entry id, the first being the anchor.
 	entries []string
 	segs    []segment
 	ordinal int
 	// at is the log index of the first member, the item order.
 	at int
+}
+
+// childCard is a sub-agent's session and the parent tool card, the run_subagent_session call naming that session,
+// whose opener shows its log.
+type childCard struct {
+	session string
+	turn    string
+	entry   string
+	lane    string
+	ordinal int
+}
+
+// withChildItems splices a sub-agent's items in right after its parent card, behind any child already spliced there.
+// A child no drawn card names has nowhere to land: its items are left out and placed is false.
+func withChildItems(items []searchItem, sub *SubagentChild, child []searchItem) (out []searchItem, placed bool) {
+	at := slices.IndexFunc(items, func(it searchItem) bool { return it.under == nil && namesChild(&it, sub) })
+	if at < 0 {
+		return items, false
+	}
+	card := &childCard{session: sub.Session, turn: items[at].turn, entry: items[at].entries[0], lane: items[at].lane, ordinal: items[at].ordinal}
+	for i := range child {
+		child[i].under = card
+	}
+	at++
+	for at < len(items) && items[at].under != nil {
+		at++
+	}
+	return slices.Insert(items, at, child...), true
+}
+
+// namesChild reports the card the child's record names, or one whose call or result carries the child's session.
+func namesChild(it *searchItem, sub *SubagentChild) bool {
+	if it.kind != itemTool {
+		return false
+	}
+	if it.call != nil && (sub.Card != "" && it.call.ID == sub.Card || it.call.AgentSubtaskID == sub.Session) {
+		return true
+	}
+	return it.result != nil && it.result.AgentSubtaskID == sub.Session
 }
 
 // searchItems lists the items of the drawn turns in log order of their first member. Boundaries are the client's:
@@ -445,6 +486,10 @@ func (sc *itemScan) addHit(mk func() Hit) {
 
 func baseHit(it *searchItem) Hit {
 	h := Hit{TurnID: it.turn, EntryID: it.entries[0], Lane: it.lane, Kind: it.kind, Turn: it.ordinal, Segments: []SegmentKind{}}
+	if c := it.under; c != nil {
+		h.Subagent = &SubagentHit{Session: c.session, TurnID: it.turn, EntryID: it.entries[0], Lane: it.lane, Kind: it.kind}
+		h.TurnID, h.EntryID, h.Lane, h.Kind, h.Turn = c.turn, c.entry, c.lane, itemTool, c.ordinal
+	}
 	for _, sg := range it.segs {
 		if sg.caller != nil && h.Caller == nil {
 			h.Caller = sg.caller
@@ -507,7 +552,8 @@ func (g *spreadGroup) take(i int, it *searchItem, sp *itemSpans) {
 	}
 }
 
-// spreadTurns adds one hit per (turn, lane) whose kept items hold every term between them, in item order.
+// spreadTurns adds one hit per (turn, lane) whose kept items hold every term between them, in item order. A
+// sub-agent's item keeps its own turn, so its words never join the parent turn's.
 func spreadTurns(sc *itemScan, items []searchItem, kept []int, spans []itemSpans, terms int) {
 	var order []toolRunKey
 	groups := make(map[toolRunKey]*spreadGroup)
@@ -533,7 +579,11 @@ func spreadTurns(sc *itemScan, items []searchItem, kept []int, spans []itemSpans
 		sc.addHit(func() Hit {
 			it := &items[g.first]
 			h := baseHit(it)
-			h.Kind = itemTurn
+			if h.Subagent != nil {
+				h.Subagent.Kind = itemTurn
+			} else {
+				h.Kind = itemTurn
+			}
 			h.Segments = g.kinds
 			runes := []rune(it.segs[g.hit.seg].text)
 			h.Excerpt = excerptAround(runes, g.hit.Rune, g.hit.Runes)

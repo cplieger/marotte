@@ -12,9 +12,9 @@ import (
 )
 
 // The cross-chat candidate index: one Bloom filter per chat over the rune trigrams of what the scan searches (the
-// title, every entry's entrySegments and each message's text as appendProse joins it, via textsearch.FoldText). It prunes, never decides:
-// no false negatives, and a saturated filter admits all. In memory: the first reading query builds it, appends extend it under the chat lock,
-// and a rewind, rewrite, run_named, header write or remove drops it.
+// title, every entry's entrySegments and each message's text as appendProse joins it, via textsearch.FoldText, its sub-agents' logs
+// included). It prunes, never decides: no false negatives, and a saturated filter admits all. In memory: the first reading query builds
+// it, appends extend it under the chat lock, and a rewind, rewrite, run_named, header write, remove or sub-agent log append drops it.
 
 const (
 	// filterBytes is one chat's bits, and with its open turns' tails and tool calls the index's cost per chat.
@@ -44,11 +44,22 @@ func newChatFilter() *chatFilter {
 	return &chatFilter{words: new([filterWords]uint64)}
 }
 
-// buildChatFilter indexes one chat's title and every entry, folded as the scan folds. Undrawn turns are indexed too:
-// drawn flips later, and the filter must stay a superset.
-func buildChatFilter(name string, entries []marotte.Entry) *chatFilter {
+// buildChatFilter indexes one chat's title, every entry and every entry of its sub-agents' logs, folded as the scan
+// folds. Undrawn turns are indexed too: drawn flips later, and the filter must stay a superset. A child log's state
+// is not kept: a child's append drops the filter (Store.writeSubagentLog).
+func buildChatFilter(name string, entries []marotte.Entry, children ...subagentRead) *chatFilter {
 	f := newChatFilter()
 	f.addText(name)
+	for i := range children {
+		child := &chatFilter{words: f.words}
+		child.indexLog(children[i].entries)
+	}
+	f.indexLog(entries)
+	return f
+}
+
+// indexLog indexes one log's entries into f, keeping the open turns' unsettled calls for the appends after it.
+func (f *chatFilter) indexLog(entries []marotte.Entry) {
 	turns := indexSearchTurns(entries, nil)
 	names := wakeFactsOf(entries).names
 	closed := make(map[string]struct{})
@@ -68,7 +79,6 @@ func buildChatFilter(name string, entries []marotte.Entry) *chatFilter {
 		}
 		f.turns[id] = t
 	}
-	return f
 }
 
 // addEntry records one appended entry into its open turn, so a tool_call's input is indexed whole before its

@@ -716,12 +716,14 @@ the field would arrive on a card that drops it. Sending it needs that host first
 whose initialize declared _meta.kiro.environmentChanges === true, and its first such connection starts
 the watcher that polls the signed-in account's persistent sandboxes. The frame carries the whole list, or
 unavailable with a reason, and marotte's Remote environments section (internal/agent/environments.go) shows it.`,
-	"capability.subagentSessions": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.subagentSessions === true and, for a
-declaring client with background jobs on, opens each top-level invoke_sub_agent run (no spec task,
-not spec generation) as its own session: role subagent, its own lease and frames, listed by
-session/list filter.subagentOf and promptable to redirect it. marotte reads a subagent's frames
-on the parent's session by agentSubtaskId and has no view for a child session, so declaring it
-would move every subagent's work off the chat. Sending it needs a subagent transcript first.`,
+	"capability.subagentSessions": `SENT true, as kiro-cli 3.9.0's own client declares it for every user.
+KAS reads _meta.kiro.subagentSessions === true in opensSubagentSessions, together with background
+jobs on and a session marotte opened (not server-owned, so never a workflow step): each top-level
+invoke_sub_agent run (no spec task, not spec generation, not nested) then becomes a background job
+whose id is a child session of role subagent, owned by the parent, with its own frames, promptable
+to redirect it. marotte routes the child's frames to its parent chat, writes them to the child's own
+log under that chat and lists the child's asks in the chat. With background jobs off, KAS keeps the
+agentSubtaskId lane on the parent's frames whatever the declaration.`,
 	"setting.codeReview": `SENT on initialize and on both session doors from "Kiro reviewer" (code_review_enabled,
 default off, matching KAS's registry row), {"enabled": false} included. The two rows are one gate:
 KAS's codeReviewEnabled lets a connection false win and otherwise takes the session value over the

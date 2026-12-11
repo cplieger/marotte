@@ -766,7 +766,7 @@ func (s *Store) purgeIdleLocked(ctx context.Context, chatID marotte.ChatID, reco
 		}
 		return kept, "", nil
 	}
-	chain := c.SessionChain()
+	chain := s.chainWithChildren(chatID, c.SessionChain())
 	s.beginTeardown(chatID, chain)
 	chatsVersion, err := s.remove(chatID)
 	if err != nil {

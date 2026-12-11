@@ -1109,6 +1109,8 @@ type testChatStore struct {
 	mutateFault atomic.Pointer[error]
 	// lookupFault, when set, fails every Lookup with it, for a test about a record that cannot be read.
 	lookupFault atomic.Pointer[error]
+	// onRecordSubagent, when set, runs before every RecordSubagent, for a test that parks the lane writing a record.
+	onRecordSubagent atomic.Pointer[func(child chat.SubagentChild)]
 	// tornDown names sessions SessionInTeardown reports in teardown besides the store's own, set through tearDown.
 	tornDown   map[string]bool
 	tornDownMu sync.Mutex
@@ -1212,6 +1214,13 @@ func (s *testChatStore) DeleteDoomed(ctx context.Context, sample chat.DoomedSamp
 }
 
 // seed writes a header for id through Mutate, staging a chat before the runtime touches it.
+func (s *testChatStore) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child *chat.SubagentChild) (chat.SubagentChild, error) {
+	if fn := s.onRecordSubagent.Load(); fn != nil {
+		(*fn)(*child)
+	}
+	return s.Store.RecordSubagent(ctx, chatID, child)
+}
+
 func (s *testChatStore) seed(tb testing.TB, id marotte.ChatID, fill func(c *marotte.Chat)) {
 	tb.Helper()
 	if _, err := s.Mutate(tb.Context(), id, func(c *marotte.Chat, _ bool) bool {
