@@ -125,8 +125,9 @@ func (g *chatGates) admit(chatID marotte.ChatID, stamp uint64) (verdict gateVerd
 	return gateAdmitted, nil
 }
 
-// awaitNoClose waits until no close or empty-turn refresh of chatID is held, reporting whether it waited; a ctx end answers the ctx's
-// error. It admits nothing: the caller takes its stamp after it and reserves, which meets a later hold itself.
+// awaitNoClose waits until no close or empty-turn refresh of chatID is held, reporting whether it waited; a ctx end
+// answers the ctx's error. It admits nothing: the caller takes its stamp after it and reserves, which meets a later
+// hold itself.
 func (g *chatGates) awaitNoClose(ctx context.Context, chatID marotte.ChatID) (bool, error) {
 	waited := false
 	for {

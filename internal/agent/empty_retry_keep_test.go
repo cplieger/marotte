@@ -13,15 +13,12 @@ import (
 
 // keptRetryHub opens chat c1 on sess-1 with a prompt in flight, its session/prompt held until the returned gate
 // closes, and returns sess-1's fake.
-func keptRetryHub(t *testing.T, configure func(b *fakeBridge)) (h *Runtime, cs *testChatStore, fakes *doorFakes, first *fakeBridge, gate chan struct{}) {
+func keptRetryHub(t *testing.T) (h *Runtime, cs *testChatStore, fakes *doorFakes, first *fakeBridge, gate chan struct{}) {
 	t.Helper()
 	gate = make(chan struct{})
 	h, cs, fakes = lostRecordHub(t, func(b *fakeBridge) {
 		if b.sessionID == "sess-1" {
 			b.blockOn = map[string]chan struct{}{marotte.MethodPrompt: gate}
-		}
-		if configure != nil {
-			configure(b)
 		}
 	})
 	seedChat(t, cs, "c1")
@@ -100,7 +97,7 @@ func wantRetryKeptOn(t *testing.T, cs *testChatStore, fakes *doorFakes, session 
 // refresh's live-run check, so the check must be made again before the record leaves the session.
 func TestPromptTurn_AnEmptyTurnWhoseForwardHeldARunStartKeepsItsSession(t *testing.T) {
 	t.Parallel()
-	_, cs, fakes, first, gate := keptRetryHub(t, nil)
+	_, cs, fakes, first, gate := keptRetryHub(t)
 	first.mu.Lock()
 	first.beforeRelease = func() {
 		first.deliver(runNotif(methodWFRunStart, map[string]any{
@@ -118,7 +115,7 @@ func TestPromptTurn_AnEmptyTurnWhoseForwardHeldARunStartKeepsItsSession(t *testi
 // chat off the session the launch is creating its run on.
 func TestPromptTurn_AnEmptyTurnDuringALaunchOnTheChatKeepsItsSession(t *testing.T) {
 	t.Parallel()
-	h, cs, fakes, first, gate := keptRetryHub(t, nil)
+	h, cs, fakes, first, gate := keptRetryHub(t)
 	seat, err := h.runs.openChatSeat(t.Context(), t.Context(), "c1", h.runs.coord.turns.gates.stamp())
 	if err != nil {
 		t.Fatalf("Setup: the launch's seat: %v", err)
@@ -133,7 +130,7 @@ func TestPromptTurn_AnEmptyTurnDuringALaunchOnTheChatKeepsItsSession(t *testing.
 // A door opened while the refresh releases the empty turn's session must not load the session the chat is leaving.
 func TestPromptTurn_ADoorDuringAnEmptyTurnsRefreshOpensTheNextSession(t *testing.T) {
 	t.Parallel()
-	h, cs, _, first, gate := keptRetryHub(t, nil)
+	h, cs, _, first, gate := keptRetryHub(t)
 	opened := make(chan marotte.SessionID, 1)
 	first.mu.Lock()
 	first.onRelease = func() {
@@ -171,7 +168,7 @@ func TestPromptTurn_ADoorDuringAnEmptyTurnsRefreshOpensTheNextSession(t *testing
 // The run a launch under way during the refresh creates is driven from the session the chat kept.
 func TestPromptTurn_ARunLaunchedDuringAnEmptyTurnsRefreshIsDrivenFromItsSession(t *testing.T) {
 	t.Parallel()
-	h, cs, fakes, first, gate := keptRetryHub(t, nil)
+	h, cs, fakes, first, gate := keptRetryHub(t)
 	seat, err := h.runs.openChatSeat(t.Context(), t.Context(), "c1", h.runs.coord.turns.gates.stamp())
 	if err != nil {
 		t.Fatalf("Setup: the launch's seat: %v", err)
@@ -198,7 +195,7 @@ func TestPromptTurn_ARunLaunchedDuringAnEmptyTurnsRefreshIsDrivenFromItsSession(
 // hold every admission on the chat.
 func TestPromptTurn_AnEmptyTurnsRunInventoryReadHoldsNoAdmission(t *testing.T) {
 	t.Parallel()
-	h, _, _, first, gate := keptRetryHub(t, nil)
+	h, _, _, first, gate := keptRetryHub(t)
 	release := holdCall(t, fakeSourceOf(t, h).lane, methodKiroWorkflowList)
 
 	endEmpty(first, gate)

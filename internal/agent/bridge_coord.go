@@ -1236,7 +1236,11 @@ func (bc *bridgeCoordinator) failedLoad(
 			"chat_id", chatID, "acp_session", acpSessionID)
 		// A run launched before the chat's first prompt leaves no turn to reset, and its loss must still show; an
 		// unreadable inventory shows no loss.
-		named, _ := bc.inventoryHolds(ctx, chatID, acpSessionID)
+		named, invErr := bc.inventoryHolds(ctx, chatID, acpSessionID)
+		if invErr != nil {
+			slog.Warn("the run inventory is unreadable, so the lost session shows no reset unless a lease names it",
+				"chat_id", chatID, "acp_session", acpSessionID, "error", invErr)
+		}
 		runsCutOff := bc.leaseKeeps(chatID, acpSessionID) || named
 		return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetSessionMissing, runsCutOff, err)
 	case bc.sessionHasLiveRun(ctx, chatID, acpSessionID):
