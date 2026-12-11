@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rule"
 )
 
 // Submission is one sent message for the chat's run order (runQueue.Submit).
@@ -80,6 +82,8 @@ var (
 	ErrSubmitStarting = errors.New("the chat is closing or starting; try again in a moment")
 	// ErrTakeWithdrawn refuses a launch's turn open: a stop withdrew the take before it opened.
 	ErrTakeWithdrawn = errors.New("the queued message was stopped before its turn opened")
+	// ErrRuleEventWithdrawn refuses a rule's queued row whose event is no longer due (ruleEventDue).
+	ErrRuleEventWithdrawn = errors.New("this Bot's automatic prompt was withdrawn before its turn opened")
 	// ErrRowSending refuses an unqueue of a row whose turn is starting or running.
 	ErrRowSending = errors.New("this follow-up is already being sent")
 	// ErrRowInKAS answers an unqueue of a row kiro-cli holds as a steer, which only a clear of its buffer removes.
@@ -221,9 +225,14 @@ func launchEntry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 }
 
 // launchQueuedRow opens row's turn on the take's reservation, which it owns from here (launchPrompt), with the
-// options its submission carried.
+// options its submission carried. A rule's row whose event is no longer due opens nothing.
 func launchQueuedRow(ctx context.Context, roles *promptRoles, l *EntryLaunch) (string, error) {
 	row := &l.Row
+	if err := ruleEventDue(ctx, roles.chats, l.Res.Chat, row.Caller); err != nil {
+		roles.admission.ReleaseTurnReservation(l.Res)
+		logLaunchRefused(l.Res.Chat, row.ID, err)
+		return "", err
+	}
 	p := &marotte.PromptCommand{
 		Text: row.Text, MessageID: row.ID, DisplayText: row.Label, Attachments: row.Attachments, Caller: row.Caller,
 		Model: row.Model, Typed: row.Typed, Parts: row.Parts,
@@ -237,6 +246,31 @@ func launchQueuedRow(ctx context.Context, roles *promptRoles, l *EntryLaunch) (s
 	}
 	slog.Info("queued prompt dispatched", "chat_id", l.Res.Chat, "message_id", row.ID)
 	return turnID, nil
+}
+
+// ruleEventDue answers ErrRuleEventWithdrawn for a row a rule's event sent unless that event is still in its rule's
+// queue and its Bot is not paused, a Run now press excepted.
+func ruleEventDue(ctx context.Context, chats chatStore, chatID marotte.ChatID, from *marotte.Caller) error {
+	if from == nil || from.Kind != marotte.CallerKindRule || from.Event == "" {
+		return nil
+	}
+	c, found, err := chats.Lookup(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if !found || c.Bot == nil {
+		return ErrRuleEventWithdrawn
+	}
+	i := slices.IndexFunc(c.Bot.Rules, func(r rule.Rule) bool { return r.ID == from.Rule })
+	if i < 0 {
+		return ErrRuleEventWithdrawn
+	}
+	q := c.Bot.Rules[i].Status.Queue
+	j := slices.IndexFunc(q, func(ev rule.QueuedEvent) bool { return ev.EventID == from.Event })
+	if j < 0 || (c.Bot.Paused && q[j].Trigger != "") {
+		return ErrRuleEventWithdrawn
+	}
+	return nil
 }
 
 // launchRetry re-sends a prompt whose turn produced nothing, once, as a turn of its own: on a recreated session, or on
@@ -272,6 +306,8 @@ func logLaunchRefused(chatID marotte.ChatID, messageID string, err error) {
 	switch {
 	case errors.Is(err, ErrTakeWithdrawn):
 		slog.Debug("a queued send was stopped before its turn opened", "chat_id", chatID, "message_id", messageID)
+	case errors.Is(err, ErrRuleEventWithdrawn):
+		slog.Info("a Bot's automatic prompt was withdrawn before its turn opened", "chat_id", chatID, "message_id", messageID)
 	case errors.Is(err, marotte.ErrChatClosedDuringCall):
 		slog.Debug("a queued send stood down: the chat closed", "chat_id", chatID, "message_id", messageID)
 	default:

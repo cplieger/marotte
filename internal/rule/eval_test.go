@@ -607,7 +607,6 @@ func TestEval_EventFieldOperators(t *testing.T) {
 		{"below", 9.5, field("f", fieldBelow, "10"), True},
 		{"below, equal", 10.0, field("f", fieldBelow, "10"), False},
 		{"above, a numeric string", "12", field("f", fieldAbove, "10"), True},
-		{"above, a word", "many", field("f", fieldAbove, "10"), False},
 		{"is a number", 5.0, field("f", fieldIs, "5"), True},
 		{"is a fraction", 5.5, field("f", fieldIs, "5.5"), True},
 		{"is a boolean", true, field("f", fieldIs, "true"), True},
@@ -626,6 +625,69 @@ func TestEval_EventFieldOperators(t *testing.T) {
 			}
 			if got := eval(not(tc.leaf), s).Value; got != refNot(tc.want) {
 				t.Errorf("negated %v, want %v", got, refNot(tc.want))
+			}
+		})
+	}
+}
+
+// A number bound over a value that is no number, or over a list, is unknown, so neither the bound nor its negative
+// holds.
+func TestEval_ANumberBoundOverNoNumberIsUnknown(t *testing.T) {
+	cases := []struct {
+		name  string
+		value any
+		leaf  Cond
+	}{
+		{"above, a word", "many", field("f", fieldAbove, "10")},
+		{"below, a word", "many", field("f", fieldBelow, "10")},
+		{"above, a duration", "10m0s", field("f", fieldAbove, "5")},
+		{"above, a boolean", true, field("f", fieldAbove, "0")},
+		{"above, a list", []string{"12"}, field("f", fieldAbove, "10")},
+		{"below, a list", []string{"3"}, field("f", fieldBelow, "10")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := snap()
+			s.Event.Fields["f"] = tc.value
+			got := eval(tc.leaf, s)
+			if got.Value != Unknown || got.Reason != "the event's f could not be read" {
+				t.Errorf("%v %q, want unknown, the event's f could not be read", got.Value, got.Reason)
+			}
+			if got := eval(not(tc.leaf), s).Value; got != Unknown {
+				t.Errorf("negated %v, want unknown", got)
+			}
+		})
+	}
+}
+
+// A time slot's late_by is its lateness in seconds, so a bound on it reads what a late slot's event carries.
+func TestEval_ALateSlotsLateByIsSeconds(t *testing.T) {
+	spec := validSpec()
+	due := at(16, 9, 0)
+	atMost5 := not(field(fieldLateBy, fieldAbove, "5"))
+	cases := []struct {
+		name   string
+		late   time.Duration
+		leaf   Cond
+		want   Truth
+		reason string
+	}{
+		{"at most 5, ten minutes late", 10 * time.Minute, atMost5, False, "the event's late_by is above 5"},
+		{"above 5, ten minutes late", 10 * time.Minute, field(fieldLateBy, fieldAbove, "5"), True, ""},
+		{"at most 5, on time", 0, atMost5, True, ""},
+		{"below 601, ten minutes late", 10 * time.Minute, field(fieldLateBy, fieldBelow, "601"), True, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			now := due.Add(tc.late)
+			ev := TimeEvent(spec, spec.Triggers[0], Slot{DueAt: due, LateBy: tc.late}, now)
+			e, err := DecodeEvent(ev.Data)
+			if err != nil {
+				t.Fatalf("DecodeEvent: %v", err)
+			}
+			got := eval(tc.leaf, Snapshot{Now: now, Trigger: spec.Triggers[0].ID, Event: e})
+			if got.Value != tc.want || got.Reason != tc.reason {
+				t.Errorf("%v %q, want %v %q (late_by %v)", got.Value, got.Reason, tc.want, tc.reason, e.Fields[fieldLateBy])
 			}
 		})
 	}

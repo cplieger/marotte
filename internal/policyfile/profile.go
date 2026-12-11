@@ -138,6 +138,14 @@ func DelegatesToSafetyCheck(presets []string) bool {
 	return slices.Contains(presets, presetApproveForMe)
 }
 
+// GrantsShell reports whether a session opened with presets runs some shell commands unasked (Trusted, Delegated and
+// Unrestricted); under any other profile every command asks.
+func GrantsShell(presets []string) bool {
+	return slices.ContainsFunc(presets, func(id string) bool {
+		return id == presetReadOnlyShell || id == presetDevShell || id == PresetAllowAll
+	})
+}
+
 // rulesGrant reports whether the file KAS reads for path holds an allow or evaluate rule, which a session's
 // presets cannot take away. Nothing to read grants nothing; a file Load refuses is an error.
 func rulesGrant(ctx context.Context, path string) (bool, error) {

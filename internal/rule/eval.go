@@ -181,10 +181,24 @@ func (e evaluator) field(l *EventLeaf) Truth {
 	case fieldMissing:
 		return False
 	}
+	if l.Op == fieldAbove || l.Op == fieldBelow {
+		return compareNumber(l, v)
+	}
 	if list, ok := v.([]string); ok {
 		return truth(compareList(l, list))
 	}
 	return truth(compareScalar(l, v))
+}
+
+// compareNumber is unknown over a value that is not a finite number, a list's included, so neither a bound nor its
+// negative holds there.
+func compareNumber(l *EventLeaf, v any) Truth {
+	n, okN := number(v)
+	ref, okRef := number(l.Value)
+	if !okN || !okRef {
+		return Unknown
+	}
+	return truth((l.Op == fieldAbove && n > ref) || (l.Op == fieldBelow && n < ref))
 }
 
 func compareList(l *EventLeaf, list []string) bool {
@@ -193,24 +207,14 @@ func compareList(l *EventLeaf, list []string) bool {
 		return len(list) > 0
 	case fieldContains:
 		return slices.Contains(list, l.Value)
-	case fieldAbove, fieldBelow:
-		return false
 	}
 	return slices.ContainsFunc(list, func(item string) bool { return compareText(l, item) })
 }
 
 func compareScalar(l *EventLeaf, v any) bool {
-	switch l.Op {
-	case fieldIsSet:
+	if l.Op == fieldIsSet {
 		s, isText := v.(string)
 		return !isText || s != ""
-	case fieldAbove, fieldBelow:
-		n, okN := number(v)
-		ref, okRef := number(l.Value)
-		if !okN || !okRef {
-			return false
-		}
-		return (l.Op == fieldAbove && n > ref) || (l.Op == fieldBelow && n < ref)
 	}
 	text, ok := scalarText(v)
 	return ok && compareText(l, text)

@@ -12,6 +12,8 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/policyfile"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -268,5 +270,42 @@ func TestChatSessionOpts_AStartedBotWithMemoryListsItsDirectory(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestChatSessionOpts_ABotsShellGrantsFollowItsDoorsProfile pins that the role a Bot's door sends grants KAS's default
+// shell list only when the door's own presets grant shell: the chat's security_profile when it has one, else the
+// Settings profile.
+func TestChatSessionOpts_ABotsShellGrantsFollowItsDoorsProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings, own string
+		shell               bool
+	}{
+		{"its own Guarded profile", policyfile.ProfileTrusted, policyfile.ProfileGuarded, false},
+		{"its own Read-only profile", policyfile.ProfileTrusted, policyfile.ProfileReadOnly, false},
+		{"no profile of its own under Guarded Settings", policyfile.ProfileGuarded, "", false},
+		{"its own Trusted profile under Guarded Settings", policyfile.ProfileGuarded, policyfile.ProfileTrusted, true},
+		{"no profile of its own under Trusted Settings", policyfile.ProfileTrusted, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := t.TempDir()
+			writeSetting(t, config, settings.KeySecurityProfile, tc.settings)
+			opts, _ := botDoorOpts(t, false, func(c *marotte.Chat) {
+				c.SecurityProfile = tc.own
+				c.Bot = &marotte.Bot{Goal: "Answer the weekly questions.", StartedAt: 1}
+			}, WithConfigDir(config))
+			if len(opts.CustomAgents) != 1 {
+				t.Fatalf("CustomAgents = %+v, want the role", opts.CustomAgents)
+			}
+			var shell []string
+			for _, r := range opts.CustomAgents[0].Permissions.Rules {
+				if r.Capability == "shell" {
+					shell = append(shell, r.Match...)
+				}
+			}
+			if got := slices.Contains(shell, "git status"); got != tc.shell || (!tc.shell && len(shell) != 0) {
+				t.Errorf("the role's shell grants = %v, want the default list %v", shell, tc.shell)
+			}
+		})
 	}
 }

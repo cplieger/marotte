@@ -414,7 +414,7 @@ func (v *condCheck) eventLeaf(e *EventLeaf, path string) {
 	if !opOK {
 		v.add(path+".op", "Pick how to compare the field")
 	} else {
-		checkOperand(e, d, path, v.add)
+		checkOperand(e, &d, path, v.add)
 	}
 	if e.Trigger != "" && v.byID[e.Trigger] == nil {
 		v.add(path+".trigger", "This rule has no such trigger")
@@ -424,29 +424,57 @@ func (v *condCheck) eventLeaf(e *EventLeaf, path string) {
 		v.add(path+".field", "Pick a field")
 		return
 	}
-	found, list := v.fieldOn(e)
-	switch {
-	case !found:
+	types := v.fieldTypes(e)
+	if len(types) == 0 {
 		v.add(path+".field", "No trigger of this rule has this field")
-	case list && opOK && !d.list:
-		v.add(path+".op", "A list cannot be compared as a number")
+		return
+	}
+	if !opOK {
+		return
+	}
+	for _, ft := range anyType {
+		if slices.Contains(types, ft) && !slices.Contains(d.types, ft) {
+			v.add(path+".op", opTypeErrors[ft])
+			return
+		}
 	}
 }
 
-// fieldOn answers whether a trigger the leaf applies to carries its field, and whether one carries it as a list.
-func (v *condCheck) fieldOn(e *EventLeaf) (found, list bool) {
+// opTypeErrors say why an operator cannot compare a field of each type.
+var opTypeErrors = map[FieldType]string{
+	TypeText:   "Only a number can be above or below a value",
+	TypeNumber: "A number cannot be compared as text",
+	TypeList:   "A list cannot be compared as a number",
+}
+
+// fieldTypes answers the types the leaf's field holds on the triggers it applies to; none where no trigger carries
+// it.
+func (v *condCheck) fieldTypes(e *EventLeaf) []FieldType {
+	var out []FieldType
 	for id, t := range v.byID {
 		def, ok := kinds[t.Kind]
 		if !ok || (e.Trigger != "" && id != e.Trigger) {
 			continue
 		}
-		found = found || slices.Contains(baseFields, e.Field) || slices.Contains(def.fields, e.Field)
-		list = list || slices.Contains(def.lists, e.Field)
+		var ft FieldType
+		switch {
+		case slices.Contains(baseNumbers, e.Field), slices.Contains(def.numbers, e.Field):
+			ft = TypeNumber
+		case slices.Contains(def.lists, e.Field):
+			ft = TypeList
+		case slices.Contains(baseFields, e.Field), slices.Contains(def.fields, e.Field):
+			ft = TypeText
+		default:
+			continue
+		}
+		if !slices.Contains(out, ft) {
+			out = append(out, ft)
+		}
 	}
-	return found, list
+	return out
 }
 
-func checkOperand(e *EventLeaf, d opDef, path string, add addFunc) {
+func checkOperand(e *EventLeaf, d *opDef, path string, add addFunc) {
 	switch {
 	case d.op == fieldOneOf:
 		checkOneOf(e, path, add)
