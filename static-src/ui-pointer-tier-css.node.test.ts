@@ -59,6 +59,10 @@ function rules(css: string, at: readonly string[] = []): Rule[] {
   return out;
 }
 
+// rem is read at the 16px default root.
+const px = (v: string | undefined): number =>
+  v?.endsWith("rem") === true ? parseFloat(v) * 16 : parseFloat(v ?? "NaN");
+
 /** marotte's own sheets, in css/MANIFEST order: the entries that stay inside css/ or legacy-ui/. */
 function marotteSheets(): { name: string; css: string }[] {
   return read("css", "MANIFEST")
@@ -68,11 +72,15 @@ function marotteSheets(): { name: string; css: string }[] {
     .map((name) => ({ name, css: read("css", name) }));
 }
 
-/** The tokens ui's root rules keyed on the attribute set, with each tier's values. */
+/** The tokens ui's root rules keyed on the attribute set, with each tier's values. marotte writes
+ *  no data-targets, so a rule that excludes only data-targets="larger" holds on its tier. */
 function uiTier(value: "fine" | "coarse"): Map<string, string> {
   const out = new Map<string, string>();
   const keyed = rules(ui).filter(
-    (r) => r.at.length === 0 && r.selector === `:root:where([data-pointer="${value}"])`,
+    (r) =>
+      r.at.length === 0 &&
+      (r.selector === `:root:where([data-pointer="${value}"])` ||
+        r.selector === `:root:where([data-pointer="${value}"]:not([data-targets="larger"]))`),
   );
   for (const r of keyed) {
     for (const [k, v] of r.decls) {
@@ -100,7 +108,7 @@ describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
 
   it("are set by no marotte sheet, so no tier is pinned to one value", () => {
     const tokens = [...fine.keys()];
-    expect(tokens.length, "the library has a data-pointer keyed :root block").toBeGreaterThan(1);
+    expect(tokens, "the library's data-pointer keyed :root rules").toContain("--cp-hit-min");
     const pinned = marotteSheets().flatMap((s) =>
       rules(s.css).flatMap((r) =>
         tokens.filter((t) => r.decls.has(t)).map((t) => `${s.name} ${r.selector}: ${t}`),
@@ -127,10 +135,16 @@ describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
         .map((r) => `${s.name} ${r.selector}`),
     );
     expect(rootFont).toEqual([]);
-    // rem is read at the 16px default root.
-    const px = (v: string | undefined): number =>
-      v?.endsWith("rem") === true ? parseFloat(v) * 16 : parseFloat(v ?? "NaN");
     expect(px(coarseDefault.get("--cp-hit-min"))).toBe(px(touch[0]));
     expect(px(touch[0])).toBe(44);
+  });
+
+  it("give a mouse the target marotte's own controls take on the fine tier", () => {
+    const floor = rules(read("css", "01-tokens.css"))
+      .map((r) => r.decls.get("--hit-floor"))
+      .filter((v) => v !== undefined && !v.startsWith("var("));
+    expect(floor).toHaveLength(1);
+    expect(px(fine.get("--cp-hit-min"))).toBe(px(floor[0]));
+    expect(px(floor[0])).toBe(24);
   });
 });
