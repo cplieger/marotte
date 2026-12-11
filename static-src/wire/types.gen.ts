@@ -38,6 +38,8 @@ export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" 
 
 export type FieldOp = "is" | "one_of" | "contains" | "starts_with" | "matches" | "above" | "below" | "is_set";
 
+export type FieldType = "text" | "number" | "list";
+
 export type FileMatchKind = "content" | "name" | "dir";
 
 export type ForgeKind = "github" | "gitlab" | "gitea" | "codeberg";
@@ -4122,8 +4124,9 @@ export interface RuleCatalog {
   kinds: RuleKindEntry[];
   leaves: RuleLeafEntry[];
   ops: RuleOpEntry[];
-  /** Common names the fields every event carries. */
+  /** Common names the fields every event carries; CommonNumbers are those holding a number. */
   common_fields: string[];
+  common_numbers: string[];
   limits: RuleLimitBounds;
   rule: RuleBounds;
 }
@@ -4150,9 +4153,13 @@ export interface RuleKindEntry {
   label: string;
   /** Sample is an event of the kind, for Test this rule: a JSON object of its fields by name. */
   sample: unknown;
-  /** Fields are the kind's own event fields beside Common; Lists are those holding a list of strings. */
+  /**
+   * Fields are the kind's own event fields beside Common; Lists are those holding a list of strings and Numbers
+   * those holding a number.
+   */
   fields: string[];
   lists?: string[];
+  numbers?: string[];
   params: RuleParam[];
   /** Time marks a kind that paces itself and carries no limits. */
   time: boolean;
@@ -4208,10 +4215,10 @@ export interface RuleOpEntry {
   op: FieldOp;
   phrase: string;
   negative: string;
+  /** Types are the field types the operator compares. */
+  types: FieldType[];
   /** Value says the operator reads a value; one_of reads values and is_set reads none. */
   value: boolean;
-  /** List says the operator applies to a list field. */
-  list: boolean;
 }
 
 /**

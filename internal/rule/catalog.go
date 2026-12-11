@@ -13,7 +13,7 @@ func NewCatalog() Catalog {
 	w.Days, w.DaysPlural = slices.Clone(words.Days), slices.Clone(words.DaysPlural)
 	c := Catalog{
 		Words:  w,
-		Common: slices.Clone(baseFields),
+		Common: slices.Clone(baseFields), CommonNumbers: slices.Clone(baseNumbers),
 		Rule: Bounds{
 			MaxRules: MaxRules, MaxTriggers: maxTriggers, MaxNameRunes: maxNameRunes, MaxPromptBytes: maxPromptBytes,
 			MaxLeaves: maxLeaves, MaxGroupDepth: maxGroupDepth, MaxGroupChildren: maxGroupChildren,
@@ -29,7 +29,7 @@ func NewCatalog() Catalog {
 	for _, k := range kindOrder {
 		def := kinds[k]
 		sample := map[string]any{
-			fieldEventID: string(k) + ":sample", fieldTrigger: string(k), fieldRule: "Sample", fieldAt: sampleAt, fieldLateBy: "0s",
+			fieldEventID: string(k) + ":sample", fieldTrigger: string(k), fieldRule: "Sample", fieldAt: sampleAt, fieldLateBy: 0,
 		}
 		maps.Copy(sample, def.sample)
 		// A sample holds only strings and finite numbers, which always encode.
@@ -37,7 +37,8 @@ func NewCatalog() Catalog {
 		c.Kinds = append(c.Kinds, KindEntry{
 			Kind: k, Group: def.group, Label: def.label, Time: def.time, Sample: enc,
 			Phrases: maps.Clone(def.phrases), Fields: slices.Clone(def.fields), Lists: slices.Clone(def.lists),
-			Params: cloneParams(def.params),
+			Numbers: slices.Clone(def.numbers),
+			Params:  cloneParams(def.params),
 		})
 	}
 	for _, k := range leafOrder {
@@ -47,7 +48,7 @@ func NewCatalog() Catalog {
 		})
 	}
 	for _, d := range opDefs {
-		c.Ops = append(c.Ops, OpEntry{Op: d.op, Phrase: d.phrase, Negative: d.negative, Value: d.value, List: d.list})
+		c.Ops = append(c.Ops, OpEntry{Op: d.op, Phrase: d.phrase, Negative: d.negative, Value: d.value, Types: slices.Clone(d.types)})
 	}
 	return c
 }

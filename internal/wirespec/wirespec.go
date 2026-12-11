@@ -556,6 +556,7 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[rule.CondOp](),
 	wiregen.StringEnum[rule.LeafKind](),
 	wiregen.StringEnum[rule.FieldOp](),
+	wiregen.StringEnum[rule.FieldType](),
 	wiregen.StringEnum[rule.PressOutcome](),
 	// The composer's placeholder and the chat-options menu's radio branch on it.
 	wiregen.StringEnum[marotte.InterruptMode](),

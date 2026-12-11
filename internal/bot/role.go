@@ -80,15 +80,17 @@ type promptData struct {
 	MemoryFile string
 }
 
-// Role is rec's client custom agent; rec must carry a Bot block.
-func Role(rec *marotte.Chat, paths Paths) marotte.ClientCustomAgent {
+// Role is rec's client custom agent for a door that opens with presets; rec must carry a Bot block. The role carries
+// KAS's default shell rules only where presets grant shell themselves: elsewhere a command the profile asks for asks
+// the Bot too, and an unattended turn refuses it.
+func Role(rec *marotte.Chat, paths Paths, presets []string) marotte.ClientCustomAgent {
 	data := promptData{Name: rec.Name, Goal: rec.Bot.Goal}
 	role := marotte.ClientCustomAgent{
 		ID:             marotte.BotRoleID,
 		Description:    rec.Name + ": " + marotte.GoalLine(rec.Bot.Goal),
 		Tools:          "*",
 		ExcludedTools:  slices.Clone(excludedTools),
-		Permissions:    marotte.ClientAgentPermissions{Rules: slices.Clone(defaultRules)},
+		Permissions:    marotte.ClientAgentPermissions{Rules: rulesFor(presets)},
 		IncludeMCPJSON: true,
 		IncludePowers:  true,
 	}
@@ -101,6 +103,14 @@ func Role(rec *marotte.Chat, paths Paths) marotte.ClientCustomAgent {
 	_ = promptTemplate.Execute(&prompt, data)
 	role.Prompt = prompt.String()
 	return role
+}
+
+// rulesFor is defaultRules, less the shell rules where presets grant no shell.
+func rulesFor(presets []string) []marotte.PolicyRuleCore {
+	if policyfile.GrantsShell(presets) {
+		return slices.Clone(defaultRules)
+	}
+	return slices.DeleteFunc(slices.Clone(defaultRules), func(r marotte.PolicyRuleCore) bool { return r.Capability == capShell })
 }
 
 // SteeringDoc is rec's custom steering as a session door document; false when the Bot has none.
