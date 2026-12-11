@@ -98,6 +98,7 @@ const STEP_LABELS: Record<"parent" | "step", (step: string) => { read: string; d
 const REASONS: Record<SteerReason, string> = {
   restart: "the session restarted",
   boundary: "the turn ended first",
+  hook_blocked: "a UserPromptSubmit hook blocked it; its output is on the Hook fired card",
 };
 
 /** The second channel, never a hue (WCAG 1.4.1). A workflow message draws one badge in both directions; its label says which way it went. */

@@ -12,16 +12,16 @@ require (
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.3 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
-	github.com/expr-lang/expr v1.18.1 // indirect
+	github.com/expr-lang/expr v1.18.2 // indirect
 	github.com/hashicorp/go-version v1.9.0 // indirect
-	golang.org/x/mod v0.43.0 // indirect
+	golang.org/x/mod v0.44.0 // indirect
 )
 
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/cplieger/forgeapi/v3 v3.0.0-dev.16
 	github.com/cplieger/go/envx/v3 v3.0.0-dev.2
-	github.com/cplieger/go/errcode v1.0.0-dev.4
+	github.com/cplieger/go/errcode v1.0.0-dev.5
 	github.com/cplieger/go/filesafe v1.3.0-dev.2
 	github.com/cplieger/go/health/v2 v2.1.0-dev.3
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.9
@@ -42,14 +42,14 @@ require (
 	github.com/evanw/esbuild v0.28.2
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/klauspost/compress v1.20.5
-	github.com/tailscale/hujson v0.0.0-20261128205455-cb690bbf4833
+	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
 	go.yaml.in/yaml/v4 v4.0.0
-	golang.org/x/image v0.48.0
+	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
-	golang.org/x/tools v0.53.0
+	golang.org/x/tools v0.54.0
 	pgregory.net/rapid v1.3.0
 )
 

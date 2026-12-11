@@ -242,14 +242,17 @@ func (*steerRecord) combine(id string, rows []*dockRow, s rowState, fx *steerFx)
 }
 
 // SteerSent: an errored send leaves its rows where KAS may hold them, so their fate
-// is observed; only queued:false moves them.
-func (q steerQueue) SteerSent(chatID marotte.ChatID, s command.SteerSend, queued bool, err error) {
+// is observed; only a refusal or a hook's block moves them.
+func (q steerQueue) SteerSent(chatID marotte.ChatID, s command.SteerSend, outcome command.SteerOutcome) {
 	q.do(chatID, func(rec *steerRecord, fx *steerFx) {
-		if err != nil || queued {
+		switch outcome {
+		case command.SteerDropped:
+			rec.refusedLocked(s.ID, fx)
+		case command.SteerBlocked:
+			rec.blockedLocked(s.ID, fx)
+		case command.SteerHeld, command.SteerUnknown:
 			rec.ackedLocked(s.ID)
-			return
 		}
-		rec.refusedLocked(s.ID, fx)
 	})
 }
 
@@ -278,6 +281,25 @@ func (rec *steerRecord) refusedLocked(id string, fx *steerFx) {
 	})
 	rec.probe = ""
 	rec.channel = chanUnconfirmed
+}
+
+// blockedLocked retires every row a hook-blocked send carried, never to be sent again: the same words meet the same
+// hook. An entry row's words go to its run list, which settleEntries notes them for.
+func (rec *steerRecord) blockedLocked(id string, fx *steerFx) {
+	for _, w := range rec.under(id) {
+		if rowRuleFor(w.state, evBlocked) != rBlocked {
+			continue
+		}
+		if w.entry != "" {
+			handBack(w, fateBlocked, fx)
+			continue
+		}
+		w.owner = ""
+		retire(w, blockedSteer(w), fx)
+	}
+	if id == rec.probe && channelRule(rec.channel, evBlocked) == cOwed {
+		rec.owe(fx)
+	}
 }
 
 // BeginRemove deletes a row KAS cannot hold at once, and marks the op's rows for a clear when it may. A
@@ -374,7 +396,7 @@ func (rec *steerRecord) beginRemoveLocked(key, opID string, queue bool, fx *stee
 		rec.mark(opID, key)
 		rec.opQueue = queue
 		return true, ""
-	case rUnhandled, rImpossible, rKeep, rRead, rCleared, rDiscarded, rCollect, rJoinProbe, rRoute, rDrop, rPark:
+	case rUnhandled, rImpossible, rKeep, rRead, rCleared, rDiscarded, rCollect, rJoinProbe, rRoute, rDrop, rPark, rBlocked:
 	}
 	return false, ""
 }
@@ -519,10 +541,14 @@ func (rec *steerRecord) clearOp() {
 	rec.op, rec.opTarget, rec.opEnd, rec.opEndStale, rec.opQueue = "", "", nil, false, false
 }
 
-func (q steerQueue) OpSent(chatID marotte.ChatID, opID string, s command.SteerSend, queued bool, err error) {
+func (q steerQueue) OpSent(chatID marotte.ChatID, opID string, s command.SteerSend, outcome command.SteerOutcome) {
 	q.do(chatID, func(rec *steerRecord, fx *steerFx) {
-		if rec.op == opID && err == nil && !queued {
+		switch {
+		case rec.op != opID:
+		case outcome == command.SteerDropped:
 			rec.refusedLocked(s.ID, fx)
+		case outcome == command.SteerBlocked:
+			rec.blockedLocked(s.ID, fx)
 		}
 	})
 }
