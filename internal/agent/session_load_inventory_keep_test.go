@@ -1,0 +1,104 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"testing"
+
+	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/runlease"
+)
+
+// kasLoadRefusal is kiro-cli answering a session/load with a JSON-RPC error that names no lost record.
+var kasLoadRefusal = fmt.Errorf("session/load: %w", &marotte.RPCError{Code: -32603, Message: "Internal error: disk quota"})
+
+// refusedUntilHealed is a lostRecordHub whose loads fail with loadErr until heal is called.
+func refusedUntilHealed(t *testing.T, loadErr error) (h *Runtime, cs *testChatStore, fakes *doorFakes, heal func()) {
+	t.Helper()
+	var healed atomic.Bool
+	h, cs, fakes = lostRecordHub(t, func(b *fakeBridge) {
+		if !healed.Load() {
+			b.loadErr = loadErr
+		}
+	})
+	return h, cs, fakes, func() { healed.Store(true) }
+}
+
+// A restart can lose a run's lease (its grant never reached disk); the run inventory still names the session it
+// launched from, and a lease the engine lane granted names no chat.
+func TestSessionLoad_AKASRefusalOfASessionALeaselessRunNamesKeepsIt(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(t *testing.T, h *Runtime, lane *fakeBridge){
+		"a paused run the run list names": func(t *testing.T, _ *Runtime, lane *fakeBridge) {
+			lane.setCallResult(methodKiroWorkflowList,
+				kasRuns(t, map[string]any{"workflowId": "wf_1", "status": "paused", "parentSessionId": lostSession}))
+		},
+		"an unreadable run list": func(_ *testing.T, _ *Runtime, lane *fakeBridge) {
+			lane.setCallErr(methodKiroWorkflowList, errors.New("workflow list call: write to ACP: broken pipe"))
+		},
+		"a lease the engine lane granted": func(t *testing.T, h *Runtime, _ *fakeBridge) {
+			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: lostSession})
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, cs, fakes, heal := refusedUntilHealed(t, kasLoadRefusal)
+			const chatID marotte.ChatID = "c1"
+			onSession(t, cs, chatID, lostSession)
+			boundTurn(t, cs, chatID, lostSession)
+			setup(t, h, fakeSourceOf(t, h).lane)
+
+			_, err := h.coord.openReleased(t.Context(), chatID, "")
+
+			if !errors.Is(err, errSessionKeptForRuns) || !errors.Is(err, kasLoadRefusal) {
+				t.Errorf("openBridge = %v, want errSessionKeptForRuns over the load's own error", err)
+			}
+			if rec := chatRecord(t, cs, chatID); rec.ACPSessionID != lostSession {
+				t.Errorf("chat runs %q (prior %v), want %q kept", rec.ACPSessionID, rec.PriorACPSessionIDs, lostSession)
+			}
+			if _, loads := fakes.doors(); len(loads) != 0 {
+				t.Errorf("completed doors (load?) = %v, want no session/new", loads)
+			}
+			if got := contextResets(t, cs, chatID); len(got) != 0 {
+				t.Errorf("context resets = %v, want none", got)
+			}
+			heal()
+			sb, err := h.coord.openReleased(t.Context(), chatID, "")
+			if err != nil || sb.SessionID() != lostSession {
+				t.Errorf("the next open = (%v, %v), want %q loaded again", sb, err, lostSession)
+			}
+		})
+	}
+}
+
+// A restart lost the run's lease, the owner resumes the paused run, and kiro-cli refuses the load of its launching
+// chat's session. The session stays the chat's and the verb says why.
+func TestResume_AKASRefusalOfALeaselessRunsChatSessionKeepsItAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	h, cs, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.callResults = map[string]json.RawMessage{
+		methodKiroWorkflowInspect: inspectLaunched(t, "wf_1", marotte.RunStatusPaused, "sess_owned", "publish"),
+		methodKiroWorkflowList: kasRuns(t, map[string]any{
+			"workflowId": "wf_1", "status": "paused", "parentSessionId": "sess_owned",
+		}),
+	}
+	br.loadErr = kasLoadRefusal
+	onSession(t, cs, "c1", "sess_owned")
+	boundTurn(t, cs, "c1", "sess_owned")
+
+	err := h.runs.resume(t.Context(), "wf_1", callerPage)
+
+	if !errors.Is(err, errSessionKeptForRuns) {
+		t.Errorf("Resume = %v, want errSessionKeptForRuns", err)
+	}
+	if rec := chatRecord(t, cs, "c1"); rec.ACPSessionID != "sess_owned" {
+		t.Errorf("chat runs %q, want sess_owned kept for its run", rec.ACPSessionID)
+	}
+	if got := contextResets(t, cs, "c1"); len(got) != 0 {
+		t.Errorf("context resets = %v, want none", got)
+	}
+}
