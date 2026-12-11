@@ -17,6 +17,8 @@ interface Rule {
   readonly at: readonly string[];
   readonly selector: string;
   readonly decls: ReadonlyMap<string, string>;
+  /** The block's text with its nested blocks removed. */
+  readonly own: string;
 }
 
 function rules(css: string, at: readonly string[] = []): Rule[] {
@@ -43,7 +45,12 @@ function rules(css: string, at: readonly string[] = []): Rule[] {
           for (const m of inner.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
             decls.set(m[1] ?? "", (m[2] ?? "").trim());
           }
-          out.push({ at, selector: head, decls });
+          let own = inner;
+          for (let prev = ""; prev !== own;) {
+            prev = own;
+            own = own.replace(/[^{};]*\{[^{}]*\}/g, "");
+          }
+          out.push({ at, selector: head, decls, own });
         }
         start = i + 1;
       }
@@ -108,7 +115,19 @@ describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
       .map((r) => r.decls.get("--hit-floor-touch"))
       .filter((v) => v !== undefined);
     expect(touch).toHaveLength(1);
-    // No marotte sheet sets the root font size, so 1rem is the browser default 16px.
+    const rootFont = [{ name: "ui", css: ui }, ...marotteSheets()].flatMap((s) =>
+      rules(s.css)
+        .filter(
+          (r) =>
+            r.selector
+              .split(",")
+              .some((m) => /^(?::root|html)(?![\w-])[^\s>+~]*$/.test(m.trim())) &&
+            /(?:^|;)\s*font(?:-size)?\s*:/.test(r.own),
+        )
+        .map((r) => `${s.name} ${r.selector}`),
+    );
+    expect(rootFont).toEqual([]);
+    // rem is read at the 16px default root.
     const px = (v: string | undefined): number =>
       v?.endsWith("rem") === true ? parseFloat(v) * 16 : parseFloat(v ?? "NaN");
     expect(px(coarseDefault.get("--cp-hit-min"))).toBe(px(touch[0]));
