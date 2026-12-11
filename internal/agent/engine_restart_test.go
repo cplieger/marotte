@@ -193,7 +193,13 @@ func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
 				}
 			}
 
-			if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, tc.chatID, nil); err != nil {
+			var err error
+			if tc.chatID == "" {
+				_, _, err = launchHosted(t, h, "bundled://publish")
+			} else {
+				_, _, _, err = h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, tc.chatID, nil)
+			}
+			if err != nil {
 				t.Fatalf("a launch the restart came due during = %v, want it launched", err)
 			}
 			if !newAfterDue.Load() {
