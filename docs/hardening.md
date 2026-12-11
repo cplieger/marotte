@@ -1,6 +1,6 @@
 # Security
 
-This page is for anyone deciding where to run marotte and who can reach it. It covers access, workspace trust, the user the container runs as, a read-only root, tool installs, what marotte sends out, and how kiro-cli is installed.
+This page is for anyone deciding where to run marotte and who can reach it. It covers access, workspace trust, the user the container runs as, a read-only root, tool installs, MCP app views, what marotte sends out, and how kiro-cli is installed.
 
 ## Who can reach it
 
@@ -84,6 +84,25 @@ Debian packages from [OS packages](os-packages.md) do not install on a read-only
 Installing a tool from **Settings** runs as the container's own user. Anyone who can reach the port already has that user's shell, so the Add tool button gives no extra access.
 
 The two kinds of source differ in what backs them. An `apt:` entry can only be a literal Debian package name, and Debian's signed package lists vouch for it. A `release:` entry downloads a file from a project's releases. Most of the catalog's release-based entries publish no checksum, so those installs are an unverified download, with the file picked by matching its name. Three things limit the risk. The owner and repository come from the pinned upstream registry, not from anything typed into the box. Nothing is reported installed until the tool has run. The row says `no checksum`.
+
+## MCP app views
+
+An MCP server can ship an app view with a tool: a small web page written by the server's author. marotte shows it in the tool call's card, below the card's header and at most 60% of the window high, once the card scrolls into view. The page runs on marotte's own address, so marotte puts it in a sandboxed frame:
+
+- The frame may run scripts and nothing else. It runs at an origin of its own, so it cannot read marotte's pages, cookies or storage, and marotte refuses its requests to `/api` with `403`.
+- It loads images, fonts, scripts and styles only from its own page and from the hosts its server declares, and it connects only to the `https://` and `wss://` hosts its server declares, none by default. Those requests go from your browser, not from marotte. A view that declares more than 16 hosts of one kind, or so many that the page's security header would pass 4 KiB, shows the tool's text output instead, with "The app view asks for too many hosts".
+- App views need HTTPS, or `localhost`. Over plain HTTP from another address the card shows the tool's text output and "App views need HTTPS". A browser marks a request that comes from another site only on a secure page, and that mark is how marotte refuses the frame's requests to `/api`.
+- A view gets only its own call's input and result. A page over 2 MiB, a result over 256 KiB, an input cut when the chat saved it, a tool call id that occurs twice in the chat, a call from before the chat moved to a new kiro-cli session, or a call the chat was rewound past shows the text output instead of a view with partial or unbound data.
+
+A view can ask for three things:
+
+- To run a tool of its own server. marotte decides as the chat's permission policy decides for that tool when the model calls it: allowed, denied, or asked in a dialog over the page with **Allow once** and **Deny**. The dialog shows the call's complete arguments. A tab shows one such dialog at a time, and the view cannot move it or take clicks while it is open. **Allow once** takes a click only half a second after a request appears in the dialog, so a click meant for the view, or for the request before, is not an answer. Escape denies. Only the tab that shows the view can answer. The policy is read again after **Allow once**, so a rule changed to deny meanwhile still denies, and an answer given after a turn started or ended in the chat is withdrawn. In a Bot's chat, in scheduled and triggered runs, and in a chat whose record cannot be read, every such call is denied. A view can hold 16 calls waiting or running, with arguments of up to 1 MiB each and 4 MiB together. Each call is listed under the view and kept in the chat's history, with "Ran from the app; the model did not see it", up to 200 per card and then a count. A call is written to the history before it runs, and does not run if that write fails, so a restart while it runs leaves it listed with "no outcome recorded". Past 200, the first such call of each view writes a marker before it runs, under the same rule, so a restart before the count is written shows "at least 1 more app call; the count was not recorded". A call cancelled while it runs that kiro-cli does not confirm is listed as "cancelled, outcome unknown". The model never sees these calls, and kiro-cli keeps no record of them. A result over 8 MiB is refused.
+- To open a link. The card shows the link and opens nothing until you click it. A link that is not `http` or `https`, a link to marotte itself, or a link to a path that starts with `/api` on any host, is refused.
+- To suggest a message. The card shows "The app suggested a message", and **Insert** puts the text in that chat's message box when the box is empty, here and on every other device, labelled with the app's name until you edit, send or clear it. Nothing is sent for you. A Bot's chat and scheduled and triggered runs refuse the suggestion.
+
+A workflow run's page shows a step's tool cards with their text output only; app views open in chats.
+
+A view can still send its own call's input and result to any address by moving its frame there. No browser rule stops a page from navigating itself, so trust an MCP server's app views as you trust the server.
 
 ## What marotte sends out
 

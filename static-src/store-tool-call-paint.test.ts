@@ -554,6 +554,13 @@ describe("paintsTheSame reads every field the card's update reads", () => {
     ).toBe(false);
   });
 
+  it("is false when only the app view differs, since the card mounts it", () => {
+    const app = { server_name: "srv", tool_name: "chart", resource_uri: "ui://srv/chart" };
+    const withApp = { ...toolCall("c1"), mcp_app: app };
+    expect(paintsTheSame(toolCall("c1"), withApp)).toBe(false);
+    expect(paintsTheSame(withApp, { ...toolCall("c1"), mcp_app: { ...app } })).toBe(true);
+  });
+
   it("is false when only the stop differs, since the card's state word reads it", () => {
     expect(paintsTheSame(toolCall("c1"), { ...toolCall("c1"), delegate_stop: "max_tokens" })).toBe(
       false,

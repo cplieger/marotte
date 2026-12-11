@@ -273,7 +273,7 @@ func settleComposerOnPrompt(ctx context.Context, chats chatStore, bus broadcaste
 		changed := false
 		hadComposer = p.Typed && (c.Draft != "" || len(c.Attachments) > 0)
 		if hadComposer {
-			c.Draft = ""
+			c.Draft, c.DraftSource = "", ""
 			c.Attachments = nil
 			cleared = c.Composer()
 			changed = true

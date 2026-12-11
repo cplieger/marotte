@@ -38,10 +38,17 @@ import { setSSEStatus } from "./send-state.js";
 import { noteServerEpoch } from "./server-epoch.js";
 import { fetchCatalog } from "./session-catalog.js";
 import { chatHoldingTurn, get } from "./store.js";
-import { loadList, loadMessages, requestTurnRange } from "./store-load.js";
+import { loadList, loadMessages, requestTurnRange, scheduleListRetry } from "./store-load.js";
 import { adoptSubscriptionTag, persistedTag, tagWrittenElsewhere } from "./sse-tag.js";
 import { onReadsStopped, readsStopped } from "./read-gate.js";
-import { observeStamp, setObserveSink, versionMap } from "./subject-versions.js";
+import {
+  forgetSubject,
+  hasSubject,
+  heldVersion,
+  observeStamp,
+  setObserveSink,
+  versionMap,
+} from "./subject-versions.js";
 import { listTabs } from "./tabs-sync.js";
 import type { ConnectionStatus, ServerEvent, SubjectStamp } from "./types.js";
 
@@ -274,6 +281,9 @@ function deliver(evt: ServerEvent): void {
     // Its stamp is not observed either: nothing here holds what it would certify.
     return;
   }
+  if (coveredByHeldList(evt)) {
+    return;
+  }
   const threw = onMsg(evt) === true;
   const subject = evt.subject;
   if (subject === undefined) {
@@ -288,9 +298,62 @@ function deliver(evt: ServerEvent): void {
     return;
   }
   helloAsked.delete(refusalKey(subject, evt.chat_id));
-  if (projectionHeld(subject)) {
+  if (subject.kind === "chats") {
+    advanceChats(subject);
+  } else if (projectionHeld(subject)) {
     observeStamp(subject);
   }
+}
+
+/** A held `chats` version means a complete list read advanced by contiguous frames: the server
+ *  mints one version per change and sends it on at most one frame (internal/chat), so a frame past
+ *  held+1 means a change was missed or is still on its way, and the list is read again. An unheld
+ *  version stays unheld: the page's own list read is still owed (boot.ts `readUnheldChats`). */
+function advanceChats(stamp: SubjectStamp): void {
+  const held = heldVersion(stamp.kind, stamp.ref);
+  if (held === undefined) {
+    return;
+  }
+  const from = counterValue(held);
+  const to = counterValue(stamp.version);
+  if (from !== undefined && to !== undefined && to <= from) {
+    return;
+  }
+  if (from !== undefined && to === from + 1) {
+    observeStamp(stamp);
+    return;
+  }
+  forgetSubject(stamp.kind, stamp.ref);
+  // Once forgotten, no frame or digest asks for the list again, so a failed read needs the ladder.
+  void loadList().then((ok) => {
+    if (!ok) {
+      scheduleListRetry();
+    }
+  });
+}
+
+/** Whether the held list already holds a `chats` frame's change. A list is stamped with the
+ *  version read before its scan (internal/chat `listStamped`) and a frame advances it by one only,
+ *  so the held list covers every change at or below its version, and an older create or update
+ *  would rewrite a newer header or bring back a deleted chat. A delete still applies: removing an
+ *  absent row is idempotent, and its cleanups key on the id. */
+function coveredByHeldList(evt: ServerEvent): boolean {
+  const stamp = evt.subject;
+  if (stamp?.kind !== "chats" || evt.type === "chat_deleted") {
+    return false;
+  }
+  const held = heldVersion(stamp.kind, stamp.ref);
+  const from = held === undefined ? undefined : counterValue(held);
+  const to = counterValue(stamp.version);
+  return from !== undefined && to !== undefined && to <= from;
+}
+
+/** A server counter version (`internal/subject` `BumpCounter`), undefined for any other string. */
+function counterValue(version: string): number | undefined {
+  if (!/^\d{1,15}$/.test(version)) {
+    return undefined;
+  }
+  return Number(version);
 }
 
 /** What threw, not which frame: every live `chat_status` frame carries a new `status` version
@@ -343,6 +406,9 @@ function projectionHeld(stamp: SubjectStamp): boolean {
       return runTurnHeldSeq(runTurnWorkflow(stamp.ref), runTurnID(stamp.ref)) !== undefined;
     case "forge_inventory":
       return inventoryHeld();
+    case "chats":
+      // Unheld, the page's own list read is still owed, and a repair read would abort it.
+      return hasSubject(stamp.kind, stamp.ref);
     default:
       return true;
   }

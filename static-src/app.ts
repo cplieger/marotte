@@ -103,6 +103,7 @@ import { initPromptInput, sendComposer } from "./prompt-input.js";
 import { browserSpeechPlatform, createDictation } from "./dictation.js";
 import { rewindLatest } from "./typed-commands.js";
 import { initComposerState } from "./composer-state.js";
+import { mountComposerSource } from "./composer-source.js";
 import { initSlashMenu } from "./slash-menu.js";
 import { stagedAttachment } from "./attachments.js";
 import { initPendingSteers } from "./pending-steers.js";
@@ -471,6 +472,7 @@ function setupInput(): void {
   // Two peers meeting on one element: prompt-input owns behaviour, composer-state per-chat
   // state. Wired here because wiring from prompt-input closes an import cycle.
   initComposerState();
+  registerCleanup(mountComposerSource($.composerSource));
   // Before initPromptInput: its capture listener must see Enter first.
   initSlashMenu(() => {
     openFilePicker();

@@ -91,6 +91,15 @@ func (lc *chatLifecycle) openRefusalLocked(open *command.TurnOpen) error {
 }
 
 // Nil when refused, and the caller drops the frame. kasTurn is KAS's id for it, "" when unknown; bracketed is
+// wireTurnRecord is the model and session a wire turn opens on. A wire turn gets no turn_bind, so its open names
+// the session it runs on (mcpAppTarget.onSession); an unreadable record leaves both empty.
+func (bc *bridgeCoordinator) wireTurnRecord(ctx context.Context, chatID marotte.ChatID) (model, session string) {
+	if ch, ok := recordOrSkip(ctx, bc.chatStore, chatID, "wire turn open"); ok {
+		return ch.Model, ch.ACPSessionID
+	}
+	return "", ""
+}
+
 // whether a turn_start opens it. It takes no completion handle: nobody would release it.
 func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.ChatID, kasTurn string, bracketed bool) *activeTurn {
 	var t *activeTurn
@@ -107,11 +116,13 @@ func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.Ch
 			return errTurnSlotHeld
 		}
 		parked = bc.parkedBeforeOpenLocked(ctx, chatID)
-		opened, err := bc.chatStore.OpenTurn(ctx, chatID, &chat.TurnSpec{Source: marotte.TurnOpenNameWireTurnStart, KASTurnID: kasTurn}, nil)
+		model, session := bc.wireTurnRecord(ctx, chatID)
+		opened, err := bc.chatStore.OpenTurn(ctx, chatID, &chat.TurnSpec{
+			Source: marotte.TurnOpenNameWireTurnStart, KASTurnID: kasTurn, SessionID: session,
+		}, nil)
 		if err != nil {
 			return err
 		}
-		model := bc.turnOpenModel(ctx, chatID)
 		log := turnlog.Open(opened.ID, bc.chatStore.Sink(chatID))
 		if model != "" {
 			log.SetModel(model)

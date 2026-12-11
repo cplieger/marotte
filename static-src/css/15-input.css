@@ -195,6 +195,15 @@
   }
 }
 
+/* The MCP App a suggested draft came from, above the text until the reader edits it. */
+.composer-source {
+  margin: 0;
+  padding: var(--pill-inset);
+  padding-block-end: 0;
+  color: var(--c-text-secondary);
+  font-size: var(--fs-sm);
+}
+
 /* --- Attachment pill row (between textarea and pill row) --- */
 
 .attachment-row {

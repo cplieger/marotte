@@ -322,7 +322,9 @@ type Runtime struct {
 	sessionReaper *kirosession.Reaper
 	lines         *buffer.LineTracker
 	agentTerms    *agentTerminals
-	hookTriggers  *hookTriggers
+	// mcpApps is the mounted MCP App views (mcp_app_mount.go).
+	mcpApps      *mcpAppMounts
+	hookTriggers *hookTriggers
 
 	// tabs is the open-tab set and the membership coordinator; nil without a store (unavailable). Held only for retention.
 	tabs       *tabs.Store
@@ -582,8 +584,10 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		digestSlots:    newDigestSemaphore(digestConcurrency),
 		chatHandlers:   make(map[string]chatHandler),
 		noopMethods:    make(map[string]struct{}),
+		mcpApps:        newMcpAppMounts(lc.afterUnlessDraining),
 		ruleTests:      keyedrate.New(keyedrate.Config{Burst: ruleTestsPerMinute, Every: time.Minute / ruleTestsPerMinute}),
 	}
+	h.mcpApps.counter = h.recordAppCounter
 	// Options may write the run surface's two stores, so they run after it exists.
 	for _, o := range opts {
 		o(h)
@@ -658,6 +662,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	}
 	h.coord = newBridgeCoordinator(h)
 	h.coord.onAttentionClosed, h.coord.onAttentionRead = runs.attention.closed, runs.attention.read
+	h.coord.onSessionRetired = h.mcpApps.endChat
 	if runs.log != nil {
 		runs.log.steps = h.coord.turns
 	}
@@ -829,6 +834,7 @@ func (rt *Runtime) RegisterRoutes(mux *http.ServeMux) {
 	rt.registerEnvironmentRoutes(mux)
 	rt.registerSubagentRoutes(mux)
 	rt.registerBotRoutes(mux)
+	rt.registerMcpAppRoutes(mux)
 	// The pre-session catalog (kiro-cli 2.14 _kiro/config/template).
 	mux.HandleFunc("GET /api/config-template", rt.handleConfigTemplate)
 	mux.HandleFunc("GET /api/sessions", rt.handleSessionList)

@@ -589,7 +589,8 @@ var table = []decl{
 		key:      "mcpApps",
 		door:     doorConnection,
 		resolver: resolverObject,
-		send:     false,
+		send:     true,
+		value:    map[string]any{"mimeTypes": []string{"text/html;profile=mcp-app"}},
 	},
 	{
 		key:      "environmentChanges",

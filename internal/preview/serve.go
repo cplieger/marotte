@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/marotte/internal/htmlinject"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"golang.org/x/sys/unix"
 )
@@ -127,7 +128,7 @@ func servePage(w http.ResponseWriter, r *http.Request, f *os.File) {
 		httpreply.NotFound(w, "the page could not be read")
 		return
 	}
-	out := injectShim(body)
+	out := htmlinject.Insert(body, storageShim)
 	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
 	if r.Method == http.MethodHead {
 		return

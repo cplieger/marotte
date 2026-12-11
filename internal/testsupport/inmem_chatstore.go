@@ -86,10 +86,24 @@ func (s *InMemoryChatStore) SetDraft(_ context.Context, id marotte.ChatID, text 
 	if !ok || c.Draft == text {
 		return nil, nil
 	}
-	c.Draft = text
+	c.Draft, c.DraftSource = text, ""
 	state := c.Composer()
 	state.Version = s.versions.bump(id)
 	return &state, nil
+}
+
+// SuggestDraft stores an MCP App's suggestion only while the draft is empty (see (*chat.Store).SuggestDraft).
+func (s *InMemoryChatStore) SuggestDraft(_ context.Context, id marotte.ChatID, text, source string) (*marotte.ComposerState, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.chats[id]
+	if !ok || c.Draft != "" {
+		return nil, false, nil
+	}
+	c.Draft, c.DraftSource = text, source
+	state := c.Composer()
+	state.Version = s.versions.bump(id)
+	return &state, true, nil
 }
 
 // SetAttachments stores the paths staged beside the draft under the same

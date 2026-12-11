@@ -13,6 +13,9 @@ import type { Confirmation } from "./confirm.js";
 let bootSeq = 0;
 
 const apiGet = vi.fn();
+// Each fetching refresh's dispatch, and what it answers.
+const fetches: unknown[] = [];
+let fetchResult: unknown = { repos: [] };
 // Typed with the real signature so `mock.calls[0][0]` is the question.
 const confirmDialog = vi.fn(async (_q: Confirmation) => true);
 const openChange = vi.fn();
@@ -78,6 +81,12 @@ vi.mock("./actions/git-changes.js", () => ({
   unstage: recorder("unstage"),
   discard: recorder("discard"),
   pull: recorder("pull"),
+  fetchAll: {
+    dispatch: (args: unknown) => {
+      fetches.push(args);
+      return handle(fetchResult);
+    },
+  },
   pullAll: {
     dispatch: (args: unknown) => {
       dispatches.push({ name: "pullAll", args });
@@ -211,6 +220,8 @@ async function clickBtn(scope: HTMLElement, label: string): Promise<void> {
 
 beforeEach(() => {
   apiGet.mockReset();
+  fetches.length = 0;
+  fetchResult = { repos: [] };
   confirmDialog.mockReset();
   confirmDialog.mockResolvedValue(true);
   setGitTab.mockReset();
@@ -951,7 +962,7 @@ describe("Pull all", () => {
     await pressPullAll(btn, [repo([], { repo: "demo", behind: 1, has_dirty: false })]);
     expect(mountEl().querySelectorAll(".git-repo-pull-flag").length).toBe(1);
 
-    apiGet.mockResolvedValue({ repos: [repo([], { repo: "demo", has_dirty: false })] });
+    fetchResult = { repos: [repo([], { repo: "demo", has_dirty: false })] };
     document.getElementById("git-refresh-all-btn")?.click();
     await vi.waitFor(() => {
       expect(mountEl().querySelectorAll(".git-repo-pull-flag").length).toBe(0);
@@ -971,9 +982,10 @@ describe("Pull all", () => {
     ];
     await pressPullAll(btn, [repo([], { repo: "demo", behind: 4, has_dirty: false })]);
 
+    fetchResult = { repos: [repo([], { repo: "demo", behind: 4, has_dirty: false })] };
     document.getElementById("git-refresh-all-btn")?.click();
     await vi.waitFor(() => {
-      expect(apiGet.mock.calls.length).toBeGreaterThan(2);
+      expect(fetches.length).toBeGreaterThan(0);
     });
     expect(mountEl().querySelector(".git-repo-pull-flag")?.textContent).toContain("mid-merge");
   });
@@ -984,12 +996,12 @@ describe("Pull all", () => {
     ]);
     const box = mountEl().querySelector<HTMLTextAreaElement>(".git-commit-input");
     box?.focus();
-    apiGet.mockResolvedValue({
+    fetchResult = {
       repos: [repo([file("a.ts", "M", true)], { repo: "demo", behind: 1, snapshot: "newer" })],
-    });
+    };
     document.getElementById("git-refresh-all-btn")?.click();
     await vi.waitFor(() => {
-      expect(apiGet.mock.calls.length).toBeGreaterThan(1);
+      expect(fetches.length).toBeGreaterThan(0);
     });
     await pressPullAll(btn, [repo([], { repo: "demo", has_dirty: false })]);
     expect(dispatches.find((d) => d.name === "pullAll")?.args).toEqual({
@@ -1225,5 +1237,15 @@ describe("the Pull all toolbar", () => {
     const note = document.getElementById("git-unlisted-summary");
     expect(note?.textContent).toBe("alpha has changes this page cannot list.");
     expect(note?.nextElementSibling?.id).toBe("git-pull-all-btn");
+  });
+});
+
+describe("a fetch press", () => {
+  it("goes through the fetch action, never a GET a link could make", async () => {
+    apiGet.mockReset();
+    const { refreshChanges } = await load();
+    await refreshChanges(true);
+    expect(fetches).toEqual([{}]);
+    expect(apiGet).not.toHaveBeenCalled();
   });
 });

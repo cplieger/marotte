@@ -1,0 +1,1 @@
+{"route":"POST /api/forges/inventory/watch","url":"/api/forges/inventory/watch","decoder":null,"body":null,"request":{"page":"ce9048b015e49567474f290c0138a947","watching":true},"status":204}

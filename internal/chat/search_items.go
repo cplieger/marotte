@@ -197,8 +197,8 @@ func (b *itemBuilder) observeRow(i int, e *marotte.Entry, k toolRunKey, t *searc
 		return
 	case marotte.EntryKindTurnBind, marotte.EntryKindRunNamed, marotte.EntryKindToolResult, marotte.EntryKindToolRan,
 		marotte.EntryKindReconciled, marotte.EntryKindSteerDelivered, marotte.EntryKindSteerCleared,
-		marotte.EntryKindStepGraded:
-		// Drawn nowhere of their own (a result joins its call's card), so they end nothing.
+		marotte.EntryKindStepGraded, marotte.EntryKindAppCall:
+		// Drawn nowhere of their own (a result or an app call joins its call's card), so they end nothing.
 		return
 	default:
 		// A drawn row with no searched text (compaction, a switch, a reset; entrySegments says why) ends a
