@@ -92,7 +92,7 @@ type TabSet interface {
 	RecentExpiry() (time.Time, bool)
 	Recent() []marotte.RecentClose
 	Reorder(ctx context.Context, ids []string) (uint64, error)
-	SetPinned(ctx context.Context, id string, pinned bool) (uint64, error)
+	SetPinned(ctx context.Context, id string, pinned bool, order []string) (uint64, error)
 	SetSeen(ctx context.Context, id string, seen uint64) (uint64, error)
 	Reparent(ctx context.Context, id, parent string) (uint64, error)
 	Retarget(ctx context.Context, id, ref string) (uint64, error)
@@ -1103,12 +1103,14 @@ func (m *Membership) reorderTabs(ctx context.Context, ids []string, opID string)
 	return version, nil
 }
 
-// setPinned pins or unpins one tab. Idempotent in both directions.
+// setPinned pins or unpins one tab, idempotent in both directions. A non-nil order is the drop
+// between sections: the landing order rides the same write (reorderTabs' 409 on a mismatch, which
+// applies nothing) and the one frame carries the subject and the order.
 //
 // An id that is not open is errTabUnknown (404), unlike a close: a pin is
 // a statement about a tab, so success would tell the caller its tab is
 // pinned when it is not. A Bot's tab is 409 bot_tab either way: its place is its section.
-func (m *Membership) setPinned(ctx context.Context, id string, pinned bool, opID string) (uint64, error) {
+func (m *Membership) setPinned(ctx context.Context, id string, pinned bool, order []string, opID string) (uint64, error) {
 	if m.tabs == nil {
 		return 0, StatusError(http.StatusServiceUnavailable, errTabsUnavailable)
 	}
@@ -1123,13 +1125,17 @@ func (m *Membership) setPinned(ctx context.Context, id string, pinned bool, opID
 		return 0, StatusErrorReason(http.StatusConflict, reasonBotTab, errBotTab)
 	}
 	recent := m.tabs.Recent()
-	version, err := m.tabs.SetPinned(ctx, id, pinned)
+	version, err := m.tabs.SetPinned(ctx, id, pinned, order)
 	if err != nil {
-		return 0, StatusError(http.StatusInternalServerError, err)
+		return 0, tabStatus(err)
 	}
 	if version != before {
 		if changed, ok := m.subject(id); ok {
-			m.emit(ctx, &marotte.TabsChangedPayload{Changed: &changed, Recent: m.recentChange(recent), Version: version, OpID: opID})
+			frame := &marotte.TabsChangedPayload{Changed: &changed, Recent: m.recentChange(recent), Version: version, OpID: opID}
+			if order != nil {
+				frame.Order = m.order()
+			}
+			m.emit(ctx, frame)
 		}
 	}
 	return version, nil

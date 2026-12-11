@@ -31,7 +31,7 @@ func scopeStack(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	rt.RegisterRoutes(mux)
 	idem := newIdempotencyCache(idempotencyTTL)
-	s := &Server{}
+	s := &Server{agent: rt}
 	srv := httptest.NewServer(httpserver.Chain(mux, s.middlewareStack(baseCSPPolicy, idem)...))
 	t.Cleanup(func() {
 		srv.Close()

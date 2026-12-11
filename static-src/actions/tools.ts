@@ -23,6 +23,7 @@ import type {
 import { RATE_LIMITED } from "../tool-rate-limit.js";
 import { decodeJobResponse } from "../wire/decoders.gen.js";
 import { seg } from "../path-segment.js";
+import { epochFetch } from "../server-epoch.js";
 
 /** POST /api/tools fields. Only the name is required; the server fills the rest from the catalog. */
 export interface CreateToolRequest {
@@ -201,7 +202,7 @@ async function runEnsure(
   const send = async (method: string, path: string, body: unknown): Promise<EnsureAnswer> => {
     let res: Response;
     try {
-      res = await fetch(path, {
+      res = await epochFetch(path, {
         method,
         headers,
         body: JSON.stringify(body),

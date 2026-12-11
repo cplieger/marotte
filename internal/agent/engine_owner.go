@@ -312,7 +312,8 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 		h = sp.spawnEngine(gen, path, opts...)
 	} else {
 		h = bridgeEngine{bridge.NewEngine(path, o.lt.workDir,
-			append(opts, bridge.WithEnv(o.source.Env()), bridge.WithEnvAllow(o.source.EnvAllow()))...)}
+			append(opts, bridge.WithEnv(o.source.Env()), bridge.WithEnvAllow(o.source.EnvAllow()),
+				bridge.WithKiroVersion(o.source.Version()))...)}
 	}
 	h = guardedEngine{h}
 	if o.hooks.attach != nil {

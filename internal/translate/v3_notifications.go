@@ -115,8 +115,9 @@ type v3MCPServer struct {
 	// connected, {reason, serverDescription?} when failed.
 	EnterpriseAuthorization *v3EnterpriseAuthorization `json:"enterpriseAuthorization"`
 	Meta                    v3MCPServerMeta            `json:"_meta"`
-	// AuthorizationServer is the issuer a client_secret_required failure names; OAuthClientSecret is "stored" when
-	// the sign-in used a stored client secret.
+	// AuthorizationServer is the issuer a failed row names on client_secret_required and on a refused stored client
+	// secret, the only two arms of KAS's describeConnectFailure (kiro-cli 3.9.0) that set it; OAuthClientSecret is "stored" when the
+	// sign-in used a stored client secret.
 	AuthorizationServer string                  `json:"authorizationServer"`
 	Status              string                  `json:"status"`
 	ErrorMessage        string                  `json:"errorMessage"`
@@ -196,7 +197,12 @@ func (s *v3MCPServer) failureReason() string {
 		}
 		return credentialsRejectedReason + ": " + msg
 	}
-	if msg == "" {
+	return s.statedReason()
+}
+
+// statedReason is KAS's errorMessage as sent, or unstatedFailureReason for a blank one.
+func (s *v3MCPServer) statedReason() string {
+	if strings.TrimSpace(s.ErrorMessage) == "" {
 		return unstatedFailureReason
 	}
 	return s.ErrorMessage
@@ -295,7 +301,8 @@ type MCPServerReport struct {
 	SkippedSkills       []marotte.MCPSkippedSkill
 	Tools               []string
 	State               MCPReportState
-	// ClientSecretRequired marks a failure whose remedy is storing the OAuth client's secret, not a sign-in.
+	// ClientSecretRequired marks a failure whose remedy is storing the OAuth client's secret, not a sign-in: the
+	// authorization server refused the client or its stored secret.
 	ClientSecretRequired bool
 	ClientSecretStored   bool
 }
@@ -358,11 +365,12 @@ func (s *v3MCPServer) report() (MCPServerReport, bool) {
 		r.Resources, r.ResourceTemplates = mcpResources(s.Resources), mcpResourceTemplates(s.ResourceTemplates)
 		r.Skills, r.SkippedSkills, r.SkillsError = mcpSkills(s.Skills), mcpSkippedSkills(s.SkippedSkills), displayText(s.SkillsListError)
 	case "failed":
-		// Sign-in outranks failedAuthorization: an OAuth server needing sign-in carries both. A refused client
-		// outranks sign-in, since a sign-in fails the same way until its secret is stored.
+		// Sign-in outranks failedAuthorization: an OAuth server needing sign-in carries both. A refused client or
+		// stored secret outranks sign-in, since a sign-in fails the same way until its secret is stored again.
 		switch {
-		case s.ErrorCode == "client_secret_required":
-			r.State, r.Error, r.ClientSecretRequired = MCPReportFailed, s.failureReason(), true
+		case s.ErrorCode == "client_secret_required" || s.AuthorizationServer != "":
+			// A refused stored secret can carry failedAuthorization; its remedy is the secret, not headers or a token.
+			r.State, r.Error, r.ClientSecretRequired = MCPReportFailed, s.statedReason(), true
 			r.AuthorizationServer = s.AuthorizationServer
 		case s.waitsForSignIn():
 			r.State = MCPReportNeedsAuth

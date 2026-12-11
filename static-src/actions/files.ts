@@ -15,6 +15,7 @@ import { readDownload } from "./download.js";
 import { serverSentence } from "./server-sentence.js";
 import { joinPath } from "../files-shared.js";
 import { uploadFiles } from "../upload.js";
+import { epochFetch } from "../server-epoch.js";
 // `joinKey` (not `joinPath`) builds the dedupe key, so no name's content can forge a component boundary.
 import { join as joinKey } from "@cplieger/keyenc";
 
@@ -126,7 +127,7 @@ export const deleteFilesBatch = defineAction<DeleteArgs, void>({
           body: JSON.stringify({ action: "delete", path: joinPath(args.dir, name) }),
           signal: timedSignal,
         };
-        return fetch(API_FILES_ACTION, init).then(
+        return epochFetch(API_FILES_ACTION, init).then(
           async (r) => {
             if (!r.ok) {
               let serverError = "";

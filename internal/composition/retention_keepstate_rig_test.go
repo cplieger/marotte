@@ -97,6 +97,7 @@ func newSeamEngine(t *testing.T) *seamEngine {
 
 func (e *seamEngine) CLIPath() string             { return e.script }
 func (*seamEngine) Installed() <-chan struct{}    { return nil }
+func (*seamEngine) Version() string               { return "" }
 func (*seamEngine) Env() []string                 { return nil }
 func (*seamEngine) EnvAllow() map[string]struct{} { return nil }
 
@@ -268,6 +269,7 @@ type installingEngine struct{}
 
 func (installingEngine) CLIPath() string               { return "" }
 func (installingEngine) Installed() <-chan struct{}    { return make(chan struct{}) }
+func (installingEngine) Version() string               { return "" }
 func (installingEngine) Env() []string                 { return nil }
 func (installingEngine) EnvAllow() map[string]struct{} { return nil }
 

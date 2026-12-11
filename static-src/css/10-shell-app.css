@@ -644,8 +644,10 @@ body.sidebar-resizing {
 
 /* The dragged row IS the slot: it keeps its full size and its place in the flow,
  * and the preview moves it. Dashes on the 1px border every row already reserves, so
- * nothing moves; (0,4,0) beats every tab hover, press and selected rule. */
-.side-section-list > .tab.dragging[data-tab-id] {
+ * nothing moves; (0,4,0) beats every tab hover, press and selected rule. A drop
+ * target's section header (12-tabs.css) takes the same look. */
+.side-section-list > .tab.dragging[data-tab-id],
+.side-section-h[data-drop-target] > .side-section-toggle {
   background: color-mix(in srgb, var(--c-accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--c-accent) 40%, transparent);
   border-style: dashed;

@@ -1123,7 +1123,7 @@ func TestReorderTabs_AcceptedWhileAnUnrelatedPinBumpedTheVersion(t *testing.T) {
 	c := createChat(t, mem, "op-c")
 
 	dragged := []string{c.Subject.ID, a.Subject.ID, b.Subject.ID}
-	pinnedVersion, err := mem.setPinned(t.Context(), b.Subject.ID, true, "op-pin")
+	pinnedVersion, err := mem.setPinned(t.Context(), b.Subject.ID, true, nil, "op-pin")
 	if err != nil {
 		t.Fatalf("SetPinned = %v", err)
 	}
@@ -1206,6 +1206,66 @@ func TestReorderTabs_AnIdenticalOrderCommitsNothing(t *testing.T) {
 	}
 }
 
+// A drop between sections is one command: one version bump and one frame carrying both the
+// subject's new pin and the order it landed in.
+func TestSetPinned_WithAnOrderEmitsOneFrameWithTheSubjectAndTheOrder(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	mem, st, bus := newTabbedMembership(t, store)
+	a := createChat(t, mem, "op-a")
+	b := createChat(t, mem, "op-b")
+	c := createChat(t, mem, "op-c")
+	_, before := st.List()
+	mark := len(bus.frames(t))
+
+	order := []string{c.Subject.ID, a.Subject.ID, b.Subject.ID}
+	version, err := mem.setPinned(t.Context(), c.Subject.ID, true, order, "op-drop")
+	if err != nil {
+		t.Fatalf("setPinned with an order = %v", err)
+	}
+
+	if version != before+1 {
+		t.Errorf("version went %d -> %d, want one bump", before, version)
+	}
+	frames := bus.frames(t)[mark:]
+	if len(frames) != 1 {
+		t.Fatalf("emitted %d frames, want 1: %+v", len(frames), frames)
+	}
+	f := frames[0]
+	if f.Changed == nil || f.Changed.ID != c.Subject.ID || !f.Changed.Pinned {
+		t.Errorf("frame changed = %+v, want %q pinned", f.Changed, c.Subject.ID)
+	}
+	if !slices.Equal(f.Order, order) {
+		t.Errorf("frame order = %v, want %v", f.Order, order)
+	}
+	if f.Version != version || f.OpID != "op-drop" {
+		t.Errorf("frame version %d op %q, want %d op-drop", f.Version, f.OpID, version)
+	}
+}
+
+// An order the server no longer holds is the reorder's 409, and the pin it rode with is not
+// applied: the client rolls the drop back whole.
+func TestSetPinned_WithAStaleOrderIs409AndPinsNothing(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	mem, st, bus := newTabbedMembership(t, store)
+	a := createChat(t, mem, "op-a")
+	b := createChat(t, mem, "op-b")
+	_, before := st.List()
+	mark := len(bus.frames(t))
+
+	_, err := mem.setPinned(t.Context(), b.Subject.ID, true, []string{b.Subject.ID, a.Subject.ID, "ghost"}, "op-drop")
+
+	if statusOf(err) != http.StatusConflict || !errors.Is(err, tabs.ErrOrderMismatch) {
+		t.Fatalf("status = %d err %v, want 409 ErrOrderMismatch", statusOf(err), err)
+	}
+	open, v := st.List()
+	if v != before || open[1].Pinned {
+		t.Errorf("version %d pinned %v, want %d and nothing pinned", v, open[1].Pinned, before)
+	}
+	if n := len(bus.frames(t)) - mark; n != 0 {
+		t.Errorf("a refused drop emitted %d frames, want none", n)
+	}
+}
+
 // An unopen id is refused here but not on close, because answering success would
 // claim a tab that does not exist is pinned.
 func TestSetPinned_IdempotentInBothDirections(t *testing.T) {
@@ -1213,11 +1273,11 @@ func TestSetPinned_IdempotentInBothDirections(t *testing.T) {
 	mem, st, bus := newTabbedMembership(t, store)
 	a := createChat(t, mem, "op-a")
 
-	first, err := mem.setPinned(t.Context(), a.Subject.ID, true, "op-pin")
+	first, err := mem.setPinned(t.Context(), a.Subject.ID, true, nil, "op-pin")
 	if err != nil {
 		t.Fatalf("SetPinned = %v", err)
 	}
-	again, err := mem.setPinned(t.Context(), a.Subject.ID, true, "op-pin-again")
+	again, err := mem.setPinned(t.Context(), a.Subject.ID, true, nil, "op-pin-again")
 	if err != nil {
 		t.Fatalf("repeat SetPinned = %v", err)
 	}
@@ -1225,7 +1285,7 @@ func TestSetPinned_IdempotentInBothDirections(t *testing.T) {
 		t.Errorf("version went %d -> %d for a repeat pin, want it unchanged", first, again)
 	}
 
-	_, err = mem.setPinned(t.Context(), "not-open", true, "op-pin-ghost")
+	_, err = mem.setPinned(t.Context(), "not-open", true, nil, "op-pin-ghost")
 	if statusOf(err) != http.StatusNotFound {
 		t.Errorf("status = %d for a pin on an absent tab, want 404 (%s)", statusOf(err), errText(err))
 	}

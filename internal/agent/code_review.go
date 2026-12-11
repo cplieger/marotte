@@ -1,7 +1,7 @@
 package agent
 
-// The Code reviews list and a review's findings, over KAS's connection-wide _kiro/codeReview/* engine calls. KAS owns
-// the reviews; marotte keeps no copy and refetches on code_review_changed.
+// The Kiro reviewer reviews list and a review's findings, over KAS's connection-wide _kiro/codeReview/* engine calls.
+// KAS owns the reviews; marotte keeps no copy and refetches on code_review_changed.
 
 import (
 	"context"
@@ -218,7 +218,7 @@ func writeCodeReviewErr(w http.ResponseWriter, err error) {
 		switch reason {
 		case codeReviewNotEnabledReason:
 			httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(
-				"Code review is off. Turn it on in Settings, Agent capabilities.", codeReviewOffCode,
+				"Kiro reviewer is off. Turn it on in Settings, Agent capabilities.", codeReviewOffCode,
 			))
 		case codeReviewNotFoundReason:
 			httpreply.NotFound(w, message)

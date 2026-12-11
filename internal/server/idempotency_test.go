@@ -547,7 +547,7 @@ func TestIdempotency_commandRouteParticipates(t *testing.T) {
 
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)
-	s := New()
+	s := New(WithAgent(&fakeEngine{}))
 	h := httpserver.Chain(mux, s.middlewareStack(baseCSPPolicy, idem)...)
 
 	post := func() *httptest.ResponseRecorder {

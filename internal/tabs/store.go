@@ -171,45 +171,60 @@ func (s *Store) Close(ctx context.Context, id string, unlisted []string, facts m
 // bumps nothing. The pinned partition is the client's rendering rule, not applied here.
 func (s *Store) Reorder(ctx context.Context, ids []string) (uint64, error) {
 	return s.mutate(ctx, func(st *state, _ int64) (bool, error) {
-		if len(ids) != len(st.tabs) {
-			return false, fmt.Errorf("%w: %d ids for %d open tabs", ErrOrderMismatch, len(ids), len(st.tabs))
-		}
-		open := make(map[string]marotte.TabSubject, len(st.tabs))
-		for _, t := range st.tabs {
-			open[t.ID] = t
-		}
-		next := make([]marotte.TabSubject, 0, len(ids))
-		seen := make(map[string]struct{}, len(ids))
-		for _, id := range ids {
-			if _, dup := seen[id]; dup {
-				return false, fmt.Errorf("%w: %q appears twice", ErrOrderMismatch, id)
-			}
-			t, isOpen := open[id]
-			if !isOpen {
-				return false, fmt.Errorf("%w: %q is not open", ErrOrderMismatch, id)
-			}
-			seen[id] = struct{}{}
-			next = append(next, t)
-		}
-		if slices.EqualFunc(st.tabs, next, func(a, b marotte.TabSubject) bool { return a.ID == b.ID }) {
-			return false, nil
-		}
-		st.tabs = next
-		return true, nil
+		return reorder(st, ids)
 	})
 }
 
-// SetPinned pins or unpins one tab, idempotent both ways. An id not open is not an error (a
-// pin racing a close). Its only error is a failed write.
-func (s *Store) SetPinned(ctx context.Context, id string, pinned bool) (uint64, error) {
+// SetPinned pins or unpins one tab, idempotent both ways, and with a non-nil order places it in
+// the same write: order is checked and applied as Reorder's, and a mismatch applies nothing, the
+// pin included. An id not open is not an error (a pin racing a close). A nil order keeps the
+// order as it is.
+func (s *Store) SetPinned(ctx context.Context, id string, pinned bool, order []string) (uint64, error) {
 	return s.mutate(ctx, func(st *state, _ int64) (bool, error) {
+		moved := false
+		if order != nil {
+			var err error
+			if moved, err = reorder(st, order); err != nil {
+				return false, err
+			}
+		}
 		i := indexOfID(st.tabs, id)
 		if i < 0 || st.tabs[i].Pinned == pinned {
-			return false, nil
+			return moved, nil
 		}
 		st.tabs[i].Pinned = pinned
 		return true, nil
 	})
+}
+
+// reorder is Reorder's mutation: it reports whether the order changed, and on ErrOrderMismatch
+// leaves st untouched.
+func reorder(st *state, ids []string) (bool, error) {
+	if len(ids) != len(st.tabs) {
+		return false, fmt.Errorf("%w: %d ids for %d open tabs", ErrOrderMismatch, len(ids), len(st.tabs))
+	}
+	open := make(map[string]marotte.TabSubject, len(st.tabs))
+	for _, t := range st.tabs {
+		open[t.ID] = t
+	}
+	next := make([]marotte.TabSubject, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, dup := seen[id]; dup {
+			return false, fmt.Errorf("%w: %q appears twice", ErrOrderMismatch, id)
+		}
+		t, isOpen := open[id]
+		if !isOpen {
+			return false, fmt.Errorf("%w: %q is not open", ErrOrderMismatch, id)
+		}
+		seen[id] = struct{}{}
+		next = append(next, t)
+	}
+	if slices.EqualFunc(st.tabs, next, func(a, b marotte.TabSubject) bool { return a.ID == b.ID }) {
+		return false, nil
+	}
+	st.tabs = next
+	return true, nil
 }
 
 // SetSeen advances the tab's Seen to seen, the field's only writer, so it never moves backward: a

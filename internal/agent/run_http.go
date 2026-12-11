@@ -1006,12 +1006,15 @@ func gaveUpText(err error) string {
 }
 
 // launchRefusalText is what verb answers when its run's launching session cannot be loaded here: the cause (the
-// missing security profile when that is it, since the session itself can be opened), then the controls the run still
+// missing security profile, or the chat having left that session, when that is it), then the controls the run still
 // offers. Retry is the one verb a failed or aborted run offers, and that run offers no cancel (runStatusVerbs).
 func launchRefusalText(verb string, err error) string {
 	cause := launchSessionUnavailableText
-	if errors.Is(err, runlease.ErrNoHostSecurity) {
+	switch {
+	case errors.Is(err, runlease.ErrNoHostSecurity):
 		cause = runlease.ErrNoHostSecurity.Error() + "."
+	case errors.Is(err, errLaunchedFromEarlierSession):
+		cause = launchedEarlierText
 	}
 	if verb == verbRetry {
 		return cause + " Delete still works."

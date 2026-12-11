@@ -666,7 +666,7 @@ func TestPurgeFinishedRuns_KeepsARunATabShowsThenRemovesItOnClose(t *testing.T) 
 				t.Fatalf("Setup: OpenTab: %v", err)
 			}
 			if pinned {
-				if _, err := d.tabs.SetPinned(t.Context(), opened.Subject.ID, true); err != nil {
+				if _, err := d.tabs.SetPinned(t.Context(), opened.Subject.ID, true, nil); err != nil {
 					t.Fatalf("Setup: SetPinned: %v", err)
 				}
 			}

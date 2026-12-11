@@ -168,7 +168,7 @@ interface ReorderTabsArgs {
 /** The exact-set refusal: the set moved under the drag, so re-list, never re-send. */
 export const REORDER_STALE = "stale" as const;
 
-/** The version the reorder committed, for the pending-op machine. */
+/** The version a reorder or a pin committed, for the pending-op machine. */
 interface ReorderTabsReply {
   version: number;
 }
@@ -210,21 +210,30 @@ export const reorderTabsCommand = defineAction<
 interface PinTabArgs {
   id: string;
   pinned: boolean;
+  /** The whole expanded order the pin lands in, held to `reorder_tabs`' exact set; absent keeps
+   *  the order. */
+  order?: readonly string[];
   opID: string;
 }
 
-export const pinTabCommand = defineAction<PinTabArgs, boolean>({
+/** A 409 (the set moved under `order`) throws like any refusal, carrying its status. */
+export const pinTabCommand = defineAction<PinTabArgs, ReorderTabsReply>({
   name: "tabs.pin",
   effect: "write",
   networkMode: "always",
   idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
-  run: async ({ id, pinned, opID }, signal, ctx) => {
+  run: async ({ id, pinned, order, opID }, signal, ctx) => {
     const r = await transportSend(
       {
         type: "pin_tab",
-        payload: { id, pinned, op_id: opID },
+        payload: {
+          id,
+          pinned,
+          ...(order === undefined ? {} : { order: [...order] }),
+          op_id: opID,
+        },
         ...(ctx?.idempotencyKey === undefined
           ? {}
           : { [IDEMPOTENCY_COMMAND_FIELD]: ctx.idempotencyKey }),
@@ -235,7 +244,8 @@ export const pinTabCommand = defineAction<PinTabArgs, boolean>({
       // 404, not a close's empty answer: a pin names a tab, so an unknown one is a mistake, not a race.
       throw sendFailure(r, "pin that tab");
     }
-    return true;
+    const body = asObject(r.body);
+    return { version: body === null ? 0 : numberField(body, "version") };
   },
   error: "Could not pin that tab",
 });
@@ -394,7 +404,7 @@ export function defineSwitchCommand(
 ): Action<SwitchArgs, SwitchVerdict> {
   return defineAction<SwitchArgs, SwitchVerdict, SwitchOp>({
     name: "tabs.switch",
-    effect: "read",
+    effect: "local",
     // A resident view needs no network; an offline load fails as `network`.
     networkMode: "always",
     timeout: timeoutMs,

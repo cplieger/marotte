@@ -4,6 +4,7 @@
 
 import { BUS_TAB_CHANGED, onBus, onSSE } from "./bus.js";
 import { onPresentedTag, presentedTag } from "./sse-adapter.js";
+import { epochFetch } from "./server-epoch.js";
 import { getActiveTabId, openTabSubjects } from "./tabs.js";
 import type { NoticeOutcome, PageView, TabRef } from "./wire/types.gen.js";
 
@@ -50,7 +51,7 @@ function post(path: string, body: unknown): void {
   if (tag === "") {
     return;
   }
-  fetch(path, {
+  epochFetch(path, {
     method: "POST",
     keepalive: true,
     headers: { "Content-Type": "application/json", "SSE-Client": tag },

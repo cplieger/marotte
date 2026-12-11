@@ -484,12 +484,11 @@ func TestEnsureResident_AChatParentedRunIsMadeResidentThroughItsChat(t *testing.
 func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
-		lease runlease.Lease
-		chain []string
+		lease     runlease.Lease
+		otherRuns []runlease.Lease
+		chain     []string
 		// want is the refusal; nil is errLaunchSessionUnavailable.
 		want error
-		// failLoads makes every session the factory builds refuse a named load.
-		failLoads bool
 	}{
 		"the lease records no launching session": {
 			lease: runlease.Lease{WorkflowID: "wf_1", Host: hostSec()},
@@ -498,14 +497,11 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 			lease: runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession},
 			want:  runlease.ErrNoHostSecurity,
 		},
-		"the chat's load fell back to a fresh session": {
-			lease:     runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned"},
-			chain:     []string{"sess_owned"},
-			failLoads: true,
-		},
-		"the run came from a segment the chat has retired": {
-			lease: runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_launched_from"},
-			chain: []string{"sess_launched_from", "sess_now"},
+		"the run came from a segment the chat has retired, and the current one launched a run too": {
+			lease:     runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_launched_from"},
+			otherRuns: []runlease.Lease{{WorkflowID: "wf_2", ChatID: "c1", ParentSessionID: "sess_now"}},
+			chain:     []string{"sess_launched_from", "sess_now"},
+			want:      errLaunchedFromEarlierSession,
 		},
 	}
 	for name, tc := range cases {
@@ -523,19 +519,10 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 					t.Fatalf("Setup: seeding the chat: %s", err)
 				}
 			}
-			var built []*fakeBridge
-			var mu sync.Mutex
-			if tc.failLoads {
-				fakeSourceOf(t, h).setFactory(func() engineSession {
-					f := newFakeBridge()
-					f.loadErr = errors.New("session/load: refused")
-					mu.Lock()
-					built = append(built, f)
-					mu.Unlock()
-					return f
-				})
-			}
 			leaseRun(t, h, tc.lease)
+			for _, l := range tc.otherRuns {
+				leaseRun(t, h, l)
+			}
 
 			want := tc.want
 			if want == nil {
@@ -548,13 +535,7 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 			if errors.Is(err, errRunHostStart) {
 				t.Error("a state of the run was reported as a load fault on this server")
 			}
-			calls := slices.Clone(br.callLog())
-			mu.Lock()
-			for _, f := range built {
-				calls = append(calls, f.callLog()...)
-			}
-			mu.Unlock()
-			if slices.Contains(calls, marotte.MethodPrompt) {
+			if calls := br.callLog(); slices.Contains(calls, marotte.MethodPrompt) {
 				t.Errorf("the answer was sent although no session holds the launching session; calls were %v", calls)
 			}
 			if h.bridge.mgr.get(marotte.RunHostChatID("wf_1")) != nil {
@@ -570,11 +551,13 @@ func TestEnsureResident_ALaunchingSessionNoLoadCanHoldRefusesTheVerb(t *testing.
 	}
 }
 
-// Retry is never sent under another session.
+// Retry is never sent under another session. The chat's current session launched a run of its own, so the chat does
+// not go back to the retried run's.
 func TestRetry_RefusesARunWhoseLaunchingSegmentTheChatRetired(t *testing.T) {
 	t.Parallel()
 	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_2", ChatID: "c1", ParentSessionID: "sess_now"})
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList: kasRuns(t, map[string]any{
 			"workflowId": "wf_1", "status": "aborted", "parentSessionId": "sess_launched_from",
@@ -637,6 +620,33 @@ func TestEnsureResident_AFailedLoadIsAFaultOnThisServer(t *testing.T) {
 				t.Error("the resume was sent although no session holds the launching session")
 			}
 		})
+	}
+}
+
+// A refused load of the chat that launched a live run is a fault on this server, and the chat keeps its session: a
+// fresh one could never drive the run.
+func TestEnsureResident_AChatParentedRunsFailedLoadKeepsTheChatsSession(t *testing.T) {
+	t.Parallel()
+	h, cs, fakes := lostRecordHub(t, func(b *fakeBridge) {
+		b.loadErr = fmt.Errorf("session/load: %w", &marotte.RPCError{Code: -32603, Message: "Internal error"})
+	})
+	onSession(t, cs, "c1", "sess_owned")
+	boundTurn(t, cs, "c1", "sess_owned")
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned"})
+
+	err := h.runs.answerInput(t.Context(), "wf_1", "a1", "the main branch", nil)
+
+	if !errors.Is(err, errRunHostStart) {
+		t.Errorf("AnswerInput = %v, want errRunHostStart", err)
+	}
+	if rec := chatRecord(t, cs, "c1"); rec.ACPSessionID != "sess_owned" {
+		t.Errorf("chat runs %q, want sess_owned kept", rec.ACPSessionID)
+	}
+	if _, loads := fakes.doors(); slices.Contains(loads, false) {
+		t.Errorf("doors (load?) = %v, want no session/new", loads)
+	}
+	if got := contextResets(t, cs, "c1"); len(got) != 0 {
+		t.Errorf("context resets = %v, want none", got)
 	}
 }
 
@@ -733,11 +743,13 @@ func TestControlHandler_SplitsAnUnavailableLaunchSessionFromAFailedLoad(t *testi
 	}
 }
 
-// A run from a retired segment is refused even with its chat open: that session is another one.
+// A run from a retired segment is refused even with its chat open, while the chat's current session launched a run
+// of its own.
 func TestRetry_RefusesARetiredSegmentRunWhileItsChatIsOpen(t *testing.T) {
 	t.Parallel()
 	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_2", ChatID: "c1", ParentSessionID: "sess_now"})
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowList: kasRuns(t, map[string]any{
 			"workflowId": "wf_1", "status": "aborted", "parentSessionId": "sess_launched_from",
@@ -757,8 +769,8 @@ func TestRetry_RefusesARetiredSegmentRunWhileItsChatIsOpen(t *testing.T) {
 	}
 
 	_, err = h.runs.retry(t.Context(), "wf_1", h.runs.affordance("wf_1", launchedHead("aborted", "sess_launched_from", "publish")), h.runs.retrySends.at("wf_1"))
-	if !errors.Is(err, errLaunchSessionUnavailable) {
-		t.Fatalf("Retry = %v, want errLaunchSessionUnavailable", err)
+	if !errors.Is(err, errLaunchedFromEarlierSession) {
+		t.Fatalf("Retry = %v, want errLaunchedFromEarlierSession", err)
 	}
 	if slices.Contains(br.callLog(), methodKiroWorkflowRetry) {
 		t.Error("the retry was sent on a chat open on a session the run was not launched from")

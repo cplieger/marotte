@@ -2,8 +2,8 @@ package agent
 
 // A confidential OAuth client's secret for a remote MCP server: kiro-cli keeps it (through _kiro/secret/store), pins
 // it to its authorization server and reconnects the servers that use it; marotte only hands it over or clears it,
-// keyed by the stored server's url and client ID when they are the ones the form named, and never logs, echoes or
-// writes it.
+// keyed by the stored server's url and client ID when they and its issuer are the ones the form named, and never
+// logs, echoes or writes it.
 
 import (
 	"context"
@@ -11,9 +11,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -21,7 +23,7 @@ import (
 	"github.com/cplieger/marotte/internal/rpcerr"
 )
 
-// mcpOAuthClients is *mcp.Store: a configured server's url and OAuth client ID by name.
+// mcpOAuthClients is *mcp.Store: a configured server's url, OAuth client ID and issuer by name.
 type mcpOAuthClients interface {
 	OAuthClient(name string) (client mcp.OAuthClient, found bool)
 }
@@ -51,7 +53,9 @@ func (rt *Runtime) SetMCPClientSecret(ctx context.Context, client mcp.OAuthClien
 	return errors.New(strings.TrimSuffix(rpcerr.TextWithout(err, secret), "."))
 }
 
-// callClientSecret sends set (with secret) or clear for client.
+// callClientSecret sends set (with secret) or clear for client. A set names the record's issuer as kiro-cli's
+// authorizationServer pin, expanded as kiro-cli expands the running config's issuer: kiro-cli compares the parameter
+// unexpanded, so a literal ${VAR} pin would refuse every later connect and set.
 func (reg *mcpRegistry) callClientSecret(ctx context.Context, method string, client mcp.OAuthClient, secret string) error {
 	if !reg.clientSecrets {
 		return errNoSecretStore
@@ -64,6 +68,9 @@ func (reg *mcpRegistry) callClientSecret(ctx context.Context, method string, cli
 	params := map[string]any{"url": client.URL, "clientId": client.ClientID}
 	if secret != "" {
 		params["clientSecret"] = secret
+		if client.Issuer != "" {
+			params["authorizationServer"] = mcp.ExpandLikeKAS(client.Issuer, reg.kiroCLIEnv)
+		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, mcpReconnectTimeout)
 	defer cancel()
@@ -71,19 +78,30 @@ func (reg *mcpRegistry) callClientSecret(ctx context.Context, method string, cli
 	return err
 }
 
-// clientSecretReq names the url and client ID the form saved or opened, so a secret never reaches a client the
-// server was repointed to since.
+// kiroCLIEnv reads name as kiro-cli inherits it: from this process, after the bridge's credential screen. The
+// variables the bridge sets on top (PATH, locale, kiro-cli's own settings) are not read.
+func (reg *mcpRegistry) kiroCLIEnv(name string) (string, bool) {
+	if bridge.Withholds(name, reg.engine.source.EnvAllow()) {
+		return "", false
+	}
+	return os.LookupEnv(name)
+}
+
+// clientSecretReq names the url, client ID and issuer the form saved or opened, so a secret never reaches a client
+// or authorization server the server was repointed to since.
 type clientSecretReq struct {
 	Server   string `json:"server"`
 	URL      string `json:"url"`
 	ClientID string `json:"clientId"`
+	Issuer   string `json:"issuer"`
 	Secret   string `json:"secret"`
 }
 
-// handleClientSecret serves PUT (store {server, url, clientId, secret}) and DELETE (clear {server, url, clientId}) on
-// /api/mcp/client-secret: 204 once kiro-cli did it, 404 for a server marotte does not configure, 400 for one with no
-// url or OAuth client ID, 409 when the server now holds another url or client ID, without a credential store or when
-// kiro-cli pins the client to another authorization server, 503 while no engine runs, 502 for any other refusal.
+// handleClientSecret serves PUT (store {server, url, clientId, issuer, secret}) and DELETE (clear {server, url,
+// clientId, issuer}) on /api/mcp/client-secret: 204 once kiro-cli did it, 404 for a server marotte does not
+// configure, 400 for one with no url or OAuth client ID, 409 when the server now holds another url, client ID or
+// issuer, without a credential store or when kiro-cli pins the client to another authorization server, 503 while no
+// engine runs, 502 for any other refusal.
 func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Request) {
 	method := methodKiroMCPSetClientSecret
 	switch r.Method {
@@ -119,8 +137,8 @@ func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Reques
 	case client.URL == "" || client.ClientID == "":
 		httpreply.BadRequest(w, "Only a remote server with an OAuth client ID takes a client secret.")
 		return
-	case client != mcp.OAuthClient{URL: body.URL, ClientID: body.ClientID}:
-		httpreply.Conflict(w, "This server's address or OAuth client ID changed. Reopen it, then try again.")
+	case client != mcp.OAuthClient{URL: body.URL, ClientID: body.ClientID, Issuer: body.Issuer}:
+		httpreply.Conflict(w, "This server's address, OAuth client ID or authorization server changed. Reopen it, then try again.")
 		return
 	}
 	err := reg.callClientSecret(r.Context(), method, client, body.Secret)

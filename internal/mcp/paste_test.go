@@ -540,6 +540,100 @@ func TestImport_ClientSecretIsHandedToTheEngine(t *testing.T) {
 	}
 }
 
+// A kiro-cli client-credentials block lands whole, and its secret goes to kiro-cli with the issuer it is pinned to.
+func TestImport_ClientCredentialsBlockLands(t *testing.T) {
+	s, mux := newRoutedStore(t)
+	setter := &fakeSecretSetter{}
+	s.SetClientSecretSetter(setter)
+
+	got := decodeImport(t, postImport(t, mux, `{
+	  "mcpServers": {"m2m": {"url":"https://mcp.example/mcp",
+	    "oauth": {"clientId":"cid","issuer":" https://login.example.com ","mode":"client-credentials","clientSecret":"cs-1"}}}
+	}`))
+	if len(got.Notes) != 0 {
+		t.Errorf("notes = %q, want none", noteLines(got.Notes))
+	}
+	raw := s.enabledRaw(t.Context())
+	if len(raw) != 1 || raw[0].OAuthMode != oauthModeClientCredentials || raw[0].OAuthIssuer != "https://login.example.com" {
+		t.Fatalf("stored = %+v, want client-credentials with the trimmed issuer", raw)
+	}
+	want := []fakeSecretCall{{
+		client: OAuthClient{URL: "https://mcp.example/mcp", ClientID: "cid", Issuer: "https://login.example.com"},
+		secret: "cs-1",
+	}}
+	if !slices.Equal(setter.calls, want) {
+		t.Errorf("hand-offs = %+v, want %+v", setter.calls, want)
+	}
+
+	rec := postImport(t, mux, `{"mcpServers": {"bad": {"url":"https://mcp.example/b",
+	  "oauth": {"clientId":"cid","mode":"client-credentials"}}}}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), fieldOAuthIssuer) {
+		t.Errorf("client credentials with no issuer = %d %s, want 400 naming %s", rec.Code, rec.Body.String(), fieldOAuthIssuer)
+	}
+}
+
+// KAS lists a redirect URI under enterprise or client credentials, and an issuer under enterprise, in
+// ignoredFields and keeps the server, so the paste lands the server without that key and says so.
+func TestImport_KeysKiroIgnoresForTheModeAreNoted(t *testing.T) {
+	for _, tc := range []struct {
+		name, oauth, note string
+		mode              oauthMode
+	}{
+		{
+			name:  "redirect under client credentials",
+			oauth: `{"clientId":"cid","issuer":"https://login.example.com","mode":"client-credentials","redirectUri":"localhost:7778","clientSecret":"cs"}`,
+			note:  "oauth.redirectUri: Not stored: Kiro ignores it under client credentials.",
+			mode:  oauthModeClientCredentials,
+		},
+		{
+			name: "issuer under enterprise", oauth: `{"mode":"enterprise","issuer":"https://login.example.com"}`,
+			note: "oauth.issuer: Not stored: Kiro ignores it under organization sign-in.",
+			mode: oauthModeEnterprise,
+		},
+		{
+			name: "redirect under enterprise", oauth: `{"mode":"enterprise","redirectUri":"localhost:7778"}`,
+			note: "oauth.redirectUri: Not stored: Kiro ignores it under organization sign-in.",
+			mode: oauthModeEnterprise,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, mux := newRoutedStore(t)
+			s.SetClientSecretSetter(&fakeSecretSetter{})
+			got := decodeImport(t, postImport(t, mux, `{"mcpServers": {"g": {"url":"https://mcp.example/mcp","oauth":`+tc.oauth+`}}}`))
+			if joined := noteLines(got.Notes); joined != tc.note {
+				t.Errorf("notes = %q, want %q", joined, tc.note)
+			}
+			raw := s.enabledRaw(t.Context())
+			if len(raw) != 1 || raw[0].OAuthMode != tc.mode || raw[0].OAuthRedirectURI != "" || (tc.mode == oauthModeEnterprise && raw[0].OAuthIssuer != "") {
+				t.Errorf("stored = %+v, want mode %q with the ignored key cleared", raw, tc.mode)
+			}
+		})
+	}
+}
+
+// A client-credentials server the paste created with no secret cannot connect until one is added, so the paste says
+// so; one already configured may hold a stored secret, and is not noted.
+func TestImport_ClientCredentialsWithNoSecretIsANote(t *testing.T) {
+	s, mux := newRoutedStore(t)
+	s.SetClientSecretSetter(&fakeSecretSetter{})
+	block := `{"mcpServers": {
+	  "m2m": {"url":"https://mcp.example/mcp","oauth": {"clientId":"cid","issuer":"https://login.example.com","mode":"client-credentials"}},
+	  "web": {"url":"https://web.example/mcp","oauth": {"clientId":"cid"}}}}`
+
+	got := decodeImport(t, postImport(t, mux, block))
+
+	want := "oauth.clientSecret: Not stored: the paste has none, and the server cannot connect until you add it from its settings."
+	if joined := noteLines(got.Notes); joined != want {
+		t.Errorf("notes = %q, want %q", joined, want)
+	}
+	if len(got.Notes) != 1 || got.Notes[0].Server != "m2m" {
+		t.Errorf("notes = %+v, want one on m2m", got.Notes)
+	}
+	if again := decodeImport(t, postImport(t, mux, block)); len(again.Notes) != 0 {
+		t.Errorf("re-paste notes = %q, want none for a server already configured", noteLines(again.Notes))
+	}
+}
+
 // A refused hand-off leaves the server configured and says so in a note; a secret with no client ID is noted too.
 func TestImport_ClientSecretHandOffFailureIsANote(t *testing.T) {
 	s, mux := newRoutedStore(t)

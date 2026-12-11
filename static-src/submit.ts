@@ -126,7 +126,7 @@ export async function submitPrompt(
   if (handleTypedCommand(chatID, text)) {
     return "sent";
   }
-  const refusal = invokesCatalogCommand(text) ? null : terminalCommandRefusal(text);
+  const refusal = invokesCatalogCommand(chatID, text) ? null : terminalCommandRefusal(text);
   if (refusal !== null) {
     chatNotice(chatID, refusal.notice);
     return refusal.keepText ? holdText(chatID, text) : "sent";
@@ -194,11 +194,11 @@ interface LabelledSend {
   readonly displayText: string;
 }
 
-/** Why `text` can only be sent as a prompt, or null. A saved prompt, a steering command and a
+/** Why `text`, sent to `chatID`, can only be sent as a prompt, or null. A saved prompt, a steering command and a
  *  context reference are resolved only by a new turn, so the POST says so (`prompt_only`) and the
  *  server refuses to steer it; a queued row is its own turn, so it may queue. */
-function promptOnlyReason(text: string): string | null {
-  if (invokesCatalogCommand(text)) {
+function promptOnlyReason(chatID: string, text: string): string | null {
+  if (invokesCatalogCommand(chatID, text)) {
     return `A steer cannot run that command. ${queueHint()}`;
   }
   if (carriesContextMention(text)) {
@@ -219,7 +219,7 @@ function queueHint(): string {
  *  and says why. */
 async function post(send: Send): Promise<SubmitResult> {
   const { chatID, text, messageID } = send;
-  const reason = send.kind === "typed" ? promptOnlyReason(text) : null;
+  const reason = send.kind === "typed" ? promptOnlyReason(chatID, text) : null;
   const result = await sendPromptTo(chatID, text, {
     messageID,
     ...extras(send),

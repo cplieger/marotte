@@ -93,7 +93,7 @@
       </div>
       <div class="sidebar-middle">
         <div id="tab-sections" class="tab-sections">
-          <section id="open-section" class="side-section" aria-labelledby="open-section-name">
+          <section id="open-section" class="side-section" aria-labelledby="open-section-name" data-drop="tabs" data-drop-label="Unpin tab">
             <h2 class="side-section-h" hidden>
               <button type="button" class="side-section-toggle" aria-expanded="true" aria-controls="tab-list" aria-labelledby="open-section-name" aria-describedby="open-section-desc">
                 <span class="disclosure-chevron side-section-chevron" aria-hidden="true"><svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
@@ -115,7 +115,7 @@
               </div>
             </div>
           </section>
-          <section id="pinned-section" class="side-section" aria-labelledby="pinned-section-name" hidden>
+          <section id="pinned-section" class="side-section" aria-labelledby="pinned-section-name" data-drop="tabs" data-drop-label="Pin tab" hidden>
             <h2 class="side-section-h">
               <button type="button" class="side-section-toggle" aria-expanded="true" aria-controls="pinned-list" aria-labelledby="pinned-section-name" aria-describedby="pinned-section-desc">
                 <span class="disclosure-chevron side-section-chevron" aria-hidden="true"><svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
@@ -139,7 +139,7 @@
             </h2>
             <div id="bot-list" class="side-section-list" role="tablist" aria-label="Bots" aria-orientation="vertical"></div>
           </section>
-          <section id="history-section" class="side-section" aria-labelledby="history-section-name" hidden>
+          <section id="history-section" class="side-section" aria-labelledby="history-section-name" data-drop="close" data-drop-label="Close tab" hidden>
             <h2 class="side-section-h">
               <button type="button" class="side-section-toggle" aria-expanded="false" aria-controls="history-list" aria-labelledby="history-section-name" aria-describedby="history-section-desc">
                 <span class="disclosure-chevron side-section-chevron" aria-hidden="true"><svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
@@ -1028,15 +1028,15 @@
               </div>
               <div class="section-option">
                 <label class="toggle">
-                  <input type="checkbox" id="flag-code-review" aria-label="Kiro code review" aria-describedby="flag-code-review-hint">
+                  <input type="checkbox" id="flag-code-review" aria-label="Kiro reviewer" aria-describedby="flag-code-review-hint">
                   <span class="toggle-slider"></span>
                 </label>
                 <div>
                   <div class="section-title-status-row">
-                    <span class="section-option-label">Kiro code review</span>
+                    <span class="section-option-label">Kiro reviewer</span>
                     <span class="settings-save-status sr-only" data-save-status="code_review_enabled" aria-live="polite"></span>
                   </div>
-                  <p class="section-hint" id="flag-code-review-hint">Lets the agent send the chat's git changes, with secrets removed, to Kiro's hosted code review service once you approve, and shows the findings on the files and lines they name. Work validation stays inside the chat; this sends your changes to Kiro. Off by default, as in kiro-cli.</p>
+                  <p class="section-hint" id="flag-code-review-hint">Lets the agent send the chat's git changes, with secrets removed, to Kiro reviewer, Kiro's hosted review service, once you approve, and shows the findings on the files and lines they name. Work validation stays inside the chat; this sends your changes to Kiro. Off by default, as in kiro-cli.</p>
                 </div>
               </div>
               <div class="section-option section-option-fixed" id="code-review-launch-row">
@@ -1795,7 +1795,7 @@
             <div id="git-prs-mount" class="git-multirepo-mount" aria-live="polite"></div>
           </div>
 
-          <!-- Reviews tab: Kiro code reviews on the connection (code-reviews.ts) -->
+          <!-- Reviews tab: Kiro reviewer reviews on the connection (code-reviews.ts) -->
           <div data-git-panel="reviews" class="git-panel hidden">
             <div class="page-toolbar">
               <button type="button" id="git-refresh-reviews-btn" class="action-pill" data-tooltip="Refresh code reviews" aria-label="Refresh code reviews"></button>
@@ -2225,14 +2225,20 @@
       <label class="tool-form-label">URL
         <input id="mcp-remote-url" class="tool-form-input" type="url" autocomplete="off" placeholder="https://mcp.example.com/mcp">
       </label>
-      <label class="tool-form-label">OAuth client ID <span class="tool-form-label-aux">(optional, advanced)</span>
+      <label class="tool-form-label">OAuth client ID <span id="mcp-remote-oauth-client-id-aux" class="tool-form-label-aux">(optional, advanced)</span>
         <input id="mcp-remote-oauth-client-id" class="tool-form-input" type="text" autocomplete="off" placeholder="e.g. abc123 (leave empty for Dynamic Client Registration)">
         <span class="tool-form-hint">Pre-registered OAuth 2.0 client_id. Required for servers that do not support DCR, such as Slack, GitHub and Figma. Leave empty otherwise.</span>
       </label>
+      <label id="mcp-remote-oauth-issuer-row" class="tool-form-label">Authorization server (issuer) <span id="mcp-remote-oauth-issuer-aux" class="tool-form-label-aux">(optional, advanced)</span>
+        <input id="mcp-remote-oauth-issuer" class="tool-form-input" type="url" autocomplete="off" placeholder="https://auth.example.com">
+        <span class="tool-form-hint">The authorization server's issuer URL. Under client credentials, kiro-cli sends the client secret to this server's token endpoint. For other sign-ins it is optional, and kiro-cli then refuses a sign-in through any other authorization server.</span>
+      </label>
       <div id="mcp-remote-client-secret-row" class="hidden">
-        <label class="tool-form-label">OAuth client secret <span class="tool-form-label-aux">(optional, advanced)</span>
+        <label class="tool-form-label">OAuth client secret <span id="mcp-remote-client-secret-aux" class="tool-form-label-aux">(optional, advanced)</span>
           <input id="mcp-remote-oauth-client-secret" class="tool-form-input" type="password" autocomplete="off" placeholder="Only for a confidential client">
-          <span class="tool-form-hint">For a client registered with a secret. kiro-cli keeps it in marotte's credential store and sends it only to the server's authorization server; it is never shown again.</span>
+          <span id="mcp-remote-client-secret-hint" class="tool-form-hint">For a client registered with a secret. kiro-cli keeps it in marotte's credential store and sends it only to the server's authorization server; it is never shown again.</span>
+          <span id="mcp-remote-client-secret-cleared" class="tool-form-hint hidden">The client secret was cleared because the URL, OAuth client ID or authorization server changed after you typed it. Enter the secret for this one.</span>
+          <span id="mcp-remote-client-secret-moved" class="tool-form-hint hidden">kiro-cli asks for the client secret again on this server's row once it reconnects with the new authorization server.</span>
         </label>
         <div id="mcp-remote-client-secret-stored" class="mcp-form-section-head hidden">
           <span class="tool-form-hint">A client secret is stored. Type a new one to replace it.</span>

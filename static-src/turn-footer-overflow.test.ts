@@ -75,6 +75,14 @@ function promptTurn(n: number, text: string, outcome: TurnOutcome = "completed")
   ];
 }
 
+/** `promptTurn`'s shape opened by the agent rather than a prompt, so it has no Branch and gives no Rewind target. */
+function wakeTurn(n: number, text: string, outcome: TurnOutcome = "completed"): Entry[] {
+  const [, ...rest] = promptTurn(n, text, outcome);
+  const id = `t${String(n)}`;
+  const open = { id: `${id}-e0`, turn: id, kind: "turn_open", seq: 0, ts: 1000 };
+  return [{ ...open, payload: { source: "wire_turn_start", n } } as Entry, ...rest];
+}
+
 let seq = 0;
 
 async function until(pred: () => boolean, what: string): Promise<void> {
@@ -107,8 +115,7 @@ function cards(): HTMLElement[] {
   return root === null ? [] : [...root.querySelectorAll<HTMLElement>(":scope > .turn")];
 }
 
-/** `watermark` names an entry; the turn holding it and every turn before it are summarized, so none has Branch. */
-async function paint(turnEntries: readonly Entry[][], watermark?: string): Promise<HTMLElement[]> {
+async function paint(turnEntries: readonly Entry[][]): Promise<HTMLElement[]> {
   seq += 1;
   const id = `ovf${String(seq)}`;
   const turns = new Map<string, TurnState>();
@@ -136,7 +143,6 @@ async function paint(turnEntries: readonly Entry[][], watermark?: string): Promi
       turn_count: order.length,
       has_more: false,
       residency: "loaded",
-      ...(watermark === undefined ? {} : { compaction_watermark: watermark }),
       working_label: "",
       usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
     },
@@ -238,8 +244,7 @@ describe("the footer's … menu", () => {
 
     it(`never shows for three actions at 375px on the ${tier} tier`, async () => {
       await at(375, tier);
-      // The watermark in the newest turn summarizes both, so neither has Branch.
-      const [, last] = await paint([promptTurn(1, "reply"), promptTurn(2, "reply")], "t2-e1");
+      const [, last] = await paint([promptTurn(1, "reply"), wakeTurn(2, "reply")]);
       const row = readRow(footerOf(last));
       expect(row.total, "the three copy actions").toBe(3);
       expect(row.opener, "no … for three actions").toBeNull();
@@ -375,9 +380,9 @@ describe("the footer's … menu", () => {
         promptTurn(3, "reply"),
         promptTurn(4, ""),
       ]),
-    // Three copy actions on each turn, neither branchable; the first also has Rewind.
-    summarized: (): Promise<HTMLElement[]> =>
-      paint([promptTurn(1, "reply"), promptTurn(2, "reply")], "t2-e1"),
+    // The three copies and Rewind, the copies and Branch, then the three copies alone.
+    woken: (): Promise<HTMLElement[]> =>
+      paint([wakeTurn(1, "reply"), promptTurn(2, "reply"), wakeTurn(3, "reply")]),
   };
 
   for (const tier of TIERS) {

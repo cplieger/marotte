@@ -450,6 +450,72 @@ func TestPromptTurn_AnEmptyTurnsRetryRecordsOneContextReset(t *testing.T) {
 	}
 }
 
+// KAS lets only a run's launching session drive it, so an empty turn on that session retries on it instead of leaving
+// the run without a parent.
+func TestPromptTurn_AnEmptyTurnOnARunsLaunchingSessionRetriesOnIt(t *testing.T) {
+	t.Parallel()
+	gate := make(chan struct{})
+	h, cs, fakes := lostRecordHub(t, func(b *fakeBridge) {
+		if b.sessionID == "sess-1" {
+			b.blockOn = map[string]chan struct{}{marotte.MethodPrompt: gate}
+		}
+	})
+	const chatID marotte.ChatID = "c1"
+	seedChat(t, cs, chatID)
+
+	if rec := postCmd(t, h, marotte.ClientCommand{
+		Type: "prompt", ChatID: chatID,
+		Payload: json.RawMessage(`{"text":"hi","message_id":"m-1"}`),
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("prompt ack = %d, body %s", rec.Code, rec.Body.String())
+	}
+	var first *fakeBridge
+	for deadline := time.Now().Add(5 * time.Second); first == nil; time.Sleep(time.Millisecond) {
+		if doors, _ := fakes.doors(); len(doors) > 0 {
+			first = doors[0]
+		} else if time.Now().After(deadline) {
+			t.Fatal("the chat's session never opened")
+		}
+	}
+	waitForCall(t, first, marotte.MethodPrompt)
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: string(chatID), ParentSessionID: "sess-1"})
+	first.deliver(first.promptTurnStartMsg())
+	first.deliver(newSessionInfoMsg(map[string]any{"kind": "user_message_id_assigned", "userMessageId": "kas-1"}))
+	first.deliver(newTurnEndMsg("end_turn"))
+	close(gate)
+
+	prompts := func() int {
+		n := 0
+		for _, m := range first.callLog() {
+			if m == marotte.MethodPrompt {
+				n++
+			}
+		}
+		return n
+	}
+	for deadline := time.Now().Add(5 * time.Second); prompts() < 2; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			doors, loads := fakes.doors()
+			t.Fatalf("the retry never reached sess-1: its calls = %v, doors = %d (load? %v)", first.callLog(), len(doors), loads)
+		}
+	}
+	if doors, _ := fakes.doors(); len(doors) != 1 {
+		t.Errorf("doors = %d, want the retry on the one session the run was launched from", len(doors))
+	}
+	if got := contextResets(t, cs, chatID); len(got) != 0 {
+		t.Errorf("context_reset causes = %v, want none", got)
+	}
+	if rec := chatRecord(t, cs, chatID); rec.ACPSessionID != "sess-1" || len(rec.PriorACPSessionIDs) != 0 {
+		t.Errorf("chat runs %q (prior %v), want sess-1 kept", rec.ACPSessionID, rec.PriorACPSessionIDs)
+	}
+	entries := logOf(t, cs, chatID)
+	if !slices.ContainsFunc(entries, func(e marotte.Entry) bool {
+		return e.Kind == marotte.EntryKindTurnOpen && strings.Contains(string(e.Payload), string(marotte.TurnOpenNameEmptyRetry))
+	}) {
+		t.Error("no empty_retry turn_open in the log")
+	}
+}
+
 // unansweredLoads are the load failures that prove nothing about kiro-cli's record: it may still be replaying, or
 // still hold the session a door gave up on.
 var unansweredLoads = map[string]error{

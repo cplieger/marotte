@@ -72,6 +72,16 @@ func workflowsValue(s *SessionSpawn) map[string]any {
 	return v
 }
 
+// codeReviewValue builds the session door's settings.codeReview: launch rides it only with the switch on, since KAS
+// reads it from the session request alone and applies it on load only to a session that has code review.
+func codeReviewValue(s *SessionSpawn) map[string]any {
+	v := enabledIf(s.CodeReview)
+	if s.CodeReview && s.CodeReviewLaunch != "" {
+		v["launch"] = s.CodeReviewLaunch
+	}
+	return v
+}
+
 // backgroundJobsValue builds settings.universalBackgroundTool. With jobs on, autoMoveToBackground is stated true
 // included: KAS persists it per session and takes stated over persisted on load, so a withheld true would leave a
 // chat once loaded with false stuck on false.
@@ -285,7 +295,7 @@ var table = []decl{
 		key:         "codeReview",
 		door:        doorSession,
 		resolver:    resolverSetting,
-		sessionGate: func(s *SessionSpawn) (any, bool) { return enabledIf(s.CodeReview), true },
+		sessionGate: func(s *SessionSpawn) (any, bool) { return codeReviewValue(s), true },
 		send:        true,
 		bothDoors:   true,
 	},
@@ -447,11 +457,13 @@ var table = []decl{
 		send: true,
 	},
 	{
-		key:        "contentCollection",
-		door:       doorConnection,
-		resolver:   resolverSettingObject,
-		engineGate: func(s *EngineSpawn) (any, bool) { return enabledIf(s.ContentCollection), true },
-		send:       true,
+		key:      "contentCollection",
+		door:     doorConnection,
+		resolver: resolverSettingObject,
+		engineGate: func(s *EngineSpawn) (any, bool) {
+			return map[string]any{enabledMember: s.ContentCollection.Enabled, "isContentCollectionOptIn": s.ContentCollection.OptIn}, true
+		},
+		send: true,
 	},
 	{
 		key:      "specPhaseCheckpoints",

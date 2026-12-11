@@ -293,8 +293,8 @@ func readMember(archive, member string) ([]byte, error) {
 
 // embeddedAgentServer reads the agent server out of the kiro-cli binary's bytes without running it,
 // so an archive built for another architecture than the runner's reads the same way. The binary
-// carries its runtime tree as one zstd-compressed tar, which kiro-cli itself unpacks into
-// kas/<version>-<sha256 of that frame>/; the frame is the one that decodes to a tar header.
+// carries its runtime tree as one zstd-compressed tar, which kiro-cli itself unpacks into its
+// runtime entry's kas/; the frame is the one that decodes to a tar header.
 func embeddedAgentServer(cli []byte) ([]byte, error) {
 	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxRuntimeTar))
 	if err != nil {

@@ -50,7 +50,7 @@ func writeBigJSON(w http.ResponseWriter, _ *http.Request) {
 func TestCompressJSON_ALargeAPIAnswerIsGzipped(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/chats", writeBigJSON)
-	rec := serveStack(apiStack(t, &Server{}, mux), http.MethodGet, "/api/chats", "", "Accept-Encoding", "gzip, deflate, br")
+	rec := serveStack(apiStack(t, &Server{agent: &fakeEngine{}}, mux), http.MethodGet, "/api/chats", "", "Accept-Encoding", "gzip, deflate, br")
 
 	if got := rec.Header().Get("Vary"); !strings.Contains(got, "Accept-Encoding") {
 		t.Errorf("Vary = %q, want it to name Accept-Encoding", got)
@@ -81,7 +81,7 @@ func TestCompressJSON_OnlyJSONIsCompressed(t *testing.T) {
 				w.Header().Set("Content-Type", c.contentType)
 				_, _ = io.WriteString(w, bigJSON())
 			})
-			rec := serveStack(apiStack(t, &Server{}, mux), http.MethodGet, "/api/anything", "", "Accept-Encoding", "gzip")
+			rec := serveStack(apiStack(t, &Server{agent: &fakeEngine{}}, mux), http.MethodGet, "/api/anything", "", "Accept-Encoding", "gzip")
 			if c.compressed {
 				if got := string(gunzipped(t, rec)); got != bigJSON() {
 					t.Errorf("decompressed body = %d bytes, want the %d written", len(got), len(bigJSON()))
@@ -119,7 +119,7 @@ func TestCompressJSON_SkippedRoutesAreNeverWrapped(t *testing.T) {
 	for _, c := range cases {
 		mux.HandleFunc(c.path, writeBigJSON)
 	}
-	h := apiStack(t, &Server{}, mux)
+	h := apiStack(t, &Server{agent: &fakeEngine{}}, mux)
 	for _, c := range cases {
 		t.Run(strings.ReplaceAll(c.path, "/", "_"), func(t *testing.T) {
 			rec := serveStack(h, http.MethodGet, c.path, "", "Accept-Encoding", "gzip")
@@ -157,7 +157,7 @@ func TestCompressJSON_AStreamedNDJSONAnswerIsNotBuffered(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/git/clone", http.NoBody)
 	req.Header.Set("Accept-Encoding", "gzip")
-	apiStack(t, &Server{}, mux).ServeHTTP(rec, req)
+	apiStack(t, &Server{agent: &fakeEngine{}}, mux).ServeHTTP(rec, req)
 
 	if atFlush != first {
 		t.Errorf("body on the wire at Flush = %q, want the first line %q", atFlush, first)
@@ -187,7 +187,7 @@ func TestCompressJSON_AFlushedJSONAnswerIsNotHeldBack(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodGet, "/api/anything", http.NoBody)
 	req.Header.Set("Accept-Encoding", "gzip")
-	apiStack(t, &Server{}, mux).ServeHTTP(rec, req)
+	apiStack(t, &Server{agent: &fakeEngine{}}, mux).ServeHTTP(rec, req)
 
 	if atFlush != first {
 		t.Errorf("body on the wire at Flush = %q, want %q", atFlush, first)
@@ -207,7 +207,7 @@ func TestCompressJSON_AReplayedMutationRenegotiatesItsCoding(t *testing.T) {
 	handler, calls := idemHandler(http.StatusOK, "application/json", bigJSON())
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/command", handler)
-	h := apiStack(t, &Server{}, mux)
+	h := apiStack(t, &Server{agent: &fakeEngine{}}, mux)
 	post := func(hdr ...string) *httptest.ResponseRecorder {
 		return serveStack(h, http.MethodPost, "/api/command", `{}`,
 			append([]string{idempotencyHeader, "r-gzip", "Content-Type", "application/json"}, hdr...)...)
@@ -246,7 +246,7 @@ func TestCompressJSON_TheShellUpgradeStillHijacks(t *testing.T) {
 		_, _ = brw.WriteString(reply)
 		_ = brw.Flush()
 	})
-	srv := httptest.NewServer(apiStack(t, &Server{}, mux))
+	srv := httptest.NewServer(apiStack(t, &Server{agent: &fakeEngine{}}, mux))
 	t.Cleanup(srv.Close)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/shell/ws", http.NoBody)

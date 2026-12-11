@@ -83,8 +83,9 @@ type MCPServerStatus struct {
 	Relayed bool `json:"relayed,omitempty"`
 	// Shadows keeps the client from putting this status on marotte's config row.
 	Shadows bool `json:"shadows,omitempty"`
-	// ClientSecretRequired is a failure the server's authorization server gave because it refused the OAuth client:
-	// a confidential client needs its client secret stored. The secret itself never crosses this wire.
+	// ClientSecretRequired is a failure the server's authorization server gave because it refused the OAuth client,
+	// or refused its stored client secret: the client secret needs storing. The secret itself never crosses
+	// this wire.
 	ClientSecretRequired bool `json:"client_secret_required,omitempty"`
 	// ClientSecretStored says kiro-cli used a stored client secret for this server's sign-in.
 	ClientSecretStored bool `json:"client_secret_stored,omitempty"`

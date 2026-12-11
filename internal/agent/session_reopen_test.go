@@ -414,6 +414,21 @@ func assertReach(t *testing.T, h *Runtime, reach settingReach, reopened bool, wh
 	}
 }
 
+// reachedAfter applies write under a route: an engine-door write opens no second session, because the restart it
+// starts can end a session as it opens, and assertReach checks only the restart.
+func reachedAfter(t *testing.T, h *Runtime, reach settingReach, write func()) bool {
+	t.Helper()
+	if reach != reachEngine {
+		return reloadsAfter(t, h, write)
+	}
+	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
+		t.Fatalf("OpenBridge: %v", err)
+	}
+	write()
+	h.ReconcileSessionSettings(t.Context())
+	return false
+}
+
 func reloadsAfter(t *testing.T, h *Runtime, write func()) bool {
 	t.Helper()
 	first, err := h.coord.openReleased(t.Context(), "c1", "")
@@ -443,7 +458,7 @@ func TestConfigWrites_ReachChatsByTheirRoute(t *testing.T) {
 				value = f(t)
 			}
 
-			reopened := reloadsAfter(t, h, func() { writeSetting(t, configDir, tc.key, value) })
+			reopened := reachedAfter(t, h, tc.reach, func() { writeSetting(t, configDir, tc.key, value) })
 
 			assertReach(t, h, tc.reach, reopened, fmt.Sprintf("writing %s = %v (from %v)", tc.key, value, tc.from))
 		})
@@ -456,7 +471,7 @@ func TestKiroCLIWrites_ReachChatsByTheirRoute(t *testing.T) {
 			cliJSON := withKiroTelemetry(t, "")
 			h, _ := reopenFixture(t)
 
-			reopened := reloadsAfter(t, h, func() {
+			reopened := reachedAfter(t, h, tc.reach, func() {
 				writeKiroCLISettings(t, cliJSON, fmt.Sprintf(`{%q:%s}`, tc.key, tc.value))
 			})
 

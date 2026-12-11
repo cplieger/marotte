@@ -447,7 +447,7 @@ func TestMiddlewareStack_APanicAnswersInMarottesEnvelope(t *testing.T) {
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)
 	panics := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })
-	h := httpserver.Chain(panics, (&Server{}).middlewareStack(baseCSPPolicy, idem)...)
+	h := httpserver.Chain(panics, docServer(t.TempDir()).middlewareStack(baseCSPPolicy, idem)...)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/version", http.NoBody))
