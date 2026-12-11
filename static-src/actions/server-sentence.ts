@@ -1,14 +1,14 @@
 import type { ActionErrorLike } from "@cplieger/reactive/actions";
 
 /** marotte's words for a write whose effect is unknown, chosen from the failure's `mayHaveRun` flag. */
-export const IN_DOUBT = "it may have gone through, so check before you try again";
+const IN_DOUBT = "it may have gone through, so check before you try again";
 
 type Failure = Pick<ActionErrorLike, "message" | "status" | "mayHaveRun">;
 
-/** {@link IN_DOUBT} as a sentence of its own. */
-export const IN_DOUBT_SENTENCE = `${IN_DOUBT.charAt(0).toUpperCase()}${IN_DOUBT.slice(1)}.`;
+const IN_DOUBT_SENTENCE = `${IN_DOUBT.charAt(0).toUpperCase()}${IN_DOUBT.slice(1)}.`;
 
-/** `text`, ending in marotte's in-doubt words when the write may have run. */
+/** `text`, ending in marotte's in-doubt words when the write may have run: as a sentence of their own after a `text`
+ *  that ends in a period, else after a colon. */
 export function inDoubt(err: Pick<ActionErrorLike, "mayHaveRun">, text: string): string {
   if (err.mayHaveRun !== true) {
     return text;

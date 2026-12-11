@@ -2,7 +2,7 @@
 // outcome in place. Only the network is held.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { IN_DOUBT_SENTENCE } from "./actions/server-sentence.js";
+import { IN_DOUBT_SENTENCE } from "./__test-helpers__/in-doubt.js";
 
 const H = vi.hoisted(() => ({
   apiGet: vi.fn(),

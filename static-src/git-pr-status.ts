@@ -1,7 +1,7 @@
 // DOM-free on purpose: git-prs-tab.ts renders these descriptors, so every rule is testable without a document.
 
 import type { ForgeKind } from "./forge-types.js";
-import { ownSentence } from "./actions/server-sentence.js";
+import { inDoubt, ownSentence } from "./actions/server-sentence.js";
 import { truncate } from "./strings.js";
 import type { GitPR } from "./git-types.js";
 import type { Affordance, RepoSuccessor } from "./wire/types.gen.js";
@@ -292,7 +292,10 @@ export function refusalWords(err: Refusal): string {
 export function rerunRefusal(err: Refusal): string | undefined {
   switch (err.code) {
     case "capability_unsupported":
-      return err.message === "" || err.mayHaveRun === true
+      if (err.mayHaveRun === true) {
+        return inDoubt(err, "this forge cannot re-run checks for this repository.");
+      }
+      return err.message === ""
         ? "this forge cannot re-run checks for this repository."
         : `this forge cannot re-run checks for this repository (${err.message}).`;
     case "scope_insufficient":

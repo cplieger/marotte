@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { IN_DOUBT } from "./server-sentence.js";
+import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
 
 import { resetActionFramework, headerValue } from "./__test-helpers__/action-test-setup.js";
 

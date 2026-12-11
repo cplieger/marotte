@@ -2,7 +2,7 @@
 // call, and any answer ends the control, an error as its toast.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IN_DOUBT } from "./actions/server-sentence.js";
+import { IN_DOUBT } from "./__test-helpers__/in-doubt.js";
 
 import type { ToolCall } from "./types.js";
 import type { BackgroundJobMoveRequest, EffectiveSettings } from "./wire/types.gen.js";

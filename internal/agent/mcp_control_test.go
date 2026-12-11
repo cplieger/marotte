@@ -126,7 +126,6 @@ func TestHandleMCPReconnect_WithNoEngineIsUnavailable(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("code = %d, want 503 (%s)", rec.Code, rec.Body.String())
 	}
-	// The code tells the browser the reset reached nothing, so it is not worded as a change that may have run.
 	var body struct {
 		Code string `json:"code"`
 	}

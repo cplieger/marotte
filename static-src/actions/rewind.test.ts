@@ -1,6 +1,6 @@
 // rewind reverts the chat it is in.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { IN_DOUBT } from "./server-sentence.js";
+import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
 
 vi.mock("../toast.js", () =>
   import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),

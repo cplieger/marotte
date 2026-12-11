@@ -100,7 +100,6 @@ func newHarness(t *testing.T, opts ...Option) *harness {
 	return newHarnessOn(t, filemode.OS(), opts...)
 }
 
-// newHarnessOn is newHarness over disk.
 func newHarnessOn(t *testing.T, disk filemode.Disk, opts ...Option) *harness {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())

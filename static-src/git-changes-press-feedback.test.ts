@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from "vitest";
 
-import { IN_DOUBT } from "./actions/server-sentence.js";
+import { IN_DOUBT } from "./__test-helpers__/in-doubt.js";
 
 const H = vi.hoisted(() => ({
   apiGet: vi.fn(),

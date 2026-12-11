@@ -23,7 +23,7 @@ vi.mock("../api-client.js", () => ({
 }));
 import { headerValue, resetActionFramework } from "./__test-helpers__/action-test-setup.js";
 import * as toast from "../toast.js";
-import { IN_DOUBT } from "./server-sentence.js";
+import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
 import { checkoutBranch, createBranch } from "./git-branch.js";
 
 const mockFetch = vi.fn();
@@ -98,5 +98,21 @@ describe("a branch move lost to the network", () => {
     const keys = keysSent();
     expect(keys).toHaveLength(2);
     expect(keys[1]).toBe(keys[0]);
+  });
+});
+
+describe("a branch move git refused", () => {
+  it("keeps git's words beside the in-doubt ones", async () => {
+    mockFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "fatal: a branch named 'topic' already exists" }), {
+        status: 200,
+      }),
+    );
+    expect((await createBranch.dispatch({ repo: "", branch: "topic" }).outcome).status).toBe(
+      "error",
+    );
+    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
+      `Could not create "topic": fatal: a branch named 'topic' already exists: it may have gone through, so check before you try again`,
+    );
   });
 });

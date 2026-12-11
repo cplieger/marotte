@@ -1,12 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { IN_DOUBT } from "./server-sentence.js";
+import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
 
 vi.mock("../toast.js", () =>
   import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
 );
 
 import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
-import { reconnectServer, relayOAuthCallback, signInServer } from "./mcp.js";
+import {
+  clearClientSecret,
+  reconnectServer,
+  relayOAuthCallback,
+  setClientSecret,
+  signInOrganization,
+  signInServer,
+  signOutOrganization,
+} from "./mcp.js";
 
 const mockFetch = vi.fn();
 
@@ -180,5 +188,32 @@ describe("relayOAuthCallback", () => {
 
     expect(toast.error).not.toHaveBeenCalled();
     expect(toast.showToast).not.toHaveBeenCalled();
+  });
+});
+
+// internal/httpreply EngineDown answers each of these while no engine runs: the request reached nothing.
+describe("a request no engine was running to take", () => {
+  const secret = { server: "linear", url: "https://mcp.example/mcp", clientId: "c", issuer: "" };
+  it.each([
+    ["sign-in", () => signInServer.dispatch({ server: "linear" }).outcome],
+    ["set client secret", () => setClientSecret.dispatch({ ...secret, secret: "s" }).outcome],
+    ["clear client secret", () => clearClientSecret.dispatch(secret).outcome],
+    ["organization sign-in", () => signInOrganization.dispatch().outcome],
+    ["organization sign-out", () => signOutOrganization.dispatch().outcome],
+  ])("%s that answers 503 engine_down ran nothing", async (_name, send) => {
+    mockFetch.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ error: "The agent engine is not running.", code: "engine_down" }),
+          { status: 503 },
+        ),
+      ),
+    );
+    vi.useRealTimers();
+    const o = await send();
+    expect(o.status === "error" ? [o.error.code, o.error.mayHaveRun === true] : o.status).toEqual([
+      "engine_down",
+      false,
+    ]);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { IN_DOUBT } from "./actions/server-sentence.js";
+import { IN_DOUBT } from "./__test-helpers__/in-doubt.js";
 
 vi.mock("./api-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

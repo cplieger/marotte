@@ -1,5 +1,5 @@
 import { vi, describe, it, expect, beforeEach } from "vitest";
-import { IN_DOUBT } from "./server-sentence.js";
+import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
 
 const m = vi.hoisted(() => ({
   reply: { status: 200, body: { ok: true } as unknown },
