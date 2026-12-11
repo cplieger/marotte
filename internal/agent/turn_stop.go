@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
+	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -190,4 +191,44 @@ func (bc *bridgeCoordinator) endPromptCall(turn command.TurnRef) {
 		t.graceTimer.Stop()
 		t.graceTimer = nil
 	}
+}
+
+// chainStopReason is what a wake turn stopped at the chain cap says (stopChain).
+const chainStopReason = "Stopped: 3 automatic turns in a row led here, so marotte did not wake this Bot. Send a message to carry on."
+
+// stopChain stops t, a wake turn past rule.MaxDepth, as it opens: KAS's wake of an idle parent is a prompt of its own,
+// so its session/cancel leaves no notice to wake the Bot again. Unlike the reader's Stop it pauses no queued row.
+func (bc *bridgeCoordinator) stopChain(ctx context.Context, chatID marotte.ChatID, t *activeTurn) {
+	stop := bc.turns.requestStop(chatID, marotte.TurnStopChain)
+	ctx = durable.Context(ctx)
+	started := bc.goUnlessDraining(func() {
+		defer bc.turns.releaseStop(stop)
+		sb := bc.bridgeFor(chatID)
+		if sb == nil {
+			return
+		}
+		if err := sb.Notify(ctx, marotte.MethodCancel, map[string]any{marotte.KeySessionID: sb.SessionID()}); err != nil {
+			slog.Warn("chain stop: the wake turn's cancel was not delivered", "chat_id", chatID, "turn", t.ID, "error", err)
+			return
+		}
+		slog.Info("chain stop: stopped a wake turn past the automatic chain cap", "chat_id", chatID, "turn", t.ID)
+		bc.ArmStopGrace(stop, command.CancelGrace)
+	})
+	if !started {
+		bc.turns.releaseStop(stop)
+	}
+}
+
+// chainStopped reports a close that ends a chain-stopped wake turn on its cancel: KAS's cancelled end or the grace.
+func chainStopped(t *activeTurn, closer turnCloser, stop marotte.StopReason) bool {
+	return t.chainStop && (closer == closerCancelGrace || closer == closerWireEnd && stop == marotte.StopReasonCancelled)
+}
+
+// chainAccount is the close account of a turn closer ended: a chain-stopped wake's cancel closes interrupted with the
+// chain sentence, claimed, and any other close keeps the closer's own account.
+func chainAccount(t *activeTurn, closer turnCloser, stop marotte.StopReason, reason string, kind marotte.FailureKind) (marotte.StopReason, string, marotte.FailureKind, bool) {
+	if chainStopped(t, closer, stop) {
+		return marotte.StopReasonInterrupted, chainStopReason, "", true
+	}
+	return stop, reason, kind, false
 }

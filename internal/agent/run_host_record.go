@@ -30,10 +30,20 @@ const hostSecurityFileName = "host-security"
 // maxHostSecurityBytes bounds the read: the file holds a list of preset ids.
 const maxHostSecurityBytes = 64 << 10
 
-// recordHost writes session as workflowID's host session, and the security it opened with. A tombstoned run writes
-// nothing, so a write racing the run's delete cannot recreate its directory. The security is written first, so this
-// build never leaves a host record without its security; a record an older build wrote may lack it (retryHostSecurity).
-func (r *runLog) recordHost(ctx context.Context, workflowID, session string, host *runlease.HostSecurity) error {
+// hostOriginFileName is the file beside the host record naming the launch that opened the host session (scheduled or
+// triggered), so a person's control of the run after its lease is released still knows a launch rule reports on it.
+const hostOriginFileName = "host-origin"
+
+// maxHostOriginBytes bounds the read: the file holds one runlease.Origin.
+const maxHostOriginBytes = 64
+
+// recordHost writes session as workflowID's host session, the security it opened with and the launch's origin. A
+// tombstoned run writes nothing, so a write racing the run's delete cannot recreate its directory. The security and
+// origin are written first, so this build never leaves a host record without them; a record an older build wrote may
+// lack them (retryHostSecurity, launchOrigin).
+func (r *runLog) recordHost(
+	ctx context.Context, workflowID, session string, host *runlease.HostSecurity, origin runlease.Origin,
+) error {
 	dir, err := r.dir(workflowID)
 	if err != nil {
 		return err
@@ -50,7 +60,7 @@ func (r *runLog) recordHost(ctx context.Context, workflowID, session string, hos
 	for _, f := range []struct {
 		name string
 		data []byte
-	}{{hostSecurityFileName, security}, {hostFileName, []byte(session)}} {
+	}{{hostSecurityFileName, security}, {hostOriginFileName, []byte(origin)}, {hostFileName, []byte(session)}} {
 		if _, err := filesafe.WriteFile(ctx, filepath.Join(dir, f.name), f.data,
 			filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
 			return err
@@ -78,6 +88,22 @@ func (r *runLog) hostSecurity(ctx context.Context, workflowID string) (host runl
 	return host, true, nil
 }
 
+// launchOrigin is the origin recorded beside workflowID's host record, "" when none is recorded.
+func (r *runLog) launchOrigin(ctx context.Context, workflowID string) (runlease.Origin, error) {
+	dir, err := r.dir(workflowID)
+	if err != nil {
+		return "", err
+	}
+	data, err := filesafe.ReadBounded(ctx, filepath.Join(dir, hostOriginFileName), maxHostOriginBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read run %s launch origin: %w", workflowID, err)
+	}
+	return runlease.Origin(data), nil
+}
+
 // hostSession is the host session recorded for workflowID, "" when none is recorded. A record that exists but cannot
 // be read is an error: answering "" for it would let a chat bind the session (RunHostedBy).
 func (r *runLog) hostSession(ctx context.Context, workflowID string) (string, error) {
@@ -96,9 +122,12 @@ func (r *runLog) hostSession(ctx context.Context, workflowID string) (string, er
 }
 
 // recordHost records session as the host marotte opened for workflowID's parentless launch (parentlessHost), with the
-// security it opened with (retryHostSecurity). It writes under the run's delete hold and only while the run is on
-// disk and not removed, so a call that lands after a removal was decided creates no run log directory.
-func (rs *Runs) recordHost(ctx context.Context, workflowID, session string, host *runlease.HostSecurity) {
+// security it opened with (retryHostSecurity) and the launch's origin (launchedByRule). It writes under the run's
+// delete hold and only while the run is on disk and not removed, so a call that lands after a removal was decided
+// creates no run log directory.
+func (rs *Runs) recordHost(
+	ctx context.Context, workflowID, session string, host *runlease.HostSecurity, origin runlease.Origin,
+) {
 	if rs.log == nil || !ids.ValidSessionID(session) || host == nil {
 		return
 	}
@@ -112,7 +141,7 @@ func (rs *Runs) recordHost(ctx context.Context, workflowID, session string, host
 		slog.Debug("a parentless run's host session was not recorded: the run is gone from disk", "workflow_id", workflowID)
 		return
 	}
-	if err := rs.log.recordHost(ctx, workflowID, session, host); err != nil {
+	if err := rs.log.recordHost(ctx, workflowID, session, host, origin); err != nil {
 		slog.Warn("a parentless run's host session was not recorded on disk; an unreadable chat file blocks its retry",
 			"workflow_id", workflowID, "error", err)
 	}

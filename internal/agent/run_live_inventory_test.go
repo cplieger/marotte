@@ -5,7 +5,6 @@ package agent
 
 import (
 	"encoding/json"
-	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -13,15 +12,13 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// launchParentless starts wf_1 through POST /api/runs, the launch with no chat behind it.
+// launchParentless starts wf_1 as a schedule's fire, the launch with no chat behind it.
 func launchParentless(t *testing.T) *Runtime {
 	t.Helper()
 	h, _, br := newTestHub()
 	launchableRecipe(br, "wf_1")
-	rec := httptest.NewRecorder()
-	h.runRoutes.handleLaunch(rec, launchReq(t))
-	if rec.Code/100 != 2 {
-		t.Fatalf("POST /api/runs = %d %s, want a launched run", rec.Code, rec.Body.String())
+	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
+		t.Fatalf("LaunchScheduled = %v, want a launched run", err)
 	}
 	return h
 }
@@ -177,10 +174,8 @@ func TestLiveRunInventory_PushesEachChangeOfAParentlessRunsRow(t *testing.T) {
 	h, _, br := newTestHub()
 	launchableRecipe(br, "wf_1")
 	start := h.bus.fanout.Position().Head
-	rec := httptest.NewRecorder()
-	h.runRoutes.handleLaunch(rec, launchReq(t))
-	if rec.Code/100 != 2 {
-		t.Fatalf("POST /api/runs = %d %s, want a launched run", rec.Code, rec.Body.String())
+	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
+		t.Fatalf("LaunchScheduled = %v, want a launched run", err)
 	}
 	launched := liveRunFramesSince(t, h, start)
 	if len(launched) == 0 || launched[len(launched)-1] != (marotte.LiveRunPayload{WorkflowID: "wf_1", Live: true, Executing: true}) {
@@ -225,11 +220,10 @@ func TestLiveRunInventory_ARowCarriesWhenItsRunWentOnTheWire(t *testing.T) {
 	launchableRecipe(br, "wf_1")
 	start := h.bus.fanout.Position().Head
 	before := time.Now().UnixMilli()
-	rec := httptest.NewRecorder()
-	h.runRoutes.handleLaunch(rec, launchReq(t))
+	_, _, lErr := launchHosted(t, h, "bundled://publish")
 	after := time.Now().UnixMilli()
-	if rec.Code/100 != 2 {
-		t.Fatalf("POST /api/runs = %d %s, want a launched run", rec.Code, rec.Body.String())
+	if lErr != nil {
+		t.Fatalf("LaunchScheduled = %v, want a launched run", lErr)
 	}
 
 	rows := getLiveRuns(t, h.runRoutes).Runs

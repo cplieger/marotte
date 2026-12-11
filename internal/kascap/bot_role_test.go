@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/policyfile"
 )
 
 // botRoleMatrix is every shape of the Bot role's entry; its order is bot_role.golden's line order. KiroHome is a test
@@ -25,6 +26,12 @@ var botRoleMatrix = []struct {
 }
 
 var botRolePaths = bot.Paths{KiroHome: "/kiro-home-test"}
+
+// botRolePresets are Trusted's, a door whose presets grant shell, so the role carries the whole default agent policy.
+var botRolePresets = func() []string {
+	p, _ := policyfile.ProfileFor(policyfile.ProfileTrusted)
+	return p.Presets
+}()
 
 func botRoleRecord(memory bool, steering string) *marotte.Chat {
 	return &marotte.Chat{
@@ -47,7 +54,7 @@ func TestBotRoleDeclaresExactly(t *testing.T) {
 		names[i] = botRoleMatrix[i].name
 	}
 	got := renderLines(t, names, func(i int) marotte.ClientCustomAgent {
-		return bot.Role(botRoleRecord(botRoleMatrix[i].memory, botRoleMatrix[i].steering), botRolePaths)
+		return bot.Role(botRoleRecord(botRoleMatrix[i].memory, botRoleMatrix[i].steering), botRolePaths, botRolePresets)
 	})
 	checkGolden(t, botRoleGoldenPath, got, names)
 }
@@ -157,7 +164,7 @@ func policyRuleEqual(a, b marotte.PolicyRuleCore) bool {
 // TestBotRoleCarriesTheDefaultAgentPolicy pins the role's rules to the bundle's default agent policy: KAS gives a
 // client agent only its own rules, so a bump that changes the default changes what a Bot may do unasked.
 func TestBotRoleCarriesTheDefaultAgentPolicy(t *testing.T) {
-	role := bot.Role(botRoleRecord(false, ""), botRolePaths).Permissions.Rules
+	role := bot.Role(botRoleRecord(false, ""), botRolePaths, botRolePresets).Permissions.Rules
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		want := defaultAgentRules(t, b.src)
 		if len(want) == 0 {
@@ -204,7 +211,7 @@ func TestSubagentAliases_ReadsTheClass(t *testing.T) {
 // TestBotRoleExcludesTheSubagentClass pins the role's exclusions to every id the bundle maps to the sub-agent class:
 // a Bot has no sub-agent tool and hands work to workflows.
 func TestBotRoleExcludesTheSubagentClass(t *testing.T) {
-	excluded := bot.Role(botRoleRecord(false, ""), botRolePaths).ExcludedTools
+	excluded := bot.Role(botRoleRecord(false, ""), botRolePaths, botRolePresets).ExcludedTools
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		class := subagentAliases(t, b.src)
 		if len(class) == 0 {

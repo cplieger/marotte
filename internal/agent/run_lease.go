@@ -26,7 +26,7 @@ import (
 
 // A struct because the scheduled fields only make sense together.
 type launchOrigin struct {
-	// slotAt is this run's next slot, an input to the deadline; launch fills it for a manual run (manualSlot).
+	// slotAt is this run's next slot, an input to the deadline; launch fills it for an attached run (attachedSlot).
 	slotAt time.Time
 	// row is the schedule row a scheduled run reports to, nil for any other.
 	row *launchrule.Row
@@ -44,6 +44,8 @@ type launchRequest struct {
 	sent func()
 	// prepareBy bounds every step before workflow/new.
 	prepareBy time.Duration
+	// chatStamp is an attached launch's chat gate stamp (attachableChat), which its door presents.
+	chatStamp uint64
 }
 
 // prepareContext bounds the steps before workflow/new by the request's prepareBy: a timeout there is an engine that
@@ -53,6 +55,14 @@ func (q *launchRequest) prepareContext(ctx context.Context) (context.Context, co
 		return context.WithCancel(ctx)
 	}
 	return context.WithTimeout(ctx, q.prepareBy)
+}
+
+// stamp is the chat gate stamp the request's door presents; 0 for a launch nobody waits on.
+func (q *launchRequest) stamp() uint64 {
+	if q == nil {
+		return 0
+	}
+	return q.chatStamp
 }
 
 func (q *launchRequest) markSent() {
@@ -78,7 +88,7 @@ func (o *launchOrigin) ruleID() string {
 	return o.event.ruleID
 }
 
-// manualLaunch is the Run button and a parentless run's retry: attended, no schedule row. The slot depends on the resolved recipe, so launch sets it.
+// manualLaunch is a parentless run's retry: attended, no schedule row, no slot.
 func manualLaunch() launchOrigin {
 	return launchOrigin{origin: runlease.OriginManual}
 }
@@ -194,9 +204,9 @@ func runLabelFor(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// manualSlot is the next slot a manual run of this recipe must yield to, matched on the launch source and
+// attachedSlot is the next slot an attached run of this recipe must yield to, matched on the launch source and
 // floored at now via schedule.NextRunFrom (as the REST view). Zero when nothing schedules it.
-func (rs *Runs) manualSlot(source string) time.Time {
+func (rs *Runs) attachedSlot(source string) time.Time {
 	if rs.launchRules == nil || source == "" {
 		return time.Time{}
 	}
@@ -211,7 +221,7 @@ func (rs *Runs) manualSlot(source string) time.Time {
 		next, err := schedule.NextRunFrom(*e.When.Clock, e.Anchor, now)
 		if err != nil {
 			// No slot, not a failure: the idle window still bounds it.
-			slog.Warn("schedule cannot name its next slot, so a manual run of its recipe "+
+			slog.Warn("schedule cannot name its next slot, so an attached run of its recipe "+
 				"is bounded by its idle window alone", "schedule_id", e.ID, "error", err)
 			continue
 		}

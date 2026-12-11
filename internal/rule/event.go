@@ -203,32 +203,41 @@ func TimeEvent(spec Spec, t Trigger, slot Slot, now time.Time) QueuedEvent {
 		}
 		fields[fieldAnchor] = string(anchor)
 	}
-	return QueuedEvent{Stage: StageNew, Trigger: t.ID, EventID: id, Data: stringEvent(fields), SeenAt: now.UnixMilli(), Depth: 1}
+	return QueuedEvent{Stage: StageNew, Trigger: t.ID, EventID: id, Data: ownEvent(fields), SeenAt: now.UnixMilli(), Depth: 1}
 }
 
 // ManualEvent is a Run now press, id "manual:<op id>", which belongs to no trigger.
 func ManualEvent(spec Spec, opID string, now time.Time) QueuedEvent {
 	id := manualTrigger + ":" + opID
 	fields := eventBase(spec, id, manualTrigger, manualPhrase, now, 0)
-	return QueuedEvent{Stage: StageNew, EventID: id, Data: stringEvent(fields), SeenAt: now.UnixMilli(), Depth: 1}
+	return QueuedEvent{Stage: StageNew, EventID: id, Data: ownEvent(fields), SeenAt: now.UnixMilli(), Depth: 1}
 }
 
-func eventBase(spec Spec, id, trigger, phrase string, now time.Time, late time.Duration) map[string]string {
-	return map[string]string{
+// IsManualEvent reports whether id names a Run now press's event (ManualEvent).
+func IsManualEvent(id string) bool {
+	return strings.HasPrefix(id, manualTrigger+":")
+}
+
+// eventBase is the fields every event marotte writes carries; late_by is a whole number of seconds.
+func eventBase(spec Spec, id, trigger, phrase string, now time.Time, late time.Duration) map[string]any {
+	return map[string]any{
 		fieldEventID: id, fieldTrigger: trigger, fieldTriggerName: phrase, fieldRule: spec.Name,
-		fieldAt: now.Format(time.RFC3339), fieldLateBy: late.Round(time.Second).String(),
+		fieldAt: now.Format(time.RFC3339), fieldLateBy: late.Round(time.Second).Seconds(),
 	}
 }
 
-func stringEvent(fields map[string]string) json.RawMessage {
-	norm := make(map[string]any, len(fields))
+// ownEvent bounds an event marotte writes, whose values are strings and finite numbers.
+func ownEvent(fields map[string]any) json.RawMessage {
 	var cut []string
 	for name, v := range fields {
-		s, c := cutString(v)
-		norm[name] = s
-		if c {
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		var c bool
+		if fields[name], c = cutString(s); c {
 			cut = append(cut, name)
 		}
 	}
-	return boundEvent(norm, cut)
+	return boundEvent(fields, cut)
 }

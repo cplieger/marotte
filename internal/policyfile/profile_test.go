@@ -158,6 +158,22 @@ func TestDelegatesToSafetyCheck_OnlyTheDelegatedProfile(t *testing.T) {
 	}
 }
 
+// TestGrantsShell_EachShellPreset: Trusted, Delegated and Unrestricted run some commands unasked, and each of KAS's
+// three shell presets grants that on its own, so a Bot's role keeps its shell rules under any of them.
+func TestGrantsShell_EachShellPreset(t *testing.T) {
+	for _, p := range Profiles() {
+		want := p.ID == ProfileTrusted || p.ID == ProfileDelegated || p.ID == ProfileUnrestricted
+		if got := GrantsShell(p.Presets); got != want {
+			t.Errorf("GrantsShell(%s %v) = %v, want %v", p.ID, p.Presets, got, want)
+		}
+	}
+	for _, id := range []string{"read-only-shell", "dev-shell", "allow-all"} {
+		if !GrantsShell([]string{PresetReadWorkspace, id}) {
+			t.Errorf("GrantsShell missed KAS's %s preset", id)
+		}
+	}
+}
+
 // TestRulesGrant_NamesWhatAFileGrantsOnItsOwn: the chat pill warns that a profile does not take away
 // what the files grant, so a grant missed here is a chat that looks tighter than it is. A `policies`
 // reference is KAS's to report (PresetStore.Grants), so a file holding only one grants nothing here.

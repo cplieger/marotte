@@ -57,9 +57,9 @@ const logMsgRunOrphaned = "run was orphaned by a restart; cancelling so its reci
 
 const logMsgRunStalled = "run made no progress inside its idle window; cancelling"
 
-// logMsgRunYieldedToSlot is logged at INFO when a manual run yields to its recipe's next slot: the
+// logMsgRunYieldedToSlot is logged at INFO when an attached run yields to its recipe's next slot: the
 // bound working, kept apart from logMsgRunOverran, which reports a schedule failing.
-const logMsgRunYieldedToSlot = "manual run reached its recipe's next scheduled slot; " +
+const logMsgRunYieldedToSlot = "attached run reached its recipe's next scheduled slot; " +
 	"cancelling so the schedule can run"
 
 // It claims nothing about the run, since an unknown workflow id also lands here.

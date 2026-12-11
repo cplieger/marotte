@@ -611,7 +611,7 @@ func unleasedParentlessLaunch(t *testing.T, presets []string, recorded bool) (*R
 	if h.runs.cellFor("wf_1") == nil {
 		t.Fatal("Setup: the leased run has no ask cell")
 	}
-	h.runs.recordHost(t.Context(), "wf_1", testLaunchSession, &runlease.HostSecurity{Presets: presets})
+	h.runs.recordHost(t.Context(), "wf_1", testLaunchSession, &runlease.HostSecurity{Presets: presets}, runlease.OriginScheduled)
 	if !recorded {
 		if err := os.Remove(filepath.Join(h.runs.log.root, "wf_1", hostSecurityFileName)); err != nil {
 			t.Fatalf("Setup: %s", err)

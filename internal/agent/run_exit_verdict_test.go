@@ -52,8 +52,7 @@ func TestVerdictOf_AnEngineEndIsUnconfirmedOnlyForAWrittenRequest(t *testing.T) 
 func TestLaunch_AnEngineEndUnderInvokeKeepsTheRunOnlyIfWritten(t *testing.T) {
 	t.Parallel()
 	t.Run("written, on the launch route", func(t *testing.T) {
-		h, _, br := newTestHub()
-		launchableRecipe(br, "wf_1")
+		h, _, br := attachHub(t)
 		br.setCallErr(methodKiroWorkflowInvoke, writtenExit())
 
 		rec := httptest.NewRecorder()
@@ -100,8 +99,7 @@ func TestLaunch_AnEngineEndUnderNewSendsTheReaderToHistoryOnlyIfWritten(t *testi
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
-			launchableRecipe(br, "wf_1")
+			h, _, br := attachHub(t)
 			br.setCallErr(methodKiroWorkflowNew, c.err)
 
 			rec := httptest.NewRecorder()
