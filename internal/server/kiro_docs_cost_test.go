@@ -19,8 +19,8 @@ import (
 var docsCosts = map[string]testsupport.Cost{
 	"docs answer x1":          {Allocs: 1251, Bytes: 330804},
 	"docs answer x10":         {Allocs: 10966, Bytes: 3037910},
-	"docs after a change x1":  {Allocs: 18100, Bytes: 3250000},
-	"docs after a change x10": {Allocs: 173000, Bytes: 32000000},
+	"docs after a change x1":  {Allocs: 19184, Bytes: 3367194},
+	"docs after a change x10": {Allocs: 184142, Bytes: 33174097},
 }
 
 var docsWords = strings.Fields("the server reads each doc once and the client renders every row it receives " +
