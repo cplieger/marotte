@@ -365,10 +365,15 @@ func (bc *bridgeCoordinator) generationAt(
 		bc.retireGeneration(chatID, sb, marotte.ErrChatClosedDuringCall)
 		return nil, false, marotte.ErrChatClosedDuringCall
 	}
-	bc.lifecycle.inflight.Go(func() {
+	// A Shutdown that drained while this door waited at the gate is refused here: the engine may still hold the session.
+	if !bc.goUnlessDraining(func() {
 		defer done()
 		bc.openGeneration(lifeCtx, lc, chatID, sb, modelOverride, stamp)
-	})
+	}) {
+		bc.retireGeneration(chatID, sb, errRuntimeDraining)
+		done()
+		return nil, false, errRuntimeDraining
+	}
 	return sb, false, nil
 }
 
