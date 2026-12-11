@@ -32,7 +32,8 @@ import (
 )
 
 var kasCapture = flag.Bool("kas-capture", false,
-	"run TestCaptureKASCorpus: drive the kiro-cli named by MAROTTE_LIVE_KIRO_CLI and rewrite internal/translate/testdata/kas")
+	"run TestCaptureKASCorpus: drive the kiro-cli named by MAROTTE_LIVE_KIRO_CLI, signed in from the vault named by "+
+		captureSignInEnv+", and rewrite internal/translate/testdata/kas")
 
 const (
 	corpusDir       = "../translate/testdata/kas"
@@ -46,7 +47,11 @@ const (
 	notesPath       = "/var/cache/build"
 	notesBody       = "The release train leaves on Thursday.\nThe build cache lives in " + notesPath + ".\nOwners rotate weekly.\n"
 	holdWord        = "HOLD"
+	specDemoDoc     = ".kiro/specs/demo/requirements.md"
 	holdHook        = "hold-gate"
+	steerGateHook   = "steer-gate"
+	steerGateNote   = "Gate note: steer-gate checked this message."
+	steerPassText   = "Also say how many lines the file has."
 	subagentHook    = "subagent-stop-note"
 	toolHook        = "read-note"
 	// checkInBudget is past KAS's check-in rule (3.8.0 jobCheckIns policy: a running shell job silent for 5 min
@@ -58,19 +63,23 @@ var (
 	kiroCLIPinRe = regexp.MustCompile(`(?m)^KIRO_CLI_VERSION="([^"]+)"`)
 	emailRe      = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z][A-Za-z.]+`)
 	// A capture holding one of these would publish the host's layout or a credential: marotte is public.
-	forbiddenInCapture = []string{"/config/", "/workspace/", "/root/", "/home/", "_kiro/auth/", "accessToken"}
+	forbiddenInCapture = []string{"/config/", "/workspace/", "/root/", "/home/"}
+	// kasWorkspaceMethods is KAS's editor-context method namespace, which holds /workspace/ and names no host path.
+	kasWorkspaceMethods = []byte("_kiro/workspace/")
+	// credentialMarkers sit next to a credential, so a refusal names their offset, never the bytes around them.
+	credentialMarkers = []string{"_kiro/auth/", "accessToken"}
 )
 
 // TestCaptureKASCorpus records the KAS frames marotte's own bridge receives for each scenario and
 // rewrites internal/translate/testdata/kas/*.jsonl, whose decode tests check invariants, not snapshots.
-// It spends model credits, so it needs both MAROTTE_LIVE_KIRO_CLI (a signed-in kiro-cli of the
-// entrypoint's pinned version) and -kas-capture.
+// It spends model credits, so it needs MAROTTE_LIVE_KIRO_CLI (a kiro-cli of the entrypoint's pinned
+// version), MAROTTE_CAPTURE_SIGNIN (a signed-in marotte's signin.json) and -kas-capture.
 func TestCaptureKASCorpus(t *testing.T) {
 	if !*kasCapture {
 		t.Skip("-kas-capture not set: the capture spends credits and rewrites testdata")
 	}
-	bin, pin := liveKiroCLI(t)
-	env := captureEnv{cli: bin, kiroCLI: pin, elicitBin: buildElicitServer(t)}
+	env := liveCaptureEnv(t)
+	env.elicitBin = buildElicitServer(t)
 	for _, sc := range []scenario{
 		{name: "steer", about: "A prompt that reads a file through fs/read_text_file, steered on its first tool call; then session/close and a same-id session/load on the same engine.", run: runSteer},
 		{name: "compact", about: "Two one-word turns, _kiro/session/compact, a third turn; then a fresh engine and a session/load of the same id.", run: runCompact},
@@ -78,6 +87,7 @@ func TestCaptureKASCorpus(t *testing.T) {
 		{name: "delegate", about: "A workspace SubagentStop command hook; a prompt that delegates to a sub-agent with AutoDelegation on, whose stop fires the hook; then session/close and a same-id session/load on the same engine.", run: runDelegate},
 		{name: "job_check_in", about: "A chat with Background jobs on starts a silent background shell job (tail -f /dev/null) and ends its turn; KAS's check-in row and the turn it wakes for the still-running job; then session/close and a same-id session/load on the same engine.", run: runJobCheckIn},
 		{name: "prompt_blocked", about: "A workspace UserPromptSubmit command hook that exits 2 on a prompt holding " + holdWord + ": a prompt it blocks, then one it lets through; then session/close and a same-id session/load on the same engine.", run: runPromptBlocked},
+		{name: "steer_blocked", about: "A workspace UserPromptSubmit command hook that exits 2 on a message holding " + holdWord + " and otherwise prints a note; on the turn's first tool call a steer it blocks, then a steer it lets through with its note added; then session/close and a same-id session/load on the same engine.", run: runSteerBlocked},
 		{name: "two_wakes", about: "A chat with Background jobs on starts two background shell jobs that print a line and end about a minute apart, and ends its turn; each job's end wakes the chat for a turn; then session/close and a same-id session/load on the same engine.", run: runTwoWakes},
 		{name: "tool_hook", about: "A workspace PreToolUse command hook that prints nothing and exits 0; a prompt that reads notes.txt, whose read fires the hook; then session/close and a same-id session/load on the same engine.", run: runToolHook},
 		{name: "elicit", about: "An MCP tool that sends elicitation/create, answered accept with marotte.ElicitationResult, and the tool's completion.", run: runElicit},
@@ -87,6 +97,7 @@ func TestCaptureKASCorpus(t *testing.T) {
 		{name: "bot_memory_write", about: "A Bot with memory on and its directory in additionalDirectories writes its memory file in a turn; reopens with memory off (no directory) and on again, a prompt; then a regular session asked to write the same file, which the client refuses.", run: runBotMemoryWrite},
 		{name: "content_collection", about: "An engine initialized with content collection disabled and a session/new; _kiro/contentCollection/settings_changed enabled, then disabled, each echoed to the session as a config_option_update.", run: runContentCollection},
 		{name: "supervised_refused", about: "A supervised session asked to write a file; its turn review answered reject_once with the unattended floor's note, as the floor answers an automatic Bot turn nobody watched, and the workspace file read after the turn.", run: runSupervisedRefused},
+		{name: "spec_editor_context", about: "A session/new in spec mode with a spec document on disk and a prompt; KAS's _kiro/workspace/active_file and currently_open_files pulls, answered as marotte answers an open spec tab, then session/cancel.", run: runSpecEditorContext},
 		{name: "bot_tangent", about: "A Bot with memory on and a prompt; a tangent forked from it on the default mode, loaded as a regular chat, asked to read the Bot's memory file, which the client refuses.", run: runBotTangent},
 	} {
 		t.Run(sc.name, func(t *testing.T) { captureScenario(t, &env, sc) })
@@ -94,7 +105,15 @@ func TestCaptureKASCorpus(t *testing.T) {
 }
 
 type captureEnv struct {
+	signIn                       *captureSignIn
 	cli, kiroCLI, kas, elicitBin string
+}
+
+// liveCaptureEnv is the pinned kiro-cli and the sign-in vault a live capture runs on; it skips when either is unnamed.
+func liveCaptureEnv(t *testing.T) captureEnv {
+	t.Helper()
+	bin, pin := liveKiroCLI(t)
+	return captureEnv{cli: bin, kiroCLI: pin, signIn: liveSignIn(t)}
 }
 
 type scenario struct {
@@ -193,14 +212,14 @@ func (c *capture) startEngine(ctx context.Context, features marotte.EngineFeatur
 	return c.startEngineWith(ctx, &marotte.EngineOpts{Features: features})
 }
 
-// startEngineWith starts an engine on o, whose Lifetime and AuthArgs it sets.
+// startEngineWith starts an engine on o, whose Lifetime and AuthArgs (the sign-in declaration's) it sets.
 func (c *capture) startEngineWith(ctx context.Context, o *marotte.EngineOpts) (*bridge.Engine, error) {
 	e := bridge.NewEngine(c.env.cli, c.work)
 	lifetime, cancel := context.WithCancel(context.Background())
 	c.engines = append(c.engines, e)
 	c.cancels = append(c.cancels, cancel)
 	go c.drainEngineLane(e)
-	o.Lifetime, o.AuthArgs = lifetime, []string{"--auth-method", "cli"}
+	o.Lifetime, o.AuthArgs = lifetime, slices.Clone(c.env.signIn.decl.SpawnArgs)
 	if err := e.Start(ctx, o); err != nil {
 		return nil, fmt.Errorf("engine start: %w", err)
 	}
@@ -231,13 +250,9 @@ func (c *capture) checkEngineEnv(env []string) error {
 	return nil
 }
 
-// drainEngineLane refuses the requests no session lane claimed, so none wedges KAS.
 func (c *capture) drainEngineLane(e *bridge.Engine) {
 	for n := range e.EngineNotifCh() {
-		if n.Msg.ID != nil && n.Msg.Method != "" {
-			c.t.Logf("engine-lane request %s refused", n.Msg.Method)
-			_ = e.Respond(context.Background(), *n.Msg.ID, nil, &marotte.RPCError{Code: -32601, Message: "method not found"})
-		}
+		c.answerEngineRequest(e, n.Msg)
 	}
 }
 
@@ -490,6 +505,10 @@ func (c *capture) resolve(msg *marotte.RPCResponse) (any, error) {
 		return c.listScratch(p.SessionID, p.Path)
 	case "_kiro/search/text_search", "_kiro/search/find_files":
 		return c.search(msg)
+	case "_kiro/workspace/active_file":
+		return map[string]any{}, nil
+	case "_kiro/workspace/currently_open_files":
+		return map[string]any{"paths": []string{specDemoDoc}}, nil
 	case marotte.MethodElicitationCreate:
 		return marotte.ElicitationResult{
 			Action:  marotte.ElicitationActionAccept,
@@ -592,7 +611,7 @@ func (c *capture) write(sc scenario) error {
 		buf.Write(raw)
 		buf.WriteByte('\n')
 	}
-	out, err := publishable(c.scrub(buf.Bytes()), os.TempDir())
+	out, err := publishable(c.scrub(buf.Bytes()), os.TempDir(), c.env.signIn.heldValues())
 	if err != nil {
 		return fmt.Errorf("capture %w", err)
 	}
@@ -605,15 +624,24 @@ func (c *capture) write(sc scenario) error {
 // publishable scrubs the model catalog from out, already scrubbed of scratch paths, and refuses bytes that would
 // publish the host's layout, a credential or an email address. Every writer of a committed fixture calls it: marotte
 // is public. tempDir is the temp root whose top directory a cut scratch path leaves behind; notesPath, which
-// notesBody plants, sits under /var on purpose and is not one.
-func publishable(out []byte, tempDir string) ([]byte, error) {
+// notesBody plants, sits under /var on purpose and is not one. signIn are the sign-in vault's values.
+func publishable(out []byte, tempDir string, signIn [][]byte) ([]byte, error) {
+	if err := refuseSignInValues(out, signIn); err != nil {
+		return nil, err
+	}
+	for _, bad := range credentialMarkers {
+		if i := bytes.Index(out, []byte(bad)); i >= 0 {
+			return nil, fmt.Errorf("holds %q at byte %d", bad, i)
+		}
+	}
 	out, err := scrubModels(out)
 	if err != nil {
 		return nil, err
 	}
+	paths := bytes.ReplaceAll(out, kasWorkspaceMethods, nil)
 	for _, bad := range forbiddenInCapture {
-		if i := bytes.Index(out, []byte(bad)); i >= 0 {
-			return nil, fmt.Errorf("holds %q near %q", bad, excerpt(out, i))
+		if i := bytes.Index(paths, []byte(bad)); i >= 0 {
+			return nil, fmt.Errorf("holds %q near %q", bad, excerpt(paths, i))
 		}
 	}
 	if top, ok := tempRootTop(tempDir); ok {
@@ -918,6 +946,17 @@ func (f *frameView) text() string {
 	return block.Text
 }
 
+// agentText is the agent_message_chunk text from frame from on, joined: KAS splits a reply at any byte.
+func agentText(frames []frameView, from int) string {
+	var b strings.Builder
+	for i := max(from, 0); i < len(frames); i++ {
+		if frames[i].Params.Update.SessionUpdate == "agent_message_chunk" {
+			b.WriteString(frames[i].text())
+		}
+	}
+	return b.String()
+}
+
 // indexOf is the first frame at or after from that match accepts, or -1.
 func indexOf(frames []frameView, from int, match func(*frameView) bool) int {
 	for i := max(from, 0); i < len(frames); i++ {
@@ -1063,11 +1102,11 @@ func runSteer(ctx context.Context, c *capture) error {
 	injected := indexOf(live, queued, func(f *frameView) bool {
 		return infoKind("steering_injected")(f) && f.metaString("messageId") == steerID
 	})
-	marker := indexOf(live, injected, func(f *frameView) bool { return strings.Contains(f.text(), "[STEERING") })
+	marker := injected >= 0 && strings.Contains(agentText(live, injected), "[STEERING "+steerID)
 	end := indexOf(live, 0, infoKind("turn_end"))
 	cleared := indexOf(live, end, infoKind("steering_cleared"))
-	if queued < 0 || injected < 0 || marker < 0 || cleared < 0 {
-		return fmt.Errorf("live half: steering_queued %d, steering_injected %d, [STEERING marker %d, steering_cleared after turn_end %d", queued, injected, marker, cleared)
+	if queued < 0 || injected < 0 || !marker || cleared < 0 {
+		return fmt.Errorf("live half: steering_queued %d, steering_injected %d, [STEERING marker after it %t, steering_cleared after turn_end %d", queued, injected, marker, cleared)
 	}
 	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
 		if indexOf(replay, 0, func(f *frameView) bool {
@@ -1312,7 +1351,7 @@ func runJobCheckIn(ctx context.Context, c *capture) error {
 		return err
 	}
 	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{
-		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true},
+		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true, BackgroundJobsAutoMove: true},
 	})
 	if err != nil {
 		return err
@@ -1380,13 +1419,96 @@ func runPromptBlocked(ctx context.Context, c *capture) error {
 	})
 }
 
+// runSteerBlocked records kiro-cli's UserPromptSubmit hook on _session/steer: a blocked steer's -32000 answer and its
+// hook_update frames, and a passing steer whose injected content carries the hook's note while the replay's
+// displayText keeps the user's words.
+func runSteerBlocked(ctx context.Context, c *capture) error {
+	gate := "if grep -q " + holdWord + "; then echo 'This workspace holds messages that say " + holdWord + ".' >&2; exit 2; fi; echo '" + steerGateNote + "'"
+	if err := c.writeHook(steerGateHook, "UserPromptSubmit", "", gate); err != nil {
+		return err
+	}
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
+	if err != nil {
+		return err
+	}
+	s, lane, err := c.newSession(ctx, e)
+	if err != nil {
+		return err
+	}
+	blockedID, passID := ids.NewMessageID(), ids.NewMessageID()
+	var once sync.Once
+	steerErrs := make(chan [2]error, 1)
+	var blockedFrom atomic.Int64
+	var steered atomic.Bool
+	c.mu.Lock()
+	c.onFrame = func(s *bridge.Session, msg *marotte.RPCResponse) {
+		var f frameView
+		if msg.Method != marotte.MethodSessionUpdate || json.Unmarshal(msg.Params, &f.Params) != nil || f.Params.Update.SessionUpdate != "tool_call" {
+			return
+		}
+		once.Do(func() {
+			steered.Store(true)
+			go func() {
+				blockedFrom.Store(int64(len(c.inFrames(lane))))
+				var errs [2]error
+				for i, st := range []struct{ id, text string }{{blockedID, holdWord + ": also count the words."}, {passID, steerPassText}} {
+					_, errs[i] = c.call(ctx, s, lane, marotte.MethodSessionSteer, map[string]any{
+						marotte.KeySessionID: s.SessionID(), "message": st.text, "messageId": st.id,
+					})
+				}
+				steerErrs <- errs
+			}()
+		})
+	}
+	c.mu.Unlock()
+	if err := c.prompt(ctx, s, lane, "Read the file notes.txt in the workspace with your file-reading tool, then summarize it in one sentence."); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.onFrame = nil
+	c.mu.Unlock()
+	if !steered.Load() {
+		return errors.New("the turn made no tool call to steer on")
+	}
+	var errs [2]error
+	select {
+	case errs = <-steerErrs:
+	case <-ctx.Done():
+		return fmt.Errorf("the steers sent on the turn's tool call never returned: %w", ctx.Err())
+	}
+	var rpcErr *marotte.RPCError
+	if !errors.As(errs[0], &rpcErr) || rpcErr.Code != -32000 || !bytes.Contains(rpcErr.Data, []byte(`"UserPromptBlockedError"`)) {
+		return fmt.Errorf("the held steer: got %v, want KAS's -32000 UserPromptBlockedError", errs[0])
+	}
+	if errs[1] != nil {
+		return fmt.Errorf("the passing steer: %w", errs[1])
+	}
+	live := c.inFrames(lane)
+	c.t.Logf("hook_update frames for %s after the held steer was sent: %d", steerGateHook, countOf(live[blockedFrom.Load():], hookFrame(steerGateHook)))
+	pass := marotte.SteerIDFor(passID)
+	if indexOf(live, 0, func(f *frameView) bool {
+		return infoKind("steering_injected")(f) && f.metaString("messageId") == pass && strings.Contains(f.metaString("content"), steerGateNote)
+	}) < 0 {
+		return fmt.Errorf("no steering_injected for the passing steer carrying the %s note", steerGateHook)
+	}
+	return c.reopenAndCheck(ctx, e, s, lane, func(replay []frameView) error {
+		if indexOf(replay, 0, func(f *frameView) bool {
+			return f.Params.Update.SessionUpdate == "user_message_chunk" && f.metaString("source") == "steer" &&
+				f.metaString("displayText") == steerPassText
+		}) < 0 {
+			return errors.New("replay holds no steer user_message_chunk whose displayText is the user's words")
+		}
+		return nil
+	})
+}
+
 func runTwoWakes(ctx context.Context, c *capture) error {
 	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
 	if err != nil {
 		return err
 	}
 	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{
-		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true},
+		Role: marotte.SessionRoleChat, Features: marotte.SessionFeatures{BackgroundJobs: true, BackgroundJobsAutoMove: true},
 	})
 	if err != nil {
 		return err
@@ -1449,6 +1571,59 @@ func runToolHook(ctx context.Context, c *capture) error {
 		}
 		return nil
 	})
+}
+
+// runSpecEditorContext cancels the turn once both pulls are answered: they precede the turn's first model call, and a
+// whole spec turn would spend credits on frames no test reads.
+func runSpecEditorContext(ctx context.Context, c *capture) error {
+	if err := os.MkdirAll(filepath.Join(c.work, filepath.Dir(specDemoDoc)), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(c.work, specDemoDoc), []byte("# Requirements\n\nShow the build time in the footer.\n"), 0o600); err != nil {
+		return err
+	}
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
+	if err != nil {
+		return err
+	}
+	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{Role: marotte.SessionRoleChat, Mode: "spec"})
+	if err != nil {
+		return err
+	}
+	var once sync.Once
+	pulled := map[string]bool{}
+	c.mu.Lock()
+	c.onFrame = func(s *bridge.Session, msg *marotte.RPCResponse) {
+		if msg.ID == nil || !strings.HasPrefix(msg.Method, "_kiro/workspace/") {
+			return
+		}
+		c.mu.Lock()
+		pulled[msg.Method] = true
+		both := len(pulled) == 2
+		c.mu.Unlock()
+		if both {
+			once.Do(func() {
+				params := map[string]any{marotte.KeySessionID: s.SessionID()}
+				c.out(lane, map[string]any{"method": marotte.MethodCancel, "params": params})
+				if err := s.Notify(context.Background(), marotte.MethodCancel, params); err != nil {
+					c.t.Logf("session/cancel: %v", err)
+				}
+			})
+		}
+	}
+	c.mu.Unlock()
+	if err := c.prompt(ctx, s, lane, "Plan the footer change described in the demo spec."); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.onFrame = nil
+	c.mu.Unlock()
+	for _, m := range []string{"_kiro/workspace/active_file", "_kiro/workspace/currently_open_files"} {
+		if indexOf(c.inFrames(lane), 0, func(f *frameView) bool { return f.Method == m }) < 0 {
+			return fmt.Errorf("the spec turn sent no %s", m)
+		}
+	}
+	return nil
 }
 
 // isCheckInRow is KAS's job check-in row, whose id is job-<id>-check-in-<n> under the notification prefix.
@@ -1652,8 +1827,8 @@ func TestCaptureModelFallbackView(t *testing.T) {
 	if !*kasCapture {
 		t.Skip("-kas-capture not set: the capture writes the account's model fallback and rewrites testdata")
 	}
-	bin, pin := liveKiroCLI(t)
-	c := newCapture(t, &captureEnv{cli: bin, kiroCLI: pin})
+	env := liveCaptureEnv(t)
+	c := newCapture(t, &env)
 	t.Cleanup(c.shutdown)
 	ctx, cancel := context.WithTimeout(t.Context(), turnBudget)
 	defer cancel()
@@ -1708,7 +1883,7 @@ func TestCaptureModelFallbackView(t *testing.T) {
 		}
 	})
 	fx := map[string]any{
-		"note": "_kiro/configuration/getState and set captured from kiro-cli " + pin + " on a signed-in account: the " +
+		"note": "_kiro/configuration/getState and set captured from kiro-cli " + env.kiroCLI + " on a signed-in account: the " +
 			"connection view, one model's fallback set at user-synced, the view after it, a write naming the model " +
 			"itself, a write naming two targets, a write for Auto, and the clearing write.",
 		"connection":            before,
@@ -1723,7 +1898,7 @@ func TestCaptureModelFallbackView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := scrubFallbackCapture(catalog, c.scrub(raw), rows)
+	out, err := scrubFallbackCapture(catalog, c.scrub(raw), rows, c.env.signIn.heldValues())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1810,7 +1985,7 @@ func (c *capture) awaitModelCatalog(t *testing.T) []byte {
 // scrubFallbackCapture replaces each row's model id with scrubModels' placeholder wherever it appears in fx, the
 // setting keys and KAS's refusal prose included, then runs publishable over the catalog and fx together, so a model
 // the catalog does not name is refused rather than published.
-func scrubFallbackCapture(catalog, fx []byte, rows []fallbackRow) ([]byte, error) {
+func scrubFallbackCapture(catalog, fx []byte, rows []fallbackRow, signIn [][]byte) ([]byte, error) {
 	ids := make([]string, 0, len(rows))
 	for _, r := range rows {
 		ids = append(ids, r.model)
@@ -1836,7 +2011,7 @@ func scrubFallbackCapture(catalog, fx []byte, rows []fallbackRow) ([]byte, error
 	for _, p := range pairs {
 		fx = bytes.ReplaceAll(fx, []byte(p[0]), []byte(p[1]))
 	}
-	checked, err := publishable(append(append(slices.Clone(catalog), '\n'), fx...), os.TempDir())
+	checked, err := publishable(append(append(slices.Clone(catalog), '\n'), fx...), os.TempDir(), signIn)
 	if err != nil {
 		return nil, fmt.Errorf("capture %w", err)
 	}
