@@ -1,36 +1,12 @@
 {
  "last": {
-  "commit": "70e1fb62c70098f4f2b2bf4ddd0d1c4e138dbaab",
-  "date": "2026-12-11T01:37:29Z",
+  "commit": "747c0903e8985762ec0e1b48e8432dc19d1d2875",
+  "date": "2026-12-11T09:38:16Z",
   "guard_behind": null,
-  "run_url": "https://github.com/cplieger/marotte/actions/runs/48690523756",
+  "run_url": "https://github.com/cplieger/marotte/actions/runs/48754134143",
   "runner": "ubuntu-26.04"
  },
- "scenarios": {
-  "shell": {
-   "bad_runs": [
-    "https://github.com/cplieger/marotte/actions/runs/48514752722",
-    "https://github.com/cplieger/marotte/actions/runs/48603953689"
-   ],
-   "body": "<!-- perf-trend:dev:shell -->\nThe scheduled performance trend of `dev` measured **shell** past its thresholds at two consecutive points.\n\n| Cell | Before | After | Ratio |\n|---|---|---|---|\n| shell/x10/webkit/desktop/away/cpu_ms | 3200 | 8280 | 2.59x |\n\nCommits from the last good point `5912ccd49348` to the first bad point `83051a5941f2`: https://github.com/cplieger/marotte/compare/5912ccd493485f15ca16d89bab21b921b5d7095f...83051a5941f2ea1cbef6f1be7bd73ac43d4720c1\n\nRuns of the bad points:\n\n- https://github.com/cplieger/marotte/actions/runs/48514752722\n- https://github.com/cplieger/marotte/actions/runs/48603953689\n\nCounts that changed: `shell/x1/chromium/desktop/back/dom` 7508 to 8345, `shell/x1/chromium/desktop/cold/sse_frames` 9 to 4, `shell/x1/chromium/phone/back/dom` 6513 to 9328, `shell/x1/webkit/phone/back/dom` 3464 to 5429, `shell/x10/chromium/desktop/back/dom` 11897 to 11954, `shell/x10/chromium/desktop/cold/max_bytes:GET /api/git/status-all` 51493 to 51492, `shell/x10/chromium/phone/back/dom` 9298 to 9297, `shell/x10/webkit/desktop/back/dom` 10784 to 11906, `shell/x10/webkit/desktop/cold/max_bytes:GET /api/git/status-all` 51493 to 51492, `shell/x10/webkit/phone/back/dom` 9338 to 9299, `shell/x10/webkit/phone/cold/max_bytes:GET /api/git/status-all` 51492 to 51493.\n\nBefore is the cell's baseline, the median of up to 7 earlier good points; After is the latest point. A cell is bad at cpu_ms over 2.0x and more than 250 ms over, server_cpu_ms over 2.0x and more than 10 ms over, heap_mb over 1.25x and more than 2 MB over, rss_mb over 1.25x and more than 50 MB over. This issue closes itself after two consecutive good points; closing it by hand accepts the new values as the baseline.\n",
-   "first_bad": {
-    "commit": "83051a5941f2ea1cbef6f1be7bd73ac43d4720c1",
-    "date": "2026-12-10T09:28:39Z",
-    "run_url": "https://github.com/cplieger/marotte/actions/runs/48514752722"
-   },
-   "items": [
-    "shell/x10/webkit/desktop/away/cpu_ms"
-   ],
-   "last_good": {
-    "commit": "5912ccd493485f15ca16d89bab21b921b5d7095f",
-    "date": "2026-12-10T01:50:10Z",
-    "run_url": "https://github.com/cplieger/marotte/actions/runs/48448936732"
-   },
-   "opened": "2026-12-10T17:33:38Z",
-   "runner": "ubuntu-26.04",
-   "status": "recovering"
-  }
- },
+ "scenarios": {},
  "schema": 1,
  "series": "dev"
 }
