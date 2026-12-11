@@ -22,11 +22,6 @@ export function failureText(err: Failure, prefix: string): string {
   return err.mayHaveRun === true ? inDoubt(err, prefix) : `${prefix}: ${err.message}`;
 }
 
-/** The failure's own words, or marotte's in-doubt words when the write may have run. */
-export function ownReason(err: Failure): string {
-  return err.mayHaveRun === true ? IN_DOUBT : err.message;
-}
-
 /** The failure's own sentence, or marotte's in-doubt words as a sentence when the write may have run. */
 export function ownSentence(err: Failure): string {
   return err.mayHaveRun === true ? IN_DOUBT_SENTENCE : err.message;

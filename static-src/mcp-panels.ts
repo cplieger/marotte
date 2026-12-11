@@ -1,7 +1,7 @@
 // Add/edit modal forms (registry search, npm, remote, raw JSON, registry overrides), submit helpers and pair editors.
 
 import { $, byId, maybeEl, queryAll, queryEl } from "./dom.js";
-import { ownReason, saidOr } from "./actions/server-sentence.js";
+import { inDoubt, saidOr } from "./actions/server-sentence.js";
 import { el } from "@cplieger/reactive";
 import { closeModal, RollingOutput } from "./modals.js";
 import {
@@ -799,8 +799,17 @@ function initRemotePanel(existing: Server | null): void {
       initModal({ mode: "remote", server: saved });
       clientSecret.value = secret;
       clientSecret.dispatchEvent(new Event("input", { bubbles: true }));
-      const reason = o.status === "error" ? ownReason(o.error) : "the request was cancelled";
-      errEl.textContent = "The server is saved, but its client secret is not stored: " + reason;
+      const mayHaveRun =
+        o.status === "error"
+          ? o.error.mayHaveRun === true
+          : o.status === "cancelled" && o.mayHaveRun === true;
+      errEl.textContent = mayHaveRun
+        ? inDoubt(
+            { mayHaveRun },
+            "The server is saved, but storing its client secret did not finish",
+          )
+        : "The server is saved, but its client secret is not stored: " +
+          (o.status === "error" ? o.error.message : "the request was cancelled");
       errEl.classList.remove("hidden");
       return false;
     };

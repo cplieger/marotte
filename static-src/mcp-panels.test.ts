@@ -474,6 +474,46 @@ describe("the remote form's client secret", () => {
     expect(setSecretDispatch).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    [
+      "a failure",
+      { status: "error", error: { message: "Bad gateway", status: 502, mayHaveRun: true } },
+    ],
+    ["a cancellation", { status: "cancelled", mayHaveRun: true }],
+  ])(
+    "does not say the secret is not stored after %s that may have stored it",
+    async (_label, outcome) => {
+      setSecretOutcome.value = outcome;
+      open(null);
+      byInput("mcp-remote-name").value = "slack";
+      byInput("mcp-remote-url").value = "https://mcp.slack.com/mcp";
+      byInput("mcp-remote-oauth-client-id").value = "cid-1";
+      field().value = "csecret-1";
+      submit();
+      await vi.waitFor(() => {
+        expect(document.getElementById("mcp-remote-error")?.textContent).toBe(
+          "The server is saved, but storing its client secret did not finish: it may have gone through, so check before you try again",
+        );
+      });
+      expect(field().value).toBe("csecret-1");
+    },
+  );
+
+  it("says a cancelled secret that never ran is not stored", async () => {
+    setSecretOutcome.value = { status: "cancelled" };
+    open(null);
+    byInput("mcp-remote-name").value = "slack";
+    byInput("mcp-remote-url").value = "https://mcp.slack.com/mcp";
+    byInput("mcp-remote-oauth-client-id").value = "cid-1";
+    field().value = "csecret-1";
+    submit();
+    await vi.waitFor(() => {
+      expect(document.getElementById("mcp-remote-error")?.textContent).toBe(
+        "The server is saved, but its client secret is not stored: the request was cancelled",
+      );
+    });
+  });
+
   it("holds the page while a field differs from its opening value", () => {
     open(remote());
     expect(unsavedOwners()).not.toContain("an integration being connected");
