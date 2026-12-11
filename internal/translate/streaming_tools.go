@@ -549,6 +549,15 @@ func deltaAttachments(d *marotte.ToolProgressPayload, before, after *marotte.Too
 	if after.Checkpoint != nil && *after.Checkpoint != derefCheckpoint(before.Checkpoint) {
 		d.Checkpoint = after.Checkpoint
 	}
+	deltaMetaBlocks(d, before, after)
+	if after.Job != nil && (before.Job == nil || (before.Job.End == nil) != (after.Job.End == nil)) {
+		d.Job = after.Job
+	}
+}
+
+// deltaMetaBlocks carries the _meta.kiro blocks mergeToolMeta adopts once: each appears only
+// on the frame that first sets it.
+func deltaMetaBlocks(d *marotte.ToolProgressPayload, before, after *marotte.ToolCall) {
 	if before.Disclosed == nil && after.Disclosed != nil {
 		d.Disclosed = after.Disclosed
 	}
@@ -558,8 +567,8 @@ func deltaAttachments(d *marotte.ToolProgressPayload, before, after *marotte.Too
 	if before.Offload == nil && after.Offload != nil {
 		d.Offload = after.Offload
 	}
-	if after.Job != nil && (before.Job == nil || (before.Job.End == nil) != (after.Job.End == nil)) {
-		d.Job = after.Job
+	if before.McpApp == nil && after.McpApp != nil {
+		d.McpApp = after.McpApp
 	}
 }
 
@@ -901,6 +910,9 @@ func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	if ci := codeIndexFrom(tu.Meta.Kiro.CodeIndex); ci != nil {
 		tc.CodeIndex = mergeCodeIndex(tc.CodeIndex, ci)
 	}
+	if tc.McpApp == nil {
+		tc.McpApp = mcpAppFrom(tu.Meta.Kiro.McpApp)
+	}
 	// One-way: a job is adopted once and gains its end once.
 	if j := jobFrom(tu.Meta.Kiro.Job); j != nil && (tc.Job == nil || tc.Job.End == nil) {
 		tc.Job = j
@@ -971,6 +983,23 @@ func codeIndexFrom(in *acpCodeIndexMeta) *marotte.ToolCodeIndex {
 		return nil
 	}
 	return out
+}
+
+// mcpAppFrom maps KAS's mcpApp block onto the domain type: nil unless it names a server and a
+// `ui://` resource, the only scheme an MCP App view is served from.
+func mcpAppFrom(in *acpMcpApp) *marotte.ToolMcpApp {
+	if in == nil || in.ServerName == "" || len(in.ResourceURI) <= len("ui://") ||
+		!strings.EqualFold(in.ResourceURI[:len("ui://")], "ui://") {
+		return nil
+	}
+	app := &marotte.ToolMcpApp{
+		ServerName: in.ServerName, ToolName: in.ToolName, ResourceURI: in.ResourceURI,
+		ResultOmitted: in.ResultOmitted,
+	}
+	if len(in.Result) > 0 && string(in.Result) != "null" {
+		app.Result = in.Result
+	}
+	return app
 }
 
 // disclosedFrom maps KAS's disclosedContext block onto the domain type; nil for anything

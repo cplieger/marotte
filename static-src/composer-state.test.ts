@@ -2,10 +2,11 @@
 // failed send, since one textarea and one pill row serve every chat.
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-const { mockDispatch, mockFlush, mockPending } = vi.hoisted(() => ({
+const { mockDispatch, mockFlush, mockPending, mockSuggest } = vi.hoisted(() => ({
   mockDispatch: vi.fn(),
   mockFlush: vi.fn(),
   mockPending: vi.fn(() => false),
+  mockSuggest: vi.fn((_args: unknown) => ({ outcome: Promise.resolve({ status: "success" }) })),
 }));
 
 // The debounce is the library's; the fake records chat id and text and reports its own pending state.
@@ -19,6 +20,7 @@ vi.mock("./actions/index.js", () => ({
 vi.mock("./actions/chat.js", () => ({
   setDraft: { name: "chat.set_draft" },
   setAttachments: { name: "chat.set_attachments" },
+  suggestDraft: { name: "chat.suggest_draft", dispatch: mockSuggest },
 }));
 
 import {
@@ -30,6 +32,9 @@ import {
   retargetComposer,
   giveBackComposerText,
   restoreRefusedEdit,
+  suggestComposerText,
+  composerTakesSuggestion,
+  composerSource,
   composerDraft,
   seedComposerState,
   adoptRemoteComposerState,
@@ -499,6 +504,87 @@ describe("restoring a send that the server refused", () => {
     giveBackComposerText("", "the refused message");
     giveBackComposerText("c1", "");
     expect(input().value).toBe("");
+  });
+});
+
+describe("an app view's suggested message", () => {
+  it("asks the server to place it, then fills the owning chat's draft while another chat is on screen", async () => {
+    restoreComposerState("c2");
+    type("c2 half typed");
+    mockPending.mockReturnValue(true);
+    mockFlush.mockClear();
+
+    await expect(suggestComposerText("c1", "Plot Lyon too", "weather")).resolves.toBe(true);
+
+    expect(mockSuggest).toHaveBeenLastCalledWith({
+      chatID: "c1",
+      text: "Plot Lyon too",
+      source: "weather",
+    });
+    expect(mockFlush).toHaveBeenCalledWith({ chatID: "c2", text: "c2 half typed" });
+    expect(input().value).toBe("c2 half typed");
+    expect(composerDraft("c1")).toBe("Plot Lyon too");
+    expect(composerSource.value).toBe("");
+    saveComposerState();
+    restoreComposerState("c1");
+    expect(input().value).toBe("Plot Lyon too");
+    expect(composerSource.value).toBe("weather");
+  });
+
+  it("fills the box when the owning chat is on screen, and names the app until an edit", async () => {
+    restoreComposerState("c1");
+    await expect(suggestComposerText("c1", "Plot Lyon too", "weather")).resolves.toBe(true);
+    expect(input().value).toBe("Plot Lyon too");
+    expect(composerSource.value).toBe("weather");
+    type("Plot Lyon too, and Nice");
+    expect(composerSource.value).toBe("");
+  });
+
+  it("stops naming the app once a resend takes its words from the box", async () => {
+    restoreComposerState("c1");
+    await expect(suggestComposerText("c1", "Plot Lyon too", "weather")).resolves.toBe(true);
+    takeResentDraft("c1", "Plot Lyon too");
+    expect(input().value).toBe("");
+    expect(composerSource.value).toBe("");
+  });
+
+  it("keeps the draft another device saved when the server refuses the suggestion", async () => {
+    restoreComposerState("c1");
+    mockSuggest.mockReturnValueOnce({ outcome: Promise.resolve({ status: "error" }) });
+    await expect(suggestComposerText("c1", "Plot Lyon too", "weather")).resolves.toBe(false);
+    expect(input().value).toBe("");
+    expect(composerDraft("c1")).toBe("");
+  });
+
+  it("never asks the server over a draft that holds text, typed here or stored", async () => {
+    restoreComposerState("c1");
+    type("my own words");
+    mockSuggest.mockClear();
+    await expect(suggestComposerText("c1", "Plot Lyon too", "weather")).resolves.toBe(false);
+    expect(input().value).toBe("my own words");
+
+    setSessions([makeSession("c3", "stored draft")]);
+    await expect(suggestComposerText("c3", "Plot Lyon too", "weather")).resolves.toBe(false);
+    expect(composerDraft("c3")).toBe("");
+    expect(mockSuggest).not.toHaveBeenCalled();
+  });
+
+  it("takes the source a remote draft carries", () => {
+    restoreComposerState("c2");
+    adoptRemoteComposerState("c1", "Plot Lyon too", [], "weather");
+    saveComposerState();
+    restoreComposerState("c1");
+    expect(composerSource.value).toBe("weather");
+  });
+
+  it("says ahead of time whether a suggestion would be placed", () => {
+    restoreComposerState("c1");
+    expect(composerTakesSuggestion("c1")).toBe(true);
+    type("my own words");
+    expect(composerTakesSuggestion("c1")).toBe(false);
+    setSessions([makeSession("c3", "stored draft")]);
+    expect(composerTakesSuggestion("c3")).toBe(false);
+    expect(composerTakesSuggestion("")).toBe(false);
   });
 });
 

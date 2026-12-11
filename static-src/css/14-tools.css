@@ -71,6 +71,100 @@
   color: var(--c-accent);
 }
 
+/* An MCP App view below the card header; the frame's height comes from the view's size report, capped at 60vh. */
+.tool-mcp-app {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: 0 0.75rem var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--c-text-secondary);
+}
+
+.tool-mcp-app-status {
+  margin: 0;
+}
+
+.tool-mcp-app-frame:empty {
+  display: none;
+}
+
+.tool-mcp-app-frame iframe {
+  display: block;
+  width: 100%;
+  height: 0;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--c-bg-primary);
+}
+
+.tool-mcp-app-link:empty,
+.tool-mcp-app-message:empty {
+  display: none;
+}
+
+.tool-mcp-app-link,
+.tool-mcp-app-message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+/* Allow once before it arms and Insert over a draft: a button that must stay focusable is not `:disabled`. */
+.tool-mcp-app .btn-small[aria-disabled="true"],
+.tool-mcp-app-ask .uip-ask-ok[aria-disabled="true"] {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+.tool-mcp-app-link a {
+  overflow-wrap: anywhere;
+}
+
+/* The whole call the reader approves: scrolled, never cut. */
+.tool-mcp-app-args {
+  max-height: 40vh;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-mcp-app-link a {
+  color: var(--c-accent);
+}
+
+.tool-mcp-app-message blockquote {
+  flex-basis: 100%;
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  color: var(--c-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-app-calls {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tool-app-call {
+  display: flex;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.tool-app-call > code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* `from -> to`, the two facts a move's claim line cannot carry. */
 .tool-move-row {
   display: flex;

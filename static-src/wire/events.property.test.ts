@@ -10,6 +10,7 @@ import * as decoders from "./decoders.gen.js";
 // this list is what notices it.
 const registeredEvents = [
   "agent_notice",
+  "app_call_state",
   "chat_created",
   "chat_deleted",
   "chat_updated",

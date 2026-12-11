@@ -19,7 +19,7 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if ct := r.Header.Get("Content-Type"); ct != "" &&
 		!strings.HasPrefix(ct, MIMETypeJSON) {
 		slog.Debug("httpreply: decode bad content-type",
-			"method", r.Method, "path", logsafe.Field(r.URL.Path), "content_type", logsafe.Field(ct))
+			"method", r.Method, "path", routePath(r), "content_type", logsafe.Field(ct))
 		BadRequest(w, "expected "+MIMETypeJSON)
 		return false
 	}
@@ -30,11 +30,20 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 			return false
 		}
 		slog.Debug("httpreply: decode invalid json",
-			"method", r.Method, "path", logsafe.Field(r.URL.Path), "error", logsafe.Field(err.Error()))
+			"method", r.Method, "path", routePath(r), "error", logsafe.Field(err.Error()))
 		BadRequest(w, "invalid json")
 		return false
 	}
 	return true
+}
+
+// routePath is the request's route pattern path for a log line, never the raw path: a path segment can be a
+// credential (an MCP App mount id, a preview token). The raw path is kept only for a request no mux routed.
+func routePath(r *http.Request) string {
+	if i := strings.Index(r.Pattern, "/"); i >= 0 {
+		return r.Pattern[i:]
+	}
+	return logsafe.Field(r.URL.Path)
 }
 
 // refuseTooLarge reports whether err is the body-size refusal
@@ -48,7 +57,7 @@ func refuseTooLarge(w http.ResponseWriter, r *http.Request, err error) bool {
 		return false
 	}
 	slog.Warn("httpreply: decode body too large",
-		"method", r.Method, "path", logsafe.Field(r.URL.Path),
+		"method", r.Method, "path", routePath(r),
 		"limit", httpserver.MaxJSONBody, "error", maxErr)
 	httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge,
 		map[string]string{jsonKeyError: "request body too large"})

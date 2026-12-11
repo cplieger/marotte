@@ -272,3 +272,56 @@ func TestPromptEntry_NoAttachmentsCarriesNone(t *testing.T) {
 		t.Errorf("attachments = %#v, want nil", got.Attachments)
 	}
 }
+
+func suggestReq(t *testing.T, chatID marotte.ChatID, text, source string) *marotte.ClientCommand {
+	t.Helper()
+	payload, err := json.Marshal(marotte.SuggestDraftCommand{Text: text, Source: source})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return &marotte.ClientCommand{Type: marotte.CmdSuggestDraft, ChatID: chatID, Payload: payload}
+}
+
+func TestCmdSuggestDraft_PlacesTheTextOnlyInAnEmptyDraftAndKeepsItsSource(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	seedEmptyChat(t, store, "c1")
+	host := newBridgeHost(store, &recordingBridge{sessionID: "sess-1"})
+
+	if _, err := cmdSuggestDraft(t.Context(), host, host, suggestReq(t, "c1", "show me June", "weather")); err != nil {
+		t.Fatalf("suggest into an empty draft: %v", err)
+	}
+	c, _, _ := store.Lookup(t.Context(), "c1")
+	if c.Draft != "show me June" || c.DraftSource != "weather" {
+		t.Fatalf("draft = %q from %q, want the suggestion from weather", c.Draft, c.DraftSource)
+	}
+
+	_, err := cmdSuggestDraft(t.Context(), host, host, suggestReq(t, "c1", "something else", "files"))
+	if statusOf(err) != http.StatusConflict {
+		t.Errorf("suggest over a draft = %d, want 409", statusOf(err))
+	}
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.Draft != "show me June" {
+		t.Errorf("a refused suggestion replaced the draft with %q", c.Draft)
+	}
+
+	if _, err := cmdSetDraft(t.Context(), host, host, &launchingRun{}, draftReq(t, "c1", "show me June, please")); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	if c, _, _ := store.Lookup(t.Context(), "c1"); c.DraftSource != "" {
+		t.Errorf("an edited draft still names its source %q", c.DraftSource)
+	}
+}
+
+func TestCmdSuggestDraft_RefusesAnEmptyOrOversizeSuggestion(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	seedEmptyChat(t, store, "c1")
+	host := newBridgeHost(store, &recordingBridge{sessionID: "sess-1"})
+	for name, req := range map[string]*marotte.ClientCommand{
+		"empty text":   suggestReq(t, "c1", "", "weather"),
+		"no source":    suggestReq(t, "c1", "hi", ""),
+		"over the cap": suggestReq(t, "c1", strings.Repeat("x", marotte.MaxDraftBytes+1), "weather"),
+	} {
+		if _, err := cmdSuggestDraft(t.Context(), host, host, req); statusOf(err) < 400 {
+			t.Errorf("%s = %d, want a refusal", name, statusOf(err))
+		}
+	}
+}

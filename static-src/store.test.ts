@@ -1803,6 +1803,11 @@ describe("settledToolCall joins a call with its result", () => {
     );
   });
 
+  it("carries the result's app view onto the card", () => {
+    const mcp_app = { server_name: "srv", tool_name: "chart", resource_uri: "ui://srv/chart" };
+    expect(settledToolCall(toolCall("c1"), toolResult({ mcp_app })).mcp_app).toEqual(mcp_app);
+  });
+
   it("takes the input an update revised", () => {
     const input = { path: "a", text: "x" };
     expect(
@@ -1878,6 +1883,13 @@ describe("foldToolCallDelta", () => {
     const truncated = { input_bytes: 9 };
     const next = foldToolCallDelta(toolCall("c1", { truncated }), delta({ title: "x" }));
     expect(next.truncated).toBe(truncated);
+  });
+
+  it("takes a frame's app view and keeps it across a frame without one", () => {
+    const mcp_app = { server_name: "srv", tool_name: "chart", resource_uri: "ui://srv/chart" };
+    const next = foldToolCallDelta(toolCall("c1"), delta({ mcp_app }));
+    expect(next.mcp_app).toEqual(mcp_app);
+    expect(foldToolCallDelta(next, delta({ title: "x" })).mcp_app).toEqual(mcp_app);
   });
 
   it("latches declined one way", () => {

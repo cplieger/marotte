@@ -735,7 +735,9 @@ type DraftChangedPayload struct {
 	Text string `json:"text"`
 	// Taken is the draft a resend took from the composer: a device whose draft is still exactly it clears it, the
 	// chat it is typing in included, where a plain frame is ignored.
-	Taken       string   `json:"taken,omitempty"`
+	Taken string `json:"taken,omitempty"`
+	// Source is the MCP App server whose suggestion Text is; absent for the reader's own words.
+	Source      string   `json:"source,omitempty"`
 	Attachments []string `json:"attachments,omitempty"`
 }
 
@@ -874,6 +876,16 @@ type SettingsUpdatedPayload struct {
 type TangentMergedPayload struct {
 	ParentChatID string `json:"parent_chat_id"`
 	OpID         string `json:"op_id,omitempty"`
+}
+
+// AppCallStatePayload is the payload for type="app_call_state": one call of the view mounted on the card
+// (Turn, ToolCallID) is asking, running or ended with Status.
+type AppCallStatePayload struct {
+	Turn       string        `json:"turn"`
+	ToolCallID string        `json:"tool_call_id"`
+	CallID     string        `json:"call_id"`
+	Tool       string        `json:"tool"`
+	Status     AppCallStatus `json:"status"`
 }
 
 // SteerQueuedPayload is the payload for type="steer_queued": a mid-turn steer reached KAS's

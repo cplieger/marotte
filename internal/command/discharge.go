@@ -68,6 +68,7 @@ var commandDischarges = map[marotte.CommandType]dischargeVerdict{
 	marotte.CmdSetThinking:        dischargeNo,
 	marotte.CmdSetDraft:           dischargeNo,
 	marotte.CmdSetAttachments:     dischargeNo,
+	marotte.CmdSuggestDraft:       dischargeNo,
 	marotte.CmdSetMode:            dischargeNo,
 	marotte.CmdSetSupervisedMode:  dischargeNo,
 	marotte.CmdSetSecurityProfile: dischargeNo,

@@ -108,6 +108,31 @@ func (st *Settings) PolicyExplain(ctx context.Context, req marotte.PolicyExplain
 	if err != nil {
 		return nil, err
 	}
+	return parseExplain(raw)
+}
+
+// explainMCPCall judges a call of one MCP tool in the chat's own session, so its grants and agent rules count. The
+// key is capability mcp with resource <server>/<tool>, as KAS judges the model's MCP calls: KAS refuses a toolId
+// for an MCP tool ("Cannot infer capability for unknown tool").
+func explainMCPCall(ctx context.Context, c acpCaller, sid marotte.SessionID, server, tool string) (*marotte.PolicyExplainResult, error) {
+	if sid == "" {
+		return nil, errors.New("permissions/explain: no session")
+	}
+	cctx, cancel := context.WithTimeout(ctx, policyCallTimeout)
+	defer cancel()
+	resp, err := c.Call(cctx, methodV3PermissionsExplain, map[string]any{
+		marotte.KeySessionID: sid, "capability": "mcp", "resource": server + "/" + tool,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("permissions/explain: %w", err)
+	}
+	if resp == nil {
+		return nil, errors.New("permissions/explain: nil response")
+	}
+	return parseExplain(resp.Result)
+}
+
+func parseExplain(raw json.RawMessage) (*marotte.PolicyExplainResult, error) {
 	var w explainWire
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return nil, fmt.Errorf("parse permissions/explain: %w", err)

@@ -180,12 +180,12 @@ func TestReleaseResends_TheSignInGatesOpeningReleasesEveryChatOwingIt(t *testing
 // judges a chat on no screen too.
 func TestReleaseResend_AHandedBackPromptGoesOnlyFromAnUnchangedDraft(t *testing.T) {
 	for _, tc := range []struct {
-		name, draft, wantDraft string
-		wantSent               bool
+		name, draft, wantDraft, wantSource string
+		wantSent                           bool
 	}{
-		{name: "unchanged", draft: "hello", wantDraft: "", wantSent: true},
-		{name: "edited", draft: "hello, and more", wantDraft: "hello, and more"},
-		{name: "emptied", draft: "", wantDraft: ""},
+		{name: "unchanged", draft: "hello", wantDraft: "", wantSource: "", wantSent: true},
+		{name: "edited", draft: "hello, and more", wantDraft: "hello, and more", wantSource: "weather"},
+		{name: "emptied", draft: "", wantDraft: "", wantSource: "weather"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -193,7 +193,7 @@ func TestReleaseResend_AHandedBackPromptGoesOnlyFromAnUnchangedDraft(t *testing.
 			t.Cleanup(func() { shutdownHub(t, h) })
 			frames := &frameLog{}
 			h.coord.broadcast = frames.Broadcast
-			cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = tc.draft })
+			cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft, c.DraftSource = tc.draft, "weather" })
 			lc := oweOn(h, "c1", resendSignIn)
 			lc.mu.Lock()
 			lc.run.owed.handedBack, lc.run.owed.restored = "hello", true
@@ -205,8 +205,8 @@ func TestReleaseResend_AHandedBackPromptGoesOnlyFromAnUnchangedDraft(t *testing.
 				t.Errorf("owes %v, sent %v; want nothing owed and sent %v", owes(lc), resentOn(logs, "c1"), tc.wantSent)
 			}
 			rec, _, err := cs.Lookup(t.Context(), "c1")
-			if err != nil || rec.Draft != tc.wantDraft {
-				t.Errorf("draft = %q (%v), want %q", rec.Draft, err, tc.wantDraft)
+			if err != nil || rec.Draft != tc.wantDraft || rec.DraftSource != tc.wantSource {
+				t.Errorf("draft = %q from %q (%v), want %q from %q", rec.Draft, rec.DraftSource, err, tc.wantDraft, tc.wantSource)
 			}
 			var taken []string
 			frames.mu.Lock()

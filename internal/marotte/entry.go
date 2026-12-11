@@ -43,6 +43,7 @@ const (
 	EntryKindStepGraded       EntryKind = "step_graded"
 	EntryKindJobEnded         EntryKind = "job_ended"
 	EntryKindCodeReviewNotice EntryKind = "code_review_notice"
+	EntryKindAppCall          EntryKind = "app_call"
 )
 
 // Entry is one sealed row of a turn's log. Every field but Payload is the
@@ -236,6 +237,7 @@ type EntryToolResult struct {
 	Denial     *ToolDenial     `json:"denial,omitempty"`
 	Offload    *ToolOffload    `json:"offload,omitempty"`
 	CodeIndex  *ToolCodeIndex  `json:"code_index,omitempty"`
+	McpApp     *ToolMcpApp     `json:"mcp_app,omitempty"`
 	// Interaction is how the call's approval or question was answered.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is ToolCall's. A result whose job has no End sealed the call while the job ran on.
@@ -544,6 +546,60 @@ type EntryToolRan struct {
 	TerminalID string `json:"terminal_id"`
 }
 
+// AppCallDecider is what let an MCP App view's own tool call run, or refused it.
+type AppCallDecider string
+
+// AppCallByPolicy and the following constants are the valid AppCallDecider values.
+const (
+	// AppCallByPolicy: the chat's permission policy allowed or denied the call.
+	AppCallByPolicy AppCallDecider = "policy"
+	// AppCallByUser: the reader answered the call's ask on its card.
+	AppCallByUser AppCallDecider = "user"
+	// AppCallByBotFloor: an unattended chat, where nobody can answer an ask, refused it.
+	AppCallByBotFloor AppCallDecider = "bot-floor"
+)
+
+// AppCallStatus is how an MCP App view's own tool call ended.
+type AppCallStatus string
+
+// AppCallDone and the following constants are the valid AppCallStatus values.
+const (
+	AppCallDone      AppCallStatus = "done"
+	AppCallError     AppCallStatus = "error"
+	AppCallDenied    AppCallStatus = "denied"
+	AppCallCancelled AppCallStatus = "cancelled"
+	// AppCallRefused: the engine refused the call before it ran.
+	AppCallRefused AppCallStatus = "refused"
+	// AppCallStarted is filed before a call reaches the engine, and its end files a second row (AppCallEndID). A
+	// started row with no end row is a call whose outcome was never recorded: a restart or a failed write.
+	AppCallStarted AppCallStatus = "started"
+	// AppCallUnknown: the call was cancelled and the engine never answered, so whether the tool ran is unknown.
+	AppCallUnknown AppCallStatus = "unknown"
+	// AppCallAsking and AppCallRunning are live states (AppCallStatePayload), never filed.
+	AppCallAsking  AppCallStatus = "asking"
+	AppCallRunning AppCallStatus = "running"
+)
+
+// EntryAppCall is the app_call payload: one tool call an MCP App view made itself, in the turn and lane of the card
+// ToolCallID names, because the engine records none. A call that reaches the engine files a started row before it
+// and an end row after it; any other call files one row at its end. No result body is kept. A counter entry
+// carries More, the calls one mount made past the card's per-call entry cap; a card's count is the sum of its
+// counters. A mount whose call past the cap reached the engine files its counter as a started row (CallID,
+// Status started, More 1) before that call runs and an end row with the count at its end; a started counter with
+// no end row counts calls that ran but were never counted.
+type EntryAppCall struct {
+	ToolCallID       string          `json:"tool_call_id"`
+	CallID           string          `json:"call_id,omitempty"`
+	Tool             string          `json:"tool,omitempty"`
+	DecidedBy        AppCallDecider  `json:"decided_by,omitempty"`
+	Status           AppCallStatus   `json:"status,omitempty"`
+	ArgumentsPreview json.RawMessage `json:"arguments_preview,omitempty"`
+	ResultBytes      int             `json:"result_bytes,omitempty"`
+	More             int             `json:"more,omitempty"`
+	// CancelSent is set once the view's call was cancelled and the engine told; Status is what followed.
+	CancelSent bool `json:"cancel_sent,omitempty"`
+}
+
 // EntryReconciled records that a merge looked and had nothing to add, the only fact that
 // stops a reconcile signal. EXACTLY ONE field is set: Turn for a per-turn signal (a
 // synthesized closer, an empty steer), Session for "this record adopted that history".
@@ -749,6 +805,16 @@ func ToolCallIDOfResult(resultID string) string {
 	return strings.TrimSuffix(resultID, ":result")
 }
 
+// AppCallID is the app_call entry id for an MCP App view's call (or a counter's own id): `app_call:<id>`.
+func AppCallID(id string) string {
+	return "app_call:" + id
+}
+
+// AppCallEndID is the id of the row that ends a call whose start was filed: `app_call:<id>:end`.
+func AppCallEndID(id string) string {
+	return AppCallID(id) + ":end"
+}
+
 // ToolRanID is the tool_ran entry id for a call: `<call>:ran`.
 func ToolRanID(callID string) string {
 	return callID + ":ran"
@@ -871,6 +937,7 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		Denial:      tc.Denial,
 		Offload:     tc.Offload,
 		CodeIndex:   tc.CodeIndex,
+		McpApp:      tc.McpApp,
 		Interaction: tc.Interaction,
 		Job:         tc.Job,
 		HookRefusal: tc.HookRefusal,

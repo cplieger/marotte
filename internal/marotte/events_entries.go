@@ -79,6 +79,7 @@ type ToolProgressPayload struct {
 	Denial     *ToolDenial     `json:"denial,omitempty"`
 	Offload    *ToolOffload    `json:"offload,omitempty"`
 	CodeIndex  *ToolCodeIndex  `json:"code_index,omitempty"`
+	McpApp     *ToolMcpApp     `json:"mcp_app,omitempty"`
 	Job        *BackgroundJob  `json:"job,omitempty"`
 	Turn       string          `json:"turn"`
 	ToolCallID string          `json:"tool_call_id"`

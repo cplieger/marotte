@@ -376,7 +376,9 @@ func (s *Store) AwaitsRunName(ctx context.Context, chatID marotte.ChatID, run st
 type logPage struct {
 	Draft string
 	// Taken is the words a resend took from the message box (WithTakenDraft), on the newest page only.
-	Taken       string
+	Taken string
+	// DraftSource is the MCP App server whose suggestion Draft is, "" for the reader's own words.
+	DraftSource string
 	Entries     []marotte.Entry
 	OpenEntries []marotte.OpenEntry
 	Subject     []*marotte.SubjectStamp
@@ -452,6 +454,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 		Chat:        s.wireHeader(chatID, c),
 		Draft:       c.Draft,
 		Taken:       taken,
+		DraftSource: c.DraftSource,
 		Entries:     win.Entries,
 		OpenEntries: []marotte.OpenEntry{},
 		HasMore:     win.HasMore,

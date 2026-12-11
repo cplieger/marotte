@@ -69,6 +69,7 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 
 	d.register(marotte.CmdSetDraft, bind3(chats, r.Bus, draftWatcher(r.Run), cmdSetDraft))
 	d.register(marotte.CmdSetAttachments, bind2(chats, r.Bus, cmdSetAttachments))
+	d.register(marotte.CmdSuggestDraft, bind2(chats, r.Bus, cmdSuggestDraft))
 	d.register(marotte.CmdDeleteChat, bind1(mem, cmdDeleteChat))
 
 	d.register(marotte.CmdPermissionResponse, bind1(r.Perms, cmdPermission))

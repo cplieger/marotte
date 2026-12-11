@@ -241,6 +241,27 @@ describe("chat_deleted", () => {
     expect(hasPendingDecision("c1")).toBe(false);
   });
 
+  it("drops the chat's live app calls with it", async () => {
+    const { appCallRows, noteAppCallState } = await import("../app-calls.js");
+    const live = {
+      turn: "t1",
+      tool_call_id: "tc1",
+      call_id: "a",
+      tool: "refresh",
+      status: "running",
+    } as const;
+    noteAppCallState("c1", live);
+    noteAppCallState("c2", live);
+    const gone = appCallRows({ chatID: "c1", turn: "t1", toolCallID: "tc1" });
+    const kept = appCallRows({ chatID: "c2", turn: "t1", toolCallID: "tc1" });
+
+    fireSSE("chat_deleted", "", { id: "c1" });
+    expect(gone.root.hidden).toBe(true);
+    expect(kept.root.hidden).toBe(false);
+    gone.dispose();
+    kept.dispose();
+  });
+
   // Load-bearing absence: the membership coordinator closes a deleted chat's tabs under the delete's
   // lock, so a `close_tab` here would double-close and race the deleting device.
   it("dispatches no tab close, even when a tab is open for the deleted chat", () => {
@@ -313,14 +334,24 @@ describe("draft_changed", () => {
       text: "typed on the desktop",
       attachments: ["docs/spec.pdf"],
     });
-    expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "typed on the desktop", ["docs/spec.pdf"]);
+    expect(mockAdoptComposer).toHaveBeenCalledWith(
+      "c1",
+      "typed on the desktop",
+      ["docs/spec.pdf"],
+      "",
+    );
+  });
+
+  it("carries the app a suggested draft came from", () => {
+    fireSSE("draft_changed", "c1", { text: "Plot Lyon too", source: "weather" });
+    expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "Plot Lyon too", [], "weather");
   });
 
   // An empty draft is a VALUE — it is how a sent or abandoned message clears — so
   // it has to travel rather than read as a missing field.
   it("forwards an empty draft as the clear it is", () => {
     fireSSE("draft_changed", "c1", { text: "" });
-    expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "", []);
+    expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "", [], "");
   });
 
   // A resend took the handed-back words: the composer layer clears them where they still stand, the live chat too.
@@ -329,7 +360,7 @@ describe("draft_changed", () => {
     mockAdoptComposer.mockClear();
     fireSSE("draft_changed", "c1", { text: "", taken: "hello" });
     expect(mockTakeResent).toHaveBeenCalledWith("c1", "hello");
-    expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "", []);
+    expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "", [], "");
     const [take] = mockTakeResent.mock.invocationCallOrder;
     const [adopt] = mockAdoptComposer.mock.invocationCallOrder;
     expect(take).toBeLessThan(adopt ?? 0);
@@ -359,5 +390,21 @@ describe("connected", () => {
     fireSSE("connected", "", { build: "" });
     fireSSE("connected", "", { build: "" });
     expect(mockReconcileMerges).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops every live app call, whose ending frames the gap may have lost", async () => {
+    const { appCallRows, noteAppCallState } = await import("../app-calls.js");
+    noteAppCallState("c1", {
+      turn: "t1",
+      tool_call_id: "tc1",
+      call_id: "a",
+      tool: "refresh",
+      status: "running",
+    });
+    const rows = appCallRows({ chatID: "c1", turn: "t1", toolCallID: "tc1" });
+
+    fireSSE("connected", "", { build: "" });
+    expect(rows.root.hidden).toBe(true);
+    rows.dispose();
   });
 });

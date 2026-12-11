@@ -158,6 +158,8 @@ type chatStore interface {
 	// typing must not create one. The returned state is what landed, nil when nothing
 	// did, and the draft_changed broadcast keys on it.
 	SetDraft(ctx context.Context, id marotte.ChatID, text string) (*marotte.ComposerState, error)
+	// SuggestDraft sets the draft to text from source only while it is empty; placed reports whether it did.
+	SuggestDraft(ctx context.Context, id marotte.ChatID, text, source string) (state *marotte.ComposerState, placed bool, err error)
 	// SetAttachments persists the paths staged beside the draft, replacing
 	// the list. The draft's twin, with the same no-UpdatedAt and no-op-on-
 	// missing-record contracts.

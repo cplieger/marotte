@@ -153,6 +153,11 @@ var durableWriteSites = []durableSite{{
 	fn:      "pinSecurityProfile",
 	calls:   []string{"Mutate"},
 	because: "the profile the chat opened with, which is on no KAS wire; without it a later Settings change moves the chat",
+}, {
+	file:    "internal/agent/mcp_app_record.go",
+	fn:      "appendAppCall",
+	calls:   []string{"Append"},
+	because: "the record of a tool call an MCP App view made itself, which KAS records nowhere",
 }}
 
 // Writes ruled not durable, each with its reason, so the omission is a decision.

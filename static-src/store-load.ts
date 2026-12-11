@@ -123,6 +123,7 @@ const decodeChatGetResponseLocal: Decoder<{
   subject: SubjectStamp[];
   draft: string;
   taken: string;
+  draft_source: string;
 }> = (v) => {
   const o = asObject(v, "$.chat_get");
   return {
@@ -140,6 +141,7 @@ const decodeChatGetResponseLocal: Decoder<{
     draft: typeof o["draft"] === "string" ? o["draft"] : "",
     // The words a resend took from the message box, which a device that missed the frame still holds.
     taken: typeof o["taken"] === "string" ? o["taken"] : "",
+    draft_source: typeof o["draft_source"] === "string" ? o["draft_source"] : "",
   };
 };
 
@@ -960,6 +962,7 @@ async function fetchPage(
     if (d.taken !== "") {
       onTakenDraft?.(chatID, d.taken);
     }
+    session.draft_source = d.draft_source;
     // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
     // answer, so an activation may trust it. An older-page prepend extends an already-trusted
     // window and asserts nothing new.

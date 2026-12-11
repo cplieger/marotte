@@ -2,7 +2,7 @@
 // arriving through `markGitDirty` (a tool call completing, an editor save, the shell closing, the tab becoming
 // visible). The first two name their paths so only the owning repositories are rescanned. No file watcher: marotte
 // is the agent's writer and can name the repos, and a recursive inotify watch over many worktrees exceeds the host
-// limit. git-changes-tab.ts keeps its own `?fetch=1` read for user gestures.
+// limit. git-changes-tab.ts keeps its own fetching POST for user gestures.
 
 import { apiAction, defineAction } from "./actions/index.js";
 import { signal, subscribe } from "@cplieger/reactive";

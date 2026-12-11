@@ -1164,7 +1164,7 @@ func (bc *bridgeCoordinator) takeHandedBack(ctx context.Context, chatID marotte.
 		case c.Draft != text:
 			return false
 		}
-		c.Draft, found = "", draftTaken
+		c.Draft, c.DraftSource, found = "", "", draftTaken
 		state = c.Composer()
 		return true
 	})

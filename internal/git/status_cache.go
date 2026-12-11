@@ -1,6 +1,6 @@
 // The dashboard's status answer is a SNAPSHOT, not a scan: a scan publishes into a
 // holder and a read answers from what the holder has plus its age. Only the FIRST
-// read of a process, a user-initiated `?fetch=1` and a scoped read, which names
+// read of a process, a user-initiated fetch (POST) and a scoped read, which names
 // repositories that just moved, wait for a scan.
 
 package git
@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// The two snapshot variants are kept apart because `?fetch=1` reports ahead/behind
+// The two snapshot variants are kept apart because a fetch reports ahead/behind
 // against a network-refreshed ref, a different answer from the poll's.
 const (
 	statusKeyPoll  = "status-all"

@@ -76,6 +76,7 @@ func TestCommandDischarges_ClassifiesEveryCommand(t *testing.T) {
 		marotte.CmdSetThinking:         "CmdSetThinking",
 		marotte.CmdSetDraft:            "CmdSetDraft",
 		marotte.CmdSetAttachments:      "CmdSetAttachments",
+		marotte.CmdSuggestDraft:        "CmdSuggestDraft",
 		marotte.CmdSetMode:             "CmdSetMode",
 		marotte.CmdSetSupervisedMode:   "CmdSetSupervisedMode",
 		marotte.CmdSetSecurityProfile:  "CmdSetSecurityProfile",

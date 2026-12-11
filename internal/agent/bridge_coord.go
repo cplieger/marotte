@@ -105,6 +105,8 @@ type bridgeCoordinator struct {
 	resolveEnds func(context.Context, marotte.ChatID, command.TurnFence) `wiring:"optional"`
 	// launchEntry opens the turn of a run list entry the list's taker took (command.Dispatcher.LaunchEntry).
 	launchEntry func(context.Context, marotte.ChatID, *command.EntryLaunch) (string, error) `wiring:"optional"`
+	// onSessionRetired ends what a chat holds on the session retireSession blanked: its MCP app mounts.
+	onSessionRetired func(chatID marotte.ChatID)
 	// onAttentionClosed is the run-attention ledger's end of an attention entry (runAttention.closed).
 	onAttentionClosed func(chatID marotte.ChatID, entryID string, outcome marotte.TurnOutcome)
 	// onAttentionRead is the ledger's word that a chat's agent read a held attention steer (runAttention.read).
@@ -1341,6 +1343,7 @@ func (bc *bridgeCoordinator) retireSession(
 	if !retired {
 		return loadErr
 	}
+	bc.onSessionRetired(chatID)
 	if cause == marotte.ContextResetSessionMissing {
 		bc.lost.add(chatID, sessionID)
 	}

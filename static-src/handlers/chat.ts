@@ -10,6 +10,7 @@ import { replaceRoute } from "../router.js";
 import { noteTangentMerged, noteTangentMergeFailed, reconcileMerges } from "../tangent-merge.js";
 import { forgetDeletedChat } from "../submit.js";
 import { forgetTurnSilence } from "../silence.js";
+import { clearLiveAppCalls, forgetAppCalls } from "../app-calls.js";
 
 // Defensive `=== undefined` guards: the wire decoder marks payloads
 // non-nullable but the test suite (and a malformed frame at runtime)
@@ -50,7 +51,7 @@ onSSE("draft_changed", (chatID, p) => {
   if (p.taken !== undefined && p.taken !== "") {
     takeResentDraft(chatID, p.taken);
   }
-  adoptRemoteComposerState(chatID, p.text ?? "", p.attachments ?? []);
+  adoptRemoteComposerState(chatID, p.text ?? "", p.attachments ?? [], p.source ?? "");
 });
 
 // chat_status: the agent's self-declared activity. Ephemeral — cleared on
@@ -73,6 +74,7 @@ onSSE("chat_deleted", (_chatID, p) => {
   forgetDeletedChat(p.id);
   forgetTurnSilence(p.id);
   forgetLiveness(p.id);
+  forgetAppCalls(p.id);
   removeChat(p.id);
   // Drop the chat's in-memory banner entries; persisted dismissals are not
   // pruned here since only the BannerEntry DOM objects need dropping.
@@ -100,4 +102,5 @@ onSSE("error", (_chatID, p) => {
 
 onSSE("connected", () => {
   reconcileMerges();
+  clearLiveAppCalls();
 });

@@ -22,6 +22,7 @@ import { clearCompactionFailure } from "../failure-notice.js";
 import { isRepoMutatingKind } from "../tool-schema.js";
 import { payloadOf } from "../turns.js";
 import { noteJobEnded } from "../job-state.js";
+import { noteAppCallState, settleAppCall } from "../app-calls.js";
 import { noteTurnActivity, startTurnSilence } from "../silence.js";
 import { giveBackComposerText } from "../composer-state.js";
 import type { Entry } from "../types.js";
@@ -84,6 +85,10 @@ onSSE("tool_progress", (chatID, p) => {
   }
 });
 
+onSSE("app_call_state", (chatID, p) => {
+  noteAppCallState(chatID, p);
+});
+
 onSSE("code_references", (chatID, p) => {
   // No `forRun` guard: the producer drops a step's or subagent's copy (`foreignSession`,
   // `internal/translate/code_references.go`), so the full list REPLACES. Live only; the footer
@@ -127,6 +132,9 @@ function afterAppend(chatID: string, entry: Entry): void {
       }
       return;
     }
+    case "app_call":
+      settleAppCall(chatID, entry);
+      return;
     case "steer":
       // Its dock row left inside `appendEntry`, in the same store update that seated the note.
       giveBackBlockedSteer(chatID, entry);

@@ -38,6 +38,7 @@ const KIND_SET: Record<EntryKind, true> = {
   step_graded: true,
   job_ended: true,
   code_review_notice: true,
+  app_call: true,
 };
 
 const KINDS = Object.keys(KIND_SET) as readonly EntryKind[];

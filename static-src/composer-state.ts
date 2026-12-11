@@ -3,10 +3,11 @@
 // `attachments.ts`). This module holds the local working copy, authoritative for the UI; the server only seeds it
 // (`seedComposerState`), except for a chat this device is not typing in (`adoptRemoteComposerState`).
 
+import { signal } from "@cplieger/reactive";
 import { $ } from "./dom.js";
 import { restoreComposerDraft, writeComposerSilently } from "./composer-value.js";
 import { get } from "./store.js";
-import { setAttachments, setDraft } from "./actions/chat.js";
+import { setAttachments, setDraft, suggestDraft } from "./actions/chat.js";
 import { debouncedDispatch, registerCleanup, type DebouncedDispatch } from "./actions/index.js";
 import { onFlushWrites } from "./pending-writes.js";
 import { holdRefusedSaves, type RefusedSaves } from "./refused-saves.js";
@@ -30,8 +31,18 @@ const DRAFT_SAVE_WAIT = 600;
 /** A chat with no entry has never been typed into on this device and takes the server's draft on first load. */
 const drafts = new Map<string, string>();
 
+/** Each chat's draft source: the MCP App server whose suggestion its draft is, until the draft changes. */
+const sources = new Map<string, string>();
+
+/** The chat on screen's draft source, "" for the reader's own words; the composer names the app from it. */
+export const composerSource = signal("");
+
 /** The chat the textarea belongs to; "" between a save and its restore, so `noteComposerText` no-ops on "". */
 let liveChatID = "";
+
+function showSource(): void {
+  composerSource.value = liveChatID === "" ? "" : (sources.get(liveChatID) ?? "");
+}
 
 /** The chat the last save parked, so a restore of it is known to put its own draft back. */
 let parkedChatID = "";
@@ -110,6 +121,9 @@ export function noteComposerText(text: string): void {
     return;
   }
   drafts.set(liveChatID, text);
+  // Any edit makes the words the reader's own; the server clears its copy on the same save.
+  sources.delete(liveChatID);
+  showSource();
   debouncedSave?.({ chatID: liveChatID, text });
 }
 
@@ -138,6 +152,7 @@ export function saveComposerState(): void {
   stashAttachments();
   parkedChatID = liveChatID;
   liveChatID = "";
+  showSource();
 }
 
 /** Put `chatID`'s composer contents on screen; a chat with no draft gets an empty box, never the previous one's. */
@@ -151,6 +166,7 @@ export function restoreComposerState(chatID: string): void {
     writeComposerSilently(text);
   }
   restoreAttachments(chatID);
+  showSource();
 }
 
 /**
@@ -209,11 +225,16 @@ export function seedComposerState(chatID: string): void {
   }
   const text = get(chatID)?.draft ?? "";
   drafts.set(chatID, text);
+  const source = get(chatID)?.draft_source ?? "";
+  if (text !== "" && source !== "") {
+    sources.set(chatID, source);
+  }
   if (text === "" || chatID !== liveChatID) {
     return;
   }
   if ($.promptInput.value === "") {
     writeComposerSilently(text);
+    showSource();
   }
 }
 
@@ -241,6 +262,43 @@ export function giveBackComposerText(chatID: string, text: string): void {
   // One debounce slot serves every chat, so a pending live save must go out first.
   flushComposerDraft();
   void debouncedSave?.flush({ chatID, text });
+}
+
+/**
+ * Put an app view's suggested message, labelled with its `source` server, into `chatID`'s draft. The server places it
+ * only while its stored draft is empty, so words another device saved are never replaced; here it is not even asked
+ * while this device's copy or, for the chat on screen, the box holds text. Keyed by the card's chat, never the one on
+ * screen. Answers whether it was placed.
+ */
+export async function suggestComposerText(
+  chatID: string,
+  text: string,
+  source: string,
+): Promise<boolean> {
+  if (text === "" || !composerTakesSuggestion(chatID)) {
+    return false;
+  }
+  // One debounce slot serves every chat, so a pending live save must go out first.
+  flushComposerDraft();
+  const outcome = await suggestDraft.dispatch({ chatID, text, source }).outcome;
+  if (outcome.status !== "success" || !composerTakesSuggestion(chatID)) {
+    return false;
+  }
+  drafts.set(chatID, text);
+  sources.set(chatID, source);
+  if (chatID === liveChatID) {
+    writeComposerSilently(text);
+    showSource();
+  }
+  return true;
+}
+
+/** Whether `suggestComposerText` would place a suggestion in `chatID`'s draft now. */
+export function composerTakesSuggestion(chatID: string): boolean {
+  if (chatID === "" || (drafts.get(chatID) ?? get(chatID)?.draft ?? "") !== "") {
+    return false;
+  }
+  return chatID !== liveChatID || $.promptInput.value === "";
 }
 
 /** The draft recorded for `chatID`: the map, never the box, which can hold history. */
@@ -276,9 +334,11 @@ export function takeResentDraft(chatID: string, taken: string): void {
     return;
   }
   drafts.set(chatID, "");
+  sources.delete(chatID);
   if (chatID !== liveChatID) {
     return;
   }
+  showSource();
   // A save still waiting would write the taken words back over the server's clear.
   if (debouncedSave?.isPending() === true) {
     debouncedSave({ chatID, text: "" });
@@ -292,12 +352,22 @@ export function takeResentDraft(chatID: string, taken: string): void {
  * Adopt a `draft_changed` frame for a chat this device is NOT typing in; ignored for the live chat, whose map entry
  * is authoritative. Unlike the seed it beats the local copy: the frame came from a write the server accepted.
  */
-export function adoptRemoteComposerState(chatID: string, text: string, paths: string[]): void {
+export function adoptRemoteComposerState(
+  chatID: string,
+  text: string,
+  paths: string[],
+  source = "",
+): void {
   adoptRemoteAttachments(chatID, paths);
   if (chatID === "" || chatID === liveChatID) {
     return;
   }
   drafts.set(chatID, text);
+  if (source === "") {
+    sources.delete(chatID);
+  } else {
+    sources.set(chatID, source);
+  }
   // The server took a newer draft, so the refused one is no longer unsaved input.
   refused?.drafts.forget(chatID);
   refused?.attachments.forget(chatID);
@@ -309,6 +379,7 @@ export function adoptRemoteComposerState(chatID: string, text: string, paths: st
  */
 export function dropComposerState(chatID: string): void {
   drafts.delete(chatID);
+  sources.delete(chatID);
   dropAttachments(chatID);
   refused?.drafts.forget(chatID);
   refused?.attachments.forget(chatID);
@@ -325,6 +396,8 @@ export function _resetComposerStateForTest(): void {
   debouncedSave?.cancel();
   debouncedSave = null;
   drafts.clear();
+  sources.clear();
+  composerSource.value = "";
   liveChatID = "";
   parkedChatID = "";
   _resetAttachmentsForTest();

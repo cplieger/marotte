@@ -1058,6 +1058,18 @@ func (lc *chatLifecycle) stateLocked() (live bool, rev uint64) {
 	return !lc.ended && lc.liveLockedState(), lc.rev
 }
 
+// chatRev is chatID's own liveness revision, which rises at each of its liveness decisions; 0 with no lifecycle.
+func (r *turnRegistry) chatRev(chatID marotte.ChatID) uint64 {
+	lc, ok := r.lookup(chatID)
+	if !ok {
+		return 0
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	_, rev := lc.stateLocked()
+	return rev
+}
+
 // liveAt is the page's liveness: the statement and its revision. The counter is read before the lookup, so a chat
 // with no lifecycle is idle at it, and an idle chat at the later of its last mint and that read.
 func (r *turnRegistry) liveAt(chatID marotte.ChatID) (bool, marotte.LiveRev) {
