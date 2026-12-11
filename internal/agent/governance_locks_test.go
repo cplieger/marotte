@@ -275,32 +275,38 @@ func writeSettings(t *testing.T, body string) string {
 	return dir
 }
 
-func TestContentCollectionEnabled(t *testing.T) {
+func TestResolveContentCollection(t *testing.T) {
 	t.Parallel()
 	pinned := map[string]marotte.GovernanceLock{marotte.LockContentCollection: {Value: false}}
+	allowed := map[string]marotte.GovernanceLock{marotte.LockContentCollection: {Value: true}}
+	on := marotte.ContentCollection{Enabled: true, OptIn: true}
 	tests := []struct {
 		locks        map[string]marotte.GovernanceLock
 		name         string
 		body         string
-		want         bool
+		want         marotte.ContentCollection
 		wantReadable bool
 	}{
-		{name: "absent_follows_kiro_cli_on", body: `{}`, want: true, wantReadable: true},
+		{name: "absent_follows_kiro_cli_on", body: `{}`, want: on, wantReadable: true},
 		{name: "lock_wins_over_the_default", body: `{}`, locks: pinned, wantReadable: true},
-		{name: "stored_on", body: `{"content_collection_enabled":true}`, want: true, wantReadable: true},
+		{name: "stored_on", body: `{"content_collection_enabled":true}`, want: on, wantReadable: true},
 		{name: "stored_off", body: `{"content_collection_enabled":false}`, wantReadable: true},
-		{name: "mistyped_reads_the_default", body: `{"content_collection_enabled":"yes"}`, want: true, wantReadable: true},
+		{name: "mistyped_reads_the_default", body: `{"content_collection_enabled":"yes"}`, want: on, wantReadable: true},
 		{name: "lock_wins_over_stored_on", body: `{"content_collection_enabled":true}`, locks: pinned, wantReadable: true},
+		{
+			name: "an_organization_that_allows_it_is_no_individual_opt_in", body: `{"content_collection_enabled":true}`,
+			locks: allowed, want: marotte.ContentCollection{Enabled: true}, wantReadable: true,
+		},
 		{name: "lock_answers_over_an_unreadable_document", body: `{`, locks: pinned, wantReadable: true},
-		{name: "unreadable_reads_the_default_and_no_answer", body: `{`, want: true},
+		{name: "unreadable_reads_the_default_and_no_answer", body: `{`, want: on},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var l lastReadable
 			doc, src := l.read(t.Context(), writeSettings(t, tc.body), readConfigDocument)
-			got, readable := contentCollectionEnabled(doc.engine.contentCollection, src == fromDocument, tc.locks)
+			got, readable := resolveContentCollection(doc.engine.contentCollection, src == fromDocument, tc.locks)
 			if got != tc.want || readable != tc.wantReadable {
-				t.Errorf("contentCollectionEnabled(%s, %v) = (%v, readable %v), want (%v, readable %v)",
+				t.Errorf("resolveContentCollection(%s, %v) = (%+v, readable %v), want (%+v, readable %v)",
 					tc.body, tc.locks, got, readable, tc.want, tc.wantReadable)
 			}
 		})

@@ -563,10 +563,13 @@ type ReorderTabsCommand struct {
 
 // PinTabCommand is the payload for type="pin_tab". Idempotent in both
 // directions: a tab already in that state bumps no version and emits nothing.
+// Order, sent by a drop between sections, is the whole expanded order the tab lands
+// in, held to ReorderTabsCommand's exact set; absent keeps the order.
 type PinTabCommand struct {
-	ID     string `json:"id"`
-	OpID   string `json:"op_id,omitempty"`
-	Pinned bool   `json:"pinned"`
+	ID     string   `json:"id"`
+	OpID   string   `json:"op_id,omitempty"`
+	Order  []string `json:"order,omitempty"`
+	Pinned bool     `json:"pinned"`
 }
 
 // AckTabCommand is the payload for type="ack_tab": the reader has seen a chat or run tab up to

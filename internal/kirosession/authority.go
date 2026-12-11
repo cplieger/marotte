@@ -73,7 +73,7 @@ type AuthorityConfig struct {
 	Claimed   bool
 }
 
-// Authority answers whether this marotte may remove or recover anything (design section 3, "Storage authority").
+// Authority answers whether this marotte may remove or recover anything.
 type Authority struct {
 	cfg     *dirHandle
 	home    *dirHandle

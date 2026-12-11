@@ -22,22 +22,26 @@ func newContentCollectionHub(t *testing.T, br *fakeBridge, opts ...Option) (*Run
 	return h, cs
 }
 
-func contentCollectionWrites(b *fakeBridge) []bool {
+func contentCollectionWrites(b *fakeBridge) []marotte.ContentCollection {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.Clone(b.contentCollectionWrites)
 }
 
 // A lock change reaches the engine whatever config.json holds: the lock is the answer, and every session shares the
-// one process KAS holds the value in, so the running engine is notified once, or a restart's initialize carries it.
+// one process KAS holds the value in, so the running engine is notified once, or a restart's initialize carries it. An
+// organization that allows collection still moves the value, since its lock withdraws the opt-in the switch gave.
 func TestGovernanceLockChange_ReachesTheEngineReadableOrNot(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name     string
-		document string
+		name      string
+		document  string
+		orgAllows bool
 	}{
 		{name: "readable_document"},
 		{name: "unreadable_document", document: "{not json"},
+		{name: "readable_document_organization_allows", orgAllows: true},
+		{name: "unreadable_document_organization_allows", document: "{not json", orgAllows: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lane := newFakeBridge()
@@ -55,7 +59,10 @@ func TestGovernanceLockChange_ReachesTheEngineReadableOrNot(t *testing.T) {
 				rewriteConfigByHand(t, h.lifecycle.configDir, tc.document)
 			}
 
-			h.config.SetGovernance(t.Context(), orgTelemetry(true))
+			org := orgTelemetry(true)
+			org.Features.ContentCollection = tc.orgAllows
+			want := marotte.ContentCollection{Enabled: tc.orgAllows}
+			h.config.SetGovernance(t.Context(), org)
 			select {
 			case <-pushed:
 			case <-time.After(10 * time.Second):
@@ -64,21 +71,26 @@ func TestGovernanceLockChange_ReachesTheEngineReadableOrNot(t *testing.T) {
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
 			openChat(t, h, "c1")
 
-			if writes := contentCollectionWrites(lane)[before:]; len(writes) > 1 || slices.Contains(writes, true) {
-				t.Errorf("engine content-collection notifications after the lock = %v, want at most one false", writes)
+			writes := contentCollectionWrites(lane)[before:]
+			if len(writes) > 1 || slices.ContainsFunc(writes, func(c marotte.ContentCollection) bool { return c != want }) {
+				t.Errorf("engine content-collection notifications after the lock = %+v, want at most one %+v", writes, want)
 			}
 			e := fakeSourceOf(t, h).current()
 			e.mu.Lock()
 			restarted, startedOn := e.gen > 1, e.contentCollection
 			e.mu.Unlock()
-			if restarted && startedOn {
-				t.Error("the engine restarted after the lock with content collection on, want the organization's off")
+			if restarted && startedOn != want {
+				t.Errorf("the engine restarted after the lock with content collection %+v, want the organization's %+v", startedOn, want)
+			}
+			if !restarted && len(writes) != 1 {
+				t.Errorf("the running engine was sent %+v after the lock, want one %+v", writes, want)
 			}
 			lane.mu.Lock()
 			applied, known := lane.contentCollectionApplied, lane.contentCollectionKnown
 			lane.mu.Unlock()
-			if applied || !known {
-				t.Errorf("the engine holds content collection applied = %v known = %v, want the organization's off, confirmed", applied, known)
+			if applied != want || !known {
+				t.Errorf("the engine holds content collection applied = %+v known = %v, want the organization's %+v, confirmed",
+					applied, known, want)
 			}
 		})
 	}

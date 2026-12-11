@@ -506,8 +506,8 @@ type TurnRevertCause string
 // TurnRevertCauseRewind is the only cause: a rewind the reader asked for.
 const TurnRevertCauseRewind TurnRevertCause = "rewind"
 
-// EntryContextReset is the context_reset payload: the chat moved to a new engine session that
-// holds none of the turns above this entry, so the agent does not remember them.
+// EntryContextReset is the context_reset payload: the chat moved to another engine session that
+// lacks turns above this entry, so the agent does not remember them.
 type EntryContextReset struct {
 	Cause ContextResetCause `json:"cause"`
 }
@@ -525,6 +525,9 @@ const (
 	ContextResetLoadFailed ContextResetCause = "load_failed"
 	// ContextResetEmptyRetry: a reply that came back empty was retried on a new session.
 	ContextResetEmptyRetry ContextResetCause = "empty_retry"
+	// ContextResetLaunchingSession: the chat went back to the session its running workflows were
+	// launched from, which holds none of the turns since the chat left it.
+	ContextResetLaunchingSession ContextResetCause = "launching_session"
 )
 
 // EntryToolRan records that a frame showed its call reach TerminalID, so no hook refused the call; it draws nothing

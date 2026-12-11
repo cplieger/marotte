@@ -19,10 +19,14 @@ import (
 	"github.com/cplieger/marotte/internal/rpcerr"
 )
 
-// memoryStoreCap is KAS's record cap and largest list page, so one page holds the store.
+// memoryPageLimit is KAS's largest _kiro/memory/list page (limit 1 to 1000).
+const memoryPageLimit = 1000
+
+// memoryStoreCap is KAS's cap on a person's adds: it refuses _kiro/memory/create and plans an import's quota
+// against it. kiro-cli 3.10.0's model memory tool stores past it, up to 1,200.
 const memoryStoreCap = 1000
 
-// memoryMaxPages bounds the list walk should a short page ever carry a cursor.
+// memoryMaxPages stops a cursor that never ends; a store past one page, up to the model's 1,200 rows, is two.
 const memoryMaxPages = 4
 
 // memoryCallTimeout bounds one round trip, extended through an engine stall (engineOwner.stallAware); the first may
@@ -60,7 +64,7 @@ type memoryRow struct {
 	Scopes     []string        `json:"scopes"`
 }
 
-// Cap feeds the "N of 1,000" label.
+// Cap feeds the "N of 1,000" label; a store the model grew past it reads above it.
 type memoryListResponse struct {
 	Memories []memoryRow `json:"memories"`
 	Cap      int         `json:"cap"`
@@ -95,12 +99,12 @@ func (st *Settings) memoryCall(ctx context.Context, method string, params map[st
 	return st.engine.memoryRaw(cctx, method, params)
 }
 
-// One page normally covers it. A record a later page repeats is listed once, at its first place, so the
-// Memories section never reconciles one id twice.
+// A record a later page repeats is listed once, at its first place, so the Memories section never reconciles one id
+// twice.
 func (st *Settings) memoryList(ctx context.Context) ([]memoryRow, error) {
 	out := []memoryRow{}
 	seen := map[string]struct{}{}
-	params := map[string]any{"limit": memoryStoreCap}
+	params := map[string]any{"limit": memoryPageLimit}
 	for range memoryMaxPages {
 		raw, err := st.memoryCall(ctx, methodKiroMemoryList, params)
 		if err != nil {
@@ -123,7 +127,7 @@ func (st *Settings) memoryList(ctx context.Context) ([]memoryRow, error) {
 		if page.NextCursor == "" {
 			return out, nil
 		}
-		params = map[string]any{"limit": memoryStoreCap, "cursor": page.NextCursor}
+		params = map[string]any{"limit": memoryPageLimit, "cursor": page.NextCursor}
 	}
 	return out, nil
 }

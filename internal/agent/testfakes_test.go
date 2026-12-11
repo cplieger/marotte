@@ -81,7 +81,7 @@ type fakeBridge struct {
 	// notifyParams holds each Notify's params as JSON, index-aligned with notifies.
 	notifyParams []string
 	// contentCollectionWrites is every content-collection notification attempted, failed ones included.
-	contentCollectionWrites []bool
+	contentCollectionWrites []marotte.ContentCollection
 	// configOptionHeals is every "id=value" HealConfigOption was handed, in call order.
 	configOptionHeals []string
 	// messagingEnsures is every value EnsureMessaging was asked for, in call order, refused ones included;
@@ -94,6 +94,9 @@ type fakeBridge struct {
 	engineOpts  *marotte.EngineOpts
 	// startGate holds a door open, so a session-ready test is not saved by an instantaneous door.
 	startGate chan struct{}
+	// gateErr is what a door held at startGate answers once the gate opens, as kiro-cli answering a load its own stop
+	// cut; nil goes on with the door.
+	gateErr error
 	// stopGate holds a Close open, as a slow session teardown does.
 	stopGate chan struct{}
 	// closeErr refuses every Close, leaving the session open.
@@ -148,7 +151,7 @@ type fakeBridge struct {
 	onRelease func()
 	// beforeRelease runs in Release before the stream ends, so its delivered frames are queued at the release.
 	beforeRelease            func()
-	contentCollectionApplied bool
+	contentCollectionApplied marotte.ContentCollection
 	contentCollectionKnown   bool
 	// streamClosed guards the channel close apart from stopped, so endStream ends the stream without claiming a close.
 	streamClosed bool
@@ -254,7 +257,7 @@ func (b *fakeBridge) door(ctx context.Context, so *marotte.SessionOpts, eo *maro
 		b.onStart()
 	}
 	b.mu.Lock()
-	gate := b.startGate
+	gate, gateErr := b.startGate, b.gateErr
 	startErr := b.startErr
 	if load && b.loadErr != nil {
 		startErr = b.loadErr
@@ -266,6 +269,9 @@ func (b *fakeBridge) door(ctx context.Context, so *marotte.SessionOpts, eo *maro
 	if gate != nil {
 		select {
 		case <-gate:
+			if gateErr != nil {
+				return gateErr
+			}
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -1220,7 +1226,7 @@ func (s *testChatStore) seed(tb testing.TB, id marotte.ChatID, fill func(c *maro
 
 // Forward runs one session's forward loop in the caller, taking the chat's forward attachment first.
 func (bc *bridgeCoordinator) Forward(chatID marotte.ChatID, bridge engineSession) {
-	bc.forwardAt(chatID, bridge, bc.turns.attachForwardNow(chatID))
+	bc.forwardAt(chatID, bridge, bridge.NotifCh(), bc.turns.attachForwardNow(chatID))
 }
 
 func waitFor(t *testing.T, cond func() bool) {

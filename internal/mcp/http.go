@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 
 	"github.com/cplieger/go/httpserver"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -105,7 +106,25 @@ func (s *Store) handleImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.handOffClientSecrets(r.Context(), req)
+	noteMissingClientSecrets(req, results)
 	httpserver.WriteJSON(w, map[string]any{"results": results, "notes": req.notes})
+}
+
+// noteMissingClientSecrets notes each client-credentials server the paste created with no secret: kiro-cli cannot
+// get it a token until one is added. A server the paste found configured may already hold one.
+func noteMissingClientSecrets(req *importRequest, results []importResult) {
+	for _, sv := range req.servers {
+		if _, pasted := req.clientSecrets[sv]; pasted || sv.OAuthMode != oauthModeClientCredentials {
+			continue
+		}
+		if !slices.Contains(results, importResult{Name: sv.Name, Outcome: importCreated}) {
+			continue
+		}
+		req.notes = append(req.notes, importNote{
+			Server: sv.Name, Key: "oauth.clientSecret",
+			Text: "Not stored: the paste has none, and the server cannot connect until you add it from its settings.",
+		})
+	}
 }
 
 // handOffClientSecrets gives kiro-cli each pasted client secret once its record landed, a refusal becoming a note:
@@ -124,7 +143,7 @@ func (s *Store) handOffClientSecrets(ctx context.Context, req *importRequest) {
 		}
 		reason := "marotte cannot hand it to kiro-cli"
 		if setter != nil {
-			err := setter.SetMCPClientSecret(ctx, OAuthClient{URL: sv.URL, ClientID: sv.OAuthClientID}, secret)
+			err := setter.SetMCPClientSecret(ctx, OAuthClient{URL: sv.URL, ClientID: sv.OAuthClientID, Issuer: sv.OAuthIssuer}, secret)
 			if err == nil {
 				continue
 			}

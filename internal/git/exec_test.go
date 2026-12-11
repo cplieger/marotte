@@ -217,7 +217,7 @@ func TestGitExec_DisablesPathQuoting(t *testing.T) {
 func TestGitExec_RefusedSubcommandGetsNoHardening(t *testing.T) {
 	t.Parallel()
 
-	args := gitExec(t.Context(), "/tmp", "cat-file", "-p", "HEAD").Args
+	args := gitExec(t.Context(), "/tmp", "daemon", "--export-all").Args
 	for _, a := range args {
 		if a == "core.fsmonitor=" || a == "protocol.ext.allow=never" {
 			t.Errorf("Args = %v, want no hardening on the refusal path", args)
@@ -230,14 +230,14 @@ func TestGitExec_RefusedSubcommandGetsNoHardening(t *testing.T) {
 func TestGitCmd_RefusedSubcommandSaysWhy(t *testing.T) {
 	t.Parallel()
 
-	out, err := gitCmd(t.Context(), t.TempDir(), "cat-file", "-p", "HEAD")
+	out, err := gitCmd(t.Context(), t.TempDir(), "daemon", "--export-all")
 	if err == nil {
-		t.Fatalf("gitCmd(cat-file) err = nil, want a refusal (out %q)", out)
+		t.Fatalf("gitCmd(daemon) err = nil, want a refusal (out %q)", out)
 	}
-	if !strings.Contains(err.Error(), "cat-file") {
-		t.Errorf("gitCmd(cat-file) err = %v, want it to name the refused subcommand", err)
+	if !strings.Contains(err.Error(), "daemon") {
+		t.Errorf("gitCmd(daemon) err = %v, want it to name the refused subcommand", err)
 	}
-	if got := cmdFailure(out, err); !strings.Contains(got, "cat-file") {
+	if got := cmdFailure(out, err); !strings.Contains(got, "daemon") {
 		t.Errorf("cmdFailure(%q, %v) = %q, want it to name the subcommand", out, err, got)
 	}
 }

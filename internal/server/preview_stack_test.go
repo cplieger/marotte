@@ -39,7 +39,7 @@ func previewStack(t *testing.T) (http.Handler, *preview.Handler, string) {
 	ph.RegisterRoutes(mux)
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)
-	s := &Server{}
+	s := &Server{agent: &fakeEngine{}}
 	return httpserver.Chain(mux, s.middlewareStack(baseCSPPolicy, idem)...), ph, filepath.Join(demo, "index.html")
 }
 

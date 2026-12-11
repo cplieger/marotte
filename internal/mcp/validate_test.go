@@ -764,6 +764,10 @@ func TestValidate_OAuthMode(t *testing.T) {
 		{name: "enterprise", srv: remote("enterprise", "")},
 		{name: "auto", srv: remote("auto", "")},
 		{name: "autoKeepsRedirect", srv: remote("auto", "localhost:7778")},
+		{name: "clientCredentials", srv: &Server{
+			Transport: transportHTTP, Name: "ok", URL: "https://x.example/mcp", OAuthMode: "client-credentials",
+			OAuthClientID: "cid", OAuthIssuer: "https://login.example.com",
+		}},
 		{name: "browserKeepsRedirect", srv: remote("browser", "localhost:7778")},
 		{name: "sse", srv: &Server{Transport: transportSSE, Name: "ok", URL: "https://x.example/sse", OAuthMode: "enterprise"}},
 		{name: "capitalised", srv: remote("Enterprise", ""), wantField: fieldOAuthMode},

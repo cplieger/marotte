@@ -103,7 +103,7 @@ func TestToolsAPI_AnErrorBodyServedThroughTheMiddlewareStackCarriesTheRequestID(
 	mux.Handle(toolsAPIPrefix+"/", api)
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)
-	h := httpserver.Chain(mux, (&Server{}).middlewareStack(baseCSPPolicy, idem)...)
+	h := httpserver.Chain(mux, (&Server{agent: &fakeEngine{}}).middlewareStack(baseCSPPolicy, idem)...)
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, toolsAPIPrefix+"/jobs/no-such-job/cancel", http.NoBody))

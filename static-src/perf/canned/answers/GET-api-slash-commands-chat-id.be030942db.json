@@ -1,0 +1,1 @@
+{"route":"GET /api/slash-commands?chat_id","url":"/api/slash-commands?chat_id=c-7af03b173da11b53a642ffa23b193ed6","decoder":"SlashCommandsResponse","body":{"commands":[],"ready":false}}

@@ -264,6 +264,7 @@ type engineSource struct {
 var _ agent.EngineSource = engineSource{}
 
 func (s engineSource) CLIPath() string               { return s.kiro.cliPath() }
+func (s engineSource) Version() string               { return s.kiro.version() }
 func (s engineSource) Installed() <-chan struct{}    { return s.kiro.installed }
 func (s engineSource) Env() []string                 { return s.kiro.env() }
 func (s engineSource) EnvAllow() map[string]struct{} { return s.allow }

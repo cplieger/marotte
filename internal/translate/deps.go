@@ -223,7 +223,7 @@ type Roles struct {
 	HookTriggers hookTriggers
 	// Catalog is where a live config_option_update's model list lands.
 	Catalog modelCatalog
-	// Slash is the workspace slash-menu catalog; SteeringIssues KAS's steering
+	// Slash is the slash-menu catalog; SteeringIssues KAS's steering
 	// configuration issues. Either may be nil.
 	Slash          SlashCatalog
 	SteeringIssues SteeringIssues

@@ -84,6 +84,13 @@ func TestSettings_DebugLogsMoveIsAnEngineRestartReason(t *testing.T) {
 	assertNoRestart(t, src, "a run executes")
 }
 
+func TestEngineInterruptCause_NamesKiroReviewer(t *testing.T) {
+	t.Parallel()
+	if got := engineInterruptCause(&restartCause{Reasons: []marotte.EngineReason{reasonCodeReview}}); got != "The agent engine restarted to apply: Kiro reviewer" {
+		t.Errorf("interrupt cause = %q, want it to name the Kiro reviewer row", got)
+	}
+}
+
 func TestEngineRestart_FiresAtQuiescence(t *testing.T) {
 	t.Parallel()
 	h, dir, src := restartFixture(t)

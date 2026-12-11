@@ -29,6 +29,12 @@ var frameTooLargeResp = &marotte.RPCResponse{
 	Error: &marotte.RPCError{Code: marotte.RPCCodeInternal, Message: marotte.ErrFrameTooLarge.Error()},
 }
 
+// frameUnattributedResp is frameTooLargeResp for a dropped frame whose head named no request or session, which failed
+// every pending entry; callAt maps it to marotte.ErrFrameUnattributed.
+var frameUnattributedResp = &marotte.RPCResponse{
+	Error: &marotte.RPCError{Code: marotte.RPCCodeInternal, Message: marotte.ErrFrameTooLarge.Error()},
+}
+
 // errWriteFenced refuses a frame once the read loop exited: nothing is left to read it, so it is never written.
 var errWriteFenced = fmt.Errorf("ACP bridge exited before the frame was written: %w", marotte.ErrNotWritten)
 
@@ -192,7 +198,7 @@ var undecodedResp = &marotte.RPCResponse{
 // unreadResp reports a sentinel for an answer that arrived but could not be read, so kiro-cli may have acted on the
 // request; a late hook must not read its Error as a refusal.
 func unreadResp(resp *marotte.RPCResponse) bool {
-	return resp == undecodedResp || resp == frameTooLargeResp
+	return resp == undecodedResp || resp == frameTooLargeResp || resp == frameUnattributedResp
 }
 
 // reportUndecodedFrame settles what a frame that fits but fails to decode concerned, judged from its head: a request is
@@ -496,6 +502,8 @@ func replyOutcome(reply pendingReply) (*marotte.RPCResponse, uint64, error) {
 	case resp == frameTooLargeResp:
 		// Not retryable: the same prompt would likely produce the same oversize payload (marotte.ErrFrameTooLarge).
 		return nil, reply.seq, &marotte.TransportError{Err: marotte.ErrFrameTooLarge, Retryable: false}
+	case resp == frameUnattributedResp:
+		return nil, reply.seq, &marotte.TransportError{Err: marotte.ErrFrameUnattributed, Retryable: false}
 	case resp == undecodedResp:
 		return resp, reply.seq, fmt.Errorf("%w: %w", marotte.ErrReplyUndecoded, resp.Error)
 	case resp.Error != nil:

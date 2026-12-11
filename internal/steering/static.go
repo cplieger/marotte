@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/workspace"
 )
 
 var lookupEnv = os.LookupEnv
@@ -22,22 +24,34 @@ func writeIntro(b *strings.Builder, workDir string) {
 // or its value would break out of the span.
 func envSpan(name string) string {
 	v, ok := lookupEnv(name)
-	if !ok || strings.ContainsAny(v, "`\n\r") {
+	if !ok || !spanSafe(v) {
 		return ""
 	}
 	return "`" + name + "=" + v + "`"
 }
 
-// writeRuntimeDir describes KIRO_RUNTIME_DIR only when absolute: kiro-cli ignores a relative one
-// (workspace.KASLookup).
+// spanSafe reports whether v can sit inside one code span.
+func spanSafe(v string) bool {
+	return !strings.ContainsAny(v, "`\n\r")
+}
+
+// writeRuntimeDir names the root kiro-cli unpacks its runtime into (workspace.KASLookup.Roots).
 func writeRuntimeDir(b *strings.Builder) {
-	rt := envSpan("KIRO_RUNTIME_DIR")
-	if rt == "" || !runtimeDirAbsolute() {
+	var l workspace.KASLookup
+	l.RuntimeDir, _ = lookupEnv("KIRO_RUNTIME_DIR")
+	l.DataHome, _ = lookupEnv("XDG_DATA_HOME")
+	l.Home, _ = lookupEnv("HOME")
+	roots := l.Roots()
+	if len(roots) == 0 || !spanSafe(roots[0]) {
 		return
 	}
-	b.WriteString("- " + rt + " holds kiro-cli's unpacked runtime (node, the agent server, the terminal UI), ")
-	b.WriteString("and every kiro-cli start deletes every other version's runtime there: run any other kiro-cli ")
-	b.WriteString("version with `KIRO_RUNTIME_DIR` unset, or its first start deletes the live engine's runtime\n")
+	root := "`" + roots[0] + "`"
+	if roots[0] == l.RuntimeDir {
+		root = "`KIRO_RUNTIME_DIR=" + l.RuntimeDir + "`"
+	}
+	b.WriteString("- " + root + " holds kiro-cli's unpacked runtime, one `<version>-<16 hex>` folder per version ")
+	b.WriteString("(node, the agent server, the terminal UI); every kiro-cli start deletes every other version's ")
+	b.WriteString("folder that no running kiro-cli holds, so a stopped version unpacks again at its next start\n")
 }
 
 // writeRuntime prints the live process environment rather than a copy of the
@@ -216,8 +230,8 @@ func writeGitPanel(b *strings.Builder, workDir string, connected bool) {
 	b.WriteString("\"Close\" (the row turns into an \"Undo\" bar and the close is sent a ")
 	b.WriteString("few seconds later); a collapsed \"Contributions elsewhere\" group at the end lists, ")
 	b.WriteString("read only, the PRs the account opened in other repositories, each linking to the forge\n")
-	b.WriteString("- **Reviews**: every Kiro code review on the account, each row opening to its open findings as ")
-	b.WriteString("file:line links; \"Refresh code reviews\" reads the list again. It lists nothing while Kiro code review ")
+	b.WriteString("- **Reviews**: every review by Kiro reviewer on the account, each row opening to its open findings as ")
+	b.WriteString("file:line links; \"Refresh code reviews\" reads the list again. It lists nothing while Kiro reviewer ")
 	b.WriteString("is off (Settings → Agent capabilities)\n")
 	b.WriteString("- **Sources**: one line linking to Settings → Integrations, which holds the forge accounts\n\n")
 	if !connected {
@@ -481,9 +495,4 @@ func writeChatCapabilities(b *strings.Builder, serverAddr string) {
 	b.WriteString("gives the exact `chat=` to pass. Read it when a `[marotte]` message names a run, before you tell ")
 	b.WriteString("the user how runs stand, and when a run is quieter than you expect; then act on it (answer the ")
 	b.WriteString("step with `send_message`, resume or end the run) or tell the user\n")
-}
-
-func runtimeDirAbsolute() bool {
-	v, _ := lookupEnv("KIRO_RUNTIME_DIR")
-	return filepath.IsAbs(v)
 }

@@ -507,14 +507,23 @@ describe("projectTurns", () => {
 
   describe("branchFrom", () => {
     // KAS keeps the addressed turn through its end, so a branch from turn N names N's own prompt.
-    function three(watermark?: string): TurnSource {
-      const s = src(
-        ["t1", state([turnOpen("t1", 1, { prompt: "m-1" }), textEntry("t1", 1)])],
-        ["t2", state([turnOpen("t2", 2, { prompt: "m-2" }), textEntry("t2", 1)])],
-        ["t3", state([turnOpen("t3", 3, { prompt: "m-3" }), textEntry("t3", 1)])],
-      );
-      return watermark === undefined ? s : { ...s, compaction_watermark: watermark };
-    }
+    it("is the turn's own prompt at, before and after the turn holding the compaction watermark", () => {
+      // A Session carries the watermark; the projection never reads it.
+      const source: TurnSource & { compaction_watermark: string } = {
+        ...src(
+          ["t1", state([turnOpen("t1", 1, { prompt: "m-1" }), textEntry("t1", 1)])],
+          ["t2", state([turnOpen("t2", 2, { prompt: "m-2" }), textEntry("t2", 1)])],
+          ["t3", state([turnOpen("t3", 3, { prompt: "m-3" }), textEntry("t3", 1)])],
+        ),
+        compaction_watermark: "t2-e1",
+      };
+      expect(projectTurns(source).map((t) => t.branchFrom?.id)).toEqual(["m-1", "m-2", "m-3"]);
+      expect(["t1", "t2", "t3"].map((id) => projectTurn(source, id)?.branchFrom?.id)).toEqual([
+        "m-1",
+        "m-2",
+        "m-3",
+      ]);
+    });
 
     it("is the turn's own prompt, and absent on an agent-initiated turn", () => {
       const turns = projectTurns(
@@ -525,23 +534,6 @@ describe("projectTurns", () => {
       );
       expect(turns[0]?.branchFrom?.id).toBe("m-1");
       expect(turns[1]?.branchFrom).toBeUndefined();
-    });
-
-    it("branchFrom is undefined at and before the turn holding the compaction watermark", () => {
-      const source = three("t2-e1");
-      const whole = projectTurns(source);
-      expect(whole.map((t) => t.branchFrom?.id)).toEqual([undefined, undefined, "m-3"]);
-      expect(["t1", "t2", "t3"].map((id) => projectTurn(source, id)?.branchFrom?.id)).toEqual([
-        undefined,
-        undefined,
-        "m-3",
-      ]);
-    });
-
-    it("a watermark outside the resident window leaves every resident turn branchable", () => {
-      const source = three("older-entry");
-      expect(projectTurns(source).map((t) => t.branchFrom?.id)).toEqual(["m-1", "m-2", "m-3"]);
-      expect(projectTurn(source, "t1")?.branchFrom?.id).toBe("m-1");
     });
   });
 });
