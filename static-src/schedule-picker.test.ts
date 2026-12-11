@@ -774,7 +774,7 @@ describe("saving from the form", () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
     expect(sent(0)).toEqual({
-      url: "/api/launch-rules",
+      url: `${location.origin}/api/launch-rules`,
       method: "POST",
       body: {
         source: SOURCE,
@@ -789,7 +789,7 @@ describe("saving from the form", () => {
       expect(mockFetch).toHaveBeenCalledTimes(2);
     });
     expect(sent(1)).toMatchObject({
-      url: "/api/launch-rules/r1",
+      url: `${location.origin}/api/launch-rules/r1`,
       method: "PUT",
       body: { when: { clock: { freq: "daily", hour: 2, minute: 0 } } },
     });
@@ -798,7 +798,10 @@ describe("saving from the form", () => {
     await vi.waitFor(() => {
       expect(mockFetch).toHaveBeenCalledTimes(3);
     });
-    expect(sent(2)).toMatchObject({ url: "/api/launch-rules/r1", method: "DELETE" });
+    expect(sent(2)).toMatchObject({
+      url: `${location.origin}/api/launch-rules/r1`,
+      method: "DELETE",
+    });
   });
 });
 

@@ -63,9 +63,13 @@ vi.mock("./actions/preview.js", async (importOriginal) => ({
     }),
   },
   previewStamp: {
+    // A dispatch handle: pollAction awaits the answer, then reads its outcome.
     dispatch: vi.fn(() => {
       stamps.calls++;
-      return Promise.resolve(stamps.next);
+      const handle = Promise.resolve(stamps.next);
+      return Object.assign(handle, {
+        outcome: handle.then((value) => ({ status: "success", value })),
+      });
     }),
   },
 }));

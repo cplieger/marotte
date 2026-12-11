@@ -17,6 +17,12 @@ const textSignOutNotSaved = "marotte could not remove the saved sign-in, so you 
 // textSignOutInDoubt is the logout answer when the removal was not confirmed in time.
 const textSignOutInDoubt = "marotte could not confirm the sign-out yet. Check the account menu again in a moment."
 
+// The logout refusals' codes, which the client reads to tell a sign-out that removed nothing from one in doubt.
+const (
+	codeSignOutNotSaved = "sign_out_not_saved"
+	codeSignOutInDoubt  = "sign_out_in_doubt"
+)
+
 // handleLogout signs the backend out of the vault. The engine keeps a token it was answered until its lease ends, so
 // the sign-out queues an engine restart, which runs once nothing is running.
 func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -37,9 +43,9 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteJSON(w, map[string]string{"output": "Signed out"})
 	case errors.Is(err, signin.ErrInDoubt):
 		slog.Error("logout: the sign-out was not confirmed in time", "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(textSignOutInDoubt))
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(textSignOutInDoubt, codeSignOutInDoubt))
 	default:
 		slog.Error("logout: the saved sign-in could not be removed", "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSON(textSignOutNotSaved))
+		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSONWithCode(textSignOutNotSaved, codeSignOutNotSaved))
 	}
 }

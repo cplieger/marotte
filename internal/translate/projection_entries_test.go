@@ -972,8 +972,9 @@ func TestEntryProjection_ALateBracketAfterAnUnnamedTurnJoinsTheWakeItNames(t *te
 }
 
 // The captured check-in wake with its first thought replayed ahead of its bracket projects as the in-order replay.
+// A wake the model answered without thinking (kiro-cli 3.10.0) gets its first say chunk as a thought ahead of it.
 func TestEntryProjection_ACapturedWakeKeepsItsShapeWhenItsThoughtBeatsItsBracket(t *testing.T) {
-	replay := loadKASCapture(t, "job_check_in").Replay
+	replay := withWakeThought(t, loadKASCapture(t, "job_check_in").Replay)
 	project := func(us []kasUpdate) []ProjectedTurn {
 		p := NewEntryProjection(seqIDs(), "").ForChat()
 		for _, u := range us {
@@ -1015,6 +1016,42 @@ func TestEntryProjection_ACapturedWakeKeepsItsShapeWhenItsThoughtBeatsItsBracket
 			t.Errorf("turn %d: turn_open at %d with %s, want at %d with %s", i, g.Ts, g.Payload, w.Ts, w.Payload)
 		}
 	}
+}
+
+// withWakeThought is replay with a thought ahead of its last turn's first say chunk, recast from that chunk, when the
+// turn holds none.
+func withWakeThought(t *testing.T, replay []kasUpdate) []kasUpdate {
+	t.Helper()
+	bracket := -1
+	for i, u := range replay {
+		if u.Kind == marotte.ACPUpdateSessionInfo && bytes.Contains(u.Update, []byte(`"kind":"turn_start"`)) {
+			bracket = i
+		}
+	}
+	say := -1
+	for i := bracket + 1; bracket >= 0 && i < len(replay); i++ {
+		switch replay[i].Kind {
+		case marotte.ACPUpdateThoughtChunk:
+			return replay
+		case marotte.ACPUpdateAgentChunk:
+			if say < 0 {
+				say = i
+			}
+		}
+	}
+	if say < 0 {
+		return replay
+	}
+	var f map[string]any
+	if err := json.Unmarshal(replay[say].Update, &f); err != nil {
+		t.Fatalf("decode %s update: %v", replay[say].Kind, err)
+	}
+	f["sessionUpdate"] = string(marotte.ACPUpdateThoughtChunk)
+	raw, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.Insert(slices.Clone(replay), say, kasUpdate{Kind: marotte.ACPUpdateThoughtChunk, Update: raw})
 }
 
 func hookReplayFrame(t *testing.T, op, status string, extra map[string]any) [2]any {
@@ -1209,7 +1246,7 @@ func TestEntryProjection_TwoResultsNamingOneJobFileOneEnd(t *testing.T) {
 // and end, and replays the end's notice without the output; the reload keeps both, as the live end row did, and
 // files the end from the result when the notice is missing.
 func TestEntryProjection_AnOutlivedJobsEndKeepsItsOutput(t *testing.T) {
-	const job = "toolu_bdrk_011J1k8H9Yfs7dJ3aeK1Tg8m"
+	const job = "toolu_bdrk_01XXFZfm8FGEAB9rqLXagqft"
 	for _, withNotice := range []bool{true, false} {
 		t.Run(fmt.Sprintf("notice %v", withNotice), func(t *testing.T) {
 			p := NewEntryProjection(seqIDs(), "").ForChat()
@@ -1243,7 +1280,7 @@ func TestEntryProjection_AnOutlivedJobsEndKeepsItsOutput(t *testing.T) {
 			var end marotte.EntryJobEnded
 			payloadOf(t, ends[0], &end)
 			if !strings.Contains(end.Output, "Command was cancelled") || end.End.Status != marotte.BackgroundJobCancelled ||
-				end.End.EndedAt != "2026-12-01T19:14:40.948Z" || end.ToolCallID != "run_command_"+job {
+				end.End.EndedAt != "2026-12-09T21:43:30.958Z" || end.ToolCallID != "run_command_"+job {
 				t.Errorf("job_ended = %+v, want the cancelled end with its output and card", end)
 			}
 		})

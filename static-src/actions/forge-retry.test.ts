@@ -1,8 +1,9 @@
 // Retry classification of the forge actions:
-// - signOut: retryable with retry config, never resent after a send that may have run
+// - signOut: keyed, replayed under its key after a send that may have run (a second sign-out is harmless)
 // - startDeviceFlow: retryable, no auto-retry, no toast
 // - cloneRepo: NOT retryable (a partial destination makes a retry report "already exists")
-// - connectPAT: keyed, never resent automatically after a send that may have run
+// - connectPAT: keyed, never resent automatically after a send that may have run; the next press of the same
+//   fields resends it under its key
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("../toast.js", () =>
@@ -12,6 +13,7 @@ vi.mock("../toast.js", () =>
 import * as toast from "../toast.js";
 const IDEMPOTENCY_HEADER = "idempotency-key";
 import { resetActionFramework, headerValue } from "./__test-helpers__/action-test-setup.js";
+import { RETRY_STANDARD } from "./index.js";
 import { signOut, startDeviceFlow, cloneRepo, connectPAT } from "./forge.js";
 
 const GITHUB_START = { kind: "github", host: "github.com", clientId: "", options: {} } as const;
@@ -32,18 +34,37 @@ function networkError(): never {
 }
 
 describe("forge.signOut retry", () => {
-  it("sends once on a network error, as the sign-out may have run, and gives the row the error", async () => {
-    const fetchSpy = vi.fn<typeof fetch>(networkError);
+  it("replays under its key after a network error", async () => {
+    const fetchSpy = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(networkError)
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchSpy);
 
     const h = signOut.dispatch({ forgeId: "gh:user" });
     await vi.advanceTimersByTimeAsync(1000);
     const o = await h.outcome;
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(o.status).toBe("success");
+    const keys = fetchSpy.mock.calls.map((c) => headerValue(c[1], IDEMPOTENCY_HEADER));
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toEqual(expect.any(String));
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("gives the row the error, with no toast, once its replays end", async () => {
+    const fetchSpy = vi.fn<typeof fetch>(networkError);
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const h = signOut.dispatch({ forgeId: "gh:user" });
+    await vi.advanceTimersByTimeAsync(5000);
+    const o = await h.outcome;
+
     expect(o).toMatchObject({ status: "error", error: { mayHaveRun: true } });
-    // No toast and so no Retry button: the account row renders the refusal.
     expect(toast.error).not.toHaveBeenCalled();
+    const keys = fetchSpy.mock.calls.map((c) => headerValue(c[1], IDEMPOTENCY_HEADER));
+    expect(keys).toHaveLength(RETRY_STANDARD.count + 1);
+    expect(new Set(keys)).toEqual(new Set([expect.any(String)]));
   });
 
   it("does NOT auto-retry or toast on HTTP 403", async () => {
@@ -116,6 +137,21 @@ describe("forge.connectPAT retry", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(headerValue(fetchSpy.mock.calls[0]![1], IDEMPOTENCY_HEADER)).toBeDefined();
     expect(o).toMatchObject({ status: "error", error: { mayHaveRun: true } });
+  });
+
+  it("resends under its key on the next press of the same fields, and under a new one once they change", async () => {
+    const fetchSpy = vi.fn<typeof fetch>(networkError);
+    vi.stubGlobal("fetch", fetchSpy);
+    const args = { kind: "github", host: "github.com", token: "ghp_xxx", options: {} } as const;
+
+    await connectPAT.dispatch(args);
+    await connectPAT.dispatch(args);
+    await connectPAT.dispatch({ ...args, token: "ghp_yyy" });
+
+    const keys = fetchSpy.mock.calls.map((c) => headerValue(c[1], IDEMPOTENCY_HEADER));
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
   });
 
   // Its meaning is that the same 25-second wait already ran out once.

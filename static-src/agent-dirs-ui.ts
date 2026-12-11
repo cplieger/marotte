@@ -86,7 +86,7 @@ async function save(next: readonly string[]): Promise<boolean> {
     showError(SAVE_KEY);
     paintError(
       o.status === "error"
-        ? (serverSentence(o.error) ?? "Could not save the directories.")
+        ? serverSentence(o.error, "Could not save the directories.")
         : "Could not save the directories.",
     );
     return false;

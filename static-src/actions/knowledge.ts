@@ -4,6 +4,7 @@
 import { apiAction, RETRY_STANDARD } from "./index.js";
 import { retryUnlessStill, stillOr } from "./still-applying.js";
 import { seg } from "../path-segment.js";
+import { pressAgainReplays } from "./press-again.js";
 
 const KNOWLEDGE_API = "/api/knowledge";
 
@@ -13,11 +14,12 @@ interface AddArgs {
 }
 
 /** Start a background index of a directory. `error: false`: the add form writes the failure
- *  on its row's error line from the dispatch's typed outcome. */
+ *  on its row's error line from the dispatch's typed outcome, and its next press resends an add
+ *  that may have run (`pressAgainReplays`). */
 export const addKnowledge = apiAction<AddArgs, { message?: string }>({
   name: "knowledge.add",
   effect: "write",
-  idempotencyKey: true,
+  ...pressAgainReplays<AddArgs>(),
   retryable: retryUnlessStill,
   retry: RETRY_STANDARD,
   request: ({ path, name }) => ({

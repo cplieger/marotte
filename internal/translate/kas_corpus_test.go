@@ -15,7 +15,7 @@ import (
 
 // The corpus under testdata/kas is KAS's live answer to marotte's own bridge, written by
 // internal/bridge's TestCaptureKASCorpus. Re-capture it there; never edit a line by hand.
-var kasCorpus = []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "bot_role", "bot_policy", "bot_memory", "bot_memory_write", "bot_tangent", "content_collection", "supervised_refused", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook", "subagent_session", "subagent_cancel", "subagent_parent_close"}
+var kasCorpus = []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "bot_role", "bot_policy", "bot_memory", "bot_memory_write", "bot_tangent", "content_collection", "supervised_refused", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook", "subagent_session", "subagent_cancel", "subagent_parent_close", "steer_blocked", "spec_editor_context"}
 
 type kasCaptureHeader struct {
 	Recorded string `json:"recorded"`
@@ -168,6 +168,8 @@ var (
 	capturedEmail = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z][A-Za-z.]+`)
 	// The bridge harness refuses these at capture time; this keeps a hand edit from slipping one in.
 	capturedForbidden = []string{"/config/", "/workspace/", "/root/", "/home/", "_kiro/auth/", "accessToken"}
+	// kasWorkspaceMethods is KAS's editor-context method namespace, which holds /workspace/ and names no host path.
+	kasWorkspaceMethods = []byte("_kiro/workspace/")
 )
 
 // TestKASCorpus_Provenance pins that every capture says what recorded it and leaks nothing of the
@@ -182,8 +184,9 @@ func TestKASCorpus_Provenance(t *testing.T) {
 			if len(c.Live) == 0 {
 				t.Errorf("the capture holds no live session/update")
 			}
+			raw := bytes.ReplaceAll(c.raw, kasWorkspaceMethods, nil)
 			for _, bad := range capturedForbidden {
-				if bytes.Contains(c.raw, []byte(bad)) {
+				if bytes.Contains(raw, []byte(bad)) {
 					t.Errorf("the capture holds %q", bad)
 				}
 			}

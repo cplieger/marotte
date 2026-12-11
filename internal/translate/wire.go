@@ -258,9 +258,10 @@ func (b *acpKiroBlock) UnmarshalJSON(data []byte) error {
 	// `steeringClearedIds` lists read steers too, so it cannot mark a steer unread.
 	// `elicitation` repeats the _kiro/mcp/elicitation request that follows its tool_call_update.
 	// `callerLabel` is marotte's own prompt key echoed back; the turn's sender is PromptCommand.Caller.
+	// `displayText` rides a replayed user row whose hook added text; KAS already sent it as the row's text.
 	censusMeta("_meta.kiro", data, reflect.TypeFor[acpKiroBlockShadow](),
 		"preview", "replay", "toolOrigin", "agentMode", "steeringClearedIds",
-		"elicitation", "callerLabel")
+		"elicitation", "callerLabel", "displayText")
 	return nil
 }
 

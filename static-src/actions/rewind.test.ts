@@ -1,5 +1,6 @@
 // rewind reverts the chat it is in.
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
 
 vi.mock("../toast.js", () =>
   import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
@@ -50,8 +51,8 @@ describe("rewind.revert", () => {
 
     await rewindChat.dispatch({ chatID: "c-1", messageID: "m-abc" });
 
-    // The server's reason is appended, so a refusal KAS explained in-band reaches the user.
-    expect(toast.error).toHaveBeenCalledWith("Could not rewind chat: boom", undefined);
+    // The server's reason is appended, so a failure KAS explained in-band reaches the user; a 5xx may have run.
+    expect(toast.error).toHaveBeenCalledWith(mayHaveRun("Could not rewind chat: boom"), undefined);
   });
 
   // A retry that reverts twice cuts again from a truncated transcript. The key must be at the

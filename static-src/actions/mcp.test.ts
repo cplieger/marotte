@@ -38,6 +38,7 @@ import {
   importServers,
   summariseImport,
   decodeImportResult,
+  removeIdentityProvider,
 } from "./mcp.js";
 import type { ImportServersResult } from "./mcp.js";
 import type { Server } from "../mcp-state.js";
@@ -65,10 +66,10 @@ describe("toggleServer optimistic + rollback", () => {
     expect(mockUpdate).toHaveBeenCalledWith("a", { enabled: false });
   });
 
-  it("restores previous enabled state on failure", async () => {
+  it("restores previous enabled state on a refusal", async () => {
     const prev = makeServer("a", true);
     mockUpdate.mockReturnValue(prev);
-    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 500 }));
+    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 409 }));
     await toggleServer.dispatch({ id: "a", enabled: false });
     expect(mockUpdate).toHaveBeenCalledTimes(2);
     expect(mockUpdate).toHaveBeenLastCalledWith("a", { enabled: true });
@@ -81,10 +82,10 @@ describe("toggleServer optimistic + rollback", () => {
     expect(mockUpdate).toHaveBeenCalledWith("c", { enabled: true });
   });
 
-  it("rolls back enable on failure", async () => {
+  it("rolls back enable on a refusal", async () => {
     const prev = makeServer("c", false);
     mockUpdate.mockReturnValue(prev);
-    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 500 }));
+    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 409 }));
     await toggleServer.dispatch({ id: "c", enabled: true });
     expect(mockUpdate).toHaveBeenLastCalledWith("c", { enabled: false });
   });
@@ -99,10 +100,10 @@ describe("deleteServer optimistic + rollback", () => {
     expect(mockRemove).toHaveBeenCalledWith("b");
   });
 
-  it("reinserts entry at original index on failure", async () => {
+  it("reinserts entry at original index on a refusal", async () => {
     const entry = makeServer("b");
     mockRemove.mockReturnValue([entry, 1]);
-    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 500 }));
+    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 409 }));
     await deleteServer.dispatch({ id: "b" });
     expect(mockInsert).toHaveBeenCalledWith(entry, 1);
   });
@@ -120,7 +121,7 @@ describe("importServers", () => {
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("/api/mcp/import");
+    expect(url).toBe(`${location.origin}/api/mcp/import`);
     expect(init.method).toBe("POST");
     // Unchanged: the server owns the translation.
     expect(JSON.parse(init.body as string)).toEqual(block);
@@ -216,4 +217,19 @@ describe("summariseImport", () => {
       expect(summariseImport(input)).toBe(want);
     });
   }
+});
+
+// internal/mcp writeErr: a provider change refused before it was written ran nothing.
+describe("removeIdentityProvider on a sign-in it could not reset", () => {
+  it("fails once, with the server's sentence and no may-have-run words", async () => {
+    const sentence =
+      "the previous organization sign-in could not be deleted, so the provider was not changed";
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ error: sentence, code: "sign_in_not_reset" }), { status: 500 }),
+    );
+    const o = await removeIdentityProvider.dispatch().outcome;
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(o).toMatchObject({ status: "error", error: { message: sentence } });
+    expect(o.status === "error" && o.error.mayHaveRun).not.toBe(true);
+  });
 });

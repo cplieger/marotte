@@ -22,7 +22,7 @@ export type Tree = TreeGroup;
 
 /** A node's new place: `index` counts in the parent's children once the node has left its old
  *  place. */
-export interface Move {
+interface Move {
   readonly id: string;
   readonly parentId: string;
   readonly index: number;

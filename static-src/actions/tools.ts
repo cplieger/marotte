@@ -9,6 +9,7 @@ import {
   hasErrorString,
   withTimeout,
   retryNetwork,
+  REPLAY,
   RETRY_STANDARD,
   IDEMPOTENCY_HEADER,
 } from "./index.js";
@@ -25,6 +26,7 @@ import { RATE_LIMITED } from "../tool-rate-limit.js";
 import { decodeJobResponse } from "../wire/decoders.gen.js";
 import { seg } from "../path-segment.js";
 import { epochFetch } from "../server-epoch.js";
+import { pressAgainReplays } from "./press-again.js";
 
 /** POST /api/tools fields. Only the name is required; the server fills the rest from the catalog. */
 export interface CreateToolRequest {
@@ -34,6 +36,12 @@ export interface CreateToolRequest {
 
 /** The code an /api/tools answer carries while the tools engine is down; a retry cannot change it. */
 export const TOOLS_UNAVAILABLE = "tools_unavailable";
+
+/** The codes a tools write answers having changed nothing: the engine is down (internal/server/tools_api.go), or
+ *  toolbelt's httpapi refused before its manifest write committed (a GitHub rate limit, a full or closing job queue).
+ *  An earlier copy can cause each, so each proves only that this copy ran nothing. */
+const RAN_NOTHING = [TOOLS_UNAVAILABLE, RATE_LIMITED, "queue_full", "shutting_down"];
+const NOTHING_RAN = { noEffect: RAN_NOTHING, preLookup: RAN_NOTHING };
 
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
 export const loadTools = apiAction<void, Inventory>({
@@ -53,8 +61,8 @@ export const createTool = apiAction<CreateToolRequest, JobResponse>({
   name: "tools.create",
   effect: "write",
   scope: "tools",
-  idempotencyKey: true,
-  request: (body) => ({ method: "POST", path: "/api/tools", body }),
+  ...pressAgainReplays<CreateToolRequest>(),
+  request: (body) => ({ method: "POST", path: "/api/tools", body, ...NOTHING_RAN }),
   decode: (data) => decodeJobResponse(data),
   decodeError: (info) =>
     info.status === 503 && info.code === RATE_LIMITED
@@ -79,6 +87,7 @@ export const installTool = apiAction<{ name: string }, JobResponse>({
     method: "POST",
     path: `/api/tools/${seg(name)}/install`,
     body: {},
+    ...NOTHING_RAN,
   }),
   decode: (data) => decodeJobResponse(data),
   error: "Could not start install",
@@ -89,7 +98,12 @@ export const updateTools = apiAction<{ names?: string[] } | undefined, JobRespon
   effect: "write",
   scope: "tools",
   idempotencyKey: true,
-  request: (body) => ({ method: "POST", path: "/api/tools/update", body: body ?? {} }),
+  request: (body) => ({
+    method: "POST",
+    path: "/api/tools/update",
+    body: body ?? {},
+    ...NOTHING_RAN,
+  }),
   decode: (data) => decodeJobResponse(data),
   error: "Could not start update",
 });
@@ -122,10 +136,13 @@ export const patchTool = apiAction<
   idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
+  // Sets fields to values, so a second apply finds the row already holding them.
   request: ({ name, ...body }) => ({
     method: "PATCH",
     path: `/api/tools/${seg(name)}`,
     body,
+    replay: REPLAY,
+    ...NOTHING_RAN,
   }),
   decode: (data) => data ?? {},
   decodeError: (info) =>
@@ -150,6 +167,7 @@ export const deleteTool = apiAction<{ name: string; force?: boolean }, DeleteToo
   request: ({ name, force }) => ({
     method: "DELETE",
     path: `/api/tools/${seg(name)}${force === true ? "?force=1" : ""}`,
+    ...NOTHING_RAN,
   }),
   // Callers never see undefined on an empty-body 2xx.
   decode: (data) => data ?? {},
@@ -295,7 +313,7 @@ export const refreshCatalog = apiAction<void, JobResponse>({
   name: "tools.refresh_catalog",
   effect: "write",
   scope: "tools",
-  request: () => ({ method: "POST", path: "/api/tools/catalog/refresh" }),
+  request: () => ({ method: "POST", path: "/api/tools/catalog/refresh", ...NOTHING_RAN }),
   error: "Could not refresh the tool catalog",
 });
 
@@ -308,6 +326,7 @@ export const cancelToolJob = apiAction<{ id: string }>({
     method: "POST",
     path: `/api/tools/jobs/${seg(id)}/cancel`,
     body: {},
+    ...NOTHING_RAN,
   }),
   error: "Could not cancel job",
 });

@@ -136,7 +136,7 @@ func (o *engineOwner) observe(
 	if door != nil {
 		opts.Presets, opts.AdditionalDirectories = door.Presets, door.AdditionalDirectories
 	}
-	s, err := o.openSession(ctx, opts,
+	s, release, err := o.openSession(ctx, opts,
 		func(s engineSession) error {
 			if attach != nil {
 				return attach(s)
@@ -147,6 +147,8 @@ func (o *engineOwner) observe(
 	if err != nil {
 		return fmt.Errorf("observer pass: %w", err)
 	}
+	// fn's own engine calls take doors, which a restart's closed gate would park behind this one.
+	release()
 	defer o.closePass(durable.Context(ctx), s)
 	return fn(ctx, s)
 }

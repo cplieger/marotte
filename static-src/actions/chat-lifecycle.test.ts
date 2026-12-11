@@ -80,8 +80,9 @@ describe("chat.set_supervised", () => {
     );
   });
 
-  it("rolls back on failure", async () => {
-    mockSend.mockResolvedValue({ ok: false, status: 500, error: "fail" });
+  // A 4xx is a refusal; a 5xx may have run, so it keeps the optimistic state.
+  it("rolls back on a refusal", async () => {
+    mockSend.mockResolvedValue({ ok: false, status: 409, error: "fail" });
     const { setSupervised } = await import("./chat.js");
     await setSupervised.dispatch({ chatID: "c1", enabled: true });
     expect(get("c1")!.supervised_mode).toBe(false);
@@ -404,7 +405,7 @@ describe("chat.resume_queue", () => {
     const { resumeQueue } = await import("./chat.js");
     await resumeQueue.dispatch({ chatID: "c1" }).outcome;
     expect(mockSend.mock.calls.map(([cmd]) => cmd)).toEqual([
-      { type: "resume_queue", chat_id: "c1" },
+      { type: "resume_queue", chat_id: "c1", idempotency_key: expect.any(String) },
     ]);
   });
 });
