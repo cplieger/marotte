@@ -16,6 +16,7 @@ import { settingsPayload } from "./__test-helpers__/settings.js";
 import { signedIn } from "./__test-helpers__/identity.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
+import { forgetSubject, observeStamp, _resetForTest as resetVersions } from "./subject-versions.js";
 
 /** A promise plus the handle to settle it, so a test can hold one read open and
  *  watch what the boot does without it. */
@@ -281,13 +282,21 @@ const SNAPSHOT: BootSnapshot = {
   window: null,
 };
 
+/** A collection read that answered: it records the collection's version, as the real loaders do. */
+function answered(kind: "chats" | "tabs"): () => Promise<boolean> {
+  return () => {
+    observeStamp({ kind, ref: "", version: "1" });
+    return Promise.resolve(true);
+  };
+}
+
 /** The default happy answers: settings load, one chat, the tab set adopts, and no
  *  snapshot — a first-ever boot on this screen. */
 function arrangeHappy(settings: EffectiveSettings = settingsPayload()): void {
   m.loadSettings.mockResolvedValue(settings);
   m.resolveIdentity.mockResolvedValue(SIGNED_IN);
-  m.loadList.mockResolvedValue(true);
-  m.listTabs.mockResolvedValue(true);
+  m.loadList.mockImplementation(answered("chats"));
+  m.listTabs.mockImplementation(answered("tabs"));
   m.createSession.mockResolvedValue(undefined);
   m.getSessions.mockReturnValue([{ id: "c1" }]);
   // No chat and no restored non-chat tab, so the default "/" boot canonicalizes
@@ -330,6 +339,7 @@ beforeEach(() => {
   // Neither the depth nor the recorded call sites are mock state, so
   // `clearAllMocks` does not reach them.
   m.resetDepths();
+  resetVersions();
   reloads = 0;
   _setReloadForTest(() => {
     reloads++;
@@ -538,10 +548,23 @@ describe("the chat list is read once per cold boot", () => {
     expect(m.loadList).toHaveBeenCalledTimes(1);
   });
 
-  it("re-reads it on a RE-connect, which is what the hook is for", async () => {
+  it("reads nothing on a RE-connect while the page holds a chats version", async () => {
+    // The reconnect's digest compares that version, so it names any change.
     const { startBoot, onTransportStatus } = await freshBoot();
     onTransportStatus("connected");
     await startBoot({ applyRoute: m.applyRoute });
+    onTransportStatus("disconnected");
+    onTransportStatus("connected");
+
+    expect(m.loadList).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads it on a RE-connect once the page holds no chats version", async () => {
+    // A missed `chats` frame forgets the version (sse-adapter.ts), and a digest names only held ones.
+    const { startBoot, onTransportStatus } = await freshBoot();
+    onTransportStatus("connected");
+    await startBoot({ applyRoute: m.applyRoute });
+    forgetSubject("chats", "");
     onTransportStatus("disconnected");
     onTransportStatus("connected");
 
@@ -1015,13 +1038,11 @@ describe("the tab set is re-read when the boot's own read failed", () => {
   });
 
   it("stops re-reading on every connection once a read has answered", async () => {
-    // Deliberately NARROWER than the chat list's every-connection rule: the tab set
-    // has a gap mechanism the chat list lacks, so a healthy reconnect costs no GET.
     m.listTabs.mockResolvedValue(false);
 
     const { startBoot, onTransportStatus } = await freshBoot();
     await startBoot({ applyRoute: m.applyRoute });
-    m.listTabs.mockResolvedValue(true);
+    m.listTabs.mockImplementation(answered("tabs"));
     offeredTabRetry()?.();
     await vi.waitFor(() => {
       expect(m.listTabs).toHaveBeenCalledTimes(2);

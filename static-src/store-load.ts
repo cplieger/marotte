@@ -603,9 +603,8 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
       working_label: existing?.working_label ?? "Thinking",
       ...(existing?.steers !== undefined && { steers: existing.steers }),
       // Every OTHER client-only projection is a pure carry-over: the server sends none of them, so
-      // rebuilding a Session from a header alone would reset them — and `boot.ts`
-      // `onTransportStatus` calls this for more connections than a reconnect, so an ordinary
-      // network recovery reaches this rebuild.
+      // rebuilding a Session from a header alone would reset them — and a digest or a missed
+      // `chats` frame calls this after an ordinary network recovery, so it reaches this rebuild.
       ...(existing?.agent_status !== undefined && { agent_status: existing.agent_status }),
       ...(existing?.turn_dropped !== undefined && { turn_dropped: existing.turn_dropped }),
       // Residency describes the carried-over window of turns, so it travels with it: dropping it

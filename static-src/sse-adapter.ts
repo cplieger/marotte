@@ -41,7 +41,14 @@ import { chatHoldingTurn, get } from "./store.js";
 import { loadList, loadMessages, requestTurnRange } from "./store-load.js";
 import { adoptSubscriptionTag, persistedTag, tagWrittenElsewhere } from "./sse-tag.js";
 import { onReadsStopped, readsStopped } from "./read-gate.js";
-import { observeStamp, setObserveSink, versionMap } from "./subject-versions.js";
+import {
+  forgetSubject,
+  hasSubject,
+  heldVersion,
+  observeStamp,
+  setObserveSink,
+  versionMap,
+} from "./subject-versions.js";
 import { listTabs } from "./tabs-sync.js";
 import type { ConnectionStatus, ServerEvent, SubjectStamp } from "./types.js";
 
@@ -288,9 +295,41 @@ function deliver(evt: ServerEvent): void {
     return;
   }
   helloAsked.delete(refusalKey(subject, evt.chat_id));
-  if (projectionHeld(subject)) {
+  if (subject.kind === "chats") {
+    advanceChats(subject);
+  } else if (projectionHeld(subject)) {
     observeStamp(subject);
   }
+}
+
+/** A held `chats` version means a complete list read advanced by contiguous frames: the server
+ *  mints one version per change and sends it on at most one frame (internal/chat), so a frame past
+ *  held+1 means a change was not seen, and the list is read again. An unheld version stays
+ *  unheld: the page's own list read is still owed (boot.ts `readUnheldChats`). */
+function advanceChats(stamp: SubjectStamp): void {
+  const held = heldVersion(stamp.kind, stamp.ref);
+  if (held === undefined) {
+    return;
+  }
+  const from = counterValue(held);
+  const to = counterValue(stamp.version);
+  if (from !== undefined && to !== undefined && to <= from) {
+    return;
+  }
+  if (from !== undefined && to === from + 1) {
+    observeStamp(stamp);
+    return;
+  }
+  forgetSubject(stamp.kind, stamp.ref);
+  void loadList();
+}
+
+/** A server counter version (`internal/subject` `BumpCounter`), undefined for any other string. */
+function counterValue(version: string): number | undefined {
+  if (!/^\d{1,15}$/.test(version)) {
+    return undefined;
+  }
+  return Number(version);
 }
 
 /** What threw, not which frame: every live `chat_status` frame carries a new `status` version
@@ -343,6 +382,8 @@ function projectionHeld(stamp: SubjectStamp): boolean {
       return runTurnHeldSeq(runTurnWorkflow(stamp.ref), runTurnID(stamp.ref)) !== undefined;
     case "forge_inventory":
       return inventoryHeld();
+    case "chats":
+      return hasSubject(stamp.kind, stamp.ref);
     default:
       return true;
   }

@@ -574,7 +574,22 @@ describe("frames", () => {
     expect(versionMap().snapshot().held).toEqual([{ kind: "chat", ref: "c1", version: "4" }]);
   });
 
-  it("observes a workspace-wide stamp whatever the store holds", async () => {
+  it("observes a workspace-wide snapshot's stamp whatever the store holds", async () => {
+    const conn = await connect();
+    markHydrated();
+    conn?.frame({
+      type: "pending_snapshot",
+      chat_id: "",
+      payload: { items: [] },
+      subject: { kind: "pending", ref: "", version: "3" },
+    });
+    await until(() => seen.length === 1, "the frame to be delivered");
+    expect(hasSubject("pending", "")).toBe(true);
+  });
+
+  it("records no chats version on a page whose chat list read never answered", async () => {
+    // The frame moves one row of a list this page does not hold, so the version would tell every
+    // digest that the empty sidebar is current.
     const conn = await connect();
     markHydrated();
     conn?.frame({
@@ -605,7 +620,29 @@ describe("frames", () => {
       subject: { kind: "chats", ref: "", version: "12" },
     });
     await until(() => seen.length === 1, "the frame to be delivered");
-    expect(hasSubject("chats", "")).toBe(true);
+    expect(seen[0]?.type, "the frame still applies").toBe("chat_updated");
+    expect(hasSubject("chats", "")).toBe(false);
+  });
+
+  it.each([
+    { version: "5", held: [{ kind: "chats", ref: "", version: "5" }], reads: 0, why: "advances" },
+    { version: "4", held: [{ kind: "chats", ref: "", version: "4" }], reads: 0, why: "replays" },
+    { version: "3", held: [{ kind: "chats", ref: "", version: "4" }], reads: 0, why: "predates" },
+    { version: "6", held: [], reads: 1, why: "skips one" },
+    { version: "v6", held: [], reads: 1, why: "is no counter" },
+  ])("on a page holding chats v4, a chats frame that $why", async ({ version, held, reads }) => {
+    observeStamp({ kind: "chats", ref: "", version: "4" });
+    const conn = await connectSettled();
+    mockLoadList.mockClear();
+    conn?.frame({
+      type: "chat_deleted",
+      chat_id: "c1",
+      payload: { id: "c1" },
+      subject: { kind: "chats", ref: "", version },
+    });
+    await until(() => seen.length === 1, "the frame to be delivered");
+    expect(versionMap().snapshot().held).toEqual(held);
+    expect(mockLoadList, "list reads").toHaveBeenCalledTimes(reads);
   });
 
   it("does not observe a chat stamp for a chat whose window is not resident", async () => {
