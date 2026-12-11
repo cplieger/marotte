@@ -1167,7 +1167,7 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	if !current {
 		slog.Info("a chat went back to the session its running workflows were launched from",
 			"chat_id", chatID, "acp_session", acpSessionID, "left_session", left)
-		bc.recordContextReset(ctx, chatID, left, marotte.ContextResetLaunchingSession)
+		bc.recordContextReset(ctx, chatID, left, marotte.ContextResetLaunchingSession, false)
 	}
 	if held.model == "" {
 		// The drop is found after the load, so picks made during it are counted against the record read before it.
@@ -1209,7 +1209,9 @@ func (bc *bridgeCoordinator) failedLoad(
 	case marotte.SessionRecordGone(err, acpSessionID):
 		slog.Warn("kiro-cli holds no record of the chat's session, starting new",
 			"chat_id", chatID, "acp_session", acpSessionID)
-		return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetSessionMissing, err)
+		// A run launched before the chat's first prompt leaves no turn to reset, and its loss must still show.
+		runsCutOff := bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(ctx, chatID, acpSessionID)
+		return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetSessionMissing, runsCutOff, err)
 	case bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(ctx, chatID, acpSessionID):
 		slog.Warn("session/load failed; the chat keeps its session for the run it launched",
 			"chat_id", chatID, "acp_session", acpSessionID, "error", err)
@@ -1217,7 +1219,7 @@ func (bc *bridgeCoordinator) failedLoad(
 	}
 	slog.Warn("session/load failed, starting new",
 		"chat_id", chatID, "acp_session", acpSessionID, "error", err)
-	return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetLoadFailed, err)
+	return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetLoadFailed, false, err)
 }
 
 // errSessionKeptForRuns heads a failed load of a session that live runs were launched from, which the chat keeps.
@@ -1279,12 +1281,14 @@ func (bc *bridgeCoordinator) loadOnEngine(
 	return session, gen, release, err
 }
 
-// retireSession blanks chatID's session id so its next open runs session/new, then records the context reset. It is
+// retireSession blanks chatID's session id so its next open runs session/new, then records the context reset, also
+// with no turn of the session shown when always is set (recordContextReset). It is
 // the one place a chat leaves a session the agent no longer holds. RecordSession keeps the retired id in the chain,
 // so the reaper keeps its transcript. It acts only while the record still names sessionID and answers nil once it
 // retired it; otherwise it answers loadErr, so the generation fails and the next open reads the moved record.
 func (bc *bridgeCoordinator) retireSession(
-	ctx context.Context, chatID marotte.ChatID, sessionID string, cause marotte.ContextResetCause, loadErr error,
+	ctx context.Context, chatID marotte.ChatID, sessionID string, cause marotte.ContextResetCause, always bool,
+	loadErr error,
 ) error {
 	retired := false
 	if _, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
@@ -1304,7 +1308,7 @@ func (bc *bridgeCoordinator) retireSession(
 	if cause == marotte.ContextResetSessionMissing {
 		bc.lost.add(chatID, sessionID)
 	}
-	bc.recordContextReset(ctx, chatID, sessionID, cause)
+	bc.recordContextReset(ctx, chatID, sessionID, cause, always)
 	return nil
 }
 
@@ -1460,16 +1464,21 @@ func (l *lostSessions) returnable(chatID marotte.ChatID, prior []string) []strin
 }
 
 // recordContextReset appends one context_reset with cause between turns when the chat still shows turns sessionID
-// was sent: the agent holds nothing above it. A chat holding none of them lost nothing it shows.
-func (bc *bridgeCoordinator) recordContextReset(ctx context.Context, chatID marotte.ChatID, sessionID string, cause marotte.ContextResetCause) {
+// was sent, or when always is set: the agent holds nothing above it. A chat holding none of them lost nothing it
+// shows, unless always says something it cannot show was cut off.
+func (bc *bridgeCoordinator) recordContextReset(
+	ctx context.Context, chatID marotte.ChatID, sessionID string, cause marotte.ContextResetCause, always bool,
+) {
 	ctx = durable.Context(ctx)
-	entries, err := bc.chatStore.All(ctx, chatID)
-	if err != nil {
-		slog.Error("context reset: read the chat's log", "chat_id", chatID, "error", err)
-		return
-	}
-	if !holdsTurnsOf(entries, sessionID) {
-		return
+	if !always {
+		entries, err := bc.chatStore.All(ctx, chatID)
+		if err != nil {
+			slog.Error("context reset: read the chat's log", "chat_id", chatID, "error", err)
+			return
+		}
+		if !holdsTurnsOf(entries, sessionID) {
+			return
+		}
 	}
 	if err := translate.AppendBetweenTurns(ctx, broadcastFunc(bc.broadcast), bc.chatStore, chatID,
 		marotte.EntryKindContextReset, "", marotte.EntryContextReset{Cause: cause}); err != nil {
@@ -1820,7 +1829,7 @@ func (bc *bridgeCoordinator) detachRetried(ctx context.Context, chatID marotte.C
 		return true
 	})
 	if err == nil && retired && ctx.Err() == nil {
-		bc.recordContextReset(ctx, chatID, sessionID, marotte.ContextResetEmptyRetry)
+		bc.recordContextReset(ctx, chatID, sessionID, marotte.ContextResetEmptyRetry, false)
 	}
 	return err
 }

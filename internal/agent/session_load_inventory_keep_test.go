@@ -102,3 +102,24 @@ func TestResume_AKASRefusalOfALeaselessRunsChatSessionKeepsItAndSaysWhy(t *testi
 		t.Errorf("context resets = %v, want none", got)
 	}
 }
+
+// A lost record proves kiro-cli cannot load the session, so the chat leaves it; a live run launched from it is cut
+// off, so the chat is told even when it shows no turn of the session, as for a run launched before the first prompt.
+func TestSessionLoad_ALostRecordOfALiveRunsSessionIsAlwaysShown(t *testing.T) {
+	t.Parallel()
+	h, cs, fakes := lostRecordHub(t, func(b *fakeBridge) { b.loadErr = strictRefusal(lostSession) })
+	const chatID marotte.ChatID = "c1"
+	onSession(t, cs, chatID, lostSession)
+	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: string(chatID), ParentSessionID: lostSession})
+
+	if _, err := h.coord.openReleased(t.Context(), chatID, ""); err != nil {
+		t.Fatalf("openBridge: %v", err)
+	}
+
+	if _, loads := fakes.doors(); len(loads) != 1 || loads[0] {
+		t.Errorf("completed doors (load?) = %v, want the one session/new after the refusal", loads)
+	}
+	if got := contextResets(t, cs, chatID); len(got) != 1 || got[0] != marotte.ContextResetSessionMissing {
+		t.Errorf("context resets = %v, want exactly one session_missing", got)
+	}
+}
