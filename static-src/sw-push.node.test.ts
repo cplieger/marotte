@@ -2,7 +2,8 @@
 // window for the rest of its batch. A batch with no late push pops each under its subject's tag, or
 // goes to the focused window alone; a batch holding a late push (sent over two minutes ago, by its
 // pushed_at, as a closed browser drains the pushes its push service stored) folds whole into one
-// silent summary. Every push shows a notification, the userVisibleOnly contract.
+// silent summary, and so does the drain's next page, which opens just after. Every push shows a
+// notification, the userVisibleOnly contract.
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 
@@ -91,6 +92,8 @@ const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
 /** sw.ts `SETTLE_MS`. */
 const SETTLE_MS = 2_000;
+/** sw.ts `NEXT_PAGE_MS`. */
+const NEXT_PAGE_MS = 2_000;
 
 beforeEach(() => {
   tray.clear();
@@ -102,6 +105,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Ends a drain a test left open, which would otherwise make the next test's batches late.
+  vi.runAllTimers();
   vi.useRealTimers();
 });
 
@@ -412,6 +417,36 @@ describe("a batch of pushes landing together", () => {
       { reason: "arrived", id: "n-fresh", late: true },
     ]);
     expect([...tray.keys()]).toEqual([]);
+  });
+
+  /** One autopush page: its pushes land together and it settles once each push's waitUntil has,
+   *  which is when Firefox acks them and autopush sends the next page. */
+  async function page(...pushes: Record<string, unknown>[]): Promise<void> {
+    const done = arrive(...pushes);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    await done;
+  }
+
+  it("folds every later page of a late drain, a lone fresh push included", async () => {
+    await page(late);
+    await page(fresh);
+    await page(notice({ id: "n-3", chat_id: "c3", title: "Tag release" }));
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+    expect(tray.get("marotte:away")?.body).toBe("3 updates while you were away · Tag release");
+  });
+
+  it("judges a batch on its own once a late drain's next page is overdue", async () => {
+    await page(late);
+    await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
+    await page(fresh);
+    expect([...tray.keys()].sort()).toEqual(["marotte:away", "marotte:run:wf_1"]);
+    expect(tray.get("marotte:away")?.body).toBe("1 update while you were away · Fix login");
+  });
+
+  it("opens no drain after a batch with no late push", async () => {
+    await page(notice({ chat_id: "c1" }));
+    await page(fresh);
+    expect([...tray.keys()].sort()).toEqual(["marotte:c1", "marotte:run:wf_1"]);
   });
 });
 

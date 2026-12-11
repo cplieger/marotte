@@ -153,7 +153,7 @@ interface PushData {
 }
 
 /** A push the server sent longer ago than this reached a browser that was closed or asleep: the
- *  push service stores every push until its TTL and hands over the whole queue at the next start. */
+ *  push service stores every push until its TTL and drains the queue at the next start. */
 const LATE_AFTER_MS = 2 * 60_000;
 
 /** The one tray slot every late push folds into. */
@@ -167,30 +167,60 @@ function isLate(pushedAt: number): boolean {
   return Date.now() - pushedAt > LATE_AFTER_MS;
 }
 
-/** How long a batch stays open after its first push. A returning browser's stored pushes land
- *  together: Firefox's push service sends them in chunks of 10, each once the browser acks the last
- *  (autopush-rs `check_storage_advance`,
- *  https://github.com/mozilla-services/autopush-rs/blob/531c91bf2/autoconnect/autoconnect-ws/autoconnect-ws-sm/src/identified/on_server_notif.rs),
- *  a round trip of milliseconds; a lone fresh push waits this long before it shows. */
+/** How long a batch stays open after its first push. A returning browser's stored pushes land a
+ *  page at a time, one page within milliseconds: autopush sends at most 11 together
+ *  (https://github.com/mozilla-services/autopush-rs/blob/531c91bf2/autoconnect/autoconnect-ws/autoconnect-ws-sm/src/identified/on_server_notif.rs#L272).
+ *  A lone fresh push waits this long before it shows. */
 const SETTLE_MS = 2_000;
+
+/** How soon after a late batch closes the next batch still belongs to its drain. Autopush sends the
+ *  next page once every push of this one is acked
+ *  (https://github.com/mozilla-services/autopush-rs/blob/531c91bf2/autoconnect/autoconnect-ws/autoconnect-ws-sm/src/identified/on_client_msg.rs#L273),
+ *  and Firefox acks a push only once its waitUntil settles
+ *  (https://github.com/mozilla-firefox/firefox/blob/c2d0c09e1578/dom/push/PushServiceWebSocket.sys.mjs#L765),
+ *  so that page lands one ack, one storage read and one send after this window closes. */
+const NEXT_PAGE_MS = 2_000;
 
 /** The kind of a push that waits on an answer: a permission request or a question. */
 const ASK_KIND = "permission";
 
-let batch: { late: boolean; readonly closed: Promise<void> } | null = null;
+interface Batch {
+  late: boolean;
+  readonly closed: Promise<void>;
+}
 
-/** Join the open batch, or open one, and resolve once it closes to whether any push in it was
- *  late. A worker holds every push's waitUntil through the window, so no restart splits a batch. */
-async function settle(late: boolean): Promise<boolean> {
-  batch ??= {
-    late: false,
+let batch: Batch | null = null;
+
+/** Set while a new batch continues a late drain. The worker outlives the gap: Firefox stops an idle
+ *  worker after 30 s (`dom.serviceWorkers.idle_timeout`), and a stopped one just judges afresh. */
+let drainEnd: ReturnType<typeof setTimeout> | null = null;
+
+function openBatch(): Batch {
+  const opened: Batch = {
+    late: drainEnd !== null,
     closed: new Promise<void>((resolve) => {
       setTimeout(() => {
         batch = null;
+        if (opened.late) {
+          if (drainEnd !== null) {
+            clearTimeout(drainEnd);
+          }
+          drainEnd = setTimeout(() => {
+            drainEnd = null;
+          }, NEXT_PAGE_MS);
+        }
         resolve();
       }, SETTLE_MS);
     }),
   };
+  return opened;
+}
+
+/** Join the open batch, or open one, and resolve once it closes to whether it is late: any push in
+ *  it was, or it opened as the next page of a late batch. A worker holds every push's waitUntil
+ *  through the window, so no restart splits a batch. */
+async function settle(late: boolean): Promise<boolean> {
+  batch ??= openBatch();
   const mine = batch;
   mine.late ||= late;
   await mine.closed;
