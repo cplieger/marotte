@@ -459,8 +459,7 @@ func TestLocalChild_RecordNeverAdoptsAStepOrSubagentRow(t *testing.T) {
 	}
 }
 
-// A completion that arrives after the record path adopted the child resolves to that same chat through the
-// adoption's one OpID, so no second chat claims the session.
+// A completion that arrives after the record path adopted the child finds the session claimed and makes no second chat.
 func TestLocalChild_LateCompletionResolvesToTheRecordChat(t *testing.T) {
 	t.Parallel()
 	h, cs, br, _ := localChildHub(t)

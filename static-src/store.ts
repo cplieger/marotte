@@ -266,11 +266,17 @@ export function get(id: string): Session | undefined {
   return sessions.get(id);
 }
 
-/** The chat the store holds on ACP session `acpSessionID`, undefined when it holds none. */
+/** The chat the store holds on ACP session `acpSessionID`, current or prior, undefined when it holds none. */
 export function chatOnSession(acpSessionID: string): Session | undefined {
   return acpSessionID === ""
     ? undefined
-    : sessions.items().find((s) => s.acp_session_id === acpSessionID);
+    : sessions
+        .items()
+        .find(
+          (s) =>
+            s.acp_session_id === acpSessionID ||
+            s.prior_acp_session_ids?.includes(acpSessionID) === true,
+        );
 }
 
 /** One chat's session as a TRACKED read: re-runs on THIS session's field changes and on the
@@ -960,6 +966,7 @@ export function upsertHeader(h: ChatHeader): void {
         // record genuinely has no model.
         model: h.model !== undefined && h.model !== "" ? h.model : s.model,
         acp_session_id: h.acp_session_id ?? "",
+        prior_acp_session_ids: h.prior_acp_session_ids ?? [],
         current_mode_id: h.current_mode_id ?? "",
         supervised_mode: h.supervised_mode ?? false,
         messaging_off: h.messaging_off ?? false,
@@ -1018,6 +1025,7 @@ export function upsertHeader(h: ChatHeader): void {
     name: h.name,
     model: h.model ?? "",
     acp_session_id: h.acp_session_id ?? "",
+    prior_acp_session_ids: h.prior_acp_session_ids ?? [],
     current_mode_id: h.current_mode_id ?? "",
     supervised_mode: h.supervised_mode ?? false,
     messaging_off: h.messaging_off ?? false,

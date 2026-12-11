@@ -2664,6 +2664,20 @@ describe("a create_session card", () => {
     });
   });
 
+  it("opens the started chat after it moved onto a new session", async () => {
+    setSessions([
+      makeSession({
+        id: "c-child",
+        acp_session_id: "sess_new",
+        prior_acp_session_ids: ["sess_child"],
+      }),
+    ]);
+    created().querySelector<HTMLButtonElement>(".tool-created-chat")?.click();
+    await vi.waitFor(() => {
+      expect(openedChats).toEqual(["c-child"]);
+    });
+  });
+
   it("disables the link when the store holds no chat on that session", () => {
     setSessions([makeSession({ id: "c-other", acp_session_id: "sess_other" })]);
     const link = created().querySelector<HTMLButtonElement>(".tool-created-chat");

@@ -341,6 +341,8 @@ export interface Session {
   name: string;
   model: string;
   acp_session_id: string;
+  /** `ChatHeader.prior_acp_session_ids`: the sessions this chat ran before `acp_session_id`. */
+  prior_acp_session_ids?: readonly string[];
   current_mode_id: string;
   // No available_modes / available_models: they are a WORKSPACE vocabulary (one copy in roles.ts,
   // from /api/config-template). `current_mode_id` is this chat's CHOICE from it.

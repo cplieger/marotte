@@ -93,8 +93,11 @@ func (a localChildAdopter) LocalSessionCreated(_ context.Context, creator marott
 // posture as KAS's child inherits its approvals and policy. With every tab slot taken it keeps no tab and the creator
 // is told. A session some chat already claims, or one the same adoption already wrote (OpID), is left as it is.
 func (rt *Runtime) adoptLocalChild(ctx context.Context, creator marotte.ChatID, session marotte.SessionID, name string) {
-	defer rt.localChildren.landed(session)
-	if owner, _ := rt.runs.chatForSession(ctx, string(session)); owner != "" || rt.membership == nil {
+	if owner, _ := rt.runs.chatForSession(ctx, string(session)); owner != "" {
+		rt.localChildren.landed(session)
+		return
+	}
+	if rt.membership == nil {
 		return
 	}
 	parent, found, err := rt.chatStore.Lookup(ctx, creator)
@@ -130,6 +133,7 @@ func (rt *Runtime) adoptLocalChild(ctx context.Context, creator marotte.ChatID, 
 			"chat_id", creator, "session_id", logsafe.Field(string(session)), "error", err)
 		return
 	}
+	rt.localChildren.landed(session)
 	slog.Info("a session a chat's agent started opened as a chat",
 		"chat_id", opened.Chat.ID, "creator_chat_id", creator, "session_id", logsafe.Field(string(session)))
 }
@@ -174,6 +178,9 @@ func (rt *Runtime) awaitLocalChild(
 	case <-landed:
 	case <-timer.C:
 	case <-ctx.Done():
+	}
+	if ctx.Err() != nil {
+		return "", nil, func() {}, ctx.Err()
 	}
 	chatID, sb, release, err = rt.peerTargetChat(ctx, session)
 	if !errors.Is(err, errPeerTargetUnknown) || !rt.adoptFromRecord(ctx, session) {
