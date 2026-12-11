@@ -1,4 +1,4 @@
-import type { ActionErrorLike } from "@cplieger/reactive/actions";
+import type { ActionErrorLike, ActionOutcome } from "@cplieger/reactive/actions";
 
 /** marotte's words for a write whose effect is unknown, chosen from the failure's `mayHaveRun` flag. */
 const IN_DOUBT = "it may have gone through, so check before you try again";
@@ -14,6 +14,15 @@ export function inDoubt(err: Pick<ActionErrorLike, "mayHaveRun">, text: string):
     return text;
   }
   return text.endsWith(".") ? `${text} ${IN_DOUBT_SENTENCE}` : `${text}: ${IN_DOUBT}`;
+}
+
+/** `text` for a dispatch that settled with no answer, ending in marotte's in-doubt words when it was cancelled after
+ *  it may have run. */
+export function unanswered(
+  o: Exclude<ActionOutcome<unknown>, { status: "success" } | { status: "error" }>,
+  text: string,
+): string {
+  return o.status === "cancelled" ? inDoubt(o, text) : text;
 }
 
 /** `prefix: ` and the failure's own sentence, or marotte's in-doubt words when the write may have run: reactive's

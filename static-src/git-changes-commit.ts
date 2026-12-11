@@ -1,5 +1,5 @@
 import { apiGet } from "./api-client.js";
-import { inDoubt, ownSentence } from "./actions/server-sentence.js";
+import { inDoubt, ownSentence, unanswered } from "./actions/server-sentence.js";
 import { commit as commitAction, gitSaid } from "./actions/git-changes.js";
 import type { ActionErrorLike, ActionOutcome } from "./actions/index.js";
 import { el } from "@cplieger/reactive";
@@ -87,7 +87,7 @@ export function refusalOf(o: ActionOutcome<unknown>, could: string): Refusal | n
   }
   return {
     lead: `Could not ${could}.`,
-    detail: o.status === "error" ? detailOf(o.error) : "It was cancelled.",
+    detail: o.status === "error" ? detailOf(o.error) : unanswered(o, "It was cancelled."),
   };
 }
 

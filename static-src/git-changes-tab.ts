@@ -2,7 +2,7 @@
 // filter input, after every press, and on tab activate.
 
 import { apiGet } from "./api-client.js";
-import { ownSentence } from "./actions/server-sentence.js";
+import { ownSentence, unanswered } from "./actions/server-sentence.js";
 import * as toast from "./toast.js";
 import { onSSE } from "./bus.js";
 import { usablePairs } from "./forge-store.js";
@@ -289,7 +289,7 @@ async function runPullAll(status: HTMLElement): Promise<string[]> {
   );
   const o = await pullAll.dispatch({ snapshots }).outcome;
   if (o.status !== "success") {
-    const why = o.status === "error" ? ownSentence(o.error) : "it was cancelled";
+    const why = o.status === "error" ? ownSentence(o.error) : unanswered(o, "It was cancelled.");
     status.textContent = `Could not pull every repository. ${why}`;
     throw new Error(why);
   }

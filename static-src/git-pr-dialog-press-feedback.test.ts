@@ -59,6 +59,7 @@ vi.mock("./legacy-ui/dialog.js", async (importOriginal) => ({
 
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
 import { openNewPRForRepo } from "./git-prs-tab.js";
+import { createPR } from "./actions/git-prs.js";
 import { _resetForTest, applyInventoryList } from "./git-prs-state.js";
 import { forgeRow } from "./__test-helpers__/forge-rows.js";
 import { decodeInventoryList } from "./wire/decoders.gen.js";
@@ -195,6 +196,19 @@ describe("the New PR dialog", () => {
     expect(H.dialogClose).not.toHaveBeenCalled();
   });
 
+  it("Open pull request says a press cancelled after it was sent may have gone through", async () => {
+    await open();
+    const sent = abortableFetch();
+    submit().click();
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    createPR.cancel();
+    await vi.waitFor(() =>
+      expect(status().textContent).toBe(
+        "Could not open the pull request. It was cancelled. It may have gone through, so check before you try again.",
+      ),
+    );
+  });
+
   it("Open pull request names the permission a scope refusal says the token lacks", async () => {
     await open();
     const calls = heldFetch();
@@ -268,3 +282,17 @@ describe("the New PR dialog", () => {
     expect(host.querySelector(".pr-dialog-footer [data-pr-close]")?.textContent).toBe("Cancel");
   });
 });
+
+/** A fetch that answers only an abort, rejecting as the browser's does. */
+function abortableFetch(): ReturnType<typeof vi.fn> {
+  const sent = vi.fn(
+    (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      }),
+  );
+  vi.stubGlobal("fetch", sent);
+  return sent;
+}

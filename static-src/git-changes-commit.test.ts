@@ -9,7 +9,7 @@ vi.mock("./api-client.js", () => ({
   apiGetTyped: vi.fn(),
 }));
 
-const { renderRecentCommits } = await import("./git-changes-commit.js");
+const { refusalOf, renderRecentCommits } = await import("./git-changes-commit.js");
 
 function repoStatus(): GitRepoStatus {
   return {
@@ -139,5 +139,21 @@ describe("renderRecentCommits commit hash", () => {
       "https://gitlab.example.com/grp/sub/bar/-/commit/a1b2c3d",
     );
     expect(link?.getAttribute("aria-label")).toBe("Open commit a1b2c3d on gitlab.example.com");
+  });
+});
+
+describe("refusalOf", () => {
+  it("says a press cancelled after it was sent may have gone through", () => {
+    expect(refusalOf({ status: "cancelled", mayHaveRun: true }, "push")).toStrictEqual({
+      lead: "Could not push.",
+      detail: "It was cancelled. It may have gone through, so check before you try again.",
+    });
+  });
+
+  it("says a press cancelled before it was sent was cancelled", () => {
+    expect(refusalOf({ status: "cancelled" }, "push")).toStrictEqual({
+      lead: "Could not push.",
+      detail: "It was cancelled.",
+    });
   });
 });

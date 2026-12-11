@@ -1,7 +1,7 @@
 // Add/edit modal forms (registry search, npm, remote, raw JSON, registry overrides), submit helpers and pair editors.
 
 import { $, byId, maybeEl, queryAll, queryEl } from "./dom.js";
-import { inDoubt, saidOr } from "./actions/server-sentence.js";
+import { inDoubt, saidOr, unanswered } from "./actions/server-sentence.js";
 import { el } from "@cplieger/reactive";
 import { closeModal, RollingOutput } from "./modals.js";
 import {
@@ -36,6 +36,7 @@ import {
 import { getToolsStatus } from "./actions/tools.js";
 import { installToolAndWait } from "./tools.js";
 import { bindLoadingState } from "./actions/index.js";
+import type { ActionOutcome } from "./actions/index.js";
 import { initSegmentedBar } from "./segmented-bar.js";
 import {
   type InstallField,
@@ -277,10 +278,10 @@ function markInvalidFields(fields: readonly ValidationField[]): string[] {
 /** A validation failure lists every named field; any other failure keeps one message, so the list is absent there. */
 export function showSubmitError(
   errEl: HTMLElement,
-  err: { message: string; cause?: unknown; mayHaveRun?: boolean } | undefined,
+  o: Exclude<ActionOutcome<unknown>, { status: "success" }>,
   fallback: string,
 ): void {
-  const fields = validationFieldsOf(err);
+  const fields = validationFieldsOf(o.status === "error" ? o.error : undefined);
   errEl.replaceChildren();
   if (fields.length > 1) {
     const lines = markInvalidFields(fields);
@@ -294,7 +295,7 @@ export function showSubmitError(
     if (fields.length === 1) {
       markInvalidFields(fields);
     }
-    errEl.textContent = err !== undefined ? saidOr(err, fallback) : fallback;
+    errEl.textContent = o.status === "error" ? saidOr(o.error, fallback) : unanswered(o, fallback);
   }
   errEl.classList.remove("hidden");
 }
@@ -359,7 +360,7 @@ async function submitServer(
   ).outcome;
 
   if (o.status !== "success") {
-    showSubmitError(errEl, o.status === "error" ? o.error : undefined, "Save failed.");
+    showSubmitError(errEl, o, "Save failed.");
     return;
   }
   if (afterSave === undefined || (await afterSave(o.value))) {
@@ -1099,7 +1100,7 @@ async function submitPaste(
   }).outcome;
   if (o.status !== "success") {
     // A pasted block can be wrong in several fields with no input to mark, so the list under the box is the answer.
-    showSubmitError(err, o.status === "error" ? o.error : undefined, "Connect failed.");
+    showSubmitError(err, o, "Connect failed.");
     return;
   }
   mcpState.refetchServers();

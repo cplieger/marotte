@@ -111,7 +111,7 @@ vi.mock(import("./icons.js"), async (importOriginal) => {
 vi.mock("./actions/mcp.js", () => ({
   // Present-but-undefined for real-ESM linking.
   MCP_API: undefined,
-  validationFieldsOf: undefined,
+  validationFieldsOf: () => [],
   registryFailureOf: undefined,
   saveServer: { dispatch: saveDispatch },
   setClientSecret: { dispatch: setSecretDispatch },
@@ -498,6 +498,21 @@ describe("the remote form's client secret", () => {
       expect(field().value).toBe("csecret-1");
     },
   );
+
+  it("says a save cancelled after it may have run may have gone through", async () => {
+    saveDispatch.mockImplementationOnce(() => ({
+      outcome: Promise.resolve({ status: "cancelled", mayHaveRun: true }) as never,
+    }));
+    open(null);
+    byInput("mcp-remote-name").value = "slack";
+    byInput("mcp-remote-url").value = "https://mcp.slack.com/mcp";
+    submit();
+    await vi.waitFor(() => {
+      expect(document.getElementById("mcp-remote-error")?.textContent).toBe(
+        "Save failed. It may have gone through, so check before you try again.",
+      );
+    });
+  });
 
   it("says a cancelled secret that never ran is not stored", async () => {
     setSecretOutcome.value = { status: "cancelled" };

@@ -2,7 +2,7 @@
 // inventory (git-prs-state.ts): one GET, then one forge_inventory frame per connection per cycle.
 
 import { join, split } from "@cplieger/keyenc";
-import { ownSentence } from "./actions/server-sentence.js";
+import { ownSentence, unanswered } from "./actions/server-sentence.js";
 
 import { apiGet, apiGetTyped } from "./api-client.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
@@ -2205,7 +2205,8 @@ function openNewPRDialog(g: RepoGroup, sourceBranch = ""): void {
           draft: draftInput.checked,
         }).outcome;
         if (o.status !== "success") {
-          const why = o.status === "error" ? refusalSentence(o.error) : "it was cancelled";
+          const why =
+            o.status === "error" ? refusalSentence(o.error) : unanswered(o, "It was cancelled.");
           setStatus(`Could not open the pull request. ${why}`, "err");
           throw new Error(why);
         }
