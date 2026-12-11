@@ -115,7 +115,13 @@ func TestModelDefaultsEffort(t *testing.T) {
 		all               map[string]string
 		workspace, global string
 		model, want       string
+		untrusted         bool
 	}{
+		"an untrusted engine reads the global map alone": {
+			workspace: `{"chat.modelDefaults":{"m1":{"output_config":{"effort":"low"}}}}`,
+			global:    `{"chat.modelDefaults":{"m1":{"output_config":{"effort":"high"}}}}`, model: "m1", want: "high",
+			untrusted: true,
+		},
 		"the global file answers": {
 			global: `{"chat.modelDefaults":{"m1":{"output_config":{"effort":"high"}}}}`, model: "m1", want: "high",
 		},
@@ -166,6 +172,7 @@ func TestModelDefaultsEffort(t *testing.T) {
 			}
 			f := newModelDefaultsFields(work)
 			f.global = newCachedField[json.RawMessage](global, kiroModelDefaultsKey, nil)
+			f.untrusted = func() bool { return tc.untrusted }
 
 			if got := f.effortFor(tc.model); got != tc.want {
 				t.Errorf("effortFor(%q) = %q, want %q", tc.model, got, tc.want)

@@ -34,6 +34,7 @@ const (
 	reasonHeap              = marotte.EngineReason(settings.KeyEngineHeapMiB)
 	reasonDebugLogs         = marotte.EngineReason(settings.KeyDebugLogs)
 	reasonHighThroughput    = marotte.EngineReason(settings.KeyHighThroughput)
+	reasonWorkspaceTrust    = marotte.EngineReason(settings.KeyWorkspaceTrust)
 	reasonTelemetry         = marotte.EngineReason(kiroTelemetryKey)
 )
 
@@ -56,6 +57,7 @@ var engineReasonLabels = map[marotte.EngineReason]string{
 	reasonHeap:                           "Agent engine memory limit",
 	reasonDebugLogs:                      "Debug logs",
 	reasonHighThroughput:                 "High throughput optimizations",
+	reasonWorkspaceTrust:                 "Workspace trust",
 	reasonTelemetry:                      "Usage telemetry",
 	marotte.EngineReasonKiroCLIVersion:   "the new kiro-cli version",
 	marotte.EngineReasonAccountSwitch:    "the new Kiro account",
@@ -80,6 +82,8 @@ type engineDocument struct {
 	knowledge         bool
 	debugLogs         bool
 	throughput        bool
+	untrusted         bool // workspace_trust is untrusted
+	trustInvalid      bool // workspace_trust is present and neither value, so untrusted means nothing
 	ignoreInvalid     bool
 	contentCollection bool // the stored switch, before the organization lock
 }
@@ -129,6 +133,7 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		DisableTelemetry:  telemetryOff,
 		DebugLogs:         e.debugLogs,
 		HighThroughput:    e.throughput,
+		Untrusted:         e.untrusted,
 		StateDir:          rt.lifecycle.configDir,
 	}
 	fp := map[marotte.EngineReason]string{
@@ -149,13 +154,14 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		reasonHeap:                           strconv.Itoa(e.heapMiB),
 		reasonDebugLogs:                      strconv.FormatBool(e.debugLogs),
 		reasonHighThroughput:                 strconv.FormatBool(e.throughput),
+		reasonWorkspaceTrust:                 strconv.FormatBool(e.untrusted),
 		reasonTelemetry:                      strconv.FormatBool(telemetryOff),
 		marotte.EngineReasonKiroCLIVersion:   path,
 		marotte.EngineReasonAccountSwitch:    strconv.FormatBool(rt.signin.accountPending()),
 		marotte.EngineReasonSignOut:          strconv.FormatBool(rt.signin.signOutPending()),
 		marotte.EngineReasonIdentityProvider: strconv.FormatBool(rt.identityProviderFenced()),
 	}
-	return engineSpec{opts: opts, fingerprint: fp, source: src}
+	return engineSpec{opts: opts, fingerprint: fp, source: src, trustUnknown: src == fromDefaults || e.trustInvalid}
 }
 
 // terminalTimeout is EngineOpts.TerminalTimeout: the configDoc owner's shell timeout.

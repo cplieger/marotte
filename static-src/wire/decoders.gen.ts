@@ -1207,6 +1207,7 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     workflow_creator_effort: reqStr(o, "workflow_creator_effort", "$.effective_settings"),
     code_review_launch: reqStr(o, "code_review_launch", "$.effective_settings"),
     knowledge_index_type: reqStr(o, "knowledge_index_type", "$.effective_settings"),
+    workspace_trust: reqStr(o, "workspace_trust", "$.effective_settings"),
     knowledge_include_patterns: own(o, "knowledge_include_patterns") === null ? [] : decodeArray(own(o, "knowledge_include_patterns"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.knowledge_include_patterns"),
     knowledge_exclude_patterns: own(o, "knowledge_exclude_patterns") === null ? [] : decodeArray(own(o, "knowledge_exclude_patterns"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.knowledge_exclude_patterns"),
     agent_ignore_files: own(o, "agent_ignore_files") === null ? [] : decodeArray(own(o, "agent_ignore_files"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.agent_ignore_files"),
@@ -1493,6 +1494,7 @@ export const decodeEngineStatus: Decoder<EngineStatus> = (v) => {
     restart: decodeEngineRestart(reqRaw(o, "restart", "$.engine_status")),
     version: decodeEngineStatusVersion(reqRaw(o, "version", "$.engine_status")),
     unavailable: reqBool(o, "unavailable", "$.engine_status"),
+    untrusted: reqBool(o, "untrusted", "$.engine_status"),
   };
   {
     const $v = own(o, "last_exit");

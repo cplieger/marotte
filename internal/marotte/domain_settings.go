@@ -135,6 +135,9 @@ type EffectiveSettings struct {
 	// KnowledgeIndexType is "" (kiro-cli's own, semantic unless its legacy knowledge.json says fast), "fast" or
 	// "best": the index a knowledge base added from now on is built as.
 	KnowledgeIndexType string `json:"knowledge_index_type"`
+	// WorkspaceTrust is the stored engine trust, "trusted" (kiro-cli's default) or "untrusted"; the running engine's
+	// own is EngineStatus.Untrusted.
+	WorkspaceTrust string `json:"workspace_trust"`
 	// KnowledgeIncludePatterns and KnowledgeExcludePatterns are glob lists matched against a file's path inside the
 	// indexed folder; empty is kiro-cli's own (every file of a type it indexes, and no exclusion).
 	KnowledgeIncludePatterns []string `json:"knowledge_include_patterns"`

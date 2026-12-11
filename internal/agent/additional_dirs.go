@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
+	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -19,6 +20,17 @@ func (lt *lifetime) agentDirs() settings.AgentDirs {
 func (lt *lifetime) grantedDirs(ctx context.Context) []string {
 	granted, _, _ := lt.agentDirs().Granted(ctx)
 	return granted
+}
+
+// inWorkspaceRoot reports whether the absolute path p sits under workDir or a granted directory, the roots a session
+// sends KAS as its workspace.
+func (lt *lifetime) inWorkspaceRoot(ctx context.Context, p string) bool {
+	for _, root := range append([]string{lt.workDir}, lt.grantedDirs(ctx)...) {
+		if pathinside.Root(root).Contains(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // sessionDirs is the directories a session door grants from entries, the stored list, logging each it does not grant.

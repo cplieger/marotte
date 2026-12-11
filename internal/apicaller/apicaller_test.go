@@ -1,6 +1,7 @@
 package apicaller
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,6 +29,26 @@ func TestIs(t *testing.T) {
 			}
 			if got := Is(r); got != tc.want {
 				t.Errorf("Is() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProgramIn(t *testing.T) {
+	page := httptest.NewRequest(http.MethodPut, "/api/file", nil)
+	page.Header.Set("Origin", "http://nas.lan:9847")
+	for _, tc := range []struct {
+		ctx  context.Context
+		name string
+		want bool
+	}{
+		{name: "a program's request", ctx: Context(httptest.NewRequest(http.MethodPut, "/api/file", nil)), want: true},
+		{name: "the page's request", ctx: Context(page)},
+		{name: "an unmarked context", ctx: t.Context()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ProgramIn(tc.ctx); got != tc.want {
+				t.Errorf("ProgramIn() = %v, want %v", got, tc.want)
 			}
 		})
 	}

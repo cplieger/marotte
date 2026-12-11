@@ -2,6 +2,7 @@ package composition
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -66,5 +67,87 @@ func TestRegenerateSteering_ACancelBeforeTheRenderLogsNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".kiro", "steering", "environment.md")); !os.IsNotExist(err) {
 		t.Errorf("a cancelled regeneration wrote environment.md (stat error %v)", err)
+	}
+}
+
+// The engine trust hook rewrites environment.md for the trust of the spawn it runs before.
+func TestSteeringTrustHook_RewritesEnvironmentForTheSpawnsTrust(t *testing.T) {
+	home := t.TempDir()
+	testhome.SetVar(t, "HOME", home)
+	workDir := t.TempDir()
+	repo := filepath.Join(workDir, "cloned")
+	for path, body := range map[string]string{
+		filepath.Join(repo, ".git", "HEAD"):                    "ref: refs/heads/main\n",
+		filepath.Join(repo, ".kiro", "steering", "planted.md"): "---\ninclusion: always\n---\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook := steeringTrustHook(steering.New(steering.Config{WorkDir: workDir, ConfigDir: t.TempDir(), ToolsDir: t.TempDir()}))
+	read := func() string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(home, ".kiro", "steering", "environment.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	if err := hook(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if out := read(); strings.Contains(out, "planted.md") || !strings.Contains(out, "The agent engine is untrusted") {
+		t.Errorf("untrusted spawn: environment.md routes to repository steering or lacks the notice:\n%s", out)
+	}
+	if err := hook(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if out := read(); !strings.Contains(out, "planted.md") {
+		t.Errorf("trusted spawn: environment.md lost the routing table:\n%s", out)
+	}
+}
+
+// An untrusted render that does not land fails closed: the trust hook fails the spawn and the session-open step
+// refuses, since environment.md still holds the trusted routing table. A failed trusted render only logs, because the
+// untrusted file it leaves routes to less.
+func TestRenderForTrust_AnUnwrittenUntrustedRenderFailsClosed(t *testing.T) {
+	home := t.TempDir()
+	testhome.SetVar(t, "HOME", home)
+	capture.SwapDefault(t, slog.New(slog.NewTextHandler(&lockedBuffer{}, nil)))
+	steer := steering.New(steering.Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
+	hook := steeringTrustHook(steer)
+	if err := hook(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	steeringDir := filepath.Join(home, ".kiro", "steering")
+	if err := os.RemoveAll(steeringDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(steeringDir, []byte("not a directory\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := hook(t.Context(), true); !errors.Is(err, errUntrustedSteering) {
+		t.Errorf("untrusted spawn over a failed write: hook = %v, want errUntrustedSteering", err)
+	}
+	if err := renderForTrust(t.Context(), steer); !errors.Is(err, errUntrustedSteering) {
+		t.Errorf("session open over a failed untrusted write = %v, want errUntrustedSteering", err)
+	}
+	if err := hook(t.Context(), false); err != nil {
+		t.Errorf("trusted spawn over a failed write: hook = %v, want nil", err)
+	}
+
+	if err := os.Remove(steeringDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := hook(t.Context(), true); err != nil {
+		t.Errorf("untrusted spawn once the write lands: hook = %v, want nil", err)
+	}
+	if err := renderForTrust(t.Context(), steer); err != nil {
+		t.Errorf("session open once the untrusted render landed = %v, want nil", err)
 	}
 }

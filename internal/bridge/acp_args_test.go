@@ -80,6 +80,17 @@ func TestFilterACPArgs(t *testing.T) {
 			want: []string{"-v"},
 		},
 		{
+			// marotte sends the trust flag from Settings; a second spelling makes kiro-cli exit.
+			name: "refuses workspace-trust and its value",
+			in:   []string{"--workspace-trust", "untrusted", "-v"},
+			want: []string{"-v"},
+		},
+		{
+			name: "refuses workspace-trust inline without eating the next token",
+			in:   []string{"--workspace-trust=trusted", "-v"},
+			want: []string{"-v"},
+		},
+		{
 			name: "keeps an unknown future flag — the whole point of the hatch",
 			in:   []string{"--some-flag-upstream-adds", "value"},
 			want: []string{"--some-flag-upstream-adds", "value"},
@@ -162,6 +173,7 @@ func TestRefuseReasonNamesTheRealSurface(t *testing.T) {
 		// The fatal pair must say why and where the real control lives.
 		{flagModel, []string{"exits before initialize", "composer"}},
 		{flagEffort, []string{"exits before initialize", "composer"}},
+		{flagWorkspaceTrust, []string{"marotte owns workspace trust", "Settings → General → Agent engine → Workspace trust"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.flag, func(t *testing.T) {
@@ -187,7 +199,7 @@ func TestRefuseReasonNamesTheRealSurface(t *testing.T) {
 // TestBuildACPArgsPrecedesExtraArgs pins that a launch flag is an initial value, so it follows the derived args (kiro-cli
 // takes the last spelling) and switch_model / set_effort still win later.
 func TestBuildACPArgsPrecedesExtraArgs(t *testing.T) {
-	derived := buildACPArgs([]string{"--auth-method", "client"})
+	derived := buildACPArgs([]string{"--auth-method", "client"}, false)
 	extra := []string{"-v"}
 	full := append(slices.Clone(derived), extra...)
 

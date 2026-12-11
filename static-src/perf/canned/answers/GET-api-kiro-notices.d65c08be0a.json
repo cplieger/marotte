@@ -1,1 +1,1 @@
-{"route":"GET /api/kiro-notices","url":"/api/kiro-notices","decoder":"KiroNoticesPayload","body":{"notices":[],"version":{"boot_ms":1796736305156,"seq":0}}}
+{"route":"GET /api/kiro-notices","url":"/api/kiro-notices","decoder":"KiroNoticesPayload","body":{"notices":[],"version":{"boot_ms":1796999886502,"seq":0}}}

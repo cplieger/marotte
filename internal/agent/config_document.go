@@ -52,6 +52,7 @@ func readConfigDocument(d settings.Document) configDocument {
 	files, ignoreErr := readAgentIgnoreFiles(d)
 	dirs, _, dirsErr := settings.Lookup[[]string](d, settings.KeyAdditionalDirectories)
 	enabled, pct := autoCompactionPolicy(d)
+	trust, trustKnown := settings.WorkspaceTrustIn(d)
 	return configDocument{
 		engine: engineDocument{
 			features:          engineFeatures(d),
@@ -59,6 +60,8 @@ func readConfigDocument(d settings.Document) configDocument {
 			heapMiB:           engineHeapMiB(d),
 			debugLogs:         settings.DebugLogsIn(d),
 			throughput:        settings.HighThroughputIn(d),
+			untrusted:         trust == settings.WorkspaceTrustUntrusted,
+			trustInvalid:      !trustKnown,
 			ignoreFiles:       files,
 			ignoreInvalid:     ignoreErr != nil,
 			contentCollection: settings.LookupOr(d, settings.KeyContentCollectionEnabled, settings.DefaultContentCollectionEnabled),

@@ -206,27 +206,25 @@ func TestUnreadableConfig_AConfirmedRestartWithNothingQueuedStartsOnTheLastReada
 	assertStartedOnTheLastReadable(t, h, src)
 }
 
-// A boot over a file that never read starts on the defaults; a live reason raised then waits for the file too.
-func TestUnreadableConfig_ABootOverABrokenFileQueuesALiveReasonUntilConfigReads(t *testing.T) {
+// A boot over a file that never read starts no engine, since its Workspace trust is unknown (errTrustUnknown); the
+// repair starts one on the repaired values, with a live value moved meanwhile.
+func TestUnreadableConfig_ABootOverABrokenFileStartsNoEngineUntilConfigReads(t *testing.T) {
 	cliJSON := withKiroTelemetry(t, `{"telemetry.enabled":true}`)
 	dir := writeSettings(t, `{"engine_heap_mib":`)
 	h := reopenFixtureIn(t, dir, nil)
-	awaitBoot(h)
 	src := fakeSourceOf(t, h)
-	executingLease(t, h, "wf_1")
 
 	writeKiroCLISettings(t, cliJSON, `{"telemetry.enabled":false}`)
 	h.ReconcileSessionSettings(t.Context())
-	if got := h.engine.status().Restart.Reasons; !slices.Equal(got, []marotte.EngineReason{reasonTelemetry}) {
-		t.Errorf("reasons = %v, want [%s]", got, reasonTelemetry)
+	time.Sleep(quietWindow)
+	if n := src.generations(); n != 0 {
+		t.Fatalf("generations = %d over a config.json never readable since boot, want 0", n)
 	}
-	h.runs.disarmDeadline(t.Context(), "wf_1")
-	assertNoRestart(t, src, "config.json has never been readable")
 
 	rewriteConfigByHand(t, dir, `{"engine_heap_mib":1024}`)
 	h.ReconcileSessionSettings(t.Context())
-	assertOneRestart(t, h, src)
+	awaitEngine(h)
 	if opts, _ := spawnOf(src.current()); opts == nil || !opts.DisableTelemetry || opts.HeapMiB != 1024 {
-		t.Errorf("generation 2 started on %+v, want telemetry off and the repaired heap 1024", opts)
+		t.Errorf("the first engine started on %+v, want telemetry off and the repaired heap 1024", opts)
 	}
 }

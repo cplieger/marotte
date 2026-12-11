@@ -201,6 +201,10 @@ var agentPatchChecks = map[string]func(json.RawMessage) error{
 		var v string
 		return decodeChecked(&v, r, KeyOutputStyle, ValidOutputStyle)
 	},
+	KeyWorkspaceTrust: func(r json.RawMessage) error {
+		var v string
+		return decodeWorkspaceTrust(&v, r)
+	},
 	KeyWorkflowLaunch: func(r json.RawMessage) error {
 		var v string
 		return decodeChecked(&v, r, KeyWorkflowLaunch, ValidWorkflowLaunch)

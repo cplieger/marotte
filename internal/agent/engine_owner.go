@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -37,7 +38,22 @@ type engineSpec struct {
 	opts        *marotte.EngineOpts
 	fingerprint map[marotte.EngineReason]string
 	source      docSource
+	// trustUnknown says opts.Untrusted is not the owner's choice: config.json was never read since boot, or its
+	// workspace_trust holds neither value. storeResolveLocked settles it from the last known trust.
+	trustUnknown bool
 }
+
+// errTrustSuperseded is a started generation's refusal by trustTightenedLocked; the supervisor reaps it and respawns
+// at once.
+var errTrustSuperseded = errors.New("engine start superseded: workspace trust moved to untrusted during it")
+
+// errTrustUnknown fails a start whose workspace trust no read since boot settled; trusted would be a guess that loads
+// repository content the owner may have turned off.
+var errTrustUnknown = errors.New("the agent engine waits: config.json cannot be read, or its workspace_trust holds " +
+	"neither trusted nor untrusted, so marotte does not know which Workspace trust to start with")
+
+// exitCauseTrustUnknown is the EngineExit.Cause of a start errTrustUnknown failed; the down banner words its remedy.
+const exitCauseTrustUnknown = "workspace_trust_unknown"
 
 // errRestartHeld: a confirmed restart would apply queued reasons while config.json cannot be read.
 var errRestartHeld = errors.New("engine restart held: config.json cannot be read")
@@ -64,6 +80,8 @@ type engineHooks struct {
 	// in the fingerprint.
 	resolve func(ctx context.Context, path string) engineSpec
 	spawned func()
+	// trust runs after resolve with the trust the spawn applies, before the process starts; its error fails the start.
+	trust func(ctx context.Context, untrusted bool) error
 	// options are the bridge options of one generation (router, exit hook, detach handler); attach starts the
 	// engine lane's consumer before Start writes initialize.
 	options func(gen uint64) []bridge.Option
@@ -167,6 +185,12 @@ type engineOwner struct {
 	recovering bool
 	// heldPublished is the config verdict the last publish carried.
 	heldPublished bool
+	// untrusted is the workspace trust the newest generation was spawned with, set before its Start.
+	untrusted bool
+	// knownUntrusted is the newest trust a resolve read for certain, valid when trustKnown; it stands in for a
+	// resolve whose trust is unknown.
+	knownUntrusted bool
+	trustKnown     bool
 }
 
 func newEngineOwner(source EngineSource, lt *lifetime, hooks *engineHooks) *engineOwner {
@@ -246,6 +270,10 @@ func (o *engineOwner) supervising(ctx context.Context) bool {
 // (0 after a restart or a generation that stayed up respawnResetAfter) and whether its start failed.
 func (o *engineOwner) runGeneration(ctx context.Context, attempt int) (next int, failed bool) {
 	h, gen, err := o.spawn(ctx)
+	if errors.Is(err, errTrustSuperseded) {
+		o.superseded(h, gen)
+		return 0, false
+	}
 	if err != nil {
 		o.startFailed(h, gen, attempt, err)
 		return attempt, true
@@ -282,6 +310,36 @@ func (o *engineOwner) backoff(ctx context.Context, attempt int) bool {
 	return ctx.Err() == nil
 }
 
+// resolveSpawn resolves generation gen's spec and records the trust it applies; the trust hook's error fails the
+// start.
+func (o *engineOwner) resolveSpawn(ctx context.Context, path string, gen uint64) (engineSpec, error) {
+	o.resolveLock.lock(context.WithoutCancel(ctx))
+	spec := o.hooks.resolve(ctx, path)
+	o.mu.Lock()
+	o.storeResolveLocked(&spec)
+	if !spec.trustUnknown {
+		o.untrusted = spec.opts.Untrusted
+	}
+	o.mu.Unlock()
+	o.resolveLock.unlock()
+	if spec.trustUnknown {
+		return spec, errTrustUnknown
+	}
+	if o.hooks.trust != nil {
+		if err := o.hooks.trust(ctx, spec.opts.Untrusted); err != nil {
+			return spec, err
+		}
+	}
+	if spec.source != fromDocument {
+		from := "last readable"
+		if spec.source == fromDefaults {
+			from = "defaults"
+		}
+		slog.Warn("engine starting while config.json cannot be read", "generation", gen, "settings", from)
+	}
+	return spec, nil
+}
+
 // spawn starts one generation. Start's failure is returned with its handle, which the caller reaps.
 func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	path := o.source.CLIPath()
@@ -297,18 +355,9 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	if o.hooks.spawned != nil {
 		o.hooks.spawned()
 	}
-	o.resolveLock.lock(context.WithoutCancel(ctx))
-	spec := o.hooks.resolve(ctx, path)
-	o.mu.Lock()
-	o.storeResolveLocked(&spec)
-	o.mu.Unlock()
-	o.resolveLock.unlock()
-	if spec.source != fromDocument {
-		from := "last readable"
-		if spec.source == fromDefaults {
-			from = "defaults"
-		}
-		slog.Warn("engine starting while config.json cannot be read", "generation", gen, "settings", from)
+	spec, err := o.resolveSpawn(ctx, path, gen)
+	if err != nil {
+		return nil, gen, err
 	}
 	opts := o.hooks.options(gen)
 	var h engineHandle
@@ -329,6 +378,10 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	}
 	files, ms := h.StartLive()
 	o.mu.Lock()
+	if o.trustTightenedLocked(spec.fingerprint) {
+		o.mu.Unlock()
+		return h, gen, errTrustSuperseded
+	}
 	o.engine = h
 	o.retired = make(chan struct{})
 	// A resolve during Start stored after this spawn's, so its reason stays queued.
@@ -365,14 +418,46 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	return h, gen, nil
 }
 
-// storeResolveLocked records spec as the newest resolve and re-diffs the queue against it. o.mu and resolveLock must
-// be held.
+// storeResolveLocked records spec as the newest resolve and re-diffs the queue against it, first settling an unknown
+// trust from the last known one when a resolve read one. o.mu and resolveLock must be held.
 func (o *engineOwner) storeResolveLocked(spec *engineSpec) {
+	switch {
+	case !spec.trustUnknown:
+		o.knownUntrusted, o.trustKnown = spec.opts != nil && spec.opts.Untrusted, true
+	case o.trustKnown:
+		spec.opts.Untrusted, spec.trustUnknown = o.knownUntrusted, false
+		spec.fingerprint[reasonWorkspaceTrust] = strconv.FormatBool(o.knownUntrusted)
+	}
 	o.latest = spec.fingerprint
 	o.latestHeld = spec.source != fromDocument
 	if o.spawnedWith != nil {
 		o.reasons = diffReasons(o.spawnedWith, o.latest)
 	}
+}
+
+// trustTightenedLocked reports whether a resolve stored during the Start of a generation spawned on spawned moved the
+// workspace trust to untrusted. Admitting that generation would let the doors waiting at it, and the runs held for it,
+// open on the repository content the owner just turned off; a move to trusted is an ordinary queued reason. o.mu must
+// be held.
+func (o *engineOwner) trustTightenedLocked(spawned map[marotte.EngineReason]string) bool {
+	return fingerprintUntrusted(o.latest) && !fingerprintUntrusted(spawned)
+}
+
+// fingerprintUntrusted reports whether fp, a resolve's restart fingerprint, holds an untrusted workspace trust.
+func fingerprintUntrusted(fp map[marotte.EngineReason]string) bool {
+	return fp[reasonWorkspaceTrust] == strconv.FormatBool(true)
+}
+
+// superseded reaps a started generation trustTightenedLocked refused, the gate still closed and the held interrupt
+// sets kept, so the respawn that follows at once takes both.
+func (o *engineOwner) superseded(h engineHandle, gen uint64) {
+	h.Stop()
+	<-h.Done()
+	if o.hooks.exit != nil {
+		o.hooks.exit(gen)
+	}
+	slog.Info("engine generation superseded before it was ready: Workspace trust moved to untrusted during its start",
+		"generation", gen)
 }
 
 // startFailed reaps a generation whose Start failed; the gate stays closed and callers keep waiting.
@@ -392,6 +477,9 @@ func (o *engineOwner) startFailed(h engineHandle, gen uint64, attempt int, err e
 	o.startErr = err
 	o.state = marotte.EngineDown
 	o.lastExit = engineExit("initialize_failed", &info, o.now())
+	if errors.Is(err, errTrustUnknown) {
+		o.lastExit.Cause = exitCauseTrustUnknown
+	}
 	o.mu.Unlock()
 	slog.Error("engine start failed", "generation", gen, "attempt", attempt+1,
 		"kas_log_dir", logsafe.Field(logDir), "sidecar_exit", info.SidecarExit,
@@ -1040,6 +1128,26 @@ func engineInterruptCause(cause *restartCause) string {
 	return "The agent engine restarted to apply: " + strings.Join(names, ", ")
 }
 
+// recipeTrust is how an unattended launch of a repository recipe stands on the engine's trust: blocked on a ready
+// untrusted engine, unsettled while no engine is ready and its last start or the newest resolve was untrusted (the
+// next one may be trusted, or not), else clear.
+func (o *engineOwner) recipeTrust() (blocked, unsettled bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.state == marotte.EngineReady {
+		return o.untrusted, false
+	}
+	return false, o.untrusted || fingerprintUntrusted(o.latest)
+}
+
+// untrustedNow reports whether the running (or last) engine process was spawned untrusted; a stored trust change moves
+// it only at the next spawn.
+func (o *engineOwner) untrustedNow() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.untrusted
+}
+
 // isReady reports whether the engine is in its ready state now.
 func (o *engineOwner) isReady() bool {
 	o.mu.Lock()
@@ -1066,6 +1174,7 @@ func (o *engineOwner) status() marotte.EngineStatus {
 		Busy:    marotte.EngineBusy{Turns: busy.turns, Runs: busy.runs},
 
 		Unavailable: o.unavailable,
+		Untrusted:   o.untrusted,
 	}
 	if st.Restart.Reasons == nil {
 		st.Restart.Reasons = []marotte.EngineReason{}

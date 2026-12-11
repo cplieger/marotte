@@ -17,10 +17,11 @@ type unattendedAnswer struct {
 
 // decideUnattended answers an ask nobody answered within the budget, for both floors: refused with note on the
 // advertised one-shot reject, or allow_once when approve is set and the ask is one a switch may answer, never an
-// `_always` option. delegated says the session hands unsettled requests to Kiro's safety check.
-func decideUnattended(chatID marotte.ChatID, params json.RawMessage, approve, delegated bool, note string) unattendedAnswer {
+// `_always` option. delegated says the session hands unsettled requests to Kiro's safety check; untrusted says the
+// running engine is untrusted, under which no ask is one a switch may answer.
+func decideUnattended(chatID marotte.ChatID, params json.RawMessage, approve, delegated, untrusted bool, note string) unattendedAnswer {
 	name := permissionAskName(params)
-	a := unattendedAnswer{asker: askerOf(params, delegated), verb: outcomeRefused}
+	a := unattendedAnswer{asker: askerOf(params, delegated, untrusted), verb: outcomeRefused}
 	if refusal := a.asker.refusal(); approve && refusal != "" {
 		slog.Warn("unattended auto-approve: refusing, "+refusal,
 			"chat_id", chatID, "tool", name.tool, "subject", name.subject)

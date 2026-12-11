@@ -281,6 +281,25 @@ func TestEngine_StderrNamesTheDeathCause(t *testing.T) {
 			stderr: "No space left on device\nerror: timed out writing to the v3 engine's stdin after 2 seconds\n",
 			cause:  stderrNoSpace,
 		},
+		// kiro-cli before 3.9.0 quotes the flag bare; marotte sends it with its value.
+		"an older kiro-cli refusing the trust flag": {
+			stderr: "error: unexpected argument '--workspace-trust' found\n\nUsage: kiro-cli acp --agent-engine <ENGINE> --auth-method <METHOD>\n",
+			cause:  stderrWorkspaceTrustRefused,
+		},
+		"an older kiro-cli quoting the trust flag's value": {
+			stderr: "error: unexpected argument '--workspace-trust=untrusted' found\n",
+			cause:  stderrWorkspaceTrustRefused,
+		},
+		"a longer option starting with the trust flag names no cause": {
+			stderr: "error: unexpected argument '--workspace-trusted' found\n\nUsage: kiro-cli acp --agent-engine <ENGINE> --auth-method <METHOD>\n",
+		},
+		"another refused argument names no cause": {
+			stderr: "error: unexpected argument '--bogus' found\n\nUsage: kiro-cli acp --agent-engine <ENGINE> --auth-method <METHOD>\n",
+		},
+		"a full disk outranks the trust refusal": {
+			stderr: "No space left on device\nerror: unexpected argument '--workspace-trust' found\n",
+			cause:  stderrNoSpace,
+		},
 		"a marker pushed out of the window":    {stderr: "No space left on device\n" + filler},
 		"the relay's slow-write progress line": {stderr: "slow write to the v3 engine's stdin is still in progress\n"},
 		"a cause line with control bytes still counts": {

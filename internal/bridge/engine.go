@@ -206,6 +206,8 @@ type Engine struct {
 	contentCollectionKnown   bool
 	debugLogs                bool
 	highThroughput           bool
+	// untrusted is EngineOpts.Untrusted.
+	untrusted bool
 }
 
 // Option configures an Engine at construction time.
@@ -346,6 +348,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	e.contentCollection = o.ContentCollection
 	e.extraArgs = o.ExtraArgs
 	e.authArgs = o.AuthArgs
+	e.untrusted = o.Untrusted
 	e.heapMiB = o.HeapMiB
 	e.debugLogs = o.DebugLogs
 	e.highThroughput = o.HighThroughput

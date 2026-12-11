@@ -112,9 +112,11 @@ func (c *cachedField[T]) read() (T, error) {
 	return parsed, nil
 }
 
-// defaultModelFields is chat.defaultModel in the workspace file, then the global one: kiro-cli's precedence.
+// defaultModelFields is chat.defaultModel in the workspace file, then the global one: kiro-cli's precedence. An
+// untrusted engine reads no workspace settings file, so while untrusted answers true only the global one counts.
 type defaultModelFields struct {
 	workspace, global *cachedField[string]
+	untrusted         func() bool
 }
 
 func newDefaultModelFields(workDir string) defaultModelFields {
@@ -132,6 +134,9 @@ func newDefaultModelFields(workDir string) defaultModelFields {
 // value that is not a model id is skipped, as kiro-cli skips it; auto, in any case, is KAS's own default.
 func (f defaultModelFields) resolve() (model string, workspacePinned bool) {
 	for i, field := range []*cachedField[string]{f.workspace, f.global} {
+		if i == 0 && f.untrusted != nil && f.untrusted() {
+			continue
+		}
 		v := field.get()
 		if v == "" || !ids.ValidIdent(v) {
 			continue
@@ -149,8 +154,8 @@ func (st *Settings) HookStatusShown() bool {
 	return st.lifecycle.kiroHookStatus.get()
 }
 
-// defaultModel is kiro-cli's chat.defaultModel, workspace over global, that a new chat opens on; "" is KAS's own
-// default.
+// defaultModel is kiro-cli's chat.defaultModel as defaultModelFields.resolve reads it, that a new chat opens on; "" is
+// KAS's own default.
 func (st *Settings) defaultModel() string {
 	model, _ := st.lifecycle.kiroDefaultModel.resolve()
 	return model

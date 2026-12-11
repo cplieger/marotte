@@ -18,12 +18,11 @@ const CannedRerecord = "a wire change re-records the set: tests/perf/record-cann
 
 // CannedAnswer is one recorded answer of the client's canned set (static-src/perf/canned/answers).
 type CannedAnswer struct {
-	File    string          `json:"-"`
-	Route   string          `json:"route"`
-	URL     string          `json:"url"`
-	Request json.RawMessage `json:"request"`
-	Body    json.RawMessage `json:"body"`
-	Status  int             `json:"status"`
+	File   string          `json:"-"`
+	Route  string          `json:"route"`
+	URL    string          `json:"url"`
+	Body   json.RawMessage `json:"body"`
+	Status int             `json:"status"`
 }
 
 // RepoRoot is the module root: the nearest directory above the working directory that holds go.mod.

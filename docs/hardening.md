@@ -1,6 +1,6 @@
 # Security
 
-This page is for anyone deciding where to run marotte and who can reach it. It covers access, the user the container runs as, a read-only root, tool installs, MCP app views, what marotte sends out, and how kiro-cli is installed.
+This page is for anyone deciding where to run marotte and who can reach it. It covers access, workspace trust, the user the container runs as, a read-only root, tool installs, MCP app views, what marotte sends out, and how kiro-cli is installed.
 
 ## Who can reach it
 
@@ -14,7 +14,7 @@ The metrics page at `/metrics` answers with no login. It shows whether the agent
 
 Set `ALLOWED_HOSTS` on any server that stays up, and set `TRUSTED_PROXIES` when a proxy sits in front. [Configuration](configuration.md) explains both. Requests that change state from another website are refused with `403`. The one route that skips `ALLOWED_HOSTS`, the [notify route](configuration.md#waking-a-chat-from-another-service-marotte_notify_token), answers only a request carrying `MAROTTE_NOTIFY_TOKEN`, and that token opens no other route.
 
-A request with no `Origin` or `Sec-Fetch-Site` header comes from a program, not a browser page, such as `curl` run by the agent. Such a request cannot answer a permission request or a form, or approve a spec phase. It also cannot pin a file to a chat's context (`/context add`), or change a chat's security profile or supervised mode, a Bot's settings, the permission profile or its rules. Nor can it change the security settings: the default security profile, automatic approval in scheduled, triggered and Bot runs, whether new chats start supervised, and the additional directories. Each is refused with `403` and the reason `owner_only`, and the page works as before.
+A request with no `Origin` or `Sec-Fetch-Site` header comes from a program, not a browser page, such as `curl` run by the agent. Such a request cannot answer a permission request or a form, or approve a spec phase. It also cannot pin a file to a chat's context (`/context add`), or change a chat's security profile or supervised mode, a Bot's settings, the permission profile or its rules. Nor can it change the security settings: the default security profile, automatic approval in scheduled, triggered and Bot runs, whether new chats start supervised, the additional directories and Workspace trust, either through the settings API or by saving `config.json` in the file editor. Each is refused with `403` and the reason `owner_only`, and the page works as before.
 
 This stops an agent from approving its own requests by mistake. A program that sends one of those headers gets through, so it is no defence against a deliberate attacker.
 
@@ -23,6 +23,24 @@ Every answer under `/api`, refusals included, carries `Cache-Control: no-store`,
 The file browser shows only the folders it is given, `/workspace`, `/config`, `/uploads` and the agent's additional directories by default. Credential and internal files under `/config`, such as SSH keys, cloud tokens, forge credentials, the Kiro sign-in, the chat store and the MCP configuration, stay hidden. The preview tab follows the same list. It refuses a page whose folder holds those files or sits among them.
 
 When a git action in the git panel fails, the panel shows git's own message, so you can act on it. marotte removes the credentials it recognises in that message, such as a password or token in a URL, a token query value and an `Authorization` header's value, before the panel or the log gets it. That removal is best-effort: git, a hook or a remote can word a credential in a way it misses. The commit list and other repository content are shown as git wrote them. Clone progress and the messages of a successful push, pull, commit or checkout go through the same best-effort removal.
+
+## Workspace trust
+
+**Workspace trust** under **Agent engine** on the **General** tab in **Settings** is for working on a repository you do not trust. Trusted is the default, as in kiro-cli. Untrusted starts the agent engine with kiro-cli's `--workspace-trust=untrusted`, which needs kiro-cli 3.9.0 or later. On an older kiro-cli the engine does not start, and the banner says to choose Trusted or install a newer kiro-cli.
+
+Under Untrusted, the engine loads nothing from your workspace folders: no steering, skills, custom agents, MCP servers from `.kiro/settings/mcp.json`, prompts, workflow recipes, nested `AGENTS.md` files or language servers. No hook runs, those in `~/.kiro` included, and Agent Plugins that declare hooks do not load. Every agent shell, MCP and power call asks first, and so does a write to a `.kiro` steering, skills or extensions folder or to the workspace's `.kiro` settings, unless your own kiro-cli permissions allow every file write. Kiro's safety check is off. The MCP servers you add in marotte and the steering in `~/.kiro/steering` still load. The browser Shell and marotte's own file operations are not affected. The mode does not cover a `KIRO_HOME` moved into the workspace or into a listed folder: kiro-cli loads it as global configuration, so its steering and MCP servers load whatever the trust.
+
+The mode takes one protection away: `.kiroignore` and kiro-cli's other ignore files stop hiding files from the agent.
+
+marotte follows the mode in five places:
+
+- The steering marotte writes for the agent names each repository in `/workspace` but stops listing its `.kiro` steering, skills, agents and hooks, and tells the agent not to follow them unless you ask for a file by name. If marotte cannot rewrite that file, for example because `/config` is full, the engine stays down and no chat opens until a retry writes it. The server log says why.
+- Automatic approval in scheduled, triggered and Bot runs approves nothing, even when it is on: a request nobody watches is refused, as it is with the switch off.
+- A schedule or event rule whose workflow recipe sits in a repository's `.kiro/workflows` launches nothing. The schedule's row says why, and the event rule stays blocked until you switch back to Trusted and switch the rule off and on. A recipe in `~/.kiro/workflows` still launches. kiro-cli also cannot inspect, retry or delete a run whose state is kept in a repository's `.kiro/workflows` until Trusted is back.
+- The **Docs** page still lists the workspace's steering, skills, agents and hooks, and says they do not load.
+- A new chat's default model and effort come from `~/.kiro/settings/cli.json` alone, as kiro-cli reads no workspace settings file under Untrusted.
+
+The choice covers every chat and workflow, because one agent engine runs them all. A change asks first, then restarts the engine, as **Restart now** does. While the restart waits, the row says which mode the engine still runs in. If `config.json` cannot be read when marotte starts, or `workspace_trust` holds neither value, the engine waits until it reads rather than guess Trusted; once marotte has read a valid choice it keeps that one. Open chats reload under the new mode, but switching does not clear what a chat already read, so start a new chat for a repository you do not trust.
 
 ## The container user
 

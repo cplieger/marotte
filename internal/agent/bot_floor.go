@@ -54,7 +54,7 @@ func (rt *Runtime) answerBotTurn(chatID marotte.ChatID, origin acpResponder, acp
 	if !rt.coord.turns.stillUnattended(chatID, turnID) {
 		return
 	}
-	a := decideUnattended(chatID, params, approve, delegated, botTurnRejectionReason)
+	a := decideUnattended(chatID, params, approve, delegated, rt.engine.untrustedNow(), botTurnRejectionReason)
 	reply, ok := rt.bus.TakePendingPermOn(origin, acpID, marotte.SettledByUnattended)
 	if !ok {
 		return

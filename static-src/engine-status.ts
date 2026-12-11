@@ -1,7 +1,7 @@
 // The one agent engine's status (GET /api/engine and the engine_status event), its banner, the confirmed restart,
 // and the restart hints on the engine-wide Settings rows.
 
-import { signal } from "@cplieger/reactive";
+import { signal, type ReadonlySignal } from "@cplieger/reactive";
 import { apiGetTyped } from "./api-client.js";
 import { GLOBAL_BANNER, clearBannerCodes, showBanner } from "./banner-stack.js";
 import { confirm } from "./confirm.js";
@@ -13,6 +13,9 @@ import { BUS_ENGINE_READY, emitBus } from "./bus.js";
 
 /** The last status the server reported; null until the first answer. */
 const engineStatus = signal<EngineStatus | null>(null);
+
+/** The engine status shown, for a surface that repaints on it. */
+export const shownEngineStatus: ReadonlySignal<EngineStatus | null> = engineStatus;
 
 /** The reasons that name no Settings row (internal/marotte EngineReason*). */
 const REASON_KIRO_CLI_VERSION = "kiro_cli_version";
@@ -69,6 +72,7 @@ const ENGINE_ROWS: ReadonlyMap<string, EngineRow> = new Map([
     "high_throughput_optimizations",
     { label: "High throughput optimizations", controlID: "flag-high-throughput" },
   ],
+  ["workspace_trust", { label: "Workspace trust", controlID: "workspace-trust" }],
 ]);
 
 /** The Settings row a restart reason names, or null for a reason with no row (a kiro-cli version, an account, a
@@ -197,6 +201,14 @@ const CAUSE_TEXT: ReadonlyMap<string, string> = new Map([
   [
     "js_heap_oom",
     "The agent engine ran out of JavaScript memory. Raise Agent engine memory limit in Settings.",
+  ],
+  [
+    "workspace_trust_unsupported",
+    "Workspace trust set to Untrusted needs kiro-cli 3.9.0 or later. Choose Trusted in Settings, or install a newer kiro-cli.",
+  ],
+  [
+    "workspace_trust_unknown",
+    "marotte cannot tell which Workspace trust you chose: config.json cannot be read, or its workspace_trust is neither trusted nor untrusted. The engine starts once config.json reads.",
   ],
 ]);
 
@@ -383,7 +395,7 @@ let connection = 0;
 
 /** The newest status of the current connection once the read lands (null if it has none), or null when the read
  *  failed with no reconcile since: never an answer from a replaced process. A failed read keeps what is shown. */
-async function readEngineStatus(signal?: AbortSignal): Promise<EngineStatus | null> {
+export async function readEngineStatus(signal?: AbortSignal): Promise<EngineStatus | null> {
   const askedIn = connection;
   const s = await apiGetTyped("/api/engine", decodeEngineStatus, signal);
   if (askedIn === connection) {

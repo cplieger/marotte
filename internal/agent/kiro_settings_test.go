@@ -96,12 +96,13 @@ func TestCachedField_BOMPrefixedFileIsRead(t *testing.T) {
 	}
 }
 
-// chat.defaultModel resolves as kiro-cli resolves it: the workspace file over the global one, a non-id skipped and
-// auto meaning KAS's own default.
+// chat.defaultModel resolves as kiro-cli resolves it: the workspace file over the global one unless the engine is
+// untrusted, a non-id skipped and auto meaning KAS's own default.
 func TestKiroDefaultModel(t *testing.T) {
 	cases := map[string]struct {
 		global, workspace string
 		noHome            bool
+		untrusted         bool
 		wantModel         string
 		wantPinned        bool
 	}{
@@ -115,6 +116,11 @@ func TestKiroDefaultModel(t *testing.T) {
 		"a non-string is skipped":         {global: `{"chat.defaultModel":"claude-g"}`, workspace: `{"chat.defaultModel":7}`, wantModel: "claude-g"},
 		"a non-JSON workspace is skipped": {global: `{"chat.defaultModel":"claude-g"}`, workspace: `{not json`, wantModel: "claude-g"},
 		"no HOME":                         {noHome: true, workspace: ``},
+		// An untrusted engine reads no workspace settings file, so the global value decides and nothing is pinned.
+		"untrusted skips the workspace": {
+			global: `{"chat.defaultModel":"claude-g"}`, workspace: `{"chat.defaultModel":"claude-w"}`, untrusted: true, wantModel: "claude-g",
+		},
+		"untrusted with only a workspace value": {workspace: `{"chat.defaultModel":"claude-w"}`, untrusted: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -139,7 +145,9 @@ func TestKiroDefaultModel(t *testing.T) {
 			write(filepath.Join(home, ".kiro", "settings", "cli.json"), tc.global)
 			write(filepath.Join(work, ".kiro", "settings", "cli.json"), tc.workspace)
 
-			st := &Settings{lifecycle: &lifetime{kiroDefaultModel: newDefaultModelFields(work)}}
+			fields := newDefaultModelFields(work)
+			fields.untrusted = func() bool { return tc.untrusted }
+			st := &Settings{lifecycle: &lifetime{kiroDefaultModel: fields}}
 			if got := st.defaultModel(); got != tc.wantModel {
 				t.Errorf("defaultModel() = %q, want %q", got, tc.wantModel)
 			}
@@ -149,5 +157,22 @@ func TestKiroDefaultModel(t *testing.T) {
 				t.Errorf("DefaultModelPin() file = %q, want pinned %v", file, tc.wantPinned)
 			}
 		})
+	}
+}
+
+// The model and effort defaults follow the running engine's trust, which decides whether KAS reads the workspace file.
+func TestKiroDefaults_FollowTheEnginesTrust(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newTestHub()
+	for name, untrusted := range map[string]func() bool{
+		"chat.defaultModel": h.lifecycle.kiroDefaultModel.untrusted, "chat.modelDefaults": h.lifecycle.kiroModelDefaults.untrusted,
+	} {
+		if untrusted == nil || untrusted() {
+			t.Fatalf("%s on a trusted engine reads untrusted (or is not wired)", name)
+		}
+	}
+	markEngineUntrusted(h)
+	if !h.lifecycle.kiroDefaultModel.untrusted() || !h.lifecycle.kiroModelDefaults.untrusted() {
+		t.Error("the defaults on an untrusted engine still read the workspace file")
 	}
 }

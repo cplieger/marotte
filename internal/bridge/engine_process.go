@@ -387,10 +387,16 @@ func heapLimitEnv(env, nodeArgs []string, mib int) (outEnv, outArgs []string, er
 	return outEnv, nodeArgs, err
 }
 
-// buildACPArgs assembles the engine's argv: the v3 engine, then the sign-in backend's declared arguments, once. The
-// operator's flags follow (startProcess), and refuseReason keeps an auth flag out of them.
-func buildACPArgs(authArgs []string) []string {
-	return append([]string{"acp", "--agent-engine", marotte.AgentEngineV3}, authArgs...)
+// buildACPArgs assembles the engine's argv: the v3 engine, the sign-in backend's declared arguments, once, then
+// --workspace-trust=untrusted when untrusted (kiro-cli takes the = and the space form, and exits 2 when the flag
+// repeats). Trusted sends no flag, which is kiro-cli's default. The operator's flags follow (startProcess), and
+// refuseReason keeps an auth or trust flag out of them.
+func buildACPArgs(authArgs []string, untrusted bool) []string {
+	args := append([]string{"acp", "--agent-engine", marotte.AgentEngineV3}, authArgs...)
+	if untrusted {
+		args = append(args, flagWorkspaceTrust+"=untrusted")
+	}
+	return args
 }
 
 func (e *Engine) startProcess() error {
@@ -401,7 +407,7 @@ func (e *Engine) startProcess() error {
 	}
 	// Operator flags follow the derived ones, so they are initial values: kiro-cli takes the last spelling. Filtered in
 	// acp_args.go.
-	args := append(buildACPArgs(e.authArgs), e.extraArgs...)
+	args := append(buildACPArgs(e.authArgs, e.untrusted), e.extraArgs...)
 	// Stop owns teardown; lifecycleCtx (the runtime's shutdown context) is the backstop if Stop races or panics. Start
 	// refuses a nil Lifetime.
 	e.cmd = exec.CommandContext(e.lifecycleCtx, e.cliPath, args...) //nolint:gosec // G204: binary path from the install manager, never user input
@@ -519,6 +525,8 @@ const (
 	stderrTaskLimit         stderrCause = "task_limit"
 	stderrJSHeapOOM         stderrCause = "js_heap_oom"
 	stderrRelayWriteTimeout stderrCause = "relay_write_timeout"
+	// stderrWorkspaceTrustRefused is kiro-cli before 3.9.0 refusing --workspace-trust as an unknown argument.
+	stderrWorkspaceTrustRefused stderrCause = "workspace_trust_unsupported"
 )
 
 // The lowercased stderr markers of each cause; the node child writes to the kiro-cli process's stderr pipe.
@@ -528,11 +536,17 @@ const (
 	taskLimitLine         = "resource temporarily unavailable"
 	jsHeapOOMLine         = "javascript heap out of memory"
 	relayWriteTimeoutLine = "timed out writing to the v3 engine's stdin"
+	// kiro-cli quotes the bare flag; a refusal quoting the =value too is the second spelling. A longer option name
+	// starting with the flag (--workspace-trusted) is neither.
+	workspaceTrustRefusedLine      = "unexpected argument '--workspace-trust'"
+	workspaceTrustValueRefusedLine = "unexpected argument '--workspace-trust="
 )
 
 // stderrCausePriority ranks the causes host fault first: a full disk or a refused thread explains a stalled relay or
-// a failed allocation, not the reverse.
-var stderrCausePriority = []stderrCause{stderrNoSpace, stderrTaskLimit, stderrJSHeapOOM, stderrRelayWriteTimeout}
+// a failed allocation, not the reverse. The trust refusal comes last: it ends a start only.
+var stderrCausePriority = []stderrCause{
+	stderrNoSpace, stderrTaskLimit, stderrJSHeapOOM, stderrRelayWriteTimeout, stderrWorkspaceTrustRefused,
+}
 
 // classifyStderrCause reads the whole kept line, so a marker past the log field's cap still counts.
 func classifyStderrCause(line string) stderrCause {
@@ -546,6 +560,8 @@ func classifyStderrCause(line string) stderrCause {
 		return stderrJSHeapOOM
 	case strings.Contains(low, relayWriteTimeoutLine):
 		return stderrRelayWriteTimeout
+	case strings.Contains(low, workspaceTrustRefusedLine), strings.Contains(low, workspaceTrustValueRefusedLine):
+		return stderrWorkspaceTrustRefused
 	}
 	return ""
 }
