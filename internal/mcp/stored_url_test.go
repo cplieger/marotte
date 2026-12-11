@@ -134,7 +134,7 @@ func TestIdentityProviderViews_MaskSecretQueryValues(t *testing.T) {
 	r := &recordingReset{}
 	s.SetIdentityProviderChange(r.begin)
 	stored := acme()
-	stored.Issuer = "https://login.acme.example/?tenant_secret=" + queryCanary
+	stored.AuthorizationEndpoint = "https://login.acme.example/authorize?tenant_secret=" + queryCanary
 	stored.TokenEndpoint = "https://login.acme.example/token?api_key=" + metadataCanary
 	put := doJSON(t, mux, http.MethodPut, "/api/mcp/identity-provider", stored)
 	if put.Code != http.StatusOK || strings.Contains(put.Body.String(), "CANARY") {

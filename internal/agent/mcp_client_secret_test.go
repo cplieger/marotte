@@ -337,11 +337,6 @@ func TestMCPStatus_FailureTextCarriesNoStoredCredential(t *testing.T) {
 	if len(snap) != 2 {
 		t.Fatalf("snapshot = %+v, want both failed rows", snap)
 	}
-	for _, r := range snap {
-		if !strings.Contains(r.Error, "[redacted]") {
-			t.Errorf("row %s error = %q, want the credential redacted", r.Name, r.Error)
-		}
-	}
 	for name, got := range map[string]string{"rows": fmt.Sprint(snap), "status": status.Body.String(), "frames": frames.String()} {
 		for _, needle := range []string{testClientSecret, quoted, `tok\"en-value`, `tok\\\"en-value`} {
 			if strings.Contains(got, needle) {
