@@ -7,6 +7,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // releaseCountingHost counts the reservations given back.
@@ -78,6 +79,52 @@ func TestLaunchQueuedRow_AnAutomaticRowOpensOnlyWhileItsEventIsDue(t *testing.T)
 			h.waitInflight(t)
 			if len(h.opened) != 1 || h.opened[0].Text != "Check." {
 				t.Errorf("opened %+v, want the row's prompt", h.opened)
+			}
+		})
+	}
+}
+
+// The one retry of a rule's empty turn re-checks its Bot's pause before it recreates the session: a paused Bot's
+// automatic retry sends nothing, while a Run now press and a person's prompt still retry.
+func TestLaunchRetry_APausedBotsAutomaticRetrySendsNothing(t *testing.T) {
+	ruleCaller := func(event string) *marotte.Caller {
+		return &marotte.Caller{Kind: marotte.CallerKindRule, Label: "Tidy", Rule: "r1", Event: event, Depth: 1}
+	}
+	cases := []struct {
+		caller  *marotte.Caller
+		name    string
+		paused  bool
+		retries bool
+	}{
+		{name: "a paused Bot's automatic retry", paused: true, caller: ruleCaller("every:t1:300000")},
+		{name: "a paused Bot's Run now retry", paused: true, caller: ruleCaller("manual:op-1"), retries: true},
+		{name: "a running Bot's automatic retry", caller: ruleCaller("every:t1:300000"), retries: true},
+		{name: "a person's retry in a paused Bot", paused: true, retries: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			outcome := &recoveryOutcome{}
+			bridges := &recoveryBridges{benchDeps: newBenchDeps()}
+			roles := promptRolesOf(bridges)
+			roles.admission = outcome
+			roles.turnOutcome = outcome
+			store := testsupport.NewInMemoryChatStore()
+			roles.chats = store
+			seedBot(t, store, "c1", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, Paused: c.paused})
+
+			_, err := launchRetry(t.Context(), roles, "c1", &EntryLaunch{
+				Kind: marotte.RunKindRetry, Row: marotte.QueuedPrompt{ID: "m1", Text: "q", Caller: c.caller},
+				Replaces: "t-0", Res: testReservation("c1", true),
+			})
+
+			if !c.retries {
+				if !errors.Is(err, ErrRuleEventWithdrawn) || bridges.closed != 0 {
+					t.Errorf("launch = %v after %d session refreshes; want ErrRuleEventWithdrawn and none", err, bridges.closed)
+				}
+				return
+			}
+			if errors.Is(err, ErrRuleEventWithdrawn) || bridges.closed != 1 {
+				t.Errorf("launch = %v after %d session refreshes; want the retry's one refresh", err, bridges.closed)
 			}
 		})
 	}

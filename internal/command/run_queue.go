@@ -273,11 +273,31 @@ func ruleEventDue(ctx context.Context, chats chatStore, chatID marotte.ChatID, f
 	return nil
 }
 
+// retryDue answers ErrRuleEventWithdrawn for the retry of a prompt a rule's event sent once its Bot is paused, a
+// Run now press excepted. It reads the event id, not the rule's queue: the event left the queue when its turn opened.
+func retryDue(ctx context.Context, chats chatStore, chatID marotte.ChatID, from *marotte.Caller) error {
+	if from == nil || from.Kind != marotte.CallerKindRule || from.Event == "" || rule.IsManualEvent(from.Event) {
+		return nil
+	}
+	c, found, err := chats.Lookup(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if found && c.Bot != nil && c.Bot.Paused {
+		return ErrRuleEventWithdrawn
+	}
+	return nil
+}
+
 // launchRetry re-sends a prompt whose turn produced nothing, once, as a turn of its own: on a recreated session, or on
 // the same one when that session launched a live run. Its open names the empty turn (Replaces), so a stop pressed
 // since refuses it.
 func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, l *EntryLaunch) (string, error) {
 	defer roles.admission.ReleaseTurnReservation(l.Res)
+	if err := retryDue(ctx, roles.chats, chatID, l.Row.Caller); err != nil {
+		logLaunchRefused(chatID, l.Row.ID, err)
+		return "", err
+	}
 	sb := roles.bridges.Bridge(chatID)
 	if sb == nil {
 		return "", marotte.ErrSessionClosed

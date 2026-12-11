@@ -213,6 +213,11 @@ func ManualEvent(spec Spec, opID string, now time.Time) QueuedEvent {
 	return QueuedEvent{Stage: StageNew, EventID: id, Data: ownEvent(fields), SeenAt: now.UnixMilli(), Depth: 1}
 }
 
+// IsManualEvent reports whether id names a Run now press's event (ManualEvent).
+func IsManualEvent(id string) bool {
+	return strings.HasPrefix(id, manualTrigger+":")
+}
+
 // eventBase is the fields every event marotte writes carries; late_by is a whole number of seconds.
 func eventBase(spec Spec, id, trigger, phrase string, now time.Time, late time.Duration) map[string]any {
 	return map[string]any{

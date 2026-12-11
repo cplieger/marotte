@@ -304,7 +304,7 @@ func TestChatSessionOpts_ABotsShellGrantsFollowItsDoorsProfile(t *testing.T) {
 				}
 			}
 			if got := slices.Contains(shell, "git status"); got != tc.shell || (!tc.shell && len(shell) != 0) {
-				t.Errorf("the role's shell grants = %v, want the default list %v", shell, tc.shell)
+				t.Errorf("the role's shell grants = %v, want git status granted: %v (and no shell rule when false)", shell, tc.shell)
 			}
 		})
 	}
