@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/obs"
 )
 
@@ -16,7 +17,7 @@ func metricsStack(t *testing.T) http.Handler {
 	t.Helper()
 	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
 		httpserver.WithLoopbackExempt(true),
-		httpserver.WithHostAllowlistError("", "host not allowed. Add it to ALLOWED_HOSTS to serve this hostname"))
+		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid)
 	}

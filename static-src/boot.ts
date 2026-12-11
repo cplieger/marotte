@@ -16,6 +16,7 @@ import {
   registerRequiredPageFailure,
   registerTakenDraft,
   requestTurnRange,
+  scheduleListRetry,
 } from "./store-load.js";
 import {
   getActive,
@@ -54,6 +55,7 @@ import * as sse from "./sse-adapter.js";
 import { showLoginModal } from "./modals.js";
 import { activateRestoredTab, getActiveTabRoute, hasTab } from "./tabs.js";
 import { listTabs } from "./tabs-sync.js";
+import { hasSubject } from "./subject-versions.js";
 import { parseRoute } from "./route-path.js";
 import type { Route } from "./route-path.js";
 import {
@@ -266,9 +268,8 @@ async function restoreWorkspace(
   // A rejected read is the same answer as `false` — the chats are not in the
   // store — so the boot has one failure path rather than two.
   const chatsOK = await chatsRead.catch(() => false);
-  // The rule both of these follow is at `bootChatsRead`.
-  bootChatsRead = chatsOK;
-  recoverFailedBootRead();
+  bootChatsSettled = true;
+  readUnheldChats();
   // Release the held frames: they need only a chat ROW (see sse-adapter.ts
   // holdUntilHydrated). Idempotent.
   sse.markHydrated();
@@ -281,9 +282,9 @@ async function restoreWorkspace(
     } catch {
       /* the close path reads the default */
     }
-    // The rule both of these follow is at `bootTabsRead`.
     await readTabSet();
-    recoverFailedBootTabs();
+    bootTabsSettled = true;
+    readUnheldTabs();
     // The window is the RESTORE itself and nothing else: `activateRestoredTab` ends in
     // `pushRoute`, which would add a history entry for a tab nobody navigated to.
     suppressPush(true);
@@ -453,43 +454,40 @@ async function applyInitialRoute(): Promise<void> {
 }
 
 /**
- * Whether the boot's own chat-list read has SETTLED and whether it ANSWERED; `undefined`
- * while out. `onTransportStatus` reads the first half, `recoverFailedBootRead` the second.
+ * Whether the boot's own chat-list and tab-set reads have settled. A `connected` before then
+ * reads nothing of that collection: the read after the settle covers its connection.
  */
-let bootChatsRead: boolean | undefined;
-
-/**
- * The same latch for the TAB set, ANSWER half only: digests and reconciles re-list it,
- * except for a boot read that never landed.
- */
-let bootTabsRead: boolean | undefined;
+let bootChatsSettled = false;
+let bootTabsSettled = false;
 
 let streamUp = false;
 
-/**
- * Fetch the chat list when the boot's read FAILED under an already-up stream, which no
- * later `connected` will cover.
- */
-function recoverFailedBootRead(): void {
-  if (bootChatsRead === false && streamUp) {
-    void loadList();
+/** Read the chat list over an up stream while the page holds no `chats` version, which is the
+ *  one gap a digest cannot name: it compares only the versions a page holds. */
+function readUnheldChats(): void {
+  if (streamUp && !hasSubject("chats", "")) {
+    // No later `connected` comes while the stream stays up, so a failed read needs the ladder.
+    void loadList().then((ok) => {
+      if (!ok) {
+        scheduleListRetry();
+      }
+    });
   }
 }
 
-/** The tab set's twin of `recoverFailedBootRead`, for the same uncovered case. */
-function recoverFailedBootTabs(): void {
-  if (bootTabsRead === false && streamUp) {
+/** The tab set's twin of `readUnheldChats`. */
+function readUnheldTabs(): void {
+  if (streamUp && !hasSubject("tabs", "")) {
     void listTabs();
   }
 }
 
 /**
- * Read the tab set, record the answer, and say so when it did not answer. The notice
- * retries HERE (only the GET failed); a repeat failure raises it again.
+ * Read the tab set, and say so when it did not answer. The notice retries HERE (only the GET
+ * failed); a repeat failure raises it again.
  */
 async function readTabSet(): Promise<void> {
-  bootTabsRead = await listTabs();
-  if (!bootTabsRead) {
+  if (!(await listTabs())) {
     toastError("Could not restore your tabs.", {
       label: "Retry",
       onClick: () => {
@@ -499,24 +497,17 @@ async function readTabSet(): Promise<void> {
   }
 }
 
-/**
- * The stream's status callback: paint the indicator and load the chat list on every
- * connection the boot's read does not cover. The first `connected` lands mid-read and is
- * covered; once settled EVERY connection fetches, since an offline boot has nothing to
- * digest.
- */
+/** The stream's status callback: paint the indicator, and on a connection read each collection
+ *  the page holds no version of; the digest covers every held one. */
 export function onTransportStatus(status: ConnectionStatus): void {
   setStatus(status);
   streamUp = status === "connected";
-  if (!streamUp) {
+  if (!streamUp || !bootChatsSettled) {
     return;
   }
-  if (bootChatsRead === undefined) {
-    return;
-  }
-  void loadList();
+  readUnheldChats();
   notifyStreamConnected();
-  if (bootTabsRead === false) {
-    void listTabs();
+  if (bootTabsSettled) {
+    readUnheldTabs();
   }
 }

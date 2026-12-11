@@ -570,6 +570,10 @@ export const decodeCatalogInfo: Decoder<CatalogInfo> = (v) => {
     if ($v !== undefined && $v !== null) out.refs = own(o, "refs") === null ? {} : decodeRecord(own(o, "refs"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.catalog_info.refs");
   }
   {
+    const $v = own(o, "commits");
+    if ($v !== undefined && $v !== null) out.commits = own(o, "commits") === null ? {} : decodeRecord(own(o, "commits"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.catalog_info.commits");
+  }
+  {
     const $v = own(o, "generated");
     if ($v !== undefined && $v !== null) out.generated = reqStr(o, "generated", "$.catalog_info");
   }
@@ -7249,6 +7253,14 @@ export const decodeToolInfo: Decoder<ToolInfo> = (v) => {
   {
     const $v = own(o, "dependents");
     if ($v !== undefined && $v !== null) out.dependents = own(o, "dependents") === null ? [] : decodeArray(own(o, "dependents"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.tool_info.dependents");
+  }
+  {
+    const $v = own(o, "installed_at");
+    if ($v !== undefined && $v !== null) out.installed_at = reqNum(o, "installed_at", "$.tool_info");
+  }
+  {
+    const $v = own(o, "updated_at");
+    if ($v !== undefined && $v !== null) out.updated_at = reqNum(o, "updated_at", "$.tool_info");
   }
   {
     const $v = own(o, "pin");

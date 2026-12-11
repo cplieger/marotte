@@ -4,7 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/toolbelt/v3/pin"
@@ -92,7 +93,7 @@ func (s *Server) handleKiroRescan(w http.ResponseWriter, r *http.Request) {
 // processes. The provenance deny closes a reverse proxy on the loopback interface, which
 // satisfies both other legs. surface names the refusing endpoint, since two mounts share it.
 func loopbackOnly(surface string, next http.Handler) http.Handler {
-	refuse := func(w http.ResponseWriter, r *http.Request, status int, _ httpserver.ErrorCode, _ string) {
+	refuse := func(w http.ResponseWriter, r *http.Request, status int, _ errcode.Code, _ string) {
 		// Log the refusal: both endpoints gate a process spawn, so it is worth a correlatable record.
 		slog.Warn("loopback-only endpoint refused: not a loopback caller",
 			"surface", surface, "remote", r.RemoteAddr, "host", logsafe.Field(r.Host))

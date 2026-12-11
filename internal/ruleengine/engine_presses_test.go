@@ -129,8 +129,11 @@ func TestEngine_AReplayedPressAnswersItsFirstAnswerOnly(t *testing.T) {
 			}
 			on.Store(false)
 			_, err := h.eng.RunNow(t.Context(), "b1", "r1", "op-1")
-			if err == nil || !strings.Contains(err.Error(), "the evaluation panicked: a bug") {
+			if err == nil || !strings.Contains(err.Error(), "the evaluation panicked (string)") {
 				t.Errorf("replay of op-1 answered %v, want its first press's failure", err)
+			}
+			if err != nil && strings.Contains(err.Error(), "a bug") || strings.Contains(h.logs.String(), "a bug") {
+				t.Errorf("the failure carries the panic value: %v", err)
 			}
 			if got := h.logs.lines(slog.LevelError, "rule evaluation failed"); got != 2 {
 				t.Errorf("%d ERROR lines, want 2: a replay evaluates nothing", got)
