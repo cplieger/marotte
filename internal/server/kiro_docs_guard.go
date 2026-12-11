@@ -130,8 +130,7 @@ func (g *rootGuard) release() {
 // errOutside is a name that resolves out of the guard's boundary.
 var errOutside = errors.New("kiro docs: a link out of the scanned tree")
 
-// inner maps a scan name to the root-relative name it resolves to now. An os.Root follows no absolute link, which an
-// in-tree link may be, so the name is resolved first; a change after it fails in the root or is judged at the open.
+// inner maps a scan name to the root-relative name it resolves to now.
 func (g *rootGuard) inner(op, name string) (string, error) {
 	if g.root == nil {
 		return "", &fs.PathError{Op: op, Path: name, Err: errRefused}
@@ -152,14 +151,34 @@ func (g *rootGuard) inner(op, name string) (string, error) {
 	return "", &fs.PathError{Op: op, Path: name, Err: errOutside}
 }
 
+// through runs do on name inside the root. A scan name is the root's own name unless the boundary is a skills-only
+// source, and a name the root refuses is run again as the root-relative name inner resolves it to now: an os.Root
+// follows no absolute link, which an in-tree link may be. A change after that fails in the root or is judged at the
+// open.
+func through[T any](g *rootGuard, op, name string, do func(in string) (T, error)) (T, error) {
+	var zero T
+	if g.root == nil || !fs.ValidPath(name) {
+		_, err := g.inner(op, name)
+		return zero, err
+	}
+	if g.base == g.dir {
+		if v, err := do(name); err == nil {
+			return v, nil
+		}
+	}
+	in, err := g.inner(op, name)
+	if err != nil {
+		return zero, err
+	}
+	return do(in)
+}
+
 // open opens name through the root without blocking on a fifo, and answers the path the kernel holds for it. The
 // deny list judges that path, so what is refused is the object the caller then reads, whatever its name does later.
 func (g *rootGuard) open(name string) (*os.File, string, error) {
-	in, err := g.inner("open", name)
-	if err != nil {
-		return nil, "", err
-	}
-	f, err := g.root.OpenFile(in, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := through(g, "open", name, func(in string) (*os.File, error) {
+		return g.root.OpenFile(in, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	})
 	if err != nil {
 		return nil, "", err
 	}
@@ -193,11 +212,7 @@ func (g *rootGuard) Open(name string) (fs.File, error) {
 
 // Stat is name's info through the root. It reads metadata only, so the deny list is left to the open.
 func (g *rootGuard) Stat(name string) (fs.FileInfo, error) {
-	in, err := g.inner("stat", name)
-	if err != nil {
-		return nil, err
-	}
-	return g.root.Stat(in)
+	return through(g, "stat", name, g.root.Stat)
 }
 
 // ReadDir lists the directory open lets through, sorted by name as fs.ReadDirFS requires.
@@ -231,11 +246,9 @@ func (g *rootGuard) allow(rel string) docVerdict {
 // finalComponentIsLink reports whether the last component of rel is itself a symlink, the
 // only shape whose delete removes a DIFFERENT row's file. An error withholds the affordance.
 func (g *rootGuard) finalComponentIsLink(rel string) bool {
-	dir, err := g.inner("lstat", path.Dir(rel))
-	if err != nil {
-		return true
-	}
-	fi, err := g.root.Lstat(filepath.Join(dir, path.Base(rel)))
+	fi, err := through(g, "lstat", path.Dir(rel), func(in string) (fs.FileInfo, error) {
+		return g.root.Lstat(filepath.Join(in, path.Base(rel)))
+	})
 	if err != nil {
 		return true
 	}
