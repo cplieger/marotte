@@ -199,7 +199,7 @@
       "reason": "boundary",
       "label": "Not read · the turn ended first",
       "sites": [
-        "internal/agent/command_chat_ops.go:160",
+        "internal/agent/command_chat_ops.go:163",
         "internal/agent/steer_buffer.go:536",
         "internal/translate/steering.go:203"
       ]
@@ -256,7 +256,7 @@
       "reason": "restart"
     },
     {
-      "site": "internal/agent/command_chat_ops.go:160",
+      "site": "internal/agent/command_chat_ops.go:163",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
