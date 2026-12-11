@@ -48,7 +48,7 @@
   },
   "dependencies": {
     "@cplieger/keyenc": "1.4.0-dev.1",
-    "@cplieger/reactive": "2.5.0-dev.9",
+    "@cplieger/reactive": "2.5.0-dev.11",
     "@cplieger/sse": "2.3.0-dev.9",
     "@cplieger/ui": "1.3.0-dev.90",
     "@cplieger/web-terminal-engine": "6.6.0-dev.31",
