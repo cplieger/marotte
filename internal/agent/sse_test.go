@@ -430,6 +430,7 @@ func TestRegisterRoutes_DrainingGate(t *testing.T) {
 func newDrainGateHub(t *testing.T) *Runtime {
 	t.Helper()
 	h, _, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	st, _, err := launchrule.NewStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("launchrule.NewStore: %v", err)

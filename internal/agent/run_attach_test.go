@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/marotte/internal/bridge"
@@ -38,6 +39,14 @@ func attachHub(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fakeBri
 	launchableRecipe(br, "wf_1")
 	seedAttachChat(t, cs)
 	return h, cs, br
+}
+
+// stalledLaunch runs f in a synctest bubble, for a launch whose workflow/new the test holds. The steps before
+// workflow/new share the answer budget, which on the bubble's clock passes only once every goroutine waits, so it
+// ends at the held call however slowly a loaded host runs the steps before it.
+func stalledLaunch(t *testing.T, f func(t *testing.T)) {
+	t.Helper()
+	synctest.Test(t, f)
 }
 
 // seedAttachChat records the chat c1 on sess_chat, the chat a POST /api/runs here names.
@@ -740,47 +749,45 @@ func TestLaunch_ARefusalEchoesNothingTheRequestOrTheEngineSent(t *testing.T) {
 // answered would: the late failure has no request left to answer, and kiro-cli's words can still carry a credential.
 func TestLaunch_ARefusalAfterStillApplyingLogsNothingTheEngineSent(t *testing.T) {
 	const secret = "ghp_testtoken0000000000000000000000" // gitleaks:allow
-	logs := captureLogs(t)
-	h, _, br := attachHub(t, withAnswerBudget(50*time.Millisecond))
-	// A held catalog and a resident chat session keep the recipe listing and the chat's door out of the 50ms budget.
-	if _, err := h.runs.recipeList(t.Context()); err != nil {
-		t.Fatalf("Setup: warming the recipe catalog: %v", err)
-	}
-	openAttachChat(t, h)
-	refuse := make(chan struct{})
-	t.Cleanup(func() {
-		select {
-		case <-refuse:
-		default:
-			close(refuse)
+	stalledLaunch(t, func(t *testing.T) {
+		logs := captureLogs(t)
+		h, _, br := attachHub(t, withAnswerBudget(50*time.Millisecond))
+		openAttachChat(t, h)
+		refuse := make(chan struct{})
+		t.Cleanup(func() {
+			select {
+			case <-refuse:
+			default:
+				close(refuse)
+			}
+		})
+		br.mu.Lock()
+		br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+			if method != methodKiroWorkflowNew {
+				return nil, nil, false, nil
+			}
+			<-refuse
+			_, err := refusedCall(&marotte.RPCError{Code: -32602, Message: "Invalid params: token " + secret})
+			return nil, nil, false, err
+		}
+		br.mu.Unlock()
+		reqCtx, walkAway := context.WithCancel(context.Background())
+		defer walkAway()
+		req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, "/api/runs", strings.NewReader(attachLaunchBody))
+
+		rec := answeredWithin(t, func(w http.ResponseWriter) { h.runRoutes.handleLaunch(w, req) })
+		assertStillApplying(t, rec)
+		walkAway()
+		close(refuse)
+		waitUntil(t, "the late refusal's log line", func() bool {
+			return strings.Contains(logs.String(), "failed after its request was told it is still applying")
+		})
+
+		if !strings.Contains(logs.String(), string(marotte.RunLaunchRefused)) {
+			t.Errorf("the late refusal's log names no %s code: %s", marotte.RunLaunchRefused, logs.String())
+		}
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("the log echoes kiro-cli's late refusal: %s", logs.String())
 		}
 	})
-	br.mu.Lock()
-	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
-		if method != methodKiroWorkflowNew {
-			return nil, nil, false, nil
-		}
-		<-refuse
-		_, err := refusedCall(&marotte.RPCError{Code: -32602, Message: "Invalid params: token " + secret})
-		return nil, nil, false, err
-	}
-	br.mu.Unlock()
-	reqCtx, walkAway := context.WithCancel(context.Background())
-	defer walkAway()
-	req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, "/api/runs", strings.NewReader(attachLaunchBody))
-
-	rec := answeredWithin(t, func(w http.ResponseWriter) { h.runRoutes.handleLaunch(w, req) })
-	assertStillApplying(t, rec)
-	walkAway()
-	close(refuse)
-	waitUntil(t, "the late refusal's log line", func() bool {
-		return strings.Contains(logs.String(), "failed after its request was told it is still applying")
-	})
-
-	if !strings.Contains(logs.String(), string(marotte.RunLaunchRefused)) {
-		t.Errorf("the late refusal's log names no %s code: %s", marotte.RunLaunchRefused, logs.String())
-	}
-	if strings.Contains(logs.String(), secret) {
-		t.Errorf("the log echoes kiro-cli's late refusal: %s", logs.String())
-	}
 }

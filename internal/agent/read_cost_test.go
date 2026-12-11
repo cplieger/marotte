@@ -16,16 +16,16 @@ import (
 // readCosts is what each run and session read costs the server per request at x1 and x10 (tests/perf/synth's
 // sizes). A change that moves one by design rewrites its entry in the same diff.
 var readCosts = map[string]testsupport.Cost{
-	"step transcript x1":   {Allocs: 101, Bytes: 98484},
-	"step transcript x10":  {Allocs: 103, Bytes: 99030},
-	"since read x1":        {Allocs: 130, Bytes: 48188},
-	"since read x10":       {Allocs: 130, Bytes: 48264},
-	"glance read x1":       {Allocs: 37461, Bytes: 4304759},
-	"glance read x10":      {Allocs: 384012, Bytes: 43973557},
-	"ask core refresh x1":  {Allocs: 75743, Bytes: 14592688},
-	"ask core refresh x10": {Allocs: 760977, Bytes: 153028912},
-	"session listing x1":   {Allocs: 1467, Bytes: 379241},
-	"session listing x10":  {Allocs: 13384, Bytes: 3509308},
+	"step transcript x1":   {Allocs: 102, Bytes: 97382},
+	"step transcript x10":  {Allocs: 102, Bytes: 97374},
+	"since read x1":        {Allocs: 131, Bytes: 48589},
+	"since read x10":       {Allocs: 131, Bytes: 48637},
+	"glance read x1":       {Allocs: 37457, Bytes: 4306895},
+	"glance read x10":      {Allocs: 383808, Bytes: 43866332},
+	"ask core refresh x1":  {Allocs: 74597, Bytes: 14449340},
+	"ask core refresh x10": {Allocs: 750518, Bytes: 151345832},
+	"session listing x1":   {Allocs: 1464, Bytes: 398983},
+	"session listing x10":  {Allocs: 13396, Bytes: 3759047},
 }
 
 func holdReadCost(t *testing.T, op string, got testsupport.Cost) {
@@ -77,7 +77,7 @@ func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
 		op := fmt.Sprintf("step transcript x%d", scale)
 		t.Run(op, func(t *testing.T) {
 			run := lanesRuns[scale]()
-			cfg := t.TempDir()
+			cfg := testsupport.FixedLengthDir(t)
 			writeRunLog(t, cfg, "wf_1", run)
 			r := newRunLog(cfg)
 			costs[scale] = testsupport.MeasureCost(201, func() {
@@ -104,7 +104,7 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 		// inside a measured call, however long a loaded host takes, and no package var is swapped to make it so.
 		hosted := func(t *testing.T) (*Runtime, uint64) {
 			h, _ := hostedLeasedRun(t, run.inspect)
-			h.runs.log = newRunLog(t.TempDir())
+			h.runs.log = newRunLog(testsupport.FixedLengthDir(t))
 			rev := revOf(t, h)
 			startStepTurn(t, h, run.steps[0])
 			if heldRev(h) <= rev {
