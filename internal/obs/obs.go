@@ -230,6 +230,9 @@ var (
 			"prune cannot see the engine's cost, else 0.", measure.UnitNone)
 	retentionSignalParseFailures = measure.NewCounter("retention_index_signal_parse_failures_total",
 		"Index-write lines in the agent engine's log that marotte could not read.", measure.UnitCount)
+	unownedSessionFrames = measure.NewCounter("unowned_session_frames_total",
+		"Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or "+
+			"refused them.", measure.UnitCount)
 )
 
 func init() {
@@ -238,7 +241,7 @@ func init() {
 		scheduleNextDue, triggerBlocked, triggerQueueFull, triggerPollFailures, triggerGaps, ruleEvaluations,
 		ruleDeliveries, ruleQueueEvents, ruleWriteFailing, retentionRemoved, retentionRemovalFailures, retentionDeadline,
 		retentionLastSuccess, engineIndexWrite, retentionLastPrune, retentionLastPruneSteps, retentionSignalMissing,
-		retentionSignalParseFailures)
+		retentionSignalParseFailures, unownedSessionFrames)
 	buildInfo.Set(version.Build)
 }
 
@@ -440,6 +443,9 @@ func RetentionRemoved(kind, reason string, n int) {
 		retentionRemoved.Add(int64(n), kind, reason)
 	}
 }
+
+// UnownedSessionFrame counts one session frame no chat, step or sub-agent owned.
+func UnownedSessionFrame() { unownedSessionFrames.Inc() }
 
 // RetentionRemovalFailed counts n failed removals; n of 0 or less counts nothing.
 func RetentionRemovalFailed(n int) {

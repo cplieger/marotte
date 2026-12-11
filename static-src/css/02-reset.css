@@ -60,6 +60,7 @@
     .auth-input,
     [id="prompt-input"],
     [id="run-composer-input"],
+    .subagent-composer-input,
     .modal-input,
     .page-textarea,
     .tool-form-input,

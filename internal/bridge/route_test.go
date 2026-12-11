@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,5 +172,66 @@ func TestRoute_ResponseSeqIsTheLanesPosition(t *testing.T) {
 	}
 	if got.seq != 3 {
 		t.Errorf("reply position = %d, want 3: the frames on the caller's own lane, not the 8 the engine read", got.seq)
+	}
+}
+
+// childRouter routes child's frames to the session parent holds once the test sets it.
+type childRouter struct {
+	parent atomic.Pointer[marotte.SessionID]
+	child  marotte.SessionID
+}
+
+func (r *childRouter) Route(h *FrameHead) marotte.SessionID {
+	if p := r.parent.Load(); p != nil && h.SessionID == r.child {
+		return *p
+	}
+	return ""
+}
+
+// A frame the router names a chat session for takes that session's lane in pipe order with the session's own frames,
+// so a finishing child's last output and the job update ending it reach one consumer in the order KAS sent them, the
+// consumer parked or not.
+func TestDispatch_AChildsFramesShareItsParentsLaneInPipeOrder(t *testing.T) {
+	const child marotte.SessionID = "sess_00000000-0000-4000-8000-0000000000c1"
+	r := &childRouter{child: child}
+	k := newFakeKAS(t, WithRouter(r))
+	s := k.openedSession(nil)
+	parent := s.SessionID()
+	r.parent.Store(&parent)
+	chunk := func(sid marotte.SessionID, text string) map[string]any {
+		return map[string]any{"sessionId": sid, "update": map[string]any{
+			"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text},
+		}}
+	}
+	want := []string{"child:last words", "parent:job ended", "child:after the job"}
+	k.notify(marotte.MethodSessionUpdate, chunk(child, "last words"))
+	k.notify("_kiro/job/update", map[string]any{"sessionId": parent, "id": child, "kind": "subagent", "status": "completed"})
+	k.notify(marotte.MethodSessionUpdate, chunk(child, "after the job"))
+
+	var got []string
+	for _, n := range drain(s.NotifCh(), 300*time.Millisecond) {
+		var p struct {
+			SessionID marotte.SessionID `json:"sessionId"`
+			Update    struct {
+				Content struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"update"`
+		}
+		_ = json.Unmarshal(n.Msg.Params, &p)
+		switch {
+		case p.SessionID == child:
+			got = append(got, "child:"+p.Update.Content.Text)
+		case n.Msg.Method == "_kiro/job/update":
+			got = append(got, "parent:job ended")
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the parent's lane read %v, want %v in pipe order", got, want)
+	}
+	for _, n := range drain(k.e.EngineNotifCh(), 100*time.Millisecond) {
+		if headOf(n.Msg).SessionID == child {
+			t.Errorf("a child frame reached the engine lane: %s", n.Msg.Params)
+		}
 	}
 }

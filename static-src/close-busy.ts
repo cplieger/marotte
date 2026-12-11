@@ -1,5 +1,6 @@
 // What closing a tab stops: the server's close cancels the chat's reply, its questions and its
-// unread queued messages, and stops its workflow runs, tangents included, with no undo. An idle
+// unread queued messages, and stops its workflow runs, tangents included, and its working
+// sub-agents (kiro-cli stops them with the chat's session), with no undo. An idle
 // close asks nothing. The server checks the ids the dialog named against what it would stop and
 // refuses a close another device made stale (`close_impact_changed`).
 
@@ -45,6 +46,7 @@ function chatWork(ref: string): ChatWork {
     runs: liveRunIDsForChat(ref),
     steers: (session?.steers ?? []).map((s) => s.id),
     queued: session?.run === undefined ? [] : runQueuedIDs(session.run),
+    children: [],
   };
 }
 
@@ -73,6 +75,7 @@ export function mergeImpact(sent: CloseImpact, server: CloseImpact): CloseImpact
             runs: union(had.runs, w.runs),
             steers: union(had.steers, w.steers),
             queued: union(had.queued, w.queued),
+            children: union(had.children, w.children),
           },
     );
   }
@@ -87,6 +90,7 @@ interface WorkByKind {
   /** Each run's name, "" for one whose name has not loaded. */
   readonly runs: readonly string[];
   readonly queued: number;
+  readonly children: number;
 }
 
 /** A chat replies when the impact names a turn of it, or when its row says a turn runs whose id
@@ -103,6 +107,7 @@ function byKind(impact: CloseImpact, chats: readonly ClosingChat[]): WorkByKind 
     asks: impact.chats.filter((w) => w.asks.length > 0).map(named),
     runs: impact.chats.flatMap((w) => w.runs.map(runLabelOf)),
     queued: impact.chats.reduce((n, w) => n + w.steers.length + w.queued.length, 0),
+    children: impact.chats.reduce((n, w) => n + w.children.length, 0),
   };
 }
 
@@ -111,7 +116,8 @@ function isIdle(work: WorkByKind): boolean {
     work.replies.length === 0 &&
     work.asks.length === 0 &&
     work.runs.length === 0 &&
-    work.queued === 0
+    work.queued === 0 &&
+    work.children === 0
   );
 }
 
@@ -175,6 +181,11 @@ function stopsClauses(ref: string, work: WorkByKind): string[] {
   }
   if (work.queued > 0) {
     parts.push(`drops ${count(work.queued, "queued message", "queued messages")}`);
+  }
+  if (work.children > 0) {
+    parts.push(
+      work.children === 1 ? "stops the sub-agent" : `stops ${String(work.children)} sub-agents`,
+    );
   }
   return parts;
 }

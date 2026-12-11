@@ -50,6 +50,7 @@ import {
   type SteerFrame,
 } from "./steer-rows.js";
 import { callIDOfToolResult, toolResultID } from "./entry-ids.js";
+import { jobEndFor, jobPaintStatus } from "./job-state.js";
 import { deltaIsRedelivery, openIsRedelivery, sealIsRedelivery } from "./open-tails.js";
 import { interactionFact } from "./interaction.js";
 import { severityOf } from "./turn-severity.js";
@@ -770,12 +771,20 @@ export function runStatusFor(
   }
 }
 
-/** The status a delegate's surfaces paint, folding in its chat's OWN turn liveness. A DELEGATE
- *  THAT DIED RENDERS LIKE ONE THAT WORKS unless something else is read: a delegate's whole state
- *  is its invocation call's `ToolStatus`, so an invocation whose `tool_result` never reached
- *  this client reads `in_progress` for the life of the render. */
-export function delegateStatusFor(status: ToolStatus, turnLive: boolean): ToolStatus {
-  return status === "in_progress" && !turnLive ? "aborted" : status;
+/** The status a delegate's surfaces paint. A sub-agent kiro-cli runs as its own session is a background job of the
+ *  chat's session (the job is the child session itself), so it reads from the job: the job's end on the call, else
+ *  the end `chatID`'s log holds, else running. Any other delegate folds in its chat's OWN turn liveness: a delegate's
+ *  whole state is then its invocation's `ToolStatus`, so an invocation whose `tool_result` never reached this client
+ *  reads `in_progress` for the life of the render unless the dead turn is read too. */
+export function delegateStatusFor(
+  tc: Pick<ToolCall, "status" | "job">,
+  turnLive: boolean,
+  chatID: string,
+): ToolStatus {
+  if (tc.job !== undefined) {
+    return jobPaintStatus((tc.job.end ?? jobEndFor(chatID, tc.job.id)?.end)?.status);
+  }
+  return tc.status === "in_progress" && !turnLive ? "aborted" : tc.status;
 }
 
 /** Does `chatID`'s own turn read live to this client? The TRACKED read of the second input
@@ -790,11 +799,15 @@ export function chatTurnLive(chatID: string): boolean {
  *  union, so the arms below are exhaustive and need no `default`. `turnLive` is the chat's own
  *  liveness, defaulting to the answer that claims nothing: the fold above is what a stale
  *  spinner needs, and a caller with no session to read must not invent one. */
-export function subagentStatusFor(status: ToolStatus | undefined, turnLive = true): TabDotState {
-  if (status === undefined) {
+export function subagentStatusFor(
+  tc: Pick<ToolCall, "status" | "job"> | undefined,
+  chatID: string,
+  turnLive = true,
+): TabDotState {
+  if (tc === undefined) {
     return "";
   }
-  switch (delegateStatusFor(status, turnLive)) {
+  switch (delegateStatusFor(tc, turnLive, chatID)) {
     case "pending":
     case "in_progress":
       return "working";
@@ -1935,9 +1948,33 @@ export function settledToolCall(
     ...(result.classifier_approved === true && { classifier_approved: true }),
     ...(result.classifier_note !== undefined && { classifier_note: result.classifier_note }),
     ...(result.delegate_stop !== undefined && { delegate_stop: result.delegate_stop }),
+    ...(result.agent_subtask_id !== undefined && { agent_subtask_id: result.agent_subtask_id }),
     // The served preview marks of the result, whose cut output the card fetches whole on open.
     ...(result.has_full === true && { has_full: true }),
     ...(result.output_bytes !== undefined && { output_bytes: result.output_bytes }),
+  };
+}
+
+/** `call` with the delegate id and job its running value adopted since the create: KAS names a sub-agent session's
+ *  child only on the move update, so until the result carries them they live in no entry. `call` itself when it
+ *  names its delegate already or nothing adopted one. */
+export function withRunningIdentity(chatID: string, turnID: string, call: ToolCall): ToolCall {
+  if ((call.agent_subtask_id ?? "") !== "") {
+    return call;
+  }
+  // Either value can be the one that adopted it: a card's signal is seeded from the create.
+  const running = [
+    runningToolCall(chatID, turnID, call.id),
+    peekToolCallSig(chatID, turnID, call.id),
+  ].find((c) => (c?.agent_subtask_id ?? "") !== "");
+  const subtask = running?.agent_subtask_id ?? "";
+  if (subtask === "") {
+    return call;
+  }
+  return {
+    ...call,
+    agent_subtask_id: subtask,
+    ...(call.job === undefined && running?.job !== undefined && { job: running.job }),
   };
 }
 

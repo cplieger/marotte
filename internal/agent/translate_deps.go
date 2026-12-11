@@ -72,8 +72,10 @@ func (rt *Runtime) translateRoles() *translate.Roles {
 		// The coordinator: a chat frame folds into the open turn, opening one if needed.
 		Turns: rt.coord,
 		// The run surface: a step frame folds into the run record's open turn.
-		Runs:  rt.runs,
-		Lines: rt.lines,
+		Runs: rt.runs,
+		// The child logs: a sub-agent session's frame folds into its own log under the chat.
+		Subagents: rt.subagents,
+		Lines:     rt.lines,
 		// The steers this server sent: the discriminator between the user's words and a workflow's in the same buffer.
 		Steers: rt.steerLedger,
 		// The projection of KAS's buffer the connect replay serves, a separate owner from Steers: an origin is TTL'd,

@@ -20,6 +20,7 @@ import type {
   RunRevPayload,
   SettingsUpdatedPayload,
   SignInHealth,
+  SubagentLogPayload,
   SubjectStamp,
 } from "./wire/types.gen.js";
 import type {
@@ -138,6 +139,7 @@ export interface SSEPayloads {
   readonly code_index_status: CodeIndexStatusPayload;
   readonly environments_changed: EnvironmentsView;
   readonly job_update: BackgroundJobPayload;
+  readonly subagent_log: SubagentLogPayload;
   readonly governance_state: GovernanceStatePayload;
   readonly open_external_url: OpenExternalURLPayload;
   readonly compaction_started: undefined;

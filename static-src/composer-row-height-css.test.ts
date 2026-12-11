@@ -146,7 +146,9 @@ describe("the height's declarations, read from source", () => {
     const writers = allRules(css)
       .filter((r) => /--composer-rest-h:/.test(r.body))
       .map((r) => r.selector);
-    expect(writers.map(members)).toEqual([['[id="prompt-input"]', '[id="run-composer-input"]']]);
+    expect(writers.map(members)).toEqual([
+      ['[id="prompt-input"]', '[id="run-composer-input"]', '[id="subagent-composer-input"]'],
+    ]);
   });
 });
 

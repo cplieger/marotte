@@ -20,6 +20,8 @@ type CloseWork struct {
 	Runs   []string
 	Steers []string
 	Queued []string
+	// Children are the chat's sub-agent sessions still working: kiro-cli stops them with the chat's session.
+	Children []string
 }
 
 // CloseTurn is one open turn, or a prompt admitted with no turn yet (ID empty).
@@ -56,6 +58,7 @@ const (
 	maxImpactRuns      = 256
 	maxImpactSteers    = 1000
 	maxImpactQueued    = 1000
+	maxImpactChildren  = 256
 	maxImpactWorkIDLen = 128
 )
 
@@ -77,7 +80,7 @@ func validCloseImpact(impact *marotte.CloseImpact) bool {
 		refs[w.Ref] = true
 		if !validWorkIDs(w.Turns, maxImpactTurns) || !validWorkIDs(w.Asks, maxImpactAsks) ||
 			!validWorkIDs(w.Runs, maxImpactRuns) || !validWorkIDs(w.Steers, maxImpactSteers) ||
-			!validWorkIDs(w.Queued, maxImpactQueued) {
+			!validWorkIDs(w.Queued, maxImpactQueued) || !validWorkIDs(w.Children, maxImpactChildren) {
 			return false
 		}
 	}
@@ -123,7 +126,8 @@ func (m *Membership) checkImpact(
 	}
 	c := impactCheck{page: page, chats: chats, server: m.impact.CloseImpact(ctx, chats)}
 	if !stopsRuns {
-		for chatID, w := range c.server {
+		for chatID := range c.server {
+			w := c.server[chatID]
 			w.Runs = nil
 			c.server[chatID] = w
 		}
@@ -158,7 +162,7 @@ func workCovered(server *CloseWork, page *marotte.ChatWork) bool {
 		}
 	}
 	return subset(server.Asks, idSet(page.Asks)) && subset(server.Runs, idSet(page.Runs)) &&
-		subset(server.Steers, steers) && subset(server.Queued, queued)
+		subset(server.Steers, steers) && subset(server.Queued, queued) && subset(server.Children, idSet(page.Children))
 }
 
 // turnCovered: a turn the page named by any of its ids, or a drain that took a queued row or unread steers the
@@ -200,7 +204,7 @@ func (c *impactCheck) wire() *marotte.CloseImpact {
 		}
 		out.Chats = append(out.Chats, marotte.ChatWork{
 			Ref: string(chatID), Turns: turns, Asks: nonNil(w.Asks), Runs: nonNil(w.Runs),
-			Steers: nonNil(w.Steers), Queued: nonNil(w.Queued),
+			Steers: nonNil(w.Steers), Queued: nonNil(w.Queued), Children: nonNil(w.Children),
 		})
 	}
 	return out

@@ -12,6 +12,10 @@ type FrameHead struct {
 	SessionID       marotte.SessionID
 	WorkflowID      string
 	ParentSessionID marotte.SessionID
+	// JobID and JobKind name the background job a _kiro/job/update reports, or the job a session/update's
+	// _meta.kiro.job names (a tool call KAS moved to a job). A sub-agent job's id is its child session's.
+	JobID   string
+	JobKind string
 	// Replay is a session/update KAS marked as part of a session/load replay.
 	Replay bool
 }
@@ -30,14 +34,22 @@ type frameParams struct {
 	SessionID       marotte.SessionID `json:"sessionId"`
 	WorkflowID      string            `json:"workflowId"`
 	ParentSessionID marotte.SessionID `json:"parentSessionId"`
+	ID              string            `json:"id"`
+	Kind            string            `json:"kind"`
 	Update          struct {
 		Meta struct {
 			Kiro struct {
+				Job struct {
+					ID   string `json:"id"`
+					Kind string `json:"kind"`
+				} `json:"job"`
 				Replay bool `json:"replay"`
 			} `json:"kiro"`
 		} `json:"_meta"`
 	} `json:"update"`
 }
+
+const methodJobUpdate = "_kiro/job/update"
 
 // headOf decodes msg's head. Params that do not decode leave the ids empty, which routes the frame to the engine lane.
 func headOf(msg *marotte.RPCResponse) FrameHead {
@@ -50,6 +62,12 @@ func headOf(msg *marotte.RPCResponse) FrameHead {
 		return h
 	}
 	h.SessionID, h.WorkflowID, h.ParentSessionID = p.SessionID, p.WorkflowID, p.ParentSessionID
-	h.Replay = msg.Method == marotte.MethodSessionUpdate && p.Update.Meta.Kiro.Replay
+	switch msg.Method {
+	case methodJobUpdate:
+		h.JobID, h.JobKind = p.ID, p.Kind
+	case marotte.MethodSessionUpdate:
+		h.Replay = p.Update.Meta.Kiro.Replay
+		h.JobID, h.JobKind = p.Update.Meta.Kiro.Job.ID, p.Update.Meta.Kiro.Job.Kind
+	}
 	return h
 }

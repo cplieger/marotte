@@ -53,7 +53,7 @@
       "sites": [
         "internal/agent/bridge_coord.go:2539",
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:942"
+        "internal/agent/runtime.go:952"
       ]
     },
     {
@@ -75,7 +75,7 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:367",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -113,7 +113,7 @@
       "reason": "",
       "label": "Message from the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:367",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -151,7 +151,7 @@
       "reason": "",
       "label": "Message from another chat",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:367",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -189,7 +189,7 @@
       "reason": "",
       "label": "Message to the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:367",
         "internal/translate/workflow_message.go:41"
       ]
     },
@@ -199,7 +199,7 @@
       "reason": "boundary",
       "label": "Not read · the turn ended first",
       "sites": [
-        "internal/agent/command_chat_ops.go:163",
+        "internal/agent/command_chat_ops.go:164",
         "internal/agent/steer_buffer.go:536",
         "internal/translate/steering.go:203"
       ]
@@ -220,7 +220,7 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:936",
+        "internal/agent/runtime.go:946",
         "internal/chat/store_log.go:140"
       ]
     },
@@ -242,7 +242,7 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/translate/projection_entries.go:365",
+        "internal/translate/projection_entries.go:367",
         "internal/translate/workflow_message.go:41"
       ]
     }
@@ -256,7 +256,7 @@
       "reason": "restart"
     },
     {
-      "site": "internal/agent/command_chat_ops.go:163",
+      "site": "internal/agent/command_chat_ops.go:164",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
@@ -305,14 +305,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:936",
+      "site": "internal/agent/runtime.go:946",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:942",
+      "site": "internal/agent/runtime.go:952",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",
@@ -340,7 +340,7 @@
       "reason": "restart"
     },
     {
-      "site": "internal/translate/projection_entries.go:365",
+      "site": "internal/translate/projection_entries.go:367",
       "form": "literal",
       "origin": "",
       "state": "",

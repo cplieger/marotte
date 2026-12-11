@@ -19,22 +19,38 @@ import (
 type entryScope struct {
 	chatID marotte.ChatID
 	runID  string
+	// subagent names a child session's log under chatID; its frames announce only subagent_log, which the
+	// sub-agent page refetches on.
+	subagent string
 }
 
 func chatScope(chatID marotte.ChatID) entryScope { return entryScope{chatID: chatID} }
 
 func runScope(runID string) entryScope { return entryScope{runID: runID} }
 
-// scopeOf is the log a content frame's entries go to: the run's for a step frame,
-// else the chat's.
+// scopeOf is the log a content frame's entries go to: the run's for a step frame, the child's for a sub-agent
+// session's, else the chat's.
 func scopeOf(chatID marotte.ChatID, attr FrameAttribution) entryScope {
-	if attr.Step {
+	switch {
+	case attr.Step:
 		return runScope(attr.RunID)
+	case attr.Subagent:
+		return subagentScope(chatID, attr.SessionID)
 	}
 	return chatScope(chatID)
 }
 
+func subagentScope(chatID marotte.ChatID, session string) entryScope {
+	return entryScope{chatID: chatID, subagent: session}
+}
+
+// chatLog reports the chat's own log, the one its job rows and card notes belong to.
+func (sc entryScope) chatLog() bool { return sc.runID == "" && sc.subagent == "" }
+
 func (sc entryScope) event(kind marotte.EventType, payload any) marotte.ServerEvent {
+	if sc.subagent != "" {
+		return marotte.NewEvent(marotte.EventSubagentLog, sc.chatID, marotte.SubagentLogPayload{Session: sc.subagent})
+	}
 	evt := marotte.NewEvent(kind, sc.chatID, payload)
 	if sc.runID != "" {
 		evt.Topic = marotte.RunTopic(sc.runID)
@@ -43,6 +59,12 @@ func (sc entryScope) event(kind marotte.EventType, payload any) marotte.ServerEv
 }
 
 func (t *Translator) publishSealed(ctx context.Context, sc entryScope, sealed []turnlog.Sealed) {
+	if sc.subagent != "" {
+		if len(sealed) > 0 {
+			t.bus.Broadcast(ctx, sc.event(marotte.EventSubagentLog, nil))
+		}
+		return
+	}
 	PublishSealed(ctx, t.bus, sc.chatID, sc.runID, sealed)
 }
 
@@ -50,6 +72,10 @@ func (t *Translator) publishSealed(ctx context.Context, sc entryScope, sealed []
 // frame markRefusal's seal publishes. Only a lane that HAD an open entry carries it; the rest
 // defer to turn_close.refusal.
 func (t *Translator) publishSealedRefused(ctx context.Context, sc entryScope, sealed []turnlog.Sealed, refusal *marotte.RefusalInfo) {
+	if sc.subagent != "" {
+		t.publishSealed(ctx, sc, sealed)
+		return
+	}
 	broadcastSealed(ctx, t.bus, sc.chatID, sc.runID, sealed, refusal)
 }
 

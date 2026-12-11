@@ -45,6 +45,7 @@ import {
   paintsTheSame,
   settledToolCall,
   turnLive,
+  withRunningIdentity,
 } from "./store.js";
 import {
   clearEntryTextSig,
@@ -541,7 +542,12 @@ function refreshTurn(st: TurnRender, turn: Turn): void {
       entryID: e.id,
       seq: e.seq,
       lane,
-      call: settledToolCall(call, settled.get(toolResultID(e.id))),
+      // The running value's delegate id too: a sub-agent session's invocation is named only by its move update.
+      call: withRunningIdentity(
+        st.chatID,
+        st.turnID,
+        settledToolCall(call, settled.get(toolResultID(e.id))),
+      ),
       runID: effectiveRunID(e, st.results),
     };
     calls.push(held);
@@ -802,7 +808,30 @@ function syncFolds(st: TurnRender, live: boolean, idx: GroupIndex): void {
     pruneEmptyToolGroups(st, lost);
     placeEntry(st, e, live, idx);
   }
+  remountNamedDelegates(st, live, idx);
   remountRefusedHosts(st, live, idx);
+}
+
+/** An invocation mounted as a tool row before an update named its delegate re-mounts as the delegate's card. */
+function remountNamedDelegates(st: TurnRender, live: boolean, idx: GroupIndex): void {
+  for (const held of st.calls) {
+    if (held.seq < st.window.from || held.seq >= st.window.to) {
+      continue;
+    }
+    const el = st.entryEls.get(held.seq);
+    const e = entryAt(st.turn, held.seq);
+    if (el === undefined || e === undefined || isContainerRoot(st, el, undefined)) {
+      continue;
+    }
+    if (!hostsDelegate(st, e, held) || isInternalToolTitle(held.call.title)) {
+      continue;
+    }
+    const lost = groupsHolding(st, [held.seq]);
+    dropEntry(st, held.seq);
+    cbs.disposeEntryEffects(st.turnID, [held.seq]);
+    pruneEmptyToolGroups(st, lost);
+    placeEntry(st, e, live, idx);
+  }
 }
 
 /** A hook refusal that lands after its call mounted as a run's or delegate's card re-mounts it as the ordinary card
@@ -1983,7 +2012,7 @@ function disarmRunCard(st: TurnRender, workflowID: string, card: RunCardView): v
  * the root, so on a delegate's page a nested invocation is the grandchild's card.
  */
 function isDelegateInvocation(st: TurnRender, e: Entry): boolean {
-  const call = payloadOf(e, "tool_call");
+  const call = st.callByEntry.get(e.id)?.call;
   return (
     call !== undefined &&
     (e.lane ?? "") === st.lane &&
@@ -2697,7 +2726,7 @@ function paintSubagent(
   sa.setName(subagentLabel(tc));
   sa.setDetail(delegateDetail(tc));
   sa.setIcon(iconForSubagent(subagentName(tc)));
-  sa.setStatus(delegateStatusFor(tc.status, live));
+  sa.setStatus(delegateStatusFor(tc, live, st.chatID));
   sa.setStop(delegateStopWord(tc.delegate_stop));
   sa.setSummary(subagentSummary(st, subtask, tc));
 }
@@ -2734,7 +2763,7 @@ function bindSubagent(
   // `busy_chats` frame.
   const seated = get(st.chatID);
   const seatedLive = seated === undefined || turnLive(seated);
-  let effective = delegateStatusFor(tc.status, seatedLive);
+  let effective = delegateStatusFor(tc, seatedLive, st.chatID);
   paintSubagent(st, subtask, sa, tc, seatedLive);
   // The tail lives only while the delegate works, keyed on the effective status.
   stopTail =
@@ -2749,7 +2778,7 @@ function bindSubagent(
     // Read first: this settles the card in the same pass as the `busy_chats` reconcile that clears the chat's latch.
     const live = chatTurnLive(st.chatID);
     const next = sig.value;
-    const nextEffective = delegateStatusFor(next.status, live);
+    const nextEffective = delegateStatusFor(next, live, st.chatID);
     if (next === last && nextEffective === effective) {
       return;
     }

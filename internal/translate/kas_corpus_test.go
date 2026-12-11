@@ -15,7 +15,7 @@ import (
 
 // The corpus under testdata/kas is KAS's live answer to marotte's own bridge, written by
 // internal/bridge's TestCaptureKASCorpus. Re-capture it there; never edit a line by hand.
-var kasCorpus = []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "bot_role", "bot_policy", "bot_memory", "bot_memory_write", "bot_tangent", "content_collection", "supervised_refused", "job_check_in", "prompt_blocked", "steer_blocked", "two_wakes", "tool_hook", "spec_editor_context"}
+var kasCorpus = []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "bot_role", "bot_policy", "bot_memory", "bot_memory_write", "bot_tangent", "content_collection", "supervised_refused", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook", "subagent_session", "subagent_cancel", "subagent_parent_close", "steer_blocked", "spec_editor_context"}
 
 type kasCaptureHeader struct {
 	Recorded string `json:"recorded"`

@@ -2082,16 +2082,23 @@
       <!-- One SUBAGENT execution, read on its own page. The content is the shared
            exec view (static-src/exec-view/), the same surface the run tab uses:
            buildExecPage draws the detail pane into the body and the run dock into
-           the bottom bar. No composer and no decision dock: a delegate takes its
-           instructions from the agent that dispatched it, and its permission asks
-           are queued under the launching chat, so both would be controls for
-           something this page cannot address. -->
+           the bottom bar. No decision dock: a delegate's permission asks are queued
+           under the launching chat. The composer shows only for a sub-agent kiro-cli
+           runs as its own session, while it works. -->
       <div id="subagent-view" class="hidden" data-tab-view>
         <div class="page-content">
           <div id="subagent-body"></div>
         </div>
         <div class="run-bottom-bar bottom-bar">
           <div id="subagent-exec-dock" class="ev-dock-host"></div>
+          <!-- Shown only for a sub-agent kiro-cli runs as its own session, while it works: the words redirect it, Stop ends its turn. -->
+          <form id="subagent-composer" class="run-composer hidden" method="dialog">
+            <div class="prompt-box run-composer-box">
+              <textarea id="subagent-composer-input" class="subagent-composer-input" rows="1" aria-label="Redirect the sub-agent" placeholder="Redirect the sub-agent&hellip;" enterkeyhint="send"></textarea>
+              <button type="button" class="btn-small subagent-stop" aria-label="Stop the sub-agent">Stop</button>
+              <button type="submit" class="send-btn" data-tooltip="Send" aria-label="Send"></button>
+            </div>
+          </form>
         </div>
       </div>
 

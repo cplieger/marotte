@@ -2207,6 +2207,114 @@ describe("server-hit navigation", () => {
     expect(countText()).not.toContain("could not be");
   });
 
+  it("sends a sub-agent session's hit to that child's page, though it names the parent's card", async () => {
+    stageChat(["u1"]);
+    mountTurnCard("u1", `<div class="tool-call" data-entry-id="e-card"></div>`);
+    stageHits([
+      serverHit({
+        entry_id: "e-card",
+        excerpt: "child found the retry backoff",
+        kind: "tool",
+        segments: ["content"],
+        subagent: { session: "sess-child", turn_id: "ct1", entry_id: "ce4", kind: "message" },
+      }),
+    ]);
+
+    await openAndAdopt("retry");
+    typeAndEnter("retry");
+
+    await vi.waitFor(() => {
+      expect(vi.mocked(subagentView.openSubagentView)).toHaveBeenCalledWith("c1", "sess-child");
+    });
+    expect(vi.mocked(chatSearch.revealHitTurn)).not.toHaveBeenCalled();
+  });
+
+  it("pages in the parent card's turn before it opens the child's page, which is drawn from that turn", async () => {
+    const session = stageChat(["u9"], true);
+    stageHits([
+      serverHit({
+        entry_id: "e-card",
+        excerpt: "child found the retry backoff",
+        kind: "tool",
+        segments: ["content"],
+        subagent: { session: "sess-child", turn_id: "ct1", entry_id: "ce4", kind: "message" },
+      }),
+    ]);
+    const open = vi.mocked(subagentView.openSubagentView);
+    let residentAtOpen = false;
+    open.mockImplementation(() => {
+      residentAtOpen = session.turns.has("u1");
+      return Promise.resolve();
+    });
+    vi.mocked(storeLoad.loadOlderTurns).mockImplementation(() => {
+      prependTurn(session, "u1");
+      session.has_more = false;
+      return Promise.resolve(true);
+    });
+
+    await openAndAdopt("retry");
+    typeAndEnter("retry");
+
+    await vi.waitFor(() => {
+      expect(open).toHaveBeenCalledWith("c1", "sess-child");
+    });
+    expect(residentAtOpen).toBe(true);
+    expect(vi.mocked(storeLoad.loadOlderTurns)).toHaveBeenCalledExactlyOnceWith("c1");
+  });
+
+  it("resumes on the child hit it left, among several on the same card", async () => {
+    stageChat(["u1"]);
+    mountTurnCard(
+      "u1",
+      `<div data-reconcile-key="a1" class="msg-row">
+           <div class="msg-row" data-entry-id="e1">
+             <div class="message assistant">local retry</div>
+           </div>
+       </div>
+       <div class="tool-call" data-entry-id="e-card"></div>`,
+    );
+    const childHit = (entry: string, excerpt: string) =>
+      serverHit({
+        entry_id: "e-card",
+        excerpt,
+        kind: "tool",
+        segments: ["content"],
+        subagent: { session: "sess-child", turn_id: "ct1", entry_id: entry, kind: "message" },
+      });
+    stageHits([
+      serverHit({ entry_id: "e1", excerpt: "local retry" }),
+      childHit("ce1", "first child retry"),
+      childHit("ce2", "second child retry"),
+    ]);
+    const open = vi.mocked(subagentView.openSubagentView);
+    const comeBack = async (): Promise<void> => {
+      switchTab();
+      onHotkey(ctrlF());
+      await settle();
+    };
+
+    await openAndSearch("retry");
+    await vi.waitFor(() => {
+      expect(countText()).toBe("1 of 3");
+    });
+    typeAndEnter("retry");
+    await vi.waitFor(() => {
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+    await comeBack();
+    typeAndEnter("retry");
+    await vi.waitFor(() => {
+      expect(open).toHaveBeenCalledTimes(2);
+    });
+    // Left on the second child hit, so the next step wraps to the local hit rather than opening the child again.
+    await comeBack();
+    typeAndEnter("retry");
+    await vi.waitFor(() => {
+      expect(countText()).toMatch(/^1 of 3/);
+    });
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
   // The spine: an owned server answer is the step list, whatever the walker marked.
 
   it("walks the server's list even while resident marks exist for the same query", async () => {

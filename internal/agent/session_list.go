@@ -43,10 +43,19 @@ type kasSessionRow struct {
 			Description string `json:"description"`
 			// ParentSessionID is the session this one was forked or spawned from.
 			ParentSessionID string `json:"parentSessionId"`
+			// ServerSession is set on a session KAS opened itself; role "subagent" is a chat's sub-agent.
+			ServerSession struct {
+				Role string `json:"role"`
+			} `json:"serverSession"`
 			// Workflow is present only on a workflow-step session: the discriminator.
 			Workflow json.RawMessage `json:"workflow"`
 		} `json:"kiro"`
 	} `json:"_meta"`
+}
+
+// isChildRow is a row no chat may take: a workflow step's session, or a sub-agent session a chat's log holds.
+func (r *kasSessionRow) isChildRow() bool {
+	return len(r.Meta.Kiro.Workflow) > 0 || r.Meta.Kiro.ServerSession.Role == jobKindSubagent
 }
 
 // handleSessionList serves GET /api/sessions, newest first. A failure still answers 200 with an empty list,
@@ -214,7 +223,7 @@ func toResumable(claimed map[string]marotte.ChatID, rows []kasSessionRow) []maro
 		}
 		// KAS's filter schema ends in .catch(void 0), so a filter it cannot parse is dropped without an error and
 		// step rows come back; this keeps them out of History.
-		if len(row.Meta.Kiro.Workflow) > 0 {
+		if row.isChildRow() {
 			continue
 		}
 		chatID := claimed[row.SessionID]

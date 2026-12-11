@@ -246,6 +246,7 @@ var knownClasses = map[string]struct{}{
 	"UnsupportedMessageTypeError":       {},
 	"UsageLimitReachedError":            {},
 	"SessionHeldElsewhereError":         {},
+	"SubagentSessionAgentNotFoundError": {},
 	userPromptBlockedError:              {},
 	gatewayKeyMissingError:              {},
 	gatewayKeyRejectedError:             {},
