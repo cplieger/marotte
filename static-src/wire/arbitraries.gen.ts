@@ -4261,10 +4261,10 @@ const arbModel = fc.letrec<{
   TerminalCreatedPayload: fc.record(
     {
       terminal_id: fc.string(),
-      command: fc.string(),
-      args: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
+      program: fc.string(),
+      arg_count: fc.double({ noNaN: true, noDefaultInfinity: true }),
     },
-    { requiredKeys: ["terminal_id", "command", "args"] },
+    { requiredKeys: ["terminal_id", "program", "arg_count"] },
   ),
   TerminalExitedPayload: fc.record(
     {

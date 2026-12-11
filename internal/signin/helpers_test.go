@@ -650,7 +650,7 @@ func (h *harness) account(name string) fakeCred {
 // answer decodes one Answer; it fails the test on a refusal unless the caller asks for refusals.
 func (h *harness) answer(id BackendID) (fakeAnswer, *marotte.RPCError) {
 	h.t.Helper()
-	rep := h.v.Answer(h.t.Context(), id)
+	rep := h.v.Answer(h.t.Context(), h.v.Admit(id))
 	if rep.Err != nil {
 		return fakeAnswer{}, rep.Err
 	}

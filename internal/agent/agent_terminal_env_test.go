@@ -98,3 +98,15 @@ func TestTermEnv_KeepsTheIdentityMapping(t *testing.T) {
 		}
 	}
 }
+
+// rg reads flags from the file RIPGREP_CONFIG_PATH names, so a server environment that sets it must not reach a
+// read the shell guard judged by its argv.
+func TestTermEnv_DropsTheRipgrepConfig(t *testing.T) {
+	testsupport.EmptyEnv(t)
+	t.Setenv("RIPGREP_CONFIG_PATH", "/tmp/rgrc")
+	t.Setenv("MAROTTE_A", "1")
+	env := termEnv([]termEnvVar{{Name: "KIRO_SESSION_ID", Value: "s"}})
+	if got := lastValueFor(env, "RIPGREP_CONFIG_PATH"); got != "" || !slices.Contains(env, "MAROTTE_A=1") {
+		t.Errorf("termEnv = %q, want MAROTTE_A kept and no RIPGREP_CONFIG_PATH", env)
+	}
+}

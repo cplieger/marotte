@@ -256,19 +256,35 @@ func TestKiroDocsDelete_RefusesWhatTheRowDoesNotOwn(t *testing.T) {
 		kiro := filepath.Join(work, ".kiro")
 		outside := filepath.Join(filepath.Dir(work), "outside", "out.md")
 		writeFile(t, filepath.Dir(outside), "out.md", "---\nname: out\n---\n")
-		if err := os.MkdirAll(filepath.Join(kiro, "agents"), 0o750); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, kiro, "agents/keep.md", "---\nname: keep\n---\n")
 		symlinkOr(t, outside, filepath.Join(kiro, "agents", "out.md"))
-		row := mustRow(t, listDocs(t, h), catAgent, "out")
+		agents := docsByCategory(listDocs(t, h), catAgent)
+		if len(agents) != 1 || agents[0].Name != "keep" {
+			t.Errorf("agent rows = %+v, want only keep: the scan reads nothing out of the tree", agents)
+		}
+		if rec := deletePath(t, h, strings.TrimPrefix(filepath.Join(kiro, "agents", "out.md"), "/")); rec.Code == http.StatusOK {
+			t.Errorf("delete of the link out: status %d, want a refusal", rec.Code)
+		}
+		if _, err := os.Stat(outside); err != nil {
+			t.Errorf("the link's target was removed: %v", err)
+		}
+	})
+	t.Run("agent_twin_linked_out_of_the_tree", func(t *testing.T) {
+		h, work := docsDeleteServer(t)
+		kiro := filepath.Join(work, ".kiro")
+		outside := filepath.Join(filepath.Dir(work), "outside", "pair.json")
+		writeFile(t, filepath.Dir(outside), "pair.json", `{"name":"pair"}`)
+		writeFile(t, kiro, "agents/pair.md", "---\nname: pair\n---\n")
+		symlinkOr(t, outside, filepath.Join(kiro, "agents", "pair.json"))
+		row := mustRow(t, listDocs(t, h), catAgent, "pair")
 		if !row.DeleteProtected {
-			t.Errorf("an agent whose own file links out of .kiro offers its delete: %+v", row)
+			t.Errorf("an agent whose twin links out of .kiro offers its delete: %+v", row)
 		}
 		if rec := deleteRow(t, h, &row); rec.Code != http.StatusForbidden {
 			t.Errorf("delete: status %d, want 403: %s", rec.Code, rec.Body.String())
 		}
 		if _, err := os.Stat(outside); err != nil {
-			t.Errorf("the link's target was removed: %v", err)
+			t.Errorf("the twin link's target was removed: %v", err)
 		}
 	})
 	t.Run("agent_file_on_the_sensitive_denylist", func(t *testing.T) {

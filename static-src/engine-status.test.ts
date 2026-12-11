@@ -529,6 +529,13 @@ describe("restart reasons", () => {
     expect(restartPendingText(["code_review_enabled"])).toContain(": Kiro reviewer.");
   });
 
+  it("render an organization provider change as its sentence alone", () => {
+    expect(restartPendingText(["identity_provider"])).toBe(
+      "The organization sign-in change applies after the agent engine restarts. It restarts by itself when nothing " +
+        "is running.",
+    );
+  });
+
   it("name a new kiro-cli version, and list several settings by name", () => {
     expect(
       restartPendingText(["model_fallback_enabled", "auto_delegation", "kiro_cli_version"]),

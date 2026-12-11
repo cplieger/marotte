@@ -125,7 +125,7 @@ func (s *captureSignIn) open(lifetime context.Context) *signin.Vault {
 func (s *captureSignIn) answer(ctx context.Context) (json.RawMessage, *marotte.RPCError) {
 	lifetime, stop := context.WithCancel(context.Background())
 	v := s.open(lifetime)
-	rep := v.Answer(ctx, s.decl.Backend)
+	rep := v.Answer(ctx, v.Admit(s.decl.Backend))
 	stop()
 	v.Wait()
 	return rep.Result, rep.Err

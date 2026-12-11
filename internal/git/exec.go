@@ -4,6 +4,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -59,13 +60,13 @@ var urlCredPattern = regexp.MustCompile(`(://)[^/]*@`)
 // OAuth flow emit. The value runs to the next `&` or blank, quotes included; the key name is kept for context.
 var urlQueryTokenPattern = regexp.MustCompile(`([?&](?:token|access_token|private_token|api_key|apikey)=)[^&\s]+`)
 
-// authHeaderPattern matches an echoed Authorization header; `\s` spans a folded continuation line (RFC 9112 obs-fold).
-var authHeaderPattern = regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|token|basic)\s+)\S+`)
+// authHeaderPattern matches an echoed Authorization field's whole value: the rest of its line and
+// every folded continuation line (RFC 9112 section 5.2, obs-fold).
+var authHeaderPattern = regexp.MustCompile(`(?i)(authorization:[ \t]*)([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)`)
 
-// redactCredentials is UNBOUNDED and NOT single-line, so its only callers are the three helpers
-// below, and the order inside each is the substance: a transform before or after the byte-exact
-// redactor can defeat it. Redaction stays at the EMIT site because `git remote get-url` output is
-// also parsed (commitURLPrefix, prRemoteHost).
+// authSchemeValue is the one value shape whose scheme stays readable: a known scheme and a single
+// credential token. Any other value, a quoted label or a second token included, is redacted whole.
+var authSchemeValue = regexp.MustCompile(`(?i)^((?:bearer|token|basic)[ \t]+)\S+[ \t]*$`)
 
 // Generous: it is a transcript a human reads, and git's own failure messages carry the diagnosis in
 // the last lines.
@@ -108,10 +109,14 @@ func clientLine(s string) string {
 	return textsafe.SanitizeSingleLineBounded(redactCredentials(s), maxRemoteURLBytes)
 }
 
-// redactCredentials strips credentials from git output: the URL, query and Authorization patterns first, repeating
-// until chained userinfo (`http://a@b@c@host`) stabilises (each match shrinks the string), then logsafe.Credentials
-// for the named headers and fields. The patterns run first because they consume what logsafe's spans stop short of:
-// a query value past a quote, an Authorization value across a fold, userinfo inside a JSON member name.
+// redactCredentials is the boundary every Git text bound for a client or a log passes, and it is
+// best-effort: patterns over whatever git, a hook or a remote wrote, not a guarantee. It is
+// unbounded and keeps newlines, so text is emitted through logField, clientBlock or clientLine,
+// whose transform order around it is the substance; a direct call only feeds a parser (handleLog's
+// commit prefix). The URL, query and Authorization patterns run first, repeating until chained
+// userinfo (`http://a@b@c@host`) stabilises, because they consume what logsafe.Credentials' spans
+// stop short of: a query value past a quote, an Authorization value across a fold, userinfo inside
+// a JSON member name.
 func redactCredentials(s string) string {
 	if s == "" {
 		return ""
@@ -124,8 +129,21 @@ func redactCredentials(s string) string {
 		s = out
 	}
 	s = urlQueryTokenPattern.ReplaceAllString(s, "${1}[REDACTED]")
-	s = authHeaderPattern.ReplaceAllString(s, "${1}[REDACTED]")
+	s = authHeaderPattern.ReplaceAllStringFunc(s, redactAuthValue)
 	return logsafe.Credentials(s)
+}
+
+// redactAuthValue redacts one authHeaderPattern match; an empty value is left as it is.
+func redactAuthValue(field string) string {
+	m := authHeaderPattern.FindStringSubmatch(field)
+	name, value := m[1], m[2]
+	if value == "" {
+		return field
+	}
+	if scheme := authSchemeValue.FindStringSubmatch(value); scheme != nil {
+		return name + scheme[1] + "[REDACTED]"
+	}
+	return name + "[REDACTED]"
 }
 
 // --- Hardened subprocess execution ---
@@ -271,7 +289,7 @@ var gitWaitDelay = 5 * time.Second
 
 // gitWaitErr maps exec.ErrWaitDelay to nil: os/exec returns it only after git exited 0 with no
 // cancel, while a child git left behind still held the output, so git itself succeeded. Every
-// Wait, Run or CombinedOutput on a gitExec command goes through it.
+// Wait, Run or Output on a gitExec command goes through it.
 func gitWaitErr(err error) error {
 	if errors.Is(err, exec.ErrWaitDelay) {
 		return nil
@@ -309,8 +327,31 @@ func gitCmd(ctx context.Context, dir string, args ...string) (string, error) {
 	if _, ok := resolveGitBinary(); !ok {
 		return "", errGitUnavailable
 	}
-	out, err := gitExec(ctx, dir, args...).CombinedOutput()
-	return strings.TrimSpace(string(out)), gitWaitErr(err)
+	return cmdOutput(gitExec(ctx, dir, args...))
+}
+
+// splitRun runs a gitExec command with stdout and stderr read apart, so a warning git writes
+// beside a successful run never reaches the stdout a caller parses or shows. A successful run's
+// stderr goes to the Debug log.
+func splitRun(cmd *exec.Cmd) (stdout, stderr []byte, err error) {
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
+	err = gitWaitErr(cmd.Run())
+	if err == nil && errBuf.Len() > 0 {
+		slog.Debug("git wrote to stderr", "sub", firstSubcommand(cmd.Args[1:]), "stderr", logField(errBuf.String()))
+	}
+	return outBuf.Bytes(), errBuf.Bytes(), err
+}
+
+// cmdOutput is gitCmd's answer: git's stdout alone on success; on failure its stdout then its
+// stderr, the text cmdFailure reports.
+func cmdOutput(cmd *exec.Cmd) (string, error) {
+	stdout, stderr, err := splitRun(cmd)
+	out := strings.TrimSpace(string(stdout))
+	if err != nil {
+		out = strings.TrimSpace(out + "\n" + strings.TrimSpace(string(stderr)))
+	}
+	return out, err
 }
 
 // splitRemote extracts the host and repository path (no surrounding slash, no ".git") from an https
