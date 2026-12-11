@@ -123,6 +123,8 @@ func drawnPayload(t *testing.T, turn string, kind marotte.EntryKind, subtask str
 		return marotte.EntryToolCall{ID: "act-1", AgentSubtaskID: subtask}
 	case marotte.EntryKindToolResult:
 		return marotte.EntryToolResult{}
+	case marotte.EntryKindAppCall:
+		return marotte.EntryAppCall{ToolCallID: "act-1", CallID: "ac-1", Status: marotte.AppCallDone}
 	case marotte.EntryKindSteerAck:
 		return marotte.EntrySteerAck{SteerID: "steer-1", Text: "reading your note"}
 	case marotte.EntryKindPlan:

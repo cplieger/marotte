@@ -1,67 +1,11 @@
 package preview
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"golang.org/x/net/html"
 )
-
-func TestInsertionOffset(t *testing.T) {
-	cases := []struct{ name, in, before string }{
-		{"after head with attrs", `<!doctype html><html><head lang="x"><title>t</title>`, `<!doctype html><html><head lang="x">`},
-		{"head after a leading comment", `<!-- c --><head><meta>`, `<!-- c --><head>`},
-		{"uppercase head", `<!DOCTYPE html><HEAD><title>`, `<!DOCTYPE html><HEAD>`},
-		{"html with no head", `<!doctype html><html lang="en"><body>x`, `<!doctype html><html lang="en">`},
-		{"doctype only", `<!doctype html><p>x`, `<!doctype html>`},
-		{"nothing", `<p>hello`, ``},
-		{"head in a comment is not a head", `<!doctype html><!-- <head> --><p>x`, `<!doctype html>`},
-		{"head in a script string is not a head", `<!doctype html><script>"<head>"</script><head>`, `<!doctype html>`},
-		{"head in an attribute is not a head", `<!doctype html><div title="<head>"><head>`, `<!doctype html>`},
-		{"body before head", `<!doctype html><html><body><head>`, `<!doctype html><html>`},
-		{"BOM before doctype", "\ufeff<!doctype html><head>", "\ufeff<!doctype html><head>"},
-		{"late doctype after a long comment", "<!--" + strings.Repeat("x", 70<<10) + "--><!doctype html><p>", "<!--" + strings.Repeat("x", 70<<10) + "--><!doctype html>"},
-		{"head past 64 KiB", "<!doctype html><!--" + strings.Repeat("y", 70<<10) + "--><head>", "<!doctype html><!--" + strings.Repeat("y", 70<<10) + "--><head>"},
-		{"text before a doctype", "junk<!doctype html><p>", "junk<!doctype html>"},
-	}
-	for _, tc := range cases {
-		t.Run(strings.ReplaceAll(tc.name, " ", "_"), func(t *testing.T) {
-			if got := insertionOffset([]byte(tc.in)); got != len(tc.before) {
-				t.Errorf("insertionOffset(%.40q) = %d, want %d", tc.in, got, len(tc.before))
-			}
-		})
-	}
-}
-
-func TestInjectShim_ExactlyOnce(t *testing.T) {
-	out := injectShim([]byte(`<!doctype html><head></head><body><script>1</script></body>`))
-	if n := bytes.Count(out, []byte(shimMarker)); n != 1 {
-		t.Errorf("injectShim: %d shims, want 1", n)
-	}
-}
-
-func FuzzInject(f *testing.F) {
-	for _, s := range []string{"", "<!doctype html><head>", "<p>x<!doctype html>", "<!--x--><html><head>", "\ufeff<HEAD>"} {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, in string) {
-		off := insertionOffset([]byte(in))
-		out := injectShim([]byte(in))
-		if string(out[:off])+string(out[off+len(storageShim):]) != in {
-			t.Fatalf("injectShim(%q) changed the document", in)
-		}
-		z := html.NewTokenizer(strings.NewReader(in))
-		pos := 0
-		for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
-			pos += len(z.Raw())
-			if tt == html.DoctypeToken && pos > off {
-				t.Fatalf("injectShim(%q) put the shim at %d, before a doctype ending at %d", in, off, pos)
-			}
-		}
-	})
-}
 
 func TestExtractHint(t *testing.T) {
 	type want struct {

@@ -230,6 +230,7 @@ export function turnIsDrawn(t: TurnState): boolean {
       e.kind === "run_named" ||
       e.kind === "tool_result" ||
       e.kind === "tool_ran" ||
+      e.kind === "app_call" ||
       e.kind === "turn_close" ||
       e.kind === "step_graded" ||
       e.kind === "reconciled" ||

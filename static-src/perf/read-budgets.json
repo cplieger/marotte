@@ -1089,7 +1089,7 @@
           "count": 1,
           "maxBytes": 251
         },
-        "GET /api/git/status-all?fetch": {
+        "POST /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
         }
@@ -1177,7 +1177,7 @@
           "count": 1,
           "maxBytes": 0
         },
-        "GET /api/git/status-all?fetch": {
+        "POST /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
         }

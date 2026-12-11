@@ -117,6 +117,51 @@ func TestTestHooks_RunLogPublishesThroughTheProbe(t *testing.T) {
 	}
 }
 
+// mcpAppEngine is a fakeEngine that also mints MCP App mounts, recording each view asked for.
+type mcpAppEngine struct {
+	fakeEngine
+	minted []string
+}
+
+func (e *mcpAppEngine) MintMcpApp(chatID marotte.ChatID, html string, payload marotte.McpAppData) marotte.McpAppMount {
+	e.minted = append(e.minted, string(chatID)+":"+html+":"+string(payload.Arguments)+":"+string(payload.Result))
+	return marotte.McpAppMount{Mount: "m", Token: "tok", Nonce: "non", Payload: &payload}
+}
+
+func TestTestHooks_McpAppMintsThroughTheEngine(t *testing.T) {
+	eng := &mcpAppEngine{}
+	mux := http.NewServeMux()
+	(&Server{agent: eng}).registerTestHooks(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/test/mcp-app", strings.NewReader(
+		`{"chat":"c1","html":"<p>x</p>","arguments":{"q":1},"result":{"content":[]}}`,
+	)))
+	var got marotte.McpAppMount
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Mount != "m" || got.Token != "tok" ||
+		got.Nonce != "non" || got.Payload == nil || string(got.Payload.Arguments) != `{"q":1}` {
+		t.Errorf("mcp-app = %d %q, want 200 and the mount reply", rec.Code, rec.Body.String())
+	}
+	if !slices.Equal(eng.minted, []string{`c1:<p>x</p>:{"q":1}:{"content":[]}`}) {
+		t.Errorf("minted %q, want the view and its seeded call", eng.minted)
+	}
+	for _, body := range []string{`{"chat":"","html":"x"}`, `{"chat":"c1","html":""}`, `not json`} {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/test/mcp-app", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("mcp-app %s = %d, want 400", body, rec.Code)
+		}
+	}
+
+	bare := http.NewServeMux()
+	(&Server{agent: &fakeEngine{}}).registerTestHooks(bare)
+	rec = httptest.NewRecorder()
+	bare.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/test/mcp-app", strings.NewReader(`{"chat":"c1","html":"x"}`)))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("mcp-app with no minter = %d, want 404", rec.Code)
+	}
+}
+
 // An engine that is not the runtime mounts nothing: the hooks are the runtime's
 // probe, and a server without one has no census to serve.
 func TestTestHooks_NarrowEngineMountsNothing(t *testing.T) {

@@ -4,6 +4,10 @@ export type AlwaysAllowBlock = "unparseable";
 
 export type AlwaysReach = "chat" | "step" | "run" | "launching_chat" | "user";
 
+export type AppCallDecider = "policy" | "user" | "bot-floor";
+
+export type AppCallStatus = "done" | "error" | "denied" | "cancelled" | "refused" | "started" | "unknown" | "asking" | "running";
+
 export type AtDays = "daily" | "weekdays" | "monthly";
 
 export type BackgroundJobMoveOutcome = "moved" | "ended" | "not_movable";
@@ -30,7 +34,7 @@ export type DenialBasis = "unparseable" | "cedar-unavailable" | "not-loaded" | "
 
 export type EngineState = "starting" | "ready" | "restarting" | "down";
 
-export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "tool_ran" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended" | "code_review_notice";
+export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "tool_ran" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended" | "code_review_notice" | "app_call";
 
 export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed" | "effort_default_not_saved";
 
@@ -302,6 +306,18 @@ export interface AgentLoadError {
 export interface AgentNoticePayload {
   severity: string;
   text: string;
+}
+
+/**
+ * AppCallStatePayload is the payload for type="app_call_state": one call of the view mounted on the card
+ * (Turn, ToolCallID) is asking, running or ended with Status.
+ */
+export interface AppCallStatePayload {
+  turn: string;
+  tool_call_id: string;
+  call_id: string;
+  tool: string;
+  status: AppCallStatus;
 }
 
 /** ApprovalFile is one file a turn wants to write, as offered for review. */
@@ -1104,6 +1120,8 @@ export interface DeviceMemory {
  */
 export interface DraftChangedPayload {
   text: string;
+  /** Source is the MCP App server whose suggestion Text is; absent for the reader's own words. */
+  source?: string;
   attachments?: string[];
 }
 
@@ -1532,6 +1550,28 @@ export interface Entry {
 }
 
 /**
+ * EntryAppCall is the app_call payload: one tool call an MCP App view made itself, in the turn and lane of the card
+ * ToolCallID names, because the engine records none. A call that reaches the engine files a started row before it
+ * and an end row after it; any other call files one row at its end. No result body is kept. A counter entry
+ * carries More, the calls one mount made past the card's per-call entry cap; a card's count is the sum of its
+ * counters. A mount whose call past the cap reached the engine files its counter as a started row (CallID,
+ * Status started, More 1) before that call runs and an end row with the count at its end; a started counter with
+ * no end row counts calls that ran but were never counted.
+ */
+export interface EntryAppCall {
+  tool_call_id: string;
+  call_id?: string;
+  tool?: string;
+  decided_by?: AppCallDecider;
+  status?: AppCallStatus;
+  arguments_preview?: unknown;
+  result_bytes?: number;
+  more?: number;
+  /** CancelSent is set once the view's call was cancelled and the engine told; Status is what followed. */
+  cancel_sent?: boolean;
+}
+
+/**
  * EntryAppendedPayload is the payload for type="entry_appended": a born-sealed
  * entry (turn_bind, tool_call, tool_result, steer, steer_ack, plan, compaction,
  * compaction_failed, safety_blocked, model_switched, model_routed, model_fallback), or a text entry opened and
@@ -1923,6 +1963,7 @@ export interface EntryToolResult {
   denial?: ToolDenial;
   offload?: ToolOffload;
   code_index?: ToolCodeIndex;
+  mcp_app?: ToolMcpApp;
   /** Interaction is how the call's approval or question was answered. */
   interaction?: ToolInteraction;
   /** Job is ToolCall's. A result whose job has no End sealed the call while the job ran on. */
@@ -3194,6 +3235,76 @@ export interface Match {
 export interface MatchRange {
   start: number;
   end: number;
+}
+
+/** McpAppAskAnswer is the reader's answer to a view call's ask (POST /api/mcp-apps/{mount}/asks/{call}). */
+export interface McpAppAskAnswer {
+  allow: boolean;
+}
+
+/**
+ * McpAppCallError is the JSON-RPC error a view's call ends with; an engine refusal keeps the engine's own code,
+ * message and data.
+ */
+export interface McpAppCallError {
+  message: string;
+  data?: unknown;
+  code: number;
+}
+
+/**
+ * McpAppCallLine is one NDJSON line of a view call's answer: an Ask line while the call waits on the reader's
+ * answer (POST .../asks/{Ask}), then exactly one final line with Result (the tool's CallToolResult, passed through)
+ * or Error (the JSON-RPC error the view gets).
+ */
+export interface McpAppCallLine {
+  error?: McpAppCallError;
+  ask?: string;
+  result?: unknown;
+}
+
+/**
+ * McpAppCallRequest is one tools/call an MCP App view made itself (POST /api/mcp-apps/{mount}/calls).
+ * The mount, never the request, names the session, the server and the call the view is bound to.
+ */
+export interface McpAppCallRequest {
+  name: string;
+  arguments?: unknown;
+}
+
+/**
+ * McpAppData is what the view is given once it initialised: the call's arguments and its result, both read
+ * from the mounted entry.
+ */
+export interface McpAppData {
+  arguments: unknown;
+  result: unknown;
+}
+
+/**
+ * McpAppMount is the mount's answer: either a mounted view (Mount, Token, Nonce, Payload, Tool, Server) or
+ * Fallback, the reason code the card shows its text output for, with Reason for the person.
+ */
+export interface McpAppMount {
+  payload?: McpAppData;
+  mount?: string;
+  token?: string;
+  nonce?: string;
+  tool?: string;
+  server?: string;
+  fallback?: string;
+  reason?: string;
+  /**
+   * Unattended is a Bot chat or an unattended run, where nobody reads a suggestion: the card refuses the view's
+   * ui/message, as the server denies its tool calls.
+   */
+  unattended?: boolean;
+}
+
+/** McpAppMountRequest names the one call whose app view a card mounts (POST /api/chats/{id}/mcp-apps). */
+export interface McpAppMountRequest {
+  turn: string;
+  tool_call_id: string;
 }
 
 /**
@@ -6000,6 +6111,8 @@ export interface ToolCall {
   offload?: ToolOffload;
   /** CodeIndex is a code_index_explore call's per-folder index state, the newest frame's. */
   code_index?: ToolCodeIndex;
+  /** McpApp is the MCP App view KAS bound to this call (_meta.kiro.mcpApp); one-way. */
+  mcp_app?: ToolMcpApp;
   /** Interaction is how the call's approval or question was answered; one-way. */
   interaction?: ToolInteraction;
   /** Job is set once kiro-cli moved the call into a background job; one-way. */
@@ -6255,6 +6368,21 @@ export interface ToolLocation {
 }
 
 /**
+ * ToolMcpApp is the MCP App view KAS bound to an MCP tool call: the server that ran it, the
+ * `ui://` resource that renders it, and the result the view receives. ResultOmitted is KAS
+ * sending no result; ResultCut is marotte dropping one over its persisted bound. Either
+ * way the view cannot be given the call's real result.
+ */
+export interface ToolMcpApp {
+  server_name: string;
+  tool_name: string;
+  resource_uri: string;
+  result?: unknown;
+  result_omitted?: boolean;
+  result_cut?: boolean;
+}
+
+/**
  * ToolOffload is where KAS wrote a tool's full output when it was too large for the
  * model's context (`_meta.kiro.outputTransformation` "offloaded"); Output is then KAS's
  * preview. Path is absolute, under the session's tool-outputs directory.
@@ -6278,6 +6406,7 @@ export interface ToolProgressPayload {
   denial?: ToolDenial;
   offload?: ToolOffload;
   code_index?: ToolCodeIndex;
+  mcp_app?: ToolMcpApp;
   job?: BackgroundJob;
   turn: string;
   tool_call_id: string;

@@ -230,6 +230,83 @@
       ]
     },
     {
+      "name": "an app call joins its card, so a message runs across it",
+      "body": [
+        {
+          "id": "c1",
+          "kind": "tool_call",
+          "payload": {
+            "id": "t-c1",
+            "title": "chart",
+            "kind": "other",
+            "status": "completed",
+            "ts": 0
+          }
+        },
+        {
+          "id": "say-a#0",
+          "kind": "text",
+          "payload": {
+            "text": "first half"
+          }
+        },
+        {
+          "id": "app_call:ac1",
+          "kind": "app_call",
+          "payload": {
+            "tool_call_id": "c1",
+            "call_id": "ac1",
+            "tool": "refresh",
+            "decided_by": "policy",
+            "status": "done"
+          }
+        },
+        {
+          "id": "say-a#1",
+          "kind": "text",
+          "payload": {
+            "text": "second half"
+          }
+        }
+      ],
+      "items": [
+        {
+          "kind": "header",
+          "lane": "",
+          "anchor": "t-1",
+          "entries": [
+            "t-1"
+          ],
+          "texts": [
+            "go"
+          ]
+        },
+        {
+          "kind": "tool",
+          "lane": "",
+          "anchor": "c1",
+          "entries": [
+            "c1"
+          ],
+          "texts": [
+            "chart"
+          ]
+        },
+        {
+          "kind": "message",
+          "lane": "",
+          "anchor": "say-a#0",
+          "entries": [
+            "say-a#0",
+            "say-a#1"
+          ],
+          "texts": [
+            "first halfsecond half"
+          ]
+        }
+      ]
+    },
+    {
       "name": "a word split across a message's entries is one word",
       "body": [
         {

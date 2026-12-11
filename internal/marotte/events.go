@@ -243,6 +243,9 @@ const (
 	// `steer` entry's own `state`, which arrives as entry_appended and is
 	// durable, where an event is not. A row the next prompt carries gets no entry.
 	EventSteerQueued EventType = "steer_queued"
+	// EventAppCallState is an MCP App view's own tool call asking, running or ended, live only; the end is also
+	// the app_call entry, which arrives as entry_appended unless the card is past its per-card bound.
+	EventAppCallState EventType = "app_call_state"
 	// EventTangentMerged says a tangent's summary reached the chat it was forked from (as a
 	// prompt, or a queued follow-up when that chat was busy), on the TANGENT's chat id.
 	EventTangentMerged EventType = "tangent_merged"

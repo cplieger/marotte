@@ -706,12 +706,13 @@ allow into a session/request_permission carrying _meta.kiro.autoApproval {decisi
 marotte's approval card does not read autoApproval, so declaring it would ask the user
 about every call the classifier already approved on the Approve for me profile.
 Sending it needs a card that shows an auto-approval as Kiro's decision with a veto first.`,
-	"object.mcpApps": `WITHHELD. kiro-cli 3.8.0 reads _meta.kiro.mcpApps through rendersMcpApps: an object whose
-mimeTypes array holds "text/html;profile=mcp-app". A declaring client gets _meta.kiro.mcpApp
-{serverName, toolName, resourceUri, result} on the tool_call_update of an MCP tool with a ui://
-resource, live and on replay (withoutMcpApp strips it for any other client), and fetches the app's
-HTML with _kiro/mcp/getResource. marotte has no MCP app host (a sandboxed frame and its bridge), so
-the field would arrive on a card that drops it. Sending it needs that host first.`,
+	"object.mcpApps": `SENT as {mimeTypes: ["text/html;profile=mcp-app"]}. kiro-cli 3.9.0 reads _meta.kiro.mcpApps
+through rendersMcpApps, which matches that MIME type in the mimeTypes array. A declaring client gets
+_meta.kiro.mcpApp {serverName, toolName, resourceUri, result?, resultOmitted?} on the tool_call_update
+of an MCP tool with a ui:// resource, live and on replay (withoutMcpApp strips it for any other client),
+fetches the view's HTML with _kiro/mcp/getResource keyed by appToolCallId, and may run the view's own
+tool calls through _kiro/mcp/callTool. marotte hosts the view in the tool card's sandboxed frame and
+puts its own consent step and record in front of every app-run call, since KAS asks and records nothing.`,
 	"capability.environmentChanges": `SENT true. kiro-cli sends _kiro/environment/changed only to a connection
 whose initialize declared _meta.kiro.environmentChanges === true, and its first such connection starts
 the watcher that polls the signed-in account's persistent sandboxes. The frame carries the whole list, or

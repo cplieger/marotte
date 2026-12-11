@@ -51,6 +51,10 @@ func (d *storeDeps) SetDraft(ctx context.Context, id marotte.ChatID, text string
 	return d.store.SetDraft(ctx, id, text)
 }
 
+func (d *storeDeps) SuggestDraft(ctx context.Context, id marotte.ChatID, text, source string) (*marotte.ComposerState, bool, error) {
+	return d.store.SuggestDraft(ctx, id, text, source)
+}
+
 func (d *storeDeps) SetAttachments(ctx context.Context, id marotte.ChatID, paths []string) (*marotte.ComposerState, error) {
 	return d.store.SetAttachments(ctx, id, paths)
 }

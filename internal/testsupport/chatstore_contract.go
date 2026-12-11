@@ -17,6 +17,7 @@ type ChatStoreContract interface {
 	Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
 	Delete(ctx context.Context, id marotte.ChatID, record marotte.RecordID) (sessionChain []string, err error)
 	SetDraft(ctx context.Context, id marotte.ChatID, text string) (*marotte.ComposerState, error)
+	SuggestDraft(ctx context.Context, id marotte.ChatID, text, source string) (*marotte.ComposerState, bool, error)
 }
 
 // ChatStoreContractTest exercises the behaviour any chat store must hold, against fakes and
@@ -33,6 +34,7 @@ func ChatStoreContractTest(t *testing.T, newStore func(t *testing.T) ChatStoreCo
 		testMutateVersionMovesPerSave(t, newStore(t))
 	})
 	t.Run("SetDraft_fills_ComposerState_Version", func(t *testing.T) { testSetDraftFillsVersion(t, newStore(t)) })
+	t.Run("SuggestDraft_fills_only_an_empty_draft", func(t *testing.T) { testSuggestDraftFillsOnlyAnEmptyDraft(t, newStore(t)) })
 	t.Run("Delete_removes_chat", func(t *testing.T) { testDeleteRemovesChat(t, newStore(t)) })
 	t.Run("List_returns_created_chats", func(t *testing.T) { testListReturnsCreatedChats(t, newStore(t)) })
 }
@@ -229,5 +231,26 @@ func testSetDraftFillsVersion(t *testing.T, s ChatStoreContract) {
 	}
 	if again.Version == state.Version {
 		t.Errorf("second composer write returned version %q, same as the first", again.Version)
+	}
+}
+
+// testSuggestDraftFillsOnlyAnEmptyDraft pins the compare-and-set an app's suggestion relies on: another device's
+// saved draft is never replaced, and an edit clears the source.
+func testSuggestDraftFillsOnlyAnEmptyDraft(t *testing.T, s ChatStoreContract) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.Mutate(ctx, "c1", func(*marotte.Chat, bool) bool { return true }); err != nil {
+		t.Fatalf("Setup: Mutate: %v", err)
+	}
+	state, placed, err := s.SuggestDraft(ctx, "c1", "from the app", "weather")
+	if err != nil || !placed || state == nil || state.Text != "from the app" || state.Source != "weather" || state.Version == "" {
+		t.Fatalf("SuggestDraft on an empty draft = (%+v, %v, %v), want it placed with its source and a version", state, placed, err)
+	}
+	if _, again, againErr := s.SuggestDraft(ctx, "c1", "again", "files"); againErr != nil || again {
+		t.Errorf("SuggestDraft over a draft = (%v, %v), want not placed", again, againErr)
+	}
+	edited, err := s.SetDraft(ctx, "c1", "from the app, edited")
+	if err != nil || edited == nil || edited.Source != "" {
+		t.Errorf("SetDraft after a suggestion = (%+v, %v), want the source cleared", edited, err)
 	}
 }

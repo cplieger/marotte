@@ -66,6 +66,7 @@ var sessionTakers = map[string]string{
 	"Runs.workflowNew":                            "lease helper",
 	"bridgeCoordinator.setBotRole":                "lease helper",
 	"callSessionContext":                          "lease helper",
+	"explainMCPCall":                              "lease helper",
 	"sessionContext":                              "lease helper",
 	"matchStoredPaths":                            "lease helper",
 	"bridgeCoordinator.holdBotDoor":               "door step",

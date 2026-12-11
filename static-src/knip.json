@@ -5,6 +5,7 @@
     "sw.ts",
     "vitest.stryker.config.ts",
     "__test-helpers__/stryker-fc-setup.ts",
+    "__test-helpers__/mcp-app-page.ts",
     "sse-worker.ts",
     "prepaint.ts",
     "eslint.config.base.mjs",

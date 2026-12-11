@@ -19,6 +19,7 @@ import { preserveGitScroll } from "./git-scroll.js";
 import {
   stage,
   discard,
+  fetchAll,
   pull,
   pullAll,
   push,
@@ -233,9 +234,8 @@ export async function refreshChanges(
   refreshAbort = ctrl;
   const gen = ++refreshGeneration;
   const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(15_000)]);
-  const url = doFetch
-    ? "/api/git/status-all?fetch=1"
-    : moved.length > 0
+  const url =
+    moved.length > 0 && !doFetch
       ? `/api/git/status-all${pathsQuery(moved)}`
       : "/api/git/status-all";
 
@@ -243,7 +243,7 @@ export async function refreshChanges(
   const skeleton = statusAnswered ? null : skeletonTiming(() => gitChangesSkeleton(), { signal });
 
   try {
-    const data = await apiGet<StatusAllResponse>(url, signal);
+    const data = doFetch ? await fetchStatusAll() : await apiGet<StatusAllResponse>(url, signal);
     if (gen < refreshGeneration) {
       return true;
     } // A newer call superseded this one.
@@ -261,6 +261,11 @@ export async function refreshChanges(
   } finally {
     skeleton?.cancel();
   }
+}
+
+async function fetchStatusAll(): Promise<StatusAllResponse | null> {
+  const o = await fetchAll.dispatch({}).outcome;
+  return o.status === "success" ? (o.value as StatusAllResponse) : null;
 }
 
 function gitChangesSkeleton(): () => void {

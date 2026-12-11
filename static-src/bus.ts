@@ -4,6 +4,7 @@
 import { createBus } from "@cplieger/reactive";
 
 import type {
+  AppCallStatePayload,
   BackgroundJobPayload,
   CodeIndexStatusPayload,
   CodeReviewChangedPayload,
@@ -95,6 +96,8 @@ export interface SSEPayloads {
   // One event: the steer reached KAS's buffer. Read or dropped is the `steer` entry's `state`.
   readonly steer_queued: SteerQueuedPayload;
   readonly tangent_merged: TangentMergedPayload;
+  // An MCP App view's own tool call asking or running; its end arrives as an `app_call` entry.
+  readonly app_call_state: AppCallStatePayload;
   // A workflow step or subagent reporting into the launching session, as its own event.
   readonly agent_notice: AgentNoticePayload;
   // KAS's `_kiro/system/notify`: a toast at its own level, keyed by the bridge that

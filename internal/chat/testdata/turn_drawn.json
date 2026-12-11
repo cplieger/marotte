@@ -110,6 +110,16 @@
       ]
     },
     {
+      "name": "an app_call joins its tool card and draws nothing itself",
+      "owner": "both",
+      "drawn": false,
+      "open": { "source": "wire_turn_start" },
+      "body": [
+        { "kind": "app_call", "lane": "" },
+        { "kind": "turn_close", "lane": "" }
+      ]
+    },
+    {
       "name": "an ack-only turn IS drawn, because an ack is agent words at its own position",
       "owner": "both",
       "drawn": true,

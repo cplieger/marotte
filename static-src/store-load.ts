@@ -122,6 +122,7 @@ const decodeChatGetResponseLocal: Decoder<{
   live_rev: LiveRev;
   subject: SubjectStamp[];
   draft: string;
+  draft_source: string;
 }> = (v) => {
   const o = asObject(v, "$.chat_get");
   return {
@@ -137,6 +138,7 @@ const decodeChatGetResponseLocal: Decoder<{
     // carries the `chat` stamp alone. Observed after the commit.
     subject: decodeStamps(o["subject"], "$.chat_get.subject"),
     draft: typeof o["draft"] === "string" ? o["draft"] : "",
+    draft_source: typeof o["draft_source"] === "string" ? o["draft_source"] : "",
   };
 };
 
@@ -947,6 +949,7 @@ async function fetchPage(
   // an older page fetch is a scroll-up, not an open.
   if (beforeTurnID === undefined) {
     session.draft = d.draft;
+    session.draft_source = d.draft_source;
     // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
     // answer, so an activation may trust it. An older-page prepend extends an already-trusted
     // window and asserts nothing new.

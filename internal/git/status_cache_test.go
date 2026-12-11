@@ -36,7 +36,18 @@ func seedSnapshot(c *statusCache, key string, rows []allRepoStatus, at time.Time
 
 func getStatusAll(t *testing.T, h *Handler, query string) statusAllResp {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/git/status-all"+query, nil)
+	return statusAllWith(t, h, http.MethodGet, query)
+}
+
+// fetchStatusAll is the press that fetches every remote before the scan.
+func fetchStatusAll(t *testing.T, h *Handler) statusAllResp {
+	t.Helper()
+	return statusAllWith(t, h, http.MethodPost, "")
+}
+
+func statusAllWith(t *testing.T, h *Handler, method, query string) statusAllResp {
+	t.Helper()
+	req := httptest.NewRequest(method, "/api/git/status-all"+query, nil)
 	rec := httptest.NewRecorder()
 	h.handleStatusAll(rec, req)
 	if rec.Code != http.StatusOK {
@@ -138,7 +149,7 @@ func TestHandleStatusAll_ForcedRefreshWaitsForFreshData(t *testing.T) {
 	seeded := []allRepoStatus{repoRow("seeded")}
 	seedSnapshot(&h.statusCache, statusKeyFetch, seeded, time.Now())
 
-	got := getStatusAll(t, h, "?fetch=1")
+	got := fetchStatusAll(t, h)
 
 	if len(got.Repos) != 1 || got.Repos[0].Repo != "myrepo" {
 		t.Errorf("repos = %+v, want the real workspace: a forced refresh must not "+
@@ -148,13 +159,13 @@ func TestHandleStatusAll_ForcedRefreshWaitsForFreshData(t *testing.T) {
 
 // The two variants hold separate snapshots, so a cheap poll never piggybacks a
 // fetch-less answer onto a forced refresh or the reverse. They report different
-// facts: `?fetch=1` measures ahead/behind against a freshly fetched ref.
+// facts: a fetch measures ahead/behind against a freshly fetched ref.
 func TestHandleStatusAll_TheFetchVariantHasItsOwnSnapshot(t *testing.T) {
 	h := newTestHandler(t, t.TempDir())
 	seeded := []allRepoStatus{repoRow("poll-only")}
 	seedSnapshot(&h.statusCache, statusKeyPoll, seeded, time.Now())
 
-	if got := getStatusAll(t, h, "?fetch=1"); len(got.Repos) != 0 {
+	if got := fetchStatusAll(t, h); len(got.Repos) != 0 {
 		t.Errorf("fetch variant answered with %+v, want the empty workspace: it read "+
 			"the poll variant's snapshot", got.Repos)
 	}
@@ -259,5 +270,19 @@ func TestStatusCache_ColdReadIsDistinguishableFromAnEmptyScan(t *testing.T) {
 	}
 	if !(*statusSnapshot)(nil).stale(statusMaxAge) {
 		t.Error("a missing snapshot is not stale, so nothing would ever refresh it")
+	}
+}
+
+// A GET is a read a link or a redirect can make, so it never starts a network fetch: only the POST does.
+func TestHandleStatusAll_AGetNeverFetches(t *testing.T) {
+	h := newTestHandler(t, t.TempDir())
+	req := httptest.NewRequest(http.MethodGet, "/api/git/status-all?fetch=1", nil)
+	rec := httptest.NewRecorder()
+	h.handleStatusAll(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET ?fetch=1 = %d %s, want 405", rec.Code, rec.Body.String())
+	}
+	if _, running := h.statusCache.read(statusKeyFetch); running != nil {
+		t.Error("GET ?fetch=1 started a fetching scan")
 	}
 }

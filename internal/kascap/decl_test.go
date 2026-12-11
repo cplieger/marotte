@@ -506,3 +506,21 @@ func settingsOf(t *testing.T, payload map[string]any) map[string]any {
 	}
 	return settings
 }
+
+// TestMcpAppsDeclaresTheAppMimeType pins the MCP Apps extension's MIME type literally: KAS's
+// rendersMcpApps matches the mimeTypes member against this exact string.
+func TestMcpAppsDeclaresTheAppMimeType(t *testing.T) {
+	got, ok := Capabilities(&EngineSpawn{})["mcpApps"].(map[string]any)
+	if !ok {
+		t.Fatalf("mcpApps not declared as an object: %#v", Capabilities(&EngineSpawn{})["mcpApps"])
+	}
+	types, ok := got["mimeTypes"].([]string)
+	if !ok || !slices.Equal(types, []string{"text/html;profile=mcp-app"}) {
+		t.Fatalf("mcpApps.mimeTypes = %#v, want [text/html;profile=mcp-app]", got["mimeTypes"])
+	}
+	types[0] = "mutated"
+	again := Capabilities(&EngineSpawn{})["mcpApps"].(map[string]any)["mimeTypes"].([]string)
+	if again[0] != "text/html;profile=mcp-app" {
+		t.Errorf("mutating one payload's mimeTypes changed the next one: %q", again[0])
+	}
+}
