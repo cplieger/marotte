@@ -107,7 +107,7 @@ func TestCmdSteer_AnEpochDropLeavesTheRowToTheTurnEnd(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	if len(q.sent) != 1 || q.sent[0].queued || q.sent[0].err != nil {
+	if len(q.sent) != 1 || q.sent[0].outcome != SteerDropped {
 		t.Errorf("record told %+v, want one queued:false outcome for steer-m-1", q.sent)
 	}
 }
@@ -207,8 +207,34 @@ func TestCmdSteer_ATransportFailureLeavesTheSteerToTheRecord(t *testing.T) {
 	if statusOf(err) != http.StatusOK {
 		t.Errorf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
 	}
-	if len(q.sent) != 1 || q.sent[0].err == nil {
+	if len(q.sent) != 1 || q.sent[0].outcome != SteerUnknown {
 		t.Errorf("record told %+v, want the one failed send", q.sent)
+	}
+}
+
+// A steer a UserPromptSubmit hook blocked is the user's own configuration refusing it: the record is told it was
+// blocked, never that the call failed, and nothing logs a bridge failure.
+func TestCmdSteer_AHookBlockedSendReportsBlocked(t *testing.T) {
+	logs := captureLogs(t)
+	store := testsupport.NewInMemoryChatStore()
+	b := &recordingBridge{sessionID: "sess-1", callErr: &marotte.RPCError{
+		Code:    -32000,
+		Message: "A UserPromptSubmit hook blocked this prompt. See the hook output for details.",
+		Data:    json.RawMessage(`{"errorType":"UserPromptBlockedError","retryErrorType":"CLIENT_ERROR"}`),
+	}}
+	host := newBridgeHost(store, b)
+	q := newStubSteerQueue()
+
+	_, err := cmdSteer(t.Context(), steerRolesOf(host, NewSteerLedger(), q), steerReq(t, "c1", "hello", "m-1"))
+
+	if statusOf(err) != http.StatusOK {
+		t.Errorf("status = %d, want 200 (body %s)", statusOf(err), errText(err))
+	}
+	if len(q.sent) != 1 || q.sent[0].outcome != SteerBlocked {
+		t.Errorf("record told %+v, want one blocked outcome", q.sent)
+	}
+	if out := logs.String(); strings.Contains(out, "bridge call failed") || !strings.Contains(out, "steer blocked by a UserPromptSubmit hook") {
+		t.Errorf("logs = %s, want the block logged and no bridge failure", out)
 	}
 }
 

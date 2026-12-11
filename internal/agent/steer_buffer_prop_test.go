@@ -87,7 +87,7 @@ func TestSteerRecords_InvariantsHoldOverAnySequence(t *testing.T) {
 				res := s.q.RemoveCleared(chat, op, cleared, landed)
 				if res.Resend != nil {
 					s.recs.SteerWaiting(chat, &marotte.SteerQueuedPayload{SteerID: res.Resend.ID, Text: res.Resend.Text})
-					s.q.OpSent(chat, op, *res.Resend, rapid.Bool().Draw(rt, "queued"), nil)
+					s.q.OpSent(chat, op, *res.Resend, kasOutcome(rt))
 				}
 				s.q.EndOp(chat, op)
 			},
@@ -126,15 +126,19 @@ func TestSteerRecords_InvariantsHoldOverAnySequence(t *testing.T) {
 	})
 }
 
-// kasAnswers folds each send as KAS answers it, queued or refused.
+// kasAnswers folds each send as KAS answers it: queued, refused, or blocked by a hook.
 func kasAnswers(rt *rapid.T, s *steerHarness, sends []command.SteerSend) {
 	for _, snd := range sends {
-		queued := rapid.Bool().Draw(rt, "queued")
-		if queued {
+		outcome := kasOutcome(rt)
+		if outcome == command.SteerHeld {
 			s.recs.SteerWaiting(s.chat, &marotte.SteerQueuedPayload{SteerID: snd.ID, Text: snd.Text})
 		}
-		s.q.SteerSent(s.chat, snd, queued, nil)
+		s.q.SteerSent(s.chat, snd, outcome)
 	}
+}
+
+func kasOutcome(rt *rapid.T) command.SteerOutcome {
+	return rapid.SampledFrom([]command.SteerOutcome{command.SteerHeld, command.SteerDropped, command.SteerBlocked}).Draw(rt, "outcome")
 }
 
 func pickRow(rt *rapid.T, s *steerHarness) string {

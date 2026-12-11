@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rpcerr"
 )
 
 // maxSteerBytes caps a steer's text — deliberately the same cap as a
@@ -46,6 +47,20 @@ const reasonFull = "full"
 // ErrSteerFull refuses a steer past the chat's unread steer budget, answered 409 full.
 var ErrSteerFull = errors.New("too many unread messages are waiting in this chat. Wait for the agent to read them, then send again")
 
+// SteerOutcome is what KAS's answer to one _session/steer says of the words it carried.
+type SteerOutcome uint8
+
+const (
+	// SteerUnknown means no answer was read, so KAS may hold the words.
+	SteerUnknown SteerOutcome = iota
+	// SteerHeld means KAS queued them ({queued: true}).
+	SteerHeld
+	// SteerDropped means KAS refused them ({queued: false}), or no session took the send.
+	SteerDropped
+	// SteerBlocked means a UserPromptSubmit hook refused them; KAS stored nothing.
+	SteerBlocked
+)
+
 // steerReply is KAS's answer to one _session/steer.
 type steerReply struct {
 	Dropped string `json:"dropped"`
@@ -54,18 +69,29 @@ type steerReply struct {
 
 // KAS prefixes the messageId it is sent into the steer's own id, so the wire carries the id with
 // marotte.SteerIDPrefix removed.
-func sendSteer(ctx context.Context, sb SessionCaller, steerID, text string) (steerReply, error) {
+func sendSteer(ctx context.Context, sb SessionCaller, steerID, text string) (SteerOutcome, steerReply, error) {
 	resp, err := sb.Call(ctx, marotte.MethodSessionSteer, steerParams(sb, steerID, text))
-	return decodeSteerReply(resp), err
+	reply := decodeSteerReply(resp)
+	switch {
+	case rpcerr.PromptBlocked(err):
+		return SteerBlocked, reply, err
+	case err != nil:
+		return SteerUnknown, reply, err
+	case reply.Queued:
+		return SteerHeld, reply, nil
+	}
+	return SteerDropped, reply, nil
 }
 
 // SteerTarget is one steering buffer and what reaches it: a chat's own session, or one of a
 // run's step sessions. Key names the buffer's record in Queue and Ledger. Caller is nil when the
-// session is not resident.
+// session is not resident. Gate, when set, is held across each send and the record of its answer, so
+// a turn end taking it too lands before the send or after that record; its error fails the send.
 type SteerTarget struct {
 	Caller SessionCaller
 	Queue  SteerQueue
 	Ledger SteerRecorder
+	Gate   func(context.Context) (unlock func(), err error)
 	Key    marotte.ChatID
 }
 
@@ -137,20 +163,20 @@ func steerHolder(roles *promptRoles, chatID marotte.ChatID) SteerHolder {
 
 // SteerInto routes one steer row into t's buffer under the holder h and sends what the record
 // answers; from is who sent it (SteerQueue.RouteSteer). The caller holds t's steer lock. refuse is
-// the record's refusal class; accepted is kiro-cli's queued reply to the send carrying key, false
-// for no send, a drop or a failed call; err is the failed send carrying key.
-func SteerInto(ctx context.Context, t SteerTarget, h SteerHolder, key, text string, from *marotte.Caller) (refuse string, accepted bool, err error) {
+// the record's refusal class; outcome is KAS's answer to the send carrying key, SteerUnknown when
+// no send carried it; err is that send's failed call, never a hook's block.
+func SteerInto(ctx context.Context, t SteerTarget, h SteerHolder, key, text string, from *marotte.Caller) (refuse string, outcome SteerOutcome, err error) {
 	sends, refuse := t.Queue.RouteSteer(t.Key, key, text, from, h)
 	if refuse != "" {
-		return refuse, false, nil
+		return refuse, SteerUnknown, nil
 	}
-	err = issueSteers(ctx, t, sends, key, func(s SteerSend, queued bool, err error) {
-		t.Queue.SteerSent(t.Key, s, queued, err)
-		if queued && err == nil && carries(s, key) {
-			accepted = true
+	err = issueSteers(ctx, t, sends, key, func(s SteerSend, o SteerOutcome) {
+		t.Queue.SteerSent(t.Key, s, o)
+		if carries(s, key) {
+			outcome = o
 		}
 	})
-	return "", accepted, err
+	return "", outcome, err
 }
 
 // carries reports whether s sends the row keyed key, alone or joined.
@@ -161,35 +187,53 @@ func carries(s SteerSend, key string) bool {
 // SendPlanned sends rows the record already routed (a flush job's plan) into t. The caller holds t's
 // steer lock.
 func SendPlanned(ctx context.Context, t SteerTarget, sends []SteerSend) {
-	_ = issueSteers(ctx, t, sends, "", func(s SteerSend, queued bool, err error) {
-		t.Queue.SteerSent(t.Key, s, queued, err)
+	_ = issueSteers(ctx, t, sends, "", func(s SteerSend, o SteerOutcome) {
+		t.Queue.SteerSent(t.Key, s, o)
 	})
 }
 
 // issueSteers writes the ledger BEFORE each call: KAS emits steering_queued before
 // it answers, on the Forward goroutine, so a record written after the reply races
 // the fold.
-func issueSteers(ctx context.Context, t SteerTarget, sends []SteerSend, key string, done func(SteerSend, bool, error)) error {
+func issueSteers(ctx context.Context, t SteerTarget, sends []SteerSend, key string, done func(SteerSend, SteerOutcome)) error {
 	var keyErr error
 	for _, s := range sends {
 		t.Ledger.RecordUserSteer(t.Key, s.ID)
 		if t.Caller == nil {
-			done(s, false, nil)
+			done(s, SteerDropped)
 			continue
 		}
-		reply, err := sendSteer(ctx, t.Caller, s.ID, s.Text)
-		done(s, reply.Queued, err)
-		switch {
-		case err != nil:
+		outcome, reply, err := sendGated(ctx, t, s, done)
+		switch outcome {
+		case SteerUnknown:
 			slog.Warn("steer: bridge call failed", "chat", t.Key, "steer_id", s.ID, "message_ids", steerMessageIDs(s), keyError, err)
 			if carries(s, key) {
 				keyErr = err
 			}
-		case !reply.Queued:
+		case SteerBlocked:
+			// The user's own configuration working, as logPromptFailure grades a blocked prompt.
+			slog.Info("steer blocked by a UserPromptSubmit hook", "chat", t.Key, "steer_id", s.ID, "message_ids", steerMessageIDs(s))
+		case SteerDropped:
 			slog.Info("steer dropped", "chat", t.Key, "steer_id", s.ID, "message_ids", steerMessageIDs(s), "reason", reply.Dropped)
+		case SteerHeld:
 		}
 	}
 	return keyErr
+}
+
+// sendGated sends s and records its answer with done, both under t.Gate.
+func sendGated(ctx context.Context, t SteerTarget, s SteerSend, done func(SteerSend, SteerOutcome)) (SteerOutcome, steerReply, error) {
+	if t.Gate != nil {
+		unlock, err := t.Gate(ctx)
+		if err != nil {
+			done(s, SteerUnknown)
+			return SteerUnknown, steerReply{}, err
+		}
+		defer unlock()
+	}
+	outcome, reply, err := sendSteer(ctx, t.Caller, s.ID, s.Text)
+	done(s, outcome)
+	return outcome, reply, err
 }
 
 // steerMessageIDs is the message ids of the rows s carries (marotte.SteerIDFor's input), the key a run entry's other
