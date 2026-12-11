@@ -239,10 +239,13 @@ func queryTrigrams(terms []textsearch.Term) []uint64 {
 	return keys
 }
 
-// searchIndex holds the filters by chat id. The zero value is ready to use.
+// searchIndex holds the filters by chat id, and a count of each chat's writes that extend and drop bump. The zero
+// value is ready to use.
 type searchIndex struct {
 	filters map[marotte.ChatID]*chatFilter
-	mu      sync.Mutex
+	// writes never forgets a chat: a read that started before a remove must not put a filter after it.
+	writes map[marotte.ChatID]uint64
+	mu     sync.Mutex
 }
 
 func (x *searchIndex) lookup(id marotte.ChatID) (*chatFilter, bool) {
@@ -252,9 +255,21 @@ func (x *searchIndex) lookup(id marotte.ChatID) (*chatFilter, bool) {
 	return f, ok
 }
 
-func (x *searchIndex) put(id marotte.ChatID, f *chatFilter) {
+// writesOf is the chat's write count, which a read takes under the chat's lock for putUnwritten.
+func (x *searchIndex) writesOf(id marotte.ChatID) uint64 {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	return x.writes[id]
+}
+
+// putUnwritten records f, built from a read taken at write count writes, unless the chat has a filter or was written
+// since: that write's extend found no filter to add to, so f would lack it and hide a real hit.
+func (x *searchIndex) putUnwritten(id marotte.ChatID, writes uint64, f *chatFilter) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if _, indexed := x.filters[id]; indexed || x.writes[id] != writes {
+		return
+	}
 	if x.filters == nil {
 		x.filters = make(map[marotte.ChatID]*chatFilter)
 	}
@@ -265,17 +280,29 @@ func (x *searchIndex) drop(id marotte.ChatID) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	delete(x.filters, id)
+	x.countLocked(id)
 }
 
-// Only a full read builds a filter. The caller holds the chat's lock, ordering this against the
-// query-side build and other appends.
+func (x *searchIndex) countLocked(id marotte.ChatID) {
+	if x.writes == nil {
+		x.writes = make(map[marotte.ChatID]uint64)
+	}
+	x.writes[id]++
+}
+
+// Only a full read builds a filter. The caller holds the chat's lock, ordering this against other appends and, through
+// the write count, against a read's snapshot (putUnwritten).
 func (x *searchIndex) extend(id marotte.ChatID, e *marotte.Entry) {
 	if e.Kind == marotte.EntryKindRunNamed {
 		// A name changes the text of wakes filed before it, which only a rebuild indexes.
 		x.drop(id)
 		return
 	}
-	if f, ok := x.lookup(id); ok {
+	x.mu.Lock()
+	x.countLocked(id)
+	f, ok := x.filters[id]
+	x.mu.Unlock()
+	if ok {
 		f.addEntry(e)
 	}
 }

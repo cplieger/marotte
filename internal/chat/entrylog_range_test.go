@@ -58,7 +58,7 @@ func TestEntryLog_TurnPageStampsThePageRatherThanTheLog(t *testing.T) {
 		t.Fatalf("Setup: NewestSeq(%q) = %d, %v; want 1, true", turn, newest, ok)
 	}
 
-	entries, served, err := f.log.TurnPage(turn, 0)
+	entries, served, err := turnPage(f.log, turn, 0)
 	if err != nil {
 		t.Fatalf("TurnPage(%q, 0): %v", turn, err)
 	}
@@ -68,7 +68,7 @@ func TestEntryLog_TurnPageStampsThePageRatherThanTheLog(t *testing.T) {
 	}
 
 	// Level with the log, the two rules agree.
-	if entries, served, err = f.log.TurnPage(turn, newest+1); err != nil {
+	if entries, served, err = turnPage(f.log, turn, newest+1); err != nil {
 		t.Fatalf("TurnPage(%q, %d): %v", turn, newest+1, err)
 	}
 	if len(entries) != 0 || served != newest {
@@ -77,7 +77,7 @@ func TestEntryLog_TurnPageStampsThePageRatherThanTheLog(t *testing.T) {
 	}
 
 	// A caller ahead of the log separates them.
-	if entries, served, err = f.log.TurnPage(turn, newest+4); err != nil {
+	if entries, served, err = turnPage(f.log, turn, newest+4); err != nil {
 		t.Fatalf("TurnPage(%q, %d): %v", turn, newest+4, err)
 	}
 	if len(entries) != 0 || served != newest+3 {
