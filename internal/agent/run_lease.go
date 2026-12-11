@@ -435,7 +435,7 @@ func autoResumeStopNoteText(workflowID, name string, throttled bool) string {
 		run = name + " (" + workflowID + ")"
 	}
 	return "marotte stopped resuming workflow run " + run + " on its own: it kept pausing " + cause +
-		" with no progress between resumes. It stays paused until it is resumed (" + runResume + ") or ended."
+		" again soon after each resume. It stays paused until it is resumed (" + runResume + ") or ended."
 }
 
 // endAutoResumeStop drops a run's stop and the spent heal budget behind it, reporting whether it had one: the run

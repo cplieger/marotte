@@ -77,11 +77,14 @@ type runBoundsState struct {
 	// terminating names runs whose termination was claimed (user cancel, schedule, own deadline); only the
 	// winner records a reason and cancels. Dropped on terminal (forgetBounds) and on retry (clearEnd).
 	terminating map[string]struct{}
-	// heals counts automatic resumes since the run last made progress (run_host.go healPaused).
+	// heals counts automatic resumes since the run last made lasting progress (healHeadway; run_host.go healPaused).
 	heals map[string]int
 	// healWriteFailed names runs whose last claimed heal's resume write failed, so a budget those writes spent is
 	// logged as marotte's fault (healSpent). Cleared with heals.
 	healWriteFailed map[string]struct{}
+	// headwayFrom is when a run's steps first produced output since its latest claimed heal (healHeadway). Cleared
+	// with heals, and on each claim so every resume is judged on its own output.
+	headwayFrom map[string]time.Time
 	// cancelRetries counts refused-cancel retries since the last progress, separate from heals so neither starves the other.
 	cancelRetries map[string]int
 	// confirmed names triggered runs whose run_start this life reached the confirmer. Cleared with arms, so a
@@ -581,6 +584,7 @@ func (rs *Runs) claimHeal(workflowID string) (attempt int, ok bool) {
 		return rs.bounds.heals[workflowID], false
 	}
 	rs.bounds.heals[workflowID]++
+	delete(rs.bounds.headwayFrom, workflowID)
 	return rs.bounds.heals[workflowID], true
 }
 
@@ -600,17 +604,39 @@ func (rs *Runs) refundHeal(workflowID string) {
 	}
 }
 
-// healHeadway gives a run's heal budget back on its steps' model output: the budget bounds resumes no work separates,
-// and a run streaming again after a throttle was not one. Called per model-output frame, so map deletes only.
+// healHeadway gives a run's heal budget back once its steps' model output spans healHeadwayWindow from the first
+// output frame since the latest heal: the budget bounds resumes no lasting work separates, and a resume that gets one
+// tool call out before the throttle pauses it again was not lasting work. Called per model-output frame.
 func (rs *Runs) healHeadway(workflowID string) {
-	rs.clearHeals(workflowID)
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.bounds.heals[workflowID] == 0 {
+		return
+	}
+	now := rs.now()
+	from, opened := rs.bounds.headwayFrom[workflowID]
+	if !opened {
+		if rs.bounds.headwayFrom == nil {
+			rs.bounds.headwayFrom = map[string]time.Time{}
+		}
+		rs.bounds.headwayFrom[workflowID] = now
+		return
+	}
+	if now.Sub(from) >= healHeadwayWindow {
+		rs.clearHealsLocked(workflowID)
+	}
 }
 
 func (rs *Runs) clearHeals(workflowID string) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	rs.clearHealsLocked(workflowID)
+}
+
+func (rs *Runs) clearHealsLocked(workflowID string) {
 	delete(rs.bounds.heals, workflowID)
 	delete(rs.bounds.healWriteFailed, workflowID)
+	delete(rs.bounds.headwayFrom, workflowID)
 }
 
 // noteHealWrite records whether a claimed heal's resume write failed.

@@ -304,7 +304,7 @@ func pauseRecordState(s *State, f *HealthFacts, h *RunHealth, now time.Time) boo
 			h.Key += key
 		}
 	case !f.AutoResumeStoppedAt.IsZero():
-		h.Why = "marotte stopped resuming it: it kept pausing with no progress between resumes"
+		h.Why = "marotte stopped resuming it: it kept pausing again soon after each resume"
 	case f.InterruptedPause:
 		h.Why = "a restart paused it and marotte's resume did not take it"
 	default:
@@ -353,7 +353,7 @@ func detailWhy(p *RunPause, f *HealthFacts) string {
 	case "transient-error":
 		why := "a step failed on " + p.DetailCode + " after kiro-cli's own retries"
 		if !f.AutoResumeStoppedAt.IsZero() {
-			why += ", and marotte stopped resuming it: it kept pausing with no progress between resumes"
+			why += ", and marotte stopped resuming it: it kept pausing again soon after each resume"
 		}
 		return why
 	case "continuation-exhausted":
@@ -444,7 +444,7 @@ func (c *stepClassifier) throttledStep(st *StepHealth, facts *StepFacts) {
 	at := cmp.Or(facts.ThrottledAt, facts.PausedAt)
 	switch why, key, stuck := stalled(c.f, at, c.now); {
 	case !c.f.AutoResumeStoppedAt.IsZero():
-		st.Why += "; marotte stopped resuming it: it kept pausing with no progress between resumes"
+		st.Why += "; marotte stopped resuming it: it kept pausing again soon after each resume"
 		st.Key = stamp(at) + stopKey(c.f)
 	case stuck:
 		st.Why += "; " + why

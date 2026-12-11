@@ -166,6 +166,44 @@ func (g *throttleRig) streamed(t *testing.T) {
 	})
 }
 
+// toolCalled is the step starting a tool call, model output as a message chunk is.
+func (g *throttleRig) toolCalled(t *testing.T) {
+	t.Helper()
+	g.stepFrame(t, map[string]any{
+		"sessionUpdate": "tool_call", "toolCallId": "tc-1", "title": "Reading a file", "kind": "read", "status": "pending",
+	})
+}
+
+// hooked is a hook's run on the step session, a session_info_update that carries no model output.
+func (g *throttleRig) hooked(t *testing.T) {
+	t.Helper()
+	g.h.handleSessionUpdate(t.Context(), parkChat, stepUpdate(t, "step-session-a", map[string]any{
+		"sessionUpdate": "session_info_update",
+		"_meta": map[string]any{"kiro": map[string]any{
+			"kind": "hook_update",
+			"hook": map[string]any{"hookId": "h1", "operationId": "op-1", "name": "lint", "status": "completed"},
+			"workflow": map[string]any{
+				"workflowId": gateRunID, "nodeId": "review", "nodePath": []string{gateRunID, "review"},
+			},
+		}},
+	}))
+}
+
+// workedFor is the step streaming from its first output frame until d later, on clock.
+func (g *throttleRig) workedFor(t *testing.T, clock *fakeClock, d time.Duration) {
+	t.Helper()
+	g.streamed(t)
+	clock.advance(d)
+	g.streamed(t)
+}
+
+// resumedAgain throttles the run once more and waits out the resume it is due, the nth.
+func (g *throttleRig) resumedAgain(t *testing.T, n int32) {
+	t.Helper()
+	g.throttled(t)
+	waitUntil(t, "the automatic resume", func() bool { return g.resumes.Load() == n })
+}
+
 // metered is the step session's usage frame, which carries no model output.
 func (g *throttleRig) metered(t *testing.T) {
 	t.Helper()
@@ -184,7 +222,7 @@ func (g *throttleRig) pauseParams() []map[string]any {
 	return append([]map[string]any(nil), g.pauses...)
 }
 
-// spend throttles the run past its budget with no progress between the pauses, waiting out each resume.
+// spend throttles the run past its budget with no output between the pauses, waiting out each resume.
 func (g *throttleRig) spend(t *testing.T) {
 	t.Helper()
 	for i := range int32(maxAutoHeals) {
@@ -225,16 +263,116 @@ func autoResumeStoppedAt(t *testing.T, h *Runtime) string {
 // A long step that keeps making progress between throttles is resumed after every one of them.
 func TestHealBudget_ProgressBetweenThrottlesResumesEveryOne(t *testing.T) {
 	t.Parallel()
-	g := newThrottleRig(t, nil)
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	g := newThrottleRig(t, nil, withHealClock(clock.now))
 	for i := range int32(maxAutoHeals + 1) {
 		g.throttled(t)
 		waitUntil(t, "the automatic resume", func() bool { return g.resumes.Load() >= i+1 })
-		g.streamed(t)
+		g.workedFor(t, clock, healHeadwayWindow)
 	}
 	awaitResumes(t, &g.resumes, maxAutoHeals+1)
 	if p := g.pauseParams(); len(p) != 0 {
 		t.Errorf("marotte wrote pauses %v of a run it resumes; KAS records each as the user's", p)
 	}
+}
+
+// A resume succeeds only once its steps keep producing output for healHeadwayWindow from their first output frame,
+// so a throttle that pauses the run again inside the window spends a heal and keeps the doubling spacing.
+func TestHealBudget_AResumeSucceedsOnlyOnOutputLastingTheWindow(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_000_000, 0)
+	t.Run("one tool call, then a throttle inside the window, spends a heal", func(t *testing.T) {
+		t.Parallel()
+		clock := &fakeClock{t: start}
+		g := newThrottleRig(t, nil, withHealClock(clock.now))
+		g.resumedAgain(t, 1)
+		g.toolCalled(t)
+		clock.advance(healHeadwayWindow - time.Second)
+		g.resumedAgain(t, 2)
+		if n := g.h.runs.healsSpent(gateRunID); n != 2 {
+			t.Errorf("heals spent = %d, want 2: a resume that paused again %v after its first output succeeded",
+				n, healHeadwayWindow-time.Second)
+		}
+	})
+	t.Run("a sustained throttle with a tool call after each resume stops after the budget", func(t *testing.T) {
+		t.Parallel()
+		clock := &fakeClock{t: start}
+		g := newThrottleRig(t, nil, withHealClock(clock.now))
+		for i := range int32(maxAutoHeals) {
+			g.resumedAgain(t, i+1)
+			g.toolCalled(t)
+			clock.advance(time.Second)
+		}
+		g.throttled(t)
+		waitUntil(t, "the run's stop recorded", func() bool { return autoResumeStoppedAt(t, g.h) != "" })
+		awaitResumes(t, &g.resumes, maxAutoHeals)
+	})
+	t.Run("output for the whole window, then a throttle, refunds the heal", func(t *testing.T) {
+		t.Parallel()
+		clock := &fakeClock{t: start}
+		g := newThrottleRig(t, nil, withHealClock(clock.now))
+		g.resumedAgain(t, 1)
+		g.workedFor(t, clock, healHeadwayWindow)
+		if n := g.h.runs.healsSpent(gateRunID); n != 0 {
+			t.Errorf("heals spent after %v of output = %d, want 0", healHeadwayWindow, n)
+		}
+		g.resumedAgain(t, 2)
+		if n := g.h.runs.healsSpent(gateRunID); n != 1 {
+			t.Errorf("heals spent = %d, want 1: the resume that worked for %v was not refunded", n, healHeadwayWindow)
+		}
+	})
+	t.Run("a node completing refunds at once", func(t *testing.T) {
+		t.Parallel()
+		clock := &fakeClock{t: start}
+		g := newThrottleRig(t, nil, withHealClock(clock.now))
+		g.resumedAgain(t, 1)
+		g.toolCalled(t)
+		progress := g.h.runs.healProgress(func(context.Context, marotte.ChatID, *marotte.RPCResponse) {})
+		progress(t.Context(), parkChat, pausedFrame(t, gateRunID, ""))
+		if n := g.h.runs.healsSpent(gateRunID); n != 0 {
+			t.Errorf("heals spent after a node completed = %d, want 0", n)
+		}
+	})
+	t.Run("a hook frame neither starts the window", func(t *testing.T) {
+		t.Parallel()
+		clock := &fakeClock{t: start}
+		g := newThrottleRig(t, nil, withHealClock(clock.now))
+		g.resumedAgain(t, 1)
+		g.hooked(t)
+		clock.advance(healHeadwayWindow)
+		g.streamed(t)
+		g.resumedAgain(t, 2)
+		if n := g.h.runs.healsSpent(gateRunID); n != 2 {
+			t.Errorf("heals spent = %d, want 2: a hook frame opened the resume's window", n)
+		}
+	})
+	t.Run("nor extends it", func(t *testing.T) {
+		t.Parallel()
+		clock := &fakeClock{t: start}
+		g := newThrottleRig(t, nil, withHealClock(clock.now))
+		g.resumedAgain(t, 1)
+		g.streamed(t)
+		clock.advance(healHeadwayWindow)
+		g.hooked(t)
+		g.resumedAgain(t, 2)
+		if n := g.h.runs.healsSpent(gateRunID); n != 2 {
+			t.Errorf("heals spent = %d, want 2: a hook frame closed the resume's window", n)
+		}
+	})
+	t.Run("each resume opens its own window", func(t *testing.T) {
+		t.Parallel()
+		clock := &fakeClock{t: start}
+		g := newThrottleRig(t, nil, withHealClock(clock.now))
+		g.resumedAgain(t, 1)
+		g.streamed(t)
+		clock.advance(time.Second)
+		g.resumedAgain(t, 2)
+		clock.advance(healHeadwayWindow - time.Second)
+		g.streamed(t)
+		if n := g.h.runs.healsSpent(gateRunID); n != 2 {
+			t.Errorf("heals spent = %d, want 2: the second resume's output was dated from the first's", n)
+		}
+	})
 }
 
 // Throttles with no model output between them stop the automatic resumes after the budget, with no pause written:
