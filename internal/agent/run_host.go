@@ -1816,11 +1816,11 @@ func (rs *Runs) resumeChainRuns(ctx context.Context, chatID marotte.ChatID, ende
 	return s
 }
 
-// maxAutoHeals bounds automatic resumes between two pieces of progress; a fourth try against a dead network says nothing.
+// maxAutoHeals bounds automatic resumes no lasting progress separates; a fourth try against a dead network says nothing.
 const maxAutoHeals = 3
 
-// healHeadwayWindow is how long a resume's steps must keep producing output, from their first output frame, for the
-// resume to count as succeeded and refund its heal (healHeadway).
+// healHeadwayWindow is how long after a resume's first output frame its steps must still produce one, with no pause
+// between, for the resume to count as succeeded and refund its heal (healHeadway).
 const healHeadwayWindow = 10 * time.Second
 
 // defaultHealBaseDelay is the first automatic resume's delay, doubling (5s, 10s, 20s), so a deliberate cancel
@@ -1857,6 +1857,7 @@ func (rs *Runs) healPaused(
 		if plan == healNone {
 			return
 		}
+		rs.shutHeadway(f.WorkflowID)
 		if plan == healRecheck {
 			rs.recheckAfterAskTurnEnds(ctx, chatID, &f)
 			return

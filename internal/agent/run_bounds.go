@@ -85,6 +85,9 @@ type runBoundsState struct {
 	// headwayFrom is when a run's steps first produced output since its latest claimed heal (healHeadway). Cleared
 	// with heals, and on each claim so every resume is judged on its own output.
 	headwayFrom map[string]time.Time
+	// headwayShut names runs whose latest resume paused again (shutHeadway), so no later frame refunds it. Cleared
+	// with heals and on each claim.
+	headwayShut map[string]struct{}
 	// cancelRetries counts refused-cancel retries since the last progress, separate from heals so neither starves the other.
 	cancelRetries map[string]int
 	// confirmed names triggered runs whose run_start this life reached the confirmer. Cleared with arms, so a
@@ -585,23 +588,45 @@ func (rs *Runs) claimHeal(workflowID string) (attempt int, ok bool) {
 	}
 	rs.bounds.heals[workflowID]++
 	delete(rs.bounds.headwayFrom, workflowID)
+	delete(rs.bounds.headwayShut, workflowID)
 	return rs.bounds.heals[workflowID], true
 }
 
-// healsSpent is how many automatic resumes the run has had since its last progress.
+// healsSpent is how many automatic resumes the run has had since its last lasting progress (healHeadway).
 func (rs *Runs) healsSpent(workflowID string) int {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	return rs.bounds.heals[workflowID]
 }
 
-// refundHeal returns a claimed heal whose resume was never written.
+// refundHeal returns a claimed heal whose resume was never written. The run is still paused, so the claim's window
+// is shut again: a late frame must not refund the resume before it.
 func (rs *Runs) refundHeal(workflowID string) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	if rs.bounds.heals[workflowID] > 0 {
 		rs.bounds.heals[workflowID]--
 	}
+	rs.shutHeadwayLocked(workflowID)
+}
+
+// shutHeadway fails the open window of a run that paused again: a step's frame can trail the pause frame, and the
+// resume that paused is not refunded by it.
+func (rs *Runs) shutHeadway(workflowID string) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.shutHeadwayLocked(workflowID)
+}
+
+func (rs *Runs) shutHeadwayLocked(workflowID string) {
+	if rs.bounds.heals[workflowID] == 0 {
+		return
+	}
+	delete(rs.bounds.headwayFrom, workflowID)
+	if rs.bounds.headwayShut == nil {
+		rs.bounds.headwayShut = map[string]struct{}{}
+	}
+	rs.bounds.headwayShut[workflowID] = struct{}{}
 }
 
 // healHeadway gives a run's heal budget back once its steps' model output spans healHeadwayWindow from the first
@@ -610,7 +635,7 @@ func (rs *Runs) refundHeal(workflowID string) {
 func (rs *Runs) healHeadway(workflowID string) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if rs.bounds.heals[workflowID] == 0 {
+	if _, shut := rs.bounds.headwayShut[workflowID]; shut || rs.bounds.heals[workflowID] == 0 {
 		return
 	}
 	now := rs.now()
@@ -637,6 +662,7 @@ func (rs *Runs) clearHealsLocked(workflowID string) {
 	delete(rs.bounds.heals, workflowID)
 	delete(rs.bounds.healWriteFailed, workflowID)
 	delete(rs.bounds.headwayFrom, workflowID)
+	delete(rs.bounds.headwayShut, workflowID)
 }
 
 // noteHealWrite records whether a claimed heal's resume write failed.

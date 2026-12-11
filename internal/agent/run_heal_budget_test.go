@@ -288,6 +288,7 @@ func TestHealBudget_AResumeSucceedsOnlyOnOutputLastingTheWindow(t *testing.T) {
 		g.resumedAgain(t, 1)
 		g.toolCalled(t)
 		clock.advance(healHeadwayWindow - time.Second)
+		g.streamed(t)
 		g.resumedAgain(t, 2)
 		if n := g.h.runs.healsSpent(gateRunID); n != 2 {
 			t.Errorf("heals spent = %d, want 2: a resume that paused again %v after its first output succeeded",
@@ -302,6 +303,7 @@ func TestHealBudget_AResumeSucceedsOnlyOnOutputLastingTheWindow(t *testing.T) {
 			g.resumedAgain(t, i+1)
 			g.toolCalled(t)
 			clock.advance(time.Second)
+			g.streamed(t)
 		}
 		g.throttled(t)
 		waitUntil(t, "the run's stop recorded", func() bool { return autoResumeStoppedAt(t, g.h) != "" })
@@ -319,6 +321,40 @@ func TestHealBudget_AResumeSucceedsOnlyOnOutputLastingTheWindow(t *testing.T) {
 		g.resumedAgain(t, 2)
 		if n := g.h.runs.healsSpent(gateRunID); n != 1 {
 			t.Errorf("heals spent = %d, want 1: the resume that worked for %v was not refunded", n, healHeadwayWindow)
+		}
+	})
+	t.Run("a frame trailing a pause inside the window does not refund it", func(t *testing.T) {
+		t.Parallel()
+		clock := &fakeClock{t: start}
+		g := newThrottleRig(t, nil, withHealClock(clock.now))
+		g.resumedAgain(t, 1)
+		// Holds the next claim back, so the trailing frame lands before it.
+		g.h.runs.healBaseDelay = time.Hour
+		g.toolCalled(t)
+		clock.advance(time.Second)
+		g.throttled(t)
+		clock.advance(healHeadwayWindow)
+		g.streamed(t)
+		if n := g.h.runs.healsSpent(gateRunID); n != 1 {
+			t.Errorf("heals spent = %d, want 1: a frame after the pause refunded the resume that paused", n)
+		}
+	})
+	t.Run("a resume whose write failed leaves the window shut", func(t *testing.T) {
+		t.Parallel()
+		clock := &fakeClock{t: start}
+		g := newThrottleRig(t, nil, withHealClock(clock.now))
+		g.resumedAgain(t, 1)
+		g.h.runs.healBaseDelay = time.Hour
+		g.throttled(t)
+		if _, ok := g.h.runs.claimHeal(gateRunID); !ok {
+			t.Fatal("Setup: the second heal was not claimed")
+		}
+		g.h.runs.refundHeal(gateRunID)
+		g.toolCalled(t)
+		clock.advance(healHeadwayWindow)
+		g.streamed(t)
+		if n := g.h.runs.healsSpent(gateRunID); n != 1 {
+			t.Errorf("heals spent = %d, want 1: a frame after a failed resume write refunded the resume that paused", n)
 		}
 	})
 	t.Run("a node completing refunds at once", func(t *testing.T) {
