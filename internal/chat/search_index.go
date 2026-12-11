@@ -31,7 +31,8 @@ const (
 // pre-append log.
 type chatFilter struct {
 	// tails is each open (turn, lane)'s last message text runes a trigram across the next text entry takes
-	// (indexEntry). Written only under the chat's lock, never read by a query.
+	// (indexEntry). Written under the chat's lock, or the index's before endBuild publishes the filter; never read
+	// by a query.
 	tails map[toolRunKey]string
 	// turns is each open turn's unsettled calls, held only for a turn with one, so an appended result's title reads
 	// its call; the result, else the turn's close, drops each. Same lock as tails.
@@ -239,13 +240,27 @@ func queryTrigrams(terms []textsearch.Term) []uint64 {
 	return keys
 }
 
-// searchIndex holds the filters by chat id, and a count of each chat's writes that extend and drop bump. The zero
-// value is ready to use.
+// searchIndex holds the filters by chat id, a count of each chat's writes that extend and drop bump, and the
+// entries appended while a build of a chat with no filter decodes. The zero value is ready to use.
 type searchIndex struct {
 	filters map[marotte.ChatID]*chatFilter
-	// writes never forgets a chat: a read that started before a remove must not put a filter after it.
+	builds  map[marotte.ChatID]*filterBuild
+	// writes and dropped never forget a chat: a read that started before a remove must not put a filter after it.
 	writes map[marotte.ChatID]uint64
-	mu     sync.Mutex
+	// dropped is the write count of the chat's newest drop; a build begun before it lacks what that write changed.
+	dropped map[marotte.ChatID]uint64
+	mu      sync.Mutex
+}
+
+// filterBuild is one chat's builds in flight and every entry extend saw meanwhile, each at its write count.
+type filterBuild struct {
+	appended []countedEntry
+	readers  int
+}
+
+type countedEntry struct {
+	entry  marotte.Entry
+	writes uint64
 }
 
 func (x *searchIndex) lookup(id marotte.ChatID) (*chatFilter, bool) {
@@ -255,20 +270,41 @@ func (x *searchIndex) lookup(id marotte.ChatID) (*chatFilter, bool) {
 	return f, ok
 }
 
-// writesOf is the chat's write count, which a read takes under the chat's lock for putUnwritten.
-func (x *searchIndex) writesOf(id marotte.ChatID) uint64 {
+// beginBuild answers the chat's write count for a build's snapshot, taken under the chat's lock, and holds the
+// entries appended from then on until endBuild.
+func (x *searchIndex) beginBuild(id marotte.ChatID) uint64 {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.builds == nil {
+		x.builds = make(map[marotte.ChatID]*filterBuild)
+	}
+	b := x.builds[id]
+	if b == nil {
+		b = &filterBuild{}
+		x.builds[id] = b
+	}
+	b.readers++
 	return x.writes[id]
 }
 
-// putUnwritten records f, built from a read taken at write count writes, unless the chat has a filter or was written
-// since: that write's extend found no filter to add to, so f would lack it and hide a real hit.
-func (x *searchIndex) putUnwritten(id marotte.ChatID, writes uint64, f *chatFilter) {
+// endBuild ends a build begun at write count writes, recording f, nil for a failed read, unless the chat has a
+// filter or was dropped since. The entries appended since the snapshot go into f first, in write order, under the
+// index's lock: extend found no filter to add them to, and the next extend adds to f only after this publishes it.
+func (x *searchIndex) endBuild(id marotte.ChatID, writes uint64, f *chatFilter) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if _, indexed := x.filters[id]; indexed || x.writes[id] != writes {
+	b := x.builds[id]
+	b.readers--
+	if b.readers == 0 {
+		delete(x.builds, id)
+	}
+	if _, indexed := x.filters[id]; f == nil || indexed || x.dropped[id] > writes {
 		return
+	}
+	for i := range b.appended {
+		if b.appended[i].writes > writes {
+			f.addEntry(&b.appended[i].entry)
+		}
 	}
 	if x.filters == nil {
 		x.filters = make(map[marotte.ChatID]*chatFilter)
@@ -281,6 +317,10 @@ func (x *searchIndex) drop(id marotte.ChatID) {
 	defer x.mu.Unlock()
 	delete(x.filters, id)
 	x.countLocked(id)
+	if x.dropped == nil {
+		x.dropped = make(map[marotte.ChatID]uint64)
+	}
+	x.dropped[id] = x.writes[id]
 }
 
 func (x *searchIndex) countLocked(id marotte.ChatID) {
@@ -291,7 +331,7 @@ func (x *searchIndex) countLocked(id marotte.ChatID) {
 }
 
 // Only a full read builds a filter. The caller holds the chat's lock, ordering this against other appends and, through
-// the write count, against a read's snapshot (putUnwritten).
+// the write count, against a build's snapshot (beginBuild). With no filter, a build in flight keeps a copy of e.
 func (x *searchIndex) extend(id marotte.ChatID, e *marotte.Entry) {
 	if e.Kind == marotte.EntryKindRunNamed {
 		// A name changes the text of wakes filed before it, which only a rebuild indexes.
@@ -301,6 +341,9 @@ func (x *searchIndex) extend(id marotte.ChatID, e *marotte.Entry) {
 	x.mu.Lock()
 	x.countLocked(id)
 	f, ok := x.filters[id]
+	if b := x.builds[id]; !ok && b != nil {
+		b.appended = append(b.appended, countedEntry{entry: *e, writes: x.writes[id]})
+	}
 	x.mu.Unlock()
 	if ok {
 		f.addEntry(e)

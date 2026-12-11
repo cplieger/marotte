@@ -164,14 +164,15 @@ func (s *Store) indexedRead(ctx context.Context, ce chatEntry) (c *marotte.Chat,
 		return nil, nil, nil, nil, err
 	}
 	if entries, children, err = snap.decode(); err != nil {
+		s.index.endBuild(id, writes, nil)
 		return nil, nil, nil, nil, err
 	}
-	s.index.putUnwritten(id, writes, buildChatFilter(c.Name, entries, children...))
+	s.index.endBuild(id, writes, buildChatFilter(c.Name, entries, children...))
 	return c, entries, drawn, children, nil
 }
 
-// indexedSnapshot is indexedRead's part under the chat's lock, with the index's write count for the chat: writers
-// count under the same lock, so a filter put at that count matches the bytes the snapshot read.
+// indexedSnapshot is indexedRead's part under the chat's lock, with the build's write count (beginBuild): writers
+// count under the same lock, so that count matches the bytes the snapshot read. The caller owes endBuild.
 func (s *Store) indexedSnapshot(ctx context.Context, id marotte.ChatID) (c *marotte.Chat, snap logsRead, drawn map[string]struct{}, writes uint64, err error) {
 	m := s.lock(id)
 	m.Lock()
@@ -188,7 +189,7 @@ func (s *Store) indexedSnapshot(ctx context.Context, id marotte.ChatID) (c *maro
 	if snap, err = s.snapshotLogsLocked(ctx, id, l); err != nil {
 		return nil, logsRead{}, nil, 0, err
 	}
-	return c, snap, drawnSet(l.RailRows()), s.index.writesOf(id), nil
+	return c, snap, drawnSet(l.RailRows()), s.index.beginBuild(id), nil
 }
 
 // chatEntries lists every chat directory (a valid id with chat.json). A failed listing, an unread header or a dying

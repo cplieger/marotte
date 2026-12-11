@@ -3,8 +3,10 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -164,6 +166,35 @@ func TestStoreReads_AnAppendLandsWhileTheReadDecodes(t *testing.T) {
 			_, err := f.s.SubagentEntries(f.ctx, f.id, "sess_child")
 			return err
 		}},
+		{"prompt target", EntriesFileName, func(f *decodeFixture) error {
+			_, found, err := f.s.PromptTarget(f.ctx, f.id, "m-live")
+			if err == nil && !found {
+				err = errors.New("no target for m-live")
+			}
+			return err
+		}},
+		{"prompt receipt", EntriesFileName, func(f *decodeFixture) error {
+			r, err := f.s.PromptReceipt(f.ctx, f.id, "m-live")
+			if err == nil && !r.Opened {
+				err = errors.New("m-live not opened")
+			}
+			return err
+		}},
+		{"prompt attachment paths", EntriesFileName, func(f *decodeFixture) error {
+			_, err := f.s.PromptAttachmentPaths(f.ctx, f.id, "")
+			return err
+		}},
+		{"prompt texts", EntriesFileName, func(f *decodeFixture) error {
+			texts, err := f.s.PromptTexts(f.ctx, f.id)
+			if err == nil && !slices.Contains(texts, "keep going") {
+				err = fmt.Errorf("prompt texts %q lack the live prompt", texts)
+			}
+			return err
+		}},
+		{"empty compactions", EntriesFileName, func(f *decodeFixture) error {
+			_, err := f.s.EmptyCompactions(f.ctx, f.id)
+			return err
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDecodeFixture(t)
@@ -191,9 +222,41 @@ func TestSearchAll_AnAppendLandsWhileTheReadDecodes(t *testing.T) {
 			if len(first.Matches) != 1 || first.Matches[0].ID != f.id {
 				t.Errorf("searchAll(zanzibar) = %+v, want the parent chat", first.Matches)
 			}
+			if fl, ok := f.s.index.lookup(f.id); !ok || !fl.holdsAll(trigramsOf("wombat")) {
+				t.Errorf("after a search whose build saw an append: filter held %v, holds the append %v, want both", ok, ok && fl.holdsAll(trigramsOf("wombat")))
+			}
 			if got := f.s.searchAll(f.ctx, "wombat"); len(got.Matches) != 1 || got.Matches[0].ID != f.id {
 				t.Errorf("searchAll(wombat) after an append during the filter's read = %+v, want the parent chat", got.Matches)
 			}
 		})
+	}
+}
+
+// A header write during the build's decode changes what the filter must hold, so that build stores no filter and the
+// next search reads the new title.
+func TestSearchAll_AHeaderWriteDuringTheBuildStoresNoFilter(t *testing.T) {
+	f := newDecodeFixture(t)
+	g := gateDecodes(t, EntriesFileName)
+	done := make(chan SearchAllResult, 1)
+	go func() { done <- f.s.searchAll(f.ctx, "zanzibar") }()
+	select {
+	case <-g.reached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the search never reached its decode")
+	}
+	if _, err := f.s.Mutate(f.ctx, f.id, func(c *marotte.Chat, _ bool) bool {
+		c.Name = "quokka almanac"
+		return true
+	}); err != nil {
+		t.Fatalf("Mutate during the build: %v", err)
+	}
+	g.open()
+	<-done
+
+	if _, ok := f.s.index.lookup(f.id); ok {
+		t.Error("a build that saw a header write stored its filter")
+	}
+	if got := f.s.searchAll(f.ctx, "quokka"); len(got.Matches) != 1 || got.Matches[0].ID != f.id {
+		t.Errorf("searchAll(quokka) after the rename = %+v, want the parent chat", got.Matches)
 	}
 }

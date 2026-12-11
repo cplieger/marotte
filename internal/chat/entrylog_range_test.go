@@ -11,7 +11,7 @@ import (
 
 // The lower bound is inclusive: from == 0 is the whole turn, a tail is the wire's exclusive `after` plus one. An
 // exclusive reading re-serves an entry the client holds, which its store treats as a hole.
-func TestEntryLog_TurnRangeTakesAnInclusiveLowerBound(t *testing.T) {
+func TestTurnPageOf_TakesAnInclusiveLowerBound(t *testing.T) {
 	f := newLogFixture(t)
 	turn := f.prompt("hello")
 	f.append(turn, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "one"})
@@ -20,68 +20,68 @@ func TestEntryLog_TurnRangeTakesAnInclusiveLowerBound(t *testing.T) {
 
 	whole, err := turnRange(f.log, turn, 0)
 	if err != nil {
-		t.Fatalf("Setup: TurnRange(%q, 0): %v", turn, err)
+		t.Fatalf("Setup: turnRange(%q, 0): %v", turn, err)
 	}
 	wantShapes(t, whole, []string{"0:/turn_open", "1:/text", "2:/text", "3:/turn_close"},
-		"TurnRange(turn, 0)")
+		"turnRange(turn, 0)")
 
 	tail, err := turnRange(f.log, turn, 2)
 	if err != nil {
-		t.Fatalf("TurnRange(%q, 2): %v", turn, err)
+		t.Fatalf("turnRange(%q, 2): %v", turn, err)
 	}
-	wantShapes(t, tail, []string{"2:/text", "3:/turn_close"}, "TurnRange(turn, 2)")
+	wantShapes(t, tail, []string{"2:/text", "3:/turn_close"}, "turnRange(turn, 2)")
 
 	last, err := turnRange(f.log, turn, 3)
 	if err != nil {
-		t.Fatalf("TurnRange(%q, 3): %v", turn, err)
+		t.Fatalf("turnRange(%q, 3): %v", turn, err)
 	}
-	wantShapes(t, last, []string{"3:/turn_close"}, "TurnRange(turn, 3) — the bound's own entry")
+	wantShapes(t, last, []string{"3:/turn_close"}, "turnRange(turn, 3) — the bound's own entry")
 
 	past, err := turnRange(f.log, turn, 4)
 	if err != nil {
-		t.Fatalf("TurnRange(%q, 4): %v", turn, err)
+		t.Fatalf("turnRange(%q, 4): %v", turn, err)
 	}
 	if len(past) != 0 {
-		t.Errorf("TurnRange(turn, 4) = %v, want no entries: nothing at or above the bound", shapes(past))
+		t.Errorf("turnRange(turn, 4) = %v, want no entries: nothing at or above the bound", shapes(past))
 	}
 }
 
-// TurnPage returns the seq the page speaks for: an empty page answers `from - 1`. The log's newest could be a seal
+// turnPageOf answers the seq the page speaks for: an empty page answers `from - 1`. The log's newest could be a seal
 // ahead of the page, a stamp the client could never satisfy.
-func TestEntryLog_TurnPageStampsThePageRatherThanTheLog(t *testing.T) {
+func TestTurnPageOf_StampsThePageRatherThanTheLog(t *testing.T) {
 	f := newLogFixture(t)
 	turn := f.prompt("hello")
 	f.append(turn, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "one"})
 
 	newest, ok := f.log.newestSeq(turn)
 	if !ok || newest != 1 {
-		t.Fatalf("Setup: NewestSeq(%q) = %d, %v; want 1, true", turn, newest, ok)
+		t.Fatalf("Setup: newestSeq(%q) = %d, %v; want 1, true", turn, newest, ok)
 	}
 
 	entries, served, err := turnPage(f.log, turn, 0)
 	if err != nil {
-		t.Fatalf("TurnPage(%q, 0): %v", turn, err)
+		t.Fatalf("turnPage(%q, 0): %v", turn, err)
 	}
 	if len(entries) != 2 || served != 1 {
-		t.Fatalf("TurnPage(turn, 0) = %v, newestSeq %d; want the whole turn and 1",
+		t.Fatalf("turnPage(turn, 0) = %v, newestSeq %d; want the whole turn and 1",
 			shapes(entries), served)
 	}
 
 	// Level with the log, the two rules agree.
 	if entries, served, err = turnPage(f.log, turn, newest+1); err != nil {
-		t.Fatalf("TurnPage(%q, %d): %v", turn, newest+1, err)
+		t.Fatalf("turnPage(%q, %d): %v", turn, newest+1, err)
 	}
 	if len(entries) != 0 || served != newest {
-		t.Errorf("TurnPage(turn, %d) = %v, newestSeq %d; want no entries and %d",
+		t.Errorf("turnPage(turn, %d) = %v, newestSeq %d; want no entries and %d",
 			newest+1, shapes(entries), served, newest)
 	}
 
 	// A caller ahead of the log separates them.
 	if entries, served, err = turnPage(f.log, turn, newest+4); err != nil {
-		t.Fatalf("TurnPage(%q, %d): %v", turn, newest+4, err)
+		t.Fatalf("turnPage(%q, %d): %v", turn, newest+4, err)
 	}
 	if len(entries) != 0 || served != newest+3 {
-		t.Errorf("TurnPage(turn, %d) = %v, newestSeq %d; want no entries and %d, the caller's own cursor",
+		t.Errorf("turnPage(turn, %d) = %v, newestSeq %d; want no entries and %d, the caller's own cursor",
 			newest+4, shapes(entries), served, newest+3)
 	}
 }

@@ -1547,7 +1547,7 @@ type window struct {
 
 // window snapshots the newest surviving turns, or those below before when it names a surviving turn here: at most
 // `turns` of them, contiguous, and no more than maxBytes of log lines, except that the newest one is always served
-// whole however large. A turn is never split. One pread per byte range; lines of turns outside the set are skipped.
+// whole however large. A turn is never split.
 func (l *EntryLog) window(turns int, before string, maxBytes int64) (window, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
