@@ -57,6 +57,7 @@ const m = vi.hoisted(() => {
       claims.applyRoute.length = 0;
     },
     loadList: vi.fn(),
+    scheduleListRetry: vi.fn(),
     notifyStreamConnected: vi.fn(),
     loadSettings: vi.fn(),
     resolveIdentity: vi.fn(),
@@ -164,6 +165,7 @@ vi.mock("./forge-store.js", () => ({ notifyStreamConnected: m.notifyStreamConnec
 vi.mock("./actions/settings.js", () => ({ logout: { name: "settings.logout" } }));
 vi.mock("./store-load.js", () => ({
   loadList: m.loadList,
+  scheduleListRetry: m.scheduleListRetry,
   requestTurnRange: m.requestTurnRange,
   abortReadsForRevert: m.abortReadsForRevert,
   registerRequiredPageFailure: m.registerRequiredPageFailure,
@@ -584,8 +586,8 @@ describe("the chat list is read once per cold boot", () => {
   });
 
   it("recovers a read that FAILED while the stream was already up", async () => {
-    // The case the latch's ANSWER half exists for: the boot's connection is skipped, the read
-    // fails, and a stream that never dropped sends no later `connected`.
+    // The boot's connection is skipped while its read is out, the read fails, and a stream that
+    // never dropped sends no later `connected`.
     m.loadList.mockResolvedValue(false);
     m.getSessions.mockReturnValue([]);
 
@@ -596,6 +598,10 @@ describe("the chat list is read once per cold boot", () => {
     // The boot's own read, plus the recovery it triggered. No third: the hook
     // skipped the connect, because at that moment the read had not settled.
     expect(m.loadList).toHaveBeenCalledTimes(2);
+    // The recovery failed too, and only the ladder revisits it on that stream.
+    await vi.waitFor(() => {
+      expect(m.scheduleListRetry).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("does not recover a read that SUCCEEDED", async () => {
@@ -604,6 +610,7 @@ describe("the chat list is read once per cold boot", () => {
     await startBoot({ applyRoute: m.applyRoute });
 
     expect(m.loadList).toHaveBeenCalledTimes(1);
+    expect(m.scheduleListRetry).not.toHaveBeenCalled();
   });
 
   it("does not recover a failed read with no stream up, because a connect will cover it", async () => {

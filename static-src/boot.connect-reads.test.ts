@@ -1,6 +1,7 @@
 // The whole app, booted against the canned set with its chat list and tab set reads failing while
-// the stream is down: the first `connected` reads each collection once, and a later one, whose
-// digest names no change, reads neither.
+// the stream is down: the first connection reads each collection once (the tab set from the boot's
+// own settle, since the hello lands while that read is out), and a reconnect whose digest names no
+// change reads neither.
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { bootCanned, type CannedOverride } from "./__test-helpers__/canned-app.js";
@@ -31,7 +32,7 @@ afterAll(() => {
 });
 
 describe("a boot whose chat list and tab set reads failed while the stream was down", () => {
-  it("reads each once on the first connected, and neither on a reconnect", async () => {
+  it("reads each once on the first connection, and neither on a reconnect", async () => {
     const app = await bootCanned(
       "history",
       new Map([
@@ -43,7 +44,7 @@ describe("a boot whose chat list and tab set reads failed while the stream was d
     const boot = app.counted.map((c) => c.route);
     const { getSessions } = await import("./store.js");
     expect(count(boot, CHATS), "the failed boot chat read and the first connected's").toBe(2);
-    expect(count(boot, TABS), "the failed boot tab read and the first connected's").toBe(2);
+    expect(count(boot, TABS), "the failed boot tab read and the boot settle's").toBe(2);
     expect(getSessions(), "the chats the first connected read").toHaveLength(CANNED_CHATS);
 
     const from = app.counted.length;

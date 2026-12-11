@@ -497,9 +497,8 @@ describe("loadList rebuilds each row from the header", () => {
   });
 
   it("carries every client-only projection across the rebuild", async () => {
-    // The server sends none of these, so rebuilding from a header alone silently resets them — and
-    // `loadList` runs on every `connected`, so an ordinary network recovery dropped the agent's
-    // declared status and read a loaded chat as never-loaded.
+    // The server sends none of these, so rebuilding from a header alone resets them, and
+    // `loadList` re-runs on ordinary operation (a digest, a missed frame).
     const s = seedSession("c1", {
       thinking: true,
       working_label: "Working",
@@ -574,8 +573,8 @@ describe("the retry ladder behind a failed list load", () => {
   });
 
   it("climbs three rungs at a doubling delay and then gives up", async () => {
-    // Bounded because the next SSE `connected` refetches the list anyway: what this covers is the
-    // window in between, which no other trigger revisits.
+    // Bounded because the next connection covers the list: what this covers is the window in
+    // between, which no other trigger revisits.
     mockApiGetTyped.mockResolvedValue(null);
     await loadList();
     expect(mockApiGetTyped).toHaveBeenCalledTimes(1);

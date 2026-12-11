@@ -57,6 +57,7 @@ const {
   mockFetchCatalog,
   mockInventoryHeld,
   mockRefreshPRs,
+  mockScheduleListRetry,
 } = vi.hoisted(() => ({
   mockLoadList: vi.fn((_signal?: AbortSignal) => Promise.resolve(true)),
   mockLoadMessages: vi.fn((_id: string, _before?: string, _signal?: AbortSignal) =>
@@ -71,11 +72,13 @@ const {
   mockFetchCatalog: vi.fn((_opts?: { signal?: AbortSignal }) => Promise.resolve()),
   mockInventoryHeld: vi.fn(() => false),
   mockRefreshPRs: vi.fn((_signal?: AbortSignal) => Promise.resolve()),
+  mockScheduleListRetry: vi.fn(),
 }));
 vi.mock("./store-load.js", () => ({
   loadList: mockLoadList,
   loadMessages: mockLoadMessages,
   requestTurnRange: mockRequestTurnRange,
+  scheduleListRetry: mockScheduleListRetry,
 }));
 vi.mock("./tabs-sync.js", () => ({ listTabs: mockListTabs }));
 vi.mock("./run-store.js", () => ({
@@ -214,6 +217,7 @@ beforeEach(() => {
   mockFetchCatalog.mockResolvedValue(undefined);
   mockInventoryHeld.mockReturnValue(false);
   mockRefreshPRs.mockClear();
+  mockScheduleListRetry.mockClear();
   // The hub's answer to a rescope, at the epoch every scripted hello presents.
   scripted.respond("/api/events/scope", () => json({ epoch: EPOCH_A, offset: "3" }));
 });
@@ -284,6 +288,46 @@ async function connectSettled(): Promise<ReturnType<ScriptedFetch["connections"]
   markHydrated();
   await until(() => syncs() === 1, "the /api/sync request");
   return conn;
+}
+
+/** A `chats` frame for chat c1, a whole header where the wire's decoder requires one. */
+function chatsFrame(
+  type: "chat_created" | "chat_updated" | "chat_deleted",
+  version: string,
+): ServerEvent {
+  const subject = { kind: "chats", ref: "", version };
+  if (type === "chat_deleted") {
+    return { type, chat_id: "c1", payload: { id: "c1" }, subject };
+  }
+  return {
+    type,
+    chat_id: "c1",
+    payload: {
+      id: "c1",
+      name: `v${version}`,
+      run: {
+        send: "prompt",
+        entries: [],
+        next_wait: { after: "next" },
+        unread_wait: { after: "next" },
+        version: 0,
+      },
+      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
+      created_at: 1,
+      updated_at: Number(version),
+      turn_count: 0,
+    },
+    subject,
+  };
+}
+
+function pendingFrame(): ServerEvent {
+  return {
+    type: "pending_snapshot",
+    chat_id: "",
+    payload: { items: [] },
+    subject: { kind: "pending", ref: "", version: "3" },
+  };
 }
 
 describe("the connect", () => {
@@ -643,6 +687,89 @@ describe("frames", () => {
     await until(() => seen.length === 1, "the frame to be delivered");
     expect(versionMap().snapshot().held).toEqual(held);
     expect(mockLoadList, "list reads").toHaveBeenCalledTimes(reads);
+    expect(mockScheduleListRetry, "ladders armed").not.toHaveBeenCalled();
+  });
+
+  it("arms the list ladder when the read after a missed chats frame fails", async () => {
+    // The version is forgotten, so neither a later frame nor a digest asks for the list again.
+    observeStamp({ kind: "chats", ref: "", version: "4" });
+    const conn = await connectSettled();
+    mockLoadList.mockClear();
+    mockLoadList.mockResolvedValue(false);
+    conn?.frame(chatsFrame("chat_deleted", "6"));
+    await until(() => mockScheduleListRetry.mock.calls.length === 1, "the ladder to be armed");
+    expect(mockLoadList, "list reads").toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { type: "chat_updated", version: "4", why: "an update at the held version" },
+    { type: "chat_updated", version: "3", why: "an update below it" },
+    { type: "chat_created", version: "3", why: "a create below it" },
+  ] as const)("on a page holding chats v4, drops $why", async ({ type, version }) => {
+    // The held list already holds that change, and the frame's older header would overwrite it.
+    observeStamp({ kind: "chats", ref: "", version: "4" });
+    const conn = await connectSettled();
+    mockLoadList.mockClear();
+    conn?.frame(chatsFrame(type, version));
+    // Written second, it reaches the bus only after the dropped frame was decided.
+    conn?.frame(pendingFrame());
+    await until(() => seen.length > 0, "a frame to be delivered");
+    expect(seen.map((e) => e.type)).toEqual(["pending_snapshot"]);
+    expect(hasSubject("chats", "")).toBe(true);
+    expect(versionMap().snapshot().held).toContainEqual({ kind: "chats", ref: "", version: "4" });
+    expect(mockLoadList, "list reads").not.toHaveBeenCalled();
+  });
+
+  it("drains only the frames past the boot's list once it holds that list's version", async () => {
+    // A cold load's frames wait for the list (`markHydrated`), and the list read stamps the version
+    // it read before its scan, so a drained frame at or below it is already in the store.
+    const conn = await connect();
+    conn?.frame(chatsFrame("chat_updated", "3"));
+    conn?.frame(chatsFrame("chat_deleted", "4"));
+    conn?.frame(chatsFrame("chat_updated", "5"));
+    observeStamp({ kind: "chats", ref: "", version: "4" });
+    markHydrated();
+    await until(() => seen.some((e) => e.subject?.version === "5"), "the last drained frame");
+    expect(seen.map((e) => [e.type, e.subject?.version])).toEqual([
+      ["chat_deleted", "4"],
+      ["chat_updated", "5"],
+    ]);
+    expect(versionMap().snapshot().held).toContainEqual({ kind: "chats", ref: "", version: "5" });
+  });
+
+  it.each([
+    { held: false, reads: 0, version: [], why: "repairs nothing on a page holding no list" },
+    { held: true, reads: 1, version: ["4"], why: "re-reads a held list and keeps its version" },
+  ])("a chats frame whose handler threw $why", async ({ held, reads, version }) => {
+    if (held) {
+      observeStamp({ kind: "chats", ref: "", version: "4" });
+    }
+    scripted.respond("/api/sync", digestAnswer([]));
+    init(
+      (evt) => {
+        seen.push(evt);
+        return evt.subject?.kind === "chats";
+      },
+      () => undefined,
+    );
+    await until(() => scripted.connections.length === 1, "the first connection");
+    const conn = scripted.connections[0];
+    conn?.hello();
+    markHydrated();
+    if (held) {
+      // A page holding nothing has nothing to digest.
+      await until(() => syncs() === 1, "the /api/sync request");
+    }
+    mockLoadList.mockClear();
+    conn?.frame(chatsFrame("chat_updated", "5"));
+    await until(() => seen.length === 1, "the frame to be delivered");
+    expect(mockLoadList, "list reads").toHaveBeenCalledTimes(reads);
+    expect(
+      versionMap()
+        .snapshot()
+        .held.filter((h) => h.kind === "chats")
+        .map((h) => h.version),
+    ).toEqual(version);
   });
 
   it("does not observe a chat stamp for a chat whose window is not resident", async () => {

@@ -15,6 +15,7 @@ import {
   loadList,
   registerRequiredPageFailure,
   requestTurnRange,
+  scheduleListRetry,
 } from "./store-load.js";
 import {
   getActive,
@@ -462,7 +463,12 @@ let streamUp = false;
  *  one gap a digest cannot name: it compares only the versions a page holds. */
 function readUnheldChats(): void {
   if (streamUp && !hasSubject("chats", "")) {
-    void loadList();
+    // No later `connected` comes while the stream stays up, so a failed read needs the ladder.
+    void loadList().then((ok) => {
+      if (!ok) {
+        scheduleListRetry();
+      }
+    });
   }
 }
 
