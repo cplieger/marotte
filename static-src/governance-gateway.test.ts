@@ -135,6 +135,33 @@ describe("the gateway block", () => {
     expect(section.textContent).not.toContain("Remove key");
   });
 
+  it("says a key change no engine was running to take reached nothing", async () => {
+    const sentence = "The agent engine is not running. Try again once it is back.";
+    vi.stubGlobal("fetch", (url: unknown): Promise<Response> =>
+      Promise.resolve(
+        url === `${location.origin}/api/governance/gateway-key`
+          ? new Response(JSON.stringify({ error: sentence, code: "engine_down" }), { status: 503 })
+          : new Response("", { status: 404 }),
+      ),
+    );
+    govern({ ...grace, key_stored: true });
+    const error = (): string | null | undefined =>
+      document.getElementById("governance-gateway-error")?.textContent;
+    const input = document.getElementById(GATEWAY_KEY_INPUT_ID) as HTMLInputElement;
+    input.value = "gw-key";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.form?.requestSubmit();
+    await vi.waitFor(() => {
+      expect(error()).toBe(sentence);
+    });
+    govern({ ...grace, key_stored: true, key_updated_by: "user" });
+    expect(error()).toBe("");
+    [...section.querySelectorAll("button")].find((b) => b.textContent === "Remove key")?.click();
+    await vi.waitFor(() => {
+      expect(error()).toBe(sentence);
+    });
+  });
+
   it("is absent with no gateway in force", () => {
     govern(undefined);
     expect(document.getElementById(GATEWAY_KEY_INPUT_ID)).toBeNull();

@@ -48,12 +48,24 @@ function errorMessage(data: { error: string }): string {
   return typeof detail === "string" && detail !== "" ? `${data.error}: ${detail}` : data.error;
 }
 
+/** git's words on a failed command, kept as the error's cause: reactive words the failure's message itself once the
+ *  command may have run, as a 2xx it could not decode does. */
+class GitSaid {
+  constructor(readonly words: string) {}
+}
+
+/** What git said about a failed /api/git command, or undefined for any other failure. */
+export function gitSaid(err: { readonly cause?: unknown }): string | undefined {
+  return err.cause instanceof GitSaid ? err.cause.words : undefined;
+}
+
 /** Decodes the /api/git 200-with-error envelope (internal/git/helpers.go writeCmdResult) into an
  *  ActionError with code "git", never retried: the command may have had side effects. Shared with
  *  git-branch.ts. */
 export function decodeGitResult(data: unknown): GitCmdResult {
   if (hasErrorString(data) && data.error !== "") {
-    throw new ActionError(errorMessage(data), { code: "git" });
+    const words = errorMessage(data);
+    throw new ActionError(words, { code: "git", cause: new GitSaid(words) });
   }
   return liftOutput(data);
 }

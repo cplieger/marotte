@@ -4,6 +4,7 @@
 // ---------------------------------------------------------------------------
 
 import { effect, el } from "@cplieger/reactive";
+import { saidOr } from "./actions/server-sentence.js";
 import { $ } from "./dom.js";
 import { confirm as confirmDialog } from "./confirm.js";
 import { parseConflicts } from "./conflict.js";
@@ -393,7 +394,7 @@ function dispatchSave(state: FileState, text: string, fileId: string | undefined
       if (!settles()) {
         return;
       }
-      state.alert.value = { kind: "failed", sentence: e.message || "Save failed" };
+      state.alert.value = { kind: "failed", sentence: saidOr(e, "Save failed") || "Save failed" };
       restoreUI(state);
     },
     onSuccess: (outcome: SaveOutcome) => {

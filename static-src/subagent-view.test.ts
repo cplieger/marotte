@@ -45,6 +45,7 @@ vi.mock("./subagent-slice.js", { spy: true });
 // stay real for the graph behind subagent-view; the one case that drives it stubs
 // the implementation, because the real refresh reaches the loader.
 vi.mock("./chat.js", { spy: true });
+vi.mock("./toast.js", { spy: true });
 const store = await import("./store.js");
 const { hasTab, openSubagentRefs } = await import("./tabs.js");
 const { subagentRef } = await import("./tab-materialize.js");
@@ -57,6 +58,7 @@ const { clearAllEntrySigs } = await import("./store-signals.js");
 const { mountedWindow } = await import("./messages-blocks.js");
 const { recheckUnsaved, unsavedOwners } = await import("./unsaved.js");
 const { dispatch } = await import("./bus.js");
+const { showToast } = await import("./toast.js");
 const mockHasTab = vi.mocked(hasTab);
 
 /** `messages-blocks.ts`'s unexported `renderIDFor`, mirrored: the registry is the only observable
@@ -1162,6 +1164,38 @@ describe("a sub-agent session's page", () => {
     showSubagent("c-two", "sess-1");
     await vi.waitFor(() => {
       expect(input().value).toBe("words for one");
+    });
+  });
+
+  it("words a stop or a redirect that may have gone through from the flag", async () => {
+    worker.use(
+      http.post("/api/chats/:chat/subagents/:session/cancel", () =>
+        HttpResponse.json({ error: "the bridge fell over" }, { status: 500 }),
+      ),
+      http.post("/api/chats/:chat/subagents/:session/prompt", () =>
+        HttpResponse.json({ error: "the bridge fell over" }, { status: 500 }),
+      ),
+    );
+    movedChild("c-doubt", "t-doubt", "sess-doubt");
+    show("c-doubt", "sess-doubt");
+    await vi.waitFor(() => {
+      expect(composerShown()).toBe(true);
+    });
+    vi.mocked(showToast).mockClear();
+    (document.querySelector("#subagent-composer .subagent-stop") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(showToast).toHaveBeenCalledWith(
+        "The sub-agent did not stop: it may have gone through, so check before you try again",
+        "error",
+      );
+    });
+    input().value = "words that may land";
+    (document.getElementById("subagent-composer") as HTMLFormElement).requestSubmit();
+    await vi.waitFor(() => {
+      expect(showToast).toHaveBeenCalledWith(
+        "The sub-agent did not take the message: it may have gone through, so check before you try again",
+        "error",
+      );
     });
   });
 });

@@ -2,13 +2,13 @@
 
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
+import { contrastScript, noContrastScript, ratios } from "./__test-helpers__/css-pair.js";
 import { ruleBody } from "./__test-helpers__/css-rules.js";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const script = join(here, "..", "scripts", "css-contrast.py");
 
 /** The stylesheet, read with `node:fs` rather than through the shared helper's `?raw` glob. */
 function loadCSS(name: string): string {
@@ -36,38 +36,13 @@ const BAR = "--c-bg-secondary";
 const fill = (hue: string, depth: number): string =>
   `color-mix(in oklch, var(${hue}) ${String(depth)}%, var(--c-bg-primary))`;
 
-interface Measurement {
-  theme: string;
-  fg: string;
-  bg: string;
-  ratio: number;
-}
-
-function pair(fg: string, bg: string): Measurement[] {
-  const out = execFileSync("python3", [script, "pair", fg, bg], { encoding: "utf8" });
-  const rows = out
-    .trim()
-    .split("\n")
-    .map((line) => {
-      const cols = line.split("\t");
-      return { theme: cols[0] ?? "", fg: cols[1] ?? "", bg: cols[2] ?? "", ratio: Number(cols[3]) };
-    });
-  expect(
-    rows.map((r) => r.theme),
-    `expected both themes for ${fg} on ${bg}`,
-  ).toEqual(["dark", "light"]);
-  return rows;
-}
-
-// The script lives outside static-src, and Stryker's sandbox copies static-src
-// alone — so its absence is a skip, the same rule the index.html readers use.
-describe.skipIf(!existsSync(script))("the send button's contrast", () => {
+describe.skipIf(noContrastScript)("the send button's contrast", () => {
   it("holds the icon to 4.5:1 on its fill, at every depth and in both themes", () => {
     const { hues, depths } = sendBtn();
     const misses: string[] = [];
     for (const hue of hues) {
       for (const depth of depths) {
-        for (const m of pair("--c-text-primary", fill(hue, depth))) {
+        for (const m of ratios("--c-text-primary", fill(hue, depth))) {
           if (m.ratio < 4.5) {
             misses.push(
               `${m.theme} ${hue} @${String(depth)}%: ink ${m.fg} on fill ${m.bg} is ${String(m.ratio)}:1`,
@@ -88,7 +63,7 @@ describe.skipIf(!existsSync(script))("the send button's contrast", () => {
     const { hues } = sendBtn();
     const misses: string[] = [];
     for (const hue of hues) {
-      for (const m of pair(hue, BAR)) {
+      for (const m of ratios(hue, BAR)) {
         if (m.ratio < 3.0) {
           misses.push(`${m.theme} ${hue}: edge ${m.fg} vs bar ${m.bg} is ${String(m.ratio)}:1`);
         }
@@ -124,7 +99,7 @@ describe.skipIf(!existsSync(script))("the send button's contrast", () => {
     const misses: string[] = [];
     for (const mix of mixes) {
       const solid = `color-mix(in oklch, var(--c-accent), var(--c-text-primary) ${String(mix)}%)`;
-      for (const m of pair("--c-on-accent", solid)) {
+      for (const m of ratios("--c-on-accent", solid)) {
         if (m.ratio < 4.5) {
           misses.push(`${m.theme} @${String(mix)}%: ${String(m.ratio)}:1`);
         }
@@ -136,7 +111,7 @@ describe.skipIf(!existsSync(script))("the send button's contrast", () => {
   it("keeps the fill's own separation on the record, so a regression is visible", () => {
     // NOT a floor: this is the measured cost of building the colours that were asked for, recorded
     // so that anyone who widens the ramp sees the number move instead of discovering it by eye.
-    const resting = pair(fill("--c-accent", sendBtn().depths[0]!), BAR);
+    const resting = ratios(fill("--c-accent", sendBtn().depths[0]!), BAR);
     const byTheme = new Map(resting.map((m) => [m.theme, m.ratio]));
     expect(byTheme.get("dark")).toBeCloseTo(1.462, 2);
     expect(byTheme.get("light")).toBeCloseTo(1.501, 2);
@@ -147,9 +122,13 @@ describe.skipIf(!existsSync(script))("the send button's contrast", () => {
     // fails a pair it should fail — otherwise a broken `pair` (a bad expression silently resolving
     // to the backdrop, say) would make every assertion above trivially true.
     expect(() =>
-      execFileSync("python3", [script, "pair", "--c-text-tertiary", "--c-bg-elevated", "4.5"], {
-        encoding: "utf8",
-      }),
+      execFileSync(
+        "python3",
+        [contrastScript, "pair", "--c-text-tertiary", "--c-bg-elevated", "4.5"],
+        {
+          encoding: "utf8",
+        },
+      ),
     ).toThrow();
   });
 });

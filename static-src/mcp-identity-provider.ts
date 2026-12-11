@@ -301,7 +301,7 @@ function buildForm(onClose: () => void): ProviderForm {
       }
       const o = await saveIdentityProvider.dispatch(body).outcome;
       if (o.status !== "success") {
-        showSubmitError(err, o.status === "error" ? o.error : undefined, "Save failed.");
+        showSubmitError(err, o, "Save failed.");
         return;
       }
       close();

@@ -1,4 +1,5 @@
 import { el } from "@cplieger/reactive";
+import { ownSentence, saidOr } from "./actions/server-sentence.js";
 import { pollUntil } from "./actions/index.js";
 import { apiPostTyped } from "./api-client.js";
 import { withAsyncFeedback } from "./async-button.js";
@@ -136,7 +137,7 @@ export function renderDeviceSignIn(
           return;
         }
         if (o.status === "error") {
-          setLine(status, o.error.message, "err");
+          setLine(status, saidOr(o.error, "Could not start the sign-in"), "err");
           throw new Error(o.error.message);
         }
         listening.abort();
@@ -190,7 +191,7 @@ function beginGrant(
         if (o.status === "error") {
           const line = body.querySelector(".forge-device-status");
           if (line !== null) {
-            line.textContent = `Could not cancel the sign-in. ${o.error.message}`;
+            line.textContent = `Could not cancel the sign-in. ${ownSentence(o.error)}`;
           }
           throw new Error(o.error.message);
         }

@@ -1,5 +1,5 @@
 import { vi, describe, it, expect, beforeEach } from "vitest";
-import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
+import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
 
 const m = vi.hoisted(() => ({
   reply: { status: 200, body: { ok: true } as unknown },
@@ -60,8 +60,6 @@ describe("a Power change whose servers could not be configured", () => {
     m.reply = { status: 502, body: { error: "kiro-cli powers install failed (exit code 3)" } };
     await installPower.dispatch({ name: "postman" });
     // A 502 may have run, so reactive's words stay.
-    expect(m.errors).toEqual([
-      mayHaveRun("Couldn't install postman: kiro-cli powers install failed (exit code 3)"),
-    ]);
+    expect(m.errors).toEqual([`Couldn't install postman: ${IN_DOUBT}`]);
   });
 });

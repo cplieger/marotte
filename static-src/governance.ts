@@ -2,12 +2,13 @@
 // org-policy disclosure, the gateway banners and the setting locks.
 
 import { el } from "@cplieger/reactive";
+import { saidOr } from "./actions/server-sentence.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import { apiGetTyped } from "./api-client.js";
 import { decodeGovernanceStatePayload } from "./wire/decoders.gen.js";
 import type { GovernanceStatePayload, GovernanceFeatures, GovernanceLock } from "./types.js";
 import { maybeEl } from "./dom.js";
-import { apiAction } from "./actions/index.js";
+import { apiAction, ENGINE_DOWN } from "./actions/index.js";
 import { buildAddForm, wireAddForm } from "./add-form.js";
 import { formatShortDate } from "./locale-time.js";
 import type { GovernanceGateway } from "./wire/types.gen.js";
@@ -234,7 +235,7 @@ const setGatewayKey = apiAction<{ url: string; key: string }, void>({
   effect: "write",
   sensitive: true,
   scope: () => "governance-gateway-key",
-  request: (body) => ({ method: "PUT", path: GATEWAY_KEY_API, body }),
+  request: (body) => ({ method: "PUT", path: GATEWAY_KEY_API, body, ...ENGINE_DOWN }),
   error: false,
 });
 
@@ -243,7 +244,7 @@ const removeGatewayKey = apiAction<{ url: string }, void>({
   name: "governance.remove_gateway_key",
   effect: "write",
   scope: () => "governance-gateway-key",
-  request: (body) => ({ method: "DELETE", path: GATEWAY_KEY_API, body }),
+  request: (body) => ({ method: "DELETE", path: GATEWAY_KEY_API, body, ...ENGINE_DOWN }),
   error: false,
 });
 
@@ -353,7 +354,7 @@ function gatewayBlock(gw: GovernanceGateway): HTMLElement[] {
         { url: gw.url, key: input.value },
         {
           onError: (e) => {
-            control.setError(e.message, input);
+            control.setError(saidOr(e, "Could not store the key"), input);
           },
         },
       ),
@@ -383,7 +384,7 @@ function gatewayBlock(gw: GovernanceGateway): HTMLElement[] {
         {
           onError: (e) => {
             remove.disabled = false;
-            control.setError(e.message);
+            control.setError(saidOr(e, "Could not remove the key"));
           },
         },
       );

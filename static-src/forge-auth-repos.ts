@@ -1,4 +1,5 @@
 import { join } from "@cplieger/keyenc";
+import { ownSentence } from "./actions/server-sentence.js";
 import { el } from "@cplieger/reactive";
 import { ICON_DOWNLOAD, ICON_EXTERNAL, ICON_GLOBE, ICON_TRASH } from "./icons.js";
 import { iconEl } from "./icon-el.js";
@@ -349,7 +350,7 @@ async function cloneRepo(
   if (o.status === "cancelled" || o.status === "waiting") {
     throw new Error("the clone was cancelled");
   }
-  const why = o.status === "error" ? o.error.message : (o.value.error ?? "");
+  const why = o.status === "error" ? ownSentence(o.error) : (o.value.error ?? "");
   if (why !== "") {
     setRowNote(repo, `Could not clone. ${why}`, deps);
     throw new Error(why);
@@ -417,7 +418,7 @@ async function removeLocalRepo(repo: Repo, token: string, deps: RepoDeps): Promi
   if (o.status === "cancelled" || o.status === "waiting") {
     throw new Error("the removal was cancelled");
   }
-  const why = o.status === "error" ? o.error.message : (o.value.error ?? "");
+  const why = o.status === "error" ? ownSentence(o.error) : (o.value.error ?? "");
   if (why !== "") {
     setRowNote(repo, `Could not remove the local copy. ${why}`, deps);
     throw new Error(why);
