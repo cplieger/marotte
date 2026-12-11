@@ -130,8 +130,8 @@ func TestToolsSlotTick_AfterCloseDoesNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			fx.tools.tick()
-			fx.tools.tick()
+			fx.tools.tick(t.Context())
+			fx.tools.tick(t.Context())
 
 			if engine, reason := fx.tools.Engine(); engine != nil || !errors.Is(reason, errToolsClosed) {
 				t.Errorf("Engine() after Close and two ticks = (%v, %v), want (nil, %v)", engine, reason, errToolsClosed)
@@ -152,11 +152,11 @@ func TestToolsSlotTick_ABadManifestTakesTheEngineDownWithItsReasonAtTheSecondTic
 		t.Fatal(err)
 	}
 
-	fx.tools.tick()
+	fx.tools.tick(t.Context())
 	if engine, reason := fx.tools.Engine(); engine == nil {
 		t.Fatalf("Engine() after one tick over a version-3 manifest = (nil, %v), want still up (the read is held)", reason)
 	}
-	fx.tools.tick()
+	fx.tools.tick(t.Context())
 
 	engine, reason := fx.tools.Engine()
 	if engine != nil {
@@ -222,7 +222,7 @@ func TestToolsSlot_AnUnusableToolsFolderIsBuiltOncePerAttempt(t *testing.T) {
 	if builds != 1 {
 		t.Errorf("start() built the engine %d times, want 1", builds)
 	}
-	tools.tick()
+	tools.tick(t.Context())
 	if builds != 1 {
 		t.Errorf("a tick over the tools.json start read built the engine again: %d builds, want 1", builds)
 	}
@@ -230,7 +230,7 @@ func TestToolsSlot_AnUnusableToolsFolderIsBuiltOncePerAttempt(t *testing.T) {
 		toolbelt.ManifestVersion)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tools.tick()
+	tools.tick(t.Context())
 	if builds != 2 {
 		t.Errorf("start() and one tools.json write built the engine %d times, want 2", builds)
 	}
@@ -256,7 +256,7 @@ func TestWireToolsEngine_StaysDownOverAnUnusableToolsFolder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "tools.json"), []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tools.tick()
+	tools.tick(t.Context())
 	if engine, reason := tools.Engine(); engine != nil || !errors.Is(reason, errToolsDirUnusable) {
 		t.Errorf("after a tools.json write Engine() = (%v, %v), want still down with the folder's reason", engine, reason)
 	}
@@ -409,11 +409,11 @@ func TestToolsSlot_AFIFOAtToolsJSONNeverBlocks(t *testing.T) {
 		fx := newOwnedFilesFixture(t)
 		fifoAt(t, fx.manifest)
 
-		within(t, time.Second, "the first tick over a FIFO", fx.tools.tick)
+		within(t, time.Second, "the first tick over a FIFO", func() { fx.tools.tick(t.Context()) })
 		if engine, reason := fx.tools.Engine(); engine == nil || len(loggedManifestRefusals(t, fx.logs)) != 0 {
 			t.Errorf("after one tick: Engine() = (%v, %v), refusals %d; want up and nothing logged", engine, reason, len(loggedManifestRefusals(t, fx.logs)))
 		}
-		within(t, time.Second, "the second tick over a FIFO", fx.tools.tick)
+		within(t, time.Second, "the second tick over a FIFO", func() { fx.tools.tick(t.Context()) })
 		if engine, reason := fx.tools.Engine(); engine != nil || reason == nil || !strings.Contains(reason.Error(), "not a regular file") {
 			t.Errorf("Engine() after two ticks = (%v, %v), want down with a reason naming a file that is not regular", engine, reason)
 		}
@@ -498,35 +498,35 @@ func TestToolsSlotTick_ActsOnceOnEachChangeWhileDown(t *testing.T) {
 		if c.builds != 1 || c.refusals(t) != 1 {
 			t.Fatalf("after start: %d builds, %d refusals; want 1 and 1", c.builds, c.refusals(t))
 		}
-		c.slot.tick()
-		c.slot.tick()
+		c.slot.tick(t.Context())
+		c.slot.tick(t.Context())
 		if c.builds != 1 || c.refusals(t) != 1 {
 			t.Errorf("after two unchanged ticks: %d builds, %d refusals; want 1 and 1", c.builds, c.refusals(t))
 		}
 		writeConfig(t, c.manifest, otherInvalid)
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if n := c.refusals(t); n != 1 {
 			t.Errorf("refusals after one tick over another invalid document = %d, want 1 (the read is held)", n)
 		}
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 1 || c.refusals(t) != 2 {
 			t.Errorf("after the second tick over it: %d builds, %d refusals; want 1 and 2", c.builds, c.refusals(t))
 		}
 		writeConfig(t, c.manifest, manifestOf())
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if engine, reason := c.slot.Engine(); c.builds != 2 || engine == nil {
 			t.Errorf("after a valid edit and a tick: %d builds, Engine() = (%v, %v); want 2 and up", c.builds, engine, reason)
 		}
 	})
 	t.Run("an unfit root over a valid manifest", func(t *testing.T) {
 		c := newCountedSlot(t, manifestOf(), unfit)
-		c.slot.tick()
-		c.slot.tick()
+		c.slot.tick(t.Context())
+		c.slot.tick(t.Context())
 		if c.builds != 1 {
 			t.Errorf("builds after start and two unchanged ticks = %d, want 1", c.builds)
 		}
 		writeConfig(t, c.manifest, manifestOf(disabledRow("x")))
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 2 {
 			t.Errorf("builds after an edit and a tick = %d, want 2", c.builds)
 		}
@@ -534,15 +534,15 @@ func TestToolsSlotTick_ActsOnceOnEachChangeWhileDown(t *testing.T) {
 	t.Run("an invalid edit while up", func(t *testing.T) {
 		c := newCountedSlot(t, manifestOf(), nil)
 		writeConfig(t, c.manifest, invalid)
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if engine, _ := c.slot.Engine(); engine == nil || c.refusals(t) != 0 {
 			t.Errorf("after one tick: engine up %v, %d refusals; want up and none", engine != nil, c.refusals(t))
 		}
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if engine, _ := c.slot.Engine(); engine != nil || c.refusals(t) != 1 {
 			t.Errorf("after two ticks: engine up %v, %d refusals; want down and 1", engine != nil, c.refusals(t))
 		}
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if n := c.refusals(t); n != 1 {
 			t.Errorf("refusals after a third unchanged tick = %d, want 1", n)
 		}
@@ -550,13 +550,13 @@ func TestToolsSlotTick_ActsOnceOnEachChangeWhileDown(t *testing.T) {
 	t.Run("absent, then the person's manifest", func(t *testing.T) {
 		c := newCountedSlot(t, invalid, nil)
 		c.remove(t)
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if _, err := os.Stat(c.manifest); c.builds != 1 || !os.IsNotExist(err) {
 			t.Errorf("after one tick over an absence: %d builds, stat %v; want 1 and still absent", c.builds, err)
 		}
 		doc := manifestOf(disabledRow("mine"))
 		writeConfig(t, c.manifest, doc)
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if got, _ := os.ReadFile(c.manifest); c.builds != 2 || string(got) != doc {
 			t.Errorf("after the person's manifest and a tick: %d builds, tools.json %q; want 2 and %q byte for byte", c.builds, got, doc)
 		}
@@ -564,13 +564,13 @@ func TestToolsSlotTick_ActsOnceOnEachChangeWhileDown(t *testing.T) {
 	t.Run("absent for two ticks", func(t *testing.T) {
 		c := newCountedSlot(t, invalid, nil)
 		c.remove(t)
-		c.slot.tick()
-		c.slot.tick()
+		c.slot.tick(t.Context())
+		c.slot.tick(t.Context())
 		got, err := os.ReadFile(c.manifest)
 		if m, perr := toolbelt.ParseManifest(got); c.builds != 2 || err != nil || perr != nil || len(m.Tools) != 0 {
 			t.Errorf("after two ticks over an absence: %d builds, tools.json %q (%v, %v); want 2 and the empty seed", c.builds, got, err, perr)
 		}
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 2 {
 			t.Errorf("builds after a third tick = %d, want 2", c.builds)
 		}
@@ -578,7 +578,7 @@ func TestToolsSlotTick_ActsOnceOnEachChangeWhileDown(t *testing.T) {
 	t.Run("absent under an unfit root", func(t *testing.T) {
 		c := newCountedSlot(t, manifestOf(), unfit)
 		c.remove(t)
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 1 {
 			t.Errorf("builds after one tick over an absence = %d, want 1", c.builds)
 		}
@@ -587,7 +587,7 @@ func TestToolsSlotTick_ActsOnceOnEachChangeWhileDown(t *testing.T) {
 		c := newCountedSlot(t, manifestOf(), unfit)
 		c.builds = 0
 		c.remove(t)
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if _, err := c.slot.Replace(t.Context(), []byte(manifestOf(disabledRow("x"))), nil); err != nil {
 			t.Fatalf("Replace = %v, want written", err)
 		}
@@ -595,7 +595,7 @@ func TestToolsSlotTick_ActsOnceOnEachChangeWhileDown(t *testing.T) {
 			t.Fatalf("after Replace: %d builds, engine up %v; want 1 and still down", c.builds, engine != nil)
 		}
 		c.remove(t)
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 1 {
 			t.Errorf("builds after one tick over the absence that followed the save = %d, want 1 (a hold from before the save counted)", c.builds)
 		}
@@ -646,7 +646,7 @@ func seedAsNewWritesIt(t *testing.T) []byte {
 	if err != nil {
 		t.Fatalf("Setup: a second engine for the seed: %v", err)
 	}
-	engine.Close()
+	stopEngine(t, engine)
 	data, err := os.ReadFile(filepath.Join(dir, toolsManifestName))
 	if err != nil {
 		t.Fatal(err)
@@ -665,18 +665,18 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 		fx := newOwnedFilesFixtureWith(t, installedTools())
 		seed := seedAsNewWritesIt(t)
 		remove(t, fx)
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if _, err := os.Stat(fx.manifest); !os.IsNotExist(err) || len(fx.enqueued()) != 0 {
 			t.Errorf("after one tick: stat %v, jobs %v; want still absent and none", err, fx.enqueued())
 		}
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if got, _ := os.ReadFile(fx.manifest); !bytes.Equal(got, seed) {
 			t.Errorf("tools.json after two ticks = %q, want the seed as New writes it %q", got, seed)
 		}
 		if got := fx.enqueued(); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
 			t.Errorf("jobs after two ticks = %v, want one %q", got, toolbelt.JobKindReconcile)
 		}
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if got := fx.enqueued(); len(got) != 1 {
 			t.Errorf("jobs after a third tick = %v, want still one", got)
 		}
@@ -684,10 +684,10 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 	t.Run("removed, then the person's manifest", func(t *testing.T) {
 		fx := newOwnedFilesFixtureWith(t, installedTools())
 		remove(t, fx)
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		doc := manifestOf(pinnedManualRow("a"), disabledRow("mine"))
 		writeConfig(t, fx.manifest, doc)
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if got, _ := os.ReadFile(fx.manifest); string(got) != doc {
 			t.Errorf("tools.json = %q, want the person's %q byte for byte", got, doc)
 		}
@@ -698,7 +698,7 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 	t.Run("a save ends a hold from before it", func(t *testing.T) {
 		fx := newOwnedFilesFixtureWith(t, installedTools())
 		remove(t, fx)
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if _, err := fx.tools.Replace(t.Context(), []byte(manifestOf(pinnedManualRow("a"), pinnedManualRow("b"), disabledRow("x"))), nil); err != nil {
 			t.Fatalf("Replace = %v, want written", err)
 		}
@@ -706,7 +706,7 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 			t.Fatalf("Setup: jobs after the save = %v, want its one reconcile", got)
 		}
 		remove(t, fx)
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if _, err := os.Stat(fx.manifest); !os.IsNotExist(err) || len(fx.enqueued()) != 1 {
 			t.Errorf("after one tick over the removal that followed the save: stat %v, jobs %v; want still absent and no new job", err, fx.enqueued())
 		}
@@ -714,7 +714,7 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 	t.Run("an Add inside the hold", func(t *testing.T) {
 		fx := newOwnedFilesFixtureWith(t, installedTools())
 		remove(t, fx)
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		engine, reason := fx.tools.Engine()
 		if engine == nil {
 			t.Fatalf("Setup: Engine() = (nil, %v)", reason)
@@ -722,7 +722,7 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 		if _, err := engine.Add(t.Context(), &toolbelt.AddRequest{Name: "c", Source: toolbelt.SourceManual, Install: "true", Disabled: true}); err != nil {
 			t.Fatalf("Add inside the hold = %v", err)
 		}
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		got, _ := os.ReadFile(fx.manifest)
 		m, err := toolbelt.ParseManifest(got)
 		if err != nil || !slices.Equal(slices.Sorted(maps.Keys(m.Tools)), []string{"a", "b", "c"}) {
@@ -732,4 +732,109 @@ func TestToolsSlotTick_ARemovalWhileUpIsSeededAtTheSecondTick(t *testing.T) {
 			t.Errorf("jobs = %v, want none (nothing was seeded)", got)
 		}
 	})
+}
+
+// stopEngine shuts engine down and fails t if its cleanup did not finish.
+func stopEngine(t *testing.T, engine *toolbelt.Engine) {
+	t.Helper()
+	if err := engine.Shutdown(context.Background()); err != nil {
+		t.Errorf("engine Shutdown: %v", err)
+	}
+}
+
+func TestToolsSlot_ASaveWhileATakenDownEngineStopsWaitsForTheStop(t *testing.T) {
+	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: `{"version":2,"tools":{}}`})
+	stopping, release := make(chan struct{}), make(chan struct{})
+	realShutdown := shutdownEngine
+	shutdownEngine = func(ctx context.Context, e *toolbelt.Engine) {
+		close(stopping)
+		<-release
+		realShutdown(ctx, e)
+	}
+	t.Cleanup(func() { shutdownEngine = realShutdown })
+	broken := []byte(`{"version":3,"tools":{}}`)
+	writeConfig(t, fx.manifest, string(broken))
+	fx.tools.tick(t.Context())
+	ticked := make(chan struct{})
+	go func() { defer close(ticked); fx.tools.tick(t.Context()) }()
+	<-stopping
+
+	repair := manifestOf(disabledRow("mine"))
+	saved := make(chan error, 1)
+	go func() {
+		_, err := fx.tools.Replace(t.Context(), []byte(repair), nil)
+		saved <- err
+	}()
+	select {
+	case err := <-saved:
+		t.Fatalf("Replace while the taken-down engine stops returned %v, want it to wait for the stop", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	within(t, time.Second, "Engine() while a save waits on the stop", func() {
+		if engine, reason := fx.tools.Engine(); engine != nil || reason == nil {
+			t.Errorf("Engine() while the taken-down engine stops = (%v, %v), want down with its reason", engine, reason)
+		}
+	})
+	if got, _ := os.ReadFile(fx.manifest); !bytes.Equal(got, broken) {
+		t.Errorf("tools.json while the taken-down engine stops = %q, want the unsaved %q", got, broken)
+	}
+
+	close(release)
+	<-ticked
+	if err := <-saved; err != nil {
+		t.Fatalf("Replace after the stop = %v, want written", err)
+	}
+	if got, _ := os.ReadFile(fx.manifest); string(got) != repair {
+		t.Errorf("tools.json after the stop = %q, want the save %q", got, repair)
+	}
+	if engine, reason := fx.tools.Engine(); engine == nil {
+		t.Errorf("Engine() after the save = (nil, %v), want the engine up", reason)
+	}
+}
+
+func TestToolsSlot_ASaveWaitingOnAStopEndsWithItsContext(t *testing.T) {
+	fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: `{"version":2,"tools":{}}`})
+	stopping, release := make(chan struct{}), make(chan struct{})
+	realShutdown := shutdownEngine
+	shutdownEngine = func(ctx context.Context, e *toolbelt.Engine) {
+		close(stopping)
+		<-release
+		realShutdown(ctx, e)
+	}
+	t.Cleanup(func() { shutdownEngine = realShutdown })
+	writeConfig(t, fx.manifest, `{"version":3,"tools":{}}`)
+	fx.tools.tick(t.Context())
+	ticked := make(chan struct{})
+	go func() { defer close(ticked); fx.tools.tick(t.Context()) }()
+	t.Cleanup(func() { close(release); <-ticked })
+	<-stopping
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := fx.tools.Replace(ctx, []byte(manifestOf(disabledRow("mine"))), nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Replace whose context ends during the stop = %v, want %v", err, context.DeadlineExceeded)
+	}
+}
+
+func TestToolsSlotReplace_ARefusedSaveSaysWhyWithoutQuotingIt(t *testing.T) {
+	for name, tc := range map[string]struct{ doc, want string }{
+		"a misspelled member": {
+			doc:  `{"version":2,"tools":{"mine":{"source":"manual","install":"true","unknown_s3cr3t":true}}}`,
+			want: "it has a member tools.json does not define",
+		},
+		"a probe that is a path": {
+			doc:  `{"version":2,"tools":{"mine_s3cr3t":{"source":"manual","install":"true","probe":"/bin/s3cr3t"}}}`,
+			want: "or probe is not accepted",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for state, initial := range map[string]string{"up": `{"version":2,"tools":{}}`, "down": `{"version":1,"tools":{}}`} {
+				fx := newOwnedFilesFixtureWith(t, toolsSetup{manifest: initial})
+				_, err := fx.tools.Replace(t.Context(), []byte(tc.doc), nil)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "s3cr3t") {
+					t.Errorf("Replace with the engine %s = %v, want a refusal saying %q, quoting nothing", state, err, tc.want)
+				}
+			}
+		})
+	}
 }

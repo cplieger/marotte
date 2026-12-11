@@ -13,7 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 func idemHandler(status int, ct, body string) (http.Handler, *atomic.Int32) {
@@ -174,6 +174,68 @@ func TestIdempotency_clientErrorCachedAndReplayed(t *testing.T) {
 	}
 }
 
+// A replayed refusal names the retry's request id, as its X-Request-ID header does, and a replayed
+// 405 keeps its Allow.
+func TestIdempotency_aReplayedRefusalNamesTheRetrysRequestAndKeepsAllow(t *testing.T) {
+	c := newIdempotencyCache(idempotencyTTL)
+	defer c.stop()
+	var calls atomic.Int32
+	mw := c.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Allow", "GET, HEAD")
+		httpserver.WriteJSONStatus(w, http.StatusMethodNotAllowed, map[string]string{
+			"error": "method not allowed", "code": "method_not_allowed", "request_id": httpserver.RequestIDFromContext(r.Context()),
+		})
+	}))
+	send := func(id string) *httptest.ResponseRecorder {
+		req := idemReq(http.MethodPost, "/api/git/stash", "r1")
+		return serveIdem(mw, req.WithContext(httpserver.WithRequestID(req.Context(), id)))
+	}
+
+	send("firstRequest01")
+	rec := send("retryRequest02")
+
+	if calls.Load() != 1 || rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("retry = %d after %d handler calls, want the replayed 405 after 1", rec.Code, calls.Load())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if body["request_id"] != "retryRequest02" || body["error"] != "method not allowed" {
+		t.Errorf("replayed body = %q, want the refusal under request_id retryRequest02", rec.Body.String())
+	}
+	if got := rec.Header().Get("Allow"); got != "GET, HEAD" {
+		t.Errorf("replayed Allow = %q, want %q", got, "GET, HEAD")
+	}
+}
+
+// A retry whose context id is not a well-formed request id gets the cached body unchanged, never the id spliced in.
+func TestIdempotency_aReplayKeepsTheCachedIDForAMalformedRetryID(t *testing.T) {
+	c := newIdempotencyCache(idempotencyTTL)
+	defer c.stop()
+	mw := c.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpserver.WriteJSONStatus(w, http.StatusConflict, map[string]string{
+			"error": "conflict", "request_id": httpserver.RequestIDFromContext(r.Context()),
+		})
+	}))
+	send := func(id string) *httptest.ResponseRecorder {
+		req := idemReq(http.MethodPost, "/api/git/stash", "r1")
+		return serveIdem(mw, req.WithContext(httpserver.WithRequestID(req.Context(), id)))
+	}
+
+	send("firstRequest01")
+	rec := send(`x","injected":"1`)
+
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if _, ok := body["injected"]; ok || body["request_id"] != "firstRequest01" {
+		t.Errorf("replayed body = %q, want the cached body under request_id firstRequest01", rec.Body.String())
+	}
+}
+
 // A 429 asks the client to retry, so a retry under the same key must reach the handler again;
 // a 400 beside it stays a replayed outcome.
 func TestIdempotency_tooManyRequestsNotReplayed(t *testing.T) {
@@ -208,7 +270,7 @@ func TestIdempotency_completeDoesNotAliasTheCallerBody(t *testing.T) {
 	defer c.stop()
 
 	buf := []byte(`{"ok":true}`)
-	c.complete("k", [32]byte{}, http.StatusOK, "application/json", buf)
+	c.complete("k", [32]byte{}, &idempotencyEntry{status: http.StatusOK, ct: "application/json", body: buf})
 	copy(buf, `{"ok":FALS`) // the caller reuses its buffer
 
 	e, inflight := c.begin("k", [32]byte{})

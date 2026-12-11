@@ -6,6 +6,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -93,7 +94,7 @@ func (in *inbound) searchRun(chatID marotte.ChatID, sessionID marotte.SessionID)
 func (in *inbound) answerKiroSearch(ctx, searchCtx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("kiro search handler panic", "chat_id", chatID, "method", msg.Method, "panic", r)
+			slog.Error("kiro search handler panic", "chat_id", chatID, "method", msg.Method, "panic_type", fmt.Sprintf("%T", r))
 			in.respondBridge(ctx, chatID, origin, msg, emptyKiroSearchBody(msg.Method), nil)
 		}
 	}()

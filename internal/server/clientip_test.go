@@ -34,7 +34,7 @@ func TestClientIP_WarnsOnceForAnIgnoredPublicAddress(t *testing.T) {
 	}
 
 	for range 2 {
-		if got := s.clientIP(clientIPRequest("10.0.0.2:5000", "203.0.113.9")); got != "10.0.0.2" {
+		if got := s.clientIP(clientIPRequest("10.0.0.2:5000", "8.8.8.8")); got != "10.0.0.2" {
 			t.Errorf("clientIP(untrusted peer) = %q, want the peer 10.0.0.2", got)
 		}
 	}
