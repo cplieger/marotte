@@ -24,6 +24,7 @@ import (
 func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 	// Before the engine can ask: its sign-in state in memory dies with the previous engine, as KAS's own does.
 	rt.inbound.secrets.BeginGeneration(gen)
+	rt.signin.engineAttached(gen)
 	rt.hookTriggers.newGeneration()
 	rt.subagents.endGeneration(rt.lifecycle.shutdownCtx)
 	rt.lifecycle.goLaneUnlessDraining(func() {
@@ -305,10 +306,16 @@ func (rt *Runtime) engineRequest(h engineHandle, msg *marotte.RPCResponse) {
 	rt.answerUnknownSession(h, msg)
 }
 
+// connectionOrigin is a lane a connection-level request arrives on: an engine or one of its sessions.
+type connectionOrigin interface {
+	acpResponder
+	generationOrigin
+}
+
 // answerConnectionRequest answers the rows any session's lane shares with the engine lane (the declared host
 // callback, secrets, the shell type, an external URL), reporting whether msg was one.
-func (rt *Runtime) answerConnectionRequest(origin acpResponder, msg *marotte.RPCResponse) bool {
-	if answer, ok := rt.signin.hostCallback(msg.Method); ok {
+func (rt *Runtime) answerConnectionRequest(origin connectionOrigin, msg *marotte.RPCResponse) bool {
+	if answer, ok := rt.signin.hostCallback(origin.Generation(), msg.Method); ok {
 		id := *msg.ID
 		if !rt.lifecycle.goUnlessDraining(func() { rt.answerHostCallback(origin, id, answer) }) {
 			rt.answerDrainingHostCallback(origin, id, answer)

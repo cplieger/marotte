@@ -1090,6 +1090,8 @@ func TestTermCreate_AFailedCreateLogsNoLine(t *testing.T) {
 		"program not found": termCreateMsgArgs(t, 1, "nope-xyz https://u:CANARY@h/x", &[]string{}),
 		// os.StartProcess names the path it could not run.
 		"program not executable": termCreateMsgArgs(t, 1, notExecutable(t), &[]string{"x"}),
+		// A URL with no path has its userinfo and host as its base name.
+		"a URL as the program": termCreateMsgArgs(t, 1, "https://u:CANARY@h", &[]string{"x"}),
 	}
 	for name, msg := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1114,5 +1116,22 @@ func TestTermCreate_AFailedCreateLogsNoLine(t *testing.T) {
 				t.Errorf("the agent got no error response (resp=%+v ok=%v)", resp, ok)
 			}
 		})
+	}
+}
+
+// Only a plain program name leaves the line: a first word whose base name still holds a URL's or a path's
+// punctuation is named unnamed.
+func TestCommandShape_NamesOnlyAPlainProgram(t *testing.T) {
+	for line, want := range map[string]string{
+		"/usr/bin/git status":       "git",
+		"TOKEN=x tee out":           "tee",
+		"https://u:CANARY@h":        "unnamed",
+		"u:CANARY@h --flag":         "unnamed",
+		"TOKEN=x https://CANARY@h/": "unnamed",
+		"/":                         "unnamed",
+	} {
+		if got, _ := commandShape(line, nil); got != want {
+			t.Errorf("commandShape(%q) = %q, want %q", line, got, want)
+		}
 	}
 }

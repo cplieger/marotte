@@ -554,15 +554,26 @@ func permissionFilesRefusal(kiroHome string) string {
 
 // commandShape names a terminal command for logs and events by the base name of its first word that is not a
 // variable assignment (`TOKEN=x tee …`) and the count of words and args after it: the line can carry a credential
-// (`curl https://u:token@host`), so no other part of it leaves.
+// (`curl https://u:token@host`), so no other part of it leaves. A base name holding ':', '@' or '/' can be a URL's
+// userinfo and host, so it is named unnamedProgram.
 func commandShape(line string, args *[]string) (program string, argc int) {
 	words := strings.Fields(line)
 	for i, w := range words {
 		if !strings.Contains(w, "=") {
-			return logsafe.Field(filepath.Base(w)), len(words) - i - 1 + len(derefArgs(args))
+			return plainProgram(filepath.Base(w)), len(words) - i - 1 + len(derefArgs(args))
 		}
 	}
 	return "", len(derefArgs(args))
+}
+
+// unnamedProgram stands for a program whose name commandShape will not log.
+const unnamedProgram = "unnamed"
+
+func plainProgram(base string) string {
+	if strings.ContainsAny(base, ":@/") {
+		return unnamedProgram
+	}
+	return logsafe.Field(base)
 }
 
 // causeText is err without the path or program name os/exec quotes in it, which with args is the agent's whole

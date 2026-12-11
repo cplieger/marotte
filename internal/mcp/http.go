@@ -289,6 +289,9 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrKASUnreadable):
 		// readKASDoc logged the cause.
 		httpreply.Conflict(w, kasRefusalHint(err))
+	case errors.Is(err, ErrGrantStoreUnopened):
+		// resetGrantLocked logged the cause.
+		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSON(errGrantStoreUnopenedText))
 	case errors.Is(err, errSessionReset):
 		// resetGrantLocked or the engine's sign-out logged the cause.
 		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSONWithCode(
@@ -307,6 +310,10 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 		writeValidationErr(w, err)
 	}
 }
+
+// errGrantStoreUnopenedText is the answer to a provider change refused with ErrGrantStoreUnopened.
+const errGrantStoreUnopenedText = "MCP sign-ins could not be opened at start, so the organization provider cannot be " +
+	"set up, changed or removed until a start opens them"
 
 // validationErrorBody is the 400 a failed validate produces.
 //

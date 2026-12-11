@@ -83,7 +83,7 @@ func (s *healthHub) signIn(t *testing.T) {
 // ask answers one engine credential ask, as the engine's host callback does.
 func (s *healthHub) ask(t *testing.T) *marotte.RPCError {
 	t.Helper()
-	answer, ok := s.h.signin.hostCallback(gateCallback)
+	answer, ok := s.h.hostCallbackNow(gateCallback)
 	if !ok {
 		t.Fatal("the backend's host callback is not answered")
 	}

@@ -178,3 +178,52 @@ func (s *Store) storedServers(t *testing.T) []*Server {
 	}
 	return out
 }
+
+// Userinfo in a URL reaches no served form, as stored or held behind a query value, and every other byte stays.
+func TestMaskedURL_ReplacesUserinfo(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://u:" + userinfoCanary + "@h.example.com/mcp":           "https://***@h.example.com/mcp",
+		"https://" + userinfoCanary + "@h.example.com":                 "https://***@h.example.com",
+		"https://a@b:" + userinfoCanary + "@h.example.com?api_key=k#f": "https://***@h.example.com?api_key=***#f",
+		"http://localhost:7778/cb?x=a@b":                               "http://localhost:7778/cb?x=a@b",
+		"https://h.example.com/p@q":                                    "https://h.example.com/p@q",
+		"mailto:u@h.example.com":                                       "mailto:u@h.example.com",
+	} {
+		if got := MaskedURL(in); got != want {
+			t.Errorf("MaskedURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A record stored with userinfo, which no load re-checks, is served without it in every URL field, and saving the
+// served form unchanged asks for the URL again rather than keeping the credential.
+func TestServerViews_AStoredUserinfoIsNotServed(t *testing.T) {
+	record := `{"version":1,"servers":[{"id":"aaaa","name":"hosted","transport":"http","enabled":true,` +
+		`"url":"https://u:` + userinfoCanary + `@mcp.example.com/mcp","oauth_client_id":"c",` +
+		`"oauth_client_metadata_url":"https://u:` + userinfoCanary + `@meta.example.com/client.json",` +
+		`"oauth_redirect_uri":"http://u:` + userinfoCanary + `@localhost:7778/callback"}]}`
+	dir, kas := seedStoreDir(t, record, "")
+	s := openSeeded(t, dir, kas)
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+
+	list := doJSON(t, mux, http.MethodGet, "/api/mcp", nil)
+	one := doJSON(t, mux, http.MethodGet, "/api/mcp/aaaa", nil)
+	for name, body := range map[string]string{"GET list": list.Body.String(), "GET one": one.Body.String()} {
+		if strings.Contains(body, userinfoCanary) {
+			t.Errorf("%s body carries the stored userinfo: %s", name, body)
+		}
+	}
+	var served Server
+	if err := json.Unmarshal(one.Body.Bytes(), &served); err != nil {
+		t.Fatalf("decode GET one %s: %v", one.Body.String(), err)
+	}
+	if served.OAuthRedirectURI != "http://***@localhost:7778/callback" {
+		t.Errorf("served redirect = %q, want its userinfo masked", served.OAuthRedirectURI)
+	}
+	put := doJSON(t, mux, http.MethodPut, "/api/mcp/aaaa", &served)
+	if put.Code != http.StatusBadRequest || !strings.Contains(put.Body.String(), "user name or password") ||
+		strings.Contains(put.Body.String(), userinfoCanary) {
+		t.Errorf("PUT served form = %d %s, want a 400 asking for the URL again", put.Code, put.Body.String())
+	}
+}

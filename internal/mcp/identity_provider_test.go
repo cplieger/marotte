@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -718,5 +719,24 @@ func TestIdentityProviderOnlyWrites_NotifyTheChange(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// An unopened sign-in store refuses a first set-up too, with a reason that names the store rather than a previous
+// sign-in there is none of.
+func TestPutIdentityProvider_AnUnopenedStoreRefusesASetUpByItsOwnReason(t *testing.T) {
+	s, mux := newRoutedStore(t)
+	var asked []bool
+	s.SetIdentityProviderChange(func(had bool) (GrantChange, error) {
+		asked = append(asked, had)
+		return nil, fmt.Errorf("open: %w", ErrGrantStoreUnopened)
+	})
+	rec := doJSON(t, mux, http.MethodPut, "/api/mcp/identity-provider", acme())
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "set up, changed or removed") ||
+		strings.Contains(rec.Body.String(), "previous") {
+		t.Errorf("PUT = %d %s, want a 500 naming the unopened store", rec.Code, rec.Body.String())
+	}
+	if got, _ := s.getIdentityProvider(); got != nil || !slices.Equal(asked, []bool{false}) {
+		t.Errorf("provider = %+v, hook asked %v; want none saved after one set-up ask", got, asked)
 	}
 }

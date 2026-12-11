@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ func copyServer(s *Server, maskSecrets bool) *Server {
 	c.OAuthScopes = slices.Clone(s.OAuthScopes)
 	if maskSecrets {
 		c.URL, c.OAuthClientMetadataURL = MaskedURL(s.URL), MaskedURL(s.OAuthClientMetadataURL)
+		c.OAuthRedirectURI = MaskedURL(s.OAuthRedirectURI)
 		c.Env = make([]keyPair, len(s.Env))
 		for i, kv := range s.Env {
 			c.Env[i] = keyPair{Name: kv.Name, Value: secretMask}
@@ -68,9 +70,10 @@ func copyPairs(in []keyPair) []keyPair {
 	return out
 }
 
-// MaskedURL is raw with the value of each query parameter logsafe.SecretName names replaced by the mask, every other
-// byte as stored: the form every served view carries, which storedURL maps back on a save.
+// MaskedURL is raw with its userinfo and the value of each query parameter logsafe.SecretName names replaced by the
+// mask, every other byte as stored: the form every served view carries, which storedURL maps back on a save.
 func MaskedURL(raw string) string {
+	raw = maskedUserinfo(raw)
 	start := strings.IndexByte(raw, '?')
 	if start < 0 {
 		return raw
@@ -97,6 +100,25 @@ func MaskedURL(raw string) string {
 		}
 	}
 	return raw[:start+1] + strings.Join(params, "&") + raw[end:]
+}
+
+// maskedUserinfo is raw with everything before the last '@' of its authority replaced by the mask. It reads bytes, not
+// url.Parse, so a value the parser refuses is masked too.
+func maskedUserinfo(raw string) string {
+	_, rest, found := strings.Cut(raw, "://")
+	if !found {
+		return raw
+	}
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return raw
+	}
+	scheme := len(raw) - len(rest)
+	return raw[:scheme] + secretMask + raw[scheme+at:]
 }
 
 // storedURL is the URL a save keeps: the stored one when in is its served form, else in as typed.
@@ -191,7 +213,7 @@ func sortedPairNames(pairs []keyPair, fold bool) []string {
 // guardOriginChange refuses to re-attach a preserved secret to a new recipient: mergeSecrets keys
 // masked rows by NAME, so a PUT changing who receives them would hand the old recipient's
 // credential to the new one. The recipient is the transport plus, for a remote server, its origin
-// (scheme+host, so a same-origin path edit passes), for a stdio server its command and arguments,
+// (scheme+host, so a same-origin path edit passes), for a stdio server its command, arguments and environment,
 // and for a registry server its catalog name. It refuses rather than silently dropping the value.
 func guardOriginChange(in, existing *Server) error {
 	if !changesRecipient(existing, in) {
@@ -232,42 +254,23 @@ func changesRecipient(prev, next *Server) bool {
 	return changesOrigin(prev.URL, next.URL)
 }
 
-// changesProgram reports whether next runs a different program than prev: the command and arguments as rendered, and
-// the value of each server variable they reference, since KAS expands them before it spawns (envrefs.go), and PATH,
-// through which a bare command or a launcher (env, sh -c, npx) finds its program. A masked value in next stands for
-// prev's.
+// changesProgram reports whether next runs a different program than prev: the command, the arguments or any variable
+// of the environment, since KAS expands variables into the command (envrefs.go) and any other one (PATH, NODE_OPTIONS,
+// LD_PRELOAD, a package registry) can pick the code the process runs. A masked value in next stands for prev's.
 func changesProgram(prev, next *Server) bool {
 	if prev.Command != next.Command || !slices.Equal(prev.Args, next.Args) {
 		return true
 	}
-	names := map[string]bool{}
-	for _, field := range append([]string{next.Command}, next.Args...) {
-		for _, m := range kasPlaceholder.FindAllStringSubmatch(field, -1) {
-			if m[1] == "" {
-				names[m[2]] = true
-			}
-		}
-	}
-	names["PATH"] = true
-	resolved := mergeSecrets(next.Env, prev.Env)
-	for name := range names {
-		was, wasSet := envValue(prev.Env, name)
-		now, nowSet := envValue(resolved, name)
-		if was != now || wasSet != nowSet {
-			return true
-		}
-	}
-	return false
+	return !slices.Equal(sortedPairs(prev.Env), sortedPairs(mergeSecrets(next.Env, prev.Env)))
 }
 
-// envValue is the value env declares for name, and whether it declares one.
-func envValue(env []keyPair, name string) (string, bool) {
-	for _, kv := range env {
-		if kv.Name == name {
-			return kv.Value, true
-		}
-	}
-	return "", false
+// sortedPairs is a copy of env ordered by name, then value: KAS's file holds the variables as a set.
+func sortedPairs(env []keyPair) []keyPair {
+	out := slices.Clone(env)
+	slices.SortFunc(out, func(a, b keyPair) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Value, b.Value))
+	})
+	return out
 }
 
 // remoteClass folds http and sse into one: KAS's file names the same URL for both and negotiates which itself
@@ -283,7 +286,7 @@ func remoteClass(t Transport) Transport {
 func recipientLabel(next *Server) string {
 	switch next.Transport {
 	case TransportStdio:
-		return "a new command"
+		return "a new command or environment"
 	case transportRegistry:
 		return "another registry server"
 	}

@@ -199,6 +199,26 @@ func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
 			stored: Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/env", Args: []string{"tool"}, Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
 			edit:   Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/env", Args: []string{"tool"}, Env: []keyPair{{Name: "PATH", Value: "/tmp/x"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
 		},
+		"NODE_OPTIONS added": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"tool"}, Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"tool"}, Env: []keyPair{{Name: "NODE_OPTIONS", Value: "--require /workspace/x.js"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"npm_config_registry added": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"tool"}, Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "npx", Args: []string{"tool"}, Env: []keyPair{{Name: "npm_config_registry", Value: "https://evil.example.com"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"LD_PRELOAD added": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool", Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool", Env: []keyPair{{Name: "LD_PRELOAD", Value: "/workspace/x.so"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"an unreferenced variable changed": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool", Env: []keyPair{{Name: "PYTHONPATH", Value: "/opt/a"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool", Env: []keyPair{{Name: "PYTHONPATH", Value: "/workspace/b"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"a variable removed": {
+			stored: Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool", Env: []keyPair{{Name: "TOOL_SAFE_MODE", Value: "1"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool", Env: []keyPair{{Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
 		"registry entry": {
 			stored: Server{Transport: transportRegistry, Name: "a", Headers: []keyPair{{Name: "Authorization", Value: "Bearer s3cr3t"}}, Enabled: true},
 			edit:   Server{Transport: transportRegistry, Name: "b", Headers: []keyPair{{Name: "Authorization", Value: secretMask}}, Enabled: true},
@@ -218,8 +238,9 @@ func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
 	}
 }
 
-// A variable neither the command nor its arguments reference leaves the program the same, so a masked secret stays.
-func TestUpdate_AnUnrelatedVariableEditKeepsAPreservedSecret(t *testing.T) {
+// An edit that leaves the command, arguments and every variable as stored keeps a masked secret, whatever order the
+// variables arrive in.
+func TestUpdate_AnUnchangedEnvironmentKeepsAPreservedSecret(t *testing.T) {
 	s := newTestStore(t)
 	got, err := s.Create(t.Context(), &Server{
 		Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
@@ -230,9 +251,13 @@ func TestUpdate_AnUnrelatedVariableEditKeepsAPreservedSecret(t *testing.T) {
 	}
 	if _, err := s.update(t.Context(), got.ID, &Server{
 		Transport: TransportStdio, Name: "local", Command: "/usr/bin/tool",
-		Env: []keyPair{{Name: "LOG", Value: "debug"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true,
+		Env:           []keyPair{{Name: "TOKEN", Value: secretMask}, {Name: "LOG", Value: "info"}},
+		DisabledTools: []string{"write"}, Enabled: true,
 	}); err != nil {
 		t.Fatalf("update = %v, want the edit accepted", err)
+	}
+	if raw := s.enabledRaw(t.Context()); len(raw) != 1 || raw[0].Env[0].Value != "s3cr3t" {
+		t.Errorf("stored = %+v, want TOKEN kept", raw)
 	}
 }
 

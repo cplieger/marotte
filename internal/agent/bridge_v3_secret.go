@@ -34,16 +34,13 @@ func openSecretStore(configDir string) (*secretstore.Store, error) {
 	return s, nil
 }
 
-// errSecretStoreUnopened refuses a provider change while the store that holds the organization sign-in is unopened.
-var errSecretStoreUnopened = errors.New("the credential store did not open at start")
-
 // IdentityProviderChange is what fences every stored organization session for a provider change, nil without a config
 // dir. A change from a configured or held provider restarts the engine as it ends (engineGrantChange). After a failed
-// open it refuses every change: the file may still hold the previous provider's grant, which the next start that
+// open it refuses every change, a first set-up included: the file may still hold the previous provider's grant, which the next start that
 // opens it would serve beside the new provider.
 func (rt *Runtime) IdentityProviderChange() func(hadProvider bool) (mcp.GrantChange, error) {
 	if rt.inbound.secretsErr != nil {
-		return func(bool) (mcp.GrantChange, error) { return nil, errSecretStoreUnopened }
+		return func(bool) (mcp.GrantChange, error) { return nil, mcp.ErrGrantStoreUnopened }
 	}
 	if rt.inbound.secrets == nil {
 		return nil

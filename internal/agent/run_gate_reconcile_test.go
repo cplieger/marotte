@@ -469,7 +469,7 @@ func TestSignInGate_ARefusedAskIsAnsweredOnlyAfterTheRunningRunIsPaused(t *testi
 	g.slowPauses(t, log)
 	g.b.set(false, false, func() error { return signin.ErrRejected })
 
-	answer, ok := g.h.signin.hostCallback(gateCallback)
+	answer, ok := g.h.hostCallbackNow(gateCallback)
 	if !ok {
 		t.Fatal("the backend's host callback is not answered")
 	}
@@ -534,7 +534,7 @@ func TestSignInGate_ARefusedAskWaitsUntilTheRunningRunIsPaused(t *testing.T) {
 			step := newStepAsk(g.watchVerbs(t))
 			g.br.setCallErr(tc.method, errors.New("engine busy"))
 			g.b.set(false, false, func() error { return signin.ErrRejected })
-			answer, ok := g.h.signin.hostCallback(gateCallback)
+			answer, ok := g.h.hostCallbackNow(gateCallback)
 			if !ok {
 				t.Fatal("the backend's host callback is not answered")
 			}
@@ -587,7 +587,7 @@ func TestSignInGate_ARefusedAskWaitsOutTheEnginesRestart(t *testing.T) {
 	}
 	waitUntil(t, "the restart's door wait", func() bool { return g.h.engine.status().State == marotte.EngineRestarting })
 	g.b.set(false, false, func() error { return signin.ErrRejected })
-	answer, _ := g.h.signin.hostCallback(gateCallback)
+	answer, _ := g.h.hostCallbackNow(gateCallback)
 	r := &orderedResponder{log: log}
 	answered := make(chan struct{})
 	go func() {
@@ -618,7 +618,7 @@ func TestSignInGate_AHeldRefusalWakesOnTheSignIn(t *testing.T) {
 	step := newStepAsk(g.watchVerbs(t))
 	g.br.setCallErr(methodKiroWorkflowList, errors.New("engine busy"))
 	g.b.set(false, false, func() error { return signin.ErrRejected })
-	answer, _ := g.h.signin.hostCallback(gateCallback)
+	answer, _ := g.h.hostCallbackNow(gateCallback)
 	go g.h.answerHostCallback(step, 7, answer)
 	waitUntil(t, "a failed refusal sweep", func() bool {
 		return strings.Contains(logs.String(), "not every running run was paused before a credential refusal")
@@ -656,7 +656,7 @@ func TestSignInGate_ARefusedAskWhileTheEngineStartsIsAnsweredAtOnce(t *testing.T
 	<-starting
 	r := &orderedResponder{log: &eventLog{}}
 	answered := make(chan struct{})
-	answer, _ := g.h.signin.hostCallback(gateCallback)
+	answer, _ := g.h.hostCallbackNow(gateCallback)
 	go func() {
 		defer close(answered)
 		g.h.answerHostCallback(r, 7, answer)
@@ -697,7 +697,7 @@ func TestSignInGate_ARefusedAskIsAskedAgainWhenASignInLandsMidSweep(t *testing.T
 	}
 	g.br.mu.Unlock()
 	g.b.set(false, false, func() error { return signin.ErrRejected })
-	answer, _ := g.h.signin.hostCallback(gateCallback)
+	answer, _ := g.h.hostCallbackNow(gateCallback)
 	r := &orderedResponder{log: &eventLog{}}
 	g.h.answerHostCallback(r, 7, answer)
 
@@ -715,7 +715,7 @@ func TestHostCallback_AnAskAdmittedBeforeASpawnGetsNoCredential(t *testing.T) {
 	t.Parallel()
 	g := newGateRun(t, filemodetest.NewDisk())
 	g.signIn(t)
-	answer, ok := g.h.signin.hostCallback(gateCallback)
+	answer, ok := g.h.hostCallbackNow(gateCallback)
 	if !ok {
 		t.Fatal("the backend's host callback is not answered")
 	}
@@ -751,7 +751,7 @@ func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
 	}
 	g.br.mu.Unlock()
 	g.b.set(false, false, func() error { return signin.ErrRejected })
-	answer, _ := g.h.signin.hostCallback(gateCallback)
+	answer, _ := g.h.hostCallbackNow(gateCallback)
 	r := &orderedResponder{log: &eventLog{}}
 	g.h.answerHostCallback(r, 7, answer)
 
@@ -802,7 +802,7 @@ func TestSignInGate_AShortLeaseClosesTheGateUntilAUsableRenewal(t *testing.T) {
 	g.b.set(false, false, nil)
 	g.b.setShort(true)
 
-	answer, _ := g.h.signin.hostCallback(gateCallback)
+	answer, _ := g.h.hostCallbackNow(gateCallback)
 	g.h.answerHostCallback(&orderedResponder{log: log}, 7, answer)
 
 	if got, want := log.snap(), []string{"pause:" + providerHoldReason, "respond"}; !slices.Equal(got, want) {
@@ -1089,7 +1089,7 @@ func (g *gateRun) kasPauses(t *testing.T, personDelay time.Duration) *gateVerbs 
 func (g *gateRun) lapseAndAsk(t *testing.T) {
 	t.Helper()
 	g.b.set(false, false, func() error { return signin.ErrRejected })
-	answer, ok := g.h.signin.hostCallback(gateCallback)
+	answer, ok := g.h.hostCallbackNow(gateCallback)
 	if !ok {
 		t.Fatal("the backend's host callback is not answered")
 	}
@@ -1238,5 +1238,31 @@ func TestSignInGate_TheSweepPausesOnlyARunItReadRunning(t *testing.T) {
 				t.Errorf("pauses sent = %d, want none", n-pauses)
 			}
 		})
+	}
+}
+
+// A credential ask belongs to the generation whose lane carried it: read after a successor spawned, before or after
+// that successor's lane attached, it is answered as replaced, and the successor's own ask gets the credential.
+func TestHostCallback_AnAskQueuedAcrossASpawnIsReplaced(t *testing.T) {
+	t.Parallel()
+	g := newGateRun(t, filemodetest.NewDisk())
+	g.signIn(t)
+	_, gen := g.h.engine.current()
+	g.h.signin.engineAttached(gen)
+	g.h.signin.engineSpawned()
+
+	for _, when := range []string{"before the successor attached", "after the successor attached"} {
+		answer, ok := g.h.signin.hostCallback(gen, gateCallback)
+		if !ok {
+			t.Fatal("the backend's host callback is not answered")
+		}
+		if rep := answer(t.Context()); !rep.Replaced || rep.Result != nil {
+			t.Errorf("%s: the old engine's ask = %+v, want replaced with no credential", when, rep)
+		}
+		g.h.signin.engineAttached(gen + 1)
+	}
+	answer, _ := g.h.signin.hostCallback(gen+1, gateCallback)
+	if rep := answer(t.Context()); rep.Err != nil || rep.Result == nil {
+		t.Errorf("the successor's ask = %+v, want the credential", rep)
 	}
 }

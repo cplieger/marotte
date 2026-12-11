@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/secretstore"
 )
 
@@ -58,8 +59,10 @@ func TestIdentityProviderChange_AFailedOpenRefusesTheChange(t *testing.T) {
 	if begin == nil {
 		t.Fatal("IdentityProviderChange() = nil after a failed open, want a change that refuses")
 	}
-	if change, err := begin(true); change != nil || !errors.Is(err, errSecretStoreUnopened) {
-		t.Errorf("begin() = %v, %v; want no change and errSecretStoreUnopened", change, err)
+	for _, had := range []bool{true, false} {
+		if change, err := begin(had); change != nil || !errors.Is(err, mcp.ErrGrantStoreUnopened) {
+			t.Errorf("begin(%v) = %v, %v; want no change and mcp.ErrGrantStoreUnopened", had, change, err)
+		}
 	}
 	if (&Runtime{inbound: &inbound{}}).IdentityProviderChange() != nil {
 		t.Error("IdentityProviderChange() without a config dir is non-nil, want nil: no file holds a grant")

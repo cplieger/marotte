@@ -2811,7 +2811,7 @@ printf '# branch.head topic\0'`, 0)
 	}
 }
 
-// A failed command's body carries the stderr git wrote, now that stdout is read apart from it.
+// A failed command's body carries the stderr git wrote.
 func TestWriteCmdResult_AFailedPushShowsGitsStderr(t *testing.T) {
 	stageFakeGit(t, `echo "Everything up-to-date"
 echo "error: failed to push some refs to 'origin'" >&2

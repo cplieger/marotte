@@ -80,3 +80,9 @@ func TestSignOut_NeverAnsweredEngineIsNotRestarted(t *testing.T) {
 		t.Errorf("restart pending for %v, want none for an engine holding no token", h.engine.status().Restart.Reasons)
 	}
 }
+
+// hostCallbackNow admits method as the current engine generation's lane would.
+func (rt *Runtime) hostCallbackNow(method string) (hostAnswer, bool) {
+	_, gen := rt.engine.current()
+	return rt.signin.hostCallback(gen, method)
+}

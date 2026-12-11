@@ -351,7 +351,7 @@ func (s *Store) update(ctx context.Context, id serverID, in *Server) (*ServerVie
 		DisabledTools:          preserveNilSlice(in.DisabledTools, existing.DisabledTools),
 		OAuthClientID:          strings.TrimSpace(in.OAuthClientID),
 		OAuthClientMetadataURL: storedURL(strings.TrimSpace(in.OAuthClientMetadataURL), existing.OAuthClientMetadataURL),
-		OAuthRedirectURI:       strings.TrimSpace(in.OAuthRedirectURI),
+		OAuthRedirectURI:       storedURL(strings.TrimSpace(in.OAuthRedirectURI), existing.OAuthRedirectURI),
 		OAuthIssuer:            strings.TrimSpace(in.OAuthIssuer),
 		OAuthMode:              in.OAuthMode,
 		OAuthScopes:            trimmedScopes(in.OAuthScopes),
@@ -673,3 +673,7 @@ func (s *Store) signOutEngineLocked(ctx context.Context) error {
 
 // errSessionReset is a save refused because the previous provider's organization sign-in could not be ended.
 var errSessionReset = errors.New("the previous organization sign-in could not be deleted")
+
+// ErrGrantStoreUnopened is the refusal a provider-change hook returns while the file holding the organization sign-in
+// did not open: no change can delete what it may hold, a first set-up included.
+var ErrGrantStoreUnopened = errors.New("the MCP sign-in store did not open at start")
