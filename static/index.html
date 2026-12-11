@@ -1196,6 +1196,19 @@
                   <p class="section-hint" id="flag-chat-awareness-hint">On: the agent gets tools that list and search your other chats and read each one's saved summary, so it can build on earlier work or find a chat to message. It also gets a tool that asks a hidden helper a question about them, which spends extra model calls. Off by default.</p>
                 </div>
               </div>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="flag-chat-local-sessions" aria-label="Chats can start chats" aria-describedby="flag-chat-local-sessions-hint">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Chats can start chats</span>
+                    <span class="settings-save-status sr-only" data-save-status="chat_local_sessions_enabled" aria-live="polite"></span>
+                  </div>
+                  <p class="section-hint" id="flag-chat-local-sessions-hint">On: the agent can start a new chat in this workspace with a task, after you approve it. The new chat opens in its own tab, its first message names the chat that started it, and the two can message each other even with Messages between chats off. Not in Plan, Autonomous or spec modes, and not from a workflow step. Off by default.</p>
+                </div>
+              </div>
               <div class="section-option section-option-fixed">
                 <div class="section-field">
                   <div class="section-title-status-row">

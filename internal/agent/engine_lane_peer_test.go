@@ -85,6 +85,7 @@ func TestEngineLane_APeerMessageToAnUnknownSessionAnswersItsAsks(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
+	h.localChildren.wait = time.Millisecond
 
 	peerWakeFrames(t, h, "sess_nobody", 92)
 	joinInflight(h)

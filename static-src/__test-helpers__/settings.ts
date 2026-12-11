@@ -41,6 +41,7 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     workflows_enabled: true,
     chat_messaging_enabled: false,
     chat_awareness_enabled: false,
+    chat_local_sessions_enabled: false,
     chat_message_delivery_limit: 50,
     work_validation: "",
     cloudformation_safety_check: "",

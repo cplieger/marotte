@@ -621,3 +621,27 @@ func claimedSessionsOf(t *testing.T, h *Runtime) map[string]marotte.ChatID {
 	}
 	return claimedSessions(headers)
 }
+
+// TestKASSessionRow_DecodesTheRelationshipParent reads KAS's link record off a session/list row shaped as the 3.10.1
+// listSessions builder writes it (internal/translate/testdata/kas/local_session.jsonl): a created session names its
+// creator, any other session carries an empty object.
+func TestKASSessionRow_DecodesTheRelationshipParent(t *testing.T) {
+	t.Parallel()
+	var list kasSessionList
+	if err := json.Unmarshal([]byte(`{"sessions":[
+		{"sessionId":"sess_child","title":"Run the build","_meta":{"kiro":{"status":"idle",
+			"sessionRelationships":{"parent":"sess_creator"}}}},
+		{"sessionId":"sess_creator","title":"Creator","_meta":{"kiro":{"status":"idle","sessionRelationships":{}}}}]}`),
+		&list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Sessions) != 2 {
+		t.Fatalf("decoded %d rows, want 2", len(list.Sessions))
+	}
+	if got := list.Sessions[0].Meta.Kiro.SessionRelationships.Parent; got != "sess_creator" {
+		t.Errorf("the created session's parent = %q, want sess_creator", got)
+	}
+	if got := list.Sessions[1].Meta.Kiro.SessionRelationships.Parent; got != "" {
+		t.Errorf("the creator's parent = %q, want none", got)
+	}
+}

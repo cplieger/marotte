@@ -261,6 +261,8 @@ type Roles struct {
 	Metering turnMetering
 	// Compaction hears kiro-cli report a summary failed.
 	Compaction compactionObserver
+	// LocalSessions adopts a session a chat's create_session created; nil adopts none.
+	LocalSessions localSessionAdopter
 	// WorkDir is the workspace root. Last for fieldalignment.
 	WorkDir string
 }
@@ -376,6 +378,7 @@ type Translator struct {
 	turnInterrupt  turnInterruptAccess
 	metering       turnMetering
 	compaction     compactionObserver
+	localSessions  localSessionAdopter
 	// steps maps a workflow step's ACP session id to its run and node, fed from the
 	// wire (node_start) and from an inspect read.
 	steps     *stepRegistry
@@ -420,6 +423,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		turnInterrupt:  r.TurnInterrupt,
 		metering:       r.Metering,
 		compaction:     r.Compaction,
+		localSessions:  r.LocalSessions,
 		steps:          newStepRegistry(),
 		read:           newReadSteers(),
 		wakes:          newWakeLedger(),
@@ -479,6 +483,14 @@ type runBoundsAccess interface {
 type turnInterruptAccess interface {
 	// CompactionFailed reports a failure recorded in turnID; the host decides whether that turn is bounded.
 	CompactionFailed(chatID marotte.ChatID, turnID, detail string)
+}
+
+// localSessionAdopter hosts a session KAS created for a chat, whose frames and asks reach a chat only once one claims
+// it.
+type localSessionAdopter interface {
+	// LocalSessionCreated reports that creator's live create_session call created session with prompt as its task. It
+	// returns at once; the adoption runs in the background.
+	LocalSessionCreated(ctx context.Context, creator marotte.ChatID, session, prompt string)
 }
 
 // compactionObserver hears kiro-cli's own account of a compaction, which the reader's Compact press defers to.

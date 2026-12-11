@@ -39,6 +39,7 @@ import { buildPath } from "./route-path.js";
 import { askBucket, interactionFact } from "./interaction.js";
 import { el } from "@cplieger/reactive";
 import { syncToolReview } from "./code-review-card.js";
+import { chatOnSession } from "./store.js";
 
 function renderInfoOf(opts: BuildToolCardOpts): ToolRenderInfo {
   return renderInfoFor(opts.kind, opts.input, {
@@ -154,6 +155,7 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
 
   wireFileLink(node, info.filePath, depth1 === "diff");
   syncOffloadLink(node, opts.offload);
+  syncCreatedChatLink(node, opts.createdSession);
   syncCodeIndex(node, opts.codeIndex, opts.status);
   syncInteractionFact(node, opts.interaction);
   syncHookRefusal(node, opts.hookRefusal, opts.output);
@@ -201,6 +203,38 @@ export function syncOffloadLink(card: HTMLElement, offload: ToolOffload | undefi
     openAtLine(offload.path);
   });
   host.appendChild(link);
+}
+
+/** Give a create_session card that started a chat an Open chat link on its claim row. The chat is looked up at the
+ *  click, since its record lands after the call's completion; a chat the store no longer holds disables the link.
+ *  Idempotent and one-way, like the field. */
+export function syncCreatedChatLink(card: HTMLElement, session: string | undefined): void {
+  const summary = card.querySelector(".tool-summary");
+  if (session === undefined || summary === null || summary.querySelector(".tool-created-chat") !== null) {
+    return;
+  }
+  const link = el(
+    "button",
+    { type: "button", className: "tool-created-chat", [CHROME_ATTR]: "" },
+    "Open chat",
+  ) as HTMLButtonElement;
+  link.addEventListener("click", (e: Event) => {
+    e.stopPropagation();
+    const chat = chatOnSession(session);
+    if (chat === undefined) {
+      link.disabled = true;
+      link.title = "That chat was deleted";
+      return;
+    }
+    void import("./notice-subject.js")
+      .then(({ noticeSubject }) => {
+        void noticeSubject(chat.id).open?.onClick();
+      })
+      .catch(() => {
+        /* noop: the link stays for the next click */
+      });
+  });
+  summary.appendChild(link);
 }
 
 /** List a code index search's folders on the card's claim row, one line each: the folder's name and its index state.

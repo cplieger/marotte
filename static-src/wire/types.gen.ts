@@ -32,7 +32,7 @@ export type EngineState = "starting" | "ready" | "restarting" | "down";
 
 export type EntryKind = "turn_open" | "turn_bind" | "turn_wake" | "run_named" | "text" | "thinking" | "tool_call" | "tool_result" | "tool_ran" | "steer" | "steer_ack" | "steer_delivered" | "steer_cleared" | "plan" | "compaction" | "compaction_failed" | "safety_blocked" | "model_switched" | "model_routed" | "model_fallback" | "mode_switched" | "profile_switched" | "turn_revert" | "context_reset" | "reconciled" | "turn_close" | "step_graded" | "job_ended" | "code_review_notice";
 
-export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed" | "effort_default_not_saved";
+export type ErrorCode = "recovery_failed" | "bridge_start_failed" | "prompt_failed" | "agent_not_found" | "agent_config_error" | "rate_limit" | "switch_failed" | "compaction_failed" | "mode_not_applied" | "supervised_not_applied" | "memory_not_loaded" | "model_not_served" | "auth_token_unavailable" | "tangent_merge_failed" | "effort_default_not_saved" | "local_child_no_tab";
 
 export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" | "sign_in" | "sign_in_unreachable" | "api_key_refused" | "prompt_blocked" | "gateway_key";
 
@@ -1053,6 +1053,17 @@ export interface ContextPart {
 }
 
 /**
+ * CreateSessionAsk is the new session a create_session ask would start: its first prompt, display-treated and bounded
+ * as a command is, and the agent, model and effort the asking agent requested, each empty when it requested none.
+ */
+export interface CreateSessionAsk {
+  prompt: PermissionCommand;
+  agent?: string;
+  model?: string;
+  effort?: string;
+}
+
+/**
  * DecisionSettledPayload is the payload for type="decision_settled": the request named
  * here was answered, and not by the surface reading this. A decision is offered on EVERY
  * surface at once while only one answer is accepted, so without this event the losers keep
@@ -1322,9 +1333,9 @@ export interface EffectiveSettings {
    * SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an unattended run's permission ask at
    * its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
    * level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
-   * BackgroundJobs, ChatMessaging, ChatAwareness and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled off
-   * leaves Default v2 to Kiro's rollout); BackgroundJobsAutoMove defaults on, as kiro-cli's does. WorkflowsEnabled
-   * defaults ON (user's choice, where the TUI's default is off).
+   * BackgroundJobs, ChatMessaging, ChatAwareness, ChatLocalSessions and DefaultV2Enabled default off, as in kiro-cli
+   * (DefaultV2Enabled off leaves Default v2 to Kiro's rollout); BackgroundJobsAutoMove defaults on, as kiro-cli's
+   * does. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
    */
   spec_planning_ask_first: boolean;
   steering_reminders_enabled: boolean;
@@ -1336,6 +1347,7 @@ export interface EffectiveSettings {
   workflows_enabled: boolean;
   chat_messaging_enabled: boolean;
   chat_awareness_enabled: boolean;
+  chat_local_sessions_enabled: boolean;
   supervised_default: boolean;
   scheduled_auto_approve: boolean;
   bot_auto_approve: boolean;
@@ -1945,6 +1957,8 @@ export interface EntryToolResult {
   output?: string;
   terminal_id?: string;
   workflow_id?: string;
+  /** CreatedSession is ToolCall's. */
+  created_session?: string;
   /**
    * AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
    * own session is named by its job.
@@ -3540,6 +3554,8 @@ export interface PermissionNeededPayload {
   consent?: PermissionConsent;
   /** Command is the command a shell, hook or watch ask would run, absent on any other ask. */
   command?: PermissionCommand;
+  /** CreateSession is what a create_session ask would start, absent on any other ask. */
+  create_session?: CreateSessionAsk;
   /**
    * AlwaysAllowBlocked names why the card must not offer to persist a rule for this
    * command. Empty means the offer stands.
@@ -5947,6 +5963,11 @@ export interface ToolCall {
    * `agent_subtask_id`.
    */
   workflow_id?: string;
+  /**
+   * CreatedSession is the session a local `create_session` call created (rawOutput.sessionId), which the card links
+   * to the chat that claims it.
+   */
+  created_session?: string;
   /**
    * TerminalID links an execute call to its agent terminal (the ACP type:"terminal"
    * block), making the card the terminal's rendering surface.

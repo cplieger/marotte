@@ -320,8 +320,8 @@ var table = []decl{
 		// KAS's sessionToolsMessaging, sessionToolsAwareness, sessionToolsCloud and sessionToolsLocal switches, read
 		// as settings.sessionTools.<switch>.enabled (record fields sessionMessagingEnabled, sessionAwarenessEnabled,
 		// cloudSessionsEnabled, localSessionsEnabled). All always present: on load a stated value replaces the persisted
-		// field, so an explicit false is what turns a resumed chat's switch off. cloud and local are always false: each
-		// overrides every other settings layer (~/.kiro, Kiro's synced and organization config) that could turn
+		// field, so an explicit false is what turns a resumed chat's switch off. cloud is always false: it overrides
+		// every other settings layer (~/.kiro, Kiro's synced and organization config) that could turn the cloud
 		// create_session on. session/set_config_option sessionToolsMessaging writes its record field live.
 		key:      "sessionTools",
 		door:     doorSession,
@@ -329,7 +329,7 @@ var table = []decl{
 		sessionGate: func(s *SessionSpawn) (any, bool) {
 			return map[string]any{
 				"messaging": enabledIf(s.Messaging), "awareness": enabledIf(s.Awareness),
-				"cloud": enabledIf(false), "local": enabledIf(false),
+				"cloud": enabledIf(false), "local": enabledIf(s.LocalSessions),
 			}, true
 		},
 		send: true,

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -402,6 +403,8 @@ type acpPermissionKiroBlock struct {
 	TrustClassifier *acpTrustClassifier `json:"trustClassifier"`
 	// Requester names who asked; its workflow attributes a step's ask.
 	Requester *acpAskRequester `json:"requester"`
+	// CreateSession is create_session's ask: the task the new session would start on.
+	CreateSession *acpCreateSessionAsk `json:"createSession"`
 	// Consent names what the ask is about and whether an always answer can persist.
 	Consent acpConsentMeta `json:"consent"`
 	// MCPTool carries the identity KAS verified for an MCP-backed tool.
@@ -419,6 +422,18 @@ type acpPermissionKiroBlock struct {
 	Files []acpApprovalFile `json:"files"`
 	// ConsentRound counts KAS's asks for one tool call, from 1.
 	ConsentRound int `json:"consentRound"`
+}
+
+// acpCreateSessionAsk is `_meta.kiro.createSession`: the first prompt and the agent, model and effort the creating
+// agent asked for, each absent when it asked for none.
+type acpCreateSessionAsk struct {
+	Requested *struct {
+		Agent       string `json:"agent"`
+		ModelID     string `json:"modelId"`
+		EffortLevel string `json:"effortLevel"`
+	} `json:"requested"`
+	Location string `json:"location"`
+	Prompt   string `json:"prompt"`
 }
 
 // acpWorkflowWatch is `_meta.kiro.workflowWatch` on a watch command's ask.
@@ -530,14 +545,30 @@ type acpToolCallUpdateWire struct {
 // acpRawOutput is the object shape read out of a tool call's `rawOutput` (KAS: `unknown`).
 // WorkflowID is run_workflow's link to its run; Error and Message are failure fallbacks
 // (Message also unwraps a stringified copy); Updated is update_workflow's own verdict and
-// Saved save_workflow_definition's, pointers because absent means TAKEN. Kept narrow so
-// success payloads stay off the card.
+// Saved save_workflow_definition's, pointers because absent means TAKEN. SessionID and
+// RelationshipRecorded are a local create_session's result. Kept narrow so success payloads
+// stay off the card.
 type acpRawOutput struct {
-	Updated    *bool  `json:"updated"`
-	Saved      *bool  `json:"saved"`
-	WorkflowID string `json:"workflowId"`
-	Error      string `json:"error"`
-	Message    string `json:"message"`
+	Updated              *bool  `json:"updated"`
+	Saved                *bool  `json:"saved"`
+	RelationshipRecorded *bool  `json:"relationshipRecorded"`
+	WorkflowID           string `json:"workflowId"`
+	SessionID            string `json:"sessionId"`
+	Error                string `json:"error"`
+	Message              string `json:"message"`
+}
+
+// rawOutputCreatedSession is the session a local create_session call created: the sessionId of KAS's creation result
+// ({sessionId, relationshipRecorded, firstPrompt}), "" for any other rawOutput or an id unsafe to use.
+func rawOutputCreatedSession(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var out acpRawOutput
+	if json.Unmarshal(raw, &out) != nil || out.RelationshipRecorded == nil || !ids.ValidSessionID(out.SessionID) {
+		return ""
+	}
+	return out.SessionID
 }
 
 // rawOutputWorkflowID extracts the workflow id a `run_workflow` invocation

@@ -66,6 +66,7 @@ const (
 	DefaultWorkflowsEnabled         = true
 	defaultChatMessaging            = false
 	defaultChatAwareness            = false
+	defaultChatLocalSessions        = false
 	defaultWorkflowCreatorEffort    = ""
 	defaultOutputStyle              = OutputStyleDefault
 	defaultWorkValidation           = FeatureFollowKiro
@@ -231,6 +232,7 @@ var agentPatchChecks = map[string]func(json.RawMessage) error{
 	KeyWorkflowsEnabled:       func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyChatMessaging:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyChatAwareness:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
+	KeyChatLocalSessions:      func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyModelFallback:          func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyRateLimitRetry:         func(r json.RawMessage) error { var b bool; return decodeInto(&b, r) },
 	KeyInterruptMode: func(r json.RawMessage) error {

@@ -99,6 +99,8 @@ func (rt *Runtime) translateRoles() *translate.Roles {
 		Metering:      rt.coord,
 		Compaction:    rt.coord,
 		Bracket:       rt.coord,
+		// The sessions a chat's create_session started, each adopted as a chat of its own.
+		LocalSessions: localChildAdopter{rt: rt},
 	})
 }
 

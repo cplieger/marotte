@@ -99,6 +99,7 @@ const (
 	KeyWorkflowsEnabled     = "workflows_enabled"
 	KeyChatMessaging        = "chat_messaging_enabled"
 	KeyChatAwareness        = "chat_awareness_enabled"
+	KeyChatLocalSessions    = "chat_local_sessions_enabled"
 	KeyWorkValidation       = "work_validation"
 	KeyCloudFormationSafety = "cloudformation_safety_check"
 	KeyAutoRouting          = "auto_routing"
@@ -213,6 +214,7 @@ var KnownKeys = map[string]struct{}{
 	KeyWorkflowsEnabled:         {},
 	KeyChatMessaging:            {},
 	KeyChatAwareness:            {},
+	KeyChatLocalSessions:        {},
 	KeyChatMessageDeliveryLimit: {},
 	KeyWorkflowLaunch:           {},
 	KeyWorkflowCreatorEffort:    {},

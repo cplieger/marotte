@@ -181,7 +181,10 @@ type SessionFeatures struct {
 	// fingerprint.
 	Messaging bool `json:"-"`
 	// Awareness is KAS's sessionToolsAwareness switch, which gives the session the tools that list and search others.
-	Awareness            bool
+	Awareness bool
+	// LocalSessions is KAS's sessionToolsLocal switch, which gives the session create_session for a new session on the
+	// same engine. KAS reads it only on session/new and session/load, so it is in the fingerprint.
+	LocalSessions        bool
 	SpecAskClarification bool
 	// BackgroundJobs is KAS's universalBackgroundTool switch: on, KAS hosts the session's commands and moves a command
 	// still running after 60 s into a background job, unless BackgroundJobsAutoMove is off.

@@ -148,9 +148,11 @@ type SessionSpawn struct {
 	SpecAskClarification  bool
 	// Workflows gives the agent its workflow tools; value-gated, always sent on both session doors.
 	Workflows bool
-	// Messaging and Awareness are KAS's sessionToolsMessaging and sessionToolsAwareness switches for this session.
-	Messaging bool
-	Awareness bool
+	// Messaging, Awareness and LocalSessions are KAS's sessionToolsMessaging, sessionToolsAwareness and
+	// sessionToolsLocal switches for this session.
+	Messaging     bool
+	Awareness     bool
+	LocalSessions bool
 	// ProfileAgentTurns is whether the session's turns render in a chat's turn footer, so the turns KAS starts on
 	// its own ask for a chat prompt's profiling. A run host's and an observer's turns render nowhere.
 	ProfileAgentTurns bool

@@ -289,6 +289,7 @@ var configWrites = []struct {
 	{key: settings.KeyWorkflowsEnabled, value: false, reach: reachReopen},
 	{key: settings.KeyChatMessaging, value: true, reach: reachLive},
 	{key: settings.KeyChatAwareness, value: true, reach: reachReopen},
+	{key: settings.KeyChatLocalSessions, value: true, reach: reachReopen},
 	// Saving kiro-cli's own 50 changes nothing: TestEngineFeatures_MessageDeliveryLimitWithholdsTheDefault.
 	{key: settings.KeyChatMessageDeliveryLimit, value: 12, reach: reachEngine},
 	// Read only while workflows are on: TestWorkflowLaunch_ReopensOnlyWhileWorkflowsAreOn.

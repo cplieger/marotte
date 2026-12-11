@@ -266,6 +266,11 @@ export function get(id: string): Session | undefined {
   return sessions.get(id);
 }
 
+/** The chat the store holds on ACP session `acpSessionID`, undefined when it holds none. */
+export function chatOnSession(acpSessionID: string): Session | undefined {
+  return acpSessionID === "" ? undefined : sessions.items().find((s) => s.acp_session_id === acpSessionID);
+}
+
 /** One chat's session as a TRACKED read: re-runs on THIS session's field changes and on the
  *  session set's structure changing, never on another session's field churn. */
 export function watchSession(id: string): Session | undefined {
@@ -1935,6 +1940,7 @@ export function settledToolCall(
     ...(result.duration_ms !== undefined && { duration_ms: result.duration_ms }),
     ...(result.terminal_id !== undefined && { terminal_id: result.terminal_id }),
     ...(result.workflow_id !== undefined && { workflow_id: result.workflow_id }),
+    ...(result.created_session !== undefined && { created_session: result.created_session }),
     ...(result.checkpoint !== undefined && { checkpoint: result.checkpoint }),
     ...(result.disclosed !== undefined && { disclosed: result.disclosed }),
     ...(result.denial !== undefined && { denial: result.denial }),
@@ -1995,6 +2001,7 @@ export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
     shown.input === next.input &&
     shown.delegate_stop === next.delegate_stop &&
     shown.terminal_id === next.terminal_id &&
+    shown.created_session === next.created_session &&
     (shown.has_full === true) === (next.has_full === true) &&
     shown.output_bytes === next.output_bytes &&
     shown.offload?.path === next.offload?.path &&

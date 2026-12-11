@@ -579,6 +579,24 @@ describe("the Search other chats switch", () => {
   });
 });
 
+describe("the Chats can start chats switch", () => {
+  it("shows the stored value and writes chat_local_sessions_enabled on a flip", async () => {
+    const { patchSettings } = await import("./persist.js");
+    document.body.innerHTML = `<input type="checkbox" id="flag-chat-local-sessions">`;
+    const box = document.getElementById("flag-chat-local-sessions") as HTMLInputElement;
+    initRetention(settingsPayload({ chat_local_sessions_enabled: true }));
+    expect(box.checked).toBe(true);
+
+    box.checked = false;
+    box.dispatchEvent(new Event("change"));
+
+    expect(patchSettings).toHaveBeenLastCalledWith(
+      { chat_local_sessions_enabled: false },
+      { el: box, key: "chat_local_sessions_enabled", on: true },
+    );
+  });
+});
+
 describe("the Default v2 switch", () => {
   it("shows the stored value and writes default_v2_enabled on a flip", async () => {
     const { patchSettings } = await import("./persist.js");

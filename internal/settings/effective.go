@@ -109,6 +109,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		WorkflowsEnabled:          DefaultWorkflowsEnabled,
 		ChatMessaging:             defaultChatMessaging,
 		ChatAwareness:             defaultChatAwareness,
+		ChatLocalSessions:         defaultChatLocalSessions,
 		ChatMessageDeliveryLimit:  DefaultChatMessageDeliveryLimit,
 		WorkflowCreatorEffort:     defaultWorkflowCreatorEffort,
 		KnowledgeIncludePatterns:  []string{},
@@ -247,6 +248,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyWorkflowsEnabled:       func(r json.RawMessage) error { return decodeInto(&out.WorkflowsEnabled, r) },
 		KeyChatMessaging:          func(r json.RawMessage) error { return decodeInto(&out.ChatMessaging, r) },
 		KeyChatAwareness:          func(r json.RawMessage) error { return decodeInto(&out.ChatAwareness, r) },
+		KeyChatLocalSessions:      func(r json.RawMessage) error { return decodeInto(&out.ChatLocalSessions, r) },
 		KeyChatMessageDeliveryLimit: func(r json.RawMessage) error {
 			return decodeChecked(&out.ChatMessageDeliveryLimit, r, KeyChatMessageDeliveryLimit, ValidChatMessageDeliveryLimit)
 		},

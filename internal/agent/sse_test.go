@@ -645,6 +645,29 @@ func TestFitPendingItems_PastTheBudgetTheRemainingAsksLoseTheirCommandText(t *te
 	}
 }
 
+// A create-session ask's task rides the snapshot as a command does, so past the budget it is cut to its byte count too.
+func TestFitPendingItems_PastTheBudgetACreateSessionAskLosesItsTaskText(t *testing.T) {
+	t.Parallel()
+	task := strings.Repeat("t", 1000)
+	ask := marotte.NewEvent(marotte.EventPermissionNeeded, "c1", marotte.PermissionNeededPayload{
+		RequestID: 1, CreateSession: &marotte.CreateSessionAsk{Prompt: marotte.PermissionCommand{Text: task}, Agent: "reviewer"},
+	})
+	items := fitPendingItems([]marotte.ServerEvent{ask}, marshalLen(t, ask)-1)
+	if len(items) != 1 {
+		t.Fatalf("got %d items, want the ask without its task text", len(items))
+	}
+	var evt struct {
+		Payload marotte.PermissionNeededPayload `json:"payload"`
+	}
+	if err := json.Unmarshal(items[0], &evt); err != nil {
+		t.Fatal(err)
+	}
+	want := marotte.CreateSessionAsk{Prompt: marotte.PermissionCommand{OmittedBytes: len(task)}, Agent: "reviewer"}
+	if got := evt.Payload.CreateSession; got == nil || *got != want {
+		t.Errorf("CreateSession = %+v, want %+v", got, want)
+	}
+}
+
 func TestFitPendingItems_AnItemTooLargeEvenWithoutItsCommandIsLeftOut(t *testing.T) {
 	t.Parallel()
 	huge := marotte.NewEvent(marotte.EventPermissionNeeded, "c1", marotte.PermissionNeededPayload{

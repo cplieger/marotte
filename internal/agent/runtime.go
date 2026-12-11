@@ -276,6 +276,8 @@ type Runtime struct {
 	coord        *bridgeCoordinator
 	// peerHolds keeps the frames of a chat another chat's message woke until that chat is resident.
 	peerHolds peerHolds
+	// localChildren wakes a peer hold whose target, a session a chat's agent created, got its chat.
+	localChildren localChildren
 	// versions is the digest registry: workspace stores and the chat store mint into it, the resolver and REST envelopes read it.
 	versions *subject.Versions
 	// digestSlots bounds concurrent digest resolutions (digestConcurrency).
