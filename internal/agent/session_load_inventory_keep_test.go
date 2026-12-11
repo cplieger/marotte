@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -172,6 +174,45 @@ func TestControlHandler_ASessionKeptForItsRunsSaysSo(t *testing.T) {
 			}
 			if got := chatRecord(t, cs, "c1").ACPSessionID; got != "sess_owned" {
 				t.Errorf("chat runs %q, want sess_owned kept for its run", got)
+			}
+		})
+	}
+}
+
+// A load failure that says nothing about the session record keeps it with no run as well: these are raised around
+// the load, or are kiro-cli answering for a moment it is busy with the session.
+func TestSessionLoad_AFailureAroundTheLoadKeepsTheSessionWithNoRun(t *testing.T) {
+	t.Parallel()
+	loads := map[string]error{
+		"an initialize refusal while the engine was acquired": fmt.Errorf("%w: initialize: %w", marotte.ErrBridgeExited,
+			&marotte.RPCError{Code: -32603, Message: "Internal error"}),
+		"kiro-cli's refusal the chat's close cut": fmt.Errorf("%w: %w", marotte.ErrChatClosedDuringCall, kasLoadRefusal),
+		"kiro-cli answered the session busy": fmt.Errorf("ACP error %d: %w: %w", marotte.RPCCodeSessionBusy,
+			marotte.ErrSessionBusy, &marotte.RPCError{Code: marotte.RPCCodeSessionBusy, Message: "A close is in progress"}),
+	}
+	for name, loadErr := range loads {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, cs, fakes := lostRecordHub(t, func(b *fakeBridge) { b.loadErr = loadErr })
+			const chatID marotte.ChatID = "c1"
+			onSession(t, cs, chatID, lostSession)
+			boundTurn(t, cs, chatID, lostSession)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			_, err := h.coord.openReleased(ctx, chatID, "")
+
+			if err == nil {
+				t.Error("openBridge succeeded, want the load's failure")
+			}
+			if rec := chatRecord(t, cs, chatID); rec.ACPSessionID != lostSession {
+				t.Errorf("chat runs %q (open = %v), want %q kept", rec.ACPSessionID, err, lostSession)
+			}
+			if _, loads := fakes.doors(); len(loads) != 0 {
+				t.Errorf("completed doors (load?) = %v, want no session/new", loads)
+			}
+			if got := contextResets(t, cs, chatID); len(got) != 0 {
+				t.Errorf("context resets = %v, want none", got)
 			}
 		})
 	}
