@@ -47,6 +47,9 @@ export function rolledBackWhileStill<TArgs extends object, TOp>(
   onError: (err: ActionErrorLike, args: TArgs) => void;
 } {
   const ops = new WeakMap<TArgs, TOp>();
+  // A notification's Retry resends a structuredClone of the args without calling `optimistic`, so the op of a change
+  // that may have run is kept under the args' content for that resend. The args are plain data.
+  const kept = new Map<string, TOp>();
   return {
     optimistic: (args) => {
       const op = optimistic(args);
@@ -57,14 +60,22 @@ export function rolledBackWhileStill<TArgs extends object, TOp>(
     },
     rollback: (args, op) => {
       ops.delete(args);
+      kept.delete(JSON.stringify(args));
       rollback(args, op);
     },
     // reactive calls rollback before onError, so a failure it rolled back finds no op here.
     onError: (err, args) => {
-      const op = ops.get(args);
+      const key = JSON.stringify(args);
+      const op = ops.get(args) ?? kept.get(key);
       ops.delete(args);
-      if (op !== undefined && err.code === STILL_APPLYING) {
+      kept.delete(key);
+      if (op === undefined) {
+        return;
+      }
+      if (err.code === STILL_APPLYING) {
         rollback(args, op);
+      } else if (err.mayHaveRun === true) {
+        kept.set(key, op);
       }
     },
   };
