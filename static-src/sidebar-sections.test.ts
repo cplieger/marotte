@@ -1790,3 +1790,60 @@ describe("the Bots section", () => {
     });
   });
 });
+
+describe("a tab frame while a drag is live", () => {
+  const listed = (listID: string): string[] => {
+    const byID = new Map(tabServer.subjects().map((s) => [s.id, s.ref]));
+    return [
+      ...el(listID).querySelectorAll<HTMLElement>(":scope > [data-tab-id]:not(.exiting)"),
+    ].map((r) => byID.get(r.dataset["tabId"] ?? "") ?? "");
+  };
+
+  beforeEach(() => {
+    for (const id of ["tab-list", "pinned-list"]) {
+      stubPointerCapture(el(id));
+    }
+  });
+
+  afterEach(async () => {
+    window.dispatchEvent(new Event("blur"));
+    for (const id of ["tab-list", "pinned-list"]) {
+      unstubPointerCapture(el(id));
+    }
+    await paint();
+  });
+
+  it("leaves the dragged row in the other section its preview put it in, and the release pins it there", async () => {
+    await openChats("a", "b", "p");
+    await setTabPinned(chatID("p"), true);
+    await paint();
+    const y = midY(row("p")) - 2;
+    const r = await lift("b", y);
+    await slotAt(r, y);
+    expect(listed("pinned-list"), "the preview").toEqual(["b", "p"]);
+
+    tabsModule.renameTab(chatID("a"), "Alpha renamed");
+    await paint();
+    expect(listed("pinned-list"), "the frame left the preview").toEqual(["b", "p"]);
+
+    pointerAt("pointerup", r, r.getBoundingClientRect().left + 10, y);
+    await paint();
+    expect(listed("pinned-list")).toEqual(["b", "p"]);
+    expect(listed("tab-list")).toEqual(["a"]);
+  });
+
+  it("keeps an empty Pinned the drag showed until the drag ends", async () => {
+    await openChats("a", "b");
+    expect(section("pinned").hidden).toBe(true);
+    await lift("b", midY(row("a")));
+    expect(section("pinned").hidden, "shown for the drag").toBe(false);
+
+    tabsModule.renameTab(chatID("a"), "Alpha renamed");
+    await paint();
+    expect(section("pinned").hidden, "the frame left it shown").toBe(false);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await paint();
+    expect(section("pinned").hidden).toBe(true);
+  });
+});

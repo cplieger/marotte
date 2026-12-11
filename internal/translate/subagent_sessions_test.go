@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
@@ -246,18 +247,20 @@ func TestSubagent_TheMovedCardNamesItsChildAsTheDelegate(t *testing.T) {
 // The recorded delegation, its job update before its move as KAS sends them, records the child with the agent its
 // call names and the card that delegated, beside the job's task and state.
 func TestSubagent_TheRecordNamesTheAgentAndTheCard(t *testing.T) {
-	const (
-		parent = "sess_ac017629-1652-4100-9846-2d0da4429b06"
-		child  = "sess_c2fbb7e1-047b-486f-a77e-98ecc730d6c7"
-		card   = "invoke_subagent_toolu_bdrk_01D2sSTPj9WY3ktpXcWQfXLK"
-	)
+	lines := loadKASLines(t, "subagent_session")
+	rec := testsupport.KASJobUpdates(t, "subagent_session", "subagent")[0]
+	parent, child := rec.SessionID, rec.ID
+	card := delegatingCall(t, lines, parent)
+	if named := jobCard(t, lines, child); named != card {
+		t.Fatalf("the capture's job meta names card %s, want the delegating call %s", named, card)
+	}
 	deps, _ := newEventCaptureDeps()
 	deps.parent = parent
 	tr := New(rolesOf(deps))
 	ctx := t.Context()
 	attr := FrameAttribution{SessionID: parent}
 	moved := false
-	for _, l := range loadKASLines(t, "subagent_session") {
+	for _, l := range lines {
 		if l.Dir != "in" || moved {
 			continue
 		}
@@ -285,6 +288,56 @@ func TestSubagent_TheRecordNamesTheAgentAndTheCard(t *testing.T) {
 	if got.State != marotte.BackgroundJobRunning || !strings.HasPrefix(got.Description, "general-task-execution") {
 		t.Errorf("record = %+v, want the running job's task", got)
 	}
+}
+
+// delegatingCall is the id of the first sub-agent tool call lines' session parent opens.
+func delegatingCall(t *testing.T, lines []kasLine, parent string) string {
+	t.Helper()
+	for _, l := range lines {
+		var p struct {
+			SessionID string `json:"sessionId"`
+			Update    struct {
+				Kind       string `json:"sessionUpdate"`
+				ToolCallID string `json:"toolCallId"`
+				Meta       struct {
+					Kiro struct {
+						ToolID string `json:"toolId"`
+					} `json:"kiro"`
+				} `json:"_meta"`
+			} `json:"update"`
+		}
+		if l.Dir == "in" && l.Frame.Method == marotte.MethodSessionUpdate && json.Unmarshal(l.Frame.Params, &p) == nil &&
+			p.SessionID == parent && p.Update.Kind == string(marotte.ACPUpdateToolCall) && p.Update.Meta.Kiro.ToolID == "run_subagent_session" {
+			return p.Update.ToolCallID
+		}
+	}
+	t.Fatalf("session %s opens no recorded sub-agent call", parent)
+	return ""
+}
+
+// jobCard is the tool call whose updates name child's job.
+func jobCard(t *testing.T, lines []kasLine, child string) string {
+	t.Helper()
+	for _, l := range lines {
+		var p struct {
+			Update struct {
+				ToolCallID string `json:"toolCallId"`
+				Meta       struct {
+					Kiro struct {
+						Job struct {
+							ID string `json:"id"`
+						} `json:"job"`
+					} `json:"kiro"`
+				} `json:"_meta"`
+			} `json:"update"`
+		}
+		if l.Dir == "in" && l.Frame.Method == marotte.MethodSessionUpdate && json.Unmarshal(l.Frame.Params, &p) == nil &&
+			p.Update.Meta.Kiro.Job.ID == child {
+			return p.Update.ToolCallID
+		}
+	}
+	t.Fatalf("no recorded tool call names job %s", child)
+	return ""
 }
 
 // The child's first task, echoed on its session, is the prompt its first turn opens with (a notification row is

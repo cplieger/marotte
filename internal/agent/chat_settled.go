@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"slices"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -29,12 +30,36 @@ func chatLiveRuns(leases []runlease.Lease, chatID marotte.ChatID) []string {
 	return ids
 }
 
-// sessionHoldsLiveRun is chatHoldsLiveRun for the runs chatID launched from acpSessionID. A lease that has not recorded
-// its launching session yet counts too: it may be this session's, and a new session would cut that run off.
+// sessionHoldsLiveRun reports whether a lease keeps acpSessionID, chatID's session: one launched from it (launchedFrom),
+// or one of chatID's that has not recorded its launching session yet, which may be this one; a new session would cut
+// that run off.
 func sessionHoldsLiveRun(leases []runlease.Lease, chatID marotte.ChatID, acpSessionID string) bool {
 	return chatID != "" && slices.ContainsFunc(leases, func(l runlease.Lease) bool {
-		return marotte.ChatID(l.ChatID) == chatID && (l.ParentSessionID == "" || l.ParentSessionID == acpSessionID)
+		return launchedFrom(&l, chatID, acpSessionID) || (marotte.ChatID(l.ChatID) == chatID && l.ParentSessionID == "")
 	})
+}
+
+// launchedFrom reports whether l is a run chatID launched from acpSessionID. A lease the engine lane granted names no
+// chat, so its launching session alone attributes it.
+func launchedFrom(l *runlease.Lease, chatID marotte.ChatID, acpSessionID string) bool {
+	return acpSessionID != "" && l.ParentSessionID == acpSessionID && (l.ChatID == "" || marotte.ChatID(l.ChatID) == chatID)
+}
+
+// sessionLeased is sessionHoldsLiveRun over the run leases.
+func (rs *Runs) sessionLeased(chatID marotte.ChatID, acpSessionID string) bool {
+	return sessionHoldsLiveRun(rs.leaseStore().List(), chatID, acpSessionID)
+}
+
+// inventoryNames reports whether the run inventory (runInventory) names a run not yet terminal launched from
+// acpSessionID, as a run whose lease a restart lost is named; an error is an inventory that could not be read.
+func (rs *Runs) inventoryNames(ctx context.Context, acpSessionID string) (bool, error) {
+	runs, err := rs.runInventory(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(runs, func(r kasWorkflowRun) bool {
+		return r.ParentSessionID == acpSessionID && !marotte.RunStatus(r.Status).Terminal()
+	}), nil
 }
 
 // returnSession is the earlier session chatID goes back to: the one id in prior that a lease of chatID names as its
@@ -49,9 +74,7 @@ func returnSession(leases []runlease.Lease, chatID marotte.ChatID, current strin
 		if id == "" || id == current || id == back {
 			continue
 		}
-		if !slices.ContainsFunc(leases, func(l runlease.Lease) bool {
-			return marotte.ChatID(l.ChatID) == chatID && l.ParentSessionID == id
-		}) {
+		if !slices.ContainsFunc(leases, func(l runlease.Lease) bool { return launchedFrom(&l, chatID, id) }) {
 			continue
 		}
 		if back != "" {

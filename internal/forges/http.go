@@ -10,7 +10,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -50,7 +50,8 @@ const (
 func (h *HTTPHandler) RegisterRoutes(mux *http.ServeMux) {
 	outbound := httpserver.RateLimiter(outboundBurst, outboundInterval,
 		httpserver.WithRateLimitWhen(sendsOutbound),
-		httpserver.WithRateLimitError("rate_limited", "Too many sign-ins or detections were started. Wait a moment and try again"))
+		httpserver.WithRateLimitError("rate_limited", "Too many sign-ins or detections were started. Wait a moment and try again"),
+		httpserver.WithRateLimitResponder(httpreply.Refuse))
 	mux.HandleFunc("/api/forges", h.handleForgesList)
 	mux.HandleFunc("/api/forges/", h.handleForgeItem)
 	mux.Handle("/api/forges/login", outbound(http.HandlerFunc(h.handleLogin)))

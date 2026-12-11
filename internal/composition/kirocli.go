@@ -15,20 +15,9 @@ import (
 	"github.com/cplieger/toolbelt/v3/pin"
 )
 
-// The layout facts marotte brings to the install: where the convenience symlinks go, and
-// what its own SHELL-era installer left on the volume.
-const (
-	// kiroLinkDir holds the non-authoritative convenience symlink a shell resolves kiro-cli
-	// through. Co-owned by the toolbelt engine, which is why the legacy sweep
-	// names its targets.
-	kiroLinkDir = "bin"
-	// legacyStagePrefix prefixed the shell installer's staging trees, so a match is an
-	// orphan its EXIT trap missed. Ends in a dot so it cannot match the install root.
-	legacyStagePrefix = ".kiro-cli-stage."
-	// legacyPurgeMarker records that the one-time migration sweep ran, so it does not walk
-	// the co-owned bin directory every boot. Where the toolbelt engine never looks.
-	legacyPurgeMarker = ".kiro-cli-legacy-purged"
-)
+// kiroLinkDir holds the non-authoritative convenience symlink a shell resolves kiro-cli through,
+// in the bin directory the toolbelt engine co-owns.
+const kiroLinkDir = "bin"
 
 // kiroRuntime is the running kiro-cli subsystem the rest of the wiring consumes. Every
 // field is a FUNCTION because the install completes after the listener binds, so a path or
@@ -197,25 +186,12 @@ func kiroInstallConfig(cfg *Config, root string) *pin.Config {
 		LinkDir:    kiroLinkDir,
 		Assertions: kiroSettings(),
 		// The probe and the assertions run before app.disableAutoupdates is set, and under any HOME.
-		Env:   kirorelease.SpawnEnv(nil),
-		Purge: kiroLegacyPurge(),
+		Env: kirorelease.SpawnEnv(nil),
 		// Untrusted stays unset: healBootModes has removed group and other write from this root before
 		// this runs, and pin's custody check judges the writers left, so Untrusted would only add
 		// a digest-verified reinstall at every start. TrustedUIDs is a fact about the volume's ACL,
 		// empty by default.
 		TrustedUIDs: cfg.TrustedInstallUIDs,
-	}
-}
-
-// kiroLegacyPurge describes the layout marotte's shell installer left on the tools volume: the
-// promoted dispatchers and the orphan staging trees. Three named targets rather than a `kiro-cli*`
-// prefix, because the toolbelt engine co-owns the directory and a prefix sweep took its live
-// symlink.
-func kiroLegacyPurge() *pin.Purge {
-	return &pin.Purge{
-		Names:       kirorelease.ShellEraDispatchers(),
-		StagePrefix: legacyStagePrefix,
-		Marker:      legacyPurgeMarker,
 	}
 }
 

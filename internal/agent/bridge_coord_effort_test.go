@@ -653,7 +653,7 @@ func detach(t *testing.T, h *Runtime) {
 	if err != nil || rec == nil {
 		t.Fatalf("read the chat: %v", err)
 	}
-	if err := h.coord.retireSession(t.Context(), "c1", rec.ACPSessionID, marotte.ContextResetEmptyRetry, nil); err != nil {
+	if err := h.coord.retireSession(t.Context(), "c1", rec.ACPSessionID, marotte.ContextResetEmptyRetry, false, nil); err != nil {
 		t.Fatalf("retire the session: %v", err)
 	}
 }

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 func newRoutedStore(t *testing.T) (*Store, *http.ServeMux) {

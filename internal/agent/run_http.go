@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -871,7 +871,8 @@ func (rr *runRoutes) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errRunNotListed):
 		httpreply.NotFound(w, errRunNotListed.Error())
 	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread), engineHoldsSession(err),
-		errors.Is(err, runlease.ErrNoHostSecurity), errors.Is(err, errLaunchSessionUnavailable):
+		errors.Is(err, runlease.ErrNoHostSecurity), errors.Is(err, errLaunchSessionUnavailable),
+		errors.Is(err, errSessionKeptForRuns):
 		rr.writeControlErr(w, "answer", id, err)
 	case errors.Is(err, errRunHostStart):
 		// A failed host session is this server's fault.
@@ -1176,8 +1177,9 @@ func (*runRoutes) writeControlErr(w http.ResponseWriter, verb, id string, err er
 }
 
 // writeUnsentControlErr answers a verb that never reached the run (a busy schedule, a run host that timed out or
-// failed to start, a launching session kiro-cli still holds) and reports whether err was one. It runs before
-// writeControlErr's own arms: a host load KAS refused wraps an *RPCError under errRunHostStart.
+// failed to start, a launching session kiro-cli still holds or the chat keeps for its runs) and reports whether err
+// was one. It runs before writeControlErr's own arms: a host load KAS refused wraps an *RPCError under
+// errRunHostStart.
 func writeUnsentControlErr(w http.ResponseWriter, verb, id string, err error) bool {
 	busy, isBusy := errors.AsType[*schedule.BusyError](err)
 	switch {
@@ -1187,6 +1189,10 @@ func writeUnsentControlErr(w http.ResponseWriter, verb, id string, err error) bo
 		slog.Warn("run control timed out waiting for the run, so nothing was sent",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
 		writeNotReached(w, http.StatusServiceUnavailable, gaveUpText(err))
+	case errors.Is(err, errSessionKeptForRuns):
+		slog.Warn("run control not sent: kiro-cli refused to load the run's launching session",
+			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
+		writeNotReached(w, http.StatusServiceUnavailable, keptForRunsText)
 	case engineHoldsSession(err):
 		slog.Warn("run control refused: kiro-cli has not released the run's launching session",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
@@ -1200,6 +1206,10 @@ func writeUnsentControlErr(w http.ResponseWriter, verb, id string, err error) bo
 	}
 	return true
 }
+
+// keptForRunsText answers a verb whose launching chat's session kiro-cli refused to load while its runs keep it.
+const keptForRunsText = "kiro-cli could not reopen the session of the chat that launched this run, so nothing was " +
+	"sent. The chat keeps that session for its runs; try again."
 
 // engineHoldsSession reports a session kiro-cli has not let go of, whose remedy is an engine restart; a chat's close
 // also matches ErrSessionClosing and is excluded.

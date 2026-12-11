@@ -129,7 +129,7 @@ func (rt *Runtime) EndPromptCall(turn command.TurnRef) {
 // LifeStamp is the life gate's position now.
 func (rt *Runtime) LifeStamp() uint64 { return rt.coord.LifeStamp() }
 
-// AwaitNoClose waits until no close of chatID is held.
+// AwaitNoClose waits until no close or empty-turn refresh of chatID is held.
 func (rt *Runtime) AwaitNoClose(ctx context.Context, chatID marotte.ChatID) (bool, error) {
 	return rt.coord.AwaitNoClose(ctx, chatID)
 }

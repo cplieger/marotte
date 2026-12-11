@@ -7,7 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/ids"
 )
 
@@ -52,16 +53,13 @@ func (g Gate) On() bool { return g.on }
 func (g Gate) authorize(w http.ResponseWriter, r *http.Request) bool {
 	if !g.on {
 		w.Header().Set("WWW-Authenticate", "Bearer") // RFC 9110 section 15.5.2: every 401 carries it.
-		httpserver.WriteJSONStatus(w, http.StatusUnauthorized, httpserver.ErrorResponse{
-			Error: "notify is off: set " + TokenEnv + " (or " + TokenEnv + "_FILE) to enable it",
-		})
+		httpserver.WriteJSONStatus(w, http.StatusUnauthorized,
+			httpreply.ErrorJSON("notify is off: set "+TokenEnv+" (or "+TokenEnv+"_FILE) to enable it"))
 		return false
 	}
 	if !g.Carries(r) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
-		httpserver.WriteJSONStatus(w, http.StatusUnauthorized, httpserver.ErrorResponse{
-			Error: "missing or wrong bearer token",
-		})
+		httpserver.WriteJSONStatus(w, http.StatusUnauthorized, httpreply.ErrorJSON("missing or wrong bearer token"))
 		return false
 	}
 	return true

@@ -955,6 +955,9 @@ func TestRunNotReachedAnswersCarryTheirCode(t *testing.T) {
 		"a session kiro-cli holds": {func(w http.ResponseWriter) {
 			writeUnsentControlErr(w, "pause", "wf_1", marotte.ErrSessionClosing)
 		}, 503},
+		"a launching session kept for its runs": {func(w http.ResponseWriter) {
+			writeUnsentControlErr(w, "pause", "wf_1", fmt.Errorf("%w: %w", errRunHostStart, errSessionKeptForRuns))
+		}, 503},
 		"a launching session that did not load": {func(w http.ResponseWriter) {
 			writeUnsentControlErr(w, "pause", "wf_1", errRunHostStart)
 		}, 500},

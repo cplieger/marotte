@@ -35,9 +35,12 @@ type ProjectedTurn struct {
 }
 
 // ReplayedHook is one hook card a projection filed: its entry id and the hook definition that ran (KAS hookId).
+// CouldHalt is whether the card could have ended its prompt before a turn opened (couldHalt), so no accepted turn
+// ran it.
 type ReplayedHook struct {
-	CardID string
-	HookID string
+	CardID    string
+	HookID    string
+	CouldHalt bool
 }
 
 // boundaryRecovered is a replayed bracket's boundarySource when KAS synthesized it because its
@@ -1053,9 +1056,10 @@ func (p *EntryProjection) ingestTurnEnd(k *replayInfoKiro) {
 
 // heldHook is one replayed hook card waiting for its turn.
 type heldHook struct {
-	lane   string
-	hookID string
-	call   marotte.EntryToolCall
+	lane      string
+	hookID    string
+	call      marotte.EntryToolCall
+	couldHalt bool
 }
 
 // ingestHook files a hook's Hook fired card as the live path does (hookToolCall), in the open turn, else in the
@@ -1066,7 +1070,8 @@ func (p *EntryProjection) ingestHook(h *hookUpdateBlock, lane string) {
 		trigger, _ = p.hookTriggers.ObservedHookTrigger(h.OperationID)
 	}
 	wire := hookToolCall(h, p.frameTS(""), p.workDir, trigger)
-	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane, hookID: h.HookID}
+	_, exitCode := h.hookResult()
+	hook := heldHook{call: marotte.EntryToolCallOf(&wire), lane: lane, hookID: h.HookID, couldHalt: couldHalt(wire.Status, exitCode)}
 	if p.cur == nil || p.ended {
 		p.heldHooks = append(p.heldHooks, hook)
 		return
@@ -1085,7 +1090,7 @@ func (p *EntryProjection) drainHooks() []ReplayedHook {
 	filed := make([]ReplayedHook, 0, len(held))
 	for i := range held {
 		p.appendHook(&held[i])
-		filed = append(filed, ReplayedHook{CardID: held[i].call.ID, HookID: held[i].hookID})
+		filed = append(filed, ReplayedHook{CardID: held[i].call.ID, HookID: held[i].hookID, CouldHalt: held[i].couldHalt})
 	}
 	return filed
 }

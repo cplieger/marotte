@@ -217,6 +217,10 @@ function plantTabs(): void {
 /** The History section unfolded with one closed chat above More, as `history-section.ts` draws it. */
 export function plantHistorySection(): void {
   q("#history-section").hidden = false;
+  const kept = q("#history-section-kept");
+  kept.textContent = "kept 7 days";
+  kept.hidden = false;
+  q("#history-section .side-section-count").textContent = "1";
   const list = q("#history-list");
   const row = make("button", "history-row", {
     type: "button",

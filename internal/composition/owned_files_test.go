@@ -875,20 +875,20 @@ func TestToolsJSONShellEditConvergesAtTheNextTick(t *testing.T) {
 		fx := newOwnedFilesFixture(t)
 		writeConfig(t, fx.manifest, manifestOf(disabledRow("x")))
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if got := fx.enqueued(); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
 			t.Errorf("jobs after a tick over a hand edit = %v, want one %q", got, toolbelt.JobKindReconcile)
 		}
 
 		writeConfig(t, fx.manifest, `{"version":3,"tools":{}}`)
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if engine, reason := fx.tools.Engine(); engine == nil {
 			t.Errorf("Engine() after one tick over an invalid edit = (nil, %v), want still up (the read is held)", reason)
 		}
 		if got := fx.enqueued(); len(got) != 1 {
 			t.Errorf("jobs after one tick over an invalid edit = %v, want no new one", got)
 		}
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if engine, reason := fx.tools.Engine(); engine != nil || reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid") {
 			t.Errorf("Engine() after two ticks over an invalid edit = (%v, %v), want down saying tools.json is invalid", engine, reason)
 		}
@@ -902,18 +902,18 @@ func TestToolsJSONShellEditConvergesAtTheNextTick(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if engine, reason := fx.tools.Engine(); engine == nil || len(loggedManifestRefusals(t, fx.logs)) != 0 {
 			t.Errorf("after one tick: Engine() = (%v, %v), refusals logged %d; want up and none", engine, reason, len(loggedManifestRefusals(t, fx.logs)))
 		}
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if engine, reason := fx.tools.Engine(); engine != nil || reason == nil || !strings.Contains(reason.Error(), "not a regular file") {
 			t.Errorf("Engine() after two ticks = (%v, %v), want down naming a file that is not regular", engine, reason)
 		}
 		if n := len(loggedManifestRefusals(t, fx.logs)); n != 1 {
 			t.Errorf("refusals logged after two ticks = %d, want 1", n)
 		}
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if n := len(loggedManifestRefusals(t, fx.logs)); n != 1 {
 			t.Errorf("refusals logged after a third tick = %d, want still 1", n)
 		}
@@ -922,7 +922,7 @@ func TestToolsJSONShellEditConvergesAtTheNextTick(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeConfig(t, fx.manifest, manifestOf())
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if engine, reason := fx.tools.Engine(); engine == nil {
 			t.Errorf("Engine() after a valid manifest and a tick = (nil, %v), want up", reason)
 		}

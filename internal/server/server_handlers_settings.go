@@ -16,7 +16,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -131,7 +131,7 @@ func handleSteeringGet(w http.ResponseWriter, r *http.Request, path string) {
 func steeringWriteAllowed(w http.ResponseWriter, r *http.Request, path string) bool {
 	if len(entityTags(r.Header, headerIfMatch)) == 0 {
 		httpserver.WriteJSONStatus(w, http.StatusPreconditionRequired,
-			httpserver.ErrorResponse{Error: msgSteeringIfMatchRequired})
+			httpreply.ErrorJSON(msgSteeringIfMatchRequired))
 		return false
 	}
 	content, etag, err := steeringDoc(r.Context(), path)
