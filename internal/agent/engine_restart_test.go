@@ -228,7 +228,15 @@ func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
 				}
 			}
 
-			if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, tc.chatID, nil); err != nil {
+			// A launch naming no chat is a scheduled one: POST /api/runs requires a chat.
+			launch := func() error {
+				_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, tc.chatID, nil)
+				return err
+			}
+			if tc.chatID == "" {
+				launch = func() error { _, _, err := launchHosted(t, h, "bundled://publish"); return err }
+			}
+			if err := launch(); err != nil {
 				t.Fatalf("a launch the restart came due during = %v, want it launched", err)
 			}
 			if !newAfterDue.Load() {
