@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -19,7 +20,11 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic("test chat root: " + err.Error())
 	}
-	testChatRoot = root
+	// Every chat path's length, and so a read cost's bytes, is then the same on every host and run.
+	testChatRoot, err = testsupport.FixedLengthUnder(root)
+	if err != nil {
+		panic("test chat root: " + err.Error())
+	}
 	code := testhome.Main(m)
 	_ = os.RemoveAll(root)
 	os.Exit(code)

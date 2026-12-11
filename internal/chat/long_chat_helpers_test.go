@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The long chat of tests/perf/synth/fixtures.py: 19 turns per scale of 147 entries each, in its kind mix
@@ -174,7 +175,7 @@ func addResult(add func(string, marotte.EntryKind, any), c pendingCall, duration
 // writes it: a header, then the whole log in one write, which the store's first read scans.
 func longChatStore(t *testing.T, id marotte.ChatID, scale int) (*Store, longChat) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testsupport.FixedLengthDir(t)
 	seed, err := NewStore(dir)
 	if err != nil {
 		t.Fatalf("Setup: NewStore: %v", err)

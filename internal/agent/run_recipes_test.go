@@ -184,13 +184,15 @@ func TestLaunch_AnUnansweredPrepareAnswers503NotStillApplying(t *testing.T) {
 // A launch whose workflow/new KAS has not answered may have created a run: 504 still_applying at the answer budget.
 func TestLaunch_AnUnansweredWorkflowNewIsStillApplying(t *testing.T) {
 	t.Parallel()
-	h, br, mux := runDefaultsHub(t, withAnswerBudget(50*time.Millisecond))
-	openAttachChat(t, h)
-	holdCall(t, br, methodKiroWorkflowNew)
-	rec := answeredWithin(t, func(w http.ResponseWriter) {
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(`{"source":"bundled://publish","chat_id":"c1"}`)))
+	stalledLaunch(t, func(t *testing.T) {
+		h, br, mux := runDefaultsHub(t, withAnswerBudget(50*time.Millisecond))
+		openAttachChat(t, h)
+		holdCall(t, br, methodKiroWorkflowNew)
+		rec := answeredWithin(t, func(w http.ResponseWriter) {
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(`{"source":"bundled://publish","chat_id":"c1"}`)))
+		})
+		assertStillApplying(t, rec)
 	})
-	assertStillApplying(t, rec)
 }
 
 // Lookups arriving while a listing runs share it: KAS admits every recipe file per call, so overlapping walks are
