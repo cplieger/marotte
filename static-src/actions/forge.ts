@@ -26,6 +26,7 @@ import type {
   RepoList,
 } from "../wire/types.gen.js";
 import { seg } from "../path-segment.js";
+import { epochFetch } from "../server-epoch.js";
 
 /** The per-connection fields a token connect and a device-grant start carry
  *  beside the credential. An unset field is absent, so the server's default
@@ -210,7 +211,7 @@ export const cloneRepo = defineAction<CloneArgs, { output?: string; error?: stri
     try {
       let r: Response;
       try {
-        r = await fetch("/api/git/clone", {
+        r = await epochFetch("/api/git/clone", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url }),

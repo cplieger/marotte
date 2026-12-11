@@ -169,8 +169,8 @@ func assertStartedOnTheLastReadable(t *testing.T, h *Runtime, src *fakeEngineSou
 	e.mu.Lock()
 	collect := e.contentCollection
 	e.mu.Unlock()
-	if collect {
-		t.Error("generation 2 started with content collection on, want the last readable switch off")
+	if collect != (marotte.ContentCollection{}) {
+		t.Errorf("generation 2 started with content collection %+v, want the last readable switch off", collect)
 	}
 	if h.engine.restartPending() {
 		t.Errorf("reasons after the spawn = %v, want none: it started on what the last readable document holds",

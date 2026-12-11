@@ -104,9 +104,9 @@ func (o *engineOwner) syncLive(ctx context.Context, read func(context.Context) l
 		return
 	}
 	cctx, cancel := context.WithTimeout(ctx, ignorePushTimeout)
-	if enabled, err := h.RefreshContentCollection(cctx); err != nil {
+	if cc, err := h.RefreshContentCollection(cctx); err != nil {
 		slog.Error("content collection not pushed; model requests may still be opted in",
-			"generation", gen, "enabled", enabled, "error", err)
+			"generation", gen, "enabled", cc.Enabled, "opt_in", cc.OptIn, "error", err)
 	}
 	cancel()
 	now := read(ctx)

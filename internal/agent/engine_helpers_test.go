@@ -79,6 +79,7 @@ func (s *fakeEngineSource) CLIPath() string {
 }
 
 func (*fakeEngineSource) Installed() <-chan struct{}    { return nil }
+func (*fakeEngineSource) Version() string               { return "" }
 func (*fakeEngineSource) Env() []string                 { return nil }
 func (*fakeEngineSource) EnvAllow() map[string]struct{} { return nil }
 
@@ -165,7 +166,7 @@ type fakeEngine struct {
 	ms       int
 	gen      uint64
 	// contentCollection is the value initialize carried.
-	contentCollection bool
+	contentCollection marotte.ContentCollection
 	seq               uint64
 	ended             bool
 	// sessionsEnded is set when end takes its session snapshot; open refuses a session that arrives after it.
@@ -209,7 +210,7 @@ func (e *fakeEngine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	if len(files) == 0 || !e.src.lane.startSendLands(marotte.MethodPolicyIgnoreFilesChanged) {
 		files = nil
 	}
-	collect := false
+	var collect marotte.ContentCollection
 	if o.ContentCollection != nil {
 		collect, _ = o.ContentCollection(ctx)
 	}
@@ -433,27 +434,27 @@ func (e *fakeEngine) StartLive() (ignoreFiles []string, terminalTimeoutMs int) {
 
 // RefreshContentCollection notifies the resolver's value unless the engine holds it, recording each attempt on the lane
 // fake.
-func (e *fakeEngine) RefreshContentCollection(ctx context.Context) (bool, error) {
+func (e *fakeEngine) RefreshContentCollection(ctx context.Context) (marotte.ContentCollection, error) {
 	e.mu.Lock()
 	o := e.opts
 	e.mu.Unlock()
 	if o == nil || o.ContentCollection == nil {
-		return false, nil
+		return marotte.ContentCollection{}, nil
 	}
-	enabled, readable := o.ContentCollection(ctx)
+	cc, readable := o.ContentCollection(ctx)
 	lane := e.src.lane
 	lane.mu.Lock()
 	applied, known := lane.contentCollectionApplied, lane.contentCollectionKnown
 	lane.mu.Unlock()
-	if known && (!readable || applied == enabled) {
-		return enabled, nil
+	if known && (!readable || applied == cc) {
+		return cc, nil
 	}
-	err := e.Notify(ctx, marotte.MethodContentCollectionSettingsChanged, marotte.ContentCollectionSettingsParams(enabled))
+	err := e.Notify(ctx, marotte.MethodContentCollectionSettingsChanged, marotte.ContentCollectionSettingsParams(cc))
 	lane.mu.Lock()
-	lane.contentCollectionWrites = append(lane.contentCollectionWrites, enabled)
-	lane.contentCollectionApplied, lane.contentCollectionKnown = enabled, err == nil
+	lane.contentCollectionWrites = append(lane.contentCollectionWrites, cc)
+	lane.contentCollectionApplied, lane.contentCollectionKnown = cc, err == nil
 	lane.mu.Unlock()
-	return enabled, err
+	return cc, err
 }
 
 func (*fakeEngine) KASLogDir() string { return "" }

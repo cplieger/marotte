@@ -70,6 +70,14 @@ function promptTurn(n: number, text: string, outcome: TurnOutcome = "completed")
   ];
 }
 
+/** `promptTurn`'s shape opened by the agent rather than a prompt, so it has no Branch and gives no Rewind target. */
+function wakeTurn(n: number, text: string, outcome: TurnOutcome = "completed"): Entry[] {
+  const [, ...rest] = promptTurn(n, text, outcome);
+  const id = `t${String(n)}`;
+  const open = { id: `${id}-e0`, turn: id, kind: "turn_open", seq: 0, ts: 1000 };
+  return [{ ...open, payload: { source: "wire_turn_start", n } } as Entry, ...rest];
+}
+
 let seq = 0;
 function nextChat(): string {
   seq += 1;
@@ -91,11 +99,9 @@ function cards(): HTMLElement[] {
   return root === null ? [] : [...root.querySelectorAll<HTMLElement>(":scope > .turn")];
 }
 
-/** `compactionWatermark` names an entry; every turn up to the one holding it is summarized, so it has no Branch. */
 async function paint(
   turnEntries: readonly (readonly Entry[])[],
   expected = turnEntries.length,
-  compactionWatermark?: string,
   id = nextChat(),
 ): Promise<HTMLElement[]> {
   const turns = new Map<string, TurnState>();
@@ -129,7 +135,6 @@ async function paint(
       turn_count: order.length,
       has_more: false,
       residency: "loaded",
-      ...(compactionWatermark === undefined ? {} : { compaction_watermark: compactionWatermark }),
       working_label: "",
       usage: {
         context_pct: 0,
@@ -276,17 +281,26 @@ describe("Rewind beside a turn the agent started", () => {
   });
 
   it("leaves no empty actions container once the turn stops being a rewind target", async () => {
-    // Cancelled keeps the footer once Rewind goes; no prose and the watermark keep the container Rewind's alone.
-    const first = promptTurn(1, "", "cancelled");
+    // Cancelled keeps the footer once Rewind goes; an agent-started turn that only ran a tool has no other action.
+    const [open, close] = wakeTurn(1, "", "cancelled") as [Entry, Entry];
+    const read = {
+      id: "t1-e1",
+      turn: "t1",
+      kind: "tool_call",
+      seq: 1,
+      ts: 1000,
+      payload: { id: "t1-call", title: "Read file", kind: "read", status: "completed" },
+    } as Entry;
+    const first = [open, read, { ...close, id: "t1-e2", seq: 2 }];
     const id = nextChat();
-    const [before] = await paint([first, promptTurn(2, "reply")], 2, "t1-e1", id);
+    const [before] = await paint([first, promptTurn(2, "reply")], 2, id);
     const footer = footerOf(before as HTMLElement);
     expect(
       footer?.querySelector(":scope > .turn-actions-buttons > :only-child.turn-rewind"),
       "Rewind is the container's only control",
     ).not.toBeNull();
     // A rewind past turn 2 leaves turn 1 newest, with no next trigger to target.
-    const [after] = await paint([first], 1, "t1-e1", id);
+    const [after] = await paint([first], 1, id);
     expect(footerOf(after as HTMLElement), "the same footer repainted in place").toBe(footer);
     expect(footer?.querySelector(":scope > .turn-actions-buttons")).toBeNull();
   });

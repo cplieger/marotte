@@ -14,7 +14,7 @@ const ROOT = import.meta.dirname;
 const COMMITTED = "page-reload.ts commits a focused field before any reload";
 const SAVES_AS_IT_CHANGES: Readonly<Record<string, string>> = {
   "#prompt-input":
-    "composer-state.ts saves the draft 600 ms after the last keystroke, sent at once before a reload; a draft the server refused holds the reload (refused-saves.ts)",
+    "composer-state.ts saves the draft 600 ms after the last keystroke, sent at once before a reload; a draft the server refused holds the reload (refused-saves.ts), and so does text or a file staged with no chat open",
   "#knowledge-include-patterns": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
   "#knowledge-exclude-patterns": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
   "#knowledge-chunk-size": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
@@ -59,6 +59,7 @@ const HELD_BY: Readonly<Record<string, string>> = {
   "#mcp-remote-name": "mcp-panels.ts",
   "#mcp-remote-url": "mcp-panels.ts",
   "#mcp-remote-oauth-client-id": "mcp-panels.ts",
+  "#mcp-remote-oauth-issuer": "mcp-panels.ts",
   "#mcp-remote-oauth-client-secret": "mcp-panels.ts",
   "#mcp-npm-name": "mcp-panels.ts",
   "#mcp-npm-pkg": "mcp-panels.ts",

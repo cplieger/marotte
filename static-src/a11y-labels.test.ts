@@ -168,6 +168,13 @@ describe("a11y: autocomplete on every autocompletable input (static markup)", ()
     expect(clientId).toContain('autocomplete="off"');
   });
 
+  it("takes autocomplete=off on the authorization server issuer, inside its label", () => {
+    const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+    const issuer = doc.getElementById("mcp-remote-oauth-issuer");
+    expect(issuer?.getAttribute("autocomplete")).toBe("off");
+    expect(issuer?.closest("label")?.textContent).toContain("Authorization server (issuer)");
+  });
+
   // A server's client secret is not the reader's password: the browser must not offer to save it.
   it("takes autocomplete=off on the OAuth client secret, a password field inside its label", () => {
     const doc = new DOMParser().parseFromString(indexHtml, "text/html");

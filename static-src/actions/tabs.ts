@@ -394,7 +394,7 @@ export function defineSwitchCommand(
 ): Action<SwitchArgs, SwitchVerdict> {
   return defineAction<SwitchArgs, SwitchVerdict, SwitchOp>({
     name: "tabs.switch",
-    effect: "read",
+    effect: "local",
     // A resident view needs no network; an offline load fails as `network`.
     networkMode: "always",
     timeout: timeoutMs,

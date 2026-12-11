@@ -215,7 +215,7 @@ func TestHandleSpec_ETagRoundTripAnswers304(t *testing.T) {
 func TestHandleSpec_RevalidatesThroughGzip(t *testing.T) {
 	dir := specWorkspace(t)
 	writeFile(t, dir, ".kiro/specs/feat/design.md", strings.Repeat("# D\n\nA design line.\n", 100))
-	s := &Server{workDir: dir}
+	s := &Server{workDir: dir, agent: &fakeEngine{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/specs/{dir}", s.handleSpec)
 	h := apiStack(t, s, mux)

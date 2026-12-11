@@ -312,20 +312,6 @@ func TestEmbeddedNodeHash(t *testing.T) {
 	}
 }
 
-func TestEmbeddedNodePath(t *testing.T) {
-	for _, tc := range []struct{ name, dataHome, home, want string }{
-		{"XDG_DATA_HOME wins", "/xdg", "/home/u", "/xdg/kiro-cli/node"},
-		{"HOME's .local/share", "", "/home/u", "/home/u/.local/share/kiro-cli/node"},
-		{"neither", "", "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := EmbeddedNodePath(tc.dataHome, tc.home); got != tc.want {
-				t.Errorf("EmbeddedNodePath(%q, %q) = %q, want %q", tc.dataHome, tc.home, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestFileSHA256(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "node")
 	if err := os.WriteFile(path, []byte("node bytes"), 0o600); err != nil {

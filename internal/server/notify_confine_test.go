@@ -22,7 +22,7 @@ func notifyStack(t *testing.T, gate notify.Gate) http.Handler {
 	mux.Handle("/", ok)
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)
-	s := &Server{notifyGate: gate}
+	s := &Server{notifyGate: gate, agent: &fakeEngine{}}
 	return httpserver.Chain(mux, s.middlewareStack(baseCSPPolicy, idem)...)
 }
 

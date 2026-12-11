@@ -111,17 +111,15 @@ for gone in install_kiro_cli needs_kiro_cli_install kiro_cli_version \
     || ok "$gone() is gone from the entrypoint"
 done
 
-# kiro-cli prunes its unpacked runtime to the running version only in KIRO_RUNTIME_DIR, an absolute
-# path; without it every version's runtime stays in the data dir and nothing in marotte reclaims it.
-grep -Eq '^ENV KIRO_RUNTIME_DIR="/' "$DOCKERFILE" \
-  && ok "the image sets an absolute KIRO_RUNTIME_DIR, so kiro-cli keeps only the running version's runtime" \
-  || no "runtime dir" "the Dockerfile sets no absolute KIRO_RUNTIME_DIR; each kiro-cli version's ~425 MB runtime then stays in the data dir"
-
 # pin's version directories are never rewritten, so kiro-cli's per-session copy of the binary
 # under the data dir's run/ protects nothing and costs a copy per version.
 grep -Eq '^ENV KIRO_SKIP_BINARY_PINNING=1$' "$DOCKERFILE" \
   && ok "the image sets KIRO_SKIP_BINARY_PINNING=1, so kiro-cli copies no binary into its data dir" \
   || no "binary pinning" "the Dockerfile does not set KIRO_SKIP_BINARY_PINNING=1; each TUI start then copies the ~219 MB kiro-cli binary into ~/.local/share/kiro-cli/run/"
+
+grep -Eq '^ENV KIRO_RUNTIME_DIR=' "$DOCKERFILE" \
+  && no "runtime dir" "the image sets KIRO_RUNTIME_DIR; kiro-cli's default data-dir runtime/ is the layout marotte documents" \
+  || ok "the image leaves KIRO_RUNTIME_DIR unset"
 
 # Every process in the image inherits it; the Dockerfile ENV comment says why.
 grep -Eq '^ENV KIRO_NO_AUTO_UPDATE=1$' "$DOCKERFILE" \

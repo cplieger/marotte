@@ -10,7 +10,7 @@ import {
   type ApiActionDefinition,
 } from "@cplieger/reactive/actions";
 import { flushFrames } from "../frame-dispatch.js";
-import { readSignal } from "../read-gate.js";
+import { readSignal, readsStopped } from "../read-gate.js";
 import { captureSubjectNames } from "./subject.js";
 
 /** An action decides from every frame the page has received: its first step (`optimistic`, run
@@ -32,6 +32,10 @@ function afterFrames<D extends { optimistic?: ((args: never) => unknown) | undef
  *  page shows, which a reload does again. Required, with no default, on every action. */
 type Effect = "read" | "write";
 
+/** A defineAction may also be `"local"`: it runs in the page (a copy, a tab switch), so stopped
+ *  reads leave it running; a server read inside it goes through api-client, which they stop. */
+type DefineEffect = Effect | "local";
+
 /** How long a keyed write may be resent under its key: the server's idempotencyTTL
  *  (internal/server/idempotency.go), which counts from the first copy's arrival, after the
  *  client's first send. Pinned against it by internal/server/testdata/client_replay_window.json. */
@@ -43,22 +47,24 @@ export type EffectDefinition<TArgs, TResult, TOp = unknown> = ActionDefinition<
   TResult,
   TOp
 > & {
-  readonly effect: Effect;
+  readonly effect: DefineEffect;
 };
 
-const effects = new Map<string, Effect>();
+const effects = new Map<string, DefineEffect>();
 
 /** Whether `instance` is a dispatch of an action declared `effect: "write"`. */
 export function isWrite(instance: ActionInstance): boolean {
   return effects.get(instance.name) === "write";
 }
 
+/** A read settles cancelled once reads stop (read-gate.ts): unsent after, aborted in flight then,
+ *  with no notification and neither `onSuccess` nor `onError`. */
 export function defineAction<TArgs, TResult, TOp = unknown>(
   def: EffectDefinition<TArgs, TResult, TOp>,
 ): Action<TArgs, TResult> {
   const { run, effect, ...rest } = def;
   effects.set(def.name, effect);
-  return libDefineAction(
+  const action = libDefineAction(
     captureSubjectNames<TArgs, ActionDefinition<TArgs, TResult, TOp>>(
       afterFrames({
         ...rest,
@@ -69,11 +75,14 @@ export function defineAction<TArgs, TResult, TOp = unknown>(
       }),
     ),
   );
+  return effect === "read" ? joiningReads(action, () => true) : action;
 }
 
-/** A GET's dispatch carries read-gate.ts's signal: once reads stop it settles cancelled, unsent or
- *  aborted, which fires no notification and neither `onSuccess` nor `onError`. `request` also runs
- *  at dispatch, to read the method, so it must build the spec and nothing else. */
+/** A read dispatched once reads stop (read-gate.ts) settles cancelled, unsent, whatever its method,
+ *  which fires no notification and neither `onSuccess` nor `onError`; a GET in flight then is
+ *  aborted to the same. A POST read in flight is left to answer: the library reads any aborted POST
+ *  as a write that may have run and says so (reactive actions/api.ts `leavesUnknown`). `request`
+ *  also runs at dispatch, to read the method, so it must build the spec and nothing else. */
 export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
   def: ApiActionDefinition<TArgs, TResult, TOp> & { readonly effect: Effect },
 ): Action<TArgs, TResult> {
@@ -98,13 +107,23 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
       }),
     ),
   );
+  return effect === "read"
+    ? joiningReads(action, (args) => readsStopped() || buildsGet(request, args))
+    : action;
+}
+
+/** `action` with each dispatch `joins` picks sent under the read gate's signal. */
+function joiningReads<TArgs, TResult>(
+  action: Action<TArgs, TResult>,
+  joins: (args: TArgs) => boolean,
+): Action<TArgs, TResult> {
   return {
     name: action.name,
     cancel: () => {
       action.cancel();
     },
     dispatch: (args, opts) =>
-      buildsGet(request, args)
+      joins(args)
         ? action.dispatch(args, { ...opts, signal: readSignal(opts?.signal) })
         : action.dispatch(args, opts),
   };
