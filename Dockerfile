@@ -75,18 +75,19 @@ ENV PATH="/usr/local/go/bin:${PATH}"
 
 FROM go AS ssm
 
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-
 # AWS's Session Manager plugin is the Shell panel's child for a sandbox shell (internal/agent/shell_remote.go). It is
 # built from the release tag with this image's Go, because AWS's prebuilt binary carries an older Go's stdlib CVEs.
 # The tag's build is GOPATH-mode (makefile: GO111MODULE=auto, GOPATH=$(GO_SPACE)/vendor), with no go.mod.
+# A GOPATH-mode build stamps Go 1.20's GODEBUG defaults, whose tlsmlkem=0 drops the X25519MLKEM768 hybrid
+# (cmd/go/internal/load/godebug.go), so main.go gets a //go:debug default for this toolchain and the build fails if
+# tlsmlkem=0 survives.
 # renovate: datasource=github-releases depName=aws/session-manager-plugin
 ARG SSM_PLUGIN_VERSION=1.2.896.0
 # repin: dep=aws/session-manager-plugin url=https://github.com/aws/session-manager-plugin/archive/refs/tags/{version}.tar.gz
 ARG SSM_PLUGIN_SHA256=c44bcbd15736a63d513cc1c1d967f67641bd43bd9bc59f22f4c0e4af222b2afa
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-# The tag's VERSION file lags its release, and the plugin sends this version in the data channel handshake, so it is
-# rewritten from the tag before upstream's own generator runs (makefile pre-build).
+# The tag's VERSION file (1.3.0.0 at 1.2.896.0) is not its release number, and the plugin sends this version in the
+# data channel handshake, so it is rewritten from the tag before upstream's own generator runs (makefile pre-build).
 WORKDIR /tmp/gopath/src/github.com/aws/session-manager-plugin
 # hadolint ignore=DL3062
 RUN set -e; \
@@ -98,8 +99,15 @@ RUN set -e; \
     tar -xzf /tmp/ssm.tar.gz --strip-components=1; \
     printf '%s' "$SSM_PLUGIN_VERSION" > VERSION; \
     GO111MODULE=off GOPATH=/tmp/gopath go run src/version/versiongenerator/version-gen.go; \
+    main=src/sessionmanagerplugin-main/main.go; \
+    printf '//go:debug default=%s\n\n' "$(go env GOVERSION)" | cat - "$main" > /tmp/main.go; \
+    mv /tmp/main.go "$main"; \
     GO111MODULE=off GOPATH="/tmp/gopath:$PWD/vendor" CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
       -o /out/usr/bin/session-manager-plugin github.com/aws/session-manager-plugin/src/sessionmanagerplugin-main; \
+    buildinfo=$(go version -m /out/usr/bin/session-manager-plugin); \
+    case "$buildinfo" in *tlsmlkem=0*) \
+      echo "ERROR ssm-plugin-godebug: the built plugin still defaults to tlsmlkem=0" >&2; exit 1 ;; \
+    esac; \
     if [ "$(/out/usr/bin/session-manager-plugin --version)" != "$SSM_PLUGIN_VERSION" ]; then \
       echo "ERROR ssm-plugin-version: the built plugin does not report ${SSM_PLUGIN_VERSION}" >&2; exit 1; \
     fi; \
@@ -108,8 +116,6 @@ RUN set -e; \
       "$SSM_PLUGIN_VERSION" "$SSM_PLUGIN_VERSION" "$SSM_PLUGIN_VERSION" "$url" "$SSM_PLUGIN_SHA256" > /out/usr/share/sbom/session-manager-plugin.cdx.json
 
 FROM go AS builder
-
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 COPY --from=ripgrep /out/usr/bin/rg /usr/bin/rg
 
