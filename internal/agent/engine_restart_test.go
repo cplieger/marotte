@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/bridge"
+	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
@@ -193,7 +194,15 @@ func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
 				}
 			}
 
-			if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, tc.chatID, nil); err != nil {
+			// The host seat is reached only by an unattended launch since POST /api/runs requires a chat.
+			var err error
+			if tc.chatID == "" {
+				_, _, err = h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"}, nil,
+					marotte.RunDefaults{}, time.Time{})
+			} else {
+				_, _, _, err = h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, tc.chatID, nil)
+			}
+			if err != nil {
 				t.Fatalf("a launch the restart came due during = %v, want it launched", err)
 			}
 			if !newAfterDue.Load() {
