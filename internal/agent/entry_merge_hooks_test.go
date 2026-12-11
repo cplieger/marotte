@@ -94,9 +94,9 @@ func TestMergeEntries_AReplayedHookARevertedTurnHoldsStaysReverted(t *testing.T)
 }
 
 // TestMergeEntries_ALostAttemptsHookNeverJoinsTheAcceptedTurn pins a pre-prompt window with no recorded blocked
-// attempt: a lost attempt's failed card and the accepted turn's passing card, under different hook definitions, read
-// as one run, which its failed card keeps from the accepted turn, so every card the record lacks goes into a closed
-// carrier ahead of the turn, never under the successful prompt. A second merge changes nothing.
+// attempt: a lost attempt's blocking card and the accepted turn's passing card, under different hook definitions,
+// read as one run, which its blocking card keeps from the accepted turn, so every card the record lacks goes into a
+// closed carrier ahead of the turn, never under the successful prompt. A second merge changes nothing.
 func TestMergeEntries_ALostAttemptsHookNeverJoinsTheAcceptedTurn(t *testing.T) {
 	t.Parallel()
 	proj := projTurn(t, "P1",
@@ -107,7 +107,7 @@ func TestMergeEntries_ALostAttemptsHookNeverJoinsTheAcceptedTurn(t *testing.T) {
 		closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
 	)
 	proj.HooksBefore = []translate.ReplayedHook{
-		{CardID: "hook-a", HookID: "/w/.kiro/hooks/gate.json#hook-0"},
+		{CardID: "hook-a", HookID: "/w/.kiro/hooks/gate.json#hook-0", CouldHalt: true},
 		{CardID: "hook-b", HookID: "/w/.kiro/hooks/check.json#hook-0"},
 	}
 	projected := []translate.ProjectedTurn{proj}
@@ -191,6 +191,62 @@ func TestMergeEntries_ALostPrePromptHookReturnsToItsAcceptedTurn(t *testing.T) {
 	}
 }
 
+// TestMergeEntries_ALostPrePromptCardReturnsUnlessItCouldHaveEndedItsPrompt pins a lone pre-prompt run of one card the
+// record lost: a failure that never blocks, as a UserPromptSubmit hook that exits 1, is the accepted turn's and returns
+// into it ahead of its reply, while a card that could have ended its prompt, as a cancel, goes into a carrier ahead.
+func TestMergeEntries_ALostPrePromptCardReturnsUnlessItCouldHaveEndedItsPrompt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		status    marotte.ToolStatus
+		couldHalt bool
+	}{
+		{"a failure that never blocks", marotte.ToolFailed, false},
+		{"a cancel", marotte.ToolAborted, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			proj := projTurn(t, "P1",
+				openRow("P1", 0, &marotte.EntryPrompt{ID: "kas-1", Text: "go"}),
+				hookRow("hook-1", tc.status),
+				textRow("S", "", "answer"),
+				closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+			)
+			proj.HooksBefore = []translate.ReplayedHook{{CardID: "hook-1", HookID: "/w/.kiro/hooks/gate.json#hook-0", CouldHalt: tc.couldHalt}}
+			projected := []translate.ProjectedTurn{proj}
+			record := []recordTurn{recTurn(t, "T1",
+				openRow("T1", 1, &marotte.EntryPrompt{ID: "m-1", Text: "go"}),
+				bindRow("T1:e1", "kas-1", "sid-1"),
+				textRow("S", "", "answer"),
+				liveClose("T1:e2", marotte.TurnOutcomeCompleted, "end_turn"),
+			)}
+
+			merged, _ := mergeEntries(record, projected, "sid-1")
+			turn := merged[len(merged)-1].Entries
+			if tc.couldHalt {
+				if len(merged) != 2 {
+					t.Fatalf("merged %d turns, want a carrier and the accepted turn:\n%s", len(merged), dumpMerged(merged))
+				}
+				if got := idsOfKind(merged[0].Entries, marotte.EntryKindToolCall); !slices.Equal(got, []string{"hook-1"}) {
+					t.Errorf("the carrier holds cards %q, want hook-1", got)
+				}
+				if got := idsOfKind(turn, marotte.EntryKindToolCall); len(got) != 0 {
+					t.Errorf("the accepted turn holds cards %q, want none", got)
+				}
+			} else {
+				if len(merged) != 1 {
+					t.Fatalf("merged %d turns, want the accepted turn alone:\n%s", len(merged), dumpMerged(merged))
+				}
+				keys := entryKeys(turn)
+				if card, say := slices.Index(keys, "tool_call[] hook-1"), slices.Index(keys, "text[] S"); card < 0 || say < 0 || card > say {
+					t.Errorf("the accepted turn holds %q, want hook-1 ahead of its reply", keys)
+				}
+			}
+			assertStableMerge(t, merged, projected)
+		})
+	}
+}
+
 // TestMergeEntries_ALoneRecordedAttemptNeverOwnsALaterLostAttemptsCard pins a trailing window of one run whose only
 // recorded owner is a blocked attempt that lost its card: a second attempt the record lost whole, blocked by another
 // hook, reads as the same run, so the window proves no owner and both cards go into a carrier after the attempt.
@@ -216,8 +272,8 @@ func TestMergeEntries_ALoneRecordedAttemptNeverOwnsALaterLostAttemptsCard(t *tes
 		hookRow("hook-b", marotte.ToolFailed),
 	)
 	proj.HooksAfter = []translate.ReplayedHook{
-		{CardID: "hook-a", HookID: "/w/.kiro/hooks/gate.json#hook-0"},
-		{CardID: "hook-b", HookID: "/w/.kiro/hooks/check.json#hook-0"},
+		{CardID: "hook-a", HookID: "/w/.kiro/hooks/gate.json#hook-0", CouldHalt: true},
+		{CardID: "hook-b", HookID: "/w/.kiro/hooks/check.json#hook-0", CouldHalt: true},
 	}
 
 	merged, _ := mergeEntries(record, []translate.ProjectedTurn{proj}, "sid-1")
@@ -277,11 +333,11 @@ func TestSwapMerged_ANewWakeWhoseHookARevertedTurnHoldsSurvivesTheRewrite(t *tes
 	}
 }
 
-// TestMergeEntries_AnUncorroboratedRunNeverJoinsTheAcceptedTurn pins definition D blocking two attempts and then
+// TestMergeEntries_ABlockingSecondRunNeverJoinsTheAcceptedTurn pins definition D blocking two attempts and then
 // disabled for the accepted third prompt, with the record keeping the first attempt and the accepted turn: KAS
-// replays both D cards ahead of the third prompt, the two read as two runs, and the second run has no surviving card
-// in the accepted turn to prove it is that turn's, so its card goes into a closed carrier, never under the prompt.
-func TestMergeEntries_AnUncorroboratedRunNeverJoinsTheAcceptedTurn(t *testing.T) {
+// replays both D cards ahead of the third prompt, the two read as two runs, and the second holds a blocking card,
+// which no accepted turn runs, so its card goes into a closed carrier, never under the prompt.
+func TestMergeEntries_ABlockingSecondRunNeverJoinsTheAcceptedTurn(t *testing.T) {
 	t.Parallel()
 	record := []recordTurn{
 		recTurn(t, "T0",
@@ -304,7 +360,7 @@ func TestMergeEntries_AnUncorroboratedRunNeverJoinsTheAcceptedTurn(t *testing.T)
 		closeRow("P2:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
 	)
 	const gate = "/w/.kiro/hooks/gate.json#hook-0"
-	proj.HooksBefore = []translate.ReplayedHook{{CardID: "hook-1", HookID: gate}, {CardID: "hook-2", HookID: gate}}
+	proj.HooksBefore = []translate.ReplayedHook{{CardID: "hook-1", HookID: gate, CouldHalt: true}, {CardID: "hook-2", HookID: gate, CouldHalt: true}}
 	projected := []translate.ProjectedTurn{proj}
 
 	merged, _ := mergeEntries(record, projected, "sid-1")

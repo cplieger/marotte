@@ -39,10 +39,10 @@ const selfOwner = -2
 // planReplayedHooks files each window's lost hook cards. KAS replays a blocked attempt's UserPromptSubmit run (it has
 // no KAS turn) ahead of the next accepted prompt, or after the last turn. The recorded blocked attempts there, plus the
 // accepted turn for a pre-prompt run, own the cards when they form one run per owner, a repeated hook ID starting the
-// next, that agrees with every card the record holds. The accepted turn owns only a run with no failed card, which
-// every attempt's run holds, so it may own a window alone; a lone attempt never does, as a lost attempt blocked by
-// another hook reads as the same run. Any other lost card goes into its own closed carrier, never under a neighbouring
-// turn.
+// next, that agrees with every card the record holds. The accepted turn owns only a run with no card that could have
+// ended its prompt, which every attempt's run holds, so it may own a window alone; a lone attempt never does, as a lost
+// attempt blocked by another hook reads as the same run. Any other lost card goes into its own closed carrier, never
+// under a neighbouring turn.
 func planReplayedHooks(w *hookWindow) hookPlan {
 	plan := hookPlan{
 		into: map[int][]marotte.Entry{}, before: map[int][]marotte.Entry{}, after: map[int][]marotte.Entry{},
@@ -104,7 +104,7 @@ func (w *hookWindow) blockedRun(from, step int) []int {
 
 // place files p's lost cards among owners and answers those no split can own, which the caller puts in a carrier.
 func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, owners []int, self int, plan *hookPlan) []marotte.Entry {
-	runs, ownable := w.ownership(p, hooks, owners, self)
+	runs, ownable := w.ownership(hooks, owners, self)
 	if ownable != nil {
 		plan.noteRuns(hooks, runs, owners, ownable, self)
 	}
@@ -136,12 +136,12 @@ func (w *hookWindow) place(p *translate.ProjectedTurn, hooks []translate.Replaye
 
 // ownership answers each card's run and, per run, whether its owner can take it; ownable is nil when the window
 // proves no owner, as for a lone owner other than the turn itself (planReplayedHooks).
-func (w *hookWindow) ownership(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, owners []int, self int) (runs []int, ownable []bool) {
+func (w *hookWindow) ownership(hooks []translate.ReplayedHook, owners []int, self int) (runs []int, ownable []bool) {
 	runs, ok := hookRuns(hooks, len(owners))
 	if !ok || (len(owners) == 1 && owners[0] != self) || !w.agrees(hooks, runs, owners) {
 		return nil, nil
 	}
-	return runs, acceptedRunClean(p, hooks, runs, owners, self)
+	return runs, acceptedRunClean(hooks, runs, owners, self)
 }
 
 // agrees reports whether every card the record holds outside a reverted turn sits in the owner its run names.
@@ -154,16 +154,15 @@ func (w *hookWindow) agrees(hooks []translate.ReplayedHook, runs, owners []int) 
 	return true
 }
 
-// acceptedRunClean reports, per run, whether its owner can have run it. The pinned kiro-cli sends a failed hook status
-// only for a UserPromptSubmit hook that blocked its prompt, since its in-process path reports every other hook as
-// succeeded (kirodotdev/Kiro#11369), so a failed card is not the accepted turn's while #11369 stands.
-func acceptedRunClean(p *translate.ProjectedTurn, hooks []translate.ReplayedHook, runs, owners []int, self int) []bool {
+// acceptedRunClean reports, per run, whether its owner can have run it: a card that could have ended its prompt is
+// never the accepted turn's.
+func acceptedRunClean(hooks []translate.ReplayedHook, runs, owners []int, self int) []bool {
 	clean := make([]bool, len(owners))
 	for r := range owners {
 		clean[r] = true
 	}
 	for k := range hooks {
-		if owners[runs[k]] == self && failedCard(p.Entries, hooks[k].CardID) {
+		if owners[runs[k]] == self && hooks[k].CouldHalt {
 			clean[runs[k]] = false
 		}
 	}
@@ -188,7 +187,7 @@ func hookRuns(hooks []translate.ReplayedHook, n int) ([]int, bool) {
 			break
 		}
 	}
-	if n < 1 || size == 0 || len(hooks) != n*size {
+	if size == 0 || len(hooks) != n*size {
 		return nil, false
 	}
 	runs := make([]int, len(hooks))
@@ -236,12 +235,6 @@ func hookAnchor(hooks []translate.ReplayedHook, recorded map[string]int, record 
 		}
 	}
 	return anchor
-}
-
-func failedCard(entries []marotte.Entry, id string) bool {
-	card, found := cardIn(entries, id)
-	var call marotte.EntryToolCall
-	return found && json.Unmarshal(card.Payload, &call) == nil && call.Status == marotte.ToolFailed
 }
 
 func cardIn(entries []marotte.Entry, id string) (marotte.Entry, bool) {
