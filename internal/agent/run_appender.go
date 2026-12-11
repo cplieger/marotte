@@ -389,13 +389,17 @@ func (rs *Runs) RunMeter(runID, nodePath string, credits, elapsedMs float64) boo
 }
 
 // RunStopReason records a step's last turn_end stop reason on its open turn; a turn that ended on a model throttle
-// holds the model gate's starts.
+// holds the model gate's starts, and one that ended on a refused credential reaches the sign-in's health as a chat
+// turn's broken close does.
 func (rs *Runs) RunStopReason(runID, nodePath string, raw marotte.StopReason) bool {
 	if rs.log == nil || !rs.log.stopReason(runID, nodePath, raw) {
 		return false
 	}
 	if rs.coord != nil && rs.log.throttledStop(runID, nodePath) {
 		rs.coord.turns.gate.sawThrottle()
+	}
+	if mark, ok := rs.log.refusedStop(runID, nodePath); ok {
+		rs.signIn.noteStepRefusal(mark)
 	}
 	return true
 }

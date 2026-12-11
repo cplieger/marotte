@@ -82,6 +82,14 @@ func (h *signInHealth) noteRefusal(kind marotte.FailureKind) {
 	h.recompute()
 }
 
+// noteStepRefusal latches a workflow step's KAS turn that ended `error` on an auth-class model error
+// (Runs.RunStopReason), graded as a chat turn's close grades one (signinLink.turnFailure) by the asks answered since
+// mark.
+func (h *signInHealth) noteStepRefusal(mark uint64) {
+	_, kind := h.link.turnFailure(mark)
+	h.noteRefusal(kind)
+}
+
 func (h *signInHealth) noteAccepted() {
 	h.mu.Lock()
 	was := h.refused
