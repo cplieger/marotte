@@ -53,8 +53,6 @@ type Runs struct {
 	router *engineRouter
 	// mutations are the driving and stopping writes whose effect is not observed yet (run_mutations.go).
 	mutations *runMutations
-	// launching counts the launches in flight (Runs.launchAs), which engineBusy counts as busy.
-	launching atomic.Int32
 	// answerEarly answers a request a new host session's door sent before its run's lane was known.
 	answerEarly func(s engineSession, msg *marotte.RPCResponse)
 	// doorSettings is a host door's inputs (Runtime.readSessionSettings).
@@ -138,7 +136,9 @@ type Runs struct {
 	deleteRetryBase  time.Duration
 	// revs mints every run read's revision (run_rev.go).
 	revs revMint
-	mu   sync.Mutex
+	// launching counts the launches in flight (Runs.launchAs), which engineBusy counts as busy.
+	launching atomic.Int32
+	mu        sync.Mutex
 }
 
 // runDiskStore is kiro-cli's run store on disk as the run surface reads and removes it.

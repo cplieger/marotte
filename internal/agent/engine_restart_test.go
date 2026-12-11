@@ -123,8 +123,8 @@ func TestEngineRestart_WaitsForASessionOpenToFinish(t *testing.T) {
 						h.engine.reconcile(t.Context())
 						// restartMu is held by an admitted restart until its engine has ended.
 						h.engine.restartMu.Lock()
-						h.engine.restartMu.Unlock()
 						openAfterDue.Store(b.Open())
+						h.engine.restartMu.Unlock()
 					})
 				}
 			})
@@ -174,8 +174,8 @@ func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
 							h.engine.reconcile(t.Context())
 							// restartMu is held by an admitted restart until its engine has ended.
 							h.engine.restartMu.Lock()
-							h.engine.restartMu.Unlock()
 							newAfterDue.Store(b.Open())
+							h.engine.restartMu.Unlock()
 							runSession.Store(b)
 						})
 						return json.RawMessage(`{"workflowId":"wf_1"}`), nil, true
