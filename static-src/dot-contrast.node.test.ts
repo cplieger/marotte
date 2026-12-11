@@ -3,12 +3,7 @@
 
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const script = join(here, "..", "scripts", "css-contrast.py");
+import { contrastScript, noContrastScript } from "./__test-helpers__/css-pair.js";
 
 /** Named, not discovered, so a script that stops printing a cluster fails. */
 const CLUSTERS = [
@@ -18,9 +13,8 @@ const CLUSTERS = [
   "run row, prefers-reduced-motion",
 ] as const;
 
-// Stryker's sandbox copies static-src alone and the script lives outside it, so its absence is a skip.
-describe.skipIf(!existsSync(script))("the dot cluster's contrast gate passes", () => {
-  const out = execFileSync("python3", [script, "dot"], { encoding: "utf8" });
+describe.skipIf(noContrastScript)("the dot cluster's contrast gate passes", () => {
+  const out = execFileSync("python3", [contrastScript, "dot"], { encoding: "utf8" });
 
   it("separates every pair on each row without relying on hue", () => {
     // Each verdict asserted by name: "no FAIL anywhere" also passes when the sweep stops running.

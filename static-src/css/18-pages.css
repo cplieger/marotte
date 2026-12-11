@@ -693,18 +693,18 @@ label.toggle-inline:has(> .toggle) {
   pointer-events: none;
 }
 
-/* Template rows (disabled: true, never opted into): dimmed name + meta
- * so the enabled set reads as the "active" inventory and the rest as a
+/* Template rows (disabled: true, never opted into): the name takes the hint
+ * ink so the enabled set reads as the "active" inventory and the rest as a
  * catalog the user can opt into. Scoped to disabled ONLY — a missing or
  * failed enabled tool keeps full contrast, because it is the row that
- * needs acting on. */
-.list-row-disabled .list-row-name,
-.list-row-disabled .list-row-meta {
+ * needs acting on. A template row is not an inactive control (it holds
+ * the enable/disable switch), so its text keeps 4.5:1: dim it by ink,
+ * never `opacity`. */
+.list-row-disabled .list-row-name {
   color: var(--c-text-tertiary);
-  opacity: 0.7;
 }
 
-/* Enable button on a disabled row — small primary-tinted pill. */
+/* Install/Retry pill on an enabled, not-yet-installed row. */
 .list-row-enable {
   flex-shrink: 0;
 }
