@@ -16,7 +16,7 @@ func TestMcpAppStack_AccessLogOmitsTheDocumentToken(t *testing.T) {
 	mux.HandleFunc("/mcp-app/{token}", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("view")) })
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)
-	h := httpserver.Chain(mux, (&Server{}).middlewareStack(baseCSPPolicy, idem)...)
+	h := httpserver.Chain(mux, (&Server{agent: &fakeEngine{}}).middlewareStack(baseCSPPolicy, idem)...)
 	const tok = "dGhlLWRvY3VtZW50LXRva2VuLWZvci10aGUtdGVzdA"
 
 	rec := serveStack(h, http.MethodGet, "/mcp-app/"+tok, "")
@@ -41,7 +41,7 @@ func TestMcpAppStack_LogsNeverCarryAMountID(t *testing.T) {
 	})
 	idem := newIdempotencyCache(idempotencyTTL)
 	t.Cleanup(idem.stop)
-	h := httpserver.Chain(mux, (&Server{}).middlewareStack(baseCSPPolicy, idem)...)
+	h := httpserver.Chain(mux, (&Server{agent: &fakeEngine{}}).middlewareStack(baseCSPPolicy, idem)...)
 	const mount = "bW91bnQtaWQtdGhhdC1tdXN0LW5ldmVyLWJlLWxvZ2dlZA"
 	big := `{"a":"` + strings.Repeat("x", int(httpserver.MaxJSONBody)) + `"}`
 
