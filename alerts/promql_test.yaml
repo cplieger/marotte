@@ -95,7 +95,7 @@ tests:
         exp_alerts: []
       - eval_time: 3m
         alertname: MarotteEngineCrashed
-        exp_alerts:
+        exp_alerts: &crashed_alerts
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
             exp_annotations: &crashed
               summary: "marotte's agent engine crashed and restarted"
@@ -107,8 +107,10 @@ tests:
             exp_annotations: *crashed
           - exp_labels: {severity: warning, job: marotte, instance: "d:9847"}
             exp_annotations: *crashed
-      # The exit has left the 15-minute window.
-      - eval_time: 19m
+      - eval_time: 16m
+        alertname: MarotteEngineCrashed
+        exp_alerts: *crashed_alerts
+      - eval_time: 17m
         alertname: MarotteEngineCrashed
         exp_alerts: []
 
@@ -116,21 +118,21 @@ tests:
     interval: 1m
     input_series:
       - series: 'marotte_engine_exits_total{job="marotte",instance="a:9847",cause="crash"}'
-        values: "0 1 1 1 2 2 2 2 2 2 2 2"
+        values: "0 1 1 1 2 2x20"
       - series: 'marotte_engine_exits_total{job="marotte",instance="a:9847",cause="parse_breaker"}'
-        values: "0 0 0 0 0 0 1 1 1 1 1 1"
+        values: "0 0 0 0 0 0 1x20"
       # Requested restarts never count.
       - series: 'marotte_engine_exits_total{job="marotte",instance="b:9847",cause="restart_auto"}'
-        values: "0 1 2 3 4 5 6 7 8 9 10 11"
+        values: "0+1x25"
       - series: 'marotte_engine_exits_total{job="marotte",instance="b:9847",cause="stopped"}'
-        values: "0 1 2 3 4 5 6 7 8 9 10 11"
+        values: "0+1x25"
     alert_rule_test:
       - eval_time: 5m
         alertname: MarotteEngineCrashLoop
         exp_alerts: []
       - eval_time: 6m
         alertname: MarotteEngineCrashLoop
-        exp_alerts:
+        exp_alerts: &crashloop
           - exp_labels: {severity: critical, job: marotte, instance: "a:9847"}
             exp_annotations:
               summary: "marotte's agent engine keeps crashing"
@@ -138,6 +140,12 @@ tests:
                 The engine ended by itself 3 or more times in 15 minutes, so chats
                 and workflows keep stopping. Check the engine exited log lines, the
                 engine memory limit in Settings and the container's memory.
+      - eval_time: 14m
+        alertname: MarotteEngineCrashLoop
+        exp_alerts: *crashloop
+      - eval_time: 15m
+        alertname: MarotteEngineCrashLoop
+        exp_alerts: []
 
   - name: MarotteEngineStoppedExternally fires for an outside stop only
     interval: 1m
@@ -149,7 +157,7 @@ tests:
     alert_rule_test:
       - eval_time: 3m
         alertname: MarotteEngineStoppedExternally
-        exp_alerts:
+        exp_alerts: &stopped_externally
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847", cause: external_stop}
             exp_annotations:
               summary: "marotte's agent engine was stopped by another process"
@@ -157,6 +165,12 @@ tests:
                 A signal from outside marotte, such as a kill command, ended the
                 engine, so running replies stopped. marotte restarts it. Find what
                 sent the signal. A crash raises MarotteEngineCrashed instead.
+      - eval_time: 16m
+        alertname: MarotteEngineStoppedExternally
+        exp_alerts: *stopped_externally
+      - eval_time: 17m
+        alertname: MarotteEngineStoppedExternally
+        exp_alerts: []
 
   - name: MarotteEngineMemoryHigh fires above 80 percent of a known limit
     interval: 1m
@@ -173,6 +187,11 @@ tests:
       # An unknown limit exports no limit series, so no ratio.
       - series: 'marotte_engine_resident_memory_bytes{job="marotte",instance="c:9847"}'
         values: "9000x10"
+      # Exactly at the threshold.
+      - series: 'marotte_engine_resident_memory_bytes{job="marotte",instance="d:9847"}'
+        values: "3200x10"
+      - series: 'marotte_engine_heap_limit_bytes{job="marotte",instance="d:9847"}'
+        values: "4000x10"
     alert_rule_test:
       - eval_time: 2m
         alertname: MarotteEngineMemoryHigh
@@ -193,7 +212,9 @@ tests:
     interval: 1m
     input_series:
       - series: 'marotte_prompt_failures_total{job="marotte",instance="a:9847",class="auth"}'
-        values: "0 1 2 3 3 5x20"
+        values: "0 1 2 3 3 3x20"
+      - series: 'marotte_prompt_failures_total{job="marotte",instance="a:9847",class="fatal"}'
+        values: "0 0 0 0 1 2x20"
       - series: 'marotte_prompt_failures_total{job="marotte",instance="a:9847",class="throttled"}'
         values: "0 2 4 6 8 10x20"
       - series: 'marotte_prompt_failures_total{job="marotte",instance="b:9847",class="pipe_death"}'
@@ -208,7 +229,7 @@ tests:
         exp_alerts: []
       - eval_time: 5m
         alertname: MarottePromptFailures
-        exp_alerts:
+        exp_alerts: &prompt_failures
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
             exp_annotations:
               summary: "marotte prompts keep failing"
@@ -217,6 +238,12 @@ tests:
                 out. Common causes are an expired Kiro sign-in, a model the
                 account cannot use and a refused request. The prompt failed log
                 lines carry each failure's class.
+      - eval_time: 14m
+        alertname: MarottePromptFailures
+        exp_alerts: *prompt_failures
+      - eval_time: 15m
+        alertname: MarottePromptFailures
+        exp_alerts: []
 
   - name: MarotteSignInStagedCopyLeft fires for a refused save and not for a failed write
     interval: 1m
@@ -228,7 +255,7 @@ tests:
     alert_rule_test:
       - eval_time: 2m
         alertname: MarotteSignInStagedCopyLeft
-        exp_alerts:
+        exp_alerts: &staged_copy_left
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847", backend: kiro, reason: staged_copy_left}
             exp_annotations:
               summary: "marotte refused to save a sign-in"
@@ -237,6 +264,12 @@ tests:
                 sign-in change fails until it goes. marotte retries the cleanup.
                 The log line names the file, which you can delete inside the
                 container.
+      - eval_time: 15m
+        alertname: MarotteSignInStagedCopyLeft
+        exp_alerts: *staged_copy_left
+      - eval_time: 16m
+        alertname: MarotteSignInStagedCopyLeft
+        exp_alerts: []
 
   - name: MarotteSignInFailing fires while the state is failing and clears when it recovers
     interval: 1m
@@ -352,7 +385,7 @@ tests:
         exp_alerts: []
       - eval_time: 2h
         alertname: MarotteScheduleSlotNotStarted
-        exp_alerts:
+        exp_alerts: &slot_not_started
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847", event: signin_held}
             exp_annotations:
               summary: "A marotte schedule slot started no run"
@@ -361,7 +394,10 @@ tests:
                 label says why: launch_failed is a launch error, signin_held a
                 sign-in held past its grace, engine_busy an engine busy until the
                 next slot.
-      - eval_time: 26h
+      - eval_time: 24h
+        alertname: MarotteScheduleSlotNotStarted
+        exp_alerts: *slot_not_started
+      - eval_time: 25h
         alertname: MarotteScheduleSlotNotStarted
         exp_alerts: []
 
@@ -369,13 +405,13 @@ tests:
     interval: 1m
     input_series:
       - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="triggered",reason="needs_approval"}'
-        values: "0 1x10"
+        values: "0 1x1440"
       - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="scheduled",reason="overran"}'
-        values: "0 1x10"
+        values: "0 1x1440"
     alert_rule_test:
       - eval_time: 1m
         alertname: MarotteUnattendedRunNeedsApproval
-        exp_alerts:
+        exp_alerts: &needs_approval
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847", origin: triggered, reason: needs_approval}
             exp_annotations:
               summary: "An unattended marotte run failed on a permission request"
@@ -383,26 +419,32 @@ tests:
                 A triggered run asked to approve a tool with nobody
                 watching, was refused and failed. Add a permission rule for that
                 tool, or turn on approval under Unattended runs in Settings.
+      - eval_time: 23h59m
+        alertname: MarotteUnattendedRunNeedsApproval
+        exp_alerts: *needs_approval
+      - eval_time: 24h
+        alertname: MarotteUnattendedRunNeedsApproval
+        exp_alerts: []
 
   - name: MarotteUnattendedRunStopped covers the four stop reasons and leaves the others to their rules
     interval: 1m
     input_series:
       - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="triggered",reason="stalled"}'
-        values: "0 1x10"
+        values: "0 1x1440"
       - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="scheduled",reason="paused"}'
-        values: "0 1x10"
+        values: "0 1x1440"
       - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="scheduled",reason="overran"}'
-        values: "0 1x10"
+        values: "0 1x1440"
       - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="triggered",reason="orphaned"}'
-        values: "0 1x10"
+        values: "0 1x1440"
       - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="scheduled",reason="needs_approval"}'
-        values: "0 1x10"
+        values: "0 1x1440"
       - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="scheduled",reason="cancel_given_up"}'
-        values: "0 1x10"
+        values: "0 1x1440"
     alert_rule_test:
       - eval_time: 1m
         alertname: MarotteUnattendedRunStopped
-        exp_alerts:
+        exp_alerts: &run_stopped
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847", origin: scheduled, reason: overran}
             exp_annotations:
               summary: "marotte stopped an unattended run"
@@ -431,16 +473,24 @@ tests:
                 A scheduled run ended as paused. overran
                 outlived its slot, stalled stopped making progress, paused had
                 nobody to resume it, and orphaned was cut off by a restart.
+      - eval_time: 23h59m
+        alertname: MarotteUnattendedRunStopped
+        exp_alerts: *run_stopped
+      - eval_time: 24h
+        alertname: MarotteUnattendedRunStopped
+        exp_alerts: []
 
   - name: MarotteUnattendedRunCancelFailed fires when every cancel was refused
     interval: 1m
     input_series:
       - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="scheduled",reason="cancel_given_up"}'
-        values: "0 1x10"
+        values: "0 1x1440"
+      - series: 'marotte_unattended_run_failures_total{job="marotte",instance="a:9847",origin="scheduled",reason="needs_approval"}'
+        values: "0 1x1440"
     alert_rule_test:
       - eval_time: 1m
         alertname: MarotteUnattendedRunCancelFailed
-        exp_alerts:
+        exp_alerts: &cancel_failed
           - exp_labels: {severity: critical, job: marotte, instance: "a:9847", origin: scheduled, reason: cancel_given_up}
             exp_annotations:
               summary: "marotte could not cancel an unattended run"
@@ -449,18 +499,24 @@ tests:
                 refused every cancel, so the run may still be using tools with
                 nobody watching. Cancel it from its tab, or use Restart now under
                 Agent engine in Settings.
+      - eval_time: 23h59m
+        alertname: MarotteUnattendedRunCancelFailed
+        exp_alerts: *cancel_failed
+      - eval_time: 24h
+        alertname: MarotteUnattendedRunCancelFailed
+        exp_alerts: []
 
   - name: MarotteUnattendedRunSelfApproved fires per origin
     interval: 1m
     input_series:
       - series: 'marotte_unattended_approvals_total{job="marotte",instance="a:9847",origin="triggered"}'
-        values: "0 2x10"
+        values: "0 2x1440"
       - series: 'marotte_unattended_approvals_total{job="marotte",instance="a:9847",origin="scheduled"}'
-        values: "0x10"
+        values: "0x1441"
     alert_rule_test:
       - eval_time: 1m
         alertname: MarotteUnattendedRunSelfApproved
-        exp_alerts:
+        exp_alerts: &self_approved
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847", origin: triggered}
             exp_annotations:
               summary: "marotte approved a tool for an unattended run"
@@ -469,6 +525,12 @@ tests:
                 watching, because approval under Unattended runs in Settings is
                 on. A triggered run can act on text other people wrote. Turn the
                 setting off to refuse instead.
+      - eval_time: 23h59m
+        alertname: MarotteUnattendedRunSelfApproved
+        exp_alerts: *self_approved
+      - eval_time: 24h
+        alertname: MarotteUnattendedRunSelfApproved
+        exp_alerts: []
 
   - name: MarotteTriggerRuleBlocked fires per blocked rule and leaves an unwritten state to its own rule
     interval: 1m
@@ -479,6 +541,12 @@ tests:
         values: "0x10"
       - series: 'marotte_trigger_rule_blocked{job="marotte",instance="a:9847",rule_id="r2",reason="state_unwritten"}'
         values: "1x10"
+      - series: 'marotte_trigger_rule_blocked{job="marotte",instance="a:9847",rule_id="r3",reason="unnamed_run"}'
+        values: "0 1x10"
+      - series: 'marotte_trigger_rule_blocked{job="marotte",instance="a:9847",rule_id="r4",reason="too_many_items"}'
+        values: "0 1x10"
+      - series: 'marotte_trigger_rule_blocked{job="marotte",instance="a:9847",rule_id="r5",reason="state_unreadable"}'
+        values: "0 1x10"
     alert_rule_test:
       - eval_time: 0m
         alertname: MarotteTriggerRuleBlocked
@@ -491,6 +559,27 @@ tests:
               summary: "A marotte event rule launches nothing until you act"
               description: >
                 An event rule is blocked as launch_failed, so it launches
+                nothing until someone acts. The rule's row on the Workflows panel
+                says why, and marotte's monitoring docs say what each reason needs.
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", rule_id: r3, reason: unnamed_run}
+            exp_annotations:
+              summary: "A marotte event rule launches nothing until you act"
+              description: >
+                An event rule is blocked as unnamed_run, so it launches
+                nothing until someone acts. The rule's row on the Workflows panel
+                says why, and marotte's monitoring docs say what each reason needs.
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", rule_id: r4, reason: too_many_items}
+            exp_annotations:
+              summary: "A marotte event rule launches nothing until you act"
+              description: >
+                An event rule is blocked as too_many_items, so it launches
+                nothing until someone acts. The rule's row on the Workflows panel
+                says why, and marotte's monitoring docs say what each reason needs.
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", rule_id: r5, reason: state_unreadable}
+            exp_annotations:
+              summary: "A marotte event rule launches nothing until you act"
+              description: >
+                An event rule is blocked as state_unreadable, so it launches
                 nothing until someone acts. The rule's row on the Workflows panel
                 says why, and marotte's monitoring docs say what each reason needs.
 
@@ -644,7 +733,7 @@ tests:
                 marotte gave up on a Bot rule's prompt: 10 tries failed, or the
                 rule could not be evaluated or rendered, or its text was refused.
                 The rule's card says why. Check that the agent engine is up.
-      - eval_time: 30m
+      - eval_time: 34m
         alertname: MarotteRuleDeliveryFailing
         exp_alerts:
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
@@ -654,7 +743,7 @@ tests:
                 marotte gave up on a Bot rule's prompt: 10 tries failed, or the
                 rule could not be evaluated or rendered, or its text was refused.
                 The rule's card says why. Check that the agent engine is up.
-      - eval_time: 40m
+      - eval_time: 35m
         alertname: MarotteRuleDeliveryFailing
         exp_alerts: []
 
@@ -671,7 +760,7 @@ tests:
         exp_alerts: []
       - eval_time: 6m
         alertname: MarotteBotTurnNeedsApproval
-        exp_alerts:
+        exp_alerts: &bot_refused
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847", answer: refused}
             exp_annotations:
               summary: "marotte refused a tool for a Bot turn nobody watched"
@@ -680,7 +769,10 @@ tests:
                 with nobody watching, and marotte refused it. Add a permission
                 rule for that tool, or set bot_auto_approve to true in
                 config.json to approve such requests.
-      - eval_time: 25h
+      - eval_time: 24h4m
+        alertname: MarotteBotTurnNeedsApproval
+        exp_alerts: *bot_refused
+      - eval_time: 24h5m
         alertname: MarotteBotTurnNeedsApproval
         exp_alerts: []
 
@@ -690,14 +782,14 @@ tests:
       - series: 'marotte_bot_unattended_answers_total{job="marotte",instance="a:9847",answer="approved"}'
         values: "0x5 2x1500"
       - series: 'marotte_bot_unattended_answers_total{job="marotte",instance="a:9847",answer="refused"}'
-        values: "0x1505"
+        values: "0x5 1x1500"
     alert_rule_test:
       - eval_time: 5m
         alertname: MarotteBotTurnSelfApproved
         exp_alerts: []
       - eval_time: 6m
         alertname: MarotteBotTurnSelfApproved
-        exp_alerts:
+        exp_alerts: &bot_approved
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847", answer: approved}
             exp_annotations:
               summary: "marotte approved a tool for a Bot turn nobody watched"
@@ -706,7 +798,10 @@ tests:
                 request with nobody watching, because bot_auto_approve is true
                 in config.json. A rule's prompt can carry text other people
                 wrote. Set it to false to refuse instead.
-      - eval_time: 25h
+      - eval_time: 24h4m
+        alertname: MarotteBotTurnSelfApproved
+        exp_alerts: *bot_approved
+      - eval_time: 24h5m
         alertname: MarotteBotTurnSelfApproved
         exp_alerts: []
 
@@ -723,7 +818,7 @@ tests:
         exp_alerts: []
       - eval_time: 6m
         alertname: MarotteRunRetentionFailing
-        exp_alerts:
+        exp_alerts: &retention_failing
           - exp_labels: {severity: warning, job: marotte, instance: "a:9847"}
             exp_annotations:
               summary: "marotte could not remove a finished workflow run's files"
@@ -733,7 +828,10 @@ tests:
                 and enough of them slow the whole app down. The run retention
                 warning log lines name the path and the error; check the volume's
                 free space and permissions.
-      - eval_time: 67m
+      - eval_time: 64m
+        alertname: MarotteRunRetentionFailing
+        exp_alerts: *retention_failing
+      - eval_time: 65m
         alertname: MarotteRunRetentionFailing
         exp_alerts: []
 
