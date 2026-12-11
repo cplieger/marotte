@@ -626,20 +626,18 @@ func (bc *bridgeCoordinator) readyRecord(ctx context.Context, chatID marotte.Cha
 	return bc.generationRecord(ctx, chatID)
 }
 
-func (bc *bridgeCoordinator) openGeneration(
-	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, modelOverride string, stamp uint64,
-) {
-	rec, refused := bc.readyRecord(ctx, chatID)
-	if refused != nil {
-		bc.failGeneration(ctx, chatID, sb, refused)
-		return
+// generationHeader is the chat record a new generation opens from, its security profile pinned and the pre-open hook
+// run; any error refuses the generation.
+func (bc *bridgeCoordinator) generationHeader(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {
+	rec, err := bc.readyRecord(ctx, chatID)
+	if err != nil {
+		return nil, err
 	}
 	// A pick parked with no bridge lands here: this is the last header read before the session takes its model.
 	if rec.PendingModel != "" {
 		bc.foldParkedPick(ctx, chatID)
-		if rec, refused = bc.generationRecord(ctx, chatID); refused != nil {
-			bc.failGeneration(ctx, chatID, sb, refused)
-			return
+		if rec, err = bc.generationRecord(ctx, chatID); err != nil {
+			return nil, err
 		}
 	}
 
@@ -649,9 +647,19 @@ func (bc *bridgeCoordinator) openGeneration(
 	// and an inline copy would win over the file.
 	if bc.preSessionOpen != nil {
 		if err := bc.preSessionOpen(ctx); err != nil {
-			bc.failGeneration(ctx, chatID, sb, err)
-			return
+			return nil, err
 		}
+	}
+	return rec, nil
+}
+
+func (bc *bridgeCoordinator) openGeneration(
+	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, modelOverride string, stamp uint64,
+) {
+	rec, refused := bc.generationHeader(ctx, chatID)
+	if refused != nil {
+		bc.failGeneration(ctx, chatID, sb, refused)
+		return
 	}
 
 	ask := bc.sessionChoices(ctx, chatID, rec, modelOverride)
