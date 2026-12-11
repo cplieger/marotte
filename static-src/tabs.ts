@@ -2363,7 +2363,7 @@ function paintClose(node: HTMLElement, row: TabRow): void {
   );
   setAttr(close, "data-tooltip", words.text);
   setAttr(close, "data-outcome", words.deletes ? "delete" : null);
-  setText(close.querySelector(".sr-only"), words.text.replace("\n", " "));
+  setText(close.querySelector(".sr-only"), words.text.replaceAll("\n", " "));
 }
 
 /** Repaint every drawn row's ×, as a retention change asks. */
