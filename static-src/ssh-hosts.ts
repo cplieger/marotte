@@ -312,7 +312,7 @@ function failureLine(
             : null;
     return { text: refusalText(f.refusal), field };
   }
-  return { text: serverSentence(err) ?? fallback, field: null };
+  return { text: serverSentence(err, fallback), field: null };
 }
 
 function target(h: SSHHost): string {

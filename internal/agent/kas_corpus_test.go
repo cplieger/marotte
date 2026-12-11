@@ -155,8 +155,10 @@ type kasDrive struct {
 	sid     string
 	// answers are the capture's replies to marotte's calls and its answers to KAS's requests, by id.
 	replies map[int64]json.RawMessage
-	answers map[int64]kasFrame
-	lines   []kasLine
+	// refusals are the capture's error replies to marotte's calls, by id.
+	refusals map[int64]*marotte.RPCError
+	answers  map[int64]kasFrame
+	lines    []kasLine
 	// subst rewrites an inbound frame: the capture's prompt tags become the ones this runtime sent.
 	subst [][2]string
 	// early are the frames before the first prompt, held until the prompt opens the chat's session.
@@ -187,7 +189,7 @@ func newKASDrive(t *testing.T, lines []kasLine) *kasDrive {
 	seedChat(t, cs, kasChat)
 	d := &kasDrive{
 		t: t, h: h, cs: cs, br: br, workDir: workDir, lines: lines,
-		replies: map[int64]json.RawMessage{}, answers: map[int64]kasFrame{},
+		replies: map[int64]json.RawMessage{}, refusals: map[int64]*marotte.RPCError{}, answers: map[int64]kasFrame{},
 	}
 	for _, l := range lines {
 		f := l.frame(t)
@@ -196,6 +198,9 @@ func newKASDrive(t *testing.T, lines []kasLine) *kasDrive {
 		}
 		if l.Dir == "in" {
 			d.replies[*f.ID] = f.Result
+			if f.Error != nil {
+				d.refusals[*f.ID] = f.Error
+			}
 		} else {
 			d.answers[*f.ID] = f
 		}
@@ -310,8 +315,37 @@ func (d *kasDrive) prompt(f kasFrame) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	waitForWithin(t, 30*time.Second, func() bool { return len(closesOf(t, logOf(t, d.cs, kasChat))) >= d.prompts })
+	// KAS may send the turn's closing focus_update after the prompt's answer (kiro-cli 3.10.0, a job running), so it
+	// reaches the chat before the chat is waited on.
+	d.mu.Lock()
+	for ; d.pos < len(d.lines) && d.lines[d.pos].Dir == "in" && turnInactive(t, d.lines[d.pos]); d.pos++ {
+		d.deliverLocked(d.lines[d.pos])
+	}
+	d.mu.Unlock()
 	// The close is logged before the run list ends its entry; the capture's next prompt was sent on an idle chat.
 	waitForWithin(t, 30*time.Second, func() bool { return !listLive(d.h, kasChat) })
+}
+
+// turnInactive reports whether l is a focus_update saying no turn is active.
+func turnInactive(t *testing.T, l kasLine) bool {
+	var p struct {
+		Update struct {
+			Meta struct {
+				Kiro struct {
+					Kind     string `json:"kind"`
+					Activity *struct {
+						TurnActive bool `json:"turnActive"`
+					} `json:"activity"`
+				} `json:"kiro"`
+			} `json:"_meta"`
+		} `json:"update"`
+	}
+	f := l.frame(t)
+	if f.Method != marotte.MethodSessionUpdate || json.Unmarshal(f.Params, &p) != nil {
+		return false
+	}
+	k := p.Update.Meta.Kiro
+	return k.Kind == "focus_update" && k.Activity != nil && !k.Activity.TurnActive
 }
 
 // onCall answers marotte's call with the capture: a prompt or compact delivers every captured
@@ -333,7 +367,8 @@ func (d *kasDrive) onCall(method string, params map[string]any) (json.RawMessage
 	if d.lines[d.pos].Dir != "out" || out.Method != method {
 		d.mu.Unlock()
 		if method == marotte.MethodSessionSteer {
-			return d.steerReply(params), nil, true, nil
+			reply, err := d.steerReply(params)
+			return reply, nil, err == nil, err
 		}
 		return nil, nil, false, nil
 	}
@@ -356,18 +391,24 @@ func (d *kasDrive) onCall(method string, params map[string]any) (json.RawMessage
 	return reply.Result, nil, true, nil
 }
 
-func (d *kasDrive) steerReply(params map[string]any) json.RawMessage {
+// steerReply is KAS's captured answer to the steer marotte sent under params' message id: its result, or the refusal
+// (a UserPromptSubmit hook's block) failing the call as the engine's Call does.
+func (d *kasDrive) steerReply(params map[string]any) (json.RawMessage, error) {
 	wire, _ := params["messageId"].(string)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, l := range d.lines {
 		f := l.frame(d.t)
 		if l.Dir == "out" && f.Method == marotte.MethodSessionSteer && strings.Contains(string(f.Params), `"messageId":"`+wire+`"`) {
-			return d.replies[*f.ID]
+			if refusal, ok := d.refusals[*f.ID]; ok {
+				_, err := refusedCall(refusal)
+				return nil, err
+			}
+			return d.replies[*f.ID], nil
 		}
 	}
 	d.t.Errorf("marotte steered with message id %q, which the capture never sent", wire)
-	return json.RawMessage(`{"queued":false}`)
+	return json.RawMessage(`{"queued":false}`), nil
 }
 
 func promptTagOfRaw(params json.RawMessage) string {
@@ -504,6 +545,7 @@ func waitForWithin(t *testing.T, budget time.Duration, cond func() bool) {
 // adds nothing, and an entry the record lost comes back looking as it did live.
 func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 	t.Parallel()
+	// steer_blocked is left out: marotte resends a hook-blocked steer as a prompt, a turn the capture never ran.
 	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
 		t.Run(name, func(t *testing.T) {
 			c := loadKASCorpusFile(t, name)
@@ -781,6 +823,7 @@ func entriesOfKind(t *testing.T, log []marotte.Entry, kind marotte.EntryKind) []
 // TestKASCorpus_DecodesWithoutRefusalOrUnknownKind pins that marotte consumes every frame KAS sent
 // it live, refuses none of KAS's requests, and reads each scenario's facts at the level KAS put them.
 func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
+	// steer_blocked is left out: marotte resends a hook-blocked steer as a prompt, a turn the capture never ran.
 	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -826,6 +869,33 @@ func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
 				checkPromptBlockedFacts(t, log)
 			}
 		})
+	}
+}
+
+// TestKASCorpus_EditorContextPullsAreAnswered pins the spec_editor_context capture: marotte answers both of KAS's
+// editor-context pulls with a result, refusing neither.
+func TestKASCorpus_EditorContextPullsAreAnswered(t *testing.T) {
+	logs := captureLogs(t)
+	c := loadKASCorpusFile(t, "spec_editor_context")
+	d := newKASDrive(t, c.Live)
+	d.run()
+	if strings.Contains(logs.String(), "refusing an unexpected peer request") {
+		t.Errorf("decoding the live half refused a request:\n%s", logs.String())
+	}
+	for _, m := range []string{"_kiro/workspace/active_file", "_kiro/workspace/currently_open_files"} {
+		var id *int64
+		for _, l := range c.Live {
+			if f := l.frame(t); l.Dir == "in" && f.Method == m && f.ID != nil {
+				id = f.ID
+				break
+			}
+		}
+		if id == nil {
+			t.Fatalf("the capture holds no %s pull", m)
+		}
+		if r, ok := d.br.responseTo(*id); !ok || r.err != nil || r.result == nil {
+			t.Errorf("marotte's answer to %s = %+v (answered %t), want a result", m, r, ok)
+		}
 	}
 }
 
@@ -1005,8 +1075,8 @@ func checkElicitationFacts(t *testing.T, live []kasLine, d *kasDrive) {
 func TestKASCorpus_ABlockedPromptsHookStaysWithItsAttempt(t *testing.T) {
 	t.Parallel()
 	const (
-		failed = "hook-2b712817-4b93-41e9-9dd9-72322bdd8902"
-		passed = "hook-4b8064f4-80f0-49db-99d4-1b97d3e83ae4"
+		failed = "hook-be922bab-5c48-4039-bab0-6e0a2e0d390f"
+		passed = "hook-14173021-2e94-426a-9854-3153a3090148"
 	)
 	c := loadKASCorpusFile(t, "prompt_blocked")
 	d := newKASDrive(t, c.Live)
@@ -1061,8 +1131,8 @@ func TestKASCorpus_ABlockedPromptsHookStaysWithItsAttempt(t *testing.T) {
 func TestKASCorpus_ALostAttemptsHookGoesToACarrier(t *testing.T) {
 	t.Parallel()
 	const (
-		failed = "hook-2b712817-4b93-41e9-9dd9-72322bdd8902"
-		passed = "hook-4b8064f4-80f0-49db-99d4-1b97d3e83ae4"
+		failed = "hook-be922bab-5c48-4039-bab0-6e0a2e0d390f"
+		passed = "hook-14173021-2e94-426a-9854-3153a3090148"
 	)
 	c := loadKASCorpusFile(t, "prompt_blocked")
 	d := newKASDrive(t, c.Live)

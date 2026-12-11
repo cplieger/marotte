@@ -287,7 +287,7 @@ async function sendRule(
   const saved = await saveEventRule.dispatch(body, {
     onError: (err) => {
       status = err.status ?? 0;
-      refusal = status === 409 ? HELD_MOVED : (serverSentence(err) ?? refusal);
+      refusal = status === 409 ? HELD_MOVED : serverSentence(err, refusal);
     },
   });
   return { saved, refusal, status };

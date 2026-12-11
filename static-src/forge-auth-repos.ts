@@ -346,7 +346,7 @@ async function cloneRepo(
     url: repo.clone_url ?? "",
     ...(onProgress === undefined ? {} : { onProgress }),
   }).outcome;
-  if (o.status === "cancelled") {
+  if (o.status === "cancelled" || o.status === "waiting") {
     throw new Error("the clone was cancelled");
   }
   const why = o.status === "error" ? o.error.message : (o.value.error ?? "");
@@ -414,7 +414,7 @@ async function confirmRemoval(repo: Repo, btn: HTMLButtonElement, deps: RepoDeps
 async function removeLocalRepo(repo: Repo, token: string, deps: RepoDeps): Promise<void> {
   setRowNote(repo, "", deps);
   const o = await deleteLocalAction.dispatch({ repoName: repo.name, token }).outcome;
-  if (o.status === "cancelled") {
+  if (o.status === "cancelled" || o.status === "waiting") {
     throw new Error("the removal was cancelled");
   }
   const why = o.status === "error" ? o.error.message : (o.value.error ?? "");

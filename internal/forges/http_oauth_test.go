@@ -234,7 +234,7 @@ func TestDeviceStart_UnusablePersistenceAnswers503(t *testing.T) {
 
 	rec := h.do(t, http.MethodPost, githubGrantStart, e.startBody(applianceClientID))
 
-	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "unusable") {
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), codeConnectionUnusable) {
 		t.Errorf("start over an unreadable store = %d %s, want 503", rec.Code, rec.Body)
 	}
 	e.mu.Lock()

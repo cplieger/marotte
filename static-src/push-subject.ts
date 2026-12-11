@@ -42,8 +42,8 @@ export interface PushPageMessage {
   /** The notification's title: the name of the tab its click opens, as the push was sent. */
   title?: string;
   body?: string;
-  /** Whether the worker judged the arrival late (sw.ts `isLate`): the page then raises no OS
-   *  notification for it. */
+  /** Whether the worker judged the arrival's batch late (sw.ts `settle`): the page then raises no
+   *  OS notification for it. */
   late?: boolean;
 }
 

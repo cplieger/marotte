@@ -210,13 +210,14 @@ func (h *HTTPHandler) handleDisconnect(w http.ResponseWriter, r *http.Request, i
 }
 
 // writeMutationError answers the refusals every mutation of a connection
-// shares, and reports whether err was one.
+// shares, and reports whether err was one. Both come before the mutation
+// changes anything, which the client's noEffect lists rely on.
 func writeMutationError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, errConnectionBusy):
 		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionBusy))
 	case errors.Is(err, errConnectionUnusable):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(err.Error()))
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(err.Error(), codeConnectionUnusable))
 	default:
 		return false
 	}

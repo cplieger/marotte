@@ -14,12 +14,13 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// resetHub is a launchable hub whose MCP store enables names, with the engine ready.
+// resetHub is a launchable hub with the chat c1 whose MCP store enables names, with the engine ready.
 func resetHub(t *testing.T, names ...string) (*Runtime, *fakeBridge) {
 	t.Helper()
-	h, _, br := newTestHub(WithMCPConfig(enabledConfig(names...)))
+	h, cs, br := newTestHub(WithMCPConfig(enabledConfig(names...)))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
+	seedAttachChat(t, cs)
 	return h, br
 }
 
@@ -94,13 +95,13 @@ func TestLaunchScheduled_ResetsTheSessionWhereTheServerFailed(t *testing.T) {
 	}
 }
 
-// A manual run's user is present and has the Reconnect button.
-func TestLaunch_AManualRunResetsNoMCPServer(t *testing.T) {
+// An attached run's chat is present and has the Reconnect button.
+func TestLaunch_AnAttachedRunResetsNoMCPServer(t *testing.T) {
 	t.Parallel()
 	h, br := resetHub(t, "everything")
 	reportMCP(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
 
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
 

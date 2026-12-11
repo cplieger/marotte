@@ -64,6 +64,36 @@ export function fixIOSViewport(input: HTMLElement): (() => void) | undefined {
   };
 }
 
+// WebKit on iOS can leave a field focused from script without editing it, and a press on the
+// already-focused field fires no new focus, so no caret shows until a blur and re-focus inside a user
+// gesture (https://github.com/actualbudget/actual/issues/2392). Touch starts editing on its own.
+
+/** On iOS-family WebKit, the first non-touch press on `input` after a focus no press started
+ *  re-focuses it before the press places the caret. `ios` is a test seam. */
+export function refocusOnPointerPress(input: HTMLElement, ios: boolean = isIOS): void {
+  if (!ios) {
+    return;
+  }
+  let pressed = false;
+  let scripted = false;
+  input.addEventListener("focus", () => {
+    scripted = !pressed;
+    pressed = false;
+  });
+  input.addEventListener("pointerdown", (e: PointerEvent) => {
+    if (document.activeElement !== input) {
+      pressed = true;
+      return;
+    }
+    if (e.pointerType === "touch" || !scripted) {
+      return;
+    }
+    pressed = true;
+    input.blur();
+    input.focus({ preventScroll: true });
+  });
+}
+
 // initSidebarSwipe — edge-swipe-to-open and swipe-left-to-close gestures for the PWA sidebar, in
 // standalone (PWA) mode only: a browser tab's edge swipe navigates the tab's history, out of marotte
 // on a fresh tab. Standalone iOS has the same swipe since 12.2, but it walks only the app's own

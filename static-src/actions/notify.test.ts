@@ -45,7 +45,7 @@ describe("unsubscribePush", () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
     await unsubscribePush.dispatch({ endpoint: "https://push.example.com/sub1" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/push/unsubscribe");
+    expect(url).toBe(`${location.origin}/api/push/unsubscribe`);
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body as string)).toEqual({ endpoint: "https://push.example.com/sub1" });
   });

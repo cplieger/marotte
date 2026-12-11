@@ -179,7 +179,7 @@ async function connectAs(
 ): Promise<string | null> {
   // The framework's error toast is suppressed (error: false), so the row's error line is the only failure surface.
   const o = await connectPAT.dispatch(args).outcome;
-  if (o.status === "cancelled") {
+  if (o.status === "cancelled" || o.status === "waiting") {
     lines.note("");
     return null;
   }
@@ -201,7 +201,7 @@ async function detectThenConnect(
   lines: Lines,
 ): Promise<string | null> {
   const o = await detectForge.dispatch({ host, token, options }).outcome;
-  if (o.status === "cancelled") {
+  if (o.status === "cancelled" || o.status === "waiting") {
     lines.note("");
     return null;
   }

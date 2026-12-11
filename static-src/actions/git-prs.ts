@@ -1,6 +1,13 @@
 // Git PRs tab actions. generate() (AI PR description) stays inline: its error surfaces in the dialog.
 
-import { apiAction, defineAction, ActionError, retryNetwork, RETRY_STANDARD } from "./index.js";
+import {
+  apiAction,
+  defineAction,
+  ActionError,
+  retryNetwork,
+  REPLAY,
+  RETRY_STANDARD,
+} from "./index.js";
 import type { ApiErrorInfo } from "./index.js";
 
 import type { ForgeKind } from "../forge-types.js";
@@ -24,6 +31,7 @@ import type {
 } from "../wire/types.gen.js";
 import { isSegment, seg } from "../path-segment.js";
 import { epochFetch } from "../server-epoch.js";
+import { pressAgainReplays } from "./press-again.js";
 
 export interface PRArgs {
   forge_id: string;
@@ -94,6 +102,10 @@ export const mergePR = apiAction<MergePRArgs, MergeResult>({
   // against a moved head, but not safe.
 });
 
+/** The 400 internal/forges mergeRequestOf answers for a body that does not say what to merge,
+ *  before any forge call. */
+const MERGE_INVALID = "merge_invalid";
+
 /** Arm the forge's own auto-merge, with the merge method as mergePR. Not optimistic: arming does
  *  not merge, so the row stays and re-renders as armed. No toast. */
 export const armAutoMerge = apiAction<MergePRArgs, MergeResult>({
@@ -101,7 +113,13 @@ export const armAutoMerge = apiAction<MergePRArgs, MergeResult>({
   effect: "write",
   scope: (args) => "git:" + args.forge_id + ":" + args.owner + "/" + args.name,
   dedupe: true,
-  request: (args) => ({ method: "POST", path: prPath(args, "merge"), body: mergeBody(args, true) }),
+  request: (args) => ({
+    method: "POST",
+    path: prPath(args, "merge"),
+    body: mergeBody(args, true),
+    replay: REPLAY,
+    noEffect: [MERGE_INVALID],
+  }),
   decode: (data) => decodeMergeResult(data),
   decodeError: keepRefusalBody,
   error: false,
@@ -118,7 +136,7 @@ export const closePR = apiAction<PRArgs, PRChanged>({
   effect: "write",
   scope: (args) => "git:" + args.forge_id + ":" + args.owner + "/" + args.name,
   dedupe: true,
-  request: (args) => ({ method: "POST", path: prPath(args, "close"), body: {} }),
+  request: (args) => ({ method: "POST", path: prPath(args, "close"), body: {}, replay: REPLAY }),
   decode: (data) => decodePRChanged(data),
   decodeError: keepRefusalBody,
   error: false,
@@ -148,13 +166,16 @@ export const reopenPR = apiAction<PRArgs>({
   effect: "write",
   scope: (args) => "git:" + args.forge_id + ":" + args.owner + "/" + args.name,
   dedupe: true,
-  request: (args) => ({ method: "POST", path: prPath(args, "reopen"), body: {} }),
+  request: (args) => ({ method: "POST", path: prPath(args, "reopen"), body: {}, replay: REPLAY }),
   decodeError: keepRefusalBody,
   error: false,
   idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
 });
+
+/** forgeapi's 501 for an instance detection found without the capability, refused with no request sent. */
+const CAPABILITY_UNSUPPORTED = "capability_unsupported";
 
 /** Re-run the CI (the failed jobs, or Forgejo's whole run) of the head the row's red chip shows;
  *  the server refuses a moved branch, and unpinned re-runs the live head. Not optimistic, no
@@ -169,10 +190,11 @@ export const rerunChecks = apiAction<PinnedPRArgs>({
     method: "POST",
     path: prPath(args, "rerun") + pinnedQuery(args),
     body: {},
+    noEffect: [CAPABILITY_UNSUPPORTED],
   }),
   decodeError: (info) => keepRefusalBody(info) ?? capabilityRefusal(info),
   error: false,
-  idempotencyKey: true,
+  ...pressAgainReplays<PinnedPRArgs>(),
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
 });
@@ -196,13 +218,13 @@ function keepRefusalBody(info: ApiErrorInfo): { kind: "error"; error: ActionErro
 
 /** A re-run the instance cannot do, worded by its capability's evidence. */
 function capabilityRefusal(info: ApiErrorInfo): { kind: "error"; error: ActionError } | undefined {
-  const detail = info.code === "capability_unsupported" ? capabilityDetail(info.body) : "";
+  const detail = info.code === CAPABILITY_UNSUPPORTED ? capabilityDetail(info.body) : "";
   if (detail === "") {
     return undefined;
   }
   return {
     kind: "error",
-    error: new ActionError(detail, { status: info.status, code: "capability_unsupported" }),
+    error: new ActionError(detail, { status: info.status, code: CAPABILITY_UNSUPPORTED }),
   };
 }
 

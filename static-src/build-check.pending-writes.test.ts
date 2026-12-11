@@ -179,7 +179,10 @@ beforeEach(() => {
           url,
           body: typeof init?.body === "string" ? init.body : "",
           answer: () => {
-            const body = url === "/api/settings" ? JSON.stringify(settingsPayload()) : "{}";
+            const body =
+              new URL(url, location.origin).pathname === "/api/settings"
+                ? JSON.stringify(settingsPayload())
+                : "{}";
             resolve(new Response(body, { headers: { "content-type": "application/json" } }));
           },
           refuse: () => {
@@ -236,7 +239,7 @@ describe("a write in flight when the page hides", () => {
     connectTo(OTHER_BUILD);
     hide();
     await nextTask();
-    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["POST /api/rows"]);
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([`POST ${location.origin}/api/rows`]);
     expect(reloads).toBe(0);
 
     sent[0]?.answer();
@@ -293,7 +296,9 @@ describe("a write the page still holds queued when it hides", () => {
 
     hide();
     await nextTask();
-    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["PATCH /api/settings"]);
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([
+      `PATCH ${location.origin}/api/settings`,
+    ]);
     expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({
       knowledge_include_patterns: ["docs/**"],
     });
@@ -340,7 +345,9 @@ describe("the banner's Reload on a visible page", () => {
 
     await userEvent.click(reloadButton());
     await nextTask();
-    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["PATCH /api/settings"]);
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([
+      `PATCH ${location.origin}/api/settings`,
+    ]);
     expect(JSON.parse(sent[0]?.body ?? "{}")).toMatchObject({
       knowledge_include_patterns: ["docs/**"],
     });
@@ -366,7 +373,7 @@ describe("the banner's Reload on a visible page", () => {
       expect(dialog()).toBeNull();
     });
     await nextTask();
-    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["POST /api/rows"]);
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([`POST ${location.origin}/api/rows`]);
     expect(reloads).toBe(0);
 
     sent[0]?.answer();
@@ -454,7 +461,7 @@ describe("a page whose reload is pending", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
-    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["POST /api/rows"]);
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([`POST ${location.origin}/api/rows`]);
   });
 
   it("takes no typing into a settings box, and reloads once the write in flight is answered", async () => {
@@ -474,7 +481,7 @@ describe("a page whose reload is pending", () => {
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
-    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual(["POST /api/rows"]);
+    expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([`POST ${location.origin}/api/rows`]);
   });
 
   it("takes no more typing into the input the person agreed to discard, and still reloads", async () => {

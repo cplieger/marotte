@@ -51,8 +51,8 @@ func TestEngine_AWriteFaultStopsTheLoopUntilAWriteLands(t *testing.T) {
 			t.Errorf("delivered at %v, want the first retry after the fault, %v", got[0].at, time.UnixMilli(resumed))
 		}
 		block := eventBlock(t, got[0].text)
-		if want := time.UnixMilli(h.at(15 * time.Minute)).Format(time.RFC3339); block["due_at"] != want || block["late_by"] != "3h0m0s" {
-			t.Errorf("due_at %v late_by %v, want %s and 3h0m0s", block["due_at"], block["late_by"], want)
+		if want := time.UnixMilli(h.at(15 * time.Minute)).Format(time.RFC3339); block["due_at"] != want || block["late_by"] != 10800.0 {
+			t.Errorf("due_at %v late_by %v, want %s and 10800 (3 h)", block["due_at"], block["late_by"], want)
 		}
 		if lastAt := h.rule("b1", "r1").Status.Triggers["t1"].LastAt; lastAt != resumed {
 			t.Errorf("last_at %d, want the resumed evaluation's %d", lastAt, resumed)

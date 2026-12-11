@@ -268,6 +268,10 @@ func (s *Store) deleteOne(w http.ResponseWriter, r *http.Request, id serverID) {
 	httpserver.OK(w)
 }
 
+// codeSignInNotReset is a provider change refused before it was written, which the client reads as a write that ran
+// nothing.
+const codeSignInNotReset = "sign_in_not_reset"
+
 // writeErr maps package-level sentinel errors to the right HTTP status.
 // errPersist (filesystem failure) becomes 500 with a generic body so
 // the browser never sees raw filesystem paths / errnos; full detail
@@ -287,8 +291,9 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 		httpreply.Conflict(w, kasRefusalHint(err))
 	case errors.Is(err, errSessionReset):
 		// resetGrantLocked or the engine's sign-out logged the cause.
-		httpserver.WriteJSONStatus(w, http.StatusInternalServerError,
-			httpreply.ErrorJSON("the previous organization sign-in could not be deleted, so the provider was not changed"))
+		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSONWithCode(
+			"the previous organization sign-in could not be deleted, so the provider was not changed", codeSignInNotReset,
+		))
 	case errors.Is(err, errPersist):
 		if errors.Is(err, errPersistMarshal) {
 			slog.Error("mcp: http persist marshal failure (programmer bug)", "error", err)

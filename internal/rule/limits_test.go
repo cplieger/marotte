@@ -222,3 +222,10 @@ func TestRecordSent_CountsTheDeliveryForEveryPace(t *testing.T) {
 		}
 	})
 }
+
+// Design §9 guard 2: every chain that stays inside marotte stops at depth 3.
+func TestMaxDepth_IsThree(t *testing.T) {
+	if MaxDepth != 3 {
+		t.Errorf("MaxDepth = %d, want 3", MaxDepth)
+	}
+}

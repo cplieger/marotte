@@ -9,6 +9,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -765,4 +766,18 @@ func TestList_KASRefusalReadRace(t *testing.T) {
 		}
 	}
 	<-done
+}
+
+// A provider change refused before it was written carries its code, so the client reads it as a write that ran nothing.
+func TestWriteErr_AnUnresetSignInCarriesItsCode(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	(*Store)(nil).writeErr(rec, fmt.Errorf("%w: engine refused", errSessionReset))
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusInternalServerError ||
+		body.Code != codeSignInNotReset {
+		t.Errorf("answer = %d %s, want 500 with code %s", rec.Code, rec.Body, codeSignInNotReset)
+	}
 }

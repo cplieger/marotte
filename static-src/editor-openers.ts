@@ -205,7 +205,12 @@ export function startGitDiffLoad(state: FileState): void {
  *  the answer is still current. */
 function settleGitDiff(state: FileState, o: DiffOutcome): void {
   const m = state.mode.value;
-  if (o.status === "cancelled" || m.kind !== "diff" || m.diffSource.kind !== "git") {
+  if (
+    o.status === "cancelled" ||
+    o.status === "waiting" ||
+    m.kind !== "diff" ||
+    m.diffSource.kind !== "git"
+  ) {
     return;
   }
   if (o.status === "error") {

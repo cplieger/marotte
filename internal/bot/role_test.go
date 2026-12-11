@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/policyfile"
 )
 
 const testChatID = "c-bot-0001"
@@ -33,6 +34,15 @@ func startedBot(memory bool, steering string) *marotte.Chat {
 	}
 }
 
+// presetsOf is the presets profile id opens a session with.
+func presetsOf(id string) []string {
+	p, _ := policyfile.ProfileFor(id)
+	return p.Presets
+}
+
+// shellPresets are Trusted's, a profile that grants shell itself, so the role carries the whole default policy.
+var shellPresets = presetsOf(policyfile.ProfileTrusted)
+
 func memoryFile(p Paths) string {
 	return filepath.Join(p.KiroHome, "bots", testChatID, "memory.md")
 }
@@ -55,7 +65,7 @@ func section(t *testing.T, prompt, heading string) string {
 }
 
 func TestRole_IsTheBotRoleOnEveryToolButTheSubagentClass(t *testing.T) {
-	role := Role(startedBot(true, ""), testPaths(t))
+	role := Role(startedBot(true, ""), testPaths(t), shellPresets)
 	if role.ID != marotte.BotRoleID {
 		t.Errorf("ID = %q, want %q", role.ID, marotte.BotRoleID)
 	}
@@ -86,7 +96,7 @@ func TestRole_IsTheBotRoleOnEveryToolButTheSubagentClass(t *testing.T) {
 
 func TestRole_DescriptionIsTheNameAndTheGoalsFirstLine(t *testing.T) {
 	t.Run("a short first line", func(t *testing.T) {
-		got := Role(startedBot(false, ""), testPaths(t)).Description
+		got := Role(startedBot(false, ""), testPaths(t), shellPresets).Description
 		if want := "Weekly answers: Answer animap's weekly questions."; got != want {
 			t.Errorf("Description = %q, want %q", got, want)
 		}
@@ -94,7 +104,7 @@ func TestRole_DescriptionIsTheNameAndTheGoalsFirstLine(t *testing.T) {
 	t.Run("a first line past 120 characters", func(t *testing.T) {
 		rec := startedBot(false, "")
 		rec.Bot.Goal = strings.Repeat("é", 130) + "\nsecond line"
-		got := Role(rec, testPaths(t)).Description
+		got := Role(rec, testPaths(t), shellPresets).Description
 		line, ok := strings.CutPrefix(got, "Weekly answers: ")
 		if !ok {
 			t.Fatalf("Description = %q, want it to start with the name", got)
@@ -107,7 +117,7 @@ func TestRole_DescriptionIsTheNameAndTheGoalsFirstLine(t *testing.T) {
 
 func TestRole_MemoryOnAllowsWritingTheFileUnderKiroHome(t *testing.T) {
 	paths := testPaths(t)
-	role := Role(startedBot(true, ""), paths)
+	role := Role(startedBot(true, ""), paths, shellPresets)
 	file := memoryFile(paths)
 	rules := role.Permissions.Rules
 	if len(rules) == 0 {
@@ -124,7 +134,7 @@ func TestRole_MemoryOnAllowsWritingTheFileUnderKiroHome(t *testing.T) {
 
 func TestRole_MemoryOffNamesNoFile(t *testing.T) {
 	paths := testPaths(t)
-	role := Role(startedBot(false, ""), paths)
+	role := Role(startedBot(false, ""), paths, shellPresets)
 	for _, r := range role.Permissions.Rules {
 		if r.Capability == "fs_write" {
 			t.Errorf("rule %+v grants a write with memory off", r)
@@ -140,7 +150,7 @@ func TestRole_MemoryOffNamesNoFile(t *testing.T) {
 
 func TestRole_PromptSectionsInOrder(t *testing.T) {
 	rec := startedBot(true, "")
-	prompt := Role(rec, testPaths(t)).Prompt
+	prompt := Role(rec, testPaths(t), shellPresets).Prompt
 	if want := "You are Weekly answers, a Bot: a permanent assistant the user keeps in marotte. This chat is yours and does not end."; !strings.HasPrefix(prompt, want) {
 		t.Errorf("the prompt does not open with who the Bot is:\n%s", prompt)
 	}
@@ -165,7 +175,7 @@ func TestRole_PromptSectionsInOrder(t *testing.T) {
 
 func TestRole_WorkersSectionHoldsNoMemoryPath(t *testing.T) {
 	paths := testPaths(t)
-	workers := section(t, Role(startedBot(true, ""), paths).Prompt, "## Workers")
+	workers := section(t, Role(startedBot(true, ""), paths, shellPresets).Prompt, "## Workers")
 	if strings.Contains(workers, paths.KiroHome) || strings.Contains(workers, "memory.md") {
 		t.Errorf("Workers names the memory file's path, which a step cannot open:\n%s", workers)
 	}
@@ -179,15 +189,15 @@ func TestRole_WorkersSectionHoldsNoMemoryPath(t *testing.T) {
 func TestRole_TheGoalIsTextNotTemplate(t *testing.T) {
 	rec := startedBot(false, "")
 	rec.Bot.Goal = "Report {{.Name}} and {{template \"x\"}} as written."
-	if prompt := Role(rec, testPaths(t)).Prompt; !strings.Contains(prompt, rec.Bot.Goal) {
+	if prompt := Role(rec, testPaths(t), shellPresets).Prompt; !strings.Contains(prompt, rec.Bot.Goal) {
 		t.Errorf("the goal was not copied verbatim:\n%s", prompt)
 	}
 }
 
 func TestRole_SteeringNeverEntersTheRole(t *testing.T) {
 	paths := testPaths(t)
-	plain := Role(startedBot(true, ""), paths)
-	steered := Role(startedBot(true, "Always answer in French."), paths)
+	plain := Role(startedBot(true, ""), paths, shellPresets)
+	steered := Role(startedBot(true, "Always answer in French."), paths, shellPresets)
 	if !reflect.DeepEqual(plain, steered) {
 		t.Errorf("custom steering changed the role; it rides as its own steering document")
 	}
@@ -238,7 +248,7 @@ func TestMemoryFile_IsTheBotsOwnFileUnderKiroHome(t *testing.T) {
 
 // TestRole_AMemoryFileItCannotNameGrantsNoWrite pins that the role's write rule and Memory section follow MemoryFile.
 func TestRole_AMemoryFileItCannotNameGrantsNoWrite(t *testing.T) {
-	role := Role(startedBot(true, ""), Paths{KiroHome: "kiro-home"})
+	role := Role(startedBot(true, ""), Paths{KiroHome: "kiro-home"}, shellPresets)
 	for _, r := range role.Permissions.Rules {
 		if r.Capability == "fs_write" {
 			t.Errorf("rule %+v grants a write the door never loads", r)
@@ -246,5 +256,47 @@ func TestRole_AMemoryFileItCannotNameGrantsNoWrite(t *testing.T) {
 	}
 	if strings.Contains(role.Prompt, "## Memory") {
 		t.Errorf("the prompt names a memory file it has none of:\n%s", role.Prompt)
+	}
+}
+
+// TestRole_ShellRulesFollowTheProfile pins that the role grants KAS's default shell list only on a door whose presets
+// grant shell themselves (Trusted, Delegated, Unrestricted): under Guarded, Read-only and Custom it grants none, so a
+// shell command no saved or policy-file rule allows asks, which an unattended turn refuses, while the workspace read,
+// the kiro.dev fetch and the memory write stay.
+func TestRole_ShellRulesFollowTheProfile(t *testing.T) {
+	withShell := []string{policyfile.ProfileTrusted, policyfile.ProfileDelegated, policyfile.ProfileUnrestricted}
+	var defaultShell []marotte.PolicyRuleCore
+	for _, r := range defaultRules {
+		if r.Capability == "shell" {
+			defaultShell = append(defaultShell, r)
+		}
+	}
+	for _, p := range policyfile.Profiles() {
+		t.Run(p.ID, func(t *testing.T) {
+			paths := testPaths(t)
+			rules := Role(startedBot(true, ""), paths, p.Presets).Permissions.Rules
+			var shell []marotte.PolicyRuleCore
+			for _, r := range rules {
+				if r.Capability == "shell" {
+					shell = append(shell, r)
+				}
+			}
+			if slices.Contains(withShell, p.ID) {
+				if !reflect.DeepEqual(shell, defaultShell) {
+					t.Errorf("shell rules = %+v, want KAS's default list %+v", shell, defaultShell)
+				}
+			} else if len(shell) != 0 {
+				t.Errorf("shell rules = %+v, want none: a command asks under %s", shell, p.ID)
+			}
+			for _, want := range []marotte.PolicyRuleCore{
+				{Capability: "fs_read", Effect: "allow", Match: []string{"./**"}},
+				{Capability: "web_fetch", Effect: "allow", Match: []string{"kiro.dev"}},
+				{Capability: "fs_write", Effect: "allow", Match: []string{memoryFile(paths)}},
+			} {
+				if !slices.ContainsFunc(rules, func(r marotte.PolicyRuleCore) bool { return reflect.DeepEqual(r, want) }) {
+					t.Errorf("rules %+v lack %+v", rules, want)
+				}
+			}
+		})
 	}
 }

@@ -9,7 +9,9 @@ const testEventKind TriggerKind = "test_event"
 // withTestEventKind adds testEventKind to the kind table for t. Tests that call it never run in parallel.
 func withTestEventKind(t *testing.T) {
 	t.Helper()
-	kinds[testEventKind] = kindDef{fields: []string{"author", "title", "number", "labels"}, lists: []string{"labels"}}
+	kinds[testEventKind] = kindDef{
+		fields: []string{"author", "title", "number", "labels"}, lists: []string{"labels"}, numbers: []string{"number"},
+	}
 	t.Cleanup(func() { delete(kinds, testEventKind) })
 }
 

@@ -4,7 +4,7 @@ import {
   ActionError,
   hasErrorString,
   retryNetwork,
-  RETRY_STANDARD,
+  REPLAY,
   withTimeout,
   API_TIMEOUT_MS,
   type ApiErrorDecision,
@@ -49,11 +49,13 @@ const createdOrTaken = {
 export const CREATE_FILE_ERROR = "Could not create file";
 export const CREATE_FOLDER_ERROR = "Could not create folder";
 
+// A create or a rename is resent only by the person's Retry (REPLAY), so none sets `retry`: a second
+// apply would make a second entry or find the original gone.
+
 export const createFile = apiAction<CreateArgs, CreateOutcome>({
   name: "files.create_file",
   effect: "write",
   scope: (args) => "dir:" + args.dir,
-  retry: RETRY_STANDARD,
   retryable: retryNetwork,
   // One key per dispatch, never one per name: the server replays a key's cached answer
   // (idempotency.go idempotencyTTL), and two gestures can ask for the same name.
@@ -62,6 +64,7 @@ export const createFile = apiAction<CreateArgs, CreateOutcome>({
     method: "POST",
     path: API_FILES_ACTION,
     body: { action: "touch", path: joinPath(args.dir, args.name) },
+    replay: REPLAY,
   }),
   ...createdOrTaken,
   error: CREATE_FILE_ERROR,
@@ -71,13 +74,13 @@ export const createFolder = apiAction<CreateArgs, CreateOutcome>({
   name: "files.create_folder",
   effect: "write",
   scope: (args) => "dir:" + args.dir,
-  retry: RETRY_STANDARD,
   retryable: retryNetwork,
   idempotencyKey: true,
   request: (args) => ({
     method: "POST",
     path: API_FILES_ACTION,
     body: { action: "mkdir", path: joinPath(args.dir, args.name) },
+    replay: REPLAY,
   }),
   ...createdOrTaken,
   error: CREATE_FOLDER_ERROR,
@@ -92,13 +95,12 @@ export const renameFile = apiAction<{ dir: string; original: string; newName: st
     method: "POST",
     path: API_FILES_ACTION,
     body: { action: "rename", path: joinPath(dir, original), name: newName },
+    replay: REPLAY,
   }),
   retryable: retryNetwork,
-  retry: RETRY_STANDARD,
   error: (args, err) => {
     const what = `Could not rename "${truncate(args.original)}"`;
-    const why = serverSentence(err);
-    return why === null ? what : `${what}: ${why}`;
+    return serverSentence(err, what, `${what}: `);
   },
 });
 

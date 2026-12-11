@@ -2,8 +2,8 @@
 // showSaved()/showError() from the result, so no action sets `success`/`error` for the indicator.
 // Saves set no `retryable`: their args hold DOM refs that go stale, and a save is cheap to redo.
 
-import { apiAction, retryNetwork, RETRY_STANDARD } from "./index.js";
-import { serverSentence } from "./server-sentence.js";
+import { apiAction, retryNetwork, REPLAY, RETRY_STANDARD } from "./index.js";
+import { serverSentence, withoutMayHaveRun } from "./server-sentence.js";
 import { decodeEffectiveSettings } from "../wire/decoders.gen.js";
 import type { EffectiveSettings } from "../wire/types.gen.js";
 import type { IdentityVerdict } from "../identity.js";
@@ -18,17 +18,26 @@ export const saveSteering = apiAction<{ content: string; etag: string }, string>
   effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
+  idempotencyKey: true,
   scope: "settings",
-  request: ({ content, etag }) =>
-    etag === ""
-      ? { method: "PUT", path: "/api/steering", body: { content } }
-      : { method: "PUT", path: "/api/steering", body: { content }, headers: { "If-Match": etag } },
+  request: ({ content, etag }) => ({
+    method: "PUT",
+    path: "/api/steering",
+    body: { content },
+    replay: REPLAY,
+    ...(etag === "" ? {} : { headers: { "If-Match": etag } }),
+  }),
   decode: (data) => {
     const etag = (data as { etag?: unknown } | null)?.etag;
     return typeof etag === "string" ? etag : "";
   },
   error: "Could not save steering",
 });
+
+/** internal/auth/auth_logout.go's 500, the saved sign-in kept, so nothing is signed out, and its 503, the sign-out
+ *  not confirmed in time. */
+const SIGN_OUT_NOT_SAVED = "sign_out_not_saved";
+const SIGN_OUT_IN_DOUBT = "sign_out_in_doubt";
 
 export const logout = apiAction<
   { render: (v: IdentityVerdict) => void; prev: IdentityVerdict },
@@ -38,7 +47,7 @@ export const logout = apiAction<
   name: "settings.logout",
   effect: "write",
   retryable: retryNetwork,
-  request: () => ({ method: "POST", path: "/api/logout" }),
+  request: () => ({ method: "POST", path: "/api/logout", noEffect: [SIGN_OUT_NOT_SAVED] }),
   // INJECTED, not imported: settings.ts imports this action, so importing renderIdentity is a cycle.
   optimistic: ({ render, prev }) => {
     render({ state: "signed_out" });
@@ -56,8 +65,11 @@ export const logout = apiAction<
   // restart that runs once nothing is running.
   success:
     "Signed out. The agent engine restarts to drop this account once nothing is running; a reply already running can use it for up to four minutes, and Restart now in Settings stops it at once.",
-  // 500 (the saved sign-in stayed, so nothing is signed out) and 503 (not confirmed yet) say why.
-  error: (_args, err) => serverSentence(err) ?? "Could not sign out",
+  // The 503's sentence already says the sign-out is in doubt, so reactive's words would repeat it.
+  error: (_args, err) =>
+    err.code === SIGN_OUT_IN_DOUBT
+      ? withoutMayHaveRun(err.message)
+      : serverSentence(err, "Could not sign out"),
 });
 
 /** kiro-cli's saved default model, the one a new chat opens on; unset is Kiro's own default. */
@@ -74,7 +86,7 @@ export const setDefaultModel = apiAction<{ model: string }>({
     path: "/api/kiro-settings",
     body: { key: DEFAULT_MODEL_KEY, value: model },
   }),
-  error: (_args, err) => serverSentence(err) ?? "Could not save the default model",
+  error: (_args, err) => serverSentence(err, "Could not save the default model"),
 });
 
 /** Restart the agent engine now. 202 admits it; 409 means one is already running, or config.json cannot be read while a restart is queued, and the server sentence says which. */
@@ -85,7 +97,7 @@ export const restartEngine = apiAction<void, true>({
   request: () => ({ method: "POST", path: "/api/engine/restart" }),
   // The 202 has no body; the engine_status event carries what follows.
   decode: () => true,
-  error: (_args, err) => serverSentence(err) ?? "Could not restart the agent engine",
+  error: (_args, err) => serverSentence(err, "Could not restart the agent engine"),
   success: false,
 });
 
@@ -101,7 +113,7 @@ export const setEngineHeap = apiAction<{ mib: number }, EffectiveSettings>({
     body: { engine_heap_mib: mib },
   }),
   decode: (data) => decodeEffectiveSettings(data),
-  error: (_args, err) => serverSentence(err) ?? "Could not save the memory limit",
+  error: (_args, err) => serverSentence(err, "Could not save the memory limit"),
   success: false,
 });
 

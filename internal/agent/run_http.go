@@ -572,8 +572,8 @@ func (rr *runRoutes) handleRecipes(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteJSON(w, marotte.RecipesResponse{Recipes: recipes})
 }
 
-// handleLaunch serves POST /api/runs: one run, parentless or attached to the request's chat_id; a refusal of the chat
-// or of a recipe with a live run answers its marotte.RunLaunchRefusal code.
+// handleLaunch serves POST /api/runs: one run attached to the request's chat_id; a refusal of the chat or of a recipe
+// with a live run answers its marotte.RunLaunchRefusal code.
 func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		httpreply.MethodNotAllowed(w, http.MethodPost)
@@ -583,10 +583,11 @@ func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.DecodeJSON(w, r, &req) {
 		return
 	}
-	defaults := marotte.RunDefaults{Model: req.Model, Effort: req.Effort}
-	if err := rr.runs.checkRunDefaults(r.Context(), defaults); writeDefaultsErr(w, err) {
+	if req.ChatID == "" {
+		writeLaunchRefusal(w, refuseAttach(marotte.RunLaunchChatRequired))
 		return
 	}
+	defaults := marotte.RunDefaults{Model: req.Model, Effort: req.Effort}
 	// Off the request: a browser that gives up must not abandon a run KAS may already have created.
 	sent := make(chan struct{})
 	rr.runs.lifecycle.answerEngineMutation(w, r, engineMutation{
@@ -596,7 +597,7 @@ func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 			id, name, warnings, err := rr.runs.launch(ctx, req.Source, req.Inputs, defaults,
 				marotte.ChatID(req.ChatID), func() { close(sent) })
 			if err != nil {
-				return engineReply{err: err, write: func(w http.ResponseWriter) { writeLaunchErr(w, req.Source, err) }}
+				return engineReply{err: launchLogErr(err), write: func(w http.ResponseWriter) { writeLaunchErr(w, err) }}
 			}
 			body := marotte.RunLaunchedResponse{WorkflowID: id, Name: name, Warnings: warnings}
 			return engineReply{write: func(w http.ResponseWriter) { httpserver.WriteJSON(w, body) }, applied: true}
@@ -604,7 +605,29 @@ func (rr *runRoutes) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func writeLaunchErr(w http.ResponseWriter, source string, err error) {
+// launchFailures answers each launch failure of the request's own making with its code and the sentence naming its
+// fix; none repeats the request or kiro-cli's words, since a source or an engine's text can carry a credential.
+var launchFailures = []struct {
+	err  error
+	text string
+	code marotte.RunLaunchRefusal
+}{
+	{err: errMissingRecipeSource, code: marotte.RunLaunchSourceRequired, text: "The request names no recipe, so no " +
+		"run was created. Pass source, a recipe's source from GET /api/recipes."},
+	{err: errUnknownRecipe, code: marotte.RunLaunchRecipeUnknown, text: "No recipe has this source, so no run was " +
+		"created. Pass a recipe's source from GET /api/recipes."},
+	{err: errAgentNameInvalid, code: marotte.RunLaunchAgentNameInvalid, text: "The agent:// source names no agent " +
+		"kiro-cli accepts, so no run was created. Pass agent://<name>, the name in letters, digits, '.', '_' or '-'."},
+	{err: errAgentPromptRequired, code: marotte.RunLaunchAgentPromptRequired, text: "An agent run needs a prompt, so " +
+		"no run was created. Pass inputs.prompt."},
+}
+
+const launchRefusedText = "kiro-cli refused to launch the recipe, so no run was created. Check the recipe and its " +
+	"inputs in GET /api/recipes, then launch again."
+
+// writeLaunchErr answers a failed launch. A failure past the refusals marotte names is logged by its kind and engine
+// class only, for the reason launchFailures gives.
+func writeLaunchErr(w http.ResponseWriter, err error) {
 	if writeDefaultsErr(w, err) || writeLaunchRefusal(w, err) || writeStatusErr(w, err) {
 		return
 	}
@@ -613,9 +636,17 @@ func writeLaunchErr(w http.ResponseWriter, source string, err error) {
 			httpreply.ErrorJSONWithCode(busy.Error(), string(marotte.RunLaunchRecipeBusy)))
 		return
 	}
-	slog.Warn("run launch failed", "source", logsafe.Field(source), "error", err, "detail", rpcerr.Details(err))
-	for _, lost := range []error{errLaunchUnconfirmed, errLaunchNewUnconfirmed, errLaunchUnremoved} {
+	for _, f := range launchFailures {
+		if errors.Is(err, f.err) {
+			slog.Info("run launch refused", "code", f.code)
+			httpserver.WriteJSONStatus(w, http.StatusBadRequest, httpreply.ErrorJSONWithCode(f.text, string(f.code)))
+			return
+		}
+	}
+	m, _ := rpcerr.MappedOf(err)
+	for _, lost := range launchUnconfirmed {
 		if errors.Is(err, lost) {
+			slog.Warn("run launch failed", "kind", "unconfirmed", "engine_class", m.ErrorType)
 			httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(lost.Error()))
 			return
 		}
@@ -623,8 +654,57 @@ func writeLaunchErr(w http.ResponseWriter, source string, err error) {
 	if writeEngineSlow(w, err) {
 		return
 	}
-	// KAS's launch validation names the problem, and the fix is the user's.
-	httpreply.BadRequest(w, rpcerr.Text(err))
+	slog.Warn("run launch failed", "code", marotte.RunLaunchRefused, "engine_class", m.ErrorType)
+	httpserver.WriteJSONStatus(w, http.StatusBadRequest,
+		httpreply.ErrorJSONWithCode(launchRefusedText, string(marotte.RunLaunchRefused)))
+}
+
+// launchUnconfirmed are the launch failures that leave whether a run exists unknown (502).
+var launchUnconfirmed = []error{errLaunchUnconfirmed, errLaunchNewUnconfirmed, errLaunchUnremoved}
+
+// launchLogErr is a failed launch as the log holds it once its request was answered still_applying
+// (engineReply.err): the code writeLaunchErr would answer and kiro-cli's error class, for the reason launchFailures
+// gives.
+func launchLogErr(err error) error {
+	m, _ := rpcerr.MappedOf(err)
+	return fmt.Errorf("the run launch failed: %s (engine class %q)", launchErrCode(err), m.ErrorType)
+}
+
+// launchErrCode names err as writeLaunchErr answers it, in the same order.
+func launchErrCode(err error) string {
+	switch {
+	case errors.Is(err, errDefaultsRefused):
+		return "defaults_refused"
+	case errors.Is(err, errDefaultsUncheckable):
+		return modelListUnreadableCode
+	}
+	if r, ok := errors.AsType[*attachRefusalError](err); ok {
+		return string(r.code)
+	}
+	if status, reason, ok := command.StatusOf(err); ok {
+		if reason != "" {
+			return reason
+		}
+		return strconv.Itoa(status)
+	}
+	if _, ok := errors.AsType[*schedule.BusyError](err); ok {
+		return string(marotte.RunLaunchRecipeBusy)
+	}
+	for _, f := range launchFailures {
+		if errors.Is(err, f.err) {
+			return string(f.code)
+		}
+	}
+	if slices.ContainsFunc(launchUnconfirmed, func(lost error) bool { return errors.Is(err, lost) }) {
+		return "unconfirmed"
+	}
+	switch {
+	case errors.Is(err, errRecipeListSlow):
+		return recipeListSlowCode
+	case errors.Is(err, errEngineSlow):
+		return engineSlowCode
+	}
+	return string(marotte.RunLaunchRefused)
 }
 
 // The reply confirms the ask; the terminal frame follows the stop.
@@ -774,6 +854,9 @@ func (rr *runRoutes) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.DecodeJSON(w, r, &body) {
 		return
 	}
+	if !rr.reportsSomewhere(w, r, "answer", id, nil) {
+		return
+	}
 	err := rr.runs.answerInput(r.Context(), id, body.AskID, body.Text, apiCaller(r))
 	switch {
 	case err == nil:
@@ -815,7 +898,7 @@ func (rr *runRoutes) handleStepPost(w http.ResponseWriter, r *http.Request) {
 	switch verb {
 	case "message":
 		var body marotte.RunStepMessageRequest
-		if !httpreply.DecodeJSON(w, r, &body) {
+		if !httpreply.DecodeJSON(w, r, &body) || !rr.reportsSomewhere(w, r, "message", id, nil) {
 			return
 		}
 		out, err := rr.runs.messageStep(r.Context(), rr.runs.residentUntil(rr.runs.lifecycle.answerDeadline()),
@@ -851,7 +934,7 @@ func (rr *runRoutes) handleStepPost(w http.ResponseWriter, r *http.Request) {
 
 func (rr *runRoutes) handleStepEnd(w http.ResponseWriter, r *http.Request, id, nodePath string) {
 	var body marotte.RunStepEndRequest
-	if !httpreply.DecodeJSON(w, r, &body) {
+	if !httpreply.DecodeJSON(w, r, &body) || !rr.reportsSomewhere(w, r, verbEndStep, id, nil) {
 		return
 	}
 	if err := rr.runs.endStep(r.Context(), id, nodePath, string(body.Status), body.Reason, callerOf(r)); err != nil {
@@ -909,6 +992,8 @@ type runVerb struct {
 	method string
 	// from lists legal statuses; empty is unrestricted.
 	from []marotte.RunStatus
+	// advances marks a verb that restarts work, which only a run something live reports on takes (reportingChat).
+	advances bool
 }
 
 var (
@@ -925,10 +1010,11 @@ var (
 		from:   []marotte.RunStatus{marotte.RunStatusRunning},
 	}
 	runVerbResume = runVerb{
-		name:   verbResume,
-		issue:  (*Runs).resume,
-		method: http.MethodPost,
-		from:   []marotte.RunStatus{marotte.RunStatusPaused},
+		name:     verbResume,
+		issue:    (*Runs).resume,
+		method:   http.MethodPost,
+		from:     []marotte.RunStatus{marotte.RunStatusPaused},
+		advances: true,
 	}
 	// Unrestricted, and the only way a row leaves History.
 	runVerbDelete = runVerb{
@@ -948,8 +1034,8 @@ func verbUnavailableText(verb, status string) string {
 // verbDelete is the History row's delete, kept out of run_affordance.go's table since it is never drawn as a control.
 const verbDelete = "delete"
 
-// permits gates one verb on the run's affordance, writing the refusal (its sentence, else the status), and
-// returns the affordance for the verb to act on.
+// permits gates one verb that restarts or advances the run on what reports on it (reportsSomewhere) and on the run's
+// affordance, writing the refusal (its sentence, else the status), and returns the affordance for the verb to act on.
 func (rr *runRoutes) permits(
 	w http.ResponseWriter, r *http.Request, verb, id string,
 ) (*runAffordance, bool) {
@@ -961,6 +1047,10 @@ func (rr *runRoutes) permits(
 	status := head.Status
 	if status == "" {
 		httpreply.NotFound(w, "run not found")
+		return nil, false
+	}
+	// A retry asks under the one owner scan it hosts the run from (retryOrigin).
+	if verb != verbRetry && !rr.reportsSomewhere(w, r, verb, id, &head) {
 		return nil, false
 	}
 	aff := rr.runs.affordance(id, &head)
@@ -984,16 +1074,24 @@ const deleteUnconfirmedText = "The delete was sent, but its answer was lost. " +
 const controlUnreadText = "The run control was sent but its answer could not be read. " +
 	"Refresh the run to see where it is."
 
+// codeRunNotReached is the code of every answer to a verb that never reached its run, which the client reads as a
+// write that ran nothing.
+const codeRunNotReached = "run_not_reached"
+
 // writeHeadErr answers a verb whose gate read of the run failed: 503 when kiro-cli did not answer it, since a later
 // try usually reads it, else 500.
 func writeHeadErr(w http.ResponseWriter, verb, id string, err error) {
 	slog.Warn("run control: status read failed",
 		"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
 	if rErr := runReadErr(err); errors.Is(rErr, errRunUnread) {
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(errRunUnread.Error()))
+		writeNotReached(w, http.StatusServiceUnavailable, errRunUnread.Error())
 		return
 	}
-	httpreply.InternalError(w, errors.New(verb+" failed"))
+	writeNotReached(w, http.StatusInternalServerError, verb+" failed")
+}
+
+func writeNotReached(w http.ResponseWriter, status int, text string) {
+	httpserver.WriteJSONStatus(w, status, httpreply.ErrorJSONWithCode(text, codeRunNotReached))
 }
 
 // gaveUpText is the sentence a verb that gave up waiting answers: on the run's read, else on its session or another
@@ -1088,15 +1186,15 @@ func writeUnsentControlErr(w http.ResponseWriter, verb, id string, err error) bo
 	case errors.Is(err, errRunHostSlow), errors.Is(err, errRunUnread):
 		slog.Warn("run control timed out waiting for the run, so nothing was sent",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(gaveUpText(err)))
+		writeNotReached(w, http.StatusServiceUnavailable, gaveUpText(err))
 	case engineHoldsSession(err):
 		slog.Warn("run control refused: kiro-cli has not released the run's launching session",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(marotte.ErrSessionClosing.Error()))
+		writeNotReached(w, http.StatusServiceUnavailable, marotte.ErrSessionClosing.Error())
 	case errors.Is(err, errRunHostStart):
 		slog.Warn("run control failed",
 			"verb", verb, "workflow_id", logsafe.Field(id), "error", err, "detail", rpcerr.Details(err))
-		httpreply.InternalError(w, errors.New(verb+" failed"))
+		writeNotReached(w, http.StatusInternalServerError, verb+" failed")
 	default:
 		return false
 	}
@@ -1155,6 +1253,9 @@ func (rr *runRoutes) controlHandler(w http.ResponseWriter, r *http.Request, verb
 		}
 		if !slices.Contains(verb.from, marotte.RunStatus(status)) {
 			httpreply.Conflict(w, verbUnavailableText(verb.name, status))
+			return
+		}
+		if verb.advances && !rr.reportsSomewhere(w, r, verb.name, id, &head) {
 			return
 		}
 	}

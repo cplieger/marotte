@@ -92,6 +92,8 @@ type runTurn struct {
 	asked, answered bool
 	// ended is whether the current KAS turn's turn_end arrived; unlike ownEnd it outlives node_paused.
 	ended bool
+	// askMark is where the sign-in's ask book stood when the step's current KAS turn opened (signInAsks.refusalFor).
+	askMark uint64
 	// seq is the newest seq the sink assigned, written on the dispatch goroutine and read by the digest.
 	seq atomic.Uint64
 	// lastAt is the step's last activity in unix ms on the run log's clock: every entry but marotte's own cards, and
@@ -252,6 +254,8 @@ type runLog struct {
 	steps stepHolds
 	// admit is the run's delete hold for a log open, nil for none (Runs.admitLog).
 	admit func(workflowID string) (end func(), err error)
+	// asks is the sign-in's ask book each step turn marks at its open; nil marks zero.
+	asks *signInAsks
 	// clock is the time activity, pauses and call starts are stamped with; a test sets it (setClock).
 	clock atomic.Pointer[func() time.Time]
 	root  string
@@ -773,7 +777,7 @@ func (r *runLog) open(ctx context.Context, step *translate.RunStep, chatID marot
 	}
 	delete(rec.staged, nodePath)
 	delete(rec.late, nodePath)
-	t := &runTurn{path: nodePath, top: topStepOf(step), nodeType: step.NodeType, nodeID: nodeIDOf(step)}
+	t := &runTurn{path: nodePath, top: topStepOf(step), nodeType: step.NodeType, nodeID: nodeIDOf(step), askMark: r.asks.mark()}
 	t.stamp(r.now())
 	t.turn = turnlog.Open(e.ID, runSink{log: rec.log, turn: t, now: r.now})
 	if r.steps != nil {
@@ -1062,6 +1066,18 @@ func (t *runTurn) throttled() bool {
 	return t != nil && t.errStop && rpcerr.Mapped{ErrorType: t.lastError.ErrorType, RetryErrorType: t.lastError.RetryErrorType}.Throttle()
 }
 
+// refusedStop answers the ask mark of a step whose current KAS turn ended `error` on an auth-class model error; ok is
+// false otherwise or with no open turn.
+func (r *runLog) refusedStop(workflowID, nodePath string) (askMark uint64, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.openLocked(workflowID, nodePath)
+	if t == nil || !t.errStop || !rpcerr.AuthClass(t.lastError.ErrorType) {
+		return 0, false
+	}
+	return t.askMark, true
+}
+
 // stepFailure is an open step turn whose current KAS turn ended `error`: its path, its error class, and whether that
 // class is transient (runTurn.transientFailure).
 type stepFailure struct {
@@ -1123,6 +1139,7 @@ func (r *runLog) turnStarted(workflowID, nodePath string) bool {
 		return false
 	}
 	t.stamp(r.now())
+	t.askMark = r.asks.mark()
 	t.pausedAt = time.Time{}
 	t.ownEnd = false
 	t.errStop = false

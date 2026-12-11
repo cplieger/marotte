@@ -29,6 +29,8 @@ var (
 	errEngineSlow          = errors.New("the agent engine is busy, try again in a few seconds")
 	errUnknownRecipe       = errors.New("unknown recipe source")
 	errMissingRecipeSource = errors.New("missing recipe source")
+	errAgentNameInvalid    = errors.New("invalid agent name")
+	errAgentPromptRequired = errors.New("an agent run needs a prompt")
 )
 
 // recipeCatalog shares one listRecipes call among concurrent readers and holds its last answer. KAS reports a catalog

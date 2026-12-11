@@ -1,7 +1,14 @@
 // Git Changes tab actions. The server answers HTTP 200 for both outcomes; failures surface beside
 // the pressed control, so no action toasts one.
 
-import { apiAction, ActionError, hasErrorString, retryNetwork, RETRY_STANDARD } from "./index.js";
+import {
+  apiAction,
+  ActionError,
+  hasErrorString,
+  retryNetwork,
+  REPLAY,
+  RETRY_STANDARD,
+} from "./index.js";
 
 import type { GitPullResult } from "../git-types.js";
 
@@ -56,7 +63,8 @@ export const stage = apiAction<GitRepoFilesArgs, GitCmdResult>({
   name: "git.stage",
   effect: "write",
   scope: (args) => "git:" + args.repo,
-  request: (args) => ({ method: "POST", path: "/api/git/stage", body: args }),
+  idempotencyKey: true,
+  request: (args) => ({ method: "POST", path: "/api/git/stage", body: args, replay: REPLAY }),
   decode: decodeGitResult,
   error: false,
   retryable: retryNetwork,
@@ -78,7 +86,8 @@ export const unstage = apiAction<GitRepoFilesArgs, GitCmdResult>({
   name: "git.unstage",
   effect: "write",
   scope: (args) => "git:" + args.repo,
-  request: (args) => ({ method: "POST", path: "/api/git/unstage", body: args }),
+  idempotencyKey: true,
+  request: (args) => ({ method: "POST", path: "/api/git/unstage", body: args, replay: REPLAY }),
   decode: decodeGitResult,
   error: false,
   retryable: retryNetwork,

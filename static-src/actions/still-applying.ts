@@ -31,3 +31,39 @@ export function stillOr(
       ? `Still ${doing}; the ${shows} updates when it lands`
       : `${failed}: ${err.message}`;
 }
+
+/** A session change's `optimistic` and `rollback`, with the rollback also run on a still_applying answer. reactive
+ *  keeps a write's optimistic state when the write may have run; the server answers still_applying before the
+ *  change lands and broadcasts a late success, so the chat shows its confirmed value until that
+ *  broadcast. Spread into the definition; the op is found again through the dispatch's args. */
+export function rolledBackWhileStill<TArgs extends object, TOp>(
+  optimistic: (args: TArgs) => TOp | undefined,
+  rollback: (args: TArgs, op: TOp | undefined) => void,
+): {
+  optimistic: (args: TArgs) => TOp | undefined;
+  rollback: (args: TArgs, op: TOp | undefined) => void;
+  onError: (err: ActionErrorLike, args: TArgs) => void;
+} {
+  const ops = new WeakMap<TArgs, TOp>();
+  return {
+    optimistic: (args) => {
+      const op = optimistic(args);
+      if (op !== undefined) {
+        ops.set(args, op);
+      }
+      return op;
+    },
+    rollback: (args, op) => {
+      ops.delete(args);
+      rollback(args, op);
+    },
+    // reactive calls rollback before onError, so a failure it rolled back finds no op here.
+    onError: (err, args) => {
+      const op = ops.get(args);
+      ops.delete(args);
+      if (op !== undefined && err.code === STILL_APPLYING) {
+        rollback(args, op);
+      }
+    },
+  };
+}

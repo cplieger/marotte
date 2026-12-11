@@ -1642,6 +1642,8 @@ const (
 	launchFailed
 	// launchWithdrawn: a stop withdrew the take (command.ErrTakeWithdrawn).
 	launchWithdrawn
+	// launchRuleWithdrawn: a rule's row whose event is no longer due (command.ErrRuleEventWithdrawn).
+	launchRuleWithdrawn
 )
 
 // launched is the launch result of the take token names. Only a refusal before the open changes the list, and only
@@ -1663,7 +1665,7 @@ func (l *runList) launched(id string, token uint64, turnID string, refusal launc
 		return false
 	}
 	switch {
-	case e.origin == marotte.RunFromSummary, e.kind == marotte.RunKindRetry, e.autoContinue():
+	case e.origin == marotte.RunFromSummary, e.kind == marotte.RunKindRetry, e.autoContinue(), refusal == launchRuleWithdrawn:
 		l.remove(e)
 	case e.attention() && refusal == launchFailed:
 		l.endAttention(e)

@@ -21,11 +21,11 @@ import (
 // standingFetchTimeout bounds one workspace getState read.
 const standingFetchTimeout = 30 * time.Second
 
-// standingRetryMin and standingRetryMax bound the backoff of a retry owed for an announced rescan whose read failed:
-// no later trigger may come, so the service retries it itself, doubling from the first to the second.
+// standingRetryFloor and standingRetryCeiling bound the backoff of a retry owed for an announced rescan whose read
+// failed: no later trigger may come, so the service retries it itself, doubling from the first to the second.
 const (
-	standingRetryMin = 2 * time.Second
-	standingRetryMax = time.Minute
+	standingRetryFloor   = 2 * time.Second
+	standingRetryCeiling = time.Minute
 )
 
 // configStanding caches what kiro-cli loaded but does not use (the standing of each displaced or disabled item), the
@@ -71,7 +71,7 @@ func newConfigStanding(lt *lifetime, scope string, fetch func(ctx context.Contex
 	return &configStanding{
 		fetch: fetch, broadcast: broadcast, lifetime: lt, scope: scope,
 		lstat: os.Lstat, now: time.Now, errors: map[string]agentLoadError{},
-		retryMin: standingRetryMin, retryMax: standingRetryMax,
+		retryMin: standingRetryFloor, retryMax: standingRetryCeiling,
 	}
 }
 

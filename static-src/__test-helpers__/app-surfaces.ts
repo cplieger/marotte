@@ -206,14 +206,12 @@ function reveal(sel: string, top: string): void {
 
 function plantTabs(): void {
   const list = q("#tab-list");
-  // Two, so every section above the docked Runs stays in view at the coarse tier: a row under it takes no press.
-  for (let i = 0; i < 2; i++) {
-    const row = make("div", "tab", { role: "tab", tabindex: i === 0 ? "0" : "-1" });
-    const close = make("span", "tab-close", { "aria-hidden": "true" });
-    close.append(iconEl(ICON_CLOSE));
-    row.append(text("span", "tab-name", `Conversation ${String(i)}`), close);
-    list.appendChild(row);
-  }
+  // One, so every section above the docked Runs stays in view at the coarse tier: a row under it takes no press.
+  const row = make("div", "tab", { role: "tab", tabindex: "0" });
+  const close = make("span", "tab-close", { "aria-hidden": "true" });
+  close.append(iconEl(ICON_CLOSE));
+  row.append(text("span", "tab-name", "Conversation 0"), close);
+  list.appendChild(row);
 }
 
 /** The History section unfolded with one closed chat above More, as `history-section.ts` draws it. */

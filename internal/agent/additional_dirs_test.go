@@ -120,10 +120,6 @@ func TestSessionDoors_StateTheirMemoryChoice(t *testing.T) {
 		name   string
 		launch func(t *testing.T, h *Runtime) error
 	}{
-		{"a launch from the API", func(t *testing.T, h *Runtime) error {
-			_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil)
-			return err
-		}},
 		{"a scheduled launch", func(t *testing.T, h *Runtime) error {
 			_, _, err := h.runs.LaunchScheduled(t.Context(), "bundled://publish", launchrule.Row{ID: "sched-1"}, nil,
 				marotte.RunDefaults{}, time.Time{})
@@ -283,14 +279,14 @@ func TestUnreadableConfig_EverySessionDoorOpensOnTheLastReadableSettings(t *test
 		})
 	}
 
-	t.Run("a_parentless_launch", func(t *testing.T) {
+	t.Run("a_scheduled_launch", func(t *testing.T) {
 		src, br := shared()
 		h, f := boot(t, src)
 		br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish","builtIn":true}]}`))
 		br.setCallResult(methodKiroWorkflowList, json.RawMessage(`{"runs":[]}`))
 		br.setCallResult(methodKiroWorkflowNew, json.RawMessage(`{"workflowId":"wf_9"}`))
 		br.setCallResult(methodKiroWorkflowInvoke, json.RawMessage(`{}`))
-		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+		if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
 		checkDoor(t, br.lastSessionOpts(), f, "host")

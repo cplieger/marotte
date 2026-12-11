@@ -36,7 +36,7 @@ const (
 // client that has never fetched the run.
 //
 // Unattended is "scheduled" or "triggered" for a run that began with nobody looking, and empty otherwise. Only the
-// launch path knows it, since a manual launch is parentless too.
+// launch path knows it, since a parentless retry or a legacy parentless run is parentless too.
 //
 // Initiator and InitiatorReason are KAS's attribution on the `run_start` a resume emits, verbatim; a launch carries
 // neither.
@@ -391,7 +391,7 @@ const (
 	RunStepHookBlocked RunStepMessageRefusal = "hook_blocked"
 )
 
-// RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
+// RunLaunchRequest is POST /api/runs's body: launch one recipe attached to a chat.
 //
 // Source is `_kiro/workflow/listRecipes`' own value verbatim. The server
 // re-validates it against a fresh listRecipes call rather than trusting it, so the
@@ -403,9 +403,9 @@ type RunLaunchRequest struct {
 	// Model and Effort are the run's step defaults (RunDefaults); empty sends none.
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
-	// ChatID attaches the run to this chat: the chat's session parents it, so the run shows in the chat and its end
-	// wakes the chat's agent. Empty launches the run parentless.
-	ChatID string `json:"chat_id,omitempty"`
+	// ChatID is the chat the run reports to: the chat's session parents it, so the run shows in the chat and its end
+	// wakes the chat's agent. Required: a request naming none is refused (RunLaunchChatRequired).
+	ChatID string `json:"chat_id"`
 }
 
 // RunLaunchRefusal is the `code` of POST /api/runs's refusal of the request's chat or of a recipe with a live run.
@@ -413,6 +413,8 @@ type RunLaunchRequest struct {
 type RunLaunchRefusal string
 
 const (
+	// RunLaunchChatRequired means the request named no chat_id.
+	RunLaunchChatRequired RunLaunchRefusal = "chat_required"
 	// RunLaunchChatNotFound means no chat has the request's chat_id.
 	RunLaunchChatNotFound RunLaunchRefusal = "chat_not_found"
 	// RunLaunchChatClosed means no tab shows the chat.
@@ -425,6 +427,27 @@ const (
 	RunLaunchChatNoFolder RunLaunchRefusal = "chat_no_folder"
 	// RunLaunchRecipeBusy means the recipe already has a live run.
 	RunLaunchRecipeBusy RunLaunchRefusal = "recipe_busy"
+	// RunLaunchSourceRequired means the request named no recipe source.
+	RunLaunchSourceRequired RunLaunchRefusal = "source_required"
+	// RunLaunchRecipeUnknown means no recipe has the request's source.
+	RunLaunchRecipeUnknown RunLaunchRefusal = "recipe_unknown"
+	// RunLaunchAgentNameInvalid means an agent:// source names no agent kiro-cli accepts.
+	RunLaunchAgentNameInvalid RunLaunchRefusal = "agent_name_invalid"
+	// RunLaunchAgentPromptRequired means an agent:// launch carried no prompt input.
+	RunLaunchAgentPromptRequired RunLaunchRefusal = "agent_prompt_required"
+	// RunLaunchRefused means kiro-cli refused the launch; its words are not relayed, since they can echo the request.
+	RunLaunchRefused RunLaunchRefusal = "launch_refused"
+)
+
+// RunControlRefusal is the `code` of a 409 refusing a person's verb that restarts or advances a run (retry, resume,
+// extend, finish-loop, an answer, a step's message or end) because nothing live reports on the run.
+type RunControlRefusal string
+
+const (
+	// RunControlNoChat means the run reports to no chat and to no launch rule: a legacy parentless run.
+	RunControlNoChat RunControlRefusal = "run_no_chat"
+	// RunControlChatClosed means no tab shows the chat the run reports to.
+	RunControlChatClosed RunControlRefusal = "run_chat_closed"
 )
 
 // RunDefaults are `_kiro/workflow/new`'s `modelId` and `effortLevel`: the model and effort tier

@@ -98,6 +98,7 @@ func (rt *Runtime) initDispatch() {
 	rt.noopMethods = map[string]struct{}{
 		methodV3SessionsChanged: {},
 		methodV3ToolsDidChange:  {},
+		methodKiroHooksCancel:   {},
 	}
 	rt.initWorkspaceHandlers()
 	// Eager: several bridge goroutines read it.

@@ -78,6 +78,7 @@ func TestTranslateACPEvent_IgnoresUnknownNotifications(t *testing.T) {
 	for name, method := range map[string]string{
 		"unknown extension": "_kiro/some/future/notification",
 		"noop table member": methodV3ToolsDidChange,
+		"hook cancel":       methodKiroHooksCancel,
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, br := hubForFSTest(t, t.TempDir())

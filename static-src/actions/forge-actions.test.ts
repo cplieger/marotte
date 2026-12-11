@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
 
 vi.mock("../toast.js", () => ({
   info: vi.fn(),
@@ -43,7 +44,7 @@ describe("forge.start_device_flow", () => {
     const r = await startDeviceFlow.dispatch(GITHUB_START);
     expect(r).toEqual(resp);
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/forges/oauth/github/start");
+    expect(url).toBe(`${location.origin}/api/forges/oauth/github/start`);
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body as string)).toEqual({ host: "github.com" });
   });
@@ -58,7 +59,7 @@ describe("forge.start_device_flow", () => {
       options: { private_addresses: true },
     });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/forges/oauth/gitlab/start");
+    expect(url).toBe(`${location.origin}/api/forges/oauth/gitlab/start`);
     expect(JSON.parse(opts.body as string)).toEqual({
       host: "gitlab.internal",
       client_id: "app-id",
@@ -101,7 +102,7 @@ describe("forge.cancel_device_flow", () => {
     const { cancelDeviceFlow } = await import("./forge.js");
     await cancelDeviceFlow.dispatch({ kind: "gitlab", grantId: "g-1" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/forges/oauth/gitlab/cancel");
+    expect(url).toBe(`${location.origin}/api/forges/oauth/gitlab/cancel`);
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body as string)).toEqual({ grant_id: "g-1" });
   });
@@ -113,15 +114,15 @@ describe("forge.sign_out", () => {
     const { signOut } = await import("./forge.js");
     await signOut.dispatch({ forgeId: "github:user" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/forges/github%3Auser");
+    expect(url).toBe(`${location.origin}/api/forges/github%3Auser`);
     expect(opts.method).toBe("DELETE");
   });
 
-  it("is not retryable, and leaves the refusal to the account row", async () => {
+  it("sends once on a 500, and leaves the refusal to the account row", async () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 500 }));
     const { signOut } = await import("./forge.js");
     const o = await signOut.dispatch({ forgeId: "gh:1" }).outcome;
-    expect(o.status === "error" && o.error.message).toBe("fail");
+    expect(o.status === "error" && o.error.message).toBe(mayHaveRun("fail"));
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalled();
     expect(recentLog()[0]?.status).toBe("error");
@@ -238,7 +239,7 @@ describe("forge.connect_pat", () => {
       options: {},
     });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/forges/login");
+    expect(url).toBe(`${location.origin}/api/forges/login`);
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body as string)).toEqual({
       kind: "github",
@@ -258,7 +259,7 @@ describe("forge.connect_pat", () => {
       options: { web_base_url: "http://127.0.0.1:3000", plaintext_http: true },
     });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/forges/login");
+    expect(url).toBe(`${location.origin}/api/forges/login`);
     expect(JSON.parse(opts.body as string)).toEqual({
       kind: "gitea",
       host: "127.0.0.1:3000",

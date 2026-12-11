@@ -699,8 +699,7 @@ export function tabTransportMock(): {
         if (delayed !== undefined) {
           return answerAfter(delayed.afterMs, delayed.result, opts?.signal);
         }
-        const answer = answerWith(result);
-        return answer;
+        return answerWith(result, opts?.signal);
       },
     ),
     newOpID: vi.fn(() => {
@@ -736,14 +735,27 @@ export function tabListRead(): (path: string) => Promise<TabList | null> {
 }
 
 /** Resolve a response now, or park it until `releaseResponses` when a case is
- *  arranging two concurrent dispatches. */
-function answerWith(result: SendResultLike): Promise<SendResultLike> {
+ *  arranging two concurrent dispatches. A parked response whose `signal` ends first answers
+ *  `transport.send`'s cancelled answer, as the real fetch's abort does. */
+function answerWith(
+  result: SendResultLike,
+  signal: AbortSignal | undefined,
+): Promise<SendResultLike> {
   const held = state.held;
   if (held === null) {
     return Promise.resolve(result);
   }
   return new Promise<SendResultLike>((resolve) => {
+    const onAbort = (): void => {
+      resolve({ ok: false, status: 0, error: "Request cancelled", code: "cancelled" });
+    };
+    if (signal?.aborted === true) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
     held.push(() => {
+      signal?.removeEventListener("abort", onAbort);
       resolve(result);
     });
   });
