@@ -236,7 +236,7 @@ func (rs *Runs) openHost(workflowID, session string, presets []string, sb *share
 	chatID := marotte.RunHostChatID(workflowID)
 	lctx, cancel := rs.engine.stallAware(rs.lifecycle.shutdownCtx, launchTimeout)
 	defer cancel()
-	err := rs.engine.loadSession(lctx, &marotte.SessionOpts{
+	_, _, release, err := rs.engine.loadSessionAfter(lctx, 0, &marotte.SessionOpts{
 		SessionID: session, Role: marotte.SessionRoleHost, Presets: presets,
 		AdditionalDirectories: rs.doorSettings(lctx).AdditionalDirectories,
 	}, func(s engineSession) error {
@@ -254,6 +254,7 @@ func (rs *Runs) openHost(workflowID, session string, presets []string, sb *share
 		sb.settled.settle(err)
 		return
 	}
+	defer release()
 	sb.setReady()
 	rs.router.registerOwner(workflowID, marotte.SessionID(session))
 	sb.settled.settle(nil)

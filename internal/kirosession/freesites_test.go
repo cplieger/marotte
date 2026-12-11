@@ -101,7 +101,8 @@ var reviewedCalls = set(
 	"(workflow.StepRecord).Ended", "chat.OwnersOfChain", "command.StatusError", "command.StatusOf",
 	"durable.Context", "ids.ValidChatID", "launchrule.ReasonText", "logsafe.Field", "marotte.ConcludeStopReason",
 	"marotte.EngineWaitRefused", "marotte.ReplyUnread", "marotte.RunHostChatID", "marotte.ServeToolEntries",
-	"marotte.ToolCallIDOfResult", "marotte.ToolCallOfEntry", "marotte.ToolCard", "translate.DocKeyFromAbs",
+	"marotte.ToolCallIDOfResult", "marotte.ToolCallOfEntry", "marotte.ToolCard", "rpcerr.AuthClass",
+	"translate.DocKeyFromAbs",
 	"trigger.EventLabel", "turnlog.Open", "workflow.Classify", "workflow.DecodeInspect", "workflow.PathKey",
 )
 
@@ -128,7 +129,8 @@ var reviewedAgentCalls = set(
 	"(*askCell).release", "(*askCell).sendingPending", "(*bridgeCoordinator).closeBridge",
 	"(*bridgeCoordinator).goRunForward", "(*bridgeManager).get", "(*bridgeManager).insert",
 	"(*chatLifecycle).beginWork", "(*chatLifecycle).endedNow", "(*drivenHost).call", "(*engineOwner).acquire",
-	"(*engineOwner).isReady", "(*engineOwner).openSession", "(*engineOwner).rawCall", "(*engineOwner).stallAware",
+	"(*engineOwner).isReady", "(*engineOwner).openSession", "(*engineOwner).poke", "(*engineOwner).rawCall",
+	"(*engineOwner).stallAware",
 	"(*engineRouter).forgetWorkflow", "(*engineRouter).registerOwner", "(*hostRelay).begin",
 	"(*inbound).handleFSRequest", "(*inbound).handleKiroClientRequest", "(*inbound).handleKiroFSRequest",
 	"(*inbound).handleKiroSearchRequest", "(*inbound).handleKiroSecretRequest", "(*inbound).handleKiroWorkspaceRequest",
@@ -141,6 +143,7 @@ var reviewedAgentCalls = set(
 	"(*runLifecycle).admit", "(*runLifecycle).beginDelete", "(*runOwners).hold", "(*runOwners).holdAlways",
 	"(*runTurn).countsTowardSilence", "(*sessionSettle).settle", "(*sharedBridge).SessionID",
 	"(*sharedBridge).attach", "(*sharedBridge).closeOwned", "(*sharedBridge).setReady", "(*sharedBridge).useRun",
+	"(*signInAsks).mark",
 	"(*stepClose).end", "(*stepClose).mayBeBroken", "(*stepClose).mayNote", "(*stepClose).recordedGrade",
 	"(*stepClose).withGrade", "(*stepSteers).lock", "(TriggerConfirmer).NameAttempt",
 	"(TriggerConfirmer).PruneAbandoned", "(acpCaller).Call", "(engineHandle).Call", "(launchOrigin).runLabel",

@@ -100,10 +100,14 @@ type engineBusy struct {
 	runs  []marotte.EngineBusyRun
 	// unsettled is true while a run mutation is in flight or unsettled.
 	unsettled bool
+	// launching is true while a run launch is in flight (Runs.launching).
+	launching bool
 	sessions  int
 }
 
-func (b *engineBusy) quiet() bool { return len(b.turns) == 0 && len(b.runs) == 0 && !b.unsettled }
+func (b *engineBusy) quiet() bool {
+	return len(b.turns) == 0 && len(b.runs) == 0 && !b.unsettled && !b.launching
+}
 
 // interruptSet is what an engine end interrupted: the runs to resume and the chats whose open turns it ended.
 type interruptSet struct {
@@ -660,33 +664,37 @@ func (o *engineOwner) releaseDoor() {
 	o.poke()
 }
 
-// openSession creates a session on the engine under an id it mints; see engineHandle.NewSession for attach.
-func (o *engineOwner) openSession(ctx context.Context, so *marotte.SessionOpts, attach func(engineSession) error) (engineSession, error) {
+// openSession creates a session on the engine under an id it mints; see engineHandle.NewSession for attach. An
+// opened session comes with its door still held, and the caller releases it; until then an automatic restart waits
+// for it. A failed open has released it.
+func (o *engineOwner) openSession(
+	ctx context.Context, so *marotte.SessionOpts, attach func(engineSession) error,
+) (session engineSession, release func(), err error) {
 	h, _, release, err := o.acquire(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer release()
-	return h.NewSession(ctx, so, attach)
+	if session, err = h.NewSession(ctx, so, attach); err != nil {
+		release()
+		return nil, nil, err
+	}
+	return session, release, nil
 }
 
-// loadSession loads so.SessionID on the engine.
-func (o *engineOwner) loadSession(ctx context.Context, so *marotte.SessionOpts, attach func(engineSession) error) error {
-	_, _, err := o.loadSessionAfter(ctx, 0, so, attach)
-	return err
-}
-
-// loadSessionAfter loads so.SessionID on a generation later than after, reporting the generation it ran on.
+// loadSessionAfter loads so.SessionID on a generation later than after, reporting the generation it ran on, its
+// door held as openSession's is.
 func (o *engineOwner) loadSessionAfter(
 	ctx context.Context, after uint64, so *marotte.SessionOpts, attach func(engineSession) error,
-) (session engineSession, gen uint64, err error) {
+) (session engineSession, gen uint64, release func(), err error) {
 	h, gen, release, err := o.acquireAfter(ctx, after)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
-	defer release()
-	s, err := h.LoadSession(ctx, so, attach)
-	return s, gen, err
+	if session, err = h.LoadSession(ctx, so, attach); err != nil {
+		release()
+		return session, gen, nil, err
+	}
+	return session, gen, release, nil
 }
 
 // callAt is one connection-level request on the engine lane.
