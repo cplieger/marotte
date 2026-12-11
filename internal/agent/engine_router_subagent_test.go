@@ -1,7 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/bridge"
@@ -11,10 +14,33 @@ import (
 
 // The ids and heads of internal/translate/testdata/kas/subagent_session.jsonl, as bridge's headOf reads them
 // (TestHeadOf_NamesTheSubagentJobOfRecordedFrames).
-const (
-	recParent marotte.SessionID = "sess_ac017629-1652-4100-9846-2d0da4429b06"
-	recChild  marotte.SessionID = "sess_c2fbb7e1-047b-486f-a77e-98ecc730d6c7"
-)
+var recParent, recChild = recordedDelegation("subagent_session")
+
+// recordedDelegation is the parent and child sessions of capture name's first sub-agent job update, read from the
+// capture so a re-capture moves them with it.
+func recordedDelegation(name string) (parent, child marotte.SessionID) {
+	raw, err := os.ReadFile(filepath.Join(kasCorpusDir, name+".jsonl"))
+	if err != nil {
+		panic(err)
+	}
+	for line := range bytes.SplitSeq(raw, []byte("\n")) {
+		var l struct {
+			Dir   string `json:"dir"`
+			Frame struct {
+				Method string `json:"method"`
+				Params struct {
+					SessionID marotte.SessionID `json:"sessionId"`
+					ID        marotte.SessionID `json:"id"`
+					Kind      string            `json:"kind"`
+				} `json:"params"`
+			} `json:"frame"`
+		}
+		if json.Unmarshal(line, &l) == nil && l.Dir == "in" && l.Frame.Method == methodKiroJobUpdate && l.Frame.Params.Kind == "subagent" {
+			return l.Frame.Params.SessionID, l.Frame.Params.ID
+		}
+	}
+	panic(name + " holds no sub-agent job update")
+}
 
 var (
 	recJobRunning = bridge.FrameHead{Method: methodKiroJobUpdate, SessionID: recParent, JobID: string(recChild), JobKind: "subagent"}

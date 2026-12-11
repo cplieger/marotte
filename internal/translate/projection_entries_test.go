@@ -1246,7 +1246,11 @@ func TestEntryProjection_TwoResultsNamingOneJobFileOneEnd(t *testing.T) {
 // and end, and replays the end's notice without the output; the reload keeps both, as the live end row did, and
 // files the end from the result when the notice is missing.
 func TestEntryProjection_AnOutlivedJobsEndKeepsItsOutput(t *testing.T) {
-	const job = "toolu_bdrk_01XXFZfm8FGEAB9rqLXagqft"
+	updates := recordedJobUpdates(t, loadKASLines(t, "job_check_in"), "shell")
+	job, ended := updates[0].ID, updates[len(updates)-1].EndedAt
+	if ended == "" {
+		t.Fatal("the capture's last shell job update carries no endedAt")
+	}
 	for _, withNotice := range []bool{true, false} {
 		t.Run(fmt.Sprintf("notice %v", withNotice), func(t *testing.T) {
 			p := NewEntryProjection(seqIDs(), "").ForChat()
@@ -1280,7 +1284,7 @@ func TestEntryProjection_AnOutlivedJobsEndKeepsItsOutput(t *testing.T) {
 			var end marotte.EntryJobEnded
 			payloadOf(t, ends[0], &end)
 			if !strings.Contains(end.Output, "Command was cancelled") || end.End.Status != marotte.BackgroundJobCancelled ||
-				end.End.EndedAt != "2026-12-09T21:43:30.958Z" || end.ToolCallID != "run_command_"+job {
+				end.End.EndedAt != ended || end.ToolCallID != "run_command_"+job {
 				t.Errorf("job_ended = %+v, want the cancelled end with its output and card", end)
 			}
 		})

@@ -417,7 +417,7 @@ func closeOutcomes(t *testing.T, entries []marotte.Entry) []marotte.TurnOutcome 
 // the capture's reload, the recorded parent's id rewritten to parent.
 func parentCloseFrames(t *testing.T, parent string) (before, after []*marotte.RPCResponse) {
 	t.Helper()
-	const recordedParent = "sess_d7166088-cf1f-4eda-89f9-0af7d91d209d"
+	recordedParent, _ := recordedDelegation("subagent_parent_close")
 	closed := false
 	for _, l := range loadKASCorpusFile(t, "subagent_parent_close").Live {
 		f := l.frame(t)
@@ -440,12 +440,36 @@ func parentCloseFrames(t *testing.T, parent string) (before, after []*marotte.RP
 	return before, after
 }
 
+// childToolCall is the id of the one tool call child opens among frames.
+func childToolCall(t *testing.T, frames []*marotte.RPCResponse, child string) string {
+	t.Helper()
+	var ids []string
+	for _, msg := range frames {
+		var p struct {
+			SessionID string `json:"sessionId"`
+			Update    struct {
+				Kind       string `json:"sessionUpdate"`
+				ToolCallID string `json:"toolCallId"`
+			} `json:"update"`
+		}
+		if msg.Method == marotte.MethodSessionUpdate && json.Unmarshal(msg.Params, &p) == nil &&
+			p.SessionID == child && p.Update.Kind == string(marotte.ACPUpdateToolCall) {
+			ids = append(ids, p.Update.ToolCallID)
+		}
+	}
+	if len(ids) != 1 {
+		t.Fatalf("the recorded child opens tool calls %q, want one", ids)
+	}
+	return ids[0]
+}
+
 // Closing a chat stops its working sub-agent (the recorded close): the child's last frames, which KAS sends once the
 // chat's lane is gone, reach the child's log from the engine lane, an ask it sends then is answered cancelled there,
 // and the chat stays closed.
 func TestChildFrames_ParentClosed_ReachTheChildLog(t *testing.T) {
 	t.Parallel()
-	const child = "sess_d7bdcb23-b48c-455a-a244-bfd1b3019ceb"
+	_, recorded := recordedDelegation("subagent_parent_close")
+	child := string(recorded)
 	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
@@ -483,7 +507,7 @@ func TestChildFrames_ParentClosed_ReachTheChildLog(t *testing.T) {
 		t.Errorf("the child's turn closes = %v, want its one turn closed cancelled", got)
 	}
 	// The recorded close fails the child's running command before its turn end.
-	const failedCall = "run_command_toolu_bdrk_015ELeX8wobZPgMXUG6jHNLF"
+	failedCall := childToolCall(t, before, child)
 	if !slices.ContainsFunc(entries, func(e marotte.Entry) bool {
 		var r marotte.EntryToolResult
 		return e.Kind == marotte.EntryKindToolResult && json.Unmarshal(e.Payload, &r) == nil &&

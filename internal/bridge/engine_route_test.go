@@ -35,13 +35,32 @@ func recordedFrames(t *testing.T, name string) []*marotte.RPCResponse {
 	return out
 }
 
+// recordedDelegation is the parent and child sessions of frames' first sub-agent job update, read from the capture
+// so a re-capture moves them with it.
+func recordedDelegation(t *testing.T, frames []*marotte.RPCResponse) (parent, child marotte.SessionID) {
+	t.Helper()
+	for _, msg := range frames {
+		var p struct {
+			SessionID marotte.SessionID `json:"sessionId"`
+			ID        marotte.SessionID `json:"id"`
+			Kind      string            `json:"kind"`
+		}
+		if msg.Method == methodJobUpdate && json.Unmarshal(msg.Params, &p) == nil && p.Kind == "subagent" {
+			return p.SessionID, p.ID
+		}
+	}
+	t.Fatal("the capture holds no sub-agent job update")
+	return "", ""
+}
+
 // TestHeadOf_NamesTheSubagentJobOfRecordedFrames: kiro-cli 3.9.0's job update and the parent's move update both
 // name the sub-agent job by its child session, under the parent's session.
 func TestHeadOf_NamesTheSubagentJobOfRecordedFrames(t *testing.T) {
 	t.Parallel()
-	const parent, child marotte.SessionID = "sess_ac017629-1652-4100-9846-2d0da4429b06", "sess_c2fbb7e1-047b-486f-a77e-98ecc730d6c7"
+	frames := recordedFrames(t, "subagent_session")
+	parent, child := recordedDelegation(t, frames)
 	var jobUpdates, moves int
-	for _, msg := range recordedFrames(t, "subagent_session") {
+	for _, msg := range frames {
 		h := headOf(msg)
 		switch {
 		case msg.Method == methodJobUpdate:

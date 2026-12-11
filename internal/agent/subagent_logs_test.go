@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/command"
@@ -32,6 +31,33 @@ func childFixtureFrames(t *testing.T, parent string) []*marotte.RPCResponse {
 		out = append(out, &msg)
 	}
 	return out
+}
+
+// delegatedTask is the prompt capture name's first sub-agent call hands its child.
+func delegatedTask(t *testing.T, name string) string {
+	t.Helper()
+	for _, l := range loadKASCorpusFile(t, name).Live {
+		f := l.frame(t)
+		var p struct {
+			Update struct {
+				Kind     string `json:"sessionUpdate"`
+				RawInput struct {
+					Prompt string `json:"prompt"`
+				} `json:"rawInput"`
+				Meta struct {
+					Kiro struct {
+						ToolID string `json:"toolId"`
+					} `json:"kiro"`
+				} `json:"_meta"`
+			} `json:"update"`
+		}
+		if l.Dir == "in" && f.Method == marotte.MethodSessionUpdate && json.Unmarshal(f.Params, &p) == nil &&
+			p.Update.Kind == string(marotte.ACPUpdateToolCall) && p.Update.Meta.Kiro.ToolID == "run_subagent_session" {
+			return p.Update.RawInput.Prompt
+		}
+	}
+	t.Fatalf("%s holds no sub-agent call", name)
+	return ""
 }
 
 func childUpdate(t *testing.T, update map[string]any) *marotte.RPCResponse {
@@ -130,8 +156,8 @@ func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 	if len(opens) != 2 {
 		t.Fatalf("child log has %d turns, want the task's and the redirect's: %v", len(opens), kinds)
 	}
-	if opens[0].Prompt == nil || !strings.HasPrefix(opens[0].Prompt.Text, "First run the shell command") {
-		t.Errorf("first child turn's prompt = %+v, want the echoed task", opens[0].Prompt)
+	if task := delegatedTask(t, "subagent_session"); opens[0].Prompt == nil || opens[0].Prompt.Text != task {
+		t.Errorf("first child turn's prompt = %+v, want the echoed task %q", opens[0].Prompt, task)
 	}
 	for _, k := range []marotte.EntryKind{marotte.EntryKindText, marotte.EntryKindToolResult} {
 		if !slices.Contains(kinds, k) {

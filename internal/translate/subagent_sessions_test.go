@@ -246,18 +246,16 @@ func TestSubagent_TheMovedCardNamesItsChildAsTheDelegate(t *testing.T) {
 // The recorded delegation, its job update before its move as KAS sends them, records the child with the agent its
 // call names and the card that delegated, beside the job's task and state.
 func TestSubagent_TheRecordNamesTheAgentAndTheCard(t *testing.T) {
-	const (
-		parent = "sess_ac017629-1652-4100-9846-2d0da4429b06"
-		child  = "sess_c2fbb7e1-047b-486f-a77e-98ecc730d6c7"
-		card   = "invoke_subagent_toolu_bdrk_01D2sSTPj9WY3ktpXcWQfXLK"
-	)
+	lines := loadKASLines(t, "subagent_session")
+	parent, child := recordedJob(t, lines, "subagent")
+	card := delegatingCard(t, lines, child)
 	deps, _ := newEventCaptureDeps()
 	deps.parent = parent
 	tr := New(rolesOf(deps))
 	ctx := t.Context()
 	attr := FrameAttribution{SessionID: parent}
 	moved := false
-	for _, l := range loadKASLines(t, "subagent_session") {
+	for _, l := range lines {
 		if l.Dir != "in" || moved {
 			continue
 		}
@@ -285,6 +283,63 @@ func TestSubagent_TheRecordNamesTheAgentAndTheCard(t *testing.T) {
 	if got.State != marotte.BackgroundJobRunning || !strings.HasPrefix(got.Description, "general-task-execution") {
 		t.Errorf("record = %+v, want the running job's task", got)
 	}
+}
+
+// recordedJobUpdate is a recorded _kiro/job/update's params.
+type recordedJobUpdate struct {
+	SessionID string `json:"sessionId"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	EndedAt   string `json:"endedAt"`
+}
+
+// recordedJobUpdates is lines' inbound job updates of kind, in pipe order.
+func recordedJobUpdates(t *testing.T, lines []kasLine, kind string) []recordedJobUpdate {
+	t.Helper()
+	var out []recordedJobUpdate
+	for _, l := range lines {
+		var u recordedJobUpdate
+		if l.Dir == "in" && l.Frame.Method == "_kiro/job/update" && json.Unmarshal(l.Frame.Params, &u) == nil && u.Kind == kind {
+			out = append(out, u)
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("the capture holds no %s job update", kind)
+	}
+	return out
+}
+
+// recordedJob is the session and job id of lines' first job update of kind, read from the capture so a re-capture
+// moves them with it.
+func recordedJob(t *testing.T, lines []kasLine, kind string) (session, job string) {
+	t.Helper()
+	u := recordedJobUpdates(t, lines, kind)[0]
+	return u.SessionID, u.ID
+}
+
+// delegatingCard is the tool call whose updates name child's job.
+func delegatingCard(t *testing.T, lines []kasLine, child string) string {
+	t.Helper()
+	for _, l := range lines {
+		var p struct {
+			Update struct {
+				ToolCallID string `json:"toolCallId"`
+				Meta       struct {
+					Kiro struct {
+						Job struct {
+							ID string `json:"id"`
+						} `json:"job"`
+					} `json:"kiro"`
+				} `json:"_meta"`
+			} `json:"update"`
+		}
+		if l.Dir == "in" && l.Frame.Method == marotte.MethodSessionUpdate && json.Unmarshal(l.Frame.Params, &p) == nil &&
+			p.Update.Meta.Kiro.Job.ID == child {
+			return p.Update.ToolCallID
+		}
+	}
+	t.Fatalf("no recorded tool call names job %s", child)
+	return ""
 }
 
 // The child's first task, echoed on its session, is the prompt its first turn opens with (a notification row is
