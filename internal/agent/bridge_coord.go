@@ -313,6 +313,9 @@ func (bc *bridgeCoordinator) openBridgeBy(
 			continue
 		}
 		err = sb.settled.wait(ctx)
+		if errors.Is(err, errSessionNamedMeanwhile) {
+			continue
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1601,7 +1604,8 @@ func reassertUserName(ctx context.Context, chatID marotte.ChatID, bridge renamab
 }
 
 // persistNewSessionMetadata records the new session on the chat, pinning first (firstLevel.onto).
-// An error is a record that did not take it, wrapping command.ErrChatGone when the record is absent.
+// An error is a record that did not take it, wrapping command.ErrChatGone when the record is absent and
+// errSessionNamedMeanwhile when it came to name a session while the door ran.
 func (bc *bridgeCoordinator) persistNewSessionMetadata(ctx context.Context, chatID marotte.ChatID, bridge newSessionFacts, first firstLevel) error {
 	newSessionID := bridge.SessionID()
 	newModelID := bridge.ModelID()
@@ -1615,9 +1619,12 @@ func (bc *bridgeCoordinator) persistNewSessionMetadata(ctx context.Context, chat
 	bc.catalog.SetModels(catalog)
 	// Read before the next line overwrites it with what landed.
 	var requestedMode string
-	var bot bool
+	var bot, named bool
 	version, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
-		if !ex {
+		// The door runs only on a record naming no session (it read none or retired it), so one named now is
+		// another writer's.
+		if !ex || c.ACPSessionID != "" {
+			named = ex
 			return false
 		}
 		requestedMode = doorMode(c)
@@ -1636,6 +1643,8 @@ func (bc *bridgeCoordinator) persistNewSessionMetadata(ctx context.Context, chat
 	switch {
 	case err != nil:
 		return fmt.Errorf("record new session %s: %w", newSessionID, err)
+	case named:
+		return fmt.Errorf("record new session %s: %w", newSessionID, errSessionNamedMeanwhile)
 	case version == "":
 		return fmt.Errorf("%w: %s", command.ErrChatGone, chatID)
 	}
@@ -1646,6 +1655,10 @@ func (bc *bridgeCoordinator) persistNewSessionMetadata(ctx context.Context, chat
 	}
 	return nil
 }
+
+// errSessionNamedMeanwhile fails a session/new generation whose chat came to name a session while the door ran; its
+// opener opens the next generation, which loads that session (openBridgeBy).
+var errSessionNamedMeanwhile = errors.New("the chat named a session while a new one opened")
 
 type renamableSession interface {
 	acpSession

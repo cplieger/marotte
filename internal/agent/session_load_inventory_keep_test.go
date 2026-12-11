@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -217,5 +219,43 @@ func TestSessionLoad_AFailureAroundTheLoadKeepsTheSessionWithNoRun(t *testing.T)
 				t.Errorf("context resets = %v, want none", got)
 			}
 		})
+	}
+}
+
+// A session/new door whose chat came to name a session while it ran (a resume's write) must not overwrite it: the
+// door reaps the session it opened and the opener gets the one the chat names.
+func TestSessionNew_AChatThatNamedASessionMeanwhileKeepsIt(t *testing.T) {
+	t.Parallel()
+	var cs *testChatStore
+	var once atomic.Bool
+	h, cs, fakes := lostRecordHub(t, func(b *fakeBridge) {
+		b.onStart = func() {
+			if once.CompareAndSwap(false, true) {
+				onSession(t, cs, "c1", "sess_resumed")
+			}
+		}
+	})
+	var reaped []string
+	var mu sync.Mutex
+	h.coord.reapSession = func(id string) { mu.Lock(); reaped = append(reaped, id); mu.Unlock() }
+	const chatID marotte.ChatID = "c1"
+	seedChat(t, cs, chatID)
+
+	sb, err := h.coord.openReleased(t.Context(), chatID, "")
+
+	if rec := chatRecord(t, cs, chatID); rec.ACPSessionID != "sess_resumed" {
+		t.Fatalf("chat runs %q (open = %v), want sess_resumed kept", rec.ACPSessionID, err)
+	}
+	if err != nil || sb.SessionID() != "sess_resumed" {
+		t.Fatalf("open = %v, %v, want the bridge of sess_resumed", sb, err)
+	}
+	doors, loads := fakes.doors()
+	if len(doors) != 2 || loads[0] || !loads[1] {
+		t.Fatalf("doors = %d (loads %v), want the raced session/new then the load of sess_resumed", len(doors), loads)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(reaped, []string{doors[0].sessionID}) {
+		t.Errorf("reaped = %v, want the raced session %q", reaped, doors[0].sessionID)
 	}
 }
