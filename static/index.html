@@ -1248,6 +1248,20 @@
               <div class="section-option section-option-fixed">
                 <div class="section-field">
                   <div class="section-title-status-row">
+                    <label class="section-option-label" for="workspace-trust">Workspace trust</label>
+                    <span class="settings-save-status sr-only" data-save-status="workspace_trust" aria-live="polite"></span>
+                  </div>
+                  <select id="workspace-trust" class="rf-select" aria-describedby="workspace-trust-hint workspace-trust-applied">
+                    <option value="trusted" selected>Trusted</option>
+                    <option value="untrusted">Untrusted</option>
+                  </select>
+                  <p class="section-hint" id="workspace-trust-hint">Untrusted starts the agent engine without loading anything from your workspace folders: no steering, skills, custom agents, MCP servers from .kiro/settings/mcp.json, prompts, workflow recipes or language servers. No hook runs, including those in ~/.kiro, and Agent Plugins that declare hooks do not load. .kiroignore and the other ignore files stop hiding files. The steering in ~/.kiro/steering and the MCP servers you add in marotte still load. Every agent shell, MCP and power call asks first, and so do writes to .kiro steering and skills folders unless your kiro-cli permissions allow every file write. Kiro's safety check is off. Scheduled runs and Bots cannot approve any request themselves, and those that use a repository workflow recipe stop launching until you switch back. It applies to every chat and workflow. Switching does not clear what an open chat already read, so start a new chat for a repository you do not trust. The browser Shell and marotte's own file operations are not affected. Trusted is kiro-cli's default.</p>
+                  <p class="section-hint hidden" id="workspace-trust-applied"></p>
+                </div>
+              </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
                     <label class="section-option-label" for="engine-heap-mib">Agent engine memory limit</label>
                     <span class="settings-save-status sr-only" data-save-status="engine_heap_mib" aria-live="polite"></span>
                   </div>
@@ -1537,7 +1551,8 @@
                   <h2 class="section-title">Agent ignore files</h2>
                   <span class="settings-save-status sr-only" data-save-status="agent_ignore_files" aria-live="polite"></span>
                 </div>
-                <p class="section-hint">Files the agent's file tools cannot read: <code>.kiroignore</code> is always used, and you can add others such as <code>.gitignore</code>. Shell commands can still read them, so this does not hide secrets.</p>
+                <p class="section-hint">Files the agent's file tools cannot read while the agent engine is Trusted: <code>.kiroignore</code> is always used, and you can add others such as <code>.gitignore</code>. Shell commands can still read them, so this does not hide secrets.</p>
+                <p id="agent-ignore-untrusted-hint" class="section-hint" hidden>The agent engine is Untrusted (Workspace trust on the General tab), so none of these files is enforced, <code>.kiroignore</code> included, until you switch back to Trusted.</p>
                 <div id="agent-ignore-floor" class="chip-list"></div>
                 <div id="agent-ignore-chips" class="chip-list"></div>
                 <p id="agent-ignore-empty-hint" class="section-hint hidden">
@@ -1754,6 +1769,7 @@
               </button>
             </nav>
           </header>
+          <p id="docs-untrusted-hint" class="section-hint" hidden>The agent engine is untrusted: steering, skills, agents and hooks from the workspace are listed here but do not load.</p>
           <div data-docs-panel="steering" class="docs-panel"></div>
           <div data-docs-panel="skills" class="docs-panel hidden"></div>
           <div data-docs-panel="prompts" class="docs-panel hidden"></div>

@@ -55,8 +55,8 @@ func readStatus(ctx context.Context, dir string) (porcelainStatus, error) {
 // hashed rides in the snapshot token, so a claim's read rehashes the same paths whatever the
 // clock reads by then (claimedStatus).
 func readStatusHashing(ctx context.Context, dir string, hashed map[int]bool) (porcelainStatus, error) {
-	raw, err := gitExec(ctx, dir, statusArgs...).CombinedOutput()
-	if err = gitWaitErr(err); err != nil {
+	raw, stderr, err := splitRun(gitExec(ctx, dir, statusArgs...))
+	if err != nil {
 		// Cancellation SIGKILLs the subprocess: an expected partial result, so WARN
 		// stays for genuine errors and a busy dashboard logs no kill noise.
 		if ctx.Err() != nil {
@@ -64,7 +64,7 @@ func readStatusHashing(ctx context.Context, dir string, hashed map[int]bool) (po
 			return porcelainStatus{Branch: headBranch(dir)}, err
 		}
 		slog.Warn("git status failed", "repo", logsafe.Field(dir),
-			"error", logsafe.Field(err.Error()), "out", logField(string(raw)))
+			"error", logsafe.Field(err.Error()), "out", logField(string(stderr)))
 		return porcelainStatus{Branch: headBranch(dir)}, err
 	}
 	st := parsePorcelainV2(raw)

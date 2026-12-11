@@ -138,6 +138,19 @@ func TestSettingsWrite_TellsTheClientWhatARestartWouldEnforce(t *testing.T) {
 			t.Errorf("policy errors = %v, want one saying a restart enforces only %s", got, settings.AgentIgnoreFloor)
 		}
 	})
+	t.Run("an_untrusted_engine_enforces_none", func(t *testing.T) {
+		dir := t.TempDir()
+		writeIgnoreFiles(t, dir, []string{".gitignore"})
+		h, _ := liveEngine(t, dir)
+		markEngineUntrusted(h)
+		rewriteConfigByHand(t, dir, `{"agent_ignore_files":7}`)
+		h.ReconcileSessionSettings(t.Context())
+
+		got := policyErrors(h)
+		if len(got) != 1 || !strings.Contains(got[0].Message, "enforces no ignore file") || strings.Contains(got[0].Message, floor) {
+			t.Errorf("policy errors = %v, want one saying the untrusted engine enforces no ignore file", got)
+		}
+	})
 	t.Run("unparseable_then_mistyped_reports_each_answer", func(t *testing.T) {
 		dir := t.TempDir()
 		writeIgnoreFiles(t, dir, []string{".gitignore"})
@@ -193,7 +206,9 @@ func spawnIgnoreRuntime(t *testing.T, body string) (*Runtime, string) {
 		newTestChatStore(), WithConfigDir(dir))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// The boot's own observer door reads the same settings and logs the same Warns, so it ends before a test captures.
-	awaitBoot(h)
+	if bootReadable(t, dir) {
+		awaitBoot(h)
+	}
 	return h, dir
 }
 

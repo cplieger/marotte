@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { REPLAY_WINDOW_MS } from "./index.js";
 import { pressAgainReplays } from "./press-again.js";
 
-const MAY_HAVE_RUN = { message: "lost", mayHaveRun: true } as const;
+const IN_DOUBT_FAILURE = { message: "lost", mayHaveRun: true } as const;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -12,7 +12,7 @@ describe("pressAgainReplays", () => {
   it("keeps a press's key for the same args after a failure that may have run", () => {
     const p = pressAgainReplays<{ name: string }>();
     const first = p.idempotencyKey({ name: "a" });
-    p.onError(MAY_HAVE_RUN, { name: "a" });
+    p.onError(IN_DOUBT_FAILURE, { name: "a" });
     expect(p.idempotencyKey({ name: "a" })).toBe(first);
     expect(p.idempotencyKey({ name: "b" })).not.toBe(first);
   });
@@ -31,7 +31,7 @@ describe("pressAgainReplays", () => {
     vi.useFakeTimers();
     const p = pressAgainReplays<{ name: string }>();
     const first = p.idempotencyKey({ name: "a" });
-    p.onError(MAY_HAVE_RUN, { name: "a" });
+    p.onError(IN_DOUBT_FAILURE, { name: "a" });
     vi.advanceTimersByTime(REPLAY_WINDOW_MS);
     expect(p.idempotencyKey({ name: "a" })).not.toBe(first);
   });

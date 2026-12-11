@@ -349,40 +349,6 @@ is an ordinary workflow run parented on the calling session, so it lands
 in the same unsupervised population as an agent-launched run — and its
 frames arrive on the calling chat's topic, which is why the row opens no
 run tab.`,
-	"capability.workspaceTrusted": `workspaceTrusted is the trust verdict every workspace-scoped read in
-KAS is gated on, and marotte sends true because that is what it already
-gets: the mount is the user's own repository tree, the container hands the
-agent a root shell over it, and nothing about that is safer for the agent
-reading the repo's own steering files.
-
-What it gates, measured in 2.18.0: scanNestedAgentsMd returns an empty
-map outright when it is false (the only hard gate on the nested AGENTS.md
-walk); NodeSteeringDocumentSource and ProgressiveContextManager filter
-workspace-scoped docs and items out; executionAllowed(v2) is exactly
-this flag, so v2 hooks load but never fire
-("hooks.v2.executionDisabledUntrustedWorkspace");
-buildUntrustedAutoloadAskRules injects ask rules over the config
-directories; MCPConfigManager skips the workspace server files; and the
-agent-profile watcher is not started.
-
-Sending it changes NOTHING today, and that is deliberate rather than a
-happy accident: this version takes workspaceTrusted as a KiroAgent
-CONSTRUCTOR option and BOTH entry points hardcode it to true, so no
-client key by this name is read anywhere in the bundle — resolveCapabilities
-does not map it and neither clientMeta nor kiroMeta is ever its receiver.
-The row's value is therefore the record, not the mechanism: it states
-which side of the gate marotte means to be on, in the one place a reader
-looks for that, so an upstream release that starts reading a client key
-finds marotte's answer already written down instead of inheriting a
-default nobody chose. It is also the same gate that widens the
-untrusted-repository surface in a filed security report, which is the
-reason to want the answer visible as a line a human can flip rather than
-implied by silence.
-
-Harmless to send meanwhile: initialize reads _meta.kiro as a plain object
-(no schema, no strict()), so an unread key is ignored. If this row ever
-needs to be false, the WITHHOLDING is what expresses it — an absent key
-reads as false at every one of the sites above.`,
 	"setting.sessionEviction": `WITHHELD, pending a probe that prices it. sessionEviction is an
 opt-in disk budget: resolveSessionEviction reads {enabled, maxBytes} off
 the session call's own settings, and when enabled createNewSessionState

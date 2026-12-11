@@ -5,6 +5,7 @@
 
 import { batch, el, effect, signal, touch, untracked } from "@cplieger/reactive";
 import { announce } from "./legacy-ui/announce.js";
+import { saidOr } from "./actions/server-sentence.js";
 import { join, split } from "@cplieger/keyenc";
 import { openRunRefs, openRunTab, openTab, parentChatRef, tabIdFor } from "./tabs.js";
 import { mountRunDecisionDock, rerenderDocks, runPendingAsks } from "./decision-dock.js";
@@ -487,7 +488,7 @@ const stepStackSource: SteerStackSource = {
     }
     if (DEFINITE_REFUSALS.has(outcome.error.status ?? 0)) {
       restoreRunComposer(edit);
-      stepRefused(t.workflowID, outcome.error.message);
+      stepRefused(t.workflowID, saidOr(outcome.error, "Could not take the message back"));
       return;
     }
     stepRefused(t.workflowID, "Could not confirm the message was taken back");
@@ -513,7 +514,7 @@ const stepStackSource: SteerStackSource = {
       stepRefused(
         t.workflowID,
         DEFINITE_REFUSALS.has(outcome.error.status ?? 0)
-          ? outcome.error.message
+          ? saidOr(outcome.error, "Could not delete the message")
           : "Could not delete the message",
       );
     }

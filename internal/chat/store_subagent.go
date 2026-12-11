@@ -215,15 +215,15 @@ func (s *Store) chainWithChildren(chatID marotte.ChatID, chain []string) []strin
 	return slices.Concat(children, chain)
 }
 
-// nameChildCardsLocked stamps each tool_call a child's record names as its card with the child's session and job,
-// for a read of the chat: kiro-cli names a child only on the card's move update, which reaches no entry until the
-// result. An unreadable children directory or record leaves the cards as they are. Caller holds the chat's lock.
-func (s *Store) nameChildCardsLocked(chatID marotte.ChatID, entries []marotte.Entry) {
+// childCardsLocked maps each card a child's record names to the child's session, for a read of the chat: kiro-cli
+// names a child only on the card's move update, which reaches no entry until the result. An unreadable children
+// directory or record leaves its cards out. Caller holds the chat's lock.
+func (s *Store) childCardsLocked(chatID marotte.ChatID) map[string]string {
 	sessions, err := s.childSessions(chatID)
 	if err != nil {
 		slog.Warn("chat read: sub-agent sessions could not be listed; their cards are served unnamed",
 			"chat_id", logsafe.Field(string(chatID)), "error", logsafe.Field(err.Error()))
-		return
+		return nil
 	}
 	cards := make(map[string]string, len(sessions))
 	for _, session := range sessions {
@@ -235,6 +235,11 @@ func (s *Store) nameChildCardsLocked(chatID marotte.ChatID, entries []marotte.En
 			cards[rec.Card] = rec.Session
 		}
 	}
+	return cards
+}
+
+// nameChildCards stamps each tool_call cards names with its child's session and job.
+func nameChildCards(cards map[string]string, entries []marotte.Entry) {
 	for i := range entries {
 		if session, ok := cards[entries[i].ID]; ok && entries[i].Kind == marotte.EntryKindToolCall {
 			nameChildCard(&entries[i], session)
@@ -307,47 +312,93 @@ func (s *Store) writeSubagentLog(ctx context.Context, chatID marotte.ChatID, ses
 
 // subagentRead is one child's record and log as search and export read them, drawn being its drawn turns.
 type subagentRead struct {
+	// read is the child log's snapshot, which logsRead.decode turns into entries.
+	read    *TurnRead
 	entries []marotte.Entry
 	drawn   map[string]struct{}
 	child   SubagentChild
 }
 
-// subagentReadsLocked reads every recorded child of chatID, oldest first. The caller holds the chat's lock and has
-// checked its header. A child directory with no record yet is skipped; any other unreadable
+// logsRead is a chat's log and each sub-agent's log, snapshotted under the chat's lock and decoded after it.
+type logsRead struct {
+	read     *TurnRead
+	children []subagentRead
+}
+
+// snapshotLogsLocked snapshots l, the chat's log, and every recorded child's log, oldest child first. The caller holds
+// the chat's lock and has checked its header. A child directory with no record yet is skipped; any other unreadable
 // child fails the read, so a search never reports a miss for text it did not read.
-func (s *Store) subagentReadsLocked(ctx context.Context, chatID marotte.ChatID) ([]subagentRead, error) {
+func (s *Store) snapshotLogsLocked(ctx context.Context, chatID marotte.ChatID, l *EntryLog) (logsRead, error) {
 	sessions, err := s.childSessions(chatID)
 	if err != nil {
-		return nil, err
+		return logsRead{}, err
 	}
-	out := make([]subagentRead, 0, len(sessions))
+	read, err := l.snapshotAll()
+	if err != nil {
+		return logsRead{}, err
+	}
+	snap := logsRead{read: read, children: make([]subagentRead, 0, len(sessions))}
 	for _, session := range sessions {
-		dir, derr := s.subagentDir(chatID, session)
-		if derr != nil {
-			return nil, derr
+		r, ok, cerr := s.snapshotChildLocked(ctx, chatID, session)
+		if cerr != nil {
+			snap.close()
+			return logsRead{}, cerr
 		}
-		rec, rerr := readChildRecord(dir)
-		if errors.Is(rerr, ErrSubagentNotFound) {
-			continue
+		if ok {
+			snap.children = append(snap.children, r)
 		}
-		if rerr != nil {
-			return nil, rerr
-		}
-		r := subagentRead{child: rec}
-		if lerr := s.withSubagentLogLocked(ctx, chatID, session, dir, func(l *EntryLog) error {
-			var aerr error
-			if r.entries, aerr = l.All(); aerr != nil {
-				return aerr
-			}
-			r.drawn = drawnSet(l.RailRows())
-			return nil
-		}); lerr != nil {
-			return nil, fmt.Errorf("sub-agent log %s: %w", logsafe.Field(session), lerr)
-		}
-		out = append(out, r)
 	}
-	slices.SortFunc(out, func(a, b subagentRead) int { return cmp.Compare(a.child.CreatedAt, b.child.CreatedAt) })
-	return out, nil
+	slices.SortFunc(snap.children, func(a, b subagentRead) int { return cmp.Compare(a.child.CreatedAt, b.child.CreatedAt) })
+	return snap, nil
+}
+
+// snapshotChildLocked is one child's record, drawn turns and log snapshot; false for a child with no record yet.
+func (s *Store) snapshotChildLocked(ctx context.Context, chatID marotte.ChatID, session string) (subagentRead, bool, error) {
+	dir, err := s.subagentDir(chatID, session)
+	if err != nil {
+		return subagentRead{}, false, err
+	}
+	rec, err := readChildRecord(dir)
+	if errors.Is(err, ErrSubagentNotFound) {
+		return subagentRead{}, false, nil
+	}
+	if err != nil {
+		return subagentRead{}, false, err
+	}
+	r := subagentRead{child: rec}
+	if lerr := s.withSubagentLogLocked(ctx, chatID, session, dir, func(l *EntryLog) error {
+		var aerr error
+		r.read, aerr = l.snapshotAll()
+		r.drawn = drawnSet(l.RailRows())
+		return aerr
+	}); lerr != nil {
+		return subagentRead{}, false, fmt.Errorf("sub-agent log %s: %w", logsafe.Field(session), lerr)
+	}
+	return r, true, nil
+}
+
+// decode decodes the chat's log and each child's, closing every snapshot.
+func (snap logsRead) decode() ([]marotte.Entry, []subagentRead, error) {
+	defer snap.close()
+	entries, err := snap.read.Entries()
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range snap.children {
+		c := &snap.children[i]
+		if c.entries, err = c.read.Entries(); err != nil {
+			return nil, nil, fmt.Errorf("sub-agent log %s: %w", logsafe.Field(c.child.Session), err)
+		}
+	}
+	return entries, snap.children, nil
+}
+
+// close releases every snapshot; Entries already closed a decoded one, whose second close does nothing.
+func (snap logsRead) close() {
+	snap.read.close()
+	for i := range snap.children {
+		snap.children[i].read.close()
+	}
 }
 
 // evictIdleLocked closes and drops a child log with no open turn; the next use reopens it. Caller holds the chat's
@@ -377,19 +428,19 @@ func (s *Store) removeSubagentLogs(chatID marotte.ChatID) {
 	})
 }
 
-// SubagentEntries answers every entry of chatID's child log under the chat's lock: a chat with no header is
-// ErrChatNotFound or ErrTombstoned, a chat with no record of the child ErrSubagentNotFound.
+// SubagentEntries answers every entry of chatID's child log, snapshotted under the chat's lock and decoded after it: a
+// chat with no header is ErrChatNotFound or ErrTombstoned, a chat with no record of the child ErrSubagentNotFound.
 func (s *Store) SubagentEntries(ctx context.Context, chatID marotte.ChatID, session string) ([]marotte.Entry, error) {
-	var out []marotte.Entry
+	var read *TurnRead
 	err := s.withSubagentLog(ctx, chatID, session, func(l *EntryLog) error {
 		var rerr error
-		out, rerr = l.All()
+		read, rerr = l.snapshotAll()
 		return rerr
 	})
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return read.Entries()
 }
 
 // OpenSubagentTurn appends a turn_open to chatID's child log and answers it.

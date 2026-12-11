@@ -3,14 +3,14 @@
 
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { contrastScript, noContrastScript } from "./__test-helpers__/css-pair.js";
 import { ruleBody } from "./__test-helpers__/css-rules.js";
 import { contextInk } from "./context-indicator.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const script = join(here, "..", "scripts", "css-contrast.py");
 const css = (): string => readFileSync(join(here, "css", "15-input.css"), "utf8");
 
 /** The `--ctx-ink-*` shades a rule declares. */
@@ -53,7 +53,7 @@ for th in cc.parse_themes():
 
 /** The lowest ratio any ink reaches on `bg`, per theme. */
 function worst(inks: string[], bg: string): { theme: string; ratio: number; ink: string }[] {
-  const out = execFileSync("python3", ["-c", WORST_PY, script, bg], {
+  const out = execFileSync("python3", ["-c", WORST_PY, contrastScript, bg], {
     encoding: "utf8",
     input: inks.join("\n"),
   });
@@ -78,8 +78,7 @@ function resolved(selector: string): string[] {
   );
 }
 
-// Stryker's sandbox copies static-src alone and the script lives outside it, so its absence is a skip.
-describe.skipIf(!existsSync(script))("the context pill's share, as text", () => {
+describe.skipIf(noContrastScript)("the context pill's share, as text", () => {
   it.each(["--c-bg-primary", "--c-bg-tertiary"])("clears 4.5:1 at rest and on hover (%s)", (bg) => {
     for (const m of worst(resolved(".pill-context"), bg)) {
       expect(m.ratio, `${m.theme}: ${m.ink} on ${bg}`).toBeGreaterThanOrEqual(4.5);

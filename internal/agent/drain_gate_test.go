@@ -192,7 +192,7 @@ func TestAnswerConnectionRequest_OnceShutdownBeganAnswersASignInAskWithTheCreden
 	t.Parallel()
 	g := newGateRun(t, filemodetest.NewDisk())
 	g.signIn(t)
-	asker := newFakeBridge()
+	asker := g.currentSession()
 	beginDraining(g.h)
 
 	if !g.h.answerConnectionRequest(asker, laneRequest(9, gateCallback, "")) {
@@ -221,7 +221,7 @@ func TestAnswerConnectionRequest_OnceShutdownBeganCutsAHangingRenewalShortAtTheB
 		g.signIn(t)
 		g.b.set(false, false, nil)
 		g.b.setHang(true)
-		asker := newFakeBridge()
+		asker := g.currentSession()
 		beginDraining(g.h)
 
 		start := time.Now()

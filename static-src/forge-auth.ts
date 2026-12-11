@@ -19,6 +19,7 @@ import {
 } from "./forge-store.js";
 import { rowStatus, usableStatus } from "./forge-auth-status.js";
 import { registerCleanup } from "./actions/index.js";
+import { ownSentence } from "./actions/server-sentence.js";
 import { withAsyncFeedback } from "./async-button.js";
 import { signal, effect, el, touch } from "@cplieger/reactive";
 import { join } from "@cplieger/keyenc";
@@ -254,7 +255,7 @@ function buildKindSection(kind: ForgeKind): HTMLElement {
   const badge = el(
     "span",
     { className: `forge-kind-badge forge-kind-${kind}` },
-    iconEl(FORGE_ICONS[kind] ?? ""),
+    iconEl(FORGE_ICONS[kind]),
   );
   const section = buildSectionShell(kind, badge, kindTitle(kind), (s) => {
     showAddPane(s, kind);
@@ -555,6 +556,10 @@ function setRowNote(id: string, note: string): void {
   bumpState();
 }
 
+/** internal/forges/check.go's two 409 refusals of a check. */
+const CHECK_BUSY = "a check of this account is already running; its result shows here when it ends";
+const RECONNECT_REQUIRED = "this account needs a new sign-in; a check cannot revive it";
+
 /**
  * Rejects when the check failed, after the row says why. The two 409s are answers, not failures: `check_busy` names
  * the check already running, and `reconnect_required` means the page had not yet applied the row's new status.
@@ -567,15 +572,15 @@ async function onProbe(id: string): Promise<void> {
   }
   if (o.status === "error") {
     if (o.error.code === "check_busy") {
-      noteBusy(id, o.error.message);
+      noteBusy(id, CHECK_BUSY);
       return;
     }
     if (o.error.code === "reconnect_required") {
-      setRowNote(id, o.error.message);
+      setRowNote(id, RECONNECT_REQUIRED);
       await readForges();
       return;
     }
-    setRowNote(id, `Could not check the connection. ${o.error.message}`);
+    setRowNote(id, `Could not check the connection. ${ownSentence(o.error)}`);
     throw new Error(o.error.message);
   }
   await readForges();
@@ -848,7 +853,7 @@ async function onSignOut(id: string, account: string, btn: HTMLButtonElement): P
     // A 5xx can follow a committed removal, so the rows are read whatever the answer.
     void readForges();
     if (o.status === "error") {
-      setRowNote(id, `Could not sign out. ${o.error.message}`);
+      setRowNote(id, `Could not sign out. ${ownSentence(o.error)}`);
       throw new Error(o.error.message);
     }
   });

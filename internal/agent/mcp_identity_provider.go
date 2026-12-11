@@ -16,7 +16,6 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
-	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/translate"
 )
@@ -65,8 +64,14 @@ func (s *idpState) clear() {
 	s.signIn, s.status, s.known, s.signInError, s.warmedFor = orgSignIn{}, nil, false, "", ""
 }
 
-// recordIdentityProviderLocked takes a frame's provider block as the engine's.
+// recordIdentityProviderLocked takes a frame's provider block as the engine's, its issuer in the served form
+// (mcp.MaskedURL), since KAS echoes the configured one.
 func (reg *mcpRegistry) recordIdentityProviderLocked(status *marotte.MCPIdentityProviderStatus) {
+	if status != nil {
+		cp := *status
+		cp.Issuer = mcp.MaskedURL(cp.Issuer)
+		status = &cp
+	}
 	reg.idp.status, reg.idp.known = status, true
 	if reg.idp.recorded != nil {
 		close(reg.idp.recorded)
@@ -145,7 +150,7 @@ func (reg *mcpRegistry) identityProviderStatus(ctx context.Context, cfg *mcp.Ide
 		if warm {
 			wctx, cancel := context.WithTimeout(ctx, idpWarmTimeout)
 			if err := reg.warmIdentityProvider(wctx); err != nil {
-				slog.Warn("mcp: the observer pass that reads the organization sign-in failed", "error", err)
+				slog.Warn("mcp: the observer pass that reads the organization sign-in failed", rpcFailureAttrs(err)...)
 			}
 			cancel()
 		}
@@ -175,7 +180,7 @@ func idpConfigKey(cfg *mcp.IdentityProvider) string {
 // idpShowsLocked reports whether the status already describes cfg: invalid-config names no issuer.
 func (reg *mcpRegistry) idpShowsLocked(cfg *mcp.IdentityProvider) bool {
 	st := reg.idp.status
-	return reg.idp.known && st != nil && (st.State == marotte.MCPIdentityProviderInvalidConfig || st.Issuer == cfg.Issuer)
+	return reg.idp.known && st != nil && (st.State == marotte.MCPIdentityProviderInvalidConfig || st.Issuer == mcp.MaskedURL(cfg.Issuer))
 }
 
 // warmIdentityProvider holds an observer pass open until a status arrives or ctx ends.
@@ -208,7 +213,7 @@ func (reg *mcpRegistry) refreshIdentityProvider() {
 		ctx, cancel := context.WithTimeout(reg.lifetime.shutdownCtx, idpWarmTimeout)
 		defer cancel()
 		if err := reg.warmIdentityProvider(ctx); err != nil {
-			slog.Debug("mcp: re-reading the organization sign-in failed", "error", err)
+			slog.Debug("mcp: re-reading the organization sign-in failed", rpcFailureAttrs(err)...)
 		}
 	})
 }
@@ -251,8 +256,8 @@ func (reg *mcpRegistry) sendOrgSignIn(h engineHandle, attempt uint64) {
 	_, err := h.Call(ctx, methodKiroMCPIdPSignIn, map[string]any{})
 	reason := ""
 	if err != nil {
-		reason = rpcerr.Text(err)
-		slog.Info("mcp: the organization sign-in ended without signing in", "error", err)
+		reason = orgSignInRefusedReason
+		slog.Info("mcp: the organization sign-in ended without signing in", rpcFailureAttrs(err)...)
 	}
 	if reg.endOrgSignIn(attempt, reason) {
 		reg.refreshIdentityProvider()
@@ -280,6 +285,10 @@ func (reg *mcpRegistry) dropOrgSignInLocked() {
 	}
 	reg.idp.signIn = orgSignIn{}
 }
+
+// orgSignInRefusedReason is the card's reason for a Sign in kiro-cli ended without signing in; its own text is only
+// logged by size.
+const orgSignInRefusedReason = "kiro-cli ended the organization sign-in without signing in; try Sign in again"
 
 // errOrgSignOutFailed is a sign-out the engine refused or did not answer; the engine's own text is only logged by size.
 var errOrgSignOutFailed = errors.New("kiro-cli did not sign out of the organization")
@@ -350,8 +359,7 @@ func (reg *mcpRegistry) handleIdentityProviderSignIn(w http.ResponseWriter, r *h
 	case err == nil:
 		w.WriteHeader(http.StatusAccepted)
 	case errors.Is(err, errMCPResetNoEngine):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+		httpreply.EngineDown(w)
 	default:
 		httpreply.Conflict(w, err.Error())
 	}
@@ -368,8 +376,7 @@ func (reg *mcpRegistry) handleIdentityProviderSignOut(w http.ResponseWriter, r *
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, errMCPResetNoEngine):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+		httpreply.EngineDown(w)
 	default:
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli did not sign out of the organization."))
 	}

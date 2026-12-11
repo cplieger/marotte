@@ -18,6 +18,14 @@ import (
 
 // A REAL filesystem: symlink resolution across a root boundary is what MapFS cannot express.
 
+// testGuard is newRootGuard released when the test ends.
+func testGuard(t *testing.T, dir, category string, sensitive filebrowse.Sensitive) *rootGuard {
+	t.Helper()
+	g := newRootGuard(dir, category, sensitive)
+	t.Cleanup(g.release)
+	return g
+}
+
 // symlinkOr skips when the platform or filesystem refuses symlinks, so the suite
 // stays runnable rather than failing for an unrelated reason.
 func symlinkOr(t *testing.T, target, name string) {
@@ -45,11 +53,11 @@ func TestKiroDocsGuard_RefusesASymlinkOutOfTheScannedTree(t *testing.T) {
 	}
 	symlinkOr(t, outside, filepath.Join(kiro, "steering"))
 
-	guard := newRootGuard(kiro, "ws/.kiro", filebrowse.Sensitive{})
-	if guard.allows("steering") {
+	guard := testGuard(t, kiro, "ws/.kiro", filebrowse.Sensitive{})
+	if guard.allow("steering").allowed {
 		t.Error("the symlinked category directory was admitted; the walk would enumerate its target")
 	}
-	if guard.allows("steering/creds.md") {
+	if guard.allow("steering/creds.md").allowed {
 		t.Error("a file outside the scanned tree was admitted")
 	}
 }
@@ -165,10 +173,10 @@ func TestKiroDocsGuard_RefusesASymlinkedFlatCategoryDirectory(t *testing.T) {
 	if err := os.MkdirAll(kiro, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	guard := newRootGuard(kiro, "ws/.kiro", filebrowse.Sensitive{})
+	guard := testGuard(t, kiro, "ws/.kiro", filebrowse.Sensitive{})
 	for _, category := range []string{"skills", "agents", "hooks"} {
 		symlinkOr(t, outside, filepath.Join(kiro, category))
-		if guard.allows(category) {
+		if guard.allow(category).allowed {
 			t.Errorf("%q was admitted; the scanner would ReadDir its target", category)
 		}
 	}
@@ -266,24 +274,21 @@ func TestKiroDocsGuard_ASymlinkedRootIsItsOwnBoundary(t *testing.T) {
 }
 
 // TestKiroDocsGuard_ConsultsTheSharedSensitiveDenylist pins that the shared deny list is
-// checked on the RESOLVED path, the only form that can match.
+// checked inside the scanned root, where only the list can refuse a path.
 func TestKiroDocsGuard_ConsultsTheSharedSensitiveDenylist(t *testing.T) {
-	for _, sensitive := range []string{
-		"/config/home/.aws/sso/cache/token.md",
-		"/config/chats/abc.md",
-		"/config/mcp.json",
-	} {
-		if !(filebrowse.Sensitive{}).Blocks(sensitive) {
-			t.Fatalf("fixture wrong: %q is not on the shared denylist", sensitive)
+	cfg := t.TempDir()
+	for _, rel := range []string{"home/.aws/sso/cache/token.md", "chats/abc.md", "mcp.json"} {
+		writeFile(t, cfg, rel, "---\ndescription: x\n---\n")
+	}
+	guard := testGuard(t, cfg, "test", filebrowse.NewSensitive(cfg))
+	for _, rel := range []string{"home", "home/.aws/sso/cache/token.md", "chats/abc.md", "mcp.json"} {
+		if guard.allow(rel).allowed {
+			t.Errorf("%s inside the scanned root was admitted", rel)
 		}
-	}
-	g := &rootGuard{base: "/config", dir: "/config", category: "test"}
-	// Inside the root, so only the deny list can refuse it.
-	if g.allow("home/.aws/sso/cache/token.md").allowed {
-		t.Error("a sensitive path inside the scanned root was admitted")
-	}
-	if g.allow("chats/abc.md").allowed {
-		t.Error("the chat store was admitted")
+		if f, err := guard.Open(rel); err == nil {
+			_ = f.Close()
+			t.Errorf("%s inside the scanned root was opened", rel)
+		}
 	}
 }
 
@@ -293,11 +298,11 @@ func TestKiroDocsGuard_UsesTheConfiguredRoot(t *testing.T) {
 	cfg := t.TempDir()
 	writeFile(t, cfg, "forge-store/notes.md", "---\ndescription: x\n---\n")
 	writeFile(t, cfg, "steering/ok.md", "---\ndescription: ok\n---\n")
-	guard := newRootGuard(cfg, "test", filebrowse.NewSensitive(cfg))
-	if guard.allows("forge-store/notes.md") {
+	guard := testGuard(t, cfg, "test", filebrowse.NewSensitive(cfg))
+	if guard.allow("forge-store/notes.md").allowed {
 		t.Error("a file in the configured root's forge-store was admitted")
 	}
-	if !guard.allows("steering/ok.md") {
+	if !guard.allow("steering/ok.md").allowed {
 		t.Error("an ordinary document under the configured root was refused")
 	}
 }
@@ -306,8 +311,8 @@ func TestKiroDocsGuard_UsesTheConfiguredRoot(t *testing.T) {
 // The alternative — treating an unnameable root as permissive — is the failure
 // mode a guard exists to prevent.
 func TestKiroDocsGuard_UnresolvableRootRefusesEverything(t *testing.T) {
-	guard := newRootGuard(filepath.Join(t.TempDir(), "nope"), "ws/.kiro", filebrowse.Sensitive{})
-	if guard.allows("steering/a.md") {
+	guard := testGuard(t, filepath.Join(t.TempDir(), "nope"), "ws/.kiro", filebrowse.Sensitive{})
+	if guard.allow("steering/a.md").allowed {
 		t.Error("an unresolvable root admitted a path")
 	}
 }
@@ -473,7 +478,7 @@ func (swappedFS) Stat(name string) (fs.FileInfo, error) {
 
 func TestReadCappedFS_RefusesWhatTheOpenFindsIsNoRegularFile(t *testing.T) {
 	root := swappedFS{fstest.MapFS{"steering/x.md": {Mode: fs.ModeNamedPipe}}}
-	if _, _, err := readCappedFS(root, "steering/x.md", ""); !errors.Is(err, filesafe.ErrNotRegular) {
+	if _, _, err := readCappedFS(root, "steering/x.md"); !errors.Is(err, filesafe.ErrNotRegular) {
 		t.Errorf("readCappedFS = %v, want ErrNotRegular", err)
 	}
 }
@@ -491,9 +496,9 @@ func TestReadGuardedFS_RefusesALinkRepointedAfterTheVerdict(t *testing.T) {
 	if err := os.Symlink(filepath.Join(kiro, "agents", "real.md"), link); err != nil {
 		t.Fatal(err)
 	}
-	inner := newRootGuard(kiro, catAgent, filebrowse.Sensitive{})
+	g := testGuard(t, kiro, catAgent, filebrowse.Sensitive{})
 	guard := pathGuard(func(rel string) docVerdict {
-		v := inner(rel)
+		v := g.allow(rel)
 		if err := os.Remove(link); err != nil {
 			t.Fatal(err)
 		}
@@ -502,19 +507,19 @@ func TestReadGuardedFS_RefusesALinkRepointedAfterTheVerdict(t *testing.T) {
 		}
 		return v
 	})
-	data, _, mtime, err := readGuardedFS(kiroDirFS(kiro), "agents/x.md", guard)
-	if !errors.Is(err, errRefused) || strings.Contains(string(data), "s3cr3t") || mtime != nil {
+	data, _, mtime, err := readGuardedFS(g, "agents/x.md", guard)
+	if err == nil || strings.Contains(string(data), "s3cr3t") || mtime != nil {
 		t.Errorf("readGuardedFS = %q, %v, %v; want refused with no bytes or time", data, mtime, err)
 	}
 }
 
-// TestKiroDirFS_OpensAFifoWithoutBlocking pins the open readCappedFS's fstat relies on.
-func TestKiroDirFS_OpensAFifoWithoutBlocking(t *testing.T) {
+// TestRootGuard_OpensAFifoWithoutBlocking pins the open readCappedFS's fstat relies on.
+func TestRootGuard_OpensAFifoWithoutBlocking(t *testing.T) {
 	dir := t.TempDir()
 	mkfifoOr(t, filepath.Join(dir, "x.md"))
 	done := make(chan error, 1)
 	go func() {
-		f, err := kiroDirFS(dir).Open("x.md")
+		f, err := testGuard(t, dir, "test", filebrowse.Sensitive{}).Open("x.md")
 		if err == nil {
 			_ = f.Close()
 		}
@@ -526,7 +531,7 @@ func TestKiroDirFS_OpensAFifoWithoutBlocking(t *testing.T) {
 			t.Errorf("open: %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("kiroDirFS blocked opening a fifo")
+		t.Fatal("the guard blocked opening a fifo")
 	}
 }
 
@@ -534,8 +539,8 @@ func TestKiroDocsGuard_RefusesAStaleWriteTempBesideADeniedFile(t *testing.T) {
 	cfg := t.TempDir()
 	writeFile(t, cfg, "forge-connections.json", "{}")
 	writeFile(t, cfg, ".atomicfile-4242.tmp", "---\ndescription: x\n---\n")
-	guard := newRootGuard(cfg, "test", filebrowse.NewSensitive(cfg))
-	if guard.allows(".atomicfile-4242.tmp") {
+	guard := testGuard(t, cfg, "test", filebrowse.NewSensitive(cfg))
+	if guard.allow(".atomicfile-4242.tmp").allowed {
 		t.Error("the stale write temp beside forge-connections.json was admitted")
 	}
 }
@@ -547,7 +552,9 @@ func TestSkillsGuard_HomeSkillsLinkedIntoAProtectedTreeListsNothing(t *testing.T
 		t.Helper()
 		kiroHome := filepath.Join(cfg, "home", ".kiro")
 		root := kiroRoot{fsPath: kiroHome, prefix: strings.TrimPrefix(kiroHome, "/"), scope: scopeHome, skillsOnly: true}
-		return scanDocsSkills(t.Context(), kiroDirFS(kiroHome), root.prefix, newSkillsGuard(root, filebrowse.NewSensitive(cfg))).docs
+		g := newSkillsGuard(root, filebrowse.NewSensitive(cfg))
+		t.Cleanup(g.release)
+		return scanDocsSkills(t.Context(), g, root.prefix, g.allow).docs
 	}
 	t.Run("own skills", func(t *testing.T) {
 		cfg := t.TempDir()
@@ -568,5 +575,73 @@ func TestSkillsGuard_HomeSkillsLinkedIntoAProtectedTreeListsNothing(t *testing.T
 				t.Errorf("skills = %+v, want none from the protected %s", docs, target)
 			}
 		})
+	}
+}
+
+// swapAfterVerdict answers inner's verdict, then runs swap, as a change between the verdict and the read would.
+func swapAfterVerdict(t *testing.T, inner pathGuard, swap func() error) pathGuard {
+	t.Helper()
+	return func(rel string) docVerdict {
+		v := inner(rel)
+		if err := swap(); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
+// relink replaces the entry at name with a symlink to target.
+func relink(target, name string) func() error {
+	return func() error {
+		if err := os.RemoveAll(name); err != nil {
+			return err
+		}
+		return os.Symlink(target, name)
+	}
+}
+
+// A judged file replaced by a link after the verdict yields none of the link's target, out of the root or on the deny
+// list inside it.
+func TestReadGuardedFS_RefusesAJudgedFileRelinkedAfterTheVerdict(t *testing.T) {
+	cases := []struct {
+		name   string
+		target func(cfg, outside string) string
+	}{
+		{"out of the root", func(_, outside string) string { return outside }},
+		{"onto the deny list", func(cfg, _ string) string { return filepath.Join(cfg, "mcp.json") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := filepath.Join(dir, "cfg")
+			writeFile(t, cfg, "agents/x.md", "---\nname: real\n---\n")
+			writeFile(t, cfg, "mcp.json", "---\nname: s3cr3t\n---\n")
+			outside := filepath.Join(dir, "outside.md")
+			if err := os.WriteFile(outside, []byte("---\nname: s3cr3t\n---\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			judged := filepath.Join(cfg, "agents", "x.md")
+			g := testGuard(t, cfg, catAgent, filebrowse.NewSensitive(cfg))
+			guard := swapAfterVerdict(t, g.allow, relink(tc.target(cfg, outside), judged))
+			data, _, mtime, err := readGuardedFS(g, "agents/x.md", guard)
+			if err == nil || strings.Contains(string(data), "s3cr3t") || mtime != nil {
+				t.Errorf("readGuardedFS = %q, %v, %v; want an error with no bytes or time", data, mtime, err)
+			}
+		})
+	}
+}
+
+// A judged directory replaced by a link out of the root after the verdict lists none of the target's names.
+func TestReadGuardedDir_RefusesAJudgedDirectoryRelinkedAfterTheVerdict(t *testing.T) {
+	dir := t.TempDir()
+	kiro := filepath.Join(dir, ".kiro")
+	writeFile(t, kiro, "agents/real.md", "---\nname: real\n---\n")
+	outside := filepath.Join(dir, "outside")
+	writeFile(t, outside, leakName+".md", "---\nname: x\n---\n")
+	g := testGuard(t, kiro, catAgent, filebrowse.Sensitive{})
+	guard := swapAfterVerdict(t, g.allow, relink(outside, filepath.Join(kiro, "agents")))
+	entries, err := readGuardedDir(g, "agents", guard)
+	if err == nil || slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return strings.Contains(e.Name(), leakName) }) {
+		t.Errorf("readGuardedDir = %v, %v; want an error with no names from outside the root", entries, err)
 	}
 }

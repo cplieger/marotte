@@ -259,6 +259,20 @@ function ownDeclarations(body: string): string[] {
   return buf.split(";").map((d) => d.trim());
 }
 
+/** Every rule and at-rule, nested ones included, each at its outermost rule's line. A nested
+ *  prelude follows its parent's declarations, which `rules` folds into the selector. */
+function* everyRule(
+  css: string,
+  line?: number,
+): Generator<{ selector: string; body: string; line: number }> {
+  for (const rule of rules(css)) {
+    const at = line ?? rule.line;
+    const selector = rule.selector.slice(rule.selector.lastIndexOf(";") + 1).trim();
+    yield { selector: selector.replace(/\s+/g, " "), body: rule.body, line: at };
+    yield* everyRule(rule.body, at);
+  }
+}
+
 describe("the selected state carries fill and ink together", () => {
   const FILL = /^(background|background-color)\s*:\s*var\(--c-selected-bg\)/;
 
@@ -379,10 +393,9 @@ describe("an ink is only paired with a fill it clears", () => {
   });
 
   // An `opacity` below 1 multiplies the ink's measured contrast, and scripts/css-contrast.py cannot see it (it reads the
-  // token graph). Every offender so far declared both in one block. Exempt: an inactive control (WCAG 1.4.3) and chrome,
+  // token graph). Every offender so far declared both in one rule. Exempt: an inactive control (WCAG 1.4.3) and chrome,
   // keyed on the selector.
-  const INACTIVE_STATE =
-    /:disabled|\[disabled\]|aria-disabled|aria-busy|-cloning\b|-rejected\b|-disabled\b/;
+  const INACTIVE_STATE = /:disabled|\[disabled\]|aria-disabled|aria-busy/;
   // Containers whose `color` only feeds an svg's `currentColor` (WCAG 1.4.11's 3:1, not 1.4.3). An explicit list, so a
   // name pattern cannot adopt a control that holds a label. Each entry carries its measured ratio.
   const GRAPHIC_ONLY = new Set([
@@ -402,18 +415,12 @@ describe("an ink is only paired with a fill it clears", () => {
     const offenders: string[] = [];
     for (const sheet of appSheets) {
       const text = stripComments(sheet.text);
-      for (const m of text.matchAll(INNERMOST_BLOCK)) {
-        const body = capture(m, INNERMOST_BLOCK);
-        if (!TEXT_INK.test(body) || !DIMMED.test(body)) {
+      for (const { selector, body, line } of everyRule(text)) {
+        const own = ownDeclarations(body).join(";");
+        if (!TEXT_INK.test(own) || !DIMMED.test(own)) {
           continue;
         }
-        const line = text.slice(0, m.index).split("\n").length;
-        const before = text.slice(0, m.index).split("\n");
-        const selector = (before[before.length - 1] ?? "").trim();
-        if (INACTIVE_STATE.test(selector)) {
-          continue;
-        }
-        if (GRAPHIC_ONLY.has(selector.replace(/\s*\{$/, "").trim())) {
+        if (INACTIVE_STATE.test(selector) || GRAPHIC_ONLY.has(selector)) {
           continue;
         }
         offenders.push(`${sheet.name}:${line} ${selector}`);

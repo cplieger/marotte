@@ -13,126 +13,126 @@ const MAX_SRC = 4096;
 const MAX_DEPTH = 32;
 
 /** Identifiers (`<mi>`): a value, not an operation. */
-const IDENT_CMDS: Readonly<Record<string, string>> = {
-  alpha: "\u03b1",
-  beta: "\u03b2",
-  gamma: "\u03b3",
-  delta: "\u03b4",
-  epsilon: "\u03b5",
-  varepsilon: "\u03b5",
-  zeta: "\u03b6",
-  eta: "\u03b7",
-  theta: "\u03b8",
-  vartheta: "\u03d1",
-  iota: "\u03b9",
-  kappa: "\u03ba",
-  lambda: "\u03bb",
-  mu: "\u03bc",
-  nu: "\u03bd",
-  xi: "\u03be",
-  pi: "\u03c0",
-  varpi: "\u03d6",
-  rho: "\u03c1",
-  varrho: "\u03f1",
-  sigma: "\u03c3",
-  varsigma: "\u03c2",
-  tau: "\u03c4",
-  upsilon: "\u03c5",
-  phi: "\u03c6",
-  varphi: "\u03d5",
-  chi: "\u03c7",
-  psi: "\u03c8",
-  omega: "\u03c9",
-  Gamma: "\u0393",
-  Delta: "\u0394",
-  Theta: "\u0398",
-  Lambda: "\u039b",
-  Xi: "\u039e",
-  Pi: "\u03a0",
-  Sigma: "\u03a3",
-  Upsilon: "\u03a5",
-  Phi: "\u03a6",
-  Psi: "\u03a8",
-  Omega: "\u03a9",
-  infty: "\u221e",
-  partial: "\u2202",
-  nabla: "\u2207",
-  emptyset: "\u2205",
-  varnothing: "\u2205",
-  aleph: "\u2135",
-  hbar: "\u210f",
-  ell: "\u2113",
-};
+const IDENT_CMDS: ReadonlyMap<string, string> = new Map([
+  ["alpha", "\u03b1"],
+  ["beta", "\u03b2"],
+  ["gamma", "\u03b3"],
+  ["delta", "\u03b4"],
+  ["epsilon", "\u03b5"],
+  ["varepsilon", "\u03b5"],
+  ["zeta", "\u03b6"],
+  ["eta", "\u03b7"],
+  ["theta", "\u03b8"],
+  ["vartheta", "\u03d1"],
+  ["iota", "\u03b9"],
+  ["kappa", "\u03ba"],
+  ["lambda", "\u03bb"],
+  ["mu", "\u03bc"],
+  ["nu", "\u03bd"],
+  ["xi", "\u03be"],
+  ["pi", "\u03c0"],
+  ["varpi", "\u03d6"],
+  ["rho", "\u03c1"],
+  ["varrho", "\u03f1"],
+  ["sigma", "\u03c3"],
+  ["varsigma", "\u03c2"],
+  ["tau", "\u03c4"],
+  ["upsilon", "\u03c5"],
+  ["phi", "\u03c6"],
+  ["varphi", "\u03d5"],
+  ["chi", "\u03c7"],
+  ["psi", "\u03c8"],
+  ["omega", "\u03c9"],
+  ["Gamma", "\u0393"],
+  ["Delta", "\u0394"],
+  ["Theta", "\u0398"],
+  ["Lambda", "\u039b"],
+  ["Xi", "\u039e"],
+  ["Pi", "\u03a0"],
+  ["Sigma", "\u03a3"],
+  ["Upsilon", "\u03a5"],
+  ["Phi", "\u03a6"],
+  ["Psi", "\u03a8"],
+  ["Omega", "\u03a9"],
+  ["infty", "\u221e"],
+  ["partial", "\u2202"],
+  ["nabla", "\u2207"],
+  ["emptyset", "\u2205"],
+  ["varnothing", "\u2205"],
+  ["aleph", "\u2135"],
+  ["hbar", "\u210f"],
+  ["ell", "\u2113"],
+]);
 
 /** Relations, binary operators and punctuation (`<mo>`). */
-const OP_CMDS: Readonly<Record<string, string>> = {
-  times: "\u00d7",
-  cdot: "\u22c5",
-  div: "\u00f7",
-  pm: "\u00b1",
-  mp: "\u2213",
-  leq: "\u2264",
-  le: "\u2264",
-  geq: "\u2265",
-  ge: "\u2265",
-  neq: "\u2260",
-  ne: "\u2260",
-  approx: "\u2248",
-  equiv: "\u2261",
-  sim: "\u223c",
-  simeq: "\u2243",
-  cong: "\u2245",
-  propto: "\u221d",
-  to: "\u2192",
-  rightarrow: "\u2192",
-  leftarrow: "\u2190",
-  leftrightarrow: "\u2194",
-  Rightarrow: "\u21d2",
-  Leftarrow: "\u21d0",
-  Leftrightarrow: "\u21d4",
-  mapsto: "\u21a6",
-  in: "\u2208",
-  notin: "\u2209",
-  ni: "\u220b",
-  subset: "\u2282",
-  subseteq: "\u2286",
-  supset: "\u2283",
-  supseteq: "\u2287",
-  cup: "\u222a",
-  cap: "\u2229",
-  setminus: "\u2216",
-  forall: "\u2200",
-  exists: "\u2203",
-  nexists: "\u2204",
-  neg: "\u00ac",
-  land: "\u2227",
-  wedge: "\u2227",
-  lor: "\u2228",
-  vee: "\u2228",
-  oplus: "\u2295",
-  ominus: "\u2296",
-  otimes: "\u2297",
-  ast: "\u2217",
-  star: "\u22c6",
-  circ: "\u2218",
-  bullet: "\u2219",
-  ldots: "\u2026",
-  dots: "\u2026",
-  cdots: "\u22ef",
-  vdots: "\u22ee",
-  ddots: "\u22f1",
-  angle: "\u2220",
-  perp: "\u22a5",
-  parallel: "\u2225",
-  prime: "\u2032",
-  bmod: "mod",
-  lceil: "\u2308",
-  rceil: "\u2309",
-  lfloor: "\u230a",
-  rfloor: "\u230b",
-  langle: "\u27e8",
-  rangle: "\u27e9",
-};
+const OP_CMDS: ReadonlyMap<string, string> = new Map([
+  ["times", "\u00d7"],
+  ["cdot", "\u22c5"],
+  ["div", "\u00f7"],
+  ["pm", "\u00b1"],
+  ["mp", "\u2213"],
+  ["leq", "\u2264"],
+  ["le", "\u2264"],
+  ["geq", "\u2265"],
+  ["ge", "\u2265"],
+  ["neq", "\u2260"],
+  ["ne", "\u2260"],
+  ["approx", "\u2248"],
+  ["equiv", "\u2261"],
+  ["sim", "\u223c"],
+  ["simeq", "\u2243"],
+  ["cong", "\u2245"],
+  ["propto", "\u221d"],
+  ["to", "\u2192"],
+  ["rightarrow", "\u2192"],
+  ["leftarrow", "\u2190"],
+  ["leftrightarrow", "\u2194"],
+  ["Rightarrow", "\u21d2"],
+  ["Leftarrow", "\u21d0"],
+  ["Leftrightarrow", "\u21d4"],
+  ["mapsto", "\u21a6"],
+  ["in", "\u2208"],
+  ["notin", "\u2209"],
+  ["ni", "\u220b"],
+  ["subset", "\u2282"],
+  ["subseteq", "\u2286"],
+  ["supset", "\u2283"],
+  ["supseteq", "\u2287"],
+  ["cup", "\u222a"],
+  ["cap", "\u2229"],
+  ["setminus", "\u2216"],
+  ["forall", "\u2200"],
+  ["exists", "\u2203"],
+  ["nexists", "\u2204"],
+  ["neg", "\u00ac"],
+  ["land", "\u2227"],
+  ["wedge", "\u2227"],
+  ["lor", "\u2228"],
+  ["vee", "\u2228"],
+  ["oplus", "\u2295"],
+  ["ominus", "\u2296"],
+  ["otimes", "\u2297"],
+  ["ast", "\u2217"],
+  ["star", "\u22c6"],
+  ["circ", "\u2218"],
+  ["bullet", "\u2219"],
+  ["ldots", "\u2026"],
+  ["dots", "\u2026"],
+  ["cdots", "\u22ef"],
+  ["vdots", "\u22ee"],
+  ["ddots", "\u22f1"],
+  ["angle", "\u2220"],
+  ["perp", "\u22a5"],
+  ["parallel", "\u2225"],
+  ["prime", "\u2032"],
+  ["bmod", "mod"],
+  ["lceil", "\u2308"],
+  ["rceil", "\u2309"],
+  ["lfloor", "\u230a"],
+  ["rfloor", "\u230b"],
+  ["langle", "\u27e8"],
+  ["rangle", "\u27e9"],
+]);
 
 /** Upright by MathML's multi-character `<mi>` rule. */
 const FUNC_CMDS: ReadonlySet<string> = new Set([
@@ -160,64 +160,64 @@ const FUNC_CMDS: ReadonlySet<string> = new Set([
 ]);
 
 /** Scripts stack under and over in display mode, as TeX sets `\sum_{i=1}^{n}`. */
-const UNDEROVER_CMDS: Readonly<Record<string, string>> = {
-  sum: "\u2211",
-  prod: "\u220f",
-  coprod: "\u2210",
-  bigcup: "\u22c3",
-  bigcap: "\u22c2",
-  lim: "lim",
-  limsup: "lim sup",
-  liminf: "lim inf",
-  max: "max",
-  min: "min",
-  sup: "sup",
-  inf: "inf",
-};
+const UNDEROVER_CMDS: ReadonlyMap<string, string> = new Map([
+  ["sum", "\u2211"],
+  ["prod", "\u220f"],
+  ["coprod", "\u2210"],
+  ["bigcup", "\u22c3"],
+  ["bigcap", "\u22c2"],
+  ["lim", "lim"],
+  ["limsup", "lim sup"],
+  ["liminf", "lim inf"],
+  ["max", "max"],
+  ["min", "min"],
+  ["sup", "sup"],
+  ["inf", "inf"],
+]);
 
 /** Not in UNDEROVER_CMDS: TeX sets integral limits to the side even in display mode. */
-const INTEGRAL_CMDS: Readonly<Record<string, string>> = {
-  int: "\u222b",
-  iint: "\u222c",
-  iiint: "\u222d",
-  oint: "\u222e",
-};
+const INTEGRAL_CMDS: ReadonlyMap<string, string> = new Map([
+  ["int", "\u222b"],
+  ["iint", "\u222c"],
+  ["iiint", "\u222d"],
+  ["oint", "\u222e"],
+]);
 
 /** In ems. */
-const SPACE_CMDS: Readonly<Record<string, string>> = {
-  ",": "0.167em",
-  ":": "0.222em",
-  ";": "0.278em",
-  "!": "-0.167em",
-  " ": "0.25em",
-  thinspace: "0.167em",
-  enspace: "0.5em",
-  quad: "1em",
-  qquad: "2em",
-};
+const SPACE_CMDS: ReadonlyMap<string, string> = new Map([
+  [",", "0.167em"],
+  [":", "0.222em"],
+  [";", "0.278em"],
+  ["!", "-0.167em"],
+  [" ", "0.25em"],
+  ["thinspace", "0.167em"],
+  ["enspace", "0.5em"],
+  ["quad", "1em"],
+  ["qquad", "2em"],
+]);
 
 /** The argument is literal text, handed over unparsed. */
 const TEXT_CMDS: ReadonlySet<string> = new Set(["text", "textrm", "mathrm", "operatorname"]);
 
 /** Keyed by the token after `\left` / `\right`; `.` is the null delimiter. */
-const DELIMS: Readonly<Record<string, string>> = {
-  "(": "(",
-  ")": ")",
-  "[": "[",
-  "]": "]",
-  "|": "|",
-  "{": "{",
-  "}": "}",
-  ".": "",
-  langle: "\u27e8",
-  rangle: "\u27e9",
-  lceil: "\u2308",
-  rceil: "\u2309",
-  lfloor: "\u230a",
-  rfloor: "\u230b",
-  vert: "|",
-  Vert: "\u2016",
-};
+const DELIMS: ReadonlyMap<string, string> = new Map([
+  ["(", "("],
+  [")", ")"],
+  ["[", "["],
+  ["]", "]"],
+  ["|", "|"],
+  ["{", "{"],
+  ["}", "}"],
+  [".", ""],
+  ["langle", "\u27e8"],
+  ["rangle", "\u27e9"],
+  ["lceil", "\u2308"],
+  ["rceil", "\u2309"],
+  ["lfloor", "\u230a"],
+  ["rfloor", "\u230b"],
+  ["vert", "|"],
+  ["Vert", "\u2016"],
+]);
 
 /**
  * These only mean something in unsupported constructs (alignment, macro parameters, comments), so one degrades the
@@ -564,7 +564,7 @@ function parseCommand(c: Cursor, name: string): Atom | null {
       if (d === undefined) {
         return null;
       }
-      const ch = DELIMS[d.v];
+      const ch = DELIMS.get(d.v);
       if (ch === undefined) {
         return null;
       }
@@ -593,25 +593,25 @@ function parseCommand(c: Cursor, name: string): Atom | null {
     mi.setAttribute("mathvariant", "normal");
     return { node: mi, underover: false };
   }
-  const space = SPACE_CMDS[name];
+  const space = SPACE_CMDS.get(name);
   if (space !== undefined) {
     const ms = mel("mspace");
     ms.setAttribute("width", space);
     return { node: ms, underover: false };
   }
-  const large = UNDEROVER_CMDS[name];
+  const large = UNDEROVER_CMDS.get(name);
   if (large !== undefined) {
     return { node: mel("mo", large), underover: true };
   }
-  const integral = INTEGRAL_CMDS[name];
+  const integral = INTEGRAL_CMDS.get(name);
   if (integral !== undefined) {
     return { node: mel("mo", integral), underover: false };
   }
-  const ident = IDENT_CMDS[name];
+  const ident = IDENT_CMDS.get(name);
   if (ident !== undefined) {
     return { node: mel("mi", ident), underover: false };
   }
-  const op = OP_CMDS[name];
+  const op = OP_CMDS.get(name);
   if (op !== undefined) {
     return { node: mel("mo", op), underover: false };
   }

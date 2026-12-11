@@ -178,21 +178,26 @@ func TestMCPIdentityProviderSignIn_RefusesASecondWhileOneStands(t *testing.T) {
 	}
 }
 
-// KAS's refusal ends the Sign in and stays on the card in KAS's words until the next press.
-func TestMCPIdentityProviderSignIn_ARefusalKeepsKiroCLIsReason(t *testing.T) {
+// KAS's refusal ends the Sign in and stays on the card as a fixed reason until the next press: its text can echo a
+// credential, so the card and the log never carry it.
+func TestMCPIdentityProviderSignIn_ARefusalShowsAFixedReason(t *testing.T) {
 	h, _, _ := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
 	lane := fakeSourceOf(t, h).lane
-	lane.setCallRPCErr(methodKiroMCPIdPSignIn, &marotte.RPCError{Code: -32603, Message: "No identity provider is configured."})
+	lane.setCallRPCErr(methodKiroMCPIdPSignIn, &marotte.RPCError{Code: -32603, Message: "Authorization: Bearer CANARY"})
+	logs := captureLogs(t)
 
 	if code := postIDP(h.mcpRegistry.handleIdentityProviderSignIn); code != http.StatusAccepted {
 		t.Fatalf("sign-in = %d, want 202", code)
 	}
 	joinInflight(h)
 	got := servedIDP(h)
-	if got.SigningIn || got.SignInError == "" {
-		t.Errorf("served = %+v, want the sign-in ended with kiro-cli's reason", got)
+	if got.SigningIn || got.SignInError != orgSignInRefusedReason {
+		t.Errorf("served = %+v, want the sign-in ended with %q", got, orgSignInRefusedReason)
+	}
+	if out := logs.String(); strings.Contains(out, "CANARY") || !strings.Contains(out, `"rpc_code":-32603`) {
+		t.Errorf("log = %s, want the RPC code and no engine text", out)
 	}
 	lane.setCallRPCErr(methodKiroMCPIdPSignIn, nil)
 }
@@ -474,5 +479,33 @@ func TestMCPRegistry_RowCarriesTheEnterpriseReason(t *testing.T) {
 	})
 	if n := len(eventsSince(h, before, marotte.EventMCPStatus)); n != 1 {
 		t.Errorf("mcp_status frames = %d, want one for a changed reason", n)
+	}
+}
+
+// KAS echoes the configured issuer in its status: its secret-named query values reach neither the served status nor
+// its frames, while the registry still matches the status to the stored provider.
+func TestMCPRegistry_IdentityProviderServesAMaskedIssuer(t *testing.T) {
+	h, _, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	before := h.bus.fanout.Position().Head
+	issuer := "https://login.acme.example/?tenant_secret=CANARY-issuer"
+	st := signedIn("ada@acme.example")
+	st.Issuer = issuer
+
+	h.mcpRegistry.RecordSessionStatus(t.Context(), "sess_a", translate.MCPSessionStatus{IdentityProvider: st})
+
+	if got := servedIDP(h); got.Status == nil || got.Status.Issuer != "https://login.acme.example/?tenant_secret=***" {
+		t.Errorf("served = %+v, want the issuer with its secret value masked", got.Status)
+	}
+	for _, f := range idpFramesSince(t, h, before) {
+		if f.Status != nil && strings.Contains(f.Status.Issuer, "CANARY") {
+			t.Errorf("frame issuer = %q, want it masked", f.Status.Issuer)
+		}
+	}
+	h.mcpRegistry.mu.RLock()
+	shows := h.mcpRegistry.idpShowsLocked(&mcp.IdentityProvider{Issuer: issuer, ClientID: "kiro-client"})
+	h.mcpRegistry.mu.RUnlock()
+	if !shows {
+		t.Error("idpShowsLocked = false, want the status matched to the stored issuer")
 	}
 }

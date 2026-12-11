@@ -1,5 +1,6 @@
 import type { ForgeKind } from "./wire/types.gen.js";
 import { connectPAT, detectForge, type ConnectionOptions } from "./actions/forge.js";
+import { saidOr } from "./actions/server-sentence.js";
 import { buildAddForm, wireAddForm } from "./add-form.js";
 import type { ConnectionTarget } from "./forge-auth-connection.js";
 import { kindTitle } from "./forge-types.js";
@@ -184,7 +185,7 @@ async function connectAs(
     return null;
   }
   if (o.status === "error") {
-    lines.refuse(o.error.message, o.error.code);
+    lines.refuse(saidOr(o.error, "Could not connect"), o.error.code);
     return null;
   }
   if (o.value.forge_id === "") {
@@ -209,7 +210,7 @@ async function detectThenConnect(
     lines.refuse(
       o.error.code === "family_undetected"
         ? `${host} did not answer as a supported forge (GitHub, GitLab, Gitea or Forgejo). Check the address.`
-        : o.error.message,
+        : saidOr(o.error, "Could not reach the server"),
       o.error.code,
     );
     return null;

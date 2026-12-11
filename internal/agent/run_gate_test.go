@@ -265,12 +265,11 @@ func (g *gateRun) awaitEdgeFinder(t *testing.T) {
 // before a refusal: it moves the vault's answerability, and the gate's sweeps follow that edge on their own.
 func (g *gateRun) askVault(ctx context.Context, t *testing.T) *marotte.RPCError {
 	t.Helper()
-	answer, ok := g.h.signin.hostCallback(gateCallback)
+	answer, ok := g.h.hostCallbackNow(gateCallback)
 	if !ok {
 		t.Fatal("the backend's host callback is not answered")
 	}
-	_, rerr := answer(ctx)
-	return rerr
+	return answer(ctx).Err
 }
 
 // resumeLockFree reports whether the run's resume lock is free by taking and dropping it; a held lock answers false
@@ -590,4 +589,12 @@ func TestSignInGate_ALaunchIsRefusedBeforeAnythingIsCreated(t *testing.T) {
 	if _, _, err := g.h.runs.LaunchScheduled(t.Context(), "bundled://no-such-recipe", launchrule.Row{ID: "s1"}, nil, marotte.RunDefaults{}, time.Time{}); err == nil || errors.Is(err, schedule.ErrNoRunCanStart) {
 		t.Errorf("LaunchScheduled of a missing recipe signed in = %v, want a failure the schedule runner records", err)
 	}
+}
+
+// currentSession is a session of the running engine, which a connection-level ask arrives on.
+func (g *gateRun) currentSession() *fakeBridge {
+	s := newFakeBridge()
+	_, gen := g.h.engine.current()
+	s.openedBy(gen)
+	return s
 }

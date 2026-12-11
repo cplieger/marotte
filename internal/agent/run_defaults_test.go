@@ -21,6 +21,7 @@ import (
 func runDefaultsHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *http.ServeMux) {
 	t.Helper()
 	h, cs, br := newTestHub(opts...)
+	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_pick")
 	seedAttachChat(t, cs)
 	h.catalog.SetModels([]marotte.SessionModel{

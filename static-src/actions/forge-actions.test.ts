@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
 
 vi.mock("../toast.js", () => ({
   info: vi.fn(),
@@ -122,7 +121,7 @@ describe("forge.sign_out", () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 500 }));
     const { signOut } = await import("./forge.js");
     const o = await signOut.dispatch({ forgeId: "gh:1" }).outcome;
-    expect(o.status === "error" && o.error.message).toBe(mayHaveRun("fail"));
+    expect(o.status === "error" && o.error.mayHaveRun).toBe(true);
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalled();
     expect(recentLog()[0]?.status).toBe("error");

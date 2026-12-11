@@ -89,12 +89,13 @@ func gateSessionOpen(h *Runtime) (entered, gate chan struct{}) {
 	entered = make(chan struct{})
 	gate = make(chan struct{})
 	var once sync.Once
-	h.SetPreSessionOpen(func(ctx context.Context) {
+	h.SetPreSessionOpen(func(ctx context.Context) error {
 		once.Do(func() { close(entered) })
 		select {
 		case <-gate:
 		case <-ctx.Done():
 		}
+		return nil
 	})
 	return entered, gate
 }

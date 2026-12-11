@@ -3,7 +3,11 @@
 
 package settings
 
-import "log/slog"
+import (
+	"log/slog"
+	"slices"
+	"strings"
+)
 
 // Settings key names. Reference these instead of bare string literals.
 const (
@@ -197,6 +201,7 @@ var KnownKeys = map[string]struct{}{
 	KeyDebugLogs:                {},
 	KeyEngineHeapMiB:            {},
 	KeyHighThroughput:           {},
+	KeyWorkspaceTrust:           {},
 	KeyHistoryWindowHours:       {},
 	KeyInterruptMode:            {},
 	KeyOutputStyle:              {},
@@ -250,9 +255,9 @@ var KnownKeys = map[string]struct{}{
 	keyTriggerMaxLaunchesPerHour: {},
 }
 
-// OwnerKeys are the KnownKeys only marotte's page may write, because each widens what an agent reaches without
+// ownerKeys are the KnownKeys only marotte's page may write, because each widens what an agent reaches without
 // asking; a program's settings write naming one is refused.
-var OwnerKeys = map[string]struct{}{
+var ownerKeys = map[string]struct{}{
 	// The profile new chats, observer passes and parentless run hosts open with.
 	KeySecurityProfile: {},
 	// Unattended approval of a scheduled or triggered run's tool requests.
@@ -263,6 +268,25 @@ var OwnerKeys = map[string]struct{}{
 	KeySupervisedDefault: {},
 	// The directories beyond the workspace an agent may read and write.
 	KeyAdditionalDirectories: {},
+	// Whether repository .kiro content, ignore files and workspace MCP servers load into the engine.
+	KeyWorkspaceTrust: {},
+}
+
+// OwnerKeysIn lists the ownerKeys among keys, sorted.
+func OwnerKeysIn(keys []string) []string {
+	var owned []string
+	for _, k := range keys {
+		if _, ok := ownerKeys[k]; ok {
+			owned = append(owned, k)
+		}
+	}
+	slices.Sort(owned)
+	return owned
+}
+
+// OwnerOnlyText is the refusal of a program's write naming the owner keys owned.
+func OwnerOnlyText(owned []string) string {
+	return strings.Join(owned, ", ") + " can be changed only from marotte's page; a program cannot change them"
 }
 
 // UnknownKeys returns the keys outside KnownKeys in input order, nil when all are known.

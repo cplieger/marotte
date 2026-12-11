@@ -21,25 +21,74 @@ import (
 
 // openSecretStore opens the one store every engine generation's sessions share, nil without a config dir or when
 // it cannot open: then the engine is not offered `_meta.kiro.secretStorage` and MCP OAuth re-registers per spawn.
-func openSecretStore(configDir string) *secretstore.Store {
+// The error is the failed open's, nil without a config dir.
+func openSecretStore(configDir string) (*secretstore.Store, error) {
 	if configDir == "" {
-		return nil
+		return nil, nil
 	}
 	s, err := secretstore.New(configDir)
 	if err != nil {
 		slog.Error("secretstore: open failed; MCP credentials will not persist", "error", err)
-		return nil
+		return nil, err
 	}
-	return s
+	return s, nil
 }
 
-// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a secret
-// store.
-func (rt *Runtime) IdentityProviderChange() func() mcp.GrantChange {
+// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a config
+// dir. A change from a configured or held provider restarts the engine as it ends (engineGrantChange). After a failed
+// open it refuses every change, a first set-up included: the file may still hold the previous provider's grant, which the next start that
+// opens it would serve beside the new provider.
+func (rt *Runtime) IdentityProviderChange() func(hadProvider bool) (mcp.GrantChange, error) {
+	if rt.inbound.secretsErr != nil {
+		return func(bool) (mcp.GrantChange, error) { return nil, mcp.ErrGrantStoreUnopened }
+	}
 	if rt.inbound.secrets == nil {
 		return nil
 	}
-	return func() mcp.GrantChange { return rt.inbound.secrets.BeginIdentityProviderChange() }
+	return func(hadProvider bool) (mcp.GrantChange, error) {
+		change := rt.inbound.secrets.BeginIdentityProviderChange(hadProvider)
+		if !hadProvider {
+			return change, nil
+		}
+		return &engineGrantChange{IdentityProviderChange: change, rt: rt}, nil
+	}
+}
+
+// engineGrantChange is a provider change that restarts the engine once it deleted the stored sessions: the running
+// engine may hold a sign-in begun under the previous provider, and the store now refuses its organization keys
+// (secretstore.Store.IdentityProviderFenced). The browser confirms what the restart interrupts before it saves.
+type engineGrantChange struct {
+	*secretstore.IdentityProviderChange
+	rt      *Runtime
+	deleted bool
+}
+
+func (c *engineGrantChange) DeleteSessions(ctx context.Context) error {
+	err := c.IdentityProviderChange.DeleteSessions(ctx)
+	c.deleted = err == nil
+	return err
+}
+
+// End lifts the fence, then restarts the engine after a deletion. The refresh comes first so the fenced generation's
+// reason is queued whatever the restart answers: held over an unreadable config.json, or a restart already under way
+// whose next generation began before the fence ended, it applies when the engine is next idle.
+func (c *engineGrantChange) End() {
+	c.IdentityProviderChange.End()
+	if !c.deleted {
+		return
+	}
+	ctx := c.rt.lifecycle.shutdownCtx
+	c.rt.engine.refresh(ctx)
+	if err := c.rt.engine.confirmRestart(ctx); err != nil {
+		slog.Info("organization provider changed; the agent engine restarts once it can", "error", err)
+	}
+}
+
+// identityProviderFenced reports whether the engine generation running or starting began before a provider change
+// ended (EngineReasonIdentityProvider).
+func (rt *Runtime) identityProviderFenced() bool {
+	_, gen := rt.engine.current()
+	return rt.inbound.secrets.IdentityProviderFenced(gen)
 }
 
 // secretKeyParams is the shape of a get/delete request: `{key}`.

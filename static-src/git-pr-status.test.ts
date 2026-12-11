@@ -492,6 +492,14 @@ describe("rerunRefusal", () => {
     );
   });
 
+  it("says an earlier re-run may have gone through when the refusal answers a resend", () => {
+    expect(
+      rerunRefusal({ code: "capability_unsupported", message: "no rerun verb", mayHaveRun: true }),
+    ).toBe(
+      "this forge cannot re-run checks for this repository. It may have gone through, so check before you try again.",
+    );
+  });
+
   it("names the missing permission for an insufficient scope", () => {
     expect(rerunRefusal({ code: "scope_insufficient", message: "needs the workflow scope" })).toBe(
       "the token is missing a permission this needs. Add it to the token on the forge. needs the workflow scope",

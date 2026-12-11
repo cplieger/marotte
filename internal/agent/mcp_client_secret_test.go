@@ -106,7 +106,7 @@ func TestClientSecret_MismatchAnswers409WithTheIssuer(t *testing.T) {
 	h, lane := clientSecretHub(t)
 	lane.setCallRPCErr(methodKiroMCPSetClientSecret, &marotte.RPCError{
 		Code:    -32602,
-		Message: "the client secret would be sent to authorization server https://auth.linear.example, not the one named. Nothing was stored.",
+		Message: "the client secret would be sent to authorization server https://auth.linear.example, not the one named. CANARY",
 		Data:    []byte(`{"errorType":"McpAuthorizationServerMismatchError","errorCode":"authorization_server_mismatch","authorizationServer":"https://auth.linear.example"}`),
 	})
 
@@ -115,8 +115,8 @@ func TestClientSecret_MismatchAnswers409WithTheIssuer(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("mismatch = %d, want 409; body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "https://auth.linear.example") {
-		t.Errorf("body = %s, want the recorded issuer", rec.Body.String())
+	if body := rec.Body.String(); !strings.Contains(body, "https://auth.linear.example") || strings.Contains(body, "CANARY") {
+		t.Errorf("body = %s, want the recorded issuer and no engine text", body)
 	}
 
 	lane.setCallRPCErr(methodKiroMCPSetClientSecret, &marotte.RPCError{Code: -32603, Message: "boom"})
@@ -173,6 +173,44 @@ func TestClientSecret_SetPinsTheRecordsIssuer(t *testing.T) {
 	}
 	if p := lane.paramsFor(methodKiroMCPClearClientSecret); len(p) != 2 {
 		t.Errorf("clearClientSecret params = %v, want url and clientId only", p)
+	}
+}
+
+// A refusal's message and details are kiro-cli's text and can echo a credential beside the secret, so the answer, the
+// paste import's reason and the log carry a fixed sentence and the RPC code; a mismatch names the issuer from its data
+// only when it is a plain https URL.
+func TestClientSecret_ARefusalRelaysNoEngineText(t *testing.T) {
+	logs := captureLogs(t)
+	h, lane := clientSecretHub(t)
+	put := `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"pasted-secret"}`
+	out := map[string]string{}
+	for name, refusal := range map[string]*marotte.RPCError{
+		"mismatch with userinfo": {
+			Code: -32602, Message: "Authorization: Bearer CANARY",
+			Data: []byte(`{"errorCode":"authorization_server_mismatch","authorizationServer":"https://u:CANARY@auth.example"}`),
+		},
+		"mismatch with a query secret": {
+			Code: -32602, Message: "m",
+			Data: []byte(`{"errorCode":"authorization_server_mismatch","authorizationServer":"https://auth.example/?token=CANARY"}`),
+		},
+		"other": {Code: -32603, Message: "x-api-key: CANARY", Data: []byte(`{"details":"CANARY"}`)},
+	} {
+		lane.setCallRPCErr(methodKiroMCPSetClientSecret, refusal)
+		out[name+" body"] = sendClientSecret(h, http.MethodPut, put).Body.String()
+		err := h.SetMCPClientSecret(t.Context(), mcp.OAuthClient{URL: "https://mcp.linear.example/mcp", ClientID: "marotte-client"}, "pasted-secret")
+		if err == nil {
+			t.Fatalf("%s: SetMCPClientSecret = nil, want the refusal", name)
+		}
+		out[name+" reason"] = err.Error()
+	}
+	out["logs"] = logs.String()
+	for name, got := range out {
+		if strings.Contains(got, "CANARY") {
+			t.Errorf("%s carry engine text: %s", name, got)
+		}
+	}
+	if !strings.Contains(out["logs"], `"rpc_code":-32603`) {
+		t.Errorf("logs = %s, want the RPC code", out["logs"])
 	}
 }
 
@@ -299,16 +337,28 @@ func TestMCPStatus_FailureTextCarriesNoStoredCredential(t *testing.T) {
 	if len(snap) != 2 {
 		t.Fatalf("snapshot = %+v, want both failed rows", snap)
 	}
-	for _, r := range snap {
-		if !strings.Contains(r.Error, "[redacted]") {
-			t.Errorf("row %s error = %q, want the credential redacted", r.Name, r.Error)
-		}
-	}
 	for name, got := range map[string]string{"rows": fmt.Sprint(snap), "status": status.Body.String(), "frames": frames.String()} {
 		for _, needle := range []string{testClientSecret, quoted, `tok\"en-value`, `tok\\\"en-value`} {
 			if strings.Contains(got, needle) {
 				t.Errorf("%s carry %q: %s", name, needle, got)
 			}
 		}
+	}
+}
+
+// The form names a URL as the list served it, its secret query values masked: that names the stored server, and
+// kiro-cli gets the stored URL.
+func TestClientSecret_TheServedURLNamesTheStoredOne(t *testing.T) {
+	h, lane := clientSecretHub(t)
+	stored := "https://mcp.query.example/mcp?api_key=CANARY-client-url"
+	h.SetMCPOAuthClients(fakeOAuthClients{"query": {URL: stored, ClientID: "marotte-client"}})
+
+	rec := sendClientSecret(h, http.MethodPut, `{"server":"query","url":"https://mcp.query.example/mcp?api_key=***","clientId":"marotte-client","secret":"x"}`)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("PUT = %d, want 204; body %s", rec.Code, rec.Body.String())
+	}
+	if p := lane.paramsFor(methodKiroMCPSetClientSecret); p["url"] != stored {
+		t.Errorf("setClientSecret url = %v, want the stored url", p["url"])
 	}
 }

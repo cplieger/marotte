@@ -15,6 +15,7 @@ import { exportFilename } from "../export-filename.js";
 import { THINKING_OFF, thinkingIsOff } from "../effort.js";
 import { getCachedModels } from "../model-list.js";
 import { join as joinKey } from "@cplieger/keyenc";
+import { failureText } from "./server-sentence.js";
 import { errorAbout } from "./subject.js";
 import {
   mayStillApply,
@@ -811,7 +812,10 @@ export const forkChat = defineAction<
   error: ({ messageID }, err) =>
     mayStillApply(err)
       ? "Still starting the tangent; its tab appears when kiro-cli answers"
-      : `${messageID === undefined ? "Could not start a tangent" : "Could not branch from this turn"}: ${err.message}`,
+      : failureText(
+          err,
+          messageID === undefined ? "Could not start a tangent" : "Could not branch from this turn",
+        ),
 });
 
 /** Whether a stop's answer says it stopped something (`{"stopped": true}`). */

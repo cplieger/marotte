@@ -300,7 +300,7 @@ func (h *Handler) handleStage(w http.ResponseWriter, r *http.Request) {
 	slog.Info("git stage", "repo", body.Repo, "files", len(files))
 	args := append([]string{subAdd, "--"}, literalPaths(files)...)
 	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
-		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock(out)))
+		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock(cmdFailure(out, err))))
 		return
 	}
 	httpserver.OK(w)
@@ -337,7 +337,7 @@ func (h *Handler) handleUnstage(w http.ResponseWriter, r *http.Request) {
 	slog.Info("git unstage", "repo", body.Repo, "files", len(files))
 	args := append([]string{subReset, refHEAD, "--"}, literalPaths(files)...)
 	if out, err := gitCmd(r.Context(), dir, args...); err != nil {
-		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock(out)))
+		httpserver.WriteJSON(w, httpreply.ErrorJSON(clientBlock(cmdFailure(out, err))))
 		return
 	}
 	httpserver.OK(w)

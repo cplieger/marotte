@@ -1,7 +1,7 @@
 // The one agent engine's status (GET /api/engine and the engine_status event), its banner, the confirmed restart,
 // and the restart hints on the engine-wide Settings rows.
 
-import { signal } from "@cplieger/reactive";
+import { signal, type ReadonlySignal } from "@cplieger/reactive";
 import { apiGetTyped } from "./api-client.js";
 import { GLOBAL_BANNER, clearBannerCodes, showBanner } from "./banner-stack.js";
 import { confirm } from "./confirm.js";
@@ -14,10 +14,20 @@ import { BUS_ENGINE_READY, emitBus } from "./bus.js";
 /** The last status the server reported; null until the first answer. */
 const engineStatus = signal<EngineStatus | null>(null);
 
+/** The engine status shown, for a surface that repaints on it. */
+export const shownEngineStatus: ReadonlySignal<EngineStatus | null> = engineStatus;
+
 /** The reasons that name no Settings row (internal/marotte EngineReason*). */
 const REASON_KIRO_CLI_VERSION = "kiro_cli_version";
 const REASON_ACCOUNT_SWITCH = "account_switch";
 const REASON_SIGN_OUT = "sign_out";
+const REASON_IDENTITY_PROVIDER = "identity_provider";
+const NO_ROW: ReadonlySet<string> = new Set([
+  REASON_KIRO_CLI_VERSION,
+  REASON_ACCOUNT_SWITCH,
+  REASON_SIGN_OUT,
+  REASON_IDENTITY_PROVIDER,
+]);
 
 interface EngineRow {
   readonly label: string;
@@ -62,6 +72,7 @@ const ENGINE_ROWS: ReadonlyMap<string, EngineRow> = new Map([
     "high_throughput_optimizations",
     { label: "High throughput optimizations", controlID: "flag-high-throughput" },
   ],
+  ["workspace_trust", { label: "Workspace trust", controlID: "workspace-trust" }],
 ]);
 
 /** The Settings row a restart reason names, or null for a reason with no row (a kiro-cli version, an account, a
@@ -77,11 +88,10 @@ export function restartPendingText(reasons: readonly string[], configUnreadable 
   const version = reasons.includes(REASON_KIRO_CLI_VERSION);
   const account = reasons.includes(REASON_ACCOUNT_SWITCH);
   const signOut = reasons.includes(REASON_SIGN_OUT);
-  const settings = reasons.filter(
-    (r) => r !== REASON_KIRO_CLI_VERSION && r !== REASON_ACCOUNT_SWITCH && r !== REASON_SIGN_OUT,
-  );
+  const provider = reasons.includes(REASON_IDENTITY_PROVIDER);
+  const settings = reasons.filter((r) => !NO_ROW.has(r));
   const sentences: string[] = [];
-  if (settings.length > 0 || (!version && !account && !signOut)) {
+  if (settings.length > 0 || reasons.length === 0) {
     const labels = settings.map((r) => reasonRow(r)?.label);
     sentences.push(
       labels.length > 0 && labels.every((l) => l !== undefined)
@@ -99,6 +109,9 @@ export function restartPendingText(reasons: readonly string[], configUnreadable 
     sentences.push(
       "The sign-out applies after the agent engine restarts: until then a reply that is running can still use the account.",
     );
+  }
+  if (provider) {
+    sentences.push("The organization sign-in change applies after the agent engine restarts.");
   }
   sentences.push(
     configUnreadable
@@ -189,6 +202,14 @@ const CAUSE_TEXT: ReadonlyMap<string, string> = new Map([
     "js_heap_oom",
     "The agent engine ran out of JavaScript memory. Raise Agent engine memory limit in Settings.",
   ],
+  [
+    "workspace_trust_unsupported",
+    "Workspace trust set to Untrusted needs kiro-cli 3.9.0 or later. Choose Trusted in Settings, or install a newer kiro-cli.",
+  ],
+  [
+    "workspace_trust_unknown",
+    "marotte cannot tell which Workspace trust you chose: config.json cannot be read, or its workspace_trust is neither trusted nor untrusted. The engine starts once config.json reads.",
+  ],
 ]);
 
 /** `exit_code=N` or `signal=NAME` as the banner words it, or null for a status it does not know. */
@@ -218,17 +239,26 @@ function downText(lastExit: EngineExit | undefined): string {
   return `The agent engine could not start${status}.${stalled}${remedy}`;
 }
 
-/** Ask what a restart interrupts, confirm it, then request it. The fresh read matters: busy is broadcast only while
- *  a restart is pending, so the last event may be stale. */
-export async function requestRestart(): Promise<void> {
+/** What a restart now interrupts, as a confirmation's body and variant. The fresh read matters: busy is broadcast
+ *  only while a restart is pending, so the last event may be stale. */
+export async function restartImpact(): Promise<{
+  body: string;
+  variant: "destructive" | "normal";
+}> {
   const fresh = await readEngineStatus();
   const busy = fresh?.busy ?? null;
   const interrupts = busy === null || busy.turns.length > 0 || busy.runs.length > 0;
+  return { body: restartConfirmText(busy), variant: interrupts ? "destructive" : "normal" };
+}
+
+/** Ask what a restart interrupts, confirm it, then request it. */
+export async function requestRestart(): Promise<void> {
+  const impact = await restartImpact();
   const ok = await confirm({
     title: "Restart the agent engine?",
-    body: restartConfirmText(busy),
+    body: impact.body,
     confirmLabel: "Restart now",
-    variant: interrupts ? "destructive" : "normal",
+    variant: impact.variant,
   });
   if (ok) {
     await restartEngine.dispatch(undefined);
@@ -365,7 +395,7 @@ let connection = 0;
 
 /** The newest status of the current connection once the read lands (null if it has none), or null when the read
  *  failed with no reconcile since: never an answer from a replaced process. A failed read keeps what is shown. */
-async function readEngineStatus(signal?: AbortSignal): Promise<EngineStatus | null> {
+export async function readEngineStatus(signal?: AbortSignal): Promise<EngineStatus | null> {
   const askedIn = connection;
   const s = await apiGetTyped("/api/engine", decodeEngineStatus, signal);
   if (askedIn === connection) {

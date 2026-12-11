@@ -1224,6 +1224,11 @@ export interface EffectiveSettings {
    */
   knowledge_index_type: string;
   /**
+   * WorkspaceTrust is the stored engine trust, "trusted" (kiro-cli's default) or "untrusted"; the running engine's
+   * own is EngineStatus.Untrusted.
+   */
+  workspace_trust: string;
+  /**
    * KnowledgeIncludePatterns and KnowledgeExcludePatterns are glob lists matched against a file's path inside the
    * indexed folder; empty is kiro-cli's own (every file of a type it indexes, and no exclusion).
    */
@@ -1500,7 +1505,8 @@ export interface EngineExit {
   exit?: string;
   /**
    * Cause is what kiro-cli's last stderr lines prove ended it: no_space, task_limit, js_heap_oom or
-   * relay_write_timeout; "" when they prove none.
+   * relay_write_timeout, or workspace_trust_unsupported for a kiro-cli before 3.9.0 refusing the untrusted start's
+   * flag; workspace_trust_unknown for a start marotte held because no read settled the trust; "" when none applies.
    */
   cause?: string;
 }
@@ -1526,6 +1532,11 @@ export interface EngineStatus {
   version: EngineStatusVersion;
   /** Unavailable: marotte found no kiro-cli and has no install to wait for, so State stays down and nothing restarts. */
   unavailable: boolean;
+  /**
+   * Untrusted is the workspace trust the running (or last) engine process was spawned with, not the stored setting:
+   * a trust change applies only at a restart.
+   */
+  untrusted: boolean;
 }
 
 /**
@@ -5981,11 +5992,14 @@ export interface TangentMergedPayload {
   op_id?: string;
 }
 
-/** TerminalCreatedPayload is the payload for type="terminal_created". */
+/**
+ * TerminalCreatedPayload is the payload for type="terminal_created". It names the command by its program's base
+ * name, or "unnamed" when that name is not plain, and argument count, never the line, which can carry a credential.
+ */
 export interface TerminalCreatedPayload {
   terminal_id: string;
-  command: string;
-  args: string[];
+  program: string;
+  arg_count: number;
 }
 
 /**

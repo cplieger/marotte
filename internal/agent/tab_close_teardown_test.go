@@ -27,6 +27,7 @@ func closeTabHub(t *testing.T, opts ...Option) (*Runtime, *testChatStore, *fakeB
 		t.Fatalf("Setup: tab store: %v", err)
 	}
 	h, cs, br := newTestHub(append([]Option{WithTabs(st)}, opts...)...)
+	t.Cleanup(func() { shutdownHub(t, h) })
 	seedChat(t, cs, "c1")
 	opened, err := h.Membership().OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c1"}, "op-open")
 	if err != nil {
@@ -715,11 +716,12 @@ func TestOpenGeneration_ARefusedAttachEndsTheDoorBeforeItWrites(t *testing.T) {
 			doors := doorCounter(br)
 			at, resume := make(chan struct{}), make(chan struct{})
 			var once sync.Once
-			h.SetPreSessionOpen(func(context.Context) {
+			h.SetPreSessionOpen(func(context.Context) error {
 				once.Do(func() {
 					close(at)
 					<-resume
 				})
+				return nil
 			})
 			opened := make(chan error, 1)
 			go func() {
@@ -748,6 +750,46 @@ func TestOpenGeneration_ARefusedAttachEndsTheDoorBeforeItWrites(t *testing.T) {
 			}
 			if sb := h.bridge.mgr.get("c1"); sb != nil {
 				t.Error("the closed chat's generation left a registered session")
+			}
+		})
+	}
+}
+
+// A failed pre-open step (environment.md not rendered for an untrusted engine) fails the open before any session door:
+// no session/new or session/load reaches kiro-cli and the record keeps its session.
+func TestOpenGeneration_AFailedPreOpenOpensNoSession(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		session string
+	}{
+		{name: "a new session"},
+		{name: "a load", session: "sess-keep"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cs, br, _ := closeTabHub(t)
+			t.Cleanup(func() { shutdownHub(t, h) })
+			if tc.session != "" {
+				if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+					c.RecordSession(tc.session)
+					return true
+				}); err != nil {
+					t.Fatalf("Setup: record a session: %v", err)
+				}
+			}
+			doors := doorCounter(br)
+			renderFailed := errors.New("steering: write environment.md: no space left on device")
+			h.SetPreSessionOpen(func(context.Context) error { return renderFailed })
+			if _, err := h.coord.openReleased(context.Background(), "c1", ""); !errors.Is(err, renderFailed) {
+				t.Errorf("open = %v, want the pre-open error", err)
+			}
+			if n := doors.Load(); n != 0 {
+				t.Errorf("doors = %d, want none after a failed pre-open", n)
+			}
+			if got := recordSessionID(t, cs); got != tc.session {
+				t.Errorf("record session = %q, want %q unchanged", got, tc.session)
+			}
+			if sb := h.bridge.mgr.get("c1"); sb != nil {
+				t.Error("a failed pre-open left a registered session")
 			}
 		})
 	}

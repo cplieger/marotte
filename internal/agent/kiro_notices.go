@@ -261,11 +261,16 @@ func visibleRune(r rune) bool {
 	return !unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Cf, unicode.Variation_Selector)
 }
 
-// kiroNoticeLink is raw as an https URL, or "" for any other value, one past maxKiroNoticeURLBytes, or one whose
-// serialized form carries a control, bidi or other hidden rune: url.URL.String percent-encodes those in the path and
-// the fragment but keeps RawQuery as sent.
+// kiroNoticeLink is raw as a plain https URL (plainHTTPSURL), or "".
 func kiroNoticeLink(raw string) string {
-	if len(raw) > maxKiroNoticeURLBytes {
+	return plainHTTPSURL(raw, maxKiroNoticeURLBytes)
+}
+
+// plainHTTPSURL is raw as an https URL with a host and no userinfo, or "" for any other value, one past maxBytes, or one
+// whose serialized form carries a control, bidi or other hidden rune: url.URL.String percent-encodes those in the path
+// and the fragment but keeps RawQuery as sent.
+func plainHTTPSURL(raw string, maxBytes int) string {
+	if len(raw) > maxBytes {
 		return ""
 	}
 	u, err := url.Parse(raw)
@@ -273,7 +278,7 @@ func kiroNoticeLink(raw string) string {
 		return ""
 	}
 	s := u.String()
-	if len(s) > maxKiroNoticeURLBytes || sanitize.Unicode(s) != s || textsafe.SanitizeSingleLine(s) != s {
+	if len(s) > maxBytes || sanitize.Unicode(s) != s || textsafe.SanitizeSingleLine(s) != s {
 		return ""
 	}
 	return s

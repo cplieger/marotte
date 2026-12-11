@@ -11,6 +11,7 @@ import {
 } from "@cplieger/reactive/actions";
 import { flushFrames } from "../frame-dispatch.js";
 import { readSignal, readsStopped } from "../read-gate.js";
+import { failedTo } from "./server-sentence.js";
 import { captureSubjectNames } from "./subject.js";
 
 /** An action decides from every frame the page has received: its first step (`optimistic`, run
@@ -24,6 +25,12 @@ function afterFrames<D extends { optimistic?: ((args: never) => unknown) | undef
       return optimistic?.(args);
     },
   };
+}
+
+/** reactive words a string `error` as `<error>: <err.message>`, which carries its developer text once a write may
+ *  have run, so a string becomes the {@link failedTo} function. */
+function wordedError<D extends { readonly error?: unknown }>(def: D): D {
+  return typeof def.error === "string" ? { ...def, error: failedTo(def.error) } : def;
 }
 
 /** What a dispatch does to the server. `"write"`: it changes what the server keeps (a setting, a
@@ -47,6 +54,9 @@ export const REPLAY_WINDOW_MS = 300_000;
  *  `retry`, so only the person's Retry resends it; one whose form shows its failure takes
  *  `pressAgainReplays` (press-again.ts) instead. */
 export const REPLAY = { windowMs: REPLAY_WINDOW_MS } as const;
+
+/** internal/httpreply EngineDown's code: no agent engine ran, so the request reached nothing. Spread into a request. */
+export const ENGINE_DOWN = { noEffect: ["engine_down"], preLookup: ["engine_down"] } as const;
 
 /** A defineAction's definition with its effect. */
 export type EffectDefinition<TArgs, TResult, TOp = unknown> = ActionDefinition<
@@ -74,7 +84,7 @@ export function defineAction<TArgs, TResult, TOp = unknown>(
   const action = libDefineAction(
     captureSubjectNames<TArgs, ActionDefinition<TArgs, TResult, TOp>>(
       afterFrames({
-        ...rest,
+        ...wordedError(rest),
         run: (args, signal, ctx) => {
           flushFrames();
           return run(args, signal, ctx);
@@ -98,7 +108,7 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
   const action = libApiAction(
     captureSubjectNames<TArgs, ApiActionDefinition<TArgs, TResult, TOp>>(
       afterFrames({
-        ...rest,
+        ...wordedError(rest),
         request: (args) => {
           flushFrames();
           return request(args);
@@ -151,7 +161,7 @@ export function transportAction<TArgs, TOp = unknown>(
   return libTransportAction(
     captureSubjectNames<TArgs, TransportDefinition<TArgs, TOp>>(
       afterFrames({
-        ...rest,
+        ...wordedError(rest),
         command: (args) => {
           flushFrames();
           return command(args);

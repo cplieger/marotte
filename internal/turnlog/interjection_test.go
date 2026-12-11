@@ -184,7 +184,11 @@ func TestAMessageEntryMidStreamReadsBackAsOneSay(t *testing.T) {
 			note(sk.delta(turn, ctx, "", "f4d9-say", ", register"))
 			note(turn.Close(ctx, marotte.TurnConclusion{Outcome: marotte.TurnOutcomeCompleted}))
 
-			persisted, _, err := lg.TurnPage(opened.Turn, 0)
+			read, err := lg.SnapshotTurns([]string{opened.Turn}, 0)
+			if err != nil || read == nil {
+				t.Fatalf("read the turn back: %v (held %v)", err, read != nil)
+			}
+			persisted, err := read.Entries()
 			if err != nil {
 				t.Fatalf("read the turn back: %v", err)
 			}

@@ -9,6 +9,7 @@ import { setHookEnabled } from "./actions/hooks.js";
 import { asObject, decodeArray, optNum, optStr, reqBool, reqStr } from "./wire/validators.gen.js";
 import { onSSE } from "./bus.js";
 import { engineRead } from "./engine-read.js";
+import { shownEngineStatus } from "./engine-status.js";
 import { $, byId, maybeEl, queryAll, queryEl } from "./dom.js";
 import { swapViews } from "./view-swap.js";
 import { SharedScroll } from "./view-scroll.js";
@@ -448,6 +449,10 @@ function initDocsView(): void {
   subscribe(configStanding, () => {
     renderActive();
   });
+  // The running engine's trust, not the stored setting: a stored Untrusted waits for the restart.
+  subscribe(shownEngineStatus, (s) => {
+    byId("docs-untrusted-hint").hidden = s?.state !== "ready" || !s.untrusted;
+  });
   subscribe(servedSkills, () => {
     if (shownTab.peek() === "skills") {
       renderActive();
@@ -656,7 +661,7 @@ interface Section {
 function rowText(doc: KiroDoc, hook: HookState | undefined): string[] {
   const gates = rowGates(doc, hook);
   const tools = doc.tools ?? [];
-  const reason = hook?.disabled_reason ?? "";
+  const reason = hookReasonText(hook?.disabled_reason ?? "");
   return [
     doc.name,
     doc.description ?? "",
@@ -676,7 +681,7 @@ function rowText(doc: KiroDoc, hook: HookState | undefined): string[] {
     reason,
     ...issueText(doc),
     ...standingText(doc),
-    MATCHER_WARNINGS[hook?.matcher_warning ?? ""]?.label ?? "",
+    MATCHER_WARNINGS.get(hook?.matcher_warning ?? "")?.label ?? "",
     gates.explainDelete ? LINK_LABEL : "",
     gitLetter(doc, gates),
   ];
@@ -1259,13 +1264,13 @@ function hookBadges(h: HookState): HTMLElement[] {
     );
     out.push(badge);
   }
-  const warn = MATCHER_WARNINGS[h.matcher_warning ?? ""];
+  const warn = MATCHER_WARNINGS.get(h.matcher_warning ?? "");
   if (warn !== undefined) {
     const badge = el("span", { className: "docs-badge docs-badge-warn" }, warn.label);
     badge.setAttribute("data-tooltip", warn.detail);
     out.push(badge);
   }
-  const reason = h.disabled_reason ?? "";
+  const reason = hookReasonText(h.disabled_reason ?? "");
   if (reason !== "") {
     const badge = el("span", { className: "docs-badge docs-badge-disabled" }, DISABLED_LABEL);
     badge.setAttribute("data-tooltip", reason);
@@ -1274,19 +1279,37 @@ function hookBadges(h: HookState): HTMLElement[] {
   return out;
 }
 
+/** KAS's disabled-reason tokens a reader cannot act on as sent; any other reason is already prose and shows as sent. */
+const HOOK_REASONS: ReadonlyMap<string, string> = new Map([
+  [
+    "untrusted-workspace",
+    "Hooks do not run while the agent engine is untrusted (Settings → Workspace trust)",
+  ],
+]);
+
+function hookReasonText(reason: string): string {
+  return HOOK_REASONS.get(reason) ?? reason;
+}
+
 /** A lookup, so an unknown server enum value renders nothing instead of an empty badge. */
-const MATCHER_WARNINGS: Record<string, { label: string; detail: string }> = {
-  missing_tool_matcher: {
-    label: "every tool",
-    detail:
-      "This hook has no matcher, so it runs on EVERY tool call. Add a matcher to scope it to the tools you meant.",
-  },
-  ineffective: {
-    label: "no effect",
-    detail:
-      "This trigger has nothing to match against, so its matcher is ignored and the hook fires every time. Remove the matcher, or pick a trigger whose matcher is tested against a tool name, a file path, a sub-agent's name or the compaction's reason.",
-  },
-};
+const MATCHER_WARNINGS: ReadonlyMap<string, { label: string; detail: string }> = new Map([
+  [
+    "missing_tool_matcher",
+    {
+      label: "every tool",
+      detail:
+        "This hook has no matcher, so it runs on EVERY tool call. Add a matcher to scope it to the tools you meant.",
+    },
+  ],
+  [
+    "ineffective",
+    {
+      label: "no effect",
+      detail:
+        "This trigger has nothing to match against, so its matcher is ignored and the hook fires every time. Remove the matcher, or pick a trigger whose matcher is tested against a tool name, a file path, a sub-agent's name or the compaction's reason.",
+    },
+  ],
+]);
 
 /** Named so the badge and `rowText` spell each literal once. */
 const OVERRIDE_LABEL = "override";

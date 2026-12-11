@@ -29,6 +29,7 @@ import {
   sessionBacked,
 } from "./subagent-log.js";
 import { apiAction } from "./actions/index.js";
+import { serverSentence } from "./actions/server-sentence.js";
 import { onSSE } from "./bus.js";
 import { seg } from "./path-segment.js";
 import { showToast } from "./toast.js";
@@ -712,7 +713,7 @@ function wireComposer(form: HTMLFormElement, input: HTMLTextAreaElement): void {
     void stopChild.dispatch(target).outcome.then((o) => {
       stop.disabled = false;
       if (o.status === "error") {
-        showToast(o.error.message || "The sub-agent did not stop", "error");
+        showToast(serverSentence(o.error, "The sub-agent did not stop"), "error");
       }
     });
   });
@@ -761,7 +762,7 @@ function sendRedirect(input: HTMLTextAreaElement): void {
         drafts.set(key, text);
       }
       recheckUnsaved();
-      showToast(o.error.message || "The sub-agent did not take the message", "error");
+      showToast(serverSentence(o.error, "The sub-agent did not take the message"), "error");
     });
 }
 

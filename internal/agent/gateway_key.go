@@ -51,8 +51,7 @@ func (st *Settings) handleGatewayKey(w http.ResponseWriter, r *http.Request) {
 	}
 	h, release, ok := st.engine.tryDoor()
 	if !ok {
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+		httpreply.EngineDown(w)
 		return
 	}
 	defer release()

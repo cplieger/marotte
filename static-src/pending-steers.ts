@@ -1,6 +1,7 @@
 import { el, computed, effect, signal, touch, untracked } from "@cplieger/reactive";
 import { join } from "@cplieger/keyenc";
 import { announce } from "./legacy-ui/announce.js";
+import { saidOr } from "./actions/server-sentence.js";
 import { reconcile, type ReconcileSpec } from "./reconcile.js";
 import { $ } from "./dom.js";
 import { activeSession, getActiveId } from "./store.js";
@@ -730,7 +731,7 @@ async function editSteer(steer: PendingSteer): Promise<void> {
   const status = outcome.error.status ?? 0;
   if (DEFINITE_REFUSALS.has(status)) {
     restoreRefusedEdit(chatID, steer.text, before);
-    reportRefusal(chatID, name, outcome.error.message);
+    reportRefusal(chatID, name, saidOr(outcome.error, "Could not take the message back"));
     return;
   }
   reportRefusal(chatID, name, "Could not confirm the message was taken back");
@@ -754,7 +755,7 @@ async function queueSteerInstead(steer: PendingSteer): Promise<void> {
     chatID,
     name,
     DEFINITE_REFUSALS.has(moved.error.status ?? 0)
-      ? moved.error.message
+      ? saidOr(moved.error, "Could not move the message to the queue")
       : "Could not confirm the message was moved",
   );
 }
@@ -772,7 +773,9 @@ async function deleteSteer(steerID: string): Promise<void> {
     reportRefusal(
       chatID,
       name,
-      DEFINITE_REFUSALS.has(status) ? outcome.error.message : "Could not delete the message",
+      DEFINITE_REFUSALS.has(status)
+        ? saidOr(outcome.error, "Could not delete the message")
+        : "Could not delete the message",
     );
   }
 }
@@ -1184,7 +1187,7 @@ async function editQueued(row: QueuedPrompt): Promise<void> {
     for (const path of staged) {
       removeAttachmentFrom(chatID, path);
     }
-    reportRefusal(chatID, name, outcome.error.message);
+    reportRefusal(chatID, name, saidOr(outcome.error, "Couldn't take the follow-up back"));
     return;
   }
   reportRefusal(chatID, name, "Couldn't confirm the follow-up was taken back");
@@ -1229,7 +1232,7 @@ async function sendQueuedRowNow(
       chatID,
       name,
       DEFINITE_REFUSALS.has(status)
-        ? outcome.error.message
+        ? saidOr(outcome.error, "Couldn't send the follow-up now")
         : "Couldn't confirm the follow-up was sent",
     );
   }

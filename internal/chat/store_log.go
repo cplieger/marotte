@@ -323,17 +323,19 @@ func (s *Store) openedLog(ctx context.Context, chatID marotte.ChatID) (*EntryLog
 	return s.logFor(ctx, chatID)
 }
 
-// All answers every entry of the chat's log in file order: the whole-transcript
-// read the export, the in-chat search and the bulk tool fetch make. Empty for a
-// chat whose log does not exist.
+// All answers every entry of the chat's log in file order, decoded after the chat's lock: the whole-transcript read
+// the bulk tool fetch makes. Empty for a chat whose log does not exist.
 func (s *Store) All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry, error) {
-	var out []marotte.Entry
+	var read *TurnRead
 	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
 		var err error
-		out, err = l.All()
+		read, err = l.snapshotAll()
 		return err
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return read.Entries()
 }
 
 // UnsettledWorkflowMessages answers the chat's workflow messages nothing has settled, oldest first.
@@ -398,7 +400,7 @@ const pageBytes = 1 << 20
 // handler answers 400.
 // The registry (Live and the open tails) is read BEFORE the chat's lock: its writers take the store
 // lock inside their own, so the reverse order deadlocks. The stamps are read under the lock with
-// the window, so each certifies exactly the entries served; a tail sealed in between is reconciled
+// the window's snapshot, so each certifies exactly the entries served; a tail sealed in between is reconciled
 // by id (openTail). An older page carries the `chat` stamp alone and no tails.
 func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, before string) (*logPage, bool, error) {
 	if ctx.Err() != nil {
@@ -409,59 +411,86 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	if before == "" && s.openTurns != nil {
 		tails = s.openTurns(chatID)
 	}
+	snap, err := s.pageSnapshot(ctx, chatID, turns, before, tails)
+	if snap == nil || err != nil {
+		return nil, false, err
+	}
+	entries, err := snap.win.Entries()
+	if err != nil {
+		return nil, false, err
+	}
+	nameChildCards(snap.cards, entries)
+	page := snap.page
+	page.Entries, page.Live, page.LiveRev = entries, live, liveRev
+	for _, tail := range tails {
+		seq, inWindow := snap.tailSeqs[tail.ID]
+		if !inWindow {
+			continue
+		}
+		open, ok := openTail(tail, entries)
+		if !ok {
+			continue
+		}
+		page.OpenEntries = append(page.OpenEntries, open...)
+		page.Subject = append(page.Subject,
+			s.restStamp(subject.KindLiveTurn, tail.ID, liveTurnVersion(tail.ID, seq)))
+	}
+	return page, true, nil
+}
+
+// pageRead is what page takes in one hold of the chat's lock: the page without its entries, the window's snapshot,
+// the cards to name and the newest seq of each tail's turn the window holds.
+type pageRead struct {
+	page     *logPage
+	cards    map[string]string
+	tailSeqs map[string]uint64
+	win      window
+}
+
+// pageSnapshot is page's read under the chat's lock, nil for a chat with no header.
+func (s *Store) pageSnapshot(ctx context.Context, chatID marotte.ChatID, turns int, before string, tails []OpenTurnTail) (*pageRead, error) {
 	m := s.lock(chatID)
 	m.Lock()
 	defer m.Unlock()
 	if _, err := s.load(ctx, chatID); errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
+		return nil, nil
 	} else if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	l, err := s.logFor(ctx, chatID)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	// Read again: a first open can rewrite the queue (holdQueuedLocked), and the
 	// page must not serve the header from before it.
 	c, err := s.load(ctx, chatID)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	win, err := l.window(turns, before, pageBytes)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	s.nameChildCardsLocked(chatID, win.Entries)
 	version, _ := s.versions.Current(subject.KindChat, string(chatID))
-	page := &logPage{
-		Chat:        s.wireHeader(chatID, c),
-		Draft:       c.Draft,
-		DraftSource: c.DraftSource,
-		Entries:     win.Entries,
-		OpenEntries: []marotte.OpenEntry{},
-		HasMore:     win.HasMore,
-		Live:        live,
-		LiveRev:     liveRev,
-		Subject:     []*marotte.SubjectStamp{s.restStamp(subject.KindChat, string(chatID), version)},
-	}
-	held := make(map[string]struct{}, 2)
-	for i := range win.Entries {
-		held[win.Entries[i].Turn] = struct{}{}
+	snap := &pageRead{
+		page: &logPage{
+			Chat:        s.wireHeader(chatID, c),
+			Draft:       c.Draft,
+			DraftSource: c.DraftSource,
+			OpenEntries: []marotte.OpenEntry{},
+			HasMore:     win.HasMore,
+			Subject:     []*marotte.SubjectStamp{s.restStamp(subject.KindChat, string(chatID), version)},
+		},
+		cards:    s.childCardsLocked(chatID),
+		tailSeqs: make(map[string]uint64, len(tails)),
+		win:      win,
 	}
 	for _, tail := range tails {
-		if _, inWindow := held[tail.ID]; !inWindow {
-			continue
+		if win.holds(tail.ID) {
+			snap.tailSeqs[tail.ID], _ = l.newestSeq(tail.ID)
 		}
-		open, ok := openTail(tail, win.Entries)
-		if !ok {
-			continue
-		}
-		page.OpenEntries = append(page.OpenEntries, open...)
-		seq, _ := l.newestSeq(tail.ID)
-		page.Subject = append(page.Subject,
-			s.restStamp(subject.KindLiveTurn, tail.ID, liveTurnVersion(tail.ID, seq)))
 	}
-	return page, true, nil
+	return snap, nil
 }
 
 // openTail reconciles a tail read before the store lock against the entries read
@@ -514,22 +543,16 @@ func (s *Store) TurnPage(ctx context.Context, chatID marotte.ChatID, turn string
 	if s.openTurns != nil {
 		tails = s.openTurns(chatID)
 	}
-	m := s.lock(chatID)
-	m.Lock()
-	defer m.Unlock()
-	l, err := s.openedLog(ctx, chatID)
+	read, cards, err := s.turnSnapshot(ctx, chatID, turn)
 	if err != nil {
 		return nil, err
 	}
-	entries, newestSeq, err := l.TurnPage(turn, from)
+	whole, err := read.Entries()
 	if err != nil {
 		return nil, err
 	}
-	s.nameChildCardsLocked(chatID, entries)
-	calls, err := callsBefore(l, turn, from)
-	if err != nil {
-		return nil, err
-	}
+	entries, calls, newestSeq := turnPageOf(whole, from)
+	nameChildCards(cards, entries)
 	page := &TurnPage{
 		Entries:     entries,
 		OpenEntries: []marotte.OpenEntry{},
@@ -551,18 +574,37 @@ func (s *Store) TurnPage(ctx context.Context, chatID marotte.ChatID, turn string
 	return page, nil
 }
 
-// callsBefore is turn's tool_calls with a seq below from, none when from is 0.
-func callsBefore(l *EntryLog, turn string, from uint64) ([]marotte.Entry, error) {
-	if from == 0 {
-		return nil, nil
-	}
-	whole, _, err := l.TurnPage(turn, 0)
+// turnSnapshot is TurnPage's read under the chat's lock: the whole turn, and the cards to name.
+func (s *Store) turnSnapshot(ctx context.Context, chatID marotte.ChatID, turn string) (*TurnRead, map[string]string, error) {
+	m := s.lock(chatID)
+	m.Lock()
+	defer m.Unlock()
+	l, err := s.openedLog(ctx, chatID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return slices.DeleteFunc(whole, func(e marotte.Entry) bool {
-		return e.Seq >= from || e.Kind != marotte.EntryKindToolCall
-	}), nil
+	read, err := l.snapshotTurn(turn)
+	if err != nil {
+		return nil, nil, err
+	}
+	return read, s.childCardsLocked(chatID), nil
+}
+
+// turnPageOf splits a whole turn at seq from: the page's entries from it inclusive, the tool_calls below it, which a
+// result in the page may settle, and the seq the page speaks for. That is the page's newest entry, or from - 1 for an
+// empty page, never the log's counter, which a concurrent seal could advance past the page. A held turn always has
+// its turn_open, so from == 0 is never an empty page.
+func turnPageOf(whole []marotte.Entry, from uint64) (page, calls []marotte.Entry, newestSeq uint64) {
+	if from > 0 {
+		calls = slices.DeleteFunc(slices.Clone(whole), func(e marotte.Entry) bool {
+			return e.Seq >= from || e.Kind != marotte.EntryKindToolCall
+		})
+		whole = slices.DeleteFunc(whole, func(e marotte.Entry) bool { return e.Seq < from })
+	}
+	if n := len(whole); n > 0 {
+		return whole, calls, whole[n-1].Seq
+	}
+	return whole, calls, from - 1
 }
 
 // liveTurnVersion is the live_turn subject's version, `<turn>:<seq>`: the one
@@ -572,34 +614,38 @@ func liveTurnVersion(turn string, seq uint64) string {
 }
 
 // searchable is the in-chat search's read: every sealed entry beside the set of
-// turn ids the rail draws, and each sub-agent's log, taken under one lock so they
+// turn ids the rail draws, and each sub-agent's log, snapshotted under one lock so they
 // describe one state.
 func (s *Store) searchable(ctx context.Context, chatID marotte.ChatID) (entries []marotte.Entry, drawn map[string]struct{}, children []subagentRead, err error) {
+	var snap logsRead
 	err = s.readLog(ctx, chatID, func(l *EntryLog) error {
 		var rerr error
-		entries, rerr = l.All()
-		if rerr != nil {
-			return rerr
-		}
+		snap, rerr = s.snapshotLogsLocked(ctx, chatID, l)
 		drawn = drawnSet(l.RailRows())
-		children, rerr = s.subagentReadsLocked(ctx, chatID)
 		return rerr
 	})
-	return s.searchView(entries), drawn, s.searchViews(children), err
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if entries, children, err = snap.decode(); err != nil {
+		return nil, nil, nil, err
+	}
+	return s.searchView(entries), drawn, s.searchViews(children), nil
 }
 
 // transcript is the export's read: every entry of the chat's log and each
-// sub-agent's log, under one lock.
+// sub-agent's log, snapshotted under one lock.
 func (s *Store) transcript(ctx context.Context, chatID marotte.ChatID) (entries []marotte.Entry, children []subagentRead, err error) {
+	var snap logsRead
 	err = s.readLog(ctx, chatID, func(l *EntryLog) error {
 		var rerr error
-		if entries, rerr = l.All(); rerr != nil {
-			return rerr
-		}
-		children, rerr = s.subagentReadsLocked(ctx, chatID)
+		snap, rerr = s.snapshotLogsLocked(ctx, chatID, l)
 		return rerr
 	})
-	return entries, children, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return snap.decode()
 }
 
 func drawnSet(rows []marotte.TurnSummary) map[string]struct{} {

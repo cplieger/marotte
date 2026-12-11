@@ -1,4 +1,5 @@
 import { el } from "@cplieger/reactive";
+import { inDoubt, saidOr } from "./actions/server-sentence.js";
 import { createPopover } from "./legacy-ui/popover.js";
 import { createDoc, type NewDocRequest } from "./actions/docs.js";
 import { hookCallSeat } from "./hook-fold.js";
@@ -242,7 +243,12 @@ async function create(req: NewDocRequest, hooks: FormHooks): Promise<string | nu
     hooks.onCreated(out.value.path);
     return null;
   }
-  return out.status === "error" ? out.error.message : "The create was cancelled before it ran.";
+  if (out.status === "error") {
+    return saidOr(out.error, "Could not create the document");
+  }
+  return out.status === "cancelled" && out.mayHaveRun === true
+    ? inDoubt(out, "The create was cancelled.")
+    : "The create was cancelled before it ran.";
 }
 
 const STEERING_KINDS = [

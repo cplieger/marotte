@@ -6,6 +6,8 @@ import { setupWorker } from "msw/browser";
 
 import type * as ToolsActions from "./actions/tools.js";
 import type * as Tools from "./tools.js";
+import type * as Confirm from "./confirm.js";
+import type { Confirmation } from "./confirm.js";
 
 // The panels' graph reaches the tools installer; no case installs anything.
 vi.mock("./actions/tools.js", async (importOriginal) => ({
@@ -15,6 +17,13 @@ vi.mock("./actions/tools.js", async (importOriginal) => ({
 vi.mock("./tools.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Tools>()),
   installToolAndWait: async () => ({ ok: true }),
+}));
+const { mockConfirm } = vi.hoisted(() => ({
+  mockConfirm: vi.fn<(q: Confirmation) => Promise<boolean>>(),
+}));
+vi.mock("./confirm.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Confirm>()),
+  confirm: mockConfirm,
 }));
 
 import { mountIdentityProviderCard, type SignInSlot } from "./mcp-identity-provider.js";
@@ -38,6 +47,7 @@ let answer: { config: IdentityProvider | null; status: MCPIdentityProviderPayloa
 let version = 0;
 const posted: string[] = [];
 const puts: unknown[] = [];
+const deletes: string[] = [];
 
 const worker = setupWorker(
   http.get("/api/mcp/identity-provider", () => {
@@ -60,6 +70,21 @@ const worker = setupWorker(
     puts.push(body);
     return HttpResponse.json(body);
   }),
+  http.delete("/api/mcp/identity-provider", () => {
+    deletes.push("provider");
+    return HttpResponse.json({ ok: true });
+  }),
+  http.get("/api/engine", () =>
+    HttpResponse.json({
+      version: { boot_ms: 1, seq: 1 },
+      since: "2026-12-09T00:00:00Z",
+      state: "ready",
+      busy: { turns: [{ chat_id: "c-1", name: "Notes" }], runs: [] },
+      restart: { pending: false, reasons: [], config_unreadable: false },
+      unavailable: false,
+      untrusted: false,
+    }),
+  ),
 );
 
 beforeAll(async () => {
@@ -73,6 +98,8 @@ afterEach(() => {
   worker.resetHandlers();
   posted.length = 0;
   puts.length = 0;
+  deletes.length = 0;
+  mockConfirm.mockReset();
   document.body.replaceChildren();
   resetUnsaved();
 });
@@ -288,6 +315,72 @@ describe("the card's actions", () => {
     await until(() => puts.length > 0);
     expect(puts).toEqual([{ issuer: ACME.issuer, client_id: ACME.client_id, name: "Acme" }]);
     await until(() => form?.hidden === true);
+    expect(mockConfirm, "a name-only edit keeps the engine").not.toHaveBeenCalled();
+  });
+
+  it("asks before a save that moves the sign-in to another provider, naming what the restart stops", async () => {
+    const host = await card(ACME, {
+      known: true,
+      status: { state: "signed-in", ...ISSUER_STATUS },
+    });
+    press(host, "Edit");
+    const issuer = host.querySelector<HTMLInputElement>("#mcp-idp-issuer");
+    if (issuer === null) {
+      throw new Error("no issuer field");
+    }
+    issuer.value = "https://other.okta.com";
+    const form = host.querySelector<HTMLFormElement>(".mcp-idp-form");
+    mockConfirm.mockResolvedValueOnce(false);
+    form?.requestSubmit();
+    await until(() => mockConfirm.mock.calls.length === 1);
+    expect(mockConfirm.mock.calls[0]?.[0]).toEqual({
+      title: "Change the organization sign-in?",
+      body:
+        "You sign in to the new provider again. The agent engine restarts to end the organization sign-in it " +
+        "holds. Restarting stops the reply in 1 chat: Notes.",
+      confirmLabel: "Save and restart",
+      variant: "destructive",
+    });
+    await until(() => host.querySelector<HTMLButtonElement>(".mcp-idp-save")?.disabled === false);
+    expect(puts, "a cancelled confirmation saves nothing").toEqual([]);
+
+    mockConfirm.mockResolvedValueOnce(true);
+    form?.requestSubmit();
+    await until(() => puts.length > 0);
+    expect(puts).toEqual([{ ...ACME, issuer: "https://other.okta.com" }]);
+  });
+
+  it("asks nothing for a first setup", async () => {
+    const host = await card(null, { known: true });
+    press(host, "Set up");
+    const issuer = host.querySelector<HTMLInputElement>("#mcp-idp-issuer");
+    const client = host.querySelector<HTMLInputElement>("#mcp-idp-client-id");
+    if (issuer === null || client === null) {
+      throw new Error("no form fields");
+    }
+    issuer.value = ACME.issuer;
+    client.value = ACME.client_id;
+    host.querySelector<HTMLFormElement>(".mcp-idp-form")?.requestSubmit();
+    await until(() => puts.length > 0);
+    expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it("Remove names the restart in its confirmation", async () => {
+    const host = await card(ACME, {
+      known: true,
+      status: { state: "signed-in", ...ISSUER_STATUS },
+    });
+    mockConfirm.mockResolvedValueOnce(true);
+    press(host, "Remove");
+    await until(() => deletes.length > 0);
+    expect(mockConfirm.mock.calls[0]?.[0]).toMatchObject({
+      title: "Remove the organization sign-in?",
+      confirmLabel: "Remove and restart",
+      variant: "destructive",
+    });
+    expect(mockConfirm.mock.calls[0]?.[0].body).toContain(
+      "The agent engine restarts to end the organization sign-in it holds. Restarting stops the reply in 1 chat: Notes.",
+    );
   });
 
   it("marks the field a refused save names", async () => {
@@ -308,6 +401,27 @@ describe("the card's actions", () => {
     const issuer = host.querySelector<HTMLInputElement>("#mcp-idp-issuer");
     await until(() => issuer?.getAttribute("aria-invalid") === "true");
     expect(host.querySelector(".mcp-form-error")?.textContent).toBe("issuer: must be https");
+  });
+
+  it("prints a refused field it has no input for, an inherited name included, and marks nothing", async () => {
+    worker.use(
+      http.put("/api/mcp/identity-provider", () =>
+        HttpResponse.json(
+          {
+            error: "constructor: unknown field",
+            fields: [{ field: "constructor", message: "unknown field" }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const host = await card(null, { known: true });
+    press(host, "Set up");
+    host.querySelector<HTMLFormElement>(".mcp-idp-form")?.requestSubmit();
+    await until(
+      () => host.querySelector(".mcp-form-error")?.textContent === "constructor: unknown field",
+    );
+    expect(host.querySelector("[aria-invalid]")).toBeNull();
   });
 
   it("holds the build reload while an opened form differs from the record, until Cancel", async () => {

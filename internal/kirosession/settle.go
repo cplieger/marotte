@@ -413,7 +413,7 @@ func (s *settler) each(runs bool, fn func(n int, o *journalObject) error) error 
 }
 
 // unlanded settles the run locations whose moves never landed: a later location of a decided run stays where KAS
-// has it, as a copy that Copies judges; those of an undecided run are left for the entry's abandon.
+// has it, as a copy that copiesVerdict judges; those of an undecided run are left for the entry's abandon.
 func (s *settler) unlanded(ns []int) error {
 	decided := s.entryDecided()
 	for _, n := range ns {

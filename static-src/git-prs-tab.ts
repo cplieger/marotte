@@ -2,6 +2,7 @@
 // inventory (git-prs-state.ts): one GET, then one forge_inventory frame per connection per cycle.
 
 import { join, split } from "@cplieger/keyenc";
+import { ownSentence, unanswered } from "./actions/server-sentence.js";
 
 import { apiGet, apiGetTyped } from "./api-client.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
@@ -468,7 +469,7 @@ function pressRefresh(status: HTMLElement): Promise<void> {
       if (o.status !== "success") {
         finish(
           o.status === "error"
-            ? `Could not refresh pull requests. ${o.error.message}`
+            ? `Could not refresh pull requests. ${ownSentence(o.error)}`
             : "The refresh was cancelled.",
         );
         return;
@@ -1031,7 +1032,7 @@ function renderGroup(g: RepoGroup): HTMLElement {
         className: `git-repo-section-forge-icon git-repo-section-forge-${g.forge_kind}`,
         "aria-hidden": "true",
       },
-      iconEl(FORGE_ICONS[g.forge_kind] ?? ""),
+      iconEl(FORGE_ICONS[g.forge_kind]),
     ),
     el("span", { className: "git-repo-section-name" }, g.full_name),
     el("span", { className: "git-repo-section-meta" }, `${String(g.prs.length)} open`),
@@ -2204,7 +2205,8 @@ function openNewPRDialog(g: RepoGroup, sourceBranch = ""): void {
           draft: draftInput.checked,
         }).outcome;
         if (o.status !== "success") {
-          const why = o.status === "error" ? refusalSentence(o.error) : "it was cancelled";
+          const why =
+            o.status === "error" ? refusalSentence(o.error) : unanswered(o, "It was cancelled.");
           setStatus(`Could not open the pull request. ${why}`, "err");
           throw new Error(why);
         }

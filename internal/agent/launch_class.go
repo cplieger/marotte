@@ -13,7 +13,8 @@ import (
 // returned unmarked; the trigger package counts it on the rule's 24-hour clock.
 func classLaunch(err error) error {
 	switch {
-	case errors.Is(err, errUnknownRecipe), errors.Is(err, errDefaultsRefused):
+	case errors.Is(err, errUnknownRecipe), errors.Is(err, errDefaultsRefused),
+		errors.Is(err, errUntrustedRepositoryRecipe):
 		return trigger.Classed(trigger.ErrLaunchBlocked, err)
 	case errors.Is(err, errRunsNeedSignIn), errors.Is(err, errRunsProviderDown):
 		return trigger.Classed(trigger.ErrLaunchRetryable, fmt.Errorf("%w: %w", schedule.ErrNoRunCanStart, err))

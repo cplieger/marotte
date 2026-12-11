@@ -2,6 +2,8 @@
 // (internal/agent/environments.go). A verb's effect arrives as the next environments_changed push.
 
 import { apiAction } from "./index.js";
+import type { ActionErrorLike } from "./index.js";
+import { saidOr } from "./server-sentence.js";
 import { seg } from "../path-segment.js";
 import { decodeEnvironmentNetwork, decodeEnvironmentsView } from "../wire/decoders.gen.js";
 import type {
@@ -11,7 +13,8 @@ import type {
   EnvironmentUpdateRequest,
 } from "../wire/types.gen.js";
 
-const serverSays = (_args: unknown, e: { message: string }): string => e.message;
+const serverSays = (_args: unknown, e: ActionErrorLike): string =>
+  saidOr(e, "Could not change the environment");
 
 /** KAS refused the call (internal/agent/environments.go writeEnvironmentErr), so this copy changed nothing. */
 const KAS_REFUSED = ["environments_unavailable", "ssh_unavailable"];
@@ -104,5 +107,5 @@ export const openEnvironmentShell = apiAction<{ id: string; retry: boolean }>({
   error: ({ retry }, e) =>
     e.code === "environment_not_ready" && !retry
       ? "The sandbox is starting. Its shell opens once it is running."
-      : e.message,
+      : saidOr(e, "Could not open the shell"),
 });

@@ -2,7 +2,8 @@
 // outcome in place. Only the network is held.
 
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from "vitest";
-import { mayHaveRun } from "./__test-helpers__/may-have-run.js";
+
+import { IN_DOUBT } from "./__test-helpers__/in-doubt.js";
 
 const H = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -57,6 +58,7 @@ vi.mock("./legacy-ui/dialog.js", async (importOriginal) => ({
 import * as toast from "./toast.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
 import { initChangesTab, refreshChanges } from "./git-changes-tab.js";
+import { pullAll as pullAllAction } from "./actions/git-changes.js";
 import type { GitRepoStatus } from "./git-types.js";
 import {
   heldFetch,
@@ -277,12 +279,12 @@ describe("the Changes tab", () => {
       calls[0]!.answer(json({ error: "fatal: index.lock exists" }));
 
       await vi.waitFor(() =>
-        expect(note(mine.repo)).toBe(mayHaveRun(`Could not ${p.could}. fatal: index.lock exists`)),
+        expect(note(mine.repo)).toBe(`Could not ${p.could}. fatal: index.lock exists: ${IN_DOUBT}`),
       );
       await waitForOnClock(() => expectIdle(p.find(mine.repo)), 3000);
       expect(toast.error).not.toHaveBeenCalled();
       await refreshChanges();
-      expect(note(mine.repo)).toBe(mayHaveRun(`Could not ${p.could}. fatal: index.lock exists`));
+      expect(note(mine.repo)).toBe(`Could not ${p.could}. fatal: index.lock exists: ${IN_DOUBT}`);
 
       p.arrange?.(mine.repo);
       p.find(mine.repo)!.click();
@@ -444,7 +446,7 @@ describe("the Changes tab", () => {
     calls[0]!.answer(json({ error: "error: pathspec did not match" }));
     await vi.waitFor(() =>
       expect(note(mine.repo)).toBe(
-        mayHaveRun("Could not discard 1 file. error: pathspec did not match"),
+        `Could not discard 1 file. error: pathspec did not match: ${IN_DOUBT}`,
       ),
     );
   });
@@ -513,6 +515,19 @@ describe("the Changes tab", () => {
     await vi.waitFor(() => expect(calls).toHaveLength(3));
     calls[2]!.answer(json({ repos: [] }));
     await waitForOnClock(() => expectIdle(pullAll), 3000);
+  });
+
+  it("Pull all says a pass cancelled after it was sent may have gone through", async () => {
+    await show(repoStatus());
+    const sent = abortableFetch();
+    document.getElementById("git-pull-all-btn")?.click();
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    pullAllAction.cancel();
+    await vi.waitFor(() =>
+      expect(host.querySelector(".page-toolbar-error")?.textContent).toBe(
+        "Could not pull every repository. It was cancelled. It may have gone through, so check before you try again.",
+      ),
+    );
   });
 
   it("a second Push keeps the open-PR hint for its own minute, past the first Push's", async () => {
@@ -593,3 +608,17 @@ describe("the Changes tab", () => {
     calls[0]!.answer(json({ output: "" }));
   });
 });
+
+/** A fetch that answers only an abort, rejecting as the browser's does. */
+function abortableFetch(): ReturnType<typeof vi.fn> {
+  const sent = vi.fn(
+    (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      }),
+  );
+  vi.stubGlobal("fetch", sent);
+  return sent;
+}

@@ -7,8 +7,9 @@ import (
 	"unicode"
 )
 
-// AgentIgnoreFloor is sent to KAS whatever the user's list holds, so a root `.kiroignore` is
-// always enforced; AgentIgnoreList puts it first.
+// AgentIgnoreFloor is sent to KAS whatever the user's list holds, so a trusted engine always
+// enforces a root `.kiroignore`; an untrusted one enforces no ignore file. AgentIgnoreList puts it
+// first.
 const AgentIgnoreFloor = ".kiroignore"
 
 // errAgentIgnoreEntry is the class of every refusal below. Each refusal wraps it

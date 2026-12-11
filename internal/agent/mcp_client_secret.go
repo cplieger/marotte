@@ -20,7 +20,6 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
-	"github.com/cplieger/marotte/internal/rpcerr"
 )
 
 // mcpOAuthClients is *mcp.Store: a configured server's url, OAuth client ID and issuer by name.
@@ -50,8 +49,40 @@ func (rt *Runtime) SetMCPClientSecret(ctx context.Context, client mcp.OAuthClien
 	if err == nil || errors.Is(err, errNoSecretStore) || errors.Is(err, errMCPResetNoEngine) {
 		return err
 	}
-	return errors.New(strings.TrimSuffix(rpcerr.TextWithout(err, secret), "."))
+	slog.Warn("mcp: kiro-cli refused or did not answer a pasted client secret", rpcFailureAttrs(err)...)
+	return errors.New(clientSecretRefusal(err))
 }
+
+// clientSecretRefusal is the reason a person reads for a refused client secret: kiro-cli's text can echo a credential
+// beside the secret, so it is a fixed sentence, naming the issuer from a mismatch's data when that is a plain https URL.
+func clientSecretRefusal(err error) string {
+	if kiroErrorCode(err) != authorizationServerMismatch {
+		return "kiro-cli did not take the client secret"
+	}
+	if issuer := mismatchIssuer(err); issuer != "" {
+		return "kiro-cli found that this server signs in through " + issuer + ", not the authorization server the secret is for, so nothing was stored"
+	}
+	return "kiro-cli found that this server signs in through another authorization server than the one the secret is for, so nothing was stored"
+}
+
+// mismatchIssuer is a mismatch's data.authorizationServer when it is a plain https URL (plainHTTPSURL), its secret
+// query values masked; "" otherwise.
+func mismatchIssuer(err error) string {
+	rpc, _ := errors.AsType[*marotte.RPCError](err)
+	var data struct {
+		AuthorizationServer string `json:"authorizationServer"`
+	}
+	if rpc == nil || json.Unmarshal(rpc.Data, &data) != nil {
+		return ""
+	}
+	if issuer := plainHTTPSURL(data.AuthorizationServer, maxIssuerBytes); issuer != "" {
+		return mcp.MaskedURL(issuer)
+	}
+	return ""
+}
+
+// maxIssuerBytes bounds the issuer a refusal names.
+const maxIssuerBytes = 512
 
 // callClientSecret sends set (with secret) or clear for client. A set names the record's issuer as kiro-cli's
 // authorizationServer pin, expanded as kiro-cli expands the running config's issuer: kiro-cli compares the parameter
@@ -137,7 +168,7 @@ func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Reques
 	case client.URL == "" || client.ClientID == "":
 		httpreply.BadRequest(w, "Only a remote server with an OAuth client ID takes a client secret.")
 		return
-	case client != mcp.OAuthClient{URL: body.URL, ClientID: body.ClientID, Issuer: body.Issuer}:
+	case !client.Names(body.URL, body.ClientID, body.Issuer):
 		httpreply.Conflict(w, "This server's address, OAuth client ID or authorization server changed. Reopen it, then try again.")
 		return
 	}
@@ -148,16 +179,13 @@ func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Reques
 	case errors.Is(err, errNoSecretStore):
 		httpreply.Conflict(w, "marotte holds no credential store, so kiro-cli cannot keep a client secret.")
 	case errors.Is(err, errMCPResetNoEngine):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+		httpreply.EngineDown(w)
 	case kiroErrorCode(err) == authorizationServerMismatch:
-		httpreply.Conflict(w, rpcerr.TextWithout(err, body.Secret))
+		httpreply.Conflict(w, clientSecretRefusal(err)+".")
 	default:
-		text := rpcerr.TextWithout(err, body.Secret)
 		slog.Warn("mcp: kiro-cli refused or did not answer a client secret request",
-			"server", logsafe.Field(body.Server), "method", method, "error", text)
-		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
-			httpreply.ErrorJSON("kiro-cli did not take the client secret: "+text))
+			rpcFailureAttrs(err, "server", logsafe.Field(body.Server), "method", method)...)
+		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(clientSecretRefusal(err)+"."))
 	}
 }
 

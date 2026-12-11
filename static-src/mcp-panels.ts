@@ -1,6 +1,7 @@
 // Add/edit modal forms (registry search, npm, remote, raw JSON, registry overrides), submit helpers and pair editors.
 
 import { $, byId, maybeEl, queryAll, queryEl } from "./dom.js";
+import { inDoubt, saidOr, unanswered } from "./actions/server-sentence.js";
 import { el } from "@cplieger/reactive";
 import { closeModal, RollingOutput } from "./modals.js";
 import {
@@ -35,6 +36,7 @@ import {
 import { getToolsStatus } from "./actions/tools.js";
 import { installToolAndWait } from "./tools.js";
 import { bindLoadingState } from "./actions/index.js";
+import type { ActionOutcome } from "./actions/index.js";
 import { initSegmentedBar } from "./segmented-bar.js";
 import {
   type InstallField,
@@ -229,23 +231,23 @@ const OAUTH_ISSUER_ID = "mcp-remote-oauth-issuer";
 export const CLIENT_SECRET_ID = "mcp-remote-oauth-client-secret";
 
 /** Wire field name -> input id; the wire names are the server's own. A field with no input still prints its message. */
-const FIELD_INPUT_IDS: Readonly<Record<string, readonly string[]>> = {
-  name: ["mcp-remote-name", "mcp-npm-name"],
-  url: ["mcp-remote-url"],
-  command: ["mcp-npm-pkg"],
-  args: ["mcp-npm-pkg"],
-  transport: ["mcp-remote-transport"],
-  headers: ["mcp-remote-headers", "mcp-registry-headers"],
-  env: ["mcp-npm-env", "mcp-registry-env"],
-  oauth_client_id: ["mcp-remote-oauth-client-id"],
-  oauth_mode: [OAUTH_MODE_ID],
-  oauth_issuer: [OAUTH_ISSUER_ID],
-  "identity_provider.issuer": ["mcp-idp-issuer"],
-  "identity_provider.client_id": ["mcp-idp-client-id"],
-  "identity_provider.name": ["mcp-idp-name"],
-  "identity_provider.authorization_endpoint": ["mcp-idp-authorization-endpoint"],
-  "identity_provider.token_endpoint": ["mcp-idp-token-endpoint"],
-};
+const FIELD_INPUT_IDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["name", ["mcp-remote-name", "mcp-npm-name"]],
+  ["url", ["mcp-remote-url"]],
+  ["command", ["mcp-npm-pkg"]],
+  ["args", ["mcp-npm-pkg"]],
+  ["transport", ["mcp-remote-transport"]],
+  ["headers", ["mcp-remote-headers", "mcp-registry-headers"]],
+  ["env", ["mcp-npm-env", "mcp-registry-env"]],
+  ["oauth_client_id", ["mcp-remote-oauth-client-id"]],
+  ["oauth_mode", [OAUTH_MODE_ID]],
+  ["oauth_issuer", [OAUTH_ISSUER_ID]],
+  ["identity_provider.issuer", ["mcp-idp-issuer"]],
+  ["identity_provider.client_id", ["mcp-idp-client-id"]],
+  ["identity_provider.name", ["mcp-idp-name"]],
+  ["identity_provider.authorization_endpoint", ["mcp-idp-authorization-endpoint"]],
+  ["identity_provider.token_endpoint", ["mcp-idp-token-endpoint"]],
+]);
 
 const CLS_FIELD_INVALID = "field-invalid";
 
@@ -261,7 +263,7 @@ function markInvalidFields(fields: readonly ValidationField[]): string[] {
   const lines: string[] = [];
   for (const f of fields) {
     lines.push(f.message);
-    for (const id of FIELD_INPUT_IDS[f.field] ?? []) {
+    for (const id of FIELD_INPUT_IDS.get(f.field) ?? []) {
       const node = maybeEl(id);
       if (node === null) {
         continue;
@@ -276,10 +278,10 @@ function markInvalidFields(fields: readonly ValidationField[]): string[] {
 /** A validation failure lists every named field; any other failure keeps one message, so the list is absent there. */
 export function showSubmitError(
   errEl: HTMLElement,
-  err: { message: string; cause?: unknown } | undefined,
+  o: Exclude<ActionOutcome<unknown>, { status: "success" }>,
   fallback: string,
 ): void {
-  const fields = validationFieldsOf(err);
+  const fields = validationFieldsOf(o.status === "error" ? o.error : undefined);
   errEl.replaceChildren();
   if (fields.length > 1) {
     const lines = markInvalidFields(fields);
@@ -293,7 +295,7 @@ export function showSubmitError(
     if (fields.length === 1) {
       markInvalidFields(fields);
     }
-    errEl.textContent = err !== undefined ? err.message : fallback;
+    errEl.textContent = o.status === "error" ? saidOr(o.error, fallback) : unanswered(o, fallback);
   }
   errEl.classList.remove("hidden");
 }
@@ -358,7 +360,7 @@ async function submitServer(
   ).outcome;
 
   if (o.status !== "success") {
-    showSubmitError(errEl, o.status === "error" ? o.error : undefined, "Save failed.");
+    showSubmitError(errEl, o, "Save failed.");
     return;
   }
   if (afterSave === undefined || (await afterSave(o.value))) {
@@ -798,8 +800,17 @@ function initRemotePanel(existing: Server | null): void {
       initModal({ mode: "remote", server: saved });
       clientSecret.value = secret;
       clientSecret.dispatchEvent(new Event("input", { bubbles: true }));
-      const reason = o.status === "error" ? o.error.message : "the request was cancelled";
-      errEl.textContent = "The server is saved, but its client secret is not stored: " + reason;
+      const mayHaveRun =
+        o.status === "error"
+          ? o.error.mayHaveRun === true
+          : o.status === "cancelled" && o.mayHaveRun === true;
+      errEl.textContent = mayHaveRun
+        ? inDoubt(
+            { mayHaveRun },
+            "The server is saved, but storing its client secret did not finish",
+          )
+        : "The server is saved, but its client secret is not stored: " +
+          (o.status === "error" ? o.error.message : "the request was cancelled");
       errEl.classList.remove("hidden");
       return false;
     };
@@ -1089,7 +1100,7 @@ async function submitPaste(
   }).outcome;
   if (o.status !== "success") {
     // A pasted block can be wrong in several fields with no input to mark, so the list under the box is the answer.
-    showSubmitError(err, o.status === "error" ? o.error : undefined, "Connect failed.");
+    showSubmitError(err, o, "Connect failed.");
     return;
   }
   mcpState.refetchServers();

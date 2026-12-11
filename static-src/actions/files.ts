@@ -12,7 +12,7 @@ import {
 } from "./index.js";
 
 import { readDownload } from "./download.js";
-import { serverSentence } from "./server-sentence.js";
+import { saidOr, serverSentence } from "./server-sentence.js";
 import { joinPath } from "../files-shared.js";
 import { uploadFiles } from "../upload.js";
 import { epochFetch } from "../server-epoch.js";
@@ -204,7 +204,7 @@ export const deleteFilesBatch = defineAction<DeleteArgs, void>({
       row.classList.remove("fb-row-exiting");
     }
   },
-  error: (_args, err) => err.message,
+  error: (_args, err) => saidOr(err, "Could not delete"),
 });
 
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result

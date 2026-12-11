@@ -16,6 +16,7 @@ import (
 func launchParentless(t *testing.T) *Runtime {
 	t.Helper()
 	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
 	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
 		t.Fatalf("LaunchScheduled = %v, want a launched run", err)

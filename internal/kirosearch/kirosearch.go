@@ -284,11 +284,19 @@ func regexRefused(stderr string) bool {
 		strings.Contains(stderr, "compiled regex exceeds size limit")
 }
 
+// logRefusal logs rg's refusal by class and size: its stderr quotes the pattern or glob, which is the agent's text.
 func logRefusal(root, stderr string) {
-	if stderr != "" {
-		first, _, _ := strings.Cut(stderr, "\n")
-		slog.Warn("search: ripgrep exited 2 having searched nothing", "root", root, "stderr", first)
+	if stderr == "" {
+		return
 	}
+	class := "other"
+	switch {
+	case regexRefused(stderr):
+		class = "regex_refused"
+	case strings.Contains(stderr, "error parsing glob"):
+		class = "glob_refused"
+	}
+	slog.Warn("search: ripgrep exited 2 having searched nothing", "root", root, "class", class, "stderr_bytes", len(stderr))
 }
 
 // Files lists the files under roots matching q.Pattern, at most q.MaxResults, the first root's

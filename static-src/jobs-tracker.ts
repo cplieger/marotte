@@ -3,6 +3,7 @@
 // last lines.
 
 import { effect, el } from "@cplieger/reactive";
+import { saidOr } from "./actions/server-sentence.js";
 
 import { apiAction } from "./actions/index.js";
 import { apiGetTyped, apiGetTypedOrError, CancellableSlot } from "./api-client.js";
@@ -128,7 +129,7 @@ export function mountJobsTracker(): void {
           return;
         }
         st.stopping = false;
-        st.message = o.error.message;
+        st.message = saidOr(o.error, "Could not stop the job");
         paint();
       });
     });

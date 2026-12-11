@@ -287,3 +287,23 @@ func TestSetDraft(t *testing.T) {
 		}
 	})
 }
+
+// The transcript GET is how a reload learns whose suggestion the composer holds.
+func TestPage_CarriesASuggestedDraftsSource(t *testing.T) {
+	t.Parallel()
+	s, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	newChat(t, s, "c1")
+	if _, placed, err := s.SuggestDraft(t.Context(), "c1", "show me June", "weather"); err != nil || !placed {
+		t.Fatalf("SuggestDraft = placed %v, %v; want placed", placed, err)
+	}
+	page, ok, err := s.page(t.Context(), "c1", 10, "")
+	if err != nil || !ok {
+		t.Fatalf("page = ok %v, %v", ok, err)
+	}
+	if page.Draft != "show me June" || page.DraftSource != "weather" {
+		t.Errorf("page draft = %q from %q, want %q from %q", page.Draft, page.DraftSource, "show me June", "weather")
+	}
+}

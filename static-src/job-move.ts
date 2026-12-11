@@ -4,6 +4,7 @@
 import { el } from "@cplieger/reactive";
 
 import { apiAction } from "./actions/index.js";
+import { saidOr } from "./actions/server-sentence.js";
 import { CHROME_ATTR } from "./chrome-attr.js";
 import { shownSettingsSignal } from "./persist.js";
 import { toolCallSigKey } from "./store-signals.js";
@@ -24,7 +25,7 @@ const moveJob = apiAction<{ chatID: string; toolCallID: string }, void>({
     body: { tool_call_id: toolCallID } satisfies BackgroundJobMoveRequest,
   }),
   // The server's words are kiro-cli's refusal or its own failure sentence, each whole.
-  error: (_args, err) => err.message,
+  error: (_args, err) => saidOr(err, "Could not move the command to the background"),
 });
 
 /** Whether the card offers the move: Background jobs on (tracked), a chat's own running shell call that is no job

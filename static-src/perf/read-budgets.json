@@ -20,7 +20,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -48,7 +48,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -68,7 +68,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -96,7 +96,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 957239
+          "maxBytes": 957257
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -124,10 +124,6 @@
           "count": 1,
           "maxBytes": 1681
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 4429
@@ -135,6 +131,10 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -155,7 +155,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -207,7 +207,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -235,7 +235,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -255,7 +255,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -283,7 +283,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 383655
+          "maxBytes": 383673
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -309,7 +309,7 @@
       "routes": {
         "GET /api/chats/{chat}/turns/{id}?after": {
           "count": 1,
-          "maxBytes": 1681
+          "maxBytes": 2747
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -342,7 +342,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -394,7 +394,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -422,7 +422,7 @@
         },
         "GET /api/settings": {
           "count": 2,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -442,7 +442,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -470,7 +470,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 27005
+          "maxBytes": 28298
         },
         "GET /api/hooks": {
           "count": 1,
@@ -537,7 +537,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -566,7 +566,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 27005
+          "maxBytes": 28298
         },
         "GET /api/hooks": {
           "count": 1,
@@ -605,7 +605,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -633,7 +633,7 @@
         },
         "GET /api/settings": {
           "count": 3,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -653,7 +653,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -685,7 +685,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 27005
+          "maxBytes": 28298
         },
         "GET /api/hooks": {
           "count": 1,
@@ -744,7 +744,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -769,7 +769,7 @@
         },
         "GET /api/workspace/kiro-docs": {
           "count": 1,
-          "maxBytes": 27005
+          "maxBytes": 28298
         },
         "GET /api/hooks": {
           "count": 1,
@@ -793,7 +793,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         }
       },
       "topics": []
@@ -820,7 +820,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -848,7 +848,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -868,7 +868,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -926,15 +926,15 @@
         },
         "GET /api/git/status-all?paths": {
           "count": 12,
-          "maxBytes": 5188
-        },
-        "GET /api/chats/{chat}/turns": {
-          "count": 1,
-          "maxBytes": 604
+          "maxBytes": 5187
         },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
+        },
+        "GET /api/chats/{chat}/turns": {
+          "count": 1,
+          "maxBytes": 604
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -955,7 +955,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -967,7 +967,7 @@
         },
         "GET /api/git/status-all?paths": {
           "count": 12,
-          "maxBytes": 5188
+          "maxBytes": 5187
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1011,7 +1011,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -1039,7 +1039,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -1059,7 +1059,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1113,7 +1113,7 @@
       "routes": {
         "GET /api/chats/{chat}/turns/{id}?after": {
           "count": 1,
-          "maxBytes": 2049
+          "maxBytes": 1673
         },
         "GET /api/git/status-all": {
           "count": 14,
@@ -1123,13 +1123,13 @@
           "count": 12,
           "maxBytes": 5907
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1150,7 +1150,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -1206,7 +1206,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -1234,7 +1234,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -1254,7 +1254,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1337,7 +1337,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -1393,7 +1393,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -1421,7 +1421,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -1441,7 +1441,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1524,7 +1524,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -1576,7 +1576,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -1604,7 +1604,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -1624,7 +1624,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1703,7 +1703,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -1755,7 +1755,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -1783,7 +1783,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -1803,7 +1803,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1831,7 +1831,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 224199
+          "maxBytes": 224217
         },
         "GET /api/runs/{run}?view=glance": {
           "count": 1,
@@ -1860,7 +1860,7 @@
     "live": {
       "routes": {
         "GET /api/runs/{run}?view=glance": {
-          "count": 58,
+          "count": 37,
           "maxBytes": 61788
         }
       },
@@ -1878,7 +1878,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -1934,7 +1934,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -1962,7 +1962,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -1982,7 +1982,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2018,7 +2018,7 @@
         },
         "GET /api/runs/{run}/steps/{id}": {
           "count": 1,
-          "maxBytes": 7691
+          "maxBytes": 7767
         }
       },
       "topics": [
@@ -2043,7 +2043,7 @@
     "live": {
       "routes": {
         "GET /api/runs/{run}?view=glance": {
-          "count": 54,
+          "count": 50,
           "maxBytes": 61788
         }
       },
@@ -2063,7 +2063,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "POST /api/events/scope": {
           "count": 1,
@@ -2125,7 +2125,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -2153,7 +2153,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -2173,7 +2173,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2205,7 +2205,7 @@
         },
         "GET /api/tools": {
           "count": 1,
-          "maxBytes": 3255
+          "maxBytes": 3286
         }
       },
       "topics": []
@@ -2260,7 +2260,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -2289,7 +2289,7 @@
         },
         "GET /api/tools": {
           "count": 1,
-          "maxBytes": 3255
+          "maxBytes": 3286
         }
       },
       "topics": []
@@ -2316,7 +2316,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -2344,7 +2344,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -2364,7 +2364,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2392,11 +2392,11 @@
         },
         "GET /api/tools/{id}": {
           "count": 1,
-          "maxBytes": 268
+          "maxBytes": 315
         },
         "GET /api/tools": {
           "count": 1,
-          "maxBytes": 3255
+          "maxBytes": 3286
         }
       },
       "topics": []
@@ -2451,7 +2451,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,
@@ -2476,11 +2476,11 @@
         },
         "GET /api/tools/{id}": {
           "count": 1,
-          "maxBytes": 268
+          "maxBytes": 315
         },
         "GET /api/tools": {
           "count": 1,
-          "maxBytes": 3255
+          "maxBytes": 3286
         }
       },
       "topics": []
@@ -2507,7 +2507,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -2535,7 +2535,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -2555,7 +2555,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2583,7 +2583,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -2653,7 +2653,7 @@
         },
         "GET /api/mcp/status": {
           "count": 1,
-          "maxBytes": 96
+          "maxBytes": 118
         },
         "GET /api/mcp/identity-provider": {
           "count": 1,
@@ -2681,7 +2681,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1887
+          "maxBytes": 1914
         },
         "GET /api/governance": {
           "count": 1,
@@ -2701,7 +2701,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 321
+          "maxBytes": 338
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2729,7 +2729,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 207383
+          "maxBytes": 207401
         },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
@@ -2788,7 +2788,7 @@
         },
         "GET /api/chats/{chat}": {
           "count": 1,
-          "maxBytes": 71029
+          "maxBytes": 71047
         },
         "GET /api/chats/{chat}/turns": {
           "count": 2,

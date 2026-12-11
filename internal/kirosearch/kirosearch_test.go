@@ -943,3 +943,35 @@ func TestDisplayPath(t *testing.T) {
 		t.Errorf("one root: displayPath = %q, want repo/a.go", got)
 	}
 }
+
+// rg's stderr quotes the pattern or glob it refused, which is the agent's text, so a refusal logs its class and size.
+func TestText_ARefusalLogsNoStderrText(t *testing.T) {
+	for name, tc := range map[string]struct{ stderr, class string }{
+		"regex":         {"rg: regex parse error: Bearer CANARY", "regex_refused"},
+		"glob":          {"rg: error parsing glob 'CANARY{': unclosed alternate group", "glob_refused"},
+		"glob in Files": {"rg: error parsing glob 'CANARY{': unclosed alternate group", "glob_refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := capture.Default(t)
+			bin := fakeRG(t, `echo "`+tc.stderr+`" >&2
+exit 2`)
+			if name == "glob in Files" {
+				Searcher{Bin: bin}.Files(t.Context(), []string{t.TempDir()}, FilesQuery{Pattern: "CANARY{", MaxResults: 11})
+			} else {
+				Searcher{Bin: bin}.Text(t.Context(), []string{t.TempDir()}, TextQuery{Pattern: "x"})
+			}
+			var got []string
+			for _, r := range logs.Records() {
+				r.Attrs(func(a slog.Attr) bool {
+					got = append(got, a.Key+"="+a.Value.String())
+					return true
+				})
+			}
+			joined := strings.Join(got, " ")
+			if strings.Contains(joined, "CANARY") || !strings.Contains(joined, "class="+tc.class) ||
+				!strings.Contains(joined, "stderr_bytes=") {
+				t.Errorf("log attrs = %s, want the class %s and the size, no stderr text", joined, tc.class)
+			}
+		})
+	}
+}

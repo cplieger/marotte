@@ -41,9 +41,9 @@ func writeCmdResult(w http.ResponseWriter, out string, err error) {
 	httpserver.WriteJSON(w, map[string]string{jsonKeyOutput: clientBlock(out)})
 }
 
-// cmdFailure names WHY a git subprocess failed, for a caller composing several failures into one
-// message: output when present, else the error, so an empty stream never yields a message ending at
-// a colon.
+// cmdFailure is the Git failure text a client or log sees, before its emit helper redacts it:
+// gitCmd's failure output (stdout then stderr) when present, else the error, so an empty stream
+// never yields a message ending at a colon.
 func cmdFailure(out string, err error) string {
 	if strings.TrimSpace(out) != "" {
 		return out
@@ -56,7 +56,5 @@ func cmdFailure(out string, err error) string {
 func gitCmdWithCreds(ctx context.Context, timeout time.Duration, dir, _ string, args ...string) (string, error) {
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := gitExec(tctx, dir, args...)
-	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), gitWaitErr(err)
+	return cmdOutput(gitExec(tctx, dir, args...))
 }

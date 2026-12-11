@@ -20,7 +20,7 @@ import {
 } from "./index.js";
 import type { Action } from "@cplieger/reactive/actions";
 import { errorAbout } from "./subject.js";
-import { withMayHaveRun } from "./server-sentence.js";
+import { inDoubt } from "./server-sentence.js";
 import { send as transportSend, type SendResult } from "../transport.js";
 import type { TabKind, TabSubject } from "../types.js";
 import type { HistoryTab } from "../route-path.js";
@@ -55,7 +55,7 @@ interface OpenTabReply {
 export function openTabRefusal(err: ActionErrorLike): string {
   return err.code === "tabs_full"
     ? "Close a tab first, because this workspace has too many open."
-    : withMayHaveRun(err, "Could not open that tab");
+    : inDoubt(err, "Could not open that tab");
 }
 
 const openTabDefinition: EffectDefinition<OpenTabArgs, OpenTabReply | null> = {

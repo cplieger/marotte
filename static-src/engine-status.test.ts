@@ -62,6 +62,7 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
     busy: { turns: [], runs: [] },
     restart: { pending: false, reasons: [], config_unreadable: false },
     unavailable: false,
+    untrusted: false,
     ...over,
   };
 }
@@ -232,6 +233,35 @@ describe("engine banner", () => {
     );
     expect(mockedShow.mock.calls[0]![2]).toBe(
       "The agent engine could not start (exit code 2). A disk the agent engine writes to is full (no space left on device). Free space, then choose Restart now in Settings.",
+    );
+  });
+
+  it("names an untrusted start an older kiro-cli refused and its remedy", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: {
+          at,
+          reason: "initialize_failed",
+          exit: "exit_code=2",
+          cause: "workspace_trust_unsupported",
+        },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe(
+      "The agent engine could not start (exit code 2). Workspace trust set to Untrusted needs kiro-cli 3.9.0 or later. Choose Trusted in Settings, or install a newer kiro-cli.",
+    );
+  });
+
+  it("names a start held because the saved Workspace trust cannot be read", () => {
+    adoptEngineStatus(
+      status({
+        state: "down",
+        last_exit: { at, reason: "initialize_failed", cause: "workspace_trust_unknown" },
+      }),
+    );
+    expect(mockedShow.mock.calls[0]![2]).toBe(
+      "The agent engine could not start. marotte cannot tell which Workspace trust you chose: config.json cannot be read, or its workspace_trust is neither trusted nor untrusted. The engine starts once config.json reads.",
     );
   });
 
@@ -474,6 +504,7 @@ describe("restart reasons", () => {
     expect(reasonRow("engine_heap_mib")?.controlID).toBe("engine-heap-mib");
     expect(reasonRow("debug_logs")?.controlID).toBe("flag-debug-logs");
     expect(reasonRow("high_throughput_optimizations")?.controlID).toBe("flag-high-throughput");
+    expect(reasonRow("workspace_trust")?.controlID).toBe("workspace-trust");
     expect(reasonRow("account_switch"), "the account has no Settings row").toBeNull();
     expect(reasonRow("kiro_cli_version")).toBeNull();
     expect(reasonRow("sign_out"), "the sign-out has no Settings row").toBeNull();
@@ -501,6 +532,7 @@ describe("restart reasons", () => {
     "debug_logs",
     "high_throughput_optimizations",
     "telemetry.enabled",
+    "workspace_trust",
   ])("map the server's %s reason to a control the shipped page has", (key) => {
     const page = new DOMParser().parseFromString(indexHtml, "text/html");
     const row = reasonRow(key);
@@ -529,12 +561,26 @@ describe("restart reasons", () => {
     expect(restartPendingText(["code_review_enabled"])).toContain(": Kiro reviewer.");
   });
 
+  it("render an organization provider change as its sentence alone", () => {
+    expect(restartPendingText(["identity_provider"])).toBe(
+      "The organization sign-in change applies after the agent engine restarts. It restarts by itself when nothing " +
+        "is running.",
+    );
+  });
+
   it("name a new kiro-cli version, and list several settings by name", () => {
     expect(
       restartPendingText(["model_fallback_enabled", "auto_delegation", "kiro_cli_version"]),
     ).toBe(
       "Some settings apply after the agent engine restarts: Model fallback and Smart helper models. " +
         "A new kiro-cli version applies after the agent engine restarts. It restarts by itself when nothing is running.",
+    );
+  });
+
+  it("name a workspace trust change by its Settings row", () => {
+    expect(restartPendingText(["workspace_trust"])).toBe(
+      "Some settings apply after the agent engine restarts: Workspace trust. " +
+        "It restarts by itself when nothing is running.",
     );
   });
 

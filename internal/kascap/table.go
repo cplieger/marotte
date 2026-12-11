@@ -378,13 +378,6 @@ var table = []decl{
 		send:     true,
 	},
 	{
-		key:      "workspaceTrusted",
-		door:     doorConnection,
-		resolver: resolverCapability,
-		value:    true,
-		send:     true,
-	},
-	{
 		key:      "sessionEviction",
 		door:     doorSession,
 		resolver: resolverSetting,

@@ -514,15 +514,8 @@ func validateRemoteURL(raw string) error {
 			Msg:   "url scheme must be http or https",
 		}
 	}
-	// Userinfo in URL would stash a credential outside the Headers
-	// secret-masking path — List() returns URL verbatim, so the
-	// browser and anyone dumping mcp.json would see the token. Reject
-	// at the boundary; users get a clean 400 pointing them at Headers.
-	if u.User != nil {
-		return &fieldError{
-			Field: fieldURL,
-			Msg:   "url must not contain userinfo. Use Headers for auth",
-		}
+	if err := refuseUserinfo(fieldURL, "url", u); err != nil {
+		return err
 	}
 	if u.Scheme == schemeHTTP && !kasLoopbackHost(u.Hostname()) {
 		return &fieldError{
@@ -550,7 +543,16 @@ func validateOAuthMetadataURL(raw string) error {
 			Msg:   "oauth_client_metadata_url must be an https URL with a path",
 		}
 	}
-	return nil
+	return refuseUserinfo(fieldOAuthClientMetadataURL, fieldOAuthClientMetadataURL, u)
+}
+
+// refuseUserinfo is the one userinfo rule for every server and provider URL: a credential there would sit outside the
+// secret masking every served view applies to headers, variables and query values. The refusal names no part of it.
+func refuseUserinfo(field, label string, u *url.URL) error {
+	if u.User == nil {
+		return nil
+	}
+	return &fieldError{Field: field, Msg: label + " must not contain a user name or password: put a credential in a header"}
 }
 
 // schemeHTTP is the plain-HTTP URL scheme, which shares its spelling with
@@ -617,6 +619,8 @@ func splitOAuthRedirectURI(v string) (host, port, msg string) {
 			return "", "", "must use http: the loopback callback is served over plain HTTP"
 		case u.RawQuery != "" || u.Fragment != "" || u.ForceQuery:
 			return "", "", "cannot carry a query string or fragment"
+		case u.User != nil:
+			return "", "", "must not contain a user name or password"
 		}
 		return strings.ToLower(u.Hostname()), u.Port(), ""
 	case strings.HasPrefix(v, ":"):
@@ -792,11 +796,13 @@ func validateIDPURL(field, label, raw string) error {
 		return err
 	}
 	u, err := url.Parse(raw)
-	switch {
-	case err != nil || u.Host == "":
+	if err != nil || u.Host == "" {
 		return &fieldError{Field: field, Msg: label + " must be an absolute https URL"}
-	case u.User != nil:
-		return &fieldError{Field: field, Msg: label + " must not contain userinfo"}
+	}
+	if err := refuseUserinfo(field, label, u); err != nil {
+		return err
+	}
+	switch {
 	case !validPort(u.Port()):
 		return &fieldError{Field: field, Msg: label + " port must be a number between 1 and 65535"}
 	case u.Scheme == schemeHTTPS:

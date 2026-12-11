@@ -91,7 +91,7 @@ func (reg *mcpRegistry) reconnectServer(ctx context.Context, name string) error 
 		return fmt.Errorf("%w: %w", errMCPResetNoSession, err)
 	}
 	if err != nil {
-		slog.Warn("mcp reconnect: the engine refused or did not answer the reset", "server", name, "error", err)
+		slog.Warn("mcp reconnect: the engine refused or did not answer the reset", rpcFailureAttrs(err, "server", name)...)
 	}
 	return err
 }
@@ -125,12 +125,15 @@ func (reg *mcpRegistry) handleReconnect(w http.ResponseWriter, r *http.Request) 
 		httpserver.WriteJSONStatus(w, http.StatusConflict,
 			httpreply.ErrorJSON("No open chat uses this server yet; it connects when a chat that uses it starts."))
 	case errors.Is(err, errMCPResetNoEngine):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+		httpreply.EngineDown(w)
 	default:
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli did not reset the server."))
 	}
 }
+
+// signInRefusedReason is a failed row's reason when the engine refused its Sign in; the engine's own text can echo a
+// credential it was sent, so it is only logged by size.
+const signInRefusedReason = "kiro-cli refused the sign-in; try Sign in again"
 
 // Sign-in refusals: the server answers 409 with the text.
 var (
@@ -268,8 +271,8 @@ func (reg *mcpRegistry) sendSignIn(h engineHandle, c signInClaim, name string) {
 	if err == nil {
 		return
 	}
-	slog.Warn("mcp sign-in: the engine refused or did not answer the reset", "server", name, "error", err)
-	reg.failSignIn(reg.lifetime.shutdownCtx, c.attempt, name, rpcerr.Text(err))
+	slog.Warn("mcp sign-in: the engine refused or did not answer the reset", rpcFailureAttrs(err, "server", name)...)
+	reg.failSignIn(reg.lifetime.shutdownCtx, c.attempt, name, signInRefusedReason)
 }
 
 // failSignIn ends attempt's sign-in, which the engine never took, and records why on its session's view: the server
@@ -311,8 +314,7 @@ func (reg *mcpRegistry) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		w.WriteHeader(http.StatusAccepted)
 	case errors.Is(err, errMCPResetNoEngine):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+		httpreply.EngineDown(w)
 	default:
 		httpreply.Conflict(w, err.Error())
 	}

@@ -25,6 +25,7 @@ import (
 func scopeServer(t *testing.T) (*Runtime, *httptest.Server) {
 	t.Helper()
 	h, _, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
 	srv := httptest.NewServer(mux)

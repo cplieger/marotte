@@ -29,6 +29,11 @@ vi.mock("./bus.js", () => ({
   // Present-but-inert so real-ESM linking succeeds; no case calls them.
   apiGetTyped: vi.fn(),
 }));
+// permissions-ui reads the engine's trust from engine-status, whose actions need the apiAction the actions mock omits.
+vi.mock("./engine-status.js", async () => {
+  const { signal } = await import("@cplieger/reactive");
+  return { shownEngineStatus: signal(null) };
+});
 vi.mock("./actions/index.js", () => ({
   registerCleanup: vi.fn(),
   bindLoadingState: vi.fn(() => vi.fn()),
@@ -490,6 +495,28 @@ describe("native policy rows the writer cannot edit", () => {
     const row = policyRows()[0];
     expect(row?.querySelector("select.native-rule-effect")).toBeNull();
     expect(row?.querySelector("span.native-rule-effect")?.textContent).toBe("evaluate");
+  });
+});
+
+describe("native policy scope labels", () => {
+  it("labels a scope it does not know, an inherited name included, by its own name", async () => {
+    mocks.apiGet.mockResolvedValue({
+      ...sampleView,
+      rules: [
+        {
+          capability: "shell",
+          effect: "allow",
+          scope: "constructor",
+          source: "x",
+          editable: false,
+        },
+      ],
+    });
+    initAndLoad();
+    await flush();
+
+    const labels = byId("native-policy-list").querySelectorAll(".native-policy-scope-label");
+    expect([...labels].map((l) => l.textContent)).toEqual(["constructor"]);
   });
 });
 

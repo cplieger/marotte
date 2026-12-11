@@ -717,11 +717,12 @@ type TerminalExitedPayload struct {
 	Signal     string `json:"signal,omitempty"`
 }
 
-// TerminalCreatedPayload is the payload for type="terminal_created".
+// TerminalCreatedPayload is the payload for type="terminal_created". It names the command by its program's base
+// name, or "unnamed" when that name is not plain, and argument count, never the line, which can carry a credential.
 type TerminalCreatedPayload struct {
-	TerminalID string   `json:"terminal_id"`
-	Command    string   `json:"command"`
-	Args       []string `json:"args"`
+	TerminalID string `json:"terminal_id"`
+	Program    string `json:"program"`
+	ArgCount   int    `json:"arg_count"`
 }
 
 // ModeChangedPayload is the payload for type="mode_changed".

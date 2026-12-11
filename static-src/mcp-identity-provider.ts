@@ -5,6 +5,7 @@ import { el, effect, signal } from "@cplieger/reactive";
 
 import { setControlBusy } from "./dom.js";
 import { confirm as confirmDialog } from "./confirm.js";
+import { restartImpact } from "./engine-status.js";
 import {
   identityProviderConfig,
   identityProviderName,
@@ -188,6 +189,37 @@ const OPTIONAL: ReadonlySet<keyof IdentityProvider> = new Set([
   "token_endpoint",
 ]);
 
+/** Whether saving `next` over `cur` restarts the agent engine: it replaces a configured or unreadable provider with
+ *  another grant recipient (internal/mcp sameGrantRecipient). Served URLs are compared as served. */
+function saveRestartsEngine(cur: IdentityProviderConfig, next: IdentityProvider): boolean {
+  if (cur.unreadable) {
+    return true;
+  }
+  const prev = cur.config;
+  return (
+    prev !== null &&
+    (prev.issuer !== next.issuer ||
+      prev.client_id !== next.client_id ||
+      (prev.authorization_endpoint ?? "") !== (next.authorization_endpoint ?? "") ||
+      (prev.token_endpoint ?? "") !== (next.token_endpoint ?? ""))
+  );
+}
+
+/** Confirm a provider change that restarts the agent engine, naming what the restart interrupts. */
+async function confirmProviderRestart(
+  title: string,
+  lead: string,
+  label: string,
+): Promise<boolean> {
+  const impact = await restartImpact();
+  return confirmDialog({
+    title,
+    body: `${lead} The agent engine restarts to end the organization sign-in it holds. ${impact.body}`,
+    confirmLabel: label,
+    variant: impact.variant,
+  });
+}
+
 interface ProviderForm {
   readonly form: HTMLFormElement;
   open(cfg: IdentityProvider | null): void;
@@ -256,19 +288,27 @@ function buildForm(onClose: () => void): ProviderForm {
       }
     }
     setControlBusy(save, true);
-    void saveIdentityProvider
-      .dispatch(body)
-      .outcome.then((o) => {
-        if (o.status !== "success") {
-          showSubmitError(err, o.status === "error" ? o.error : undefined, "Save failed.");
-          return;
-        }
-        close();
-        void mcpState.refetchIdentityProvider();
-      })
-      .finally(() => {
-        setControlBusy(save, false);
-      });
+    void (async () => {
+      if (
+        saveRestartsEngine(identityProviderConfig.peek(), body) &&
+        !(await confirmProviderRestart(
+          "Change the organization sign-in?",
+          "You sign in to the new provider again.",
+          "Save and restart",
+        ))
+      ) {
+        return;
+      }
+      const o = await saveIdentityProvider.dispatch(body).outcome;
+      if (o.status !== "success") {
+        showSubmitError(err, o, "Save failed.");
+        return;
+      }
+      close();
+      void mcpState.refetchIdentityProvider();
+    })().finally(() => {
+      setControlBusy(save, false);
+    });
   });
 
   return {
@@ -321,12 +361,11 @@ export function mountIdentityProviderCard(host: HTMLElement, slot: SignInSlot): 
     form.open(identityProviderConfig.peek().config);
   });
   const remove = actionBtn("Remove", "mcp-idp-remove btn-danger", async () => {
-    const ok = await confirmDialog({
-      title: "Remove the organization sign-in?",
-      body: "Servers that sign in through your organization stop connecting, and kiro-cli forgets the organization session.",
-      confirmLabel: "Remove",
-      variant: "destructive",
-    });
+    const ok = await confirmProviderRestart(
+      "Remove the organization sign-in?",
+      "Servers that sign in through your organization stop connecting, and kiro-cli forgets the organization session.",
+      "Remove and restart",
+    );
     if (!ok) {
       return;
     }

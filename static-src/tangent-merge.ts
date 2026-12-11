@@ -1,4 +1,5 @@
 import { get } from "./store.js";
+import { failureText } from "./actions/server-sentence.js";
 import { mergeRefused, mergeTangent, readMergeStatus, type MergeAnswer } from "./actions/chat.js";
 import { BUS_COMMAND_FAILED, emitBus } from "./bus.js";
 import { newOpID } from "./transport.js";
@@ -37,7 +38,7 @@ export async function mergeTangentChat(tangentID: string): Promise<void> {
     asked.delete(opID);
     actionNotice(
       merge.tangentID,
-      `Merge failed: ${outcome.error.message}`,
+      failureText(outcome.error, "Merge failed"),
       "error",
       undefined,
       merge.name,
