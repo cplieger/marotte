@@ -1032,7 +1032,7 @@ function renderGroup(g: RepoGroup): HTMLElement {
         className: `git-repo-section-forge-icon git-repo-section-forge-${g.forge_kind}`,
         "aria-hidden": "true",
       },
-      iconEl(FORGE_ICONS[g.forge_kind] ?? ""),
+      iconEl(FORGE_ICONS[g.forge_kind]),
     ),
     el("span", { className: "git-repo-section-name" }, g.full_name),
     el("span", { className: "git-repo-section-meta" }, `${String(g.prs.length)} open`),

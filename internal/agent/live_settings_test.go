@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
@@ -300,33 +300,26 @@ func TestOpenBridge_AnMCPFileTheBootRenderFailedToWriteIsRenderedAtTheFirstOpen(
 	}
 }
 
-// The engine starts at construction, so the report rides its spawn: counted from the ring's start.
-func TestEngineSpawn_ADocumentUnreadableAtBootIsReportedOnce(t *testing.T) {
+// A document unreadable at boot starts no engine (errTrustUnknown), so no report says what one enforces, and the
+// engine the repair starts reports nothing: counted from the ring's start.
+func TestEngineSpawn_ADocumentUnreadableAtBootReportsNothingUntilAnEngineStarts(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
 	rewriteConfigByHand(t, configDir, "{not json")
 	h := reopenFixtureIn(t, configDir, nil)
 	const since = 0
-
-	for i := range 2 {
-		if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
-			t.Fatalf("OpenBridge %d: %v", i+1, err)
-		}
-		reports := 0
-		for _, typ := range broadcastTypes(h, since) {
-			if typ == marotte.EventPolicyError {
-				reports++
-			}
-		}
-		if reports != 1 {
-			t.Errorf("after open %d of a chat over a config.json unreadable since boot %d policy errors were broadcast, "+
-				"want 1: the engine's spawn reports it, and no chat open repeats it", i+1, reports)
-		}
+	time.Sleep(quietWindow)
+	if msgs := policyErrorMessages(h, since); len(msgs) != 0 {
+		t.Errorf("policy errors with no engine up = %q, want none", msgs)
 	}
-	msgs := policyErrorMessages(h, since)
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "enforces only "+settings.AgentIgnoreFloor) {
-		t.Errorf("the boot-time report reads %q, want it to say an engine started over it enforces only %s: "+
-			"the engine it reports on started with no previous list", msgs, settings.AgentIgnoreFloor)
+
+	rewriteConfigByHand(t, configDir, `{}`)
+	h.ReconcileSessionSettings(t.Context())
+	for i := range 2 {
+		openChat(t, h, "c1")
+		if msgs := policyErrorMessages(h, since); len(msgs) != 0 {
+			t.Errorf("after open %d of a chat on the engine the repair started: policy errors %q, want none", i+1, msgs)
+		}
 	}
 }
 
@@ -336,7 +329,7 @@ func TestEngineSpawn_TheUnreadableReportFollowsTheDocumentTheEngineSpawnedOver(t
 		name, atBoot, atSpawn string
 		want                  int
 	}{
-		{name: "repaired_while_spawning", atBoot: "{not json", atSpawn: `{"agent_ignore_files":[".kiroignore"]}`, want: 0},
+		{name: "repaired_before_the_spawn", atBoot: "{not json", atSpawn: `{"agent_ignore_files":[".kiroignore"]}`, want: 0},
 		{name: "broken_while_spawning", atBoot: `{"agent_ignore_files":[".kiroignore"]}`, atSpawn: "{not json", want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -364,6 +357,11 @@ func TestEngineSpawn_TheUnreadableReportFollowsTheDocumentTheEngineSpawnedOver(t
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			since := h.bus.fanout.Position().Head
+			// A document never readable since boot holds the first spawn (errTrustUnknown) until it reads.
+			if !bootReadable(t, configDir) {
+				rewriteConfigByHand(t, configDir, tc.atSpawn)
+				h.ReconcileSessionSettings(t.Context())
+			}
 
 			openChat(t, h, "c1")
 

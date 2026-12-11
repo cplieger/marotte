@@ -169,7 +169,11 @@ func TestBotFloor_AnAbsentOrUnreadableSettingRefuses(t *testing.T) {
 		{name: "unreadable", body: []byte(`{"bot_auto_approve":true`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, br := floorHubConfig(t, tc.body)
+			h, br := floorHubConfig(t, nil)
+			if tc.body != nil {
+				// Broken after boot: a file never readable since boot starts no engine (errTrustUnknown).
+				rewriteConfigByHand(t, h.lifecycle.configDir, string(tc.body))
+			}
 			openedWith(t, h, policyfile.ProfileTrusted)
 			openRuleTurn(t, h, 1)
 			sendFloorAsk(t, h, 7010, floorPolicyAsk)
@@ -587,5 +591,33 @@ func TestRunList_AFailedListWriteOffersNoSteer(t *testing.T) {
 	cs.mutateFault.Store(nil)
 	if n := offered.Load(); n != 0 {
 		t.Errorf("offered %d steers past a failed run-list write, want none", n)
+	}
+}
+
+// Under an untrusted engine the Bot turn floor approves nothing, even a user rule's ask it approves on a trusted one.
+func TestBotFloor_AnUntrustedEngineApprovesNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, params string
+		untrusted    bool
+		want         string
+	}{
+		{name: "shell", params: untrustedShellAsk, untrusted: true, want: "reject"},
+		{name: "kiro_file_write", params: untrustedKiroWrite, untrusted: true, want: "reject"},
+		{name: "user_rule_write", params: userRuleWriteAsk, untrusted: true, want: "reject"},
+		{name: "trusted_user_rule_write", params: userRuleWriteAsk, want: "accept"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true})
+			if tc.untrusted {
+				markEngineUntrusted(h)
+			}
+			openedWith(t, h, policyfile.ProfileTrusted)
+			openRuleTurn(t, h, 1)
+			sendFloorAsk(t, h, 7030, tc.params)
+			if got := floorAnswer(t, br).Outcome.OptionID; got != tc.want {
+				t.Errorf("optionId = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

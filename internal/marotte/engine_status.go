@@ -40,6 +40,9 @@ type EngineStatus struct {
 	Version  EngineStatusVersion `json:"version"`
 	// Unavailable: marotte found no kiro-cli and has no install to wait for, so State stays down and nothing restarts.
 	Unavailable bool `json:"unavailable"`
+	// Untrusted is the workspace trust the running (or last) engine process was spawned with, not the stored setting:
+	// a trust change applies only at a restart.
+	Untrusted bool `json:"untrusted"`
 }
 
 // EngineStatusVersion orders snapshots that reach a reader by two paths, the GET and the event, in any order, and
@@ -88,6 +91,7 @@ type EngineExit struct {
 	// Exit is the kiro-cli process's own status, "exit_code=N" or "signal=NAME"; "" when unknown.
 	Exit string `json:"exit,omitempty"`
 	// Cause is what kiro-cli's last stderr lines prove ended it: no_space, task_limit, js_heap_oom or
-	// relay_write_timeout; "" when they prove none.
+	// relay_write_timeout, or workspace_trust_unsupported for a kiro-cli before 3.9.0 refusing the untrusted start's
+	// flag; workspace_trust_unknown for a start marotte held because no read settled the trust; "" when none applies.
 	Cause string `json:"cause,omitempty"`
 }

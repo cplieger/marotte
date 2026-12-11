@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, afterEach, beforeEach, beforeAll } from "vitest";
+import type * as BannerStack from "./banner-stack.js";
 import type * as GitStatusStore from "./git-status-store.js";
 import { join as joinKey } from "@cplieger/keyenc";
 
 import type { DocsTab } from "./route-path.js";
+import type { EngineStatus } from "./wire/types.gen.js";
+import indexHtml from "../static/index.html?raw";
 
 type GitStatusStoreModule = typeof GitStatusStore;
 
@@ -111,7 +114,8 @@ vi.mock("./bus.js", () => ({
   BUS_ENGINE_READY: "engine:ready",
   decodeEnvelope: undefined,
   dispatch: undefined,
-  emitBus: undefined,
+  // engine-status.ts emits BUS_ENGINE_READY when a status brings the engine to ready.
+  emitBus: vi.fn(),
   onBus: vi.fn((type: string, fn: () => void) => {
     busCapture.set(type, fn);
     return () => undefined;
@@ -125,6 +129,12 @@ vi.mock("./git-status-store.js", async (importOriginal) => ({
   onGitStatusChange: vi.fn(() => () => undefined),
 }));
 vi.mock("./actions/hooks.js", () => ({ setHookEnabled: { dispatch: vi.fn() } }));
+// The engine status the hint reads also paints the restart banner, whose stack this page fixture does not carry.
+vi.mock("./banner-stack.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof BannerStack>()),
+  showBanner: vi.fn(),
+  clearBannerCodes: vi.fn(),
+}));
 
 import {
   _deleteBodyForTest,
@@ -606,6 +616,24 @@ describe("the Hooks tab: joining state onto a scanned row", () => {
     expect(badge?.getAttribute("data-tooltip")).toBe("its command is empty");
   });
 
+  it("names the Settings row when an untrusted engine keeps a hook from running, and leaves other reasons raw", () => {
+    _setHooksForTest([wsHook({ enabled: false, disabled_reason: "untrusted-workspace" })]);
+    const row = _renderRowForTest(wsHookDoc());
+    expect(row.querySelector(".docs-badge-disabled")?.getAttribute("data-tooltip")).toBe(
+      "Hooks do not run while the agent engine is untrusted (Settings → Workspace trust)",
+    );
+    _setHooksForTest([wsHook({ enabled: false, disabled_reason: "untrusted" })]);
+    const other = _renderRowForTest(wsHookDoc());
+    expect(other.querySelector(".docs-badge-disabled")?.getAttribute("data-tooltip")).toBe(
+      "untrusted",
+    );
+    _setHooksForTest([wsHook({ enabled: false, disabled_reason: "constructor" })]);
+    const inherited = _renderRowForTest(wsHookDoc());
+    expect(inherited.querySelector(".docs-badge-disabled")?.getAttribute("data-tooltip")).toBe(
+      "constructor",
+    );
+  });
+
   it("renders the matcher as the first line under the title, the command as the second", () => {
     // Trigger says when, matcher says which. The trigger comes from the scan, the matcher only from the joined row.
     _setHooksForTest([wsHook({ trigger: "PreToolUse", matcher: "fsWrite" })]);
@@ -673,12 +701,15 @@ describe("the Hooks tab: joining state onto a scanned row", () => {
     expect(row.querySelector(".docs-badge-warn")?.textContent).toBe("no effect");
   });
 
-  it("renders no warning badge for a value it does not recognise", () => {
-    // A server-side enum: an older client must stay quiet about an unknown value.
-    _setHooksForTest([wsHook({ matcher_warning: "someFutureDefect" })]);
-    const row = _renderRowForTest(wsHookDoc());
-    expect(row.querySelector(".docs-badge-warn")).toBeNull();
-  });
+  it.each(["someFutureDefect", "constructor"])(
+    "renders no warning badge for %s, a value it does not recognise",
+    (warning) => {
+      // A server-side enum: an older client must stay quiet about an unknown value, an inherited name included.
+      _setHooksForTest([wsHook({ matcher_warning: warning })]);
+      const row = _renderRowForTest(wsHookDoc());
+      expect(row.querySelector(".docs-badge-warn")).toBeNull();
+    },
+  );
 
   it("repaints when only the matcher or its warning changed", () => {
     // Path and name do not move when a matcher is edited, so the row signature carries both fields.
@@ -1005,6 +1036,11 @@ describe("the Hooks tab: staying current", () => {
         <div data-docs-panel="hooks" class="docs-panel hidden"></div>
         <div data-docs-panel="specs" class="docs-panel hidden"></div>
       </div>`;
+    // The shipped hint, so the test reads the markup the page carries.
+    const shipped = new DOMParser()
+      .parseFromString(indexHtml, "text/html")
+      .getElementById("docs-untrusted-hint");
+    document.getElementById("docs-header")?.after(document.importNode(shipped!, true));
     // Both SSE handlers skip work while offsetParent is null; forced truthy to exercise the open page.
     Object.defineProperty(document.getElementById("docs-view"), "offsetParent", {
       get: () => document.body,
@@ -1021,6 +1057,45 @@ describe("the Hooks tab: staying current", () => {
     refreshDocsView();
     sseHandlers = new Map(vi.mocked(onSSE).mock.calls.map((c) => [c[0], c[1] as () => void]));
     busHandlers = busCapture;
+  });
+
+  it("says workspace content does not load only while the running engine is untrusted", async () => {
+    const { adoptEngineStatus } = await import("./engine-status.js");
+    const hint = document.getElementById("docs-untrusted-hint") as HTMLElement;
+    expect(hint.closest("#docs-view")).not.toBeNull();
+    expect(hint.classList.contains("section-hint")).toBe(true);
+    expect(hint.textContent).toBe(
+      "The agent engine is untrusted: steering, skills, agents and hooks from the workspace are listed here but do not load.",
+    );
+    // No status yet: nothing says the engine is untrusted.
+    expect(hint.hidden).toBe(true);
+    let seq = 0;
+    const status = (untrusted: boolean, state: EngineStatus["state"] = "ready"): EngineStatus => {
+      seq += 1;
+      return {
+        version: { boot_ms: 1_760_000_000_000, seq },
+        since: "2026-10-16T00:00:00Z",
+        state,
+        busy: { turns: [], runs: [] },
+        // A stored Untrusted waiting for the restart: the engine running is still trusted.
+        restart: {
+          pending: !untrusted,
+          reasons: untrusted ? [] : ["workspace_trust"],
+          config_unreadable: false,
+        },
+        unavailable: false,
+        untrusted,
+      };
+    };
+    adoptEngineStatus(status(false));
+    expect(hint.hidden).toBe(true);
+    adoptEngineStatus(status(true));
+    expect(hint.hidden).toBe(false);
+    adoptEngineStatus(status(false));
+    expect(hint.hidden).toBe(true);
+    // A down engine after a failed untrusted start runs nothing, so the hint keys on a running engine only.
+    adoptEngineStatus(status(true, "down"));
+    expect(hint.hidden).toBe(true);
   });
 
   it("mcp skill rows are read-only and grouped by server, and follow the server's status", async () => {

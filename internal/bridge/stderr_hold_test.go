@@ -95,6 +95,65 @@ func readWritten(cli string) ([]byte, error) {
 	return b, err
 }
 
+// argvFake is a kiro-cli that records its arguments one per line, then refuses its last flag by name, any =value
+// dropped, as kiro-cli refuses an argument it does not know, and exits 2.
+func argvFake(t *testing.T) string {
+	t.Helper()
+	return stderrFake(t, `printf '%s\n' "$@" > "${W%/*}/argv"
+for a; do last=${a%%=*}; done
+say "error: unexpected argument '$last' found"
+`, false)
+}
+
+// Untrusted reaches the spawned argv as exactly one --workspace-trust=untrusted, and only kiro-cli's refusal of that
+// flag names its cause: a refused typo among the operator's flags names none.
+func TestStart_UntrustedReachesTheArgvAndOnlyItsRefusalNamesTheCause(t *testing.T) {
+	cases := map[string]struct {
+		cause     stderrCause
+		extra     []string
+		flags     int
+		untrusted bool
+	}{
+		"untrusted, refused by an older kiro-cli": {untrusted: true, flags: 1, cause: stderrWorkspaceTrustRefused},
+		"untrusted, an operator typo refused":     {untrusted: true, extra: []string{"--bogus"}, flags: 1},
+		"trusted":                                 {},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_ = capture.Default(t)
+			cli := argvFake(t)
+			e := NewEngine(cli, t.TempDir())
+			t.Cleanup(e.Stop)
+			opts := &marotte.EngineOpts{Lifetime: context.Background(), Untrusted: tc.untrusted, ExtraArgs: tc.extra}
+			if err := e.Start(context.Background(), opts); err == nil {
+				t.Fatal("Start over a kiro-cli that exits = nil, want an error")
+			}
+			e.Stop()
+			<-e.Done()
+			raw, err := os.ReadFile(filepath.Join(filepath.Dir(cli), "argv"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			argv := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+			trust, exact := 0, 0
+			for _, a := range argv {
+				if strings.HasPrefix(a, flagWorkspaceTrust) {
+					trust++
+				}
+				if a == flagWorkspaceTrust+"=untrusted" {
+					exact++
+				}
+			}
+			if trust != tc.flags || exact != tc.flags {
+				t.Errorf("argv = %q, want %d %s=untrusted and no other trust argument", argv, tc.flags, flagWorkspaceTrust)
+			}
+			if got := e.Exit().StderrCause; got != tc.cause {
+				t.Errorf("Exit().StderrCause = %q, want %q", got, tc.cause)
+			}
+		})
+	}
+}
+
 func TestStart_AnExitBeforeInitializeWithOperatorFlagsLogsNoStderrText(t *testing.T) {
 	logs := capture.Default(t)
 	cli := echoFlagFake(t, false)

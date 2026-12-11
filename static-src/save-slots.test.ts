@@ -76,6 +76,8 @@ const EXPECTED_KEYS = [
   "high_throughput_optimizations",
   // Agent engine (settings.ts): the memory limit
   "engine_heap_mib",
+  // Agent engine (workspace-trust.ts)
+  "workspace_trust",
   // Permissions
   "supervised_default",
   "scheduled_auto_approve",

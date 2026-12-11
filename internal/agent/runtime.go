@@ -345,6 +345,8 @@ type Runtime struct {
 	// locksHook runs when the governance lock map moves, after the runtime's own
 	// follow-ups; nil when the composition root wires none.
 	locksHook func(context.Context)
+	// trustHook is WithEngineTrustHook's value; nil when the composition root wires none.
+	trustHook func(ctx context.Context, untrusted bool) error
 	// powersBackend is WithPowers' value, read once into powers.
 	powersBackend powersBackend
 	powers        *powersSurface
@@ -402,6 +404,13 @@ func WithTelemetryOffEnv(name string) Option {
 // the runtime; it reads the locks itself (Settings.GovernanceLocks).
 func WithGovernanceLocksHook(fn func(context.Context)) Option {
 	return func(h *Runtime) { h.locksHook = fn }
+}
+
+// WithEngineTrustHook wires a callback run on the engine supervisor before each spawn with whether that spawn is
+// untrusted, so it must not block on the engine. It runs before the process starts, so no session of that spawn opens
+// before it returns; an error fails that start, which the supervisor retries with backoff.
+func WithEngineTrustHook(fn func(ctx context.Context, untrusted bool) error) Option {
+	return func(h *Runtime) { h.trustHook = fn }
 }
 
 // WithLaunchRules wires the launch-rule store; absent, the launch-rule routes are not registered.
@@ -606,6 +615,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.router.replayOpen = runs.stepReplays.isOpen
 	hooks := h.engineHooks()
 	h.engine = newEngineOwner(source, lc, &hooks)
+	lc.kiroDefaultModel.untrusted, lc.kiroModelDefaults.untrusted = h.engine.untrustedNow, h.engine.untrustedNow
 	runs.engine, runs.router = h.engine, h.router
 	runs.answerEarly = h.answerEarly
 	if h.sessionReaper != nil {
@@ -781,9 +791,9 @@ func (rt *Runtime) MCPSnapshot() []marotte.MCPSnapshotServer {
 func (rt *Runtime) SetMCPOnChange(fn func()) { rt.mcpRegistry.setOnChange(fn) }
 
 // SetPreSessionOpen wires a callback run synchronously before each chat session door (refreshing `environment.md`,
-// which KAS reads as steering at the door), so it must be fast. It lives on the coordinator, which would otherwise
-// capture a nil at construction.
-func (rt *Runtime) SetPreSessionOpen(fn func(context.Context)) { rt.coord.preSessionOpen = fn }
+// which KAS reads as steering at the door), so it must be fast; its error fails the open before any door. It lives on
+// the coordinator, which would otherwise capture a nil at construction.
+func (rt *Runtime) SetPreSessionOpen(fn func(context.Context) error) { rt.coord.preSessionOpen = fn }
 
 // SetEventRuleChecker installs the save-time forge reads of an event rule; unset, an event rule save is refused.
 // It is set after construction because the forge connections are built from the runtime, and before the routes serve.

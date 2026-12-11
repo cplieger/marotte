@@ -86,6 +86,41 @@ func TestSettings_DebugLogsMoveIsAnEngineRestartReason(t *testing.T) {
 	assertNoRestart(t, src, "a run executes")
 }
 
+// Workspace trust is a spawn flag, so the running engine keeps its trust while the move waits and takes the new one only
+// at the restart.
+func TestSettings_WorkspaceTrustMoveAppliesOnlyAtTheRestart(t *testing.T) {
+	t.Parallel()
+	h, dir, src := restartFixture(t)
+	if h.resolveEngine(t.Context(), "/fake/kiro-cli").opts.Untrusted || h.engine.untrustedNow() {
+		t.Fatal("untrusted with no workspace_trust saved, want trusted")
+	}
+	executingLease(t, h, "wf_1")
+	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
+	h.ReconcileSessionSettings(t.Context())
+	st := h.engine.status()
+	if !slices.Equal(st.Restart.Reasons, []marotte.EngineReason{"workspace_trust"}) {
+		t.Errorf("reasons = %v, want [workspace_trust]", st.Restart.Reasons)
+	}
+	if !h.resolveEngine(t.Context(), "/fake/kiro-cli").opts.Untrusted {
+		t.Error("EngineOpts.Untrusted = false after workspace_trust was saved untrusted")
+	}
+	assertNoRestart(t, src, "a run executes")
+	if st.Untrusted || h.engine.untrustedNow() {
+		t.Error("the running engine reads untrusted before the restart that applies it")
+	}
+	if got := engineInterruptCause(&restartCause{Reasons: st.Restart.Reasons}); got != "The agent engine restarted to apply: Workspace trust" {
+		t.Errorf("interrupt cause = %q, want it to name the Workspace trust row", got)
+	}
+	if err := h.engine.confirmRestart(t.Context()); err != nil {
+		t.Fatalf("confirmRestart: %v", err)
+	}
+	waitGenerations(t, src, 2)
+	waitReady(t, h.engine, 2)
+	if !h.engine.untrustedNow() || !h.engine.status().Untrusted {
+		t.Error("the engine spawned after the restart reads trusted, want untrusted")
+	}
+}
+
 func TestEngineInterruptCause_NamesKiroReviewer(t *testing.T) {
 	t.Parallel()
 	if got := engineInterruptCause(&restartCause{Reasons: []marotte.EngineReason{reasonCodeReview}}); got != "The agent engine restarted to apply: Kiro reviewer" {
@@ -733,4 +768,93 @@ func TestUnreadableConfig_ADownEngineIsWokenByRestartNow(t *testing.T) {
 	src.mu.Lock()
 	src.startErr = nil
 	src.mu.Unlock()
+}
+
+// The trust hook runs before each spawn with the trust that spawn applies, so environment.md is rendered for it before
+// any session on it opens.
+func TestEngineTrustHook_RunsBeforeEachSpawnWithItsTrust(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var calls []bool
+	h, dir := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) error {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, untrusted)
+		return nil
+	}))
+	src := fakeSourceOf(t, h)
+	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
+	// Nothing is busy, so the restart fires at once.
+	h.ReconcileSessionSettings(t.Context())
+	waitGenerations(t, src, 2)
+	waitReady(t, h.engine, 2)
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []bool{false, true}; !slices.Equal(calls, want) {
+		t.Errorf("trust hook calls = %v, want %v", calls, want)
+	}
+}
+
+// A trust hook that fails (environment.md was not rendered for the spawn's trust) fails that start: no process starts
+// on the old routing table, and the backoff respawn runs the hook again.
+func TestEngineTrustHook_AFailureFailsTheStart(t *testing.T) {
+	t.Parallel()
+	var failing atomic.Bool
+	failing.Store(true)
+	renderFailed := errors.New("steering: write environment.md: no space left on device")
+	h, dir := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) error {
+		if untrusted && failing.Load() {
+			return renderFailed
+		}
+		return nil
+	}))
+	src := fakeSourceOf(t, h)
+	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
+	h.ReconcileSessionSettings(t.Context())
+	deadline := time.Now().Add(5 * time.Second)
+	for h.engine.status().State != marotte.EngineDown {
+		if time.Now().After(deadline) {
+			t.Fatalf("engine state = %s, want down after the trust hook failed", h.engine.status().State)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if n := src.generations(); n != 1 {
+		t.Errorf("generations = %d after the trust hook failed, want 1 (no process on the old file)", n)
+	}
+	h.engine.mu.Lock()
+	startErr := h.engine.startErr
+	h.engine.mu.Unlock()
+	if !errors.Is(startErr, renderFailed) {
+		t.Errorf("start error = %v, want the trust hook's", startErr)
+	}
+	failing.Store(false)
+	waitGenerations(t, src, 2)
+	waitReady(t, h.engine, 3)
+}
+
+// A spawn reads an unknown trust from a workspace_trust that is neither value, and from defaults no read since boot
+// gave; an absent key is trusted and known.
+func TestResolveEngine_MarksAnUnknownTrust(t *testing.T) {
+	t.Parallel()
+	h, dir, _ := restartFixture(t)
+	for _, tc := range []struct {
+		body        string
+		fresh, want bool
+	}{
+		{body: `{}`},
+		{body: `{"workspace_trust":"untrusted"}`},
+		{body: `{"workspace_trust":"maybe"}`, want: true},
+		{body: `{"workspace_trust":`, fresh: true, want: true},
+	} {
+		if tc.fresh {
+			// As in a process that never read config.json: no readable generation to fall back on.
+			h.configDoc.mu.Lock()
+			h.configDoc.ok = false
+			h.configDoc.mu.Unlock()
+		}
+		rewriteConfigByHand(t, dir, tc.body)
+		if got := h.resolveEngine(t.Context(), "/fake/kiro-cli").trustUnknown; got != tc.want {
+			t.Errorf("trustUnknown over %s (fresh process %v) = %v, want %v", tc.body, tc.fresh, got, tc.want)
+		}
+	}
 }

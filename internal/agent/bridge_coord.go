@@ -59,7 +59,7 @@ type bridgeCoordinator struct {
 	mcpRegistry *mcpRegistry
 	lifecycle   *lifetime
 	// preSessionOpen is installed by SetPreSessionOpen.
-	preSessionOpen func(context.Context) `wiring:"optional"`
+	preSessionOpen func(context.Context) error `wiring:"optional"`
 	// chatSteering renders the chat-only steering both chat session doors send; never a run host or an observer.
 	chatSteering func(context.Context) []marotte.ClientSteeringDoc `wiring:"optional"`
 	// reconcileSessions marks every chat for reload when a setting read only at a session door moved, so it
@@ -646,20 +646,30 @@ func (bc *bridgeCoordinator) LoadSession(ctx context.Context, chatID marotte.Cha
 	return err
 }
 
-func (bc *bridgeCoordinator) openGeneration(
-	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, modelOverride string, stamp uint64,
-) {
-	rec, refused := bc.generationRecord(ctx, chatID)
-	if refused != nil {
-		bc.failGeneration(ctx, chatID, sb, refused)
-		return
+// readyRecord is generationRecord once an engine is ready. Every value a door reads comes from config.json, and no
+// engine starts before a read settles its trust (errTrustUnknown), so the wait keeps a door from pinning or sending
+// the defaults of a file never read since boot.
+func (bc *bridgeCoordinator) readyRecord(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {
+	_, _, release, err := bc.engine.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	release()
+	return bc.generationRecord(ctx, chatID)
+}
+
+// generationHeader is the chat record a new generation opens from, its security profile pinned and the pre-open hook
+// run; any error refuses the generation.
+func (bc *bridgeCoordinator) generationHeader(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {
+	rec, err := bc.readyRecord(ctx, chatID)
+	if err != nil {
+		return nil, err
 	}
 	// A pick parked with no bridge lands here: this is the last header read before the session takes its model.
 	if rec.PendingModel != "" {
 		bc.foldParkedPick(ctx, chatID)
-		if rec, refused = bc.generationRecord(ctx, chatID); refused != nil {
-			bc.failGeneration(ctx, chatID, sb, refused)
-			return
+		if rec, err = bc.generationRecord(ctx, chatID); err != nil {
+			return nil, err
 		}
 	}
 
@@ -668,7 +678,20 @@ func (bc *bridgeCoordinator) openGeneration(
 	// No mcpServers parameter: KAS reads the config file marotte renders (internal/mcp/kasfile.go),
 	// and an inline copy would win over the file.
 	if bc.preSessionOpen != nil {
-		bc.preSessionOpen(ctx)
+		if err := bc.preSessionOpen(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return rec, nil
+}
+
+func (bc *bridgeCoordinator) openGeneration(
+	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, modelOverride string, stamp uint64,
+) {
+	rec, refused := bc.generationHeader(ctx, chatID)
+	if refused != nil {
+		bc.failGeneration(ctx, chatID, sb, refused)
+		return
 	}
 
 	ask := bc.sessionChoices(ctx, chatID, rec, modelOverride)

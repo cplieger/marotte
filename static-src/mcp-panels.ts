@@ -231,23 +231,23 @@ const OAUTH_ISSUER_ID = "mcp-remote-oauth-issuer";
 export const CLIENT_SECRET_ID = "mcp-remote-oauth-client-secret";
 
 /** Wire field name -> input id; the wire names are the server's own. A field with no input still prints its message. */
-const FIELD_INPUT_IDS: Readonly<Record<string, readonly string[]>> = {
-  name: ["mcp-remote-name", "mcp-npm-name"],
-  url: ["mcp-remote-url"],
-  command: ["mcp-npm-pkg"],
-  args: ["mcp-npm-pkg"],
-  transport: ["mcp-remote-transport"],
-  headers: ["mcp-remote-headers", "mcp-registry-headers"],
-  env: ["mcp-npm-env", "mcp-registry-env"],
-  oauth_client_id: ["mcp-remote-oauth-client-id"],
-  oauth_mode: [OAUTH_MODE_ID],
-  oauth_issuer: [OAUTH_ISSUER_ID],
-  "identity_provider.issuer": ["mcp-idp-issuer"],
-  "identity_provider.client_id": ["mcp-idp-client-id"],
-  "identity_provider.name": ["mcp-idp-name"],
-  "identity_provider.authorization_endpoint": ["mcp-idp-authorization-endpoint"],
-  "identity_provider.token_endpoint": ["mcp-idp-token-endpoint"],
-};
+const FIELD_INPUT_IDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["name", ["mcp-remote-name", "mcp-npm-name"]],
+  ["url", ["mcp-remote-url"]],
+  ["command", ["mcp-npm-pkg"]],
+  ["args", ["mcp-npm-pkg"]],
+  ["transport", ["mcp-remote-transport"]],
+  ["headers", ["mcp-remote-headers", "mcp-registry-headers"]],
+  ["env", ["mcp-npm-env", "mcp-registry-env"]],
+  ["oauth_client_id", ["mcp-remote-oauth-client-id"]],
+  ["oauth_mode", [OAUTH_MODE_ID]],
+  ["oauth_issuer", [OAUTH_ISSUER_ID]],
+  ["identity_provider.issuer", ["mcp-idp-issuer"]],
+  ["identity_provider.client_id", ["mcp-idp-client-id"]],
+  ["identity_provider.name", ["mcp-idp-name"]],
+  ["identity_provider.authorization_endpoint", ["mcp-idp-authorization-endpoint"]],
+  ["identity_provider.token_endpoint", ["mcp-idp-token-endpoint"]],
+]);
 
 const CLS_FIELD_INVALID = "field-invalid";
 
@@ -263,7 +263,7 @@ function markInvalidFields(fields: readonly ValidationField[]): string[] {
   const lines: string[] = [];
   for (const f of fields) {
     lines.push(f.message);
-    for (const id of FIELD_INPUT_IDS[f.field] ?? []) {
+    for (const id of FIELD_INPUT_IDS.get(f.field) ?? []) {
       const node = maybeEl(id);
       if (node === null) {
         continue;

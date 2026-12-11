@@ -45,9 +45,10 @@ func (rt *Runtime) spawnIgnoreFiles(ctx context.Context) []string {
 type ignoreReport uint8
 
 const (
-	ignoreReportNone  ignoreReport = iota // nothing reported: the list reads, or no engine is up
-	ignoreReportFloor                     // only the floor: no readable list since boot, or the stored list does not decode
-	ignoreReportLast                      // the last list marotte read
+	ignoreReportNone      ignoreReport = iota // nothing reported: the list reads, or no engine is up
+	ignoreReportFloor                         // only the floor: no readable list since boot, or the stored list does not decode
+	ignoreReportLast                          // the last list marotte read
+	ignoreReportUntrusted                     // none: an untrusted engine enforces no ignore file
 )
 
 // reportIgnoreFilesUnreadable tells the operator and the client what is enforced while the list cannot be pushed: the
@@ -60,10 +61,25 @@ func (rt *Runtime) reportIgnoreFilesUnreadable(ctx context.Context, reported ign
 	}
 	doc, src := rt.configDocument(ctx)
 	kind := ignoreReportLast
-	if src == fromDefaults || doc.engine.ignoreInvalid {
+	switch {
+	case rt.engine.untrustedNow():
+		kind = ignoreReportUntrusted
+	case src == fromDefaults || doc.engine.ignoreInvalid:
 		kind = ignoreReportFloor
 	}
 	if kind == reported {
+		return kind
+	}
+	if kind == ignoreReportUntrusted {
+		slog.Error("agent ignore files not readable; the untrusted agent engine enforces no ignore file",
+			"key", settings.KeyAgentIgnoreFiles)
+		rt.Broadcast(ctx, marotte.NewEvent(marotte.EventPolicyError, "", marotte.PolicyErrorPayload{
+			Errors: []marotte.PolicyErrorItem{{
+				Source: settings.Filename,
+				Message: "The agent ignore file list could not be read. The agent engine is Untrusted (Settings → " +
+					"Workspace trust), so it enforces no ignore file, " + settings.AgentIgnoreFloor + " included.",
+			}},
+		}))
 		return kind
 	}
 	enforced := "the last list marotte read"

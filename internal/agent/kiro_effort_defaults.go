@@ -36,9 +36,11 @@ const (
 // effortWriteTimeout bounds one `kiro-cli settings` write of the map.
 const effortWriteTimeout = 5 * time.Second
 
-// modelDefaultsFields is chat.modelDefaults in the workspace file, then the global one.
+// modelDefaultsFields is chat.modelDefaults in the workspace file, then the global one; while untrusted answers true
+// (an untrusted engine reads no workspace settings file) the global one alone.
 type modelDefaultsFields struct {
 	workspace, global *cachedField[json.RawMessage]
+	untrusted         func() bool
 }
 
 func newModelDefaultsFields(workDir string) modelDefaultsFields {
@@ -56,7 +58,10 @@ func newModelDefaultsFields(workDir string) modelDefaultsFields {
 // layers its files per top-level key, so the two maps are never merged, and a workspace value that is not an
 // object means no defaults at all.
 func (f modelDefaultsFields) resolve() map[string]json.RawMessage {
-	raw := f.workspace.get()
+	var raw json.RawMessage
+	if f.untrusted == nil || !f.untrusted() {
+		raw = f.workspace.get()
+	}
 	if raw == nil {
 		raw = f.global.get()
 	}
@@ -296,7 +301,7 @@ func (w *effortDefaultsWriter) remember(ctx context.Context, fields modelDefault
 	return effortSaveWritten
 }
 
-// EffortDefaults is kiro-cli's saved effort level per model, workspace file over global.
+// EffortDefaults is kiro-cli's saved effort level per model, as modelDefaultsFields.resolve reads the files.
 func (st *Settings) EffortDefaults() map[string]string {
 	return st.lifecycle.kiroModelDefaults.efforts()
 }

@@ -89,7 +89,11 @@ describe("the page toolbar markup", () => {
   it("Docs has no toolbar row: its header is followed by the first panel", () => {
     const header = el("#docs-header");
     expect(el("#docs-view").querySelector(".page-toolbar")).toBeNull();
-    expect(header.nextElementSibling?.hasAttribute("data-docs-panel")).toBe(true);
+    // The untrusted-engine hint (docs.ts) is the one line allowed between them: a hint, not a row.
+    const next = header.nextElementSibling;
+    expect(next?.id).toBe("docs-untrusted-hint");
+    expect(next?.classList.contains("section-hint")).toBe(true);
+    expect(next?.nextElementSibling?.hasAttribute("data-docs-panel")).toBe(true);
   });
 });
 

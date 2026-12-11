@@ -205,8 +205,11 @@ func (fx *ownedFilesFixture) saveReply(t *testing.T, path, content, fileID strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	req := httptest.NewRequest(http.MethodPut, "/api/file?path="+url.QueryEscape(path), strings.NewReader(string(raw)))
+	// The editor is marotte's page; a request with neither header is a program's (apicaller.Is).
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	rec := httptest.NewRecorder()
-	fx.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/file?path="+url.QueryEscape(path), strings.NewReader(string(raw))))
+	fx.handler.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -924,4 +927,30 @@ func TestToolsJSONShellEditConvergesAtTheNextTick(t *testing.T) {
 			t.Errorf("Engine() after a valid manifest and a tick = (nil, %v), want up", reason)
 		}
 	})
+}
+
+// A program's save of config.json (no page headers, apicaller.Is) that moves an owner-only key is refused 403
+// owner_only and writes nothing; the same save from the page lands.
+func TestEditorSaveOfConfigJSON_AProgramCannotMoveWorkspaceTrust(t *testing.T) {
+	fx := newOwnedFilesFixture(t)
+	const stored = `{"workspace_trust":"untrusted"}` + "\n"
+	writeConfig(t, fx.configPath(), stored)
+	raw, err := json.Marshal(map[string]any{"content": `{"workspace_trust":"trusted"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	fx.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/file?path="+url.QueryEscape(fx.configPath()),
+		strings.NewReader(string(raw))))
+	var reply struct{ Error, Reason string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &reply)
+	if rec.Code != http.StatusForbidden || reply.Reason != "owner_only" || !strings.Contains(reply.Error, settings.KeyWorkspaceTrust) {
+		t.Errorf("program save = %d %s, want 403 owner_only naming %s", rec.Code, rec.Body, settings.KeyWorkspaceTrust)
+	}
+	if got, _ := os.ReadFile(fx.configPath()); string(got) != stored {
+		t.Errorf("config.json after the refused save = %q, want %q unchanged", got, stored)
+	}
+	if code, msg := fx.save(t, fx.configPath(), `{"workspace_trust":"trusted"}`, ""); code != http.StatusOK {
+		t.Errorf("page save = %d %q, want 200", code, msg)
+	}
 }

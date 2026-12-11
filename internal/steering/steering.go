@@ -109,9 +109,12 @@ type Generator struct {
 	configDir     string
 	toolsDir      string
 	serverAddr    string
-	mu            sync.Mutex // guards the snapshot callbacks only
+	mu            sync.Mutex // guards the snapshot callbacks, untrusted and diskUntrusted
 	// genMu is held from the snapshots to the write, so an older generation never overwrites a newer one.
-	genMu sync.Mutex
+	genMu     sync.Mutex
+	untrusted bool
+	// diskUntrusted says this generator's last write (or byte-identical skip) was an untrusted render.
+	diskUntrusted bool
 }
 
 // Config is what a Generator writes about this install.
@@ -169,6 +172,22 @@ func (g *Generator) SetMemoryOn(fn func() bool) {
 	g.mu.Unlock()
 }
 
+// SetWorkspaceUntrusted says whether the agent engine the next sessions run on is untrusted; untrusted lists the
+// workspace's repositories by name only, with none of their `.kiro/` content. The next Generate applies it.
+func (g *Generator) SetWorkspaceUntrusted(untrusted bool) {
+	g.mu.Lock()
+	g.untrusted = untrusted
+	g.mu.Unlock()
+}
+
+// UntrustedNotWritten reports whether the trust is untrusted while environment.md may still hold a trusted render (no
+// untrusted render by this generator has landed), so a session opened now could follow repository `.kiro/` content.
+func (g *Generator) UntrustedNotWritten() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.untrusted && !g.diskUntrusted
+}
+
 // Generate renders environment.md and writes it atomically, and skips a byte-identical write (MCP
 // event storms regenerate often). Calls serialise: each one's snapshots, render and write finish
 // before the next call takes its snapshots. The snapshot callbacks run under that serialisation
@@ -188,6 +207,7 @@ func (g *Generator) Generate(ctx context.Context) error {
 	sshFn := g.sshSnapshot
 	toolsFn := g.toolsSnapshot
 	memoryFn := g.memoryOn
+	untrusted := g.untrusted
 	g.mu.Unlock()
 	var mcp MCPSnapshot
 	var forges ForgeSnapshot
@@ -211,7 +231,7 @@ func (g *Generator) Generate(ctx context.Context) error {
 		return err
 	}
 
-	content := g.render(ctx, mcp, snapshotFn != nil, forges, forgeFn != nil, tools, toolsOK, memoryOn, ssh)
+	content := g.render(ctx, mcp, snapshotFn != nil, forges, forgeFn != nil, tools, toolsOK, memoryOn, untrusted, ssh)
 	if err := stopped(ctx); err != nil {
 		return err
 	}
@@ -221,6 +241,7 @@ func (g *Generator) Generate(ctx context.Context) error {
 	// falls through to the write, which replaces a bogus file.
 	if existing, readErr := readCappedFile(steeringFile, steeringCompareCap); readErr == nil && bytes.Equal(existing, content) {
 		slog.Debug("steering: content unchanged, skipping write", "path", steeringFile)
+		g.setDiskUntrusted(untrusted)
 		return nil
 	}
 
@@ -228,10 +249,19 @@ func (g *Generator) Generate(ctx context.Context) error {
 	// parent narrowly (MkdirAll would widen it to 0755).
 	if _, err := filesafe.WriteFile(ctx, steeringFile, content,
 		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); err != nil {
+		// The file is no longer the render this generator last wrote, so whatever stands there may be trusted.
+		g.setDiskUntrusted(false)
 		return fmt.Errorf("steering: write %s: %w", steeringFile, err)
 	}
+	g.setDiskUntrusted(untrusted)
 	slog.Info("steering: wrote", "path", steeringFile, "bytes", len(content))
 	return nil
+}
+
+func (g *Generator) setDiskUntrusted(untrusted bool) {
+	g.mu.Lock()
+	g.diskUntrusted = untrusted
+	g.mu.Unlock()
 }
 
 func stopped(ctx context.Context) error {
@@ -244,7 +274,7 @@ func stopped(ctx context.Context) error {
 // hasMCP and hasForges say whether a snapshot callback was wired at all, which decides whether the
 // MCP and forge sections appear; toolsOK says the tools snapshot answered.
 func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, forges ForgeSnapshot, hasForges bool,
-	tools ToolsSnapshot, toolsOK, memoryOn bool, ssh SSHSnapshot,
+	tools ToolsSnapshot, toolsOK, memoryOn, untrusted bool, ssh SSHSnapshot,
 ) []byte {
 	var b strings.Builder
 	writeIntro(&b, g.workDir)
@@ -258,7 +288,7 @@ func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, fo
 		writeForges(&b, forges)
 	}
 	writeSSHHosts(&b, ssh)
-	writeWorkspace(ctx, &b, g.workDir)
+	writeWorkspace(ctx, &b, g.workDir, untrusted)
 	granted, _, _ := settings.AgentDirs{Workspace: g.workDir, Config: g.configDir}.Granted(ctx)
 	writeAdditionalDirs(&b, granted, g.configDir)
 	if memoryOn {

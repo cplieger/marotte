@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/ownedfile"
 )
@@ -66,8 +67,9 @@ func validateAgentIgnorePatch(patch map[string]json.RawMessage) error {
 // non-stamp key whose value content changes runs CheckPatch against the stored document, or an
 // empty one when that is refused, so a broken file can be repaired. The stamp keys are the
 // server's: the next version is stamped whatever content holds. publish gets the write's event
-// before the lock is released. Answers the bytes written and the keys whose value changed or
-// went, nil when the stored document was refused, so any key may have moved.
+// before the lock is released; a program's save (apicaller.ProgramIn) refuseProgramReplace refuses
+// writes nothing. Answers the bytes written and the keys whose value changed or went, nil when
+// the stored document was refused, so any key may have moved.
 func Replace(ctx context.Context, dirs AgentDirs, content []byte, check func(current []byte) error,
 	publish func(context.Context, marotte.ServerEvent),
 ) (written []byte, changed []string, err error) {
@@ -100,6 +102,9 @@ func Replace(ctx context.Context, dirs AgentDirs, content []byte, check func(cur
 	if readErr == nil {
 		changed = keys
 	}
+	if refusal := refuseProgramReplace(ctx, keys, readErr != nil); refusal != nil {
+		return nil, nil, refusal
+	}
 	patch := map[string]json.RawMessage{}
 	for _, k := range keys {
 		if v, ok := want[k]; ok {
@@ -123,6 +128,21 @@ func Replace(ctx context.Context, dirs AgentDirs, content []byte, check func(cur
 		publish(ctx, next.event())
 	}
 	return written, changed, nil
+}
+
+// refuseProgramReplace refuses a program's save (apicaller.ProgramIn) that changes or removes an ownerKeys key, or
+// that replaces a stored document it could not read, whose owner keys are unknown.
+func refuseProgramReplace(ctx context.Context, keys []string, storedUnknown bool) error {
+	if !apicaller.ProgramIn(ctx) {
+		return nil
+	}
+	if storedUnknown {
+		return apicaller.RefusalError{Msg: "config.json cannot be read, so only marotte's page can replace it"}
+	}
+	if owned := OwnerKeysIn(keys); len(owned) > 0 {
+		return apicaller.RefusalError{Msg: OwnerOnlyText(owned)}
+	}
+	return nil
 }
 
 // checkWhole runs check, when not nil, on the whole file at path, re-read when s's capped read

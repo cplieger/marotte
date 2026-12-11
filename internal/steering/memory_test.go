@@ -151,7 +151,7 @@ func TestRender_IncludesTheMemorySection(t *testing.T) {
 	workDir := t.TempDir()
 	writeRepo(t, workDir, "marotte", "git@github.com:cplieger/marotte.git", false)
 	cfg := t.TempDir()
-	out := string(New(Config{WorkDir: workDir, ConfigDir: cfg, ToolsDir: filepath.Join(cfg, "tools")}).render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{}, false, true, SSHSnapshot{}))
+	out := string(New(Config{WorkDir: workDir, ConfigDir: cfg, ToolsDir: filepath.Join(cfg, "tools")}).render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{}, false, true, false, SSHSnapshot{}))
 	if !strings.Contains(out, "## Memory\n") || !strings.Contains(out, "`repo:github/cplieger/marotte`") {
 		t.Errorf("environment.md lacks the Memory section with memory on")
 	}
