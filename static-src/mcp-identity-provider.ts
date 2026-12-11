@@ -191,7 +191,7 @@ const OPTIONAL: ReadonlySet<keyof IdentityProvider> = new Set([
 
 /** Whether saving `next` over `cur` restarts the agent engine: it replaces a configured or unreadable provider with
  *  another grant recipient (internal/mcp sameGrantRecipient). Served URLs are compared as served. */
-export function saveRestartsEngine(cur: IdentityProviderConfig, next: IdentityProvider): boolean {
+function saveRestartsEngine(cur: IdentityProviderConfig, next: IdentityProvider): boolean {
   if (cur.unreadable) {
     return true;
   }
