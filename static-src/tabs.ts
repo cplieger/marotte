@@ -2348,12 +2348,8 @@ function shownStatus(row: TabRow, status: TabDotStatus | ""): TabDotStatus | "" 
   return status === "idle" && isBotRow(row) ? "" : status;
 }
 
-/** Paint a row's tooltip, and a Bot row's meta beside it: both read its header, whether its turn
- *  is live and the clock, so every writer of one paints the other. */
 let closeDescSeq = 0;
 
-/** Paint the ×'s tooltip, the row's description and the danger tone from what the close does now
- *  (`tab-close-words.ts`). */
 function paintClose(node: HTMLElement, row: TabRow): void {
   const close = node.querySelector<HTMLElement>(".tab-close");
   if (close === null) {
@@ -2380,6 +2376,8 @@ function paintCloses(): void {
   }
 }
 
+/** Paint a row's tooltip, and a Bot row's meta beside it: both read its header, whether its turn
+ *  is live and the clock, so every writer of one paints the other. */
 function paintRowLabel(node: HTMLElement, row: TabRow): void {
   paintClose(node, row);
   if (!isBotRow(row)) {

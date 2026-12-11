@@ -608,8 +608,10 @@ describe("a chat tab's close", () => {
     closeOf(ref).append(probe);
     const danger = getComputedStyle(probe).color;
     probe.remove();
-    // Past the colour's --dur-micro transition.
-    await new Promise((r) => setTimeout(r, 300));
+    // The colour's --dur-micro transition, run to its end.
+    for (const a of closeOf(ref).getAnimations()) {
+      a.finish();
+    }
     return { color: getComputedStyle(closeOf(ref)).color, danger };
   };
 

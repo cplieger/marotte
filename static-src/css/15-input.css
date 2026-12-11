@@ -481,7 +481,8 @@
   .runs-row,
   .section-title-status-row,
   .recipe-sched-btn,
-  .tool-diff-stats
+  .tool-diff-stats,
+  .side-section-toggle
 ) {
   --row-cap: 1cap;
 

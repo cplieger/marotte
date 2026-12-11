@@ -4,7 +4,7 @@
 import { effect, el, signal } from "@cplieger/reactive";
 import { reopenChat } from "./chat.js";
 import { showContextMenu } from "./context-menu.js";
-import { $, maybeEl, setText } from "./dom.js";
+import { $, byId, setText } from "./dom.js";
 import { iconEl } from "./icon-el.js";
 import { type Press, lastPress } from "./legacy-ui/scripted-focus.js";
 import { bindContextPress } from "./context-hold.js";
@@ -106,13 +106,11 @@ export function initHistorySection(): void {
     showHistoryView();
   });
   const retentionOn = signal(isRetentionEnabled());
-  const kept = maybeEl("history-section-kept");
+  const kept = byId("history-section-kept");
   onRetentionChange(() => {
     retentionOn.value = isRetentionEnabled();
-    if (kept !== null) {
-      setText(kept, keptMark(retentionDaysKept()));
-      kept.hidden = kept.textContent === "";
-    }
+    setText(kept, keptMark(retentionDaysKept()));
+    kept.hidden = kept.textContent === "";
   });
   const rows = new Map<string, Row>();
   const busy = new Map<string, "reopen" | "delete">();

@@ -800,6 +800,12 @@ body.sidebar-resizing {
     color: var(--c-danger);
     background: var(--c-hover-raised);
   }
+
+  /* The hover above outranks the press below, so the press restates it one rung deeper. */
+  .tab-close[data-outcome="delete"]:active {
+    color: var(--c-danger);
+    background: var(--c-press);
+  }
 }
 
 /* THE PRESS, and the × needs one of its own because it is a SPAN. `role="tab"` is
