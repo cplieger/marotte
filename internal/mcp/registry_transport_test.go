@@ -107,12 +107,13 @@ func TestWriteKASConfig_RegistryCarriesEnvAndHeaders(t *testing.T) {
 	}
 }
 
-// A registry row has no url, so the origin guard must not read an edit as a move.
+// A registry row has no url, so the origin guard must not read an edit that keeps its catalog entry and environment
+// as a move.
 func TestUpdate_RegistryKeepsAMaskedSecret(t *testing.T) {
 	s, kas := newIsolatedStore(t)
 	orig, err := s.Create(t.Context(), &Server{
 		Transport: transportRegistry, Name: "catalog", Enabled: true,
-		Env:     []keyPair{{Name: "API_KEY", Value: "env-test-value"}},
+		Env:     []keyPair{{Name: "API_KEY", Value: "env-test-value"}, {Name: "REGION", Value: "eu"}},
 		Headers: []keyPair{{Name: "X-Api-Key", Value: "header-test-value"}},
 	})
 	if err != nil {
@@ -123,8 +124,9 @@ func TestUpdate_RegistryKeepsAMaskedSecret(t *testing.T) {
 	}
 	out, err := s.update(t.Context(), orig.ID, &Server{
 		Transport: transportRegistry, Name: "catalog", Enabled: true,
-		Env:     []keyPair{{Name: "API_KEY", Value: secretMask}, {Name: "REGION", Value: "eu"}},
-		Headers: []keyPair{{Name: "X-Api-Key", Value: secretMask}},
+		Env:           []keyPair{{Name: "API_KEY", Value: secretMask}, {Name: "REGION", Value: "eu"}},
+		Headers:       []keyPair{{Name: "X-Api-Key", Value: secretMask}},
+		DisabledTools: []string{"write"},
 	})
 	if err != nil {
 		t.Fatalf("update echoing the mask: %v", err)
@@ -136,7 +138,7 @@ func TestUpdate_RegistryKeepsAMaskedSecret(t *testing.T) {
 	env, _ := entry["env"].(map[string]any)
 	headers, _ := entry["headers"].(map[string]any)
 	if env["API_KEY"] != "env-test-value" || env["REGION"] != "eu" || len(env) != 2 {
-		t.Errorf("rendered env = %v, want the stored API_KEY kept and REGION added", entry["env"])
+		t.Errorf("rendered env = %v, want the stored API_KEY and REGION kept", entry["env"])
 	}
 	if headers["X-Api-Key"] != "header-test-value" || len(headers) != 1 {
 		t.Errorf("rendered headers = %v, want the stored X-Api-Key kept", entry["headers"])

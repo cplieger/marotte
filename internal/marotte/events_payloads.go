@@ -704,7 +704,7 @@ type TerminalExitedPayload struct {
 }
 
 // TerminalCreatedPayload is the payload for type="terminal_created". It names the command by its program's base
-// name and argument count, never the line, which can carry a credential.
+// name, or "unnamed" when that name is not plain, and argument count, never the line, which can carry a credential.
 type TerminalCreatedPayload struct {
 	TerminalID string `json:"terminal_id"`
 	Program    string `json:"program"`

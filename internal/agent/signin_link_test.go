@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -85,4 +86,55 @@ func TestSignOut_NeverAnsweredEngineIsNotRestarted(t *testing.T) {
 func (rt *Runtime) hostCallbackNow(method string) (hostAnswer, bool) {
 	_, gen := rt.engine.current()
 	return rt.signin.hostCallback(gen, method)
+}
+
+// otherCallbackBackend declares its own host callback beside the engine's backend.
+type otherCallbackBackend struct{ declBackend }
+
+func (*otherCallbackBackend) Declaration() signin.Declaration {
+	return signin.Declaration{Backend: "other", HostCallback: "_other/auth/token"}
+}
+
+// Only the engine backend's own host callback is the engine's: another backend's callback is not taken from the
+// lane, and so is never answered from the engine backend's claim.
+func TestHostCallback_AnotherBackendsCallbackIsNotTaken(t *testing.T) {
+	t.Parallel()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	cs := newTestChatStore()
+	vault := openVault(t, filemodetest.NewDisk(), &declBackend{callback: "_test/auth/token"}, &otherCallbackBackend{})
+	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs, WithSignIn(vault, "test"))
+	cs.wire(h)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	awaitBoot(h)
+
+	if _, ok := h.hostCallbackNow("_other/auth/token"); ok {
+		t.Error("the engine lane takes another backend's host callback")
+	}
+	if _, ok := h.hostCallbackNow("_test/auth/token"); !ok {
+		t.Error("the engine backend's own host callback is not taken")
+	}
+}
+
+// A generation that holds no claim, none attached yet or one newer than the last claim, is answered as replaced and
+// never from the vault.
+func TestHostCallback_AGenerationWithNoClaimIsReplaced(t *testing.T) {
+	t.Parallel()
+	for name, attached := range map[string]bool{"no lane attached": false, "a newer generation": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newGateRun(t, filemodetest.NewDisk())
+			g.signIn(t)
+			l := signinLink{vault: g.vault, backend: gateBackendID, asks: &signInAsks{}, claim: &laneClaim{}}
+			if attached {
+				l.engineAttached(1)
+			}
+			answer, ok := l.hostCallback(2, gateCallback)
+			if !ok {
+				t.Fatal("the backend's host callback is not taken")
+			}
+			if rep := answer(t.Context()); !rep.Replaced || rep.Result != nil {
+				t.Errorf("answer = %+v, want replaced with no credential", rep)
+			}
+		})
+	}
 }

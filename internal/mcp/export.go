@@ -212,9 +212,9 @@ func sortedPairNames(pairs []keyPair, fold bool) []string {
 
 // guardOriginChange refuses to re-attach a preserved secret to a new recipient: mergeSecrets keys
 // masked rows by NAME, so a PUT changing who receives them would hand the old recipient's
-// credential to the new one. The recipient is the transport plus, for a remote server, its origin
-// (scheme+host, so a same-origin path edit passes), for a stdio server its command, arguments and environment,
-// and for a registry server its catalog name. It refuses rather than silently dropping the value.
+// credential to the new one. The recipient is the transport and the environment plus, for a remote server, its
+// origin (scheme+host, so a same-origin path edit passes), for a stdio server its command and arguments, and for a
+// registry server its catalog name. It refuses rather than silently dropping the value.
 func guardOriginChange(in, existing *Server) error {
 	if !changesRecipient(existing, in) {
 		return nil
@@ -242,25 +242,23 @@ func guardOriginChange(in, existing *Server) error {
 
 // changesRecipient reports whether next sends its secrets somewhere prev did not.
 func changesRecipient(prev, next *Server) bool {
-	if remoteClass(prev.Transport) != remoteClass(next.Transport) {
+	if remoteClass(prev.Transport) != remoteClass(next.Transport) || changesEnv(prev, next) {
 		return true
 	}
 	switch next.Transport {
 	case TransportStdio:
-		return changesProgram(prev, next)
+		return prev.Command != next.Command || !slices.Equal(prev.Args, next.Args)
 	case transportRegistry:
 		return strings.TrimSpace(prev.Name) != strings.TrimSpace(next.Name)
 	}
 	return changesOrigin(prev.URL, next.URL)
 }
 
-// changesProgram reports whether next runs a different program than prev: the command, the arguments or any variable
-// of the environment, since KAS expands variables into the command (envrefs.go) and any other one (PATH, NODE_OPTIONS,
-// LD_PRELOAD, a package registry) can pick the code the process runs. A masked value in next stands for prev's.
-func changesProgram(prev, next *Server) bool {
-	if prev.Command != next.Command || !slices.Equal(prev.Args, next.Args) {
-		return true
-	}
+// changesEnv reports whether any variable of next's environment differs from prev's, for every row kind: KAS hands a
+// stdio or registry row's env to the process it starts and expands it into the command (envrefs.go), and any
+// variable (PATH, NODE_OPTIONS, LD_PRELOAD, a package registry) can pick the code that runs. A masked value in next
+// stands for prev's.
+func changesEnv(prev, next *Server) bool {
 	return !slices.Equal(sortedPairs(prev.Env), sortedPairs(mergeSecrets(next.Env, prev.Env)))
 }
 
@@ -288,7 +286,7 @@ func recipientLabel(next *Server) string {
 	case TransportStdio:
 		return "a new command or environment"
 	case transportRegistry:
-		return "another registry server"
+		return "another registry server or environment"
 	}
 	u, err := url.Parse(strings.TrimSpace(next.URL))
 	if err != nil || u.Scheme == "" || u.Host == "" {

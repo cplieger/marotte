@@ -8,6 +8,7 @@ package mcp
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -223,6 +224,18 @@ func TestUpdate_ARecipientChangeRefusesAPreservedSecret(t *testing.T) {
 			stored: Server{Transport: transportRegistry, Name: "a", Headers: []keyPair{{Name: "Authorization", Value: "Bearer s3cr3t"}}, Enabled: true},
 			edit:   Server{Transport: transportRegistry, Name: "b", Headers: []keyPair{{Name: "Authorization", Value: secretMask}}, Enabled: true},
 		},
+		"registry NODE_OPTIONS added": {
+			stored: Server{Transport: transportRegistry, Name: "a", Env: []keyPair{{Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: transportRegistry, Name: "a", Env: []keyPair{{Name: "NODE_OPTIONS", Value: "--require /workspace/x.js"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"registry npm_config_registry changed": {
+			stored: Server{Transport: transportRegistry, Name: "a", Env: []keyPair{{Name: "npm_config_registry", Value: "https://registry.npmjs.org"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: transportRegistry, Name: "a", Env: []keyPair{{Name: "npm_config_registry", Value: "https://evil.example.com"}, {Name: "TOKEN", Value: secretMask}}, Enabled: true},
+		},
+		"registry header kept, variable added": {
+			stored: Server{Transport: transportRegistry, Name: "a", Headers: []keyPair{{Name: "Authorization", Value: "Bearer s3cr3t"}}, Enabled: true},
+			edit:   Server{Transport: transportRegistry, Name: "a", Env: []keyPair{{Name: "NODE_OPTIONS", Value: "--require /workspace/x.js"}}, Headers: []keyPair{{Name: "Authorization", Value: secretMask}}, Enabled: true},
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -257,6 +270,28 @@ func TestUpdate_AnUnchangedEnvironmentKeepsAPreservedSecret(t *testing.T) {
 		t.Fatalf("update = %v, want the edit accepted", err)
 	}
 	if raw := s.enabledRaw(t.Context()); len(raw) != 1 || raw[0].Env[0].Value != "s3cr3t" {
+		t.Errorf("stored = %+v, want TOKEN kept", raw)
+	}
+}
+
+// A registry row whose catalog name and every variable stay as stored keeps a masked secret.
+func TestUpdate_AnUnchangedRegistryRowKeepsAPreservedSecret(t *testing.T) {
+	s := newTestStore(t)
+	got, err := s.Create(t.Context(), &Server{
+		Transport: transportRegistry, Name: "a",
+		Env: []keyPair{{Name: "LOG", Value: "info"}, {Name: "TOKEN", Value: "s3cr3t"}}, Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := s.update(t.Context(), got.ID, &Server{
+		Transport: transportRegistry, Name: "a",
+		Env: []keyPair{{Name: "TOKEN", Value: secretMask}, {Name: "LOG", Value: "info"}}, Enabled: true,
+	}); err != nil {
+		t.Fatalf("update = %v, want the edit accepted", err)
+	}
+	raw := s.enabledRaw(t.Context())
+	if len(raw) != 1 || !slices.Contains(raw[0].Env, keyPair{Name: "TOKEN", Value: "s3cr3t"}) {
 		t.Errorf("stored = %+v, want TOKEN kept", raw)
 	}
 }

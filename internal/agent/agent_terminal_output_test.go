@@ -1087,7 +1087,7 @@ func TestTermCreate_AFailedCreateLogsNoLine(t *testing.T) {
 		"cwd outside the workspace": {Method: methodTermCreate, Params: mustJSON(t,
 			map[string]any{"command": termCanaryLine, "cwd": "/etc"})},
 		// exec names the whole command in its error when args are given.
-		"program not found": termCreateMsgArgs(t, 1, "nope-xyz https://u:CANARY@h/x", &[]string{}),
+		"program not found": termCreateMsgArgs(t, 1, "nope-xyz https://u:CANARY@h/x", &[]string{"x"}),
 		// os.StartProcess names the path it could not run.
 		"program not executable": termCreateMsgArgs(t, 1, notExecutable(t), &[]string{"x"}),
 		// A URL with no path has its userinfo and host as its base name.
@@ -1119,19 +1119,39 @@ func TestTermCreate_AFailedCreateLogsNoLine(t *testing.T) {
 	}
 }
 
-// Only a plain program name leaves the line: a first word whose base name still holds a URL's or a path's
-// punctuation is named unnamed.
+// Only a plain program name leaves the line: a first word that is not a path of plain bytes ending in a short plain
+// base name is named unnamed.
 func TestCommandShape_NamesOnlyAPlainProgram(t *testing.T) {
-	for line, want := range map[string]string{
-		"/usr/bin/git status":       "git",
-		"TOKEN=x tee out":           "tee",
-		"https://u:CANARY@h":        "unnamed",
-		"u:CANARY@h --flag":         "unnamed",
-		"TOKEN=x https://CANARY@h/": "unnamed",
-		"/":                         "unnamed",
-	} {
-		if got, _ := commandShape(line, nil); got != want {
-			t.Errorf("commandShape(%q) = %q, want %q", line, got, want)
+	cases := []struct {
+		line         string
+		args         *[]string
+		want         string
+		wantArgCount int
+	}{
+		{"node", nil, "node", 0},
+		{"python3 -c pass", nil, "python3", 2},
+		{"/usr/bin/git status", nil, "git", 1},
+		{"./deploy", nil, "deploy", 0},
+		{"/usr/bin/git", &[]string{"status"}, "git", 1},
+		{"", nil, "unnamed", 0},
+		{"/", nil, "unnamed", 0},
+		{"TOKEN=x tee out", nil, "unnamed", 2},
+		{`AUTH="Bearer CANARY-tok" curl -H "$AUTH" https://h`, nil, "unnamed", 5},
+		{`PASSWORD='correct CANARY battery' ./deploy`, nil, "unnamed", 3},
+		{"https://u:CANARY@h", nil, "unnamed", 0},
+		{"u:CANARY@h --flag", nil, "unnamed", 1},
+		{"TOKEN=x https://CANARY@h/", nil, "unnamed", 1},
+		{"https://u%3ACANARY%40h", nil, "unnamed", 0},
+		{"https://user:pw@h.example/x%3Faccess_token%3DCANARY", nil, "unnamed", 0},
+		{"https://h.example/CANARY", nil, "unnamed", 0},
+		{"/opt/CANARY tool", &[]string{"a"}, "unnamed", 1},
+		{"/opt/" + strings.Repeat("a", 65), nil, "unnamed", 0},
+		{"caf\u00e9", nil, "unnamed", 0},
+	}
+	for _, tc := range cases {
+		program, argc := commandShape(tc.line, tc.args)
+		if program != tc.want || argc != tc.wantArgCount {
+			t.Errorf("commandShape(%q, %v) = %q, %d; want %q, %d", tc.line, tc.args, program, argc, tc.want, tc.wantArgCount)
 		}
 	}
 }

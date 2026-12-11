@@ -19,7 +19,8 @@ func createTerm(t *testing.T, h *Runtime, br *respondingBridge, id int64, line s
 	return res["terminalId"], br.response.err
 }
 
-// A refused line reaches the log as its program and argument count, never its text.
+// A refused line reaches the log as its program and argument count, never its text; a first word that assigns a
+// variable is no program name.
 func TestRespondCreate_LogsARefusedLineByProgram(t *testing.T) {
 	h, br := hubForFSTest(t, t.TempDir())
 	home := filepath.Join(t.TempDir(), "kiro")
@@ -30,7 +31,7 @@ func TestRespondCreate_LogsARefusedLineByProgram(t *testing.T) {
 	if err == nil {
 		t.Fatal("the create was not refused")
 	}
-	if out := logs.String(); strings.Contains(out, "M4RK3R") || !strings.Contains(out, `"program":"tee","args":1`) {
+	if out := logs.String(); strings.Contains(out, "M4RK3R") || !strings.Contains(out, `"program":"unnamed","args":2`) {
 		t.Errorf("log = %s, want the program and argument count without the line", out)
 	}
 }

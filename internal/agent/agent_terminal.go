@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +24,6 @@ import (
 	"github.com/cplieger/marotte/internal/ansitext"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirorelease"
-	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/procgroup"
@@ -552,28 +552,34 @@ func permissionFilesRefusal(kiroHome string) string {
 		"or by answering a request with Always allow. To read one, run a single plain command with no quotes, `~` or `$`, such as `cat " + user + "`."
 }
 
-// commandShape names a terminal command for logs and events by the base name of its first word that is not a
-// variable assignment (`TOKEN=x tee …`) and the count of words and args after it: the line can carry a credential
-// (`curl https://u:token@host`), so no other part of it leaves. A base name holding ':', '@' or '/' can be a URL's
-// userinfo and host, so it is named unnamedProgram.
+// commandShape names a terminal command for logs and events by its program and the count of words and args after
+// it: the line can carry a credential (`AUTH="Bearer tok" curl …`, `curl https://u:tok@host`), so no other part of it
+// leaves. The program is the whole line with args, else its first word.
 func commandShape(line string, args *[]string) (program string, argc int) {
-	words := strings.Fields(line)
-	for i, w := range words {
-		if !strings.Contains(w, "=") {
-			return plainProgram(filepath.Base(w)), len(words) - i - 1 + len(derefArgs(args))
-		}
+	argc = len(derefArgs(args))
+	if args != nil {
+		return programName(line), argc
 	}
-	return "", len(derefArgs(args))
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return unnamedProgram, argc
+	}
+	return programName(words[0]), argc + len(words) - 1
 }
 
 // unnamedProgram stands for a program whose name commandShape will not log.
 const unnamedProgram = "unnamed"
 
-func plainProgram(base string) string {
-	if strings.ContainsAny(base, ":@/") {
-		return unnamedProgram
+// plainPath is a path of plain bytes whose base name, at most 64 bytes, is the submatch. It is an allowlist: an
+// assignment, a quote, a URL or percent-encoding can each carry a credential into a base name.
+var plainPath = regexp.MustCompile(`^(?:[A-Za-z0-9._+-]*/)*([A-Za-z0-9._+-]{1,64})$`)
+
+// programName is word's base name when word is a plainPath, else unnamedProgram.
+func programName(word string) string {
+	if m := plainPath.FindStringSubmatch(word); m != nil {
+		return m[1]
 	}
-	return logsafe.Field(base)
+	return unnamedProgram
 }
 
 // causeText is err without the path or program name os/exec quotes in it, which with args is the agent's whole

@@ -97,32 +97,27 @@ func (l signinLink) engineAttached(gen uint64) {
 	l.claim.gen, l.claim.ask, l.claim.taken = gen, ask, true
 }
 
-// askOf is generation gen's claim, or ok false when a newer generation attached since gen did. A generation newer
-// than the last claim has not attached yet, so no spawn followed its own and the vault's count now is its own.
-func (l signinLink) askOf(id signin.BackendID, gen uint64) (signin.Ask, bool) {
+// askOf is generation gen's claim, or ok false for any other generation.
+func (l signinLink) askOf(gen uint64) (signin.Ask, bool) {
 	l.claim.mu.Lock()
 	defer l.claim.mu.Unlock()
-	switch {
-	case !l.claim.taken || gen > l.claim.gen:
-		return l.vault.Admit(id), true
-	case gen == l.claim.gen:
+	if l.claim.taken && gen == l.claim.gen {
 		return l.claim.ask, true
 	}
 	return signin.Ask{}, false
 }
 
-// hostCallback reports whether method is a backend's declared host callback and admits it under the claim of gen, the
-// generation whose lane carried the frame. Each answer is booked before it is returned, so the turn KAS fails on a
-// refusal is closed after the refusal is booked.
+// hostCallback reports whether method is the engine backend's declared host callback, the only one spawnArgs
+// declares, and admits it under the claim of gen, the generation whose lane carried the frame. Each answer is booked
+// before it is returned, so the turn KAS fails on a refusal is closed after the refusal is booked.
 func (l signinLink) hostCallback(gen uint64, method string) (answer hostAnswer, ok bool) {
 	if l.vault == nil || method == "" {
 		return nil, false
 	}
-	id, ok := l.vault.ForHostCallback(method)
-	if !ok {
+	if id, ok := l.vault.ForHostCallback(method); !ok || id != l.backend {
 		return nil, false
 	}
-	ask, current := l.askOf(id, gen)
+	ask, current := l.askOf(gen)
 	if !current {
 		return func(context.Context) signin.Reply { return signin.ReplacedReply() }, true
 	}
