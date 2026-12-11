@@ -45,49 +45,13 @@ RUN set -e; \
     printf '{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[{"bom-ref":"ripgrep@%s","type":"application","name":"ripgrep","version":"%s","purl":"pkg:cargo/ripgrep@%s?download_url=%s&checksum=sha256:%s"}]}\n' \
       "$RIPGREP_VERSION" "$RIPGREP_VERSION" "$RIPGREP_VERSION" "$url" "$rg_sha" > /out/usr/share/sbom/ripgrep.cdx.json
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS ssm
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS go
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl && rm -rf /var/lib/apt/lists/*
-
-# AWS's Session Manager plugin is the Shell panel's child for a sandbox shell (internal/agent/shell_remote.go). The
-# .deb is unpacked rather than installed: its maintainer scripts only register a service this image never runs.
-# renovate: datasource=github-releases depName=aws/session-manager-plugin
-ARG SSM_PLUGIN_VERSION=1.2.896.0
-# repin: dep=aws/session-manager-plugin url=https://s3.amazonaws.com/session-manager-downloads/plugin/{version}/ubuntu_64bit/session-manager-plugin.deb
-ARG SSM_PLUGIN_AMD64_SHA256=53f51fcc67314a4bf85888a38a3967cd41f8d0f28a60a9469a63acf935ba713e
-# repin: dep=aws/session-manager-plugin url=https://s3.amazonaws.com/session-manager-downloads/plugin/{version}/ubuntu_arm64/session-manager-plugin.deb
-ARG SSM_PLUGIN_ARM64_SHA256=914eeca87b18b55356c58be197080f73742b3ca60d3823f0a45670dc9056aa9c
-RUN set -e; \
-    case "$(dpkg --print-architecture)" in \
-      amd64) ssm_dir=ubuntu_64bit; ssm_sha="$SSM_PLUGIN_AMD64_SHA256" ;; \
-      arm64) ssm_dir=ubuntu_arm64; ssm_sha="$SSM_PLUGIN_ARM64_SHA256" ;; \
-      *) echo "ERROR ssm-plugin-arch: no Session Manager plugin build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
-    esac; \
-    url="https://s3.amazonaws.com/session-manager-downloads/plugin/${SSM_PLUGIN_VERSION}/${ssm_dir}/session-manager-plugin.deb"; \
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
-      -o /tmp/ssm.deb "$url"; \
-    printf '%s  /tmp/ssm.deb\n' "$ssm_sha" | sha256sum -c -; \
-    dpkg-deb -x /tmp/ssm.deb /tmp/ssm; \
-    src=/tmp/ssm/usr/local/sessionmanagerplugin; \
-    mkdir -p /out/usr/bin /out/usr/share/licenses/session-manager-plugin /out/usr/share/sbom; \
-    install -m 755 "$src/bin/session-manager-plugin" /out/usr/bin/session-manager-plugin; \
-    /out/usr/bin/session-manager-plugin --version; \
-    cp "$src/LICENSE" "$src/NOTICE" "$src/THIRD-PARTY" /out/usr/share/licenses/session-manager-plugin/; \
-    printf '{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[{"bom-ref":"session-manager-plugin@%s","type":"application","name":"session-manager-plugin","version":"%s","licenses":[{"license":{"id":"Apache-2.0"}}],"purl":"pkg:generic/session-manager-plugin@%s?download_url=%s&checksum=sha256:%s"}]}\n' \
-      "$SSM_PLUGIN_VERSION" "$SSM_PLUGIN_VERSION" "$SSM_PLUGIN_VERSION" "$url" "$ssm_sha" > /out/usr/share/sbom/session-manager-plugin.cdx.json
-
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS builder
-
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-
-# hadolint ignore=DL3008
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl && rm -rf /var/lib/apt/lists/*
-COPY --from=ripgrep /out/usr/bin/rg /usr/bin/rg
 
 # The digests come from go.dev's release index, so Renovate's custom datasources
 # rewrite the version and both shas as one group.
@@ -108,6 +72,46 @@ RUN ARCH=$(dpkg --print-architecture) && \
     printf '%s  /tmp/go.tar.gz\n' "$GO_SHA256" | sha256sum -c - && \
     tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
 ENV PATH="/usr/local/go/bin:${PATH}"
+
+FROM go AS ssm
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# AWS's Session Manager plugin is the Shell panel's child for a sandbox shell (internal/agent/shell_remote.go). It is
+# built from the release tag with this image's Go, because AWS's prebuilt binary carries an older Go's stdlib CVEs.
+# The tag's build is GOPATH-mode (makefile: GO111MODULE=auto, GOPATH=$(GO_SPACE)/vendor), with no go.mod.
+# renovate: datasource=github-releases depName=aws/session-manager-plugin
+ARG SSM_PLUGIN_VERSION=1.2.896.0
+# repin: dep=aws/session-manager-plugin url=https://github.com/aws/session-manager-plugin/archive/refs/tags/{version}.tar.gz
+ARG SSM_PLUGIN_SHA256=c44bcbd15736a63d513cc1c1d967f67641bd43bd9bc59f22f4c0e4af222b2afa
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+# The tag's VERSION file lags its release, and the plugin sends this version in the data channel handshake, so it is
+# rewritten from the tag before upstream's own generator runs (makefile pre-build).
+WORKDIR /tmp/gopath/src/github.com/aws/session-manager-plugin
+# hadolint ignore=DL3062
+RUN set -e; \
+    url="https://github.com/aws/session-manager-plugin/archive/refs/tags/${SSM_PLUGIN_VERSION}.tar.gz"; \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-all-errors -fsSL \
+      -o /tmp/ssm.tar.gz "$url"; \
+    printf '%s  /tmp/ssm.tar.gz\n' "$SSM_PLUGIN_SHA256" | sha256sum -c -; \
+    mkdir -p /out/usr/bin /out/usr/share/licenses/session-manager-plugin /out/usr/share/sbom; \
+    tar -xzf /tmp/ssm.tar.gz --strip-components=1; \
+    printf '%s' "$SSM_PLUGIN_VERSION" > VERSION; \
+    GO111MODULE=off GOPATH=/tmp/gopath go run src/version/versiongenerator/version-gen.go; \
+    GO111MODULE=off GOPATH="/tmp/gopath:$PWD/vendor" CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+      -o /out/usr/bin/session-manager-plugin github.com/aws/session-manager-plugin/src/sessionmanagerplugin-main; \
+    if [ "$(/out/usr/bin/session-manager-plugin --version)" != "$SSM_PLUGIN_VERSION" ]; then \
+      echo "ERROR ssm-plugin-version: the built plugin does not report ${SSM_PLUGIN_VERSION}" >&2; exit 1; \
+    fi; \
+    cp LICENSE NOTICE THIRD-PARTY /out/usr/share/licenses/session-manager-plugin/; \
+    printf '{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[{"bom-ref":"session-manager-plugin@%s","type":"application","name":"session-manager-plugin","version":"%s","licenses":[{"license":{"id":"Apache-2.0"}}],"purl":"pkg:github/aws/session-manager-plugin@%s?download_url=%s&checksum=sha256:%s"}]}\n' \
+      "$SSM_PLUGIN_VERSION" "$SSM_PLUGIN_VERSION" "$SSM_PLUGIN_VERSION" "$url" "$SSM_PLUGIN_SHA256" > /out/usr/share/sbom/session-manager-plugin.cdx.json
+
+FROM go AS builder
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+COPY --from=ripgrep /out/usr/bin/rg /usr/bin/rg
 
 # tsc is TypeScript 7's native compiler, shipped per platform as
 # @typescript/typescript-linux-<arch>; only that tarball is fetched.
