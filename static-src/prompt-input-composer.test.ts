@@ -35,7 +35,11 @@ vi.mock("./actions/chat.js", () => ({
   setDraft: { name: "chat.set_draft" },
   setAttachments: { name: "chat.set_attachments" },
 }));
-vi.mock("./platform.js", () => ({ fixIOSViewport: vi.fn(), isIOS: false }));
+vi.mock("./platform.js", () => ({
+  fixIOSViewport: vi.fn(),
+  refocusOnPointerPress: vi.fn(),
+  isIOS: false,
+}));
 vi.mock("./pill-expand.js", () => ({ collapseAll: vi.fn() }));
 // share-target's other job is the ?agent=planner shortcut, whose import graph is the whole chat
 // lifecycle.

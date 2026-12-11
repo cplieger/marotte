@@ -218,6 +218,9 @@ const (
 	methodKiroHooksList       = "_kiro/hooks/list"       // C→A request: {workspacePaths?,trigger?,toolId?,includeDisabled?} → {hooks[]}
 	methodKiroHooksSetEnabled = "_kiro/hooks/setEnabled" // C→A request: {hookId, enabled} → {success, code?, error?}
 	methodKiroHooksDidChange  = "_kiro/hooks/didChange"  // A→C notification: {sessionId, hooks[]}, hooks[] being that session's projection (file plus agent-profile hooks)
+	// A→C notification: {sessionId}, sent after a session/cancel so the client stops the hook commands it runs for
+	// KAS (executeHook). marotte runs none, so it is a noop method.
+	methodKiroHooksCancel = "_kiro/hooks/cancel"
 )
 
 // KAS Infrastructure-Safety notifications fire only with the infrastructureSafety capability and

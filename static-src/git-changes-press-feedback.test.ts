@@ -2,6 +2,7 @@
 // outcome in place. Only the network is held.
 
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from "vitest";
+import { mayHaveRun } from "./__test-helpers__/may-have-run.js";
 
 const H = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -246,7 +247,7 @@ describe("the Changes tab", () => {
         expectIdle(c);
       }
       await vi.waitFor(() => expect(calls).toHaveLength(1));
-      expect(calls[0]!.url).toBe(p.route);
+      expect(calls[0]!.url).toBe(`${location.origin}${p.route}`);
 
       await refreshChanges();
 
@@ -276,12 +277,12 @@ describe("the Changes tab", () => {
       calls[0]!.answer(json({ error: "fatal: index.lock exists" }));
 
       await vi.waitFor(() =>
-        expect(note(mine.repo)).toBe(`Could not ${p.could}. fatal: index.lock exists`),
+        expect(note(mine.repo)).toBe(mayHaveRun(`Could not ${p.could}. fatal: index.lock exists`)),
       );
       await waitForOnClock(() => expectIdle(p.find(mine.repo)), 3000);
       expect(toast.error).not.toHaveBeenCalled();
       await refreshChanges();
-      expect(note(mine.repo)).toBe(`Could not ${p.could}. fatal: index.lock exists`);
+      expect(note(mine.repo)).toBe(mayHaveRun(`Could not ${p.could}. fatal: index.lock exists`));
 
       p.arrange?.(mine.repo);
       p.find(mine.repo)!.click();
@@ -438,11 +439,13 @@ describe("the Changes tab", () => {
     H.confirm.mockImplementation(async () => true);
     byLabel(mine.repo, "Discard all")!.click();
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]!.url).toBe("/api/git/discard");
+    expect(calls[0]!.url).toBe(`${location.origin}/api/git/discard`);
     expectBusy(byLabel(mine.repo, "Discard all"));
     calls[0]!.answer(json({ error: "error: pathspec did not match" }));
     await vi.waitFor(() =>
-      expect(note(mine.repo)).toBe("Could not discard 1 file. error: pathspec did not match"),
+      expect(note(mine.repo)).toBe(
+        mayHaveRun("Could not discard 1 file. error: pathspec did not match"),
+      ),
     );
   });
 
@@ -482,7 +485,7 @@ describe("the Changes tab", () => {
 
     expectBusy(pullAll);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]!.url).toBe("/api/git/pull-all");
+    expect(calls[0]!.url).toBe(`${location.origin}/api/git/pull-all`);
     calls[0]!.answer(json({ repos: [] }));
     await settle();
     await settle();

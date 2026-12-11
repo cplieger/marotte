@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/keylock"
@@ -41,6 +42,10 @@ type Runs struct {
 	launchHosts launchHosts
 	bridges     *bridgeManager
 	coord       *bridgeCoordinator
+	// signIn is the sign-in's health a step's refused credential reports to; signInAsks its ask book, which each step
+	// turn marks at its open, nil with no vault.
+	signIn     *signInHealth
+	signInAsks *signInAsks `wiring:"optional"`
 	// notices queues per launching chat the finished runs whose notice KAS put in its steering buffer (run_notices.go).
 	notices map[marotte.ChatID][]runNotice
 	// plans holds each run's newest plan revision (run_plan.go), under mu.
@@ -135,7 +140,9 @@ type Runs struct {
 	deleteRetryBase  time.Duration
 	// revs mints every run read's revision (run_rev.go).
 	revs revMint
-	mu   sync.Mutex
+	// launching counts the launches in flight (Runs.launchAs), which engineBusy counts as busy.
+	launching atomic.Int32
+	mu        sync.Mutex
 }
 
 // runDiskStore is kiro-cli's run store on disk as the run surface reads and removes it.
@@ -171,6 +178,7 @@ type runChatReader interface {
 // useLog installs the run record.
 func (rs *Runs) useLog(l *runLog) {
 	l.admit = rs.admitLog
+	l.asks = rs.signInAsks
 	rs.log = l
 }
 

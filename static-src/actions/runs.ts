@@ -19,6 +19,9 @@ import type {
 import type { RecipesResponse } from "../types.js";
 import { seg } from "../path-segment.js";
 
+/** internal/agent codeRunNotReached: the server's answer to a verb that never reached its run. */
+const NOT_REACHED = { noEffect: ["run_not_reached"], preLookup: ["run_not_reached"] } as const;
+
 /** A run's notification subject, the `run:` key `noticeSubject` names by label. */
 const onRun = (workflowID: string): string => `run:${workflowID}`;
 
@@ -52,6 +55,7 @@ export const cancelRun = apiAction<string, { ok: boolean }>({
   request: (workflowID) => ({
     method: "POST",
     path: `/api/runs/${seg(workflowID)}/cancel`,
+    ...NOT_REACHED,
   }),
   error: errorAbout(onRun, "Could not cancel the run"),
   onSuccess: (_res, workflowID) => {
@@ -64,6 +68,7 @@ function controlRequest(verb: string): (workflowID: string) => RequestSpec {
   return (workflowID) => ({
     method: "POST",
     path: `/api/runs/${seg(workflowID)}/${verb}`,
+    ...NOT_REACHED,
   });
 }
 
@@ -131,12 +136,13 @@ export const retryRun = apiAction<string, RunRetriedResponse>({
   request: (workflowID) => ({
     method: "POST",
     path: `/api/runs/${seg(workflowID)}/retry`,
+    ...NOT_REACHED,
   }),
   decode: (data) => decodeRunRetriedResponse(data),
   error: errorAbout(onRun, (_args, err) =>
     mayStillApply(err)
       ? "Still retrying the run; it updates if kiro-cli takes the retry"
-      : (serverSentence(err) ?? "Could not retry the run"),
+      : serverSentence(err, "Could not retry the run"),
   ),
   onSuccess: (res, workflowID) => {
     noticeAbout(onRun(workflowID), retryOutcomeText(res.retried_node_ids.length), "success");
@@ -180,6 +186,7 @@ export const messageRunStep = apiAction<
   request: ({ workflowID, nodePath, text, message_id, ask_id }) => ({
     method: "POST",
     path: `${runStepURL(workflowID, nodePath)}/message`,
+    ...NOT_REACHED,
     body: ask_id === undefined ? { text, message_id } : { text, message_id, ask_id },
   }),
   decode: decodeRunStepMessageResponse,
@@ -195,6 +202,7 @@ export const removeRunStepSteer = apiAction<StepAddress & RunStepSteerRequest, {
     request: ({ workflowID, nodePath, steer_id }) => ({
       method: "POST",
       path: `${runStepURL(workflowID, nodePath)}/steer-remove`,
+      ...NOT_REACHED,
       body: { steer_id },
     }),
     error: false,
@@ -208,6 +216,7 @@ export const clearRunStepSteers = apiAction<StepAddress, { ok: boolean }>({
   request: ({ workflowID, nodePath }) => ({
     method: "POST",
     path: `${runStepURL(workflowID, nodePath)}/steer-clear`,
+    ...NOT_REACHED,
   }),
   error: errorAbout(
     ({ workflowID }: { workflowID: string }) => onRun(workflowID),
@@ -223,11 +232,12 @@ export const endRunStep = apiAction<StepAddress & RunStepEndRequest, { ok: boole
   request: ({ workflowID, nodePath, status, reason }) => ({
     method: "POST",
     path: `${runStepURL(workflowID, nodePath)}/end`,
+    ...NOT_REACHED,
     body: reason === undefined || reason === "" ? { status } : { status, reason },
   }),
   error: errorAbout(
     ({ workflowID }) => onRun(workflowID),
-    (_args, err) => serverSentence(err) ?? "Couldn't end the step",
+    (_args, err) => serverSentence(err, "Couldn't end the step"),
   ),
   onSuccess: (_res, { workflowID }) => {
     rereadAfterVerb(workflowID);
@@ -243,11 +253,12 @@ export const extendRunRepeat = apiAction<
   request: ({ workflowID, nodeID, iterations }) => ({
     method: "POST",
     path: `/api/runs/${seg(workflowID)}/extend`,
+    ...NOT_REACHED,
     body: { node_id: nodeID, iterations },
   }),
   error: errorAbout(
     ({ workflowID }) => onRun(workflowID),
-    (_args, err) => serverSentence(err) ?? "Couldn't add passes",
+    (_args, err) => serverSentence(err, "Couldn't add passes"),
   ),
   onSuccess: (_res, { workflowID }) => {
     rereadAfterVerb(workflowID);
@@ -260,11 +271,12 @@ export const finishRunRepeat = apiAction<{ workflowID: string; nodeID: string },
   request: ({ workflowID, nodeID }) => ({
     method: "POST",
     path: `/api/runs/${seg(workflowID)}/finish-loop`,
+    ...NOT_REACHED,
     body: { node_id: nodeID },
   }),
   error: errorAbout(
     ({ workflowID }) => onRun(workflowID),
-    (_args, err) => serverSentence(err) ?? "Couldn't end the loop",
+    (_args, err) => serverSentence(err, "Couldn't end the loop"),
   ),
   onSuccess: (_res, { workflowID }) => {
     rereadAfterVerb(workflowID);
@@ -279,6 +291,7 @@ export const deleteRun = apiAction<string, { ok: boolean }>({
   request: (workflowID) => ({
     method: "DELETE",
     path: `/api/runs/${seg(workflowID)}`,
+    ...NOT_REACHED,
   }),
   error: errorAbout(onRun, "Could not delete the run"),
 });

@@ -5,6 +5,8 @@
 // VIEW_SWITCH_CHROMIUM to such a Chrome (Chrome for Testing 156: `npx @puppeteer/browsers install
 // chrome@156.0.8078.4`) to run the cases where they fail; Playwright's own Chromium has the fix.
 
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { type Browser, type Page, chromium } from "playwright";
 
@@ -50,6 +52,17 @@ async function switched(page: Page): Promise<boolean> {
   );
 }
 
+/** The ids of the tab views that have a box: one, the shown tab's, once a switch reached the screen. */
+async function shownViews(page: Page): Promise<string[]> {
+  return page
+    .locator("[data-tab-view]")
+    .evaluateAll((els) =>
+      els
+        .filter((el) => el.getClientRects().length > 0 && el.getBoundingClientRect().height > 0)
+        .map((el) => el.id),
+    );
+}
+
 describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a tab switch paints its view", () => {
   const base = (): string => inject("marotteURL");
   let browser: Browser;
@@ -93,6 +106,32 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a tab switch paints it
     });
     await command("pin_tab", { id: ids.get(pin), pinned: true });
     return ids;
+  }
+
+  /** Opens a tab of `kind` on `ref`. */
+  async function openTab(kind: string, ref: string): Promise<void> {
+    await command("open_tab", { kind, ref });
+  }
+
+  /** A file under a fresh folder of the fixture's workspace, answered as its absolute path. */
+  function workFile(name: string, body: string): string {
+    const folder = join(
+      inject("marotteWorkDir"),
+      `view-${Math.random().toString(36).slice(2, 10)}`,
+    );
+    mkdirSync(folder);
+    const path = join(folder, name);
+    writeFileSync(path, body);
+    return path;
+  }
+
+  /** Clicks `list`'s row for `tabID` and waits for `view` alone to have a box. */
+  async function switchTo(page: Page, list: string, tabID: string, view: string): Promise<void> {
+    await page.click(`${list} [data-tab-id="${tabID}"]`);
+    await expect.poll(() => shownViews(page), { timeout: SWITCH_TIMEOUT_MS }).toEqual([view]);
+    if (view === "chat-view") {
+      await expect.poll(() => switched(page), { timeout: SWITCH_TIMEOUT_MS }).toBe(true);
+    }
   }
 
   async function open(path: string): Promise<Page> {
@@ -150,6 +189,54 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a tab switch paints it
         .map((e) => (e.id === "" ? e.className : `#${e.id}`)),
     );
     expect(sizers).toEqual([]);
+    await page.close();
+  }, 30_000);
+
+  // These two switch to a pinned chat from a view with an Open tab above it: the arrangement in which
+  // the first case's switch re-matches the sidebar's :has() in the switch frame.
+  it("keeps switching views after a preview's Open in browser", async () => {
+    const tag = Math.random().toString(36).slice(2, 8);
+    const above = await chat(`above ${tag}`);
+    const to = await chat(`preview ${tag}`);
+    const path = workFile("page.html", "<!doctype html><title>preview</title><p>preview</p>");
+    await openTab("web", path);
+    const ids = await arrange([above, path, to], to);
+    const chatTab = ids.get(to) ?? "";
+    const page = await open(`/web${path}`);
+    await expect.poll(() => shownViews(page)).toEqual(["web-view"]);
+
+    const [popup] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.click("#web-open-btn[href]"),
+    ]);
+    await page.bringToFront();
+    await switchTo(page, "#pinned-list", chatTab, "chat-view");
+    await switchTo(page, "#tab-list", ids.get(path) ?? "", "web-view");
+    await switchTo(page, "#pinned-list", chatTab, "chat-view");
+    await popup.close();
+    await page.close();
+  }, 30_000);
+
+  it("keeps switching views after an edit saved in the file editor", async () => {
+    const tag = Math.random().toString(36).slice(2, 8);
+    const above = await chat(`above ${tag}`);
+    const to = await chat(`editor ${tag}`);
+    const path = workFile("notes.txt", "first line\n");
+    await openTab("editor", path);
+    const ids = await arrange([above, path, to], to);
+    const chatTab = ids.get(to) ?? "";
+    const page = await open(`/file${path}`);
+    await expect.poll(() => shownViews(page)).toEqual(["editor-view"]);
+
+    await page.click("#editor-edit-btn");
+    await page.locator("#editor-content").focus();
+    await page.keyboard.type(" edited");
+    await page.click("#editor-save-btn");
+    await expect.poll(() => readFileSync(path, "utf8")).toContain(" edited");
+    await switchTo(page, "#pinned-list", chatTab, "chat-view");
+    await switchTo(page, "#tab-list", ids.get(path) ?? "", "editor-view");
+    await expect(page.locator("#editor-content").inputValue()).resolves.toContain("edited");
+    await switchTo(page, "#pinned-list", chatTab, "chat-view");
     await page.close();
   }, 30_000);
 });

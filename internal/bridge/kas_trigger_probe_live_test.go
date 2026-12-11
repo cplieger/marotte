@@ -47,7 +47,8 @@ const probeRecipeJSON = `{
 // TestProbeTriggeredLaunch records what the event-trigger launch path assumes of the pinned kiro-cli: a created,
 // never-invoked run is listed active; invoke's reply precedes run_start by under a minute; an engine-lane cancel
 // with no initiator ends a never-invoked run and a running one; and whether KAS resumes a watch-parked run after a
-// restart. It spends no model credits but starts kiro-cli, so it needs MAROTTE_LIVE_KIRO_CLI and -kas-trigger-probe.
+// restart. It spends no model credits but starts kiro-cli, so it needs MAROTTE_LIVE_KIRO_CLI, MAROTTE_CAPTURE_SIGNIN and
+// -kas-trigger-probe.
 func TestProbeTriggeredLaunch(t *testing.T) {
 	p, ctx := newProbe(t)
 	p.newListsActive(ctx)
@@ -78,8 +79,8 @@ func newProbe(t *testing.T) (*probe, context.Context) {
 	if !*kasTriggerProbe {
 		t.Skip("-kas-trigger-probe not set: the probe rewrites testdata")
 	}
-	bin, pin := liveKiroCLI(t)
-	c := newCapture(t, &captureEnv{cli: bin, kiroCLI: pin})
+	env := liveCaptureEnv(t)
+	c := newCapture(t, &env)
 	p := &probe{c: c, t: t, owner: map[string]marotte.SessionID{}}
 	if err := os.MkdirAll(filepath.Join(c.work, ".kiro", "workflows"), 0o755); err != nil {
 		t.Fatal(err)
@@ -93,7 +94,7 @@ func newProbe(t *testing.T) (*probe, context.Context) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	t.Cleanup(cancel)
 	p.start(ctx)
-	p.kas = kasVersion(t, pin)
+	p.kas = kasVersion(t, env.kiroCLI)
 	p.source = p.recipeSource(ctx)
 	return p, ctx
 }
@@ -146,13 +147,11 @@ func (p *probe) start(ctx context.Context) {
 	go func() {
 		for n := range e.EngineNotifCh() {
 			p.note("engine", n.Msg)
-			if n.Msg.ID != nil && n.Msg.Method != "" {
-				_ = e.Respond(context.Background(), *n.Msg.ID, nil, &marotte.RPCError{Code: -32601, Message: "method not found"})
-			}
+			p.c.answerEngineRequest(e, n.Msg)
 		}
 	}()
 	p.c.onFrame = func(_ *bridge.Session, msg *marotte.RPCResponse) { p.note("host", msg) }
-	if err := e.Start(ctx, &marotte.EngineOpts{Lifetime: lifetime, AuthArgs: []string{"--auth-method", "cli"}}); err != nil {
+	if err := e.Start(ctx, &marotte.EngineOpts{Lifetime: lifetime, AuthArgs: slices.Clone(p.c.env.signIn.decl.SpawnArgs)}); err != nil {
 		p.t.Fatalf("engine start: %v", err)
 	}
 	p.e = e
@@ -598,7 +597,7 @@ func (p *probe) write(name string, body map[string]any) {
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	scrubbed, err := publishable(p.c.scrub(raw), os.TempDir())
+	scrubbed, err := publishable(p.c.scrub(raw), os.TempDir(), p.c.env.signIn.heldValues())
 	if err != nil {
 		p.t.Fatalf("%s %v", name, err)
 	}

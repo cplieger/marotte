@@ -54,7 +54,7 @@ describe("editor.save_file", () => {
     const r = await saveFile.dispatch({ path: "src/main.ts", content: "a\r\n", fileId: ID });
     expect(r).toEqual({ kind: "saved", result: { ok: true, file_id: ID, size: 3 } });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/file?path=src%2Fmain.ts");
+    expect(url).toBe(`${location.origin}/api/file?path=src%2Fmain.ts`);
     expect(opts.method).toBe("PUT");
     expect(JSON.parse(opts.body as string)).toEqual({ content: "a\r\n", file_id: ID });
   });

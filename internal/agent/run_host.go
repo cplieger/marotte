@@ -142,6 +142,13 @@ func (rs *Runs) launchAs(
 		return "", "", nil, gErr
 	}
 	defer func() { a.settle(id) }()
+	// Counted before the launch's first engine call: until the invoke is written nothing else
+	// counts the run as busy, and an automatic restart would end the seat's session under workflow/new.
+	rs.launching.Add(1)
+	defer func() {
+		rs.launching.Add(-1)
+		rs.engine.poke()
+	}()
 	budgetEnd := time.Now().Add(launchTimeout)
 	cctx, cancel := rs.engine.stallAware(ctx, launchTimeout)
 	defer cancel()
@@ -252,14 +259,16 @@ func (rs *Runs) openHostSeat(ctx, pctx context.Context) (*launchSeat, error) {
 	door := &marotte.SessionOpts{
 		Role: marotte.SessionRoleHost, Presets: settings.RunPresets, AdditionalDirectories: settings.AdditionalDirectories,
 	}
-	if _, oErr := rs.engine.openSession(pctx, door,
+	_, release, oErr := rs.engine.openSession(pctx, door,
 		func(s engineSession) error {
 			seat.relay = newHostRelay(s, func(msg *marotte.RPCResponse) { rs.answerEarly(s, msg) })
 			seat.sb.attach(seat.relay)
 			return nil
-		}); oErr != nil {
+		})
+	if oErr != nil {
 		return nil, unanswered(ctx, fmt.Errorf("%w: %w", errRunHostStart, oErr))
 	}
+	release()
 	if seat.sb.SessionID() == "" {
 		seat.sb.closeOwned(rs.bridges.closeSession)
 		return nil, fmt.Errorf("%w: the host session's door answered no session id", errRunHostStart)
@@ -1365,6 +1374,9 @@ func (rt *Runtime) dispatch(ctx context.Context, chatID marotte.ChatID, origin a
 	}
 	if msg.Method == marotte.MethodSessionUpdate {
 		rt.handleRunStepFrame(ctx, chatID, msg)
+		return
+	}
+	if _, ok := rt.noopMethods[msg.Method]; ok {
 		return
 	}
 	slog.Debug("run host session: unhandled notification", "method", msg.Method, "chat_id", chatID)

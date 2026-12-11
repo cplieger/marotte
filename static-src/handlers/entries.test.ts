@@ -21,6 +21,7 @@ vi.mock("../store-load.js", () => ({ requestTurnRange: vi.fn() }));
 vi.mock("../git.js", () => ({ markGitDirty: vi.fn() }));
 vi.mock("../failure-notice.js", () => ({ clearCompactionFailure: vi.fn() }));
 vi.mock("../app-calls.js", () => ({ noteAppCallState: vi.fn(), settleAppCall: vi.fn() }));
+vi.mock("../composer-state.js", () => ({ giveBackComposerText: vi.fn() }));
 
 import "./entries.js";
 import { dispatch } from "../bus.js";
@@ -43,6 +44,7 @@ import { requestTurnRange } from "../store-load.js";
 import { markGitDirty } from "../git.js";
 import { clearCompactionFailure } from "../failure-notice.js";
 import { noteAppCallState, settleAppCall } from "../app-calls.js";
+import { giveBackComposerText } from "../composer-state.js";
 import type { Entry } from "../types.js";
 
 const opened = vi.mocked(openTurn);
@@ -59,6 +61,7 @@ const turnOpened = vi.mocked(stateTurnOpened);
 const rangeRead = vi.mocked(requestTurnRange);
 const gitDirty = vi.mocked(markGitDirty);
 const clearedFailure = vi.mocked(clearCompactionFailure);
+const givenBack = vi.mocked(giveBackComposerText);
 
 const CHAT = "c1";
 const TURN = "turn-1";
@@ -381,5 +384,34 @@ describe("what an appended entry means beside its position", () => {
     expect(compacted).not.toHaveBeenCalled();
     expect(clearedFailure).not.toHaveBeenCalled();
     expect(gitDirty).not.toHaveBeenCalled();
+  });
+});
+
+// A steer a UserPromptSubmit hook blocked never reached the agent, so the reader's own words go back to the composer,
+// as a blocked prompt's do. Only the live append does it, so a reload never hands them back twice.
+describe("a hook-blocked steer", () => {
+  const blocked = {
+    text: "drop the tables",
+    origin: "user",
+    state: "dropped",
+    reason: "hook_blocked",
+  };
+
+  it("gives the reader's words back to the composer", () => {
+    send("entry_appended", { entry: entry("steer", blocked) });
+
+    expect(givenBack).toHaveBeenCalledWith(CHAT, "drop the tables");
+  });
+
+  it("gives back no words a program sent", () => {
+    send("entry_appended", { entry: entry("steer", { ...blocked, caller: { label: "grelot" } }) });
+
+    expect(givenBack).not.toHaveBeenCalled();
+  });
+
+  it("gives back nothing for a steer dropped for another reason", () => {
+    send("entry_appended", { entry: entry("steer", { ...blocked, reason: "boundary" }) });
+
+    expect(givenBack).not.toHaveBeenCalled();
   });
 });

@@ -1344,10 +1344,10 @@ function stallSessions(): () => number {
   return () => sessionReads;
 }
 
-/** What `/api/sessions` answers, at the network seam: the runs each chat launched; null answers 503. `bots` is
+/** What `/api/sessions` answers, at the network seam: the runs each chat launched. `bots` is
  *  what `GET /api/bots/{id}/setup` answers per Bot, 500 for any other, each after its `holds` promise settles. */
 function stubSessions(
-  runs: { chat: string; id: string }[] | null,
+  runs: { chat: string; id: string }[],
   bots: Readonly<Record<string, BotSetup>> = {},
   holds: Readonly<Record<string, Promise<void>>> = {},
 ): void {
@@ -1374,9 +1374,6 @@ function stubSessions(
       sessionReads++;
       if (sessionsStall) {
         return new Promise<Response>(() => undefined);
-      }
-      if (runs === null) {
-        return Promise.resolve(new Response("{}", { status: 503 }));
       }
       const body = {
         sessions_state: "ready",

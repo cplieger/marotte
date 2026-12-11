@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { MAY_HAVE_RUN } from "../__test-helpers__/may-have-run.js";
 
 import { resetActionFramework, headerValue } from "./__test-helpers__/action-test-setup.js";
 
@@ -26,8 +27,6 @@ import * as toast from "../toast.js";
 import { uploadFiles } from "../upload.js";
 
 const mockFetch = vi.fn();
-/** The words the library appends to a write that may have run. */
-const MAY_HAVE_RUN = "it may already be saved; check before sending it again";
 
 /** The Retry the nth error toast offered. */
 function retryOf(n: number): { onClick: () => void } {
@@ -48,21 +47,9 @@ describe("files.create_file", () => {
     const { createFile } = await import("./files.js");
     await createFile.dispatch({ dir: "/src", name: "index.ts" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/files/action");
+    expect(url).toBe(`${location.origin}/api/files/action`);
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body as string)).toEqual({ action: "touch", path: "/src/index.ts" });
-  });
-
-  it("sends once on a network error and offers Retry, as the create may have run", async () => {
-    mockFetch
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 200 }));
-    const { createFile } = await import("./files.js");
-    expect(await createFile.dispatch({ dir: "/", name: "a.ts" })).toBeNull();
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(MAY_HAVE_RUN), {
-      onClick: expect.any(Function),
-    });
   });
 
   it("toasts error on failure", async () => {
@@ -73,6 +60,25 @@ describe("files.create_file", () => {
     await createFile.dispatch({ dir: "/", name: "x" });
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("create file"), undefined);
   });
+});
+
+// A second apply after a lost answer could make a second entry, so a create is resent only by the
+// person's Retry, never automatically.
+describe("a create lost to the network", () => {
+  for (const which of ["createFile", "createFolder"] as const) {
+    it(`${which} sends once and offers Retry, as the create may have run`, async () => {
+      mockFetch
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 200 }));
+      const actions = await import("./files.js");
+      expect(await actions[which].dispatch({ dir: "/", name: "a" })).toBeNull();
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining(MAY_HAVE_RUN),
+        expect.objectContaining({ onClick: expect.any(Function) }),
+      );
+    });
+  }
 });
 
 describe("a create on a name already taken", () => {
@@ -114,7 +120,7 @@ describe("files.create_folder", () => {
     const { createFolder } = await import("./files.js");
     await createFolder.dispatch({ dir: "/project", name: "utils" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/files/action");
+    expect(url).toBe(`${location.origin}/api/files/action`);
     expect(JSON.parse(opts.body as string)).toEqual({ action: "mkdir", path: "/project/utils" });
   });
 });
@@ -125,7 +131,7 @@ describe("files.rename", () => {
     const { renameFile } = await import("./files.js");
     await renameFile.dispatch({ dir: "/src", original: "old.ts", newName: "new.ts" });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/files/action");
+    expect(url).toBe(`${location.origin}/api/files/action`);
     expect(JSON.parse(opts.body as string)).toEqual({
       action: "rename",
       path: "/src/old.ts",
@@ -161,11 +167,14 @@ describe("files.rename", () => {
     );
   });
 
-  it("falls back to the plain sentence with none", async () => {
+  it("falls back to the plain sentence with none, keeping the may-have-run words", async () => {
     mockFetch.mockResolvedValue(new Response("", { status: 500 }));
     const { renameFile } = await import("./files.js");
     await renameFile.dispatch({ dir: "/src", original: "a.txt", newName: "b.txt" });
-    expect(toast.error).toHaveBeenCalledWith('Could not rename "a.txt"', undefined);
+    expect(toast.error).toHaveBeenCalledWith(
+      `Could not rename "a.txt": ${MAY_HAVE_RUN}`,
+      undefined,
+    );
   });
 });
 

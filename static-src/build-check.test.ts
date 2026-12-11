@@ -146,7 +146,7 @@ describe("an action's read on a page of another build", () => {
 
     expect(await readRows.dispatch(undefined).outcome).toEqual({ status: "cancelled" });
     await saveRow.dispatch(undefined);
-    expect(requests).toEqual([{ method: "POST", url: "/api/rows" }]);
+    expect(requests).toEqual([{ method: "POST", url: `${location.origin}/api/rows` }]);
     expect(settledWith).not.toHaveBeenCalled();
   });
 
@@ -173,12 +173,12 @@ describe("an action's read on a page of another build", () => {
 
   it("leaves a forges_changed frame unread", async () => {
     await ensureForges();
-    expect(requests).toEqual([{ method: "GET", url: "/api/forges" }]);
+    expect(requests).toEqual([{ method: "GET", url: `${location.origin}/api/forges` }]);
 
     connectTo(OTHER_BUILD);
     dispatch({ type: "forges_changed", chat_id: "", payload: {} });
     await Promise.resolve();
-    expect(requests).toEqual([{ method: "GET", url: "/api/forges" }]);
+    expect(requests).toEqual([{ method: "GET", url: `${location.origin}/api/forges` }]);
   });
 });
 

@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
+	"github.com/cplieger/marotte/internal/securityprofile"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
@@ -818,5 +819,19 @@ func TestPolicyProfile_AnUnknownProfileIsRefusedWithoutItsName(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "s3cr3t") ||
 		!strings.Contains(rec.Body.String(), "unknown security profile") {
 		t.Errorf("POST unknown profile = %d %s, want 400 without the submitted name", rec.Code, rec.Body.String())
+	}
+}
+
+// Customize's refusal before it copies anything carries its code, so the client reads it as a write that ran nothing.
+func TestWriteCustomizeError_AnUnreadPolicyCarriesItsCode(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	(&Server{}).writeCustomizeError(t.Context(), rec, fmt.Errorf("copy: %w", securityprofile.ErrNoLivePolicy))
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusServiceUnavailable ||
+		body.Code != codeLivePolicyUnread {
+		t.Errorf("answer = %d %s, want 503 with code %s", rec.Code, rec.Body, codeLivePolicyUnread)
 	}
 }

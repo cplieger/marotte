@@ -63,7 +63,7 @@ export const saveLaunchRule = apiAction<LaunchRuleBody, LaunchRuleView>({
   effect: "write",
   dedupe: saveDedupe,
   request: saveRequest,
-  error: (_args, err) => serverSentence(err) ?? "Could not save the rule",
+  error: (_args, err) => serverSentence(err, "Could not save the rule"),
 });
 
 /** saveLaunchRule with no toast, for the event form: it shows a refusal on its own line, and its
@@ -92,5 +92,5 @@ export const dismissGap = apiAction<string, LaunchRuleView>({
     method: "POST",
     path: `/api/launch-rules/${seg(id)}/dismiss-gap`,
   }),
-  error: (_args, err) => serverSentence(err) ?? "Could not dismiss the gap",
+  error: (_args, err) => serverSentence(err, "Could not dismiss the gap"),
 });

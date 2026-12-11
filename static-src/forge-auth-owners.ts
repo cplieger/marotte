@@ -167,7 +167,7 @@ function write(
 ): Promise<void> {
   const run = block.chain.then(async () => {
     const o = await setOwners.dispatch({ forgeId: block.id, owners: next(block.owners) }).outcome;
-    if (o.status === "cancelled") {
+    if (o.status === "cancelled" || o.status === "waiting") {
       return;
     }
     if (o.status === "error") {

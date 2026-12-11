@@ -5,7 +5,11 @@ import type * as ModPromptInput from "./prompt-input.js";
 /** Cache-buster for the re-imports below. */
 let bootSeq = 0;
 
-vi.mock("./platform.js", () => ({ fixIOSViewport: vi.fn(), isIOS: false }));
+vi.mock("./platform.js", () => ({
+  fixIOSViewport: vi.fn(),
+  refocusOnPointerPress: vi.fn(),
+  isIOS: false,
+}));
 vi.mock("./pill-expand.js", () => ({ collapseAll: vi.fn() }));
 // The session carries ONE prior user prompt, which the ArrowUp case at the bottom of this file
 // needs: against an empty session there is nothing to navigate to, so a handler that recalled

@@ -2,6 +2,7 @@
 // call, and any answer ends the control, an error as its toast.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mayHaveRun } from "./__test-helpers__/may-have-run.js";
 
 import type { ToolCall } from "./types.js";
 import type { BackgroundJobMoveRequest, EffectiveSettings } from "./wire/types.gen.js";
@@ -178,9 +179,15 @@ describe("a press", () => {
     });
   }
 
-  for (const [name, status, message] of [
-    ["kiro-cli could not move it", 502, "kiro-cli could not move the command to the background."],
-    ["kiro-cli refused it", 409, "Background jobs are not enabled for this session."],
+  const moveFailed = "kiro-cli could not move the command to the background.";
+  for (const [name, status, message, said] of [
+    ["kiro-cli could not move it", 502, moveFailed, mayHaveRun(moveFailed)],
+    [
+      "kiro-cli refused it",
+      409,
+      "Background jobs are not enabled for this session.",
+      "Background jobs are not enabled for this session.",
+    ],
   ] as const) {
     it(`raises the server's words when ${name}, and the control goes`, async () => {
       answer = () => Response.json({ error: message }, { status });
@@ -194,7 +201,7 @@ describe("a press", () => {
         expect(control(c)).toBeNull();
       });
       expect(vi.mocked(actionNotice).mock.calls.map((call) => [call[1], call[2]])).toEqual([
-        [message, "error"],
+        [said, "error"],
       ]);
     });
   }

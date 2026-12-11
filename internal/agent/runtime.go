@@ -588,6 +588,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	sseP.chatStatus.versions = h.versions
 	runs.asks.versions = h.versions
 	runs.asks.epoch = h.Epoch
+	runs.signInAsks = h.signin.asks
 	runs.leaseStore().BindInventory(h.versions, sseP.announceLiveRun)
 	// After the options, so the leases are the durable store's: the first pending_snapshot names every run.
 	runs.asks.seed(runs.leaseStore().List())
@@ -730,6 +731,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 			sseP.Broadcast(ctx, marotte.NewEvent(marotte.EventSignInHealth, "", s))
 		},
 		func(ctx context.Context, n *marotte.NotificationPayload) { h.coord.Notify(ctx, "", n) })
+	runs.signIn = h.signInHealth
 	configP.kiroAccount = h.kiroAccountSignedIn
 	runs.gate.wire(h.signin.answerability())
 	h.signin.onAnswerability(runs.gateMoved)

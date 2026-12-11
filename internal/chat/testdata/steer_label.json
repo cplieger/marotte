@@ -41,8 +41,8 @@
       "reason": "boundary",
       "label": "Workflow result not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:198",
-        "internal/translate/steering.go:207"
+        "internal/translate/steering.go:203",
+        "internal/translate/steering.go:212"
       ]
     },
     {
@@ -51,9 +51,9 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2528",
+        "internal/agent/bridge_coord.go:2542",
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:946"
+        "internal/agent/runtime.go:948"
       ]
     },
     {
@@ -66,7 +66,7 @@
         "internal/agent/run_bounds.go:474",
         "internal/agent/run_plan.go:138",
         "internal/translate/steering.go:130",
-        "internal/translate/steering.go:272"
+        "internal/translate/steering.go:277"
       ]
     },
     {
@@ -85,7 +85,7 @@
       "reason": "boundary",
       "label": "Message from the main agent not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:198"
+        "internal/translate/steering.go:203"
       ]
     },
     {
@@ -104,7 +104,7 @@
       "label": "Message from the main agent",
       "sites": [
         "internal/translate/steering.go:130",
-        "internal/translate/steering.go:272"
+        "internal/translate/steering.go:277"
       ]
     },
     {
@@ -123,7 +123,7 @@
       "reason": "boundary",
       "label": "Message from another chat not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:198"
+        "internal/translate/steering.go:203"
       ]
     },
     {
@@ -142,7 +142,7 @@
       "label": "Message from another chat",
       "sites": [
         "internal/translate/steering.go:130",
-        "internal/translate/steering.go:272"
+        "internal/translate/steering.go:277"
       ]
     },
     {
@@ -161,7 +161,7 @@
       "reason": "boundary",
       "label": "Message to the main agent not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:198"
+        "internal/translate/steering.go:203"
       ]
     },
     {
@@ -180,7 +180,7 @@
       "label": "Message to the main agent",
       "sites": [
         "internal/translate/steering.go:130",
-        "internal/translate/steering.go:272"
+        "internal/translate/steering.go:277"
       ]
     },
     {
@@ -200,8 +200,17 @@
       "label": "Not read · the turn ended first",
       "sites": [
         "internal/agent/command_chat_ops.go:160",
-        "internal/agent/steer_buffer.go:531",
-        "internal/translate/steering.go:198"
+        "internal/agent/steer_buffer.go:536",
+        "internal/translate/steering.go:203"
+      ]
+    },
+    {
+      "origin": "user",
+      "state": "dropped",
+      "reason": "hook_blocked",
+      "label": "Not read · a UserPromptSubmit hook blocked it; its output is on the Hook fired card",
+      "sites": [
+        "internal/agent/steer_buffer.go:543"
       ]
     },
     {
@@ -211,7 +220,7 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:940",
+        "internal/agent/runtime.go:942",
         "internal/chat/store_log.go:140"
       ]
     },
@@ -221,10 +230,10 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/agent/run_appender.go:431",
-        "internal/agent/run_message.go:540",
+        "internal/agent/run_appender.go:435",
+        "internal/agent/run_message.go:542",
         "internal/translate/steering.go:130",
-        "internal/translate/steering.go:272"
+        "internal/translate/steering.go:277"
       ]
     },
     {
@@ -240,7 +249,7 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2528",
+      "site": "internal/agent/bridge_coord.go:2542",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
@@ -268,7 +277,7 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/run_appender.go:431",
+      "site": "internal/agent/run_appender.go:435",
       "form": "literal",
       "origin": "user",
       "state": "read",
@@ -282,7 +291,7 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/run_message.go:540",
+      "site": "internal/agent/run_message.go:542",
       "form": "literal",
       "origin": "user",
       "state": "read",
@@ -296,25 +305,32 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:940",
+      "site": "internal/agent/runtime.go:942",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:946",
+      "site": "internal/agent/runtime.go:948",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/steer_buffer.go:531",
+      "site": "internal/agent/steer_buffer.go:536",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "boundary"
+    },
+    {
+      "site": "internal/agent/steer_buffer.go:543",
+      "form": "literal",
+      "origin": "user",
+      "state": "dropped",
+      "reason": "hook_blocked"
     },
     {
       "site": "internal/chat/store_log.go:140",
@@ -338,21 +354,21 @@
       "reason": ""
     },
     {
-      "site": "internal/translate/steering.go:198",
+      "site": "internal/translate/steering.go:203",
       "form": "literal",
       "origin": "",
       "state": "dropped",
       "reason": "boundary"
     },
     {
-      "site": "internal/translate/steering.go:207",
+      "site": "internal/translate/steering.go:212",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
       "reason": "boundary"
     },
     {
-      "site": "internal/translate/steering.go:272",
+      "site": "internal/translate/steering.go:277",
       "form": "literal",
       "origin": "",
       "state": "read",

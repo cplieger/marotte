@@ -3,6 +3,7 @@ import {
   defineAction,
   ActionError,
   retryNetwork,
+  REPLAY,
   RETRY_STANDARD,
   transportAction,
   IDEMPOTENCY_COMMAND_FIELD,
@@ -15,7 +16,12 @@ import { THINKING_OFF, thinkingIsOff } from "../effort.js";
 import { getCachedModels } from "../model-list.js";
 import { join as joinKey } from "@cplieger/keyenc";
 import { errorAbout } from "./subject.js";
-import { mayStillApply, retryUnlessStill, stillOr } from "./still-applying.js";
+import {
+  mayStillApply,
+  retryUnlessStill,
+  rolledBackWhileStill,
+  stillOr,
+} from "./still-applying.js";
 
 import type {
   ChatHeader,
@@ -215,6 +221,8 @@ export const setSupervised = transportAction<
 >({
   name: "chat.set_supervised",
   effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, enabled }) => ({
@@ -222,20 +230,22 @@ export const setSupervised = transportAction<
     chat_id: chatID,
     payload: { enabled },
   }),
-  optimistic: ({ chatID, enabled }) => {
-    const session = get(chatID);
-    if (session === undefined) {
-      return undefined;
-    }
-    const prev: boolean = session.supervised_mode ?? false;
-    setSupervisedMode(chatID, enabled);
-    return { prev };
-  },
-  rollback: ({ chatID }, op) => {
-    if (op !== undefined) {
-      setSupervisedMode(chatID, op.prev);
-    }
-  },
+  ...rolledBackWhileStill(
+    ({ chatID, enabled }) => {
+      const session = get(chatID);
+      if (session === undefined) {
+        return undefined;
+      }
+      const prev: boolean = session.supervised_mode ?? false;
+      setSupervisedMode(chatID, enabled);
+      return { prev };
+    },
+    ({ chatID }, op) => {
+      if (op !== undefined) {
+        setSupervisedMode(chatID, op.prev);
+      }
+    },
+  ),
   retryable: retryUnlessStill,
   retry: RETRY_STANDARD,
   error: errorAbout(
@@ -251,6 +261,8 @@ export const setChatMessaging = transportAction<
 >({
   name: "chat.set_messaging",
   effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, enabled }) => ({
@@ -285,6 +297,8 @@ export const setChatProfile = transportAction<
 >({
   name: "chat.set_security_profile",
   effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, profile }) => ({
@@ -292,20 +306,22 @@ export const setChatProfile = transportAction<
     chat_id: chatID,
     payload: { profile },
   }),
-  optimistic: ({ chatID, profile }) => {
-    const session = get(chatID);
-    if (session === undefined) {
-      return undefined;
-    }
-    const prev = session.security_profile ?? "";
-    setSecurityProfile(chatID, profile);
-    return { prev };
-  },
-  rollback: ({ chatID }, op) => {
-    if (op !== undefined) {
-      setSecurityProfile(chatID, op.prev);
-    }
-  },
+  ...rolledBackWhileStill(
+    ({ chatID, profile }) => {
+      const session = get(chatID);
+      if (session === undefined) {
+        return undefined;
+      }
+      const prev = session.security_profile ?? "";
+      setSecurityProfile(chatID, profile);
+      return { prev };
+    },
+    ({ chatID }, op) => {
+      if (op !== undefined) {
+        setSecurityProfile(chatID, op.prev);
+      }
+    },
+  ),
   retryable: retryUnlessStill,
   retry: RETRY_STANDARD,
   error: errorAbout(
@@ -322,6 +338,8 @@ export const MAX_CHAT_NAME_UNITS = 128;
 export const renameChat = transportAction<{ chatID: string; name: string }>({
   name: "chat.rename",
   effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
   networkMode: "always",
   scope: ({ chatID }) => `chat-name:${chatID}`,
   dedupe: ({ chatID, name }) => joinKey("chat.rename", chatID, name),
@@ -578,6 +596,8 @@ export const readMergeStatus = apiAction<{ chatID: string; opID: string }, Merge
 export const unqueuePrompt = transportAction<{ chatID: string; messageID: string }>({
   name: "chat.unqueue_prompt",
   effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   dedupe: (args) => joinKey("chat.unqueue_prompt", args.chatID, args.messageID),
@@ -595,6 +615,8 @@ export const unqueuePrompt = transportAction<{ chatID: string; messageID: string
 export const resumeQueue = transportAction<{ chatID: string }>({
   name: "chat.resume_queue",
   effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   dedupe: ({ chatID }) => joinKey("chat.resume_queue", chatID),
@@ -701,26 +723,30 @@ export const removeSteer = defineAction<
 export const setMode = transportAction<{ chatID: string; modeID: string }, { prev: string }>({
   name: "chat.set_mode",
   effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, modeID }) => ({
     type: "set_mode",
     chat_id: chatID,
     payload: { mode_id: modeID },
   }),
-  optimistic: ({ chatID, modeID }) => {
-    const session = get(chatID);
-    if (session === undefined) {
-      return undefined;
-    }
-    const prev = session.current_mode_id;
-    setCurrentMode(chatID, modeID);
-    return { prev };
-  },
-  rollback: ({ chatID }, op) => {
-    if (op !== undefined) {
-      setCurrentMode(chatID, op.prev);
-    }
-  },
+  ...rolledBackWhileStill(
+    ({ chatID, modeID }) => {
+      const session = get(chatID);
+      if (session === undefined) {
+        return undefined;
+      }
+      const prev = session.current_mode_id;
+      setCurrentMode(chatID, modeID);
+      return { prev };
+    },
+    ({ chatID }, op) => {
+      if (op !== undefined) {
+        setCurrentMode(chatID, op.prev);
+      }
+    },
+  ),
   retryable: retryUnlessStill,
   retry: RETRY_STANDARD,
   error: errorAbout(onChat, stillOr("switching mode", "Could not switch mode", "chat")),
@@ -844,47 +870,49 @@ export const switchModel = defineAction<
   idempotencyKey: true,
   retryable: retryUnlessStill,
   retry: RETRY_STANDARD,
-  optimistic: ({ chatID, model, effort }) => {
-    const session = get(chatID);
-    if (session === undefined) {
-      return undefined;
-    }
-    // A move made during a turn becomes `pending_model` and the turn keeps running on the old
-    // model, which the badge carries; a stop kept on the model in force lands at once, mid-turn too.
-    const moves = model !== session.model && !turnLive(session);
-    const off = effort === THINKING_OFF.id;
-    const tier = !off && effort !== undefined && (moves || model === session.model);
-    if (!moves && !off && !tier) {
-      return undefined;
-    }
-    const thinkingActive = session.thinking_active ?? "";
-    const op = {
-      prev: session.model,
-      prevEffort: session.effort ?? "",
-      thinking: session.thinking_choice ?? "",
-      thinkingActive,
-    };
-    if (moves) {
-      setModel(chatID, model);
-    }
-    if (off) {
-      setThinkingChoice(chatID, "off", thinkingActive === "" ? "" : "off");
-    } else if (tier) {
-      // The header echo corrects a tier the new model does not offer. A tier turns thinking on.
-      setEffort(chatID, effort);
-      if (thinkingIsOff(get(chatID), getCachedModels())) {
-        setThinkingChoice(chatID, "on", thinkingActive === "" ? "" : "on");
+  ...rolledBackWhileStill(
+    ({ chatID, model, effort }) => {
+      const session = get(chatID);
+      if (session === undefined) {
+        return undefined;
       }
-    }
-    return op;
-  },
-  rollback: ({ chatID }, op) => {
-    if (op !== undefined) {
-      setModel(chatID, op.prev);
-      setEffort(chatID, op.prevEffort);
-      setThinkingChoice(chatID, op.thinking, op.thinkingActive);
-    }
-  },
+      // A move made during a turn becomes `pending_model` and the turn keeps running on the old
+      // model, which the badge carries; a stop kept on the model in force lands at once, mid-turn too.
+      const moves = model !== session.model && !turnLive(session);
+      const off = effort === THINKING_OFF.id;
+      const tier = !off && effort !== undefined && (moves || model === session.model);
+      if (!moves && !off && !tier) {
+        return undefined;
+      }
+      const thinkingActive = session.thinking_active ?? "";
+      const op = {
+        prev: session.model,
+        prevEffort: session.effort ?? "",
+        thinking: session.thinking_choice ?? "",
+        thinkingActive,
+      };
+      if (moves) {
+        setModel(chatID, model);
+      }
+      if (off) {
+        setThinkingChoice(chatID, "off", thinkingActive === "" ? "" : "off");
+      } else if (tier) {
+        // The header echo corrects a tier the new model does not offer. A tier turns thinking on.
+        setEffort(chatID, effort);
+        if (thinkingIsOff(get(chatID), getCachedModels())) {
+          setThinkingChoice(chatID, "on", thinkingActive === "" ? "" : "on");
+        }
+      }
+      return op;
+    },
+    ({ chatID }, op) => {
+      if (op !== undefined) {
+        setModel(chatID, op.prev);
+        setEffort(chatID, op.prevEffort);
+        setThinkingChoice(chatID, op.thinking, op.thinkingActive);
+      }
+    },
+  ),
   run: async ({ chatID, model, effort }, signal, ctx) => {
     // The switcher button's bindLoadingState shows progress.
     const r = await transportSend(

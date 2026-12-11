@@ -47,7 +47,7 @@ const stillApplying = json(504, {
 });
 const browserTimeout = (): Promise<Response> =>
   Promise.reject(new DOMException("The operation timed out.", "TimeoutError"));
-const refused = json(502, { error: "kiro-cli refused" });
+const refused = json(409, { error: "kiro-cli refused" });
 
 beforeEach(() => {
   m.answer = () => Promise.resolve(new Response("{}", { status: 200 }));
@@ -161,9 +161,10 @@ describe("a knowledge add", () => {
     expect(m.calls).toBe(1);
   });
 
-  it("is still retried after a transient failure", async () => {
+  // A 5xx may have run, and knowledge.add declares no replay: a resend could add twice.
+  it("is not retried after a 5xx", async () => {
     m.answer = json(503, { error: "busy" });
     await addKnowledge.dispatch({ path: "docs" }).outcome;
-    expect(m.calls).toBe(3);
+    expect(m.calls).toBe(1);
   });
 });

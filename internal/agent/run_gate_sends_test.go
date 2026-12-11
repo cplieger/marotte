@@ -39,10 +39,11 @@ func TestRunWork_AnUnadmittedSendIsRefusedAtTheEngine(t *testing.T) {
 	if _, ok := eng.(guardedEngine); !ok {
 		t.Fatalf("the runtime's engine is %T, want it guarded", eng)
 	}
-	sess, err := h.engine.openSession(t.Context(), &marotte.SessionOpts{}, nil)
+	sess, release, err := h.engine.openSession(t.Context(), &marotte.SessionOpts{}, nil)
 	if err != nil {
 		t.Fatalf("Setup: openSession: %v", err)
 	}
+	release()
 	if _, ok := sess.(guardedSession); !ok {
 		t.Fatalf("an engine-opened session is %T, want it guarded", sess)
 	}

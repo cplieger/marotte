@@ -3,7 +3,7 @@
 // rovingFocus supplies the menu keyboard contract. This module keeps the content, the load and the checkout actions.
 
 import { apiGet } from "./api-client.js";
-import { checkoutBranch } from "./actions/git-branch.js";
+import { BRANCH_MOVES, checkoutBranch, createBranch } from "./actions/git-branch.js";
 import { registerCleanup, bindLoadingState } from "./actions/index.js";
 import { reconcile } from "./reconcile.js";
 import { createRoot, el, runWithOwner, type Owner } from "@cplieger/reactive";
@@ -164,9 +164,7 @@ export function openBranchSwitcher(repo: string, anchorEl: HTMLElement): void {
             void doCheckout(repo, b.ref, false, b.name);
           });
           // Undefined once the popover closed: a load answering after that binds nothing.
-          const unbind = runWithOwner(root.owner, () =>
-            bindLoadingState("git.checkout_branch", row),
-          );
+          const unbind = runWithOwner(root.owner, () => bindLoadingState(BRANCH_MOVES, row));
           if (unbind !== undefined) {
             rowUnbinds.set(b.ref, unbind);
           }
@@ -210,8 +208,8 @@ export function openBranchSwitcher(repo: string, anchorEl: HTMLElement): void {
     void doCheckout(repo, name, true);
   });
   runWithOwner(root.owner, () => {
-    bindLoadingState("git.checkout_branch", createInput);
-    bindLoadingState("git.checkout_branch", createBtn);
+    bindLoadingState(BRANCH_MOVES, createInput);
+    bindLoadingState(BRANCH_MOVES, createBtn);
   });
 }
 
@@ -262,8 +260,8 @@ async function doCheckout(
   if (anchor !== null) {
     anchor.textContent = label;
   }
-  await checkoutBranch.dispatch(
-    { repo, branch, create },
+  await (create ? createBranch : checkoutBranch).dispatch(
+    { repo, branch },
     {
       onSuccess: () => {
         // Scoped to the repository, so the read waits for a fresh scan instead of answering from the snapshot taken

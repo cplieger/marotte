@@ -96,8 +96,9 @@ var steerLabels = map[marotte.SteerOrigin]map[marotte.SteerState]string{
 
 // steerReasonClauses is the wording for each reason a producer writes, which the client's REASONS table must match.
 var steerReasonClauses = map[marotte.SteerReason]string{
-	marotte.SteerReasonRestart:  "the session restarted",
-	marotte.SteerReasonBoundary: "the turn ended first",
+	marotte.SteerReasonRestart:     "the session restarted",
+	marotte.SteerReasonBoundary:    "the turn ended first",
+	marotte.SteerReasonHookBlocked: "a UserPromptSubmit hook blocked it; its output is on the Hook fired card",
 }
 
 func TestSteerLabelContract(t *testing.T) {

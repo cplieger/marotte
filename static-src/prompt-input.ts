@@ -1,5 +1,5 @@
 // Prompt input: form submit, keydown (Enter, ↑/↓ history, Ctrl/Cmd+↑ rewind, Escape cancels a turn),
-// send button, iOS viewport fix.
+// send button, iOS viewport and caret fixes.
 // send-state.ts drives three button faces: idle sends, streaming cancels, error retries; the error
 // face means there is nothing to send TO, so every other failure reports through a toast and the
 // turn's own divider. While a turn streams and the composer holds a send (text or a staged file), a
@@ -11,7 +11,7 @@ import { $, byId, maybeEl, queryEl } from "./dom.js";
 import { activeSession, getActive, getActiveId } from "./store.js";
 import { afterWords } from "./run-order.js";
 import { payloadOf, promptTypedByReader, steerTypedByReader, turnOpenOf } from "./turns.js";
-import { fixIOSViewport } from "./platform.js";
+import { fixIOSViewport, refocusOnPointerPress } from "./platform.js";
 import {
   ICON_SEND,
   ICON_CANCEL,
@@ -989,6 +989,7 @@ class PromptInputController {
     });
 
     fixIOSViewport(input);
+    refocusOnPointerPress(input);
   }
 }
 

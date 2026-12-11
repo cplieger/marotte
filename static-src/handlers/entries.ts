@@ -24,6 +24,7 @@ import { payloadOf } from "../turns.js";
 import { noteJobEnded } from "../job-state.js";
 import { noteAppCallState, settleAppCall } from "../app-calls.js";
 import { noteTurnActivity, startTurnSilence } from "../silence.js";
+import { giveBackComposerText } from "../composer-state.js";
 import type { Entry } from "../types.js";
 import type { RefusalInfo } from "../wire/types.gen.js";
 
@@ -134,6 +135,10 @@ function afterAppend(chatID: string, entry: Entry): void {
     case "app_call":
       settleAppCall(chatID, entry);
       return;
+    case "steer":
+      // Its dock row left inside `appendEntry`, in the same store update that seated the note.
+      giveBackBlockedSteer(chatID, entry);
+      return;
     case "turn_open":
     case "turn_bind":
     case "turn_wake":
@@ -141,7 +146,6 @@ function afterAppend(chatID: string, entry: Entry): void {
     case "text":
     case "thinking":
     case "tool_call":
-    case "steer":
     case "steer_ack":
     case "steer_delivered":
     case "steer_cleared":
@@ -160,12 +164,20 @@ function afterAppend(chatID: string, entry: Entry): void {
     case "turn_close":
     case "step_graded":
     case "code_review_notice":
-      // `steer`'s dock row leaves inside `appendEntry`, in the same store update that seats
-      // the note; `turn_close` arrives as `turn_closed` and is the settle handler's.
+      // `turn_close` arrives as `turn_closed` and is the settle handler's.
       return;
     default:
       entry.kind satisfies never;
       return;
+  }
+}
+
+/** The reader's own steer a UserPromptSubmit hook blocked goes back to the composer, as a blocked prompt does
+ *  (`handlers/turn.ts` `giveBackUnsentPrompt`). Live appends only, so a reload never hands it back twice. */
+function giveBackBlockedSteer(chatID: string, entry: Entry): void {
+  const steer = payloadOf(entry, "steer");
+  if (steer?.reason === "hook_blocked" && steer.origin === "user" && steer.caller === undefined) {
+    giveBackComposerText(chatID, steer.text);
   }
 }
 
