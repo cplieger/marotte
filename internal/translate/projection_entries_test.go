@@ -1100,6 +1100,44 @@ func TestEntryProjection_AReplayedHookIsItsCard(t *testing.T) {
 	}
 }
 
+// A replayed pre-prompt hook says whether its card could have ended its prompt: KAS reports a UserPromptSubmit hook
+// failed for any non-zero exit but blocks only on exit 2, an exit-0 decision or a plugin decision with no exit code,
+// and a cancel ends the prompt.
+func TestEntryProjection_APrePromptHookSaysWhetherItCouldHaveEndedItsPrompt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status   string
+		exitCode any
+		want     bool
+	}{
+		"a pass":                         {"completed", 0, false},
+		"a block on exit 2":              {"failed", 2, true},
+		"a block by an exit-0 decision":  {"failed", 0, true},
+		"a failure with no exit code":    {"failed", nil, true},
+		"a failure that does not block":  {"failed", 1, false},
+		"a completed non-zero exit of 3": {"completed", 3, false},
+		"a cancel":                       {"canceled", nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hook := map[string]any{"hookId": "h1", "operationId": "op-1", "name": "gate", "status": tc.status, "actionType": "runCommand"}
+			if tc.exitCode != nil {
+				hook["output"] = map[string]any{"command": "gate.sh", "result": map[string]any{"exitCode": tc.exitCode}}
+			}
+			turns := entryProject([][2]any{
+				pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "hook_update", map[string]any{"hook": hook})),
+				replayUserRow{id: "kas-rec-1", ts: "2026-09-15T09:00:00.000Z", text: "go"}.frame(t),
+				turnStartFrame(t),
+				turnEndFrame(t, "end_turn"),
+			})
+			if len(turns) != 1 || len(turns[0].HooksBefore) != 1 {
+				t.Fatalf("projected %d turns, want one with one pre-prompt hook:\n%s", len(turns), dumpTurns(turns))
+			}
+			if got := turns[0].HooksBefore[0].CouldHalt; got != tc.want {
+				t.Errorf("CouldHalt = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // triggerMap answers the trigger each live operation was named under, by operation id.
 type triggerMap map[string]string
 

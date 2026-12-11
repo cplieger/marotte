@@ -479,6 +479,10 @@ func (d *kasDrive) steer(f kasFrame) {
 		MessageID string `json:"messageId"`
 	}
 	_ = json.Unmarshal(f.Params, &p)
+	// The capture sent it once the frames before it arrived; the steer's own entries are written beside theirs.
+	if !d.h.coord.turns.awaitPosition(t.Context(), kasChat, d.br.seqNow()) {
+		t.Fatal("the frames before the steer never folded")
+	}
 	before := countCalls(d.br, marotte.MethodSessionSteer)
 	payload, _ := json.Marshal(map[string]any{"text": p.Message, "message_id": p.MessageID})
 	if rec := postCmd(t, d.h, marotte.ClientCommand{Type: marotte.CmdSteer, ChatID: kasChat, Payload: payload}); rec.Code != http.StatusOK {
@@ -545,8 +549,7 @@ func waitForWithin(t *testing.T, budget time.Duration, cond func() bool) {
 // adds nothing, and an entry the record lost comes back looking as it did live.
 func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 	t.Parallel()
-	// steer_blocked is left out: marotte resends a hook-blocked steer as a prompt, a turn the capture never ran.
-	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
+	for _, name := range []string{"steer", "steer_blocked", "compact", "compact_inturn", "delegate", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
 		t.Run(name, func(t *testing.T) {
 			c := loadKASCorpusFile(t, name)
 			d := newKASDrive(t, c.Live)
@@ -559,8 +562,10 @@ func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 				t.Errorf("the replay of a completely recorded session changed the record:\nrecord:\n%s\nmerged:\n%s",
 					dumpEntries(log), dumpMerged(merged))
 			}
+			blocked := d.hookBlockedSteers()
 			for i, lost := range log {
-				if !restorable(lost.Kind) {
+				// KAS saves no steer a hook blocked, so no replay holds one.
+				if !restorable(lost.Kind) || blocked[lost.ID] {
 					continue
 				}
 				rest := slices.Delete(slices.Clone(log), i, i+1)
@@ -579,6 +584,32 @@ func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hookBlockedSteers is the steer entry ids whose captured steer KAS answered with a -32000 UserPromptBlockedError.
+func (d *kasDrive) hookBlockedSteers() map[string]bool {
+	blocked := map[string]bool{}
+	for _, l := range d.lines {
+		f := l.frame(d.t)
+		if l.Dir != "out" || f.Method != marotte.MethodSessionSteer {
+			continue
+		}
+		refusal, ok := d.refusals[*f.ID]
+		var data struct {
+			ErrorType string `json:"errorType"`
+		}
+		if !ok || refusal.Code != -32000 || json.Unmarshal(refusal.Data, &data) != nil || data.ErrorType != "UserPromptBlockedError" {
+			continue
+		}
+		var p struct {
+			MessageID string `json:"messageId"`
+		}
+		if err := json.Unmarshal(f.Params, &p); err != nil || p.MessageID == "" {
+			d.t.Fatalf("captured steer carries no message id: %s", f.Params)
+		}
+		blocked[marotte.SteerIDFor(p.MessageID)] = true
+	}
+	return blocked
 }
 
 // storedAs is e as the store keeps it: a restored entry is written through the store, which bounds a large tool
@@ -823,8 +854,7 @@ func entriesOfKind(t *testing.T, log []marotte.Entry, kind marotte.EntryKind) []
 // TestKASCorpus_DecodesWithoutRefusalOrUnknownKind pins that marotte consumes every frame KAS sent
 // it live, refuses none of KAS's requests, and reads each scenario's facts at the level KAS put them.
 func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
-	// steer_blocked is left out: marotte resends a hook-blocked steer as a prompt, a turn the capture never ran.
-	for _, name := range []string{"steer", "compact", "compact_inturn", "delegate", "elicit", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
+	for _, name := range []string{"steer", "steer_blocked", "compact", "compact_inturn", "delegate", "elicit", "job_check_in", "prompt_blocked", "two_wakes", "tool_hook"} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
 			c := loadKASCorpusFile(t, name)
