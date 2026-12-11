@@ -260,8 +260,9 @@ func TestRole_AMemoryFileItCannotNameGrantsNoWrite(t *testing.T) {
 }
 
 // TestRole_ShellRulesFollowTheProfile pins that the role grants KAS's default shell list only on a door whose presets
-// grant shell themselves (Trusted, Delegated, Unrestricted): under Guarded, Read-only and Custom every shell command
-// asks, which an unattended turn refuses, while the workspace read, the kiro.dev fetch and the memory write stay.
+// grant shell themselves (Trusted, Delegated, Unrestricted): under Guarded, Read-only and Custom it grants none, so a
+// shell command no saved or policy-file rule allows asks, which an unattended turn refuses, while the workspace read,
+// the kiro.dev fetch and the memory write stay.
 func TestRole_ShellRulesFollowTheProfile(t *testing.T) {
 	withShell := []string{policyfile.ProfileTrusted, policyfile.ProfileDelegated, policyfile.ProfileUnrestricted}
 	var defaultShell []marotte.PolicyRuleCore
