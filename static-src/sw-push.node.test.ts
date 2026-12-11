@@ -360,7 +360,7 @@ describe("a batch of pushes landing together", () => {
     expect([...tray.keys()].sort()).toEqual(["marotte:c1", "marotte:c2", "marotte:c3"]);
   });
 
-  it("folds a permission request in a late batch and counts it as needing an answer", async () => {
+  it("folds a permission request in a late batch and counts it as asking for an answer", async () => {
     const ask = notice({
       id: "n-ask",
       chat_id: "c2",
@@ -374,8 +374,44 @@ describe("a batch of pushes landing together", () => {
     await done;
     expect([...tray.keys()]).toEqual(["marotte:away"]);
     expect(tray.get("marotte:away")?.body).toBe(
-      "2 updates while you were away, 1 needs an answer · Ship docs",
+      "2 updates while you were away, 1 asked for an answer · Ship docs",
     );
+  });
+
+  it("adds each folded permission request to the summary's count of asks", async () => {
+    const ask = (chat: string, title: string, at: number) =>
+      notice({
+        id: `n-${chat}`,
+        chat_id: chat,
+        kind: "permission",
+        title,
+        raised_at: at,
+        pushed_at: at,
+      });
+    const done = arrive(
+      late,
+      ask("c2", "Ship docs", NOW - 40_000),
+      ask("c3", "Tag release", NOW - 30_000),
+    );
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    await done;
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+    expect(tray.get("marotte:away")?.body).toBe(
+      "3 updates while you were away, 2 asked for an answer · Tag release",
+    );
+  });
+
+  it("tells a focused page every push of a late batch is late, the fresh one included", async () => {
+    const focused = client("https://m.example/chat/c2", true);
+    windows = [focused];
+    const done = arrive(late, fresh);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    await done;
+    expect(focused.posted).toMatchObject([
+      { reason: "arrived", id: "n-late", late: true },
+      { reason: "arrived", id: "n-fresh", late: true },
+    ]);
+    expect([...tray.keys()]).toEqual([]);
   });
 });
 

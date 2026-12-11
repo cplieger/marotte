@@ -169,8 +169,9 @@ function isLate(pushedAt: number): boolean {
 
 /** How long a batch stays open after its first push. A returning browser's stored pushes land
  *  together: Firefox's push service sends them in chunks of 10, each once the browser acks the last
- *  (autopush-rs `check_storage_advance`, https://github.com/mozilla-services/autopush-rs), a round
- *  trip of milliseconds; a lone fresh push waits this long before it shows. */
+ *  (autopush-rs `check_storage_advance`,
+ *  https://github.com/mozilla-services/autopush-rs/blob/531c91bf2/autoconnect/autoconnect-ws/autoconnect-ws-sm/src/identified/on_server_notif.rs),
+ *  a round trip of milliseconds; a lone fresh push waits this long before it shows. */
 const SETTLE_MS = 2_000;
 
 /** The kind of a push that waits on an answer: a permission request or a question. */
@@ -240,8 +241,8 @@ function foldAway(title: string, raisedAt: number, ask: boolean): Promise<void> 
     const asks = readNumberField(held?.data, "asks") + (ask ? 1 : 0);
     const newestAt = readNumberField(held?.data, "newestAt");
     const newest = raisedAt >= newestAt ? title : readStringField(held?.data, "newestTitle");
-    const waiting =
-      asks === 0 ? "" : `, ${String(asks)} ${asks === 1 ? "needs" : "need"} an answer`;
+    // Past tense: an ask answered since stays counted, and nothing rewrites the summary.
+    const waiting = asks === 0 ? "" : `, ${String(asks)} asked for an answer`;
     await sw.registration.showNotification("Marotte", {
       body: `${String(count)} ${count === 1 ? "update" : "updates"} while you were away${waiting} · ${newest}`,
       icon: "/icon-192.png",
