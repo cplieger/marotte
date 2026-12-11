@@ -551,7 +551,7 @@ describe("the Changes tab", () => {
 
     expectBusy(refresh);
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]!.url).toBe("/api/git/status-all");
+    expect(calls[0]!.url).toBe(`${location.origin}/api/git/status-all`);
     calls[0]!.answer(new Response("boom", { status: 500 }));
     await vi.waitFor(() =>
       expect(document.getElementById("git-changes-mount")?.textContent).toContain(
