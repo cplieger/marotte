@@ -283,7 +283,7 @@ func TestRuleTestRoute_UsesTheTriggersLastRealEvent(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
 	r := everyRule("R1", "T1", 15)
-	last, err := rule.NewEvent(map[string]any{"trigger": "every", "rule": "Tidy", "due_at": "2026-11-16T09:00:00+01:00", "late_by": "0s", "anchor": "last"})
+	last, err := rule.NewEvent(map[string]any{"trigger": "every", "rule": "Tidy", "due_at": "2026-11-16T09:00:00+01:00", "late_by": 0, "anchor": "last"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestRuleTestRoute_UsesTheTriggersLastRealEvent(t *testing.T) {
 func TestRuleTestRoute_RefusesABadBody(t *testing.T) {
 	t.Parallel()
 	two := testSpec(nil, newEvery("T1", 15), newEvery("new:b", 30))
-	sample := map[string]any{"trigger": "every", "rule": "Tidy", "due_at": "x", "late_by": "0s", "anchor": "last"}
+	sample := map[string]any{"trigger": "every", "rule": "Tidy", "due_at": "x", "late_by": 0, "anchor": "last"}
 	cases := []struct {
 		name  string
 		body  testBody
@@ -318,7 +318,7 @@ func TestRuleTestRoute_RefusesABadBody(t *testing.T) {
 		{"a trigger_id the spec lacks", testBody{Spec: testSpec(nil, newEvery("T1", 15)), TriggerID: "T9", Sample: sample}, "trigger_id"},
 		{"use_last with no last event", testBody{Spec: testSpec(nil, newEvery("T1", 15)), UseLast: true}, "use_last"},
 		{"a sample that is no event", testBody{Spec: testSpec(nil, newEvery("T1", 15)), Sample: map[string]any{"rule": map[string]any{}}}, "sample"},
-		{"a sample of another kind", testBody{Spec: testSpec(nil, newEvery("T1", 15)), Sample: map[string]any{"trigger": "at", "rule": "Tidy", "due_at": "x", "late_by": "0s"}}, "sample"},
+		{"a sample of another kind", testBody{Spec: testSpec(nil, newEvery("T1", 15)), Sample: map[string]any{"trigger": "at", "rule": "Tidy", "due_at": "x", "late_by": 0}}, "sample"},
 		{"an invalid spec", testBody{Spec: testSpec(nil, newEvery("T1", 1)), Sample: sample}, "spec.triggers[0].every.minutes"},
 	}
 	for _, tc := range cases {

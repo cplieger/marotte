@@ -233,9 +233,10 @@ func evaluateRule(r *rule.Rule, lastTurnEndedAt int64, live bool, bs botState, n
 			continue
 		}
 		rule.Evaluated(&st, now)
+		ev := rule.TimeEvent(r.Spec, t, slot, now)
+		st.LastEvent = ev.Data
 		r.Status.Triggers[t.ID] = st
 		moved = true
-		ev := rule.TimeEvent(r.Spec, t, slot, now)
 		if slices.Contains(r.Status.Recent, ev.EventID) {
 			continue
 		}

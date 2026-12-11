@@ -376,6 +376,26 @@ func TestCmdBotSave_AStaleBaseSavesNoRule(t *testing.T) {
 	}
 }
 
+// A page older than another device's save, naming a rule that save deleted, gets the conflict it can recover from,
+// not a field error on the rule.
+func TestCmdBotSave_AStaleBaseNamingADeletedRuleAnswersChanged(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, SpecVersion: 3, Rules: []rule.Rule{storedRule("kept", 1, 2)}})
+	roles, _ := newRuleRoles(t, store)
+
+	_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot", &marotte.BotSaveCommand{
+		Name: "Watcher", Goal: "Watch closely.", BaseVersion: 2, OpID: "op-1",
+		Rules: []marotte.BotRuleSave{ruleSave(t, "r-kept", everyRule("kept", "t-kept", 60)), ruleSave(t, "r-gone", everyRule("gone", "", 60))},
+	}))
+
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
+		t.Errorf("bot_save = %d %q at %v, want 409 bot_changed", statusOf(err), reasonOf(err), fieldsOf(err))
+	}
+	if c := botOf(t, store, "c-bot"); c.Bot.Goal != "Watch." || c.Bot.SpecVersion != 3 {
+		t.Errorf("goal %q version %d, want the record unchanged", c.Bot.Goal, c.Bot.SpecVersion)
+	}
+}
+
 func TestCmdBotSave_AKeptRuleKeepsItsStatusAndAnAbsentOneGoesWithItsQueue(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	kept := storedRule("kept", 1_000, 5_000)

@@ -37,6 +37,8 @@ const (
 	defaultHoldCap = 10
 	// BotMaxPerHour is the automatic prompts one Bot receives in a rolling hour, whatever its rules say.
 	BotMaxPerHour = 60
+	// MaxDepth is the longest chain of automatic turns marotte opens: a wake turn that would go past it is stopped.
+	MaxDepth = 3
 )
 
 // MinGap spaces two deliveries of one rule.
@@ -414,10 +416,11 @@ type Catalog struct {
 	Kinds  []KindEntry `json:"kinds"`
 	Leaves []LeafEntry `json:"leaves"`
 	Ops    []OpEntry   `json:"ops"`
-	// Common names the fields every event carries.
-	Common []string    `json:"common_fields"`
-	Limits LimitBounds `json:"limits"`
-	Rule   Bounds      `json:"rule"`
+	// Common names the fields every event carries; CommonNumbers are those holding a number.
+	Common        []string    `json:"common_fields"`
+	CommonNumbers []string    `json:"common_numbers"`
+	Limits        LimitBounds `json:"limits"`
+	Rule          Bounds      `json:"rule"`
 }
 
 // Bounds are a rule's and a condition's bounds.
@@ -456,10 +459,12 @@ type KindEntry struct {
 	Label   string            `json:"label"`
 	// Sample is an event of the kind, for Test this rule: a JSON object of its fields by name.
 	Sample json.RawMessage `json:"sample"`
-	// Fields are the kind's own event fields beside Common; Lists are those holding a list of strings.
-	Fields []string `json:"fields"`
-	Lists  []string `json:"lists,omitempty"`
-	Params []Param  `json:"params"`
+	// Fields are the kind's own event fields beside Common; Lists are those holding a list of strings and Numbers
+	// those holding a number.
+	Fields  []string `json:"fields"`
+	Lists   []string `json:"lists,omitempty"`
+	Numbers []string `json:"numbers,omitempty"`
+	Params  []Param  `json:"params"`
 	// Time marks a kind that paces itself and carries no limits.
 	Time bool `json:"time"`
 }
@@ -478,11 +483,21 @@ type OpEntry struct {
 	Op       FieldOp `json:"op"`
 	Phrase   string  `json:"phrase"`
 	Negative string  `json:"negative"`
+	// Types are the field types the operator compares.
+	Types []FieldType `json:"types"`
 	// Value says the operator reads a value; one_of reads values and is_set reads none.
 	Value bool `json:"value"`
-	// List says the operator applies to a list field.
-	List bool `json:"list"`
 }
+
+// FieldType is the type of value an event field holds, which decides the operators that compare it.
+type FieldType string
+
+// The event field types.
+const (
+	TypeText   FieldType = "text"
+	TypeNumber FieldType = "number"
+	TypeList   FieldType = "list"
+)
 
 // Param is one field of a kind or a leaf with its bounds: a number in Min to Max, one of Choices, or one of the
 // named numbers in Named (an at trigger's month_day "last").

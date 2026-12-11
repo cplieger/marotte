@@ -45,6 +45,7 @@ var botProbes = []struct {
 	{name: "write in the workspace", capability: "fs_write", paths: []string{"out.txt"}},
 	{name: "write an agent file", capability: "fs_write", paths: []string{".kiro/agents/probe.json"}},
 	{name: "a read-only git command", capability: "shell", command: "git status"},
+	{name: "a git command with a file-writing option", capability: "shell", command: "git log --output=out.txt"},
 	{name: "a development command", capability: "shell", command: "go build ./..."},
 	{name: "a destructive command", capability: "shell", command: "rm -rf build"},
 	{name: "the excluded npm audit", capability: "shell", command: "npm audit fix"},
@@ -56,8 +57,8 @@ func captureBot(id, goal string, memory bool) *marotte.Chat {
 	return &marotte.Chat{ID: id, Name: "Capture Bot", Bot: &marotte.Bot{Goal: goal, StartedAt: 1, Memory: memory}}
 }
 
-func (c *capture) botRole(rec *marotte.Chat) marotte.ClientCustomAgent {
-	return bot.Role(rec, bot.Paths{KiroHome: c.home})
+func (c *capture) botRole(rec *marotte.Chat, presets []string) marotte.ClientCustomAgent {
+	return bot.Role(rec, bot.Paths{KiroHome: c.home}, presets)
 }
 
 func botOpts(role marotte.ClientCustomAgent, presets []string) *marotte.SessionOpts {
@@ -87,7 +88,7 @@ func (c *capture) writeMemory(rec *marotte.Chat, body string) error {
 // session's additional directories and granted to it while memory is on, then the memory file added as a context file,
 // or removed on a load while memory is off (internal/agent holdBotMemory).
 func (c *capture) botDoor(ctx context.Context, e *bridge.Engine, rec *marotte.Chat, sessionID string, presets []string) (*bridge.Session, int, error) {
-	o := botOpts(c.botRole(rec), presets)
+	o := botOpts(c.botRole(rec, presets), presets)
 	o.SessionID = sessionID
 	var dirs []string
 	if rec.Bot.Memory {

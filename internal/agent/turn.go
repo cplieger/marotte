@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
@@ -128,6 +129,8 @@ type activeTurn struct {
 	// automatic is startsUnattended at open, kept through a steer: the turn is still the one nobody started by hand,
 	// so its clean end notifies under bot_rule.
 	automatic bool
+	// chainStop is whether the turn is a wake whose run was launched at rule.MaxDepth or deeper (stopChain).
+	chainStop bool
 }
 
 type chatLifecycle struct {
@@ -608,6 +611,7 @@ func (lc *chatLifecycle) openTurnLocked(
 	}
 	t.automatic = startsUnattended(from, wake, leaseDepth)
 	t.unattended = t.automatic
+	t.chainStop = leaseDepth >= rule.MaxDepth
 	return t
 }
 
@@ -696,12 +700,12 @@ type claimRule struct {
 	graceClose bool
 }
 
-// claimTurn claims one named turn for finalizing, false when not live or when rule's predicate no longer holds.
+// claimTurn claims one named turn for finalizing, false when not live or when cr's predicate no longer holds.
 // Id-scoped: a closer armed for turn N is harmless after N+1 opened, and reaches a pending turn that is no longer
-// own. When rule's graceClose marks the claimed turn's close as marotte's cancel grace, the KAS hold starts in the
+// own. When cr's graceClose marks the claimed turn's close as marotte's cancel grace, the KAS hold starts in the
 // same section, whatever KAS last reported: the claim lifts bracketedWireLocked's refusal, and KAS's report of the
 // cancelled run may still be in flight. kasTransitions owns what the hold then permits.
-func (r *turnRegistry) claimTurn(ctx context.Context, chatID marotte.ChatID, turnID string, rule *claimRule) (*activeTurn, bool) {
+func (r *turnRegistry) claimTurn(ctx context.Context, chatID marotte.ChatID, turnID string, cr *claimRule) (*activeTurn, bool) {
 	if r.claimHook != nil {
 		r.claimHook()
 	}
@@ -711,14 +715,14 @@ func (r *turnRegistry) claimTurn(ctx context.Context, chatID marotte.ChatID, tur
 		return nil, false
 	}
 	defer lc.mu.Unlock()
-	if rule == nil {
-		rule = &claimRule{}
+	if cr == nil {
+		cr = &claimRule{}
 	}
 	t := lc.liveLocked(turnID)
-	if t == nil || !lc.claimIfLocked(t, rule.valid) {
+	if t == nil || !lc.claimIfLocked(t, cr.valid) {
 		return nil, false
 	}
-	if rule.graceClose {
+	if cr.graceClose {
 		lc.kasStepLocked(kasGraceClaim, t.Seq)
 	}
 	return t, true
