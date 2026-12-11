@@ -503,14 +503,7 @@ func (bc *bridgeCoordinator) goUnlessDraining(work func()) bool {
 // hold its submitter no longer waits on releases that hold here; a refused row whose submitter still waits on an
 // ended life is removed from the record too, so the next life never sends the text the client kept as its draft.
 func (bc *bridgeCoordinator) entryLaunched(lc *chatLifecycle, id string, token uint64, turnID string, err error) {
-	refusal := launchOpened
-	switch {
-	case turnID != "":
-	case errors.Is(err, command.ErrTakeWithdrawn):
-		refusal = launchWithdrawn
-	default:
-		refusal = launchFailed
-	}
+	refusal := launchRefusalOf(turnID, err)
 	if refusal == launchOpened {
 		err = nil
 	}
@@ -527,6 +520,19 @@ func (bc *bridgeCoordinator) entryLaunched(lc *chatLifecycle, id string, token u
 	if removed && ended {
 		bc.dropRefusedRow(lc, id)
 	}
+}
+
+// launchRefusalOf is the refusal a launch that answered turnID and err carries: none once its turn opened.
+func launchRefusalOf(turnID string, err error) launchRefusal {
+	switch {
+	case turnID != "":
+		return launchOpened
+	case errors.Is(err, command.ErrTakeWithdrawn):
+		return launchWithdrawn
+	case errors.Is(err, command.ErrRuleEventWithdrawn):
+		return launchRuleWithdrawn
+	}
+	return launchFailed
 }
 
 // dropRefusedRow removes a row a closed chat's launch refused from the record, then from a life that loaded it since.

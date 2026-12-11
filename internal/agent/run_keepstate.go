@@ -328,15 +328,13 @@ var (
 	errRetryChatPurging = errors.New("the chat that launched this run is being deleted, so nothing was retried")
 	errRetryChatUnread  = errors.New("a chat file could not be read, so which chat launched this run is unknown " +
 		"and nothing was retried. Try again")
-	errRetryChatClosed = errors.New("the chat that launched this run is closed, so nothing was retried. " +
-		"Open the chat to retry the run")
 )
 
 // retryHolders names a retry's mark holders by RunHolders over one fresh owner scan, and its launchers: the lease's
 // ChatID and the chats owning the parent session, never a chat the lease keeps only in doubt. It sets o's parent chat
-// from the same scan. It refuses a run whose
-// launching session is in teardown, and one whose scan could not read every chat and found no launcher, unless the
-// parent session is the run's recorded host (parentlessHost), which no unread chat can own.
+// from the same scan. It refuses a run whose launching session is in teardown, and one whose scan could not read every
+// chat and found no launcher, unless the parent session is the run's recorded host (parentlessHost), which no unread
+// chat can own.
 func (rs *Runs) retryHolders(
 	ctx context.Context, workflowID string, o *runOrigin,
 ) (holders, launchers []marotte.ChatID, err error) {
@@ -362,17 +360,4 @@ func (rs *Runs) retryHolders(
 		return nil, nil, command.StatusError(http.StatusServiceUnavailable, errRetryChatUnread)
 	}
 	return holders, launchers, nil
-}
-
-// refuseClosedLauncher refuses the retry of a chat-launched run none of whose launchers has an open tab, so a run a
-// person's close stopped cannot be revived from its run tab or History.
-func (rs *Runs) refuseClosedLauncher(workflowID string, launchers []marotte.ChatID) error {
-	if len(launchers) == 0 || rs.coord == nil || rs.coord.chatHasTab == nil {
-		return nil
-	}
-	if slices.ContainsFunc(launchers, rs.coord.chatHasTab) {
-		return nil
-	}
-	slog.Info("retry refused: no tab shows the chat that launched the run", "workflow_id", workflowID)
-	return command.StatusError(http.StatusConflict, errRetryChatClosed)
 }

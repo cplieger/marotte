@@ -38,11 +38,11 @@ func failedRunInspect(workflowID, session string) json.RawMessage {
 		`"workflowName":"publish","status":"failed","parentSessionId":"` + session + `"}}`)
 }
 
-// launchFailedParentless launches wf_1 parentless on h and fails it, releasing its lease, and answers its host session.
+// launchFailedParentless launches wf_1 on a host session of h and fails it, releasing its lease, and answers its host session.
 func launchFailedParentless(t *testing.T, h *Runtime, br *fakeBridge) string {
 	t.Helper()
 	launchableRecipe(br, "wf_1")
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
 		t.Fatalf("Setup: Launch = %v", err)
 	}
 	l, held := h.runs.lease("wf_1")
@@ -134,7 +134,7 @@ func TestObserveStart_AParentlessRunKeepsNoUnreadChat(t *testing.T) {
 	h, cs, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
 		t.Fatalf("Setup: Launch = %v", err)
 	}
 	l, _ := h.runs.lease("wf_1")
@@ -223,7 +223,7 @@ func TestReattributeRuns_AParentlessRunKeepsNoUnreadChat(t *testing.T) {
 	h, cs, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
 		t.Fatalf("Setup: Launch = %v", err)
 	}
 	if err := h.runs.leaseStore().SetUnattributed(t.Context(), "wf_1", true); err != nil {
@@ -248,7 +248,7 @@ func TestObserveStart_AParentlessRunIsAttributedWhenTheChatsDirectoryIsUnlistabl
 	h, cs, br := newTestHub(WithConfigDir(t.TempDir()))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+	if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
 		t.Fatalf("Setup: Launch = %v", err)
 	}
 	l, _ := h.runs.lease("wf_1")
@@ -301,7 +301,7 @@ func TestRunHostedBy_ALaunchHostsItsSessionFromItsMint(t *testing.T) {
 			return nil, nil, false
 		})
 
-		if _, _, _, lErr := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); lErr != nil {
+		if _, _, lErr := launchHosted(t, h, "bundled://publish"); lErr != nil {
 			t.Fatalf("Setup: Launch = %v", lErr)
 		}
 		if err != nil || !hosted || wf != "" {
@@ -323,7 +323,7 @@ func TestRunHostedBy_ALaunchHostsItsSessionFromItsMint(t *testing.T) {
 		}
 		br.mu.Unlock()
 
-		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err == nil {
+		if _, _, err := launchHosted(t, h, "bundled://publish"); err == nil {
 			t.Fatal("Setup: Launch = nil, want workflow/new's failure")
 		}
 		if session == "" {

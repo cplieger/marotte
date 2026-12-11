@@ -153,7 +153,7 @@ interface PushData {
 }
 
 /** A push the server sent longer ago than this reached a browser that was closed or asleep: the
- *  push service stores every push until its TTL and hands over the whole queue at the next start. */
+ *  push service stores every push until its TTL and drains the queue at the next start. */
 const LATE_AFTER_MS = 2 * 60_000;
 
 /** The one tray slot every late push folds into. */
@@ -165,6 +165,66 @@ const RELAY_TAG = "marotte:relay";
 /** A device clock behind the server's gives a negative age, which counts as fresh. */
 function isLate(pushedAt: number): boolean {
   return Date.now() - pushedAt > LATE_AFTER_MS;
+}
+
+/** How long a batch stays open after its first push. A returning browser's stored pushes land a
+ *  page at a time, one page within milliseconds: autopush sends at most 11 together
+ *  (https://github.com/mozilla-services/autopush-rs/blob/531c91bf2/autoconnect/autoconnect-ws/autoconnect-ws-sm/src/identified/on_server_notif.rs#L272).
+ *  A lone fresh push waits this long before it shows. */
+const SETTLE_MS = 2_000;
+
+/** How soon after a late batch closes the next batch still belongs to its drain. Autopush sends the
+ *  next page once every push of this one is acked
+ *  (https://github.com/mozilla-services/autopush-rs/blob/531c91bf2/autoconnect/autoconnect-ws/autoconnect-ws-sm/src/identified/on_client_msg.rs#L273),
+ *  and Firefox acks a push only once its waitUntil settles
+ *  (https://github.com/mozilla-firefox/firefox/blob/c2d0c09e1578/dom/push/PushServiceWebSocket.sys.mjs#L765),
+ *  so that page lands one ack, one storage read and one send after this window closes. */
+const NEXT_PAGE_MS = 2_000;
+
+/** The kind of a push that waits on an answer: a permission request or a question. */
+const ASK_KIND = "permission";
+
+interface Batch {
+  late: boolean;
+  readonly closed: Promise<void>;
+}
+
+let batch: Batch | null = null;
+
+/** Set while a new batch continues a late drain. The worker outlives the gap: Firefox stops an idle
+ *  worker after 30 s (`dom.serviceWorkers.idle_timeout`), and a stopped one just judges afresh. */
+let drainEnd: ReturnType<typeof setTimeout> | null = null;
+
+function openBatch(): Batch {
+  const opened: Batch = {
+    late: drainEnd !== null,
+    closed: new Promise<void>((resolve) => {
+      setTimeout(() => {
+        batch = null;
+        if (opened.late) {
+          if (drainEnd !== null) {
+            clearTimeout(drainEnd);
+          }
+          drainEnd = setTimeout(() => {
+            drainEnd = null;
+          }, NEXT_PAGE_MS);
+        }
+        resolve();
+      }, SETTLE_MS);
+    }),
+  };
+  return opened;
+}
+
+/** Join the open batch, or open one, and resolve once it closes to whether it is late: any push in
+ *  it was, or it opened as the next page of a late batch. A worker holds every push's waitUntil
+ *  through the window, so no restart splits a batch. */
+async function settle(late: boolean): Promise<boolean> {
+  batch ??= openBatch();
+  const mine = batch;
+  mine.late ||= late;
+  await mine.closed;
+  return mine.late;
 }
 
 /** One field off a notification's `data` bag. The bag is whatever the browser round-tripped,
@@ -201,17 +261,20 @@ async function showRelay(): Promise<void> {
 
 let awayQueue: Promise<void> = Promise.resolve();
 
-/** Fold one late push into the summary. The count lives in the summary's own `data`, so a worker
- *  stopped between pushes keeps it; the queue keeps one drain's concurrent pushes from each
- *  reading the same count. */
-function foldAway(title: string, raisedAt: number): Promise<void> {
+/** Fold one push of a late batch into the summary. The counts live in the summary's own `data`, so
+ *  a worker stopped between pushes keeps them; the queue keeps one drain's concurrent pushes from
+ *  each reading the same counts. */
+function foldAway(title: string, raisedAt: number, ask: boolean): Promise<void> {
   const run = awayQueue.then(async () => {
     const [held] = await sw.registration.getNotifications({ tag: AWAY_TAG });
     const count = readNumberField(held?.data, "count") + 1;
+    const asks = readNumberField(held?.data, "asks") + (ask ? 1 : 0);
     const newestAt = readNumberField(held?.data, "newestAt");
     const newest = raisedAt >= newestAt ? title : readStringField(held?.data, "newestTitle");
+    // Past tense: an ask answered since stays counted, and nothing rewrites the summary.
+    const waiting = asks === 0 ? "" : `, ${String(asks)} asked for an answer`;
     await sw.registration.showNotification("Marotte", {
-      body: `${String(count)} ${count === 1 ? "update" : "updates"} while you were away · ${newest}`,
+      body: `${String(count)} ${count === 1 ? "update" : "updates"} while you were away${waiting} · ${newest}`,
       icon: "/icon-192.png",
       badge: "/badge-96.png",
       tag: AWAY_TAG,
@@ -221,6 +284,7 @@ function foldAway(title: string, raisedAt: number): Promise<void> {
         chatId: "",
         subject: "",
         count,
+        asks,
         newestAt: Math.max(raisedAt, newestAt),
         newestTitle: newest,
       },
@@ -266,11 +330,13 @@ sw.addEventListener("push", ((event: PushEvent) => {
   const subject = data.subject ?? "";
   const raisedAt = typeof data.raised_at === "number" ? data.raised_at : 0;
   const tag = pushTargetTag(parsePushTarget({ chatId: chatID, subject }));
-  const late = isLate(typeof data.pushed_at === "number" ? data.pushed_at : 0);
+  const pushLate = isLate(typeof data.pushed_at === "number" ? data.pushed_at : 0);
 
   event.waitUntil(
     (async () => {
       try {
+        // A batch with one late push is a drain after an absence: all of it folds.
+        const late = await settle(pushLate);
         if (late) {
           await closeTag(tag);
         }
@@ -293,7 +359,7 @@ sw.addEventListener("push", ((event: PushEvent) => {
           return;
         }
         if (late) {
-          await foldAway(title, raisedAt);
+          await foldAway(title, raisedAt, kind === ASK_KIND);
           return;
         }
         await sw.registration.showNotification(title, {

@@ -34,7 +34,7 @@ export function loadCSS(name: string): string {
 }
 
 /** Every stylesheet `css/MANIFEST` declares, in declared order, the library's included. */
-function shippedSheets(): { name: string; css: string }[] {
+export function shippedSheets(): { name: string; css: string }[] {
   const names = manifest
     .split("\n")
     .map((l) => l.trim())

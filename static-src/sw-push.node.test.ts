@@ -1,9 +1,11 @@
-// The worker's push handler over a fake worker scope and a fake tray. A fresh push pops under its
-// subject's tag, or goes to the focused window alone; a late one (sent over two minutes ago, by its
-// pushed_at, as a closed browser drains the pushes its push service stored) folds into one silent
-// summary. Every push shows a notification, the userVisibleOnly contract.
+// The worker's push handler over a fake worker scope and a fake tray. A push waits out a settle
+// window for the rest of its batch. A batch with no late push pops each under its subject's tag, or
+// goes to the focused window alone; a batch holding a late push (sent over two minutes ago, by its
+// pushed_at, as a closed browser drains the pushes its push service stored) folds whole into one
+// silent summary, and so does the drain's next page, which opens just after. Every push shows a
+// notification, the userVisibleOnly contract.
 
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 
 interface FakeClient {
   readonly url: string;
@@ -88,16 +90,28 @@ beforeAll(startWorker);
 
 const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
+/** sw.ts `SETTLE_MS`. */
+const SETTLE_MS = 2_000;
+/** sw.ts `NEXT_PAGE_MS`. */
+const NEXT_PAGE_MS = 2_000;
 
 beforeEach(() => {
   tray.clear();
   windows = [];
   showNotification.mockClear();
   openWindow.mockClear();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.spyOn(Date, "now").mockReturnValue(NOW);
 });
 
-async function dispatch(type: string, event: Record<string, unknown>): Promise<void> {
+afterEach(() => {
+  // Ends a drain a test left open, which would otherwise make the next test's batches late.
+  vi.runAllTimers();
+  vi.useRealTimers();
+});
+
+/** Hand the event to its handler; the promise settles once every `waitUntil` promise has. */
+function deliver(type: string, event: Record<string, unknown>): Promise<unknown> {
   const waits: Promise<unknown>[] = [];
   handlers.get(type)?.({
     ...event,
@@ -105,11 +119,27 @@ async function dispatch(type: string, event: Record<string, unknown>): Promise<v
       waits.push(p);
     },
   });
-  await Promise.all(waits);
+  return Promise.all(waits);
 }
 
+async function dispatch(type: string, event: Record<string, unknown>): Promise<void> {
+  const done = deliver(type, event);
+  await vi.advanceTimersByTimeAsync(SETTLE_MS);
+  await done;
+}
+
+function pushEvent(data: Record<string, unknown>): Record<string, unknown> {
+  return { data: { json: () => data, text: () => JSON.stringify(data) } };
+}
+
+/** One push and its settle window: a batch of one. */
 async function push(data: Record<string, unknown>): Promise<void> {
-  await dispatch("push", { data: { json: () => data, text: () => JSON.stringify(data) } });
+  await dispatch("push", pushEvent(data));
+}
+
+/** Several pushes landing at once, as a push service drains its queue; settles once each has. */
+function arrive(...batch: Record<string, unknown>[]): Promise<unknown> {
+  return Promise.all(batch.map((data) => deliver("push", pushEvent(data))));
 }
 
 function notice(over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -274,6 +304,149 @@ describe("a late push with no window focused", () => {
     await dispatch("notificationclick", { notification: summary });
     expect(openWindow).toHaveBeenCalledWith("/");
     expect([...tray.keys()]).toEqual([]);
+  });
+});
+
+describe("a batch of pushes landing together", () => {
+  const late = notice({
+    id: "n-late",
+    chat_id: "c1",
+    title: "Fix login",
+    raised_at: NOW - 6 * MINUTE,
+    pushed_at: NOW - 6 * MINUTE,
+  });
+  const fresh = notice({
+    id: "n-fresh",
+    chat_id: "",
+    subject: "run:wf_1",
+    kind: "run_outcome",
+    title: "Nightly run",
+    raised_at: NOW - MINUTE,
+    pushed_at: NOW - MINUTE,
+  });
+
+  for (const [order, batch] of [
+    ["late first", [late, fresh]],
+    ["fresh first", [fresh, late]],
+  ] as const) {
+    it(`folds a fresh push into the summary when a late one shares its batch: ${order}`, async () => {
+      const done = arrive(...batch);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      await done;
+      expect([...tray.keys()]).toEqual(["marotte:away"]);
+      expect(tray.get("marotte:away")).toMatchObject({
+        silent: true,
+        body: "2 updates while you were away · Nightly run",
+      });
+      expect(showNotification).toHaveBeenCalledTimes(2);
+    });
+  }
+
+  it("shows a lone fresh push on its own once the settle window closes", async () => {
+    const done = arrive(notice());
+    await vi.advanceTimersByTimeAsync(SETTLE_MS - 1);
+    expect(showNotification).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect([...tray.keys()]).toEqual(["marotte:c1"]);
+    expect(tray.get("marotte:c1")?.silent).toBe(false);
+  });
+
+  it("shows each push of a batch with no late push, once the settle window closes", async () => {
+    const done = arrive(
+      notice({ chat_id: "c1" }),
+      notice({ chat_id: "c2", pushed_at: NOW - MINUTE }),
+      notice({ chat_id: "c3", pushed_at: NOW - 2 * MINUTE }),
+    );
+    await vi.advanceTimersByTimeAsync(SETTLE_MS - 1);
+    expect(showNotification).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect([...tray.keys()].sort()).toEqual(["marotte:c1", "marotte:c2", "marotte:c3"]);
+  });
+
+  it("folds a permission request in a late batch and counts it as asking for an answer", async () => {
+    const ask = notice({
+      id: "n-ask",
+      chat_id: "c2",
+      kind: "permission",
+      title: "Ship docs",
+      raised_at: NOW - 30_000,
+      pushed_at: NOW - 30_000,
+    });
+    const done = arrive(late, ask);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    await done;
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+    expect(tray.get("marotte:away")?.body).toBe(
+      "2 updates while you were away, 1 asked for an answer · Ship docs",
+    );
+  });
+
+  it("adds each folded permission request to the summary's count of asks", async () => {
+    const ask = (chat: string, title: string, at: number) =>
+      notice({
+        id: `n-${chat}`,
+        chat_id: chat,
+        kind: "permission",
+        title,
+        raised_at: at,
+        pushed_at: at,
+      });
+    const done = arrive(
+      late,
+      ask("c2", "Ship docs", NOW - 40_000),
+      ask("c3", "Tag release", NOW - 30_000),
+    );
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    await done;
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+    expect(tray.get("marotte:away")?.body).toBe(
+      "3 updates while you were away, 2 asked for an answer · Tag release",
+    );
+  });
+
+  it("tells a focused page every push of a late batch is late, the fresh one included", async () => {
+    const focused = client("https://m.example/chat/c2", true);
+    windows = [focused];
+    const done = arrive(late, fresh);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    await done;
+    expect(focused.posted).toMatchObject([
+      { reason: "arrived", id: "n-late", late: true },
+      { reason: "arrived", id: "n-fresh", late: true },
+    ]);
+    expect([...tray.keys()]).toEqual([]);
+  });
+
+  /** One autopush page: its pushes land together and it settles once each push's waitUntil has,
+   *  which is when Firefox acks them and autopush sends the next page. */
+  async function page(...pushes: Record<string, unknown>[]): Promise<void> {
+    const done = arrive(...pushes);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    await done;
+  }
+
+  it("folds every later page of a late drain, a lone fresh push included", async () => {
+    await page(late);
+    await page(fresh);
+    await page(notice({ id: "n-3", chat_id: "c3", title: "Tag release" }));
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+    expect(tray.get("marotte:away")?.body).toBe("3 updates while you were away · Tag release");
+  });
+
+  it("judges a batch on its own once a late drain's next page is overdue", async () => {
+    await page(late);
+    await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
+    await page(fresh);
+    expect([...tray.keys()].sort()).toEqual(["marotte:away", "marotte:run:wf_1"]);
+    expect(tray.get("marotte:away")?.body).toBe("1 update while you were away · Fix login");
+  });
+
+  it("opens no drain after a batch with no late push", async () => {
+    await page(notice({ chat_id: "c1" }));
+    await page(fresh);
+    expect([...tray.keys()].sort()).toEqual(["marotte:c1", "marotte:run:wf_1"]);
   });
 });
 

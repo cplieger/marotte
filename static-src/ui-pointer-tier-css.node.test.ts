@@ -1,6 +1,6 @@
-// 01-ui-seeds.css drives @cplieger/ui's control sizes from marotte's pointer tier with the
-// library's own values for each tier. This reads both sheets as source, so a library bump that
-// changes a value or adds a tier token fails here rather than splitting the two tiers. Node env.
+// @cplieger/ui sizes its controls from the `data-pointer` pointer-tier.ts writes on <html>. This
+// reads the sheets as source, so a library bump that renames the attribute's values, or a marotte
+// rule that pins one of the library's tier tokens on every tier, fails here. Node env.
 
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -11,13 +11,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = (...p: string[]): string =>
   readFileSync(join(here, ...p), "utf8").replace(/\/\*[\s\S]*?\*\//g, " ");
 const ui = read("node_modules", "@cplieger", "ui", "css", "system.css");
-const seeds = read("css", "01-ui-seeds.css");
 
 interface Rule {
   /** The enclosing at-rule preludes, outermost first. */
   readonly at: readonly string[];
   readonly selector: string;
   readonly decls: ReadonlyMap<string, string>;
+  /** The block's text with its nested blocks removed. */
+  readonly own: string;
 }
 
 function rules(css: string, at: readonly string[] = []): Rule[] {
@@ -44,7 +45,12 @@ function rules(css: string, at: readonly string[] = []): Rule[] {
           for (const m of inner.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
             decls.set(m[1] ?? "", (m[2] ?? "").trim());
           }
-          out.push({ at, selector: head, decls });
+          let own = inner;
+          for (let prev = ""; prev !== own;) {
+            prev = own;
+            own = own.replace(/[^{};]*\{[^{}]*\}/g, "");
+          }
+          out.push({ at, selector: head, decls, own });
         }
         start = i + 1;
       }
@@ -53,70 +59,78 @@ function rules(css: string, at: readonly string[] = []): Rule[] {
   return out;
 }
 
-/** The declarations of `props` in the rules `pick` selects, a later rule winning. */
-function values(
-  css: string,
-  pick: (r: Rule) => boolean,
-  props: readonly string[],
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const r of rules(css).filter(pick)) {
-    for (const p of props) {
-      const v = r.decls.get(p);
-      if (v !== undefined) {
-        out[p] = v;
-      }
+/** marotte's own sheets, in css/MANIFEST order: the entries that stay inside css/ or legacy-ui/. */
+function marotteSheets(): { name: string; css: string }[] {
+  return read("css", "MANIFEST")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && !l.startsWith("#") && !l.startsWith("../node_modules/"))
+    .map((name) => ({ name, css: read("css", name) }));
+}
+
+/** The tokens ui's root rules keyed on the attribute set, with each tier's values. */
+function uiTier(value: "fine" | "coarse"): Map<string, string> {
+  const out = new Map<string, string>();
+  const keyed = rules(ui).filter(
+    (r) => r.at.length === 0 && r.selector === `:root:where([data-pointer="${value}"])`,
+  );
+  for (const r of keyed) {
+    for (const [k, v] of r.decls) {
+      out.set(k, v);
     }
   }
   return out;
 }
 
-const uiCoarseRule = (r: Rule): boolean =>
-  r.selector === ":root" && r.at.length === 1 && r.at[0] === "@media (pointer: coarse)";
-
 describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
-  const tier = [
-    ...new Set(
-      rules(ui)
-        .filter((r) => r.selector === ":root" && r.at.some((a) => /pointer/.test(a)))
-        .flatMap((r) => [...r.decls.keys()]),
-    ),
-  ];
+  // ui's coarse tier is its plain :root default, which a stated "coarse" keeps by
+  // excluding itself from the fine media arm; its fine tier has its own rule.
+  const fine = uiTier("fine");
+  const coarseDefault = new Map(
+    rules(ui)
+      .filter((r) => r.at.length === 0 && r.selector === ":root" && r.decls.has("--cp-pointer"))
+      .flatMap((r) => [...r.decls]),
+  );
 
-  it("map every token the library moves with the pointer", () => {
-    expect(tier.length, "the library has a pointer-keyed :root block").toBeGreaterThan(0);
-    const mapped = values(seeds, (r) => r.selector === ":root" && r.at.length === 0, tier);
-    expect(Object.keys(mapped).sort()).toEqual([...tier].sort());
+  it("follow the two values pointer-tier.ts writes", () => {
+    expect(fine.get("--cp-pointer")).toBe("fine");
+    expect(coarseDefault.get("--cp-pointer")).toBe("coarse");
+    expect(ui).toContain(':root:where(:not([data-pointer="coarse"]))');
   });
 
-  it("take the library's fine values by default", () => {
-    const lib = values(ui, (r) => r.selector === ":root" && r.at.length === 0, tier);
-    const app = values(seeds, (r) => r.selector === ":root" && r.at.length === 0, tier);
-    expect(app).toEqual(lib);
-  });
-
-  it("take the library's coarse values wherever marotte's tier is coarse", () => {
-    const lib = values(ui, uiCoarseRule, tier);
-    const coarse = values(seeds, (r) => r.selector === ':root[data-pointer="coarse"]', tier);
-    const narrow = values(
-      seeds,
-      (r) =>
-        r.selector === ':root:not([data-pointer="fine"])' &&
-        r.at.join(" ") === "@media (width <= 48rem)",
-      tier,
+  it("are set by no marotte sheet, so no tier is pinned to one value", () => {
+    const tokens = [...fine.keys()];
+    expect(tokens.length, "the library has a data-pointer keyed :root block").toBeGreaterThan(1);
+    const pinned = marotteSheets().flatMap((s) =>
+      rules(s.css).flatMap((r) =>
+        tokens.filter((t) => r.decls.has(t)).map((t) => `${s.name} ${r.selector}: ${t}`),
+      ),
     );
-    expect(coarse).toEqual(lib);
-    expect(narrow).toEqual(lib);
+    expect(pinned).toEqual([]);
   });
 
-  it("follow the same coarse selectors as marotte's --hit-floor", () => {
+  it("give a finger the target marotte's own controls grow to", () => {
     const tokens = read("css", "01-tokens.css");
-    const hit = rules(tokens)
-      .filter((r) => r.decls.get("--hit-floor") === "var(--hit-floor-touch)")
-      .map((r) => [...r.at.filter((a) => !a.startsWith("@layer")), r.selector].join(" "));
-    const ours = rules(seeds)
-      .filter((r) => r.decls.get("--cp-hit-min") === "44px")
-      .map((r) => [...r.at, r.selector].join(" "));
-    expect(ours.sort()).toEqual(hit.sort());
+    const touch = rules(tokens)
+      .map((r) => r.decls.get("--hit-floor-touch"))
+      .filter((v) => v !== undefined);
+    expect(touch).toHaveLength(1);
+    const rootFont = [{ name: "ui", css: ui }, ...marotteSheets()].flatMap((s) =>
+      rules(s.css)
+        .filter(
+          (r) =>
+            r.selector
+              .split(",")
+              .some((m) => /^(?::root|html)(?![\w-])[^\s>+~]*$/.test(m.trim())) &&
+            /(?:^|;)\s*font(?:-size)?\s*:/.test(r.own),
+        )
+        .map((r) => `${s.name} ${r.selector}`),
+    );
+    expect(rootFont).toEqual([]);
+    // rem is read at the 16px default root.
+    const px = (v: string | undefined): number =>
+      v?.endsWith("rem") === true ? parseFloat(v) * 16 : parseFloat(v ?? "NaN");
+    expect(px(coarseDefault.get("--cp-hit-min"))).toBe(px(touch[0]));
+    expect(px(touch[0])).toBe(44);
   });
 });

@@ -135,8 +135,9 @@ describe("Bot rule wire facts", () => {
       leaves: [
         { phrases: { is: "this Bot is working" }, kind: "bot_busy", group: "bot", params: [] },
       ],
-      ops: [{ op: "is", phrase: "is", negative: "is not", value: true, list: false }],
+      ops: [{ op: "is", phrase: "is", negative: "is not", value: true, types: ["text", "number"] }],
       common_fields: ["trigger", "rule"],
+      common_numbers: ["late_by"],
       limits: {
         holds: ["fifo", "newest"],
         min_per_hour: 1,

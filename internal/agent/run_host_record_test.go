@@ -68,7 +68,7 @@ func runLateWrite(t *testing.T, write func(t *testing.T, d *diskRig)) {
 func TestRecordHost_ALateCallCreatesNoLog(t *testing.T) {
 	t.Parallel()
 	runLateWrite(t, func(t *testing.T, d *diskRig) {
-		d.h.runs.recordHost(t.Context(), "wf_1", testLaunchSession, &runlease.HostSecurity{Presets: []string{}})
+		d.h.runs.recordHost(t.Context(), "wf_1", testLaunchSession, &runlease.HostSecurity{Presets: []string{}}, runlease.OriginScheduled)
 	})
 }
 

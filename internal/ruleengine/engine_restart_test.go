@@ -124,8 +124,8 @@ func TestEngine_BootEvaluatesTheOverdueSlotBeforeDelivering(t *testing.T) {
 		if id := eventIDOf(got[0]); id != dueID("t1", h.at(10*time.Minute)) {
 			t.Errorf("delivered %q, want the overdue 10 min slot's event", id)
 		}
-		if block := eventBlock(t, got[0].text); block["late_by"] != "7m0s" {
-			t.Errorf("late_by %v, want 7m0s", block["late_by"])
+		if block := eventBlock(t, got[0].text); block["late_by"] != 420.0 {
+			t.Errorf("late_by %v, want 420 (7 min)", block["late_by"])
 		}
 		h.endTurn("b1")
 		h.advance(4*time.Minute + 59*time.Second)

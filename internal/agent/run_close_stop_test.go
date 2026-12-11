@@ -198,31 +198,28 @@ func TestCloseChatState_WithoutAPersonStopsNothing(t *testing.T) {
 	}
 }
 
-// A run none of whose launching chats has an open tab is not retried: a person's close stopped it.
-func TestRefuseClosedLauncher_RefusesARunWhoseLaunchingChatIsClosed(t *testing.T) {
+// A person's verb on a run none of whose launching chats has an open tab is refused: a person's close stopped it.
+func TestReportingChat_RefusesARunWhoseLaunchingChatIsClosed(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub()
-	open := map[marotte.ChatID]bool{"c-open": true}
-	h.coord.chatHasTab = func(id marotte.ChatID) bool { return open[id] }
 	cases := []struct {
-		name    string
-		holders []marotte.ChatID
-		refused bool
+		name     string
+		launcher string
+		reason   string
 	}{
-		{name: "closed_launcher", holders: []marotte.ChatID{"c-closed"}, refused: true},
-		{name: "one_launcher_open", holders: []marotte.ChatID{"c-closed", "c-open"}},
-		{name: "parentless_run"},
+		{name: "closed_launcher", launcher: "c-closed", reason: "run_chat_closed"},
+		{name: "open_launcher", launcher: "c-open"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := h.runs.refuseClosedLauncher("wf_1", tc.holders)
-			if tc.refused != (err != nil) {
-				t.Fatalf("refuseClosedLauncher(%v) = %v, want refused %v", tc.holders, err, tc.refused)
-			}
-			if tc.refused {
-				if code, _, _ := command.StatusOf(err); code != http.StatusConflict {
-					t.Errorf("status = %d, want 409", code)
-				}
+			t.Parallel()
+			h, _, _ := newTestHub()
+			h.coord.chatHasTab = func(id marotte.ChatID) bool { return id == "c-open" }
+			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: tc.launcher, Origin: runlease.OriginAgent})
+
+			err := h.runs.reportingChat(t.Context(), "wf_1", func() (string, error) { return "", nil })
+
+			if _, reason, _ := command.StatusOf(err); reason != tc.reason {
+				t.Errorf("reportingChat = %v reason %q, want reason %q", err, reason, tc.reason)
 			}
 		})
 	}
@@ -380,8 +377,9 @@ func TestRunReadTerminal_KeepsTheStatusWhenAFieldDrifts(t *testing.T) {
 	}
 }
 
-// A retry is refused when the run's launcher is closed, even while a chat its lease keeps only in doubt has a tab.
-func TestRetryHolders_ADoubtHolderIsNotTheLauncher(t *testing.T) {
+// A person's verb is refused when the run's launcher is closed, even while a chat its lease keeps only in doubt has a
+// tab, and the doubt chat still holds the retry's mark.
+func TestReportingChat_ADoubtHolderIsNotTheLauncher(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
 	h.coord.chatHasTab = func(id marotte.ChatID) bool { return id == "c-doubt" }
@@ -389,16 +387,16 @@ func TestRetryHolders_ADoubtHolderIsNotTheLauncher(t *testing.T) {
 		WorkflowID: "wf_1", ChatID: "c-closed", Origin: runlease.OriginAgent, KeepChats: []string{"c-closed", "c-doubt"},
 	})
 
-	holders, launchers, err := h.runs.retryHolders(t.Context(), "wf_1", &runOrigin{})
+	holders, _, err := h.runs.retryHolders(t.Context(), "wf_1", &runOrigin{})
 	if err != nil {
 		t.Fatalf("retryHolders = %v", err)
 	}
 	if !slices.Contains(holders, "c-doubt") {
 		t.Errorf("holders = %v: the doubt chat's mark is no longer written", holders)
 	}
-	err = h.runs.refuseClosedLauncher("wf_1", launchers)
-	if code, _, _ := command.StatusOf(err); code != http.StatusConflict {
-		t.Errorf("retry with the launcher closed and a doubt holder open = %v, want 409", err)
+	err = h.runs.reportingChat(t.Context(), "wf_1", func() (string, error) { return "", nil })
+	if code, reason, _ := command.StatusOf(err); code != http.StatusConflict || reason != "run_chat_closed" {
+		t.Errorf("a verb with the launcher closed and a doubt holder open = %v, want 409 run_chat_closed", err)
 	}
 }
 
