@@ -84,7 +84,7 @@ func (e *Engine) readLoop() {
 		}
 		tracker.Reset()
 		e.noteInitializeReply(&msg)
-		if !e.dispatch(&msg) {
+		if !e.dispatch(&msg, line) {
 			reason = ExitLaneOverflow
 			break
 		}
@@ -255,10 +255,16 @@ func (*Engine) recordParseError(tracker *parseErrTracker, lineLen int, err error
 	return false
 }
 
-// dispatch routes a decoded frame: a response to its pending entry, anything else to a lane. It reports false when the
-// engine must end (the engine lane's notification backlog overflowed).
-func (e *Engine) dispatch(msg *marotte.RPCResponse) bool {
+// dispatch routes msg, decoded from line: a response to its pending entry, anything else to a lane. It reports false
+// when the engine must end (the engine lane's notification backlog overflowed).
+func (e *Engine) dispatch(msg *marotte.RPCResponse, line []byte) bool {
 	if msg.ID != nil && msg.Method == "" {
+		if msg.Error != nil && !errorObjectComplete(line) {
+			id := *msg.ID
+			slog.Error("ACP parse: a response's error object lacks its code or message", "request_id", id)
+			e.failPending(undecodedResp, func(pid int64, _ *pendingEntry) bool { return pid == id })
+			return true
+		}
 		e.deliverResponse(msg)
 		return true
 	}
@@ -279,6 +285,19 @@ func (e *Engine) dispatch(msg *marotte.RPCResponse) bool {
 		return e.appendSession(s, msg, head.Replay)
 	}
 	return e.appendEngine(msg, head.Replay)
+}
+
+// errorObjectComplete reports whether line's error object has both members JSON-RPC 2.0 requires (section 5.1), so it
+// is a refusal marotte can read. The raw frame is probed because a decoded zero value cannot tell an absent member from
+// a legal empty message or code 0.
+func errorObjectComplete(line []byte) bool {
+	var probe struct {
+		Error struct {
+			Code    *int    `json:"code"`
+			Message *string `json:"message"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(line, &probe) == nil && probe.Error.Code != nil && probe.Error.Message != nil
 }
 
 // deliverResponse hands a response to its pending entry under pendingMu, so a caller giving up at the same instant
