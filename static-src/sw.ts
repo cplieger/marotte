@@ -167,6 +167,35 @@ function isLate(pushedAt: number): boolean {
   return Date.now() - pushedAt > LATE_AFTER_MS;
 }
 
+/** How long a batch stays open after its first push. A returning browser's stored pushes land
+ *  together: Firefox's push service sends them in chunks of 10, each once the browser acks the last
+ *  (autopush-rs `check_storage_advance`, https://github.com/mozilla-services/autopush-rs), a round
+ *  trip of milliseconds; a lone fresh push waits this long before it shows. */
+const SETTLE_MS = 2_000;
+
+/** The kind of a push that waits on an answer: a permission request or a question. */
+const ASK_KIND = "permission";
+
+let batch: { late: boolean; readonly closed: Promise<void> } | null = null;
+
+/** Join the open batch, or open one, and resolve once it closes to whether any push in it was
+ *  late. A worker holds every push's waitUntil through the window, so no restart splits a batch. */
+async function settle(late: boolean): Promise<boolean> {
+  batch ??= {
+    late: false,
+    closed: new Promise<void>((resolve) => {
+      setTimeout(() => {
+        batch = null;
+        resolve();
+      }, SETTLE_MS);
+    }),
+  };
+  const mine = batch;
+  mine.late ||= late;
+  await mine.closed;
+  return mine.late;
+}
+
 /** One field off a notification's `data` bag. The bag is whatever the browser round-tripped,
  *  so every field is checked rather than cast. */
 function readField(raw: unknown, field: string): unknown {
@@ -201,17 +230,20 @@ async function showRelay(): Promise<void> {
 
 let awayQueue: Promise<void> = Promise.resolve();
 
-/** Fold one late push into the summary. The count lives in the summary's own `data`, so a worker
- *  stopped between pushes keeps it; the queue keeps one drain's concurrent pushes from each
- *  reading the same count. */
-function foldAway(title: string, raisedAt: number): Promise<void> {
+/** Fold one push of a late batch into the summary. The counts live in the summary's own `data`, so
+ *  a worker stopped between pushes keeps them; the queue keeps one drain's concurrent pushes from
+ *  each reading the same counts. */
+function foldAway(title: string, raisedAt: number, ask: boolean): Promise<void> {
   const run = awayQueue.then(async () => {
     const [held] = await sw.registration.getNotifications({ tag: AWAY_TAG });
     const count = readNumberField(held?.data, "count") + 1;
+    const asks = readNumberField(held?.data, "asks") + (ask ? 1 : 0);
     const newestAt = readNumberField(held?.data, "newestAt");
     const newest = raisedAt >= newestAt ? title : readStringField(held?.data, "newestTitle");
+    const waiting =
+      asks === 0 ? "" : `, ${String(asks)} ${asks === 1 ? "needs" : "need"} an answer`;
     await sw.registration.showNotification("Marotte", {
-      body: `${String(count)} ${count === 1 ? "update" : "updates"} while you were away · ${newest}`,
+      body: `${String(count)} ${count === 1 ? "update" : "updates"} while you were away${waiting} · ${newest}`,
       icon: "/icon-192.png",
       badge: "/badge-96.png",
       tag: AWAY_TAG,
@@ -221,6 +253,7 @@ function foldAway(title: string, raisedAt: number): Promise<void> {
         chatId: "",
         subject: "",
         count,
+        asks,
         newestAt: Math.max(raisedAt, newestAt),
         newestTitle: newest,
       },
@@ -266,11 +299,13 @@ sw.addEventListener("push", ((event: PushEvent) => {
   const subject = data.subject ?? "";
   const raisedAt = typeof data.raised_at === "number" ? data.raised_at : 0;
   const tag = pushTargetTag(parsePushTarget({ chatId: chatID, subject }));
-  const late = isLate(typeof data.pushed_at === "number" ? data.pushed_at : 0);
+  const pushLate = isLate(typeof data.pushed_at === "number" ? data.pushed_at : 0);
 
   event.waitUntil(
     (async () => {
       try {
+        // A batch with one late push is a drain after an absence: all of it folds.
+        const late = await settle(pushLate);
         if (late) {
           await closeTag(tag);
         }
@@ -293,7 +328,7 @@ sw.addEventListener("push", ((event: PushEvent) => {
           return;
         }
         if (late) {
-          await foldAway(title, raisedAt);
+          await foldAway(title, raisedAt, kind === ASK_KIND);
           return;
         }
         await sw.registration.showNotification(title, {
