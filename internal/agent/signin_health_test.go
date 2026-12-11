@@ -83,12 +83,11 @@ func (s *healthHub) signIn(t *testing.T) {
 // ask answers one engine credential ask, as the engine's host callback does.
 func (s *healthHub) ask(t *testing.T) *marotte.RPCError {
 	t.Helper()
-	answer, ok := s.h.signin.hostCallback(gateCallback)
+	answer, ok := s.h.hostCallbackNow(gateCallback)
 	if !ok {
 		t.Fatal("the backend's host callback is not answered")
 	}
-	_, rerr := answer(t.Context())
-	return rerr
+	return answer(t.Context()).Err
 }
 
 // head is the replay position now, so events reads only what follows.
@@ -519,7 +518,7 @@ func TestSignInHealth_APIKeyReadsOnlyEngineRefusals(t *testing.T) {
 		}
 		waitUntil(t, "the sign-in to commit", func() bool { return s.vault.Answerability(gateBackendID) == signin.Answerable })
 		s.b.set(false, false, func() error { return signin.ErrRejected })
-		if s.vault.Answer(t.Context(), gateBackendID).Err == nil {
+		if s.vault.Answer(t.Context(), s.vault.Admit(gateBackendID)).Err == nil {
 			t.Fatal("a rejected renewal was answered")
 		}
 		synctest.Wait()

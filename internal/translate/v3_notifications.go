@@ -5,6 +5,7 @@ package translate
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -52,7 +53,7 @@ func (p *v3IdentityProvider) status() *marotte.MCPIdentityProviderStatus {
 		Issuer:      displayText(p.Issuer),
 		DisplayName: displayText(p.DisplayName),
 		Account:     displayText(p.Account),
-		Error:       displayText(p.ErrorMessage),
+		Error:       unshown(idpInvalidConfigReason, p.ErrorMessage),
 	}
 }
 
@@ -101,9 +102,48 @@ func nonNilStrings(in []string) []string {
 	return out
 }
 
-// credentialsRejectedReason is the reason for a server KAS marks failedAuthorization with
-// no authorization URL: the remedy is editing its headers or token, not signing in.
-const credentialsRejectedReason = "the server rejected its credentials (check its headers or token)" //nolint:gosec // G101: a failure sentence, not a credential
+// The failure classes a report carries in place of KAS's errorMessage, which is the server's or KAS's own text and can
+// echo a header or token it was sent.
+const (
+	// credentialsRejectedReason is a server KAS marks failedAuthorization with no authorization URL: the remedy is
+	// editing its headers or token, not signing in.
+	credentialsRejectedReason = "the server rejected its credentials (check its headers or token)" //nolint:gosec // G101: a failure sentence, not a credential
+	clientRefusedReason       = "the authorization server refused the OAuth client (if it is a confidential client, store its client secret and retry)"
+	refreshFailedReason       = "the saved sign-in could not be refreshed"
+	oauthCodeReason           = "the authorization server answered "
+	configRefusedReason       = "kiro-cli refused the server's configuration"
+	failedReason              = "kiro-cli could not connect the server"
+	idpInvalidConfigReason    = "kiro-cli refused the organization provider's configuration"
+	skillsListFailedReason    = "the server's skills could not be listed"
+)
+
+// enterpriseReasons are the classes of KAS's reasons for a failed server that signs in through the organization
+// provider; any other reason is orgSignInFailedReason.
+var enterpriseReasons = map[string]string{
+	"idp-not-configured":   "no organization sign-in is configured for this server",
+	"idp-sign-in-required": "sign in to your organization to use this server",
+	"idp-session-expired":  "your organization sign-in expired",
+	"denied":               "your organization did not grant access to this server",
+	"unsupported":          "this server cannot sign in through your organization",
+}
+
+const orgSignInFailedReason = "the organization sign-in failed for this server"
+
+// oauthErrorCodes are the registered OAuth error codes (RFC 6749 sections 4.1.2.1 and 5.2, RFC 6750 section 3.1),
+// shown as they are: a bare one is the whole errorMessage, and the list holds no other text.
+var oauthErrorCodes = []string{
+	"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type",
+	"invalid_scope", "access_denied", "unsupported_response_type", "server_error", "temporarily_unavailable",
+	"invalid_token", "insufficient_scope",
+}
+
+// unshown is the class with the size of the message it stands for, "" for no message.
+func unshown(class, msg string) string {
+	if strings.TrimSpace(msg) == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s (kiro-cli's message, %d bytes, is not shown)", class, len(msg))
+}
 
 // v3MCPServer is one entry in the _kiro/mcp/status servers list. connected carries the
 // tool, prompt and resource lists; failed carries errorMessage, failedAuthorization and,
@@ -116,8 +156,8 @@ type v3MCPServer struct {
 	EnterpriseAuthorization *v3EnterpriseAuthorization `json:"enterpriseAuthorization"`
 	Meta                    v3MCPServerMeta            `json:"_meta"`
 	// AuthorizationServer is the issuer a failed row names on client_secret_required and on a refused stored client
-	// secret, the only two arms of KAS's describeConnectFailure (kiro-cli 3.9.0) that set it; OAuthClientSecret is "stored" when the
-	// sign-in used a stored client secret.
+	// secret; it classifies the row and is never shown. OAuthClientSecret is "stored" when the sign-in used a stored
+	// client secret.
 	AuthorizationServer string                  `json:"authorizationServer"`
 	Status              string                  `json:"status"`
 	ErrorMessage        string                  `json:"errorMessage"`
@@ -189,23 +229,40 @@ func (s *v3MCPServer) source() marotte.MCPSource {
 	return marotte.MCPSource{Origin: src.Origin, Root: src.Root, Power: src.Power.Name}
 }
 
+// failureReason is the failed server's class; the errorMessage is read here only to classify it.
 func (s *v3MCPServer) failureReason() string {
 	msg := strings.TrimSpace(s.ErrorMessage)
-	if s.FailedAuthorization {
+	switch {
+	case s.ErrorCode == "client_secret_required" || s.AuthorizationServer != "":
+		return clientRefusedReason
+	case s.EnterpriseAuthorization != nil && s.EnterpriseAuthorization.Reason != "":
+		if r, ok := enterpriseReasons[s.EnterpriseAuthorization.Reason]; ok {
+			return r
+		}
+		if msg == "" {
+			return orgSignInFailedReason
+		}
+		return unshown(orgSignInFailedReason, s.ErrorMessage)
+	case s.FailedAuthorization:
 		if msg == "" || strings.EqualFold(msg, "unauthorized") {
 			return credentialsRejectedReason
 		}
-		return credentialsRejectedReason + ": " + msg
-	}
-	return s.statedReason()
-}
-
-// statedReason is KAS's errorMessage as sent, or unstatedFailureReason for a blank one.
-func (s *v3MCPServer) statedReason() string {
-	if strings.TrimSpace(s.ErrorMessage) == "" {
+		return unshown(credentialsRejectedReason, s.ErrorMessage)
+	case msg == "":
 		return unstatedFailureReason
+	case slices.Contains(oauthErrorCodes, msg):
+		return oauthCodeReason + msg
 	}
-	return s.ErrorMessage
+	if m := refreshFailedRe.FindStringSubmatch(msg); m != nil {
+		if m[1] == "" {
+			return refreshFailedReason + " (token endpoint could not be reached)"
+		}
+		return refreshFailedReason + " (token endpoint answered " + m[1] + ")"
+	}
+	if strings.HasPrefix(msg, "Invalid MCP server configuration") {
+		return unshown(configRefusedReason, s.ErrorMessage)
+	}
+	return unshown(failedReason, s.ErrorMessage)
 }
 
 // mcpAuthTypeOAuth is the authType of a server KAS signs in through OAuth.
@@ -216,6 +273,10 @@ const mcpAuthTypeOAuth = "oauth"
 // error or a passing one, or the endpoint's bare error code when it sent no description (OAuthError.fromResponse).
 // The kascap refresh-refusal census pins the sentence.
 var refreshRefusedRe = regexp.MustCompile(`could not be refreshed \(token endpoint answered (4\d\d)\)`)
+
+// refreshFailedRe is any refresh failure in KAS's sentence: the token endpoint's status, or no group for "could not be
+// reached".
+var refreshFailedRe = regexp.MustCompile(`could not be refreshed \(token endpoint (?:answered (\d{3})|could not be reached)`)
 
 // retryableRefreshStatuses are the 4xx answers a later retry can clear.
 var retryableRefreshStatuses = []string{"408", "425", "429"}
@@ -286,23 +347,20 @@ const (
 // Enterprise is set on a server signing in through the organization provider, empty when connected.
 // IgnoredFields, in any state, names the config keys KAS reported it did not use.
 type MCPServerReport struct {
-	Enterprise  *marotte.MCPEnterpriseAuth
-	Source      marotte.MCPSource
-	SkillsError string
-	Error       string
-	// AuthorizationServer is the issuer a ClientSecretRequired failure names, "" when kiro-cli named none.
-	AuthorizationServer string
-	Name                string
-	IgnoredFields       []string
-	Prompts             []marotte.MCPPromptInfo
-	Resources           []marotte.MCPResourceInfo
-	ResourceTemplates   []marotte.MCPResourceTemplateInfo
-	Skills              []marotte.MCPSkillInfo
-	SkippedSkills       []marotte.MCPSkippedSkill
-	Tools               []string
-	State               MCPReportState
-	// ClientSecretRequired marks a failure whose remedy is storing the OAuth client's secret, not a sign-in: the
-	// authorization server refused the client or its stored secret.
+	Enterprise        *marotte.MCPEnterpriseAuth
+	Source            marotte.MCPSource
+	SkillsError       string
+	Error             string
+	Name              string
+	IgnoredFields     []string
+	Prompts           []marotte.MCPPromptInfo
+	Resources         []marotte.MCPResourceInfo
+	ResourceTemplates []marotte.MCPResourceTemplateInfo
+	Skills            []marotte.MCPSkillInfo
+	SkippedSkills     []marotte.MCPSkippedSkill
+	Tools             []string
+	State             MCPReportState
+	// ClientSecretRequired marks a failure whose remedy is storing the OAuth client's secret, not a sign-in: the authorization server refused the client or its stored secret.
 	ClientSecretRequired bool
 	ClientSecretStored   bool
 }
@@ -363,15 +421,14 @@ func (s *v3MCPServer) report() (MCPServerReport, bool) {
 		r.State = MCPReportConnected
 		r.Tools, r.Prompts = mcpToolNames(s.Tools), mcpPrompts(s.Prompts)
 		r.Resources, r.ResourceTemplates = mcpResources(s.Resources), mcpResourceTemplates(s.ResourceTemplates)
-		r.Skills, r.SkippedSkills, r.SkillsError = mcpSkills(s.Skills), mcpSkippedSkills(s.SkippedSkills), displayText(s.SkillsListError)
+		r.Skills, r.SkippedSkills, r.SkillsError = mcpSkills(s.Skills), mcpSkippedSkills(s.SkippedSkills), unshown(skillsListFailedReason, s.SkillsListError)
 	case "failed":
 		// Sign-in outranks failedAuthorization: an OAuth server needing sign-in carries both. A refused client or
 		// stored secret outranks sign-in, since a sign-in fails the same way until its secret is stored again.
 		switch {
 		case s.ErrorCode == "client_secret_required" || s.AuthorizationServer != "":
 			// A refused stored secret can carry failedAuthorization; its remedy is the secret, not headers or a token.
-			r.State, r.Error, r.ClientSecretRequired = MCPReportFailed, s.statedReason(), true
-			r.AuthorizationServer = s.AuthorizationServer
+			r.State, r.Error, r.ClientSecretRequired = MCPReportFailed, s.failureReason(), true
 		case s.waitsForSignIn():
 			r.State = MCPReportNeedsAuth
 		case s.EnterpriseAuthorization.needsOrgSignIn():

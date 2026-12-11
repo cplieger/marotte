@@ -40,7 +40,7 @@ const redacted = "[REDACTED]"
 var urlCredPattern = regexp.MustCompile(`(://)[^/]*@`)
 
 // namedValuePattern is a candidate `name: value` or `name=value` in text: the name bare, quoted, single-quoted or
-// JSON-escaped (`\"name\"`), then the separator. secretName decides whether its value is redacted.
+// JSON-escaped (`\"name\"`), then the separator. SecretName decides whether its value is redacted.
 var namedValuePattern = regexp.MustCompile(`(\\?["']?)([\w.-]+)(\\?["']?)[ \t]*[:=][ \t]*`)
 
 // authSchemePattern is an Authorization value that is a known scheme word and one credential token; the scheme word is
@@ -55,12 +55,12 @@ var nonSecretKeyQualifiers = map[string]bool{
 	"lookup": true, "idempotency": true, "object": true, "row": true, "hash": true, "routing": true,
 }
 
-// secretName reports whether a header, field or variable name names a credential, the one rule for both the JSON and
-// the text path. The name splits into lower-cased segments at '-', '_', '.' and camelCase boundaries; it is secret when
-// a segment contains "secret", the last segment ends in "token", "password" or "apikey" or is "passwd",
-// "authorization", "cookie", "credential" or "credentials", or the last segment is "key" after a segment that is not
-// in nonSecretKeyQualifiers. Whole segments keep sort_key and token_count readable.
-func secretName(name string) bool {
+// SecretName reports whether a header, field, variable or query parameter name names a credential, the one rule for
+// every path that judges a name. The name splits into lower-cased segments at '-', '_', '.' and camelCase boundaries;
+// it is secret when a segment contains "secret", the last segment ends in "token", "password" or "apikey" or is
+// "passwd", "authorization", "cookie", "credential" or "credentials", or the last segment is "key" after a segment
+// that is not in nonSecretKeyQualifiers. Whole segments keep sort_key and token_count readable.
+func SecretName(name string) bool {
 	segs := nameSegments(name)
 	if len(segs) == 0 {
 		return false
@@ -119,7 +119,7 @@ func secretValue(name, value string) string {
 	return redacted
 }
 
-// Credentials strips credentials from subprocess output: a URL's userinfo, and the value of every secretName-named
+// Credentials strips credentials from subprocess output: a URL's userinfo, and the value of every SecretName-named
 // field. Text that is one JSON document, and each line that is one, is redacted structurally first: every secret key's
 // value at any depth (arrays and objects whole) and every string leaf through the text rule. The text rule takes a
 // value quoted to its closing quote, bracketed to its matching close, in a query to the next `&`, or bare to the line's
@@ -243,7 +243,7 @@ func redactJSONObject(dec *json.Decoder, doc string, edits *[]jsonEdit) error {
 			return err
 		}
 		name, _ := key.(string)
-		if !secretName(name) {
+		if !SecretName(name) {
 			if vErr := redactJSONValue(dec, doc, edits); vErr != nil {
 				return vErr
 			}
@@ -291,7 +291,7 @@ func jsonString(s string) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// redactNamedValues redacts the value of every secretName-named candidate in text. It walks candidates left to right
+// redactNamedValues redacts the value of every SecretName-named candidate in text. It walks candidates left to right
 // and resumes after each redacted value, so a value's own text is never read as a further name.
 func redactNamedValues(s string) string {
 	out, _ := scanNamedValues(s)
@@ -337,7 +337,7 @@ func scanNamedValues(s string) (out string, openAt int) {
 		}
 		start, name, sep, sepEnd := pos+m[0], s[pos+m[4]:pos+m[5]], s[pos+m[7]:pos+m[1]], pos+m[1]
 		pos = sepEnd
-		if !secretName(name) {
+		if !SecretName(name) {
 			continue
 		}
 		vStart, vEnd, next := namedSpan(s, start, sepEnd, sep, m[2] == m[3])

@@ -1,19 +1,22 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/logsafe"
 )
 
 // ACP export + secret masking helpers. Kept in a leaf file so store.go
 // stays focused on persistence and life-cycle.
 
-// When maskSecrets is true, every env/header value is replaced by secretMask (safe to send to the
-// browser). When false, values are preserved (for kiro-cli / pre-warm).
+// When maskSecrets is true, every env/header value is replaced by secretMask and each URL goes through MaskedURL (safe
+// to send to the browser). When false, values are preserved (for kiro-cli / pre-warm).
 func copyServer(s *Server, maskSecrets bool) *Server {
 	if s == nil {
 		return nil
@@ -23,6 +26,8 @@ func copyServer(s *Server, maskSecrets bool) *Server {
 	c.DisabledTools = append([]string(nil), s.DisabledTools...)
 	c.OAuthScopes = slices.Clone(s.OAuthScopes)
 	if maskSecrets {
+		c.URL, c.OAuthClientMetadataURL = MaskedURL(s.URL), MaskedURL(s.OAuthClientMetadataURL)
+		c.OAuthRedirectURI = MaskedURL(s.OAuthRedirectURI)
 		c.Env = make([]keyPair, len(s.Env))
 		for i, kv := range s.Env {
 			c.Env[i] = keyPair{Name: kv.Name, Value: secretMask}
@@ -63,6 +68,65 @@ func copyPairs(in []keyPair) []keyPair {
 	out := make([]keyPair, len(in))
 	copy(out, in)
 	return out
+}
+
+// MaskedURL is raw with its userinfo and the value of each query parameter logsafe.SecretName names replaced by the
+// mask, every other byte as stored: the form every served view carries, which storedURL maps back on a save.
+func MaskedURL(raw string) string {
+	raw = maskedUserinfo(raw)
+	start := strings.IndexByte(raw, '?')
+	if start < 0 {
+		return raw
+	}
+	end := len(raw)
+	if hash := strings.IndexByte(raw, '#'); hash >= 0 {
+		if hash < start {
+			return raw
+		}
+		end = hash
+	}
+	params := strings.Split(raw[start+1:end], "&")
+	for i, param := range params {
+		name, value, found := strings.Cut(param, "=")
+		if !found || value == "" {
+			continue
+		}
+		judged := name
+		if unescaped, err := url.QueryUnescape(name); err == nil {
+			judged = unescaped
+		}
+		if logsafe.SecretName(judged) {
+			params[i] = name + "=" + secretMask
+		}
+	}
+	return raw[:start+1] + strings.Join(params, "&") + raw[end:]
+}
+
+// maskedUserinfo is raw with everything before the last '@' of its authority replaced by the mask. It reads bytes, not
+// url.Parse, so a value the parser refuses is masked too.
+func maskedUserinfo(raw string) string {
+	_, rest, found := strings.Cut(raw, "://")
+	if !found {
+		return raw
+	}
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return raw
+	}
+	scheme := len(raw) - len(rest)
+	return raw[:scheme] + secretMask + raw[scheme+at:]
+}
+
+// storedURL is the URL a save keeps: the stored one when in is its served form, else in as typed.
+func storedURL(in, stored string) string {
+	if in == MaskedURL(stored) {
+		return stored
+	}
+	return in
 }
 
 // preserveNilSlice keeps the existing value when the update omitted the field
@@ -148,9 +212,9 @@ func sortedPairNames(pairs []keyPair, fold bool) []string {
 
 // guardOriginChange refuses to re-attach a preserved secret to a new recipient: mergeSecrets keys
 // masked rows by NAME, so a PUT changing who receives them would hand the old recipient's
-// credential to the new one. The recipient is the transport plus, for a remote server, its origin
-// (scheme+host, so a same-origin path edit passes), for a stdio server its command and arguments,
-// and for a registry server its catalog name. It refuses rather than silently dropping the value.
+// credential to the new one. The recipient is the transport and the environment plus, for a remote server, its
+// origin (scheme+host, so a same-origin path edit passes), for a stdio server its command and arguments, and for a
+// registry server its catalog name. It refuses rather than silently dropping the value.
 func guardOriginChange(in, existing *Server) error {
 	if !changesRecipient(existing, in) {
 		return nil
@@ -178,55 +242,33 @@ func guardOriginChange(in, existing *Server) error {
 
 // changesRecipient reports whether next sends its secrets somewhere prev did not.
 func changesRecipient(prev, next *Server) bool {
-	if remoteClass(prev.Transport) != remoteClass(next.Transport) {
+	if remoteClass(prev.Transport) != remoteClass(next.Transport) || changesEnv(prev, next) {
 		return true
 	}
 	switch next.Transport {
 	case TransportStdio:
-		return changesProgram(prev, next)
+		return prev.Command != next.Command || !slices.Equal(prev.Args, next.Args)
 	case transportRegistry:
 		return strings.TrimSpace(prev.Name) != strings.TrimSpace(next.Name)
 	}
 	return changesOrigin(prev.URL, next.URL)
 }
 
-// changesProgram reports whether next runs a different program than prev: the command and arguments as rendered, and
-// the value of each server variable they reference, PATH included for a bare command, since KAS expands them before
-// it spawns (envrefs.go). A masked value in next stands for prev's.
-func changesProgram(prev, next *Server) bool {
-	if prev.Command != next.Command || !slices.Equal(prev.Args, next.Args) {
-		return true
-	}
-	names := map[string]bool{}
-	for _, field := range append([]string{next.Command}, next.Args...) {
-		for _, m := range kasPlaceholder.FindAllStringSubmatch(field, -1) {
-			if m[1] == "" {
-				names[m[2]] = true
-			}
-		}
-	}
-	if !strings.ContainsRune(next.Command, '/') {
-		names["PATH"] = true
-	}
-	resolved := mergeSecrets(next.Env, prev.Env)
-	for name := range names {
-		was, wasSet := envValue(prev.Env, name)
-		now, nowSet := envValue(resolved, name)
-		if was != now || wasSet != nowSet {
-			return true
-		}
-	}
-	return false
+// changesEnv reports whether any variable of next's environment differs from prev's, for every row kind: KAS hands a
+// stdio or registry row's env to the process it starts and expands it into the command (envrefs.go), and any
+// variable (PATH, NODE_OPTIONS, LD_PRELOAD, a package registry) can pick the code that runs. A masked value in next
+// stands for prev's.
+func changesEnv(prev, next *Server) bool {
+	return !slices.Equal(sortedPairs(prev.Env), sortedPairs(mergeSecrets(next.Env, prev.Env)))
 }
 
-// envValue is the value env declares for name, and whether it declares one.
-func envValue(env []keyPair, name string) (string, bool) {
-	for _, kv := range env {
-		if kv.Name == name {
-			return kv.Value, true
-		}
-	}
-	return "", false
+// sortedPairs is a copy of env ordered by name, then value: KAS's file holds the variables as a set.
+func sortedPairs(env []keyPair) []keyPair {
+	out := slices.Clone(env)
+	slices.SortFunc(out, func(a, b keyPair) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Value, b.Value))
+	})
+	return out
 }
 
 // remoteClass folds http and sse into one: KAS's file names the same URL for both and negotiates which itself
@@ -242,9 +284,9 @@ func remoteClass(t Transport) Transport {
 func recipientLabel(next *Server) string {
 	switch next.Transport {
 	case TransportStdio:
-		return "a new command"
+		return "a new command or environment"
 	case transportRegistry:
-		return "another registry server"
+		return "another registry server or environment"
 	}
 	u, err := url.Parse(strings.TrimSpace(next.URL))
 	if err != nil || u.Scheme == "" || u.Host == "" {
@@ -276,13 +318,6 @@ func originLabel(raw string) string {
 // in case or in '-' versus '_' survive decoding and collide under nameKey.
 var errImportDuplicate = errors.New("names the same server twice")
 
-// There is no ACP wire builder here any more, and no ACPServers.
-//
-// marotte sent its server set INLINE on session/new and session/load. It
-// now renders KAS's own config file instead (kasfile.go) and sends
-// nothing — KAS merges `client > file-based`, so an inline entry would
-// win over the file and make every file edit look like a no-op.
-
 // EnabledNames returns the set of enabled server names.
 func (s *Store) EnabledNames(_ context.Context) map[string]struct{} {
 	return s.namesWhere(func(sv *Server) bool { return sv.Enabled })
@@ -300,6 +335,12 @@ type OAuthClient struct {
 	URL      string
 	ClientID string
 	Issuer   string
+}
+
+// Names reports whether a form's url, client ID and issuer name c: the url as stored or in its served form
+// (MaskedURL).
+func (c OAuthClient) Names(rawURL, clientID, issuer string) bool {
+	return clientID == c.ClientID && issuer == c.Issuer && (rawURL == c.URL || rawURL == MaskedURL(c.URL))
 }
 
 // OAuthClient returns the stored server name's OAuth client; found is false for a name the store does not hold.

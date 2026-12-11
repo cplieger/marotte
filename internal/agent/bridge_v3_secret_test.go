@@ -6,11 +6,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/secretstore"
 )
 
@@ -33,6 +37,36 @@ func rawParams(t *testing.T, v any) json.RawMessage {
 		t.Fatalf("marshal params: %v", err)
 	}
 	return data
+}
+
+// A store that failed to open still answers a provider change, with a refusal: the grant an earlier start wrote stays
+// in the file, and the next start that opens it would serve that grant beside the new provider.
+func TestIdentityProviderChange_AFailedOpenRefusesTheChange(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(target, []byte(`{"secrets":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "mcp-secrets.json")); err != nil {
+		t.Fatal(err)
+	}
+	secrets, openErr := openSecretStore(dir)
+	if secrets != nil || openErr == nil {
+		t.Fatalf("openSecretStore() = %v, %v; want no store and the open's error", secrets, openErr)
+	}
+	rt := &Runtime{inbound: &inbound{secrets: secrets, secretsErr: openErr}}
+	begin := rt.IdentityProviderChange()
+	if begin == nil {
+		t.Fatal("IdentityProviderChange() = nil after a failed open, want a change that refuses")
+	}
+	for _, had := range []bool{true, false} {
+		if change, err := begin(had); change != nil || !errors.Is(err, mcp.ErrGrantStoreUnopened) {
+			t.Errorf("begin(%v) = %v, %v; want no change and mcp.ErrGrantStoreUnopened", had, change, err)
+		}
+	}
+	if (&Runtime{inbound: &inbound{}}).IdentityProviderChange() != nil {
+		t.Error("IdentityProviderChange() without a config dir is non-nil, want nil: no file holds a grant")
+	}
 }
 
 // TestSecretGetMissIsExplicitNull pins the wire contract: KAS reads null as no credential yet.
@@ -600,5 +634,65 @@ func TestSecretRequestThroughTheOwnersHandlesAnswersItsGeneration(t *testing.T) 
 	r := chatSecretRequest(t, h, chatID, g, g, 10, methodKiroSecretGet, map[string]string{"key": probeKey})
 	if body, _ := r.result.(secretGetBody); body.Value == nil || *body.Value != "grant" {
 		t.Errorf("the chat lane read %v, want %q", body.Value, "grant")
+	}
+}
+
+// changeIdentityProvider runs one provider change through the runtime's hook, as mcp.Store's save does.
+func changeIdentityProvider(t *testing.T, h *Runtime) {
+	t.Helper()
+	change, err := h.IdentityProviderChange()(true)
+	if err != nil {
+		t.Fatalf("begin the change: %v", err)
+	}
+	if err := change.DeleteSessions(t.Context()); err != nil {
+		t.Fatalf("DeleteSessions: %v", err)
+	}
+	change.End()
+}
+
+// idpSessionKey is an organization provider's session key in KAS's form.
+const idpSessionKey = "kiro.mcp.idp.abababababababababababababababababababababababababababababababab.session"
+
+// A provider change ends the organization sign-in of the engine that ran before it, whose late store the secret store
+// refuses, and restarts the engine at once, a busy one included: the browser confirmed what the restart interrupts
+// before it saved. The next generation signs in and stores.
+func TestIdentityProviderChange_RestartsTheEngine(t *testing.T) {
+	t.Parallel()
+	for _, busy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "quiescent", true: "busy"}[busy], func(t *testing.T) {
+			t.Parallel()
+			h, _, src := restartFixture(t)
+			if busy {
+				executingLease(t, h, "wf_1")
+			}
+			changeIdentityProvider(t, h)
+			if err := h.inbound.secrets.Set(t.Context(), 1, idpSessionKey, "late"); err == nil {
+				t.Error("the engine that ran before the change stored an organization key, want it refused")
+			}
+			assertOneRestart(t, h, src)
+			if h.engine.restartPending() {
+				t.Errorf("restart pending for %v after the restart, want none", h.engine.status().Restart.Reasons)
+			}
+			if err := h.inbound.secrets.Set(t.Context(), 2, idpSessionKey, "new-grant"); err != nil {
+				t.Errorf("the next generation's organization store = %v, want it stored", err)
+			}
+		})
+	}
+}
+
+// A provider change while a restart cannot apply (one already under way began its generation before the change ended)
+// keeps the fenced generation's restart pending under its own reason.
+func TestIdentityProviderChange_AFencedGenerationIsARestartReason(t *testing.T) {
+	t.Parallel()
+	h, _, _ := restartFixture(t)
+	executingLease(t, h, "wf_1")
+	if !h.engine.restartMu.TryLock() {
+		t.Fatal("a restart is already running")
+	}
+	defer h.engine.restartMu.Unlock()
+	changeIdentityProvider(t, h)
+	want := []marotte.EngineReason{marotte.EngineReasonIdentityProvider}
+	if st := h.engine.status(); !st.Restart.Pending || !slices.Equal(st.Restart.Reasons, want) {
+		t.Errorf("status = %+v, want a restart pending for %v alone", st.Restart, want)
 	}
 }

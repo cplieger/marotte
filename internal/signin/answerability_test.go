@@ -116,7 +116,7 @@ func TestAnswer_ACancelledAskerMarksNothing(t *testing.T) {
 	fb.setRefresh(func(context.Context, fakeCred) (fakeCred, error) { return fakeCred{}, errNetworkDown })
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(20*time.Millisecond, cancel)
-	if rep := h.v.Answer(ctx, "cb"); rep.Err == nil {
+	if rep := h.v.Answer(ctx, h.v.Admit("cb")); rep.Err == nil {
 		t.Fatal("answered with every renewal failing")
 	}
 	if a := h.v.Answerability("cb"); a != Answerable {
@@ -133,7 +133,7 @@ func TestAnswer_AnAskerDeadlineShorterThanTheWindowMarksNothing(t *testing.T) {
 	fb.setRefresh(func(context.Context, fakeCred) (fakeCred, error) { return fakeCred{}, errNetworkDown })
 	ctx, cancel := context.WithTimeout(t.Context(), h.answerWindow/10)
 	defer cancel()
-	if rep := h.v.Answer(ctx, "cb"); rep.Err == nil {
+	if rep := h.v.Answer(ctx, h.v.Admit("cb")); rep.Err == nil {
 		t.Fatal("answered with every renewal failing")
 	}
 	if a := h.v.Answerability("cb"); a != Answerable {
@@ -279,7 +279,7 @@ func TestStanding_FailingSinceIsTheFirstFailureSinceTheLastUsableRenewal(t *test
 		t.Fatal("answered while the provider is down")
 	}
 	h.clk.advance(time.Minute)
-	if rep := h.v.Answer(t.Context(), "cb"); rep.Err == nil || rep.Refusal != RefusedUnreachable {
+	if rep := h.v.Answer(t.Context(), h.v.Admit("cb")); rep.Err == nil || rep.Refusal != RefusedUnreachable {
 		t.Fatalf("a second ask while the provider is down = %+v, want refused unreachable", rep)
 	}
 	if s := h.v.Standing("cb"); s.Answerability != ProviderUnreachable || !s.FailingSince.Equal(first) {
@@ -289,7 +289,7 @@ func TestStanding_FailingSinceIsTheFirstFailureSinceTheLastUsableRenewal(t *test
 	mu.Lock()
 	down = false
 	mu.Unlock()
-	if rep := h.v.Answer(t.Context(), "cb"); rep.Err != nil || rep.Refusal != 0 || len(rep.Result) == 0 {
+	if rep := h.v.Answer(t.Context(), h.v.Admit("cb")); rep.Err != nil || rep.Refusal != 0 || len(rep.Result) == 0 {
 		t.Fatalf("an ask after the provider came back = %+v, want served", rep)
 	}
 	if s := h.v.Standing("cb"); s.Answerability != Answerable || !s.FailingSince.IsZero() {
@@ -313,7 +313,7 @@ func TestStanding_FailingSinceIsTheFirstFailureSinceTheLastUsableRenewal(t *test
 
 	h.clk.advance(2 * time.Hour)
 	fb.setRefresh(func(context.Context, fakeCred) (fakeCred, error) { return fakeCred{}, ErrRejected })
-	if rep := h.v.Answer(t.Context(), "cb"); rep.Err == nil || rep.Refusal != RefusedRejected {
+	if rep := h.v.Answer(t.Context(), h.v.Admit("cb")); rep.Err == nil || rep.Refusal != RefusedRejected {
 		t.Fatalf("an ask on a rejected renewal = %+v, want refused rejected", rep)
 	}
 	if s := h.v.Standing("cb"); s.Answerability != NeedsSignIn || !s.Lapsed || !s.FailingSince.IsZero() {

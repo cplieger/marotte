@@ -99,10 +99,10 @@ func TestEngineLane_HostCallbackRoutedByTheDeclaration(t *testing.T) {
 
 	h.engineFrame(e, laneRequest(1, "_test/auth/token", ""))
 	awaitAnswers(t, src, before, 1)
-	if _, ok := h.signin.hostCallback("_kiro/auth/getAccessToken"); ok {
+	if _, ok := h.hostCallbackNow("_kiro/auth/getAccessToken"); ok {
 		t.Error("the engine lane takes _kiro/auth/getAccessToken from a backend that never declared it")
 	}
-	if _, ok := h.signin.hostCallback("_test/auth/token"); !ok {
+	if _, ok := h.hostCallbackNow("_test/auth/token"); !ok {
 		t.Error("the declared callback is not the sign-in's")
 	}
 }

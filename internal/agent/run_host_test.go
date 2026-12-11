@@ -1059,38 +1059,35 @@ func TestLaunchRun_RefusesAHostSessionDoorWithNoSessionID(t *testing.T) {
 // run KAS may already have created.
 func TestHandleLaunch_AStalledEngineAnswersStillApplyingAndTheLaunchLands(t *testing.T) {
 	t.Parallel()
-	h, cs, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
-	t.Cleanup(func() { shutdownHub(t, h) })
-	seedAttachChat(t, cs)
-	br.callResults = map[string]json.RawMessage{
-		methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish","builtIn":true}]}`),
-		methodKiroWorkflowList:        json.RawMessage(`{"runs":[]}`),
-		methodKiroWorkflowNew:         json.RawMessage(`{"workflowId":"wf_9"}`),
-		methodKiroWorkflowInvoke:      json.RawMessage(`{}`),
-	}
-	// A held catalog and a resident chat session keep the recipe listing and the chat's door out of the 50ms budget,
-	// which a loaded host can exceed on its own.
-	if _, err := h.runs.recipeList(t.Context()); err != nil {
-		t.Fatalf("warming the recipe catalog: %v", err)
-	}
-	openAttachChat(t, h)
-	release := holdCall(t, br, methodKiroWorkflowNew)
-	reqCtx, walkAway := context.WithCancel(context.Background())
-	defer walkAway()
-	req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, "/api/runs",
-		strings.NewReader(`{"source":"bundled://publish","chat_id":"c1"}`))
+	stalledLaunch(t, func(t *testing.T) {
+		h, cs, br := newTestHub(withAnswerBudget(50 * time.Millisecond))
+		t.Cleanup(func() { shutdownHub(t, h) })
+		seedAttachChat(t, cs)
+		br.callResults = map[string]json.RawMessage{
+			methodKiroWorkflowListRecipes: json.RawMessage(`{"recipes":[{"name":"publish","source":"bundled://publish","builtIn":true}]}`),
+			methodKiroWorkflowList:        json.RawMessage(`{"runs":[]}`),
+			methodKiroWorkflowNew:         json.RawMessage(`{"workflowId":"wf_9"}`),
+			methodKiroWorkflowInvoke:      json.RawMessage(`{}`),
+		}
+		openAttachChat(t, h)
+		release := holdCall(t, br, methodKiroWorkflowNew)
+		reqCtx, walkAway := context.WithCancel(context.Background())
+		defer walkAway()
+		req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, "/api/runs",
+			strings.NewReader(`{"source":"bundled://publish","chat_id":"c1"}`))
 
-	rec := answeredWithin(t, func(w http.ResponseWriter) { h.runRoutes.handleLaunch(w, req) })
+		rec := answeredWithin(t, func(w http.ResponseWriter) { h.runRoutes.handleLaunch(w, req) })
 
-	assertStillApplying(t, rec)
-	walkAway()
-	release()
-	waitUntil(t, "the late launch's invoke of wf_9", func() bool {
-		return br.paramsFor(methodKiroWorkflowInvoke)[keyWorkflowID] == "wf_9"
+		assertStillApplying(t, rec)
+		walkAway()
+		release()
+		waitUntil(t, "the late launch's invoke of wf_9", func() bool {
+			return br.paramsFor(methodKiroWorkflowInvoke)[keyWorkflowID] == "wf_9"
+		})
+		if _, held := h.runs.lease("wf_9"); !held {
+			t.Error("the late launch's run holds no lease")
+		}
 	})
-	if _, held := h.runs.lease("wf_9"); !held {
-		t.Error("the late launch's run holds no lease")
-	}
 }
 
 // declaringRecipe lists bundled://publish declaring lane and cap, with an idle run list and a launch that succeeds.
@@ -1609,6 +1606,7 @@ func lostInvokeHub(t *testing.T) (*Runtime, *fakeBridge, *fakeConfirmer, error) 
 	t.Helper()
 	fc := &fakeConfirmer{}
 	h, _, br := newTestHub(WithTriggerConfirmer(fc))
+	t.Cleanup(func() { shutdownHub(t, h) })
 	launchableRecipe(br, "wf_1")
 	br.mu.Lock()
 	delete(br.callResults, methodKiroWorkflowInvoke)
@@ -1690,6 +1688,7 @@ func triggeredRetryHub(t *testing.T, fc *fakeConfirmer, dir string) (*Runtime, *
 func triggeredRetryHubOn(t *testing.T, c TriggerConfirmer, dir string, o launchOrigin) (*Runtime, *fakeBridge) {
 	t.Helper()
 	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{
 		methodKiroWorkflowRetry: json.RawMessage(`{}`),
 		methodKiroWorkflowList: json.RawMessage(`{"runs":[{"workflowId":"wf_1","name":"publish",` +

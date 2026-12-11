@@ -16,8 +16,8 @@ import (
 // with 20 changed files each, every changed file hashed. A change that moves one by design rewrites its entry in the
 // same diff.
 var statusCosts = map[string]testsupport.Cost{
-	"git status summary x1":  {Allocs: 1064, Bytes: 296200},
-	"git status summary x10": {Allocs: 10368, Bytes: 2936300},
+	"git status summary x1":  {Allocs: 1149, Bytes: 305117},
+	"git status summary x10": {Allocs: 11210, Bytes: 3032195},
 }
 
 // writeSynthRepos writes fixtures.py's repositories under work: each 40 tracked files, then 20 changes, a quarter

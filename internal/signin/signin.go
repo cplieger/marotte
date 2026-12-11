@@ -165,7 +165,8 @@ type Credential struct {
 type Refusal int
 
 // Reply is the vault's answer to one host callback: Result when it served the ask, else Err, the backend's wording
-// of Refusal. Replaced marks an ask whose engine was replaced while it was answered, which no turn depends on.
+// of Refusal. Replaced marks an ask whose engine was replaced after it was admitted: final, since no turn depends on
+// it and the successor asks again.
 type Reply struct {
 	Err      *marotte.RPCError
 	Result   json.RawMessage

@@ -54,7 +54,7 @@ func (s *Store) handleIdentityProvider(w http.ResponseWriter, r *http.Request) {
 			s.writeErr(w, err)
 			return
 		}
-		httpserver.WriteJSON(w, saved)
+		httpserver.WriteJSON(w, servedIdentityProvider(saved))
 	case http.MethodDelete:
 		if err := s.deleteIdentityProvider(r.Context()); err != nil {
 			s.writeErr(w, err)
@@ -68,7 +68,7 @@ func (s *Store) handleIdentityProvider(w http.ResponseWriter, r *http.Request) {
 
 func (s *Store) identityProviderView(ctx context.Context) IdentityProviderResponse {
 	cfg, unreadable := s.getIdentityProvider()
-	out := IdentityProviderResponse{Config: cfg, Unreadable: unreadable}
+	out := IdentityProviderResponse{Config: servedIdentityProvider(cfg), Unreadable: unreadable}
 	s.mu.RLock()
 	status := s.identityProviderStatus
 	s.mu.RUnlock()
@@ -289,6 +289,9 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrKASUnreadable):
 		// readKASDoc logged the cause.
 		httpreply.Conflict(w, kasRefusalHint(err))
+	case errors.Is(err, ErrGrantStoreUnopened):
+		// resetGrantLocked logged the cause.
+		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSON(errGrantStoreUnopenedText))
 	case errors.Is(err, errSessionReset):
 		// resetGrantLocked or the engine's sign-out logged the cause.
 		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSONWithCode(
@@ -307,6 +310,10 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 		writeValidationErr(w, err)
 	}
 }
+
+// errGrantStoreUnopenedText is the answer to a provider change refused with ErrGrantStoreUnopened.
+const errGrantStoreUnopenedText = "MCP sign-ins could not be opened at start, so the organization provider cannot be " +
+	"set up, changed or removed until a start opens them"
 
 // validationErrorBody is the 400 a failed validate produces.
 //

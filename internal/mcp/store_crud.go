@@ -103,10 +103,9 @@ func (s *Store) Create(ctx context.Context, in *Server) (*ServerView, error) {
 	}
 	defer s.releaseWrite()
 	s.mu.Lock()
-	// A reinstall of an identical spec is a no-op, not a conflict. The 409
-	// it replaces had exactly one workaround — delete, then re-add —
-	// which threw away every API key the user had typed in. Returning
-	// the existing record instead preserves them.
+	// A reinstall of an identical spec is a no-op, not a conflict: a 409 leaves
+	// delete-then-re-add as the only way through, which throws away every API
+	// key the user typed in.
 	if existing := s.findByNameLocked(rec.Name); existing != nil {
 		if !sameSpec(existing, rec) {
 			s.mu.Unlock()
@@ -345,14 +344,14 @@ func (s *Store) update(ctx context.Context, id serverID, in *Server) (*ServerVie
 		Command:   in.Command,
 		Args:      append([]string(nil), in.Args...),
 		Env:       mergeSecrets(in.Env, existing.Env),
-		URL:       in.URL,
+		URL:       storedURL(in.URL, existing.URL),
 		Headers:   mergeSecrets(in.Headers, existing.Headers),
 		// An omitted list means "unchanged", not "empty": the edit modal's PUT
 		// leaves disabled_tools out.
 		DisabledTools:          preserveNilSlice(in.DisabledTools, existing.DisabledTools),
 		OAuthClientID:          strings.TrimSpace(in.OAuthClientID),
-		OAuthClientMetadataURL: strings.TrimSpace(in.OAuthClientMetadataURL),
-		OAuthRedirectURI:       strings.TrimSpace(in.OAuthRedirectURI),
+		OAuthClientMetadataURL: storedURL(strings.TrimSpace(in.OAuthClientMetadataURL), existing.OAuthClientMetadataURL),
+		OAuthRedirectURI:       storedURL(strings.TrimSpace(in.OAuthRedirectURI), existing.OAuthRedirectURI),
 		OAuthIssuer:            strings.TrimSpace(in.OAuthIssuer),
 		OAuthMode:              in.OAuthMode,
 		OAuthScopes:            trimmedScopes(in.OAuthScopes),
@@ -462,11 +461,6 @@ func (s *Store) delete(ctx context.Context, id serverID) error {
 	return nil
 }
 
-// There is no SetKnownTools. A connected server's tool names arrive on the
-// same _kiro/mcp/status notification as its prompts and resources, and
-// they are RUNTIME state, not what the user configured. They live in
-// the runtime's registry now and reach the UI through /api/mcp/status.
-
 // EnabledServers returns the prewarm-relevant view of enabled servers.
 // Satisfies prewarm.ServerLister so the Store can be passed directly
 // to prewarm.NewRunner without an adapter.
@@ -498,6 +492,17 @@ func (s *Store) getIdentityProvider() (p *IdentityProvider, unreadable bool) {
 	return p, s.heldIdentityProvider != nil
 }
 
+// servedIdentityProvider is p as the API serves it, each URL through MaskedURL; nil for nil.
+func servedIdentityProvider(p *IdentityProvider) *IdentityProvider {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.Issuer, cp.AuthorizationEndpoint, cp.TokenEndpoint =
+		MaskedURL(p.Issuer), MaskedURL(p.AuthorizationEndpoint), MaskedURL(p.TokenEndpoint)
+	return &cp
+}
+
 // trimmedIdentityProvider copies in with every member trimmed, as KAS compares them untrimmed.
 func trimmedIdentityProvider(in *IdentityProvider) *IdentityProvider {
 	return &IdentityProvider{
@@ -511,7 +516,8 @@ func trimmedIdentityProvider(in *IdentityProvider) *IdentityProvider {
 
 // putIdentityProvider stores the organization provider, replacing any configured or held one, and returns it. An
 // unchanged provider writes no record but heals KAS's file. A save that moves the grant recipient ends the stored
-// organization sign-in first (resetGrantLocked); when that fails nothing changes.
+// organization sign-in first (resetGrantLocked); when that fails nothing changes. A URL in its served form
+// (MaskedURL) keeps the stored one.
 func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (*IdentityProvider, error) {
 	rec := trimmedIdentityProvider(in)
 	if err := validateIdentityProvider(rec); err != nil {
@@ -523,6 +529,11 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 	defer s.releaseWrite()
 	s.mu.Lock()
 	prev, prevHeld := s.identityProvider, s.heldIdentityProvider
+	if prev != nil {
+		rec.Issuer = storedURL(rec.Issuer, prev.Issuer)
+		rec.AuthorizationEndpoint = storedURL(rec.AuthorizationEndpoint, prev.AuthorizationEndpoint)
+		rec.TokenEndpoint = storedURL(rec.TokenEndpoint, prev.TokenEndpoint)
+	}
 	if prev != nil && *prev == *rec {
 		s.mu.Unlock()
 		if _, err := s.healKASLocked(ctx, "identity_provider"); err != nil {
@@ -548,7 +559,7 @@ func (s *Store) putIdentityProvider(ctx context.Context, in *IdentityProvider) (
 		return nil, err
 	}
 	s.mu.Unlock()
-	slog.Info("mcp: organization identity provider saved", "issuer", logsafe.Field(rec.Issuer))
+	slog.Info("mcp: organization identity provider saved", "issuer", logsafe.Field(MaskedURL(rec.Issuer)))
 	s.notifyChange()
 	cp := *rec
 	return &cp, nil
@@ -610,20 +621,24 @@ func providerChangeContext(ctx context.Context) (context.Context, context.Cancel
 
 // resetGrantLocked ends the stored organization sign-in before a provider change is written, and returns what lifts
 // its fence once the change is on disk: it fences the grant, signs the engine out when a provider was configured or
-// held, then deletes the grant. A refused sign-out or a failed delete answers errSessionReset with the grant kept, so
-// a refused change leaves the user signed in. A held oversized record and a cancelled ctx refuse before anything
-// changes. Caller holds the write turn and s.mu.
+// held, then deletes the grant. A refused fence, a refused sign-out or a failed delete answers errSessionReset with the
+// grant kept, so a refused change leaves the user signed in. A held oversized record and a cancelled ctx refuse before
+// anything changes. Caller holds the write turn and s.mu.
 func (s *Store) resetGrantLocked(ctx context.Context, hadProvider bool) (end func(), err error) {
 	if s.recordOversized {
 		return nil, errRecordOversized
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if cErr := ctx.Err(); cErr != nil {
+		return nil, cErr
 	}
 	if s.beginIdentityProviderChange == nil {
 		return func() {}, nil
 	}
-	change := s.beginIdentityProviderChange()
+	change, err := s.beginIdentityProviderChange(hadProvider)
+	if err != nil {
+		slog.Warn("mcp: the stored organization sign-in cannot be reached; the provider is unchanged", "error", err)
+		return nil, fmt.Errorf("%w: %w", errSessionReset, err)
+	}
 	if hadProvider {
 		if err := s.signOutEngineLocked(ctx); err != nil {
 			change.End()
@@ -658,3 +673,7 @@ func (s *Store) signOutEngineLocked(ctx context.Context) error {
 
 // errSessionReset is a save refused because the previous provider's organization sign-in could not be ended.
 var errSessionReset = errors.New("the previous organization sign-in could not be deleted")
+
+// ErrGrantStoreUnopened is the refusal a provider-change hook returns while the file holding the organization sign-in
+// did not open: no change can delete what it may hold, a first set-up included.
+var ErrGrantStoreUnopened = errors.New("the MCP sign-in store did not open at start")

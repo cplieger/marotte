@@ -66,7 +66,7 @@ func TestAnswer_AnAskerGivingUpDoesNotCancelTheSharedRefresh(t *testing.T) {
 	gaveUp := make(chan struct{})
 	go func() {
 		defer close(gaveUp)
-		if rep := h.v.Answer(ctx, "cb"); rep.Err == nil || rep.Err.Message != "cb: unreachable" || rep.Refusal != RefusedUnreachable {
+		if rep := h.v.Answer(ctx, h.v.Admit("cb")); rep.Err == nil || rep.Err.Message != "cb: unreachable" || rep.Refusal != RefusedUnreachable {
 			t.Errorf("the asker that gave up got %+v, want the unreachable refusal", rep)
 		}
 	}()
@@ -109,7 +109,7 @@ func TestSignOutDuringRefreshDiscardsTheRefresh(t *testing.T) {
 	release := blockRefresh(h, fb)
 	result := make(chan error, 1)
 	go func() {
-		if h.v.Answer(context.Background(), "cb").Err == nil {
+		if h.v.Answer(context.Background(), h.v.Admit("cb")).Err == nil {
 			result <- errors.New("answered a token")
 			return
 		}
@@ -149,7 +149,7 @@ func TestSignOut_DuringTheFirstAnswerRefusesIt(t *testing.T) {
 	}
 	fb.mu.Unlock()
 
-	rep := h.v.Answer(t.Context(), "cb")
+	rep := h.v.Answer(t.Context(), h.v.Admit("cb"))
 
 	if rep.Err == nil || rep.Refusal != RefusedSignedOut {
 		t.Errorf("Answer = %+v, want the signed-out refusal", rep)
@@ -178,7 +178,7 @@ func TestAnswer_AnEngineReplacedDuringTheAnswerGetsNoCredential(t *testing.T) {
 			fb.resultHook = func() { once.Do(func() { between(h, fb) }) }
 			fb.mu.Unlock()
 
-			rep := h.v.Answer(t.Context(), "cb")
+			rep := h.v.Answer(t.Context(), h.v.Admit("cb"))
 
 			if rep.Result != nil || rep.Err == nil || !rep.Replaced {
 				t.Errorf("Answer = %+v, want no credential and Replaced", rep)
@@ -191,6 +191,32 @@ func TestAnswer_AnEngineReplacedDuringTheAnswerGetsNoCredential(t *testing.T) {
 				t.Error("the replaced engine's answer set the new engine's basis")
 			}
 		})
+	}
+}
+
+// An ask admitted before an engine spawned answers the engine that sent it, on every retry: it gets no credential
+// and sets no basis, while the successor's own ask is served.
+func TestAnswer_AnAskAdmittedBeforeASpawnGetsNoCredential(t *testing.T) {
+	fb := newFake(nil, "cb", "_test/auth/token")
+	h := newHarness(t, fb)
+	h.signIn(fb, approval{cred: credOf(t, h.account("alice"))})
+	old := h.v.Admit("cb")
+	h.v.EngineSpawned("cb")
+
+	for _, try := range []string{"first answer", "retry"} {
+		if rep := h.v.Answer(t.Context(), old); rep.Result != nil || rep.Err == nil || !rep.Replaced {
+			t.Errorf("%s = %+v, want no credential and Replaced", try, rep)
+		}
+	}
+	s := h.v.slots["cb"]
+	s.mu.Lock()
+	basis := s.basis
+	s.mu.Unlock()
+	if basis != nil {
+		t.Error("the replaced engine's answer set the new engine's basis")
+	}
+	if rep := h.v.Answer(t.Context(), h.v.Admit("cb")); rep.Err != nil || rep.Result == nil {
+		t.Errorf("the successor's ask = %+v, want a credential", rep)
 	}
 }
 
@@ -485,7 +511,7 @@ func TestAnswer_ARejectionLapsesTheRecordAndFiresTheEdge(t *testing.T) {
 
 func TestAnswer_UnknownBackendIsRefused(t *testing.T) {
 	h := newHarness(t, newFake(nil, "cb", "_test/auth/token"))
-	if rep := h.v.Answer(t.Context(), "absent"); rep.Err == nil || rep.Refusal != RefusedSignedOut {
+	if rep := h.v.Answer(t.Context(), h.v.Admit("absent")); rep.Err == nil || rep.Refusal != RefusedSignedOut {
 		t.Error("Answer(absent) answered")
 	}
 	if st := h.v.Status("absent"); st.Kind != statusUnavailable {
@@ -562,7 +588,7 @@ func TestAccount_NamesTheSignedInAccountLapsedOrNot(t *testing.T) {
 	}
 	h.clk.advance(2 * time.Hour)
 	fb.setRefresh(func(context.Context, fakeCred) (fakeCred, error) { return fakeCred{}, ErrRejected })
-	if rep := h.v.Answer(t.Context(), "cb"); rep.Refusal != RefusedRejected {
+	if rep := h.v.Answer(t.Context(), h.v.Admit("cb")); rep.Refusal != RefusedRejected {
 		t.Fatalf("Setup: an ask on a rejected renewal = %+v, want refused rejected", rep)
 	}
 	if id, ok := h.v.Account("cb"); !ok || id.Email != "alice@example.com" {

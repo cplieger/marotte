@@ -7035,8 +7035,8 @@ export const decodeTerminalCreatedPayload: Decoder<TerminalCreatedPayload> = (v)
   const o = asObject(v, "$.terminal_created_payload");
   const out: TerminalCreatedPayload = {
     terminal_id: reqStr(o, "terminal_id", "$.terminal_created_payload"),
-    command: reqStr(o, "command", "$.terminal_created_payload"),
-    args: own(o, "args") === null ? [] : decodeArray(own(o, "args"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.terminal_created_payload.args"),
+    program: reqStr(o, "program", "$.terminal_created_payload"),
+    arg_count: reqNum(o, "arg_count", "$.terminal_created_payload"),
   };
   return out;
 };

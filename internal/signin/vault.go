@@ -600,29 +600,44 @@ func (v *Vault) SignOut(id BackendID) error {
 	}
 }
 
-// Answer answers the backend's host callback from the effective record, renewing it first when the
-// backend asks. A renewal that fails transiently while the record cannot be served is retried every
+// Ask is a claim on one spawned engine, which the host callbacks that engine sends are answered under.
+type Ask struct {
+	id     BackendID
+	spawns uint64
+}
+
+// Admit takes the claim of backend id's most recently spawned engine. Answer answers that engine or none, however
+// late it runs and however often the caller retries it.
+func (v *Vault) Admit(id BackendID) Ask {
+	a := Ask{id: id}
+	if s := v.slots[id]; s != nil {
+		s.mu.Lock()
+		a.spawns = s.spawns
+		s.mu.Unlock()
+	}
+	return a
+}
+
+// Answer answers the host callback a claimed from the effective record, renewing it first when the
+// backend asks; once another engine spawned since a was admitted, the reply is Replaced. A renewal that fails transiently while the record cannot be served is retried every
 // renewGap until answerWindow passes or ctx ends; only that window passing, or a short lease, marks
 // the record ProviderUnreachable. ctx bounds only this caller's wait: the renewal runs once per
 // backend under the vault's lifetime, so an asker giving up never cancels the renewal others share.
-func (v *Vault) Answer(ctx context.Context, id BackendID) Reply {
-	s := v.slots[id]
+func (v *Vault) Answer(ctx context.Context, a Ask) Reply {
+	s := v.slots[a.id]
 	if s == nil {
 		return Reply{Err: &marotte.RPCError{Code: -32603, Message: textNoBackend}, Refusal: RefusedSignedOut}
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, v.answerWindow, errAnswerWindow)
 	defer cancel()
-	// The ask belongs to the engine running when it arrived; every retry answers that engine or none.
-	s.mu.Lock()
-	spawns := s.spawns
-	s.mu.Unlock()
+	spawns := a.spawns
 	// A second discard only follows a second sign-in or sign-out during this one ask.
 	for discards := 0; discards < 2; {
 		s.mu.Lock()
 		r, replaced := s.effective, s.spawns != spawns
 		s.mu.Unlock()
 		if replaced {
-			return replacedReply()
+			return ReplacedReply()
 		}
 		if r == nil || r.lapsed {
 			return refuse(s, RefusedSignedOut)
@@ -784,15 +799,14 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// replacedReply answers an ask whose engine was replaced while it was answered: no credential reaches it.
-func replacedReply() Reply {
+// ReplacedReply answers an ask whose engine was replaced while it was answered: no credential reaches it.
+func ReplacedReply() Reply {
 	return Reply{Err: &marotte.RPCError{Code: -32603, Message: textReplaced}, Replaced: true}
 }
 
-// serve answers from r, which becomes basis, unless an engine spawned since the ask began: then it answers
-// replacedReply. current is false, with no
-// answer, when a sign-out or sign-in replaced r's account while the backend built the answer: the asker reads the
-// effective record again, so a credential never outlives its sign-out.
+// serve answers from r, which becomes basis, unless an engine spawned since the ask was admitted: then it answers
+// ReplacedReply. current is false, with no answer, when a sign-out or sign-in replaced r's account while the backend
+// built the answer: the asker reads the effective record again, so a credential never outlives its sign-out.
 func (v *Vault) serve(s *slot, r *record, spawns uint64) (rep Reply, current bool) {
 	res, err := s.b.Result(r.cred, v.now())
 	if err != nil {
@@ -802,7 +816,7 @@ func (v *Vault) serve(s *slot, r *record, spawns uint64) (rep Reply, current boo
 	s.mu.Lock()
 	if s.spawns != spawns {
 		s.mu.Unlock()
-		return replacedReply(), true
+		return ReplacedReply(), true
 	}
 	if e := s.effective; e == nil || e.lapsed || e.gen != r.gen {
 		s.mu.Unlock()

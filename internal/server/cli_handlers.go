@@ -56,11 +56,16 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 			httpreply.ErrorJSON("diagnostic command failed"))
 		return
 	}
-	report := sanitize.Output(string(out))
-	if truncated {
-		report += "\n\n[truncated]"
+	var report []byte
+	if !truncated {
+		report, err = projectDiagnostics(out)
 	}
-	httpserver.WriteJSON(w, map[string]string{"report": report})
+	if truncated || err != nil {
+		slog.Warn("diagnostics: kiro-cli's report is not one readable JSON object", "output_bytes", len(out), "truncated", truncated)
+		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("diagnostic report could not be read"))
+		return
+	}
+	httpserver.WriteJSON(w, map[string]string{"report": sanitize.Output(string(report))})
 }
 
 func (s *Server) handleKiroSettings(w http.ResponseWriter, r *http.Request) {

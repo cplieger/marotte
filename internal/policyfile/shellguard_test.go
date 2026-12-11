@@ -1,6 +1,11 @@
 package policyfile
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"github.com/cplieger/marotte/internal/systembin"
+)
 
 func refused(c ShellCommand) bool {
 	_, r := GuardShellCommand(c)
@@ -71,7 +76,6 @@ func TestGuardShellCommand_Passes(t *testing.T) {
 		line string
 	}{
 		{nil, "plain cat", "cat /k/settings/permissions.yaml"},
-		{nil, "grep through the tilde path", "grep allow ~/.kiro/settings/permissions.yaml"},
 		{nil, "head on a bucket json", "head /k/workspace-roots/b/permissions.json"},
 		{&[]string{"/k/settings/permissions.yaml"}, "argv cat by absolute program", "/usr/bin/cat"},
 		{nil, "unrelated command", "go test ./internal/policyfile"},
@@ -91,12 +95,8 @@ func TestGuardShellCommand_Passes(t *testing.T) {
 // A plain read runs the system binary it was judged as, never a same-named program found on PATH.
 func TestGuardShellCommand_PinsTheReader(t *testing.T) {
 	t.Parallel()
-	run, r := GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "  cat /k/settings/permissions.yaml"})
-	if r || run.Line != "/usr/bin/cat /k/settings/permissions.yaml" {
-		t.Errorf("shell line = %q refused %v, want the pinned cat", run.Line, r)
-	}
 	args := []string{"/k/settings/permissions.yaml"}
-	run, r = GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "cat", Args: &args})
+	run, r := GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "cat", Args: &args})
 	if r || run.Line != "/usr/bin/cat" {
 		t.Errorf("argv program = %q refused %v, want /usr/bin/cat", run.Line, r)
 	}
@@ -120,5 +120,69 @@ func TestGuardShellCommand_PinsTheReader(t *testing.T) {
 	run, r = GuardShellCommand(ShellCommand{KiroHome: "/k", Line: "cat a.txt"})
 	if r || run.Line != "cat a.txt" {
 		t.Errorf("a command naming no permission file = %q refused %v, want it unchanged", run.Line, r)
+	}
+}
+
+// A shell line that quotes, escapes, expands, globs or comments is refused: the shell would hand the reader words
+// the guard never saw, such as rg's --pre out of '--pre=x'.
+func TestGuardShellCommand_RefusesALineTheShellWouldRewrite(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{
+		"rg '--pre=x' a /k/settings/permissions.yaml",
+		`rg "--pre" x a /k/settings/permissions.yaml`,
+		`rg \--pre x a /k/settings/permissions.yaml`,
+		"rg --pr$@e x a /k/settings/permissions.yaml",
+		"rg {--pre,x} a /k/settings/permissions.yaml",
+		"rg x /k/settings/permissions.yaml *",
+		"cat /k/settings/permissions.yaml /tmp/?",
+		"cat /k/settings/permissions.yaml /tmp/[a]",
+		"grep allow ~/.kiro/settings/permissions.yaml",
+		"cat ${KIRO_HOME}/settings/permissions.yaml",
+		"cat /k/settings/permissions.yaml #x",
+		"cat\u00a0/k/settings/permissions.yaml",
+	} {
+		if _, r := GuardShellCommand(ShellCommand{KiroHome: "/k", Line: line}); !r {
+			t.Errorf("%q passed, want it refused", line)
+		}
+	}
+}
+
+// A plain shell-line read runs as the argv it was judged as, with no shell.
+func TestGuardShellCommand_RunsTheJudgedArgv(t *testing.T) {
+	t.Parallel()
+	run, r := GuardShellCommand(ShellCommand{KiroHome: "/k", Line: " \tcat  -n /k/settings/permissions.yaml\t"})
+	want := []string{"-n", "/k/settings/permissions.yaml"}
+	if r || run.Line != "/usr/bin/cat" || run.Args == nil || !slices.Equal(*run.Args, want) {
+		t.Errorf("shell line = %q %v refused %v, want /usr/bin/cat %q", run.Line, run.Args, r, want)
+	}
+}
+
+// rg reads flags from RIPGREP_CONFIG_PATH's file, which the guard never judged.
+func TestReadArgv_GivesRgNoConfig(t *testing.T) {
+	t.Parallel()
+	args := []string{"allow", "/k/settings/permissions.yaml"}
+	if got := readArgv("/usr/bin/rg", args); !slices.Equal(got, append([]string{"--no-config"}, args...)) {
+		t.Errorf("readArgv(rg) = %q, want --no-config first", got)
+	}
+	if got := readArgv("/usr/bin/cat", args); !slices.Equal(got, args) {
+		t.Errorf("readArgv(cat) = %q, want the args unchanged", got)
+	}
+}
+
+func TestGuardShellCommand_APinnedRgReadsNoConfig(t *testing.T) {
+	t.Parallel()
+	bin, ok := systembin.Resolve("rg")
+	if !ok {
+		t.Skip("no rg in the system binary directories")
+	}
+	want := []string{"--no-config", "allow", "/k/settings/permissions.yaml"}
+	for name, c := range map[string]ShellCommand{
+		"shell line": {KiroHome: "/k", Line: "rg allow /k/settings/permissions.yaml"},
+		"argv":       {KiroHome: "/k", Line: "rg", Args: &[]string{"allow", "/k/settings/permissions.yaml"}},
+	} {
+		run, r := GuardShellCommand(c)
+		if r || run.Line != bin || run.Args == nil || !slices.Equal(*run.Args, want) {
+			t.Errorf("%s = %q %v refused %v, want %s %q", name, run.Line, run.Args, r, bin, want)
+		}
 	}
 }

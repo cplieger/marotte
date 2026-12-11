@@ -127,7 +127,7 @@ func startQASignIn(ctx context.Context, vault *signin.Vault, id signin.BackendID
 			case <-tick.C:
 			}
 			if vault.Status(id).Kind == signin.StatusSignedIn {
-				rep := vault.Answer(ctx, id)
+				rep := vault.Answer(ctx, vault.Admit(id))
 				slog.Info("qa: scripted credential ask", "refused", rep.Err != nil)
 			}
 		}
