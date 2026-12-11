@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/textsafe"
@@ -96,10 +97,16 @@ type harness struct {
 
 func newHarness(t *testing.T, opts ...Option) *harness {
 	t.Helper()
+	return newHarnessOn(t, filemode.OS(), opts...)
+}
+
+// newHarnessOn is newHarness over disk.
+func newHarnessOn(t *testing.T, disk filemode.Disk, opts ...Option) *harness {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := t.TempDir()
 	b := newFakeBackend()
-	v := signin.Open(ctx, dir, filemode.OS(), b)
+	v := signin.Open(ctx, dir, disk, b)
 	t.Cleanup(func() {
 		cancel()
 		v.Wait()
@@ -273,6 +280,46 @@ func TestLogout_RemoveFailureIs500AndKeepsTheAccount(t *testing.T) {
 	if w := hs.whoami(); w.State != whoamiSignedIn {
 		t.Errorf("after a failed logout whoami = %+v, want still signed in", w)
 	}
+}
+
+// heldRemoval is the host filesystem whose Remove waits, once armed, until release closes.
+type heldRemoval struct {
+	filemode.Disk
+	armed   chan struct{}
+	release chan struct{}
+}
+
+func (d *heldRemoval) Remove(path string) error {
+	select {
+	case <-d.armed:
+		<-d.release
+	default:
+	}
+	return d.Disk.Remove(path)
+}
+
+// A removal that does not finish in time leaves the sign-out in doubt: a 503 whose code the browser words as such.
+func TestLogout_AnUnconfirmedRemovalIs503InDoubt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		disk := &heldRemoval{Disk: filemode.OS(), armed: make(chan struct{}), release: make(chan struct{})}
+		hs := newHarnessOn(t, disk)
+		hs.signIn("a@example.com")
+		t.Cleanup(func() { close(disk.release) })
+		close(disk.armed)
+
+		rec := hs.do(http.MethodPost, "/api/logout", "")
+
+		var body struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("logout body %q: %v", rec.Body.String(), err)
+		}
+		if rec.Code != http.StatusServiceUnavailable || body.Code != "sign_out_in_doubt" || body.Error == "" {
+			t.Errorf("logout while the removal is held = %d %s, want 503 sign_out_in_doubt", rec.Code, rec.Body.String())
+		}
+	})
 }
 
 func TestLoginControls_StillGateTheDoors(t *testing.T) {
