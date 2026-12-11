@@ -276,8 +276,8 @@ func TestHealBudget_ProgressBetweenThrottlesResumesEveryOne(t *testing.T) {
 	}
 }
 
-// A resume succeeds only once its steps keep producing output for healHeadwayWindow from their first output frame,
-// so a throttle that pauses the run again inside the window spends a heal and keeps the doubling spacing.
+// A resume succeeds only once its steps still produce output healHeadwayWindow after their first output frame, with
+// no pause between, so a throttle that pauses the run again inside the window spends a heal and keeps the doubling spacing.
 func TestHealBudget_AResumeSucceedsOnlyOnOutputLastingTheWindow(t *testing.T) {
 	t.Parallel()
 	start := time.Unix(1_000_000, 0)
