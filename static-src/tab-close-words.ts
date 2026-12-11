@@ -3,14 +3,14 @@
 import type { TabKind } from "./types.js";
 
 /** The tab facts the words depend on: a closed Bot survives a close under any retention. */
-export interface ClosingTab {
+interface ClosingTab {
   readonly kind: TabKind;
   readonly bot: boolean;
   /** False for a view, whose close tears nothing down. */
   readonly owns: boolean;
 }
 
-export interface CloseWords {
+interface CloseWords {
   readonly text: string;
   /** Whether the close deletes the chat, which the × shows in the danger tone. */
   readonly deletes: boolean;
