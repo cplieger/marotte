@@ -1,6 +1,6 @@
-import { apiAction, retryNetwork, REPLAY, RETRY_STANDARD } from "./index.js";
-import { decodeGitResult } from "./git-changes.js";
-import { serverSentence } from "./server-sentence.js";
+import { apiAction, retryNetwork, REPLAY, RETRY_STANDARD, type ActionErrorLike } from "./index.js";
+import { decodeGitResult, gitSaid } from "./git-changes.js";
+import { inDoubt, serverSentence } from "./server-sentence.js";
 
 import { truncate } from "../strings.js";
 
@@ -16,6 +16,11 @@ export const BRANCH_MOVES = ["git.checkout_branch", "git.create_branch"] as cons
 const decodeCheckout = (data: unknown): void => {
   decodeGitResult(data);
 };
+
+function moveFailure(err: ActionErrorLike, lead: string): string {
+  const said = gitSaid(err);
+  return said === undefined ? serverSentence(err, lead) : inDoubt(err, `${lead}: ${said}`);
+}
 
 /** Check out an existing branch: HEAD is set to a value, so a lost answer is replayed. Optimistic UI
  *  is the caller's, so args stay structuredClone-safe for a Retry. */
@@ -34,7 +39,7 @@ export const checkoutBranch = apiAction<CheckoutArgs, void>({
   decode: decodeCheckout,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
-  error: (args, err) => serverSentence(err, `Could not check out "${truncate(args.branch)}"`),
+  error: (args, err) => moveFailure(err, `Could not check out "${truncate(args.branch)}"`),
 });
 
 /** Create a branch and check it out. A second apply would find the branch made, so only the
@@ -53,5 +58,5 @@ export const createBranch = apiAction<CheckoutArgs, void>({
   }),
   decode: decodeCheckout,
   retryable: retryNetwork,
-  error: (args, err) => serverSentence(err, `Could not create "${truncate(args.branch)}"`),
+  error: (args, err) => moveFailure(err, `Could not create "${truncate(args.branch)}"`),
 });

@@ -3,6 +3,8 @@
 
 import type { ActionErrorLike, NotifierRetry } from "@cplieger/reactive/actions";
 
+import { failureText } from "./server-sentence.js";
+
 type SubjectNotice = (
   subject: string,
   message: string,
@@ -34,7 +36,7 @@ export function errorAbout<A>(
   prefix: string | ((args: A, err: ActionErrorLike) => string),
 ): (args: A, err: ActionErrorLike) => string {
   const spec = (args: A, err: ActionErrorLike): string => {
-    const message = typeof prefix === "string" ? `${prefix}: ${err.message}` : prefix(args, err);
+    const message = typeof prefix === "string" ? failureText(err, prefix) : prefix(args, err);
     stage(subjectOf(args), args);
     return message;
   };

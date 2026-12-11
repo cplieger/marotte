@@ -2,6 +2,7 @@
 // knowledge_indexing frames name a per-agent store this endpoint cannot read (handlers/knowledge-indexing.ts shows them).
 
 import { el } from "@cplieger/reactive";
+import { inDoubt, saidOr } from "./actions/server-sentence.js";
 import { join } from "@cplieger/keyenc";
 import { byId, maybeEl } from "./dom.js";
 import { buildAddForm, wireAddForm } from "./add-form.js";
@@ -466,10 +467,12 @@ async function onAdd(
   if (out.status !== "success") {
     row.setError(
       out.status !== "error"
-        ? "The add was cancelled before it ran."
+        ? out.status === "cancelled" && out.mayHaveRun === true
+          ? inDoubt(out, "The add was cancelled.")
+          : "The add was cancelled before it ran."
         : mayStillApply(out.error)
           ? `Still adding "${label}"; the list updates when it lands`
-          : out.error.message,
+          : saidOr(out.error, `Could not add "${label}"`),
       pathInput,
     );
     pathInput.focus();

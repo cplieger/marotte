@@ -126,6 +126,12 @@ func TestHandleMCPReconnect_WithNoEngineIsUnavailable(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("code = %d, want 503 (%s)", rec.Code, rec.Body.String())
 	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code != "engine_down" {
+		t.Errorf("body = %s (%v), want code engine_down", rec.Body.String(), err)
+	}
 	if n := countCalls(src.lane, methodV3MCPResetServer); n != 0 {
 		t.Errorf("resets sent = %d, want none", n)
 	}

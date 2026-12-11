@@ -3,6 +3,7 @@
 // in device-view.ts.
 
 import { initAllModals } from "./modals.js";
+import { saidOr } from "./actions/server-sentence.js";
 import { toggleSettingsView, toggleGitView } from "./tabs.js";
 import { initGitBadge } from "./git-badge.js";
 import { initTools, loadToolsList } from "./tools.js";
@@ -941,7 +942,7 @@ function initDefaultModelControl(): void {
         {
           silent: true,
           onError: (err) => {
-            reason = err.message;
+            reason = saidOr(err, "Could not save the default model");
           },
         },
       )

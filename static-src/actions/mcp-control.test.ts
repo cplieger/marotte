@@ -1,12 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
+import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
 
 vi.mock("../toast.js", () =>
   import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
 );
 
 import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
-import { reconnectServer, relayOAuthCallback, signInServer } from "./mcp.js";
+import {
+  clearClientSecret,
+  reconnectServer,
+  relayOAuthCallback,
+  setClientSecret,
+  signInOrganization,
+  signInServer,
+  signOutOrganization,
+} from "./mcp.js";
 
 const mockFetch = vi.fn();
 
@@ -40,30 +48,53 @@ describe("reconnectServer", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [503, "The agent engine is not running. Try again once it is back."],
-    [502, "kiro-cli did not reset the server."],
-  ])("a %i shows the server's sentence and never reports success", async (status, sentence) => {
+  // internal/httpreply EngineDown: nothing reached kiro-cli, so the reset is resent and then worded as refused.
+  it("a 503 engine_down is resent, then shows the server's sentence", async () => {
     const toast = await import("../toast.js");
     vi.mocked(toast.error).mockClear();
+    const sentence = "The agent engine is not running. Try again once it is back.";
     mockFetch.mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify({ error: sentence }), { status })),
+      Promise.resolve(
+        new Response(JSON.stringify({ error: sentence, code: "engine_down" }), { status: 503 }),
+      ),
     );
+    vi.useRealTimers();
     const done = vi.fn();
-    const settled = reconnectServer
-      .dispatch({ server: "everything" }, { onSuccess: done })
-      .catch(() => undefined);
-    await vi.advanceTimersByTimeAsync(5_000);
-    await settled;
-    // An unkeyed write that may have run is never resent.
-    expect(mockFetch).toHaveBeenCalledOnce();
+    await reconnectServer.dispatch({ server: "everything" }, { onSuccess: done }).outcome;
+    expect(mockFetch.mock.calls.length).toBeGreaterThan(1);
     expect(done).not.toHaveBeenCalled();
-    expect(toast.error).toHaveBeenCalledWith(
-      mayHaveRun(`Could not reconnect integration: ${sentence}`),
-      // Unkeyed, so no Retry.
-      undefined,
-    );
+    expect(vi.mocked(toast.error).mock.calls.map((c) => c[0])).toEqual([
+      `Could not reconnect integration: ${sentence}`,
+    ]);
   });
+
+  it.each([
+    [503, "Service Unavailable"],
+    [502, "kiro-cli did not reset the server."],
+  ])(
+    "an uncoded %i may have run: worded so, and never reports success",
+    async (status, sentence) => {
+      const toast = await import("../toast.js");
+      vi.mocked(toast.error).mockClear();
+      mockFetch.mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ error: sentence }), { status })),
+      );
+      const done = vi.fn();
+      const settled = reconnectServer
+        .dispatch({ server: "everything" }, { onSuccess: done })
+        .catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await settled;
+      // An unkeyed write that may have run is never resent.
+      expect(mockFetch).toHaveBeenCalledOnce();
+      expect(done).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith(
+        `Could not reconnect integration: ${IN_DOUBT}`,
+        // Unkeyed, so no Retry.
+        undefined,
+      );
+    },
+  );
 });
 
 describe("signInServer", () => {
@@ -157,5 +188,32 @@ describe("relayOAuthCallback", () => {
 
     expect(toast.error).not.toHaveBeenCalled();
     expect(toast.showToast).not.toHaveBeenCalled();
+  });
+});
+
+// internal/httpreply EngineDown answers each of these while no engine runs: the request reached nothing.
+describe("a request no engine was running to take", () => {
+  const secret = { server: "linear", url: "https://mcp.example/mcp", clientId: "c", issuer: "" };
+  it.each([
+    ["sign-in", () => signInServer.dispatch({ server: "linear" }).outcome],
+    ["set client secret", () => setClientSecret.dispatch({ ...secret, secret: "s" }).outcome],
+    ["clear client secret", () => clearClientSecret.dispatch(secret).outcome],
+    ["organization sign-in", () => signInOrganization.dispatch().outcome],
+    ["organization sign-out", () => signOutOrganization.dispatch().outcome],
+  ])("%s that answers 503 engine_down ran nothing", async (_name, send) => {
+    mockFetch.mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ error: "The agent engine is not running.", code: "engine_down" }),
+          { status: 503 },
+        ),
+      ),
+    );
+    vi.useRealTimers();
+    const o = await send();
+    expect(o.status === "error" ? [o.error.code, o.error.mayHaveRun === true] : o.status).toEqual([
+      "engine_down",
+      false,
+    ]);
   });
 });

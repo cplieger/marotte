@@ -4,6 +4,7 @@
 import { ActionError, API_TIMEOUT_MS, apiAction, defineAction } from "./index.js";
 import { apiPostRawOrError } from "../api-client.js";
 import { readDownload } from "./download.js";
+import { failureText } from "./server-sentence.js";
 import { stillOr } from "./still-applying.js";
 import { seg } from "../path-segment.js";
 
@@ -97,7 +98,7 @@ export const previewMemoryImport = defineAction<{ content: string }, unknown>({
     }
     throw new ActionError(r.error, { status: 0, code: "network" });
   },
-  error: (_args, err) => `Couldn't preview the import: ${err.message}`,
+  error: (_args, err) => failureText(err, "Couldn't preview the import"),
 });
 
 /** Posts another assistant's JSONL answer as the raw body; resolves to the server's import report, unread. */

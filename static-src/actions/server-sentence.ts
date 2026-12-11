@@ -1,34 +1,61 @@
-/** reactive's words on a write that may have run (write-outcome.ts `MAY_HAVE_RUN`, which its exports omit). */
-const MAY_HAVE_RUN = "it may already be saved; check before sending it again";
-const MAY_HAVE_RUN_TAIL = `: ${MAY_HAVE_RUN}`;
+import type { ActionErrorLike, ActionOutcome } from "@cplieger/reactive/actions";
 
-/** `message` without reactive's may-have-run words, for a server sentence that already says the write is in doubt. */
-export function withoutMayHaveRun(message: string): string {
-  if (message === MAY_HAVE_RUN) {
-    return "";
+/** marotte's words for a write whose effect is unknown, chosen from the failure's `mayHaveRun` flag. */
+const IN_DOUBT = "it may have gone through, so check before you try again";
+
+type Failure = Pick<ActionErrorLike, "message" | "status" | "mayHaveRun">;
+
+const IN_DOUBT_SENTENCE = `${IN_DOUBT.charAt(0).toUpperCase()}${IN_DOUBT.slice(1)}.`;
+
+/** `text`, ending in marotte's in-doubt words when the write may have run: as a sentence of their own after a `text`
+ *  that ends in a period, else after a colon. */
+export function inDoubt(err: Pick<ActionErrorLike, "mayHaveRun">, text: string): string {
+  if (err.mayHaveRun !== true) {
+    return text;
   }
-  return message.endsWith(MAY_HAVE_RUN_TAIL)
-    ? message.slice(0, -MAY_HAVE_RUN_TAIL.length)
-    : message;
+  return text.endsWith(".") ? `${text} ${IN_DOUBT_SENTENCE}` : `${text}: ${IN_DOUBT}`;
 }
 
-/** A failure's words: the server's sentence after `lead`, else `fallback`, ending in reactive's may-have-run words
- *  when the error carries them. `@cplieger/reactive/fetch` falls back to the literal `HTTP <status>` for an empty
- *  body, and a transport failure (`status === 0`) carries a browser sentence, so neither counts as the server's. */
-export function serverSentence(
-  err: { readonly message: string; readonly status?: number },
-  fallback: string,
-  lead = "",
+/** `text` for a dispatch that settled with no answer, ending in marotte's in-doubt words when it was cancelled after
+ *  it may have run. */
+export function unanswered(
+  o: Exclude<ActionOutcome<unknown>, { status: "success" } | { status: "error" }>,
+  text: string,
 ): string {
-  const { message } = err;
-  const said = withoutMayHaveRun(message);
-  const status = err.status ?? 0;
-  const text =
-    status < 400 || said === "" || said === `HTTP ${String(status)}` ? fallback : lead + said;
-  return withMayHaveRun(err, text);
+  return o.status === "cancelled" ? inDoubt(o, text) : text;
 }
 
-/** `text`, ending in reactive's may-have-run words when `err`'s message carries them. */
-export function withMayHaveRun(err: { readonly message: string }, text: string): string {
-  return withoutMayHaveRun(err.message) === err.message ? text : text + MAY_HAVE_RUN_TAIL;
+/** `prefix: ` and the failure's own sentence, or marotte's in-doubt words when the write may have run: reactive's
+ *  message then carries its own developer text, which no screen shows. */
+export function failureText(err: Failure, prefix: string): string {
+  return err.mayHaveRun === true ? inDoubt(err, prefix) : `${prefix}: ${err.message}`;
+}
+
+/** The failure's own sentence, or marotte's in-doubt words as a sentence when the write may have run. */
+export function ownSentence(err: Failure): string {
+  return err.mayHaveRun === true ? IN_DOUBT_SENTENCE : err.message;
+}
+
+/** The failure's own sentence, or `fallback` ending in marotte's in-doubt words when the write may have run. */
+export function saidOr(err: Failure, fallback: string): string {
+  return err.mayHaveRun === true ? inDoubt(err, fallback) : err.message;
+}
+
+/** An action's `error` for a fixed lead, worded by {@link failureText}. */
+export function failedTo(prefix: string): (args: unknown, err: ActionErrorLike) => string {
+  return (_args, err) => failureText(err, prefix);
+}
+
+/** A failure's words: the server's sentence after `lead`, else `fallback`, which ends in marotte's in-doubt words
+ *  when the write may have run. `@cplieger/reactive/fetch` falls back to the literal `HTTP <status>` for an empty
+ *  body, and a transport failure (`status === 0`) carries a browser sentence, so neither counts as the server's. */
+export function serverSentence(err: Failure, fallback: string, lead = ""): string {
+  if (err.mayHaveRun === true) {
+    return inDoubt(err, fallback);
+  }
+  const { message } = err;
+  const status = err.status ?? 0;
+  return status < 400 || message === "" || message === `HTTP ${String(status)}`
+    ? fallback
+    : lead + message;
 }

@@ -24,9 +24,11 @@ vi.mock("../mcp-state.js", () => ({
   updateConfiguredEntry: vi.fn(),
   removeConfiguredEntry: vi.fn(),
   insertConfiguredEntry: vi.fn(),
+  mcpState: { refetchServers: vi.fn() },
 }));
 
 import {
+  mcpState,
   updateConfiguredEntry,
   removeConfiguredEntry,
   insertConfiguredEntry,
@@ -47,6 +49,7 @@ const mockFetch = vi.fn();
 const mockUpdate = vi.mocked(updateConfiguredEntry);
 const mockRemove = vi.mocked(removeConfiguredEntry);
 const mockInsert = vi.mocked(insertConfiguredEntry);
+const mockRefetch = vi.mocked(mcpState.refetchServers);
 
 function makeServer(id: string, enabled = true): Server {
   return { id, name: `srv-${id}`, transport: "stdio", enabled, created_at: 1000, updated_at: 1000 };
@@ -55,7 +58,37 @@ function makeServer(id: string, enabled = true): Server {
 beforeEach(() => {
   resetActionFramework();
   mockFetch.mockReset();
+  mockRefetch.mockClear();
   vi.stubGlobal("fetch", mockFetch);
+});
+
+// A 500 may have changed the list, so the screen keeps no guess: it reads the server's list again.
+describe("a toggle or a removal whose answer may have run", () => {
+  const serverError = () =>
+    Promise.resolve(new Response(JSON.stringify({ error: "save failed" }), { status: 500 }));
+
+  it("reads the list again after a toggle", async () => {
+    mockUpdate.mockReturnValue(makeServer("a", true));
+    mockFetch.mockImplementation(serverError);
+    const o = await toggleServer.dispatch({ id: "a", enabled: false }).outcome;
+    expect(o.status === "error" && o.error.mayHaveRun).toBe(true);
+    expect(mockRefetch).toHaveBeenCalledOnce();
+  });
+
+  it("reads the list again after a removal", async () => {
+    mockRemove.mockReturnValue([makeServer("b"), 1]);
+    mockFetch.mockImplementation(serverError);
+    const o = await deleteServer.dispatch({ id: "b" }).outcome;
+    expect(o.status === "error" && o.error.mayHaveRun).toBe(true);
+    expect(mockRefetch).toHaveBeenCalledOnce();
+  });
+
+  it("does not read it again after a refusal, which rolls back", async () => {
+    mockUpdate.mockReturnValue(makeServer("a", true));
+    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "no" }), { status: 409 }));
+    await toggleServer.dispatch({ id: "a", enabled: false }).outcome;
+    expect(mockRefetch).not.toHaveBeenCalled();
+  });
 });
 
 describe("toggleServer optimistic + rollback", () => {

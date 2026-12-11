@@ -2,6 +2,7 @@
 // sidebar History section's closed rows share, so both ask the same question and send the same delete.
 
 import { loadBotSetup } from "./actions/bots.js";
+import { failureText } from "./actions/server-sentence.js";
 import { type DeleteGuard, deleteChat as deleteChatAction } from "./actions/chat.js";
 import { retryNetwork } from "./actions/index.js";
 import { serverImpactOf } from "./actions/close-impact.js";
@@ -280,7 +281,7 @@ async function deleteChatAsked(
           : undefined;
         actionNotice(
           target.chatID,
-          `Could not delete chat: ${outcome.error.message}`,
+          failureText(outcome.error, "Could not delete chat"),
           "error",
           retry,
         );

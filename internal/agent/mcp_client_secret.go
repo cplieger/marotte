@@ -179,8 +179,7 @@ func (reg *mcpRegistry) handleClientSecret(w http.ResponseWriter, r *http.Reques
 	case errors.Is(err, errNoSecretStore):
 		httpreply.Conflict(w, "marotte holds no credential store, so kiro-cli cannot keep a client secret.")
 	case errors.Is(err, errMCPResetNoEngine):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+		httpreply.EngineDown(w)
 	case kiroErrorCode(err) == authorizationServerMismatch:
 		httpreply.Conflict(w, clientSecretRefusal(err)+".")
 	default:

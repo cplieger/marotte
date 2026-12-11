@@ -3,7 +3,7 @@
 
 import { apiAction } from "./index.js";
 import type { ActionErrorLike } from "./index.js";
-import { withoutMayHaveRun } from "./server-sentence.js";
+import { failureText } from "./server-sentence.js";
 import { seg } from "../path-segment.js";
 
 interface PowerArgs {
@@ -11,14 +11,14 @@ interface PowerArgs {
 }
 
 function failure(verb: string, name: string, err: ActionErrorLike): string {
-  // The server's sentence already says the change was made, so reactive's may-have-run words would repeat it.
+  // internal/agent/powers.go's 502 after the change was made.
   if (err.code === "render_failed") {
-    return withoutMayHaveRun(err.message);
+    return `${name} was ${verb === "install" ? "installed" : "removed"}, but its MCP servers could not be configured`;
   }
   if (err.code === "timeout") {
     return `Still ${verb === "install" ? "installing" : "removing"} ${name}; the list updates when it finishes`;
   }
-  return `Couldn't ${verb} ${name}: ${err.message}`;
+  return failureText(err, `Couldn't ${verb} ${name}`);
 }
 
 export const installPower = apiAction<PowerArgs>({

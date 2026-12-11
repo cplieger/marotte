@@ -5,6 +5,7 @@
 // form: the shell is one click away, and every result set's closing note says so.
 
 import { closeModal, openModal, RollingOutput } from "./modals.js";
+import { failureText } from "./actions/server-sentence.js";
 import { confirm as confirmDialog } from "./confirm.js";
 import { findGlyph, ICON_PIN, ICON_PIN_FILLED, ICON_TRASH } from "./icons.js";
 import { iconEl } from "./icon-el.js";
@@ -1292,7 +1293,7 @@ function reportAddFailure(err: ActionErrorLike): void {
     reportRateLimit(limit);
     return;
   }
-  toastError(`Could not add tool: ${err.message}`);
+  toastError(failureText(err, "Could not add tool"));
 }
 
 /** A refused removal of `name`: the blocker is the essential dependent a cascade would take, else

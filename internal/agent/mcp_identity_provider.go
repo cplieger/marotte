@@ -359,8 +359,7 @@ func (reg *mcpRegistry) handleIdentityProviderSignIn(w http.ResponseWriter, r *h
 	case err == nil:
 		w.WriteHeader(http.StatusAccepted)
 	case errors.Is(err, errMCPResetNoEngine):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+		httpreply.EngineDown(w)
 	default:
 		httpreply.Conflict(w, err.Error())
 	}
@@ -377,8 +376,7 @@ func (reg *mcpRegistry) handleIdentityProviderSignOut(w http.ResponseWriter, r *
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, errMCPResetNoEngine):
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("The agent engine is not running. Try again once it is back."))
+		httpreply.EngineDown(w)
 	default:
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON("kiro-cli did not sign out of the organization."))
 	}

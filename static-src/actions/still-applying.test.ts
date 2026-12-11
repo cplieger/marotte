@@ -16,7 +16,13 @@ vi.mock("../run-store.js", async (importOriginal) => ({
   invalidateRun: vi.fn(),
 }));
 
-import { configure, configureApi } from "@cplieger/reactive/actions";
+import {
+  ActionError,
+  configure,
+  configureApi,
+  defineAction,
+  type NotifierRetry,
+} from "@cplieger/reactive/actions";
 import { setHookEnabled } from "./hooks.js";
 import { deleteMemory, updateMemory } from "./memory.js";
 import {
@@ -27,6 +33,7 @@ import {
   removeKnowledge,
 } from "./knowledge.js";
 import { retryRun } from "./runs.js";
+import { retryUnlessStill, rolledBackWhileStill } from "./still-applying.js";
 import { configureSubjectNotice } from "./subject.js";
 
 function json(status: number, body: unknown): () => Promise<Response> {
@@ -166,5 +173,113 @@ describe("a knowledge add", () => {
     m.answer = json(503, { error: "busy" });
     await addKnowledge.dispatch({ path: "docs" }).outcome;
     expect(m.calls).toBe(1);
+  });
+});
+
+describe("a change kept after an answer that may have run", () => {
+  // The notification's Retry resends a copy of the args and keeps the first dispatch's change.
+  it("is rolled back when the Retry's resend answers still_applying", async () => {
+    const until = Date.now() + 60_000;
+    const answers = [
+      new ActionError("lost", { status: 503, mayHaveRun: true, replayUntil: until }),
+      new ActionError("still", {
+        status: 504,
+        code: "still_applying",
+        mayHaveRun: true,
+        replayUntil: until,
+      }),
+    ];
+    let retry: NotifierRetry | undefined;
+    configure({
+      success: vi.fn(),
+      error: (_msg, r) => {
+        retry = r;
+      },
+    });
+    let shown = "confirmed";
+    const change = defineAction<{ chatID: string; to: string }, undefined, string>({
+      name: "test.still_after_retry",
+      idempotencyKey: true,
+      retryable: retryUnlessStill,
+      ...rolledBackWhileStill(
+        ({ to }) => {
+          const prev = shown;
+          shown = to;
+          return prev;
+        },
+        (_args, prev) => {
+          if (prev !== undefined) {
+            shown = prev;
+          }
+        },
+      ),
+      run: () => Promise.reject(answers.shift() ?? new Error("no answer left")),
+    });
+
+    await change.dispatch({ chatID: "c", to: "picked" }).outcome;
+    expect(shown).toBe("picked");
+    expect(retry).toBeDefined();
+    retry?.onClick();
+
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(0);
+      expect(shown).toBe("confirmed");
+    });
+  });
+
+  it("leaves a later confirmed change when an older Retry answers still_applying", async () => {
+    const until = Date.now() + 60_000;
+    const answers: (ActionError | undefined)[] = [
+      new ActionError("lost", { status: 503, mayHaveRun: true, replayUntil: until }),
+      undefined,
+      new ActionError("still", {
+        status: 504,
+        code: "still_applying",
+        mayHaveRun: true,
+        replayUntil: until,
+      }),
+    ];
+    let retry: NotifierRetry | undefined;
+    let failures = 0;
+    configure({
+      success: vi.fn(),
+      error: (_msg, r) => {
+        failures += 1;
+        retry ??= r;
+      },
+    });
+    let shown = "confirmed";
+    const change = defineAction<{ chatID: string; to: string }, undefined, string>({
+      name: "test.still_after_later_change",
+      idempotencyKey: true,
+      retryable: retryUnlessStill,
+      ...rolledBackWhileStill(
+        ({ to }) => {
+          const prev = shown;
+          shown = to;
+          return prev;
+        },
+        (_args, prev) => {
+          if (prev !== undefined) {
+            shown = prev;
+          }
+        },
+      ),
+      run: () => {
+        const answer = answers.shift();
+        return answer === undefined ? Promise.resolve(undefined) : Promise.reject(answer);
+      },
+    });
+
+    await change.dispatch({ chatID: "c", to: "first" }).outcome;
+    expect((await change.dispatch({ chatID: "c", to: "second" }).outcome).status).toBe("success");
+    expect(shown).toBe("second");
+    retry?.onClick();
+
+    await vi.waitFor(() => {
+      expect(failures).toBe(2);
+    });
+    expect(answers).toHaveLength(0);
+    expect(shown).toBe("second");
   });
 });
