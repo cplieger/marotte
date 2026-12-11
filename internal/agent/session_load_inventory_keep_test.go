@@ -189,6 +189,8 @@ func TestSessionLoad_AFailureAroundTheLoadKeepsTheSessionWithNoRun(t *testing.T)
 		"kiro-cli's refusal the chat's close cut": fmt.Errorf("%w: %w", marotte.ErrChatClosedDuringCall, kasLoadRefusal),
 		"kiro-cli answered the session busy": fmt.Errorf("ACP error %d: %w: %w", marotte.RPCCodeSessionBusy,
 			marotte.ErrSessionBusy, &marotte.RPCError{Code: marotte.RPCCodeSessionBusy, Message: "A close is in progress"}),
+		"kiro-cli's answer could not be read": fmt.Errorf("session/load: %w: %w", marotte.ErrReplyUndecoded,
+			&marotte.RPCError{Code: marotte.RPCCodeParseError, Message: "marotte could not decode kiro-cli's answer"}),
 	}
 	for name, loadErr := range loads {
 		t.Run(name, func(t *testing.T) {

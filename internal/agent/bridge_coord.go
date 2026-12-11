@@ -1226,16 +1226,18 @@ func (bc *bridgeCoordinator) failedLoad(
 var errSessionKeptForRuns = errors.New("kiro-cli could not reopen this chat's session, which its paused or running " +
 	"workflows need, so the chat keeps it and tries again at your next message")
 
-// loadSaysNothing reports a load failure caused by the engine, the transport or the chat's close, or kiro-cli's
-// session-busy answer (a close of the session is still in progress), never by the session's record. An oversized frame the load's own answer or its session sent recurs on every load, so it is not one; an
-// unattributed one (marotte.ErrFrameUnattributed) failed every pending call and is.
+// loadSaysNothing reports a load failure caused by the engine, the transport or the chat's close, kiro-cli's
+// session-busy answer (a close of the session is still in progress) or an answer marotte could not decode, never by
+// the session's record. An oversized frame the load's own answer or its session sent recurs on every load, so it is
+// not one; an unattributed one (marotte.ErrFrameUnattributed) failed every pending call and is.
 func loadSaysNothing(err error) bool {
 	if te, ok := errors.AsType[*marotte.TransportError](err); ok && te.Retryable {
 		return true
 	}
 	for _, target := range []error{
 		marotte.ErrBridgeExited, marotte.ErrChatClosedDuringCall, marotte.ErrSessionDetached, marotte.ErrNotWritten,
-		marotte.ErrSessionResident, marotte.ErrFrameUnattributed, marotte.ErrSessionBusy, context.Canceled,
+		marotte.ErrSessionResident, marotte.ErrFrameUnattributed, marotte.ErrSessionBusy, marotte.ErrReplyUndecoded,
+		context.Canceled,
 	} {
 		if errors.Is(err, target) {
 			return true
