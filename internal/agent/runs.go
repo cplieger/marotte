@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/keylock"
@@ -135,7 +136,9 @@ type Runs struct {
 	deleteRetryBase  time.Duration
 	// revs mints every run read's revision (run_rev.go).
 	revs revMint
-	mu   sync.Mutex
+	// launching counts the launches in flight (Runs.launchAs), which engineBusy counts as busy.
+	launching atomic.Int32
+	mu        sync.Mutex
 }
 
 // runDiskStore is kiro-cli's run store on disk as the run surface reads and removes it.
