@@ -293,6 +293,8 @@ const (
 	// chat's tab closed (the close cancels the turn and no prompt carries the steer), or an agent
 	// note KAS's turn-end clear named.
 	SteerReasonBoundary SteerReason = "boundary"
+	// SteerReasonHookBlocked is a steer a UserPromptSubmit hook refused at its send: KAS stored nothing.
+	SteerReasonHookBlocked SteerReason = "hook_blocked"
 )
 
 // EntrySteer is the steer payload. Text has the `[notification/<sev>]` prefix stripped; Severity

@@ -134,6 +134,11 @@ func (t *Translator) steeringInjected(ctx context.Context, sc steerScope, k *ses
 	t.stampRunNotice(sc, k.MessageID, text, steer)
 	read := t.steerBufferRead(sc.key, k.MessageID)
 	steer.Resends, steer.Caller, steer.Typed, steer.Parts = read.Replaces, read.Caller, read.Typed, read.Parts
+	// KAS's content holds a UserPromptSubmit hook's additions; the record's row holds the words marotte sent, which
+	// KAS replays as displayText.
+	if read.Text != "" {
+		steer.Text = read.Text
+	}
 	t.appendSteer(ctx, sc, k.MessageID, steer)
 }
 

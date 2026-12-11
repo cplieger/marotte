@@ -54,6 +54,7 @@ const (
 	evRefused                         // a send answered queued:false
 	evPostLoadClear                   // the clear before a reloaded session's first send
 	evJobWake                         // a flush or owed-probe job runs
+	evBlocked                         // a UserPromptSubmit hook refused a send; KAS stored nothing
 	nSteerEvents
 )
 
@@ -96,6 +97,8 @@ const (
 	rDrop
 	// rPark: back to parked, no longer in KAS.
 	rPark
+	// rBlocked: retired with a hook_blocked note, never sent again.
+	rBlocked
 )
 
 func channelRule(c channelState, ev steerEvent) chanRule { //nolint:gocyclo // one flat case per event
@@ -128,6 +131,9 @@ func channelRule(c channelState, ev steerEvent) chanRule { //nolint:gocyclo // o
 		return pick(c, cKeep, cImpossible, cImpossible, cImpossible)
 	case evJobWake:
 		return pick(c, cKeep, cFlush, cKeep, cFlush)
+	case evBlocked:
+		// No clear or epoch change happened in KAS, so OPEN stays OPEN.
+		return pick(c, cKeep, cKeep, cKeep, cOwed)
 	case nSteerEvents:
 	}
 	return cUnhandled
@@ -185,6 +191,8 @@ func rowRuleFor(s rowState, ev steerEvent) rowRule { //nolint:gocyclo // one fla
 		return cell(s, rKeep, rPark, rImpossible, rImpossible, rKeep, rKeep)
 	case evJobWake:
 		return cell(s, rKeep, rKeep, rKeep, rRoute, rKeep, rKeep)
+	case evBlocked:
+		return cell(s, rImpossible, rBlocked, rBlocked, rKeep, rKeep, rKeep)
 	case nSteerEvents:
 	}
 	return rUnhandled
