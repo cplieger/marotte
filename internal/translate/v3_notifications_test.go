@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
 	"testing"
@@ -48,20 +49,16 @@ func TestHandleMCPStatus_SubstitutesAnUnstatedFailureReason(t *testing.T) {
 	}
 }
 
-// A reason KAS did state travels verbatim: the substitution must not rewrite,
-// truncate or prefix a real cause.
-func TestHandleMCPStatus_CarriesAStatedFailureReasonVerbatim(t *testing.T) {
-	got := statusFailures(t, map[string]any{
-		"name":         "broken",
-		"status":       "failed",
-		"errorMessage": "connection refused",
-	})
-
+// A stated reason is kiro-cli's or the server's own text and can echo a header or token it was sent, so the report
+// carries a fixed class and the text's size, never the text.
+func TestHandleMCPStatus_AStatedFailureReasonIsClassifiedNotRelayed(t *testing.T) {
+	const msg = "invalid header Authorization: Bearer CANARY"
+	got := statusFailures(t, map[string]any{"name": "broken", "status": "failed", "errorMessage": msg})
 	if len(got) != 1 {
 		t.Fatalf("failures = %+v, want one", got)
 	}
-	if got[0].reason != "connection refused" {
-		t.Errorf("reason = %q, want %q", got[0].reason, "connection refused")
+	if want := failedReason + " (kiro-cli's message, 43 bytes, is not shown)"; got[0].reason != want {
+		t.Errorf("reason = %q, want %q", got[0].reason, want)
 	}
 }
 
@@ -133,7 +130,7 @@ func TestHandleMCPStatus_FailedAuthorizationWithoutURL(t *testing.T) {
 	}{
 		{name: "bare unauthorized", msg: "Unauthorized", want: credentialsRejectedReason},
 		{name: "no message", msg: "", want: credentialsRejectedReason},
-		{name: "a stated detail is kept", msg: "token expired", want: credentialsRejectedReason + ": token expired"},
+		{name: "a stated detail is not shown", msg: "token CANARY expired", want: credentialsRejectedReason + " (kiro-cli's message, 20 bytes, is not shown)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, oauth, failures := statusRecorder(t, map[string]any{
@@ -198,29 +195,34 @@ func TestHandleMCPStatus_RefusedSavedSignInWaitsForSignIn(t *testing.T) {
 }
 
 // A refresh failure a retry can clear (a transient status, a passing OAuth error, an unreachable endpoint), any other
-// failure, and a refusal sentence on a server KAS does not sign in through OAuth stay failures with KAS's reason.
+// failure, and a refusal sentence on a server KAS does not sign in through OAuth stay failures, each with its class: the
+// token endpoint's status, a bare OAuth error code, or the plain failure with the message's size.
 func TestHandleMCPStatus_CurableRefreshFailureStaysFailed(t *testing.T) {
+	refreshed := func(answer string) string { return refreshFailedReason + " (token endpoint " + answer + ")" }
+	unshown := func(msg string) string {
+		return fmt.Sprintf("%s (kiro-cli's message, %d bytes, is not shown)", failedReason, len(msg))
+	}
 	for _, tc := range []struct {
-		name, msg string
-		authType  any
+		name, msg, want string
+		authType        any
 	}{
-		{name: "the token endpoint answered 408", msg: refreshRefusal("answered 408"), authType: "oauth"},
-		{name: "the token endpoint answered 425", msg: refreshRefusal("answered 425"), authType: "oauth"},
-		{name: "the token endpoint answered 429", msg: refreshRefusal("answered 429"), authType: "oauth"},
-		{name: "the token endpoint answered 503", msg: refreshRefusal("answered 503"), authType: "oauth"},
-		{name: "a 400 with server_error", msg: refreshRefusal("answered 400 server_error"), authType: "oauth"},
-		{name: "a 500 with server_error", msg: refreshRefusal("answered 500 server_error"), authType: "oauth"},
-		{name: "an unreachable token endpoint", msg: "Sign-in for notes could not be refreshed (token endpoint could not be reached). The sign-in is kept; retry the server when the token endpoint answers again.", authType: "oauth"},
-		{name: "a bare server_error", msg: "server_error", authType: "oauth"},
-		{name: "a bare temporarily_unavailable", msg: "temporarily_unavailable", authType: "oauth"},
-		{name: "a stored client refused as invalid_client", msg: "invalid_client", authType: "oauth"},
-		{name: "a client refused as unauthorized_client", msg: "unauthorized_client", authType: "oauth"},
-		{name: "a grant the endpoint lacks as unsupported_grant_type", msg: "unsupported_grant_type", authType: "oauth"},
-		{name: "a scope refused as invalid_scope", msg: "invalid_scope", authType: "oauth"},
-		{name: "an organization provider's own code", msg: "org_provider_misconfigured", authType: "oauth"},
-		{name: "a spawn failure", msg: "spawn ENOENT", authType: "oauth"},
-		{name: "a refusal on a server with no authType", msg: refreshRefusal("answered 401")},
-		{name: "a bare code on a server with no authType", msg: "invalid_token"},
+		{name: "the token endpoint answered 408", msg: refreshRefusal("answered 408"), want: refreshed("answered 408"), authType: "oauth"},
+		{name: "the token endpoint answered 425", msg: refreshRefusal("answered 425"), want: refreshed("answered 425"), authType: "oauth"},
+		{name: "the token endpoint answered 429", msg: refreshRefusal("answered 429"), want: refreshed("answered 429"), authType: "oauth"},
+		{name: "the token endpoint answered 503", msg: refreshRefusal("answered 503"), want: refreshed("answered 503"), authType: "oauth"},
+		{name: "a 400 with server_error", msg: refreshRefusal("answered 400 server_error"), want: refreshed("answered 400"), authType: "oauth"},
+		{name: "a 500 with server_error", msg: refreshRefusal("answered 500 server_error"), want: refreshed("answered 500"), authType: "oauth"},
+		{name: "an unreachable token endpoint", msg: "Sign-in for notes could not be refreshed (token endpoint could not be reached). The sign-in is kept; retry the server when the token endpoint answers again.", want: refreshed("could not be reached"), authType: "oauth"},
+		{name: "a bare server_error", msg: "server_error", want: oauthCodeReason + "server_error", authType: "oauth"},
+		{name: "a bare temporarily_unavailable", msg: "temporarily_unavailable", want: oauthCodeReason + "temporarily_unavailable", authType: "oauth"},
+		{name: "a stored client refused as invalid_client", msg: "invalid_client", want: oauthCodeReason + "invalid_client", authType: "oauth"},
+		{name: "a client refused as unauthorized_client", msg: "unauthorized_client", want: oauthCodeReason + "unauthorized_client", authType: "oauth"},
+		{name: "a grant the endpoint lacks as unsupported_grant_type", msg: "unsupported_grant_type", want: oauthCodeReason + "unsupported_grant_type", authType: "oauth"},
+		{name: "a scope refused as invalid_scope", msg: "invalid_scope", want: oauthCodeReason + "invalid_scope", authType: "oauth"},
+		{name: "an organization provider's own code", msg: "org_provider_misconfigured", want: unshown("org_provider_misconfigured"), authType: "oauth"},
+		{name: "a spawn failure", msg: "spawn ENOENT", want: unshown("spawn ENOENT"), authType: "oauth"},
+		{name: "a refusal on a server with no authType", msg: refreshRefusal("answered 401"), want: refreshed("answered 401")},
+		{name: "a bare code on a server with no authType", msg: "invalid_token", want: oauthCodeReason + "invalid_token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := map[string]any{"name": "notes", "status": "failed", "failedAuthorization": false, "errorMessage": tc.msg}
@@ -231,8 +233,8 @@ func TestHandleMCPStatus_CurableRefreshFailureStaysFailed(t *testing.T) {
 			if len(oauth) != 0 {
 				t.Errorf("OAuth prompts = %v, want none", oauth)
 			}
-			if len(failures) != 1 || failures[0].reason != tc.msg {
-				t.Errorf("failures = %+v, want one with reason %q", failures, tc.msg)
+			if len(failures) != 1 || failures[0].reason != tc.want {
+				t.Errorf("failures = %+v, want one with reason %q", failures, tc.want)
 			}
 		})
 	}
@@ -248,8 +250,8 @@ func TestHandleMCPStatus_ConfigInvalidArrivesAsFailed(t *testing.T) {
 	if len(oauth) != 0 {
 		t.Errorf("OAuth prompts = %v, want none", oauth)
 	}
-	if len(failures) != 1 || failures[0].reason != "Invalid MCP server configuration: missing command" {
-		t.Errorf("failures = %+v, want the configuration reason verbatim", failures)
+	if want := configRefusedReason + " (kiro-cli's message, 49 bytes, is not shown)"; len(failures) != 1 || failures[0].reason != want {
+		t.Errorf("failures = %+v, want one with reason %q", failures, want)
 	}
 }
 
@@ -328,7 +330,7 @@ func TestHandleMCPStatus_RecordsTheWholeFrameUnderItsSession(t *testing.T) {
 	}
 	want := []MCPServerReport{
 		{Name: "github", State: MCPReportConnected, Tools: []string{"list_issues"}},
-		{Name: "linear", State: MCPReportFailed, Error: "spawn ENOENT"},
+		{Name: "linear", State: MCPReportFailed, Error: failedReason + " (kiro-cli's message, 12 bytes, is not shown)"},
 		{Name: "slow", State: MCPReportConnecting},
 	}
 	if !reflect.DeepEqual(frames[0].status.Servers, want) {
@@ -368,9 +370,10 @@ func TestHandleMCPStatus_CarriesTheIdentityProvider(t *testing.T) {
 		},
 		{
 			name:  "invalid_config",
-			block: map[string]any{"state": "invalid-config", "errorMessage": "identityProvider.clientId: Too small"},
+			block: map[string]any{"state": "invalid-config", "errorMessage": "identityProvider.clientId: CANARY"},
 			want: &marotte.MCPIdentityProviderStatus{
-				State: marotte.MCPIdentityProviderInvalidConfig, Error: "identityProvider.clientId: Too small",
+				State: marotte.MCPIdentityProviderInvalidConfig,
+				Error: idpInvalidConfigReason + " (kiro-cli's message, 33 bytes, is not shown)",
 			},
 		},
 		{name: "absent"},
@@ -410,21 +413,26 @@ func TestHandleMCPStatus_DecodesEnterpriseAuthorization(t *testing.T) {
 			"name": "refused", "status": "failed", "errorMessage": "Your organization did not grant access.",
 			"enterpriseAuthorization": map[string]any{"reason": "denied"},
 		},
+		{"name": "unstated", "status": "failed", "enterpriseAuthorization": map[string]any{"reason": "failed"}},
 		{"name": "wiki", "status": "connected", "enterpriseAuthorization": map[string]any{}},
 		{"name": "plain", "status": "connected"},
 	}}).Servers
 	want := []MCPServerReport{
 		{
-			Name: "docs", State: MCPReportNeedsOrgSignIn, Error: "Sign in to your organization to use this server.",
+			Name: "docs", State: MCPReportNeedsOrgSignIn, Error: "sign in to your organization to use this server",
 			Enterprise: &marotte.MCPEnterpriseAuth{Reason: "idp-sign-in-required", ServerDescription: "Acme docs"},
 		},
 		{
-			Name: "expired", State: MCPReportNeedsOrgSignIn, Error: "Your organization sign-in expired.",
+			Name: "expired", State: MCPReportNeedsOrgSignIn, Error: "your organization sign-in expired",
 			Enterprise: &marotte.MCPEnterpriseAuth{Reason: "idp-session-expired"},
 		},
 		{
-			Name: "refused", State: MCPReportFailed, Error: "Your organization did not grant access.",
+			Name: "refused", State: MCPReportFailed, Error: "your organization did not grant access to this server",
 			Enterprise: &marotte.MCPEnterpriseAuth{Reason: "denied"},
+		},
+		{
+			Name: "unstated", State: MCPReportFailed, Error: orgSignInFailedReason,
+			Enterprise: &marotte.MCPEnterpriseAuth{Reason: "failed"},
 		},
 		{Name: "wiki", State: MCPReportConnected, Enterprise: &marotte.MCPEnterpriseAuth{}},
 		{Name: "plain", State: MCPReportConnected},
@@ -482,11 +490,10 @@ func TestMCPStatus_ClientSecretRequiredAndStoredDecode(t *testing.T) {
 
 	want := []MCPServerReport{
 		{
-			Name: "refused", State: MCPReportFailed, Error: refusal, ClientSecretRequired: true,
-			AuthorizationServer: "https://auth.example",
+			Name: "refused", State: MCPReportFailed, Error: clientRefusedReason, ClientSecretRequired: true,
 		},
 		{Name: "stored", State: MCPReportConnected, ClientSecretStored: true},
-		{Name: "plain", State: MCPReportFailed, Error: "spawn ENOENT"},
+		{Name: "plain", State: MCPReportFailed, Error: failedReason + " (kiro-cli's message, 12 bytes, is not shown)"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("servers = %+v, want %+v", got, want)
@@ -515,14 +522,14 @@ func TestMCPStatus_RefusedStoredClientSecretAsksForTheSecret(t *testing.T) {
 
 	want := []MCPServerReport{
 		{
-			Name: "machine", State: MCPReportFailed, Error: refused, ClientSecretRequired: true,
-			AuthorizationServer: "https://auth.example", ClientSecretStored: true,
+			Name: "machine", State: MCPReportFailed, Error: clientRefusedReason, ClientSecretRequired: true,
+			ClientSecretStored: true,
 		},
 		{
-			Name: "browser", State: MCPReportFailed, Error: browser, ClientSecretRequired: true,
-			AuthorizationServer: "https://auth.example", ClientSecretStored: true,
+			Name: "browser", State: MCPReportFailed, Error: clientRefusedReason, ClientSecretRequired: true,
+			ClientSecretStored: true,
 		},
-		{Name: "denied", State: MCPReportFailed, Error: denied, ClientSecretStored: true},
+		{Name: "denied", State: MCPReportFailed, Error: unshown(failedReason, denied), ClientSecretStored: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("servers = %+v, want %+v", got, want)
@@ -538,14 +545,14 @@ func TestV3MCPStatusDecodesSkills(t *testing.T) {
 			{"handle": "", "name": "nameless"},
 		},
 		"skippedSkills":   []map[string]any{{"reason": "over-size-limit", "name": "huge", "uri": "skill://huge"}, {"reason": "invalid"}},
-		"skillsListError": "timed out",
+		"skillsListError": "timed out reading CANARY",
 	}}}).Servers
 
 	want := []MCPServerReport{{
 		Name: "docs", State: MCPReportConnected,
 		Skills:        []marotte.MCPSkillInfo{{Handle: "mcp/docs::write", Name: "write", Description: "Write docs"}},
 		SkippedSkills: []marotte.MCPSkippedSkill{{Reason: "over-size-limit", Name: "huge", URI: "skill://huge"}, {Reason: "invalid"}},
-		SkillsError:   "timed out",
+		SkillsError:   skillsListFailedReason + " (kiro-cli's message, 24 bytes, is not shown)",
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("servers = %+v, want %+v", got, want)

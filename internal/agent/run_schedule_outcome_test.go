@@ -19,6 +19,7 @@ import (
 func scheduledHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *launchrule.Store, launchrule.Rule) {
 	t.Helper()
 	h, _, br := newTestHub(opts...)
+	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
 	st, _, err := launchrule.NewStore(t.TempDir())
 	if err != nil {

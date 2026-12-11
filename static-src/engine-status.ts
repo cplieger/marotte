@@ -21,6 +21,13 @@ export const shownEngineStatus: ReadonlySignal<EngineStatus | null> = engineStat
 const REASON_KIRO_CLI_VERSION = "kiro_cli_version";
 const REASON_ACCOUNT_SWITCH = "account_switch";
 const REASON_SIGN_OUT = "sign_out";
+const REASON_IDENTITY_PROVIDER = "identity_provider";
+const NO_ROW: ReadonlySet<string> = new Set([
+  REASON_KIRO_CLI_VERSION,
+  REASON_ACCOUNT_SWITCH,
+  REASON_SIGN_OUT,
+  REASON_IDENTITY_PROVIDER,
+]);
 
 interface EngineRow {
   readonly label: string;
@@ -81,11 +88,10 @@ export function restartPendingText(reasons: readonly string[], configUnreadable 
   const version = reasons.includes(REASON_KIRO_CLI_VERSION);
   const account = reasons.includes(REASON_ACCOUNT_SWITCH);
   const signOut = reasons.includes(REASON_SIGN_OUT);
-  const settings = reasons.filter(
-    (r) => r !== REASON_KIRO_CLI_VERSION && r !== REASON_ACCOUNT_SWITCH && r !== REASON_SIGN_OUT,
-  );
+  const provider = reasons.includes(REASON_IDENTITY_PROVIDER);
+  const settings = reasons.filter((r) => !NO_ROW.has(r));
   const sentences: string[] = [];
-  if (settings.length > 0 || (!version && !account && !signOut)) {
+  if (settings.length > 0 || reasons.length === 0) {
     const labels = settings.map((r) => reasonRow(r)?.label);
     sentences.push(
       labels.length > 0 && labels.every((l) => l !== undefined)
@@ -103,6 +109,9 @@ export function restartPendingText(reasons: readonly string[], configUnreadable 
     sentences.push(
       "The sign-out applies after the agent engine restarts: until then a reply that is running can still use the account.",
     );
+  }
+  if (provider) {
+    sentences.push("The organization sign-in change applies after the agent engine restarts.");
   }
   sentences.push(
     configUnreadable
@@ -230,32 +239,28 @@ function downText(lastExit: EngineExit | undefined): string {
   return `The agent engine could not start${status}.${stalled}${remedy}`;
 }
 
-/** A restart confirmation's question, button, and any sentence put before what the restart interrupts. */
-interface RestartAsk {
-  readonly title: string;
-  readonly confirmLabel: string;
-  readonly lead?: string;
-}
-
-const RESTART_ASK: RestartAsk = { title: "Restart the agent engine?", confirmLabel: "Restart now" };
-
-/** Ask what a restart interrupts and confirm it; true when the reader confirmed. The fresh read matters: busy is
- *  broadcast only while a restart is pending, so the last event may be stale. */
-export async function confirmRestart(ask: RestartAsk = RESTART_ASK): Promise<boolean> {
+/** What a restart now interrupts, as a confirmation's body and variant. The fresh read matters: busy is broadcast
+ *  only while a restart is pending, so the last event may be stale. */
+export async function restartImpact(): Promise<{
+  body: string;
+  variant: "destructive" | "normal";
+}> {
   const fresh = await readEngineStatus();
   const busy = fresh?.busy ?? null;
   const interrupts = busy === null || busy.turns.length > 0 || busy.runs.length > 0;
-  return confirm({
-    title: ask.title,
-    body: `${ask.lead ?? ""}${restartConfirmText(busy)}`,
-    confirmLabel: ask.confirmLabel,
-    variant: interrupts ? "destructive" : "normal",
-  });
+  return { body: restartConfirmText(busy), variant: interrupts ? "destructive" : "normal" };
 }
 
-/** Confirm a restart, then request it. */
+/** Ask what a restart interrupts, confirm it, then request it. */
 export async function requestRestart(): Promise<void> {
-  if (await confirmRestart()) {
+  const impact = await restartImpact();
+  const ok = await confirm({
+    title: "Restart the agent engine?",
+    body: impact.body,
+    confirmLabel: "Restart now",
+    variant: impact.variant,
+  });
+  if (ok) {
     await restartEngine.dispatch(undefined);
   }
 }

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// diagnosticsMaxBytes caps the report returned to the browser; the rest is "[truncated]".
+	// diagnosticsMaxBytes caps the report kiro-cli may print; a longer one cannot be projected and is refused.
 	diagnosticsMaxBytes = 256 * 1024
 
 	// settingsListMaxBytes is the hostile-output bound on the `settings list` document.

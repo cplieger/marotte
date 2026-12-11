@@ -14,7 +14,8 @@ const (
 )
 
 // EngineReason names what a pending restart would apply: a Settings key whose engine value differs from the one the
-// running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch or EngineReasonSignOut.
+// running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch, EngineReasonSignOut or
+// EngineReasonIdentityProvider.
 type EngineReason string
 
 const (
@@ -24,6 +25,9 @@ const (
 	EngineReasonAccountSwitch EngineReason = "account_switch"
 	// EngineReasonSignOut means the running engine was answered an account that has since been signed out.
 	EngineReasonSignOut EngineReason = "sign_out"
+	// EngineReasonIdentityProvider means the organization identity provider changed after the running engine began,
+	// so that engine can no longer save an organization sign-in.
+	EngineReasonIdentityProvider EngineReason = "identity_provider"
 )
 
 // EngineStatus is GET /api/engine's answer and the engine_status event's payload.

@@ -81,54 +81,70 @@ func TestHandleDiagnostics_StdoutOnlyAndShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("body not JSON: %v; body=%s", err, rec.Body.String())
 	}
-	if got["report"] != f.stdout {
-		t.Errorf("report = %q, want %q", got["report"], f.stdout)
+	if !strings.Contains(got["report"], `"version": "1.2.3"`) {
+		t.Errorf("report = %q, want the version", got["report"])
 	}
 	if _, ok := got["error"]; ok {
 		t.Errorf("unexpected error key in success response: %v", got)
 	}
 }
 
-// TestHandleDiagnostics_OversizeCappedAndMarked verifies an oversize
-// diagnostics dump is capped at diagnosticsMaxBytes and marked "[truncated]".
-func TestHandleDiagnostics_OversizeCappedAndMarked(t *testing.T) {
-	line := strings.Repeat("A", 63) + "\n"
-	f := &fakeCLIRunner{stdout: strings.Repeat(line, (diagnosticsMaxBytes+5000)/len(line))}
-	rec := postDiagnostics(t, f)
+// diagnosticsFixture is kiro-cli 3.10's `diagnostic --format json-pretty` shape, with CANARY planted in every field
+// the report leaves out: an env-var value, the working folder, the CLI path and an unknown member.
+const diagnosticsFixture = `{
+  "q-details": {"version": "3.10.0", "hash": "887e15c", "date": "2026-12-08T17:38:12Z (1d ago)"},
+  "system-info": {
+    "os": {"linux": {"kernel_version": "6.18", "pretty_name": "Debian GNU/Linux 13 (trixie)", "build_id": null, "x": "CANARY"}},
+    "chip": "Intel", "total-cores": 14, "memory": "125.53 GB"
+  },
+  "environment": {"cwd": "/w/CANARY", "cli-path": "/opt/CANARY/kiro-cli", "install-method": "unknown"},
+  "cloud": {"remote-sessions-endpoint-configured": false, "cloud-config-endpoint-configured": true,
+    "extracted-kas-versions": ["3.10.0"]},
+  "env-vars": {"KIRO_API_KEY": "CANARY", "PATH": "/CANARY/bin"},
+  "extra": "CANARY"
+}`
 
+// TestHandleDiagnostics_ReportsOnlyTheAllowlistedFields pins the projection: versions, OS, install method, the cloud
+// flags and the env-var names, never a value kiro-cli printed elsewhere.
+func TestHandleDiagnostics_ReportsOnlyTheAllowlistedFields(t *testing.T) {
+	rec := postDiagnostics(t, &fakeCLIRunner{stdout: diagnosticsFixture})
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 	var got map[string]string
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("body not JSON: %v", err)
 	}
 	report := got["report"]
-	const marker = "\n\n[truncated]"
-	if !strings.HasSuffix(report, marker) {
-		t.Fatalf("report missing %q suffix (len=%d)", marker, len(report))
+	if strings.Contains(report, "CANARY") {
+		t.Fatalf("report holds a value outside the allowlist:\n%s", report)
 	}
-	body := strings.TrimSuffix(report, marker)
-	if len(body) > diagnosticsMaxBytes {
-		t.Errorf("capped body len = %d, want <= %d", len(body), diagnosticsMaxBytes)
-	}
-	if len(body) < diagnosticsMaxBytes-len(line) {
-		t.Errorf("capped body len = %d, want within one line of %d", len(body), diagnosticsMaxBytes)
+	for _, want := range []string{
+		`"3.10.0"`, `"887e15c"`, `"Debian GNU/Linux 13 (trixie)"`, `"total-cores": 14`,
+		`"install-method": "unknown"`, `"cloud-config-endpoint-configured": true`, `"KIRO_API_KEY"`, `"PATH"`,
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report lacks %s:\n%s", want, report)
+		}
 	}
 }
 
-// TestHandleDiagnostics_NotTruncatedNoMarker verifies a small report gets
-// no truncation marker.
-func TestHandleDiagnostics_NotTruncatedNoMarker(t *testing.T) {
-	f := &fakeCLIRunner{stdout: "small clean report"}
-	rec := postDiagnostics(t, f)
-
-	var got map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("body not JSON: %v", err)
-	}
-	if strings.Contains(got["report"], "[truncated]") {
-		t.Errorf("unexpected truncated marker on small output: %q", got["report"])
+// TestHandleDiagnostics_AnUnreadableReportIsRefused pins that output the projection cannot read (cut at the cap, or
+// not JSON) answers 502 with the fixed error, never the output.
+func TestHandleDiagnostics_AnUnreadableReportIsRefused(t *testing.T) {
+	for name, f := range map[string]*fakeCLIRunner{
+		"cut at the cap": {stdout: diagnosticsFixture, truncated: true},
+		"not JSON":       {stdout: "Authorization: Bearer CANARY"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := postDiagnostics(t, f)
+			if rec.Code != http.StatusBadGateway {
+				t.Fatalf("status = %d, want 502", rec.Code)
+			}
+			if body := rec.Body.String(); strings.Contains(body, "CANARY") || !strings.Contains(body, "diagnostic report could not be read") {
+				t.Errorf("body = %s", body)
+			}
+		})
 	}
 }
 

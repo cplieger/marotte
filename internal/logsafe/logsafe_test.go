@@ -73,8 +73,8 @@ func TestSecretName(t *testing.T) {
 		"STRIPE_KEY": true, "OPENAI_KEY": true, "X-Functions-Key": true,
 		"sort_key": false, "primary_key": false, "token_count": false, "key": false, "monkey": false, "": false,
 	} {
-		if got := secretName(name); got != want {
-			t.Errorf("secretName(%q) = %v, want %v", name, got, want)
+		if got := SecretName(name); got != want {
+			t.Errorf("SecretName(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

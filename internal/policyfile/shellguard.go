@@ -31,9 +31,10 @@ var readCommands = map[string]bool{
 }
 
 // GuardShellCommand decides an agent command against the permission files KAS hot-reloads into every session:
-// one naming none runs as it is, one plain read runs with its program pinned to the system binary it was judged
-// as, and any other is refused. It is a text test aimed at an agent's mistake, which spells the path it was told
-// or was just refused; a write that never spells the path (a computed name, a glob) is evasion and passes.
+// one naming none runs as it is, one plain read runs with no shell as the argv it was judged as, its program
+// pinned to the system binary of its name, and any other is refused. It is a text test aimed at an agent's
+// mistake, which spells the path it was told or was just refused; a write that never spells the path (a computed
+// name, a glob) is evasion and passes.
 func GuardShellCommand(c ShellCommand) (run ShellCommand, refused bool) {
 	if !namesPermissionFile(c) {
 		return c, false
@@ -90,32 +91,43 @@ func namesKiroFolder(text, kiroHome string) bool {
 	return false
 }
 
-// pinnedRead is c as one plain read whose program is the system binary of its name, ok false when c is not one.
-// An argv runs no shell, so only its program and arguments count; a shell line must also hold no redirect, pipe,
-// list, background, subshell or substitution.
+// shellSyntax is every character a POSIX shell treats as an operator, quote, escape, expansion, glob or comment.
+// A line holding none splits at blanks into the very words the shell would pass.
+const shellSyntax = "<>|;&()`\n'\"\\$*?[{~#"
+
+// pinnedRead is c as one plain read, run as an argv whose program is the system binary of its name, ok false when
+// c is not one. A shell line counts only when it holds no shellSyntax, so the words checked are the words run.
 func pinnedRead(c ShellCommand) (ShellCommand, bool) {
+	var prog string
+	var args []string
 	if c.Args != nil {
-		prog, ok := readProgram(c.Line)
-		if !ok || runsAProgram(c.Line, *c.Args) {
+		prog, args = c.Line, *c.Args
+	} else {
+		if strings.ContainsAny(c.Line, shellSyntax) {
 			return c, false
 		}
-		c.Line = prog
-		return c, true
+		words := strings.FieldsFunc(c.Line, func(r rune) bool { return r == ' ' || r == '\t' })
+		if len(words) == 0 {
+			return c, false
+		}
+		prog, args = words[0], words[1:]
 	}
-	if strings.ContainsAny(c.Line, "<>|;&`()\n") || strings.Contains(c.Line, "$(") {
+	bin, ok := readProgram(prog)
+	if !ok || runsAProgram(prog, args) {
 		return c, false
 	}
-	fields := strings.Fields(c.Line)
-	if len(fields) == 0 || runsAProgram(fields[0], fields[1:]) {
-		return c, false
-	}
-	prog, ok := readProgram(fields[0])
-	if !ok {
-		return c, false
-	}
-	rest := strings.TrimLeftFunc(c.Line, unicode.IsSpace)[len(fields[0]):]
-	c.Line = prog + rest
+	argv := readArgv(bin, args)
+	c.Line, c.Args = bin, &argv
 	return c, true
+}
+
+// readArgv is the argv tail a pinned read runs with: rg gets --no-config, since it would otherwise add the flags
+// in RIPGREP_CONFIG_PATH's file, which the guard never judged.
+func readArgv(bin string, args []string) []string {
+	if filepath.Base(bin) == "rg" {
+		return append([]string{"--no-config"}, args...)
+	}
+	return args
 }
 
 // readProgram is the system binary a readCommands member names, bare or by its system path: PATH can hold a

@@ -381,10 +381,13 @@ func scanKiroRoots(ctx context.Context, roots []kiroRoot, sensitive filebrowse.S
 func scanKiroRoot(ctx context.Context, root kiroRoot, sensitive filebrowse.Sensitive) docScan {
 	var part docScan
 	if root.skillsOnly {
-		part = scanDocsSkills(ctx, kiroDirFS(root.fsPath), root.prefix, newSkillsGuard(root, sensitive))
+		g := newSkillsGuard(root, sensitive)
+		defer g.release()
+		part = scanDocsSkills(ctx, g, root.prefix, g.allow)
 	} else {
-		part = scanKiroDocsFS(ctx, kiroDirFS(root.fsPath), root.prefix,
-			newRootGuard(root.fsPath, root.prefix, sensitive))
+		g := newRootGuard(root.fsPath, root.prefix, sensitive)
+		defer g.release()
+		part = scanKiroDocsFS(ctx, g, root.prefix, g.allow)
 	}
 	for i := range part.docs {
 		switch d := &part.docs[i]; d.Category {
@@ -476,8 +479,8 @@ func skillRow(root fs.FS, prefix, name, skills string, guard pathGuard) (KiroDoc
 	}
 	fm := steering.Parse(data)
 	if rErr != nil {
-		// No manifest to stamp; adding one moves the directory's mtime, read from the directory judged.
-		modified = dirStamp(root, dir, v.resolved)
+		// No manifest to stamp; adding one moves the directory's mtime.
+		modified = dirStamp(root, dir)
 	}
 	// A DECLARED mode only, never steering.Parse's "always" default: KAS's skill schema declares
 	// no `inclusion`, so the default badged every skill always-loaded. A declared `manual` or
@@ -529,16 +532,14 @@ func skillRefusal(rErr error, fm *steering.FrontMatter) string {
 	return ""
 }
 
-// dirStamp is the mtime of the directory a verdict resolved to, never of a name looked up again; a nil guard's
-// verdict has no resolved path, so the name is stat'd in root.
-func dirStamp(root fs.FS, dir, resolved string) *time.Time {
-	var fi fs.FileInfo
-	var err error
-	if resolved != "" {
-		fi, err = os.Lstat(resolved)
-	} else {
-		fi, err = fs.Stat(root, dir)
+// dirStamp is the mtime of the directory root opens at dir, read from its descriptor.
+func dirStamp(root fs.FS, dir string) *time.Time {
+	f, err := root.Open(dir)
+	if err != nil {
+		return nil
 	}
+	defer f.Close()
+	fi, err := f.Stat()
 	if err != nil {
 		return nil
 	}
@@ -636,7 +637,8 @@ func cliOnlyRefusal(doc map[string]json.RawMessage) string {
 
 // agentFileKinds answers which agents/ entries are links to a regular file and which are regular
 // files. A link to no regular file is in neither: it is no agent spelling, and presentDocTargets
-// skips it as a twin.
+// skips it as a twin. A link out of the tree, which stat refuses, counts as linked, because
+// presentDocTargets follows it and refuses the row.
 func agentFileKinds(entries []fs.DirEntry, stat func(string) (fs.FileInfo, error)) (linked, regular map[string]bool) {
 	linked, regular = make(map[string]bool), make(map[string]bool)
 	for _, e := range entries {
@@ -644,9 +646,8 @@ func agentFileKinds(entries []fs.DirEntry, stat func(string) (fs.FileInfo, error
 		case e.Type().IsRegular():
 			regular[e.Name()] = true
 		case e.Type()&fs.ModeSymlink != 0:
-			if fi, err := stat(e.Name()); err == nil && fi.Mode().IsRegular() {
-				linked[e.Name()] = true
-			}
+			fi, err := stat(e.Name())
+			linked[e.Name()] = (err == nil && fi.Mode().IsRegular()) || errors.Is(err, errOutside)
 		}
 	}
 	return linked, regular

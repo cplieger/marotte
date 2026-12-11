@@ -116,7 +116,7 @@ func TestVault_RefreshSingleflightIsPerBackend(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		h.v.Answer(context.Background(), "cb")
+		h.v.Answer(context.Background(), h.v.Admit("cb"))
 	}()
 	eventually(t, "cb's refresh to start", func() bool { return cb.refreshCount() == 1 })
 	if a := h.mustAnswer("other"); a.Account != "bob" {
@@ -183,7 +183,7 @@ func TestVault_AnAnswerToAReplacedEngineSetsNoBasis(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		h.v.Answer(context.Background(), "cb")
+		h.v.Answer(context.Background(), h.v.Admit("cb"))
 	}()
 	eventually(t, "the old engine's refresh to start", func() bool { return cb.refreshCount() == 1 })
 	h.v.EngineSpawned("cb")

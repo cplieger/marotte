@@ -1380,9 +1380,12 @@ func steeredWakes(k *kas320Steering) []string {
 	return slices.DeleteFunc(k.steered(), func(s string) bool { return !strings.HasPrefix(s, wakeOpening) })
 }
 
-func marotteEntries(h *Runtime) []marotte.RunEntry {
+// listedWakes is every entry on c1's list that is one of the ledger's wakes. A throttle continue also carries
+// marotte's caller, so the caller alone does not tell a wake.
+func listedWakes(h *Runtime) []marotte.RunEntry {
 	return slices.DeleteFunc(listOf(h, parkChat), func(e marotte.RunEntry) bool {
-		return e.Row == nil || e.Row.Caller == nil || e.Row.Caller.Kind != marotte.CallerKindMarotte
+		return e.Origin != marotte.RunFromNotify || e.Row == nil || e.Row.Caller == nil ||
+			e.Row.Caller.Kind != marotte.CallerKindMarotte
 	})
 }
 
@@ -1419,7 +1422,7 @@ func TestRunAttention_CarriedByASteer(t *testing.T) {
 		waitUntil(t, "the wake's steer", func() bool { return len(steeredWakes(k)) == 1 })
 		k.boundary()
 		g.userTurnEnds(t, turn, "error")
-		if e := marotteEntries(g.h); len(e) != 0 {
+		if e := listedWakes(g.h); len(e) != 0 {
 			t.Errorf("the unread wake stayed on the list: %+v", e)
 		}
 		g.noWake(t, 0, "an unread wake before its backoff")
@@ -1439,8 +1442,8 @@ func TestRunAttention_CarriedByASteer(t *testing.T) {
 		queueTextDuring(t, g.h, "m-user", "then run the tests")
 		g.read(t, id, retarget(t, reparkFixture, id))
 		g.deliver()
-		waitUntil(t, "the queued wake", func() bool { return len(marotteEntries(g.h)) == 1 })
-		if err := g.h.coord.Unqueue(t.Context(), parkChat, marotteEntries(g.h)[0].ID); err != nil {
+		waitUntil(t, "the queued wake", func() bool { return len(listedWakes(g.h)) == 1 })
+		if err := g.h.coord.Unqueue(t.Context(), parkChat, listedWakes(g.h)[0].ID); err != nil {
 			t.Fatalf("Unqueue: %v", err)
 		}
 		g.userTurnEnds(t, turn, "end_turn")
@@ -1574,7 +1577,7 @@ func TestRunAttention_ACloseRacingAReplacedWake(t *testing.T) {
 	g.deliver()
 	// The wake is on the list before its notify returns: the hook below must not see this wake's receipt.
 	joinInflight(g.h)
-	listed := marotteEntries(g.h)
+	listed := listedWakes(g.h)
 	if len(listed) != 1 {
 		t.Fatalf("Setup: c1 lists %d wakes after the first delivery, want its wake", len(listed))
 	}
@@ -1610,7 +1613,7 @@ func TestRunAttention_ACloseRacingAReplacedWake(t *testing.T) {
 	if !staged.Load() {
 		t.Fatalf("Setup: the reader's close never reached the ledger before the replacing notify's receipt")
 	}
-	if e := marotteEntries(g.h); len(e) != 0 {
+	if e := listedWakes(g.h); len(e) != 0 {
 		t.Fatalf("Setup: the replaced wake is still on the list: %+v", e)
 	}
 	g.userTurnEnds(t, turn, "end_turn")
@@ -1710,7 +1713,7 @@ func TestRunAttention_TheModelGate(t *testing.T) {
 		g.userTurnEnds(t, turn, "error")
 		g.read(t, id, retarget(t, reparkFixture, id))
 		g.deliver()
-		waitUntil(t, "the held wake", func() bool { return len(marotteEntries(g.h)) == 1 })
+		waitUntil(t, "the held wake", func() bool { return len(listedWakes(g.h)) == 1 })
 		g.noWake(t, 0, "a wake 11 s after a throttled close")
 		if code := postPrompt(t, g.h, "tests"); code != http.StatusOK {
 			t.Fatalf("Setup: the user's prompt = %d", code)
@@ -1878,7 +1881,7 @@ func TestRunAttention_AnOutsideCallerNamedMarotte(t *testing.T) {
 	queueTextDuring(t, g.h, "m-user", "then run the tests")
 	g.read(t, id, retarget(t, reparkFixture, id))
 	g.deliver()
-	waitUntil(t, "the queued wake", func() bool { return len(marotteEntries(g.h)) == 1 })
+	waitUntil(t, "the queued wake", func() bool { return len(listedWakes(g.h)) == 1 })
 	if _, err := g.h.dispatcher.Notify(t.Context(), parkChat, "outside words", &marotte.Caller{Label: "marotte"}, command.NotifyOptions{}); err != nil {
 		t.Fatalf("Notify: %v", err)
 	}

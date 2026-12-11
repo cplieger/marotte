@@ -3,8 +3,9 @@
 
 import { effect } from "@cplieger/reactive";
 import { restartEngine } from "./actions/settings.js";
+import { confirm } from "./confirm.js";
 import { maybeEl } from "./dom.js";
-import { confirmRestart, readEngineStatus, shownEngineStatus } from "./engine-status.js";
+import { readEngineStatus, restartImpact, shownEngineStatus } from "./engine-status.js";
 import { patchSettings, shownSettingsSignal } from "./persist.js";
 import type { EngineStatus } from "./wire/types.gen.js";
 
@@ -81,10 +82,12 @@ export function initWorkspaceTrust(): void {
     const value: Trust = select.value === UNTRUSTED ? UNTRUSTED : TRUSTED;
     choosing = true;
     void (async () => {
-      const ok = await confirmRestart({
+      const impact = await restartImpact();
+      const ok = await confirm({
         title: "Change workspace trust?",
+        body: `${LEAD[value]}${impact.body}`,
         confirmLabel: "Change and restart",
-        lead: LEAD[value],
+        variant: impact.variant,
       });
       choosing = false;
       const answer = ok ? await patchSettings({ workspace_trust: value }) : null;

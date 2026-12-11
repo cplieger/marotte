@@ -288,8 +288,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	mcpStore.SetOnChange(func(ctx context.Context) {
 		h.Broadcast(ctx, marotte.NewEvent(marotte.EventMCPConfigChanged, "", marotte.MCPConfigChangedPayload{}))
 		mcpPrewarm.Run(ctx)
-		// No engine restart and nothing to forward: the persist renders KAS's own config
-		// file, whose watcher reconnects in place, so a change reaches every LIVE session.
+		// Nothing to forward: the persist renders KAS's own config file, whose watcher reconnects
+		// in place, so a change reaches every LIVE session. A provider change also restarts the
+		// engine (agent.Runtime.IdentityProviderChange).
 	})
 	mcpPrewarm.Run(ctx)
 

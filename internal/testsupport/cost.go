@@ -1,6 +1,7 @@
 package testsupport
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -90,17 +91,26 @@ const costCollectEvery = 256 << 20
 // and a buffer that grows by doubling turns those into a different allocation.
 func FixedLengthDir(t testing.TB) string {
 	t.Helper()
-	base := t.TempDir()
-	const length = 192
-	pad := length - len(base) - 1
-	if pad < 1 {
-		t.Fatalf("FixedLengthDir: the temporary directory %s is %d bytes, over %d", base, len(base), length-2)
-	}
-	dir := filepath.Join(base, strings.Repeat("d", pad))
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	dir, err := FixedLengthUnder(t.TempDir())
+	if err != nil {
 		t.Fatalf("FixedLengthDir: %v", err)
 	}
 	return dir
+}
+
+// FixedLengthUnder is FixedLengthDir made under base, for a caller with no test such as TestMain: a fresh
+// directory whose absolute path is always 192 bytes, whatever the host's temporary directory.
+func FixedLengthUnder(base string) (string, error) {
+	const length = 192
+	pad := length - len(base) - 1
+	if pad < 1 {
+		return "", fmt.Errorf("the temporary directory %s is %d bytes, over %d", base, len(base), length-2)
+	}
+	dir := filepath.Join(base, strings.Repeat("d", pad))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
 
 // HoldCost fails t when got strays from want by more than CostSlack on either count. op names the budget's entry, so

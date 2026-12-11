@@ -305,7 +305,7 @@ func TestSignIn_TheStandingSignInExpiresAtItsDeadline(t *testing.T) {
 func TestSignIn_EngineErrorEndsTheStandingSignIn(t *testing.T) {
 	t.Parallel()
 	h, lane := signInHub(t, "linear")
-	lane.setCallRPCErr(methodV3MCPResetServer, &marotte.RPCError{Code: -32603, Message: "MCP governance is disabled by your organization"})
+	lane.setCallRPCErr(methodV3MCPResetServer, &marotte.RPCError{Code: -32603, Message: "x-api-key: CANARY"})
 
 	if code, _ := postSignIn(h, "linear"); code != http.StatusAccepted {
 		t.Fatalf("sign-in = %d, want 202", code)
@@ -317,13 +317,13 @@ func TestSignIn_EngineErrorEndsTheStandingSignIn(t *testing.T) {
 		t.Errorf("standing sign-in = %q after a refused reset, want none", got)
 	}
 	row := rowOf(t, h, "linear")
-	if row.State != mcpStateOAuth || !strings.Contains(row.Error, "MCP governance is disabled") {
-		t.Errorf("row = %+v, want needs_auth with the engine's reason", row)
+	if row.State != mcpStateOAuth || row.Error != signInRefusedReason {
+		t.Errorf("row = %+v, want needs_auth with %q", row, signInRefusedReason)
 	}
 	frames := mcpStatusFrames(t, h, 0, "linear")
 	if len(frames) == 0 || frames[len(frames)-1].Payload.Status == nil ||
-		!strings.Contains(frames[len(frames)-1].Payload.Status.Error, "MCP governance is disabled") {
-		t.Errorf("mcp_status frames for linear = %+v, want the last one carrying the engine's reason", frames)
+		frames[len(frames)-1].Payload.Status.Error != signInRefusedReason {
+		t.Errorf("mcp_status frames for linear = %+v, want the last one carrying %q", frames, signInRefusedReason)
 	}
 	if code, body := postSignIn(h, "linear"); code != http.StatusAccepted {
 		t.Errorf("retry = %d %s, want 202", code, body)
@@ -347,8 +347,8 @@ func TestSignIn_ARefusedSignInLeavesTheWaitingSessionRetryable(t *testing.T) {
 	awaitResets(t, lane, 1)
 	joinInflight(h)
 
-	if row := rowOf(t, h, "linear"); row.State != mcpStateOAuth || !strings.Contains(row.Error, "listener busy") {
-		t.Errorf("row = %+v, want needs_auth with the engine's reason", row)
+	if row := rowOf(t, h, "linear"); row.State != mcpStateOAuth || row.Error != signInRefusedReason {
+		t.Errorf("row = %+v, want needs_auth with %q", row, signInRefusedReason)
 	}
 	if code, body := postSignIn(h, "linear"); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %s, want 202", code, body)
@@ -791,5 +791,24 @@ func TestSignIn_AnEarlierAttemptsLateFailureLeavesTheNextOneAlone(t *testing.T) 
 	}
 	if shown := h.mcpRegistry.anchorConsentURL(t.Context(), consentRequest{URL: "https://provider.example/authorize?state=s2", Server: "linear"}, false); shown.how != consentOnRow || shown.server != "linear" {
 		t.Errorf("the second attempt's consent URL = %+v, want on linear's row", shown)
+	}
+}
+
+// A refused sign-in or reconnect logs the RPC code and size, never the engine's text, which can echo a credential.
+func TestSignInAndReconnect_ARefusalLogsNoEngineText(t *testing.T) {
+	h, lane := signInHub(t, "linear")
+	lane.setCallRPCErr(methodV3MCPResetServer, &marotte.RPCError{Code: -32603, Message: "Authorization: Bearer CANARY"})
+	logs := captureLogs(t)
+
+	if code, _ := postSignIn(h, "linear"); code != http.StatusAccepted {
+		t.Fatalf("sign-in = %d, want 202", code)
+	}
+	awaitResets(t, lane, 1)
+	joinInflight(h)
+	postJSON(h.mcpRegistry.handleReconnect, "/api/mcp/reconnect", `{"server":"linear"}`)
+
+	out := logs.String()
+	if strings.Contains(out, "CANARY") || strings.Count(out, `"rpc_code":-32603`) != 2 {
+		t.Errorf("log = %s, want two records with the RPC code and no engine text", out)
 	}
 }
