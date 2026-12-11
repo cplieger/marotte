@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -34,10 +35,17 @@ func npxServer() ServerInfo {
 	}
 }
 
+// sleepBin is resolved before any test narrows PATH. The fake npm's PATH holds only the fake, where a bare sleep
+// exits 127 at once and frees the reservation before the test reads it.
+var sleepBin, sleepErr = exec.LookPath("sleep")
+
 // withSleepingNpm puts an npm on PATH whose install outlives the test until Stop kills it, so a
 // queued install's reservation is still held when the test reads the table.
 func withSleepingNpm(t *testing.T) {
-	npm := writeFakeNpm(t, "exec sleep 60\n")
+	if sleepErr != nil {
+		t.Fatalf("Setup: %v", sleepErr)
+	}
+	npm := writeFakeNpm(t, "exec "+shellQuote(sleepBin)+" 60\n")
 	t.Setenv("PATH", filepath.Dir(npm))
 }
 

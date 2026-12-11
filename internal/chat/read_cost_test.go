@@ -19,8 +19,8 @@ import (
 var readCosts = map[string]testsupport.Cost{
 	"window read x1":     {Allocs: 19318, Bytes: 16905616},
 	"window read x10":    {Allocs: 18830, Bytes: 17334288},
-	"range read x1":      {Allocs: 2709, Bytes: 1768143},
-	"range read x10":     {Allocs: 2557, Bytes: 1618385},
+	"range read x1":      {Allocs: 1800, Bytes: 1100710},
+	"range read x10":     {Allocs: 1664, Bytes: 1004630},
 	"tool-call read x1":  {Allocs: 17697, Bytes: 12775147},
 	"tool-call read x10": {Allocs: 176750, Bytes: 130662493},
 }

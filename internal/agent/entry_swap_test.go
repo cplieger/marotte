@@ -582,10 +582,7 @@ func TestSwapMerged_ARewriteRecordsWhatItCouldNotFix(t *testing.T) {
 		t.Errorf("the orphan's records = %+v, want exactly one naming %q", got, orphan)
 	}
 	// The record files after the turn's closer.
-	entries, _, err := f.log.TurnPage(orphan, 0)
-	if err != nil {
-		t.Fatalf("turn range %q: %v", orphan, err)
-	}
+	entries := swapTurn(t, f, orphan)
 	if n := len(entries); n < 2 || entries[n-1].Kind != marotte.EntryKindReconciled ||
 		entries[n-2].Kind != marotte.EntryKindTurnClose {
 		t.Errorf("the orphan's body ends %s, want turn_close then reconciled",
@@ -733,12 +730,23 @@ func swapKinds(entries []marotte.Entry) string {
 	return strings.Join(kinds, ", ")
 }
 
-func swapReconciled(t *testing.T, f *swapFixture, turn string) []marotte.EntryReconciled {
+// swapTurn is every entry of turn the log holds.
+func swapTurn(t *testing.T, f *swapFixture, turn string) []marotte.Entry {
 	t.Helper()
-	entries, _, err := f.log.TurnPage(turn, 0)
+	read, err := f.log.SnapshotTurns([]string{turn}, 0)
+	if err != nil || read == nil {
+		t.Fatalf("turn range %q: %v (held %v)", turn, err, read != nil)
+	}
+	entries, err := read.Entries()
 	if err != nil {
 		t.Fatalf("turn range %q: %v", turn, err)
 	}
+	return entries
+}
+
+func swapReconciled(t *testing.T, f *swapFixture, turn string) []marotte.EntryReconciled {
+	t.Helper()
+	entries := swapTurn(t, f, turn)
 	var out []marotte.EntryReconciled
 	for i := range entries {
 		if entries[i].Kind != marotte.EntryKindReconciled {

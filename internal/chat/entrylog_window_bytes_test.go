@@ -32,7 +32,7 @@ func TestEntryLog_WindowStopsAtTheByteBound(t *testing.T) {
 	f := newLogFixture(t)
 	ids := bulkyTurns(f, 5, 400<<10)
 
-	w, err := f.log.window(20, "", 1<<20)
+	w, err := readWindow(f.log, 20, "", 1<<20)
 	if err != nil {
 		t.Fatalf("window: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestEntryLog_WindowStopsAtTheByteBound(t *testing.T) {
 		t.Error("has_more is false with three older turns outside the page")
 	}
 
-	older, err := f.log.window(20, ids[3], 1<<20)
+	older, err := readWindow(f.log, 20, ids[3], 1<<20)
 	if err != nil {
 		t.Fatalf("window before: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestEntryLog_WindowServesAnOversizedTurnWhole(t *testing.T) {
 	}
 	f.closeTurn(giant, marotte.TurnOutcomeCompleted)
 
-	w, err := f.log.window(20, "", 1<<20)
+	w, err := readWindow(f.log, 20, "", 1<<20)
 	if err != nil {
 		t.Fatalf("window: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestEntryLog_WindowKeepsTheTurnCountUnderTheBound(t *testing.T) {
 	f := newLogFixture(t)
 	ids := bulkyTurns(f, 5, 1<<10)
 
-	w, err := f.log.window(3, "", 1<<20)
+	w, err := readWindow(f.log, 3, "", 1<<20)
 	if err != nil {
 		t.Fatalf("window: %v", err)
 	}
