@@ -206,10 +206,10 @@ type PermissionCommand struct {
 // CreateSessionAsk is the new session a create_session ask would start: its first prompt, display-treated and bounded
 // as a command is, and the agent, model and effort the asking agent requested, each empty when it requested none.
 type CreateSessionAsk struct {
-	Prompt PermissionCommand `json:"prompt"`
 	Agent  string            `json:"agent,omitempty"`
 	Model  string            `json:"model,omitempty"`
 	Effort string            `json:"effort,omitempty"`
+	Prompt PermissionCommand `json:"prompt"`
 }
 
 // PermissionWatch names the workflow run and node a watch command belongs to.
@@ -746,7 +746,9 @@ type ChatDeletedPayload struct {
 // than the field that moved. The set_draft reply carries only a byte count, which is not a
 // contradiction: that goes back to the device that already has the words.
 type DraftChangedPayload struct {
-	Text        string   `json:"text"`
+	Text string `json:"text"`
+	// Source is the MCP App server whose suggestion Text is; absent for the reader's own words.
+	Source      string   `json:"source,omitempty"`
 	Attachments []string `json:"attachments,omitempty"`
 }
 
@@ -885,6 +887,16 @@ type SettingsUpdatedPayload struct {
 type TangentMergedPayload struct {
 	ParentChatID string `json:"parent_chat_id"`
 	OpID         string `json:"op_id,omitempty"`
+}
+
+// AppCallStatePayload is the payload for type="app_call_state": one call of the view mounted on the card
+// (Turn, ToolCallID) is asking, running or ended with Status.
+type AppCallStatePayload struct {
+	Turn       string        `json:"turn"`
+	ToolCallID string        `json:"tool_call_id"`
+	CallID     string        `json:"call_id"`
+	Tool       string        `json:"tool"`
+	Status     AppCallStatus `json:"status"`
 }
 
 // SteerQueuedPayload is the payload for type="steer_queued": a mid-turn steer reached KAS's

@@ -54,8 +54,8 @@ var persistBudget = toolBudget{
 }
 
 // persistBoundEntry bounds a tool_call or tool_result entry's payload to
-// persistBudget IN PLACE, recording what it dropped in Truncated, and leaves every
-// other kind untouched. It runs on the one write path so the record and the
+// persistBudget IN PLACE, recording what it dropped in Truncated, and an app_call's
+// arguments preview to previewBudget, and leaves every other kind untouched. It runs on the one write path so the record and the
 // entry_appended frame agree, and must stay idempotent: a merge rewrite hands an
 // already-bounded entry back. A payload that does not decode is written as it
 // came; the per-entry line cap still bounds it.
@@ -78,13 +78,47 @@ func persistBoundEntry(e *marotte.Entry) {
 			return
 		}
 		out, cut := boundToolResult(&res, persistBudget)
-		if cut == (marotte.ToolTruncation{}) {
+		appCut := boundMcpAppResult(&out)
+		if cut == (marotte.ToolTruncation{}) && !appCut {
 			return
 		}
-		out.Truncated = mergeTruncation(res.Truncated, cut)
+		if cut != (marotte.ToolTruncation{}) {
+			out.Truncated = mergeTruncation(res.Truncated, cut)
+		}
 		e.Payload = marshalBounded(e.Payload, out)
+	case marotte.EntryKindAppCall:
+		boundAppCall(e)
 	default:
 	}
+}
+
+// boundAppCall bounds an app_call's arguments preview to previewBudget, not persistBudget: nothing fetches an app
+// call's whole arguments.
+func boundAppCall(e *marotte.Entry) {
+	var call marotte.EntryAppCall
+	if json.Unmarshal(e.Payload, &call) != nil {
+		return
+	}
+	if input, ok := boundInput(call.ArgumentsPreview, previewBudget); ok {
+		call.ArgumentsPreview = input
+		e.Payload = marshalBounded(e.Payload, call)
+	}
+}
+
+// mcpAppResultBytes is KAS's own persisted bound for `_meta.kiro.mcpApp.result` (256 KiB). It
+// sits outside persistBudget's output cut, which would send ordinary views to the fallback.
+const mcpAppResultBytes = 256 << 10
+
+// boundMcpAppResult drops a view's result over mcpAppResultBytes WHOLE and marks it cut: a
+// shortened result would draw a view of data the tool never returned. It reports a change.
+func boundMcpAppResult(res *marotte.EntryToolResult) bool {
+	if res.McpApp == nil || len(res.McpApp.Result) <= mcpAppResultBytes {
+		return false
+	}
+	app := *res.McpApp
+	app.Result, app.ResultCut = nil, true
+	res.McpApp = &app
+	return true
 }
 
 // previewEntry stamps a tool_call or tool_result payload with its card title and bounds
@@ -115,7 +149,8 @@ func previewEntry(e *marotte.Entry, calls marotte.ToolCalls) {
 		}
 		marotte.StampToolResult(&res, calls.Of(e))
 		out, cut := boundToolResult(&res, previewBudget)
-		if cut == (marotte.ToolTruncation{}) && res.CardTitle == "" && res.Loaded == nil {
+		appStripped := stripMcpAppResult(&out)
+		if cut == (marotte.ToolTruncation{}) && res.CardTitle == "" && res.Loaded == nil && !appStripped {
 			return
 		}
 		if cut != (marotte.ToolTruncation{}) {
@@ -124,6 +159,18 @@ func previewEntry(e *marotte.Entry, calls marotte.ToolCalls) {
 		e.Payload = marshalBounded(e.Payload, out)
 	default:
 	}
+}
+
+// stripMcpAppResult drops a view's result from a served result and reports a change: the card never draws it, and
+// the mount reads it from the record.
+func stripMcpAppResult(res *marotte.EntryToolResult) bool {
+	if res.McpApp == nil || res.McpApp.Result == nil {
+		return false
+	}
+	app := *res.McpApp
+	app.Result = nil
+	res.McpApp = &app
+	return true
 }
 
 // previewEntries serves entries through previewEntry; context holds tool_calls outside

@@ -139,7 +139,7 @@ func (r *turnRegistry) admissionHolder(chatID marotte.ChatID) (marotte.TurnOpenS
 // LifeStamp is the life gate's position now, the stamp a caller takes where its intent toward a chat begins.
 func (bc *bridgeCoordinator) LifeStamp() uint64 { return bc.turns.gates.stamp() }
 
-// AwaitNoClose waits until no close of chatID is held (chatGates.awaitNoClose).
+// AwaitNoClose waits until no close or empty-turn refresh of chatID is held (chatGates.awaitNoClose).
 func (bc *bridgeCoordinator) AwaitNoClose(ctx context.Context, chatID marotte.ChatID) (bool, error) {
 	return bc.turns.gates.awaitNoClose(ctx, chatID)
 }

@@ -84,6 +84,14 @@ const (
 // by session: {serverName, uri} → {contents[]}.
 const MethodMCPGetResource = "_kiro/mcp/getResource"
 
+// MethodMCPCallTool runs one tool call an MCP App view made itself, {sessionId, serverName, toolName, appToolCallId,
+// callId, arguments} → CallToolResult. KAS asks no permission for it and records none, so marotte does both.
+// MethodMCPCancelCallTool {sessionId, callId} aborts it and answers {} even for an unknown call.
+const (
+	MethodMCPCallTool       = "_kiro/mcp/callTool"
+	MethodMCPCancelCallTool = "_kiro/mcp/cancelCallTool"
+)
+
 // CreatedReasonTangent labels a forked session in KAS's roster, sent as `_meta.kiro.createdReason`
 // on MethodSessionFork and reported back on session/load; KAS's own /tangent sends this exact
 // string.

@@ -19,7 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/pathinside"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -55,10 +55,20 @@ const (
 
 // handleStatusAll answers the multi-repo dashboard from the newest completed scan plus
 // its age, and refreshes behind the answer (status_cache.go says why). Three reads
-// wait: the FIRST read of a process, `?fetch=1`, and `?paths=`, which narrows the
-// refresh to the repositories owning those paths, resolved server-side.
+// wait: the FIRST read of a process, a POST, which fetches every remote first, and
+// `?paths=`, which narrows the refresh to the repositories owning those paths,
+// resolved server-side. A fetch writes refs and reaches the network, so it is never a
+// GET: a link or a redirect can make a GET, and over plain HTTP no Fetch Metadata
+// marks it.
 func (h *Handler) handleStatusAll(w http.ResponseWriter, r *http.Request) {
-	doFetch := r.URL.Query().Get("fetch") == "1"
+	switch {
+	case r.Method == http.MethodPost:
+	case r.Method == http.MethodGet && !r.URL.Query().Has("fetch"):
+	default:
+		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodPost)
+		return
+	}
+	doFetch := r.Method == http.MethodPost
 	key := statusKeyPoll
 	if doFetch {
 		key = statusKeyFetch

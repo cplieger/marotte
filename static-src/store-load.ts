@@ -122,6 +122,7 @@ const decodeChatGetResponseLocal: Decoder<{
   live_rev: LiveRev;
   subject: SubjectStamp[];
   draft: string;
+  draft_source: string;
 }> = (v) => {
   const o = asObject(v, "$.chat_get");
   return {
@@ -137,6 +138,7 @@ const decodeChatGetResponseLocal: Decoder<{
     // carries the `chat` stamp alone. Observed after the commit.
     subject: decodeStamps(o["subject"], "$.chat_get.subject"),
     draft: typeof o["draft"] === "string" ? o["draft"] : "",
+    draft_source: typeof o["draft_source"] === "string" ? o["draft_source"] : "",
   };
 };
 
@@ -371,9 +373,9 @@ type ListReach = "unknown" | "reachable" | "unreachable";
 let listReach: ListReach = "unknown";
 
 /** The ladder behind a list load that reached the network and failed: three attempts, 1s
- *  doubling. Bounded because the next SSE `connected` refetches the list anyway, so what this
- *  covers is the window in between — a stream that stayed up while the list request died, which
- *  no other trigger revisits. */
+ *  doubling. Bounded because the next connection covers the list (its digest, or boot.ts
+ *  `readUnheldChats` while no version is held), so what this covers is the window in between — a
+ *  stream that stayed up while the list request died, which no other trigger revisits. */
 const LIST_RETRY_LIMIT = 3;
 const LIST_RETRY_BASE_MS = 1000;
 
@@ -603,9 +605,8 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
       working_label: existing?.working_label ?? "Thinking",
       ...(existing?.steers !== undefined && { steers: existing.steers }),
       // Every OTHER client-only projection is a pure carry-over: the server sends none of them, so
-      // rebuilding a Session from a header alone would reset them — and `boot.ts`
-      // `onTransportStatus` calls this for more connections than a reconnect, so an ordinary
-      // network recovery reaches this rebuild.
+      // rebuilding a Session from a header alone would reset them, and every list read after the
+      // first rebuilds from a header.
       ...(existing?.agent_status !== undefined && { agent_status: existing.agent_status }),
       ...(existing?.turn_dropped !== undefined && { turn_dropped: existing.turn_dropped }),
       // Residency describes the carried-over window of turns, so it travels with it: dropping it
@@ -948,6 +949,7 @@ async function fetchPage(
   // an older page fetch is a scroll-up, not an open.
   if (beforeTurnID === undefined) {
     session.draft = d.draft;
+    session.draft_source = d.draft_source;
     // A successful newest-page load is the ONE writer of `loaded`: the window is now the server's
     // answer, so an activation may trust it. An older-page prepend extends an already-trusted
     // window and asserts nothing new.

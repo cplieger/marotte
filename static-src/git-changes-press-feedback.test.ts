@@ -545,11 +545,14 @@ describe("the Changes tab", () => {
     await show(repoStatus());
     const refresh = document.getElementById("git-refresh-all-btn") as HTMLButtonElement;
     const outcomes = outcomesOf(refresh);
-    H.apiGet.mockImplementation(() => Promise.resolve(null));
+    const calls = heldFetch();
 
     refresh.click();
 
     expectBusy(refresh);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.url).toBe(`${location.origin}/api/git/status-all`);
+    calls[0]!.answer(new Response("boom", { status: 500 }));
     await vi.waitFor(() =>
       expect(document.getElementById("git-changes-mount")?.textContent).toContain(
         "Failed to load git status.",

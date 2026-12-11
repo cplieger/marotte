@@ -13,6 +13,6 @@ func TestCannedAnswers_ReadAsTheHandlersWrite(t *testing.T) {
 	}
 	testsupport.HoldCannedShape[reposAnswer](t, "GET /api/git/repos")
 	testsupport.HoldCannedShape[statusAllResp](t, "GET /api/git/status-all")
-	testsupport.HoldCannedShape[statusAllResp](t, "GET /api/git/status-all?fetch")
+	testsupport.HoldCannedShape[statusAllResp](t, "POST /api/git/status-all")
 	testsupport.HoldCannedShape[statusAllResp](t, "GET /api/git/status-all?paths")
 }

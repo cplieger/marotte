@@ -5,7 +5,7 @@
 
 import type { ToolCall, ToolStatus, ToolDiff, TextSpan } from "./types.js";
 import { ensureToolCallSig, toolCallSigs, toolCallSigKey } from "./store-signals.js";
-import { effect, el } from "@cplieger/reactive";
+import { createRoot, effect, el, runWithOwner } from "@cplieger/reactive";
 
 import { isToolDone, renderInfoFor, type ToolKind } from "./tool-schema.js";
 import {
@@ -37,6 +37,9 @@ import { stampHookCard } from "./hook-fold.js";
 import { windowOutput, windowSpans } from "./strings.js";
 import { renderOutput, appendOutput as appendOutputChunk } from "./output-render.js";
 import { CHROME_ATTR } from "./chrome-attr.js";
+import { mcpAppCard, type McpAppCard } from "./mcp-app-card.js";
+import { appCallRows } from "./app-calls.js";
+import { mountMcpApp } from "./mcp-app-host.js";
 
 // ---------------------------------------------------------------------------
 // Module state (tool-specific)
@@ -58,6 +61,50 @@ interface ToolSlot {
   appliedEnd: EntryJobEnded | undefined;
   /** The live effect's disposer, or null while suspended (view parked). */
   cleanup: (() => void) | null;
+  /** The card's MCP App region once its call settled with a view; ended with the slot or a park. */
+  app: { dispose(): void } | null;
+}
+
+// Each effect run disposes what it created, so a region the slot's effect builds is owned here instead.
+const appOwner = createRoot((_dispose, owner) => owner);
+
+/** Mount the app region below the card header once the call settled with a view; idempotent per slot. */
+function syncMcpApp(slot: ToolSlot, tc: ToolCall): void {
+  const app = tc.mcp_app;
+  if (slot.app !== null || app === undefined || !isToolDone(tc.status)) {
+    return;
+  }
+  slot.app =
+    runWithOwner(appOwner, () => {
+      const ids = { chatID: slot.chatID, turn: slot.turnID, toolCallID: slot.toolID };
+      const region = mcpAppCard({ ...ids, server: app.server_name });
+      const rows = appCallRows(ids);
+      region.root.append(rows.root);
+      slot.card.querySelector(":scope > .tool-summary")?.after(region.root);
+      // A run step's card has no chat to mount through, and its step session is not the one a mount reads from.
+      const view =
+        slot.chatID === ""
+          ? noMount(region, "App views open in chats, not on the run page")
+          : mountMcpApp(region.view);
+      return {
+        dispose() {
+          view.dispose();
+          rows.dispose();
+          region.dispose();
+          region.root.remove();
+        },
+      };
+    }) ?? null;
+}
+
+function noMount(region: McpAppCard, reason: string): { dispose(): void } {
+  region.view.status({ kind: "text", reason });
+  return { dispose: () => undefined };
+}
+
+function endMcpApp(slot: ToolSlot): void {
+  slot.app?.dispose();
+  slot.app = null;
 }
 
 /** Subscribe `slot`'s card to its call's signal, writing a snapshot only when it is not the one the card shows. */
@@ -71,6 +118,7 @@ function armSlot(slot: ToolSlot, sig: ReturnType<typeof ensureToolCallSig>): voi
     // and to the Background jobs setting.
     syncSilenceMarker(slot.card, slot.chatID, slot.toolID);
     syncMoveAction(slot.card, next, slot.chatID, slot.turnID);
+    syncMcpApp(slot, next);
     if (next === slot.applied && ended === slot.appliedEnd) {
       return;
     }
@@ -109,6 +157,9 @@ function removeSlot(
   }
   const [slot] = slots.splice(i, 1);
   slot?.cleanup?.();
+  if (slot !== undefined) {
+    endMcpApp(slot);
+  }
   if (slots.length > 0) {
     return;
   }
@@ -255,6 +306,7 @@ export function disposeAllToolEffects(): void {
   for (const slots of toolSlots.values()) {
     for (const slot of slots) {
       slot.cleanup?.();
+      endMcpApp(slot);
       toolCallSigs.clear(toolCallSigKey(slot.chatID, slot.turnID, slot.toolID));
     }
   }
@@ -368,6 +420,8 @@ export function suspendToolEffectsFor(
       }
       slot.cleanup();
       slot.cleanup = null;
+      // A parked view's frame keeps running, so it ends here and the resume mounts a fresh one.
+      endMcpApp(slot);
     }
   }
 }
@@ -612,6 +666,7 @@ export function mountToolCallCard(
     applied: tc,
     appliedEnd: ended,
     cleanup: null,
+    app: null,
   };
   slots.push(slot);
   // After the build and the slot registration: a held chunk is appended to the slots' cards, and whether it

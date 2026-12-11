@@ -172,7 +172,6 @@ type corpusFrame struct {
 	ID     *int64          `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
-	Result json.RawMessage `json:"result"`
 }
 
 // inboundFrames is every inbound frame of the named capture, in order.

@@ -29,6 +29,7 @@ const (
 	CmdSetThinking         CommandType = "set_thinking"
 	CmdSetDraft            CommandType = "set_draft"
 	CmdSetAttachments      CommandType = "set_attachments"
+	CmdSuggestDraft        CommandType = "suggest_draft"
 	CmdSetMode             CommandType = "set_mode"
 	CmdSetSupervisedMode   CommandType = "set_supervised_mode"
 	CmdSetSecurityProfile  CommandType = "set_security_profile"
@@ -275,6 +276,14 @@ type SetEffortCommand struct {
 // record yet.
 type SetDraftCommand struct {
 	Text string `json:"text"`
+}
+
+// SuggestDraftCommand is the payload for type="suggest_draft": an MCP App view's suggested message, placed in the
+// chat's draft only while that draft is empty, so it never replaces words another device saved. Source names the
+// app's server, which the composer shows until the draft is edited, sent or cleared.
+type SuggestDraftCommand struct {
+	Text   string `json:"text"`
+	Source string `json:"source"`
 }
 
 // SetAttachmentsCommand is the payload for type="set_attachments": the WHOLE list of paths staged

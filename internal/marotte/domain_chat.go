@@ -136,6 +136,8 @@ type ToolCall struct {
 	Offload *ToolOffload `json:"offload,omitempty"`
 	// CodeIndex is a code_index_explore call's per-folder index state, the newest frame's.
 	CodeIndex *ToolCodeIndex `json:"code_index,omitempty"`
+	// McpApp is the MCP App view KAS bound to this call (_meta.kiro.mcpApp); one-way.
+	McpApp *ToolMcpApp `json:"mcp_app,omitempty"`
 	// Interaction is how the call's approval or question was answered; one-way.
 	Interaction *ToolInteraction `json:"interaction,omitempty"`
 	// Job is set once kiro-cli moved the call into a background job; one-way.
@@ -232,6 +234,84 @@ type ToolDisclosed struct {
 type ToolOffload struct {
 	Path       string `json:"path"`
 	TotalChars int    `json:"total_chars"`
+}
+
+// ToolMcpApp is the MCP App view KAS bound to an MCP tool call: the server that ran it, the
+// `ui://` resource that renders it, and the result the view receives. ResultOmitted is KAS
+// sending no result; ResultCut is marotte dropping one over its persisted bound. Either
+// way the view cannot be given the call's real result.
+type ToolMcpApp struct {
+	ServerName    string          `json:"server_name"`
+	ToolName      string          `json:"tool_name"`
+	ResourceURI   string          `json:"resource_uri"`
+	Result        json.RawMessage `json:"result,omitempty"`
+	ResultOmitted bool            `json:"result_omitted,omitempty"`
+	ResultCut     bool            `json:"result_cut,omitempty"`
+}
+
+// McpAppMountRequest names the one call whose app view a card mounts (POST /api/chats/{id}/mcp-apps).
+type McpAppMountRequest struct {
+	Turn       string `json:"turn"`
+	ToolCallID string `json:"tool_call_id"`
+}
+
+// McpAppPathPrefix is the frame document route, outside /api; its one segment is the mount's one-use token.
+const McpAppPathPrefix = "/mcp-app/"
+
+// McpAppMountPathPrefix is where a live mount's routes sit; their first segment is the mount id, a credential the
+// access log templates away.
+const McpAppMountPathPrefix = "/api/mcp-apps/"
+
+// McpAppMount is the mount's answer: either a mounted view (Mount, Token, Nonce, Payload, Tool, Server) or
+// Fallback, the reason code the card shows its text output for, with Reason for the person.
+type McpAppMount struct {
+	Payload  *McpAppData `json:"payload,omitempty"`
+	Mount    string      `json:"mount,omitempty"`
+	Token    string      `json:"token,omitempty"`
+	Nonce    string      `json:"nonce,omitempty"`
+	Tool     string      `json:"tool,omitempty"`
+	Server   string      `json:"server,omitempty"`
+	Fallback string      `json:"fallback,omitempty"`
+	Reason   string      `json:"reason,omitempty"`
+	// Unattended is a Bot chat or an unattended run, where nobody reads a suggestion: the card refuses the view's
+	// ui/message, as the server denies its tool calls.
+	Unattended bool `json:"unattended,omitempty"`
+}
+
+// McpAppData is what the view is given once it initialised: the call's arguments and its result, both read
+// from the mounted entry.
+type McpAppData struct {
+	Arguments json.RawMessage `json:"arguments"`
+	Result    json.RawMessage `json:"result"`
+}
+
+// McpAppCallRequest is one tools/call an MCP App view made itself (POST /api/mcp-apps/{mount}/calls).
+// The mount, never the request, names the session, the server and the call the view is bound to.
+type McpAppCallRequest struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+// McpAppCallLine is one NDJSON line of a view call's answer: an Ask line while the call waits on the reader's
+// answer (POST .../asks/{Ask}), then exactly one final line with Result (the tool's CallToolResult, passed through)
+// or Error (the JSON-RPC error the view gets).
+type McpAppCallLine struct {
+	Error  *McpAppCallError `json:"error,omitempty"`
+	Ask    string           `json:"ask,omitempty"`
+	Result json.RawMessage  `json:"result,omitempty"`
+}
+
+// McpAppCallError is the JSON-RPC error a view's call ends with; an engine refusal keeps the engine's own code,
+// message and data.
+type McpAppCallError struct {
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+	Code    int             `json:"code"`
+}
+
+// McpAppAskAnswer is the reader's answer to a view call's ask (POST /api/mcp-apps/{mount}/asks/{call}).
+type McpAppAskAnswer struct {
+	Allow bool `json:"allow"`
 }
 
 // ToolInteraction is how a tool call's ask was answered, from KAS's interaction_resolved.
@@ -538,7 +618,9 @@ type Chat struct {
 	// Draft is the composer text typed but not sent. NOT on ChatHeader: the autosave
 	// would put it in a chat_updated frame on every debounce, racing the typing tab's
 	// caret. Store.SetDraft must not touch UpdatedAt, which the purge ages from.
-	Draft               string `json:"draft,omitempty"`
+	Draft string `json:"draft,omitempty"`
+	// DraftSource names the MCP App server whose suggestion the draft is, until any edit, send or clear.
+	DraftSource         string `json:"draft_source,omitempty"`
 	CompactionWatermark string `json:"compaction_watermark,omitempty"`
 	ID                  string `json:"id"`
 	// Attachments are the workspace paths staged beside the draft, under Draft's rules.
@@ -763,6 +845,8 @@ func (c *Chat) SessionChain() []string {
 // Store.SetAttachments for the draft_changed broadcast. Not a wire type.
 type ComposerState struct {
 	Text string
+	// Source is the MCP App server whose suggestion Text is, "" for the reader's own words.
+	Source string
 	// Version is the `chat` version the write minted under the chat's lock; empty
 	// on a read.
 	Version     string
@@ -771,7 +855,7 @@ type ComposerState struct {
 
 // Composer returns the chat's current composer state.
 func (c *Chat) Composer() ComposerState {
-	return ComposerState{Text: c.Draft, Attachments: slices.Clone(c.Attachments)}
+	return ComposerState{Text: c.Draft, Source: c.DraftSource, Attachments: slices.Clone(c.Attachments)}
 }
 
 // sessionChain is the chat's full session chain, shared by Chat and ChatHeader. Freshly

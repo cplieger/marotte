@@ -20,6 +20,7 @@ vi.mock("../store.js", () => ({
 vi.mock("../store-load.js", () => ({ requestTurnRange: vi.fn() }));
 vi.mock("../git.js", () => ({ markGitDirty: vi.fn() }));
 vi.mock("../failure-notice.js", () => ({ clearCompactionFailure: vi.fn() }));
+vi.mock("../app-calls.js", () => ({ noteAppCallState: vi.fn(), settleAppCall: vi.fn() }));
 vi.mock("../composer-state.js", () => ({ giveBackComposerText: vi.fn() }));
 
 import "./entries.js";
@@ -42,6 +43,7 @@ import {
 import { requestTurnRange } from "../store-load.js";
 import { markGitDirty } from "../git.js";
 import { clearCompactionFailure } from "../failure-notice.js";
+import { noteAppCallState, settleAppCall } from "../app-calls.js";
 import { giveBackComposerText } from "../composer-state.js";
 import type { Entry } from "../types.js";
 
@@ -271,6 +273,21 @@ describe("tool_progress", () => {
 });
 
 describe("what an appended entry means beside its position", () => {
+  it("ends an app call's live row when its entry is filed", () => {
+    const e = entry("app_call", { tool_call_id: "tc1", call_id: "a", status: "done" });
+    send("entry_appended", { entry: e });
+
+    expect(appended).toHaveBeenCalledWith(CHAT, e);
+    expect(vi.mocked(settleAppCall)).toHaveBeenCalledExactlyOnceWith(CHAT, e);
+  });
+
+  it("seats an app call's live state", () => {
+    const p = { turn: TURN, tool_call_id: "tc1", call_id: "a", tool: "refresh", status: "running" };
+    send("app_call_state", p);
+
+    expect(vi.mocked(noteAppCallState)).toHaveBeenCalledExactlyOnceWith(CHAT, p);
+  });
+
   it("marks the dock's waiting steers when a compaction lands", () => {
     // Arrival order is the whole rule: every row the dock holds NOW was queued before this
     // compaction, so it will be read against a summarized context.

@@ -249,6 +249,82 @@ func TestStoreBound_SmallCallIsPersistedWhole(t *testing.T) {
 	}
 }
 
+// A view's result has its own bound at KAS's 256 KiB, outside the output cut, and is kept
+// whole or dropped: a shortened result would draw a view of data the tool never returned.
+func TestStoreBound_AnMcpAppResultIsKeptWholeOrDropped(t *testing.T) {
+	result := func(n int) json.RawMessage {
+		return json.RawMessage(`{"text":"` + strings.Repeat("r", n) + `"}`)
+	}
+	call := marotte.EntryToolCall{ID: "tc1", Title: "forecast", Status: marotte.ToolInProgress}
+	for name, tc := range map[string]struct {
+		size    int
+		wantCut bool
+	}{
+		"200KiB": {200 << 10, false},
+		"300KiB": {300 << 10, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := &marotte.ToolMcpApp{ServerName: "weather", ResourceURI: "ui://weather/v", Result: result(tc.size)}
+			_, got := persistedTool(t, call, marotte.EntryToolResult{Status: marotte.ToolCompleted, McpApp: app})
+			if got.McpApp == nil {
+				t.Fatal("persisted result lost its mcp_app")
+			}
+			if got.McpApp.ResultCut != tc.wantCut {
+				t.Errorf("result_cut = %v, want %v", got.McpApp.ResultCut, tc.wantCut)
+			}
+			wantLen := len(app.Result)
+			if tc.wantCut {
+				wantLen = 0
+			}
+			if len(got.McpApp.Result) != wantLen {
+				t.Errorf("persisted result is %d bytes, want %d", len(got.McpApp.Result), wantLen)
+			}
+		})
+	}
+}
+
+// The card never draws a view's result, so the served transcript does not carry it.
+func TestPreviewEntry_ServesAnMcpAppWithoutItsResult(t *testing.T) {
+	app := &marotte.ToolMcpApp{ServerName: "weather", ResourceURI: "ui://weather/v", Result: json.RawMessage(`{"a":1}`)}
+	raw, err := json.Marshal(marotte.EntryToolResult{Status: marotte.ToolCompleted, McpApp: app})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := marotte.Entry{Kind: marotte.EntryKindToolResult, Payload: raw}
+	previewEntry(&e, nil)
+	var got marotte.EntryToolResult
+	if err := json.Unmarshal(e.Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.McpApp == nil || got.McpApp.Result != nil || got.McpApp.ResourceURI != app.ResourceURI {
+		t.Errorf("served mcp_app = %+v, want the binding without its result", got.McpApp)
+	}
+}
+
+// An app call's arguments come from a view, so the record keeps only what the card's row previews.
+func TestStoreBound_AnAppCallKeepsOnlyItsArgumentsPreview(t *testing.T) {
+	s, _ := newTestStore(t)
+	turn := openPromptTurn(t, s, "c1", "m-1")
+	args := json.RawMessage(`{"q":"small","bulk":"` + strings.Repeat("b", 1<<20) + `"}`)
+	e := entryOf(turn, "", marotte.AppCallID("ac1"), marotte.EntryKindAppCall, marotte.EntryAppCall{
+		ToolCallID: "tc1", CallID: "ac1", Tool: "refresh", ArgumentsPreview: args, Status: marotte.AppCallDone,
+	})
+	if err := s.Append(t.Context(), "c1", e); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	page, err := s.TurnPage(t.Context(), "c1", turn, 0)
+	if err != nil || len(page.Entries) != 2 {
+		t.Fatalf("TurnPage = %v, %v; want turn_open and the app_call", page, err)
+	}
+	var got marotte.EntryAppCall
+	if err := json.Unmarshal(page.Entries[1].Payload, &got); err != nil {
+		t.Fatalf("decode app_call: %v", err)
+	}
+	if string(got.ArgumentsPreview) != `{"q":"small"}` {
+		t.Errorf("persisted arguments_preview = %.80s, want only the members within the preview bound", got.ArgumentsPreview)
+	}
+}
+
 // The merge rewrite hands every entry back through the bound, so the marker must keep
 // the FIRST measurement: a re-bounded already-cut output would otherwise report its own
 // shortened length as the size before the cut.

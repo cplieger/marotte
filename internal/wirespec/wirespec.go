@@ -34,6 +34,16 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.ToolOffload](),
 	wiregen.TypeRef[marotte.ToolCodeIndexFolder](),
 	wiregen.TypeRef[marotte.ToolCodeIndex](),
+	wiregen.TypeRef[marotte.ToolMcpApp](),
+	// The MCP App mount's request and REST response. No `Payload` suffix.
+	wiregen.TypeRef[marotte.McpAppMountRequest](),
+	wiregen.TypeRef[marotte.McpAppMount](),
+	wiregen.TypeRef[marotte.McpAppData](),
+	// A view call's request, its NDJSON answer lines and an ask's answer. No `Payload` suffix.
+	wiregen.TypeRef[marotte.McpAppCallRequest](),
+	wiregen.TypeRef[marotte.McpAppCallLine](),
+	wiregen.TypeRef[marotte.McpAppCallError](),
+	wiregen.TypeRef[marotte.McpAppAskAnswer](),
 	wiregen.TypeRef[marotte.ToolInteraction](),
 	wiregen.TypeRef[marotte.TextSpan](),
 	wiregen.TypeRef[marotte.ToolTruncation](),
@@ -60,6 +70,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.EntryToolCall](),
 	wiregen.TypeRef[marotte.EntryToolResult](),
 	wiregen.TypeRef[marotte.EntryToolRan](),
+	wiregen.TypeRef[marotte.EntryAppCall](),
 	wiregen.TypeRef[marotte.EntrySteer](),
 	wiregen.TypeRef[marotte.EntrySteerAck](),
 	wiregen.TypeRef[marotte.EntrySteerDelivered](),
@@ -161,6 +172,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.TurnClosedPayload](),
 	wiregen.TypeRef[marotte.TurnIdlePayload](),
 	wiregen.TypeRef[marotte.SteerQueuedPayload](),
+	wiregen.TypeRef[marotte.AppCallStatePayload](),
 	wiregen.TypeRef[marotte.TangentMergedPayload](),
 	wiregen.TypeRef[marotte.SettingsUpdatedPayload](),
 	wiregen.TypeRef[marotte.AgentNoticePayload](),
@@ -487,6 +499,9 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[marotte.TurnSeverity](),
 	// The entry dispatcher's switch; the decoder rejects a kind with no arm.
 	wiregen.StringEnum[marotte.EntryKind](),
+	// The card's app call rows word each.
+	wiregen.StringEnum[marotte.AppCallDecider](),
+	wiregen.StringEnum[marotte.AppCallStatus](),
 	// The revert's cause, keying the client's wording record.
 	wiregen.StringEnum[marotte.TurnRevertCause](),
 	// The reset row words each cause, keying the client's wording record.
@@ -686,6 +701,7 @@ var wireEvents = []wiregen.Event{
 	{Name: "tool_job_changed", Data: wiregen.TypeRef[marotte.ToolJobChangedPayload]()},
 	{Name: "tool_job_output", Data: wiregen.TypeRef[marotte.ToolJobOutputPayload]()},
 	{Name: "steer_queued", Data: wiregen.TypeRef[marotte.SteerQueuedPayload]()},
+	{Name: "app_call_state", Data: wiregen.TypeRef[marotte.AppCallStatePayload]()},
 	{Name: "tangent_merged", Data: wiregen.TypeRef[marotte.TangentMergedPayload]()},
 	{Name: "settings_updated", Data: wiregen.TypeRef[marotte.SettingsUpdatedPayload]()},
 	{Name: "agent_notice", Data: wiregen.TypeRef[marotte.AgentNoticePayload]()},

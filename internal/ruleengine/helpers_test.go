@@ -268,6 +268,12 @@ func (w *syncBuffer) Write(p []byte) (int, error) {
 	return w.b.Write(p)
 }
 
+func (w *syncBuffer) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
+}
+
 // lines counts the log lines at level carrying msg.
 func (w *syncBuffer) lines(level slog.Level, msg string) int {
 	w.mu.Lock()

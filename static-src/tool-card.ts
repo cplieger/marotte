@@ -210,7 +210,7 @@ export function syncOffloadLink(card: HTMLElement, offload: ToolOffload | undefi
  *  Idempotent and one-way, like the field. */
 export function syncCreatedChatLink(card: HTMLElement, session: string | undefined): void {
   const summary = card.querySelector(".tool-summary");
-  if (session === undefined || summary === null || summary.querySelector(".tool-created-chat") !== null) {
+  if (session === undefined || summary?.querySelector(".tool-created-chat") !== null) {
     return;
   }
   const link = el(

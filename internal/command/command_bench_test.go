@@ -81,6 +81,10 @@ func (*benchDeps) SetDraft(context.Context, marotte.ChatID, string) (*marotte.Co
 	return nil, nil
 }
 
+func (*benchDeps) SuggestDraft(context.Context, marotte.ChatID, string, string) (*marotte.ComposerState, bool, error) {
+	return nil, false, nil
+}
+
 func (*benchDeps) SetAttachments(context.Context, marotte.ChatID, []string) (*marotte.ComposerState, error) {
 	return nil, nil
 }

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/forgeapi/v3"
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
@@ -19,7 +19,7 @@ const (
 )
 
 // The {repo_id} segment is decoded once on the connection's family. `?refresh=1` is the reader
-// asking for the truth, as `/api/git/status-all?fetch=1` is on the local side.
+// asking for the truth, as a `POST /api/git/status-all` fetch is on the local side.
 func (h *HTTPHandler) handleRepos(w http.ResponseWriter, r *http.Request, id, rest string) {
 	held, ok := h.handle(w, id)
 	if !ok {

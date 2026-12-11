@@ -11,13 +11,13 @@ import (
 	"time"
 )
 
-// forceRefreshAndLeave sends a `?fetch=1` read whose client has already gone, so the handler
+// forceRefreshAndLeave sends a fetching POST whose client has already gone, so the handler
 // returns at once and leaves its scan running behind it.
 func forceRefreshAndLeave(t *testing.T, h *Handler) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	req := httptest.NewRequest(http.MethodGet, "/api/git/status-all?fetch=1", nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodPost, "/api/git/status-all", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	h.handleStatusAll(rec, req)
 	if rec.Code != http.StatusOK {

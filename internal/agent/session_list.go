@@ -13,7 +13,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -47,13 +47,13 @@ type kasSessionRow struct {
 			ServerSession struct {
 				Role string `json:"role"`
 			} `json:"serverSession"`
-			// Workflow is present only on a workflow-step session: the discriminator.
-			Workflow json.RawMessage `json:"workflow"`
 			// SessionRelationships is KAS's link record; Parent is the session that created this one with
 			// create_session, read only by adoptFromRecord.
 			SessionRelationships struct {
 				Parent string `json:"parent"`
 			} `json:"sessionRelationships"`
+			// Workflow is present only on a workflow-step session: the discriminator.
+			Workflow json.RawMessage `json:"workflow"`
 		} `json:"kiro"`
 	} `json:"_meta"`
 }

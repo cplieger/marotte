@@ -93,6 +93,8 @@ function loadFailureText(err: ActionErrorLike): string {
 interface CascadeReply {
   code?: string;
   dependents?: string[];
+  tool?: string;
+  dependent?: string;
 }
 
 /** `cancel` exists because the same search has two immediate doors (Enter, the button): without it
@@ -819,7 +821,8 @@ class ToolsManager {
 
   /** The cascade half of a destructive mutation, shared by switch and bin: ask once about the set,
    *  then force one request. The engine re-derives the set under the manifest lock and answers 409 on
-   *  a stale row, which asks again with its own set. Answers whether anything reached the server. */
+   *  a stale row, which asks again with its own set. Answers whether the server answered a request;
+   *  a failed one (null) has been reported by its action. */
   private async cascade(
     dependents: readonly string[],
     ask: (deps: readonly string[]) => Promise<boolean>,
@@ -829,27 +832,31 @@ class ToolsManager {
       if (!(await ask(dependents))) {
         return false;
       }
-      await send(true);
-      return true;
+      return (await send(true)) !== null;
     }
     const d = await send(false);
-    const derived = d?.code === "has_dependents" ? d.dependents : undefined;
+    if (d === null) {
+      return false;
+    }
+    const derived = d.code === "tool_has_dependents" ? d.dependents : undefined;
     if (derived === undefined) {
       return true;
     }
     if (!(await ask(derived))) {
       return false;
     }
-    await send(true);
-    return true;
+    return (await send(true)) !== null;
   }
 
-  /** Returns whether anything reached the server, so a declined confirm can put the switch back. */
+  /** Returns whether the server took a request, so a declined confirm or a failed request can put
+   *  the switch back. */
   private async toggleDisabled(t: ToolInfo, disabled: boolean): Promise<boolean> {
     // Enabling never cascades: the engine derives the dependent set for a
     // DISABLE only, so there is nothing to ask about and nothing to force.
     if (!disabled) {
-      await patchTool.dispatch({ name: t.name, disabled });
+      if ((await patchTool.dispatch({ name: t.name, disabled })) === null) {
+        return false;
+      }
       this.loadToolsList();
       return true;
     }
@@ -903,12 +910,10 @@ class ToolsManager {
           name: t.name,
           ...(force ? { force: true } : {}),
         });
-        if (d?.code === "essential") {
-          // Reaching this means the row predates the essential flag; the refetch replaces it, so the refusal
-          // is reported off the row.
-          toastError(
-            `${t.name} is essential to marotte and cannot be removed. Switch it off to uninstall it and keep the entry.`,
-          );
+        if (d?.code === "tool_essential") {
+          // The row predates the essential flag, or the cascade would take an essential dependent; the
+          // refetch replaces the row, so the refusal is reported off it.
+          toastError(essentialRefusalText(t.name, d));
         }
         return d;
       },
@@ -1290,15 +1295,40 @@ function reportAddFailure(err: ActionErrorLike): void {
   toastError(`Could not add tool: ${err.message}`);
 }
 
+/** A refused removal of `name`: the blocker is the essential dependent a cascade would take, else
+ *  the row itself. */
+function essentialRefusalText(name: string, reply: CascadeReply): string {
+  const dependent = reply.dependent ?? "";
+  if (dependent !== "") {
+    return `${name} cannot be removed: ${dependent} needs it and is essential to marotte.`;
+  }
+  const tool = reply.tool !== undefined && reply.tool !== "" ? reply.tool : name;
+  return `${tool} is essential to marotte and cannot be removed. Switch it off to uninstall it and keep the entry.`;
+}
+
+/** Why a feature banner's install request failed, in the Add flow's words for a rate limit. */
+function ensureFailureText(err: ActionErrorLike): string {
+  const limit = bodyRateLimit(err.code, err.cause);
+  return limit !== null ? rateLimitText(limit) : err.message;
+}
+
+/** The reason a banner's install settles with when the jobs list lacks its job while no job runs. */
+const INSTALL_INTERRUPTED = "the install was interrupted, likely by a server restart. Try again.";
+
 /** Install a tool by name (creating it from the catalog if needed) and resolve at its terminal
  *  state, streaming lines into onLine. Listeners register BEFORE the dispatch, buffering until the
- *  job id is known; a post-dispatch jobs poll covers a terminal event lost to an SSE reconnect. */
+ *  job id is known. After each SSE reconnect the jobs list settles a job whose terminal event the
+ *  drop lost, or one it lacks while no job runs (a restart empties its job history). The list
+ *  shows only the running or first queued job, so while another one runs the check waits for that
+ *  job to finish. */
 export async function installToolAndWait(
   name: string,
   onLine: (line: string) => void,
 ): Promise<{ ok: boolean; error?: string }> {
   const jobRef: { id: string | undefined } = { id: undefined };
   let settled = false;
+  // The other job whose end re-runs the jobs check, or "" for a reconnect before the id was known.
+  let awaitingOther: string | undefined;
   let settle: (r: { ok: boolean; error?: string }) => void = () => {
     /* replaced below */
   };
@@ -1308,6 +1338,7 @@ export async function installToolAndWait(
         settled = true;
         unOut();
         unChanged();
+        unConnected();
         resolve(r);
       }
     };
@@ -1343,13 +1374,45 @@ export async function installToolAndWait(
       return;
     }
     if (job.id !== jobRef.id) {
+      if (awaitingOther === job.id && job.state !== "queued" && job.state !== "running") {
+        checkJobs();
+      }
       return;
     }
     settleFromState(job.state, job.error);
   });
+  const checkJobs = (): void => {
+    const id = jobRef.id;
+    if (id === undefined) {
+      awaitingOther = "";
+      return;
+    }
+    awaitingOther = undefined;
+    void getToolsJobs.dispatch(undefined).then((jobs) => {
+      if (jobs === null || jobs.active?.id === id) {
+        return;
+      }
+      const job = jobs.recent.find((j) => j?.id === id);
+      if (job !== undefined && job !== null) {
+        settleFromState(job.state, job.error);
+      } else if (jobs.active !== undefined) {
+        awaitingOther = jobs.active.id;
+      } else {
+        settle({ ok: false, error: INSTALL_INTERRUPTED });
+      }
+    });
+  };
+  const unConnected = onSSE("connected", checkJobs);
 
-  const d = await ensureTool.dispatch({ name });
-  const id = d?.job?.id;
+  const o = await ensureTool.dispatch({ name }).outcome;
+  if (o.status !== "success") {
+    settle({
+      ok: false,
+      error: o.status === "error" ? ensureFailureText(o.error) : "install request cancelled",
+    });
+    return result;
+  }
+  const id = o.value.job?.id;
   if (id === undefined) {
     settle({ ok: false, error: "install request failed" });
     return result;
@@ -1366,6 +1429,8 @@ export async function installToolAndWait(
   const t = terminal.get(id);
   if (t !== undefined) {
     settleFromState(t.state, t.error);
+  } else if (awaitingOther === "") {
+    checkJobs();
   }
   return result;
 }

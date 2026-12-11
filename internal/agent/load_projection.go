@@ -91,7 +91,7 @@ func (rp *replay) OpenReplayProjection(ctx context.Context, chatID marotte.ChatI
 		}
 	}
 	rp.projections[chatID] = &loadProjection{
-		proj:      translate.NewEntryProjection(newMessageID, rp.workDir).ForChat().WithHookTriggers(rp.hookTriggers),
+		proj:      translate.NewEntryProjection(newMessageID, rp.workDir).ForChat().WithSession(sessionID).WithHookTriggers(rp.hookTriggers),
 		sessionID: sessionID,
 		snapshot:  snapshot,
 		settled:   settled,

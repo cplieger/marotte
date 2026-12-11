@@ -449,9 +449,31 @@ func (s *Store) SetDraft(ctx context.Context, chatID marotte.ChatID, text string
 		if c.Draft == text {
 			return false
 		}
-		c.Draft = text
+		c.Draft, c.DraftSource = text, ""
 		return true
 	})
+}
+
+// SuggestDraft sets the draft to an MCP App's suggested text, labelled with its source, only while the stored draft
+// is empty; placed reports whether it did. SetDraft's rules otherwise.
+func (s *Store) SuggestDraft(ctx context.Context, chatID marotte.ChatID, text, source string) (state *marotte.ComposerState, placed bool, err error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, false, ctxErr
+	}
+	if len(text) > marotte.MaxDraftBytes {
+		return nil, false, errDraftTooLarge
+	}
+	if !utf8.ValidString(text) || !utf8.ValidString(source) {
+		return nil, false, errInvalidUTF8
+	}
+	state, err = s.setComposer(ctx, chatID, "chat draft suggestion", func(c *marotte.Chat) bool {
+		if c.Draft != "" {
+			return false
+		}
+		c.Draft, c.DraftSource = text, source
+		return true
+	})
+	return state, state != nil, err
 }
 
 // SetAttachments persists the paths staged beside the chat's draft, replacing

@@ -26,7 +26,7 @@ interface HelloFields {
   conn: string;
 }
 
-interface ScriptedRequest {
+export interface ScriptedRequest {
   readonly url: string;
   readonly method: string;
   readonly headers: Headers;

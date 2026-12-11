@@ -531,6 +531,9 @@ func parkedHeals() Option { return withHealBaseDelay(time.Hour) }
 // withHealBaseDelay sets the runtime's first automatic resume delay.
 func withHealBaseDelay(d time.Duration) Option { return func(h *Runtime) { h.runs.healBaseDelay = d } }
 
+// withHealClock sets the clock the runtime dates a resume's output by.
+func withHealClock(now func() time.Time) Option { return func(h *Runtime) { h.runs.now = now } }
+
 // withUnattendedAskBudget sets the runtime's floor wait on one ask nobody watches.
 func withUnattendedAskBudget(d time.Duration) Option {
 	return func(h *Runtime) { h.runs.unattendedAskBudget = d }

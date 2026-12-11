@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -20,7 +22,7 @@ type presenceTable interface {
 }
 
 // aliveInvalidCode is answered when the SSE-Client header is absent or outside the tag grammar.
-const aliveInvalidCode httpserver.ErrorCode = "alive_invalid"
+const aliveInvalidCode errcode.Code = "alive_invalid"
 
 // forwardPresence hands every presence event to the table WithPresence wired, or drops it when none was.
 func (b *bus) forwardPresence(ev *sse.PresenceEvent) {
@@ -43,7 +45,7 @@ func (rt *Runtime) handleAlive(w http.ResponseWriter, r *http.Request) {
 }
 
 // eventReportInvalidCode is answered when a view or notice report's body is malformed or out of grammar.
-const eventReportInvalidCode httpserver.ErrorCode = "event_report_invalid"
+const eventReportInvalidCode errcode.Code = "event_report_invalid"
 
 const (
 	// maxEventReportBytes caps a view or notice report body; a well-formed one is under 300 bytes.
@@ -61,7 +63,7 @@ func (rt *Runtime) handleView(w http.ResponseWriter, r *http.Request) {
 	}
 	var v marotte.PageView
 	if err := decodeEventReport(w, r, &v); err != nil || !validPageView(&v) {
-		httpserver.WriteError(w, r, http.StatusBadRequest, eventReportInvalidCode, "malformed view report")
+		httpreply.Refuse(w, r, http.StatusBadRequest, eventReportInvalidCode, "malformed view report")
 		return
 	}
 	if rt.push != nil {
@@ -80,7 +82,7 @@ func (rt *Runtime) handleNotice(w http.ResponseWriter, r *http.Request) {
 	var n marotte.NoticeReport
 	if err := decodeEventReport(w, r, &n); err != nil || !httpserver.ValidRequestID(n.ID) ||
 		(n.Outcome != marotte.NoticeShown && n.Outcome != marotte.NoticeDeclined) {
-		httpserver.WriteError(w, r, http.StatusBadRequest, eventReportInvalidCode, "malformed notice report")
+		httpreply.Refuse(w, r, http.StatusBadRequest, eventReportInvalidCode, "malformed notice report")
 		return
 	}
 	if rt.push == nil {
@@ -99,7 +101,7 @@ func (rt *Runtime) handleNotice(w http.ResponseWriter, r *http.Request) {
 func reportTag(w http.ResponseWriter, r *http.Request) (string, bool) {
 	tag := r.Header.Get(clientTagHeader)
 	if !httpserver.ValidRequestID(tag) {
-		httpserver.WriteError(w, r, http.StatusBadRequest, aliveInvalidCode,
+		httpreply.Refuse(w, r, http.StatusBadRequest, aliveInvalidCode,
 			"SSE-Client header absent or outside [A-Za-z0-9_-]{1,64}")
 		return "", false
 	}

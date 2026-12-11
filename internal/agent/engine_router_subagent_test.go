@@ -9,20 +9,33 @@ import (
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// The ids and heads of internal/translate/testdata/kas/subagent_session.jsonl, as bridge's headOf reads them
-// (TestHeadOf_NamesTheSubagentJobOfRecordedFrames).
-const (
-	recParent marotte.SessionID = "sess_ac017629-1652-4100-9846-2d0da4429b06"
-	recChild  marotte.SessionID = "sess_c2fbb7e1-047b-486f-a77e-98ecc730d6c7"
-)
+// recordedSubagent is the parent and child sessions of internal/translate/testdata/kas/subagent_session.jsonl, as
+// bridge's headOf reads them (TestHeadOf_NamesTheSubagentJobOfRecordedFrames).
+func recordedSubagent(t testing.TB) (parent, child marotte.SessionID) {
+	t.Helper()
+	return recordedDelegation(t, "subagent_session")
+}
 
-var (
-	recJobRunning = bridge.FrameHead{Method: methodKiroJobUpdate, SessionID: recParent, JobID: string(recChild), JobKind: "subagent"}
-	recMove       = bridge.FrameHead{Method: marotte.MethodSessionUpdate, SessionID: recParent, JobID: string(recChild), JobKind: "subagent"}
-)
+// recordedDelegation is the parent and child sessions of capture name's first sub-agent job update.
+func recordedDelegation(t testing.TB, name string) (parent, child marotte.SessionID) {
+	t.Helper()
+	u := testsupport.KASJobUpdates(t, name, jobKindSubagent)[0]
+	return marotte.SessionID(u.SessionID), marotte.SessionID(u.ID)
+}
+
+// recordedHeads is the recorded delegation's job update and the parent's move update, as headOf reads them.
+func recordedHeads(t testing.TB) (job, move bridge.FrameHead) {
+	t.Helper()
+	parent, child := recordedSubagent(t)
+	job = bridge.FrameHead{Method: methodKiroJobUpdate, SessionID: parent, JobID: string(child), JobKind: jobKindSubagent}
+	move = bridge.FrameHead{Method: marotte.MethodSessionUpdate, SessionID: parent, JobID: string(child), JobKind: jobKindSubagent}
+	return job, move
+}
 
 func TestRouter_ChildFramesRouteToTheParentsLane(t *testing.T) {
 	t.Parallel()
+	recParent, recChild := recordedSubagent(t)
+	recJobRunning, recMove := recordedHeads(t)
 	for name, learn := range map[string]bridge.FrameHead{"job update": recJobRunning, "move update": recMove} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -47,6 +60,8 @@ func TestRouter_ChildFramesRouteToTheParentsLane(t *testing.T) {
 // and a second session naming a learned child must not take its frames: the child's asks stay on its own chat.
 func TestRouter_AReplayedOrConflictingMoveLeavesTheChildsChat(t *testing.T) {
 	t.Parallel()
+	recParent, recChild := recordedSubagent(t)
+	recJobRunning, _ := recordedHeads(t)
 	const tangent marotte.SessionID = "sess_tangent"
 	r := newEngineRouter()
 	replayed := bridge.FrameHead{Method: marotte.MethodSessionUpdate, SessionID: tangent, JobID: string(recChild), JobKind: "subagent", Replay: true}
@@ -66,6 +81,7 @@ func TestRouter_AReplayedOrConflictingMoveLeavesTheChildsChat(t *testing.T) {
 
 func TestRouter_AJobOfAnotherKindLearnsNoChild(t *testing.T) {
 	t.Parallel()
+	recParent, _ := recordedSubagent(t)
 	r := newEngineRouter()
 	r.route(&bridge.FrameHead{Method: methodKiroJobUpdate, SessionID: recParent, JobID: "job_shell", JobKind: "shell"}, 1)
 	if got := r.route(&bridge.FrameHead{Method: marotte.MethodSessionUpdate, SessionID: "job_shell"}, 1); got != "" {
@@ -77,6 +93,8 @@ func TestRouter_AJobOfAnotherKindLearnsNoChild(t *testing.T) {
 // delete does.
 func TestRouter_ChildRowSurvivesTheJobEndUntilTheChatIsDeleted(t *testing.T) {
 	t.Parallel()
+	recParent, recChild := recordedSubagent(t)
+	recJobRunning, recMove := recordedHeads(t)
 	r := newEngineRouter()
 	r.route(&recJobRunning, 1)
 	r.route(&recMove, 1)

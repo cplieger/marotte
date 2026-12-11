@@ -89,6 +89,7 @@ vi.mock("./bus.js", () => ({
 
 import {
   initTools,
+  installToolAndWait,
   loadToolsList,
   onToolInventory,
   refreshToolInventory,
@@ -311,7 +312,7 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "java" })]));
     mocks.confirm.mockResolvedValue(true);
     mocks.deleteDispatch
-      .mockResolvedValueOnce({ code: "has_dependents", dependents: ["jdtls"] })
+      .mockResolvedValueOnce({ code: "tool_has_dependents", dependents: ["jdtls"] })
       .mockResolvedValueOnce({ job: { id: "tj-2" } });
 
     rowFor("java")?.querySelector<HTMLButtonElement>('button[aria-label="Remove java"]')?.click();
@@ -338,7 +339,7 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "java" })]));
     mocks.confirm.mockResolvedValue(true);
     mocks.deleteDispatch
-      .mockResolvedValueOnce({ code: "has_dependents", dependents: ["jdtls"] })
+      .mockResolvedValueOnce({ code: "tool_has_dependents", dependents: ["jdtls"] })
       .mockResolvedValueOnce({ job: { id: "tj-10" } });
     rowFor("java")?.querySelector<HTMLButtonElement>('button[aria-label="Remove java"]')?.click();
     await flush();
@@ -365,8 +366,9 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "gh" })]));
     mocks.confirm.mockResolvedValue(true);
     mocks.deleteDispatch.mockResolvedValue({
-      code: "essential",
+      code: "tool_essential",
       error: "tool is essential to this application: gh",
+      tool: "gh",
     });
     const loadsBefore = mocks.loadDispatch.mock.calls.length;
 
@@ -389,6 +391,26 @@ describe("row actions", () => {
     expect(mocks.confirm).toHaveBeenCalledTimes(1);
   });
 
+  it("names the essential dependent a cascade removal would have taken", async () => {
+    initWith(listWith([tool({ name: "node", dependents: ["npm"] })]));
+    mocks.confirm.mockResolvedValue(true);
+    mocks.deleteDispatch.mockResolvedValue({
+      code: "tool_essential",
+      error: "tool is essential to this application: npm, which needs node",
+      tool: "node",
+      dependent: "npm",
+    });
+
+    rowFor("node")?.querySelector<HTMLButtonElement>('button[aria-label="Remove node"]')?.click();
+    await flush();
+    await flush();
+
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+    expect(String(mocks.toastError.mock.calls[0]?.[0])).toBe(
+      "node cannot be removed: npm needs it and is essential to marotte.",
+    );
+  });
+
   // The negative control for the case above: the OTHER coded refusal is an
   // ordinary flow with a dialog of its own, so it must raise nothing. Both
   // confirms are answered so the request is genuinely made and refused.
@@ -396,7 +418,7 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "java" })]));
     mocks.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     mocks.deleteDispatch.mockResolvedValue({
-      code: "has_dependents",
+      code: "tool_has_dependents",
       dependents: ["jdtls"],
     });
     rowFor("java")?.querySelector<HTMLButtonElement>('button[aria-label="Remove java"]')?.click();
@@ -443,6 +465,24 @@ describe("row actions", () => {
     });
   });
 
+  it.each([
+    ["an enable", false],
+    ["a disable", true],
+  ])("restores the switch when %s request fails", async (_, enabled) => {
+    initWith(listWith([tool({ name: "gh", disabled: !enabled })]));
+    mocks.patchDispatch.mockResolvedValue(null);
+    const loadsBefore = mocks.loadDispatch.mock.calls.length;
+    const box = rowFor("gh")?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    box?.click();
+    await flush();
+    await flush();
+
+    expect(mocks.patchDispatch).toHaveBeenCalledTimes(1);
+    expect(box?.checked).toBe(enabled);
+    expect(box?.disabled).toBe(false);
+    expect(mocks.loadDispatch.mock.calls.length).toBe(loadsBefore);
+  });
+
   it("restores the switch when the disable pre-flight is declined", async () => {
     initWith(listWith([tool({ name: "java", dependents: ["jdtls"] })]));
     mocks.confirm.mockResolvedValue(false);
@@ -464,7 +504,7 @@ describe("row actions", () => {
     initWith(listWith([tool({ name: "java" })]));
     mocks.confirm.mockResolvedValue(true);
     mocks.patchDispatch
-      .mockResolvedValueOnce({ code: "has_dependents", dependents: ["jdtls"] })
+      .mockResolvedValueOnce({ code: "tool_has_dependents", dependents: ["jdtls"] })
       .mockResolvedValueOnce({ job: { id: "tj-6" } });
 
     rowFor("java")?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
@@ -899,6 +939,141 @@ describe("job following over SSE", () => {
     expect(mocks.jobsDispatch).toHaveBeenCalled();
     expect(mocks.rollingAppend).toHaveBeenCalledWith("line1");
     expect(mocks.rollingAppend).toHaveBeenCalledWith("line2");
+  });
+});
+
+describe("a feature banner's install", () => {
+  const started = (id: string): { outcome: Promise<unknown> } => ({
+    outcome: Promise.resolve({ status: "success", value: { job: { id } } }),
+  });
+
+  it("settles a job the server no longer knows after a reconnect", async () => {
+    mocks.ensureDispatch.mockReturnValue(started("tj-old"));
+    mocks.jobsDispatch.mockResolvedValue({ recent: [] });
+    const result = installToolAndWait("node", () => undefined);
+    await flush();
+
+    mocks.sseHandlers.get("connected")?.("", {});
+    const r = await result;
+
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("interrupted");
+  });
+
+  it("settles from the jobs list when a reconnect lost the terminal event", async () => {
+    mocks.ensureDispatch.mockReturnValue(started("tj-7"));
+    mocks.jobsDispatch.mockResolvedValue({
+      recent: [{ id: "tj-7", kind: "install", state: "done", created_at: 1 }],
+    });
+    const result = installToolAndWait("node", () => undefined);
+    await flush();
+
+    mocks.sseHandlers.get("connected")?.("", {});
+
+    expect(await result).toEqual({ ok: true });
+  });
+
+  it("keeps waiting after a reconnect while the job is still active", async () => {
+    mocks.ensureDispatch.mockReturnValue(started("tj-8"));
+    mocks.jobsDispatch.mockResolvedValue({
+      active: { id: "tj-8", kind: "install", state: "running", created_at: 1 },
+      recent: [],
+    });
+    const result = installToolAndWait("node", () => undefined);
+    await flush();
+    mocks.sseHandlers.get("connected")?.("", {});
+    await flush();
+
+    mocks.sseHandlers.get("tool_job_changed")?.("", {
+      job: { id: "tj-8", kind: "install", state: "failed", error: "exit 1" },
+    });
+
+    expect(await result).toEqual({ ok: false, error: "exit 1" });
+  });
+
+  it("keeps waiting after a reconnect while its job is queued behind another", async () => {
+    mocks.ensureDispatch.mockReturnValue(started("tj-9"));
+    mocks.jobsDispatch.mockResolvedValue({
+      active: { id: "tj-other", kind: "update", state: "running", created_at: 1 },
+      recent: [],
+    });
+    const result = installToolAndWait("node", () => undefined);
+    await flush();
+    mocks.sseHandlers.get("connected")?.("", {});
+    await flush();
+
+    mocks.sseHandlers.get("tool_job_changed")?.("", {
+      job: { id: "tj-9", kind: "install", state: "done" },
+    });
+
+    expect(await result).toEqual({ ok: true });
+  });
+
+  it("settles a job missing once the jobs ahead of it finish", async () => {
+    mocks.ensureDispatch.mockReturnValue(started("tj-lost"));
+    mocks.jobsDispatch.mockResolvedValue({
+      active: { id: "tj-boot", kind: "reconcile", state: "running", created_at: 1 },
+      recent: [],
+    });
+    const result = installToolAndWait("node", () => undefined);
+    await flush();
+    mocks.sseHandlers.get("connected")?.("", {});
+    await flush();
+
+    mocks.jobsDispatch.mockResolvedValue({
+      recent: [{ id: "tj-boot", kind: "reconcile", state: "done", created_at: 1 }],
+    });
+    mocks.sseHandlers.get("tool_job_changed")?.("", {
+      job: { id: "tj-boot", kind: "reconcile", state: "done" },
+    });
+    const r = await result;
+
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("interrupted");
+  });
+
+  it("checks the jobs list when a reconnect came before the job id", async () => {
+    let accept: (v: unknown) => void = () => undefined;
+    mocks.ensureDispatch.mockReturnValue({
+      outcome: new Promise((resolve) => {
+        accept = resolve;
+      }),
+    });
+    mocks.jobsDispatch.mockResolvedValue({
+      recent: [{ id: "tj-10", kind: "install", state: "done", created_at: 1 }],
+    });
+    const result = installToolAndWait("node", () => undefined);
+    await flush();
+    mocks.sseHandlers.get("connected")?.("", {});
+    accept({ status: "success", value: { job: { id: "tj-10" } } });
+
+    const r = await Promise.race([
+      result,
+      new Promise((resolve) => setTimeout(() => resolve("pending"), 50)),
+    ]);
+
+    expect(r).toEqual({ ok: true });
+  });
+
+  it("says GitHub's rate limit stopped the request", async () => {
+    mocks.ensureDispatch.mockReturnValue({
+      outcome: Promise.resolve({
+        status: "error",
+        error: {
+          message: "GitHub API rate limit exceeded",
+          code: "github_rate_limited",
+          cause: { code: "github_rate_limited", rate_limit: { authenticated: false } },
+        },
+      }),
+    });
+
+    const r = await installToolAndWait("node", () => undefined);
+
+    expect(r).toEqual({
+      ok: false,
+      error:
+        "GitHub's limit for requests without an account was reached. Connecting a GitHub account raises it.",
+    });
   });
 });
 

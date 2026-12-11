@@ -220,6 +220,7 @@ func applyToolResult(tc *marotte.ToolCall, r marotte.EntryToolResult) {
 	tc.Denial = r.Denial
 	tc.Offload = r.Offload
 	tc.CodeIndex = r.CodeIndex
+	tc.McpApp = r.McpApp
 	tc.Truncated = r.Truncated
 	tc.OutputBytes = r.OutputBytes
 	tc.HasFull = r.HasFull
@@ -274,6 +275,9 @@ func applyToolCallDelta(tc *marotte.ToolCall, d marotte.ToolProgressPayload) {
 	}
 	if d.WorkflowID != "" {
 		tc.WorkflowID = d.WorkflowID
+	}
+	if d.McpApp != nil {
+		tc.McpApp = d.McpApp
 	}
 	if d.Checkpoint != nil {
 		tc.Checkpoint = d.Checkpoint
@@ -1794,6 +1798,58 @@ func TestToolCallUpdate_OffloadAdoptedFromTheSettlingFrame(t *testing.T) {
 	}
 	if got.Offload == nil || got.Offload.Path != path || got.Offload.TotalChars != 48213 {
 		t.Errorf("ToolCall.Offload = %+v, want path %q and 48213 chars", got.Offload, path)
+	}
+}
+
+// The view's binding rides KAS's tool_call_update, settling or not, and is adopted once.
+func TestToolCallUpdate_McpAppAdoptedFromItsFrame(t *testing.T) {
+	for _, status := range []string{"in_progress", "completed"} {
+		t.Run(status, func(t *testing.T) {
+			tr, _, deps, events, chatID := primeToolCall(t)
+			tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+				"toolCallId": "tc-1",
+				"status":     status,
+				"_meta": map[string]any{"kiro": map[string]any{
+					"mcpApp": map[string]any{
+						"serverName": "weather", "toolName": "forecast", "resourceUri": "ui://weather/view.html",
+						"result": map[string]any{"content": []any{}}, "resultOmitted": false,
+					},
+				}},
+			}), FrameAttribution{})
+			tr.HandleToolCallUpdate(t.Context(), chatID, mustJSON(t, map[string]any{
+				"toolCallId": "tc-1", "status": status,
+			}), FrameAttribution{})
+
+			got, ok := lastToolCallUpdate(t, deps, events)
+			if !ok {
+				t.Fatal("no tool_progress or tool_result frame emitted")
+			}
+			want := &marotte.ToolMcpApp{
+				ServerName: "weather", ToolName: "forecast", ResourceURI: "ui://weather/view.html",
+				Result: json.RawMessage(`{"content":[]}`),
+			}
+			if !reflect.DeepEqual(got.McpApp, want) {
+				t.Errorf("ToolCall.McpApp = %+v, want %+v", got.McpApp, want)
+			}
+		})
+	}
+}
+
+func TestMcpAppFrom_KeepsOnlyAUIViewOfANamedServer(t *testing.T) {
+	for name, in := range map[string]*acpMcpApp{
+		"absent":      nil,
+		"http_view":   {ServerName: "s", ResourceURI: "https://evil.example/view.html"},
+		"no_scheme":   {ServerName: "s", ResourceURI: "view.html"},
+		"no_server":   {ResourceURI: "ui://s/view.html"},
+		"scheme_only": {ServerName: "s", ResourceURI: "ui://"},
+	} {
+		if got := mcpAppFrom(in); got != nil {
+			t.Errorf("mcpAppFrom(%s) = %+v, want nil", name, got)
+		}
+	}
+	got := mcpAppFrom(&acpMcpApp{ServerName: "s", ToolName: "t", ResourceURI: "ui://s/v", Result: json.RawMessage("null"), ResultOmitted: true})
+	if got == nil || got.Result != nil || !got.ResultOmitted {
+		t.Errorf("mcpAppFrom(omitted) = %+v, want a view with no result and ResultOmitted", got)
 	}
 }
 

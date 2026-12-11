@@ -29,7 +29,12 @@ describe("a create-session ask's card", () => {
     const card = buildPermissionCard(
       "c-1",
       createSessionAsk({
-        create_session: { prompt: { text: task }, agent: "reviewer", model: "model-b-5", effort: "high" },
+        create_session: {
+          prompt: { text: task },
+          agent: "reviewer",
+          model: "model-b-5",
+          effort: "high",
+        },
       }),
       vi.fn(),
     );

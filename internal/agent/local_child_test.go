@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -272,9 +273,7 @@ func listedRow(session, title, parent string, kiro map[string]any) map[string]an
 	if parent != "" {
 		meta["sessionRelationships"] = map[string]any{"parent": parent}
 	}
-	for k, v := range kiro {
-		meta[k] = v
-	}
+	maps.Copy(meta, kiro)
 	return map[string]any{"sessionId": session, "cwd": "/tmp/work", "title": title, "_meta": map[string]any{"kiro": meta}}
 }
 

@@ -478,7 +478,7 @@ func testPermissionsYAMLCells(t *testing.T) {
 					t.Helper()
 					before, _ := os.ReadFile(path)
 					fx.watch.pass(t.Context())
-					fx.tools.tick()
+					fx.tools.tick(t.Context())
 					if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
 						t.Errorf("tick %d changed permissions.yaml from %q to %q, want no tick to touch it", n, before, after)
 					}
@@ -852,7 +852,7 @@ func toolsStates() []toolsState {
 			t.Helper()
 			edit(t, fx)
 			for range n {
-				fx.tools.tick()
+				fx.tools.tick(t.Context())
 			}
 		}
 	}
@@ -992,7 +992,7 @@ func testToolsJSONCells(t *testing.T) {
 		engine := upEngine(t, fx)
 		renameAway(t, fx.manifest)
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if !absent(fx.manifest) || len(fx.enqueued()) != 0 {
 			t.Errorf("after tick 1: absent %v, jobs %v; want still absent and none", absent(fx.manifest), fx.enqueued())
 		}
@@ -1005,13 +1005,13 @@ func testToolsJSONCells(t *testing.T) {
 		person := manifestOf(pinnedManualRow("a"), pinnedManualRow("b"), disabledRow("mine"))
 		writeConfig(t, fx.manifest, person)
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		assertBytes(t, fx.manifest, person, "after tick 2")
 		if got := jobsSince(fx, base); !slices.Equal(got, []string{toolbelt.JobKindReconcile}) {
 			t.Errorf("jobs queued by tick 2 = %v, want one %q", got, toolbelt.JobKindReconcile)
 		}
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if got := jobsSince(fx, base); len(got) != 1 {
 			t.Errorf("jobs queued by ticks 2 and 3 = %v, want only tick 2's", got)
 		}
@@ -1022,13 +1022,13 @@ func testToolsJSONCells(t *testing.T) {
 		seed := seedAsNewWritesIt(t)
 		removeFile(t, fx.manifest)
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if !absent(fx.manifest) || len(fx.enqueued()) != 0 {
 			t.Errorf("after tick 1: absent %v, jobs %v; want still absent and none", absent(fx.manifest), fx.enqueued())
 		}
 		assertInventory(t, engine, []string{"a", "b"})
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if got, _ := os.ReadFile(fx.manifest); !bytes.Equal(got, seed) {
 			t.Errorf("tools.json after tick 2 = %q, want the seed as New writes it %q", got, seed)
 		}
@@ -1041,7 +1041,7 @@ func testToolsJSONCells(t *testing.T) {
 		}
 		base := len(fx.enqueued())
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if got := jobsSince(fx, base); len(got) != 0 {
 			t.Errorf("jobs queued by tick 3 = %v, want none", got)
 		}
@@ -1051,7 +1051,7 @@ func testToolsJSONCells(t *testing.T) {
 		engine := upEngine(t, fx)
 		writeConfig(t, fx.manifest, truncatedManifest)
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if got, _ := fx.tools.Engine(); got == nil || len(fx.enqueued()) != 0 {
 			t.Errorf("after tick 1: engine up %v, jobs %v; want up and none", got != nil, fx.enqueued())
 		}
@@ -1061,7 +1061,7 @@ func testToolsJSONCells(t *testing.T) {
 		}
 		assertBytes(t, fx.manifest, truncatedManifest, "after a refused Add")
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if got, reason := fx.tools.Engine(); got != nil || reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid") {
 			t.Errorf("Engine() after tick 2 = (%v, %v), want down saying tools.json is invalid", got, reason)
 		}
@@ -1069,7 +1069,7 @@ func testToolsJSONCells(t *testing.T) {
 			t.Errorf("refusals logged after tick 2 = %d, want 1", n)
 		}
 
-		fx.tools.tick()
+		fx.tools.tick(t.Context())
 		if n := len(loggedManifestRefusals(t, fx.logs)); n != 1 {
 			t.Errorf("refusals logged after tick 3 = %d, want still 1", n)
 		}
@@ -1080,20 +1080,20 @@ func testToolsJSONCells(t *testing.T) {
 		c.builds = 0
 		renameAway(t, c.manifest)
 
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 0 || !absent(c.manifest) {
 			t.Errorf("after tick 1: %d builds, absent %v; want 0 and still absent", c.builds, absent(c.manifest))
 		}
 		person := manifestOf(disabledRow("mine"))
 		writeConfig(t, c.manifest, person)
 
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 1 {
 			t.Errorf("builds after tick 2 = %d, want 1 over the person's bytes", c.builds)
 		}
 		assertBytes(t, c.manifest, person, "after tick 2")
 
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 1 {
 			t.Errorf("builds after tick 3 = %d, want still 1", c.builds)
 		}
@@ -1103,17 +1103,17 @@ func testToolsJSONCells(t *testing.T) {
 		c.builds = 0
 		c.remove(t)
 
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 0 {
 			t.Errorf("builds after tick 1 = %d, want 0", c.builds)
 		}
 
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if _, reason := c.slot.Engine(); c.builds != 1 || !absent(c.manifest) || !errors.Is(reason, errToolsRootUnfit) {
 			t.Errorf("after tick 2: %d builds, absent %v, reason %v; want 1, still absent and the root-integrity reason", c.builds, absent(c.manifest), reason)
 		}
 
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 1 {
 			t.Errorf("builds after tick 3 = %d, want still 1", c.builds)
 		}
@@ -1123,17 +1123,17 @@ func testToolsJSONCells(t *testing.T) {
 		c.builds = 0
 		writeConfig(t, c.manifest, truncatedManifest)
 
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 0 || c.refusals(t) != 0 {
 			t.Errorf("after tick 1: %d builds, %d refusals; want 0 and 0", c.builds, c.refusals(t))
 		}
 
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if _, reason := c.slot.Engine(); c.builds != 0 || c.refusals(t) != 1 || reason == nil || !strings.Contains(reason.Error(), "tools.json is invalid") {
 			t.Errorf("after tick 2: %d builds, %d refusals, reason %v; want 0, 1 and a reason naming the invalid manifest", c.builds, c.refusals(t), reason)
 		}
 
-		c.slot.tick()
+		c.slot.tick(t.Context())
 		if c.builds != 0 || c.refusals(t) != 1 {
 			t.Errorf("after tick 3: %d builds, %d refusals; want 0 and still 1", c.builds, c.refusals(t))
 		}

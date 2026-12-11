@@ -4,12 +4,13 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
 	"time"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -72,6 +73,7 @@ type runLogRequest struct {
 func (s *Server) registerTestHooks(mux *http.ServeMux) {
 	s.registerPreviewTestHook(mux)
 	s.registerRunLogTestHook(mux)
+	s.registerMcpAppTestHook(mux)
 	probe, ok := s.agent.(sseProbe)
 	if !ok {
 		return
@@ -129,6 +131,43 @@ func (s *Server) registerRunLogTestHook(mux *http.ServeMux) {
 		}
 		runLog.PublishRunLog(r.Context(), req.Run)
 		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+// mcpAppMinter mounts an MCP App view from given HTML and a seeded call with no engine. *agent.Runtime satisfies it
+// in this build.
+type mcpAppMinter interface {
+	MintMcpApp(chatID marotte.ChatID, html string, payload marotte.McpAppData) marotte.McpAppMount
+}
+
+type mcpAppMintRequest struct {
+	Chat      marotte.ChatID  `json:"chat"`
+	HTML      string          `json:"html"`
+	Arguments json.RawMessage `json:"arguments"`
+	Result    json.RawMessage `json:"result"`
+}
+
+// registerMcpAppTestHook mounts the MCP App minter the browser suite loads a real frame document from; it answers
+// the reply the mount route gives, which the suite serves to the production host.
+func (s *Server) registerMcpAppTestHook(mux *http.ServeMux) {
+	minter, ok := s.agent.(mcpAppMinter)
+	if !ok {
+		return
+	}
+	mux.HandleFunc("POST /api/test/mcp-app", func(w http.ResponseWriter, r *http.Request) {
+		var req mcpAppMintRequest
+		if err := httpserver.DecodeJSONInto(w, r, &req, 4<<20); err != nil || req.Chat == "" || req.HTML == "" {
+			httpreply.BadRequest(w, "body must be {chat, html, arguments?, result?}")
+			return
+		}
+		payload := marotte.McpAppData{Arguments: req.Arguments, Result: req.Result}
+		if payload.Arguments == nil {
+			payload.Arguments = json.RawMessage(`{}`)
+		}
+		if payload.Result == nil {
+			payload.Result = json.RawMessage(`{"content":[]}`)
+		}
+		httpserver.WriteJSON(w, minter.MintMcpApp(req.Chat, req.HTML, payload))
 	})
 }
 

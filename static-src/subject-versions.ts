@@ -43,6 +43,10 @@ export function hasSubject(kind: string, ref: string): boolean {
   return map.has({ kind, ref });
 }
 
+export function heldVersion(kind: string, ref: string): string | undefined {
+  return map.snapshot().held.find((h) => h.kind === kind && h.ref === ref)?.version;
+}
+
 export function forgetSubject(kind: string, ref: string): void {
   map.forget({ kind, ref });
 }

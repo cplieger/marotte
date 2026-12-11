@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -116,6 +116,7 @@ func (rt *router) serveChatPage(w http.ResponseWriter, r *http.Request, id marot
 		"live_rev":     page.LiveRev,
 		keySubject:     page.Subject,
 		"draft":        page.Draft,
+		"draft_source": page.DraftSource,
 	})
 }
 

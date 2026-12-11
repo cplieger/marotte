@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // recordedFrames is every inbound frame of a KAS capture (internal/translate/testdata/kas), in pipe order.
@@ -39,7 +40,8 @@ func recordedFrames(t *testing.T, name string) []*marotte.RPCResponse {
 // name the sub-agent job by its child session, under the parent's session.
 func TestHeadOf_NamesTheSubagentJobOfRecordedFrames(t *testing.T) {
 	t.Parallel()
-	const parent, child marotte.SessionID = "sess_ac017629-1652-4100-9846-2d0da4429b06", "sess_c2fbb7e1-047b-486f-a77e-98ecc730d6c7"
+	rec := testsupport.KASJobUpdates(t, "subagent_session", "subagent")[0]
+	parent, child := marotte.SessionID(rec.SessionID), marotte.SessionID(rec.ID)
 	var jobUpdates, moves int
 	for _, msg := range recordedFrames(t, "subagent_session") {
 		h := headOf(msg)

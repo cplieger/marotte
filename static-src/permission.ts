@@ -231,7 +231,11 @@ function buildToolPermissionCard(
     ].filter((part) => part !== false);
     if (requested.length > 0) {
       body.appendChild(
-        el("div", { className: "approval-origin approval-requested" }, `With ${requested.join(", ")}`),
+        el(
+          "div",
+          { className: "approval-origin approval-requested" },
+          `With ${requested.join(", ")}`,
+        ),
       );
     }
   }
@@ -314,7 +318,11 @@ function buildToolPermissionCard(
 
   // A create-session card states its input in the task box, as a command card does.
   const asks =
-    command !== undefined || createSession !== undefined ? "command" : isModeSwitch ? "mode" : "input";
+    command !== undefined || createSession !== undefined
+      ? "command"
+      : isModeSwitch
+        ? "mode"
+        : "input";
   const refill = bindToolInput(inputSlot, chatID, toolCallID, asks, (partial) => {
     for (const { btn, label } of allows) {
       btn.textContent = partial ? `${label} anyway` : label;
@@ -621,7 +629,11 @@ function buildGroupRow(g: ActionGroup, keep: Map<string, boolean>): HTMLElement 
 /** The command an ask would run, whole; past the server's cap, its head and tail around a count of
  *  what is left out, so a suffix is always on screen. A count with no text is a command the connect
  *  snapshot dropped to fit its frame. */
-function appendCommandBox(body: HTMLElement, command: PermissionCommand, noun: "command" | "task"): void {
+function appendCommandBox(
+  body: HTMLElement,
+  command: PermissionCommand,
+  noun: "command" | "task",
+): void {
   const box = el("pre", { className: "approval-input" }, command.text);
   const omitted = command.omitted_bytes ?? 0;
   if (omitted <= 0) {

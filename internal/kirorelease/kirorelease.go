@@ -70,9 +70,3 @@ func AutoUpdateGate() pin.Assertion {
 func Setting(key, value string) pin.Assertion {
 	return pin.Assertion{Name: key, Args: []string{"settings", key, value}}
 }
-
-// ShellEraDispatchers are the names a shell installer linked for kiro-cli, its 2.x sidecars
-// included.
-func ShellEraDispatchers() []string {
-	return []string{Name, Name + "-chat", Name + "-term"}
-}

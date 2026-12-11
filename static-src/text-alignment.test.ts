@@ -341,6 +341,13 @@ const SITES: readonly Site[] = [
     must: [/^baseline: .*entry-title \| .*bot-tag/, /^box-text: .*bot-tag/],
   },
   {
+    id: "History's name and kept mark",
+    surface: surface("the sidebar"),
+    frame: "#history-section .side-section-toggle",
+    sizes: [1180, 390],
+    must: [/^baseline: .*side-section-name \| .*side-section-note/],
+  },
+  {
     id: "a live run's name",
     surface: surface("the sidebar"),
     frame: ".runs-row",

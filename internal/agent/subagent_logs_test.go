@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/command"
@@ -15,6 +14,7 @@ import (
 // job updates and every frame of the child session, the recorded parent's id rewritten to parent.
 func childFixtureFrames(t *testing.T, parent string) []*marotte.RPCResponse {
 	t.Helper()
+	recParent, recChild := recordedSubagent(t)
 	var out []*marotte.RPCResponse
 	for _, l := range loadKASCorpusFile(t, "subagent_session").Live {
 		f := l.frame(t)
@@ -34,8 +34,36 @@ func childFixtureFrames(t *testing.T, parent string) []*marotte.RPCResponse {
 	return out
 }
 
+// delegatedTask is the prompt capture name's first sub-agent call hands its child.
+func delegatedTask(t *testing.T, name string) string {
+	t.Helper()
+	for _, l := range loadKASCorpusFile(t, name).Live {
+		f := l.frame(t)
+		var p struct {
+			Update struct {
+				Kind     string `json:"sessionUpdate"`
+				RawInput struct {
+					Prompt string `json:"prompt"`
+				} `json:"rawInput"`
+				Meta struct {
+					Kiro struct {
+						ToolID string `json:"toolId"`
+					} `json:"kiro"`
+				} `json:"_meta"`
+			} `json:"update"`
+		}
+		if l.Dir == "in" && f.Method == marotte.MethodSessionUpdate && json.Unmarshal(f.Params, &p) == nil &&
+			p.Update.Kind == string(marotte.ACPUpdateToolCall) && p.Update.Meta.Kiro.ToolID == "run_subagent_session" {
+			return p.Update.RawInput.Prompt
+		}
+	}
+	t.Fatalf("%s holds no sub-agent call", name)
+	return ""
+}
+
 func childUpdate(t *testing.T, update map[string]any) *marotte.RPCResponse {
 	t.Helper()
+	_, recChild := recordedSubagent(t)
 	return &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: mustJSON(t, map[string]any{
 		"sessionId": string(recChild), "update": update,
 	})}
@@ -57,6 +85,7 @@ func chatState(t *testing.T, h *Runtime, chatID marotte.ChatID) marotte.Chat {
 // model catalog and its content events stay as they were, and the child's log holds both of its turns.
 func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, cs, _ := newTestHub()
 	openChat(t, h, "c1")
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.CurrentModeID = "code"; return true })
@@ -130,8 +159,8 @@ func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 	if len(opens) != 2 {
 		t.Fatalf("child log has %d turns, want the task's and the redirect's: %v", len(opens), kinds)
 	}
-	if opens[0].Prompt == nil || !strings.HasPrefix(opens[0].Prompt.Text, "First run the shell command") {
-		t.Errorf("first child turn's prompt = %+v, want the echoed task", opens[0].Prompt)
+	if task := delegatedTask(t, "subagent_session"); opens[0].Prompt == nil || opens[0].Prompt.Text != task {
+		t.Errorf("first child turn's prompt = %+v, want the echoed task %q", opens[0].Prompt, task)
 	}
 	for _, k := range []marotte.EntryKind{marotte.EntryKindText, marotte.EntryKindToolResult} {
 		if !slices.Contains(kinds, k) {
@@ -146,6 +175,7 @@ func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 // A notification a sub-agent session sends about its own session reaches no workspace handler; the chat's own does.
 func TestChildSessionNotice_IsDropped(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, _, _ := newTestHub()
 	openChat(t, h, "c1")
 	parent := h.coord.ParentACPSession("c1")
@@ -175,6 +205,7 @@ func TestChildSessionNotice_IsDropped(t *testing.T) {
 // A close keeps the chat's children, whose frames KAS can still send; its delete forgets them.
 func TestChildren_KeptByACloseForgottenByADelete(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, _, _ := newTestHub()
 	openChat(t, h, "c1")
 	parent := h.coord.ParentACPSession("c1")

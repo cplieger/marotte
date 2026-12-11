@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/buffer"
@@ -324,7 +324,9 @@ type Runtime struct {
 	sessionReaper *kirosession.Reaper
 	lines         *buffer.LineTracker
 	agentTerms    *agentTerminals
-	hookTriggers  *hookTriggers
+	// mcpApps is the mounted MCP App views (mcp_app_mount.go).
+	mcpApps      *mcpAppMounts
+	hookTriggers *hookTriggers
 
 	// tabs is the open-tab set and the membership coordinator; nil without a store (unavailable). Held only for retention.
 	tabs       *tabs.Store
@@ -548,6 +550,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		releaseRetryBase:      defaultReleaseRetryBase,
 		orphanResumeDelay:     defaultOrphanResumeDelay,
 		healBaseDelay:         defaultHealBaseDelay,
+		now:                   time.Now,
 		unattendedAskBudget:   unattendedApprovalBudget,
 		unattendedPauseBudget: unattendedApprovalBudget,
 		mutations:             newRunMutations(),
@@ -574,8 +577,10 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		digestSlots:    newDigestSemaphore(digestConcurrency),
 		chatHandlers:   make(map[string]chatHandler),
 		noopMethods:    make(map[string]struct{}),
+		mcpApps:        newMcpAppMounts(lc.afterUnlessDraining),
 		ruleTests:      keyedrate.New(keyedrate.Config{Burst: ruleTestsPerMinute, Every: time.Minute / ruleTestsPerMinute}),
 	}
+	h.mcpApps.counter = h.recordAppCounter
 	// Options may write the run surface's two stores, so they run after it exists.
 	for _, o := range opts {
 		o(h)
@@ -649,6 +654,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	}
 	h.coord = newBridgeCoordinator(h)
 	h.coord.onAttentionClosed, h.coord.onAttentionRead = runs.attention.closed, runs.attention.read
+	h.coord.onSessionRetired = h.mcpApps.endChat
 	if runs.log != nil {
 		runs.log.steps = h.coord.turns
 	}
@@ -797,7 +803,7 @@ func (rt *Runtime) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/command", rt.lifecycle.admitUnlessDraining(rt.dispatcher))
 	// Behind the same drain gate, under a RouteTimeout so a resolution parked on a lock frees its slot.
 	mux.Handle("POST /api/sync", rt.lifecycle.admitUnlessDraining(
-		httpserver.RouteTimeout(rt.digestHandler(), digestTimeout, "digest timed out"),
+		httpreply.RouteTimeout(rt.digestHandler(), digestTimeout, "digest timed out"),
 	))
 	// Not drain-gated: a late receipt changes nothing.
 	mux.HandleFunc("POST /api/events/alive", rt.handleAlive)
@@ -820,6 +826,7 @@ func (rt *Runtime) RegisterRoutes(mux *http.ServeMux) {
 	rt.registerEnvironmentRoutes(mux)
 	rt.registerSubagentRoutes(mux)
 	rt.registerBotRoutes(mux)
+	rt.registerMcpAppRoutes(mux)
 	// The pre-session catalog (kiro-cli 2.14 _kiro/config/template).
 	mux.HandleFunc("GET /api/config-template", rt.handleConfigTemplate)
 	mux.HandleFunc("GET /api/sessions", rt.handleSessionList)

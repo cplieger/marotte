@@ -67,6 +67,8 @@ type Runs struct {
 	dropMCPSessions func(context.Context, []marotte.SessionID)
 	// resetFailedMCP re-attempts the failed MCP servers before a scheduled run (mcpRegistry.resetFailedForLaunch).
 	resetFailedMCP func(context.Context)
+	// now dates a resume's output for the heal budget (healHeadway); a field for tests.
+	now func() time.Time
 	// runEnded asks the retention purge for a pass when a run ends.
 	runEnded  func() `wiring:"optional"`
 	lifecycle *lifetime

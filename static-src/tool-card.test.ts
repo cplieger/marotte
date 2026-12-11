@@ -2633,14 +2633,16 @@ describe("a create_session card", () => {
   const created = (): HTMLDivElement =>
     buildToolCard(
       toolCardOptsFor(
-        makeToolCall({
-          id: "tc-cs",
-          title: "Create Session",
-          kind: "other",
-          status: "completed",
-          input: { location: "local", prompt: "Check the build" },
+        {
+          ...makeToolCall({
+            id: "tc-cs",
+            title: "Create Session",
+            kind: "other",
+            status: "completed",
+            input: { location: "local", prompt: "Check the build" },
+          }),
           created_session: "sess_child",
-        }) as ToolCall,
+        } as ToolCall,
         false,
       ),
     );
@@ -2651,7 +2653,9 @@ describe("a create_session card", () => {
   });
 
   it("a create_session card offers Open chat for the chat it started", async () => {
-    setSessions([makeSession({ id: "c-child", name: "Check the build", acp_session_id: "sess_child" })]);
+    setSessions([
+      makeSession({ id: "c-child", name: "Check the build", acp_session_id: "sess_child" }),
+    ]);
     const link = created().querySelector<HTMLButtonElement>(".tool-summary > .tool-created-chat");
     expect(link?.textContent).toBe("Open chat");
     link?.click();
@@ -2670,7 +2674,10 @@ describe("a create_session card", () => {
 
   it("draws no link on a card that started no chat", () => {
     const card = buildToolCard(
-      toolCardOptsFor(makeToolCall({ id: "tc-x", kind: "other", status: "completed" }) as ToolCall, false),
+      toolCardOptsFor(
+        makeToolCall({ id: "tc-x", kind: "other", status: "completed" }) as ToolCall,
+        false,
+      ),
     );
     expect(card.querySelector(".tool-created-chat")).toBeNull();
   });

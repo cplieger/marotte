@@ -12,7 +12,7 @@ import { cannedURLKey, routeFallbackAllowed } from "./canned-match.js";
 import { instanceFacts, type PerfView, type SeededFacts, VIEWS } from "../perf/views.ts";
 import type { CannedAnswer, CannedConnect, CannedStream } from "./canned.js";
 import { FakeShellSocket, mountShellCSS } from "./shell-socket.js";
-import { createScriptedFetch, type ScriptedFetch } from "./sse-fetch.js";
+import { createScriptedFetch, type ScriptedFetch, type ScriptedRequest } from "./sse-fetch.js";
 
 export type WindowName = "cold" | "rest" | "live" | "away" | "back";
 
@@ -233,10 +233,14 @@ interface Counted {
   readonly bytes: number;
 }
 
+/** A case's answer for one route in place of the canned set's; null serves the canned one. */
+export type CannedOverride = (req: ScriptedRequest) => Pick<CannedAnswer, "status" | "body"> | null;
+
 function answer(
-  req: { url: string; method: string; body: string | null },
+  req: ScriptedRequest,
   counted: Counted[],
   missing: Set<string>,
+  overrides: ReadonlyMap<string, CannedOverride>,
 ): Response {
   const url = new URL(req.url, location.origin);
   const rel = url.pathname + url.search;
@@ -245,7 +249,7 @@ function answer(
     `${req.method} ${cannedURLKey(rel, location.origin)} ${requestKey(parsedBody(req.body))}`,
   );
   const shared = routeFallbackAllowed(rel, location.origin) ? byRoute.get(route) : undefined;
-  const a = own ?? (shared === "varies" ? undefined : shared);
+  const a = overrides.get(route)?.(req) ?? own ?? (shared === "varies" ? undefined : shared);
   if (a === undefined) {
     missing.add(route);
     counted.push({ route, bytes: 0 });
@@ -306,6 +310,8 @@ export interface CannedApp {
   readonly hub: Hub;
   /** The scripted network: a later `respond` answers its prefix in place of the canned set. */
   readonly net: ScriptedFetch;
+  /** The overrides `bootCanned` was given, by route (`routeOf`); a case may add one after boot. */
+  readonly overrides: Map<string, CannedOverride>;
   readonly counted: readonly Counted[];
   /** Routes the canned set had no answer for. */
   readonly missing: ReadonlySet<string>;
@@ -327,7 +333,10 @@ export interface CannedApp {
 
 /** Boot the app at `scenario`'s view and settle it (the cold window). The caller restores real
  *  timers when it is done. */
-export async function bootCanned(scenario: string): Promise<CannedApp> {
+export async function bootCanned(
+  scenario: string,
+  overrides = new Map<string, CannedOverride>(),
+): Promise<CannedApp> {
   const spec = VIEWS[scenario];
   const drivers = plan.scenarios[scenario]?.drivers;
   if (spec === undefined || drivers === undefined) {
@@ -346,7 +355,7 @@ export async function bootCanned(scenario: string): Promise<CannedApp> {
   // parsed, so whether a frame's read joins one already out never depends on real time.
   const held: (() => void)[] = [];
   net.respond("/", (req) => {
-    const res = answer(req, counted, missing);
+    const res = answer(req, counted, missing, overrides);
     return new Promise<Response>((resolve) => {
       held.push(() => {
         resolve(res);
@@ -373,9 +382,9 @@ export async function bootCanned(scenario: string): Promise<CannedApp> {
     }
   };
   // The hello's place, as the real server's recording orders a cold load: a step after the stream
-  // opens, after the boot's first reads applied (so the `connected` frame re-reads the chat
-  // list, as the live server does) and before the reads asked since answer (the tab set, then a run deep
-  // link's `open_tab`, which names the parent chat the `connected` frame's live runs carry).
+  // opens, after the boot's first reads applied (so the `connected` frame finds the chat list
+  // read, as on the live server) and before the reads asked since answer (the tab set, then a run
+  // deep link's `open_tab`, which names the parent chat the `connected` frame's live runs carry).
   // A whole step between an answer and the hello keeps that order out of real time.
   const step = async (ms: number): Promise<void> => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -437,6 +446,7 @@ export async function bootCanned(scenario: string): Promise<CannedApp> {
     drivers,
     hub,
     net,
+    overrides,
     counted,
     missing,
     step,
