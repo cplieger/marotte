@@ -1092,6 +1092,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* History's "kept 7 days": the name truncates before it does. */
+.side-section-note {
+  flex: none;
+  color: var(--c-text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-normal);
+  white-space: nowrap;
+}
+
 /* The section a dragged tab would land in (tabs-drag.ts `markTarget`): its header takes the slot
    row's dashes and wash (10-shell-app.css), and says what the drop does in the count's place. */
 .side-section-h[data-drop-target] {
@@ -1101,7 +1110,7 @@
     color: var(--c-text-primary);
   }
 
-  & :is(.side-section-count, .side-section-dot) {
+  & :is(.side-section-count, .side-section-dot, .side-section-note) {
     visibility: hidden;
   }
 

@@ -18,6 +18,7 @@ import {
 } from "./persist.js";
 import type { SettingsSwitch } from "./persist.js";
 import type { EffectiveSettings } from "./persist.js";
+import { dayCount } from "./retention.js";
 import type { DeviceMemory, KiroDefault } from "./wire/types.gen.js";
 import { cacheTheme, cachedTheme } from "./device-view.js";
 import type { ThemeChoice } from "./device-view.js";
@@ -269,8 +270,6 @@ function initInterruptModeControl(): void {
     saveControl(select, { interrupt_mode: mode }, paintInterruptMode);
   });
 }
-
-const dayCount = (days: number): string => (days === 1 ? "1 day" : `${String(days)} days`);
 
 function historyWindowLabel(hours: number): string {
   if (hours < 24) {
