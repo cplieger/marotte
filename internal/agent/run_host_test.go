@@ -1215,6 +1215,8 @@ func TestConcurrentLaunchesOneRecipeOneRun(t *testing.T) {
 	h, cs, br := newTestHub()
 	launchableRecipe(br, "wf_1")
 	seedAttachChat(t, cs)
+	// The attached launch opens the chat's session, and its resume sweep would add a run-list read to the count below.
+	h.coord.onSessionRehydrated = func(context.Context, *chatLifecycle, marotte.ChatID) {}
 	var news atomic.Int32
 	var created atomic.Bool
 	// Holds each run-list read until both launches are reading, or 500 ms pass: launches with no lock between the
