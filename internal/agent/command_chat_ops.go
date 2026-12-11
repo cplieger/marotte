@@ -98,10 +98,13 @@ func (rt *Runtime) CloseImpact(ctx context.Context, chatIDs []marotte.ChatID) ma
 }
 
 // AwaitSessionLeases waits until every lease on the chat's session admitted before its close committed has
-// returned; the commit cut each, so the teardown's own cancel and release are the only session access after it.
+// returned; the commit cut each, so the teardown's own cancel and release are the only session access after it. It
+// then waits for every attached launch admitted on the chat's life, so the run one created is leased before the
+// teardown reads the chat's runs.
 func (rt *Runtime) AwaitSessionLeases(ctx context.Context, chatID marotte.ChatID) {
 	if lc, ok := rt.coord.turns.lookup(chatID); ok {
 		lc.awaitWork(rt.lifecycle.shutdownCtx, workSession, budgetLeft(ctx))
+		lc.awaitWork(rt.lifecycle.shutdownCtx, workLaunch, budgetLeft(ctx))
 	}
 }
 
