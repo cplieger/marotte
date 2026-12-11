@@ -10,9 +10,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/marotte/internal/httpreply"
 )
 
 // headersStack is the production route table and middleware stack with one allowed host and a static
@@ -20,7 +21,7 @@ import (
 func headersStack(t *testing.T) (*Server, http.Handler) {
 	t.Helper()
 	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
-		httpserver.WithHostAllowlistError("", "host not allowed"))
+		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid)
 	}

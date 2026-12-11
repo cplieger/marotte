@@ -785,6 +785,7 @@ const arbModel = fc.letrec<{
   CatalogInfo: fc.record(
     {
       refs: fc.dictionary(fc.string(), fc.string(), { maxKeys: 2, size: "small", depthIdentifier: "wiregen" }),
+      commits: fc.dictionary(fc.string(), fc.string(), { maxKeys: 2, size: "small", depthIdentifier: "wiregen" }),
       generated: fc.string(),
       source: fc.string(),
       url: fc.string(),
@@ -4429,6 +4430,8 @@ const arbModel = fc.letrec<{
       requires: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       commands: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       dependents: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
+      installed_at: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      updated_at: fc.double({ noNaN: true, noDefaultInfinity: true }),
       pin: fc.boolean(),
       disabled: fc.boolean(),
       essential: fc.boolean(),

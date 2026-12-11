@@ -354,7 +354,7 @@ func TestMcpAppMount_RetiringTheSessionEndsTheChatsMounts(t *testing.T) {
 	if err != nil || c == nil || c.ACPSessionID == "" {
 		t.Fatalf("Setup: Lookup = %v, %v, want c1 on a session", c, err)
 	}
-	if err := h.coord.retireSession(t.Context(), "c1", c.ACPSessionID, marotte.ContextResetLoadFailed, nil); err != nil {
+	if err := h.coord.retireSession(t.Context(), "c1", c.ACPSessionID, marotte.ContextResetLoadFailed, false, nil); err != nil {
 		t.Fatalf("retireSession: %v", err)
 	}
 

@@ -262,7 +262,7 @@ func TestManagedKiroRuntime_ActivationReachesTheSeed(t *testing.T) {
 	t.Run("rescan_repairs_an_install_that_gave_up", func(t *testing.T) {
 		toolsDir := t.TempDir()
 		cfg := pinnedKiroConfig(toolsDir, version)
-		mirror := httptest.NewServer(http.NotFoundHandler())
+		mirror := httptest.NewTLSServer(http.NotFoundHandler())
 		t.Cleanup(mirror.Close)
 		installCfg := kiroInstallConfig(&cfg, toolsDir)
 		installCfg.URLTemplate = mirror.URL + "/{version}/kiro-cli.zip"

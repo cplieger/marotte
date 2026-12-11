@@ -5,7 +5,7 @@
 import { sectionFolded, setSectionFolded } from "./device-view.js";
 import { slideBox } from "./disclosure-row.js";
 import { setAttr, setText } from "./dom.js";
-import { dragOwnsStrip } from "./tabs-drag.js";
+import { dragOwnsStrip, shownForDrop } from "./tabs-drag.js";
 
 /** One section: `key` names its fold in `sidebar_folds`, `list` is what its fold slides. */
 export interface SidebarSection {
@@ -96,7 +96,7 @@ export function paintSectionHeader(s: SidebarSection, view: SectionHeaderView): 
   const toggle = sectionToggle(s.list);
   const header = toggle?.parentElement ?? null;
   const target = s.emptyHides === "header" ? header : s.list.closest<HTMLElement>(".side-section");
-  if (target !== null) {
+  if (target !== null && !shownForDrop(target)) {
     target.hidden = view.count === 0;
   }
   if (toggle === null) {

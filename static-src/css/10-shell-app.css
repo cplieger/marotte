@@ -793,6 +793,21 @@ body.sidebar-resizing {
   background: color-mix(in srgb, var(--c-text-primary) 12%, transparent);
 }
 
+/* A close that deletes the chat (retention off) hovers as History's own delete does
+   (`.history-row-delete`, 12-tabs.css), on any fill the × sits on. */
+@media (any-hover: hover) {
+  .tab-close[data-outcome="delete"]:hover {
+    color: var(--c-danger);
+    background: var(--c-hover-raised);
+  }
+
+  /* The hover above outranks the press below, so the press restates it one rung deeper. */
+  .tab-close[data-outcome="delete"]:active {
+    color: var(--c-danger);
+    background: var(--c-press);
+  }
+}
+
 /* THE PRESS, and the × needs one of its own because it is a SPAN. `role="tab"` is
    Children Presentational, so this affordance cannot be a <button> (tabs.ts records
    why), and 03-base.css's app-wide press reaches `button`, `summary` and

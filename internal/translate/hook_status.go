@@ -31,17 +31,31 @@ type hookOutput struct {
 	} `json:"result"`
 }
 
-// hookResult decodes the frame's output into what it printed and whether it exited
-// non-zero; an absent or malformed output is neither.
-func (h *hookUpdateBlock) hookResult() (printed string, exitFailed bool) {
+// hookResult decodes the frame's output into what it printed and its exit code; an absent or
+// malformed output is neither.
+func (h *hookUpdateBlock) hookResult() (printed string, exitCode *int) {
 	var out hookOutput
 	if len(h.Output) == 0 || json.Unmarshal(h.Output, &out) != nil || out.Result == nil {
-		return "", false
+		return "", nil
 	}
 	if out.Result.Output != nil {
 		printed = sanitize.Output(*out.Result.Output)
 	}
-	return printed, out.Result.ExitCode != nil && *out.Result.ExitCode != 0
+	return printed, out.Result.ExitCode
+}
+
+// couldHalt reports whether a card with status could have ended its UserPromptSubmit run's prompt before a turn
+// opened. A cancel ends the prompt. KAS reports any non-zero exit failed but blocks only on exit 2, an exit-0
+// decision, or a plugin decision, which carries no exit code.
+func couldHalt(status marotte.ToolStatus, exitCode *int) bool {
+	switch status {
+	case marotte.ToolAborted:
+		return true
+	case marotte.ToolFailed:
+		return exitCode == nil || *exitCode == 0 || *exitCode == 2
+	default:
+		return false
+	}
 }
 
 // hookStatusCompleted is the wire status of a hook execution KAS reports as successful.
@@ -99,9 +113,9 @@ func (t *Translator) liveHookTrigger(sessionID string, h *hookUpdateBlock) strin
 // hookToolCall is a hook frame's Hook fired card. An Agent Plugin handler's trigger is its id's event; any other
 // hook's is the listed one, empty when the hook list did not name it.
 func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte.ToolCall {
-	printed, exitFailed := h.hookResult()
+	printed, exitCode := h.hookResult()
 	status := hookToolStatus(h.Status)
-	if exitFailed && status == marotte.ToolCompleted {
+	if exitCode != nil && *exitCode != 0 && status == marotte.ToolCompleted {
 		status = marotte.ToolFailed
 	}
 	title := "Hook fired: " + displayText(h.Name)

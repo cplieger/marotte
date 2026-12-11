@@ -600,11 +600,13 @@ export interface Capabilities {
  */
 export interface CatalogInfo {
   /**
-   * Refs are the upstream registry refs the catalog was compiled
-   * from; Generated its compile timestamp (RFC 3339 UTC). Both are
-   * informational pass-throughs of the catalog document.
+   * Refs are the upstream registry tags the catalog was compiled
+   * from and Commits the commit each named, keyed by the same registry
+   * names; Generated its compile timestamp (RFC 3339), empty when the
+   * document's does not parse. All are informational.
    */
   refs?: { [key: string]: string };
+  commits?: { [key: string]: string };
   generated?: string;
   /**
    * Source is where the live catalog came from: baked (the image
@@ -614,7 +616,7 @@ export interface CatalogInfo {
   source: string;
   /**
    * URL is the configured refresh source (empty when refresh is not
-   * configured).
+   * configured). The REST projection serves only its scheme and host.
    */
   url?: string;
   /**
@@ -2717,7 +2719,7 @@ export interface Job {
   error?: string;
   /**
    * ErrorCode classifies Error for a client; empty when the failure has
-   * no code (ErrorCodeGitHubRateLimited is the one defined).
+   * no code (the ErrorCode constants are the ones defined).
    */
   error_code?: string;
   names?: string[];
@@ -2729,7 +2731,8 @@ export interface Job {
    */
   cancel_cause?: string;
   /**
-   * OutputTail carries the job's most recent output lines; populated
+   * OutputTail carries the job's most recent output lines (at most 500
+   * lines and 256 KiB, each line at most 4 KiB); populated
    * by Jobs() snapshots only (live output streams via the
    * Config.OnJobOutput callback).
    */
@@ -6300,6 +6303,15 @@ export interface ToolInfo {
    * stale inventory is still refused.
    */
   dependents?: string[];
+  /**
+   * InstalledAt is when the installed version was installed and
+   * UpdatedAt when the row's install state last changed, failures
+   * included, in Unix milliseconds. Both travel only with an installed
+   * row, as Checksum does; InstalledAt is absent for a row installed
+   * before the engine recorded it, until its next install.
+   */
+  installed_at?: number;
+  updated_at?: number;
   pin?: boolean;
   disabled?: boolean;
   /**

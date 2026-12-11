@@ -13,19 +13,19 @@ type gateVerdict uint8
 const (
 	gateAdmitted    gateVerdict = iota
 	gateClosedSince             // a close of the chat committed after the stamp was taken
-	gateWait                    // a close of the chat is being decided or torn down
+	gateWait                    // a close of the chat is being decided or torn down, or an empty-turn refresh is held
 )
 
 // chatGates is the per-chat life gate. Every commit that ends a chat's life (a tab close, a chat delete, a
 // retention close) holds the chat's gate from before its check until its teardown returned, and commits the hold
-// once the close is decided. A caller that would create life state for a chat (a session door, a lifecycle, a
+// once the close is decided. An empty-turn refresh (refreshForRetry) also holds it, from its live-run check to its
+// detach, and never commits. A caller that would create life state for a chat (a session door, a lifecycle, a
 // forward, a reservation) presents the stamp it took where its intent began, and is admitted only when no close
-// committed since that stamp and none is held. Every check runs inside the checking site's own lock and waits
+// committed since that stamp and no hold is up. Every check runs inside the checking site's own lock and waits
 // outside it, so a hold cannot land between a check and the write it admits.
-//
-// An entry is never dropped: a stamp's verdict must not depend on when it is read, and an entry that vanished
-// would admit any stamp from before its close. The cost is one small entry per chat ever closed.
 type chatGates struct {
+	// chats never drops an entry, at one small entry per chat ever closed: a stamp's verdict must not depend on when
+	// it is read, and an entry that vanished would admit any stamp from before its close.
 	chats map[marotte.ChatID]*gateState
 	// seq is raised by every committed hold, registry-wide, so a stamp taken before a chat's first close compares
 	// below that close.
@@ -52,8 +52,8 @@ func (g *chatGates) stamp() uint64 {
 	return g.seq
 }
 
-// gateHold is one close's hold on a chat's gate: it blocks every admission until released, and once committed it
-// ends every stamp taken before the commit.
+// gateHold is one close's or empty-turn refresh's hold on a chat's gate: it blocks every admission until released,
+// and once committed, which only a close does, it ends every stamp taken before the commit.
 type gateHold struct {
 	g       *chatGates
 	chatID  marotte.ChatID
@@ -125,8 +125,9 @@ func (g *chatGates) admit(chatID marotte.ChatID, stamp uint64) (verdict gateVerd
 	return gateAdmitted, nil
 }
 
-// awaitNoClose waits until no close of chatID is held, reporting whether it waited; a ctx end answers the ctx's
-// error. It admits nothing: the caller takes its stamp after it and reserves, which meets a later hold itself.
+// awaitNoClose waits until no close or empty-turn refresh of chatID is held, reporting whether it waited; a ctx end
+// answers the ctx's error. It admits nothing: the caller takes its stamp after it and reserves, which meets a later
+// hold itself.
 func (g *chatGates) awaitNoClose(ctx context.Context, chatID marotte.ChatID) (bool, error) {
 	waited := false
 	for {

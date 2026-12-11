@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +106,30 @@ func TestKiroSearch_NoRipgrepAnswersEmpty(t *testing.T) {
 
 	if got, err := awaitSearchAnswer(t, br); err != nil || got != `{"files":[]}` {
 		t.Errorf("answer = (%s, %v), want {\"files\":[]}", got, err)
+	}
+}
+
+// A panicking search answers KAS's empty shape and logs the panic's type, never a value that may carry a path.
+// Not parallel: captureLogs swaps the global logger.
+func TestKiroSearch_PanicLogsNoValue(t *testing.T) {
+	logs := captureLogs(t)
+	prev := resolveRipgrep
+	resolveRipgrep = func() (string, bool) { panic(errors.New("/outside/secret-name.txt")) }
+	t.Cleanup(func() { resolveRipgrep = prev })
+	h, br := hubForFSTest(t, t.TempDir())
+
+	h.inbound.trackKiroSearch("c1", h.originOf("c1"),
+		kiroSearchMsg(t, 1, methodKiroFindFiles, map[string]any{"sessionId": "s", "pattern": "**/*x*", "maxResults": 11}))()
+
+	if got, err := awaitSearchAnswer(t, br); err != nil || got != `{"files":[]}` {
+		t.Errorf("answer = (%s, %v), want {\"files\":[]}", got, err)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "kiro search handler panic") {
+		t.Fatalf("no panic log line in %s", out)
+	}
+	if strings.Contains(out, "secret-name") {
+		t.Errorf("panic log carries the panic value: %s", out)
 	}
 }
 

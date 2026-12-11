@@ -84,7 +84,7 @@ type bridgeAccess interface {
 	// RefreshForRetry abandons the session sb holds after a turn that produced nothing: it releases the session,
 	// closes the turns it hosted `interrupted` and blanks the record's session id while it still names that session,
 	// so the next open starts session/new, recording a context_reset when the chat shows turns that session held.
-	// ErrSessionLaunchedRun leaves the session untouched, and the retry goes on in it. An error wrapping
+	// ErrSessionLaunchedRun leaves the record on the session, and the retry goes on in it. An error wrapping
 	// marotte.ErrChatClosedDuringCall is the chat's close refusing or cutting it; the retry must not go on after any
 	// other error.
 	RefreshForRetry(ctx context.Context, chatID marotte.ChatID, sb Bridge) error
@@ -104,7 +104,7 @@ type sessionLoader interface {
 var ErrChatGone = errors.New("chat not found")
 
 // ErrSessionLaunchedRun is RefreshForRetry keeping the empty turn's session: it launched a workflow run that is
-// still paused or running, and kiro-cli lets only that session drive the run.
+// still paused or running, or a launch is creating one on it, and kiro-cli lets only that session drive the run.
 var ErrSessionLaunchedRun = errors.New("the session launched a running workflow")
 
 // sessionClaims names every session's owning chats, from a read that sees every record written
@@ -478,8 +478,8 @@ type turnAdmission interface {
 	// LifeStamp is the chat life gate's position now. A caller takes it where its intent toward a chat begins and
 	// presents it to a reserve: a close that commits after it ends that intent.
 	LifeStamp() uint64
-	// AwaitNoClose waits until no close of chatID is being decided or torn down, reporting whether it waited; a ctx
-	// end answers the ctx's error. It admits nothing.
+	// AwaitNoClose waits until no close of chatID is being decided or torn down and no empty-turn refresh of it is
+	// held, reporting whether it waited; a ctx end answers the ctx's error. It admits nothing.
 	AwaitNoClose(ctx context.Context, chatID marotte.ChatID) (waited bool, err error)
 	// ReleaseTurnReservation frees the admission slot res holds, waking every waiter; a slot another reservation
 	// holds is left alone.

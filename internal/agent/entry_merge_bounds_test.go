@@ -175,7 +175,7 @@ func TestMergeEntries_ALostFirstHookLandsAheadOfTheSurvivingSecond(t *testing.T)
 	const lint, gate = "/w/.kiro/hooks/lint.json#hook-0", "/w/.kiro/hooks/gate.json#hook-0"
 	proj.HooksBefore = []translate.ReplayedHook{
 		{CardID: "hook-0", HookID: lint},
-		{CardID: "hook-1", HookID: gate},
+		{CardID: "hook-1", HookID: gate, CouldHalt: true},
 		{CardID: "hook-2", HookID: lint},
 		{CardID: "hook-3", HookID: gate},
 	}
@@ -225,7 +225,7 @@ func TestMergeEntries_ALostHookStaysInsideItsAttemptsCloser(t *testing.T) {
 	const lint, gate = "/w/.kiro/hooks/lint.json#hook-0", "/w/.kiro/hooks/gate.json#hook-0"
 	proj.HooksBefore = []translate.ReplayedHook{
 		{CardID: "hook-0", HookID: lint},
-		{CardID: "hook-1", HookID: gate},
+		{CardID: "hook-1", HookID: gate, CouldHalt: true},
 		{CardID: "hook-2", HookID: lint},
 		{CardID: "hook-3", HookID: gate},
 	}

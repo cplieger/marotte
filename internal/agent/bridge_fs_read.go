@@ -33,7 +33,7 @@ func (in *inbound) handleFSRequest(_ context.Context, chatID marotte.ChatID, ori
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("fs handler panic",
-					"chat_id", chatID, "method", msg.Method, "panic", r)
+					"chat_id", chatID, "method", msg.Method, "panic_type", fmt.Sprintf("%T", r))
 				in.respondBridge(ctx, chatID, origin, msg, nil, errors.New("internal error"))
 			}
 		}()

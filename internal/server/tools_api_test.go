@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/toolbelt/v3"
 )
 
@@ -75,7 +76,7 @@ func TestToolsAPI_ServesAnEngineThatCameUpAfterTheRoutesWereMounted(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(engine.Close)
+	t.Cleanup(func() { stopEngine(t, engine) })
 
 	src.bringUp(engine)
 	rec := serveTools(t, api, "/api/tools")
@@ -89,15 +90,15 @@ func TestToolsAPI_ServesAnEngineThatCameUpAfterTheRoutesWereMounted(t *testing.T
 	}
 }
 
-// httpapi writes its error bodies with its own httpserver major, so a toolbelt on another major
-// than the access log's reads a context key Logging never set.
+// The request id is read from the context Logging set, so a refusal writer on another httpserver
+// major than the access log's would answer without it.
 func TestToolsAPI_AnErrorBodyServedThroughTheMiddlewareStackCarriesTheRequestID(t *testing.T) {
 	dir := t.TempDir()
 	engine, err := toolbelt.New(&toolbelt.Config{ConfigDir: dir, ToolsDir: filepath.Join(dir, "tools")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(engine.Close)
+	t.Cleanup(func() { stopEngine(t, engine) })
 	mux := http.NewServeMux()
 	api := &toolsAPI{src: &switchableTools{engine: engine}}
 	mux.Handle(toolsAPIPrefix+"/", api)
@@ -111,9 +112,12 @@ func TestToolsAPI_AnErrorBodyServedThroughTheMiddlewareStackCarriesTheRequestID(
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("POST cancel of an unknown job = %d %s, want 404", rec.Code, rec.Body.String())
 	}
-	var body httpserver.ErrorResponse
+	var body toolsRefusal
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if body.Error != "no such job" || body.Code != "not_found" {
+		t.Errorf("error body = %s, want marotte's envelope with error %q and code not_found", strings.TrimSpace(rec.Body.String()), "no such job")
 	}
 	logged := rec.Header().Get(httpserver.HeaderRequestID)
 	if logged == "" {
@@ -121,6 +125,96 @@ func TestToolsAPI_AnErrorBodyServedThroughTheMiddlewareStackCarriesTheRequestID(
 	}
 	if body.RequestID != logged {
 		t.Errorf("error body request_id = %q, want the access log's %q (body %s)", body.RequestID, logged, strings.TrimSpace(rec.Body.String()))
+	}
+}
+
+// toolbelt writes a refusal with detail through its own writer, so the request id must match there too.
+func TestToolsAPI_ADependentsRefusalServedThroughTheMiddlewareStackCarriesTheRequestID(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := toolbelt.New(&toolbelt.Config{ConfigDir: dir, ToolsDir: filepath.Join(dir, "tools")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopEngine(t, engine) })
+	mux := http.NewServeMux()
+	mux.Handle(toolsAPIPrefix+"/", &toolsAPI{src: &switchableTools{engine: engine}})
+	mux.Handle(toolsAPIPrefix, &toolsAPI{src: &switchableTools{engine: engine}})
+	idem := newIdempotencyCache(idempotencyTTL)
+	t.Cleanup(idem.stop)
+	h := httpserver.Chain(mux, docServer(t.TempDir()).middlewareStack(baseCSPPolicy, idem)...)
+	for _, add := range []string{
+		`{"name":"base","source":"manual","install":"true","version":"1.0","pin":true}`,
+		`{"name":"top","source":"manual","install":"true","version":"1.0","pin":true,"requires":["base"]}`,
+	} {
+		if rec := sendTools(h, http.MethodPost, toolsAPIPrefix, add); rec.Code != http.StatusAccepted {
+			t.Fatalf("Setup: POST %s = %d %s, want 202", add, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := sendTools(h, http.MethodDelete, toolsAPIPrefix+"/base", "")
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("DELETE base, which the enabled top requires = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Code       string   `json:"code"`
+		RequestID  string   `json:"request_id"`
+		Dependents []string `json:"dependents"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if body.Code != "tool_has_dependents" || !slices.Equal(body.Dependents, []string{"top"}) {
+		t.Errorf("DELETE base body = %s, want code tool_has_dependents naming top", strings.TrimSpace(rec.Body.String()))
+	}
+	logged := rec.Header().Get(httpserver.HeaderRequestID)
+	if logged == "" || body.RequestID != logged {
+		t.Errorf("body request_id = %q, header %s = %q, want the same non-empty id", body.RequestID, httpserver.HeaderRequestID, logged)
+	}
+}
+
+// toolsRefusal is marotte's error envelope, which the client reads a refusal's text from.
+type toolsRefusal struct {
+	Error     string `json:"error"`
+	Code      string `json:"code"`
+	RequestID string `json:"request_id"`
+}
+
+func sendTools(api http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	api.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestToolsAPI_APlainToolbeltRefusalAnswersInMarottesEnvelope(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := toolbelt.New(&toolbelt.Config{ConfigDir: dir, ToolsDir: filepath.Join(dir, "tools")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopEngine(t, engine) })
+	api := &toolsAPI{src: &switchableTools{engine: engine}}
+	const add = `{"name":"hello","source":"manual","install":"true","disabled":true}`
+	if rec := sendTools(api, http.MethodPost, toolsAPIPrefix, add); rec.Code != http.StatusAccepted {
+		t.Fatalf("Setup: POST the hello template = %d %s, want 202", rec.Code, rec.Body.String())
+	}
+
+	rec := sendTools(api, http.MethodPost, toolsAPIPrefix, add)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("POST hello again = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if text, _ := body["error"].(string); text == "" || body["code"] != "tool_exists" {
+		t.Errorf("POST hello again body = %s, want error set and code tool_exists", strings.TrimSpace(rec.Body.String()))
+	}
+	if _, ok := body["message"]; ok {
+		t.Errorf("POST hello again body = %s, want marotte's envelope, not httpserver's message", strings.TrimSpace(rec.Body.String()))
 	}
 }
 
@@ -145,15 +239,9 @@ func TestToolsAPI_AnAptRowWhereAptCannotInstallSaysWhy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(engine.Close)
+	t.Cleanup(func() { stopEngine(t, engine) })
 	api := &toolsAPI{src: &switchableTools{engine: engine}}
-	send := func(method, path, body string) *httptest.ResponseRecorder {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		api.ServeHTTP(rec, req)
-		return rec
-	}
+	send := func(method, path, body string) *httptest.ResponseRecorder { return sendTools(api, method, path, body) }
 	// A recorded version: toolbelt v3.16.0-dev.7 records no last_error when a versionless row's resolve fails.
 	if rec := send(http.MethodPost, toolsAPIPrefix, `{"name":"sl","source":"apt:sl","version":"5.02-1","disabled":true}`); rec.Code != http.StatusAccepted {
 		t.Fatalf("Setup: POST the apt:sl template = %d %s, want 202", rec.Code, rec.Body.String())
@@ -182,5 +270,13 @@ func TestToolsAPI_AnAptRowWhereAptCannotInstallSaysWhy(t *testing.T) {
 	}
 	if got := inv.Tools[i].LastError; got != want {
 		t.Errorf("sl row last_error = %q, want %q", got, want)
+	}
+}
+
+// stopEngine shuts engine down and fails t if its cleanup did not finish.
+func stopEngine(t *testing.T, engine *toolbelt.Engine) {
+	t.Helper()
+	if err := engine.Shutdown(context.Background()); err != nil {
+		t.Errorf("engine Shutdown: %v", err)
 	}
 }

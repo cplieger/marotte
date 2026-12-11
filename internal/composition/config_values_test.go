@@ -69,7 +69,7 @@ func TestListenAddrFromEnv_RefusalOmitsTheValue(t *testing.T) {
 		name, env, want string
 		forbid          []string
 	}{
-		{"no port", marker, "missing port", nil},
+		{"no port", marker, "the listen address is not a host and a port", nil},
 		{"a port that is not a number", "localhost:" + marker, "port", []string{"localhost"}},
 		{"a port with more than five digits", ":000080", "the port is not a number from 1 to 65535", []string{"000080", "80"}},
 		{"a host that makes no URL", "a " + marker + ":9847", "URL", []string{"9847"}},

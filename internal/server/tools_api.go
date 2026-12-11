@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/toolbelt/v3"
 	"github.com/cplieger/toolbelt/v3/httpapi"
@@ -45,7 +45,7 @@ func (a *toolsAPI) handlerFor(engine *toolbelt.Engine) http.Handler {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.engine != engine {
-		a.engine, a.handler = engine, httpapi.Handler(engine, toolsAPIPrefix)
+		a.engine, a.handler = engine, httpapi.Handler(engine, toolsAPIPrefix, httpapi.WithErrors(httpreply.Refuse))
 	}
 	return a.handler
 }

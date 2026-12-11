@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/filebrowse"
@@ -35,8 +36,12 @@ var (
 // rejects) leaves it down with a reason, and the next valid tools.json write starts it. Safe for
 // concurrent use.
 type toolsSlot struct {
-	build    func() (*toolbelt.Engine, error)
-	engine   *toolbelt.Engine
+	build  func() (*toolbelt.Engine, error)
+	engine *toolbelt.Engine
+	// retired is open while tick stops an engine the slot took down, and closed once it has
+	// stopped. That engine's jobs still write tools.json and tools-state.json until then, so
+	// Replace waits on it before it writes or starts an engine.
+	retired  chan struct{}
 	down     error
 	manifest string
 	// labels name the tools and config folders in a log line without their paths.
@@ -143,10 +148,14 @@ func toolsSnapshot(inv *toolbelt.Inventory) steering.ToolsSnapshot {
 }
 
 // Replace is the editor's save of tools.json: through the engine's store lock while it is up,
-// and written by the slot, which then starts the engine, while it is down. A document toolbelt
-// refuses, or one that drops an essential row while the engine is up, is a SaveRefusalError.
-func (s *toolsSlot) Replace(_ context.Context, content []byte, check func([]byte) error) ([]byte, error) {
-	s.mu.Lock()
+// and written by the slot, which then starts the engine, while it is down. A save while an engine
+// the slot took down is still stopping waits for that stop, or answers ctx's error. A document
+// toolbelt refuses, or one that drops an essential row while the engine is up, is a
+// SaveRefusalError.
+func (s *toolsSlot) Replace(ctx context.Context, content []byte, check func([]byte) error) ([]byte, error) {
+	if err := s.lockRetired(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.Unlock()
 	if s.engine != nil {
 		if err := s.engine.ReplaceManifest(content, check); err != nil {
@@ -176,6 +185,24 @@ func (s *toolsSlot) Replace(_ context.Context, content []byte, check func([]byte
 	return content, nil
 }
 
+// lockRetired takes the slot's lock once no engine the slot took down is still stopping, without
+// holding the lock while it waits.
+func (s *toolsSlot) lockRetired(ctx context.Context) error {
+	for {
+		s.mu.Lock()
+		retired := s.retired
+		if retired == nil {
+			return nil
+		}
+		s.mu.Unlock()
+		select {
+		case <-retired:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // wroteLocked records the slot's own write, so a hold from before it never counts toward a later one.
 func (s *toolsSlot) wroteLocked(content []byte) {
 	s.gate.Reset()
@@ -183,54 +210,71 @@ func (s *toolsSlot) wroteLocked(content []byte) {
 }
 
 func manifestSaveError(err error, content []byte) error {
-	switch {
-	case errors.Is(err, toolbelt.ErrManifestInvalid):
+	if errors.Is(err, toolbelt.ErrManifestInvalid) {
 		return filebrowse.SaveRefusalError{Err: fmt.Errorf("tools.json was not saved: %s", manifestRefusal(err, content))}
-	case errors.Is(err, toolbelt.ErrEssential):
-		name := strings.TrimPrefix(err.Error(), toolbelt.ErrEssential.Error()+": ")
-		return filebrowse.SaveRefusalError{
-			Err: fmt.Errorf("tools.json was not saved: %s is essential to this application; disable it instead", name),
-		}
 	}
-	return err
+	ess, ok := errors.AsType[*toolbelt.EssentialError](err)
+	if !ok {
+		return err
+	}
+	return filebrowse.SaveRefusalError{
+		Err: fmt.Errorf("tools.json was not saved: %s is essential to this application; disable it instead", ess.Tool),
+	}
 }
 
 // tick is one pass of the tools.json watch: it acts on a read ownedfile.Gate lets through and the
 // slot has not acted on yet, through the engine's store while up and by starting it while down.
-func (s *toolsSlot) tick() {
+// An engine the read takes down is stopped after the slot's lock is released, within ctx, so a
+// running job's stop grace never holds Engine callers or a host stop.
+func (s *toolsSlot) tick(ctx context.Context) {
+	stop := s.actOnRead()
+	if stop == nil {
+		return
+	}
+	shutdownEngine(ctx, stop)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.retired)
+	s.retired = nil
+}
+
+// actOnRead is tick's pass under the slot's lock; it returns the engine it took down, if any.
+func (s *toolsSlot) actOnRead() *toolbelt.Engine {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return
+		return nil
 	}
 	r, data, problem := readManifest(s.manifest)
 	if !s.gate.Observe(r) || r == s.seen {
-		return
+		return nil
 	}
 	if s.engine != nil {
-		s.syncLocked(r, data, problem)
-		return
+		return s.syncLocked(r, data, problem)
 	}
 	s.manifestChangedLocked(r, problem)
+	return nil
 }
 
 // syncLocked hands an acting read to the engine's store: an unreadable one takes the engine down
-// with its reason; an absent one's error is a seed write that failed, so the engine stays up and
-// the read stays unseen for the next tick to retry.
-func (s *toolsSlot) syncLocked(r ownedfile.Read, data []byte, problem error) {
+// with its reason and returns it for the caller to stop; an absent one's error is a seed write that
+// failed, so the engine stays up and the read stays unseen for the next tick to retry.
+func (s *toolsSlot) syncLocked(r ownedfile.Read, data []byte, problem error) *toolbelt.Engine {
+	var stop *toolbelt.Engine
 	_, err := s.engine.SyncManifest(data, seenKind(r.Kind))
 	switch {
 	case r.Kind == ownedfile.Unreadable && err != nil:
-		s.engine.Close()
-		s.engine = nil
+		stop, s.engine = s.engine, nil
+		s.retired = make(chan struct{})
 		s.down = refuseManifest(problem)
 	case err != nil:
 		slog.Warn("tools: tools.json change not applied", "file", manifestLabel, "error", logsafe.Field(s.labels.replaceIn(err.Error())))
 		if r.Kind == ownedfile.Absent {
-			return
+			return nil
 		}
 	}
 	s.markSeen(r)
+	return stop
 }
 
 // manifestChangedLocked is the down engine's answer to an acting read: a valid or absent file
@@ -260,14 +304,28 @@ func seenKind(k ownedfile.Kind) toolbelt.SeenKind {
 	return toolbelt.SeenUnreadable
 }
 
-// Close stops the engine and keeps it from starting again.
+// toolsShutdownGrace bounds the engine's stop in Close, near the end of a host stop: an install
+// still running is killed, and an apt install cut short leaves dpkg interrupted for the next.
+const toolsShutdownGrace = time.Second
+
+// Close stops the engine within toolsShutdownGrace and keeps it from starting again.
 func (s *toolsSlot) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
-	if s.engine != nil {
-		s.engine.Close()
-		s.engine = nil
+	if s.engine == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), toolsShutdownGrace)
+	defer cancel()
+	shutdownEngine(ctx, s.engine)
+	s.engine = nil
+}
+
+// shutdownEngine is a var so a test can hold an engine's stop as a running job's grace does.
+var shutdownEngine = func(ctx context.Context, e *toolbelt.Engine) {
+	if err := e.Shutdown(ctx); err != nil {
+		slog.Warn("tools engine did not stop in time; the commands it still ran were killed", "error", err)
 	}
 }
 
@@ -344,5 +402,9 @@ func manifestRefusal(err error, data []byte) string {
 		head.Version != toolbelt.ManifestVersion {
 		return fmt.Sprintf("its version is unsupported; want %d", toolbelt.ManifestVersion)
 	}
-	return "a tool's name, version, python request or version arguments are not accepted"
+	// A save is parsed strictly; what the lenient parse accepts was refused for a member alone.
+	if _, lenient := toolbelt.ParseManifest(data); lenient == nil {
+		return "it has a member tools.json does not define; check each key's spelling"
+	}
+	return "a tool's name, source, version, python request, requires, version arguments or probe is not accepted"
 }

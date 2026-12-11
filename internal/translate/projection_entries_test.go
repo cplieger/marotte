@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func entryProject(frames [][2]any) []ProjectedTurn {
@@ -1100,6 +1101,44 @@ func TestEntryProjection_AReplayedHookIsItsCard(t *testing.T) {
 	}
 }
 
+// A replayed pre-prompt hook says whether its card could have ended its prompt: KAS reports a UserPromptSubmit hook
+// failed for any non-zero exit but blocks only on exit 2, an exit-0 decision or a plugin decision with no exit code,
+// and a cancel ends the prompt.
+func TestEntryProjection_APrePromptHookSaysWhetherItCouldHaveEndedItsPrompt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status   string
+		exitCode any
+		want     bool
+	}{
+		"a pass":                         {"completed", 0, false},
+		"a block on exit 2":              {"failed", 2, true},
+		"a block by an exit-0 decision":  {"failed", 0, true},
+		"a failure with no exit code":    {"failed", nil, true},
+		"a failure that does not block":  {"failed", 1, false},
+		"a completed non-zero exit of 3": {"completed", 3, false},
+		"a cancel":                       {"canceled", nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hook := map[string]any{"hookId": "h1", "operationId": "op-1", "name": "gate", "status": tc.status, "actionType": "runCommand"}
+			if tc.exitCode != nil {
+				hook["output"] = map[string]any{"command": "gate.sh", "result": map[string]any{"exitCode": tc.exitCode}}
+			}
+			turns := entryProject([][2]any{
+				pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", "hook_update", map[string]any{"hook": hook})),
+				replayUserRow{id: "kas-rec-1", ts: "2026-09-15T09:00:00.000Z", text: "go"}.frame(t),
+				turnStartFrame(t),
+				turnEndFrame(t, "end_turn"),
+			})
+			if len(turns) != 1 || len(turns[0].HooksBefore) != 1 {
+				t.Fatalf("projected %d turns, want one with one pre-prompt hook:\n%s", len(turns), dumpTurns(turns))
+			}
+			if got := turns[0].HooksBefore[0].CouldHalt; got != tc.want {
+				t.Errorf("CouldHalt = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // triggerMap answers the trigger each live operation was named under, by operation id.
 type triggerMap map[string]string
 
@@ -1246,7 +1285,11 @@ func TestEntryProjection_TwoResultsNamingOneJobFileOneEnd(t *testing.T) {
 // and end, and replays the end's notice without the output; the reload keeps both, as the live end row did, and
 // files the end from the result when the notice is missing.
 func TestEntryProjection_AnOutlivedJobsEndKeepsItsOutput(t *testing.T) {
-	const job = "toolu_bdrk_01XXFZfm8FGEAB9rqLXagqft"
+	updates := testsupport.KASJobUpdates(t, "job_check_in", "shell")
+	job, ended := updates[0].ID, updates[len(updates)-1].EndedAt
+	if ended == "" {
+		t.Fatal("the capture's last shell job update carries no endedAt")
+	}
 	for _, withNotice := range []bool{true, false} {
 		t.Run(fmt.Sprintf("notice %v", withNotice), func(t *testing.T) {
 			p := NewEntryProjection(seqIDs(), "").ForChat()
@@ -1280,7 +1323,7 @@ func TestEntryProjection_AnOutlivedJobsEndKeepsItsOutput(t *testing.T) {
 			var end marotte.EntryJobEnded
 			payloadOf(t, ends[0], &end)
 			if !strings.Contains(end.Output, "Command was cancelled") || end.End.Status != marotte.BackgroundJobCancelled ||
-				end.End.EndedAt != "2026-12-09T21:43:30.958Z" || end.ToolCallID != "run_command_"+job {
+				end.End.EndedAt != ended || end.ToolCallID != "run_command_"+job {
 				t.Errorf("job_ended = %+v, want the cancelled end with its output and card", end)
 			}
 		})

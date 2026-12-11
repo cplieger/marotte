@@ -10,7 +10,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/marotte/internal/httpreply"
 )
 
 func helloMux() http.Handler {
@@ -188,8 +189,7 @@ func TestOriginBase(t *testing.T) {
 func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
 	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
 		httpserver.WithLoopbackExempt(true),
-		httpserver.WithHostAllowlistError("",
-			"host not allowed. Add it to ALLOWED_HOSTS to serve this hostname"))
+		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid)
 	}
@@ -440,5 +440,21 @@ func TestCSPPolicy_StructuralInvariants(t *testing.T) {
 
 	if ss := directives["script-src"]; ss != "'self'" {
 		t.Errorf("script-src = %q, want 'self'", ss)
+	}
+}
+
+func TestMiddlewareStack_APanicAnswersInMarottesEnvelope(t *testing.T) {
+	idem := newIdempotencyCache(idempotencyTTL)
+	t.Cleanup(idem.stop)
+	panics := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })
+	h := httpserver.Chain(panics, docServer(t.TempDir()).middlewareStack(baseCSPPolicy, idem)...)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/version", http.NoBody))
+
+	var body struct{ Error, Code string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusInternalServerError || body.Error != "internal error" {
+		t.Errorf("a panicking handler = %d %s (decode error %v), want 500 with error %q",
+			rec.Code, strings.TrimSpace(rec.Body.String()), err, "internal error")
 	}
 }

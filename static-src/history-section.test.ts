@@ -127,7 +127,7 @@ import {
 import * as tabsModule from "./tabs.js";
 import { registerTabOpeners, _resetTabOpenersForTest } from "./tab-materialize.js";
 import { ingestTabsChanged, listTabs, _resetTabsSyncForTest } from "./tabs-sync.js";
-import { removeChat } from "./store.js";
+import { removeChat, turnLive } from "./store.js";
 import { error as toastError } from "./toast.js";
 import { IDLE_RUN } from "./run-order.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
@@ -301,6 +301,7 @@ const description = (b: HTMLElement): string =>
     .split(/\s+/)
     .filter((id) => id !== "")
     .map((id) => document.getElementById(id)?.textContent.trim() ?? "")
+    .filter((words) => words !== "")
     .join(" ");
 const shown = (e: HTMLElement): boolean => e.getBoundingClientRect().height > 0;
 /** Whether the fold hides the rows and More: the list marked folded, More drawn at no height. */
@@ -508,10 +509,10 @@ describe("when the History section shows", () => {
   it("counts the drawn rows in its header, the words for a screen reader", async () => {
     await listed(entry("c-a", "A"), entry("c-b", "B"), entry("c-c", "C"));
     expect(toggle().querySelector(".side-section-count")?.textContent).toBe("3");
-    expect(description(toggle())).toBe("3 chats");
+    expect(description(toggle())).toBe("3 chats kept 7 days");
     await listed(entry("c-a", "A"));
     expect(toggle().querySelector(".side-section-count")?.textContent).toBe("1");
-    expect(description(toggle())).toBe("1 chat");
+    expect(description(toggle())).toBe("1 chat kept 7 days");
   });
 
   it("is named History by its header alone", async () => {
@@ -533,6 +534,138 @@ describe("when the History section shows", () => {
     adoptRetention(settingsPayload({ chat_retention_days: -1 }));
     await settle();
     expect(section().hidden).toBe(false);
+  });
+});
+
+describe("the History header's kept mark", () => {
+  const mark = (): HTMLElement => el("history-section-kept");
+
+  it("says the Days kept, as Settings counts them, beside the name and in the description", async () => {
+    adoptRetention(settingsPayload({ chat_retention_days: 30 }));
+    await listed(entry("c-a", "A"));
+    expect(mark().textContent).toBe("kept 30 days");
+    expect(shown(mark())).toBe(true);
+    expect(description(toggle())).toBe("1 chat kept 30 days");
+    adoptRetention(settingsPayload({ chat_retention_days: 1 }));
+    expect(mark().textContent).toBe("kept 1 day");
+  });
+
+  it("is absent while Keep forever is on, and back when a day count returns", async () => {
+    adoptRetention(settingsPayload({ chat_retention_days: -1 }));
+    await listed(entry("c-a", "A"));
+    expect(mark().hidden).toBe(true);
+    expect(mark().textContent).toBe("");
+    expect(shown(mark())).toBe(false);
+    expect(description(toggle())).toBe("1 chat");
+    adoptRetention(settingsPayload({ chat_retention_days: 7 }));
+    expect(mark().hidden).toBe(false);
+    expect(mark().textContent).toBe("kept 7 days");
+  });
+
+  it("sits between the name and the count, the name truncating first", async () => {
+    await listed(entry("c-a", "A"));
+    const name = toggle().querySelector<HTMLElement>(".side-section-name");
+    const count = toggle().querySelector<HTMLElement>(".side-section-count");
+    if (name === null || count === null) {
+      throw new Error("no name or count in the History header");
+    }
+    expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(
+      mark().getBoundingClientRect().left,
+    );
+    expect(mark().getBoundingClientRect().right).toBeLessThanOrEqual(
+      count.getBoundingClientRect().left,
+    );
+    expect(getComputedStyle(mark()).flexShrink).toBe("0");
+  });
+});
+
+describe("a chat tab's close", () => {
+  const row = (ref: string): HTMLElement => {
+    const r = shell.querySelector<HTMLElement>(`[data-tab-id="${tabIdFor("chat", ref)}"]`);
+    if (r === null) {
+      throw new Error(`no row for ${ref}`);
+    }
+    return r;
+  };
+  const closeOf = (ref: string): HTMLElement => {
+    const c = row(ref).querySelector<HTMLElement>(".tab-close");
+    if (c === null) {
+      throw new Error(`no close on ${ref}`);
+    }
+    return c;
+  };
+  const opened = async (ref: string, name: string): Promise<void> => {
+    holdHeader(ref, name);
+    await openTab({ kind: "chat", ref });
+    await settle();
+    await new Promise((r) => requestAnimationFrame(r));
+  };
+  /** The ×'s colour under the pointer, and `--c-danger` resolved on the same element. */
+  const hovered = async (ref: string): Promise<{ color: string; danger: string }> => {
+    await userEvent.hover(closeOf(ref));
+    const probe = document.createElement("span");
+    probe.style.color = "var(--c-danger)";
+    closeOf(ref).append(probe);
+    const danger = getComputedStyle(probe).color;
+    probe.remove();
+    // The colour's --dur-micro transition, run to its end.
+    for (const a of closeOf(ref).getAnimations()) {
+      a.finish();
+    }
+    return { color: getComputedStyle(closeOf(ref)).color, danger };
+  };
+
+  afterEach(async () => {
+    vi.mocked(turnLive).mockImplementation(() => false);
+    await userEvent.unhover(document.body);
+  });
+
+  it("says the chat is kept in History while retention is on, in its tooltip and the row's description", async () => {
+    await opened("c-a", "Alpha");
+    expect(closeOf("c-a").dataset["tooltip"]).toBe("Close (kept in History)");
+    expect(description(row("c-a"))).toContain("Close (kept in History)");
+    expect(row("c-a").getAttribute("aria-label"), "the row keeps its name").toBeNull();
+    expect(closeOf("c-a").hasAttribute("data-outcome")).toBe(false);
+    const { color, danger } = await hovered("c-a");
+    expect(color, "no danger tone while the chat is kept").not.toBe(danger);
+  });
+
+  it("says close and delete while retention is off, and hovers in the danger tone", async () => {
+    adoptRetention(settingsPayload({ chat_retention_days: 0 }));
+    await opened("c-a", "Alpha");
+    expect(closeOf("c-a").dataset["tooltip"]).toBe("Close and delete");
+    expect(description(row("c-a"))).toContain("Close and delete");
+    expect(closeOf("c-a").dataset["outcome"]).toBe("delete");
+    const { color, danger } = await hovered("c-a");
+    expect(color).toBe(danger);
+  });
+
+  it("follows a retention change on an open row", async () => {
+    await opened("c-a", "Alpha");
+    adoptRetention(settingsPayload({ chat_retention_days: 0 }));
+    expect(closeOf("c-a").dataset["tooltip"]).toBe("Close and delete");
+    adoptRetention(settingsPayload({ chat_retention_days: -1 }));
+    expect(closeOf("c-a").dataset["tooltip"]).toBe("Close (kept in History)");
+    expect(closeOf("c-a").hasAttribute("data-outcome")).toBe(false);
+  });
+
+  it("adds that closing stops the running turn while one runs, and drops it when the turn ends", async () => {
+    await opened("c-a", "Alpha");
+    vi.mocked(turnLive).mockImplementation(() => true);
+    setTabStatus(tabIdFor("chat", "c-a"), "working");
+    expect(closeOf("c-a").dataset["tooltip"]).toBe(
+      "Close (kept in History)\nClosing stops the running turn.",
+    );
+    expect(description(row("c-a"))).toContain(
+      "Close (kept in History) Closing stops the running turn.",
+    );
+    adoptRetention(settingsPayload({ chat_retention_days: 0 }));
+    expect(closeOf("c-a").dataset["tooltip"]).toBe(
+      "Close and delete\nClosing stops the running turn.",
+    );
+    vi.mocked(turnLive).mockImplementation(() => false);
+    setTabStatus(tabIdFor("chat", "c-a"), "done");
+    expect(closeOf("c-a").dataset["tooltip"]).toBe("Close and delete");
   });
 });
 
@@ -1654,7 +1787,8 @@ describe("a closed Bot's row", () => {
     ...entry(ref, name, minutesAgo),
     bot: true,
   });
-  const words = (): string => description(toggle());
+  /** The count's words, apart from the kept mark beside them in the description. */
+  const words = (): string => el("history-section-desc").textContent;
   const count = (): string | null | undefined =>
     toggle().querySelector(".side-section-count")?.textContent;
 

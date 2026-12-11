@@ -103,30 +103,6 @@ func (e *nsEnv) plantOwnVersion() string {
 	return dir
 }
 
-// plantLegacyResidue plants the genuine shell-era residue marotte's own installer
-// left, so a sweep assertion cannot pass by doing nothing at all. marotte wrote no
-// journal, no `.prev` backup and no install marker, so its residue is a promoted
-// dispatcher in the shared bin dir plus an orphan staging tree.
-func (e *nsEnv) plantLegacyResidue(dispatchers ...string) []string {
-	e.t.Helper()
-	planted := make([]string, 0, len(dispatchers)+1)
-	for _, name := range dispatchers {
-		p := filepath.Join(e.tools, kiroLinkDir, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
-			e.t.Fatalf("MkdirAll(%s): %v", filepath.Dir(p), err)
-		}
-		if err := os.WriteFile(p, []byte("shell-era dispatcher\n"), 0o600); err != nil {
-			e.t.Fatalf("WriteFile(%s): %v", p, err)
-		}
-		planted = append(planted, p)
-	}
-	stage := filepath.Join(e.tools, legacyStagePrefix+"abc123")
-	if err := os.MkdirAll(stage, 0o750); err != nil {
-		e.t.Fatalf("MkdirAll(%s): %v", stage, err)
-	}
-	return append(planted, stage)
-}
-
 func (e *nsEnv) writeScript(path, body string) {
 	e.t.Helper()
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"exit 0\n"), 0o700); err != nil { // #nosec G306 -- a dispatcher fake must be executable
@@ -242,68 +218,5 @@ func TestInstallRootIsOutsideTheToolbeltNamespace(t *testing.T) {
 	}
 	if owned := []string{"bin", "opt", "npm", "python"}; slices.Contains(owned, parts[0]) {
 		t.Fatalf("the install root %q collides with the toolbelt engine's own %v trees", parts[0], owned)
-	}
-}
-
-// TestLegacySweepSparesToolbeltSymlinks pins the sweep half: the legacy purge must not delete the
-// engine's kiro-cli symlinks in bin/.
-func TestLegacySweepSparesToolbeltSymlinks(t *testing.T) {
-	env := newNSEnv(t)
-	survivors, _ := env.plantToolbeltKiroCLI(nsTool+"-chat", nsTool+"-term")
-	// Only the orphan staging tree: planting a regular file over the engine's symlink would write
-	// through it.
-	residue := env.plantLegacyResidue()
-	own := env.plantOwnVersion()
-
-	if err := env.manager().Ensure(t.Context()); err != nil {
-		t.Fatalf("Ensure: %v", err)
-	}
-
-	env.assertIntact(survivors)
-	for _, p := range residue {
-		if _, err := os.Lstat(p); err == nil {
-			t.Errorf("the sweep left the shell installer's own residue at %s", p)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(env.tools, legacyPurgeMarker)); err != nil {
-		t.Errorf("a refused foreign entry blocked %s, so every later boot re-runs the sweep over the co-owned bin dir: %v", legacyPurgeMarker, err)
-	}
-	if _, err := os.Lstat(own); err != nil {
-		t.Errorf("the orphan-stage sweep removed the installation root %s: %v", own, err)
-	}
-}
-
-// TestLegacySweepRunsOncePerVolume pins the once-only marker: the layout the sweep deletes cannot
-// come back. The residue is the term dispatcher because the planted version has no kiro-cli-term,
-// so no convenience link is published at its name to tell a sweep from a publish.
-func TestLegacySweepRunsOncePerVolume(t *testing.T) {
-	env := newNSEnv(t)
-	env.plantOwnVersion()
-	residue := env.plantLegacyResidue(nsTool + "-term")
-
-	if err := env.manager().Ensure(t.Context()); err != nil {
-		t.Fatalf("first Ensure: %v", err)
-	}
-	for _, p := range residue {
-		if _, err := os.Lstat(p); err == nil {
-			t.Fatalf("the first boot left the shell installer's own residue at %s", p)
-		}
-	}
-	marker := filepath.Join(env.tools, legacyPurgeMarker)
-	if _, err := os.Lstat(marker); err != nil {
-		t.Fatalf("the first boot did not record %s, so every later boot re-runs the sweep: %v", legacyPurgeMarker, err)
-	}
-
-	replanted := env.plantLegacyResidue(nsTool + "-term")
-	if err := env.manager().Ensure(t.Context()); err != nil {
-		t.Fatalf("second Ensure: %v", err)
-	}
-	for _, p := range replanted {
-		if _, err := os.Lstat(p); err != nil {
-			t.Errorf("the second boot removed %s: the migration sweep still runs on every boot", p)
-		}
-	}
-	if _, err := os.Lstat(marker); err != nil {
-		t.Errorf("the completion marker was removed by a later boot: %v", err)
 	}
 }

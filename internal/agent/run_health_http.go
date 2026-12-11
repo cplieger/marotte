@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -123,7 +123,7 @@ func (rr *runRoutes) handleRunsHealth(w http.ResponseWriter, r *http.Request) {
 	rs := rr.runs
 	chat, name, cerr := rs.healthChat(r.Context(), sel)
 	if cerr != nil {
-		httpserver.WriteJSONStatus(w, cerr.status, httpserver.ErrorResponse{Error: cerr.msg})
+		httpserver.WriteJSONStatus(w, cerr.status, httpreply.ErrorJSON(cerr.msg))
 		return
 	}
 	held, version := rs.leaseStore().ListStamped()

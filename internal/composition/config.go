@@ -13,9 +13,10 @@ import (
 	"time"
 
 	"github.com/cplieger/go/envx/v3"
-	"github.com/cplieger/go/httpserver"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/filebrowse"
+	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
 	"github.com/cplieger/marotte/internal/pathless"
@@ -287,8 +288,7 @@ func parseAllowedHosts(raw string) *httpserver.HostPolicy {
 	entries := strings.Split(raw, ",")
 	policy, invalid := httpserver.ParseHostList(entries,
 		httpserver.WithLoopbackExempt(true),
-		httpserver.WithHostAllowlistError("",
-			"host not allowed. Add it to ALLOWED_HOSTS to serve this hostname"))
+		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid) > 0 {
 		// ParseHostList drops an entry exactly when its trimmed, non-blank text has no CanonicalHost.
 		var rejected []int
