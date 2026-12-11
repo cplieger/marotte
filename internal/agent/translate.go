@@ -305,9 +305,9 @@ func (rt *Runtime) handleSessionUpdate(ctx context.Context, chatID marotte.ChatI
 	fn(ctx, chatID, env.Update, attr)
 }
 
-// reportStepHeadway refills a run's heal budget (Runs.healHeadway) and dates the run's progress on a step's model
-// output. Only output kinds count: a metering or info frame says the session is alive, not that a resume got any
-// work done.
+// reportStepHeadway reports a step's model output to the heal budget (Runs.healHeadway) and dates the run's progress
+// by it. Only output kinds count: a metering, info or hook frame says the session is alive, not that a resume got
+// any work done.
 func (rt *Runtime) reportStepHeadway(attr translate.FrameAttribution, kind marotte.ACPUpdateKind) {
 	if !attr.Step || attr.RunID == "" {
 		return
