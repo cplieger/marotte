@@ -5,7 +5,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -109,7 +108,7 @@ func (s *steerHarness) endTurn() {
 func (s *steerHarness) kas(sends []command.SteerSend) {
 	for _, snd := range sends {
 		s.recs.SteerWaiting(s.chat, &marotte.SteerQueuedPayload{SteerID: snd.ID, Text: snd.Text, Origin: marotte.SteerOriginUser})
-		s.q.SteerSent(s.chat, snd, true, nil)
+		s.q.SteerSent(s.chat, snd, command.SteerHeld)
 	}
 }
 
@@ -162,7 +161,7 @@ func (s *steerHarness) remove(key string) (res command.SteerOpResult, needsClear
 func (s *steerHarness) resubmit(key string, res command.SteerOpResult) {
 	if res.Resend != nil {
 		s.recs.SteerWaiting(s.chat, &marotte.SteerQueuedPayload{SteerID: res.Resend.ID, Text: res.Resend.Text, Origin: marotte.SteerOriginUser})
-		s.q.OpSent(s.chat, "op-"+key, *res.Resend, true, nil)
+		s.q.OpSent(s.chat, "op-"+key, *res.Resend, command.SteerHeld)
 	}
 	s.q.EndOp(s.chat, "op-"+key)
 }
@@ -234,6 +233,7 @@ var wantChannelRules = [nSteerEvents][nChannelStates]chanRule{
 	evRefused:       {cKeep, cUnconfirmed, cKeep, cUnconfirmed},
 	evPostLoadClear: {cKeep, cImpossible, cImpossible, cImpossible},
 	evJobWake:       {cKeep, cFlush, cKeep, cFlush},
+	evBlocked:       {cKeep, cKeep, cKeep, cOwed},
 }
 
 // Columns: parked, queued, outstanding, waiting, cleared, unsent. The terminal
@@ -255,6 +255,7 @@ var wantRowRules = [nSteerEvents][rowRead]rowRule{
 	evRefused:       {rImpossible, rCleared, rCleared, rCleared, rKeep, rKeep},
 	evPostLoadClear: {rKeep, rPark, rImpossible, rImpossible, rKeep, rKeep},
 	evJobWake:       {rKeep, rKeep, rKeep, rRoute, rKeep, rKeep},
+	evBlocked:       {rImpossible, rBlocked, rBlocked, rKeep, rKeep, rKeep},
 }
 
 func TestSteerTables_EveryCellIsTheRatifiedOne(t *testing.T) {
@@ -447,17 +448,22 @@ func TestSteerTables_TheFoldsApplyTheirCells(t *testing.T) {
 		{name: "E15 OPEN clears the refused row", key: "steer-a", row: rowCleared, channel: chanUnconfirmed, run: func(s *steerHarness) {
 			s.bind()
 			sends, _ := s.q.RouteSteer(s.chat, "steer-a", "a", nil, promptHolder)
-			s.q.SteerSent(s.chat, sends[0], false, nil)
+			s.q.SteerSent(s.chat, sends[0], command.SteerDropped)
 		}},
 		{name: "E15 PROBING clears the probe and its waiters", key: "steer-c", row: rowCleared, channel: chanUnconfirmed, run: func(s *steerHarness) {
 			res := probeSent(s)
 			s.q.RouteSteer(s.chat, "steer-c", "c", nil, promptHolder)
-			s.q.SteerSent(s.chat, *res.Resend, false, nil)
+			s.q.SteerSent(s.chat, *res.Resend, command.SteerDropped)
 		}},
 		{name: "E16 leaves the row where KAS may hold it", key: "steer-a", row: rowQueued, channel: chanOpen, run: func(s *steerHarness) {
 			s.bind()
 			sends, _ := s.q.RouteSteer(s.chat, "steer-a", "a", nil, promptHolder)
-			s.q.SteerSent(s.chat, sends[0], false, errors.New("pipe closed"))
+			s.q.SteerSent(s.chat, sends[0], command.SteerUnknown)
+		}},
+		{name: "E19 OPEN retires the blocked row and stays OPEN", key: "steer-a", row: rowDone, channel: chanOpen, run: func(s *steerHarness) {
+			s.bind()
+			sends, _ := s.q.RouteSteer(s.chat, "steer-a", "a", nil, promptHolder)
+			s.q.SteerSent(s.chat, sends[0], command.SteerBlocked)
 		}},
 		{name: "E17 parks a row sent during the wait", key: "steer-b", row: rowParked, channel: chanNone, run: func(s *steerHarness) {
 			s.steer("steer-a", "a")
@@ -826,7 +832,7 @@ func TestSteerRecords_ATurnEndingAfterTheResubmitIsAnsweredByEndOp(t *testing.T)
 		t.Fatal("RemoveCleared resubmitted nothing")
 	}
 	s.recs.SteerWaiting(s.chat, &marotte.SteerQueuedPayload{SteerID: res.Resend.ID, Text: res.Resend.Text})
-	s.q.OpSent(s.chat, op, *res.Resend, true, nil)
+	s.q.OpSent(s.chat, op, *res.Resend, command.SteerHeld)
 	s.endTurn()
 
 	s.q.EndOp(s.chat, op)
@@ -1575,7 +1581,7 @@ func TestSteerRecords_AnEntryOfferedAgainGoesOutUnderAFreshID(t *testing.T) {
 	if refuse != "" || len(first) != 1 || first[0].ID != "steer-n-1" {
 		t.Fatalf("Setup: first offer = %+v %q, want one send under steer-n-1", first, refuse)
 	}
-	s.q.SteerSent(s.chat, first[0], false, nil)
+	s.q.SteerSent(s.chat, first[0], command.SteerDropped)
 	if f := s.lastFrame("steer-n-1"); f.State != marotte.SteerRowRemoved {
 		t.Errorf("dock frame after the refusal = %q, want removed", f.State)
 	}
@@ -1651,5 +1657,65 @@ func TestCarryUnread_KeepsEachMemberAndTypesOnlyAnAllTypedCarrier(t *testing.T) 
 	want := []marotte.PromptPart{{ID: "a", Text: "alpha", Typed: true}, {ID: "b", Text: "beta", Typed: true}}
 	if !l.Row.Typed || !slices.Equal(l.Row.Parts, want) {
 		t.Errorf("two typed members: Typed %v Parts %+v, want typed and %+v", l.Row.Typed, l.Row.Parts, want)
+	}
+}
+
+// A send a UserPromptSubmit hook refused left nothing in KAS: its row leaves the dock at once with a hook_blocked
+// note, the rows beside it stay where they are, and an entry row reports the block to its run list.
+func TestSteerRecord_AHookBlockedSendRetiresItsRowWithANote(t *testing.T) {
+	t.Parallel()
+	s := newSteerHarness(t)
+	s.bind()
+	s.steer("steer-a", "kept")
+	sends, refuse := s.q.RouteEntry(s.chat, &command.EntrySteer{Entry: "m-b", Text: "held back", Offer: 3}, promptHolder)
+	if refuse != "" || len(sends) != 1 {
+		t.Fatalf("Setup: RouteEntry = %+v %q, want one send", sends, refuse)
+	}
+
+	s.q.SteerSent(s.chat, sends[0], command.SteerBlocked)
+
+	if st, live := s.state("steer-m-b"); live {
+		t.Errorf("the blocked row = %v, want it gone", st)
+	}
+	note := s.spy.note("steer-m-b")
+	if note == nil || note.State != marotte.SteerStateDropped || note.Reason != marotte.SteerReasonHookBlocked || note.Text != "held back" {
+		t.Errorf("note = %+v, want a dropped hook_blocked note carrying the words", note)
+	}
+	s.mustState("steer-a", rowQueued)
+	if s.channel() != chanOpen {
+		t.Errorf("channel = %d, want OPEN: KAS's buffer did not move", s.channel())
+	}
+	if fates := s.recs.takeEntryFates(s.chat); len(fates) != 1 || fates[0] != (entryFate{id: "m-b", offer: 3, fate: fateBlocked}) {
+		t.Errorf("entry fates = %+v, want m-b's offer 3 blocked", fates)
+	}
+}
+
+// A blocked probe confirmed nothing about KAS's cursor, so the rows waiting behind it are owed a fresh probe.
+func TestSteerRecord_ABlockedProbeOwesItsWaitersAProbe(t *testing.T) {
+	t.Parallel()
+	s := newSteerHarness(t)
+	s.bind()
+	s.steer("steer-a", "a")
+	res, _, _ := s.remove("steer-a")
+	s.resubmit("steer-a", res)
+	probe, _ := s.q.RouteSteer(s.chat, "steer-b", "b", nil, promptHolder)
+	s.q.RouteSteer(s.chat, "steer-c", "c", nil, promptHolder)
+	if len(probe) != 1 || s.channel() != chanProbing {
+		t.Fatalf("Setup: sends %+v channel %d, want steer-b as the outstanding probe", probe, s.channel())
+	}
+	s.spy.takeJobs()
+
+	s.q.SteerSent(s.chat, probe[0], command.SteerBlocked)
+
+	if _, live := s.state("steer-b"); live || s.spy.note("steer-b") == nil {
+		t.Errorf("steer-b live %v note %+v, want it retired with a note", live, s.spy.note("steer-b"))
+	}
+	s.mustState("steer-c", rowWaiting)
+	if s.channel() != chanProbing || s.probe() != "" || len(s.spy.takeJobs()) != 1 {
+		t.Fatalf("channel %d probe %q, want PROBING with the probe owed and one flush job", s.channel(), s.probe())
+	}
+	next := s.q.PlanFlush(s.chat)
+	if len(next) != 1 || !slices.Equal(next[0].Keys, []string{"steer-c"}) {
+		t.Errorf("flush = %+v, want steer-c as the new probe", next)
 	}
 }

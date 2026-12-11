@@ -123,8 +123,8 @@ func takeSteerOut(
 		return steerRefusal(res.Reason)
 	}
 	if res.Resend != nil {
-		_ = issueSteers(rpcCtx, t, []SteerSend{*res.Resend}, "", func(s SteerSend, queued bool, err error) {
-			t.Queue.OpSent(t.Key, opID, s, queued, err)
+		_ = issueSteers(rpcCtx, t, []SteerSend{*res.Resend}, "", func(s SteerSend, outcome SteerOutcome) {
+			t.Queue.OpSent(t.Key, opID, s, outcome)
 		})
 	}
 	if res.Reason == SteerRefuseConsumed {

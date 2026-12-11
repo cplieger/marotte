@@ -980,3 +980,23 @@ func (w *tableWorld) withdrawStop(t *testing.T, id string, token uint64) {
 	w.l.launched(id, take, "", launchWithdrawn, command.ErrTakeWithdrawn)
 	w.advance()
 }
+
+// A steer a UserPromptSubmit hook refused leaves the list for good: kiro-cli stored nothing and a resend would meet
+// the same hook, so no turn end brings it back as a prompt.
+func TestRunList_AHookBlockedSteerLeavesTheListAndIsNeverResent(t *testing.T) {
+	t.Parallel()
+	w := newTableWorld()
+	w.head()
+	w.user("u", marotte.RunWantEither)
+	w.wantOrder(t, "Setup", "m-a:running u:offered")
+
+	w.l.steerFates([]entryFate{{id: "u", offer: w.entry(t, "u").offer, fate: fateBlocked}})
+	w.advance()
+
+	w.wantOrder(t, "after the block", "m-a:running")
+	w.l.takeEffects()
+	w.closed("m-a", listClose{outcome: marotte.TurnOutcomeCompleted, clean: true})
+	if fx := w.l.takeEffects(); len(fx.launch) != 0 {
+		t.Errorf("after the turn's close the list launched %d entries, want none", len(fx.launch))
+	}
+}

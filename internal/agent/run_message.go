@@ -375,8 +375,8 @@ func (rs *Runs) steerStep(
 	defer unlock()
 	t := rs.steers.steerTarget(lease, a, at.session)
 	open := rs.perms.stepAskRefs(hostChat, at.workflowID, now.nodeID, at.session)
-	refuse, accepted, sendErr := command.SteerInto(ctx, t, command.SteerHolder{Held: true, Live: true}, steerID, text, from)
-	if accepted && from == nil && len(open) > 0 {
+	refuse, outcome, sendErr := command.SteerInto(ctx, t, command.SteerHolder{Held: true, Live: true}, steerID, text, from)
+	if outcome == command.SteerHeld && from == nil && len(open) > 0 {
 		rs.perms.SupersedeAsks(durable.Context(ctx), hostChat, open)
 	}
 	switch {
@@ -385,6 +385,8 @@ func (rs *Runs) steerStep(
 	case refuse != "", errors.Is(sendErr, errStepSteerEnded):
 		// The step's turn ended since the decision; a retry decides again.
 		return stepRefusal(marotte.RunStepBusy)
+	case outcome == command.SteerBlocked:
+		return stepRefusal(marotte.RunStepHookBlocked)
 	case sendErr != nil:
 		return command.StatusError(http.StatusBadGateway, sendErr)
 	}
@@ -421,7 +423,7 @@ func (rs *Runs) sendStepWords(ctx context.Context, host *drivenHost, at stepAddr
 	got := verdictOf(err)
 	if got == kasRefused {
 		place.withdraw(rs)
-		if m, ok := rpcerr.MappedOf(err); ok && m.ErrorType == rpcerr.UserPromptBlockedError {
+		if rpcerr.PromptBlocked(err) {
 			return got, stepRefusal(marotte.RunStepHookBlocked)
 		}
 		return got, err

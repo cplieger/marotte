@@ -112,10 +112,12 @@ export function beginStepMessage(
 type StepMessageAnswer =
   | { readonly kind: "steered"; readonly steerID: string }
   | { readonly kind: "other" }
-  | { readonly kind: "failed" };
+  | { readonly kind: "failed" }
+  | { readonly kind: "blocked" };
 
 /** Settle a send by its POST's answer. Answers whether the server holds the words: a frame or the
- *  run's log already confirmed them, drawn row or not, which a lost or refused reply cannot take back. */
+ *  run's log already confirmed them, drawn row or not, which a lost or refused reply cannot take back.
+ *  A hook's block is the one refusal that does: KAS stored nothing, though a frame confirmed the row. */
 export function settleStepMessage(send: StepMessageSend, answer: StepMessageAnswer): boolean {
   const { workflowID, nodePath, id, text } = send;
   if (answer.kind === "steered") {

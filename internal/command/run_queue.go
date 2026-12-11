@@ -177,7 +177,8 @@ func (d *Dispatcher) LaunchEntry(ctx context.Context, chatID marotte.ChatID, l *
 
 // SteerEntry routes a run-list entry the chat's list offered into its running turn and sends it, under the chat's
 // steer lock. A refusal class answers that nothing was sent; kiro-cli's answer is the record's to report. accepted
-// is kiro-cli's queued reply to the send carrying the entry: false for no send, a drop or a failed call.
+// is kiro-cli's queued reply to the send carrying the entry: false for no send, a drop, a hook's block or a failed
+// call.
 func (d *Dispatcher) SteerEntry(ctx context.Context, chatID marotte.ChatID, s *EntrySteer) (refuse string, accepted bool) {
 	if d == nil || d.prompts == nil {
 		return SteerRefuseNoTurn, false
@@ -197,9 +198,9 @@ func steerEntry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, 
 		return refuse, false
 	}
 	key := marotte.SteerIDFor(s.Entry)
-	_ = issueSteers(ctx, t, sends, "", func(snd SteerSend, queued bool, err error) {
-		t.Queue.SteerSent(t.Key, snd, queued, err)
-		if queued && err == nil && carries(snd, key) {
+	_ = issueSteers(ctx, t, sends, "", func(snd SteerSend, outcome SteerOutcome) {
+		t.Queue.SteerSent(t.Key, snd, outcome)
+		if outcome == SteerHeld && carries(snd, key) {
 			accepted = true
 			slog.Info("queued message steered", "chat_id", chatID, "message_id", s.Entry)
 		}
