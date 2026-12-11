@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -121,5 +123,56 @@ func TestSessionLoad_ALostRecordOfALiveRunsSessionIsAlwaysShown(t *testing.T) {
 	}
 	if got := contextResets(t, cs, chatID); len(got) != 1 || got[0] != marotte.ContextResetSessionMissing {
 		t.Errorf("context resets = %v, want exactly one session_missing", got)
+	}
+}
+
+// Answer and Resume on a chat-parented run, whose launching chat's session kiro-cli refuses to load while the run
+// keeps it, answer 503 with that reason, not a bare failure.
+func TestControlHandler_ASessionKeptForItsRunsSaysSo(t *testing.T) {
+	t.Parallel()
+	const said = "kiro-cli could not reopen the session of the chat that launched this run, so nothing was sent. " +
+		"The chat keeps that session for its runs; try again."
+	routes := map[string]struct {
+		reply  func(t *testing.T) json.RawMessage
+		target string
+		body   func(h *Runtime) any
+	}{
+		"an answer": {
+			reply: func(t *testing.T) json.RawMessage {
+				return inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step"))
+			},
+			target: "/api/runs/wf_1/answer",
+			body: func(h *Runtime) any {
+				return marotte.RunAnswerRequest{AskID: markerlessAskID(h, "wf_1", reviewPath, "sess_step"), Text: "main"}
+			},
+		},
+		"a resume": {
+			reply:  func(t *testing.T) json.RawMessage { return inspectPaused(t, "wf_1", "") },
+			target: "/api/runs/wf_1/resume",
+			body:   func(*Runtime) any { return nil },
+		},
+	}
+	for name, rt := range routes {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, cs, br := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned"})
+			br.setCallResult(methodKiroWorkflowInspect, rt.reply(t))
+			br.loadErr = kasLoadRefusal
+			onSession(t, cs, "c1", "sess_owned")
+			boundTurn(t, cs, "c1", "sess_owned")
+			mux := http.NewServeMux()
+			h.runRoutes.register(mux)
+
+			rec := postStep(t, mux, rt.target, rt.body(h))
+
+			if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), said) {
+				t.Errorf("POST %s = %d %s, want 503 %q", rt.target, rec.Code, rec.Body, said)
+			}
+			if got := chatRecord(t, cs, "c1").ACPSessionID; got != "sess_owned" {
+				t.Errorf("chat runs %q, want sess_owned kept for its run", got)
+			}
+		})
 	}
 }
