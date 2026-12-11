@@ -121,7 +121,7 @@ var reviewedAgentCalls = set(
 	"(*Runs).recordParentSession", "(*Runs).recordScheduleOutcome", "(*Runs).refillDeadline",
 	"(*Runs).registerPending", "(*Runs).releaseLease", "(*Runs).repliedPending",
 	"(*Runs).residentRunHost", "(*Runs).residentUntil", "(*Runs).restartLife", "(*Runs).retryHolders",
-	"(*Runs).retryHostSecurity", "(*Runs).sendStepWords", "(*Runs).settleMissedEnd", "(*Runs).settleOver", "(*Runs).stopSerialized",
+	"(*Runs).retryHostSecurity", "(*Runs).sendStepWords", "(*Runs).settleMissedEnd", "(*Runs).settleOver", "(*Runs).shutHeadway", "(*Runs).stopSerialized",
 	"(*Runs).stopVerb", "(*Runs).transition", "(*Runs).unreported", "(*Runs).write", "(*Runtime).dispatchWorkspace",
 	"(*Runtime).handleRunStepFrame", "(*Runtime).handleTerminalRequest", "(*answerFold).reset",
 	"(*answerFold).see", "(*answerFold).silent", "(*askCell).acquire", "(*askCell).holdRefusal",
