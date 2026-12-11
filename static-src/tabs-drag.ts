@@ -304,6 +304,14 @@ class TabDragController {
     return this.dragEl !== null;
   }
 
+  carried(): HTMLElement | null {
+    return this.dragEl;
+  }
+
+  shownForDrop(el: HTMLElement): boolean {
+    return this.shownForDrag.includes(el);
+  }
+
   yieldToMenu(): boolean {
     if (this.dragMoved && this.dragEl !== null) {
       return false;
@@ -1005,6 +1013,17 @@ export function isDragHandled(): boolean {
  *  starts ending. A render in that window must not re-seat an existing row. */
 export function dragOwnsStrip(): boolean {
   return instance.ownsStrip();
+}
+
+/** The row a live drag carries, or null: a render leaves it in the list its preview put it in. */
+export function draggedRow(): HTMLElement | null {
+  return instance.carried();
+}
+
+/** Whether `el` is an empty section or header a live drag showed to take a drop: a render leaves
+ *  its `hidden` alone until the drag ends and re-projects. */
+export function shownForDrop(el: HTMLElement): boolean {
+  return instance.shownForDrop(el);
 }
 
 /** Whether a row's touch-hold menu may open: false under a travelling row; an unmoved lift ends

@@ -4,14 +4,14 @@
 import { effect, el, signal } from "@cplieger/reactive";
 import { reopenChat } from "./chat.js";
 import { showContextMenu } from "./context-menu.js";
-import { $, setText } from "./dom.js";
+import { $, byId, setText } from "./dom.js";
 import { iconEl } from "./icon-el.js";
 import { type Press, lastPress } from "./legacy-ui/scripted-focus.js";
 import { bindContextPress } from "./context-hold.js";
 import { ICON_MODEL_UI, ICON_TRASH } from "./icons.js";
 import { deleteClosedChat } from "./chat-delete.js";
 import { formatClock, formatShortDate, formatWeekdayStamp, watchClock } from "./locale-time.js";
-import { isRetentionEnabled, onRetentionChange } from "./retention.js";
+import { dayCount, isRetentionEnabled, onRetentionChange, retentionDaysKept } from "./retention.js";
 import type { SidebarSection } from "./section-header.js";
 import { sideSection } from "./side-section.js";
 import { watchSession } from "./store.js";
@@ -46,6 +46,11 @@ interface Row {
  *  page still lists a closed Bot then. */
 function drawnEntries(all: readonly RecentClose[], retentionOn: boolean): readonly RecentClose[] {
   return retentionOn ? all : [];
+}
+
+/** The header's mark for `days` kept, as Settings counts them; none for Keep forever (-1) or off. */
+function keptMark(days: number): string {
+  return days > 0 ? `kept ${dayCount(days)}` : "";
 }
 
 /** A row's leading mark: the Bot glyph for a closed Bot, else an open chat row's dot as an empty ring. */
@@ -101,8 +106,11 @@ export function initHistorySection(): void {
     showHistoryView();
   });
   const retentionOn = signal(isRetentionEnabled());
+  const kept = byId("history-section-kept");
   onRetentionChange(() => {
     retentionOn.value = isRetentionEnabled();
+    setText(kept, keptMark(retentionDaysKept()));
+    kept.hidden = kept.textContent === "";
   });
   const rows = new Map<string, Row>();
   const busy = new Map<string, "reopen" | "delete">();

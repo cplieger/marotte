@@ -117,6 +117,7 @@ import {
   setReorderCallback,
   setReprojectCallback,
   yieldDragToMenu,
+  draggedRow,
 } from "./tabs-drag.js";
 import { announce } from "./legacy-ui/announce.js";
 import type { ViewportBox } from "./viewport-frame.js";
@@ -138,7 +139,10 @@ import {
   watchSession,
   botTurnLive,
   messagesVersionOf,
+  turnLive,
 } from "./store.js";
+import { isRetentionEnabled, onRetentionChange } from "./retention.js";
+import { closeWords } from "./tab-close-words.js";
 import { botRowMeta, botRowTooltip } from "./bot-row-meta.js";
 import { holdMinuteTick } from "./minute-tick.js";
 import { watchClock } from "./locale-time.js";
@@ -2344,9 +2348,38 @@ function shownStatus(row: TabRow, status: TabDotStatus | ""): TabDotStatus | "" 
   return status === "idle" && isBotRow(row) ? "" : status;
 }
 
+let closeDescSeq = 0;
+
+function paintClose(node: HTMLElement, row: TabRow): void {
+  const close = node.querySelector<HTMLElement>(".tab-close");
+  if (close === null) {
+    return;
+  }
+  const s = row.subject.kind === "chat" ? get(row.subject.ref) : undefined;
+  const words = closeWords(
+    { kind: row.subject.kind, bot: isBotRow(row), owns: row.spec.owns },
+    isRetentionEnabled(),
+    s !== undefined && turnLive(s),
+  );
+  setAttr(close, "data-tooltip", words.text);
+  setAttr(close, "data-outcome", words.deletes ? "delete" : null);
+  setText(close.querySelector(".sr-only"), words.text.replaceAll("\n", " "));
+}
+
+/** Repaint every drawn row's ×, as a retention change asks. */
+function paintCloses(): void {
+  for (const row of state.tabs) {
+    const node = elementOf(row.subject.id);
+    if (node !== null) {
+      paintClose(node, row);
+    }
+  }
+}
+
 /** Paint a row's tooltip, and a Bot row's meta beside it: both read its header, whether its turn
  *  is live and the clock, so every writer of one paints the other. */
 function paintRowLabel(node: HTMLElement, row: TabRow): void {
+  paintClose(node, row);
   if (!isBotRow(row)) {
     paintTooltip(node, row.name);
     return;
@@ -2455,6 +2488,8 @@ export function setTabStatus(id: string, status: TabDotStatus | "", since?: numb
   // From the ROW rather than the argument, so a since-less repaint of an unchanged
   // state keeps the age the row still holds instead of blanking the tooltip.
   paintDot(node, row.subject.kind, shownStatus(row, status), row.dotSince);
+  // A turn opening or closing reaches the row here: chat.ts's row effect reads its liveness.
+  paintClose(node, row);
   // A folded header speaks for its hidden rows' dots, and a dot change queues no render.
   paintFolds();
 }
@@ -2826,6 +2861,8 @@ const HISTORY_ANNOUNCED = "\u0000history";
 function registerModuleSubscribers(): void {
   // The removes-settled notification, which is what un-defers scheduleEmpty.
   setOnRemovesSettled(settleDeferredEmpty);
+
+  moduleEffects.push(onRetentionChange(paintCloses));
 
   // Clear the empty timer (and any deferred respawn) on any activation.
   tabsEffect(() => {
@@ -3216,14 +3253,15 @@ function playEntry(node: HTMLElement): void {
 }
 
 /** Seat one row in `list` right after `prev` (or first), creating or reusing its element, and
- *  paint its per-row state. Answers the seated element, the next row's `prev`. */
+ *  paint its per-row state. Answers the next row's `prev`: the seated element, or `prev` while
+ *  the row a drag carries sits in another list. */
 function seatRow(
   list: HTMLElement,
   row: TabRow,
   found: HTMLElement | undefined,
   prev: HTMLElement | null,
   reseat: boolean,
-): HTMLElement {
+): HTMLElement | null {
   let node = found;
   if (node === undefined) {
     node = createTabEl(row);
@@ -3250,8 +3288,10 @@ function seatRow(
     ) {
       expectedNext = expectedNext.nextSibling;
     }
-    // A row whose pin moved it to another list is moved even under a drag: the drag holds one list.
-    if ((reseat || node.parentElement !== list) && node !== expectedNext) {
+    // A row whose pin moved it to another list is moved even under a drag, except the row the drag
+    // carries, which stays where its preview put it.
+    const carried = !reseat && node === draggedRow();
+    if (!carried && (reseat || node.parentElement !== list) && node !== expectedNext) {
       if (prev !== null) {
         prev.after(node);
       } else {
@@ -3278,7 +3318,7 @@ function seatRow(
   } else {
     node.dataset["parentId"] = row.subject.parent;
   }
-  return node;
+  return node.parentElement === list ? node : prev;
 }
 
 /** Apply `folded` to one section: every row but the active one hidden when folded, its one Tab
@@ -3358,7 +3398,16 @@ function createTabEl(row: TabRow): HTMLElement {
 
   // A SPAN, not a button: `role="tab"` is Children Presentational in WAI-ARIA, so a button here is an
   // unnamed dead tab stop (axe `nested-interactive`). Keyboard close is the APG's Delete on the row.
-  const close = el("span", { className: "tab-close", "aria-hidden": "true" }, iconEl(ICON_CLOSE));
+  // Its words ride inside it, and the row names them as its description: an aria-hidden node a
+  // row's aria-describedby names still feeds the description, never the row's name.
+  const closeDescID = `tab-close-desc-${String(++closeDescSeq)}`;
+  const close = el(
+    "span",
+    { className: "tab-close", "aria-hidden": "true" },
+    iconEl(ICON_CLOSE),
+    el("span", { className: "sr-only", id: closeDescID }),
+  );
+  node.setAttribute("aria-describedby", closeDescID);
   // On `click`, never `pointerup`: a tap's click is hit-tested after the release, so closing on the
   // release handed the click to the row that slid under the finger.
   close.addEventListener("click", (e) => {
