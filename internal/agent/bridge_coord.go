@@ -305,19 +305,12 @@ func (bc *bridgeCoordinator) openBridgeBy(
 ) (*sharedBridge, func(), error) {
 	bc.reconcileSessions(ctx, syncBy)
 	for {
-		sb, existed, err := bc.generationAt(ctx, chatID, modelOverride, res.Stamp)
+		sb, existed, err := bc.settledGenerationAt(ctx, chatID, modelOverride, res.Stamp)
 		if err != nil {
 			return nil, nil, err
 		}
 		if sb == nil {
 			continue
-		}
-		err = sb.settled.wait(ctx)
-		if errors.Is(err, errSessionNamedMeanwhile) {
-			continue
-		}
-		if err != nil {
-			return nil, nil, err
 		}
 		release, reopen, err := bc.reloadIfMarked(ctx, chatID, sb, res.Token)
 		if err != nil {
@@ -330,6 +323,24 @@ func (bc *bridgeCoordinator) openBridgeBy(
 			return sb, release, nil
 		}
 	}
+}
+
+// settledGenerationAt is generationAt waited until the entry's generation settles. A nil entry with no error means ask
+// again: a close's hold ended, or the chat named a session while session/new ran (errSessionNamedMeanwhile).
+func (bc *bridgeCoordinator) settledGenerationAt(
+	ctx context.Context, chatID marotte.ChatID, modelOverride string, stamp uint64,
+) (sb *sharedBridge, existed bool, err error) {
+	sb, existed, err = bc.generationAt(ctx, chatID, modelOverride, stamp)
+	if err != nil || sb == nil {
+		return nil, false, err
+	}
+	switch werr := sb.settled.wait(ctx); {
+	case errors.Is(werr, errSessionNamedMeanwhile):
+		return nil, false, nil
+	case werr != nil:
+		return nil, false, werr
+	}
+	return sb, existed, nil
 }
 
 // generationAt returns chatID's entry for a door whose intent began at stamp, starting the new entry's door
@@ -1822,7 +1833,8 @@ func (l *chatLaunches) hold(chatID marotte.ChatID) (release func()) {
 	return sync.OnceFunc(func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if l.chats[chatID]--; l.chats[chatID] == 0 {
+		l.chats[chatID]--
+		if l.chats[chatID] == 0 {
 			delete(l.chats, chatID)
 		}
 	})

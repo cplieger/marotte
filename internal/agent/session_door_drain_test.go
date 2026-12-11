@@ -17,7 +17,7 @@ func parkedIn(t *testing.T, from, fn string) {
 	t.Helper()
 	buf := make([]byte, 1<<22)
 	for deadline := time.Now().Add(awaitPatience); ; time.Sleep(time.Millisecond) {
-		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
 			if strings.Contains(g, from) && strings.Contains(g, fn) {
 				return
 			}

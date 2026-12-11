@@ -17,8 +17,8 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 )
 
-// kasLoadRefusal is kiro-cli answering a session/load with a JSON-RPC error that names no lost record.
-var kasLoadRefusal = fmt.Errorf("session/load: %w", &marotte.RPCError{Code: -32603, Message: "Internal error: disk quota"})
+// errKASLoadRefusal is kiro-cli answering a session/load with a JSON-RPC error that names no lost record.
+var errKASLoadRefusal = fmt.Errorf("session/load: %w", &marotte.RPCError{Code: -32603, Message: "Internal error: disk quota"})
 
 // refusedUntilHealed is a lostRecordHub whose loads fail with loadErr until heal is called.
 func refusedUntilHealed(t *testing.T, loadErr error) (h *Runtime, cs *testChatStore, fakes *doorFakes, heal func()) {
@@ -51,7 +51,7 @@ func TestSessionLoad_AKASRefusalOfASessionALeaselessRunNamesKeepsIt(t *testing.T
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			h, cs, fakes, heal := refusedUntilHealed(t, kasLoadRefusal)
+			h, cs, fakes, heal := refusedUntilHealed(t, errKASLoadRefusal)
 			const chatID marotte.ChatID = "c1"
 			onSession(t, cs, chatID, lostSession)
 			boundTurn(t, cs, chatID, lostSession)
@@ -59,7 +59,7 @@ func TestSessionLoad_AKASRefusalOfASessionALeaselessRunNamesKeepsIt(t *testing.T
 
 			_, err := h.coord.openReleased(t.Context(), chatID, "")
 
-			if !errors.Is(err, errSessionKeptForRuns) || !errors.Is(err, kasLoadRefusal) {
+			if !errors.Is(err, errSessionKeptForRuns) || !errors.Is(err, errKASLoadRefusal) {
 				t.Errorf("openBridge = %v, want errSessionKeptForRuns over the load's own error", err)
 			}
 			if rec := chatRecord(t, cs, chatID); rec.ACPSessionID != lostSession {
@@ -92,7 +92,7 @@ func TestResume_AKASRefusalOfALeaselessRunsChatSessionKeepsItAndSaysWhy(t *testi
 			"workflowId": "wf_1", "status": "paused", "parentSessionId": "sess_owned",
 		}),
 	}
-	br.loadErr = kasLoadRefusal
+	br.loadErr = errKASLoadRefusal
 	onSession(t, cs, "c1", "sess_owned")
 	boundTurn(t, cs, "c1", "sess_owned")
 
@@ -163,7 +163,7 @@ func TestControlHandler_ASessionKeptForItsRunsSaysSo(t *testing.T) {
 			t.Cleanup(func() { shutdownHub(t, h) })
 			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ChatID: "c1", ParentSessionID: "sess_owned"})
 			br.setCallResult(methodKiroWorkflowInspect, rt.reply(t))
-			br.loadErr = kasLoadRefusal
+			br.loadErr = errKASLoadRefusal
 			onSession(t, cs, "c1", "sess_owned")
 			boundTurn(t, cs, "c1", "sess_owned")
 			mux := http.NewServeMux()
@@ -188,7 +188,7 @@ func TestSessionLoad_AFailureAroundTheLoadKeepsTheSessionWithNoRun(t *testing.T)
 	loads := map[string]error{
 		"an initialize refusal while the engine was acquired": fmt.Errorf("%w: initialize: %w", marotte.ErrBridgeExited,
 			&marotte.RPCError{Code: -32603, Message: "Internal error"}),
-		"kiro-cli's refusal the chat's close cut": fmt.Errorf("%w: %w", marotte.ErrChatClosedDuringCall, kasLoadRefusal),
+		"kiro-cli's refusal the chat's close cut": fmt.Errorf("%w: %w", marotte.ErrChatClosedDuringCall, errKASLoadRefusal),
 		"kiro-cli answered the session busy": fmt.Errorf("ACP error %d: %w: %w", marotte.RPCCodeSessionBusy,
 			marotte.ErrSessionBusy, &marotte.RPCError{Code: marotte.RPCCodeSessionBusy, Message: "A close is in progress"}),
 		"kiro-cli's answer could not be read": fmt.Errorf("session/load: %w: %w", marotte.ErrReplyUndecoded,

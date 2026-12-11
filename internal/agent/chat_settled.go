@@ -36,13 +36,13 @@ func chatLiveRuns(leases []runlease.Lease, chatID marotte.ChatID) []string {
 // that run off.
 func sessionHoldsLiveRun(leases []runlease.Lease, chatID marotte.ChatID, acpSessionID string) bool {
 	return chatID != "" && slices.ContainsFunc(leases, func(l runlease.Lease) bool {
-		return launchedFrom(l, chatID, acpSessionID) || (marotte.ChatID(l.ChatID) == chatID && l.ParentSessionID == "")
+		return launchedFrom(&l, chatID, acpSessionID) || (marotte.ChatID(l.ChatID) == chatID && l.ParentSessionID == "")
 	})
 }
 
 // launchedFrom reports whether l is a run chatID launched from acpSessionID. A lease the engine lane granted names no
 // chat, so its launching session alone attributes it.
-func launchedFrom(l runlease.Lease, chatID marotte.ChatID, acpSessionID string) bool {
+func launchedFrom(l *runlease.Lease, chatID marotte.ChatID, acpSessionID string) bool {
 	return acpSessionID != "" && l.ParentSessionID == acpSessionID && (l.ChatID == "" || marotte.ChatID(l.ChatID) == chatID)
 }
 
@@ -79,7 +79,7 @@ func returnSession(leases []runlease.Lease, chatID marotte.ChatID, current strin
 		if id == "" || id == current || id == back {
 			continue
 		}
-		if !slices.ContainsFunc(leases, func(l runlease.Lease) bool { return launchedFrom(l, chatID, id) }) {
+		if !slices.ContainsFunc(leases, func(l runlease.Lease) bool { return launchedFrom(&l, chatID, id) }) {
 			continue
 		}
 		if back != "" {
