@@ -1104,11 +1104,8 @@ func checkElicitationFacts(t *testing.T, live []kasLine, d *kasDrive) {
 // never pairs with the blocked one, and a lost card returns to the attempt that ran it.
 func TestKASCorpus_ABlockedPromptsHookStaysWithItsAttempt(t *testing.T) {
 	t.Parallel()
-	const (
-		failed = "hook-be922bab-5c48-4039-bab0-6e0a2e0d390f"
-		passed = "hook-14173021-2e94-426a-9854-3153a3090148"
-	)
 	c := loadKASCorpusFile(t, "prompt_blocked")
+	failed, passed := recordedHookCards(t, c.Live)
 	d := newKASDrive(t, c.Live)
 	d.run()
 	log := logOf(t, d.cs, kasChat)
@@ -1160,11 +1157,8 @@ func TestKASCorpus_ABlockedPromptsHookStaysWithItsAttempt(t *testing.T) {
 // closed carrier ahead of it. A second merge changes nothing.
 func TestKASCorpus_ALostAttemptsHookGoesToACarrier(t *testing.T) {
 	t.Parallel()
-	const (
-		failed = "hook-be922bab-5c48-4039-bab0-6e0a2e0d390f"
-		passed = "hook-14173021-2e94-426a-9854-3153a3090148"
-	)
 	c := loadKASCorpusFile(t, "prompt_blocked")
+	failed, passed := recordedHookCards(t, c.Live)
 	d := newKASDrive(t, c.Live)
 	d.run()
 	log := logOf(t, d.cs, kasChat)
@@ -1205,6 +1199,38 @@ func TestKASCorpus_ALostAttemptsHookGoesToACarrier(t *testing.T) {
 			}
 		})
 	}
+}
+
+// recordedHookCards is the card ids of the one hook run that failed and the one that completed among lines.
+func recordedHookCards(t *testing.T, lines []kasLine) (failed, passed string) {
+	t.Helper()
+	ends := map[string][]string{}
+	for _, l := range lines {
+		f := l.frame(t)
+		var p struct {
+			Update struct {
+				Meta struct {
+					Kiro struct {
+						Kind string `json:"kind"`
+						Hook struct {
+							OperationID string `json:"operationId"`
+							Status      string `json:"status"`
+						} `json:"hook"`
+					} `json:"kiro"`
+				} `json:"_meta"`
+			} `json:"update"`
+		}
+		if l.Dir != "in" || f.Method != marotte.MethodSessionUpdate || json.Unmarshal(f.Params, &p) != nil {
+			continue
+		}
+		if k := p.Update.Meta.Kiro; k.Kind == "hook_update" {
+			ends[k.Hook.Status] = append(ends[k.Hook.Status], "hook-"+k.Hook.OperationID)
+		}
+	}
+	if len(ends["failed"]) != 1 || len(ends["completed"]) != 1 {
+		t.Fatalf("the capture's hook runs ended %v, want one failed and one completed", ends)
+	}
+	return ends["failed"][0], ends["completed"][0]
 }
 
 func idsOfKind(entries []marotte.Entry, kind marotte.EntryKind) []string {
