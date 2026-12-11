@@ -20,7 +20,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic("test chat root: " + err.Error())
 	}
-	// Every chat path's length, and so a read cost's bytes, is then the same on every host and run.
+	// A read cost carries each chat path's length, which then no longer depends on the host's temporary directory.
 	testChatRoot, err = testsupport.FixedLengthUnder(root)
 	if err != nil {
 		panic("test chat root: " + err.Error())
