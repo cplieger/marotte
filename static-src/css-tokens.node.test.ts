@@ -381,8 +381,7 @@ describe("an ink is only paired with a fill it clears", () => {
   // An `opacity` below 1 multiplies the ink's measured contrast, and scripts/css-contrast.py cannot see it (it reads the
   // token graph). Every offender so far declared both in one block. Exempt: an inactive control (WCAG 1.4.3) and chrome,
   // keyed on the selector.
-  const INACTIVE_STATE =
-    /:disabled|\[disabled\]|aria-disabled|aria-busy|-cloning\b|-rejected\b|-disabled\b/;
+  const INACTIVE_STATE = /:disabled|\[disabled\]|aria-disabled|aria-busy|-cloning\b|-rejected\b/;
   // Containers whose `color` only feeds an svg's `currentColor` (WCAG 1.4.11's 3:1, not 1.4.3). An explicit list, so a
   // name pattern cannot adopt a control that holds a label. Each entry carries its measured ratio.
   const GRAPHIC_ONLY = new Set([
