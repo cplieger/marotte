@@ -1,6 +1,7 @@
 // WHO OWNS THE PRESS when one control sits inside another.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { userEvent } from "vitest/browser";
 
 import { loadCSS, mountAppCSS, ruleBody, ruleContaining } from "./__test-helpers__/css-rules.js";
 
@@ -116,6 +117,18 @@ describe("the ×'s own press", () => {
     // what says the press is visible at all.
     expect(bg(resting.close)).toBe("rgba(0, 0, 0, 0)");
     expect(bg(pressed.close)).toBe(tokenColor("--c-press"));
+  });
+
+  it("deepens a deleting close's danger hover to the press wash and keeps its danger ink", async () => {
+    const pressed = tab("close");
+    pressed.close.dataset["outcome"] = "delete";
+    await userEvent.hover(pressed.close);
+    for (const a of pressed.close.getAnimations()) {
+      a.finish();
+    }
+    expect(bg(pressed.close)).toBe(tokenColor("--c-press"));
+    expect(getComputedStyle(pressed.close).color).toBe(tokenColor("--c-danger"));
+    await userEvent.unhover(document.body);
   });
 });
 

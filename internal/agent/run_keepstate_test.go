@@ -93,6 +93,31 @@ func TestStartRunMarks_AnUnlistableChatsDirectoryMarksTheRunUntilReattributed(t 
 	}
 }
 
+// A run_start that reaches marotte on the engine lane, as a resume of a chat's run whose lease a restart lost does
+// while the chat is not resident, is granted as that chat's run when the owner scan names one chat for its parent, so
+// the boot sweep heals it with the chat instead of cancelling it as a restart-paused orphan.
+func TestStartRunMarks_AnEngineLaneStartOfAChatsRunIsLeasedToThatChat(t *testing.T) {
+	t.Parallel()
+	h, rig := newEngineRig(t, map[string]json.RawMessage{
+		methodKiroWorkflowList: kasRuns(t, map[string]any{
+			"workflowId": "wf_1", "name": "r", "status": marotte.RunStatusPaused, "parentSessionId": "sess_launcher",
+		}),
+		methodKiroWorkflowInspect: inspectPaused(t, "wf_1", stalePauseReason),
+		methodKiroWorkflowCancel:  json.RawMessage(`{}`),
+	}, nil, nil)
+	h.chatStore.(*testChatStore).seed(t, "c-launcher", func(c *marotte.Chat) { c.RecordSession("sess_launcher") })
+
+	startRun(t, h, "", "wf_1", "sess_launcher")
+
+	if l, _ := h.runs.lease("wf_1"); l.ChatID != "c-launcher" || l.Origin != runlease.OriginAgent {
+		t.Errorf("lease = chat %q origin %q, want chat c-launcher origin %q", l.ChatID, l.Origin, runlease.OriginAgent)
+	}
+	h.runs.sweepOrphaned(t.Context())
+	if n := len(rig.of(methodKiroWorkflowCancel)); n != 0 {
+		t.Errorf("the boot sweep sent %d cancels for a chat's restart-paused run, want none", n)
+	}
+}
+
 func TestRecordedRuns_ListsValidRunDirectories(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

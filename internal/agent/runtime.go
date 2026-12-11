@@ -546,6 +546,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		releaseRetryBase:      defaultReleaseRetryBase,
 		orphanResumeDelay:     defaultOrphanResumeDelay,
 		healBaseDelay:         defaultHealBaseDelay,
+		now:                   time.Now,
 		unattendedAskBudget:   unattendedApprovalBudget,
 		unattendedPauseBudget: unattendedApprovalBudget,
 		mutations:             newRunMutations(),

@@ -127,6 +127,11 @@ func TestReturnSession(t *testing.T) {
 			want: "s_old",
 			why:  "with no current session there is none to protect, and a new one would orphan the named run",
 		},
+		"a prior session's run the engine lane leased": {
+			leases: []runlease.Lease{lease("wf_1", "", "s_old")}, current: "s_now", prior: []string{"s_old"},
+			want: "s_old",
+			why:  "that lease names no chat, and its launching session is this chat's",
+		},
 		"another chat's run of the same id": {
 			leases: []runlease.Lease{lease("wf_1", "c2", "s_old")}, current: "s_now", prior: []string{"s_old"},
 			why: "one chat's run never moves another chat",

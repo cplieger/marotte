@@ -310,16 +310,17 @@ func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 		Caller: l.Row.Caller, Model: l.Row.Model, Typed: l.Row.Typed, Parts: l.Row.Parts,
 	}
 	params, _ := buildPromptParams(ctx, roles.workspace, sb, p, l.Replaces, historyInlineImages(ctx, roles.chats, chatID))
-	slog.Warn("empty turn detected, retrying it", "chat_id", chatID)
+	slog.Warn("empty turn detected, refreshing its session", "chat_id", chatID)
 	switch err := roles.bridges.RefreshForRetry(ctx, chatID, sb); {
 	case err == nil:
+		slog.Info("empty turn: session refreshed, retrying", "chat_id", chatID)
 	case errors.Is(err, ErrSessionLaunchedRun):
 		slog.Info("empty turn: its session launched a running workflow; retrying on it", "chat_id", chatID)
 	case errors.Is(err, marotte.ErrChatClosedDuringCall):
 		slog.Info("empty turn: the chat closed, not retrying", "chat_id", chatID)
 		return "", err
 	default:
-		slog.Error("empty turn: clear session ID", "chat_id", chatID, keyError, err)
+		slog.Error("empty turn: the session refresh failed, so the turn is not retried", "chat_id", chatID, keyError, err)
 		return "", err
 	}
 	return retryEmptyTurnPrompt(ctx, roles, l.Res, l.Replaces, p, params)

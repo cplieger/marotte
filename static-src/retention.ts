@@ -15,6 +15,16 @@ export function isRetentionEnabled(): boolean {
   return retentionDays.value !== 0;
 }
 
+/** The days a closed chat is kept: 0 for off, -1 for Keep forever. A tracked read. */
+export function retentionDaysKept(): number {
+  return retentionDays.value;
+}
+
+/** A day count as Settings says it: "1 day", "7 days". */
+export function dayCount(days: number): string {
+  return days === 1 ? "1 day" : `${String(days)} days`;
+}
+
 /** Subscribe to retention changes. Returns an unsubscribe function. Fires immediately with the
  *  current value on subscribe. */
 export function onRetentionChange(fn: () => void): () => void {
