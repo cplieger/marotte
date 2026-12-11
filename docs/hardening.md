@@ -75,6 +75,10 @@ The `tmpfs` counts against the container's memory limit. A program in the **Shel
 
 Debian packages from [OS packages](os-packages.md) do not install on a read-only root. apt and dpkg write the package database in `/var/lib/dpkg`, and they unpack each package into `/usr`, `/etc` and `/lib`, which are the image's own folders. A `tmpfs` on `/var/lib/dpkg` would hide the image's record of its installed packages, and one on `/usr` would hide its programs. Leave out `read_only: true` when you install Debian packages.
 
+## The agent's shell commands
+
+**Background jobs**, under **Agent capabilities** in **Settings**, is on by default, as in kiro-cli's own client. While it is on, kiro-cli runs the agent's shell commands itself. marotte starts kiro-cli without names ending in `_TOKEN` or `_SECRET`, the AWS key pair and `KIRO_API_KEY`, so those commands cannot read them. marotte does not see those commands, so it cannot refuse one that edits Kiro's permission files, and the agent can change a saved rule from its shell. Turn **Background jobs** off to have marotte run the commands instead. It then refuses one that names Kiro's permission files, unless it is one plain read such as `cat`, and the commands read marotte's full `environment:`.
+
 ## Tool installs
 
 Installing a tool from **Settings** runs as the container's own user. Anyone who can reach the port already has that user's shell, so the Add tool button gives no extra access.

@@ -220,6 +220,9 @@ func (t *Translator) HandleJobUpdate(ctx context.Context, chatID marotte.ChatID,
 	if !ok || p.ID == "" || t.foreignSession(chatID, p.SessionID) {
 		return
 	}
+	if p.Kind == jobKindSubagent {
+		t.noteSubagentJob(ctx, chatID, &p)
+	}
 	job := marotte.BackgroundJobPayload{
 		ID: displayText(p.ID), Kind: displayText(p.Kind), Description: displayText(p.Description),
 		Status: JobState(p.Status), StartedAt: displayText(p.StartedAt), EndedAt: displayText(p.EndedAt),
@@ -267,7 +270,7 @@ func (t *Translator) jobEndOfCall(ctx context.Context, chatID marotte.ChatID, tc
 // lateJobEnd files a job's end that reached a card its turn already sealed.
 func (t *Translator) lateJobEnd(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tu *acpToolCallUpdateWire, content toolUpdateContent) {
 	job := jobFrom(tu.Meta.Kiro.Job)
-	if attr.Step || job == nil || job.End == nil {
+	if !attr.ChatOwned() || job == nil || job.End == nil {
 		return
 	}
 	t.fileJobEnd(ctx, chatID, &marotte.EntryJobEnded{

@@ -42,10 +42,12 @@ func (t *Translator) HandleToolCall(ctx context.Context, chatID marotte.ChatID, 
 	if !ok {
 		return
 	}
-	if tc.Meta.Kiro.AgentInitiated && !attr.Step {
+	if tc.Meta.Kiro.AgentInitiated && attr.ChatOwned() {
 		t.recordWake(ctx, chatID, turn, tc.Meta.Kiro.TurnID, tc.Meta.Kiro.AgentInitiatedReason)
 	}
-	t.workflowMessageWoke(ctx, chatID, attr, tc.Meta.Kiro.AgentInitiatedReason)
+	if !attr.Subagent {
+		t.workflowMessageWoke(ctx, chatID, attr, tc.Meta.Kiro.AgentInitiatedReason)
+	}
 	// The create frame does NOT adopt content.output: the following update repeats it.
 	content := t.parseToolUpdateContent(tc.ToolCallID, tc.Content)
 	call := toolCallFromWire(&tc, tc.Meta.Kiro.AgentSubtaskID, content, time.Now().UnixMilli())
@@ -68,6 +70,9 @@ func (t *Translator) HandleToolCall(ctx context.Context, chatID marotte.ChatID, 
 		isNew := tc.Kind == marotte.ToolKindEdit && tc.Status == marotte.ToolPending
 		t.trackFileChanges(turn, content.diffs, isNew)
 		t.lines.RecordFromDiffs(chatID, content.diffs, recency(), string(tc.Kind))
+	}
+	if attr.Subagent {
+		return
 	}
 	title, _ := marotte.ToolCard(&call)
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventWorkingLabel, chatID,
@@ -156,9 +161,10 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	// tracker and the event bus.
 	before := open.Call
 	tc := open.Call
-	t.applyToolCallUpdate(ctx, chatID, turn, &open, &tc, &tu, content)
-	if tc.Job != nil && sc.runID == "" {
+	t.applyToolCallUpdate(ctx, chatID, attr, turn, &open, &tc, &tu, content)
+	if tc.Job != nil && sc.chatLog() {
 		t.jobs.noteCard(chatID, tc.Job.ID, tc.ID)
+		t.noteSubagentCard(ctx, chatID, &tc, tu.Meta.Kiro.Job)
 	}
 	if !tc.Status.Terminal() {
 		turn.SetOpenCall(tu.ToolCallID, &tc)
@@ -168,7 +174,7 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 		return
 	}
 	t.fileOpenResult(ctx, chatID, attr, turn, &open, &tc, tu.Meta.Kiro.AgentSubtaskID)
-	if sc.runID == "" {
+	if sc.chatLog() {
 		t.jobEndOfCall(ctx, chatID, &tc)
 	}
 }
@@ -372,6 +378,9 @@ func (t *Translator) updateTarget(chatID marotte.ChatID, attr FrameAttribution) 
 	if attr.Step {
 		return t.runs.RunFoldTarget(context.Background(), runStepOf(&attr), chatID)
 	}
+	if attr.Subagent {
+		return t.subagentLogs.SubagentOpenTurn(chatID, attr.SessionID)
+	}
 	return t.turns.OwnTurn(chatID)
 }
 
@@ -435,6 +444,12 @@ func (t *Translator) fileLate(ctx context.Context, chatID marotte.ChatID, attr F
 	if attr.Step {
 		if err := t.runs.RunAppendLate(ctx, attr.RunID, attr.NodePath, late); err != nil {
 			appendFailed(runScope(attr.RunID), "late tool_result", err)
+		}
+		return
+	}
+	if attr.Subagent {
+		if err := t.subagentLogs.SubagentAppendLate(ctx, chatID, attr.SessionID, late); err != nil {
+			appendFailed(subagentScope(chatID, attr.SessionID), "late tool_result", err)
 		}
 		return
 	}
@@ -659,7 +674,7 @@ type toolUpdateContent struct {
 
 // applyToolCallUpdate folds a parsed tool_call_update into the in-flight tool call:
 // status, appended output, replaced locations, appended diffs with line tracking.
-func (t *Translator) applyToolCallUpdate(ctx context.Context, chatID marotte.ChatID, turn *turnlog.Turn, open *turnlog.OpenCall, tc *marotte.ToolCall, tu *acpToolCallUpdateWire, content toolUpdateContent) {
+func (t *Translator) applyToolCallUpdate(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, turn *turnlog.Turn, open *turnlog.OpenCall, tc *marotte.ToolCall, tu *acpToolCallUpdateWire, content toolUpdateContent) {
 	// Read off the wire fields before the output choice and the stop grading rewrite either.
 	tool := callToolOf(tc)
 	tool.kind, tool.ran = open.Created.Kind, tc.TerminalID != ""
@@ -677,7 +692,7 @@ func (t *Translator) applyToolCallUpdate(ctx context.Context, chatID marotte.Cha
 	if tc.TerminalID == "" && content.terminalID != "" {
 		tc.TerminalID = content.terminalID
 	}
-	t.applyToolCallStatus(ctx, chatID, open.StartedTs, tc, tu)
+	t.applyToolCallStatus(ctx, chatID, attr, open.StartedTs, tc, tu)
 	// A streamed call's terminal content restates the whole stream.
 	if open.Streamed && tc.Status.Terminal() && content.output != "" {
 		tc.Output = ""
@@ -797,8 +812,10 @@ func toolUpdateOutput(prior string, status marotte.ToolStatus, tu *acpToolCallUp
 	return sanitize.Output(text)
 }
 
+// applyToolCallStatus folds the update's status; a settled call puts the chat's working label back to thinking,
+// unless a sub-agent session's call settled.
 func (t *Translator) applyToolCallStatus(
-	ctx context.Context, chatID marotte.ChatID, startedTs int64,
+	ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, startedTs int64,
 	tc *marotte.ToolCall, tu *acpToolCallUpdateWire,
 ) {
 	if tu.Status == "" {
@@ -813,6 +830,9 @@ func (t *Translator) applyToolCallStatus(
 		tc.DurationMs = int(time.Now().UnixMilli() - startedTs)
 	}
 	t.adoptTerminalOutput(chatID, tc)
+	if attr.Subagent {
+		return
+	}
 	t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventWorkingLabel, chatID,
 		marotte.WorkingLabelPayload{Label: marotte.WorkingLabelThinking}))
 }
@@ -884,6 +904,9 @@ func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	// One-way: a job is adopted once and gains its end once.
 	if j := jobFrom(tu.Meta.Kiro.Job); j != nil && (tc.Job == nil || tc.Job.End == nil) {
 		tc.Job = j
+	}
+	if tc.AgentSubtaskID == "" {
+		tc.AgentSubtaskID = subagentJobID(tu.Meta.Kiro.Job)
 	}
 	tc.ClassifierApproved = tc.ClassifierApproved || tu.Meta.Kiro.TrustClassifierApproved
 	if tc.ClassifierNote == "" {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/bridge"
+	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/settings"
@@ -228,13 +229,17 @@ func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
 				}
 			}
 
-			// A launch naming no chat is a scheduled one: POST /api/runs requires a chat.
 			launch := func() error {
 				_, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, tc.chatID, nil)
 				return err
 			}
 			if tc.chatID == "" {
-				launch = func() error { _, _, err := launchHosted(t, h, "bundled://publish"); return err }
+				// A run on a host session is a schedule's: POST /api/runs needs a chat.
+				launch = func() error {
+					o := scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{})
+					_, _, _, err := h.runs.launchAs(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, o, nil)
+					return err
+				}
 			}
 			if err := launch(); err != nil {
 				t.Fatalf("a launch the restart came due during = %v, want it launched", err)

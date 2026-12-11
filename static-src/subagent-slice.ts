@@ -2,12 +2,13 @@
 // record of its own: its entries carry its uuid as `Entry.lane`, and its dispatching `tool_call`
 // carries it in `payload.agent_subtask_id` from the ISSUER's lane. Pure and DOM-free, a leaf for
 // three consumers (tab-materialize.ts, subagent-dots.ts, subagent-view.ts). Nothing is copied: a
-// view renders the REAL turn with the uuid as render root, and the store is never read here.
+// view renders the REAL turn with the uuid as render root. Given a chat id, a call named after its
+// create (a sub-agent session's, by its move update) is read with its running value's id.
 
 import type { Entry, OpenEntry, ToolCall, TurnState } from "./types.js";
 import { payloadOf, projectTurn, type Turn, type TurnSource } from "./turns.js";
 import { callIDOfToolResult } from "./entry-ids.js";
-import { settledToolCall } from "./store.js";
+import { settledToolCall, withRunningIdentity } from "./store.js";
 import { isSubagentInvocation, isToolActive } from "./tool-schema.js";
 
 /** One delegate's lane, located in the conversation that ran it. */
@@ -39,7 +40,11 @@ interface LocatedCall {
 
 /** Every `tool_call` entry of one turn joined with its result; two passes, since a result is
  *  appended after its call. */
-function callsOfTurn(entries: readonly Entry[]): ToolCall[] {
+function callsOfTurn(
+  entries: readonly Entry[],
+  chatID: string | undefined,
+  turnID: string,
+): ToolCall[] {
   const settled = new Map<string, Entry>();
   for (const e of entries) {
     if (e.kind === "tool_result") {
@@ -56,18 +61,21 @@ function callsOfTurn(entries: readonly Entry[]): ToolCall[] {
       continue;
     }
     const resultEntry = settled.get(e.id);
-    out.push(
-      settledToolCall(
-        call,
-        resultEntry === undefined ? undefined : payloadOf(resultEntry, "tool_result"),
-      ),
+    const tc = settledToolCall(
+      call,
+      resultEntry === undefined ? undefined : payloadOf(resultEntry, "tool_result"),
     );
+    out.push(chatID === undefined ? tc : withRunningIdentity(chatID, turnID, tc));
   }
   return out;
 }
 
 /** The tool call that dispatched `subtaskID` and its turn, walking resident turns NEWEST first. */
-function locateInvocation(src: TurnSource, subtaskID: string): LocatedCall | undefined {
+function locateInvocation(
+  src: TurnSource,
+  subtaskID: string,
+  chatID: string | undefined,
+): LocatedCall | undefined {
   if (subtaskID === "") {
     return undefined;
   }
@@ -80,7 +88,7 @@ function locateInvocation(src: TurnSource, subtaskID: string): LocatedCall | und
     if (state === undefined) {
       continue;
     }
-    for (const call of callsOfTurn(state.entries)) {
+    for (const call of callsOfTurn(state.entries, chatID, turnID)) {
       if ((call.agent_subtask_id ?? "") === subtaskID && isSubagentInvocation(call)) {
         return { turnID, call };
       }
@@ -90,8 +98,12 @@ function locateInvocation(src: TurnSource, subtaskID: string): LocatedCall | und
 }
 
 /** The tool call that dispatched `subtaskID`, or undefined (what the tab factory and dot need). */
-export function findSubagentInvocation(src: TurnSource, subtaskID: string): ToolCall | undefined {
-  return locateInvocation(src, subtaskID)?.call;
+export function findSubagentInvocation(
+  src: TurnSource,
+  subtaskID: string,
+  chatID?: string,
+): ToolCall | undefined {
+  return locateInvocation(src, subtaskID, chatID)?.call;
 }
 
 /** A shape signature over a lane's entries: whether a mounted render can be UPDATED (the
@@ -132,8 +144,9 @@ export function sliceSubagent(
   src: TurnSource,
   subtaskID: string,
   chatLive: boolean,
+  chatID?: string,
 ): SubagentSlice {
-  const located = locateInvocation(src, subtaskID);
+  const located = locateInvocation(src, subtaskID, chatID);
   const invocation = located?.call;
   const turnID = located?.turnID ?? turnHoldingLane(src, subtaskID);
   const state = turnID === undefined ? undefined : src.turns.get(turnID);

@@ -107,7 +107,7 @@ marotte has no login of its own. Anyone who can reach port 9847 (or the port `LI
 
 Set `ALLOWED_HOSTS` on any server that stays up. marotte then answers only at the addresses you list, so another website cannot use your browser to reach it.
 
-The agent's shell commands can read the container's `environment:`. With **Background jobs** on in **Settings**, they run inside kiro-cli, which marotte starts without names ending in `_TOKEN` or `_SECRET`, the AWS key pair and `KIRO_API_KEY`. Keep credentials out of it either way.
+The agent's shell commands can read the container's `environment:`. **Background jobs** is on by default, as in kiro-cli's own client, and while it is on kiro-cli runs those commands itself. marotte starts kiro-cli without names ending in `_TOKEN` or `_SECRET`, the AWS key pair and `KIRO_API_KEY`, but it does not check those commands against Kiro's permission files. Turn **Background jobs** off in **Settings** → **Agent capabilities** to have marotte run them and refuse a command that names those files. Keep credentials out of the environment either way.
 
 Before opening a repository you do not trust, set **Workspace trust** in **Settings** to Untrusted: the agent then loads and runs nothing from the workspace's `.kiro` folders and asks before every command, MCP and power call, as [Workspace trust](docs/hardening.md#workspace-trust) describes.
 

@@ -867,6 +867,16 @@ func TestTable_CodeReviewRowsFollowTheSetting(t *testing.T) {
 	}
 }
 
+// TestInitialize_DeclaresSubagentSessions pins the declaration kiro-cli's own client makes for every user from
+// 3.9.0: with background jobs on, KAS opens each top-level sub-agent as its own child session.
+func TestInitialize_DeclaresSubagentSessions(t *testing.T) {
+	for _, tc := range engineMatrix {
+		if got := Capabilities(&tc.spawn)["subagentSessions"]; got != true {
+			t.Errorf("%s: Capabilities()[subagentSessions] = %#v, want true", tc.name, got)
+		}
+	}
+}
+
 // The engine spawn drops every OwnsEnv name it inherits; the identity mapping ssh needs is no setting's.
 func TestOwnsEnv_LeavesTheIdentityMapping(t *testing.T) {
 	for _, kv := range []string{"LD_PRELOAD=/opt/marotte/libnss_wrapper.so", "NSS_WRAPPER_PASSWD=/h/passwd", "NSS_WRAPPER_GROUP=/h/group"} {

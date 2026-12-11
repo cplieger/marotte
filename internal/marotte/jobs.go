@@ -114,3 +114,19 @@ type BackgroundJobOutput struct {
 	Lines  []string           `json:"lines"`
 	Gap    bool               `json:"gap,omitempty"`
 }
+
+// SubagentTranscript is GET /api/chats/{id}/subagents/{session}: a sub-agent session's log under the chat, with the
+// in-memory tails of its open turn. Working is whether the child can still act (its job runs, a turn is open, or a
+// redirect is being sent), so it takes a redirect or a stop.
+type SubagentTranscript struct {
+	Session     string      `json:"session"`
+	Entries     []Entry     `json:"entries"`
+	OpenEntries []OpenEntry `json:"open_entries"`
+	Working     bool        `json:"working"`
+}
+
+// SubagentPromptRequest is the body of POST /api/chats/{id}/subagents/{session}/prompt: the words that redirect the
+// sub-agent.
+type SubagentPromptRequest struct {
+	Text string `json:"text"`
+}

@@ -277,7 +277,15 @@ function openTurn(chat: string, turn: string, promptID = `${turn}-msg`): void {
   });
 }
 
-const idle = (ref: string) => ({ ref, turns: [], asks: [], runs: [], steers: [], queued: [] });
+const idle = (ref: string) => ({
+  ref,
+  turns: [],
+  asks: [],
+  runs: [],
+  steers: [],
+  queued: [],
+  children: [],
+});
 
 describe("the impact the close sends", () => {
   it("names every chat the close takes, with the ids of its open turns, its own in-flight sends, its asks, its runs, its unread steers and its queued follow-ups", () => {
@@ -301,6 +309,7 @@ describe("the impact the close sends", () => {
           runs: ["wf-1"],
           steers: ["steer-m1"],
           queued: ["q1", "q2"],
+          children: [],
         },
         idle("t"),
       ],
@@ -366,13 +375,32 @@ describe("the impact the close sends", () => {
       "Close Alpha? It stops the reply and cancels the question waiting for your answer in x.",
     );
   });
+  it("asks again when the server names a working sub-agent of an otherwise idle chat", async () => {
+    const sent = { chats: [idle("a")] };
+    const server = { chats: [{ ...idle("a"), children: ["sess_child"] }] };
+    mockConfirm.mockClear();
+    const asked = confirmBusyClose("Alpha", "a", [A], { sent, server });
+    expect(asked.impact).toEqual({ chats: [{ ...idle("a"), children: ["sess_child"] }] });
+    await asked.verdict;
+    expect(confirmText(mockConfirm.mock.calls[0]?.[0])).toBe(
+      "Close Alpha? It stops the sub-agent.",
+    );
+  });
 });
 
 describe("mergeImpact", () => {
   it("unions each id list per chat and keeps every chat of either side", () => {
     const sent = {
       chats: [
-        { ref: "a", turns: ["t1"], asks: ["1"], runs: ["r1"], steers: ["s1"], queued: ["q1"] },
+        {
+          ref: "a",
+          turns: ["t1"],
+          asks: ["1"],
+          runs: ["r1"],
+          steers: ["s1"],
+          queued: ["q1"],
+          children: [],
+        },
       ],
     };
     const server = {
@@ -384,6 +412,7 @@ describe("mergeImpact", () => {
           runs: ["r1"],
           steers: ["s2"],
           queued: ["q1", "q2"],
+          children: [],
         },
         idle("b"),
       ],
@@ -397,6 +426,7 @@ describe("mergeImpact", () => {
           runs: ["r1"],
           steers: ["s1", "s2"],
           queued: ["q1", "q2"],
+          children: [],
         },
         idle("b"),
       ],

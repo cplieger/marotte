@@ -2480,7 +2480,9 @@ describe("history: the per-row delete", () => {
     expect(dispatch.mock.calls).toHaveLength(before);
     expect(closeTab).not.toHaveBeenCalled();
   });
-  const busy = { chats: [{ ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [] }] };
+  const busy = {
+    chats: [{ ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [], children: [] }],
+  };
   const stale = (impact: unknown): DeleteOutcome => ({
     status: "error",
     error: {
@@ -2521,7 +2523,9 @@ describe("history: the per-row delete", () => {
   });
 
   it("an idle subtree keeps today's text and still sends the impact", async () => {
-    const idle = { chats: [{ ref: "d", turns: [], asks: [], runs: [], steers: [], queued: [] }] };
+    const idle = {
+      chats: [{ ref: "d", turns: [], asks: [], runs: [], steers: [], queued: [], children: [] }],
+    };
     deleteStopsWork.mockImplementation(() => ({ text: "", impact: idle }));
     await clickDelete();
     await vi.waitFor(() => {
@@ -2541,7 +2545,7 @@ describe("history: the per-row delete", () => {
 
   it("a stale confirm stages no toast, asks again naming the delete, and accept sends the merged impact", async () => {
     const server = {
-      chats: [{ ref: "e", turns: [], asks: ["4"], runs: [], steers: [], queued: [] }],
+      chats: [{ ref: "e", turns: [], asks: ["4"], runs: [], steers: [], queued: [], children: [] }],
     };
     const merged = { chats: [...busy.chats, ...server.chats] };
     deleteStopsWork.mockImplementation((_chats, staleArg) =>

@@ -51,15 +51,16 @@ const (
 	maxTerminalCommandTimeoutMs = 1_800_000
 )
 
-// Defaults for the agent-capability settings, matching kiro-cli's own except
-// DefaultWorkflowsEnabled, on by the user's choice (the TUI's is off).
+// Defaults for the agent-capability settings, matching kiro-cli's own client (the
+// TUI, not KAS's engine flags) except DefaultWorkflowsEnabled, on by the user's
+// choice (the TUI's is off).
 const (
 	defaultSpecPlanning             = SpecPlanningOff
 	defaultSpecPlanningAskFirst     = false
 	defaultSteeringReminders        = false
 	defaultCodeAnalysis             = false
 	defaultCodeReview               = false
-	defaultBackgroundJobs           = false
+	defaultBackgroundJobs           = true
 	defaultBackgroundJobsAutoMove   = true
 	defaultDefaultV2                = false
 	DefaultWorkflowsEnabled         = true

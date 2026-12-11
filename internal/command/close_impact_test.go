@@ -658,3 +658,24 @@ func TestDeleteChatAndCloseTabs_AGuardedDeleteOfAnAbsentRecordTearsNothingDown(t
 		t.Errorf("enqueued %d teardown jobs, want none", len(jobs))
 	}
 }
+
+// A chat whose only work is a sub-agent still working asks before it closes: a page that did not name the child is
+// not covered, and the refusal names it.
+func TestClose_AsksWhenOnlyAChildWorks(t *testing.T) {
+	t.Parallel()
+	server := map[marotte.ChatID]CloseWork{"c1": {Children: []string{"sess_child"}}}
+	idle := impactCheck{page: &marotte.CloseImpact{Chats: []marotte.ChatWork{{Ref: "c1"}}}, chats: []marotte.ChatID{"c1"}, server: server}
+	if idle.covered() {
+		t.Error("a page naming no work covered a working sub-agent")
+	}
+	if got := idle.wire().Chats[0].Children; !slices.Equal(got, []string{"sess_child"}) {
+		t.Errorf("the refusal's impact names children %v, want the working child", got)
+	}
+	named := impactCheck{
+		page:  &marotte.CloseImpact{Chats: []marotte.ChatWork{{Ref: "c1", Children: []string{"sess_child"}}}},
+		chats: []marotte.ChatID{"c1"}, server: server,
+	}
+	if !named.covered() {
+		t.Error("a page naming the child was not covered")
+	}
+}

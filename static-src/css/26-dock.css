@@ -324,7 +324,7 @@
     min-block-size: calc(2 * (var(--btn-h) + 2 * var(--pill-inset)) + 3px);
   }
 
-  & > [id="run-composer"] {
+  & > :is([id="run-composer"], [id="subagent-composer"]) {
     flex: 0 1 auto;
     min-block-size: calc(var(--btn-h) + 2 * var(--pill-inset) + 2px);
 
@@ -332,7 +332,7 @@
       min-block-size: 0;
     }
 
-    & [id="run-composer-input"] {
+    & :is([id="run-composer-input"], [id="subagent-composer-input"]) {
       align-self: stretch;
     }
   }
