@@ -14,6 +14,7 @@ import (
 // job updates and every frame of the child session, the recorded parent's id rewritten to parent.
 func childFixtureFrames(t *testing.T, parent string) []*marotte.RPCResponse {
 	t.Helper()
+	recParent, recChild := recordedSubagent(t)
 	var out []*marotte.RPCResponse
 	for _, l := range loadKASCorpusFile(t, "subagent_session").Live {
 		f := l.frame(t)
@@ -62,6 +63,7 @@ func delegatedTask(t *testing.T, name string) string {
 
 func childUpdate(t *testing.T, update map[string]any) *marotte.RPCResponse {
 	t.Helper()
+	_, recChild := recordedSubagent(t)
 	return &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: mustJSON(t, map[string]any{
 		"sessionId": string(recChild), "update": update,
 	})}
@@ -83,6 +85,7 @@ func chatState(t *testing.T, h *Runtime, chatID marotte.ChatID) marotte.Chat {
 // model catalog and its content events stay as they were, and the child's log holds both of its turns.
 func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, cs, _ := newTestHub()
 	openChat(t, h, "c1")
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.CurrentModeID = "code"; return true })
@@ -172,6 +175,7 @@ func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 // A notification a sub-agent session sends about its own session reaches no workspace handler; the chat's own does.
 func TestChildSessionNotice_IsDropped(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, _, _ := newTestHub()
 	openChat(t, h, "c1")
 	parent := h.coord.ParentACPSession("c1")
@@ -201,6 +205,7 @@ func TestChildSessionNotice_IsDropped(t *testing.T) {
 // A close keeps the chat's children, whose frames KAS can still send; its delete forgets them.
 func TestChildren_KeptByACloseForgottenByADelete(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, _, _ := newTestHub()
 	openChat(t, h, "c1")
 	parent := h.coord.ParentACPSession("c1")

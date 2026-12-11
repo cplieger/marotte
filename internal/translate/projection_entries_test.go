@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func entryProject(frames [][2]any) []ProjectedTurn {
@@ -1246,7 +1247,7 @@ func TestEntryProjection_TwoResultsNamingOneJobFileOneEnd(t *testing.T) {
 // and end, and replays the end's notice without the output; the reload keeps both, as the live end row did, and
 // files the end from the result when the notice is missing.
 func TestEntryProjection_AnOutlivedJobsEndKeepsItsOutput(t *testing.T) {
-	updates := recordedJobUpdates(t, loadKASLines(t, "job_check_in"), "shell")
+	updates := testsupport.KASJobUpdates(t, "job_check_in", "shell")
 	job, ended := updates[0].ID, updates[len(updates)-1].EndedAt
 	if ended == "" {
 		t.Fatal("the capture's last shell job update carries no endedAt")

@@ -58,9 +58,10 @@ func childTurnEnd(t *testing.T, child string) *marotte.RPCResponse {
 	return childInfo(t, child, map[string]any{"kind": "turn_end", "turnEnd": map[string]any{"stopReason": "end_turn"}})
 }
 
-// childRunning is chat c1, open, with sub-agents recChild and recChildB running under its session.
+// childRunning is chat c1, open, with the recorded sub-agent and recChildB running under its session.
 func childRunning(t *testing.T) (*Runtime, *testChatStore, *fakeBridge, string) {
 	t.Helper()
+	_, recChild := recordedSubagent(t)
 	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	openChat(t, h, "c1")
@@ -111,6 +112,7 @@ func failedCloses(t *testing.T, entries []marotte.Entry) int {
 
 func TestSubagentRead_ServesTheChildsLog(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, _, _, _ := childRunning(t)
 	origin := h.originOf("c1")
 	h.translateACPEvent("c1", origin, childChunk(t, string(recChild), "child words"))
@@ -147,6 +149,7 @@ func TestSubagentRead_ServesTheChildsLog(t *testing.T) {
 // A child's tool entries are served with their card title, as the chat's are.
 func TestSubagentRead_ServesTheCardTitle(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, _, _, _ := childRunning(t)
 	origin := h.originOf("c1")
 	for _, update := range []map[string]any{
@@ -176,6 +179,7 @@ func childUpdateOf(t *testing.T, child string, update map[string]any) *marotte.R
 
 func TestSubagentRead_404ForUnknownChild(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, _, _, _ := childRunning(t)
 	for _, target := range []string{"/api/chats/c1/subagents/sess_nobody", "/api/chats/c9/subagents/" + string(recChild)} {
 		if rec := subagentRequest(t, h, http.MethodGet, target, ""); rec.Code != http.StatusNotFound {
@@ -191,6 +195,7 @@ func TestSubagentRead_404ForUnknownChild(t *testing.T) {
 // turn: the runtime's cleanup has not run.
 func TestSubagentRead_404AfterDeleteBeforeTeardown(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, cs, _, _ := childRunning(t)
 	h.translateACPEvent("c1", h.originOf("c1"), childChunk(t, string(recChild), "still open"))
 	if len(h.subagents.openEntries("c1", string(recChild))) == 0 {
@@ -213,6 +218,7 @@ func TestSubagentRead_404AfterDeleteBeforeTeardown(t *testing.T) {
 // child's user_message_id_assigned, whose turn opens on those words.
 func TestSubagentPrompt_RedirectsAChild(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, cs, br, parent := childRunning(t)
 	br.forgetCalls()
 	br.mu.Lock()
@@ -256,6 +262,7 @@ func TestSubagentPrompt_RedirectsAChild(t *testing.T) {
 // holds the acceptance waits for it, so the words kiro-cli took reach the child's log and their turn closes failed.
 func TestSubagentPrompt_TheAnswerWaitsForTheAcceptanceOnTheLane(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, cs, br, parent := childRunning(t)
 	release := make(chan struct{})
 	park := func(child chat.SubagentChild) {
@@ -296,6 +303,7 @@ func mustString(t *testing.T, v any) string {
 // child opens on the refused words.
 func TestSubagentPrompt_RefusalLeavesNoPrompt(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, cs, br, _ := childRunning(t)
 	br.mu.Lock()
 	br.callRPCErrs = map[string]*marotte.RPCError{marotte.MethodPrompt: {
@@ -321,6 +329,7 @@ func TestSubagentPrompt_RefusalLeavesNoPrompt(t *testing.T) {
 // A failure after kiro-cli took the redirect lands on that child's log, never on another child's or the chat's.
 func TestSubagentPrompt_LateFailureLandsOnItsChild(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, cs, br, _ := childRunning(t)
 	release := make(chan struct{})
 	br.mu.Lock()
@@ -371,6 +380,7 @@ func TestSubagentPrompt_EndedOrUnknownChildIsRefused(t *testing.T) {
 // The redirect's mark lets a prompt through to the one child it names, and to no other session.
 func TestSubagentPrompt_GuardRefusesAnotherSession(t *testing.T) {
 	t.Parallel()
+	recParent, recChild := recordedSubagent(t)
 	ctx := withSubagentRedirect(t.Context(), recChild)
 	if err := guardRunWork(ctx, recParent, marotte.MethodPrompt, map[string]any{marotte.KeySessionID: string(recChild)}); err != nil {
 		t.Errorf("a prompt to the marked child = %v, want let through", err)
@@ -388,6 +398,7 @@ func TestSubagentPrompt_GuardRefusesAnotherSession(t *testing.T) {
 // An otherwise idle chat whose sub-agent works has something a close stops; a child ended with no open turn is not.
 func TestCloseImpact_CountsARunningChild(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, _, _, parent := childRunning(t)
 	h.translateACPEvent("c1", h.originOf("c1"), subagentJob(t, parent, recChildB, marotte.BackgroundJobCompleted))
 	w := h.CloseImpact(t.Context(), []marotte.ChatID{"c1"})["c1"]
@@ -417,7 +428,7 @@ func closeOutcomes(t *testing.T, entries []marotte.Entry) []marotte.TurnOutcome 
 // the capture's reload, the recorded parent's id rewritten to parent.
 func parentCloseFrames(t *testing.T, parent string) (before, after []*marotte.RPCResponse) {
 	t.Helper()
-	recordedParent, _ := recordedDelegation("subagent_parent_close")
+	recordedParent, _ := recordedDelegation(t, "subagent_parent_close")
 	closed := false
 	for _, l := range loadKASCorpusFile(t, "subagent_parent_close").Live {
 		f := l.frame(t)
@@ -468,7 +479,7 @@ func childToolCall(t *testing.T, frames []*marotte.RPCResponse, child string) st
 // and the chat stays closed.
 func TestChildFrames_ParentClosed_ReachTheChildLog(t *testing.T) {
 	t.Parallel()
-	_, recorded := recordedDelegation("subagent_parent_close")
+	_, recorded := recordedDelegation(t, "subagent_parent_close")
 	child := string(recorded)
 	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -533,6 +544,7 @@ func TestChildFrames_ParentClosed_ReachTheChildLog(t *testing.T) {
 // job update ending it, and none of it reaches the chat's own log.
 func TestChildFrames_LastOutputBeforeAndAfterJobEnd(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	for name, jobFirst := range map[string]bool{"frames then job end": false, "job end then frames": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -628,6 +640,7 @@ func TestDeleteChat_ReapsChildSessionsWithKiroDown(t *testing.T) {
 // record no longer reads running.
 func TestShutdown_SealsAStreamingChildsTurn(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, cs, br, _ := childRunning(t)
 	child := string(recChild)
 	br.deliver(childChunk(t, child, "words shown before the restart"))
@@ -660,6 +673,7 @@ func TestShutdown_SealsAStreamingChildsTurn(t *testing.T) {
 // first, as ACP asks of a cancelling client, then session/cancel names the child, never the chat's session.
 func TestSubagentCancel_StopsAChildPastItsJobEnd(t *testing.T) {
 	t.Parallel()
+	_, recChild := recordedSubagent(t)
 	h, _, br, parent := childRunning(t)
 	child := string(recChild)
 	br.deliver(subagentJob(t, parent, child, marotte.BackgroundJobCancelled))

@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
@@ -247,8 +248,12 @@ func TestSubagent_TheMovedCardNamesItsChildAsTheDelegate(t *testing.T) {
 // call names and the card that delegated, beside the job's task and state.
 func TestSubagent_TheRecordNamesTheAgentAndTheCard(t *testing.T) {
 	lines := loadKASLines(t, "subagent_session")
-	parent, child := recordedJob(t, lines, "subagent")
-	card := delegatingCard(t, lines, child)
+	rec := testsupport.KASJobUpdates(t, "subagent_session", "subagent")[0]
+	parent, child := rec.SessionID, rec.ID
+	card := delegatingCall(t, lines, parent)
+	if named := jobCard(t, lines, child); named != card {
+		t.Fatalf("the capture's job meta names card %s, want the delegating call %s", named, card)
+	}
 	deps, _ := newEventCaptureDeps()
 	deps.parent = parent
 	tr := New(rolesOf(deps))
@@ -285,40 +290,33 @@ func TestSubagent_TheRecordNamesTheAgentAndTheCard(t *testing.T) {
 	}
 }
 
-// recordedJobUpdate is a recorded _kiro/job/update's params.
-type recordedJobUpdate struct {
-	SessionID string `json:"sessionId"`
-	ID        string `json:"id"`
-	Kind      string `json:"kind"`
-	EndedAt   string `json:"endedAt"`
-}
-
-// recordedJobUpdates is lines' inbound job updates of kind, in pipe order.
-func recordedJobUpdates(t *testing.T, lines []kasLine, kind string) []recordedJobUpdate {
+// delegatingCall is the id of the first sub-agent tool call lines' session parent opens.
+func delegatingCall(t *testing.T, lines []kasLine, parent string) string {
 	t.Helper()
-	var out []recordedJobUpdate
 	for _, l := range lines {
-		var u recordedJobUpdate
-		if l.Dir == "in" && l.Frame.Method == "_kiro/job/update" && json.Unmarshal(l.Frame.Params, &u) == nil && u.Kind == kind {
-			out = append(out, u)
+		var p struct {
+			SessionID string `json:"sessionId"`
+			Update    struct {
+				Kind       string `json:"sessionUpdate"`
+				ToolCallID string `json:"toolCallId"`
+				Meta       struct {
+					Kiro struct {
+						ToolID string `json:"toolId"`
+					} `json:"kiro"`
+				} `json:"_meta"`
+			} `json:"update"`
+		}
+		if l.Dir == "in" && l.Frame.Method == marotte.MethodSessionUpdate && json.Unmarshal(l.Frame.Params, &p) == nil &&
+			p.SessionID == parent && p.Update.Kind == string(marotte.ACPUpdateToolCall) && p.Update.Meta.Kiro.ToolID == "run_subagent_session" {
+			return p.Update.ToolCallID
 		}
 	}
-	if len(out) == 0 {
-		t.Fatalf("the capture holds no %s job update", kind)
-	}
-	return out
+	t.Fatalf("session %s opens no recorded sub-agent call", parent)
+	return ""
 }
 
-// recordedJob is the session and job id of lines' first job update of kind, read from the capture so a re-capture
-// moves them with it.
-func recordedJob(t *testing.T, lines []kasLine, kind string) (session, job string) {
-	t.Helper()
-	u := recordedJobUpdates(t, lines, kind)[0]
-	return u.SessionID, u.ID
-}
-
-// delegatingCard is the tool call whose updates name child's job.
-func delegatingCard(t *testing.T, lines []kasLine, child string) string {
+// jobCard is the tool call whose updates name child's job.
+func jobCard(t *testing.T, lines []kasLine, child string) string {
 	t.Helper()
 	for _, l := range lines {
 		var p struct {
