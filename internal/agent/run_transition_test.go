@@ -196,7 +196,7 @@ var (
 	answerWrote = transitionWant{wrote: marotte.MethodPrompt, answer: "done"}
 	// personRefusals are a person's answers for the states no person's request changes.
 	personRefusals = map[runSeen]transitionWant{
-		seenUnreadable: {answer: "503"}, seenGone: {answer: "404"}, seenEnded: {answer: "409"},
+		seenUnreadable: {answer: codeRunNotReached}, seenGone: {answer: "404"}, seenEnded: {answer: "409"},
 	}
 	personResumes = withRows(personRefusals, map[runSeen]transitionWant{
 		seenRunning: {answer: "already_running"}, seenPausing: {answer: "already_running"},

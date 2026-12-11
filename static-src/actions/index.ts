@@ -41,6 +41,13 @@ type DefineEffect = Effect | "local";
  *  client's first send. Pinned against it by internal/server/testdata/client_replay_window.json. */
 export const REPLAY_WINDOW_MS = 300_000;
 
+/** A keyed write's `replay`, declared only by a write whose second apply is harmless (a delete, a
+ *  sign-out, a set-to-value): the server keeps no answer for a 5xx, a 429 or across its restart,
+ *  so a replay can run the write again. A create with an error notification declares it with no
+ *  `retry`, so only the person's Retry resends it; one whose form shows its failure takes
+ *  `pressAgainReplays` (press-again.ts) instead. */
+export const REPLAY = { windowMs: REPLAY_WINDOW_MS } as const;
+
 /** A defineAction's definition with its effect. */
 export type EffectDefinition<TArgs, TResult, TOp = unknown> = ActionDefinition<
   TArgs,
@@ -94,15 +101,7 @@ export function apiAction<TArgs, TResult = unknown, TOp = unknown>(
         ...rest,
         request: (args) => {
           flushFrames();
-          const spec = request(args);
-          // A keyed write with no window is never resent after a copy that may have run.
-          return def.idempotencyKey === undefined ||
-            def.idempotencyKey === false ||
-            spec.method === "GET" ||
-            spec.method === "HEAD" ||
-            spec.replay !== undefined
-            ? spec
-            : { ...spec, replay: { windowMs: REPLAY_WINDOW_MS } };
+          return request(args);
         },
       }),
     ),

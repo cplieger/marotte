@@ -49,14 +49,13 @@ export const EPOCH_B = "fedcba9876543210";
 
 const encoder = new TextEncoder();
 
+/** The request's URL, a same-origin one as its path, since reactive's actions fetch an absolute URL
+ *  and responders match a path prefix. */
 function requestURL(input: RequestInfo | URL): string {
-  if (typeof input === "string") {
-    return input;
-  }
-  if (input instanceof URL) {
-    return input.toString();
-  }
-  return input.url;
+  const url =
+    typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  const origin = (globalThis as { readonly location?: Location }).location?.origin;
+  return origin !== undefined && url.startsWith(`${origin}/`) ? url.slice(origin.length) : url;
 }
 
 function requestHeaders(input: RequestInfo | URL, init: RequestInit | undefined): Headers {

@@ -260,7 +260,7 @@ export async function readMoreListing(id: string): Promise<string | undefined> {
     return undefined;
   }
   const o = await listRepoPage.dispatch({ forgeId: id, after: held.listing.next }).outcome;
-  if (o.status === "cancelled") {
+  if (o.status === "cancelled" || o.status === "waiting") {
     return undefined;
   }
   if (o.status === "error") {

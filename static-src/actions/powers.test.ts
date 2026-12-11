@@ -1,4 +1,5 @@
 import { vi, describe, it, expect, beforeEach } from "vitest";
+import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
 
 const m = vi.hoisted(() => ({
   reply: { status: 200, body: { ok: true } as unknown },
@@ -58,8 +59,9 @@ describe("a Power change whose servers could not be configured", () => {
   it("still says the change failed for an ordinary kiro-cli failure", async () => {
     m.reply = { status: 502, body: { error: "kiro-cli powers install failed (exit code 3)" } };
     await installPower.dispatch({ name: "postman" });
+    // A 502 may have run, so reactive's words stay.
     expect(m.errors).toEqual([
-      "Couldn't install postman: kiro-cli powers install failed (exit code 3)",
+      mayHaveRun("Couldn't install postman: kiro-cli powers install failed (exit code 3)"),
     ]);
   });
 });

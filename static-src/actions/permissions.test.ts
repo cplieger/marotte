@@ -17,7 +17,7 @@ vi.mock("../api-client.js", () => ({
   apiGetTyped: vi.fn(),
 }));
 
-import { editNativeRule, explainPolicy } from "./permissions.js";
+import { editNativeRule, explainPolicy, setSecurityProfile } from "./permissions.js";
 
 const mockFetch = vi.fn();
 
@@ -81,5 +81,21 @@ describe("explainPolicy wire shape", () => {
     expect(String(mockFetch.mock.calls[0]?.[0])).toContain("/api/permissions/explain");
     expect(requestBody()).toMatchObject({ capability: "shell", resource: "rm -rf /" });
     expect(res).toMatchObject({ effect: "ask" });
+  });
+});
+
+// internal/server writeCustomizeError: Customize refused before it copied anything.
+describe("setSecurityProfile on an unread policy", () => {
+  it("fails with the server's sentence and no may-have-run words", async () => {
+    const sentence =
+      "the current profile's rules could not be read to copy them, so nothing was changed";
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ error: sentence, code: "live_policy_unread" }), {
+        status: 503,
+      }),
+    );
+    const o = await setSecurityProfile.dispatch({ profile: "custom", seed: true }).outcome;
+    expect(o).toMatchObject({ status: "error", error: { message: sentence } });
+    expect(o.status === "error" && o.error.mayHaveRun).not.toBe(true);
   });
 });

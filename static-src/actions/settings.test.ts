@@ -35,7 +35,7 @@ describe("saveSteering", () => {
     await saveSteering.dispatch({ content: "# My steering", etag: 'W/"12-34"' });
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/steering");
+    expect(url).toBe(`${location.origin}/api/steering`);
     expect(opts.method).toBe("PUT");
     expect(JSON.parse(opts.body as string)).toEqual({ content: "# My steering" });
     expect(new Headers(opts.headers as HeadersInit).get("If-Match")).toBe('W/"12-34"');
@@ -94,6 +94,11 @@ describe("saveSteering", () => {
 // The argument is `{ render, prev }`: `renderIdentity` is the one writer of the auth row and its
 // separator, and carrying the whole VERDICT (not the address) makes all three arms restorable.
 // Asserted through a `vi.fn()` render callback, which IS the contract.
+/** internal/auth/auth_logout.go's 500 when the saved sign-in stayed. */
+function notSaved(error: string): Response {
+  return new Response(JSON.stringify({ error, code: "sign_out_not_saved" }), { status: 500 });
+}
+
 describe("logout", () => {
   it("POSTs to /api/logout and renders the signed-out verdict optimistically", async () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
@@ -104,13 +109,13 @@ describe("logout", () => {
 
     expect(render).toHaveBeenCalledWith({ state: "signed_out" });
     expect(mockFetch).toHaveBeenCalledWith(
-      "/api/logout",
+      `${location.origin}/api/logout`,
       expect.objectContaining({ method: "POST" }),
     );
   });
 
-  it("rolls back to the verdict it replaced on failure", async () => {
-    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "nope" }), { status: 500 }));
+  it("rolls back to the verdict it replaced when the saved sign-in stayed", async () => {
+    mockFetch.mockResolvedValue(notSaved("nope"));
     const render = vi.fn();
     const prev = signedIn("user@test.com");
 
@@ -124,10 +129,24 @@ describe("logout", () => {
   it("says when a refused sign-out leaves the account signed in, in the server's words", async () => {
     const kept =
       "marotte could not remove the saved sign-in, so you are still signed in. The server log has the details.";
-    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: kept }), { status: 500 }));
+    mockFetch.mockResolvedValue(notSaved(kept));
     const { logout } = await import("./settings.js");
     await logout.dispatch({ render: vi.fn(), prev: signedIn("a@test.com") });
     expect(toast.error).toHaveBeenCalledWith(kept, undefined);
+  });
+
+  it("says a sign-out it could not confirm in the server's words alone, which already say it is in doubt", async () => {
+    const doubt =
+      "marotte could not confirm the sign-out yet. Check the account menu again in a moment.";
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ error: doubt, code: "sign_out_in_doubt" }), { status: 503 }),
+    );
+    const render = vi.fn();
+    const { logout } = await import("./settings.js");
+    await logout.dispatch({ render, prev: signedIn("a@test.com") });
+    expect(toast.error).toHaveBeenCalledWith(doubt, undefined);
+    // It may have signed out, so the signed-out verdict stays.
+    expect(render).toHaveBeenLastCalledWith({ state: "signed_out" });
   });
 
   it("says the engine restarts to drop the account once idle, and how to stop a running reply at once", async () => {
@@ -144,7 +163,7 @@ describe("logout", () => {
   it("restores an UNAVAILABLE verdict rather than signed_out", async () => {
     // `unavailable` and `signed_out` both render an EMPTY address, so only the carried verdict can
     // restore `unavailable` after a refused logout.
-    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "nope" }), { status: 500 }));
+    mockFetch.mockResolvedValue(notSaved("nope"));
     const render = vi.fn();
     const prev = { state: "unavailable", reason: "whoami unreachable" } as const;
 
@@ -183,7 +202,7 @@ describe("setKiroSetting", () => {
     });
 
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/kiro-settings");
+    expect(url).toBe(`${location.origin}/api/kiro-settings`);
     expect(JSON.parse(opts.body as string)).toEqual({ key: "telemetry.enabled", value: "true" });
   });
 });
@@ -194,7 +213,7 @@ describe("patchAppSettings", () => {
     const { patchAppSettings } = await import("./settings.js");
     const r = await patchAppSettings.dispatch({ body: { debug_logs: true } });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/settings");
+    expect(url).toBe(`${location.origin}/api/settings`);
     expect(opts.method).toBe("PATCH");
     expect(JSON.parse(opts.body as string)).toEqual({ debug_logs: true });
     expect(r).toBeNull();
@@ -337,7 +356,7 @@ describe("restartEngine", () => {
     const { restartEngine } = await import("./settings.js");
     const r = await restartEngine.dispatch(undefined);
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/engine/restart");
+    expect(url).toBe(`${location.origin}/api/engine/restart`);
     expect(opts.method).toBe("POST");
     expect(r).toBe(true);
     expect(toast.error).not.toHaveBeenCalled();
@@ -365,7 +384,7 @@ describe("setEngineHeap", () => {
     const { setEngineHeap } = await import("./settings.js");
     expect(await setEngineHeap.dispatch({ mib: 4096 })).toBeNull();
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/settings");
+    expect(url).toBe(`${location.origin}/api/settings`);
     expect(opts.method).toBe("PATCH");
     expect(JSON.parse(opts.body as string)).toEqual({ engine_heap_mib: 4096 });
     expect(toast.error).toHaveBeenCalledWith(

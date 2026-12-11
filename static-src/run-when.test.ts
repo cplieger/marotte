@@ -445,7 +445,10 @@ describe("buildRuleList", () => {
       expect(list.querySelector(".rw-dismiss-gap")).toBeNull();
     });
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
-    expect([init.method, url]).toEqual(["POST", "/api/launch-rules/e1/dismiss-gap"]);
+    expect([init.method, url]).toEqual([
+      "POST",
+      `${location.origin}/api/launch-rules/e1/dismiss-gap`,
+    ]);
     expect(list.querySelector(".rw-line")?.textContent).not.toContain("gap: ");
   });
 });
