@@ -700,6 +700,8 @@ export interface ChatWork {
   runs: string[];
   steers: string[];
   queued: string[];
+  /** Children are the sub-agent sessions still working, which closing the chat's session stops. */
+  children: string[];
 }
 
 /** Check is one commit-status context. */
@@ -1885,6 +1887,11 @@ export interface EntryToolCall {
   disclosed?: ToolDisclosed;
   denial?: ToolDenial;
   truncated?: ToolTruncation;
+  /**
+   * Job is set by a read on the card a sub-agent session's record names, with AgentSubtaskID: kiro-cli names the
+   * child only on the card's move update, which reaches no entry until the result.
+   */
+  job?: BackgroundJob;
   input?: unknown;
   locations?: ToolLocation[];
   steering_docs?: string[];
@@ -1943,6 +1950,11 @@ export interface EntryToolResult {
   output?: string;
   terminal_id?: string;
   workflow_id?: string;
+  /**
+   * AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
+   * own session is named by its job.
+   */
+  agent_subtask_id?: string;
   classifier_note?: string;
   /** DelegateStop is ToolCall's. */
   delegate_stop?: string;
@@ -2477,6 +2489,11 @@ export interface GovernanceStatePayload {
 export interface Hit {
   /** Caller is set on a hit in a prompt or steer an API caller sent, so a result names who sent the words. */
   caller?: Caller;
+  /**
+   * Subagent is set on a hit in a sub-agent's log: TurnID, EntryID, Lane, Kind and Turn then name the parent's card
+   * whose opener shows that log, and Subagent where in the log the match sits.
+   */
+  subagent?: SubagentHit;
   /** TurnID is the item's turn. */
   turn_id: string;
   /** EntryID is the item's anchor, its first member entry, which the client resolves the item's element by. */
@@ -5638,6 +5655,40 @@ export interface StepHealthRow {
   why?: string;
   next?: string;
   ask_id?: string;
+}
+
+/** SubagentHit is where a hit sits in a sub-agent's log: its session, and the item's turn, anchor, lane and kind there. */
+export interface SubagentHit {
+  session: string;
+  turn_id: string;
+  entry_id: string;
+  lane?: string;
+  kind: ItemKind;
+}
+
+/** SubagentLogPayload is the payload for type="subagent_log": the child session whose log moved. */
+export interface SubagentLogPayload {
+  session: string;
+}
+
+/**
+ * SubagentPromptRequest is the body of POST /api/chats/{id}/subagents/{session}/prompt: the words that redirect the
+ * sub-agent.
+ */
+export interface SubagentPromptRequest {
+  text: string;
+}
+
+/**
+ * SubagentTranscript is GET /api/chats/{id}/subagents/{session}: a sub-agent session's log under the chat, with the
+ * in-memory tails of its open turn. Working is whether the child can still act (its job runs, a turn is open, or a
+ * redirect is being sent), so it takes a redirect or a stop.
+ */
+export interface SubagentTranscript {
+  session: string;
+  entries: Entry[];
+  open_entries: OpenEntry[];
+  working: boolean;
 }
 
 /**

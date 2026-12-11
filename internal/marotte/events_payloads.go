@@ -825,6 +825,11 @@ type CodeReviewChangedPayload struct {
 	Status   string `json:"status"`
 }
 
+// SubagentLogPayload is the payload for type="subagent_log": the child session whose log moved.
+type SubagentLogPayload struct {
+	Session string `json:"session"`
+}
+
 // MemorySyncChangedPayload is the payload for type="memory_sync_changed", workspace-global and empty: KAS's memory
 // sync state or the cloudMemory choice moved, so the Memories tab's Cloud sync section refetches.
 type MemorySyncChangedPayload struct{}

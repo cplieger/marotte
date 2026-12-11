@@ -235,3 +235,33 @@ func TestHandleElicitationCreate_OpensNoTurnForAStepWithNone(t *testing.T) {
 		t.Errorf("shown = %v, mcp_tool = %+v, want shown with none", shown, p.MCPTool)
 	}
 }
+
+// A sub-agent's elicitation names the server of the child's own open call, even when the parent's open call reuses
+// the call id.
+func TestHandleElicitationCreate_NamesTheServerOfTheChildsCall(t *testing.T) {
+	h, tr := newElicitationHarness()
+	h.deps.parent = "sess-parent"
+	ctx := t.Context()
+	tr.HandleJobUpdate(ctx, "c1", subagentJobMsg(t, "sess-parent", "child-1", "running"))
+	mcpCall := func(server string) json.RawMessage {
+		return mustJSON(t, map[string]any{
+			"toolCallId": "tc-1", "title": "@" + server + "/echo_text", "kind": "other", "status": "pending",
+			"_meta": map[string]any{"kiro": map[string]any{"serverName": server}},
+		})
+	}
+	tr.HandleToolCall(ctx, "c1", mcpCall("parent-server"), FrameAttribution{})
+	child := childAttr("child-1")
+	tr.HandleSubagentInfoUpdate(ctx, "c1", infoUpdate(t, map[string]any{"kind": "turn_start", "turnStart": true}), child)
+	tr.HandleToolCall(ctx, "c1", mcpCall("child-server"), child)
+
+	h.ask(t, tr, "child-1", map[string]any{"mode": "form", "message": "Pick"})
+
+	p, shown := h.needed(t)
+	if !shown {
+		t.Fatal("no elicitation_needed broadcast")
+	}
+	want := &marotte.MCPToolIdentity{ServerName: "child-server", ToolName: "echo_text"}
+	if !reflect.DeepEqual(p.MCPTool, want) {
+		t.Errorf("mcp_tool = %+v, want %+v", p.MCPTool, want)
+	}
+}

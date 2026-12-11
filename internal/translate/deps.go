@@ -109,6 +109,28 @@ type RunAppender interface {
 	RunUnsettledWorkflowMessages(ctx context.Context, runID string) ([]marotte.WorkflowMessage, error)
 }
 
+// SubagentAppender is the sub-agent sessions' records and logs as a child's frames reach them: one log per child
+// under its parent chat, whose turns the child's own frames bracket.
+type SubagentAppender interface {
+	// SubagentRecord writes the chat's record of the child, merged over the one held; it runs before anything is
+	// filed for the child.
+	SubagentRecord(ctx context.Context, chatID marotte.ChatID, child *chat.SubagentChild) error
+	// SubagentFoldTarget returns the child's open turn, opening one when none is open; false when the open was refused.
+	SubagentFoldTarget(ctx context.Context, chatID marotte.ChatID, session string) (*turnlog.Turn, bool)
+	// SubagentOpenTurn returns the child's open turn without opening one.
+	SubagentOpenTurn(chatID marotte.ChatID, session string) (*turnlog.Turn, bool)
+	// SubagentPrompt opens the child's next turn on p, or holds p for the next turn the child opens while one is open.
+	SubagentPrompt(ctx context.Context, chatID marotte.ChatID, session string, p *marotte.EntryPrompt)
+	// SubagentAccepted is kiro-cli taking the redirect marotte wrote to the child, under the user message id it
+	// assigned: the redirect's words become the prompt of the child's next turn. A no-op when none waits.
+	SubagentAccepted(ctx context.Context, chatID marotte.ChatID, session, messageID string)
+	// SubagentTurnEnd closes the child's open turn with c; a no-op when none is open.
+	SubagentTurnEnd(ctx context.Context, chatID marotte.ChatID, session string, c marotte.TurnConclusion)
+	// SubagentAppendLate files a child's tool_result no open turn holds in the child's turn holding the call
+	// (chat.EntryLog.AppendLate), and announces it.
+	SubagentAppendLate(ctx context.Context, chatID marotte.ChatID, session string, late *chat.LateResult) error
+}
+
 // turnBoundary is the wire's own turn bracket, which KAS emits for every
 // turn, agent-initiated included.
 type turnBoundary interface {
@@ -203,6 +225,8 @@ type Roles struct {
 	Turns turnAccess
 	// Runs is the run registry's appender, for a workflow step's frames.
 	Runs RunAppender
+	// Subagents is the sub-agent sessions' logs, for a child session's frames.
+	Subagents SubagentAppender
 	// Bracket is the wire's own turn bracket.
 	Bracket turnBoundary
 	// Lines is the changed-line tracker.
@@ -332,6 +356,7 @@ type Translator struct {
 	chats          chatRecords
 	turns          turnAccess
 	runs           RunAppender
+	subagentLogs   SubagentAppender
 	bracket        turnBoundary
 	lines          lineRecorder
 	steers         sentSteers
@@ -362,6 +387,7 @@ type Translator struct {
 	// internalCalls are the dropped internal calls awaiting their settle (isInternalTool).
 	internalCalls *internalCalls
 	jobs          *jobRegistry
+	children      *subagentSessions
 	summaryFails  *summaryStreaks
 	workDir       string // last for fieldalignment, as in Roles
 }
@@ -373,6 +399,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		chats:          r.Chats,
 		turns:          r.Turns,
 		runs:           r.Runs,
+		subagentLogs:   r.Subagents,
 		bracket:        r.Bracket,
 		lines:          r.Lines,
 		steers:         r.Steers,
@@ -401,6 +428,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		slotWaits:      &slotWaits{},
 		internalCalls:  &internalCalls{},
 		jobs:           &jobRegistry{},
+		children:       &subagentSessions{},
 		summaryFails:   &summaryStreaks{},
 	}
 	for _, o := range opts {

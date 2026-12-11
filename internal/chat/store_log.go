@@ -446,6 +446,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	if err != nil {
 		return nil, false, err
 	}
+	s.nameChildCardsLocked(chatID, win.Entries)
 	version, _ := s.versions.Current(subject.KindChat, string(chatID))
 	page := &logPage{
 		Chat:        s.wireHeader(chatID, c),
@@ -539,6 +540,7 @@ func (s *Store) TurnPage(ctx context.Context, chatID marotte.ChatID, turn string
 	if err != nil {
 		return nil, err
 	}
+	s.nameChildCardsLocked(chatID, entries)
 	calls, err := callsBefore(l, turn, from)
 	if err != nil {
 		return nil, err
@@ -585,8 +587,9 @@ func liveTurnVersion(turn string, seq uint64) string {
 }
 
 // searchable is the in-chat search's read: every sealed entry beside the set of
-// turn ids the rail draws, taken under one lock so the two describe one log state.
-func (s *Store) searchable(ctx context.Context, chatID marotte.ChatID) (entries []marotte.Entry, drawn map[string]struct{}, err error) {
+// turn ids the rail draws, and each sub-agent's log, taken under one lock so they
+// describe one state.
+func (s *Store) searchable(ctx context.Context, chatID marotte.ChatID) (entries []marotte.Entry, drawn map[string]struct{}, children []subagentRead, err error) {
 	err = s.readLog(ctx, chatID, func(l *EntryLog) error {
 		var rerr error
 		entries, rerr = l.All()
@@ -594,9 +597,24 @@ func (s *Store) searchable(ctx context.Context, chatID marotte.ChatID) (entries 
 			return rerr
 		}
 		drawn = drawnSet(l.RailRows())
-		return nil
+		children, rerr = s.subagentReadsLocked(ctx, chatID)
+		return rerr
 	})
-	return s.searchView(entries), drawn, err
+	return s.searchView(entries), drawn, s.searchViews(children), err
+}
+
+// transcript is the export's read: every entry of the chat's log and each
+// sub-agent's log, under one lock.
+func (s *Store) transcript(ctx context.Context, chatID marotte.ChatID) (entries []marotte.Entry, children []subagentRead, err error) {
+	err = s.readLog(ctx, chatID, func(l *EntryLog) error {
+		var rerr error
+		if entries, rerr = l.All(); rerr != nil {
+			return rerr
+		}
+		children, rerr = s.subagentReadsLocked(ctx, chatID)
+		return rerr
+	})
+	return entries, children, err
 }
 
 func drawnSet(rows []marotte.TurnSummary) map[string]struct{} {

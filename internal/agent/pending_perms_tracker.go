@@ -313,6 +313,22 @@ func (t *pendingPermsTracker) stepAskRefs(chatID marotte.ChatID, workflowID, nod
 	return refs
 }
 
+// sessionAskRefs lists the unclaimed asks a sub-agent session raised, filed under chatID, in ask order.
+func (t *pendingPermsTracker) sessionAskRefs(chatID marotte.ChatID, session string) []askRef {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var refs []askRef
+	for id, e := range t.asks {
+		kind, known := marotte.DecisionKindForEvent(e.ask.evt.Type)
+		if known && !e.claimed && e.ask.evt.ChatID == chatID && marotte.DecisionRunID(e.ask.evt.Payload) == "" &&
+			marotte.DecisionSessionID(e.ask.evt.Payload) == session {
+			refs = append(refs, askRef{kind: kind, id: id})
+		}
+	}
+	slices.SortFunc(refs, func(a, b askRef) int { return cmp.Compare(a.id, b.id) })
+	return refs
+}
+
 // cancelAnswer is kind's answer for an ask nobody will answer: the result KAS reads as a refusal,
 // and for a question the unanswered text, since KAS hands the model a dismissed question as a yes.
 func cancelAnswer(kind marotte.DecisionKind) any {

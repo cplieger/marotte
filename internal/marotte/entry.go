@@ -209,18 +209,21 @@ type EntryToolCall struct {
 	Disclosed      *ToolDisclosed   `json:"disclosed,omitempty"`
 	Denial         *ToolDenial      `json:"denial,omitempty"`
 	Truncated      *ToolTruncation  `json:"truncated,omitempty"`
-	Input          json.RawMessage  `json:"input,omitempty"`
-	Locations      []ToolLocation   `json:"locations,omitempty"`
-	SteeringDocs   []string         `json:"steering_docs,omitempty"`
-	Diffs          []ToolDiff       `json:"diffs,omitempty"`
-	OutputSpans    []TextSpan       `json:"output_spans,omitempty"`
-	Loaded         []LoadedResource `json:"loaded,omitempty"`
-	Ts             int64            `json:"ts"`
-	DurationMs     int              `json:"duration_ms,omitempty"`
-	OutputBytes    int              `json:"output_bytes,omitempty"`
-	HasFull        bool             `json:"has_full,omitempty"`
-	Declined       bool             `json:"declined,omitempty"`
-	Printed        bool             `json:"printed,omitempty"`
+	// Job is set by a read on the card a sub-agent session's record names, with AgentSubtaskID: kiro-cli names the
+	// child only on the card's move update, which reaches no entry until the result.
+	Job          *BackgroundJob   `json:"job,omitempty"`
+	Input        json.RawMessage  `json:"input,omitempty"`
+	Locations    []ToolLocation   `json:"locations,omitempty"`
+	SteeringDocs []string         `json:"steering_docs,omitempty"`
+	Diffs        []ToolDiff       `json:"diffs,omitempty"`
+	OutputSpans  []TextSpan       `json:"output_spans,omitempty"`
+	Loaded       []LoadedResource `json:"loaded,omitempty"`
+	Ts           int64            `json:"ts"`
+	DurationMs   int              `json:"duration_ms,omitempty"`
+	OutputBytes  int              `json:"output_bytes,omitempty"`
+	HasFull      bool             `json:"has_full,omitempty"`
+	Declined     bool             `json:"declined,omitempty"`
+	Printed      bool             `json:"printed,omitempty"`
 	// ClassifierApproved, ClassifierNote, CardTitle and Loaded are ToolCall's.
 	ClassifierApproved bool `json:"classifier_approved,omitempty"`
 }
@@ -249,11 +252,14 @@ type EntryToolResult struct {
 	// Status is a closed enum because every value is marotte's own (aborted, or a
 	// normalised terminal status). The client validates it with reqOneOf, so a value
 	// copied verbatim off the wire would fail the whole window.
-	Status         ToolStatus `json:"status"`
-	Output         string     `json:"output,omitempty"`
-	TerminalID     string     `json:"terminal_id,omitempty"`
-	WorkflowID     string     `json:"workflow_id,omitempty"`
-	ClassifierNote string     `json:"classifier_note,omitempty"`
+	Status     ToolStatus `json:"status"`
+	Output     string     `json:"output,omitempty"`
+	TerminalID string     `json:"terminal_id,omitempty"`
+	WorkflowID string     `json:"workflow_id,omitempty"`
+	// AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
+	// own session is named by its job.
+	AgentSubtaskID string `json:"agent_subtask_id,omitempty"`
+	ClassifierNote string `json:"classifier_note,omitempty"`
 	// DelegateStop is ToolCall's.
 	DelegateStop string           `json:"delegate_stop,omitempty"`
 	OutputSpans  []TextSpan       `json:"output_spans,omitempty"`
@@ -876,6 +882,8 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		TerminalID:  tc.TerminalID,
 		WorkflowID:  tc.WorkflowID,
 		OutputSpans: tc.OutputSpans,
+
+		AgentSubtaskID: tc.AgentSubtaskID,
 
 		Diffs:       tc.Diffs,
 		Locations:   tc.Locations,

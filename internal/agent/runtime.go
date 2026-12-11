@@ -257,6 +257,10 @@ type Runtime struct {
 	steerQueue steerQueue
 	// teardownHook runs between cleanupChatState's steps, so a test can park a teardown; nil in production.
 	teardownHook atomic.Pointer[func(step string)]
+	// unowned is the session the last unowned-frame warning named.
+	unowned lastUnowned
+	// subagents is each sub-agent session's open turn under its parent chat.
+	subagents *subagentLogs
 
 	push      pushService
 	chatStore chatRecords
@@ -294,6 +298,7 @@ type Runtime struct {
 	askHandlers        map[string]askHandler
 	sessUpdateHandlers map[marotte.ACPUpdateKind]sessionUpdateHandler
 	runStepHandlers    map[marotte.ACPUpdateKind]sessionUpdateHandler
+	subagentHandlers   map[marotte.ACPUpdateKind]sessionUpdateHandler
 	noopMethods        map[string]struct{}
 	dispatcher         *command.Dispatcher
 	translator         *translate.Translator
@@ -709,6 +714,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.wireSteerRecords()
 	h.hookTriggers = newHookTriggers(lc.shutdownCtx, configP.hooksListRaw, lc.goUnlessDraining)
 	h.replay.hookTriggers, runs.hookTriggers = h.hookTriggers, h.hookTriggers
+	h.subagents = newSubagentLogs(chatStore, sseP)
 	h.translator = translate.New(h.translateRoles())
 	runs.translate = h.translator
 	h.dispatcher = command.New()
@@ -811,6 +817,7 @@ func (rt *Runtime) RegisterRoutes(mux *http.ServeMux) {
 	rt.runRoutes.register(mux)
 	rt.registerEngineRoutes(mux)
 	rt.registerEnvironmentRoutes(mux)
+	rt.registerSubagentRoutes(mux)
 	rt.registerBotRoutes(mux)
 	// The pre-session catalog (kiro-cli 2.14 _kiro/config/template).
 	mux.HandleFunc("GET /api/config-template", rt.handleConfigTemplate)
@@ -868,6 +875,9 @@ func (rt *Runtime) Shutdown(ctx context.Context) error {
 			teardownErr = handlersErr
 		}
 	}
+
+	// Once the lanes are joined, or abandoned at the shutdown bound, the children's open turns seal what they streamed.
+	rt.subagents.endGeneration(durable.Context(ctx))
 
 	// 2a. The unread steers the skipped death closer would have recorded, durably. The gone flag refuses a late fold.
 	for chatID := range bridges {

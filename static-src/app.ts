@@ -129,6 +129,7 @@ import "./handlers/run.js";
 import "./handlers/notification.js";
 import { installRunDotSubscriber } from "./run-dots.js";
 import { installSubagentDotSubscriber } from "./subagent-dots.js";
+import { installChildLogSubscriber } from "./subagent-log.js";
 import { installChatRunDotSubscriber } from "./chat-run-dots.js";
 import { installNotifyAskGesture } from "./notify.js";
 import { installPageView } from "./page-view.js";
@@ -256,6 +257,7 @@ function init(): void {
   // The same dot for a SUBAGENT's row. Here for the reason above: an effect running at
   // import would paint against a strip that has not been restored yet.
   installSubagentDotSubscriber();
+  installChildLogSubscriber();
 
   // The WORKFLOW mark on a CHAT's row, for a run that outlives its turn. These three first
   // passes see an empty projection and repaint on the tab restore's bump.

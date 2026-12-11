@@ -81,10 +81,12 @@ type Store struct {
 	hookStatusShown func() bool
 	locks           sync.Map
 	logs            sync.Map
-	keep            keepSets
-	listScans       listFlight
-	dir             string
-	index           searchIndex
+	// subLogs is each cached child log by subagentKey (store_subagent.go), guarded by the parent's lock.
+	subLogs   sync.Map
+	keep      keepSets
+	listScans listFlight
+	dir       string
+	index     searchIndex
 	// headers folds a chat's header saves into one chat_updated per window (publishHeader).
 	headers *coalesce.Notifier[marotte.ChatID]
 	// boot is minted once per process; a process-scope keep fact under another boot id is dead.
@@ -633,11 +635,11 @@ func (s *Store) doomedChain(ctx context.Context, sample DoomedSample, doomed fun
 	case loadErr == nil && doomed != nil && !doomed(c):
 		return nil, DoomedKept, nil
 	case loadErr == nil:
-		return c.SessionChain(), DoomedDeleted, nil
+		return s.chainWithChildren(sample.Chat, c.SessionChain()), DoomedDeleted, nil
 	case !errors.Is(loadErr, os.ErrNotExist), !sweepMissing, sample.Record == "":
 		return nil, DoomedKept, loadErr
 	}
-	return sample.Chain, DoomedDeleted, nil
+	return s.chainWithChildren(sample.Chat, sample.Chain), DoomedDeleted, nil
 }
 
 // broadcastDeleted announces a removal stamped with the `chats` version remove minted. It reads the broadcaster at
