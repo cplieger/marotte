@@ -44,6 +44,8 @@ import {
   outcomeLatch,
   tabStatusFor,
   subagentStatusFor,
+  delegateStatusFor,
+  withRunningIdentity,
   runStatusFor,
   defaultUsage,
   evictChatMessages,
@@ -96,6 +98,8 @@ import { effect } from "@cplieger/reactive";
 import { IDLE_RUN } from "./run-order.js";
 import { rowEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
 import { stated } from "./__test-helpers__/model.js";
+import { noteJobEnded } from "./job-state.js";
+import { holdRunningToolCall } from "./store-signals.js";
 
 function makeSession(chatID: string): Session {
   return stated({
@@ -996,12 +1000,72 @@ describe("subagentStatusFor maps a delegate's invocation status to its dot", () 
   ];
   for (const [status, want] of cases) {
     it(`maps ${status} to ${want}`, () => {
-      expect(subagentStatusFor(status)).toBe(want);
+      expect(subagentStatusFor({ status }, "c")).toBe(want);
     });
   }
 
   it("answers nothing at all when this client holds no invocation", () => {
-    expect(subagentStatusFor(undefined)).toBe("");
+    expect(subagentStatusFor(undefined, "c")).toBe("");
+  });
+});
+
+// A sub-agent kiro-cli runs as its own session is a job of the chat's session: the turn that started it ends at the
+// move, so its card, dot and page read the job and never the chat's turn.
+describe("delegateStatusFor reads a job-backed delegate from its job", () => {
+  it("keeps a moved delegate working after the chat's turn ended, until its job ends", () => {
+    const tc = { status: "in_progress" as const, job: { id: "sess-child-1" } };
+    expect(delegateStatusFor(tc, false, "c-job")).toBe("in_progress");
+    expect(subagentStatusFor(tc, "c-job", false)).toBe("working");
+    noteJobEnded("c-job", {
+      job_id: "sess-child-1",
+      end: { status: "completed", duration_ms: 5 },
+    });
+    expect(delegateStatusFor(tc, false, "c-job")).toBe("completed");
+    expect(subagentStatusFor(tc, "c-job", false)).toBe("done");
+  });
+
+  it("takes the end on the job mark itself, and reads another chat's end for nothing", () => {
+    noteJobEnded("c-other", { job_id: "sess-child-2", end: { status: "failed", duration_ms: 1 } });
+    const running = { status: "in_progress" as const, job: { id: "sess-child-2" } };
+    expect(delegateStatusFor(running, true, "c-mine")).toBe("in_progress");
+    const ended = {
+      status: "in_progress" as const,
+      job: { id: "sess-child-2", end: { status: "cancelled" as const, duration_ms: 1 } },
+    };
+    expect(delegateStatusFor(ended, true, "c-mine")).toBe("aborted");
+  });
+
+  it("folds a delegate with no job against the chat's turn, as before", () => {
+    expect(delegateStatusFor({ status: "in_progress" }, false, "c")).toBe("aborted");
+    expect(delegateStatusFor({ status: "in_progress" }, true, "c")).toBe("in_progress");
+  });
+});
+
+// KAS names a sub-agent session's child on the move update, after the create: until the result carries it, the
+// running value is the only place the delegate's id and job are.
+describe("withRunningIdentity", () => {
+  it("adds the running value's delegate id and job to a call created without them", () => {
+    const created = toolCall("inv-1", { title: "Sub-agent: general", status: "pending" });
+    expect(withRunningIdentity("c-id", "t-1", created)).toBe(created);
+    holdRunningToolCall("c-id", "t-1", {
+      ...created,
+      status: "in_progress",
+      agent_subtask_id: "sess-child",
+      job: { id: "sess-child" },
+    });
+    const got = withRunningIdentity("c-id", "t-1", created);
+    expect(got.agent_subtask_id).toBe("sess-child");
+    expect(got.job?.id).toBe("sess-child");
+    // Identity only: the call's other fields stay as they were.
+    expect(got.status).toBe("pending");
+    forgetRunningToolCalls("c-id");
+  });
+
+  it("keeps a call that already names its delegate", () => {
+    const named = toolCall("inv-2", { agent_subtask_id: "lane-a" });
+    holdRunningToolCall("c-id", "t-1", { ...named, agent_subtask_id: "other" });
+    expect(withRunningIdentity("c-id", "t-1", named)).toBe(named);
+    forgetRunningToolCalls("c-id");
   });
 });
 
@@ -1714,6 +1778,11 @@ describe("settledToolCall joins a call with its result", () => {
   it("latches declined one way, so a later verdict-free result cannot clear it", () => {
     const merged = settledToolCall(toolCall("c1", { declined: true }), toolResult());
     expect(merged.declined).toBe(true);
+  });
+
+  it("takes the delegate id an update named after the create", () => {
+    const merged = settledToolCall(toolCall("c1"), toolResult({ agent_subtask_id: "sess-child" }));
+    expect(merged.agent_subtask_id).toBe("sess-child");
   });
 
   it("carries the result's offloaded output file onto the card", () => {

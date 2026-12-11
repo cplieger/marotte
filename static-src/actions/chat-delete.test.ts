@@ -52,7 +52,9 @@ function makeSession(id: string): Session {
   };
 }
 
-const named = { chats: [{ ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [] }] };
+const named = {
+  chats: [{ ref: "d", turns: ["t1"], asks: [], runs: [], steers: [], queued: [], children: [] }],
+};
 
 beforeEach(() => {
   resetActionFramework();
@@ -80,7 +82,7 @@ describe("chat.delete", () => {
 
   it("restores the chat on a close_impact_changed refusal, which carries the server's impact and toasts nothing", async () => {
     const server = {
-      chats: [{ ref: "e", turns: [], asks: ["4"], runs: [], steers: [], queued: [] }],
+      chats: [{ ref: "e", turns: [], asks: ["4"], runs: [], steers: [], queued: [], children: [] }],
     };
     mockSend.mockResolvedValue({
       ok: false,

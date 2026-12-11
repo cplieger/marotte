@@ -170,14 +170,14 @@ function subagentTabFacts(
   subtaskID: string,
 ): { name: string; dot: TabDotStatus | "" } {
   const session = chatID === "" ? undefined : get(chatID);
-  const tc = session === undefined ? undefined : findSubagentInvocation(session, subtaskID);
+  const tc = session === undefined ? undefined : findSubagentInvocation(session, subtaskID, chatID);
   if (tc === undefined) {
     return { name: FALLBACK_SUBAGENT_NAME, dot: "" };
   }
   // The chat's turn liveness, as `subagent-dots.ts` passes, so no stale spinner is seeded. `session`
   // is defined wherever `tc` is; the absent arm claims nothing.
   const live = session === undefined || turnLive(session);
-  return { name: subagentLabel(tc), dot: subagentStatusFor(tc.status, live) };
+  return { name: subagentLabel(tc), dot: subagentStatusFor(tc, chatID, live) };
 }
 
 // --- Pass-through subject facts ---

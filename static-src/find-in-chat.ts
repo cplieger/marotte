@@ -102,9 +102,15 @@ let resumeKey = "";
 /** A handoff asked the next answer to land on `resumeKey`'s hit, not just restore the cursor. */
 let landOnResume = false;
 
-/** Partitioned once by the hit's `lane`, the predicate `navigateToHit` routes on. */
+/** The page a hit opens instead of landing in place: a delegate's lane, or a sub-agent session's own log (its hit
+ *  names the parent's card, and the words are on the child's page). "" for a hit in this transcript. */
+function hitPage(h: Hit): string {
+  return h.subagent?.session ?? h.lane ?? "";
+}
+
+/** Partitioned once by `hitPage`, the predicate `navigateToHit` routes on. */
 function buildStepOrder(hits: Hit[]): Hit[] {
-  const isLocal = (h: Hit): boolean => (h.lane ?? "") === "";
+  const isLocal = (h: Hit): boolean => hitPage(h) === "";
   const local = hits.filter(isLocal);
   localCount = local.length;
   return [...local, ...hits.filter((h) => !isLocal(h))];
@@ -122,7 +128,10 @@ function resumeIndex(): number {
 
 /** The hit's identity, for the cross-tab resume: one item is one hit. */
 function hitKey(hit: Hit): string {
-  return join(hit.turn_id, hit.entry_id, hit.kind);
+  const child = hit.subagent;
+  return child === undefined
+    ? join(hit.turn_id, hit.entry_id, hit.kind)
+    : join(hit.turn_id, hit.entry_id, hit.kind, child.session, child.turn_id, child.entry_id);
 }
 
 /** Open state lives on the popup and nowhere else, so every close path tears down fully. */
@@ -493,7 +502,7 @@ function landOnHit(hit: Hit): void {
 /** Land on `hit` with no await, or answer false for the async pipeline: only an item in an open, mounted turn whose
  *  unit holds a mark once its chain is open. */
 function landInPlace(hit: Hit): boolean {
-  if (engine === null || shell === null || (hit.lane ?? "") !== "" || hit.kind === "turn") {
+  if (engine === null || shell === null || hitPage(hit) !== "" || hit.kind === "turn") {
     return false;
   }
   const chatID = getPaintedId();
@@ -677,9 +686,19 @@ async function navigateToHit(hit: Hit): Promise<void> {
   if (chatID === "" || engine === null) {
     return;
   }
-  // A delegate's hit opens its tab, the only surface rendering its entries.
-  const lane = hit.lane ?? "";
+  // A delegate's hit opens its tab, the only surface rendering its entries. That page is drawn from the turn holding
+  // the delegate's card, so the turn is loaded first.
+  const lane = hitPage(hit);
   if (lane !== "") {
+    if (!(await ensureHitResident(chatID, hit))) {
+      if (isOpen()) {
+        showHitNotice("could not be loaded");
+      }
+      return;
+    }
+    if (!owns(hit)) {
+      return;
+    }
     // Painted before the open: the tab switch tears the overlay down.
     paintHitPosition(takeBoundaryNotice, "opening the delegate's page");
     // Both resume values just before the lazy import; teardown exempts them because it runs in the same turn.

@@ -36,6 +36,14 @@ func (s *Store) searchView(entries []marotte.Entry) []marotte.Entry {
 	})
 }
 
+// searchViews is each sub-agent's log through searchView, in place.
+func (s *Store) searchViews(children []subagentRead) []subagentRead {
+	for i := range children {
+		children[i].entries = s.searchView(children[i].entries)
+	}
+	return children
+}
+
 // callKey is a call's turn and id: a call id is unique only within its turn.
 type callKey struct {
 	turn string

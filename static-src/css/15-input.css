@@ -43,7 +43,8 @@
  * that bar. Matching its z-index restores the previous order, which was a
  * DOM-order tie between two z-index-10 elements. */
 [id="prompt-form"],
-[id="run-composer"] {
+[id="run-composer"],
+[id="subagent-composer"] {
   display: flex;
   flex-direction: column;
   contain: layout;
@@ -129,7 +130,7 @@
    * it patches instances where this patches the class. What it buys instead —
    * the border no longer lights while a pill menu is open — is the honest
    * reading of a treatment that is a text-field focus ring plus an input tint. */
-  &:has(:is([id="prompt-input"], [id="run-composer-input"]):focus) {
+  &:has(:is([id="prompt-input"], [id="run-composer-input"], .subagent-composer-input):focus) {
     border-color: var(--c-accent);
     box-shadow: 0 0 0 1px var(--c-accent);
     background: color-mix(in srgb, var(--c-accent) 3%, var(--c-bg-secondary));
@@ -137,7 +138,8 @@
 }
 
 [id="prompt-input"],
-[id="run-composer-input"] {
+[id="run-composer-input"],
+[id="subagent-composer-input"] {
   flex: 1;
   background: transparent;
   color: var(--c-text-primary);

@@ -77,6 +77,9 @@ marotte_retention_removal_failures_total 0
 # HELP marotte_retention_index_signal_parse_failures_total Index-write lines in the agent engine's log that marotte could not read.
 # TYPE marotte_retention_index_signal_parse_failures_total counter
 marotte_retention_index_signal_parse_failures_total 0
+# HELP marotte_unowned_session_frames_total Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or refused them.
+# TYPE marotte_unowned_session_frames_total counter
+marotte_unowned_session_frames_total 0
 # HELP marotte_build_info Build information, always 1.
 # TYPE marotte_build_info gauge
 marotte_build_info{version="dev"} 1
@@ -196,6 +199,9 @@ marotte_retention_removal_failures_total 1
 # HELP marotte_retention_index_signal_parse_failures_total Index-write lines in the agent engine's log that marotte could not read.
 # TYPE marotte_retention_index_signal_parse_failures_total counter
 marotte_retention_index_signal_parse_failures_total 0
+# HELP marotte_unowned_session_frames_total Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or refused them.
+# TYPE marotte_unowned_session_frames_total counter
+marotte_unowned_session_frames_total 0
 # HELP marotte_build_info Build information, always 1.
 # TYPE marotte_build_info gauge
 marotte_build_info{version="dev"} 1
@@ -344,6 +350,9 @@ marotte_retention_removal_failures_total 1
 # HELP marotte_retention_index_signal_parse_failures_total Index-write lines in the agent engine's log that marotte could not read.
 # TYPE marotte_retention_index_signal_parse_failures_total counter
 marotte_retention_index_signal_parse_failures_total 0
+# HELP marotte_unowned_session_frames_total Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or refused them.
+# TYPE marotte_unowned_session_frames_total counter
+marotte_unowned_session_frames_total 0
 # HELP marotte_build_info Build information, always 1.
 # TYPE marotte_build_info gauge
 marotte_build_info{version="dev"} 1
@@ -488,6 +497,9 @@ marotte_retention_removal_failures_total 1
 # HELP marotte_retention_index_signal_parse_failures_total Index-write lines in the agent engine's log that marotte could not read.
 # TYPE marotte_retention_index_signal_parse_failures_total counter
 marotte_retention_index_signal_parse_failures_total 0
+# HELP marotte_unowned_session_frames_total Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or refused them.
+# TYPE marotte_unowned_session_frames_total counter
+marotte_unowned_session_frames_total 0
 # HELP marotte_build_info Build information, always 1.
 # TYPE marotte_build_info gauge
 marotte_build_info{version="dev"} 1

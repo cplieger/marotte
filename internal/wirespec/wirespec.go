@@ -254,6 +254,9 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.CodeIndexStatusPayload](),
 	wiregen.TypeRef[marotte.CodeIndexView](),
 	wiregen.TypeRef[marotte.BackgroundJobPayload](),
+	wiregen.TypeRef[marotte.SubagentLogPayload](),
+	wiregen.TypeRef[marotte.SubagentTranscript](),
+	wiregen.TypeRef[marotte.SubagentPromptRequest](),
 	wiregen.TypeRef[marotte.BackgroundJobsView](),
 	wiregen.TypeRef[marotte.BackgroundJobOutput](),
 	wiregen.TypeRef[marotte.BackgroundJobMoveRequest](),
@@ -419,6 +422,7 @@ var wireTypes = []wiregen.Type{
 	// The search replies embed textsearch.Tally, which wiregen flattens, so
 	// `scanned`/`matched`/`truncated` are REQUIRED on every one.
 	wiregen.TypeRef[chat.Hit](),
+	wiregen.TypeRef[chat.SubagentHit](),
 	wiregen.TypeRef[chat.SearchResult](),
 	wiregen.TypeRef[chat.Match](),
 	wiregen.TypeRef[chat.SearchAllResult](),
@@ -692,6 +696,7 @@ var wireEvents = []wiregen.Event{
 	{Name: "knowledge_indexing", Data: wiregen.TypeRef[marotte.KnowledgeIndexingPayload]()},
 	{Name: "code_index_status", Data: wiregen.TypeRef[marotte.CodeIndexStatusPayload]()},
 	{Name: "job_update", Data: wiregen.TypeRef[marotte.BackgroundJobPayload]()},
+	{Name: "subagent_log", Data: wiregen.TypeRef[marotte.SubagentLogPayload]()},
 	{Name: "tool_job_changed", Data: wiregen.TypeRef[marotte.ToolJobChangedPayload]()},
 	{Name: "tool_job_output", Data: wiregen.TypeRef[marotte.ToolJobOutputPayload]()},
 	{Name: "steer_queued", Data: wiregen.TypeRef[marotte.SteerQueuedPayload]()},

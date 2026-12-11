@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -758,7 +759,7 @@ func (l *EntryLog) descriptorLocked() (*os.File, error) {
 		return l.f, nil
 	}
 	//nolint:gosec,nolintlint // G703: the path is <root>/<id>/... over an id a door already admitted (ids.ValidChatID for a chat, runLog.dir for a run)
-	f, err := os.OpenFile(l.path(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, fileMode)
+	f, err := os.OpenFile(l.path(), os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, fileMode)
 	if err != nil {
 		return nil, err
 	}
@@ -1171,7 +1172,7 @@ func (l *EntryLog) markIncompleteCarriersLocked() {
 
 func (l *EntryLog) scanFileLocked() error {
 	//nolint:gosec,nolintlint // G703: the path is <root>/<id>/... over an id a door already admitted (ids.ValidChatID for a chat, runLog.dir for a run)
-	f, err := os.Open(l.path())
+	f, err := os.OpenFile(l.path(), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -1236,7 +1237,13 @@ func (l *EntryLog) dropTailLocked(off int64, cause error) error {
 	l.size = off
 	slog.Warn("entry log: dropped an unreadable tail at the last complete line",
 		"root", l.root, "offset", off, "cause", cause)
-	if err := os.Truncate(l.path(), off); err != nil {
+	//nolint:gosec,nolintlint // G703: the path is <root>/<id>/... over an id a door already admitted (ids.ValidChatID for a chat, runLog.dir for a run)
+	f, err := os.OpenFile(l.path(), os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("entry log: truncate torn tail of %s: %w", l.path(), err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := f.Truncate(off); err != nil {
 		return fmt.Errorf("entry log: truncate torn tail of %s: %w", l.path(), err)
 	}
 	return nil
@@ -1257,6 +1264,13 @@ func readEntryLine(r *bufio.Reader) ([]byte, error) {
 		}
 		return buf, err
 	}
+}
+
+// hasOpenTurn reports whether a surviving turn has no turn_close yet.
+func (l *EntryLog) hasOpenTurn() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.openTurnsLocked()) > 0
 }
 
 // openTurnsLocked are the surviving turns with no turn_close, oldest first, left by a crash or the write-error rule.

@@ -56,6 +56,7 @@ Labels carry fixed values only, with one exception. `rule_id` is the random id m
 | `marotte_retention_last_prune_step_sessions` | gauge | none | How many step logs that last removing batch took. 0 until one after marotte starts |
 | `marotte_retention_index_signal_missing` | gauge | none | 1 while the agent engine keeps creating sessions and its log has shown no index write for 15 minutes, so the step-log prune cannot see its cost, else 0 |
 | `marotte_retention_index_signal_parse_failures_total` | counter | none | Index-write lines in the agent engine's log that marotte could not read |
+| `marotte_unowned_session_frames_total` | counter | none | Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or refused them. A rise after a kiro-cli update can mean marotte no longer recognises a sub-agent's frames |
 
 An engine exit's `cause` is one of these. marotte asked for `restart_confirmed`, `restart_auto`, `shutdown` and `stopped`. Another process sent `external_stop`. The engine ended by itself in `crash`, `stdin_stalled`, `parse_breaker` and `lane_overflow`.
 

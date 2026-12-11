@@ -610,7 +610,8 @@ var table = []decl{
 		key:      "subagentSessions",
 		door:     doorConnection,
 		resolver: resolverCapability,
-		send:     false,
+		value:    true,
+		send:     true,
 	},
 	{
 		key:        "codeReview",

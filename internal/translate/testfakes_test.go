@@ -101,6 +101,7 @@ type hostDouble interface {
 	sentSteers
 	steerBuffer
 	MCPRecorder() mcpRecorder
+	SubagentLogs() SubagentAppender
 	governanceAccess
 	// A method here so rolesOf fills it per fixture.
 	WorkDir() string
@@ -112,6 +113,7 @@ func rolesOf(d hostDouble) *Roles {
 		Chats:         d,
 		Turns:         d,
 		Runs:          d,
+		Subagents:     d.SubagentLogs(),
 		Bracket:       d,
 		Lines:         d,
 		Steers:        d,

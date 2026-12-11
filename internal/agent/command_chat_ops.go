@@ -87,11 +87,12 @@ func (rt *Runtime) CloseImpact(ctx context.Context, chatIDs []marotte.ChatID) ma
 	out := make(map[marotte.ChatID]command.CloseWork, len(chatIDs))
 	for _, chatID := range chatIDs {
 		out[chatID] = command.CloseWork{
-			Turns:  rt.coord.turns.closeWork(chatID),
-			Asks:   rt.bus.pendingPerms.idsForChat(chatID),
-			Runs:   chatLiveRuns(leases, chatID),
-			Steers: rt.bus.steers.unreadKeys(chatID),
-			Queued: rt.coord.queuedPromptsPending(ctx, chatID),
+			Turns:    rt.coord.turns.closeWork(chatID),
+			Asks:     rt.bus.pendingPerms.idsForChat(chatID),
+			Runs:     chatLiveRuns(leases, chatID),
+			Steers:   rt.bus.steers.unreadKeys(chatID),
+			Queued:   rt.coord.queuedPromptsPending(ctx, chatID),
+			Children: rt.subagents.workingChildren(chatID),
 		}
 	}
 	return out
