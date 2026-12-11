@@ -94,7 +94,7 @@ describe("the gateway block", () => {
   it("shows the grace state and PUTs the key for the painted url", async () => {
     const puts: { method: string | undefined; body: unknown }[] = [];
     vi.stubGlobal("fetch", (url: unknown, init?: RequestInit): Promise<Response> => {
-      if (url === "/api/governance/gateway-key") {
+      if (url === `${location.origin}/api/governance/gateway-key`) {
         puts.push({ method: init?.method, body: JSON.parse(String(init?.body)) });
         return Promise.resolve(new Response(null, { status: 204 }));
       }

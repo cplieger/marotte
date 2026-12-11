@@ -1,4 +1,4 @@
-import { ActionError, apiAction, retryNetwork, RETRY_STANDARD } from "./index.js";
+import { ActionError, apiAction, retryNetwork, REPLAY, RETRY_STANDARD } from "./index.js";
 import type { ApiErrorInfo, ApiErrorDecision } from "./index.js";
 
 import {
@@ -14,6 +14,7 @@ import type {
   RegistrySearchResult,
 } from "../wire/types.gen.js";
 import { seg } from "../path-segment.js";
+import { pressAgainReplays } from "./press-again.js";
 
 /** Base path for MCP API endpoints. */
 export const MCP_API = "/api/mcp";
@@ -91,11 +92,13 @@ export const toggleServer = apiAction<ToggleArgs, void, Server>({
   effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
+  idempotencyKey: true,
   scope: (args) => "mcp:" + args.id,
   request: ({ id, enabled }) => ({
     method: "PATCH",
     path: `${MCP_API}/${seg(id)}`,
     body: { enabled },
+    replay: REPLAY,
   }),
   optimistic: ({ id, enabled }) => {
     return updateConfiguredEntry(id, { enabled });
@@ -159,13 +162,13 @@ export const saveServer = apiAction<SaveArgs, Server>({
   effect: "write",
   // A typed env or header value is a plaintext secret until the server masks it.
   sensitive: true,
-  idempotencyKey: true,
+  ...pressAgainReplays<SaveArgs>(),
   scope: (args) => "mcp:" + args.id,
-  request: ({ id, body }) => ({
-    method: id === "" ? "POST" : "PUT",
-    path: id === "" ? MCP_API : `${MCP_API}/${seg(id)}`,
-    body,
-  }),
+  // An update replaces the server's config; the form's next press resends a create that may have run.
+  request: ({ id, body }) =>
+    id === ""
+      ? { method: "POST", path: MCP_API, body }
+      : { method: "PUT", path: `${MCP_API}/${seg(id)}`, body, replay: REPLAY },
   decodeError: decodeValidationError,
   error: false,
 });
@@ -223,7 +226,7 @@ export const importServers = apiAction<Record<string, unknown>, ImportServersRes
   effect: "write",
   // A pasted block can carry env and header secrets.
   sensitive: true,
-  idempotencyKey: true,
+  ...pressAgainReplays<Record<string, unknown>>(),
   request: (block) => ({
     method: "POST",
     path: `${MCP_API}/import`,
@@ -392,8 +395,9 @@ export const clearClientSecret = apiAction<
   effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
+  idempotencyKey: true,
   scope: (args) => "mcp-client-secret:" + args.server,
-  request: (body) => ({ method: "DELETE", path: CLIENT_SECRET_API, body }),
+  request: (body) => ({ method: "DELETE", path: CLIENT_SECRET_API, body, replay: REPLAY }),
   error: "Could not remove the client secret",
 });
 
@@ -401,13 +405,17 @@ export const clearClientSecret = apiAction<
 
 const IDP_API = `${MCP_API}/identity-provider`;
 
+/** internal/mcp codeSignInNotReset: a provider change refused before it was written. */
+const NOT_RESET = { noEffect: ["sign_in_not_reset"], preLookup: ["sign_in_not_reset"] } as const;
+
 export const saveIdentityProvider = apiAction<IdentityProvider, IdentityProvider>({
   name: "mcp.save_identity_provider",
   effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
+  idempotencyKey: true,
   scope: () => "mcp-identity-provider",
-  request: (body) => ({ method: "PUT", path: IDP_API, body }),
+  request: (body) => ({ method: "PUT", path: IDP_API, body, replay: REPLAY, ...NOT_RESET }),
   decodeError: decodeValidationError,
   error: false,
 });
@@ -418,8 +426,9 @@ export const removeIdentityProvider = apiAction<void, void>({
   effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
+  idempotencyKey: true,
   scope: () => "mcp-identity-provider",
-  request: () => ({ method: "DELETE", path: IDP_API }),
+  request: () => ({ method: "DELETE", path: IDP_API, replay: REPLAY, ...NOT_RESET }),
   error: "Could not remove the organization sign-in",
 });
 

@@ -847,6 +847,9 @@ func classifyPromptFailure(err error) promptFailureClass {
 // classifyRPCFailure classifies an RPC error. KAS's typed-error envelope is read
 // before any code, because it is code-independent.
 func classifyRPCFailure(re *marotte.RPCError) promptFailureClass {
+	if rpcerr.PromptBlocked(re) {
+		return classHookBlocked
+	}
 	if m, ok := rpcerr.MappedOf(re); ok {
 		return classifyMapped(m)
 	}
@@ -866,13 +869,10 @@ func classifyRPCFailure(re *marotte.RPCError) promptFailureClass {
 	return classFatal
 }
 
-// classifyMapped grades a typed KAS error. Only a hook's block, a throttle and a
+// classifyMapped grades a typed KAS error other than a hook's block. Only a throttle and a
 // refused credential get a class of their own; KAS's retry layers already ran for the
 // rest, knowing what the turn emitted, so none is resent.
 func classifyMapped(m rpcerr.Mapped) promptFailureClass {
-	if m.ErrorType == rpcerr.UserPromptBlockedError {
-		return classHookBlocked
-	}
 	if m.RetryErrorType == rpcerr.RetryThrottling {
 		return classThrottled
 	}
@@ -954,7 +954,7 @@ func promptFailureAccount(ctx context.Context, err error, inlinedImage bool) (st
 			switch {
 			case overflow:
 				kind = marotte.FailureKindContextLimit
-			case m.ErrorType == rpcerr.UserPromptBlockedError:
+			case rpcerr.PromptBlocked(re):
 				kind = marotte.FailureKindPromptBlocked
 			case rpcerr.GatewayKeyClass(m.ErrorType):
 				kind = marotte.FailureKindGatewayKey

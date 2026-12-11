@@ -90,7 +90,7 @@ describe("patchSettings debounce coalescing", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0]!;
-    expect(url).toBe("/api/settings");
+    expect(url).toBe(`${location.origin}/api/settings`);
     expect(init.method).toBe("PATCH");
     expect(JSON.parse(init.body as string)).toEqual({
       notifications_enabled: true,

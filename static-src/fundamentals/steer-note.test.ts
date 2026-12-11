@@ -124,6 +124,14 @@ describe("the reason clause", () => {
     expect(n.getAttribute("aria-label")).toBe("Not read \u00b7 the turn ended first: use tabs");
   });
 
+  it("names the hook that blocked it, and where its output is", () => {
+    const n = note({ text: "drop the tables", dropped: true, reason: "hook_blocked" });
+
+    expect(textOf(n, ".steer-note-label")).toBe(
+      "Not read \u00b7 a UserPromptSubmit hook blocked it; its output is on the Hook fired card",
+    );
+  });
+
   // TOTAL over the enum: a new SteerReason fails the client's type check until it is worded.
   // Asserted as a TYPE because the table is not public.
   it("cannot hold a reason it has no wording for", () => {

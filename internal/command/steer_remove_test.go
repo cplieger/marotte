@@ -260,7 +260,7 @@ func TestCmdSteerRemove_AFailedResubmitStillAnswersDeleted(t *testing.T) {
 	if got := body.(map[string]any); got["deleted"] != "steer-b" {
 		t.Errorf("body = %v, want deleted steer-b", got)
 	}
-	if len(q.sent) != 1 || q.sent[0].err == nil {
+	if len(q.sent) != 1 || q.sent[0].outcome != SteerUnknown {
 		t.Errorf("record told %+v, want the resend's error", q.sent)
 	}
 }

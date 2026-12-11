@@ -13,6 +13,12 @@ import type {
 
 const serverSays = (_args: unknown, e: { message: string }): string => e.message;
 
+/** KAS refused the call (internal/agent/environments.go writeEnvironmentErr), so this copy changed nothing. */
+const KAS_REFUSED = ["environments_unavailable", "ssh_unavailable"];
+const NOTHING_RAN = { noEffect: KAS_REFUSED, preLookup: KAS_REFUSED };
+/** The shell's 502 when the Session Manager plugin is missing, answered before any call (shell_remote.go). */
+const SHELL_REFUSED = [...KAS_REFUSED, "plugin_missing"];
+
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void as the args type for an action taking none, per notify.ts
 export const loadEnvironments = apiAction<void, EnvironmentsView>({
   name: "environments.list",
@@ -26,7 +32,7 @@ export const loadEnvironments = apiAction<void, EnvironmentsView>({
 export const createEnvironment = apiAction<EnvironmentCreateRequest>({
   name: "environments.create",
   effect: "write",
-  request: (body) => ({ method: "POST", path: "/api/environments", body }),
+  request: (body) => ({ method: "POST", path: "/api/environments", body, ...NOTHING_RAN }),
   error: false,
 });
 
@@ -38,6 +44,7 @@ export const updateEnvironment = apiAction<{ id: string; changes: EnvironmentUpd
     method: "PATCH",
     path: `/api/environments/${seg(id)}`,
     body: changes,
+    ...NOTHING_RAN,
   }),
   error: false,
 });
@@ -45,21 +52,33 @@ export const updateEnvironment = apiAction<{ id: string; changes: EnvironmentUpd
 export const deleteEnvironment = apiAction<{ id: string }>({
   name: "environments.delete",
   effect: "write",
-  request: ({ id }) => ({ method: "DELETE", path: `/api/environments/${seg(id)}` }),
+  request: ({ id }) => ({
+    method: "DELETE",
+    path: `/api/environments/${seg(id)}`,
+    ...NOTHING_RAN,
+  }),
   error: serverSays,
 });
 
 export const resumeEnvironment = apiAction<{ id: string }>({
   name: "environments.resume",
   effect: "write",
-  request: ({ id }) => ({ method: "POST", path: `/api/environments/${seg(id)}/resume` }),
+  request: ({ id }) => ({
+    method: "POST",
+    path: `/api/environments/${seg(id)}/resume`,
+    ...NOTHING_RAN,
+  }),
   error: serverSays,
 });
 
 export const stopEnvironment = apiAction<{ id: string }>({
   name: "environments.stop",
   effect: "write",
-  request: ({ id }) => ({ method: "POST", path: `/api/environments/${seg(id)}/stop` }),
+  request: ({ id }) => ({
+    method: "POST",
+    path: `/api/environments/${seg(id)}/stop`,
+    ...NOTHING_RAN,
+  }),
   error: serverSays,
 });
 
@@ -76,7 +95,12 @@ export const loadEnvironmentNetwork = apiAction<{ id: string }, EnvironmentNetwo
 export const openEnvironmentShell = apiAction<{ id: string; retry: boolean }>({
   name: "environments.shell",
   effect: "write",
-  request: ({ id }) => ({ method: "POST", path: `/api/environments/${seg(id)}/shell` }),
+  request: ({ id }) => ({
+    method: "POST",
+    path: `/api/environments/${seg(id)}/shell`,
+    noEffect: SHELL_REFUSED,
+    preLookup: SHELL_REFUSED,
+  }),
   error: ({ retry }, e) =>
     e.code === "environment_not_ready" && !retry
       ? "The sandbox is starting. Its shell opens once it is running."

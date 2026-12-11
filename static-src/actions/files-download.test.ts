@@ -138,6 +138,7 @@ describe("downloadFiles action", () => {
     downloadFiles.cancel();
     const result = await promise;
 
+    // epochFetch throws on the aborted signal after the response arrives, so the run settles cancelled.
     expect(result).toBeNull();
     expect(clickSpy).not.toHaveBeenCalled();
     if (createURL.mock.calls.length > 0) {

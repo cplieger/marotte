@@ -4,9 +4,11 @@ import {
   apiAction,
   defineAction,
   retryNetwork,
+  REPLAY,
   RETRY_STANDARD,
   ActionError,
   classifyFetchError,
+  type ActionOutcome,
 } from "./index.js";
 
 import {
@@ -27,6 +29,11 @@ import type {
 } from "../wire/types.gen.js";
 import { seg } from "../path-segment.js";
 import { epochFetch } from "../server-epoch.js";
+import { pressAgainReplays } from "./press-again.js";
+
+/** internal/forges/http.go writeMutationError's 503 while the records file or the credential store cannot be used,
+ *  answered before the mutation changes anything. */
+const NOTHING_CHANGED = ["connection_unusable"];
 
 /** The per-connection fields a token connect and a device-grant start carry
  *  beside the credential. An unset field is absent, so the server's default
@@ -84,6 +91,7 @@ export const startDeviceFlow = apiAction<StartDeviceFlowArgs, DeviceFlowResponse
     method: "POST",
     path: `/api/forges/oauth/${kind}/start`,
     body: { host, ...(clientId === "" ? {} : { client_id: clientId }), ...options },
+    noEffect: NOTHING_CHANGED,
   }),
   error: false,
 });
@@ -103,21 +111,44 @@ export const cancelDeviceFlow = apiAction<CancelDeviceFlowArgs, void>({
   error: false,
 });
 
-/** Sign out of a forge account (delete the token). Retried: the server answers a repeated DELETE as it answered the
- *  first, and its 503 `sign_out_cleanup_pending` means a stored credential is still to be deleted. Error toast
- *  suppressed: the account row renders the refusal. */
+/** Sign out of a forge account (delete the token). Replayed under its key after a lost answer: a second sign-out is
+ *  harmless. Error toast suppressed: the account row renders the refusal. Dispatch it through signOutOf. */
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const signOut = apiAction<ConnectionArgs, void>({
   name: "forge.sign_out",
   effect: "write",
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
+  idempotencyKey: true,
   request: ({ forgeId }) => ({
     method: "DELETE",
     path: `/api/forges/${seg(forgeId)}`,
+    replay: REPLAY,
+    noEffect: NOTHING_CHANGED,
   }),
   error: false,
 });
+
+/** internal/forges/mutations.go codeCleanupPending: signed out, with a stored credential still to be deleted. */
+const CLEANUP_PENDING = "sign_out_cleanup_pending";
+
+/** The wait before a repeated sign-out, RETRY_STANDARD's first delay. */
+const PENDING_REPEAT_MS = 300;
+
+/** Sign out of `forgeId`, repeating a sign-out whose credential delete is pending, as a repeat finishes it. signOut's
+ *  replay ends at an answer the server sent, and once the rows are read the account's row is gone, so no person could. */
+export async function signOutOf(forgeId: string): Promise<ActionOutcome<void>> {
+  let o = await signOut.dispatch({ forgeId }).outcome;
+  for (
+    let i = 0;
+    i < RETRY_STANDARD.count && o.status === "error" && o.error.code === CLEANUP_PENDING;
+    i++
+  ) {
+    await new Promise((r) => setTimeout(r, PENDING_REPEAT_MS));
+    o = await signOut.dispatch({ forgeId }).outcome;
+  }
+  return o;
+}
 
 /** Check the account behind a connection; the answer is the row as the check left it. A 409 carries `check_busy` or
  *  `reconnect_required` in its ActionError's code. Error toast suppressed: the account row renders the outcome. */
@@ -129,6 +160,7 @@ export const probeForge = apiAction<ConnectionArgs, ProbeResult>({
     method: "POST",
     path: `/api/forges/${seg(forgeId)}/probe`,
     body: {},
+    noEffect: NOTHING_CHANGED,
   }),
   decode: (data) => decodeProbeResult(data),
   error: false,
@@ -169,6 +201,7 @@ export const setOwners = apiAction<SetOwnersArgs, OwnerScopes>({
     method: "PUT",
     path: `/api/forges/${seg(forgeId)}/owners`,
     body: { owners },
+    noEffect: NOTHING_CHANGED,
   }),
   decode: (data) => decodeOwnerScopes(data),
   error: false,
@@ -296,6 +329,9 @@ export const deleteLocal = apiAction<DeleteLocalArgs, { status?: string; error?:
   // Not retryable: a timed-out delete may have succeeded server-side.
 });
 
+/** internal/forges/mutations.go codeSignInTimedOut. */
+const SIGN_IN_TIMED_OUT = "sign_in_timed_out";
+
 interface ConnectPATArgs {
   kind: ForgeKind;
   host: string;
@@ -304,16 +340,19 @@ interface ConnectPATArgs {
 }
 
 /** Connect a forge account via PAT; the answer names the connection the server saved. The form renders the error
- *  inline. Sensitive, so never retried: the action log keeps no token. */
+ *  inline, and the person's next press resends a connect that may have run (`pressAgainReplays`). Sensitive, so
+ *  never retried by itself: the action log keeps no token. */
 export const connectPAT = apiAction<ConnectPATArgs, LoginResult>({
   name: "forge.connect_pat",
   effect: "write",
   sensitive: true,
-  idempotencyKey: true,
+  ...pressAgainReplays<ConnectPATArgs>(),
   request: ({ kind, host, token, options }) => ({
     method: "POST",
     path: "/api/forges/login",
     body: { kind, host, token, ...options },
+    noEffect: [SIGN_IN_TIMED_OUT, ...NOTHING_CHANGED],
+    preLookup: [SIGN_IN_TIMED_OUT],
   }),
   decode: (data) => decodeLoginResult(data),
   error: false,

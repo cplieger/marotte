@@ -1367,6 +1367,9 @@ func (rt *Runtime) dispatch(ctx context.Context, chatID marotte.ChatID, origin a
 		rt.handleRunStepFrame(ctx, chatID, msg)
 		return
 	}
+	if _, ok := rt.noopMethods[msg.Method]; ok {
+		return
+	}
 	slog.Debug("run host session: unhandled notification", "method", msg.Method, "chat_id", chatID)
 }
 

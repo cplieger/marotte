@@ -95,7 +95,7 @@ beforeEach(() => {
   renames.length = 0;
   vi.mocked(toast.error).mockClear();
   vi.stubGlobal("fetch", (url: unknown, init?: RequestInit): Promise<Response> => {
-    if (url === "/api/files/action") {
+    if (url === `${location.origin}/api/files/action`) {
       return new Promise<Response>((resolve) => {
         renames.push({ body: JSON.parse(String(init?.body)), answer: resolve });
       });

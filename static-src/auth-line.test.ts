@@ -251,7 +251,9 @@ describe("logout through the REAL action", () => {
   it("restores UNKNOWN, not 'not signed in', when a logout from unavailable is refused", async () => {
     // `signed_out` and `unavailable` both render an empty address, so restoring an address
     // could not tell which to restore.
-    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "nope" }), { status: 500 }));
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ error: "nope", code: "sign_out_not_saved" }), { status: 500 }),
+    );
     const { row, sep } = seedCard();
     renderIdentity({ state: "unavailable", reason: "whoami unreachable" });
     expect(row.textContent, "the premise: the row reads unknown").toBe("unknown");
@@ -267,7 +269,9 @@ describe("logout through the REAL action", () => {
   it("restores the SIGNED-IN verdict, address and all, on a refusal", async () => {
     // The third arm, so all three are covered and the case above cannot pass by
     // rollback simply doing nothing.
-    mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "nope" }), { status: 500 }));
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ error: "nope", code: "sign_out_not_saved" }), { status: 500 }),
+    );
     const { row, sep, addr } = seedCard();
     renderIdentity(signedIn("someone@example.invalid"));
 

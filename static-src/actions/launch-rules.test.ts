@@ -79,7 +79,7 @@ describe("saveLaunchRule", () => {
     });
     expect(calls()).toEqual([
       {
-        url: "/api/launch-rules/r1",
+        url: `${location.origin}/api/launch-rules/r1`,
         method: "PUT",
         body: {
           source: "bundled://nightly",
@@ -99,7 +99,7 @@ describe("saveLaunchRule", () => {
     });
     expect(calls()).toEqual([
       {
-        url: "/api/launch-rules",
+        url: `${location.origin}/api/launch-rules`,
         method: "POST",
         body: { source: "bundled://nightly", enabled: false, when: { clock: daily } },
       },
@@ -112,7 +112,7 @@ describe("saveLaunchRule", () => {
     await Promise.all([saveLaunchRule.dispatch(args), saveLaunchRule.dispatch(args)]);
     expect(calls()).toEqual([
       {
-        url: "/api/launch-rules",
+        url: `${location.origin}/api/launch-rules`,
         method: "POST",
         body: { source: "bundled://nightly", enabled: true, when: { clock: daily } },
       },
@@ -140,9 +140,9 @@ describe("saveLaunchRule", () => {
       }),
     ]);
     expect(calls().map((c) => [c.method, c.url])).toEqual([
-      ["POST", "/api/launch-rules"],
-      ["POST", "/api/launch-rules"],
-      ["PUT", "/api/launch-rules/r1"],
+      ["POST", `${location.origin}/api/launch-rules`],
+      ["POST", `${location.origin}/api/launch-rules`],
+      ["PUT", `${location.origin}/api/launch-rules/r1`],
     ]);
   });
 
@@ -173,7 +173,7 @@ describe("saveLaunchRule", () => {
       when: { clock: daily },
       enabled: true,
     });
-    expect(calls()[0]?.url).toBe("/api/launch-rules/a%2Fb");
+    expect(calls()[0]?.url).toBe(`${location.origin}/api/launch-rules/a%2Fb`);
   });
 });
 
@@ -220,7 +220,9 @@ describe("a refused save", () => {
       },
     );
     expect([saved, status]).toEqual([null, 409]);
-    expect(calls().map((c) => [c.method, c.url])).toEqual([["PUT", "/api/launch-rules/r1"]]);
+    expect(calls().map((c) => [c.method, c.url])).toEqual([
+      ["PUT", `${location.origin}/api/launch-rules/r1`],
+    ]);
     expect(vi.mocked(toastError)).not.toHaveBeenCalled();
   });
 });
@@ -265,7 +267,7 @@ describe("loadLaunchRules", () => {
     ];
     answer({ rules });
     const got = await loadLaunchRules.dispatch(undefined);
-    expect(calls()[0]).toMatchObject({ url: "/api/launch-rules", method: "GET" });
+    expect(calls()[0]).toMatchObject({ url: `${location.origin}/api/launch-rules`, method: "GET" });
     expect(got).toEqual({ rules });
     expect(rules.map(scheduleViewOf)).toEqual([
       {

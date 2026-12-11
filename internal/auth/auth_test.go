@@ -267,7 +267,7 @@ func TestLogout_RemoveFailureIs500AndKeepsTheAccount(t *testing.T) {
 		t.Fatalf("setup: %v", err)
 	}
 	rec := hs.do(http.MethodPost, "/api/logout", "")
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "still signed in") {
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "still signed in") || !strings.Contains(rec.Body.String(), codeSignOutNotSaved) {
 		t.Errorf("logout over an unremovable file = %d %s, want 500 naming the kept sign-in", rec.Code, rec.Body.String())
 	}
 	if w := hs.whoami(); w.State != whoamiSignedIn {

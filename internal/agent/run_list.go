@@ -1358,6 +1358,8 @@ const (
 	fateGone
 	// fateCleared: a clear of the user's took it out of kiro-cli's buffer, unread, and resent none of its words.
 	fateCleared
+	// fateBlocked: a UserPromptSubmit hook refused it and kiro-cli stored nothing; a resend meets the same hook.
+	fateBlocked
 )
 
 // final reports a fate after which the steer record holds nothing of the offer.
@@ -1389,6 +1391,8 @@ func (l *runList) steerFates(fs []entryFate) {
 			l.turnEnded([]string{f.id})
 		case fateCleared:
 			l.steerCleared(f.id)
+		case fateBlocked:
+			l.steerBlocked(f.id)
 		case fateNone:
 		}
 	}
@@ -1450,6 +1454,24 @@ func (l *runList) steerCleared(id string) {
 	}
 	l.returned(e)
 	l.doorsBehindUsers()
+}
+
+// steerBlocked takes a steer a UserPromptSubmit hook refused off the list, never to be sent again. Its submitter is
+// answered steered, as a prompt's POST answers before its turn closes on the block; the log's note carries the block.
+// An attention entry stays owed to the ledger, as a blocked attention prompt does.
+func (l *runList) steerBlocked(id string) {
+	_, e := l.find(id)
+	if e == nil || !e.inFlight() {
+		return
+	}
+	if e.attention() {
+		l.endAttention(e)
+		return
+	}
+	if e.submitter && e.launch != nil {
+		answerSteered(e)
+	}
+	l.remove(e)
 }
 
 // steerRead takes a steer off the list once the agent read it or the reader removed it from the dock (gone). An

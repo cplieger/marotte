@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mayHaveRun } from "./__test-helpers__/may-have-run.js";
 
 vi.mock("./api-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -185,7 +186,7 @@ describe("forge-auth: the connect dialog", () => {
     answer(json({ error: "no such application", code: "client_id_invalid" }, 400));
 
     await vi.waitFor(() => expect(spy).toHaveBeenCalledOnce());
-    expect(spy.mock.calls[0]![0]).toBe("/api/forges/oauth/github/start");
+    expect(spy.mock.calls[0]![0]).toBe(`${location.origin}/api/forges/oauth/github/start`);
     expect(sentBody(spy)).toEqual({ host: "ghe.example.com", client_id: "Iv1.abc123" });
   });
 
@@ -210,7 +211,7 @@ describe("forge-auth: the connect dialog", () => {
     expect(start.disabled).toBe(true);
     expect(start.getAttribute("aria-busy")).toBe("true");
 
-    answer(json({ error: "the store cannot be written" }, 503));
+    answer(json({ error: "the store cannot be written", code: "connection_unusable" }, 503));
     await vi.waitFor(() => {
       expect(start.dataset["asyncStatus"]).toBe("error");
     });
@@ -232,7 +233,7 @@ describe("forge-auth: the connect dialog", () => {
     answer(refused());
 
     await vi.waitFor(() => expect(spy).toHaveBeenCalledOnce());
-    expect(spy.mock.calls[0]![0]).toBe("/api/forges/login");
+    expect(spy.mock.calls[0]![0]).toBe(`${location.origin}/api/forges/login`);
     expect(sentBody(spy)).toEqual({ kind: "gitlab", host: "gitlab.com", token: "glpat-x" });
   });
 
@@ -256,7 +257,7 @@ describe("forge-auth: the connect dialog", () => {
     answer(refused());
 
     await vi.waitFor(() => expect(spy).toHaveBeenCalledOnce());
-    expect(spy.mock.calls[0]![0]).toBe("/api/forges/login");
+    expect(spy.mock.calls[0]![0]).toBe(`${location.origin}/api/forges/login`);
     expect(sentBody(spy)).toEqual({
       kind: "gitlab",
       host: "gitlab.internal:8080",
@@ -348,7 +349,7 @@ describe("forge-auth: the connect dialog", () => {
     expect(spy).toHaveBeenCalledOnce();
   });
 
-  it("sends a sign-in that met an outage once, since a token is never resent, and says so", async () => {
+  it("sends a sign-in that met an outage once, and says it may have run", async () => {
     useSteppableClock();
     const slot = await openPane("gitlab");
     const spy = vi.fn<typeof fetch>(() =>
@@ -359,9 +360,12 @@ describe("forge-auth: the connect dialog", () => {
 
     connectButton(slot).click();
 
-    await waitForOnClock(() => expect(statusLine(slot)).toBe("the forge did not answer"), 3000);
+    await waitForOnClock(
+      () => expect(statusLine(slot)).toBe(mayHaveRun("the forge did not answer")),
+      3000,
+    );
     await vi.runAllTimersAsync();
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledOnce();
   });
 
   it("shows Connect busy from the press and re-enables it with the refusal's sentence", async () => {
@@ -585,14 +589,14 @@ describe("forge-auth: the connect dialog", () => {
       await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
       answer(1, refused());
 
-      expect(spy.mock.calls[0]![0]).toBe("/api/forges/detect");
+      expect(spy.mock.calls[0]![0]).toBe(`${location.origin}/api/forges/detect`);
       expect(bodyOf(spy, 0)).toEqual({
         token: "tok-1",
         web_base_url: "https://git.example.com:3000",
         proxy: "http://proxy.example.com:3128",
         private_addresses: true,
       });
-      expect(spy.mock.calls[1]![0]).toBe("/api/forges/login");
+      expect(spy.mock.calls[1]![0]).toBe(`${location.origin}/api/forges/login`);
       expect(bodyOf(spy, 1)).toEqual({
         kind: "gitea",
         host: "git.example.com:3000",
@@ -777,7 +781,7 @@ describe("forge-auth: the connect dialog", () => {
         expect(r).not.toBeNull();
         return r!;
       });
-      expect(spy.mock.calls[1]![0]).toBe("/api/forges/login");
+      expect(spy.mock.calls[1]![0]).toBe(`${location.origin}/api/forges/login`);
       expect(row.querySelector(".forge-account-repos-summary")?.getAttribute("aria-expanded")).toBe(
         "true",
       );

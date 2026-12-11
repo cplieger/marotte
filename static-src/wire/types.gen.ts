@@ -174,7 +174,7 @@ export type SpecDocRole = "requirements" | "design" | "tasks" | "other";
 
 export type SteerOrigin = "user" | "agent" | "parent" | "step" | "peer";
 
-export type SteerReason = "restart" | "boundary";
+export type SteerReason = "restart" | "boundary" | "hook_blocked";
 
 export type SteerRowState = "queued" | "delivering" | "unsent" | "removed";
 

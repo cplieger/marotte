@@ -37,9 +37,7 @@ async function holdCheckout(): Promise<void> {
         });
       }),
   );
-  void checkoutBranch
-    .dispatch({ repo: "repo", branch: "topic", create: false })
-    .catch(() => undefined);
+  void checkoutBranch.dispatch({ repo: "repo", branch: "topic" }).catch(() => undefined);
   await settle();
 }
 

@@ -39,9 +39,8 @@ type stubSteerQueue struct {
 }
 
 type stubSent struct {
-	err    error
-	send   SteerSend
-	queued bool
+	send    SteerSend
+	outcome SteerOutcome
 }
 
 func newStubSteerQueue() *stubSteerQueue { return &stubSteerQueue{} }
@@ -104,11 +103,11 @@ func (q *stubSteerQueue) RouteEntry(_ marotte.ChatID, s *EntrySteer, h SteerHold
 	return q.RouteSteer("", marotte.SteerIDFor(s.Entry), s.Text, s.Caller, h)
 }
 
-func (q *stubSteerQueue) SteerSent(_ marotte.ChatID, s SteerSend, queued bool, err error) {
+func (q *stubSteerQueue) SteerSent(_ marotte.ChatID, s SteerSend, outcome SteerOutcome) {
 	q.log("sent " + s.ID)
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.sent = append(q.sent, stubSent{send: s, queued: queued, err: err})
+	q.sent = append(q.sent, stubSent{send: s, outcome: outcome})
 }
 
 func (q *stubSteerQueue) BeginRemove(_ marotte.ChatID, key, _ string) (bool, string) {
@@ -147,10 +146,10 @@ func (q *stubSteerQueue) DiscardCleared(_ marotte.ChatID, _ string, landed bool)
 	return q.discardRes
 }
 
-func (q *stubSteerQueue) OpSent(_ marotte.ChatID, _ string, s SteerSend, queued bool, err error) {
+func (q *stubSteerQueue) OpSent(_ marotte.ChatID, _ string, s SteerSend, outcome SteerOutcome) {
 	q.log("op-sent " + s.ID)
 	q.mu.Lock()
-	q.sent = append(q.sent, stubSent{send: s, queued: queued, err: err})
+	q.sent = append(q.sent, stubSent{send: s, outcome: outcome})
 	q.mu.Unlock()
 }
 

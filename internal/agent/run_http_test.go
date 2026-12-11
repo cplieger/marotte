@@ -936,3 +936,42 @@ func addressableStep(t *testing.T, h *Runtime, br *fakeBridge, workflowID, nodeI
 		t.Fatalf("Setup: the pre-send read: %s", err)
 	}
 }
+
+// Every answer to a verb that never reached its run carries codeRunNotReached, so the client reads it as a write that
+// ran nothing.
+func TestRunNotReachedAnswersCarryTheirCode(t *testing.T) {
+	t.Parallel()
+	unanswered := fmt.Errorf("workflow inspect call: %w", context.DeadlineExceeded)
+	answers := map[string]struct {
+		write func(w http.ResponseWriter)
+		want  int
+	}{
+		"an unanswered gate read": {func(w http.ResponseWriter) { writeHeadErr(w, "pause", "wf_1", unanswered) }, 503},
+		"a failed gate read":      {func(w http.ResponseWriter) { writeHeadErr(w, "pause", "wf_1", errors.New("fault")) }, 500},
+		"an unanswered run read": {func(w http.ResponseWriter) {
+			writeUnsentControlErr(w, "pause", "wf_1", fmt.Errorf("%w: %w", errRunUnread, unanswered))
+		}, 503},
+		"a slow launching session": {func(w http.ResponseWriter) { writeUnsentControlErr(w, "pause", "wf_1", errRunHostSlow) }, 503},
+		"a session kiro-cli holds": {func(w http.ResponseWriter) {
+			writeUnsentControlErr(w, "pause", "wf_1", marotte.ErrSessionClosing)
+		}, 503},
+		"a launching session that did not load": {func(w http.ResponseWriter) {
+			writeUnsentControlErr(w, "pause", "wf_1", errRunHostStart)
+		}, 500},
+		"an unread run state": {func(w http.ResponseWriter) { writeStatusErr(w, errRunStateUnread) }, 503},
+	}
+	for name, tc := range answers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rec := httptest.NewRecorder()
+			tc.write(rec)
+			var body struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != tc.want ||
+				body.Code != codeRunNotReached {
+				t.Errorf("answer = %d %s, want %d with code %s", rec.Code, rec.Body, tc.want, codeRunNotReached)
+			}
+		})
+	}
+}

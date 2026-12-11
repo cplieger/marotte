@@ -160,7 +160,7 @@ describe("closePR", () => {
   it("posts to the pull request's close route", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     await closePR.dispatch(prArgs);
-    expect(requestURL()).toBe(`${REPO_PATH}/prs/5/close`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/close`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
   });
 
@@ -237,7 +237,7 @@ describe("merge request body", () => {
     it(`sends ${c.strategy} on ${c.kind} as ${JSON.stringify(c.body)} with the pin`, async () => {
       mockFetch.mockResolvedValue(outcome("merged"));
       await mergePR.dispatch({ ...mergeArgs, forge_kind: c.kind, strategy: c.strategy });
-      expect(requestURL()).toBe(`${REPO_PATH}/prs/5/merge`);
+      expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge`);
       expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
       expect(requestBody()).toEqual({ ...c.body, head_sha: HEAD });
     });
@@ -254,7 +254,7 @@ describe("armAutoMerge", () => {
   it("arms on the merge route with auto and the same body", async () => {
     mockFetch.mockResolvedValue(outcome("accepted"));
     await armAutoMerge.dispatch({ ...mergeArgs, forge_kind: "gitlab", strategy: "squash" });
-    expect(requestURL()).toBe(`${REPO_PATH}/prs/5/merge`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
     expect(requestBody()).toEqual({ intent: "squash", head_sha: HEAD, auto: true });
   });
@@ -267,11 +267,30 @@ describe("armAutoMerge", () => {
   });
 });
 
+// merge_invalid is the body check before any forge call, so it proves the replay ran nothing.
+describe("an arm whose replay meets a validation refusal", () => {
+  it("replays after a network error and words the 400 with no may-have-run suffix", async () => {
+    mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "intent must be default", code: "merge_invalid" }), {
+        status: 400,
+      }),
+    );
+    const o = await armAutoMerge.dispatch({ ...mergeArgs, forge_kind: "gitlab" }).outcome;
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(o.status === "error" && o.error).toMatchObject({
+      status: 400,
+      code: "merge_invalid",
+      message: "intent must be default",
+    });
+    expect(o.status === "error" && o.error.mayHaveRun).not.toBe(true);
+  });
+});
+
 describe("reopenPR", () => {
   it("POSTs the reopen route", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     await reopenPR.dispatch(prArgs);
-    expect(requestURL()).toBe(`${REPO_PATH}/prs/5/reopen`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/reopen`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
   });
 
@@ -288,14 +307,14 @@ describe("rerunChecks", () => {
   it("sends the head SHA the row was rendered from", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     await rerunChecks.dispatch({ ...prArgs, head_sha: "aaaaaaa1111" });
-    expect(requestURL()).toBe(`${REPO_PATH}/prs/5/rerun?head_sha=aaaaaaa1111`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/rerun?head_sha=aaaaaaa1111`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("POST");
   });
 
   it("omits the pin when the forge reported no head SHA", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     await rerunChecks.dispatch(rerunArgs);
-    expect(requestURL()).toBe(`${REPO_PATH}/prs/5/rerun`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/rerun`);
   });
 
   it("never asks for auto-merge on the rerun route", async () => {
@@ -414,7 +433,7 @@ describe("readCapabilities", () => {
     };
     mockFetch.mockResolvedValue(new Response(JSON.stringify(caps), { status: 200 }));
     expect(await readCapabilities.dispatch({ forge_id: "gh1" })).toEqual(caps);
-    expect(requestURL()).toBe("/api/forges/gh1/capabilities");
+    expect(requestURL()).toBe(`${location.origin}/api/forges/gh1/capabilities`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("GET");
   });
 
@@ -454,7 +473,7 @@ describe("readAffordances", () => {
     expect(await readAffordances.dispatch({ forge_id: "gh1", repo_id: REPO_ID })).toEqual(
       affordances,
     );
-    expect(requestURL()).toBe(`${REPO_PATH}/affordances`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/affordances`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("GET");
   });
 
@@ -473,7 +492,7 @@ describe("readMergeStatus", () => {
     const status = { merged: "no", queue_state: "queued", web_url: "https://example.test/pr/5" };
     mockFetch.mockResolvedValue(new Response(JSON.stringify(status), { status: 200 }));
     expect(await readMergeStatus.dispatch(prArgs)).toEqual(status);
-    expect(requestURL()).toBe(`${REPO_PATH}/prs/5/merge`);
+    expect(requestURL()).toBe(`${location.origin}${REPO_PATH}/prs/5/merge`);
     expect(mockFetch.mock.calls[0]![1].method).toBe("GET");
   });
 
@@ -503,7 +522,7 @@ describe("createPR", () => {
     expect(r?.number).toBe(42);
     expect(r?.repo_id).toBe(REPO_ID);
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe(`${REPO_PATH}/prs`);
+    expect(url).toBe(`${location.origin}${REPO_PATH}/prs`);
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body as string)).toEqual({
       source_branch: "feature",

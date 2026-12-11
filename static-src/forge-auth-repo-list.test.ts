@@ -188,7 +188,7 @@ describe("forge-auth: the repository list", () => {
     expect(btn.disabled).toBe(true);
     expect(btn.getAttribute("aria-busy")).toBe("true");
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-    expect(spy.mock.calls[0]![0]).toBe(`${FIRST_PAGE}?after=cursor-2`);
+    expect(spy.mock.calls[0]![0]).toBe(`${location.origin}${FIRST_PAGE}?after=cursor-2`);
     answer(
       new Response(JSON.stringify({ account: "acct-1", repos: [repo("two")], next: "cursor-3" }), {
         status: 200,
@@ -199,7 +199,7 @@ describe("forge-auth: the repository list", () => {
 
     loadMore(details)!.click();
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
-    expect(spy.mock.calls[1]![0]).toBe(`${FIRST_PAGE}?after=cursor-3`);
+    expect(spy.mock.calls[1]![0]).toBe(`${location.origin}${FIRST_PAGE}?after=cursor-3`);
     answer(
       new Response(JSON.stringify({ account: "acct-1", repos: [repo("three")] }), { status: 200 }),
     );
