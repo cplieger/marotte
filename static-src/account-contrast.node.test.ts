@@ -6,15 +6,14 @@
 // expression is read from the stylesheet so a CSS change cannot pass silently. Node env.
 
 import { describe, it, expect } from "vitest";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { noContrastScript, ratios } from "./__test-helpers__/css-pair.js";
 import { ruleBody } from "./__test-helpers__/css-rules.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const script = join(here, "..", "scripts", "css-contrast.py");
 
 /**
  * Read with `node:fs`: in vitest's node project a `*.css?raw` import resolves to "", so
@@ -23,29 +22,8 @@ const script = join(here, "..", "scripts", "css-contrast.py");
 const shell = readFileSync(join(here, "css", "10-shell-app.css"), "utf8");
 const input = readFileSync(join(here, "css", "15-input.css"), "utf8");
 
-interface Measurement {
-  theme: string;
-  ratio: number;
-}
-
-function pair(fg: string, bg: string): Measurement[] {
-  const out = execFileSync("python3", [script, "pair", fg, bg], { encoding: "utf8" });
-  const rows = out
-    .trim()
-    .split("\n")
-    .map((line) => {
-      const cols = line.split("\t");
-      return { theme: cols[0] ?? "", ratio: Number(cols[3]) };
-    });
-  expect(
-    rows.map((r) => r.theme),
-    `expected both themes for ${fg} on ${bg}`,
-  ).toEqual(["dark", "light"]);
-  return rows;
-}
-
 const ratio = (theme: string, fg: string, bg: string): number => {
-  const row = pair(fg, bg).find((r) => r.theme === theme);
+  const row = ratios(fg, bg).find((r) => r.theme === theme);
   expect(row, `${theme} row for ${fg} on ${bg}`).toBeDefined();
   return row?.ratio ?? 0;
 };
@@ -111,9 +89,7 @@ const HOVER_TOKEN = "var(--c-hover)";
 const PRESS_TOKEN = "var(--c-press)";
 const HUES = ["green", "yellow", "red"] as const;
 
-// The script lives outside static-src, and Stryker's sandbox copies static-src
-// alone — so its absence is a skip, the same rule the sibling floors use.
-describe.skipIf(!existsSync(script))("the trigger's floors", () => {
+describe.skipIf(noContrastScript)("the trigger's floors", () => {
   it("holds all three connection marks to 3:1 at rest and hovered", () => {
     // WCAG 1.4.11: the mark is a graphical object a reader has to pick out of the row.
     // The hover fill is read out of the rule, so changing that token moves this.
@@ -124,7 +100,7 @@ describe.skipIf(!existsSync(script))("the trigger's floors", () => {
         ["rest", FOOTER],
         ["hovered", hoverFill],
       ] as const) {
-        for (const m of pair(ink, bg)) {
+        for (const m of ratios(ink, bg)) {
           expect(
             m.ratio,
             `${m.theme}: the ${state} mark ${label} (${ink} on ${bg})`,
@@ -140,14 +116,14 @@ describe.skipIf(!existsSync(script))("the trigger's floors", () => {
     const hoverFill = decl(nested(btn, "&:hover"), "background");
     const ink = decl(ruleBody(shell, ".sidebar-email"), "color");
     for (const bg of [FOOTER, hoverFill, over(PRESS_TOKEN, FOOTER), over(PRESS_TOKEN, hoverFill)]) {
-      for (const m of pair(ink, bg)) {
+      for (const m of ratios(ink, bg)) {
         expect(m.ratio, `${m.theme}: the address on ${bg}`).toBeGreaterThanOrEqual(4.5);
       }
     }
   });
 });
 
-describe.skipIf(!existsSync(script))("the pressed mark, a residual the ink ramp closed", () => {
+describe.skipIf(noContrastScript)("the pressed mark, a residual the ink ramp closed", () => {
   // Every status ink is authored against the hovered box (01-tokens.css "SEEDS: ink"), so
   // the pressed mark meets the 1.4.11 floor. `over()` is the instrument.
   it.each([
@@ -172,7 +148,7 @@ describe.skipIf(!existsSync(script))("the pressed mark, a residual the ink ramp 
   });
 });
 
-describe.skipIf(!existsSync(script))("the credits row's floors, over the TINTED card", () => {
+describe.skipIf(noContrastScript)("the credits row's floors, over the TINTED card", () => {
   it("holds the plan ink to 4.5:1 hovered and pressed, on every tint", () => {
     // 4.5:1, not 3:1: the plan line is a 13px regular-weight label. The LIFTED ink is read
     // from the rule's state blocks, so deleting the lift fails here.
@@ -186,7 +162,7 @@ describe.skipIf(!existsSync(script))("the credits row's floors, over the TINTED 
         ["pressed", pressInk, PRESS_TOKEN],
       ] as const) {
         const bg = over(wash, card);
-        for (const m of pair(ink, bg)) {
+        for (const m of ratios(ink, bg)) {
           expect(
             m.ratio,
             `${m.theme}: the plan ink ${label} over the ${hue} card (${ink})`,
@@ -207,7 +183,7 @@ describe.skipIf(!existsSync(script))("the credits row's floors, over the TINTED 
         ["hovered", HOVER_TOKEN],
         ["pressed", PRESS_TOKEN],
       ] as const) {
-        for (const m of pair(resting, over(wash, card))) {
+        for (const m of ratios(resting, over(wash, card))) {
           if (m.ratio < 4.5) {
             failures.push(`${m.theme} ${hue} ${label}`);
           }
@@ -235,7 +211,7 @@ describe.skipIf(!existsSync(script))("the credits row's floors, over the TINTED 
         ["hovered", hoverInk, over(HOVER_TOKEN, card)],
         ["pressed", pressInk, over(PRESS_TOKEN, card)],
       ] as const) {
-        for (const m of pair(ink, bg)) {
+        for (const m of ratios(ink, bg)) {
           expect(
             m.ratio,
             `${m.theme}: the external mark ${label} over the ${hue} card`,
