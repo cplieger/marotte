@@ -15,15 +15,22 @@ import (
 // parkedIn waits until a goroutine whose stack shows from also shows fn, so a test knows its call reached that wait.
 func parkedIn(t *testing.T, from, fn string) {
 	t.Helper()
+	if !reachedIn(from, fn) {
+		t.Fatalf("no goroutine reached %s", fn)
+	}
+}
+
+// reachedIn is parkedIn's wait for a caller off the test's goroutine, reporting false once awaitPatience passed.
+func reachedIn(from, fn string) bool {
 	buf := make([]byte, 1<<22)
 	for deadline := time.Now().Add(awaitPatience); ; time.Sleep(time.Millisecond) {
 		for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
 			if strings.Contains(g, from) && strings.Contains(g, fn) {
-				return
+				return true
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no goroutine reached %s", fn)
+			return false
 		}
 	}
 }

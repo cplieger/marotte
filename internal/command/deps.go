@@ -476,8 +476,8 @@ type turnAdmission interface {
 	// LifeStamp is the chat life gate's position now. A caller takes it where its intent toward a chat begins and
 	// presents it to a reserve: a close that commits after it ends that intent.
 	LifeStamp() uint64
-	// AwaitNoClose waits until no close of chatID is being decided or torn down, reporting whether it waited; a ctx
-	// end answers the ctx's error. It admits nothing.
+	// AwaitNoClose waits until no close of chatID is being decided or torn down and no empty-turn refresh of it is
+	// held, reporting whether it waited; a ctx end answers the ctx's error. It admits nothing.
 	AwaitNoClose(ctx context.Context, chatID marotte.ChatID) (waited bool, err error)
 	// ReleaseTurnReservation frees the admission slot res holds, waking every waiter; a slot another reservation
 	// holds is left alone.

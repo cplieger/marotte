@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"log/slog"
 	"slices"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -46,25 +45,21 @@ func launchedFrom(l *runlease.Lease, chatID marotte.ChatID, acpSessionID string)
 	return acpSessionID != "" && l.ParentSessionID == acpSessionID && (l.ChatID == "" || marotte.ChatID(l.ChatID) == chatID)
 }
 
-// sessionHasLiveRun is sessionHoldsLiveRun over the leases, then over the run inventory (runInventory) for a run whose
-// lease a restart lost: a run not yet terminal that names acpSessionID as its launching session keeps it, and so does
-// an inventory that cannot be read.
-func (rs *Runs) sessionHasLiveRun(ctx context.Context, chatID marotte.ChatID, acpSessionID string) bool {
-	if sessionHoldsLiveRun(rs.leaseStore().List(), chatID, acpSessionID) {
-		return true
-	}
-	if chatID == "" || acpSessionID == "" {
-		return false
-	}
+// sessionLeased is sessionHoldsLiveRun over the run leases.
+func (rs *Runs) sessionLeased(chatID marotte.ChatID, acpSessionID string) bool {
+	return sessionHoldsLiveRun(rs.leaseStore().List(), chatID, acpSessionID)
+}
+
+// inventoryNames reports whether the run inventory (runInventory) names a run not yet terminal launched from
+// acpSessionID, as a run whose lease a restart lost is named; an error is an inventory that could not be read.
+func (rs *Runs) inventoryNames(ctx context.Context, acpSessionID string) (bool, error) {
 	runs, err := rs.runInventory(ctx)
 	if err != nil {
-		slog.Warn("the run inventory could not be read, so the chat keeps its session for any run it launched",
-			"chat_id", chatID, "acp_session", acpSessionID, "error", err)
-		return true
+		return false, err
 	}
 	return slices.ContainsFunc(runs, func(r kasWorkflowRun) bool {
 		return r.ParentSessionID == acpSessionID && !marotte.RunStatus(r.Status).Terminal()
-	})
+	}), nil
 }
 
 // returnSession is the earlier session chatID goes back to: the one id in prior that a lease of chatID names as its

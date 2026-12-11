@@ -197,7 +197,7 @@ func (rs *Runs) startRunMarks(ctx context.Context, chatID marotte.ChatID, f *lif
 			"workflow_id", logsafe.Field(wf))
 		return
 	}
-	holders, unattributed := rs.startHolders(ctx, wf, chatID, f.ParentSessionID)
+	holders, owner, unattributed := rs.startHolders(ctx, wf, chatID, f.ParentSessionID)
 	rs.markRunAlive(ctx, wf, holders)
 	if unattributed {
 		rs.chats.HoldUnattributed(wf)
@@ -206,9 +206,14 @@ func (rs *Runs) startRunMarks(ctx context.Context, chatID marotte.ChatID, f *lif
 	l, held := rs.lease(wf)
 	if !held {
 		o := runStartLaunch(chatID)
+		// A start on the engine or a run host lane is a chat's run when the scan names its parent's one owner: a
+		// resume of a run whose lease a restart lost arrives there while its chat is not resident.
+		if o.origin == runlease.OriginManual && owner != "" {
+			o = runStartLaunch(owner)
+		}
 		keep := &leaseKeep{chats: chatIDs(holders), unattributed: unattributed}
 		if o.origin == runlease.OriginAgent {
-			keep.depth = rs.launchDepth(chatID)
+			keep.depth = rs.launchDepth(marotte.ChatID(o.chatID))
 		}
 		rs.grantKeeping(ctx, wf, f.WorkflowName, &o, nil, keep)
 		return
@@ -244,13 +249,17 @@ func (rs *Runs) confirmStart(l *runlease.Lease) {
 
 // startHolders names a run_start's holders by RunHolders over one fresh owner scan, plus the lane's chat for an
 // agent's run and, on an incomplete scan, every chat the scan could not read: one of them may own the parent
-// session. unattributed is a failed listing of the chats directory, which names no chat at all. A parent that is the
-// run's recorded host (parentlessHost) is owned by no chat, so neither doubt applies to it.
+// session. owner is the parent's one owner on a complete scan, else "". unattributed is a failed listing of the chats
+// directory, which names no chat at all. A parent that is the run's recorded host (parentlessHost) is owned by no
+// chat, so neither doubt applies to it.
 func (rs *Runs) startHolders(
 	ctx context.Context, workflowID string, chatID marotte.ChatID, parent string,
-) (holders []marotte.ChatID, unattributed bool) {
+) (holders []marotte.ChatID, owner marotte.ChatID, unattributed bool) {
 	scan := rs.chats.SessionOwners(ctx)
 	holders, _ = RunHolders([]string{parent}, nil, scan.Owners)
+	if scan.Complete && len(holders) == 1 {
+		owner = holders[0]
+	}
 	if o := runStartLaunch(chatID); o.origin == runlease.OriginAgent {
 		holders = append(holders, chatID)
 	}
@@ -259,7 +268,7 @@ func (rs *Runs) startHolders(
 		holders = append(holders, scan.Skipped...)
 	}
 	slices.Sort(holders)
-	return slices.Compact(holders), !scan.Listed && !hosted
+	return slices.Compact(holders), owner, !scan.Listed && !hosted
 }
 
 // recordKeepChats adds the holders a lease does not name yet to its KeepChats.

@@ -250,6 +250,7 @@ func (rs *Runs) openHost(workflowID, session string, presets []string, sb *share
 		err = fmt.Errorf("%w: %w", errLaunchSessionUnavailable, err)
 	}
 	if err == nil {
+		defer release()
 		sb.setReady()
 		// A session that ended before setReady was not retired by its forward (removeIfBridge).
 		if !sb.open() {
@@ -261,7 +262,6 @@ func (rs *Runs) openHost(workflowID, session string, presets []string, sb *share
 		sb.settled.settle(err)
 		return
 	}
-	defer release()
 	rs.router.registerOwner(workflowID, marotte.SessionID(session))
 	sb.settled.settle(nil)
 	slog.Info("loaded a run's launching session", "workflow_id", workflowID, "session_id", session)

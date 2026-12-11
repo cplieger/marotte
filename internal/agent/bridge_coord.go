@@ -131,8 +131,11 @@ type bridgeCoordinator struct {
 	steerKASSettled  func(marotte.ChatID)                       `wiring:"optional"`
 	// chatHasLiveRun reports whether the chat launched a run still live. Nil means none.
 	chatHasLiveRun func(marotte.ChatID) bool `wiring:"optional"`
-	// sessionHasLiveRun reports whether a live run of the chat keeps the session (Runs.sessionHasLiveRun). Nil means none.
-	sessionHasLiveRun func(ctx context.Context, chatID marotte.ChatID, acpSessionID string) bool `wiring:"optional"`
+	// sessionLeased reports whether a lease of the chat keeps the session (Runs.sessionLeased). Nil means none.
+	sessionLeased func(chatID marotte.ChatID, acpSessionID string) bool `wiring:"optional"`
+	// inventoryNames reads the run inventory for a live run launched from the session (Runs.inventoryNames). Nil
+	// means none.
+	inventoryNames func(ctx context.Context, acpSessionID string) (bool, error) `wiring:"optional"`
 	// launches counts the launches creating a run on a chat's own session (chatLaunches).
 	launches chatLaunches
 	// returnTo names the session of returnable, the chat's earlier sessions, it goes back to from current for its live
@@ -207,8 +210,11 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 			return chatHoldsLiveRun(h.runs.leaseStore().List(), chatID)
 		},
 		signin: h.signin,
-		sessionHasLiveRun: func(ctx context.Context, chatID marotte.ChatID, acpSessionID string) bool {
-			return h.runs.sessionHasLiveRun(ctx, chatID, acpSessionID)
+		sessionLeased: func(chatID marotte.ChatID, acpSessionID string) bool {
+			return h.runs.sessionLeased(chatID, acpSessionID)
+		},
+		inventoryNames: func(ctx context.Context, acpSessionID string) (bool, error) {
+			return h.runs.inventoryNames(ctx, acpSessionID)
 		},
 		returnTo: func(chatID marotte.ChatID, current string, returnable []string) string {
 			return returnSession(h.runs.leaseStore().List(), chatID, current, returnable)
@@ -1228,10 +1234,12 @@ func (bc *bridgeCoordinator) failedLoad(
 	case marotte.SessionRecordGone(err, acpSessionID):
 		slog.Warn("kiro-cli holds no record of the chat's session, starting new",
 			"chat_id", chatID, "acp_session", acpSessionID)
-		// A run launched before the chat's first prompt leaves no turn to reset, and its loss must still show.
-		runsCutOff := bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(ctx, chatID, acpSessionID)
+		// A run launched before the chat's first prompt leaves no turn to reset, and its loss must still show; an
+		// unreadable inventory shows no loss.
+		named, _ := bc.inventoryHolds(ctx, chatID, acpSessionID)
+		runsCutOff := bc.leaseKeeps(chatID, acpSessionID) || named
 		return bc.retireSession(ctx, chatID, acpSessionID, marotte.ContextResetSessionMissing, runsCutOff, err)
-	case bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(ctx, chatID, acpSessionID):
+	case bc.sessionHasLiveRun(ctx, chatID, acpSessionID):
 		slog.Warn("session/load failed; the chat keeps its session for the run it launched",
 			"chat_id", chatID, "acp_session", acpSessionID, "error", err)
 		return fmt.Errorf("%w: %w", errSessionKeptForRuns, err)
@@ -1775,6 +1783,9 @@ func awaitForwardExit(ctx context.Context, exit <-chan struct{}) bool {
 // launched a live run, or that a launch is creating a run on, answers command.ErrSessionLaunchedRun: checked before
 // the release, it is kept whole, and checked again once the forward drained, the record keeps naming it.
 func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge) error {
+	// Read before the hold: the inventory is a kiro-cli round trip, which every admission on the chat would wait on.
+	read := string(sb.SessionID())
+	inventoryKeeps := bc.inventoryKeeps(ctx, chatID, read)
 	// Held from the first check to the detach, so no door reads the id the detach clears and no launch takes the
 	// session as its seat: a run started on it there would be cut off from the chat.
 	gate := bc.turns.gates.hold(chatID)
@@ -1785,7 +1796,8 @@ func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte
 			return cut()
 		}
 		sessionID := string(s.SessionID())
-		if bc.retryKeeps(ctx, chatID, sessionID) {
+		keeps := func() bool { return bc.retryKeeps(chatID, sessionID, read, inventoryKeeps) }
+		if keeps() {
 			return command.ErrSessionLaunchedRun
 		}
 		exit := bc.turns.forwardExit(chatID)
@@ -1796,7 +1808,7 @@ func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte
 			}
 			bc.closeTurnOnBridgeDeath(ctx, chatID, marotte.TurnOutcomeInterrupted)
 			// The drained forward may have leased a run from a run_start it held.
-			if bc.retryKeeps(ctx, chatID, sessionID) {
+			if keeps() {
 				return command.ErrSessionLaunchedRun
 			}
 		}
@@ -1809,9 +1821,40 @@ func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte
 }
 
 // retryKeeps reports whether an empty turn's retry stays on sessionID: a launch is creating a run on the chat's
-// session, or a live run keeps it (sessionHasLiveRun).
-func (bc *bridgeCoordinator) retryKeeps(ctx context.Context, chatID marotte.ChatID, sessionID string) bool {
-	return bc.launches.held(chatID) || (bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(ctx, chatID, sessionID))
+// session, a lease keeps it (sessionLeased), or the inventory read for read before the gate hold keeps it
+// (inventoryKeeps). That read answers only for read, so any other session is kept.
+func (bc *bridgeCoordinator) retryKeeps(chatID marotte.ChatID, sessionID, read string, inventoryKeeps bool) bool {
+	return sessionID != read || inventoryKeeps || bc.launches.held(chatID) || bc.leaseKeeps(chatID, sessionID)
+}
+
+// sessionHasLiveRun reports whether a live run keeps acpSessionID, chatID's session: a lease (sessionLeased), else
+// the run inventory (inventoryKeeps).
+func (bc *bridgeCoordinator) sessionHasLiveRun(ctx context.Context, chatID marotte.ChatID, acpSessionID string) bool {
+	return bc.leaseKeeps(chatID, acpSessionID) || bc.inventoryKeeps(ctx, chatID, acpSessionID)
+}
+
+func (bc *bridgeCoordinator) leaseKeeps(chatID marotte.ChatID, acpSessionID string) bool {
+	return bc.sessionLeased != nil && bc.sessionLeased(chatID, acpSessionID)
+}
+
+// inventoryKeeps reports whether the run inventory keeps acpSessionID for a live run launched from it; an inventory
+// that cannot be read keeps it too.
+func (bc *bridgeCoordinator) inventoryKeeps(ctx context.Context, chatID marotte.ChatID, acpSessionID string) bool {
+	named, err := bc.inventoryHolds(ctx, chatID, acpSessionID)
+	if err != nil {
+		slog.Warn("the run inventory could not be read, so the chat keeps its session for any run it launched",
+			"chat_id", chatID, "acp_session", acpSessionID, "error", err)
+		return true
+	}
+	return named
+}
+
+// inventoryHolds is inventoryNames for chatID's session; a chat or session with no id names nothing.
+func (bc *bridgeCoordinator) inventoryHolds(ctx context.Context, chatID marotte.ChatID, acpSessionID string) (bool, error) {
+	if bc.inventoryNames == nil || chatID == "" || acpSessionID == "" {
+		return false, nil
+	}
+	return bc.inventoryNames(ctx, acpSessionID)
 }
 
 // chatLaunches counts per chat the launches creating a run on the chat's own session, from before their door until

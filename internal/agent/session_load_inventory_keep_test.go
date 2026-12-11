@@ -259,3 +259,24 @@ func TestSessionNew_AChatThatNamedASessionMeanwhileKeepsIt(t *testing.T) {
 		t.Errorf("reaped = %v, want the raced session %q", reaped, doors[0].sessionID)
 	}
 }
+
+// A lost record of a session no lease names, read while the run inventory cannot be read, proves no run was cut off:
+// the chat shows no turn of that session, so it records no reset.
+func TestSessionLoad_ALostRecordWithAnUnreadableInventoryShowsNoReset(t *testing.T) {
+	t.Parallel()
+	h, cs, fakes := lostRecordHub(t, func(b *fakeBridge) { b.loadErr = strictRefusal(lostSession) })
+	const chatID marotte.ChatID = "c1"
+	onSession(t, cs, chatID, lostSession)
+	fakeSourceOf(t, h).lane.setCallErr(methodKiroWorkflowList, errors.New("workflow list call: write to ACP: broken pipe"))
+
+	if _, err := h.coord.openReleased(t.Context(), chatID, ""); err != nil {
+		t.Fatalf("openBridge: %v", err)
+	}
+
+	if _, loads := fakes.doors(); len(loads) != 1 || loads[0] {
+		t.Errorf("completed doors (load?) = %v, want the one session/new after the refusal", loads)
+	}
+	if got := contextResets(t, cs, chatID); len(got) != 0 {
+		t.Errorf("context resets = %v, want none for a chat that launched nothing", got)
+	}
+}

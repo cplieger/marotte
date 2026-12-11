@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -132,12 +133,7 @@ func TestPromptTurn_AnEmptyTurnDuringALaunchOnTheChatKeepsItsSession(t *testing.
 // A door opened while the refresh releases the empty turn's session must not load the session the chat is leaving.
 func TestPromptTurn_ADoorDuringAnEmptyTurnsRefreshOpensTheNextSession(t *testing.T) {
 	t.Parallel()
-	sideDoor := make(chan struct{}, 8)
-	h, cs, _, first, gate := keptRetryHub(t, func(b *fakeBridge) {
-		if b.sessionID != "sess-1" {
-			b.onStart = func() { sideDoor <- struct{}{} }
-		}
-	})
+	h, cs, _, first, gate := keptRetryHub(t, nil)
 	opened := make(chan marotte.SessionID, 1)
 	first.mu.Lock()
 	first.onRelease = func() {
@@ -149,10 +145,9 @@ func TestPromptTurn_ADoorDuringAnEmptyTurnsRefreshOpensTheNextSession(t *testing
 			}
 			opened <- sb.SessionID()
 		}()
-		// Give that door the time to read the record before the refresh detaches it, unless it waits.
-		select {
-		case <-sideDoor:
-		case <-time.After(200 * time.Millisecond):
+		// The door must wait at the chat's gate until the refresh detaches the record; one that skips it reads sess-1.
+		if !reachedIn("TestPromptTurn_ADoorDuringAnEmptyTurnsRefreshOpensTheNextSession", "lifecycleAt") {
+			t.Error("the door opened during the refresh never waited at the chat's gate")
 		}
 	}
 	first.mu.Unlock()
@@ -197,4 +192,22 @@ func TestPromptTurn_ARunLaunchedDuringAnEmptyTurnsRefreshIsDrivenFromItsSession(
 	if rec := chatRecord(t, cs, "c1"); rec.ACPSessionID != "sess-1" {
 		t.Errorf("chat runs %q, want it back on the run's launching session sess-1", rec.ACPSessionID)
 	}
+}
+
+// The refresh reads the run inventory before it holds the chat's gate: a run list kiro-cli is slow to answer must not
+// hold every admission on the chat.
+func TestPromptTurn_AnEmptyTurnsRunInventoryReadHoldsNoAdmission(t *testing.T) {
+	t.Parallel()
+	h, _, _, first, gate := keptRetryHub(t, nil)
+	release := holdCall(t, fakeSourceOf(t, h).lane, methodKiroWorkflowList)
+
+	endEmpty(first, gate)
+	parkedIn(t, "refreshForRetry", "listRaw")
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if waited, err := h.coord.AwaitNoClose(ctx, "c1"); err != nil {
+		t.Errorf("AwaitNoClose during the refresh's run list = (waited %v, %v), want the chat's gate free", waited, err)
+	}
+	release()
 }
