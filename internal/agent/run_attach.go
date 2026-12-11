@@ -93,6 +93,20 @@ func (rs *Runs) attachableChat(ctx context.Context, chatID marotte.ChatID) (stam
 // The door runs at the stamp attachableChat took, so a close since refuses it. A chat in Autonomous mode is refused
 // here, on the mode its record holds, which its door and every mode change write.
 func (rs *Runs) openChatSeat(ctx, pctx context.Context, chatID marotte.ChatID, stamp uint64) (*launchSeat, error) {
+	// Counted before the door, so an empty-turn refresh either sees this launch or holds the door it opens.
+	endLaunch := rs.coord.launches.hold(chatID)
+	seat, err := rs.openCountedChatSeat(ctx, pctx, chatID, stamp)
+	if err != nil {
+		endLaunch()
+		return nil, err
+	}
+	release := seat.release
+	seat.release = func() { release(); endLaunch() }
+	return seat, nil
+}
+
+// openCountedChatSeat is openChatSeat once the launch is counted.
+func (rs *Runs) openCountedChatSeat(ctx, pctx context.Context, chatID marotte.ChatID, stamp uint64) (*launchSeat, error) {
 	sb, release, err := rs.coord.openBridgeAt(pctx, chatID, "", command.Reservation{Chat: chatID, Stamp: stamp})
 	if err != nil {
 		return nil, rs.attachDoorErr(ctx, chatID, err)

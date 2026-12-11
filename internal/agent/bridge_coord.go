@@ -133,6 +133,8 @@ type bridgeCoordinator struct {
 	chatHasLiveRun func(marotte.ChatID) bool `wiring:"optional"`
 	// sessionHasLiveRun reports whether a live run of the chat keeps the session (sessionHoldsLiveRun). Nil means none.
 	sessionHasLiveRun func(chatID marotte.ChatID, acpSessionID string) bool `wiring:"optional"`
+	// launches counts the launches creating a run on a chat's own session (chatLaunches).
+	launches chatLaunches
 	// returnTo names the session of returnable, the chat's earlier sessions, it goes back to from current for its live
 	// runs (returnSession). Nil means none.
 	returnTo func(chatID marotte.ChatID, current string, returnable []string) string `wiring:"optional"`
@@ -1730,14 +1732,20 @@ func awaitForwardExit(ctx context.Context, exit <-chan struct{}) bool {
 // detach the record from it (detachRetried). A context check precedes each step, and a step skipped for a cut answers
 // the cut, so a close that commits during it leaves the rest to its teardown. The detach is the line: a close
 // committed before the closure's check keeps the id, and one after it is ordered after the refresh. A session that
-// launched a live run is kept whole and answers command.ErrSessionLaunchedRun.
+// launched a live run, or that a launch is creating a run on, answers command.ErrSessionLaunchedRun: checked before
+// the release, it is kept whole, and checked again once the forward drained, the record keeps naming it.
 func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte.ChatID, sb *sharedBridge) error {
+	// Held from the first check to the detach, so no door reads the id the detach clears and no launch takes the
+	// session as its seat: a run started on it there would be cut off from the chat.
+	gate := bc.turns.gates.hold(chatID)
+	defer gate.release()
 	return sb.use(ctx, func(ctx context.Context, s engineSession) error {
 		cut := func() error { return fmt.Errorf("empty-turn refresh: %w", context.Cause(ctx)) }
 		if ctx.Err() != nil {
 			return cut()
 		}
-		if bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(chatID, string(s.SessionID())) {
+		sessionID := string(s.SessionID())
+		if bc.retryKeeps(chatID, sessionID) {
 			return command.ErrSessionLaunchedRun
 		}
 		exit := bc.turns.forwardExit(chatID)
@@ -1747,13 +1755,54 @@ func (bc *bridgeCoordinator) refreshForRetry(ctx context.Context, chatID marotte
 				return cut()
 			}
 			bc.closeTurnOnBridgeDeath(ctx, chatID, marotte.TurnOutcomeInterrupted)
+			// The drained forward may have leased a run from a run_start it held.
+			if bc.retryKeeps(chatID, sessionID) {
+				return command.ErrSessionLaunchedRun
+			}
 		}
-		err := bc.detachRetried(ctx, chatID, string(s.SessionID()))
+		err := bc.detachRetried(ctx, chatID, sessionID)
 		if ctx.Err() != nil {
 			return cut()
 		}
 		return err
 	})
+}
+
+// retryKeeps reports whether an empty turn's retry stays on sessionID: a launch is creating a run on the chat's
+// session, or a live run keeps it (sessionHasLiveRun).
+func (bc *bridgeCoordinator) retryKeeps(chatID marotte.ChatID, sessionID string) bool {
+	return bc.launches.held(chatID) || (bc.sessionHasLiveRun != nil && bc.sessionHasLiveRun(chatID, sessionID))
+}
+
+// chatLaunches counts per chat the launches creating a run on the chat's own session, from before their door until
+// the run's lease names that session. A launch counted before an empty-turn refresh's gate hold is seen by its
+// check, and one counted after it meets the hold at its door and opens on the session the refresh leaves.
+type chatLaunches struct {
+	chats map[marotte.ChatID]int
+	mu    sync.Mutex
+}
+
+// hold counts one launch on chatID's session until the idempotent release.
+func (l *chatLaunches) hold(chatID marotte.ChatID) (release func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.chats == nil {
+		l.chats = map[marotte.ChatID]int{}
+	}
+	l.chats[chatID]++
+	return sync.OnceFunc(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.chats[chatID]--; l.chats[chatID] == 0 {
+			delete(l.chats, chatID)
+		}
+	})
+}
+
+func (l *chatLaunches) held(chatID marotte.ChatID) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.chats[chatID] > 0
 }
 
 // detachRetried blanks the record's session id while it still names sessionID and ctx stands, then records the
