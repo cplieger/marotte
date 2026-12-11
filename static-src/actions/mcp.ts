@@ -1,7 +1,8 @@
 import { ActionError, apiAction, retryNetwork, REPLAY, RETRY_STANDARD } from "./index.js";
-import type { ApiErrorInfo, ApiErrorDecision } from "./index.js";
+import type { ActionErrorLike, ApiErrorInfo, ApiErrorDecision } from "./index.js";
 
 import {
+  mcpState,
   type Server,
   updateConfiguredEntry,
   removeConfiguredEntry,
@@ -86,6 +87,13 @@ interface ToggleArgs {
   enabled: boolean;
 }
 
+/** reactive keeps a write's optimistic change when it may have run, so the list is read again for the truth. */
+function rereadIfMayHaveRun(err: ActionErrorLike): void {
+  if (err.mayHaveRun === true) {
+    mcpState.refetchServers();
+  }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const toggleServer = apiAction<ToggleArgs, void, Server>({
   name: "mcp.toggle_server",
@@ -108,6 +116,7 @@ export const toggleServer = apiAction<ToggleArgs, void, Server>({
       updateConfiguredEntry(op.id, { enabled: op.enabled });
     }
   },
+  onError: rereadIfMayHaveRun,
   error: "Could not toggle integration",
 });
 
@@ -135,6 +144,7 @@ export const deleteServer = apiAction<DeleteArgs, void, [Server, number]>({
       insertConfiguredEntry(entry, atIndex);
     }
   },
+  onError: rereadIfMayHaveRun,
   error: "Could not remove integration",
 });
 
