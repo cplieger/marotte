@@ -6,7 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/cplieger/go/httpcache v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/httpclient v1.2.0 // indirect
-	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.4 // indirect
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.5 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.3 // indirect
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.3 // indirect
