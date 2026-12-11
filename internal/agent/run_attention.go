@@ -1371,7 +1371,7 @@ const stalledBranchNext = "Pause then resume the run (" + runPauseResume + "), w
 func enginePausedNext(r *attnRun, status string) string {
 	if status == string(marotte.RunStatusRunning) {
 		if !r.stoppedAt.IsZero() {
-			return "marotte stopped resuming the run on its own: it kept pausing with no progress between resumes. " +
+			return "marotte stopped resuming the run on its own: it kept pausing again soon after each resume. " +
 				stalledBranchNext
 		}
 		return "No sibling is progressing: " + stalledBranchNext
