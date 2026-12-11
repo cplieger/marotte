@@ -50,7 +50,7 @@ describe("listForges", () => {
 
   it("fetches /api/forges and does NOT fetch status-all", async () => {
     mockFetch.mockImplementation((url: string) => {
-      if (url === "/api/forges") {
+      if (new URL(url, location.origin).pathname === "/api/forges") {
         return Promise.resolve(new Response(JSON.stringify(forgesResp), { status: 200 }));
       }
       return Promise.resolve(new Response("", { status: 404 }));
@@ -60,9 +60,9 @@ describe("listForges", () => {
     expect(result?.forges).toHaveLength(1);
     expect(result?.oauth).toEqual({ github: true });
     const urls = mockFetch.mock.calls.map((c) => c[0]);
-    expect(urls).toContain("/api/forges");
+    expect(urls).toContain(`${location.origin}/api/forges`);
     // Git status belongs to the other shared store; fetching it here is the duplication they remove.
-    expect(urls).not.toContain("/api/git/status-all");
+    expect(urls).not.toContain(`${location.origin}/api/git/status-all`);
   });
 
   // A read joined to one issued before a sign-in would answer the rows from before it.

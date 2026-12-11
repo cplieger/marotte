@@ -73,7 +73,7 @@ describe("ssh.create_key", () => {
     const o = await createKey.dispatch({ name: "web1_ed25519" }).outcome;
     expect(o).toMatchObject({ status: "success", value: KEY });
     expect(sent()).toEqual({
-      url: "/api/ssh/keys",
+      url: `${location.origin}/api/ssh/keys`,
       method: "POST",
       body: { name: "web1_ed25519" },
     });
@@ -136,7 +136,11 @@ describe("the other /api/ssh actions", () => {
     };
     const o = await saveHost.dispatch(input).outcome;
     expect(o).toMatchObject({ status: "success", value: saved });
-    expect(sent()).toEqual({ url: "/api/ssh/hosts", method: "POST", body: input });
+    expect(sent()).toEqual({
+      url: `${location.origin}/api/ssh/hosts`,
+      method: "POST",
+      body: input,
+    });
   });
 
   it("removes a host", async () => {
@@ -144,7 +148,7 @@ describe("the other /api/ssh actions", () => {
     const o = await removeHost.dispatch({ alias: "web1", revision: "0123456789abcdef" }).outcome;
     expect(o.status).toBe("success");
     expect(sent()).toMatchObject({
-      url: "/api/ssh/hosts/web1?revision=0123456789abcdef",
+      url: `${location.origin}/api/ssh/hosts/web1?revision=0123456789abcdef`,
       method: "DELETE",
     });
   });
@@ -155,7 +159,10 @@ describe("the other /api/ssh actions", () => {
       status: "success",
       value: SCAN,
     });
-    expect(sent()).toMatchObject({ url: "/api/ssh/hosts/web1/scan", method: "POST" });
+    expect(sent()).toMatchObject({
+      url: `${location.origin}/api/ssh/hosts/web1/scan`,
+      method: "POST",
+    });
 
     mockFetch.mockReset();
     answer(200, { ...SCAN, state: "pinned" });
@@ -163,7 +170,7 @@ describe("the other /api/ssh actions", () => {
     await trustHost.dispatch({ alias: "web1", host_pattern: SCAN.host_pattern, fingerprints: fps })
       .outcome;
     expect(sent()).toEqual({
-      url: "/api/ssh/hosts/web1/trust",
+      url: `${location.origin}/api/ssh/hosts/web1/trust`,
       method: "POST",
       body: { host_pattern: SCAN.host_pattern, fingerprints: fps },
     });
@@ -177,7 +184,7 @@ describe("the other /api/ssh actions", () => {
       value: { code: "ok", detail: "" },
     });
     expect(sent()).toEqual({
-      url: "/api/ssh/hosts/web1/check",
+      url: `${location.origin}/api/ssh/hosts/web1/check`,
       method: "POST",
       body: { host_pattern: SCAN.host_pattern },
     });

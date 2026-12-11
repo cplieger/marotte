@@ -8,7 +8,7 @@ import { confirm as confirmDialog } from "./confirm.js";
 import { FORGE_ICONS, ICON_CLOSE_UI, ICON_EXTERNAL, ICON_GLOBE, ICON_PLUS_UI } from "./icons.js";
 import type { ConfiguredForge, ForgeKind, Repo } from "./wire/types.gen.js";
 import { FORGE_META, FORGE_URLS, kindTitle } from "./forge-types.js";
-import { probeForge, signOut } from "./actions/forge.js";
+import { probeForge, signOutOf } from "./actions/forge.js";
 import {
   ensureListing,
   forgeRows,
@@ -562,7 +562,7 @@ function setRowNote(id: string, note: string): void {
 async function onProbe(id: string): Promise<void> {
   setRowNote(id, "");
   const o = await probeForge.dispatch({ forgeId: id }).outcome;
-  if (o.status === "cancelled") {
+  if (o.status === "cancelled" || o.status === "waiting") {
     return;
   }
   if (o.status === "error") {
@@ -841,7 +841,7 @@ async function onSignOut(id: string, account: string, btn: HTMLButtonElement): P
   }
   runRowRequest(btn, join(id, "sign out"), async () => {
     setRowNote(id, "");
-    const o = await signOut.dispatch({ forgeId: id }).outcome;
+    const o = await signOutOf(id);
     if (o.status === "cancelled") {
       return;
     }

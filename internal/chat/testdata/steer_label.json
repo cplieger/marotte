@@ -51,9 +51,9 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2548",
+        "internal/agent/bridge_coord.go:2562",
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:950"
+        "internal/agent/runtime.go:952"
       ]
     },
     {
@@ -199,7 +199,7 @@
       "reason": "boundary",
       "label": "Not read · the turn ended first",
       "sites": [
-        "internal/agent/command_chat_ops.go:160",
+        "internal/agent/command_chat_ops.go:163",
         "internal/agent/steer_buffer.go:536",
         "internal/translate/steering.go:203"
       ]
@@ -220,7 +220,7 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:944",
+        "internal/agent/runtime.go:946",
         "internal/chat/store_log.go:140"
       ]
     },
@@ -230,7 +230,7 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/agent/run_appender.go:431",
+        "internal/agent/run_appender.go:435",
         "internal/agent/run_message.go:542",
         "internal/translate/steering.go:130",
         "internal/translate/steering.go:277"
@@ -249,14 +249,14 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2548",
+      "site": "internal/agent/bridge_coord.go:2562",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/command_chat_ops.go:160",
+      "site": "internal/agent/command_chat_ops.go:163",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
@@ -277,7 +277,7 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/run_appender.go:431",
+      "site": "internal/agent/run_appender.go:435",
       "form": "literal",
       "origin": "user",
       "state": "read",
@@ -305,14 +305,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:944",
+      "site": "internal/agent/runtime.go:946",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:950",
+      "site": "internal/agent/runtime.go:952",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",

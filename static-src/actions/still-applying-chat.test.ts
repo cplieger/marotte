@@ -41,7 +41,7 @@ const stillApplying: SendResult = {
   reason: "still_applying",
 };
 const timedOut: SendResult = { ok: false, status: 0, error: "Request timed out", code: "timeout" };
-const refused: SendResult = { ok: false, status: 502, error: "kiro-cli refused" };
+const refused: SendResult = { ok: false, status: 409, error: "kiro-cli refused" };
 
 beforeEach(() => {
   resetActionFramework();

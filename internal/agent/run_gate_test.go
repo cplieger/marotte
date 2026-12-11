@@ -568,13 +568,22 @@ func TestSignInGate_ALaunchIsRefusedBeforeAnythingIsCreated(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/runs",
-		strings.NewReader(`{"source":"bundled://demo"}`))
+		strings.NewReader(`{"source":"bundled://demo","chat_id":"c1"}`))
 	g.h.runRoutes.handleLaunch(rec, req)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "sign_in_required") {
 		t.Errorf("POST /api/runs signed out = %d %s, want 409 sign_in_required", rec.Code, rec.Body.String())
 	}
 	if calls := g.br.callLog(); slices.Contains(calls, methodKiroWorkflowNew) {
 		t.Errorf("calls = %v, want no workflow/new", calls)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/runs",
+		strings.NewReader(`{"source":"bundled://demo","chat_id":"c-gone"}`))
+	g.h.runRoutes.handleLaunch(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"chat_not_found"`) {
+		t.Errorf("POST /api/runs signed out naming no chat = %d %s, want 400 chat_not_found, which the gate must not mask",
+			rec.Code, rec.Body.String())
 	}
 
 	g.signIn(t)

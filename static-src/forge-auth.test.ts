@@ -471,7 +471,7 @@ describe("forge-auth: 4-section layout", () => {
     expect(checks).toHaveLength(2);
     checks[0]!.click();
     await until(() => probes().length > 0, "the pressed check to be sent");
-    expect(probes()).toEqual(["/api/forges/github%3Agithub.com/probe"]);
+    expect(probes()).toEqual([`${location.origin}/api/forges/github%3Agithub.com/probe`]);
     vi.unstubAllGlobals();
   });
 
@@ -514,9 +514,11 @@ describe("forge-auth: 4-section layout", () => {
     expect(q.title).toContain("Sign out of a@x.io");
     expect(q.confirmLabel).toBe("Sign out");
     expect(q.variant).toBe("destructive");
-    expect(fetchSpy).toHaveBeenCalledWith(
-      "/api/forges/github%3Agithub.com",
-      expect.objectContaining({ method: "DELETE" }),
+    await vi.waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith(
+        `${location.origin}/api/forges/github%3Agithub.com`,
+        expect.objectContaining({ method: "DELETE" }),
+      ),
     );
   });
 

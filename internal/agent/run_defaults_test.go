@@ -17,11 +17,12 @@ import (
 )
 
 // runDefaultsHub is a hub whose live catalog offers model-a (low, medium, high), model-c (low) and
-// auto (none), with one launchable recipe and a launch-rule store behind the run routes.
+// auto (none), with one launchable recipe, the chat c1 and a launch-rule store behind the run routes.
 func runDefaultsHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *http.ServeMux) {
 	t.Helper()
-	h, _, br := newTestHub(opts...)
+	h, cs, br := newTestHub(opts...)
 	launchableRecipe(br, "wf_pick")
+	seedAttachChat(t, cs)
 	h.catalog.SetModels([]marotte.SessionModel{
 		{ID: "model-a", Name: "Model A", EffortTiers: []string{"low", "medium", "high"}},
 		{ID: "model-c", Name: "Model C", EffortTiers: []string{"low"}},
@@ -65,11 +66,11 @@ func TestLaunchRoute_SendsTheModelPickOnlyWhenSet(t *testing.T) {
 		wantModel  any
 		wantEffort any
 	}{
-		{name: "default", body: `{"source":"bundled://publish"}`},
-		{name: "model only", body: `{"source":"bundled://publish","model":"model-a"}`, wantModel: "model-a"},
+		{name: "default", body: `{"source":"bundled://publish","chat_id":"c1"}`},
+		{name: "model only", body: `{"source":"bundled://publish","chat_id":"c1","model":"model-a"}`, wantModel: "model-a"},
 		{
 			name:      "model and effort",
-			body:      `{"source":"bundled://publish","model":"model-a","effort":"high"}`,
+			body:      `{"source":"bundled://publish","chat_id":"c1","model":"model-a","effort":"high"}`,
 			wantModel: "model-a", wantEffort: "high",
 		},
 	}
@@ -100,10 +101,10 @@ func TestLaunchRoute_RefusesAPickTheCatalogDoesNotOffer(t *testing.T) {
 	cases := []struct {
 		name, body, wantText string
 	}{
-		{name: "unknown model", body: `{"source":"bundled://publish","model":"model-e-9"}`, wantText: "the chosen model is not offered"},
-		{name: "effort with no model", body: `{"source":"bundled://publish","effort":"high"}`, wantText: "an effort needs a model"},
-		{name: "effort on a tierless model", body: `{"source":"bundled://publish","model":"auto","effort":"high"}`, wantText: "the chosen model offers no effort levels"},
-		{name: "tier the model does not offer", body: `{"source":"bundled://publish","model":"model-a","effort":"max"}`, wantText: "does not offer the chosen effort level"},
+		{name: "unknown model", body: `{"source":"bundled://publish","chat_id":"c1","model":"model-e-9"}`, wantText: "the chosen model is not offered"},
+		{name: "effort with no model", body: `{"source":"bundled://publish","chat_id":"c1","effort":"high"}`, wantText: "an effort needs a model"},
+		{name: "effort on a tierless model", body: `{"source":"bundled://publish","chat_id":"c1","model":"auto","effort":"high"}`, wantText: "the chosen model offers no effort levels"},
+		{name: "tier the model does not offer", body: `{"source":"bundled://publish","chat_id":"c1","model":"model-a","effort":"max"}`, wantText: "does not offer the chosen effort level"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -128,8 +129,9 @@ func TestLaunchRoute_ChecksThePickAgainstTheTemplateWithNoLiveCatalog(t *testing
 	t.Parallel()
 	newHub := func(t *testing.T) (*fakeBridge, *http.ServeMux) {
 		t.Helper()
-		h, _, br := newTestHub()
+		h, cs, br := newTestHub()
 		launchableRecipe(br, "wf_pick")
+		seedAttachChat(t, cs)
 		mux := http.NewServeMux()
 		(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
 		return br, mux
@@ -138,7 +140,7 @@ func TestLaunchRoute_ChecksThePickAgainstTheTemplateWithNoLiveCatalog(t *testing
 		br, mux := newHub(t)
 		br.callResults[methodKiroConfigTemplate] = json.RawMessage(`{"configOptions":[
 			{"id":"model","currentValue":"m-default","options":[{"value":"m-default","name":"Default Model"}]}]}`)
-		rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","model":"m-default"}`)
+		rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1","model":"m-default"}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("POST /api/runs = %d %s, want 200", rec.Code, rec.Body.String())
 		}
@@ -149,7 +151,7 @@ func TestLaunchRoute_ChecksThePickAgainstTheTemplateWithNoLiveCatalog(t *testing
 	t.Run("no catalog can be read", func(t *testing.T) {
 		br, mux := newHub(t)
 		br.callErrs = map[string]error{methodKiroConfigTemplate: errors.New("engine down")}
-		rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","model":"m-default"}`)
+		rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1","model":"m-default"}`)
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("POST /api/runs = %d %s, want 503", rec.Code, rec.Body.String())
 		}
@@ -169,7 +171,7 @@ func TestLaunchRoute_ChecksThePickAgainstTheTemplateWithNoLiveCatalog(t *testing
 	t.Run("a Default launch reads no catalog", func(t *testing.T) {
 		br, mux := newHub(t)
 		br.callErrs = map[string]error{methodKiroConfigTemplate: errors.New("engine down")}
-		if rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish"}`); rec.Code != http.StatusOK {
+		if rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`); rec.Code != http.StatusOK {
 			t.Errorf("POST /api/runs = %d %s, want 200", rec.Code, rec.Body.String())
 		}
 	})
@@ -257,7 +259,7 @@ func TestLaunch_SendsAStepPinTheCatalogDoesNotOffer(t *testing.T) {
 	t.Parallel()
 	_, br, mux := runDefaultsHub(t)
 	pinnedRecipe(br, planStep("review", "model-e-9", "xhigh"))
-	rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish"}`)
+	rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`)
 	if rec.Code != http.StatusOK {
 		t.Errorf("POST /api/runs = %d %s, want 200", rec.Code, rec.Body.String())
 	}
@@ -269,13 +271,14 @@ func TestLaunch_SendsAStepPinTheCatalogDoesNotOffer(t *testing.T) {
 // Only the run's own pick reads the model list, so a pinned plan launches while it is unreadable.
 func TestHandleLaunch_PinnedPlanNeedsNoModelList(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, cs, br := newTestHub()
 	launchableRecipe(br, "wf_pins")
+	seedAttachChat(t, cs)
 	pinnedRecipe(br, planStep("review", "model-a", "high"))
 	br.callErrs = map[string]error{methodKiroConfigTemplate: errors.New("engine down")}
 	mux := http.NewServeMux()
 	(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
-	if rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish"}`); rec.Code != http.StatusOK {
+	if rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`); rec.Code != http.StatusOK {
 		t.Errorf("POST /api/runs = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }
@@ -301,7 +304,7 @@ func TestHandleLaunch_CarriesWorkflowNewWarnings(t *testing.T) {
 	_, br, mux := runDefaultsHub(t)
 	const warning = "[workflow] step 'a' modelId 'm-x' is not a served model; the step fails at its first model call"
 	br.setCallResult(methodKiroWorkflowNew, json.RawMessage(`{"workflowId":"wf_pick","warnings":["`+warning+`"]}`))
-	rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish"}`)
+	rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /api/runs = %d %s, want 200", rec.Code, rec.Body.String())
 	}
@@ -324,7 +327,7 @@ func TestHandleLaunch_OmitsWarningsWhenKASSentNone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, br, mux := runDefaultsHub(t)
 			br.setCallResult(methodKiroWorkflowNew, json.RawMessage(answer))
-			rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish"}`)
+			rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`)
 			var body map[string]json.RawMessage
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 				t.Fatalf("decode %s: %v", rec.Body.String(), err)

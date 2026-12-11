@@ -28,12 +28,17 @@ let requests = 0;
 vi.mock("./actions/editor.js", async (importOriginal) => ({
   ...(await importOriginal<typeof EditorActions>()),
   statFile: {
+    // A dispatch handle: pollAction awaits the answer, then reads its outcome.
     dispatch: (args: { shown: () => boolean }) => {
-      if (!args.shown()) {
-        return Promise.resolve({ kind: "skipped" });
+      let answer: Answer | { kind: "skipped" } = { kind: "skipped" };
+      if (args.shown()) {
+        requests++;
+        answer = next;
       }
-      requests++;
-      return Promise.resolve(next);
+      const handle = Promise.resolve(answer);
+      return Object.assign(handle, {
+        outcome: handle.then((value) => ({ status: "success", value })),
+      });
     },
   },
 }));

@@ -24,13 +24,13 @@ import {
   RETRY_LABEL,
 } from "./model-list.js";
 import { makeExpandable, collapseAll, type Expandable } from "./pill-expand.js";
-import { transportAction, RETRY_STANDARD } from "./actions/index.js";
+import { transportAction, REPLAY, RETRY_STANDARD } from "./actions/index.js";
 import { reconcile } from "./reconcile.js";
 import { repaintKeepingFocus } from "./focus-keep.js";
 import { el, effect, untracked } from "@cplieger/reactive";
 import { iconEl } from "./icon-el.js";
 import { errorAbout } from "./actions/subject.js";
-import { retryUnlessStill, stillOr } from "./actions/still-applying.js";
+import { retryUnlessStill, rolledBackWhileStill, stillOr } from "./actions/still-applying.js";
 import { ICON_MODEL, modelIcon } from "./icons.js";
 import {
   THINKING_OFF,
@@ -65,34 +65,38 @@ export const setEffortAction = transportAction<
 >({
   name: "chat.set_effort",
   effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID, level }) => ({
     type: "set_effort",
     chat_id: chatID,
     payload: { level },
   }),
-  optimistic: ({ chatID, level }) => {
-    const session = get(chatID);
-    if (session === undefined) {
-      return undefined;
-    }
-    const prev = session.effort ?? "";
-    const thinking = session.thinking_choice ?? "";
-    const thinkingActive = session.thinking_active ?? "";
-    setEffort(chatID, level);
-    // A tier pick turns thinking back on server-side (CmdSetEffort), so the slider
-    // leaves its Off stop in the same gesture.
-    if (thinkingIsOff(session, getCachedModels())) {
-      setThinkingChoice(chatID, "on", thinkingActive === "" ? "" : "on");
-    }
-    return { prev, thinking, thinkingActive };
-  },
-  rollback: ({ chatID }, op) => {
-    if (op !== undefined) {
-      setEffort(chatID, op.prev);
-      setThinkingChoice(chatID, op.thinking, op.thinkingActive);
-    }
-  },
+  ...rolledBackWhileStill(
+    ({ chatID, level }) => {
+      const session = get(chatID);
+      if (session === undefined) {
+        return undefined;
+      }
+      const prev = session.effort ?? "";
+      const thinking = session.thinking_choice ?? "";
+      const thinkingActive = session.thinking_active ?? "";
+      setEffort(chatID, level);
+      // A tier pick turns thinking back on server-side (CmdSetEffort), so the slider
+      // leaves its Off stop in the same gesture.
+      if (thinkingIsOff(session, getCachedModels())) {
+        setThinkingChoice(chatID, "on", thinkingActive === "" ? "" : "on");
+      }
+      return { prev, thinking, thinkingActive };
+    },
+    ({ chatID }, op) => {
+      if (op !== undefined) {
+        setEffort(chatID, op.prev);
+        setThinkingChoice(chatID, op.thinking, op.thinkingActive);
+      }
+    },
+  ),
   retryable: retryUnlessStill,
   retry: RETRY_STANDARD,
   error: errorAbout(
@@ -109,27 +113,31 @@ export const setThinkingOffAction = transportAction<
 >({
   name: "chat.set_thinking",
   effect: "write",
+  idempotencyKey: true,
+  replay: REPLAY,
   scope: ({ chatID }) => `chat:${chatID}`,
   command: ({ chatID }) => ({
     type: "set_thinking",
     chat_id: chatID,
     payload: { enabled: false },
   }),
-  optimistic: ({ chatID }) => {
-    const session = get(chatID);
-    if (session === undefined) {
-      return undefined;
-    }
-    const thinking = session.thinking_choice ?? "";
-    const thinkingActive = session.thinking_active ?? "";
-    setThinkingChoice(chatID, "off", thinkingActive === "" ? "" : "off");
-    return { thinking, thinkingActive };
-  },
-  rollback: ({ chatID }, op) => {
-    if (op !== undefined) {
-      setThinkingChoice(chatID, op.thinking, op.thinkingActive);
-    }
-  },
+  ...rolledBackWhileStill(
+    ({ chatID }) => {
+      const session = get(chatID);
+      if (session === undefined) {
+        return undefined;
+      }
+      const thinking = session.thinking_choice ?? "";
+      const thinkingActive = session.thinking_active ?? "";
+      setThinkingChoice(chatID, "off", thinkingActive === "" ? "" : "off");
+      return { thinking, thinkingActive };
+    },
+    ({ chatID }, op) => {
+      if (op !== undefined) {
+        setThinkingChoice(chatID, op.thinking, op.thinkingActive);
+      }
+    },
+  ),
   retryable: retryUnlessStill,
   retry: RETRY_STANDARD,
   error: errorAbout(

@@ -41,7 +41,7 @@ describe("preview.grant", () => {
     const out = await grantPreview.dispatch("/workspace/demo/index.html");
     expect(out).toEqual({ kind: "granted", grant: GRANT });
     const [url, opts] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/preview/grant");
+    expect(url).toBe(`${location.origin}/api/preview/grant`);
     expect(opts.method).toBe("POST");
     expect(JSON.parse(opts.body as string)).toEqual({ path: "/workspace/demo/index.html" });
   });
@@ -94,7 +94,9 @@ describe("preview.stamp", () => {
     const out = await previewStamp.dispatch("/workspace/my demo/index.html");
     expect(out).toEqual({ stamp: "ab", epoch: "e1", entries: 3, truncated: false });
     const [url] = mockFetch.mock.calls[0]!;
-    expect(url).toBe("/api/preview/stamp?path=%2Fworkspace%2Fmy%20demo%2Findex.html");
+    expect(url).toBe(
+      `${location.origin}/api/preview/stamp?path=%2Fworkspace%2Fmy%20demo%2Findex.html`,
+    );
   });
 
   it("resolves null on a failure, so the poll reads it as no news", async () => {

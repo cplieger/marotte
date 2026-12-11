@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mayHaveRun } from "./__test-helpers__/may-have-run.js";
 
 vi.mock("./api-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -361,7 +362,7 @@ describe("forge-auth: the connection row", () => {
     expect(check.disabled).toBe(true);
     expect(check.getAttribute("aria-busy")).toBe("true");
     await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-    expect(spy.mock.calls[0]![0]).toBe("/api/forges/github%3Agithub.com/probe");
+    expect(spy.mock.calls[0]![0]).toBe(`${location.origin}/api/forges/github%3Agithub.com/probe`);
     rowsNow = [account()];
     answer(0, json({ forge: account() }));
     await vi.waitFor(() =>
@@ -496,7 +497,7 @@ describe("forge-auth: the connection row", () => {
     answer(0, json({ error: "the records file could not be written" }, 500));
     await vi.waitFor(() => {
       expect(row.querySelector(".forge-account-identity .forge-account-error")?.textContent).toBe(
-        "Could not sign out. the records file could not be written",
+        mayHaveRun("Could not sign out. the records file could not be written"),
       );
     });
     expect(row.isConnected && !row.hidden).toBe(true);
@@ -649,7 +650,9 @@ describe("forge-auth: the connection row", () => {
       addOwner(block, "beta");
       await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
 
-      expect(spy.mock.calls[0]![0]).toBe("/api/forges/github%3Agithub.com/owners");
+      expect(spy.mock.calls[0]![0]).toBe(
+        `${location.origin}/api/forges/github%3Agithub.com/owners`,
+      );
       expect(spy.mock.calls[0]![1]!.method).toBe("PUT");
       expect(bodyOf(spy, 0)).toEqual({ owners: ["acme", "beta"] });
       answer(0, json({ owners: ["acme", "beta"] }));

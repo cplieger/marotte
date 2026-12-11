@@ -18,10 +18,10 @@ import (
 
 // Origin says which launch produced the run: scheduled (bounded by its next slot and the
 // ceiling, unattended, sweepable), triggered (a forge event's launch rule: ceiling,
-// unattended, sweepable), manual (ceiling, attended, sweepable), agent (ceiling alone,
-// chat-parented, excluded from the orphan sweep's cancel arm), attached (chat-parented as
-// agent is, launched on a chat's session by an API caller; it yields to its recipe's next
-// slot as manual does).
+// unattended, sweepable), manual (a parentless run's retry, or an unleased host-lane run_start:
+// ceiling, attended, sweepable), agent (ceiling alone, chat-parented, excluded from the orphan
+// sweep's cancel arm), attached (chat-parented as agent is, launched on a chat's session by an
+// API caller; it yields to its recipe's next slot).
 type Origin string
 
 // The five launches marotte knows. There is no `tui` value: a TUI-launched run has no

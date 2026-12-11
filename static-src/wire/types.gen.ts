@@ -110,7 +110,7 @@ export type RunEntryOrigin = "prompt" | "queue" | "tangent" | "summary" | "retry
 
 export type RunEntryState = "pending" | "paused" | "held" | "offered" | "in_kas" | "starting" | "running" | "stopping" | "closing";
 
-export type RunLaunchRefusal = "chat_not_found" | "chat_closed" | "chat_session_unavailable" | "chat_autonomous" | "chat_no_folder" | "recipe_busy";
+export type RunLaunchRefusal = "chat_required" | "chat_not_found" | "chat_closed" | "chat_session_unavailable" | "chat_autonomous" | "chat_no_folder" | "recipe_busy" | "source_required" | "recipe_unknown" | "agent_name_invalid" | "agent_prompt_required" | "launch_refused";
 
 export type RunNodeStatus = "pending" | "running" | "paused" | "completed" | "failed" | "aborted" | "skipped";
 
@@ -4526,7 +4526,7 @@ export interface RunHealthRow {
 }
 
 /**
- * RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
+ * RunLaunchRequest is POST /api/runs's body: launch one recipe attached to a chat.
  *
  * Source is `_kiro/workflow/listRecipes`' own value verbatim. The server
  * re-validates it against a fresh listRecipes call rather than trusting it, so the
@@ -4540,10 +4540,10 @@ export interface RunLaunchRequest {
   model?: string;
   effort?: string;
   /**
-   * ChatID attaches the run to this chat: the chat's session parents it, so the run shows in the chat and its end
-   * wakes the chat's agent. Empty launches the run parentless.
+   * ChatID is the chat the run reports to: the chat's session parents it, so the run shows in the chat and its end
+   * wakes the chat's agent. Required: a request naming none is refused (RunLaunchChatRequired).
    */
-  chat_id?: string;
+  chat_id: string;
 }
 
 /**
@@ -4665,7 +4665,7 @@ export interface RunStanding {
  * client that has never fetched the run.
  *
  * Unattended is "scheduled" or "triggered" for a run that began with nobody looking, and empty otherwise. Only the
- * launch path knows it, since a manual launch is parentless too.
+ * launch path knows it, since a parentless retry or a legacy parentless run is parentless too.
  *
  * Initiator and InitiatorReason are KAS's attribution on the `run_start` a resume emits, verbatim; a launch carries
  * neither.

@@ -256,14 +256,15 @@ func TestLaunch_OnlyAScheduledRunSendsALabel(t *testing.T) {
 			t.Errorf("runLabel = %v, want %q", got, "publish · scheduled")
 		}
 	})
-	t.Run("manual", func(t *testing.T) {
-		h, _, br := newTestHub()
-		launchableRecipe(br, "wf_manual")
-		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+	t.Run("attached", func(t *testing.T) {
+		h, cs, br := newTestHub()
+		launchableRecipe(br, "wf_attached")
+		seedAttachChat(t, cs)
+		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
 		if got, ok := br.paramsFor(methodKiroWorkflowNew)["runLabel"]; ok {
-			t.Errorf("runLabel = %v on a manual launch, want none", got)
+			t.Errorf("runLabel = %v on an attached launch, want none", got)
 		}
 	})
 }

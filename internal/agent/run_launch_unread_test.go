@@ -23,7 +23,7 @@ func undecodedReply() error {
 func launchReq(t *testing.T) *http.Request {
 	t.Helper()
 	return httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/runs",
-		strings.NewReader(`{"source":"bundled://publish"}`))
+		strings.NewReader(`{"source":"bundled://publish","chat_id":"c1"}`))
 }
 
 // An invoke whose answer arrived unread may have started the run, so the run keeps its lease and its deadline,
@@ -36,8 +36,7 @@ func TestLaunch_AnInvokeWhoseAnswerWasUnreadKeepsItsLease(t *testing.T) {
 	}
 	for name, callErr := range unread {
 		t.Run(name+" on the launch route", func(t *testing.T) {
-			h, _, br := newTestHub()
-			launchableRecipe(br, "wf_1")
+			h, _, br := attachHub(t)
 			br.setCallErr(methodKiroWorkflowInvoke, callErr)
 
 			rec := httptest.NewRecorder()
@@ -93,8 +92,7 @@ func TestLaunch_AnInvokeWhoseAnswerWasUnreadKeepsItsLease(t *testing.T) {
 	})
 
 	t.Run("a parse error KAS itself sends on the launch route", func(t *testing.T) {
-		h, _, br := newTestHub()
-		launchableRecipe(br, "wf_1")
+		h, _, br := attachHub(t)
 		br.setCallRPCErr(methodKiroWorkflowInvoke,
 			&marotte.RPCError{Code: marotte.RPCCodeParseError, Message: "Parse error"})
 
@@ -124,8 +122,7 @@ func TestLaunch_ANewWhoseAnswerWasUnreadSendsTheReaderToHistory(t *testing.T) {
 	}
 	for name, arm := range cases {
 		t.Run(name+" on the launch route", func(t *testing.T) {
-			h, _, br := newTestHub()
-			launchableRecipe(br, "wf_1")
+			h, _, br := attachHub(t)
 			arm(br)
 
 			rec := httptest.NewRecorder()

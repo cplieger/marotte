@@ -52,13 +52,13 @@ func (c *capture) search(msg *marotte.RPCResponse) (any, error) {
 
 // TestKASSendsSearchToTheClient proves the pinned kiro-cli sends grep_search and file_search to the
 // client once marotte advertises textSearch and findFiles, and that KAS logs no rg fallback. It
-// spends model credits, so it needs MAROTTE_LIVE_KIRO_CLI and -kas-search.
+// spends model credits, so it needs MAROTTE_LIVE_KIRO_CLI, MAROTTE_CAPTURE_SIGNIN and -kas-search.
 func TestKASSendsSearchToTheClient(t *testing.T) {
 	if !*kasSearch {
 		t.Skip("-kas-search not set: the test spends credits")
 	}
-	bin, pin := liveKiroCLI(t)
-	c := newCapture(t, &captureEnv{cli: bin, kiroCLI: pin})
+	env := liveCaptureEnv(t)
+	c := newCapture(t, &env)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*turnBudget)
 	defer cancel()
 	e, err := c.startEngine(ctx, marotte.EngineFeatures{})

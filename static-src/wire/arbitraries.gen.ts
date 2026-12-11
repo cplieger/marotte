@@ -64,7 +64,7 @@ export const arbRunAskText: fc.Arbitrary<RunAskText> = fc.constantFrom("asked", 
 export const arbRunEntryKind: fc.Arbitrary<RunEntryKind> = fc.constantFrom("turn", "row", "retry", "revert");
 export const arbRunEntryOrigin: fc.Arbitrary<RunEntryOrigin> = fc.constantFrom("prompt", "queue", "tangent", "summary", "retry", "wire", "run", "carried", "rewind", "notify", "throttle");
 export const arbRunEntryState: fc.Arbitrary<RunEntryState> = fc.constantFrom("pending", "paused", "held", "offered", "in_kas", "starting", "running", "stopping", "closing");
-export const arbRunLaunchRefusal: fc.Arbitrary<RunLaunchRefusal> = fc.constantFrom("chat_not_found", "chat_closed", "chat_session_unavailable", "chat_autonomous", "chat_no_folder", "recipe_busy");
+export const arbRunLaunchRefusal: fc.Arbitrary<RunLaunchRefusal> = fc.constantFrom("chat_required", "chat_not_found", "chat_closed", "chat_session_unavailable", "chat_autonomous", "chat_no_folder", "recipe_busy", "source_required", "recipe_unknown", "agent_name_invalid", "agent_prompt_required", "launch_refused");
 export const arbRunNodeStatus: fc.Arbitrary<RunNodeStatus> = fc.constantFrom("pending", "running", "paused", "completed", "failed", "aborted", "skipped");
 export const arbRunProgressKind: fc.Arbitrary<RunProgressKind> = fc.constantFrom("node_start", "node_complete", "node_paused", "loop_iteration", "watch_poll", "paused", "steps_queued", "silence");
 export const arbRunStandingKind: fc.Arbitrary<RunStandingKind> = fc.constantFrom("step", "watch", "pass_limit");
@@ -3378,7 +3378,7 @@ const arbModel = fc.letrec<{
       effort: fc.string(),
       chat_id: fc.string(),
     },
-    { requiredKeys: ["source"] },
+    { requiredKeys: ["source", "chat_id"] },
   ),
   RunLaunchedResponse: fc.record(
     {

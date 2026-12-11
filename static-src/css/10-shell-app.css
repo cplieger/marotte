@@ -224,24 +224,32 @@ body.sidebar-resizing {
   --history-on: 0;
   --history-n: 0;
 
+  /* Whether a shown header sits above Pinned, Bots and History, so it draws its rule (12-tabs.css). */
+  --pinned-rule: var(--open-head);
+  --bots-rule: max(var(--open-head), var(--pinned-on));
+  --history-rule: max(var(--open-head), var(--pinned-on), var(--bots-on));
+
   /* The tab sections' height with those rows: the Open list's inset and header, Pinned's, Bots' and
-     History's gap, header and inset while shown (a folded list keeps its inset), every counted row, and the
-     scroller's end padding. */
+     History's gap, rule, header and inset while shown (a folded list keeps its inset), every counted row,
+     and the scroller's end padding. */
   --tabs-need: calc(
     2 * var(--sp-1) + var(--open-head) * var(--row-tap-dense) + var(--open-n) * var(--tab-row-h) +
       max(0, var(--open-n) - 1) * var(--sp-05) + var(--pinned-on) *
       (
-        2 * var(--sp-1) + var(--row-tap-dense) + var(--pinned-n) * var(--tab-row-h) +
-          max(0, var(--pinned-n) - 1) * var(--sp-05)
+        2 * var(--sp-1) + var(--pinned-rule) * (var(--sp-1) + var(--hairline)) +
+          var(--row-tap-dense) + var(--pinned-n) * var(--tab-row-h) + max(0, var(--pinned-n) - 1) *
+          var(--sp-05)
       ) +
       var(--bots-on) *
       (
-        2 * var(--sp-1) + var(--row-tap-dense) + var(--bots-n) * var(--tab-row-h) +
-          max(0, var(--bots-n) - 1) * var(--sp-05)
+        2 * var(--sp-1) + var(--bots-rule) * (var(--sp-1) + var(--hairline)) +
+          var(--row-tap-dense) + var(--bots-n) * var(--tab-row-h) + max(0, var(--bots-n) - 1) *
+          var(--sp-05)
       ) +
       var(--history-on) *
       (
-        2 * var(--sp-1) + var(--row-tap-dense) + var(--history-n) * var(--tab-row-h) +
+        2 * var(--sp-1) + var(--history-rule) * (var(--sp-1) + var(--hairline)) +
+          var(--row-tap-dense) + var(--history-n) * var(--tab-row-h) +
           max(0, var(--history-n) - 1) * var(--sp-05)
       )
   );

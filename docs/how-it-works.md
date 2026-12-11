@@ -45,7 +45,7 @@ On every start, marotte runs the installed kiro-cli to confirm it is the expecte
 | `kiro-cli install retrying` | An attempt failed and the next one is waiting. |
 | `kiro-cli unavailable` | Four attempts failed. A container restart starts again. |
 | `kiro-cli required settings not enforced` | marotte could not switch off kiro-cli's self-update. |
-| `sign-in required` | A chat's last turn failed because marotte is not signed in to Kiro, or Kiro refused the sign-in. The next turn that succeeds clears it. |
+| `sign-in required` | A chat's last turn or a workflow step failed because marotte is not signed in to Kiro, or Kiro refused the sign-in. The next chat turn that succeeds clears it. |
 
 Attempts wait 30 seconds, then double each time up to 10 minutes. The page shows a banner when the first reason in the list is a kiro-cli reason, and only chats wait. Starting up or shutting down shows no banner. `sign-in required` shows no banner of its own: the sign-in banner described in [Kiro account](features.md#kiro-account) follows the sign-in itself, including an outage of Kiro's sign-in service, which never makes `/healthz` unhealthy.
 

@@ -21,8 +21,10 @@ vi.mock("../api-client.js", () => ({
   // Inert: present only so real-ESM linking succeeds.
   apiGetTyped: vi.fn(),
 }));
-import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
-import { checkoutBranch } from "./git-branch.js";
+import { headerValue, resetActionFramework } from "./__test-helpers__/action-test-setup.js";
+import * as toast from "../toast.js";
+import { MAY_HAVE_RUN } from "../__test-helpers__/may-have-run.js";
+import { checkoutBranch, createBranch } from "./git-branch.js";
 
 const mockFetch = vi.fn();
 
@@ -40,7 +42,7 @@ afterEach(() => {
 describe("checkoutBranch", () => {
   it("dispatches successfully (UI is caller's responsibility)", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
-    await checkoutBranch.dispatch({ repo: "", branch: "feature", create: false });
+    await checkoutBranch.dispatch({ repo: "", branch: "feature" });
     expect(mockFetch).toHaveBeenCalled();
     const call = mockFetch.mock.calls[0]!;
     const url = call[0] as string;
@@ -49,7 +51,7 @@ describe("checkoutBranch", () => {
 
   it("returns null on HTTP error", async () => {
     mockFetch.mockRejectedValue(new TypeError("Failed to fetch"));
-    const p = checkoutBranch.dispatch({ repo: "", branch: "feature", create: false });
+    const p = checkoutBranch.dispatch({ repo: "", branch: "feature" });
     await vi.advanceTimersByTimeAsync(300); // first retry
     await vi.advanceTimersByTimeAsync(600); // second retry
     const result = await p;
@@ -58,7 +60,43 @@ describe("checkoutBranch", () => {
 
   it("handles empty 200 body gracefully", async () => {
     mockFetch.mockResolvedValue(new Response("", { status: 200 }));
-    const result = await checkoutBranch.dispatch({ repo: "", branch: "dev", create: true });
+    const result = await createBranch.dispatch({ repo: "", branch: "dev" });
     expect(result).toBeUndefined();
+  });
+});
+
+const OK = (): Response => new Response(JSON.stringify({ output: "" }), { status: 200 });
+
+function keysSent(): (string | undefined)[] {
+  return mockFetch.mock.calls.map(([, init]) =>
+    headerValue(init as RequestInit, "Idempotency-Key"),
+  );
+}
+
+describe("a branch move lost to the network", () => {
+  it("replays a checkout under its key", async () => {
+    mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(OK());
+    const handle = checkoutBranch.dispatch({ repo: "", branch: "feature" });
+    await vi.advanceTimersByTimeAsync(300);
+    expect((await handle.outcome).status).toBe("success");
+    const keys = keysSent();
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeDefined();
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("sends a create once and offers Retry under the same key", async () => {
+    mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(OK());
+    expect((await createBranch.dispatch({ repo: "", branch: "topic" }).outcome).status).toBe(
+      "error",
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [message, retry] = vi.mocked(toast.error).mock.calls[0]!;
+    expect(message).toBe(`Could not create "topic": ${MAY_HAVE_RUN}`);
+    (retry as { onClick: () => void }).onClick();
+    await vi.advanceTimersByTimeAsync(0);
+    const keys = keysSent();
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
   });
 });

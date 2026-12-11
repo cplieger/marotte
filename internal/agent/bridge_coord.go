@@ -684,7 +684,7 @@ func (bc *bridgeCoordinator) openGeneration(
 	// The forward attaches before the door writes: KAS's requests during session/new must be answered for it to
 	// finish.
 	so := bc.sessionOpts(ctx, rec, &ask, steering)
-	session, err := bc.engine.openSession(ctx, so, func(s engineSession) error {
+	session, release, err := bc.engine.openSession(ctx, so, func(s engineSession) error {
 		if _, err := bc.goForward(ctx, chatID, s, stamp); err != nil {
 			return err
 		}
@@ -696,6 +696,7 @@ func (bc *bridgeCoordinator) openGeneration(
 		bc.failGeneration(ctx, chatID, sb, err)
 		return
 	}
+	defer release()
 	if err := bc.holdBotDoor(ctx, rec, sb, session, false); err != nil {
 		sessionID := string(session.SessionID())
 		bc.restoreUnservedModel(ctx, chatID, held)
@@ -768,11 +769,11 @@ func (bc *bridgeCoordinator) loadGeneration(
 	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat,
 	so *marotte.SessionOpts, held unservedSelection, stamp uint64, current bool,
 ) (done, loaded bool) {
-	loaded, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp, current)
+	release, err := bc.tryLoadSession(ctx, chatID, sb, rec, so, held, stamp, current)
 	switch {
-	case loaded:
+	case release != nil:
 		sb.recordOpenedPresets(so.Presets)
-		bc.settleResumed(ctx, lc, chatID, sb)
+		bc.settleResumed(ctx, lc, chatID, sb, release)
 		return true, true
 	case err != nil:
 		bc.restoreUnservedModel(ctx, chatID, held)
@@ -860,11 +861,17 @@ func (bc *bridgeCoordinator) publishGeneration(ctx context.Context, chatID marot
 	return false
 }
 
-// settleResumed publishes a generation that loaded its session. Only a published one resumes runs: a resume on a
-// failed one would open the next one, which would fail and resume again. The resume is a sweep of the life's apart
-// from the door, since a run verb may reload the chat (hostOnChat), and a reload waits for the door's work to end.
-func (bc *bridgeCoordinator) settleResumed(ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge) {
-	if !bc.publishGeneration(ctx, chatID, sb) || bc.onSessionRehydrated == nil {
+// settleResumed publishes a generation that loaded its session, then releases its engine door. Only a published one
+// resumes runs: a resume on a failed one would open the next one, which would fail and resume again. The resume is a
+// sweep of the life's apart from the door, since a run verb may reload the chat (hostOnChat), and a reload waits for
+// the door's work to end.
+func (bc *bridgeCoordinator) settleResumed(
+	ctx context.Context, lc *chatLifecycle, chatID marotte.ChatID, sb *sharedBridge, release func(),
+) {
+	published := bc.publishGeneration(ctx, chatID, sb)
+	// The resume takes engine doors of its own, which a restart waiting on this one would hold off.
+	release()
+	if !published || bc.onSessionRehydrated == nil {
 		return
 	}
 	sweepCtx, done, ok := lc.beginWork(workSweep)
@@ -1125,14 +1132,15 @@ func (bc *bridgeCoordinator) reportSupervisedNotApplied(ctx context.Context, cha
 	}))
 }
 
-// tryLoadSession loads so.SessionID for chatID and reports loaded true only with a nil error, once the replay has
-// merged. An error keeps the chat's session for the next open (failedLoad decides which failures do); loaded false
-// with a nil error means the generation goes on to the next door: session/new after failedLoad retired the current
-// session, or the chat's own session after a return to an earlier one (current false) did not load.
+// tryLoadSession loads so.SessionID for chatID and returns the load's engine door (engineOwner.loadSessionAfter),
+// non-nil only with a nil error, once the replay has merged and the session is ready. An error keeps the chat's
+// session for the next open (failedLoad decides which failures do); a nil door with a nil error means the generation
+// goes on to the next door: session/new after failedLoad retired the current session, or the chat's own session after
+// a return to an earlier one (current false) did not load.
 func (bc *bridgeCoordinator) tryLoadSession(
 	ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, rec *marotte.Chat, so *marotte.SessionOpts,
 	held unservedSelection, stamp uint64, current bool,
-) (loaded bool, err error) {
+) (release func(), err error) {
 	// Open the projection first: KAS replays inside the door. The forward attaches before the door writes; a failed
 	// load closed its session, and the generation still owns its entry (bridgeManager.removeIfBridge).
 	acpSessionID := so.SessionID
@@ -1140,20 +1148,25 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	if bc.replayProjection != nil {
 		bc.replayProjection.OpenReplayProjection(ctx, chatID, acpSessionID, replayed)
 	}
-	session, gen, err := bc.loadOnEngine(ctx, chatID, sb, so, replayed, stamp)
+	session, gen, door, err := bc.loadOnEngine(ctx, chatID, sb, so, replayed, stamp)
 	err = closeCut(ctx, err)
 	if err != nil {
-		return false, bc.failedLoad(ctx, chatID, acpSessionID, err, current)
+		return nil, bc.failedLoad(ctx, chatID, acpSessionID, err, current)
 	}
+	defer func() {
+		if release == nil {
+			door()
+		}
+	}()
 	bc.markReplayLoaded(chatID, gen, session, replayed)
 	switch verdict := replayed.wait(bc.lifecycle.shutdownCtx); {
 	case verdict != nil:
-		return false, verdict
+		return nil, verdict
 	case !session.Open():
-		return false, fmt.Errorf("%w: the session ended during its replay", marotte.ErrBridgeExited)
+		return nil, fmt.Errorf("%w: the session ended during its replay", marotte.ErrBridgeExited)
 	}
 	if err := bc.holdBotDoor(ctx, rec, sb, session, true); err != nil {
-		return false, err
+		return nil, err
 	}
 	title := session.SessionTitle()
 	bc.catalog.setModes(session.Modes())
@@ -1188,9 +1201,9 @@ func (bc *bridgeCoordinator) tryLoadSession(
 	// A session that ended after the replay check, while the generation was starting, was not retired by its forward
 	// (removeIfBridge), so the generation must not go ready on it.
 	if !session.Open() {
-		return false, fmt.Errorf("%w: the session ended as it opened", marotte.ErrBridgeExited)
+		return nil, fmt.Errorf("%w: the session ended as it opened", marotte.ErrBridgeExited)
 	}
-	return true, nil
+	return door, nil
 }
 
 // failedLoad settles tryLoadSession's failed load and returns its error: non-nil keeps the chat's session, nil means
@@ -1251,11 +1264,12 @@ func loadSaysNothing(err error) bool {
 }
 
 // loadOnEngine runs chatID's session/load and reports the forward attachment its lane position is comparable within
-// (replay_drain.go). A load the engine's end failed is still KAS's to load, so it runs again on the next engine, once
-// the first attempt's forward has folded what it replayed, into a fresh projection.
+// (replay_drain.go), and the load's held engine door. A load the engine's end failed is still KAS's to load, so it
+// runs again on the next engine, once the first attempt's forward has folded what it replayed, into a fresh
+// projection.
 func (bc *bridgeCoordinator) loadOnEngine(
 	ctx context.Context, chatID marotte.ChatID, sb *sharedBridge, so *marotte.SessionOpts, replayed *sessionSettle, stamp uint64,
-) (session engineSession, gen uint64, err error) {
+) (session engineSession, gen uint64, release func(), err error) {
 	var forwardDone <-chan struct{}
 	attach := func(s engineSession) error {
 		g, attachErr := bc.goForward(ctx, chatID, s, stamp)
@@ -1267,9 +1281,9 @@ func (bc *bridgeCoordinator) loadOnEngine(
 		forwardDone = bc.turns.forwardExit(chatID)
 		return nil
 	}
-	session, engineGen, err := bc.engine.loadSessionAfter(ctx, 0, so, attach)
+	session, engineGen, release, err := bc.engine.loadSessionAfter(ctx, 0, so, attach)
 	if !errors.Is(err, marotte.ErrBridgeExited) || engineGen == 0 {
-		return session, gen, err
+		return session, gen, release, err
 	}
 	slog.Info("the agent engine ended under a session load; loading again on the next engine",
 		"chat_id", chatID, "acp_session", so.SessionID, "generation", engineGen)
@@ -1282,8 +1296,8 @@ func (bc *bridgeCoordinator) loadOnEngine(
 	if bc.replayProjection != nil {
 		bc.replayProjection.OpenReplayProjection(ctx, chatID, so.SessionID, replayed)
 	}
-	session, _, err = bc.engine.loadSessionAfter(ctx, engineGen, so, attach)
-	return session, gen, err
+	session, _, release, err = bc.engine.loadSessionAfter(ctx, engineGen, so, attach)
+	return session, gen, release, err
 }
 
 // retireSession blanks chatID's session id so its next open runs session/new, then records the context reset. It is

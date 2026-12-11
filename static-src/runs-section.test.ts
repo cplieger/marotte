@@ -1194,7 +1194,8 @@ describe("on a short screen", () => {
   });
 
   // Two tabs, one pinned: the folded section holds none of the active tab, so it is its header alone. Open's
-  // header 32, inset 4 and one row 42 or none, Pinned's gap 4, header 32, inset 4 and one row or none, the end 4.
+  // header 32, inset 4 and one row 42 or none, Pinned's gap 4, rule 1 and inset 4, header 32, inset 4 and one row
+  // or none, the end 4.
   for (const [folded, pinned] of [
     ["open", "the active tab"],
     ["pinned", "the other tab"],
@@ -1216,8 +1217,8 @@ describe("on a short screen", () => {
       );
 
       const got = heights();
-      expect(Math.abs(got.tabs - 122), `tab sections ${String(got.tabs)}px`).toBeLessThanOrEqual(1);
-      expect(Math.abs(got.runs - 106), `Runs ${String(got.runs)}px`).toBeLessThanOrEqual(1);
+      expect(Math.abs(got.tabs - 127), `tab sections ${String(got.tabs)}px`).toBeLessThanOrEqual(1);
+      expect(Math.abs(got.runs - 101), `Runs ${String(got.runs)}px`).toBeLessThanOrEqual(1);
     });
   }
 
@@ -1255,10 +1256,10 @@ describe("on a short screen", () => {
       await settle();
       await rest();
       expect(el("history-list").hasAttribute("data-folded"), "History starts folded").toBe(true);
-      // One tab's 82, and History's gap 4, header 32 and inset 4.
+      // One tab's 82, and History's gap 4, rule 1 and inset 4, header 32 and inset 4.
       const got = heights();
-      expect(Math.abs(got.tabs - 122), `tab sections ${String(got.tabs)}px`).toBeLessThanOrEqual(1);
-      expect(Math.abs(got.runs - 106), `Runs ${String(got.runs)}px`).toBeLessThanOrEqual(1);
+      expect(Math.abs(got.tabs - 127), `tab sections ${String(got.tabs)}px`).toBeLessThanOrEqual(1);
+      expect(Math.abs(got.runs - 101), `Runs ${String(got.runs)}px`).toBeLessThanOrEqual(1);
     } finally {
       await noClosedChats();
     }
@@ -1426,8 +1427,8 @@ describe("on a short screen", () => {
     });
   }
 
-  // One tab keeps 82; History folded adds its gap 4, header 32 and inset 4 and leaves Runs 106, and unfolded on a
-  // closed chat and More it takes the tab sections to their 141 and leaves Runs its 87.
+  // One tab keeps 82; History folded adds its gap 4, rule 1 and inset 4, header 32 and inset 4 and leaves Runs 101,
+  // and unfolded on a closed chat and More it takes the tab sections to their 141 and leaves Runs its 87.
   for (const fold of [true, false]) {
     it(`moves Runs in step with History's ${fold ? "fold" : "unfold"} on a phone held sideways`, async () => {
       await crowd(844, 390, "fine", `history-step-${String(fold)}`, 1);
@@ -1447,7 +1448,7 @@ describe("on a short screen", () => {
           history.click();
           await rest();
         }
-        await inStep(history, el("history-list"), fold ? [87, 106] : [106, 87]);
+        await inStep(history, el("history-list"), fold ? [87, 101] : [101, 87]);
       } finally {
         await noClosedChats();
       }

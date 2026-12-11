@@ -166,11 +166,11 @@ func TestAlerts_aShippedAlertLeavesOnlyByARecordedDecision(t *testing.T) {
 // Every rule has a promtool fixture and a row on the monitoring page, so a new rule cannot ship untested or
 // undocumented.
 func TestAlerts_everyRuleHasAFixtureAndAPageRow(t *testing.T) {
-	fixtures := readFile(t, "tests/promql_test.yaml")
+	fixtures := readFile(t, "alerts/promql_test.yaml")
 	page := readFile(t, "docs/monitoring.md")
 	for alert := range readRules(t) {
 		if !strings.Contains(fixtures, "alertname: "+alert+"\n") {
-			t.Errorf("%s has no alert_rule_test in tests/promql_test.yaml", alert)
+			t.Errorf("%s has no alert_rule_test in alerts/promql_test.yaml", alert)
 		}
 		if !strings.Contains(page, "| `"+alert+"` |") {
 			t.Errorf("%s has no row in docs/monitoring.md", alert)

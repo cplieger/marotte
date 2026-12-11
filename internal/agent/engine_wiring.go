@@ -203,6 +203,7 @@ func (rt *Runtime) engineBusy() engineBusy {
 		}
 	}
 	b.unsettled = !rt.runs.mutations.empty()
+	b.launching = rt.runs.launching.Load() > 0
 	return b
 }
 

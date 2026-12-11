@@ -2,6 +2,7 @@
 // followed by a refetch.
 
 import { vi, describe, it, expect, beforeEach } from "vitest";
+import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
 
 const m = vi.hoisted(() => ({
   result: { current: undefined as unknown, err: undefined as unknown },
@@ -24,7 +25,7 @@ vi.mock("../run-store.js", () => ({
 }));
 
 import { configure, configureApi } from "@cplieger/reactive/actions";
-import { retryRun } from "./runs.js";
+import { pauseRun, retryRun } from "./runs.js";
 import { configureSubjectNotice } from "./subject.js";
 import { error as toastError, success as toastSuccess } from "../toast.js";
 
@@ -111,7 +112,8 @@ describe("retrying a run", () => {
     m.result.err = { status: 500, body: {} };
     await retryRun.dispatch("wf_1");
 
-    expect(vi.mocked(toastError)).toHaveBeenCalledWith("Could not retry the run");
+    // A 5xx may have run, so the words say so.
+    expect(vi.mocked(toastError)).toHaveBeenCalledWith(mayHaveRun("Could not retry the run"));
   });
 
   // A non-outcome 2xx fails at the boundary rather than reporting "Retrying NaN steps".
@@ -122,7 +124,24 @@ describe("retrying a run", () => {
     expect(res).toBeNull();
     expect(vi.mocked(toastSuccess)).not.toHaveBeenCalled();
     expect(m.invalidated).toEqual([]);
-    // A decode failure carries no server sentence, so the fallback must name the verb.
-    expect(vi.mocked(toastError)).toHaveBeenCalledWith("Could not retry the run");
+    // A decode failure carries no server sentence, so the fallback must name the verb; after a 2xx it may have run.
+    expect(vi.mocked(toastError)).toHaveBeenCalledWith(mayHaveRun("Could not retry the run"));
+  });
+});
+
+// internal/agent writeUnsentControlErr: a verb that never reached its run ran nothing.
+describe("a verb that never reached its run", () => {
+  const sentence =
+    "the run's session is still loading, so nothing was sent to the run. Try again in a moment";
+
+  it.each([
+    ["retry", () => retryRun.dispatch("wf_1")],
+    ["pause", () => pauseRun.dispatch("wf_1")],
+  ])("shows the server's sentence for a %s with no may-have-run words", async (_verb, send) => {
+    m.result.err = { status: 503, body: { error: sentence, code: "run_not_reached" } };
+    const o = await send().outcome;
+
+    expect(o).toMatchObject({ status: "error", error: { message: sentence } });
+    expect(o.status === "error" && o.error.mayHaveRun).not.toBe(true);
   });
 });

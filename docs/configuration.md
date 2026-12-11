@@ -91,7 +91,7 @@ A workflow can also start itself on a schedule or when something happens on a fo
 
 ## Starting a workflow run from a script
 
-A script can start a run with `POST /api/runs`. With no `chat_id`, the run belongs to no chat and shows under **Runs** in the sidebar. With `chat_id`, it starts as a run that chat's agent started: it shows in that chat, its notifications name the chat, and kiro-cli wakes the chat's agent when the run ends, which starts a reply in that chat. kiro-cli also passes the agent a note when a loop in the run stops at its pass limit. Take the chat's id from its address, `/chat/<id>`, or from the `ref` of its `chat` tab in `GET /api/tabs`; it is not the session ID the agent's shell carries as `KIRO_SESSION_ID`. Take `source` from `GET /api/recipes`.
+A script can start a run in a chat with `POST /api/runs`, naming the chat in `chat_id`. The run starts as a run that chat's agent started: it shows in that chat, its notifications name the chat, and kiro-cli wakes the chat's agent when the run ends, which starts a reply in that chat. kiro-cli also passes the agent a note when a loop in the run stops at its pass limit. Take the chat's id from its address, `/chat/<id>`, or from the `ref` of its `chat` tab in `GET /api/tabs`; it is not the session ID the agent's shell carries as `KIRO_SESSION_ID`. Take `source` from `GET /api/recipes`.
 
 ```sh
 curl -X POST http://127.0.0.1:9847/api/runs \
@@ -104,15 +104,21 @@ curl -X POST http://127.0.0.1:9847/api/runs \
 | `source` | The workflow to run, as `GET /api/recipes` lists it. Required. |
 | `inputs` | The workflow's inputs by name. |
 | `model`, `effort` | The model and effort of every step that sets neither. Empty uses the workflow's own. |
-| `chat_id` | The chat to start the run in. The chat must have an open tab, and marotte loads its session first when it is not loaded. Empty starts a run that belongs to no chat. |
+| `chat_id` | The chat to start the run in. Required. The chat must have an open tab, and marotte loads its session first when it is not loaded. |
 
 An error answer's body is `{"error":"<what happened and what to do>","code":"<code>"}`, with the code the table names; an answer with no code in the table has none.
 
 | Answer | Meaning |
 | --- | --- |
 | `200 {"workflow_id":"…","name":"…"}` | The run started. `warnings` lists kiro-cli's advisories, when it has any. |
-| `400` | The body is not a JSON object, kiro-cli refused the workflow or its inputs, or `model` or `effort` is not one it offers, and the error says why. |
-| `404` `chat_not_found` | No chat has this `chat_id`. |
+| `400` | The body is not a JSON object, or `model` or `effort` is not one kiro-cli offers, and the error says why. |
+| `400` `source_required` | The body names no `source`. Take one from `GET /api/recipes`. |
+| `400` `recipe_unknown` | No workflow has this `source`. Take one from `GET /api/recipes`. |
+| `400` `agent_name_invalid` | An `agent://` source names no agent kiro-cli accepts: the name is letters, digits, `.`, `_` or `-`. |
+| `400` `agent_prompt_required` | An `agent://` run carries no `prompt` in `inputs`. |
+| `400` `launch_refused` | kiro-cli refused the workflow or its inputs. The answer does not repeat kiro-cli's words, which can echo what the request sent; check the workflow and its inputs in `GET /api/recipes`. |
+| `400` `chat_required` | The body names no `chat_id`. No run was started; send again with the chat the run reports to. |
+| `400` `chat_not_found` | No chat has this `chat_id`. No run was started; send again with the chat the run reports to. |
 | `409` `chat_closed` | The chat's tab is closed. Reopen the chat from **History**, then send again. |
 | `409` `chat_autonomous` | The chat is in Autonomous mode, where kiro-cli runs no workflows. Switch the chat to another mode. |
 | `409` `chat_no_folder` | The chat's session has no folder open, so kiro-cli cannot start a workflow from it. |
@@ -124,6 +130,10 @@ An error answer's body is `{"error":"<what happened and what to do>","code":"<co
 | `504` `still_applying` | kiro-cli has not answered yet and may still start the run, which then shows in marotte. |
 
 No refusal starts the run without its chat: an answer other than `200`, `502` or `504` means no run was started.
+
+A refusal answers its code and a fixed sentence only, and marotte's log records only the code, with kiro-cli's error class when kiro-cli refused the launch: neither repeats the `chat_id`, `source`, agent name or kiro-cli's words, since any of them can carry a credential.
+
+A run that reports to no chat, which a script could start before `chat_id` was required, can still be stopped, paused and deleted, but **Retry**, **Resume**, more loop passes, ending a loop, an answer, a message to one of its steps and ending a step answer `409` `run_no_chat`. The same controls answer `409` `run_chat_closed` while the chat a run reports to has no open tab; reopen the chat from **History**, then try again. A scheduled or triggered run reports to its rule and takes every control.
 
 ## Pruning old workflow logs
 
