@@ -5,6 +5,8 @@
 // From the library, not ./index.js: many tests replace ./index.js with a partial mock.
 import { retryNetwork, type ActionErrorLike } from "@cplieger/reactive/actions";
 
+import { failureText } from "./server-sentence.js";
+
 /** The code of the server's 504 for a change kiro-cli has not answered yet. */
 const STILL_APPLYING = "still_applying";
 
@@ -29,7 +31,7 @@ export function stillOr(
   return (_args, err) =>
     mayStillApply(err)
       ? `Still ${doing}; the ${shows} updates when it lands`
-      : `${failed}: ${err.message}`;
+      : failureText(err, failed);
 }
 
 /** A session change's `optimistic` and `rollback`, with the rollback also run on a still_applying answer. reactive

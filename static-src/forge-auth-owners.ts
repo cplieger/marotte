@@ -1,6 +1,7 @@
 // Every add or remove sends the whole list, one write at a time, each built from the list the last one stored.
 
 import { join } from "@cplieger/keyenc";
+import { ownSentence } from "./actions/server-sentence.js";
 import { el } from "@cplieger/reactive";
 import { chevronEl } from "./chevron.js";
 import { buildChip } from "./chip.js";
@@ -171,7 +172,7 @@ function write(
       return;
     }
     if (o.status === "error") {
-      const refusal = `${failure}. ${o.error.message}`;
+      const refusal = `${failure}. ${ownSentence(o.error)}`;
       report(refusal);
       throw new Error(refusal);
     }

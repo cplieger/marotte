@@ -2,7 +2,7 @@
 // followed by a refetch.
 
 import { vi, describe, it, expect, beforeEach } from "vitest";
-import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
+import { IN_DOUBT } from "./server-sentence.js";
 
 const m = vi.hoisted(() => ({
   result: { current: undefined as unknown, err: undefined as unknown },
@@ -113,7 +113,7 @@ describe("retrying a run", () => {
     await retryRun.dispatch("wf_1");
 
     // A 5xx may have run, so the words say so.
-    expect(vi.mocked(toastError)).toHaveBeenCalledWith(mayHaveRun("Could not retry the run"));
+    expect(vi.mocked(toastError)).toHaveBeenCalledWith(`Could not retry the run: ${IN_DOUBT}`);
   });
 
   // A non-outcome 2xx fails at the boundary rather than reporting "Retrying NaN steps".
@@ -125,7 +125,7 @@ describe("retrying a run", () => {
     expect(vi.mocked(toastSuccess)).not.toHaveBeenCalled();
     expect(m.invalidated).toEqual([]);
     // A decode failure carries no server sentence, so the fallback must name the verb; after a 2xx it may have run.
-    expect(vi.mocked(toastError)).toHaveBeenCalledWith(mayHaveRun("Could not retry the run"));
+    expect(vi.mocked(toastError)).toHaveBeenCalledWith(`Could not retry the run: ${IN_DOUBT}`);
   });
 });
 

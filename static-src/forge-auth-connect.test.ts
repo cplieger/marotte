@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mayHaveRun } from "./__test-helpers__/may-have-run.js";
+import { IN_DOUBT } from "./actions/server-sentence.js";
 
 vi.mock("./api-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -361,7 +361,7 @@ describe("forge-auth: the connect dialog", () => {
     connectButton(slot).click();
 
     await waitForOnClock(
-      () => expect(statusLine(slot)).toBe(mayHaveRun("the forge did not answer")),
+      () => expect(statusLine(slot)).toBe(`Could not connect: ${IN_DOUBT}`),
       3000,
     );
     await vi.runAllTimersAsync();

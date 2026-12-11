@@ -3,7 +3,7 @@
 // Saves set no `retryable`: their args hold DOM refs that go stale, and a save is cheap to redo.
 
 import { apiAction, retryNetwork, REPLAY, RETRY_STANDARD } from "./index.js";
-import { serverSentence, withoutMayHaveRun } from "./server-sentence.js";
+import { serverSentence } from "./server-sentence.js";
 import { decodeEffectiveSettings } from "../wire/decoders.gen.js";
 import type { EffectiveSettings } from "../wire/types.gen.js";
 import type { IdentityVerdict } from "../identity.js";
@@ -38,6 +38,8 @@ export const saveSteering = apiAction<{ content: string; etag: string }, string>
  *  not confirmed in time. */
 const SIGN_OUT_NOT_SAVED = "sign_out_not_saved";
 const SIGN_OUT_IN_DOUBT = "sign_out_in_doubt";
+const SIGN_OUT_UNCONFIRMED =
+  "marotte could not confirm the sign-out yet. Check the account menu again in a moment.";
 
 export const logout = apiAction<
   { render: (v: IdentityVerdict) => void; prev: IdentityVerdict },
@@ -65,10 +67,9 @@ export const logout = apiAction<
   // restart that runs once nothing is running.
   success:
     "Signed out. The agent engine restarts to drop this account once nothing is running; a reply already running can use it for up to four minutes, and Restart now in Settings stops it at once.",
-  // The 503's sentence already says the sign-out is in doubt, so reactive's words would repeat it.
   error: (_args, err) =>
     err.code === SIGN_OUT_IN_DOUBT
-      ? withoutMayHaveRun(err.message)
+      ? SIGN_OUT_UNCONFIRMED
       : serverSentence(err, "Could not sign out"),
 });
 

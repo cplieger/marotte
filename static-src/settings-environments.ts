@@ -3,6 +3,7 @@
 // rebuilds a form, so typed input survives every push.
 
 import { el } from "@cplieger/reactive";
+import { saidOr } from "./actions/server-sentence.js";
 
 import { buildAddForm, wireAddForm } from "./add-form.js";
 import { BUS_SHELL_OPEN, emitBus, onSSE } from "./bus.js";
@@ -222,7 +223,7 @@ function openRename(id: string, row: HTMLElement): void {
       if (out.status === "success") {
         close();
       } else if (out.status === "error") {
-        control.setError(out.error.message);
+        control.setError(saidOr(out.error, "Could not change the environment"));
       }
     },
   });
@@ -354,7 +355,7 @@ function createForm(): HTMLFormElement {
         form.reset();
         control.setError(null);
       } else if (out.status === "error") {
-        control.setError(out.error.message);
+        control.setError(saidOr(out.error, "Could not create the environment"));
       }
     },
   });

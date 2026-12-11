@@ -2,6 +2,7 @@
 // inventory (git-prs-state.ts): one GET, then one forge_inventory frame per connection per cycle.
 
 import { join, split } from "@cplieger/keyenc";
+import { ownSentence } from "./actions/server-sentence.js";
 
 import { apiGet, apiGetTyped } from "./api-client.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
@@ -468,7 +469,7 @@ function pressRefresh(status: HTMLElement): Promise<void> {
       if (o.status !== "success") {
         finish(
           o.status === "error"
-            ? `Could not refresh pull requests. ${o.error.message}`
+            ? `Could not refresh pull requests. ${ownSentence(o.error)}`
             : "The refresh was cancelled.",
         );
         return;

@@ -2,7 +2,7 @@
 // outcome in place. Only the network is held.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mayHaveRun } from "./__test-helpers__/may-have-run.js";
+import { IN_DOUBT_SENTENCE } from "./actions/server-sentence.js";
 
 const H = vi.hoisted(() => ({
   apiGet: vi.fn(),
@@ -433,9 +433,7 @@ describe("the Integrations forge accounts", () => {
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     calls[0]!.answer(json({ error: "the forge is unreachable" }, 502));
     await vi.waitFor(() =>
-      expect(rowError()).toBe(
-        mayHaveRun("Could not check the connection. the forge is unreachable"),
-      ),
+      expect(rowError()).toBe(`Could not check the connection. ${IN_DOUBT_SENTENCE}`),
     );
     await waitForOnClock(() => expectIdle(check()), 3000);
 
@@ -446,7 +444,7 @@ describe("the Integrations forge accounts", () => {
     await vi.waitFor(() => expect(calls).toHaveLength(2));
     calls[1]!.answer(json({ error: "still unreachable" }, 502));
     await vi.waitFor(() =>
-      expect(rowError()).toBe(mayHaveRun("Could not check the connection. still unreachable")),
+      expect(rowError()).toBe(`Could not check the connection. ${IN_DOUBT_SENTENCE}`),
     );
   });
 });

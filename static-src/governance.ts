@@ -2,6 +2,7 @@
 // org-policy disclosure and the setting locks.
 
 import { el } from "@cplieger/reactive";
+import { saidOr } from "./actions/server-sentence.js";
 import { onSSE } from "./bus.js";
 import { apiGetTyped } from "./api-client.js";
 import { decodeGovernanceStatePayload } from "./wire/decoders.gen.js";
@@ -283,7 +284,7 @@ function gatewayBlock(gw: GovernanceGateway): HTMLElement[] {
         { url: gw.url, key: input.value },
         {
           onError: (e) => {
-            control.setError(e.message, input);
+            control.setError(saidOr(e, "Could not store the key"), input);
           },
         },
       ),
@@ -313,7 +314,7 @@ function gatewayBlock(gw: GovernanceGateway): HTMLElement[] {
         {
           onError: (e) => {
             remove.disabled = false;
-            control.setError(e.message);
+            control.setError(saidOr(e, "Could not remove the key"));
           },
         },
       );

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mayHaveRun } from "./__test-helpers__/may-have-run.js";
+import { IN_DOUBT_SENTENCE } from "./actions/server-sentence.js";
 
 vi.mock("./api-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -497,7 +497,7 @@ describe("forge-auth: the connection row", () => {
     answer(0, json({ error: "the records file could not be written" }, 500));
     await vi.waitFor(() => {
       expect(row.querySelector(".forge-account-identity .forge-account-error")?.textContent).toBe(
-        mayHaveRun("Could not sign out. the records file could not be written"),
+        `Could not sign out. ${IN_DOUBT_SENTENCE}`,
       );
     });
     expect(row.isConnected && !row.hidden).toBe(true);

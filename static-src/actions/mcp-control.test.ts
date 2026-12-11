@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
+import { IN_DOUBT } from "./server-sentence.js";
 
 vi.mock("../toast.js", () =>
   import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
@@ -59,7 +59,7 @@ describe("reconnectServer", () => {
     expect(mockFetch).toHaveBeenCalledOnce();
     expect(done).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith(
-      mayHaveRun(`Could not reconnect integration: ${sentence}`),
+      `Could not reconnect integration: ${IN_DOUBT}`,
       // Unkeyed, so no Retry.
       undefined,
     );

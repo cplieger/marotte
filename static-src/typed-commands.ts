@@ -3,6 +3,7 @@
 // summarization), so a deterministic verb owns its handler here. slash-menu.ts lists these.
 
 import { compactChat, editContext } from "./actions/chat.js";
+import { saidOr } from "./actions/server-sentence.js";
 import { addKnowledge, cancelKnowledgeIndexing, reindexKnowledge } from "./actions/knowledge.js";
 import { mayStillApply } from "./actions/still-applying.js";
 import { dropTurnLocally, get, isBusy, isEmptyChat } from "./store.js";
@@ -161,7 +162,7 @@ async function editContextNotices(chatID: string, form: ContextForm): Promise<vo
   const out = await editContext.dispatch({ chatID, ...form }).outcome;
   if (out.status !== "success") {
     if (out.status === "error") {
-      chatNotice(chatID, sentence(out.error.message), "error");
+      chatNotice(chatID, sentence(saidOr(out.error, "Could not change the context")), "error");
     }
     return;
   }
@@ -295,7 +296,7 @@ async function addKnowledgeNotice(
       chatID,
       mayStillApply(out.error)
         ? `Still adding "${label}"; the knowledge list updates when it lands.`
-        : sentence(out.error.message),
+        : sentence(saidOr(out.error, `Could not add "${label}"`)),
       "error",
     );
   }

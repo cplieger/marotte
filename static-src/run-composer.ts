@@ -1,4 +1,5 @@
 import { announce } from "./legacy-ui/announce.js";
+import { saidOr } from "./actions/server-sentence.js";
 import { join } from "@cplieger/keyenc";
 import { messageRunStep } from "./actions/runs.js";
 import { noticeAbout } from "./actions/subject.js";
@@ -320,7 +321,7 @@ async function submit(): Promise<void> {
   recheckUnsaved();
   const message = refusalText(
     outcome.error.code,
-    outcome.error.message || "Could not send the message",
+    saidOr(outcome.error, "Could not send the message") || "Could not send the message",
   );
   announce(message);
   noticeAbout(`run:${workflowID}`, message, "error");

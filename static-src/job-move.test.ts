@@ -2,7 +2,7 @@
 // call, and any answer ends the control, an error as its toast.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mayHaveRun } from "./__test-helpers__/may-have-run.js";
+import { IN_DOUBT } from "./actions/server-sentence.js";
 
 import type { ToolCall } from "./types.js";
 import type { BackgroundJobMoveRequest, EffectiveSettings } from "./wire/types.gen.js";
@@ -181,7 +181,12 @@ describe("a press", () => {
 
   const moveFailed = "kiro-cli could not move the command to the background.";
   for (const [name, status, message, said] of [
-    ["kiro-cli could not move it", 502, moveFailed, mayHaveRun(moveFailed)],
+    [
+      "kiro-cli could not move it",
+      502,
+      moveFailed,
+      `Could not move the command to the background: ${IN_DOUBT}`,
+    ],
     [
       "kiro-cli refused it",
       409,

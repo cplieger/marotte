@@ -1,6 +1,7 @@
 // DOM-free on purpose: git-prs-tab.ts renders these descriptors, so every rule is testable without a document.
 
 import type { ForgeKind } from "./forge-types.js";
+import { ownSentence } from "./actions/server-sentence.js";
 import { truncate } from "./strings.js";
 import type { GitPR } from "./git-types.js";
 import type { Affordance, RepoSuccessor } from "./wire/types.gen.js";
@@ -268,20 +269,21 @@ interface Refusal {
   readonly code?: string | undefined;
   readonly message: string;
   readonly cause?: unknown;
+  readonly mayHaveRun?: boolean;
 }
 
 /** The server's words for a refusal, led by what to do when the token lacks a
  *  permission, naming the permission when the forge did. */
 export function refusalWords(err: Refusal): string {
   if (err.code !== "scope_insufficient") {
-    return err.message;
+    return ownSentence(err);
   }
   const needs =
     typeof err.cause === "object" && err.cause !== null
       ? (err.cause as Record<string, unknown>)["needs"]
       : undefined;
   const named = typeof needs === "string" && needs !== "" ? `: ${needs}` : "";
-  return `the token is missing a permission this needs${named}. Add it to the token on the forge. ${err.message}`;
+  return `the token is missing a permission this needs${named}. Add it to the token on the forge. ${ownSentence(err)}`;
 }
 
 /** The reason a re-run refusal leaves on its repository's Re-run, or undefined
@@ -290,7 +292,7 @@ export function refusalWords(err: Refusal): string {
 export function rerunRefusal(err: Refusal): string | undefined {
   switch (err.code) {
     case "capability_unsupported":
-      return err.message === ""
+      return err.message === "" || err.mayHaveRun === true
         ? "this forge cannot re-run checks for this repository."
         : `this forge cannot re-run checks for this repository (${err.message}).`;
     case "scope_insufficient":

@@ -3,7 +3,7 @@
 // must resolve.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { mayHaveRun } from "../__test-helpers__/may-have-run.js";
+import { gitSaid } from "./git-changes.js";
 
 vi.mock("../toast.js", () =>
   import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
@@ -82,7 +82,7 @@ describe("git.push", () => {
     respondWith({ error: "rejected" }, 500);
     const { push } = await import("./git-changes.js");
     const o = await push.dispatch({ repo: "" }).outcome;
-    expect(o.status === "error" ? o.error.message : o.status).toBe(mayHaveRun("rejected"));
+    expect(o.status === "error" ? o.error.mayHaveRun : o.status).toBe(true);
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(toast.error).not.toHaveBeenCalled();
   });
@@ -112,9 +112,10 @@ describe("error envelope (HTTP 200 + {error})", () => {
     respondWith({ error: "fatal: Not possible to fast-forward, aborting." });
     const { pull } = await import("./git-changes.js");
     const o = await pull.dispatch({ repo: "subflux", snapshot: "s1" }).outcome;
-    expect(o.status === "error" ? o.error.message : o.status).toBe(
-      mayHaveRun("fatal: Not possible to fast-forward, aborting."),
-    );
+    expect(o.status === "error" ? [gitSaid(o.error), o.error.mayHaveRun] : o.status).toEqual([
+      "fatal: Not possible to fast-forward, aborting.",
+      true,
+    ]);
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
     expect(recentLog()[0]?.status).toBe("error");
@@ -136,9 +137,10 @@ describe("error envelope (HTTP 200 + {error})", () => {
     respondWith({ error: "pre-commit hook failed: lint" });
     const { commit } = await import("./git-changes.js");
     const o = await commit.dispatch({ repo: "r", message: "feat: y", snapshot: "s1" }).outcome;
-    expect(o.status === "error" ? o.error.message : o.status).toBe(
-      mayHaveRun("pre-commit hook failed: lint"),
-    );
+    expect(o.status === "error" ? [gitSaid(o.error), o.error.mayHaveRun] : o.status).toEqual([
+      "pre-commit hook failed: lint",
+      true,
+    ]);
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
   });

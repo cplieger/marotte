@@ -1,6 +1,7 @@
 import { apiGet } from "./api-client.js";
-import { commit as commitAction } from "./actions/git-changes.js";
-import type { ActionOutcome } from "./actions/index.js";
+import { inDoubt, ownSentence } from "./actions/server-sentence.js";
+import { commit as commitAction, gitSaid } from "./actions/git-changes.js";
+import type { ActionErrorLike, ActionOutcome } from "./actions/index.js";
 import { el } from "@cplieger/reactive";
 import { isHttpURL } from "./url-safety.js";
 import type { GitRepoStatus } from "./git-types.js";
@@ -72,6 +73,12 @@ export interface CommitDeps {
   ) => HTMLButtonElement;
 }
 
+/** git's words on the failure, which may still have changed the tree, or the failure's own sentence. */
+function detailOf(err: ActionErrorLike): string {
+  const said = gitSaid(err);
+  return said === undefined ? ownSentence(err) : inDoubt(err, said);
+}
+
 /** The refusal an action's outcome leaves, null when it landed: what the press
  *  could not do, in git's words. */
 export function refusalOf(o: ActionOutcome<unknown>, could: string): Refusal | null {
@@ -80,7 +87,7 @@ export function refusalOf(o: ActionOutcome<unknown>, could: string): Refusal | n
   }
   return {
     lead: `Could not ${could}.`,
-    detail: o.status === "error" ? o.error.message : "It was cancelled.",
+    detail: o.status === "error" ? detailOf(o.error) : "It was cancelled.",
   };
 }
 

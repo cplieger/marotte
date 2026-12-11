@@ -1,6 +1,7 @@
 // The spec tab's page: one Kiro spec's documents, tasks.md as a live checklist.
 
 import { effect, el, signal, touch } from "@cplieger/reactive";
+import { failureText, inDoubt } from "./actions/server-sentence.js";
 import { join as joinKey, split as splitKey } from "@cplieger/keyenc";
 import { createDisclosure } from "./legacy-ui/disclosure.js";
 import { apiGetConditional } from "./api-client.js";
@@ -878,9 +879,12 @@ async function approvePhase(ref: string, phase: string, hash: string): Promise<v
     live.failure =
       out.error.code === "doc_changed"
         ? `${phase} changed since you read it. Reload before approving`
-        : `The approval could not be recorded: ${out.error.message}`;
+        : failureText(out.error, "The approval could not be recorded");
   } else if (out.status === "cancelled") {
-    live.failure = "The approval was cancelled before it ran";
+    live.failure =
+      out.mayHaveRun === true
+        ? inDoubt(out, "The approval was cancelled")
+        : "The approval was cancelled before it ran";
   }
   await refetch(ref);
   paint(ref);

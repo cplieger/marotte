@@ -23,7 +23,7 @@ vi.mock("../api-client.js", () => ({
 }));
 import { headerValue, resetActionFramework } from "./__test-helpers__/action-test-setup.js";
 import * as toast from "../toast.js";
-import { MAY_HAVE_RUN } from "../__test-helpers__/may-have-run.js";
+import { IN_DOUBT } from "./server-sentence.js";
 import { checkoutBranch, createBranch } from "./git-branch.js";
 
 const mockFetch = vi.fn();
@@ -92,7 +92,7 @@ describe("a branch move lost to the network", () => {
     );
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [message, retry] = vi.mocked(toast.error).mock.calls[0]!;
-    expect(message).toBe(`Could not create "topic": ${MAY_HAVE_RUN}`);
+    expect(message).toBe(`Could not create "topic": ${IN_DOUBT}`);
     (retry as { onClick: () => void }).onClick();
     await vi.advanceTimersByTimeAsync(0);
     const keys = keysSent();

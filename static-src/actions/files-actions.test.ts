@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { MAY_HAVE_RUN } from "../__test-helpers__/may-have-run.js";
+import { IN_DOUBT } from "./server-sentence.js";
 
 import { resetActionFramework, headerValue } from "./__test-helpers__/action-test-setup.js";
 
@@ -74,7 +74,7 @@ describe("a create lost to the network", () => {
       expect(await actions[which].dispatch({ dir: "/", name: "a" })).toBeNull();
       expect(mockFetch).toHaveBeenCalledTimes(1);
       expect(toast.error).toHaveBeenCalledWith(
-        expect.stringContaining(MAY_HAVE_RUN),
+        expect.stringContaining(IN_DOUBT),
         expect.objectContaining({ onClick: expect.any(Function) }),
       );
     });
@@ -167,14 +167,11 @@ describe("files.rename", () => {
     );
   });
 
-  it("falls back to the plain sentence with none, keeping the may-have-run words", async () => {
+  it("falls back to the plain sentence with none, in marotte's in-doubt words", async () => {
     mockFetch.mockResolvedValue(new Response("", { status: 500 }));
     const { renameFile } = await import("./files.js");
     await renameFile.dispatch({ dir: "/src", original: "a.txt", newName: "b.txt" });
-    expect(toast.error).toHaveBeenCalledWith(
-      `Could not rename "a.txt": ${MAY_HAVE_RUN}`,
-      undefined,
-    );
+    expect(toast.error).toHaveBeenCalledWith(`Could not rename "a.txt": ${IN_DOUBT}`, undefined);
   });
 });
 

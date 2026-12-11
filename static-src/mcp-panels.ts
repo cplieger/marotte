@@ -1,6 +1,7 @@
 // Add/edit modal forms (registry search, npm, remote, raw JSON, registry overrides), submit helpers and pair editors.
 
 import { $, byId, maybeEl, queryAll, queryEl } from "./dom.js";
+import { ownReason, saidOr } from "./actions/server-sentence.js";
 import { el } from "@cplieger/reactive";
 import { closeModal, RollingOutput } from "./modals.js";
 import {
@@ -276,7 +277,7 @@ function markInvalidFields(fields: readonly ValidationField[]): string[] {
 /** A validation failure lists every named field; any other failure keeps one message, so the list is absent there. */
 export function showSubmitError(
   errEl: HTMLElement,
-  err: { message: string; cause?: unknown } | undefined,
+  err: { message: string; cause?: unknown; mayHaveRun?: boolean } | undefined,
   fallback: string,
 ): void {
   const fields = validationFieldsOf(err);
@@ -293,7 +294,7 @@ export function showSubmitError(
     if (fields.length === 1) {
       markInvalidFields(fields);
     }
-    errEl.textContent = err !== undefined ? err.message : fallback;
+    errEl.textContent = err !== undefined ? saidOr(err, fallback) : fallback;
   }
   errEl.classList.remove("hidden");
 }
@@ -798,7 +799,7 @@ function initRemotePanel(existing: Server | null): void {
       initModal({ mode: "remote", server: saved });
       clientSecret.value = secret;
       clientSecret.dispatchEvent(new Event("input", { bubbles: true }));
-      const reason = o.status === "error" ? o.error.message : "the request was cancelled";
+      const reason = o.status === "error" ? ownReason(o.error) : "the request was cancelled";
       errEl.textContent = "The server is saved, but its client secret is not stored: " + reason;
       errEl.classList.remove("hidden");
       return false;

@@ -2,6 +2,7 @@
 // row's one effect reads its server, status and prewarm signals and patches the row surgically.
 
 import { el, bindList, effect, signal } from "@cplieger/reactive";
+import { saidOr } from "./actions/server-sentence.js";
 
 import { $, maybeEl, setControlBusy } from "./dom.js";
 import { reconcile } from "./reconcile.js";
@@ -1163,7 +1164,7 @@ export function renderOAuthRelay(serverName: string): HTMLDetailsElement {
           },
           // Only the server can name which part was wrong; the client never sees the stored authorization URL.
           onError: (err) => {
-            setNote(err.message, "err");
+            setNote(saidOr(err, "Could not deliver the sign-in"), "err");
           },
         },
       )

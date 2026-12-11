@@ -3,6 +3,7 @@
 // Build otherwise. Shown only while the switch is on.
 
 import { effect, el } from "@cplieger/reactive";
+import { saidOr } from "./actions/server-sentence.js";
 
 import { apiAction } from "./actions/index.js";
 import { apiGetTyped } from "./api-client.js";
@@ -99,7 +100,7 @@ export function mountCodeIndexStatus(): void {
     button.disabled = true;
     void out.outcome.then((o) => {
       button.disabled = false;
-      refusal = o.status === "error" ? o.error.message : "";
+      refusal = o.status === "error" ? saidOr(o.error, "Could not change the code index") : "";
       render();
     });
   });
