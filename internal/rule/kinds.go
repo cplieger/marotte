@@ -11,10 +11,12 @@ type kindDef struct {
 	payload string
 	group   string
 	label   string
-	// fields are the kind's own event fields beside baseFields; lists are those holding a list of strings.
-	fields []string
-	lists  []string
-	params []Param
+	// fields are the kind's own event fields beside baseFields; lists are those holding a list of strings and
+	// numbers those holding a number.
+	fields  []string
+	lists   []string
+	numbers []string
+	params  []Param
 	// time marks a kind that paces itself: it refuses limits and holds one waiting event.
 	time bool
 }
@@ -84,8 +86,11 @@ const (
 	fieldAnchor      = "anchor"
 )
 
-// baseFields are the fields every event carries.
-var baseFields = []string{fieldEventID, fieldTrigger, fieldTriggerName, fieldRule, fieldAt, fieldLateBy}
+// baseFields are the fields every event carries; baseNumbers are those holding a number.
+var (
+	baseFields  = []string{fieldEventID, fieldTrigger, fieldTriggerName, fieldRule, fieldAt, fieldLateBy}
+	baseNumbers = []string{fieldLateBy}
+)
 
 // The catalogue's group of the time kinds and the time leaf, and the name of a weekday set's param.
 const (
@@ -142,20 +147,25 @@ type opDef struct {
 	op       FieldOp
 	phrase   string
 	negative string
-	// value says the operator reads Value; list says it applies to a list field.
+	// types are the field types the operator compares; value says it reads Value.
+	types []FieldType
 	value bool
-	list  bool
 }
 
+var (
+	anyType  = []FieldType{TypeText, TypeNumber, TypeList}
+	textType = []FieldType{TypeText, TypeList}
+)
+
 var opDefs = []opDef{
-	{op: fieldIs, phrase: "is {value}", negative: "is not {value}", value: true, list: true},
-	{op: fieldOneOf, phrase: "is one of {values}", negative: "is not one of {values}", list: true},
-	{op: fieldContains, phrase: "contains {value}", negative: "does not contain {value}", value: true, list: true},
-	{op: fieldStartsWith, phrase: "starts with {value}", negative: "does not start with {value}", value: true, list: true},
-	{op: fieldMatches, phrase: "matches {value}", negative: "does not match {value}", value: true, list: true},
-	{op: fieldAbove, phrase: "is above {value}", negative: "is at most {value}", value: true},
-	{op: fieldBelow, phrase: "is below {value}", negative: "is at least {value}", value: true},
-	{op: fieldIsSet, phrase: "is set", negative: "is not set", list: true},
+	{op: fieldIs, phrase: "is {value}", negative: "is not {value}", value: true, types: anyType},
+	{op: fieldOneOf, phrase: "is one of {values}", negative: "is not one of {values}", types: anyType},
+	{op: fieldContains, phrase: "contains {value}", negative: "does not contain {value}", value: true, types: textType},
+	{op: fieldStartsWith, phrase: "starts with {value}", negative: "does not start with {value}", value: true, types: textType},
+	{op: fieldMatches, phrase: "matches {value}", negative: "does not match {value}", value: true, types: textType},
+	{op: fieldAbove, phrase: "is above {value}", negative: "is at most {value}", value: true, types: []FieldType{TypeNumber}},
+	{op: fieldBelow, phrase: "is below {value}", negative: "is at least {value}", value: true, types: []FieldType{TypeNumber}},
+	{op: fieldIsSet, phrase: "is set", negative: "is not set", types: anyType},
 }
 
 func findOp(op FieldOp) (opDef, bool) {

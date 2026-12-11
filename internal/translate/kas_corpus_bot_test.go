@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/policyfile"
 )
 
 // kasLine is one corpus line as the capture wrote it: "in" from KAS, "out" from marotte, and "report", the session
@@ -148,10 +149,12 @@ func TestKASCorpus_BotRoleHoldsOnEveryDoor(t *testing.T) {
 	}
 }
 
-// TestKASCorpus_BotAsksWhatADefaultChatAsks pins KAS's recorded answer: under every Permission profile, each probe
-// asks a Bot exactly as often as a Default chat, the Bot's memory write never asks, and under Trusted with sub-agents
-// on the Default chat names a sub-agent tool while the Bot names none of the tools its role excludes.
-func TestKASCorpus_BotAsksWhatADefaultChatAsks(t *testing.T) {
+// TestKASCorpus_BotAsksWhatItsProfileAsks pins KAS's recorded answer: under Guarded, Read-only and Custom every shell
+// probe asks on a Bot, a read-only git command and one with a file-writing option included; every other probe, and
+// every probe under the profiles whose presets grant shell, asks a Bot exactly as often as a Default chat; the Bot's
+// memory write never asks; and under Trusted with sub-agents on the Default chat names a sub-agent tool while the Bot
+// names none of the tools its role excludes.
+func TestKASCorpus_BotAsksWhatItsProfileAsks(t *testing.T) {
 	lines := loadKASLines(t, "bot_policy")
 	type probe struct{ presets, capability, target string }
 	mode := map[string]string{}
@@ -215,18 +218,33 @@ func TestKASCorpus_BotAsksWhatADefaultChatAsks(t *testing.T) {
 			}
 		}
 	}
-	var compared int
+	noShell := map[string]bool{}
+	for _, p := range policyfile.Profiles() {
+		if p.ID == policyfile.ProfileGuarded || p.ID == policyfile.ProfileReadOnly || p.ID == policyfile.ProfileCustom {
+			raw, _ := json.Marshal(p.Presets)
+			noShell[string(raw)] = true
+		}
+	}
+	var compared, shellAsked int
 	for pr, sides := range asks {
 		if _, mem := sides["memory"]; mem {
 			continue
 		}
-		if len(sides) != 2 || sides[""] != sides[marotte.BotRoleID] {
+		switch {
+		case len(sides) != 2:
+			t.Errorf("%+v was checked on %v, want the Default chat (\"\") and the Bot", pr, sides)
+		case noShell[pr.presets] && pr.capability == "shell":
+			if sides[marotte.BotRoleID] == 0 {
+				t.Errorf("%+v did not ask the Bot (%v), want every shell command to ask under this profile", pr, sides)
+			}
+			shellAsked++
+		case sides[""] != sides[marotte.BotRoleID]:
 			t.Errorf("%+v asked %v, want the Default chat (\"\") and the Bot alike", pr, sides)
 		}
 		compared++
 	}
-	if compared != 6*10 {
-		t.Errorf("%d probes compared, want 10 under each of 6 profiles", compared)
+	if compared != 6*11 || shellAsked != 3*5 {
+		t.Errorf("%d probes compared and %d shell probes under a profile with no shell grant, want 11 under each of 6 profiles and 5 under each of 3", compared, shellAsked)
 	}
 	if memoryWrites != 0 {
 		t.Errorf("the Bot's memory write asked %d times", memoryWrites)

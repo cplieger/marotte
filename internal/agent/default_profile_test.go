@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/securityprofile"
 	"github.com/cplieger/marotte/internal/trigger"
@@ -56,7 +55,7 @@ func TestParentlessRun_OpensOnTrustedUnlessAProfileIsSaved(t *testing.T) {
 			br.setCallResult(methodKiroWorkflowList, json.RawMessage(`{"runs":[]}`))
 			br.setCallResult(methodKiroWorkflowNew, json.RawMessage(`{"workflowId":"wf_9"}`))
 			br.setCallResult(methodKiroWorkflowInvoke, json.RawMessage(`{}`))
-			if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+			if _, _, err := launchHosted(t, h, "bundled://publish"); err != nil {
 				t.Fatalf("Launch: %v", err)
 			}
 			if so := br.lastSessionOpts(); so == nil || !slices.Equal(so.Presets, want) {

@@ -975,8 +975,8 @@ func (c runCopies) retains(step string) bool {
 	return false
 }
 
-// copies answers every location eachRunState lists that holds workflowID now, read through handles; removeMu is held.
-// A listing it cannot read is an error, which callers treat as a copy.
+// copies answers every location eachRunState lists that holds workflowID now, read through handles. A listing it
+// cannot read is an error, which callers treat as a copy.
 func (r *Reaper) copies(workflowID string) (runCopies, error) {
 	if r.roots.Home == nil {
 		return nil, fmt.Errorf("%w: no storage authority opened", ErrNotExclusive)

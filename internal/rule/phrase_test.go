@@ -151,6 +151,9 @@ func TestCatalog_SamplesAreEventsOfTheirKind(t *testing.T) {
 			if !slices.Equal(keys, want) {
 				t.Errorf("sample fields %v, want %v", keys, want)
 			}
+			if sample["late_by"] != 0.0 {
+				t.Errorf("sample late_by %#v, want the number 0", sample["late_by"])
+			}
 			if sample["trigger"] != string(k.Kind) {
 				t.Errorf("sample trigger %v, want %s", sample["trigger"], k.Kind)
 			}
@@ -208,19 +211,57 @@ func TestCatalog_ListsTheBuiltStateItems(t *testing.T) {
 	}
 }
 
-func TestCatalog_ListsEachOperatorWithItsNegative(t *testing.T) {
-	want := []OpEntry{
-		{Op: fieldIs, Phrase: "is {value}", Negative: "is not {value}", Value: true, List: true},
-		{Op: fieldOneOf, Phrase: "is one of {values}", Negative: "is not one of {values}", List: true},
-		{Op: fieldContains, Phrase: "contains {value}", Negative: "does not contain {value}", Value: true, List: true},
-		{Op: fieldStartsWith, Phrase: "starts with {value}", Negative: "does not start with {value}", Value: true, List: true},
-		{Op: fieldMatches, Phrase: "matches {value}", Negative: "does not match {value}", Value: true, List: true},
-		{Op: fieldAbove, Phrase: "is above {value}", Negative: "is at most {value}", Value: true},
-		{Op: fieldBelow, Phrase: "is below {value}", Negative: "is at least {value}", Value: true},
-		{Op: fieldIsSet, Phrase: "is set", Negative: "is not set", List: true},
+// Each operator says the field types it compares, so the editor offers a number field no text operator and a text
+// field no bound.
+func TestCatalog_ListsEachOperatorWithItsNegativeAndFieldTypes(t *testing.T) {
+	want := `[
+		{"op":"is","phrase":"is {value}","negative":"is not {value}","value":true,"types":["text","number","list"]},
+		{"op":"one_of","phrase":"is one of {values}","negative":"is not one of {values}","value":false,"types":["text","number","list"]},
+		{"op":"contains","phrase":"contains {value}","negative":"does not contain {value}","value":true,"types":["text","list"]},
+		{"op":"starts_with","phrase":"starts with {value}","negative":"does not start with {value}","value":true,"types":["text","list"]},
+		{"op":"matches","phrase":"matches {value}","negative":"does not match {value}","value":true,"types":["text","list"]},
+		{"op":"above","phrase":"is above {value}","negative":"is at most {value}","value":true,"types":["number"]},
+		{"op":"below","phrase":"is below {value}","negative":"is at least {value}","value":true,"types":["number"]},
+		{"op":"is_set","phrase":"is set","negative":"is not set","value":false,"types":["text","number","list"]}
+	]`
+	wantJSON(t, "ops", NewCatalog().Ops, want)
+}
+
+// The catalogue names the common fields that hold a number, and no built kind adds one.
+func TestCatalog_NamesTheNumberFields(t *testing.T) {
+	var c map[string]any
+	raw, err := json.Marshal(NewCatalog())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := NewCatalog().Ops; !slices.Equal(got, want) {
-		t.Errorf("ops %+v, want %+v", got, want)
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	wantJSON(t, "common_numbers", c["common_numbers"], `["late_by"]`)
+	for _, k := range c["kinds"].([]any) {
+		entry := k.(map[string]any)
+		if n, has := entry["numbers"]; has {
+			t.Errorf("kind %v names numbers %v, want none", entry["kind"], n)
+		}
+	}
+}
+
+// wantJSON compares got, encoded, with the JSON text want.
+func wantJSON(t *testing.T, name string, got any, want string) {
+	t.Helper()
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g, w any
+	if err := json.Unmarshal(raw, &g); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(want), &w); err != nil {
+		t.Fatalf("want: %v", err)
+	}
+	if !reflect.DeepEqual(g, w) {
+		t.Errorf("%s %s, want %s", name, raw, want)
 	}
 }
 

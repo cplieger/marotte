@@ -30,10 +30,14 @@ const (
 	workCloser
 	// workRole is a Bot role keeper's set_mode (chatLifecycle.sendRoleLocked).
 	workRole
+	// workLaunch is an attached launch from its chat's door until it returns (openChatSeat).
+	workLaunch
 	workKinds
 )
 
-var workKindNames = [workKinds]string{"doors", "forwards", "tails", "sweeps", "sessions", "closers", "role re-asserts"}
+var workKindNames = [workKinds]string{
+	"doors", "forwards", "tails", "sweeps", "sessions", "closers", "role re-asserts", "launches",
+}
 
 // newLifecycle builds a lifecycle for chatID admitted at stamp, its context a child of the registry's lifetime, holding
 // the chat's open hosted steps. Caller holds r.mu.

@@ -185,11 +185,11 @@ func lockedBotSave(ctx context.Context, roles *botRoles, chatID marotte.ChatID, 
 	if a := savedAnswer(cur.Bot, s); a != nil {
 		return botWrite{rec: cur, header: cur.Header(), version: a.Version, answer: *a}, nil
 	}
-	if err := planBotRules(cur, s); err != nil {
-		return botWrite{}, err
-	}
 	if cur.Bot.SpecVersion != s.base {
 		return botWrite{}, StatusErrorReason(http.StatusConflict, reasonBotChanged, errBotChanged)
+	}
+	if err := planBotRules(cur, s); err != nil {
+		return botWrite{}, err
 	}
 	read := cur.BotView()
 	if err := pickBotModel(ctx, roles.models, chatID, &read, s); err != nil {

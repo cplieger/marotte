@@ -6,8 +6,7 @@ Run: python3 -m unittest discover -s scripts -p '*_test.py'
 import os
 import pathlib
 import tempfile
-import unittest
-from unittest import mock
+import unittest.mock
 
 import shape_rules_reach
 
@@ -38,12 +37,12 @@ class DependencyInterfaceMembers(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
         write_fixture(root)
-        env = mock.patch.dict(
+        env = unittest.mock.patch.dict(
             os.environ, {"GOWORK": "off", "GOFLAGS": "-mod=mod", "GOTOOLCHAIN": "local"}
         )
         env.start()
         self.addCleanup(env.stop)
-        with mock.patch.object(shape_rules_reach, "ROOT", root):
+        with unittest.mock.patch.object(shape_rules_reach, "ROOT", root):
             self.names = shape_rules_reach.dependency_interface_members()
 
     def test_first_party_hosts_count(self):

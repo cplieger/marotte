@@ -36,31 +36,32 @@ func TestLaunchRun_GrantsTheRunsEnvelope(t *testing.T) {
 	t.Parallel()
 	slot := time.Now().Add(30 * time.Minute)
 
-	t.Run("a manual launch is attended and has no slot", func(t *testing.T) {
-		h, _, br := newTestHub()
-		launchableRecipe(br, "wf_manual")
+	t.Run("an attached launch is attended and has no slot", func(t *testing.T) {
+		h, cs, br := newTestHub()
+		launchableRecipe(br, "wf_attached")
+		seedAttachChat(t, cs)
 
-		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
-		l, ok := h.runs.lease("wf_manual")
+		l, ok := h.runs.lease("wf_attached")
 		if !ok {
-			t.Fatal("the manual launch granted no lease, so nothing bounds or explains the run")
+			t.Fatal("the attached launch granted no lease, so nothing bounds or explains the run")
 		}
-		if l.Origin != runlease.OriginManual {
-			t.Errorf("origin = %q, want manual", l.Origin)
+		if l.Origin != runlease.OriginAttached {
+			t.Errorf("origin = %q, want attached", l.Origin)
 		}
 		if l.Recipe != "publish" {
 			t.Errorf("recipe = %q, want publish (the single-run rule's key)", l.Recipe)
 		}
 		if l.Unattended {
-			t.Error("a manual run was marked unattended; the user clicked Run and can answer")
+			t.Error("an attached run was marked unattended; its chat's agent answers its asks")
 		}
 		if !l.SlotAt.IsZero() {
-			t.Errorf("SlotAt = %v; a manual launch has no interval to be bounded by", l.SlotAt)
+			t.Errorf("SlotAt = %v; an attached launch has no interval to be bounded by", l.SlotAt)
 		}
 		if l.ScheduleID != "" {
-			t.Errorf("ScheduleID = %q on a manual run", l.ScheduleID)
+			t.Errorf("ScheduleID = %q on an attached run", l.ScheduleID)
 		}
 		if l.StartedAt.IsZero() {
 			t.Error("StartedAt is zero")
@@ -93,12 +94,13 @@ func TestLaunchRun_GrantsTheRunsEnvelope(t *testing.T) {
 	})
 }
 
-// TestLaunchRun_ManualRunOfAScheduledRecipeYieldsToItsNextSlot pins that a manual run must yield to its recipe's
+// TestLaunchRun_AttachedRunOfAScheduledRecipeYieldsToItsNextSlot pins that an attached run must yield to its recipe's
 // next slot, derived through schedule.NextRunFrom so it cannot drift from the runner and REST row.
-func TestLaunchRun_ManualRunOfAScheduledRecipeYieldsToItsNextSlot(t *testing.T) {
+func TestLaunchRun_AttachedRunOfAScheduledRecipeYieldsToItsNextSlot(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
-	launchableRecipe(br, "wf_manual")
+	h, cs, br := newTestHub()
+	launchableRecipe(br, "wf_attached")
+	seedAttachChat(t, cs)
 
 	st, _, err := launchrule.NewStore(t.TempDir())
 	if err != nil {
@@ -112,7 +114,7 @@ func TestLaunchRun_ManualRunOfAScheduledRecipeYieldsToItsNextSlot(t *testing.T) 
 	h.runs.launchRules = st
 
 	before := time.Now()
-	if _, _, _, lErr := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); lErr != nil {
+	if _, _, _, lErr := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); lErr != nil {
 		t.Fatalf("Launch: %v", lErr)
 	}
 	wantSlot, err := schedule.NextRunFrom(spec, anchor, before)
@@ -120,12 +122,12 @@ func TestLaunchRun_ManualRunOfAScheduledRecipeYieldsToItsNextSlot(t *testing.T) 
 		t.Fatalf("NextRunFrom: %v", err)
 	}
 
-	l, ok := h.runs.lease("wf_manual")
+	l, ok := h.runs.lease("wf_attached")
 	if !ok {
-		t.Fatal("the manual launch granted no lease")
+		t.Fatal("the attached launch granted no lease")
 	}
 	if l.SlotAt.IsZero() {
-		t.Fatal("the manual run carried NO slot, so it is bounded by the hour-long ceiling and " +
+		t.Fatal("the attached run carried NO slot, so it is bounded by the hour-long ceiling and " +
 			"will refuse every scheduled slot underneath it — the bug this change exists to close")
 	}
 	// Within a tick: on a 5-minute grid anything further is another slot.
@@ -141,16 +143,16 @@ func TestLaunchRun_ManualRunOfAScheduledRecipeYieldsToItsNextSlot(t *testing.T) 
 			l.Deadline, want, l.SlotAt)
 	}
 	if budget := l.Deadline.Sub(before); budget > minRunBudget+time.Second {
-		t.Errorf("the manual run got %v of budget against a 5-minute schedule; it must not hold "+
+		t.Errorf("the attached run got %v of budget against a 5-minute schedule; it must not hold "+
 			"the recipe for the whole %v idle window and refuse the slots underneath it",
 			budget.Round(time.Second), runIdleWindow)
 	}
-	// Still manual in every other respect.
-	if l.Origin != runlease.OriginManual {
-		t.Errorf("origin = %q, want manual", l.Origin)
+	// Still attached in every other respect.
+	if l.Origin != runlease.OriginAttached {
+		t.Errorf("origin = %q, want attached", l.Origin)
 	}
 	if l.Unattended {
-		t.Error("the manual run was marked unattended; the user clicked Run and can answer, and " +
+		t.Error("the attached run was marked unattended; its chat's agent answers its asks, and " +
 			"the deny-fast permission floor must not reach it")
 	}
 	if l.ScheduleID != "" {
@@ -159,8 +161,8 @@ func TestLaunchRun_ManualRunOfAScheduledRecipeYieldsToItsNextSlot(t *testing.T) 
 	}
 }
 
-// TestLaunchRun_ManualSlotIgnoresWhatCannotBindThisRun pins that another recipe's schedule must not bound this run.
-func TestLaunchRun_ManualSlotIgnoresWhatCannotBindThisRun(t *testing.T) {
+// TestLaunchRun_AttachedSlotIgnoresWhatCannotBindThisRun pins that another recipe's schedule must not bound this run.
+func TestLaunchRun_AttachedSlotIgnoresWhatCannotBindThisRun(t *testing.T) {
 	t.Parallel()
 	for name, rule := range map[string]struct {
 		source  string
@@ -170,8 +172,9 @@ func TestLaunchRun_ManualSlotIgnoresWhatCannotBindThisRun(t *testing.T) {
 		"an enabled schedule for another recipe":   {source: "bundled://other", enabled: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, _, br := newTestHub()
-			launchableRecipe(br, "wf_manual")
+			h, cs, br := newTestHub()
+			launchableRecipe(br, "wf_attached")
+			seedAttachChat(t, cs)
 			st, _, err := launchrule.NewStore(t.TempDir())
 			if err != nil {
 				t.Fatalf("launchrule.NewStore: %v", err)
@@ -179,10 +182,10 @@ func TestLaunchRun_ManualSlotIgnoresWhatCannotBindThisRun(t *testing.T) {
 			putClockRule(t, st, rule.source, launchrule.Spec{Freq: launchrule.FreqMinutely, Interval: 5}, rule.enabled)
 			h.runs.launchRules = st
 
-			if _, _, _, lErr := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); lErr != nil {
+			if _, _, _, lErr := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); lErr != nil {
 				t.Fatalf("Launch: %v", lErr)
 			}
-			l, _ := h.runs.lease("wf_manual")
+			l, _ := h.runs.lease("wf_attached")
 			if !l.SlotAt.IsZero() {
 				t.Errorf("SlotAt = %v; this schedule cannot bind this run, so the ceiling is the "+
 					"whole bound", l.SlotAt)
@@ -191,12 +194,13 @@ func TestLaunchRun_ManualSlotIgnoresWhatCannotBindThisRun(t *testing.T) {
 	}
 
 	t.Run("no schedule store at all", func(t *testing.T) {
-		h, _, br := newTestHub()
-		launchableRecipe(br, "wf_manual")
-		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err != nil {
+		h, cs, br := newTestHub()
+		launchableRecipe(br, "wf_attached")
+		seedAttachChat(t, cs)
+		if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
-		if l, _ := h.runs.lease("wf_manual"); !l.SlotAt.IsZero() {
+		if l, _ := h.runs.lease("wf_attached"); !l.SlotAt.IsZero() {
 			t.Errorf("SlotAt = %v with scheduling switched off", l.SlotAt)
 		}
 	})
@@ -205,12 +209,13 @@ func TestLaunchRun_ManualSlotIgnoresWhatCannotBindThisRun(t *testing.T) {
 // TestLaunchRun_ReleasesTheLeaseWhenInvokeFails pins that a leftover lease makes the recipe look busy and arms an idle run.
 func TestLaunchRun_ReleasesTheLeaseWhenInvokeFails(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, cs, br := newTestHub()
 	launchableRecipe(br, "wf_1")
+	seedAttachChat(t, cs)
 	delete(br.callResults, methodKiroWorkflowInvoke)
 	br.callErrs = map[string]error{methodKiroWorkflowInvoke: errHoldFault}
 
-	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, "", nil); err == nil {
+	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err == nil {
 		t.Fatal("a failed invoke reported success")
 	}
 	if _, ok := h.runs.lease("wf_1"); ok {

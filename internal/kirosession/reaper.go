@@ -252,7 +252,7 @@ func (r *Reaper) sweep(referenced map[string]struct{}) int {
 			slog.Error("kirosession: REFUSING orphan sweep, keep-list is empty but sessions exist on disk",
 				"sessions_on_disk", n,
 				"sessions_dir", r.sessionsDir,
-				"hint", "no chat names a session: either the chat store and the Kiro home sit on different volumes (set KIRO_HOME under the same root as KIRO_CONFIG_DIR), or no chat holds one (only Runs-page, scheduled or triggered runs, or every chat deleted)")
+				"hint", "no chat names a session: either the chat store and the Kiro home sit on different volumes (set KIRO_HOME under the same root as KIRO_CONFIG_DIR), or no chat holds one (only scheduled or triggered runs, or every chat deleted)")
 			return 0
 		}
 		return 0

@@ -589,18 +589,18 @@ func TestCancelExpiredRun_ARefusedSlotCancelLeavesTheScheduleRowUntouched(t *tes
 	}
 }
 
-// TestCancelExpiredRun_AManualRunYieldingToASlotIsNotAScheduleFailure pins that logMsgRunOverran reports a schedule
-// failing, so a manual run yielding must not log it.
-func TestCancelExpiredRun_AManualRunYieldingToASlotIsNotAScheduleFailure(t *testing.T) {
+// TestCancelExpiredRun_AnAttachedRunYieldingToASlotIsNotAScheduleFailure pins that logMsgRunOverran reports a schedule
+// failing, so an attached run yielding must not log it.
+func TestCancelExpiredRun_AnAttachedRunYieldingToASlotIsNotAScheduleFailure(t *testing.T) {
 	logs := captureLogs(t)
 	h, _, br := newTestHub()
 	const id = "wf_1"
 	br.callResults = map[string]json.RawMessage{methodKiroWorkflowCancel: json.RawMessage(`{}`)}
-	h.insertBridgeNow(marotte.RunHostChatID(id), testBridge(br, bridgeReady))
+	h.insertBridgeNow(attachChat, testBridge(br, bridgeReady))
 
-	// A manual lease carrying a slot, and no schedule id: no row asked for this run.
+	// An attached lease carrying a slot, and no schedule id: no row asked for this run.
 	h.runs.grantLease(t.Context(), id, "publish",
-		launchOrigin{origin: runlease.OriginManual, slotAt: time.Now().Add(10 * time.Minute)}, hostSec())
+		launchOrigin{origin: runlease.OriginAttached, chatID: string(attachChat), slotAt: time.Now().Add(10 * time.Minute)}, nil)
 	h.runs.armDeadline(t.Context(), id)
 	l, _ := h.runs.lease(id)
 	before := failureCounts(t)
@@ -613,12 +613,15 @@ func TestCancelExpiredRun_AManualRunYieldingToASlotIsNotAScheduleFailure(t *test
 	if got := h.runs.endReason(id); got != runEndOverran {
 		t.Errorf("endReason = %q, want %q; the run did run past its bound", got, runEndOverran)
 	}
+	if !br.called(methodKiroWorkflowCancel) {
+		t.Error("the attached run yielding to its slot was never cancelled")
+	}
 	out := logs.String()
 	if !strings.Contains(out, logMsgRunYieldedToSlot) {
-		t.Errorf("the manual run's cancellation was not reported as yielding to its slot: %s", out)
+		t.Errorf("the attached run's cancellation was not reported as yielding to its slot: %s", out)
 	}
 	if strings.Contains(out, logMsgRunOverran) {
-		t.Errorf("a manual run yielding to a slot logged the schedule-failure message: %s", out)
+		t.Errorf("an attached run yielding to a slot logged the schedule-failure message: %s", out)
 	}
 	if strings.Contains(out, logMsgRunStalled) {
 		t.Errorf("the stall message was logged for a run cancelled at its slot: %s", out)

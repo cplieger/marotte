@@ -293,26 +293,15 @@ const deleteFor = (name: string): HTMLButtonElement => {
   return b;
 };
 
-/** What `/api/sessions` answers, at the network seam: the runs each chat launched, which its
- *  delete deletes too; null answers 503. */
-function stubSessions(runs: { chat: string; id: string }[] | null): void {
+/** What the page's other reads answer, at the network seam: an empty `/api/sessions` and a 503 for anything else. */
+function stubSessions(): void {
   configureApi({
     fetchFn: (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (!url.includes("/api/sessions") || runs === null) {
+      if (!url.includes("/api/sessions")) {
         return Promise.resolve(new Response("{}", { status: 503 }));
       }
-      const body = {
-        sessions_state: "ready",
-        runs_state: "ready",
-        sessions: [],
-        runs: runs.map((r) => ({
-          workflow_id: r.id,
-          name: r.id,
-          parent_chat_id: r.chat,
-          updated_at: 1,
-        })),
-      };
+      const body = { sessions_state: "ready", runs_state: "ready", sessions: [], runs: [] };
       return Promise.resolve(
         new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } }),
       );
@@ -360,7 +349,7 @@ async function deleteBy(open: () => Promise<void>, button: "Delete" | "Cancel"):
 }
 
 async function twoClosed(): Promise<void> {
-  stubSessions([]);
+  stubSessions();
   tabServer.trackRecent({ "c-a": "Alpha", "c-b": "Beta" });
   await tabServer.seed({ kind: "chat", ref: "c-a" }, { kind: "chat", ref: "c-b" });
   tabServer.closeRemotely(tabServer.idFor("chat", "c-b"));

@@ -37,12 +37,13 @@ func launchScheduled(t *testing.T, h *Runtime, br *fakeBridge, entry *launchrule
 		scheduledLaunch(entry.Row(), time.Now().Add(time.Hour)), hostSec())
 }
 
-// A launch refused by the single-run rule names the live run and is not a hold; the manual route still answers 409
+// A launch refused by the single-run rule names the live run and is not a hold; the launch route still answers 409
 // with the sentence.
 func TestLaunch_ARecipeBusyRefusalNamesTheLiveRun(t *testing.T) {
 	t.Parallel()
-	h, _, br := newTestHub()
+	h, cs, br := newTestHub()
 	launchableRecipe(br, "wf_new")
+	seedAttachChat(t, cs)
 	br.callResults[methodKiroWorkflowList] = kasRuns(t, map[string]any{
 		"workflowId": "wf_live", "name": "publish", "status": "running",
 	})
@@ -59,7 +60,7 @@ func TestLaunch_ARecipeBusyRefusalNamesTheLiveRun(t *testing.T) {
 
 	mux := http.NewServeMux()
 	(&runRoutes{runs: h.runs, epoch: h.Epoch}).register(mux)
-	rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish"}`)
+	rec := postRoute(t, mux, "/api/runs", `{"source":"bundled://publish","chat_id":"c1"}`)
 	if rec.Code != http.StatusConflict || errorText(t, rec) != "this recipe already has a live run" {
 		t.Errorf("POST /api/runs on a busy recipe = %d %s, want 409 with the single-run sentence", rec.Code, rec.Body.String())
 	}

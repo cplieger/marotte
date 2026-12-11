@@ -81,7 +81,7 @@ func mustRender(t *testing.T, spec Spec, ev QueuedEvent) rendered {
 func commonFields() map[string]any {
 	return map[string]any{
 		"event_id": "test:1", "trigger": "test_event", "trigger_name": "a test event", "rule": "Weekly questions",
-		"at": "2026-11-16T10:00:00+01:00", "late_by": "0s",
+		"at": "2026-11-16T10:00:00+01:00", "late_by": 0.0,
 	}
 }
 
@@ -366,10 +366,13 @@ func TestTimeEvent_IdentifiesTheSlotItWasEvaluatedFor(t *testing.T) {
 		fields map[string]any
 	}{
 		{"every, on time", spec.Triggers[0], Slot{DueAt: due}, "every:t1:" + msText(due), map[string]any{
-			"trigger": "every", "trigger_name": "every 1 h", "due_at": "2026-11-16T10:15:00+01:00", "late_by": "0s", "anchor": "last",
+			"trigger": "every", "trigger_name": "every 1 h", "due_at": "2026-11-16T10:15:00+01:00", "late_by": 0.0, "anchor": "last",
 		}},
 		{"every, late", spec.Triggers[0], late, "every:t1:" + msText(due), map[string]any{
-			"due_at": "2026-11-16T10:15:00+01:00", "late_by": "2h45m0s", "at": now.Truncate(time.Second).Format(time.RFC3339),
+			"due_at": "2026-11-16T10:15:00+01:00", "late_by": 9900.0, "at": now.Truncate(time.Second).Format(time.RFC3339),
+		}},
+		{"at, ten minutes late", spec.Triggers[1], Slot{DueAt: due, LateBy: 10 * time.Minute}, "at:t2:" + msText(due), map[string]any{
+			"late_by": 600.0,
 		}},
 		{"every, idle", idle, Slot{DueAt: due}, "every:t4:" + msText(due), map[string]any{
 			"anchor": "idle", "trigger_name": "2 h after the Bot's last turn",
@@ -417,7 +420,7 @@ func TestManualEvent_IsTheRunNowPress(t *testing.T) {
 	}
 	want := map[string]any{
 		"event_id": "manual:op-42", "trigger": "manual", "trigger_name": "Run now", "rule": spec.Name,
-		"at": "2026-11-16T09:30:00+01:00", "late_by": "0s",
+		"at": "2026-11-16T09:30:00+01:00", "late_by": 0.0,
 	}
 	if !maps.EqualFunc(got.Fields, want, func(a, b any) bool { return a == b }) {
 		t.Errorf("fields %v, want %v", got.Fields, want)

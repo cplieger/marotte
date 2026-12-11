@@ -48,7 +48,7 @@ func timeTrigger(t *rapid.T, i int) rule.Trigger {
 func hostileFields(t *rapid.T) map[string]any {
 	fields := map[string]any{
 		"event_id": hostileText(1, 6).Draw(t, "event_id"), "trigger": "every", "trigger_name": hostileText(1, 6).Draw(t, "trigger_name"),
-		"rule": hostileText(1, 6).Draw(t, "rule"), "at": "2026-11-16T10:00:00+01:00", "late_by": "0s",
+		"rule": hostileText(1, 6).Draw(t, "rule"), "at": "2026-11-16T10:00:00+01:00", "late_by": 0,
 	}
 	for _, name := range rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"title", "author", "branch", "body"}), 0, 4, rapid.ID).Draw(t, "names") {
 		fields[name] = hostileText(0, 12, "\n", "\t").Draw(t, name)

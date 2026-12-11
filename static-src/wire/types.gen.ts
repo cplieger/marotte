@@ -38,6 +38,8 @@ export type FailureKind = "context_limit" | "model_call_limit" | "empty_answer" 
 
 export type FieldOp = "is" | "one_of" | "contains" | "starts_with" | "matches" | "above" | "below" | "is_set";
 
+export type FieldType = "text" | "number" | "list";
+
 export type FileMatchKind = "content" | "name" | "dir";
 
 export type ForgeKind = "github" | "gitlab" | "gitea" | "codeberg";
@@ -110,7 +112,7 @@ export type RunEntryOrigin = "prompt" | "queue" | "tangent" | "summary" | "retry
 
 export type RunEntryState = "pending" | "paused" | "held" | "offered" | "in_kas" | "starting" | "running" | "stopping" | "closing";
 
-export type RunLaunchRefusal = "chat_not_found" | "chat_closed" | "chat_session_unavailable" | "chat_autonomous" | "chat_no_folder" | "recipe_busy";
+export type RunLaunchRefusal = "chat_required" | "chat_not_found" | "chat_closed" | "chat_session_unavailable" | "chat_autonomous" | "chat_no_folder" | "recipe_busy" | "source_required" | "recipe_unknown" | "agent_name_invalid" | "agent_prompt_required" | "launch_refused";
 
 export type RunNodeStatus = "pending" | "running" | "paused" | "completed" | "failed" | "aborted" | "skipped";
 
@@ -4128,8 +4130,9 @@ export interface RuleCatalog {
   kinds: RuleKindEntry[];
   leaves: RuleLeafEntry[];
   ops: RuleOpEntry[];
-  /** Common names the fields every event carries. */
+  /** Common names the fields every event carries; CommonNumbers are those holding a number. */
   common_fields: string[];
+  common_numbers: string[];
   limits: RuleLimitBounds;
   rule: RuleBounds;
 }
@@ -4156,9 +4159,13 @@ export interface RuleKindEntry {
   label: string;
   /** Sample is an event of the kind, for Test this rule: a JSON object of its fields by name. */
   sample: unknown;
-  /** Fields are the kind's own event fields beside Common; Lists are those holding a list of strings. */
+  /**
+   * Fields are the kind's own event fields beside Common; Lists are those holding a list of strings and Numbers
+   * those holding a number.
+   */
   fields: string[];
   lists?: string[];
+  numbers?: string[];
   params: RuleParam[];
   /** Time marks a kind that paces itself and carries no limits. */
   time: boolean;
@@ -4214,10 +4221,10 @@ export interface RuleOpEntry {
   op: FieldOp;
   phrase: string;
   negative: string;
+  /** Types are the field types the operator compares. */
+  types: FieldType[];
   /** Value says the operator reads a value; one_of reads values and is_set reads none. */
   value: boolean;
-  /** List says the operator applies to a list field. */
-  list: boolean;
 }
 
 /**
@@ -4532,7 +4539,7 @@ export interface RunHealthRow {
 }
 
 /**
- * RunLaunchRequest is POST /api/runs's body: launch one recipe, parentless or attached to a chat.
+ * RunLaunchRequest is POST /api/runs's body: launch one recipe attached to a chat.
  *
  * Source is `_kiro/workflow/listRecipes`' own value verbatim. The server
  * re-validates it against a fresh listRecipes call rather than trusting it, so the
@@ -4546,10 +4553,10 @@ export interface RunLaunchRequest {
   model?: string;
   effort?: string;
   /**
-   * ChatID attaches the run to this chat: the chat's session parents it, so the run shows in the chat and its end
-   * wakes the chat's agent. Empty launches the run parentless.
+   * ChatID is the chat the run reports to: the chat's session parents it, so the run shows in the chat and its end
+   * wakes the chat's agent. Required: a request naming none is refused (RunLaunchChatRequired).
    */
-  chat_id?: string;
+  chat_id: string;
 }
 
 /**
@@ -4671,7 +4678,7 @@ export interface RunStanding {
  * client that has never fetched the run.
  *
  * Unattended is "scheduled" or "triggered" for a run that began with nobody looking, and empty otherwise. Only the
- * launch path knows it, since a manual launch is parentless too.
+ * launch path knows it, since a parentless retry or a legacy parentless run is parentless too.
  *
  * Initiator and InitiatorReason are KAS's attribution on the `run_start` a resume emits, verbatim; a launch carries
  * neither.
