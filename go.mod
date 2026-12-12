@@ -19,7 +19,7 @@ require (
 
 require (
 	github.com/coder/websocket v1.8.16
-	github.com/cplieger/forgeapi/v3 v3.0.0-dev.16
+	github.com/cplieger/forgeapi/v3 v3.0.0-dev.40
 	github.com/cplieger/go/envx/v3 v3.0.0-dev.11
 	github.com/cplieger/go/errcode v1.0.0-dev.5
 	github.com/cplieger/go/filesafe v1.3.0-dev.3
