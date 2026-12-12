@@ -375,7 +375,7 @@ func libraryDecodes(file *ast.File) []token.Pos {
 	return bad
 }
 
-// Every request body in the module is decoded through httpreply's door, so none refuses a noncharacter.
+// No file in the module decodes a body with httpserver/v3's decoders, which refuse a noncharacter.
 func TestRequestBodies_DecodeThroughHTTPReply(t *testing.T) {
 	fset := token.NewFileSet()
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {

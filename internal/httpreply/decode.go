@@ -41,8 +41,8 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 // DecodeJSONInto is httpserver.DecodeJSONInto admitting a Unicode noncharacter, raw or escaped, which a listed file
-// name, a file or a pasted prompt can hold; every marotte request body goes through it. httpserver v3.0.0-dev.24
-// refuses one with no opt-out, and its next dev tag stops refusing them: delete this copy for it then.
+// name, a file or a pasted prompt can hold. httpserver v3 through dev.25 refuses one with no opt-out; delete this copy
+// once the pinned httpserver.DecodeJSONInto stops setting RefuseNoncharacters.
 // Its error is the *http.MaxBytesError past maxBytes, io.EOF for an empty or blank body or a top-level null into
 // a struct, httpserver.ErrUnknownField, httpserver.ErrTrailingData, or jsonx.Unmarshal's own.
 func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
