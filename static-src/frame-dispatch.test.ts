@@ -21,9 +21,14 @@ import type { LiveRev } from "./wire/types.gen.js";
 const SLOT_MS = 1000 / 60;
 /** The display slots the recorded turn's frames arrive in, at most; the replay case asserts it. */
 const REPLAY_SLOTS = 192;
-/** The replay waits one real rendering update per display slot: under a throttled rAF the default
- *  timeout cuts it off mid-turn, and every later case then runs inside that open turn. */
-const REPLAY_TIMEOUT_MS = testTimeoutFor(framesBudgetMs(REPLAY_SLOTS));
+/** The real rendering updates a slot waits for its page to settle, at most, and the quiet ones in a row that settle
+ *  it (settled). */
+const SETTLE_UPDATES = 8;
+const QUIET_UPDATES = 2;
+/** The replay waits real rendering updates in every display slot, QUIET_UPDATES when nothing is left to settle and
+ *  more after a slot that moved the layout: under a throttled rAF the default timeout cuts it off mid-turn, and every
+ *  later case then runs inside that open turn. */
+const REPLAY_TIMEOUT_MS = testTimeoutFor(framesBudgetMs(3 * REPLAY_SLOTS));
 
 type Envelope = { readonly type: string; readonly chat_id: string } & Record<string, unknown>;
 type Recorded = CannedStream["frames"][number];
@@ -83,13 +88,42 @@ function gateFrames(): FrameGate {
 
 const realFrame = window.requestAnimationFrame.bind(window);
 
-/** One browser rendering update and the task after it, so the layout a slot starts on is clean. */
+/** One browser rendering update and the task after it. */
 const rendered = (): Promise<void> =>
   new Promise((resolve) => {
     realFrame(() => {
       void task().then(resolve);
     });
   });
+
+let domChanged = false;
+const domChanges = new MutationObserver(() => {
+  domChanged = true;
+});
+domChanges.observe(document, {
+  subtree: true,
+  attributes: true,
+  childList: true,
+  characterData: true,
+});
+
+/** Rendering updates until QUIET_UPDATES in a row pass with no DOM change, so no observer work is left to land in
+ *  the slot. The page's resize observer runs at a real rendering update and its intersection observer in a task that
+ *  can trail the update by more than a task, so a loaded runner delays either into the slot's deliveries; there the
+ *  animation frame the resize asks for queues behind the frame batch's, which a display frame orders the other way. */
+async function settled(): Promise<void> {
+  let quiet = 0;
+  for (let i = 0; i < SETTLE_UPDATES; i++) {
+    domChanges.takeRecords();
+    domChanged = false;
+    await rendered();
+    quiet = !domChanged && domChanges.takeRecords().length === 0 ? quiet + 1 : 0;
+    if (quiet === QUIET_UPDATES) {
+      return;
+    }
+  }
+  throw new Error(`the page's DOM still changed after ${String(SETTLE_UPDATES)} rendering updates`);
+}
 
 // Imported once the app has booted: the scroll owner reads the document at import, and the
 // API layer binds `fetch` at import, which the boot stubs.
@@ -147,6 +181,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
+  domChanges.disconnect();
   frameDispatch.setFrameHold(scroll.heldMutation);
   spy.dispose();
   gate.restore();
@@ -212,7 +247,7 @@ async function deliverSlot(slot: readonly Recorded[], from: number): Promise<Slo
     await vi.advanceTimersByTimeAsync(wait);
   }
   app.hub.tick(Date.now());
-  await rendered();
+  await settled();
   const passesBefore = passes;
   const ranges: [number, number][] = [];
   holds.length = 0;
