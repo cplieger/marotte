@@ -9,7 +9,7 @@ require (
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.5 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.3 // indirect
-	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.3 // indirect
+	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.8 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
 	github.com/cplieger/go/urlform v1.3.0-dev.2 // indirect
 	github.com/expr-lang/expr v1.18.2 // indirect
