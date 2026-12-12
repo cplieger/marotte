@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -57,6 +58,8 @@ const warningNoticePrefix = "[notification/warning] "
 const planRefusalNoticeLead = `No person answered your update_workflow plan approval, so "The user rejected this tool call." ` +
 	`does not mean a person rejected the plan.`
 
+const planRefusalNoticeIDPrefix = "plan-refusal-"
+
 // refusalNoticeTimeout bounds the notice's steer, so a stalled engine never holds the refusal behind it.
 var refusalNoticeTimeout = 10 * time.Second
 
@@ -80,7 +83,7 @@ func (rs *Runs) steerRefusalNotice(ctx context.Context, chatID marotte.ChatID, p
 	workflowID := p.Meta.Kiro.Requester.Workflow.WorkflowID
 	notQueued := func(attrs ...any) {
 		slog.Warn("unattended plan refusal: the notice was not queued",
-			append([]any{"chat_id", chatID, "session", p.SessionID}, attrs...)...)
+			append([]any{"chat_id", chatID, logKeySession, p.SessionID}, attrs...)...)
 	}
 	if p.SessionID == "" {
 		notQueued("error", "the ask names no session")
@@ -92,25 +95,16 @@ func (rs *Runs) steerRefusalNotice(ctx context.Context, chatID marotte.ChatID, p
 		return
 	}
 	defer a.settle(workflowID)
-	callCtx, cancel := context.WithTimeout(a.bind(ctx), refusalNoticeTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, refusalNoticeTimeout)
 	defer cancel()
-	resp, err := engineCaller{o: rs.engine}.Call(callCtx, marotte.MethodSessionSteer, map[string]any{
-		marotte.KeySessionID: p.SessionID,
-		"message":            warningNoticePrefix + planRefusalNoticeLead + " " + notice,
-	})
-	if err != nil {
+	caller := stepCaller{via: engineCaller{o: rs.engine}, admission: a, session: marotte.SessionID(p.SessionID)}
+	outcome, dropped, err := command.SendNotice(callCtx, caller, planRefusalNoticeIDPrefix+newMessageID(),
+		warningNoticePrefix+planRefusalNoticeLead+" "+notice)
+	switch {
+	case err != nil:
 		notQueued("error", err)
-		return
-	}
-	var reply struct {
-		Dropped string `json:"dropped"`
-		Queued  bool   `json:"queued"`
-	}
-	if resp != nil && resp.Result != nil {
-		_ = json.Unmarshal(resp.Result, &reply)
-	}
-	if !reply.Queued {
-		notQueued("dropped", reply.Dropped)
+	case outcome != command.SteerHeld:
+		notQueued("dropped", dropped)
 	}
 }
 

@@ -168,7 +168,7 @@ func TestWorkspaceNotifications_SandboxStatusFeedsGovernance(t *testing.T) {
 		t.Fatalf("Setup: OpenBridge: %v", err)
 	}
 	inForce := sampleGovernance()
-	inForce.IsEnterprise, inForce.PolicyState = true, "in-force"
+	inForce.IsEnterprise, inForce.PolicyInForce = true, true
 	fakeSourceOf(t, h).account.set(inForce)
 	h.translateACPEvent("c1", h.originOf("c1"), governanceFrame("sess_any", inForce))
 	joinInflight(h)

@@ -96,15 +96,15 @@ func TestDecodeGovernanceState_PolicyState(t *testing.T) {
 			g, ok := DecodeGovernanceState(mustJSON(t, map[string]any{
 				"isEnterprise": state == "in-force", "features": fullFeatures(), "policyState": state,
 			}))
-			if !ok || g.PolicyState != state {
-				t.Errorf("PolicyState = %q (ok %v), want %q", g.PolicyState, ok, state)
+			if want := state == "in-force"; !ok || g.PolicyInForce != want {
+				t.Errorf("PolicyInForce = %v (ok %v), want %v", g.PolicyInForce, ok, want)
 			}
 		})
 	}
 	t.Run("absent on an ungoverned account", func(t *testing.T) {
 		g, ok := DecodeGovernanceState(mustJSON(t, map[string]any{"isEnterprise": false, "features": fullFeatures()}))
-		if !ok || g.PolicyState != "" {
-			t.Errorf("PolicyState = %q (ok %v), want empty", g.PolicyState, ok)
+		if !ok || g.PolicyInForce {
+			t.Errorf("PolicyInForce = %v (ok %v), want false", g.PolicyInForce, ok)
 		}
 	})
 }

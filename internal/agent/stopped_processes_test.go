@@ -132,8 +132,10 @@ func TestBridgeEnd_RunHostOwesTheStepSessionANote(t *testing.T) {
 	h.agentTerms.releaseForBridge(t.Context(), run, host, stoppedOnEngineEnd, h.stoppedProcesses())
 
 	l, _ := h.runs.leaseStore().Get("wf_1")
-	want := marotte.StoppedProcessNote{Session: "sess_step", Cause: stoppedOnEngineEnd,
-		Processes: []marotte.StoppedProcess{{TerminalID: termID, Line: "make test"}}}
+	want := marotte.StoppedProcessNote{
+		Session: "sess_step", Cause: stoppedOnEngineEnd,
+		Processes: []marotte.StoppedProcess{{TerminalID: termID, Line: "make test"}},
+	}
 	if len(l.StoppedProcesses) != 1 || !l.StoppedProcesses[0].Equal(&want) {
 		t.Errorf("lease notes = %+v, want %+v", l.StoppedProcesses, want)
 	}
@@ -201,10 +203,12 @@ func (c *noteCaller) steers() []map[string]any {
 	return c.sent
 }
 
-func heldChatNote(t *testing.T, cs *testChatStore, session string) (*marotte.StoppedProcessNote, stoppedProcesses) {
+func heldChatNote(t *testing.T, cs *testChatStore, session string) stoppedProcesses {
 	t.Helper()
-	note := &marotte.StoppedProcessNote{Session: session, Cause: stoppedOnSessionEnd,
-		Processes: []marotte.StoppedProcess{{TerminalID: "term-1", Line: "npm run dev"}}}
+	note := &marotte.StoppedProcessNote{
+		Session: session, Cause: stoppedOnSessionEnd,
+		Processes: []marotte.StoppedProcess{{TerminalID: "term-1", Line: "npm run dev"}},
+	}
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.ACPSessionID = session
 		c.StoppedProcesses = note
@@ -212,7 +216,7 @@ func heldChatNote(t *testing.T, cs *testChatStore, session string) (*marotte.Sto
 	}); err != nil {
 		t.Fatalf("Setup: note: %v", err)
 	}
-	return note, stoppedProcesses{chats: cs}
+	return stoppedProcesses{chats: cs}
 }
 
 func chatNote(t *testing.T, cs *testChatStore) *marotte.StoppedProcessNote {
@@ -226,8 +230,10 @@ func chatNote(t *testing.T, cs *testChatStore) *marotte.StoppedProcessNote {
 
 func TestSteerStoppedProcesses_SteersTheNoteAndKeepsItUntilKASHoldsIt(t *testing.T) {
 	t.Parallel()
-	blocked := &marotte.RPCError{Code: -32000, Message: "A UserPromptSubmit hook blocked this prompt.",
-		Data: json.RawMessage(`{"errorType":"UserPromptBlockedError","retryErrorType":"CLIENT_ERROR"}`)}
+	blocked := &marotte.RPCError{
+		Code: -32000, Message: "A UserPromptSubmit hook blocked this prompt.",
+		Data: json.RawMessage(`{"errorType":"UserPromptBlockedError","retryErrorType":"CLIENT_ERROR"}`),
+	}
 	cases := []struct {
 		err      error
 		name     string
@@ -243,7 +249,7 @@ func TestSteerStoppedProcesses_SteersTheNoteAndKeepsItUntilKASHoldsIt(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cs := newTestChatStore()
-			_, sp := heldChatNote(t, cs, "sess_a")
+			sp := heldChatNote(t, cs, "sess_a")
 			caller := &noteCaller{session: "sess_a", result: tc.result, err: tc.err}
 
 			sp.steerChat(t.Context(), "c1", caller)
@@ -269,7 +275,7 @@ func TestSteerStoppedProcesses_SteersTheNoteAndKeepsItUntilKASHoldsIt(t *testing
 func TestPromptTurn_DropsANoteForAnotherSession(t *testing.T) {
 	t.Parallel()
 	cs := newTestChatStore()
-	_, sp := heldChatNote(t, cs, "sess_old")
+	sp := heldChatNote(t, cs, "sess_old")
 	caller := &noteCaller{session: "sess_new", result: `{"queued":true}`}
 
 	sp.steerChat(t.Context(), "c1", caller)
@@ -301,8 +307,10 @@ func TestStepBind_SteersTheStoppedProcessesNote(t *testing.T) {
 		return json.RawMessage(`{"queued":true}`), nil, true
 	}
 	br.mu.Unlock()
-	note := marotte.StoppedProcessNote{Session: "sess_step", Cause: stoppedOnEngineEnd,
-		Processes: []marotte.StoppedProcess{{TerminalID: "term-9", Line: "go test ./..."}}}
+	note := marotte.StoppedProcessNote{
+		Session: "sess_step", Cause: stoppedOnEngineEnd,
+		Processes: []marotte.StoppedProcess{{TerminalID: "term-9", Line: "go test ./..."}},
+	}
 	if err := h.runs.leaseStore().Put(t.Context(), &runlease.Lease{
 		WorkflowID: "wf_1", Recipe: "nightly", Origin: runlease.OriginManual, StartedAt: time.Now(),
 		StoppedProcesses: []marotte.StoppedProcessNote{note},

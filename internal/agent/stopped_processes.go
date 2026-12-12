@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
@@ -14,7 +13,6 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/runlease"
 )
 
@@ -208,30 +206,18 @@ func (sp stoppedProcesses) steerStep(ctx context.Context, workflowID, session st
 func sendStoppedNote(ctx context.Context, caller command.SessionCaller, note *marotte.StoppedProcessNote) bool {
 	callCtx, cancel := context.WithTimeout(ctx, stoppedNoteTimeout)
 	defer cancel()
-	resp, err := caller.Call(callCtx, marotte.MethodSessionSteer, map[string]any{
-		marotte.KeySessionID: caller.SessionID(),
-		"message":            stoppedNoteText(note),
-		"messageId":          stoppedNoteIDPrefix + newMessageID(),
-	})
-	attrs := []any{"session", note.Session, "processes", len(note.Processes) + note.More}
+	outcome, dropped, err := command.SendNotice(callCtx, caller, stoppedNoteIDPrefix+newMessageID(), stoppedNoteText(note))
+	attrs := []any{logKeySession, note.Session, "processes", len(note.Processes) + note.More}
 	switch {
-	case rpcerr.PromptBlocked(err):
+	case outcome == command.SteerBlocked:
 		slog.Info("stopped processes: a hook refused the note; it is not sent again", append(attrs, "error", err)...)
 		return true
 	case err != nil:
 		slog.Warn("stopped processes: the note was not sent; kept for the next turn", append(attrs, "error", err)...)
 		return false
-	}
-	var reply struct {
-		Dropped string `json:"dropped"`
-		Queued  bool   `json:"queued"`
-	}
-	if resp != nil && resp.Result != nil {
-		_ = json.Unmarshal(resp.Result, &reply)
-	}
-	if !reply.Queued {
+	case outcome != command.SteerHeld:
 		slog.Warn("stopped processes: kiro-cli did not queue the note; kept for the next turn",
-			append(attrs, "dropped", reply.Dropped)...)
+			append(attrs, "dropped", dropped)...)
 		return false
 	}
 	slog.Info("stopped processes: the note reached the agent", attrs...)

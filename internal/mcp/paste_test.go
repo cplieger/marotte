@@ -1342,16 +1342,24 @@ func TestImport_ASubSecondTimeoutIsReadAsSeconds(t *testing.T) {
 		stored            int
 		refused           bool
 	}{
-		{name: "sixty", keys: `"timeout":60`, stored: 60_000,
-			notes: "timeout: Read as seconds and stored as 60000, because Kiro reads it in milliseconds."},
-		{name: "one", keys: `"timeout":1`, stored: 1000,
-			notes: "timeout: Read as seconds and stored as 1000, because Kiro reads it in milliseconds."},
-		{name: "the cap in seconds", keys: `"timeout":600`, stored: 600_000,
-			notes: "timeout: Read as seconds and stored as 600000, because Kiro reads it in milliseconds."},
+		{
+			name: "sixty", keys: `"timeout":60`, stored: 60_000,
+			notes: "timeout: Read as seconds and stored as 60000, because Kiro reads it in milliseconds.",
+		},
+		{
+			name: "one", keys: `"timeout":1`, stored: 1000,
+			notes: "timeout: Read as seconds and stored as 1000, because Kiro reads it in milliseconds.",
+		},
+		{
+			name: "the cap in seconds", keys: `"timeout":600`, stored: 600_000,
+			notes: "timeout: Read as seconds and stored as 600000, because Kiro reads it in milliseconds.",
+		},
 		{name: "one thousand is milliseconds", keys: `"timeout":1000`, stored: 1000},
 		{name: "over the cap in seconds", keys: `"timeout":601`, refused: true},
-		{name: "with a timeoutMs", keys: `"timeout":60,"timeoutMs":90000`, stored: 60_000,
-			notes: "timeout: Read as seconds and stored as 60000, because Kiro reads it in milliseconds.\n" + timeoutMsNote},
+		{
+			name: "with a timeoutMs", keys: `"timeout":60,"timeoutMs":90000`, stored: 60_000,
+			notes: "timeout: Read as seconds and stored as 60000, because Kiro reads it in milliseconds.\n" + timeoutMsNote,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, mux := newRoutedStore(t)

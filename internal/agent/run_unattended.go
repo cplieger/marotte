@@ -244,36 +244,31 @@ func (a refusedAsk) refusal() string {
 // An organization's or Kiro's own ask gets no rule remedy: no workspace or user rule outranks either, and no rule
 // answers a CloudFormation block or an ask rule's ask.
 func unattendedRefusalReason(label string, asker refusedAsk) string {
-	switch {
-	case asker == askAdministrator && label == "":
-		return "your organization requires a person to approve this, and nobody was watching"
-	case asker == askAdministrator:
-		return "your organization requires a person to approve " + label + ", and nobody was watching"
-	case asker == askUntrustedEngine && label == "":
-		return untrustedEngineLead + "this request needs a person to approve it, and nobody was watching. Approve it in a chat"
-	case asker == askUntrustedEngine:
-		return untrustedEngineLead + label + " needs a person to approve it, and nobody was watching. Approve it in a chat"
-	case asker == askUntrustedDefault && label == "":
-		return untrustedEngineLead + "this request needs a person to approve it, and nobody was watching. " +
-			"Approve it in a chat, or add a permission rule to allow it"
-	case asker == askUntrustedDefault:
-		return untrustedEngineLead + label + " needs a person to approve it, and nobody was watching. " +
-			"Approve it in a chat, or add a permission rule to allow it"
-	case asker == askSafetyCheck && label == "":
-		return "Kiro's safety check asked a person to approve a request with nobody watching. Approve it in a chat, or add a permission rule to allow it"
-	case asker == askSafetyCheck:
-		return "Kiro's safety check asked a person to approve " + label + " with nobody watching. Approve it in a chat, or add a permission rule to allow it"
-	case asker == askCloudFormation:
-		return "Kiro's CloudFormation check blocked a change that breaks one of your account's safety rules, and nobody was watching. Make the change in a chat to decide"
-	case asker == askKiro && label == "":
-		return "Kiro requires a person to approve this, and nobody was watching. Approve it in a chat"
-	case asker == askKiro:
-		return "Kiro requires a person to approve " + label + ", and nobody was watching. Approve it in a chat"
-	case label == "":
-		return "needed an approval with nobody watching. Add a permission rule to allow it"
-	default:
-		return "needed approval for " + label + " with nobody watching. Add a permission rule to allow it"
+	named := func(blank string) string {
+		if label == "" {
+			return blank
+		}
+		return label
 	}
+	const ruleRemedy = "Approve it in a chat, or add a permission rule to allow it"
+	switch asker {
+	case askAdministrator:
+		return "your organization requires a person to approve " + named("this") + ", and nobody was watching"
+	case askUntrustedEngine:
+		return untrustedEngineLead + named("this request") + " needs a person to approve it, and nobody was watching. Approve it in a chat"
+	case askUntrustedDefault:
+		return untrustedEngineLead + named("this request") + " needs a person to approve it, and nobody was watching. " + ruleRemedy
+	case askSafetyCheck:
+		return "Kiro's safety check asked a person to approve " + named("a request") + " with nobody watching. " + ruleRemedy
+	case askCloudFormation:
+		return "Kiro's CloudFormation check blocked a change that breaks one of your account's safety rules, and nobody was watching. Make the change in a chat to decide"
+	case askKiro:
+		return "Kiro requires a person to approve " + named("this") + ", and nobody was watching. Approve it in a chat"
+	}
+	if label == "" {
+		return "needed an approval with nobody watching. Add a permission rule to allow it"
+	}
+	return "needed approval for " + label + " with nobody watching. Add a permission rule to allow it"
 }
 
 // untrustedEngineLead opens a schedule row's reason that the engine's trust mode caused.

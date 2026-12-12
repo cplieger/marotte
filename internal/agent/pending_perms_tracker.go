@@ -466,9 +466,9 @@ func (b *bus) CancelPendingAsks(ctx context.Context, chatID marotte.ChatID, scop
 	return nil
 }
 
-// CancelAppViewAsks answers cancel, settled moot, each pending ask the view calls of chatID's app card for tool call
+// cancelAppViewAsks answers cancel, settled moot, each pending ask the view calls of chatID's app card for tool call
 // toolCallID raised on session. The card's last call has ended, so nobody will answer them.
-func (b *bus) CancelAppViewAsks(ctx context.Context, chatID marotte.ChatID, session, toolCallID string) {
+func (b *bus) cancelAppViewAsks(ctx context.Context, chatID marotte.ChatID, session, toolCallID string) {
 	for _, ref := range b.pendingPerms.appViewAskRefs(chatID, session, toolCallID) {
 		_ = b.cancelAsk(ctx, chatID, ref)
 	}

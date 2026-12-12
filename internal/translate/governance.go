@@ -59,7 +59,7 @@ func (w v3GovernanceState) payload() marotte.GovernanceStatePayload {
 		Known:          true,
 		IsEnterprise:   w.IsEnterprise,
 		DisabledReason: w.DisabledReason,
-		PolicyState:    w.PolicyState,
+		PolicyInForce:  w.PolicyState == "in-force",
 		Gateway:        w.Gateway.payload(),
 		Features: marotte.GovernanceFeatures{
 			MCPEnabled:           w.Features.MCPEnabled,

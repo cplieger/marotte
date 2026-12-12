@@ -35,7 +35,7 @@ const echoSpace = "\t\n\f\r "
 // holdHeadEcho filters splitSteerAcks's output for a delta at its say's head: the say's first prose
 // is withheld whole while it could still be the placeholder, and otherwise loses the placeholder it
 // opens with and the whitespace after it. held stays a suffix of the input.
-func holdHeadEcho(texts []string, held string) ([]string, string) {
+func holdHeadEcho(texts []string, held string) (out []string, stillHeld string) {
 	last := len(texts) - 1
 	for i, seg := range texts[:last] {
 		if seg != "" {

@@ -37,9 +37,23 @@ const redacted = "[REDACTED]"
 // nameIgnorable is Unicode 15.0's Default_Ignorable_Code_Point, written as code points so a Unicode upgrade cannot
 // move the policy: a reader does not see these runes, so a name judged with them in reads differently from the screen.
 var nameIgnorable = [...][2]rune{
-	{0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x061C, 0x061C}, {0x115F, 0x1160}, {0x17B4, 0x17B5}, {0x180B, 0x180F},
-	{0x200B, 0x200F}, {0x202A, 0x202E}, {0x2060, 0x206F}, {0x3164, 0x3164}, {0xFE00, 0xFE0F}, {0xFEFF, 0xFEFF},
-	{0xFFA0, 0xFFA0}, {0xFFF0, 0xFFF8}, {0x1BCA0, 0x1BCA3}, {0x1D173, 0x1D17A}, {0xE0000, 0xE0FFF},
+	{0x00AD, 0x00AD},
+	{0x034F, 0x034F},
+	{0x061C, 0x061C},
+	{0x115F, 0x1160},
+	{0x17B4, 0x17B5},
+	{0x180B, 0x180F},
+	{0x200B, 0x200F},
+	{0x202A, 0x202E},
+	{0x2060, 0x206F},
+	{0x3164, 0x3164},
+	{0xFE00, 0xFE0F},
+	{0xFEFF, 0xFEFF},
+	{0xFFA0, 0xFFA0},
+	{0xFFF0, 0xFFF8},
+	{0x1BCA0, 0x1BCA3},
+	{0x1D173, 0x1D17A},
+	{0xE0000, 0xE0FFF},
 }
 
 // The full-width ASCII block reads as ASCII: wideFirst+i is ASCII wideFirst-wideOffset+i.
@@ -90,7 +104,8 @@ var URLUserinfo = regexp.MustCompile(`(:[` + ignorableClass() + `]*/[` + ignorab
 // forms and carry ignorables, so the match indexes the text as written; SecretName judges the name it captures.
 var namedValuePattern = regexp.MustCompile(fmt.Sprintf(
 	`(\\?["'\x{FF02}\x{FF07}]?)([\w.\-\x{FF0D}\x{FF0E}\x{FF10}-\x{FF19}\x{FF21}-\x{FF3A}\x{FF3F}\x{FF41}-\x{FF5A}%[1]s]+)(\\?["'\x{FF02}\x{FF07}]?)`+
-		`[ \t\x{3000}%[1]s]*[:=\x{FF1A}\x{FF1D}][ \t\x{3000}%[1]s]*`, ignorableClass()))
+		`[ \t\x{3000}%[1]s]*[:=\x{FF1A}\x{FF1D}][ \t\x{3000}%[1]s]*`, ignorableClass(),
+))
 
 // authSchemePattern is an Authorization value that is a known scheme word and one credential token; the scheme word is
 // kept so a reader still sees which kind of credential was redacted. Any other value is replaced whole, since a first

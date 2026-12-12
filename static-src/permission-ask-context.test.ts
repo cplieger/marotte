@@ -58,7 +58,7 @@ describe("a tool ask's context lines", () => {
   });
 
   it("names the sub-agent that asked, and says when another sub-agent started it", () => {
-    const text = (subagent: PermissionNeededPayload["subagent"]): string | undefined =>
+    const text = (subagent: NonNullable<PermissionNeededPayload["subagent"]>): string | undefined =>
       buildPermissionCard("chat-1", ask({ subagent }), vi.fn()).querySelector(".approval-subagent")
         ?.textContent;
 

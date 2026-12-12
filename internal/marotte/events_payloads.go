@@ -553,8 +553,6 @@ type GovernanceStatePayload struct {
 	// SandboxBlock is set while KAS requires its command sandbox and reports it unavailable, so it refuses every
 	// command and stdio MCP server: SandboxBlockOrganization or SandboxBlockUnreadable. Empty otherwise.
 	SandboxBlock string `json:"sandbox_block,omitempty"`
-	// PolicyState is KAS's policyState (undecided, unavailable, in-force; empty when ungoverned). Server-side only.
-	PolicyState string `json:"-"`
 	// Features is the resolved effective feature-flag set.
 	Features GovernanceFeatures `json:"features"`
 	// Known is true once the real policy has been observed. Clients MUST only gate
@@ -565,6 +563,9 @@ type GovernanceStatePayload struct {
 	// AdminRestricted reports that the machine's administrator file holds at least one
 	// rule, so some tools ask or are refused whatever the security profile allows.
 	AdminRestricted bool `json:"admin_restricted,omitempty"`
+	// PolicyInForce is KAS's policyState reading in-force: the organization's policy is read and applies. Server-side
+	// only.
+	PolicyInForce bool `json:"-"`
 }
 
 // Lock keys. A key names the marotte or kiro-cli setting the lock pins, or, for a

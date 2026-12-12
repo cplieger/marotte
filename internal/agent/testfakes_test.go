@@ -187,8 +187,8 @@ func governanceFrame(sid string, p marotte.GovernanceStatePayload) *marotte.RPCR
 			"codeReferenceTracker": f.CodeReferenceTracker, "autonomousAgents": f.AutonomousAgents,
 		},
 	}
-	if p.PolicyState != "" {
-		frame["policyState"] = p.PolicyState
+	if p.PolicyInForce {
+		frame["policyState"] = "in-force"
 	}
 	params, _ := json.Marshal(frame)
 	return &marotte.RPCResponse{JSONRPC: "2.0", Method: methodV3Governance, Params: params}

@@ -532,10 +532,10 @@ func recordNoticeSteers(t *testing.T, h *Runtime, br *respondingBridge) func() [
 		br.respMu.Lock()
 		answered := br.response.result != nil
 		br.respMu.Unlock()
-		session, _ := p[marotte.KeySessionID].(string)
+		session, _ := p[marotte.KeySessionID].(marotte.SessionID)
 		message, _ := p["message"].(string)
 		mu.Lock()
-		got = append(got, noticeSteer{session: session, message: message, afterAnswer: answered})
+		got = append(got, noticeSteer{session: string(session), message: message, afterAnswer: answered})
 		mu.Unlock()
 		return json.RawMessage(`{"queued":true}`), nil, true
 	})
@@ -1080,8 +1080,10 @@ func TestAskerOf_ConsentScopes(t *testing.T) {
 func TestUnattendedRefusalReason_KiroAsk(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, label, want string }{
-		{name: "named", label: "fs_write (/workspace/.kiro/hooks/gate.json)",
-			want: "Kiro requires a person to approve fs_write (/workspace/.kiro/hooks/gate.json), and nobody was watching. Approve it in a chat"},
+		{
+			name: "named", label: "fs_write (/workspace/.kiro/hooks/gate.json)",
+			want: "Kiro requires a person to approve fs_write (/workspace/.kiro/hooks/gate.json), and nobody was watching. Approve it in a chat",
+		},
 		{name: "unnamed", want: "Kiro requires a person to approve this, and nobody was watching. Approve it in a chat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

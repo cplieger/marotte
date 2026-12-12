@@ -55,6 +55,9 @@ func (rt *Runtime) initWorkspaceHandlers() {
 	}
 }
 
+// sandboxStatusUnavailable is `_kiro/sandbox/status`'s status while KAS's command sandbox is not running.
+const sandboxStatusUnavailable = "unavailable"
+
 // onSandboxStatus records whether KAS's command sandbox is unavailable; an unreadable frame keeps the last value.
 func (rt *Runtime) onSandboxStatus(_ context.Context, _ marotte.ChatID, msg *marotte.RPCResponse) {
 	var p struct {
@@ -64,7 +67,7 @@ func (rt *Runtime) onSandboxStatus(_ context.Context, _ marotte.ChatID, msg *mar
 		slog.Warn("sandbox status: kiro-cli sent one marotte cannot read, so the last status stands", "error", err)
 		return
 	}
-	rt.config.setSandboxStatus(p.Status == "unavailable")
+	rt.config.setSandboxStatus(p.Status == sandboxStatusUnavailable)
 }
 
 // workspaceHandler handles one workspace-global notification; gen is the engine generation that sent it, 0 when the

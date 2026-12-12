@@ -76,7 +76,10 @@ type vapidKeys struct {
 type Service struct {
 	// lifetime is the service's OWN child of New's ctx: the writeLoop-liveness signal.
 	// Merging it with a caller's ctx reopens a shutdown hang (see persist.go's guarded waits).
-	lifetime      context.Context
+	lifetime context.Context
+	// subsHeld is non-nil while push-subs.json is held unread: every write refuses. Set in New
+	// before the write loop starts and never changed, so it is read without mu.
+	subsHeld      error
 	saveCh        chan saveRequest
 	writeLoopDone chan struct{}
 	cancel        context.CancelFunc
@@ -103,9 +106,6 @@ type Service struct {
 	// keysGenerated records that loadKeys minted a new keypair (every stored subscription is
 	// now undeliverable). Unguarded: New sets and reads it before the write loop starts.
 	keysGenerated bool
-	// subsHeld is non-nil while push-subs.json is held unread: every write refuses. Set in New
-	// before the write loop starts and never changed, so it is read without mu.
-	subsHeld error
 }
 
 // saveRequest pairs a subscription snapshot with a done channel

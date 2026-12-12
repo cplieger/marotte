@@ -120,11 +120,11 @@ type file struct {
 // The ZERO VALUE IS NOT USABLE — it would persist to the empty path; construct
 // with NewStore.
 type Store struct {
+	// held is non-nil while the file is held unread; set in NewStore and never changed.
+	held  error
 	specs map[string]map[string]record // guarded by stateMu
 	// path is immutable after construction, so it is read without a lock.
-	path string
-	// held is non-nil while the file is held unread; set in NewStore and never changed.
-	held    error
+	path    string
 	stateMu sync.Mutex // guards specs; held briefly, NEVER across I/O
 	writeMu sync.Mutex // serialises merge-and-persist; the I/O lock
 }

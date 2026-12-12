@@ -216,27 +216,11 @@ func (c *idempotencyCache) evictOldestCompletedLocked() {
 // through and buffer.
 func (c *idempotencyCache) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !idempotentMethod(r.Method) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		key := r.Header.Get(idempotencyHeader)
-		if !validIdempotencyKey(key) {
-			// Empty or malformed key: skip dedup rather than 400.
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		fp, ok := requestFingerprint(r)
+		ck, fp, ok := dedupKey(r)
 		if !ok {
 			next.ServeHTTP(w, r)
 			return
 		}
-		caller := "page"
-		if apicaller.Is(r) {
-			caller = "program"
-		}
-		ck := idempotencyCompositeKey(r.Method, r.URL.Path, caller, key)
 		replay, inflight := c.begin(ck, fp)
 		if answered(w, fp, replay, inflight) {
 			return
@@ -260,6 +244,23 @@ func (c *idempotencyCache) middleware(next http.Handler) http.Handler {
 			c.abort(ck)
 		}
 	})
+}
+
+// dedupKey is r's cache key and fingerprint, or false when r is not deduplicated: a method that is not, an empty or
+// malformed key (skipped rather than refused 400), or a body the fingerprint cannot read.
+func dedupKey(r *http.Request) (ck string, fp [sha256.Size]byte, ok bool) {
+	key := r.Header.Get(idempotencyHeader)
+	if !idempotentMethod(r.Method) || !validIdempotencyKey(key) {
+		return "", fp, false
+	}
+	if fp, ok = requestFingerprint(r); !ok {
+		return "", fp, false
+	}
+	caller := "page"
+	if apicaller.Is(r) {
+		caller = "program"
+	}
+	return idempotencyCompositeKey(r.Method, r.URL.Path, caller, key), fp, true
 }
 
 // answered writes begin's answer when it is not the caller's to run: 422 for a key first used with another request,

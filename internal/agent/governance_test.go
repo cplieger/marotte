@@ -158,7 +158,7 @@ func TestGovernanceCache_SandboxBlock(t *testing.T) {
 	t.Parallel()
 	profile := func(policyState string) marotte.GovernanceStatePayload {
 		p := sampleGovernance()
-		p.IsEnterprise, p.PolicyState = policyState == "in-force", policyState
+		p.IsEnterprise, p.PolicyInForce = policyState == "in-force", policyState == "in-force"
 		return p
 	}
 	cases := []struct {
@@ -189,7 +189,7 @@ func TestGovernanceCache_SandboxBlock(t *testing.T) {
 			if err := json.Unmarshal(body, &keys); err != nil {
 				t.Fatal(err)
 			}
-			for _, k := range []string{"policy_state", "PolicyState", "policyState"} {
+			for _, k := range []string{"policy_in_force", "PolicyInForce", "policyState"} {
 				if _, ok := keys[k]; ok {
 					t.Errorf("published JSON carries %s: %s", k, body)
 				}
@@ -213,7 +213,7 @@ func TestGovernanceCache_SandboxBlock(t *testing.T) {
 		c := newGovernanceCache()
 		c.setProfile(profile("undecided"))
 		p := profile("undecided")
-		p.PolicyState = "in-force"
+		p.PolicyInForce = true
 		if ch := c.setProfile(p); ch.changed {
 			t.Errorf("policyState undecided to in-force with the sandbox available reported a change: %+v", ch.next)
 		}

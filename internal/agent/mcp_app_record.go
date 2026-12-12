@@ -62,7 +62,7 @@ func (rt *Runtime) recordAppCall(m *mcpAppMount, call *appCall) {
 		_ = rt.appendAppCall(m, marotte.AppCallID(c.CallID), &c)
 	}
 	if idle {
-		rt.bus.CancelAppViewAsks(context.Background(), m.chat, m.session, m.callID)
+		rt.bus.cancelAppViewAsks(context.Background(), m.chat, m.session, m.callID)
 	}
 	rt.publishAppCallState(m, call, call.Status)
 	if more > 0 {
