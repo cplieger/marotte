@@ -78,7 +78,7 @@ func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID
 	}
 	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir, t.liveHookTrigger(attr.SessionID, h))
 	entry := marotte.EntryToolCallOf(&call)
-	if t.holdForSteer(chatID, attr, subtask, &entry) {
+	if t.holdForSteer(ctx, chatID, attr, subtask, &entry) {
 		return
 	}
 	t.fileHook(ctx, chatID, attr, subtask, &entry)

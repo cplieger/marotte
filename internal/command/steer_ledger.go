@@ -33,8 +33,9 @@ type steerKey struct {
 // concurrent use. Construct with NewSteerLedger.
 type SteerLedger struct {
 	sent map[steerKey]time.Time
-	// inFlight is each buffer's steers kiro-cli was sent and has not queued or refused yet, oldest first: KAS runs
-	// one steer's UserPromptSubmit hooks at a time, in send order.
+	// inFlight is each buffer's steers kiro-cli was sent and has not queued or refused yet, oldest first. A hook card
+	// is the oldest's because issueSteers, under LockSteerOps, sends a buffer's steers one at a time; KAS 3.10.1
+	// does not order the hooks of two steers sent at once.
 	inFlight map[marotte.ChatID][]string
 	now      func() time.Time
 	unqueued func(ctx context.Context, key marotte.ChatID, steerID string)

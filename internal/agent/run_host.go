@@ -823,7 +823,7 @@ func (rs *Runs) readBack(ctx context.Context, workflowID string) readBackVerdict
 // teardownDeleted drops everything marotte keeps about a run that is gone from KAS's store.
 func (rs *Runs) teardownDeleted(ctx context.Context, workflowID string) {
 	rs.dropMCPSessions(ctx, rs.router.forgetWorkflow(workflowID))
-	rs.translate.ForgetRunSteps(workflowID)
+	rs.translate.ForgetRunSteps(ctx, workflowID)
 	rs.retries.clear(workflowID)
 	rs.retrySends.forget(workflowID)
 	rs.deleteRunLog(ctx, workflowID)

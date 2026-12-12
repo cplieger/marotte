@@ -51,8 +51,9 @@ func (s *steerHooks) take(match func(*steerHook) bool) []steerHook {
 }
 
 // holdForSteer holds a UserPromptSubmit card that lands while a steer into its session's buffer is in flight, and
-// reports whether it did.
-func (t *Translator) holdForSteer(chatID marotte.ChatID, attr FrameAttribution, subtask string, entry *marotte.EntryToolCall) bool {
+// reports whether it did. A card whose trigger no list has named yet is not held: it could be a tool's hook, which
+// holding would move away from its tool call.
+func (t *Translator) holdForSteer(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, subtask string, entry *marotte.EntryToolCall) bool {
 	if attr.Subagent || subtask != "" || entry.HookTrigger != hookTriggerUserPromptSubmit || t.steers == nil {
 		return false
 	}
@@ -62,6 +63,11 @@ func (t *Translator) holdForSteer(chatID marotte.ChatID, attr FrameAttribution, 
 		return false
 	}
 	t.steerHooks.hold(&steerHook{attr: attr, chatID: chatID, key: key, steerID: steerID, entry: *entry})
+	// SteerAnswered, on the sender's goroutine, can end the flight and take its cards between the check and the hold.
+	// steering_queued folds on this goroutine, so a flight gone by now was not queued: file its cards where they land.
+	if now, ok := t.steers.SteerInFlight(key); !ok || now != steerID {
+		t.fileSteerHooks(ctx, key, steerID)
+	}
 	return true
 }
 

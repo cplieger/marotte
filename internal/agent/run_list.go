@@ -234,7 +234,7 @@ type runList struct {
 	// lastClose is the newest turn close's turn and outcome: an attention steer whose read lands after its turn closed
 	// ends with that turn.
 	lastClose attentionClose
-	// steerRefused are the door entries kiro-cli refused as a steer since a turn's prompt was written or a turn
+	// steerRefused are the door entries kiro-cli refused as a steer since kiro-cli started a turn or a turn
 	// closed clean: they wait for a turn of their own rather than being offered into a full buffer again.
 	steerRefused []string
 	entries      []*runEntry
@@ -1407,7 +1407,7 @@ func (l *runList) steerQueued(id string) {
 }
 
 // steerBack returns a steer kiro-cli refused or cleared to pending at its place. The user's waits for a turn of its
-// own, as a send with no turn to steer into does; a door entry is not offered again until a turn's prompt is written
+// own, as a send with no turn to steer into does; a door entry is not offered again until kiro-cli starts a turn
 // or a turn closes clean, so a full buffer is not retried in a loop.
 func (l *runList) steerBack(id string) {
 	_, e := l.find(id)

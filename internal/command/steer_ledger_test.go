@@ -116,8 +116,8 @@ func TestSteerLedger_NilAnswersAgent(t *testing.T) {
 	l.ForgetChat("c1")
 }
 
-// KAS runs one steer's UserPromptSubmit hooks at a time in send order, and its answer can overtake the fold of the
-// frames sent before it: a held steer stays in flight until its steering_queued, a refused one ends at its answer.
+// A buffer's steers are in flight oldest first, and KAS's answer can overtake the fold of the frames sent before it:
+// a held steer stays in flight until its steering_queued, a refused one ends at its answer.
 func TestSteerLedger_AHeldSteerStaysInFlightUntilItIsQueued(t *testing.T) {
 	l := NewSteerLedger()
 	var unqueued []string

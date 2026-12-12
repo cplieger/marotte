@@ -8,8 +8,10 @@ package translate
 // durable copy, so nothing is persisted here.
 
 import (
+	"context"
 	"sync"
 
+	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/workflow"
 )
@@ -195,11 +197,11 @@ func (s *stepRegistry) sessionAt(workflowID, nodePath string) string {
 	return ""
 }
 
-// ForgetRunSteps drops the step sessions of a run that has ENDED. Exported because the
+// ForgetRunSteps files the hook cards held for a run that has ENDED and drops its step sessions. Exported because the
 // status gate is `internal/agent`'s, made in the same branch as `forgetBounds`. Both
 // `record` doors refuse an empty id, so no guard is needed.
-func (t *Translator) ForgetRunSteps(workflowID string) {
-	t.steerHooks.take(func(h *steerHook) bool { return h.attr.Step && h.attr.RunID == workflowID })
+func (t *Translator) ForgetRunSteps(ctx context.Context, workflowID string) {
+	t.fileHeld(durable.Context(ctx), func(h *steerHook) bool { return h.attr.Step && h.attr.RunID == workflowID })
 	for _, session := range t.steps.forgetRun(workflowID) {
 		t.wakes.forget(session)
 	}

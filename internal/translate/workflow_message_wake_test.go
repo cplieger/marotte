@@ -395,7 +395,7 @@ func TestWorkflowMessage_ARunsEndForgetsItsStepsPause(t *testing.T) {
 	deps, tr := messageDeps(t)
 	pauseStep(t, tr, nil)
 	parentToStep(t, tr, "the answer to your ask")
-	tr.ForgetRunSteps(testWfRun)
+	tr.ForgetRunSteps(t.Context(), testWfRun)
 
 	resumeStep(t, tr)
 

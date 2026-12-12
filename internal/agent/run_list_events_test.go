@@ -48,7 +48,7 @@ func (w *tableWorld) started(id string) {
 	w.advance()
 }
 
-// head is a running turn m-a whose prompt is written.
+// head is a running turn m-a kiro-cli started.
 func (w *tableWorld) head() {
 	w.user("m-a", marotte.RunWantPrompt)
 	w.running("m-a")
@@ -120,14 +120,14 @@ func TestRunList_Events(t *testing.T) {
 			wantOrder: "m-a:running u:pending d:pending",
 		},
 		{
-			name: "nothing is steered into a turn whose prompt is not written",
+			name: "nothing is steered into a turn kiro-cli has not started",
 			run: func(t *testing.T, w *tableWorld) {
 				w.user("m-a", marotte.RunWantPrompt)
 				w.running("m-a")
 				w.door("d", "1 new")
-				w.wantOrder(t, "before the prompt is written", "m-a:running d:pending")
+				w.wantOrder(t, "before kiro-cli starts the turn", "m-a:running d:pending")
 				if got := w.steered(); got != "" {
-					t.Errorf("steered %q before the prompt was written, want nothing", got)
+					t.Errorf("steered %q before kiro-cli started the turn, want nothing", got)
 				}
 				w.started("m-a")
 			},
@@ -203,12 +203,12 @@ func TestRunList_Events(t *testing.T) {
 			wantOrder: "d:starting", wantSteer: "d",
 		},
 		{
-			name: "a user steer arriving while a door entry's turn starts is steered once its prompt is written",
+			name: "a user steer arriving while a door entry's turn starts is steered once kiro-cli started it",
 			run: func(t *testing.T, w *tableWorld) {
 				w.door("d", "1 new")
 				w.running("d")
 				w.user("u", marotte.RunWantEither)
-				w.wantOrder(t, "before d's prompt is written", "d:running u:pending")
+				w.wantOrder(t, "before kiro-cli starts d's turn", "d:running u:pending")
 				w.started("d")
 			},
 			wantOrder: "d:running u:offered", wantSteer: "u",
@@ -569,7 +569,7 @@ func TestRunList_SteerFatesApplyOnlyToTheirOffer(t *testing.T) {
 	w.advance()
 	w.wantOrder(t, "after kiro-cli refused it", "m-a:running d:pending")
 	w.started("m-a")
-	w.wantOrder(t, "offered again once a prompt is written", "m-a:running d:offered")
+	w.wantOrder(t, "offered again once kiro-cli started a turn", "m-a:running d:offered")
 	if e := w.entry(t, "d"); e.offer == first || !e.resent {
 		t.Fatalf("second offer = token %d (first %d), resent %v, want a new token marked resent", e.offer, first, e.resent)
 	}

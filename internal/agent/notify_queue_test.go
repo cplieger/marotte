@@ -290,7 +290,7 @@ func TestNotify_AWakeIsSteeredOnceTheUsersSteerIsRead(t *testing.T) {
 
 // A user's Send bound for the running turn as a steer, whose turn ends before the steer reaches kiro-cli, keeps its
 // place on the list: a wake placed meanwhile goes behind it, the user's words take the next turn, and the wake waits
-// until that turn's prompt is written.
+// until kiro-cli started that turn.
 func TestNotify_AUserSteerRefusedForNoTurnTakesTheNextTurnBeforeAWake(t *testing.T) {
 	t.Parallel()
 	s, cs, br := steerOpsHub(t)
@@ -333,7 +333,7 @@ func TestNotify_AUserSteerRefusedForNoTurnTakesTheNextTurnBeforeAWake(t *testing
 		t.Errorf("next turn = %q (caller %+v), want the user's refused steer", next.Text, next.Caller)
 	}
 	// The staged turn wrote no session/prompt, so the first one is the user's turn's: the wake may be steered only
-	// into that turn, once its prompt is written.
+	// into that turn, once kiro-cli started it.
 	calls := br.callLog()
 	if steer := slices.Index(calls, marotte.MethodSessionSteer); steer >= 0 && steer < slices.Index(calls, marotte.MethodPrompt) {
 		t.Errorf("calls = %v, want no steer before the user's turn's prompt", calls)
