@@ -169,7 +169,8 @@ func (s *Store) loadStates(refused map[string]error) {
 
 // Orphans reads the state files whose rule the definitions do not hold, by rule id: a Delete whose removal failed
 // leaves one. The store leaves them on disk, since such a file can name runs still to cancel; its removal is the
-// StateWriter holder's. A file that does not parse reads as an empty State.
+// StateWriter holder's. A file it cannot read or parse is left out and logged, so no caller removes runs it never
+// read.
 func (s *Store) Orphans() map[string]State {
 	entries, err := os.ReadDir(filepath.Join(s.dir, stateDirName))
 	if err != nil {
@@ -187,9 +188,15 @@ func (s *Store) Orphans() map[string]State {
 		if _, err := s.ruleState(id); err == nil {
 			continue
 		}
+		data, err := os.ReadFile(s.statePath(id))
 		var st State
-		if data, err := os.ReadFile(s.statePath(id)); err == nil {
-			st, _ = parseState(data)
+		if err == nil {
+			st, err = parseState(data)
+		}
+		if err != nil {
+			slog.Error("launch rules: an orphan state file could not be loaded; its runs are not cancelled, remove it once they are",
+				"rule", id, "path", s.statePath(id), "error", err)
+			continue
 		}
 		out[id] = st
 	}

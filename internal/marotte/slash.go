@@ -22,8 +22,9 @@ type SlashArgument struct {
 	Required    bool   `json:"required,omitempty"`
 }
 
-// SlashCommand is one row of the slash menu. Name is KAS's normalised command
-// name, the spelling a user must type for KAS to resolve it.
+// SlashCommand is one row of the slash menu. Name is KAS's kebab-cased command
+// name, the spelling the menu inserts: KAS resolves a typed prompt by
+// kebab-casing the word onto it, and a steering doc only by this exact spelling.
 type SlashCommand struct {
 	Name        string           `json:"name"`
 	Description string           `json:"description"`

@@ -175,7 +175,7 @@ interface StepAddress {
  *  answer, or resume). The rejection carries the server's sentence and its machine reason (`code`) for
  *  the run composer to word, which owns the failure, so there is no toast. The idempotency key is the
  *  message id, so a retry of a send whose reply was lost replays its answer instead of delivering the
- *  words twice; a retry of a refused send therefore needs a fresh id. */
+ *  words twice; a refused send keeps nothing under its id, so the same id sent again runs again. */
 export const messageRunStep = apiAction<
   StepAddress & RunStepMessageRequest,
   RunStepMessageResponse

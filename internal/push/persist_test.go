@@ -6,6 +6,7 @@ package push
 // and decodeVAPIDPrivateKey.
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -16,9 +17,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -201,8 +204,151 @@ func TestLoadKeys_ReportsUnusableStoredKeys(t *testing.T) {
 					"want a fresh keypair the service can sign with",
 					s.publicKey(), s.healthy, s.vapidPriv != nil)
 			}
+			if got := readAside(t, dir, "vapid-keys.json"); got != tc.content {
+				t.Errorf("aside holds %q, want the unusable file's bytes %q", got, tc.content)
+			}
 		})
 	}
+}
+
+func TestLoadKeys_AFailedMoveAsideHoldsUnusableKeys(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vapid-keys.json")
+	if err := os.WriteFile(path, []byte(`{"publicKey":"half"}`), 0o600); err != nil {
+		t.Fatalf("write keys file: %v", err)
+	}
+	failMoveAside(t)
+
+	s := New(t.Context(), dir, testSubject)
+	defer s.Close()
+
+	if s.healthy || s.publicKey() != "" {
+		t.Errorf("healthy=%v publicKey=%q, want push off with no key served", s.healthy, s.publicKey())
+	}
+	if got := readBytes(t, path); string(got) != `{"publicKey":"half"}` {
+		t.Errorf("keys file = %q, want it untouched", got)
+	}
+}
+
+func TestLoadKeys_AnUnreadableKeysFileIsHeldAndPushIsOff(t *testing.T) {
+	dir := t.TempDir()
+	New(t.Context(), dir, testSubject).Close()
+	path := filepath.Join(dir, "vapid-keys.json")
+	before := readBytes(t, path)
+	failReadOf(t, "vapid-keys.json", syscall.EACCES)
+
+	capLog := capture.Default(t)
+	s := New(t.Context(), dir, testSubject)
+	defer s.Close()
+
+	if s.healthy {
+		t.Error("healthy = true over an unreadable keys file, want push off")
+	}
+	if n := capLog.CountExact("push: generated VAPID keys"); n != 0 {
+		t.Errorf("generated %d keypairs over an unreadable keys file, want none", n)
+	}
+	if after := readBytes(t, path); !bytes.Equal(after, before) {
+		t.Errorf("keys file changed: %q, want the intact keypair %q", after, before)
+	}
+}
+
+func TestLoadSubs_AnUnreadableFileIsHeldAndNeverOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	writeSubsFile(t, dir, "https://fcm.googleapis.com/fcm/send/kept")
+	path := filepath.Join(dir, "push-subs.json")
+	before := readBytes(t, path)
+	failReadOf(t, "push-subs.json", syscall.EIO)
+
+	s := New(context.Background(), dir, testSubject)
+	err := s.Subscribe(marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/new"})
+	s.Close()
+
+	if err == nil {
+		t.Error("Subscribe over a held file = nil error, want a refusal")
+	}
+	if after := readBytes(t, path); !bytes.Equal(after, before) {
+		t.Errorf("push-subs.json = %q, want the unread bytes %q", after, before)
+	}
+}
+
+func TestLoadSubs_AnUnparseableFileIsMovedAsideBeforeTheNextSave(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "push-subs.json")
+	if err := os.WriteFile(path, []byte("{garbage"), 0o600); err != nil {
+		t.Fatalf("write subs: %v", err)
+	}
+
+	s := New(context.Background(), dir, testSubject)
+	if err := s.Subscribe(marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/new"}); err != nil {
+		t.Fatalf("Subscribe after a move aside: %v", err)
+	}
+	s.flushSaves()
+	s.Close()
+
+	if got := readAside(t, dir, "push-subs.json"); got != "{garbage" {
+		t.Errorf("aside holds %q, want the unparseable bytes", got)
+	}
+	if got := string(readBytes(t, path)); !strings.Contains(got, "/fcm/send/new") {
+		t.Errorf("push-subs.json = %q, want a fresh file holding the new subscription", got)
+	}
+}
+
+func TestLoadSubs_AFailedMoveAsideHoldsTheFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "push-subs.json")
+	if err := os.WriteFile(path, []byte("{garbage"), 0o600); err != nil {
+		t.Fatalf("write subs: %v", err)
+	}
+	failMoveAside(t)
+
+	s := New(context.Background(), dir, testSubject)
+	err := s.Subscribe(marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/new"})
+	s.Close()
+
+	if err == nil {
+		t.Error("Subscribe over an unmoved file = nil error, want a refusal")
+	}
+	if got := string(readBytes(t, path)); got != "{garbage" {
+		t.Errorf("push-subs.json = %q, want it untouched", got)
+	}
+}
+
+// failReadOf fails readFile with err for the file named name; every other read passes through.
+func failReadOf(t *testing.T, name string, err error) {
+	t.Helper()
+	orig := readFile
+	readFile = func(p string) ([]byte, error) {
+		if filepath.Base(p) == name {
+			return nil, err
+		}
+		return orig(p)
+	}
+	t.Cleanup(func() { readFile = orig })
+}
+
+func failMoveAside(t *testing.T) {
+	t.Helper()
+	orig := moveAside
+	moveAside = func(string) (string, error) { return "", syscall.EBUSY }
+	t.Cleanup(func() { moveAside = orig })
+}
+
+func readBytes(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return data
+}
+
+func readAside(t *testing.T, dir, name string) string {
+	t.Helper()
+	aside, err := asidefile.Find(dir, name)
+	if err != nil || aside == "" {
+		t.Fatalf("no aside of %s (err %v)", name, err)
+	}
+	return string(readBytes(t, aside))
 }
 
 // TestLoadKeys_PersistSuccessNoWarn verifies loadKeys persists a freshly

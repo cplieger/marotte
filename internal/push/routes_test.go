@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -43,11 +44,10 @@ func TestHandleVAPIDKey_ReturnsPublicKey(t *testing.T) {
 	}
 }
 
-func TestHandleSubscribe_PersistsSubscription(t *testing.T) {
-	s, mux := newRoutedService(t)
-
-	// Build RFC-compliant keys: p256dh is the 65-byte uncompressed
-	// P-256 point (0x04 || X(32) || Y(32)); auth is 16 random bytes.
+// validSubscribeBody builds RFC-compliant keys: p256dh is the 65-byte uncompressed
+// P-256 point (0x04 || X(32) || Y(32)); auth is 16 random bytes.
+func validSubscribeBody(t *testing.T) string {
+	t.Helper()
 	priv, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("gen key: %v", err)
@@ -58,10 +58,14 @@ func TestHandleSubscribe_PersistsSubscription(t *testing.T) {
 		t.Fatalf("auth: %v", err)
 	}
 	auth := base64.RawURLEncoding.EncodeToString(authRaw)
-	body := `{"endpoint":"https://fcm.googleapis.com/fcm/send/abc",` +
+	return `{"endpoint":"https://fcm.googleapis.com/fcm/send/abc",` +
 		`"keys":{"p256dh":"` + p256dh + `","auth":"` + auth + `"}}`
+}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/push/subscribe", strings.NewReader(body))
+func TestHandleSubscribe_PersistsSubscription(t *testing.T) {
+	s, mux := newRoutedService(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/push/subscribe", strings.NewReader(validSubscribeBody(t)))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -70,6 +74,27 @@ func TestHandleSubscribe_PersistsSubscription(t *testing.T) {
 	}
 	if !s.HasSubscribers() {
 		t.Error("subscription not persisted")
+	}
+}
+
+func TestHandleSubscribe_AnswersUnavailableWhileTheFileIsHeld(t *testing.T) {
+	dir := t.TempDir()
+	writeSubsFile(t, dir, "https://fcm.googleapis.com/fcm/send/kept")
+	failReadOf(t, "push-subs.json", syscall.EIO)
+	s := New(context.Background(), dir, testSubject)
+	t.Cleanup(s.Close)
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/push/subscribe", strings.NewReader(validSubscribeBody(t)))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("code = %d, body = %s, want 503", rec.Code, rec.Body.String())
+	}
+	if s.HasSubscribers() {
+		t.Error("a held service registered the subscription")
 	}
 }
 

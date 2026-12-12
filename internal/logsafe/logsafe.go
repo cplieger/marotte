@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"strings"
@@ -33,15 +34,63 @@ func Field(s string) string {
 // redacted replaces a secret value.
 const redacted = "[REDACTED]"
 
-// urlCredPattern matches `scheme://user:pwd@host` or `scheme://token@host`
-// embedded in error strings. Applies to any RFC 3986 scheme (not
-// just http(s)), so ssh and git:// URLs with credential-helper
-// rewrites are also scrubbed.
-var urlCredPattern = regexp.MustCompile(`(://)[^/]*@`)
+// nameIgnorable is Unicode 15.0's Default_Ignorable_Code_Point, written as code points so a Unicode upgrade cannot
+// move the policy: a reader does not see these runes, so a name judged with them in reads differently from the screen.
+var nameIgnorable = [...][2]rune{
+	{0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x061C, 0x061C}, {0x115F, 0x1160}, {0x17B4, 0x17B5}, {0x180B, 0x180F},
+	{0x200B, 0x200F}, {0x202A, 0x202E}, {0x2060, 0x206F}, {0x3164, 0x3164}, {0xFE00, 0xFE0F}, {0xFEFF, 0xFEFF},
+	{0xFFA0, 0xFFA0}, {0xFFF0, 0xFFF8}, {0x1BCA0, 0x1BCA3}, {0x1D173, 0x1D17A}, {0xE0000, 0xE0FFF},
+}
+
+// The full-width ASCII block reads as ASCII: wideFirst+i is ASCII wideFirst-wideOffset+i.
+const (
+	wideFirst  = 0xFF01
+	wideLast   = 0xFF5E
+	wideOffset = 0xFEE0
+)
+
+// ignorableClass is nameIgnorable as the body of a regexp character class.
+func ignorableClass() string {
+	var b strings.Builder
+	for _, r := range nameIgnorable {
+		fmt.Fprintf(&b, `\x{%X}-\x{%X}`, r[0], r[1])
+	}
+	return b.String()
+}
+
+func isNameIgnorable(r rune) bool {
+	for _, span := range nameIgnorable {
+		if r >= span[0] && r <= span[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalName is a name as a reader reads it: ignorables removed, full-width ASCII forms read as ASCII.
+func canonicalName(name string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= wideFirst && r <= wideLast:
+			return r - wideOffset
+		case isNameIgnorable(r):
+			return -1
+		}
+		return r
+	}, name)
+}
+
+// URLUserinfo matches the userinfo of `scheme://user:pwd@host` or `scheme://token@host` in text, keeping `://` as
+// group 1, an ignorable inside `://` included. Any RFC 3986 scheme, so ssh and git:// URLs with credential-helper
+// rewrites are scrubbed too.
+var URLUserinfo = regexp.MustCompile(`(:[` + ignorableClass() + `]*/[` + ignorableClass() + `]*/)[^/]*@`)
 
 // namedValuePattern is a candidate `name: value` or `name=value` in text: the name bare, quoted, single-quoted or
-// JSON-escaped (`\"name\"`), then the separator. SecretName decides whether its value is redacted.
-var namedValuePattern = regexp.MustCompile(`(\\?["']?)([\w.-]+)(\\?["']?)[ \t]*[:=][ \t]*`)
+// JSON-escaped (`\"name\"`), then the separator. The name, quotes, blanks and separator also match their full-width
+// forms and carry ignorables, so the match indexes the text as written; SecretName judges the name it captures.
+var namedValuePattern = regexp.MustCompile(fmt.Sprintf(
+	`(\\?["'\x{FF02}\x{FF07}]?)([\w.\-\x{FF0D}\x{FF0E}\x{FF10}-\x{FF19}\x{FF21}-\x{FF3A}\x{FF3F}\x{FF41}-\x{FF5A}%[1]s]+)(\\?["'\x{FF02}\x{FF07}]?)`+
+		`[ \t\x{3000}%[1]s]*[:=\x{FF1A}\x{FF1D}][ \t\x{3000}%[1]s]*`, ignorableClass()))
 
 // authSchemePattern is an Authorization value that is a known scheme word and one credential token; the scheme word is
 // kept so a reader still sees which kind of credential was redacted. Any other value is replaced whole, since a first
@@ -56,8 +105,9 @@ var nonSecretKeyQualifiers = map[string]bool{
 }
 
 // SecretName reports whether a header, field, variable or query parameter name names a credential, the one rule for
-// every path that judges a name. The name splits into lower-cased segments at '-', '_', '.' and camelCase boundaries;
-// it is secret when a segment contains "secret", the last segment ends in "token", "password" or "apikey" or is
+// every path that judges a name. The name is judged as a reader reads it (canonicalName: ignorables removed, full-width
+// forms as ASCII), then splits into lower-cased segments at '-', '_', '.' and camelCase boundaries; it is secret when
+// a segment contains "secret", the last segment ends in "token", "password" or "apikey" or is
 // "passwd", "authorization", "cookie", "credential" or "credentials", or the last segment is "key" after a segment
 // that is not in nonSecretKeyQualifiers. Whole segments keep sort_key and token_count readable.
 func SecretName(name string) bool {
@@ -82,6 +132,7 @@ func SecretName(name string) bool {
 }
 
 func nameSegments(name string) []string {
+	name = canonicalName(name)
 	var segs []string
 	start := 0
 	flush := func(end int) {
@@ -162,8 +213,8 @@ func Credentials(s string) string {
 // redactText strips userinfo before the named values too: `https://token:x@host` would otherwise read as a token
 // field whose value runs to the line's end and takes the host with it.
 func redactText(s string) string {
-	s = urlCredPattern.ReplaceAllString(s, "${1}")
-	return urlCredPattern.ReplaceAllString(redactNamedValues(s), "${1}")
+	s = URLUserinfo.ReplaceAllString(s, "${1}")
+	return URLUserinfo.ReplaceAllString(redactNamedValues(s), "${1}")
 }
 
 func isJSONDocument(s string) bool {

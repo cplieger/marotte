@@ -84,6 +84,9 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 		if errors.Is(err, specapproval.ErrTooMany) {
 			return nil, StatusErrorReason(http.StatusConflict, "too_many_specs", err)
 		}
+		if errors.Is(err, specapproval.ErrUnread) {
+			return nil, StatusError(http.StatusServiceUnavailable, errApprovalsUnread)
+		}
 		slog.Warn("approve_spec_phase: record failed",
 			"dir", logsafe.Field(p.Dir), "phase", logsafe.Field(p.Phase), keyError, err)
 		return nil, StatusError(http.StatusInternalServerError, errApprovalNotRecorded)
@@ -109,4 +112,6 @@ var (
 	errDocChanged           = errors.New("the document changed since you reviewed it. Reload before approving")
 	errApprovalNotRecorded  = errors.New("the approval could not be recorded")
 	errApprovalsUnavailable = errors.New("spec approvals are unavailable on this server")
+	errApprovalsUnread      = errors.New("the approvals file could not be read, so no approval was recorded; " +
+		"fix it and restart marotte")
 )

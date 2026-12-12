@@ -381,6 +381,68 @@ func TestFindRepoHooks_ReadableDir(t *testing.T) {
 	}
 }
 
+// mixedEnabledHookDoc holds one hook per spelling of the enabled flag, in file order: KAS runs a
+// hook when `enabled ?? true` holds.
+var mixedEnabledHookDoc = hookDoc(
+	`{"name":"off","enabled":false,"trigger":"Manual","action":{"type":"command","command":"a"}}`,
+	`{"name":"absent","trigger":"Manual","action":{"type":"command","command":"b"}}`,
+	`{"name":"null","enabled":null,"trigger":"Manual","action":{"type":"command","command":"c"}}`,
+	`{"name":"on","enabled":true,"trigger":"Manual","action":{"type":"command","command":"d"}}`,
+)
+
+func hookNames(hs []HookEntry) []string {
+	names := make([]string, 0, len(hs))
+	for _, h := range hs {
+		names = append(names, h.Name)
+	}
+	return names
+}
+
+func TestFindRepoHooks_LeavesOutDisabledHooks(t *testing.T) {
+	on := `{"name":"on","trigger":"Manual","action":{"type":"command","command":"x"}}`
+	off := `{"name":"off","enabled":false,"trigger":"Manual","action":{"type":"command","command":"x"}}`
+	t.Run("only hooks KAS runs are listed", func(t *testing.T) {
+		repo := t.TempDir()
+		mustWriteFile(t, filepath.Join(repo, ".kiro", "hooks", "mixed.json"), mixedEnabledHookDoc)
+		got, more := findRepoHooks(repo)
+		if names := hookNames(got); !slices.Equal(names, []string{"absent", "null", "on"}) || more {
+			t.Errorf("findRepoHooks = %q (more %v), want [absent null on] and no more", names, more)
+		}
+	})
+	t.Run("disabled hooks ahead take no cap slot", func(t *testing.T) {
+		repo := t.TempDir()
+		mustWriteFile(t, filepath.Join(repo, ".kiro", "hooks", "a.json"), hookDoc(off, off, off))
+		mustWriteFile(t, filepath.Join(repo, ".kiro", "hooks", "b.json"), hookDoc(slices.Repeat([]string{on}, 11)...))
+		got, more := findRepoHooks(repo)
+		if len(got) != 10 || !more || slices.Contains(hookNames(got), "off") {
+			t.Errorf("findRepoHooks = %q (more %v), want 10 enabled hooks and more", hookNames(got), more)
+		}
+	})
+	t.Run("a disabled hook past the cap is no more", func(t *testing.T) {
+		repo := t.TempDir()
+		mustWriteFile(t, filepath.Join(repo, ".kiro", "hooks", "a.json"), hookDoc(slices.Repeat([]string{on}, 10)...))
+		mustWriteFile(t, filepath.Join(repo, ".kiro", "hooks", "b.json"), hookDoc(off))
+		if got, more := findRepoHooks(repo); len(got) != 10 || more {
+			t.Errorf("findRepoHooks(10 enabled, then 1 disabled) returned %d (more %v), want 10 and no more", len(got), more)
+		}
+	})
+	t.Run("a repo whose only hook is disabled has no kiro content", func(t *testing.T) {
+		repo := t.TempDir()
+		mustWriteFile(t, filepath.Join(repo, ".kiro", "hooks", "off.json"), hookDoc(off))
+		if hasKiroContent(repo) {
+			t.Error("hasKiroContent = true for a repo whose only hook is disabled")
+		}
+	})
+}
+
+// The REST docs scanner joins each entry to GET /api/hooks by its file index, so a disabled
+// hook keeps its row and its place.
+func TestParseHooks_KeepsDisabledHooksAtTheirIndex(t *testing.T) {
+	if names := hookNames(ParseHooks([]byte(mixedEnabledHookDoc))); !slices.Equal(names, []string{"off", "absent", "null", "on"}) {
+		t.Errorf("ParseHooks(mixed enabled flags) = %q, want every hook in file order", names)
+	}
+}
+
 // TestFindMdDocsInDir_ReadableDir verifies a readable dir with a .md file
 // yields the doc, and a missing dir yields nil.
 func TestFindMdDocsInDir_ReadableDir(t *testing.T) {

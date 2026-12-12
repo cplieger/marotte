@@ -89,3 +89,22 @@ func TestDecodeGovernanceState_Gateway(t *testing.T) {
 		}
 	})
 }
+
+func TestDecodeGovernanceState_PolicyState(t *testing.T) {
+	for _, state := range []string{"in-force", "unavailable", "undecided"} {
+		t.Run(state, func(t *testing.T) {
+			g, ok := DecodeGovernanceState(mustJSON(t, map[string]any{
+				"isEnterprise": state == "in-force", "features": fullFeatures(), "policyState": state,
+			}))
+			if !ok || g.PolicyState != state {
+				t.Errorf("PolicyState = %q (ok %v), want %q", g.PolicyState, ok, state)
+			}
+		})
+	}
+	t.Run("absent on an ungoverned account", func(t *testing.T) {
+		g, ok := DecodeGovernanceState(mustJSON(t, map[string]any{"isEnterprise": false, "features": fullFeatures()}))
+		if !ok || g.PolicyState != "" {
+			t.Errorf("PolicyState = %q (ok %v), want empty", g.PolicyState, ok)
+		}
+	})
+}

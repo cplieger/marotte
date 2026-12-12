@@ -50,9 +50,9 @@ func (rt *Runtime) startAppCall(m *mcpAppMount, call *appCall) error {
 
 // recordAppCall files the end of one call beginCall admitted into m, in its card's turn and lane, or counts it once
 // the card holds mcpAppCallsPerCard entries. Its end is broadcast either way: a counted call files no entry
-// that would end its live row.
+// that would end its live row. The card's last call ending cancels the asks its view calls raised.
 func (rt *Runtime) recordAppCall(m *mcpAppMount, call *appCall) {
-	file, more := rt.mcpApps.endCall(m, call.started)
+	file, more, idle := rt.mcpApps.endCall(m, call.CallID, call.started)
 	c := call.EntryAppCall
 	c.ToolCallID, c.More = m.callID, 0
 	switch {
@@ -60,6 +60,9 @@ func (rt *Runtime) recordAppCall(m *mcpAppMount, call *appCall) {
 		_ = rt.appendAppCall(m, marotte.AppCallEndID(c.CallID), &c)
 	case file:
 		_ = rt.appendAppCall(m, marotte.AppCallID(c.CallID), &c)
+	}
+	if idle {
+		rt.bus.CancelAppViewAsks(context.Background(), m.chat, m.session, m.callID)
 	}
 	rt.publishAppCallState(m, call, call.Status)
 	if more > 0 {

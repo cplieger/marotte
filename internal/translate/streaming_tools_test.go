@@ -2856,3 +2856,56 @@ func TestCodeIndexFrom_KeepsOpenValuesAndDropsRootlessFolders(t *testing.T) {
 		t.Errorf("codeIndexFrom = %+v, want %+v", got, want)
 	}
 }
+
+// mcpCallFails opens create on a translator recording disconnects, fails it with rawOutput, and returns what was
+// recorded.
+func mcpCallFails(t *testing.T, create map[string]any, rawOutput any) []mcpDisconnect {
+	t.Helper()
+	deps, _ := newEventCaptureDeps()
+	var got []mcpDisconnect
+	tr := New(rolesOf(&mcpCaptureDeps{baseDeps: deps, disconnects: &got}))
+	attr := FrameAttribution{SessionID: "s-frame"}
+	tr.HandleToolCall(t.Context(), "c1", mustJSON(t, create), attr)
+	tr.HandleToolCallUpdate(t.Context(), "c1", mustJSON(t, map[string]any{
+		"toolCallId": create["toolCallId"], "status": "failed", "rawOutput": rawOutput,
+	}), attr)
+	return got
+}
+
+func mcpCreate() map[string]any {
+	return map[string]any{
+		"toolCallId": "tc-1", "title": "@srv/tool", "kind": "other", "status": "pending",
+		"_meta": map[string]any{"kiro": map[string]any{"serverName": "srv"}},
+	}
+}
+
+// KAS keeps a server whose transport is gone connected, so the call's failure is the only sign of it.
+func TestToolCallUpdate_NotConnectedNotesDisconnect(t *testing.T) {
+	got := mcpCallFails(t, mcpCreate(), map[string]any{"message": "MCP tool call failed: Not connected"})
+
+	want := []mcpDisconnect{{chat: "c1", session: "s-frame", server: "srv"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("disconnects = %+v, want %+v", got, want)
+	}
+}
+
+func TestToolCallUpdate_OtherMCPFailureNotesNothing(t *testing.T) {
+	builtin := map[string]any{"toolCallId": "tc-1", "title": "readFile", "kind": "read", "status": "pending"}
+	cases := map[string]struct {
+		create    map[string]any
+		rawOutput any
+	}{
+		"another MCP failure":           {mcpCreate(), map[string]any{"message": "MCP tool call failed: boom"}},
+		"a longer message":              {mcpCreate(), map[string]any{"message": "MCP tool call failed: Not connected yet"}},
+		"the tool's own error result":   {mcpCreate(), map[string]any{"message": "MCP tool error: Not connected"}},
+		"the text as a bare string":     {mcpCreate(), "MCP tool call failed: Not connected"},
+		"a built-in with the same text": {builtin, map[string]any{"message": "MCP tool call failed: Not connected"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := mcpCallFails(t, tc.create, tc.rawOutput); len(got) != 0 {
+				t.Errorf("disconnects = %+v, want none", got)
+			}
+		})
+	}
+}

@@ -557,8 +557,9 @@ func TestHandlePermissionRequest_CarriesVerifiedMCPIdentity(t *testing.T) {
 	}
 }
 
-// An ask the administrator's managed-settings rules raised carries
-// consent.scope "administration", and the card has to say a person must answer it.
+// An ask the organization's rules raised carries consent.scope "organization" (its Kiro policy) or
+// "administration" (the machine's managed settings), and the card has to say a person must answer it. Kiro's own
+// ask rules are not the organization's.
 func TestHandlePermissionRequest_MarksAnAdministratorAsk(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -566,6 +567,8 @@ func TestHandlePermissionRequest_MarksAnAdministratorAsk(t *testing.T) {
 		want  bool
 	}{
 		{name: "administration", scope: "administration", want: true},
+		{name: "organization", scope: "organization", want: true},
+		{name: "kiro", scope: "kiro"},
 		{name: "user_scope", scope: "user"},
 		{name: "no_consent"},
 	} {
@@ -877,5 +880,67 @@ func TestPermissionCard_CodeReviewAskNamesItsCapability(t *testing.T) {
 	}
 	if got.Title != "Send changes for code review" || got.ToolCallID != "tc-review" || len(got.Options) != 2 {
 		t.Errorf("card = title %q, call %q, %d options; want the ask's own", got.Title, got.ToolCallID, len(got.Options))
+	}
+}
+
+// The requester is the one subagent_cancel.jsonl captures (frame 59): KAS names the sub-agent that asked, and the
+// card names it in turn.
+func TestHandlePermissionRequest_NamesTheAskingSubagent(t *testing.T) {
+	for _, tc := range []struct {
+		subagent map[string]any
+		want     *marotte.AskSubagent
+		name     string
+	}{
+		{
+			name: "captured",
+			subagent: map[string]any{
+				"agentSubtaskId": "6606bff1-7760-46ab-a285-89c390170a96",
+				"agentName":      "general-task-execution",
+				"depth":          1,
+			},
+			want: &marotte.AskSubagent{Name: "general-task-execution", Depth: 1},
+		},
+		{name: "own_agent"},
+		{
+			name:     "started_by_a_subagent",
+			subagent: map[string]any{"agentSubtaskId": "st-2", "agentName": "reviewer", "depth": 2},
+			want:     &marotte.AskSubagent{Name: "reviewer", Depth: 2},
+		},
+		{
+			name:     "unnamed",
+			subagent: map[string]any{"agentSubtaskId": "st-3", "depth": 1},
+			want:     &marotte.AskSubagent{Depth: 1},
+		},
+		{
+			name:     "name_defused",
+			subagent: map[string]any{"agentSubtaskId": "st-4", "agentName": "rev\u202eiewer", "depth": 1},
+			want:     &marotte.AskSubagent{Name: "rev iewer", Depth: 1},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, events := newEventCaptureDeps()
+			tr := New(rolesOf(deps))
+			id := int64(11)
+			requester := map[string]any{"sessionId": "sess_91b15dfb-64fd-4c1b-a5bc-d2ac624d49be"}
+			if tc.subagent != nil {
+				requester["subagent"] = tc.subagent
+			}
+			tr.HandlePermissionRequest(t.Context(), "c1", nopOrigin{}, &marotte.RPCResponse{
+				ID: &id,
+				Params: mustJSON(t, map[string]any{
+					"sessionId": "sess_91b15dfb-64fd-4c1b-a5bc-d2ac624d49be",
+					"toolCall":  map[string]any{"toolCallId": "run_command_1", "title": "echo cancel-probe", "kind": "execute"},
+					"options":   []map[string]any{{"optionId": "accept", "name": "Allow", "kind": "allow_once"}},
+					"_meta":     map[string]any{"kiro": map[string]any{"askKind": "tool_call_approval", "requester": requester}},
+				}),
+			})
+			got, ok := findPermissionNeeded(t, events)
+			if !ok {
+				t.Fatal("no permission_needed event broadcast")
+			}
+			if !reflect.DeepEqual(got.Subagent, tc.want) {
+				t.Errorf("Subagent = %+v, want %+v", got.Subagent, tc.want)
+			}
+		})
 	}
 }

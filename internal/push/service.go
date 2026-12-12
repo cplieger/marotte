@@ -103,6 +103,9 @@ type Service struct {
 	// keysGenerated records that loadKeys minted a new keypair (every stored subscription is
 	// now undeliverable). Unguarded: New sets and reads it before the write loop starts.
 	keysGenerated bool
+	// subsHeld is non-nil while push-subs.json is held unread: every write refuses. Set in New
+	// before the write loop starts and never changed, so it is read without mu.
+	subsHeld error
 }
 
 // saveRequest pairs a subscription snapshot with a done channel
@@ -201,8 +204,12 @@ func (s *Service) Preferences() map[marotte.PushKind]bool {
 	return maps.Clone(s.prefs)
 }
 
-// Subscribe registers a push subscription endpoint. Duplicate endpoints are silently overwritten.
-func (s *Service) Subscribe(sub marotte.PushSubscription) {
+// Subscribe registers a push subscription endpoint. Duplicate endpoints are silently overwritten. It refuses,
+// registering nothing, while push-subs.json is held because this boot could not read it.
+func (s *Service) Subscribe(sub marotte.PushSubscription) error {
+	if s.subsHeld != nil {
+		return s.subsHeld
+	}
 	s.mu.Lock()
 	s.subs[sub.Endpoint] = sub
 	s.mu.Unlock()
@@ -213,6 +220,7 @@ func (s *Service) Subscribe(sub marotte.PushSubscription) {
 		host = u.Host
 	}
 	slog.Info("push: subscribed", "host", host)
+	return nil
 }
 
 // unsubscribe removes the subscription for the given push endpoint.

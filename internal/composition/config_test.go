@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -611,7 +611,7 @@ func TestAPIKeyReachesEngine(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := apiKeyReachesEngine(&Config{KiroAPIKeySet: tc.keySet, BridgeEnvAllow: bridge.ParseEnvAllowlist(tc.allow)})
+			got := apiKeyReachesEngine(&Config{KiroAPIKeySet: tc.keySet, BridgeEnvAllow: kirorelease.ParseEnvAllowlist(tc.allow)})
 			if got != tc.want {
 				t.Errorf("apiKeyReachesEngine(keySet=%t, allow=%q) = %t, want %t", tc.keySet, tc.allow, got, tc.want)
 			}
@@ -640,7 +640,7 @@ func TestLogBridgeEnvPosture(t *testing.T) {
 			logs := captureDefaultLogger(t)
 			logBridgeEnvPosture(&Config{
 				KiroAPIKeySet:  tc.keySet,
-				BridgeEnvAllow: bridge.ParseEnvAllowlist(tc.allow),
+				BridgeEnvAllow: kirorelease.ParseEnvAllowlist(tc.allow),
 			})
 			if got := strings.Contains(logs.String(), identityMsg); got != tc.wantWarn {
 				t.Errorf("logBridgeEnvPosture(keySet=%t, allow=%q) warned = %t, want %t; logs:\n%s",

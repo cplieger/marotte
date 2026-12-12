@@ -340,3 +340,31 @@ func TestRunner_ARelativeDirKeepsTheProcessDirectory(t *testing.T) {
 		t.Errorf("Run ran in %q (err %v), want marotte's own %q", strings.TrimSpace(string(out)), err, want)
 	}
 }
+
+// A one-shot kiro-cli command inherits the screened environment, and Allow passes a screened name through.
+func TestRunner_ScreensCredentialShapedNames(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	t.Setenv(KiroAPIKeyVar, "k-leak")
+	for name, tc := range map[string]struct {
+		allow map[string]struct{}
+		want  string
+	}{
+		"no allowlist":             {want: ""},
+		"the key is allowlisted":   {allow: ParseEnvAllowlist(KiroAPIKeyVar), want: "k-leak"},
+		"another name allowlisted": {allow: ParseEnvAllowlist("GH_TOKEN"), want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &Runner{Path: func() string { return sh }, Allow: tc.allow}
+			out, err := r.Run(t.Context(), "-c", `printf %s "$`+KiroAPIKeyVar+`"`)
+			if err != nil {
+				t.Fatalf("Run: %v: %s", err, out)
+			}
+			if got := string(out); got != tc.want {
+				t.Errorf("kiro-cli saw %s=%q, want %q", KiroAPIKeyVar, got, tc.want)
+			}
+		})
+	}
+}

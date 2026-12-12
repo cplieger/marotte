@@ -4,7 +4,7 @@
 // agent. A non-modal region, not a <dialog>: it must not cover the transcript or trap focus.
 
 import { el } from "@cplieger/reactive";
-import { askActions, askEditor, askHead } from "./dock-ask.js";
+import { askActions, askedBySubagent, askEditor, askHead } from "./dock-ask.js";
 import type { UserInputNeededPayload, UserInputOption } from "./types.js";
 
 type UserInputAction = "answered" | "dismissed";
@@ -19,6 +19,10 @@ export function buildUserInputCard(
   onSubmit: SubmitFn,
 ): HTMLElement {
   const { body } = askHead(payload.question !== "" ? payload.question : "The agent has a question");
+  const asker = askedBySubagent(payload.subagent);
+  if (asker !== undefined) {
+    body.appendChild(asker);
+  }
 
   // All three regions always exist, so a stage switch replaces children in place; an EMPTY one
   // collapses in CSS (`:empty`).

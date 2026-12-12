@@ -217,11 +217,11 @@ func (d *driver) apply(at, kind int, lane string) ([]Sealed, error) {
 	case stepCompaction:
 		return d.turn.Compaction(d.ctx, fmt.Sprintf("summary %d", at), 0)
 	case stepCarryPartial:
-		d.turn.SetSteerCarry(lane, say, SteerAckPrefix+fmt.Sprintf("%d: partly", at))
+		d.turn.SetCarry(lane, say, SteerAckPrefix+fmt.Sprintf("%d: partly", at))
 		d.carryAt[lane] = at
 		return nil, nil
 	case stepCarryProse:
-		d.turn.SetSteerCarry(lane, say, "[maybe")
+		d.turn.SetCarry(lane, say, "[maybe")
 		d.carryAt[lane] = at
 		return nil, nil
 	}

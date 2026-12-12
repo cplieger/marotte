@@ -126,6 +126,14 @@ describe("buildUserInputCard", () => {
     expect(onSubmit).toHaveBeenCalledWith("dismissed", undefined);
   });
 
+  it("a sub-agent's question names the sub-agent", () => {
+    const asked = mount(payload({ subagent: { name: "reviewer", depth: 1 } }), () => undefined);
+    expect(asked.querySelector(".approval-subagent")?.textContent).toBe("Asked by sub-agent reviewer");
+
+    const own = mount(payload(), () => undefined);
+    expect(own.querySelector(".approval-subagent")).toBeNull();
+  });
+
   it("is a plain subtree: no dialog, and nothing that would trap focus", () => {
     const card = mount(payload({ options: [{ title: "A" }] }), () => undefined);
     expect(card.tagName).toBe("DIV");

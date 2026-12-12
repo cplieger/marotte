@@ -23,7 +23,7 @@ import (
 
 // bareTerminals is a registry with no collaborators, for bookkeeping-only tests; reaching
 // a collaborator nil-panics. Without a turn reader every terminal is collected at the next close.
-func bareTerminals() *agentTerminals { return newAgentTerminals(nil, nil, nil, nil) }
+func bareTerminals() *agentTerminals { return newAgentTerminals(nil, nil, nil, nil, nil) }
 
 func TestRingBuffer(t *testing.T) {
 	t.Parallel()

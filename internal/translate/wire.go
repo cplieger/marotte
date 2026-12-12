@@ -368,7 +368,8 @@ type acpRefusalMeta struct {
 type acpConsentMeta struct {
 	PersistableConsent       *bool  `json:"persistableConsent"`
 	PersistableConsentReason string `json:"persistableConsentReason"`
-	// Scope is the policy scope that asked; "administration" (managed settings) needs a person.
+	// Scope is the policy scope that asked: "organization" and "administration" are the organization's and need a
+	// person (ManagedConsentScope); "kiro" is Kiro's own ask rules.
 	Scope              string `json:"scope"`
 	Capability         string `json:"capability"`
 	Resource           string `json:"resource"`
@@ -459,6 +460,8 @@ func (b *acpPermissionKiroBlock) UnmarshalJSON(data []byte) error {
 // workflow step, its run and node.
 type acpAskRequester struct {
 	Workflow *ACPWorkflowMeta `json:"workflow"`
+	// Subagent names the sub-agent that asked, absent on the session's own agent's ask.
+	Subagent *acpAskSubagent `json:"subagent"`
 	// SessionID is the session that asked.
 	SessionID string `json:"sessionId"`
 	// RootSessionID is the session at the root of the asker's launch chain, the one a
@@ -468,15 +471,31 @@ type acpAskRequester struct {
 
 type acpAskRequesterShadow acpAskRequester
 
-// UnmarshalJSON decodes the block and reports any member it does not read. launchingSessionId names a chat the lane the ask arrived on already files
-// it under; a subagent's calls render inside its subagent block.
+// UnmarshalJSON decodes the block and reports any member it does not read. launchingSessionId names a chat the lane
+// the ask arrived on already files it under.
 func (r *acpAskRequester) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, (*acpAskRequesterShadow)(r)); err != nil {
 		return err
 	}
 	censusMeta("_meta.kiro.requester", data, reflect.TypeFor[acpAskRequesterShadow](),
-		"launchingSessionId", "subagent")
+		"launchingSessionId")
 	return nil
+}
+
+// acpAskSubagent is `_meta.kiro.requester.subagent`. agentSubtaskId is not decoded: the card does not link to the
+// sub-agent's block.
+type acpAskSubagent struct {
+	AgentName string `json:"agentName"`
+	// Depth is 1 for a sub-agent the session's agent started, more for one another sub-agent started.
+	Depth int `json:"depth"`
+}
+
+// asker names the sub-agent that asked, nil when the session's own agent did. KAS sends depth 1 or more only.
+func (r *acpAskRequester) asker() *marotte.AskSubagent {
+	if r == nil || r.Subagent == nil || r.Subagent.Depth < 1 {
+		return nil
+	}
+	return &marotte.AskSubagent{Name: displayText(r.Subagent.AgentName), Depth: r.Subagent.Depth}
 }
 
 // sessionID is the session that asked, "" when no requester is named.
@@ -549,6 +568,16 @@ type acpRawOutput struct {
 	WorkflowID string `json:"workflowId"`
 	Error      string `json:"error"`
 	Message    string `json:"message"`
+}
+
+// mcpCallNotConnected is KAS's rawOutput.message for a call to an MCP server whose transport is gone while KAS still
+// lists it connected (kiro-cli 3.10.2); a tool's own error result reads "MCP tool error: ...", never this.
+const mcpCallNotConnected = "MCP tool call failed: Not connected"
+
+// rawOutputNotConnected reports whether rawOutput is an object whose message is exactly mcpCallNotConnected.
+func rawOutputNotConnected(raw json.RawMessage) bool {
+	var out acpRawOutput
+	return len(raw) > 0 && json.Unmarshal(raw, &out) == nil && out.Message == mcpCallNotConnected
 }
 
 // rawOutputWorkflowID extracts the workflow id a `run_workflow` invocation

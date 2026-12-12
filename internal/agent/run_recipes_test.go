@@ -111,7 +111,7 @@ func TestRecipeRoutes_RefuseASourceGoneSinceTheHold(t *testing.T) {
 		h, br, mux := runDefaultsHub(t)
 		holdCatalog(t, h)
 		br.setCallResult(methodKiroWorkflowListRecipes, json.RawMessage(`{"recipes":[]}`))
-		rec := postRoute(t, mux, "/api/launch-rules",
+		rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules",
 			`{"source":"bundled://publish","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`)
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("POST /api/launch-rules = %d %s, want 400", rec.Code, rec.Body.String())
@@ -128,7 +128,9 @@ func TestLaunchRuleSave_AnUnansweredListingAnswersWithinTheAnswerBudget(t *testi
 	const rule = `{"source":"bundled://publish","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`
 
 	rec := answeredWithin(t, func(w http.ResponseWriter) {
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/launch-rules", strings.NewReader(rule)))
+		req := httptest.NewRequest(http.MethodPost, "/api/launch-rules", strings.NewReader(rule))
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		mux.ServeHTTP(w, req)
 	})
 	var reply struct {
 		Code string `json:"code"`
@@ -373,13 +375,14 @@ func TestRecipeRoutes_AnUnansweredListingAnswers503WithARetryHint(t *testing.T) 
 	}
 }
 
-// answersRetryLater asserts the route answers 503 recipe_list_slow with a Retry-After.
+// answersRetryLater asserts the route, sent from marotte's page, answers 503 recipe_list_slow with a Retry-After.
 func answersRetryLater(t *testing.T, mux *http.ServeMux, method, target, body string) {
 	t.Helper()
 	req := httptest.NewRequest(method, target, nil)
 	if body != "" {
 		req = httptest.NewRequest(method, target, strings.NewReader(body))
 	}
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
@@ -456,7 +459,7 @@ func TestRecipeLookup_FindsARecipeAddedSinceTheCatalogWasHeld(t *testing.T) {
 		h, br, mux := runDefaultsHub(t)
 		holdCatalog(t, h)
 		addedRecipe(br)
-		rec := postRoute(t, mux, "/api/launch-rules",
+		rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules",
 			`{"source":"bundled://added","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`)
 		if rec.Code != http.StatusOK {
 			t.Errorf("POST /api/launch-rules = %d %s, want 200", rec.Code, rec.Body.String())
@@ -541,7 +544,7 @@ func TestLaunchRuleSave_TellsAnUnknownSourceFromAnUnreadableCatalog(t *testing.T
 	t.Parallel()
 	t.Run("unknown source", func(t *testing.T) {
 		_, _, mux := runDefaultsHub(t)
-		rec := postRoute(t, mux, "/api/launch-rules",
+		rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules",
 			`{"source":"/etc/passwd","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`)
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("status = %d %s, want 400", rec.Code, rec.Body.String())
@@ -550,7 +553,7 @@ func TestLaunchRuleSave_TellsAnUnknownSourceFromAnUnreadableCatalog(t *testing.T
 	t.Run("unreadable catalog", func(t *testing.T) {
 		_, br, mux := runDefaultsHub(t)
 		br.callErrs = map[string]error{methodKiroWorkflowListRecipes: errors.New("engine gone")}
-		rec := postRoute(t, mux, "/api/launch-rules",
+		rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules",
 			`{"source":"bundled://publish","when":{"clock":{"freq":"daily","hour":2,"minute":0}},"enabled":true}`)
 		if rec.Code != http.StatusInternalServerError {
 			t.Errorf("status = %d %s, want 500", rec.Code, rec.Body.String())

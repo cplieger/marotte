@@ -49,7 +49,7 @@ func shortenLaunchResetBound(t *testing.T, d time.Duration) {
 func TestLaunchScheduled_ResetsAFailedMCPServerBeforeTheHostDoor(t *testing.T) {
 	t.Parallel()
 	h, br := resetHub(t, "everything")
-	reportMCP(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
+	reportStarted(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
 	resetsAtDoor := atomic.Int32{}
 	resetsAtDoor.Store(-1)
 	fakeSourceOf(t, h).setFactory(func() engineSession {
@@ -83,7 +83,7 @@ func TestLaunchScheduled_ResetsTheSessionWhereTheServerFailed(t *testing.T) {
 	t.Parallel()
 	h, br := resetHub(t, "everything")
 	reportMCP(t, h, "sess_a", connectedMCP("everything", marotte.MCPSource{}))
-	reportMCP(t, h, "sess_b", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
+	reportStarted(t, h, "sess_b", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
 
 	launchScheduledOK(t, h, br)
 
@@ -99,7 +99,7 @@ func TestLaunchScheduled_ResetsTheSessionWhereTheServerFailed(t *testing.T) {
 func TestLaunch_AnAttachedRunResetsNoMCPServer(t *testing.T) {
 	t.Parallel()
 	h, br := resetHub(t, "everything")
-	reportMCP(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
+	reportStarted(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
 
 	if _, _, _, err := h.runs.launch(t.Context(), "bundled://publish", nil, marotte.RunDefaults{}, attachChat, nil); err != nil {
 		t.Fatalf("launch: %v", err)
@@ -144,7 +144,7 @@ func TestLaunchScheduled_CapsResetsUntilTheServerConnects(t *testing.T) {
 
 	t.Run("a connect re-arms the cap", func(t *testing.T) {
 		h, br := resetHub(t, "everything")
-		reportMCP(t, h, "sess_chat", failed)
+		reportStarted(t, h, "sess_chat", failed)
 		for range 4 {
 			launchScheduledOK(t, h, br)
 		}
@@ -161,7 +161,7 @@ func TestLaunchScheduled_CapsResetsUntilTheServerConnects(t *testing.T) {
 
 	t.Run("the user's Reconnect re-arms the cap", func(t *testing.T) {
 		h, br := resetHub(t, "everything")
-		reportMCP(t, h, "sess_chat", failed)
+		reportStarted(t, h, "sess_chat", failed)
 		for range maxLaunchResets {
 			launchScheduledOK(t, h, br)
 		}
@@ -176,7 +176,7 @@ func TestLaunchScheduled_CapsResetsUntilTheServerConnects(t *testing.T) {
 
 	t.Run("a reset nothing took is not spent", func(t *testing.T) {
 		h, br := resetHub(t, "everything")
-		reportMCP(t, h, "sess_chat", failed)
+		reportStarted(t, h, "sess_chat", failed)
 		br.setCallRPCErr(methodV3MCPResetServer, &marotte.RPCError{
 			Code: -32602, Message: "not declared",
 			Data: json.RawMessage(`{"errorType":"McpServerNotDeclaredError","sessionId":"sess_chat","serverName":"everything"}`),
@@ -195,7 +195,7 @@ func TestLaunchScheduled_AResetThatNeverAnswersDoesNotStopTheLaunch(t *testing.T
 	t.Run("never answers", func(t *testing.T) {
 		shortenLaunchResetBound(t, 50*time.Millisecond)
 		h, br := resetHub(t, "everything")
-		reportMCP(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
+		reportStarted(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
 		src := fakeSourceOf(t, h)
 		src.mu.Lock()
 		src.callGate = func(ctx context.Context, method string, resp *marotte.RPCResponse, err error) (*marotte.RPCResponse, error) {
@@ -217,7 +217,7 @@ func TestLaunchScheduled_AResetThatNeverAnswersDoesNotStopTheLaunch(t *testing.T
 
 	t.Run("refused", func(t *testing.T) {
 		h, br := resetHub(t, "everything")
-		reportMCP(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
+		reportStarted(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
 		br.setCallRPCErr(methodV3MCPResetServer, &marotte.RPCError{Code: -32603, Message: "boom"})
 
 		launchScheduledOK(t, h, br)
@@ -232,7 +232,7 @@ func TestLaunchScheduled_AResetThatNeverAnswersDoesNotStopTheLaunch(t *testing.T
 func TestLaunchScheduled_ResetsTwoFailedServersInParallel(t *testing.T) {
 	shortenLaunchResetBound(t, 2*time.Second)
 	h, br := resetHub(t, "a", "b")
-	reportMCP(t, h, "sess_chat",
+	reportStarted(t, h, "sess_chat",
 		failedMCP("a", marotte.MCPSource{}, "spawn ENOENT"),
 		failedMCP("b", marotte.MCPSource{}, "spawn ENOENT"))
 	var arrived, met atomic.Int32

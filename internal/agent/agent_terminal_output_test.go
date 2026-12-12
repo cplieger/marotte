@@ -747,7 +747,7 @@ func TestReleaseForBridge_DropsARunChatsRecords(t *testing.T) {
 	at.retire("chat-term", newAgentTerminal(&exec.Cmd{}, "c1", 64), "")
 	at.mu.Unlock()
 
-	at.releaseForBridge(run, newRecordingTermBridge())
+	at.releaseForBridge(t.Context(), run, newRecordingTermBridge(), stoppedOnSessionEnd, nil)
 
 	if _, ok := at.peekRetired("run-term"); ok {
 		t.Error("ReleaseForBridge(run chat) kept the run's record; no turn close would ever evict it")

@@ -622,11 +622,11 @@ func providerChangeContext(ctx context.Context) (context.Context, context.Cancel
 // resetGrantLocked ends the stored organization sign-in before a provider change is written, and returns what lifts
 // its fence once the change is on disk: it fences the grant, signs the engine out when a provider was configured or
 // held, then deletes the grant. A refused fence, a refused sign-out or a failed delete answers errSessionReset with the
-// grant kept, so a refused change leaves the user signed in. A held oversized record and a cancelled ctx refuse before
+// grant kept, so a refused change leaves the user signed in. A held record and a cancelled ctx refuse before
 // anything changes. Caller holds the write turn and s.mu.
 func (s *Store) resetGrantLocked(ctx context.Context, hadProvider bool) (end func(), err error) {
-	if s.recordOversized {
-		return nil, errRecordOversized
+	if s.recordHeld != nil {
+		return nil, s.recordHeld
 	}
 	if cErr := ctx.Err(); cErr != nil {
 		return nil, cErr

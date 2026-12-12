@@ -179,14 +179,18 @@ func governanceFrame(sid string, p marotte.GovernanceStatePayload) *marotte.RPCR
 		reason = p.DisabledReason
 	}
 	f := p.Features
-	params, _ := json.Marshal(map[string]any{
+	frame := map[string]any{
 		"sessionId": sid, "isEnterprise": p.IsEnterprise, "disabledReason": reason,
 		"features": map[string]bool{
 			"mcpEnabled": f.MCPEnabled, "webToolsEnabled": f.WebToolsEnabled, "usageAnalytics": f.UsageAnalytics,
 			"contentCollection": f.ContentCollection, "promptLogging": f.PromptLogging,
 			"codeReferenceTracker": f.CodeReferenceTracker, "autonomousAgents": f.AutonomousAgents,
 		},
-	})
+	}
+	if p.PolicyState != "" {
+		frame["policyState"] = p.PolicyState
+	}
+	params, _ := json.Marshal(frame)
 	return &marotte.RPCResponse{JSONRPC: "2.0", Method: methodV3Governance, Params: params}
 }
 

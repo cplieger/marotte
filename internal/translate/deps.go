@@ -261,6 +261,8 @@ type Roles struct {
 	Metering turnMetering
 	// Compaction hears kiro-cli report a summary failed.
 	Compaction compactionObserver
+	// AppViews names the MCP App card an elicitation's tool call id is.
+	AppViews appViewCalls
 	// WorkDir is the workspace root. Last for fieldalignment.
 	WorkDir string
 }
@@ -348,7 +350,30 @@ type mcpRecorder interface {
 	// RecordSessionStatus replaces sessionID's view with its whole frame, whose identity provider block is the
 	// engine's one organization sign-in.
 	RecordSessionStatus(ctx context.Context, sessionID marotte.SessionID, status MCPSessionStatus)
+	// NoteMCPCallDisconnected reports an open call to server, in sessionID of chatID, that KAS failed because the
+	// server's transport is gone while KAS still lists it connected.
+	NoteMCPCallDisconnected(ctx context.Context, chatID marotte.ChatID, sessionID marotte.SessionID, server string)
 }
+
+// appViewCalls answers whether a tool call id names an MCP App card whose view is calling its server's tools: KAS
+// passes such a call's appToolCallId as the toolCallId of the elicitations it raises.
+type appViewCalls interface {
+	// ViewCallFor answers the card for toolCallID in chatID read on session, with the tool its in-flight calls run
+	// when they are of one tool.
+	ViewCallFor(chatID marotte.ChatID, session, toolCallID string) (*marotte.MCPToolIdentity, ViewCallState)
+}
+
+// ViewCallState is what an app card's view is doing when an elicitation names the card.
+type ViewCallState int
+
+const (
+	// ViewCallNone is no app card: the id is an ordinary tool call's.
+	ViewCallNone ViewCallState = iota
+	// ViewCallLive is a card with a view call in flight, which owns the ask.
+	ViewCallLive
+	// ViewCallIdle is a card with no call in flight: the call that asked has ended.
+	ViewCallIdle
+)
 
 // Translator holds the package's stateful translate logic, one field per role.
 type Translator struct {
@@ -376,6 +401,7 @@ type Translator struct {
 	turnInterrupt  turnInterruptAccess
 	metering       turnMetering
 	compaction     compactionObserver
+	appViews       appViewCalls
 	// steps maps a workflow step's ACP session id to its run and node, fed from the
 	// wire (node_start) and from an inspect read.
 	steps     *stepRegistry
@@ -420,6 +446,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		turnInterrupt:  r.TurnInterrupt,
 		metering:       r.Metering,
 		compaction:     r.Compaction,
+		appViews:       r.AppViews,
 		steps:          newStepRegistry(),
 		read:           newReadSteers(),
 		wakes:          newWakeLedger(),

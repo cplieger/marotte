@@ -52,7 +52,10 @@ func (s *Service) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "invalid auth secret")
 		return
 	}
-	s.Subscribe(sub)
+	if err := s.Subscribe(sub); err != nil {
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON(err.Error()))
+		return
+	}
 	httpserver.OK(w)
 }
 

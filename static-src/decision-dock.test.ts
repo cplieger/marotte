@@ -34,6 +34,7 @@ import {
   dropRunDecisions,
   collapseSettledDecision,
   dropRunRequests,
+  dropTurnDecisions,
   DOCK_PHASE_MS,
   hasPendingDecision,
   runPendingAsks,
@@ -1804,5 +1805,29 @@ describe("the dock is not modal", () => {
     last?.focus();
     await userEvent.tab();
     expect(document.activeElement).toBe(outside);
+  });
+});
+
+describe("a turn's end", () => {
+  it("dropTurnDecisions keeps an app view's elicitation", () => {
+    for (const [requestID, fromAppView] of [
+      [1, false],
+      [2, true],
+    ] as const) {
+      pushDecision({
+        kind: "elicitation",
+        chatID: "c2",
+        runID: "",
+        requestID,
+        payload: { request_id: requestID, mode: "form", message: "Pick", from_app_view: fromAppView },
+        submit: vi.fn(),
+      });
+    }
+
+    dropTurnDecisions("c2");
+
+    // The card's calls own the app view's ask, so only its `decision_settled` retires it.
+    expect(collapseSettledDecision("c2", "elicitation", 1, "moot")).toBeUndefined();
+    expect(collapseSettledDecision("c2", "elicitation", 2, "moot")).toBe("");
   });
 });

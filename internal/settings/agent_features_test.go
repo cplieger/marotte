@@ -122,8 +122,8 @@ func TestEffective_AgentCapabilityDefaults(t *testing.T) {
 		{"SpecPlanningAskFirst", d.SpecPlanningAskFirst, defaultSpecPlanningAskFirst},
 		{"SteeringReminders", d.SteeringReminders, defaultSteeringReminders},
 		{"CodeAnalysis", d.CodeAnalysis, defaultCodeAnalysis},
-		{"BackgroundJobs", d.BackgroundJobs, defaultBackgroundJobs},
-		{"BackgroundJobsAutoMove", d.BackgroundJobsAutoMove, defaultBackgroundJobsAutoMove},
+		{"BackgroundJobs", d.BackgroundJobs, DefaultBackgroundJobs},
+		{"BackgroundJobsAutoMove", d.BackgroundJobsAutoMove, DefaultBackgroundJobsAutoMove},
 		{"DefaultV2Enabled", d.DefaultV2Enabled, defaultDefaultV2},
 		{"WorkflowsEnabled", d.WorkflowsEnabled, DefaultWorkflowsEnabled},
 		{"WorkValidation", d.WorkValidation, defaultWorkValidation},
@@ -176,12 +176,12 @@ func TestEffective_AgentCapabilityDefaultsAreKiroCLIs(t *testing.T) {
 	}
 	// kiro-cli's own client (the TUI, from 3.9.0) sends universalBackgroundTool {enabled: true}
 	// for every user; KAS's engine flag still defaults off, and marotte follows the client.
-	if !defaultBackgroundJobs || !EffectiveDefaults().BackgroundJobs {
-		t.Error("defaultBackgroundJobs = false, want true (kiro-cli's client default)")
+	if !DefaultBackgroundJobs || !EffectiveDefaults().BackgroundJobs {
+		t.Error("DefaultBackgroundJobs = false, want true (kiro-cli's client default)")
 	}
 	// The job shell moves a command into the background unless autoMoveToBackground is stated false.
-	if !defaultBackgroundJobsAutoMove {
-		t.Error("defaultBackgroundJobsAutoMove = false, want true")
+	if !DefaultBackgroundJobsAutoMove {
+		t.Error("DefaultBackgroundJobsAutoMove = false, want true")
 	}
 	// Off sends nothing, leaving the routing gate to Kiro's experiment as in its own TUI.
 	if defaultDefaultV2 {

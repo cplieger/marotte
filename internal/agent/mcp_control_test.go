@@ -51,8 +51,8 @@ func TestMCPReconnect_SendsTheBindingSessionID(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, enabledConfig("everything"))
 	reportMCP(t, h, "sess_a", connectedMCP("other", marotte.MCPSource{}))
-	reportMCP(t, h, "sess_b", failedMCP("everything", marotte.MCPSource{}, "boom"))
-	reportMCP(t, h, "sess_c", failedMCP("everything", marotte.MCPSource{}, "boom"))
+	reportStarted(t, h, "sess_b", failedMCP("everything", marotte.MCPSource{}, "boom"))
+	reportStarted(t, h, "sess_c", failedMCP("everything", marotte.MCPSource{}, "boom"))
 
 	rec := postJSON(h.mcpRegistry.handleReconnect, "/api/mcp/reconnect", `{"server":"everything"}`)
 
@@ -141,7 +141,7 @@ func TestHandleMCPReconnect_WithNoEngineIsUnavailable(t *testing.T) {
 func TestHandleMCPReconnect_ARestartWaitsForAResetInFlight(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, enabledConfig("everything"))
-	reportMCP(t, h, "sess_a", failedMCP("everything", marotte.MCPSource{}, "boom"))
+	reportStarted(t, h, "sess_a", failedMCP("everything", marotte.MCPSource{}, "boom"))
 	src := fakeSourceOf(t, h)
 	inReset := make(chan struct{})
 	answer := make(chan struct{})
@@ -242,6 +242,18 @@ func TestMCPRegistry_AConnectedFrameStoresDiscovery(t *testing.T) {
 	}
 }
 
+// reportStarted records sid's servers connecting, then its frame: a failure the session saw start is its own, which no
+// automatic reset retries (autoResetFirstFailedLocked).
+func reportStarted(t testing.TB, h *Runtime, sid marotte.SessionID, servers ...translate.MCPServerReport) {
+	t.Helper()
+	starting := make([]translate.MCPServerReport, len(servers))
+	for i, s := range servers {
+		starting[i] = translate.MCPServerReport{Name: s.Name, State: translate.MCPReportConnecting}
+	}
+	reportMCP(t, h, sid, starting...)
+	reportMCP(t, h, sid, servers...)
+}
+
 func postJSON(handler http.HandlerFunc, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -279,11 +291,11 @@ func TestReconnect_ResetsTheSessionTheRowShows(t *testing.T) {
 			h := newHubWithMCPConfig(t, enabledConfig("linear"))
 			lane := fakeSourceOf(t, h).lane
 			if tc.older.Name != "" {
-				reportMCP(t, h, "sess-older", tc.older)
+				reportStarted(t, h, "sess-older", tc.older)
 			} else {
 				reportMCP(t, h, "sess-older")
 			}
-			reportMCP(t, h, "sess-newer", tc.newer)
+			reportStarted(t, h, "sess-newer", tc.newer)
 
 			if rec := postJSON(h.mcpRegistry.handleReconnect, "/api/mcp/reconnect", `{"server":"linear"}`); rec.Code != http.StatusNoContent {
 				t.Fatalf("reconnect = %d %s, want 204", rec.Code, rec.Body.String())
@@ -308,7 +320,7 @@ func needsOrgSignInMCP(name string) translate.MCPServerReport {
 func TestResetFailedForLaunch_SkipsNeedsOrgSignIn(t *testing.T) {
 	h := newHubWithMCPConfig(t, enabledConfig("corp", "broken"))
 	lane := fakeSourceOf(t, h).lane
-	reportMCP(t, h, "s1", needsOrgSignInMCP("corp"), failedMCP("broken", marotte.MCPSource{}, "spawn ENOENT"))
+	reportStarted(t, h, "s1", needsOrgSignInMCP("corp"), failedMCP("broken", marotte.MCPSource{}, "spawn ENOENT"))
 
 	h.mcpRegistry.resetFailedForLaunch(t.Context())
 
@@ -337,5 +349,225 @@ func TestClaimSignIn_RefusesNeedsOrgSignIn(t *testing.T) {
 	joinInflight(h)
 	if n := countCalls(lane, methodV3MCPResetServer); n != 0 {
 		t.Errorf("resets = %d, want none", n)
+	}
+}
+
+// noteDisconnected is a call to srv in sid failing as not connected, waited for until its reset answered.
+func noteDisconnected(h *Runtime, sid marotte.SessionID) {
+	h.mcpRegistry.NoteMCPCallDisconnected(context.Background(), "", sid, "srv")
+	joinInflight(h)
+}
+
+// holdResets makes the engine hold every resetServer answer until the returned release; entered receives once per
+// reset that reached it.
+func holdResets(t *testing.T, h *Runtime) (entered <-chan struct{}, release func()) {
+	t.Helper()
+	src := fakeSourceOf(t, h)
+	in := make(chan struct{}, 8)
+	answer := make(chan struct{})
+	src.mu.Lock()
+	src.callGate = func(ctx context.Context, method string, resp *marotte.RPCResponse, err error) (*marotte.RPCResponse, error) {
+		if method == methodV3MCPResetServer {
+			in <- struct{}{}
+			select {
+			case <-answer:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return resp, err
+	}
+	src.mu.Unlock()
+	var once sync.Once
+	release = func() { once.Do(func() { close(answer) }) }
+	t.Cleanup(release)
+	return in, release
+}
+
+// The reset goes to the session whose call failed, not to the session the row shows.
+func TestMCPCallNotConnected_ResetsTheCallsSession(t *testing.T) {
+	t.Parallel()
+	h := newHubWithMCPConfig(t, enabledConfig("srv"))
+	lane := fakeSourceOf(t, h).lane
+	reportMCP(t, h, "s0", oauthMCP("srv"))
+	reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
+
+	noteDisconnected(h, "s1")
+
+	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+		t.Fatalf("resets sent = %d, want 1", n)
+	}
+	p := lane.paramsFor(methodV3MCPResetServer)
+	if p[marotte.KeySessionID] != marotte.SessionID("s1") || p[keyServerName] != "srv" {
+		t.Errorf("reset params = %v, want {sessionId: s1, serverName: srv}", p)
+	}
+	if _, has := p[keyStartOAuth]; has {
+		t.Errorf("reset params = %v, want no startOAuth", p)
+	}
+}
+
+// A reset that reconnects the server still counts, so a server dropping on every call is reset three times a session.
+func TestMCPCallNotConnected_BoundedPerSession(t *testing.T) {
+	t.Parallel()
+	h := newHubWithMCPConfig(t, enabledConfig("srv"))
+	lane := fakeSourceOf(t, h).lane
+	reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
+
+	for range 4 {
+		noteDisconnected(h, "s1")
+		reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
+	}
+
+	if n := countCalls(lane, methodV3MCPResetServer); n != maxSessionAutoResets {
+		t.Errorf("resets sent = %d, want %d", n, maxSessionAutoResets)
+	}
+}
+
+// A second note while the first reset is unanswered sends nothing and spends nothing.
+func TestMCPCallNotConnected_OneResetInFlight(t *testing.T) {
+	t.Parallel()
+	h := newHubWithMCPConfig(t, enabledConfig("srv"))
+	lane := fakeSourceOf(t, h).lane
+	reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
+	entered, release := holdResets(t, h)
+
+	h.mcpRegistry.NoteMCPCallDisconnected(t.Context(), "", "s1", "srv")
+	<-entered
+	h.mcpRegistry.NoteMCPCallDisconnected(t.Context(), "", "s1", "srv")
+	release()
+	joinInflight(h)
+	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+		t.Fatalf("resets sent with one in flight = %d, want 1", n)
+	}
+	for range 3 {
+		reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
+		noteDisconnected(h, "s1")
+	}
+
+	if n := countCalls(lane, methodV3MCPResetServer); n != maxSessionAutoResets {
+		t.Errorf("resets sent = %d, want %d: the skipped note spent an attempt", n, maxSessionAutoResets)
+	}
+}
+
+// A server the view does not report connected has its own remedy: its row's Reconnect or Sign in.
+func TestMCPCallNotConnected_SkipsAServerNotConnected(t *testing.T) {
+	t.Parallel()
+	for name, report := range map[string]translate.MCPServerReport{
+		"failed":            failedMCP("srv", marotte.MCPSource{}, "boom"),
+		"needs_auth":        oauthMCP("srv"),
+		"needs_org_sign_in": needsOrgSignInMCP("srv"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHubWithMCPConfig(t, enabledConfig("srv"))
+			lane := fakeSourceOf(t, h).lane
+			reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
+			reportMCP(t, h, "s1", report)
+
+			noteDisconnected(h, "s1")
+
+			if n := countCalls(lane, methodV3MCPResetServer); n != 0 {
+				t.Errorf("resets sent = %d, want none", n)
+			}
+		})
+	}
+}
+
+// A new session handed a failed binding retries it once; the session's later failures are shown, not retried.
+func TestFirstStatusFailed_ResetsOnce(t *testing.T) {
+	t.Parallel()
+	h := newHubWithMCPConfig(t, enabledConfig("srv"))
+	lane := fakeSourceOf(t, h).lane
+
+	reportMCP(t, h, "s1", failedMCP("srv", marotte.MCPSource{}, "boom"))
+	joinInflight(h)
+	reportMCP(t, h, "s1", failedMCP("srv", marotte.MCPSource{}, "boom"))
+	joinInflight(h)
+
+	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+		t.Fatalf("resets sent = %d, want 1", n)
+	}
+	if p := lane.paramsFor(methodV3MCPResetServer); p[marotte.KeySessionID] != marotte.SessionID("s1") || p[keyServerName] != "srv" {
+		t.Errorf("reset params = %v, want {sessionId: s1, serverName: srv}", p)
+	}
+}
+
+// A reset re-mints the authorization URL under a paste in progress, so a sign-in wait is never reset.
+func TestFirstStatusFailed_SkipsSignInStates(t *testing.T) {
+	t.Parallel()
+	for name, report := range map[string]translate.MCPServerReport{
+		"needs_auth":        oauthMCP("srv"),
+		"needs_org_sign_in": needsOrgSignInMCP("srv"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHubWithMCPConfig(t, enabledConfig("srv"))
+			reportMCP(t, h, "s1", report)
+			joinInflight(h)
+
+			if n := countCalls(fakeSourceOf(t, h).lane, methodV3MCPResetServer); n != 0 {
+				t.Errorf("resets sent = %d, want none", n)
+			}
+		})
+	}
+}
+
+// A server the session itself started and saw fail is that session's own failure, not an inherited one.
+func TestFirstStatusFailed_ConnectingThenFailedIsNotReset(t *testing.T) {
+	t.Parallel()
+	h := newHubWithMCPConfig(t, enabledConfig("srv"))
+	reportMCP(t, h, "s1", translate.MCPServerReport{Name: "srv", State: translate.MCPReportConnecting})
+	reportMCP(t, h, "s1", failedMCP("srv", marotte.MCPSource{}, "boom"))
+	joinInflight(h)
+
+	if n := countCalls(fakeSourceOf(t, h).lane, methodV3MCPResetServer); n != 0 {
+		t.Errorf("resets sent = %d, want none", n)
+	}
+}
+
+// A person's Reconnect gives the server a fresh automatic budget in every session.
+func TestHandleMCPReconnect_ClearsSessionResetCounts(t *testing.T) {
+	t.Parallel()
+	h := newHubWithMCPConfig(t, enabledConfig("srv"))
+	lane := fakeSourceOf(t, h).lane
+	reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
+	for range maxSessionAutoResets {
+		noteDisconnected(h, "s1")
+		reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
+	}
+
+	if rec := postJSON(h.mcpRegistry.handleReconnect, "/api/mcp/reconnect", `{"server":"srv"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("reconnect = %d %s, want 204", rec.Code, rec.Body.String())
+	}
+	noteDisconnected(h, "s1")
+
+	if n := countCalls(lane, methodV3MCPResetServer); n != maxSessionAutoResets+2 {
+		t.Errorf("resets sent = %d, want %d automatic, the person's and one more", n, maxSessionAutoResets+2)
+	}
+}
+
+// KAS runs one instance's resets one at a time, so the launch leaves a server being reset alone and spends nothing.
+func TestResetFailedForLaunch_SkipsAServerInFlight(t *testing.T) {
+	shortenLaunchResetBound(t, 100*time.Millisecond)
+	h := newHubWithMCPConfig(t, enabledConfig("srv"))
+	lane := fakeSourceOf(t, h).lane
+	reportMCP(t, h, "s1", connectedMCP("srv", marotte.MCPSource{}))
+	entered, release := holdResets(t, h)
+	h.mcpRegistry.NoteMCPCallDisconnected(t.Context(), "", "s1", "srv")
+	<-entered
+	reportMCP(t, h, "s2", failedMCP("srv", marotte.MCPSource{}, "boom"))
+
+	h.mcpRegistry.resetFailedForLaunch(t.Context())
+
+	release()
+	joinInflight(h)
+	if n := countCalls(lane, methodV3MCPResetServer); n != 1 {
+		t.Errorf("resets sent = %d, want only the one in flight", n)
+	}
+	h.mcpRegistry.mu.RLock()
+	spent := h.mcpRegistry.launchResets["srv"]
+	h.mcpRegistry.mu.RUnlock()
+	if spent != 0 {
+		t.Errorf("launch resets counted = %d, want 0", spent)
 	}
 }

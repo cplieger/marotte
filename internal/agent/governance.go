@@ -38,8 +38,11 @@ type governanceCache struct {
 	adminFailed bool
 	// adminKnown is false until the administrator rules were read or failed closed; Powers' MCP servers stay suppressed until then.
 	adminKnown bool
-	mu         sync.RWMutex
-	once       sync.Once
+	// sandboxUnavailable is the last _kiro/sandbox/status reading unavailable. marotte never turns the sandbox on, so it
+	// means KAS requires one it cannot start.
+	sandboxUnavailable bool
+	mu                 sync.RWMutex
+	once               sync.Once
 }
 
 func newGovernanceCache() *governanceCache {
@@ -85,7 +88,23 @@ func (c *governanceCache) composeLocked() marotte.GovernanceStatePayload {
 	out.Locks = composeLocks(c.profile, admin, c.telemetryOffVar)
 	out.MCPRegistry = c.registry
 	out.AdminRestricted = admin.any
+	out.SandboxBlock = sandboxBlock(c.sandboxUnavailable, out.PolicyState)
+	// Cleared so a policyState-only change, which clients never see, does not read as a change to publish.
+	out.PolicyState = ""
 	return out
+}
+
+// sandboxBlock names why KAS refuses commands while its sandbox is unavailable: the organization's own requirement
+// when its policy is in force, else kiro-cli's fail-closed requirement while the policy is unread or undecided.
+func sandboxBlock(unavailable bool, policyState string) string {
+	switch {
+	case !unavailable:
+		return ""
+	case policyState == "in-force":
+		return marotte.SandboxBlockOrganization
+	default:
+		return marotte.SandboxBlockUnreadable
+	}
 }
 
 // setProfile leaves warm open: the caller closes it with markWarm once the work the profile starts is in flight.
@@ -118,6 +137,10 @@ func (c *governanceCache) markWarm() {
 
 func (c *governanceCache) setRegistry(r *marotte.GovernanceMCPRegistry) governanceChange {
 	return c.update(func() { c.registry = r })
+}
+
+func (c *governanceCache) setSandboxUnavailable(unavailable bool) governanceChange {
+	return c.update(func() { c.sandboxUnavailable = unavailable })
 }
 
 func (c *governanceCache) setAdmin(a adminPolicy) governanceChange {
@@ -181,6 +204,11 @@ func (st *Settings) SetGovernance(ctx context.Context, p marotte.GovernanceState
 // setMCPRegistry caches the organization's MCP registry.
 func (st *Settings) setMCPRegistry(ctx context.Context, r *marotte.GovernanceMCPRegistry) {
 	st.publishGovernance(ctx, st.governance.setRegistry(r))
+}
+
+// setSandboxStatus records whether KAS reports its command sandbox unavailable.
+func (st *Settings) setSandboxStatus(unavailable bool) {
+	st.publishGovernance(st.lifecycle.shutdownCtx, st.governance.setSandboxUnavailable(unavailable))
 }
 
 // PolicyChanged re-reads the administrator rules after a policy notification. A fatal

@@ -576,6 +576,33 @@ func TestRequestSizeCapIsPermanentAndOffersCompact(t *testing.T) {
 	}
 }
 
+// A request the model service calls improperly formed fails the same way on a resend or a compaction, so it is
+// permanent, offers no Compact action, and names a new chat.
+func TestMalformedRequestIsPermanentAndNamesANewChat(t *testing.T) {
+	err := rpcErr(t, kasServerError, "Improperly formed request. (Request ID: req-400)", rpcerr.Mapped{
+		ErrorType:      "GenericValidationError",
+		RetryErrorType: "CLIENT_ERROR",
+	})
+
+	if got := classifyPromptFailure(err); got != classFatal {
+		t.Errorf("classifyPromptFailure(malformed request) = %s, want %s", got, classFatal)
+	}
+	if retriesFor(err) {
+		t.Error("the malformed request is retryable, want a permanent failure")
+	}
+	stop, got, kind := promptFailureAccount(t.Context(), err, false)
+	if stop != marotte.StopReasonInterrupted || kind != "" {
+		t.Errorf("promptFailureAccount(malformed request) stop, kind = %q, %q; want %q, \"\"",
+			stop, kind, marotte.StopReasonInterrupted)
+	}
+	if !strings.Contains(got, "Start a new chat with /clear") {
+		t.Errorf("reason = %q, want the new-chat remedy", got)
+	}
+	if n := strings.Count(got, "req-400"); n != 1 {
+		t.Errorf("reason = %q names the request id %d times, want once", got, n)
+	}
+}
+
 // A refused credential, typed or matched on KAS's internal error, closes as a sign-in failure; the agent's closer
 // words it from the sign-in's standing.
 func TestFailureKind_ARefusedCredentialIsASignInFailure(t *testing.T) {

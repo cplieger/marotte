@@ -63,6 +63,16 @@ func (rs *Runs) LeaseChat(workflowID string) (marotte.ChatID, bool) {
 	return marotte.ChatID(l.ChatID), true
 }
 
+// ViewCallFor answers the app card of chatID's tool call toolCallID on session and its in-flight view calls' tool,
+// nil when no call is in flight or the calls are of several tools.
+func (t *mcpAppMounts) ViewCallFor(chatID marotte.ChatID, session, toolCallID string) (*marotte.MCPToolIdentity, translate.ViewCallState) {
+	server, tool, state := t.viewCall(chatID, session, toolCallID)
+	if tool == "" {
+		return nil, state
+	}
+	return &marotte.MCPToolIdentity{ServerName: server, ToolName: tool}, state
+}
+
 // translateRoles is the translate wiring, named so it can be asserted. Every field is read at construction,
 // so requireWired names a missing owner instead of a first-frame panic.
 func (rt *Runtime) translateRoles() *translate.Roles {
@@ -99,6 +109,8 @@ func (rt *Runtime) translateRoles() *translate.Roles {
 		Metering:      rt.coord,
 		Compaction:    rt.coord,
 		Bracket:       rt.coord,
+		// The mount table: an elicitation naming an app card's tool call is that card's.
+		AppViews: rt.mcpApps,
 	})
 }
 

@@ -260,12 +260,17 @@ func (t *pendingPermsTracker) takeForAsk(chatID marotte.ChatID, askID string) (a
 	return settledAsk{}, false, false
 }
 
-// inScope reports whether evt is one of chatID's asks in scope; ScopeChatSession leaves a run's step asks out.
+// inScope reports whether evt is one of chatID's asks in scope; ScopeChatSession leaves out a run's step asks and an
+// app card's view asks, which the card's calls own.
 func inScope(evt *marotte.ServerEvent, chatID marotte.ChatID, scope command.CancelScope) bool {
 	if chatID == "" || evt.ChatID != chatID {
 		return false
 	}
-	return scope == command.ScopeChatAndRuns || marotte.DecisionRunID(evt.Payload) == ""
+	if scope == command.ScopeChatAndRuns {
+		return true
+	}
+	p, elicit := evt.Payload.(marotte.ElicitationNeededPayload)
+	return marotte.DecisionRunID(evt.Payload) == "" && (!elicit || !p.FromAppView)
 }
 
 type askRef struct {
@@ -308,6 +313,22 @@ func (t *pendingPermsTracker) stepAskRefs(chatID marotte.ChatID, workflowID, nod
 			continue
 		}
 		refs = append(refs, askRef{kind: kind, id: id})
+	}
+	slices.SortFunc(refs, func(a, b askRef) int { return cmp.Compare(a.id, b.id) })
+	return refs
+}
+
+// appViewAskRefs lists chatID's unclaimed asks the view calls of the app card for tool call toolCallID raised on
+// session, in ask order.
+func (t *pendingPermsTracker) appViewAskRefs(chatID marotte.ChatID, session, toolCallID string) []askRef {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var refs []askRef
+	for id, e := range t.asks {
+		p, ok := e.ask.evt.Payload.(marotte.ElicitationNeededPayload)
+		if ok && p.FromAppView && !e.claimed && e.ask.evt.ChatID == chatID && p.SessionID == session && p.ToolCallID == toolCallID {
+			refs = append(refs, askRef{kind: marotte.DecisionKindElicitation, id: id})
+		}
 	}
 	slices.SortFunc(refs, func(a, b askRef) int { return cmp.Compare(a.id, b.id) })
 	return refs
@@ -443,6 +464,14 @@ func (b *bus) CancelPendingAsks(ctx context.Context, chatID marotte.ChatID, scop
 		}
 	}
 	return nil
+}
+
+// CancelAppViewAsks answers cancel, settled moot, each pending ask the view calls of chatID's app card for tool call
+// toolCallID raised on session. The card's last call has ended, so nobody will answer them.
+func (b *bus) CancelAppViewAsks(ctx context.Context, chatID marotte.ChatID, session, toolCallID string) {
+	for _, ref := range b.pendingPerms.appViewAskRefs(chatID, session, toolCallID) {
+		_ = b.cancelAsk(ctx, chatID, ref)
+	}
 }
 
 func (b *bus) cancelAsk(ctx context.Context, chatID marotte.ChatID, ref askRef) error {

@@ -275,6 +275,29 @@ func TestEntryProjection_RequestSizeCapIsAContextLimit(t *testing.T) {
 	}
 }
 
+// A replayed improperly-formed-request refusal reads as the live card: the new-chat sentence, no Compact action.
+func TestEntryProjection_MalformedRequestNamesANewChat(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", infoKindDisplayError, map[string]any{
+			"displayError": map[string]any{
+				"message":        "Improperly formed request.",
+				"errorType":      "BedrockValidationError",
+				"retryErrorType": "CLIENT_ERROR",
+			},
+		})),
+		turnEndFrame(t, "error"),
+	})
+	var footer marotte.EntryTurnClose
+	payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindTurnClose), &footer)
+	if footer.FailureKind != "" {
+		t.Errorf("failure_kind = %q, want none", footer.FailureKind)
+	}
+	if !strings.Contains(footer.FailureReason, "Start a new chat with /clear") {
+		t.Errorf("failure_reason = %q, want the new-chat sentence", footer.FailureReason)
+	}
+}
+
 // A replayed gateway-key refusal keeps the Enter gateway key action the live card had.
 func TestEntryProjection_GatewayKeyRefusalIsTheGatewayKeyKind(t *testing.T) {
 	turns := entryProject([][2]any{

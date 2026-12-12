@@ -345,6 +345,16 @@ export interface AptPackage {
   version?: string;
 }
 
+/**
+ * AskSubagent names the sub-agent that raised a permission ask or a question, and is absent when the chat's own
+ * agent did. Depth 1 is a sub-agent the chat's agent started, 2 or more one another sub-agent started. Display only:
+ * no unattended floor, grant or always reach reads it.
+ */
+export interface AskSubagent {
+  name?: string;
+  depth: number;
+}
+
 /** AtTrigger is due at Time, local to the server, on the days Days names. */
 export interface AtTrigger {
   days: AtDays;
@@ -1347,9 +1357,9 @@ export interface EffectiveSettings {
    * SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an unattended run's permission ask at
    * its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
    * level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
-   * BackgroundJobs, ChatMessaging, ChatAwareness and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled off
-   * leaves Default v2 to Kiro's rollout); BackgroundJobsAutoMove defaults on, as kiro-cli's does. WorkflowsEnabled
-   * defaults ON (user's choice, where the TUI's default is off).
+   * ChatMessaging, ChatAwareness and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled off leaves
+   * Default v2 to Kiro's rollout); BackgroundJobs and BackgroundJobsAutoMove default on, as kiro-cli's own client's
+   * do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
    */
   spec_planning_ask_first: boolean;
   steering_reminders_enabled: boolean;
@@ -1407,8 +1417,8 @@ export interface ElicitationItemsSchema {
 export interface ElicitationNeededPayload {
   requested_schema?: ElicitationRequestSchema;
   /**
-   * MCPTool is the asking server and tool, read from the turn's tool call ToolCallID names;
-   * nil when no open MCP call has that id.
+   * MCPTool is the asking server and tool, read from the turn's tool call ToolCallID names, or from the
+   * app card for a FromAppView ask; nil when neither names one tool.
    */
   mcp_tool?: MCPToolIdentity;
   mode?: string;
@@ -1422,6 +1432,11 @@ export interface ElicitationNeededPayload {
   run_id?: string;
   node_id?: string;
   request_id: number;
+  /**
+   * FromAppView marks an ask an MCP App card's own view call raised: the card's running calls own it, not the
+   * turn, so a turn's end or Stop leaves it and the card's last call ending cancels it.
+   */
+  from_app_view?: boolean;
 }
 
 /**
@@ -2513,6 +2528,11 @@ export interface GovernanceStatePayload {
    * normal account.
    */
   disabled_reason?: string;
+  /**
+   * SandboxBlock is set while KAS requires its command sandbox and reports it unavailable, so it refuses every
+   * command and stdio MCP server: SandboxBlockOrganization or SandboxBlockUnreadable. Empty otherwise.
+   */
+  sandbox_block?: string;
   /** Features is the resolved effective feature-flag set. */
   features: GovernanceFeatures;
   /**
@@ -3644,6 +3664,7 @@ export interface PermissionNeededPayload {
    * run and node it polls for; RunID and NodeID repeat it so the run's asks retire with it.
    */
   watch?: PermissionWatch;
+  subagent?: AskSubagent;
   tool_call_id?: string;
   title?: string;
   /**
@@ -3698,8 +3719,8 @@ export interface PermissionNeededPayload {
    */
   request_id: number;
   /**
-   * AdminRequired marks an ask raised by the administrator's rules, which a
-   * person must answer: the card says so, and unattended runs refuse it.
+   * AdminRequired marks an ask raised by the organization's rules (its Kiro policy or the machine's
+   * managed settings), which a person must answer: the card says so, and unattended runs refuse it.
    */
   admin_required?: boolean;
 }
@@ -5507,8 +5528,9 @@ export interface SlashArgument {
 }
 
 /**
- * SlashCommand is one row of the slash menu. Name is KAS's normalised command
- * name, the spelling a user must type for KAS to resolve it.
+ * SlashCommand is one row of the slash menu. Name is KAS's kebab-cased command
+ * name, the spelling the menu inserts: KAS resolves a typed prompt by
+ * kebab-casing the word onto it, and a steering doc only by this exact spelling.
  */
 export interface SlashCommand {
   name: string;
@@ -6576,6 +6598,7 @@ export interface Usage {
  * RequestID is the user_input_response command's echo (PermissionNeededPayload.RequestID).
  */
 export interface UserInputNeededPayload {
+  subagent?: AskSubagent;
   question: string;
   tool_call_id?: string;
   /**

@@ -162,6 +162,9 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	before := open.Call
 	tc := open.Call
 	t.applyToolCallUpdate(ctx, chatID, attr, turn, &open, &tc, &tu, content)
+	if tc.Status == marotte.ToolFailed && tc.MCP != nil && rawOutputNotConnected(tu.RawOutput) {
+		t.mcp.NoteMCPCallDisconnected(ctx, chatID, marotte.SessionID(attr.SessionID), tc.MCP.ServerName)
+	}
 	if tc.Job != nil && sc.chatLog() {
 		t.jobs.noteCard(chatID, tc.Job.ID, tc.ID)
 		t.noteSubagentCard(ctx, chatID, &tc, tu.Meta.Kiro.Job)

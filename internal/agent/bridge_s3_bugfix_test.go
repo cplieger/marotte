@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -400,17 +401,17 @@ func TestTermCreate_PassesKASEnvVerbatim(t *testing.T) {
 	}
 }
 
-// termEnv layers requested vars over os.Environ, and pins the locale with or without them.
+// termEnv layers requested vars over the screened os.Environ, and pins the locale with or without them.
 func TestTermEnv(t *testing.T) {
 	t.Setenv(termLocaleEnvVar, "C")
 	for name, vars := range map[string][]termEnvVar{"nil": nil, "empty": {}} {
-		if got := lastValueFor(termEnv(vars), termLocaleEnvVar); termLocaleEnvVar+"="+got != termLocaleEnv()[0] {
+		if got := lastValueFor(termEnv(vars, nil), termLocaleEnvVar); termLocaleEnvVar+"="+got != termLocaleEnv()[0] {
 			t.Errorf("termEnv(%s) leaves %s=%q, want %q", name, termLocaleEnvVar, got, termLocaleEnv()[0])
 		}
 	}
-	got := termEnv([]termEnvVar{{Name: "MAROTTE_A", Value: "1"}})
-	if len(got) <= len(os.Environ()) {
-		t.Errorf("termEnv should layer on os.Environ (len=%d, environ=%d)", len(got), len(os.Environ()))
+	got := termEnv([]termEnvVar{{Name: "MAROTTE_A", Value: "1"}}, nil)
+	if screened, _ := kirorelease.ScreenEnv(os.Environ(), nil); len(got) <= len(screened) {
+		t.Errorf("termEnv should layer on the screened os.Environ (len=%d, screened=%d)", len(got), len(screened))
 	}
 	found := false
 	for _, e := range got {
@@ -438,7 +439,7 @@ func lastValueFor(env []string, name string) string {
 // TestTermEnv_LocalePinBeatsAnAgentSuppliedLocale pins ordering, not membership.
 func TestTermEnv_LocalePinBeatsAnAgentSuppliedLocale(t *testing.T) {
 	t.Parallel()
-	env := termEnv([]termEnvVar{{Name: termLocaleEnvVar, Value: "hostile"}})
+	env := termEnv([]termEnvVar{{Name: termLocaleEnvVar, Value: "hostile"}}, nil)
 
 	want := termLocaleEnv()[0]
 	got := termLocaleEnvVar + "=" + lastValueFor(env, termLocaleEnvVar)

@@ -2,7 +2,8 @@ package agent
 
 // Live MCP control over KAS's _kiro/mcp/*: a reconnect resets the server in the session its row represents
 // (resolveServers), on the user's press or for each failed server before a scheduled run's host session opens; a
-// sign-in resets it in the session waiting for one.
+// sign-in resets it in the session waiting for one. KAS restarts no server itself, so marotte also resets one in its
+// own session when a call finds its transport gone or a new session's first status inherits it failed.
 // _kiro/mcp/toggle is not wired: it is a global notification with no serverName.
 
 import (
@@ -30,6 +31,10 @@ const (
 	// maxLaunchResets bounds the automatic resets of one server between connects, so a server that can never start
 	// is not respawned at every scheduled fire.
 	maxLaunchResets = 3
+	// maxSessionAutoResets bounds one session's automatic resets of one server over the session's life, Kiro Crew's
+	// MAX_ATTEMPTS: a server that crashes on a call goes connected, dead, reset, connected, so a count cleared at each
+	// connect never ends that loop.
+	maxSessionAutoResets = 3
 )
 
 // launchResetBound is how long a scheduled launch waits for its resets' answers, KAS's own answer ceiling. A var
@@ -71,14 +76,19 @@ var (
 	errMCPResetNoSession = errors.New("no live session binds the MCP server")
 )
 
-// reconnectServer sends _kiro/mcp/resetServer for the session the server's row represents: errMCPResetNoEngine
-// while the engine is down, errMCPResetNoSession when no session binds it (KAS's own McpServerNotDeclaredError
-// included), else the call's failure or refusal (logged).
+// reconnectServer resets name in the session its row represents (resetIn); errMCPResetNoSession when no view lists it.
 func (reg *mcpRegistry) reconnectServer(ctx context.Context, name string) error {
 	sid, ok := reg.actionSession(name)
 	if !ok {
 		return errMCPResetNoSession
 	}
+	return reg.resetIn(ctx, sid, name)
+}
+
+// resetIn sends _kiro/mcp/resetServer for name in sid: errMCPResetNoEngine while the engine is down,
+// errMCPResetNoSession when KAS says sid does not declare it (McpServerNotDeclaredError), else the call's failure or
+// refusal (logged).
+func (reg *mcpRegistry) resetIn(ctx context.Context, sid marotte.SessionID, name string) error {
 	h, release, ok := reg.engine.tryDoor()
 	if !ok {
 		return errMCPResetNoEngine
@@ -117,6 +127,9 @@ func (reg *mcpRegistry) handleReconnect(w http.ResponseWriter, r *http.Request) 
 	}
 	reg.mu.Lock()
 	delete(reg.launchResets, body.Server)
+	for i := range reg.views {
+		delete(reg.views[i].autoResets, body.Server)
+	}
 	reg.mu.Unlock()
 	switch err := reg.reconnectServer(r.Context(), body.Server); {
 	case err == nil:
@@ -321,9 +334,9 @@ func (reg *mcpRegistry) handleSignIn(w http.ResponseWriter, r *http.Request) {
 }
 
 // resetFailedForLaunch resets, in parallel and for at most launchResetBound, every failed server live control may
-// name that is under maxLaunchResets since it last connected. A server awaiting sign-in is left alone: a reset
-// re-mints its authorization URL under a paste in progress. Failures are logged, never returned, because a down
-// integration must not cost the run.
+// name that is under maxLaunchResets since it last connected and has no automatic reset unanswered. A server awaiting
+// sign-in is left alone: a reset re-mints its authorization URL under a paste in progress. Failures are logged, never
+// returned, because a down integration must not cost the run.
 func (reg *mcpRegistry) resetFailedForLaunch(ctx context.Context) {
 	names := reg.claimLaunchResets(ctx)
 	if len(names) == 0 {
@@ -336,20 +349,19 @@ func (reg *mcpRegistry) resetFailedForLaunch(ctx context.Context) {
 	for _, name := range names {
 		wg.Go(func() {
 			err := reg.reconnectServer(bctx, name)
-			if errors.Is(err, errMCPResetNoSession) || errors.Is(err, errMCPResetNoEngine) {
-				// Nothing was reset, so the attempt is not spent.
-				reg.mu.Lock()
-				if reg.launchResets[name] > 0 {
-					reg.launchResets[name]--
-				}
-				reg.mu.Unlock()
+			reg.mu.Lock()
+			defer reg.mu.Unlock()
+			delete(reg.autoResetting, name)
+			if nothingReset(err) && reg.launchResets[name] > 0 {
+				reg.launchResets[name]--
 			}
 		})
 	}
 	wg.Wait()
 }
 
-// claimLaunchResets is the failed, reachable servers under the cap, each with one attempt counted.
+// claimLaunchResets is the failed, reachable servers under the cap and not being reset, each with one attempt counted
+// and its automatic reset claimed.
 func (reg *mcpRegistry) claimLaunchResets(ctx context.Context) []string {
 	reg.mu.RLock()
 	var failed []string
@@ -364,10 +376,114 @@ func (reg *mcpRegistry) claimLaunchResets(ctx context.Context) []string {
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
 	return slices.DeleteFunc(failed, func(name string) bool {
-		if reg.launchResets[name] >= maxLaunchResets {
+		if reg.launchResets[name] >= maxLaunchResets || reg.autoResetting[name] {
 			return true
 		}
 		reg.launchResets[name]++
+		reg.autoResetting[name] = true
 		return false
 	})
+}
+
+// nothingReset reports whether a reset's error says no instance was reset, so its attempt is not spent.
+func nothingReset(err error) bool {
+	return errors.Is(err, errMCPResetNoSession) || errors.Is(err, errMCPResetNoEngine)
+}
+
+// autoResetClaim is one claimed automatic reset: its server and its attempt in the session's count.
+type autoResetClaim struct {
+	server  string
+	attempt int
+}
+
+// NoteMCPCallDisconnected resets server, whose call KAS failed as not connected, in the frame's session when that
+// session's view lists it, else in chatID's bridge session when that view does, only while that view reports it
+// connected: a failed or signing-in server has its own remedy. The reset starts at once, so the same turn can call
+// the server again once KAS reports it connected.
+func (reg *mcpRegistry) NoteMCPCallDisconnected(_ context.Context, chatID marotte.ChatID, sessionID marotte.SessionID, server string) {
+	var bridge marotte.SessionID
+	if chatID != "" {
+		bridge, _ = reg.sessionOf(chatID)
+	}
+	reg.mu.Lock()
+	var claim autoResetClaim
+	v, ok := reg.disconnectedViewLocked(server, sessionID, bridge)
+	if ok {
+		claim, ok = reg.claimAutoResetLocked(v, server)
+	}
+	var sid marotte.SessionID
+	if ok {
+		sid = v.session
+	}
+	reg.mu.Unlock()
+	if ok {
+		reg.startAutoReset(sid, claim, "its calls fail as not connected")
+	}
+}
+
+// disconnectedViewLocked is the first of sessions whose view lists server, and whether that view reports it
+// connected.
+func (reg *mcpRegistry) disconnectedViewLocked(server string, sessions ...marotte.SessionID) (*mcpView, bool) {
+	for _, sid := range sessions {
+		i := reg.viewIndexLocked(sid)
+		if i < 0 {
+			continue
+		}
+		v := &reg.views[i]
+		if j := slices.IndexFunc(v.servers, func(s translate.MCPServerReport) bool { return s.Name == server }); j >= 0 {
+			return v, v.servers[j].State == translate.MCPReportConnected
+		}
+	}
+	return nil, false
+}
+
+// autoResetFirstFailedLocked claims a reset of each server a new session's first status lists failed: KAS hands a
+// session the binding another live session holds for an identical declaration, and never restarts a failed one. A
+// server waiting on a sign-in is not failed.
+func (reg *mcpRegistry) autoResetFirstFailedLocked(v *mcpView) []autoResetClaim {
+	var out []autoResetClaim
+	for i := range v.servers {
+		if s := &v.servers[i]; s.State == translate.MCPReportFailed {
+			if c, ok := reg.claimAutoResetLocked(v, s.Name); ok {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+// claimAutoResetLocked spends one of v's automatic resets of server and claims its one reset in flight; false when
+// a reset of server is unanswered or v spent maxSessionAutoResets.
+func (reg *mcpRegistry) claimAutoResetLocked(v *mcpView, server string) (autoResetClaim, bool) {
+	if reg.autoResetting[server] || v.autoResets[server] >= maxSessionAutoResets {
+		return autoResetClaim{}, false
+	}
+	if v.autoResets == nil {
+		v.autoResets = map[string]int{}
+	}
+	v.autoResets[server]++
+	reg.autoResetting[server] = true
+	return autoResetClaim{server: server, attempt: v.autoResets[server]}, true
+}
+
+// startAutoReset sends c's reset in sid on the registry's lifetime, bounded by mcpReconnectTimeout (resetIn), and
+// releases its claim once answered; an attempt that reset nothing is given back.
+func (reg *mcpRegistry) startAutoReset(sid marotte.SessionID, c autoResetClaim, why string) {
+	started := reg.lifetime.goUnlessDraining(func() {
+		slog.Info("mcp: resetting a server automatically", "server", c.server, "session_id", sid, "reason", why,
+			"attempt", c.attempt, "max_attempts", maxSessionAutoResets)
+		reg.endAutoReset(sid, c.server, nothingReset(reg.resetIn(reg.lifetime.shutdownCtx, sid, c.server)))
+	})
+	if !started {
+		reg.endAutoReset(sid, c.server, true)
+	}
+}
+
+func (reg *mcpRegistry) endAutoReset(sid marotte.SessionID, server string, giveBack bool) {
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	delete(reg.autoResetting, server)
+	if i := reg.viewIndexLocked(sid); giveBack && i >= 0 && reg.views[i].autoResets[server] > 0 {
+		reg.views[i].autoResets[server]--
+	}
 }

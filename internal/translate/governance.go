@@ -2,6 +2,7 @@ package translate
 
 // _kiro/governance/state, pushed at session/new and session/load and on change. The state is
 // account-global: the runtime caches it and owns the governance_state SSE, which adds the lock map.
+// policyState is undecided, unavailable or in-force, and absent on an ungoverned account.
 
 import (
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 type v3GovernanceState struct {
 	Gateway        *v3GovernanceGateway `json:"gateway"`
 	DisabledReason string               `json:"disabledReason"`
+	PolicyState    string               `json:"policyState"`
 	Features       v3GovernanceFeatures `json:"features"`
 	IsEnterprise   bool                 `json:"isEnterprise"`
 }
@@ -57,6 +59,7 @@ func (w v3GovernanceState) payload() marotte.GovernanceStatePayload {
 		Known:          true,
 		IsEnterprise:   w.IsEnterprise,
 		DisabledReason: w.DisabledReason,
+		PolicyState:    w.PolicyState,
 		Gateway:        w.Gateway.payload(),
 		Features: marotte.GovernanceFeatures{
 			MCPEnabled:           w.Features.MCPEnabled,

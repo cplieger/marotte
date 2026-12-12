@@ -568,6 +568,10 @@ func promptAdmittedTurn(ctx context.Context, roles *promptRoles, sb Bridge, res 
 		return
 	}
 	settleSteersAtStart(callCtx, roles, chatID, turnID)
+	// After the settle, whose post-load clear would empty KAS's buffer of the note too.
+	if roles.stopNotes != nil {
+		roles.stopNotes.SteerStoppedProcesses(callCtx, chatID, sb)
+	}
 	slog.Info("prompt", "chat_id", chatID, "len", len(p.Text))
 	start := time.Now()
 	promptParams, inlinedImage := buildPromptParams(callCtx, roles.workspace, sb, p, turnID, historyInlineImages(callCtx, roles.chats, chatID))

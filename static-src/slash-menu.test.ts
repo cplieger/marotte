@@ -34,6 +34,7 @@ import {
   _resetCatalogForTest,
   _setCatalogForTest,
   _stopSlashMenuForTest,
+  commandKey,
   entryEnabled,
   initSlashMenu,
   invokesCatalogCommand,
@@ -125,6 +126,34 @@ describe("matchEntries", () => {
       "api-style",
     ]);
   });
+
+  it("matches a query typed with `_` or upper case, and a query with no key as typed", () => {
+    const entries = menuEntries([
+      ...CATALOG,
+      { name: "my-prompt", description: "Mine", kind: "prompt" },
+    ]);
+    expect(matchEntries("My_P", entries).map((e) => e.name)).toEqual(["my-prompt"]);
+    expect(matchEntries("_", entries)).toEqual([]);
+    expect(matchEntries("-", entries).map((e) => e.name)).toEqual(["api-style", "my-prompt"]);
+    expect(matchEntries("", entries)).toEqual(entries);
+  });
+});
+
+describe("commandKey", () => {
+  it.each([
+    ["My_Prompt", "my-prompt"],
+    ["a/b", "a-b"],
+    ["a b\tc", "a-b-c"],
+    ["--x--", "x"],
+    ["a.b", "a.b"],
+    ["Ünï", "ünï"],
+    ["Привет", "привет"],
+    ["x😀y", "xy"],
+    ["a!@#b", "ab"],
+    ["__", ""],
+  ])("keys %j as KAS's toKebabCase does", (word, key) => {
+    expect(commandKey(word)).toBe(key);
+  });
 });
 
 describe("entryEnabled", () => {
@@ -157,6 +186,18 @@ describe("invokesCatalogCommand", () => {
     expect(invokesCatalogCommand("c-1", "/compact")).toBe(false);
     expect(invokesCatalogCommand("c-1", "/unknown")).toBe(false);
     expect(invokesCatalogCommand("c-1", "review")).toBe(false);
+  });
+
+  it("counts a prompt typed in any spelling KAS resolves to its name", () => {
+    _setCatalogForTest(
+      [...CATALOG, { name: "my-prompt", description: "Mine", kind: "prompt" }],
+      "c-1",
+    );
+    expect(invokesCatalogCommand("c-1", "/Review")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/My_Prompt")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/MY-PROMPT")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/my/prompt x")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "/my_prompts")).toBe(false);
   });
 });
 

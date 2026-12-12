@@ -102,7 +102,8 @@ func (rt *Runtime) handleMcpAppCall(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "The tool name or its arguments are not valid.")
 		return
 	}
-	if !rt.mcpApps.beginCall(m) {
+	call := &appCall{CallID: ids.NewMessageID(), Tool: req.Name, ArgumentsPreview: args}
+	if !rt.mcpApps.beginCall(m, call.CallID, call.Tool) {
 		answerMcpAppGone(w)
 		return
 	}
@@ -112,7 +113,6 @@ func (rt *Runtime) handleMcpAppCall(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	defer context.AfterFunc(m.ctx, cancel)()
-	call := &appCall{CallID: ids.NewMessageID(), Tool: req.Name, ArgumentsPreview: args}
 	line := rt.runMcpAppCall(ctx, m, call, args, func(l marotte.McpAppCallLine) { writeAppCallLine(w, rc, &l) })
 	rt.recordAppCall(m, call)
 	writeAppCallLine(w, rc, &line)

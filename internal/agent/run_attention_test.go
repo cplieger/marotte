@@ -898,9 +898,7 @@ func (g *attnRig) gradeStep(t *testing.T, id, nodeID string, kind workflow.Unfin
 	stop := marotte.StopReasonEndTurn
 	switch kind {
 	case workflow.UnfinishedEmptyAnswer:
-		if _, err := turn.TextDelta(t.Context(), "", "say-1", kasStandIn); err != nil {
-			t.Fatalf("Setup: text: %v", err)
-		}
+		stepSays(t, g.h, parkChat, step, "say-1", kasStandIn)
 	case workflow.UnfinishedRefused:
 		turn.SetRefusal(&marotte.RefusalInfo{Category: "policy", Explanation: "I will not continue with this request."})
 		stop = marotte.StopReasonRefusal

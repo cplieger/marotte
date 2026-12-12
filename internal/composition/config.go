@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
 	"github.com/cplieger/marotte/internal/pathless"
@@ -75,7 +76,7 @@ type Config struct {
 	// listen time).
 	HostPolicy *httpserver.HostPolicy
 	// BridgeEnvAllow re-permits names the bridge's credential screen would drop, from
-	// bridge.EnvAllowVar. Nil is the shipped and right configuration.
+	// kirorelease.EnvAllowVar. Nil is the shipped and right configuration.
 	BridgeEnvAllow map[string]struct{}
 	// BrowseRoots is the file browser's allow-list: WorkDir, ConfigDir, marotte.DefaultUploadDir,
 	// plus MAROTTE_BROWSE_ROOTS grants (colon-separated absolute paths). Everything else is denied.
@@ -97,7 +98,7 @@ type Config struct {
 	// NotifyGate admits the notify route's bearer token from notify.TokenEnv; the zero Gate is
 	// the door off. It holds the token's digest only.
 	NotifyGate notify.Gate
-	// KiroAPIKeySet records whether bridge.KiroAPIKeyVar is present. The value
+	// KiroAPIKeySet records whether kirorelease.KiroAPIKeyVar is present. The value
 	// is never read into Config.
 	KiroAPIKeySet bool
 }
@@ -133,8 +134,8 @@ func ConfigFromEnv() Config {
 		HostPolicy:          parseAllowedHosts(os.Getenv("ALLOWED_HOSTS")),
 		BrowseRoots:         browseRoots(workDir, configDir, os.Getenv("MAROTTE_BROWSE_ROOTS")),
 		ACPArgs:             bridge.ParseACPArgs(os.Getenv("MAROTTE_KIRO_ACP_ARGS")),
-		BridgeEnvAllow:      bridge.ParseEnvAllowlist(os.Getenv(bridge.EnvAllowVar)),
-		KiroAPIKeySet:       os.Getenv(bridge.KiroAPIKeyVar) != "",
+		BridgeEnvAllow:      kirorelease.ParseEnvAllowlist(os.Getenv(kirorelease.EnvAllowVar)),
+		KiroAPIKeySet:       os.Getenv(kirorelease.KiroAPIKeyVar) != "",
 		TelemetryOffVar:     bridge.TelemetryOffVar(os.LookupEnv),
 	}
 }
@@ -158,13 +159,13 @@ func absDir(envVar, dir string) string {
 	return abs
 }
 
-// apiKeyReachesEngine reports whether bridge.KiroAPIKeyVar is set AND allowlisted, so the agent
+// apiKeyReachesEngine reports whether kirorelease.KiroAPIKeyVar is set AND allowlisted, so the agent
 // engine authenticates with the key rather than the vault's sign-in.
 func apiKeyReachesEngine(cfg *Config) bool {
 	if !cfg.KiroAPIKeySet {
 		return false
 	}
-	_, allowed := cfg.BridgeEnvAllow[bridge.KiroAPIKeyVar]
+	_, allowed := cfg.BridgeEnvAllow[kirorelease.KiroAPIKeyVar]
 	return allowed
 }
 
@@ -174,7 +175,7 @@ func logBridgeEnvPosture(cfg *Config) {
 	if !apiKeyReachesEngine(cfg) {
 		return
 	}
-	slog.Warn(bridge.KiroAPIKeyVar + " reaches kiro-cli because " + bridge.EnvAllowVar +
+	slog.Warn(kirorelease.KiroAPIKeyVar + " reaches kiro-cli because " + kirorelease.EnvAllowVar +
 		" allows it: the agent engine authenticates with it ahead of marotte's sign-in, " +
 		"so the agent runs as the key's identity, not the signed-in account marotte shows")
 }

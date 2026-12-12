@@ -665,10 +665,13 @@ type Chat struct {
 	// Header copies none of it. Only internal/chat's keep primitives write it.
 	Keep map[string]KeepFact `json:"keep,omitempty"`
 	// Bot makes this chat a Bot; nil is a regular chat.
-	Bot       *Bot  `json:"bot,omitempty"`
-	Usage     Usage `json:"usage"`
-	CreatedAt int64 `json:"created_at"`
-	UpdatedAt int64 `json:"updated_at"`
+	Bot *Bot `json:"bot,omitempty"`
+	// StoppedProcesses is the note owed to the agent of the chat's session about the terminals a recycle of it
+	// stopped, sent before its next prompt. Server-internal, like Keep.
+	StoppedProcesses *StoppedProcessNote `json:"stopped_processes,omitempty"`
+	Usage            Usage               `json:"usage"`
+	CreatedAt        int64               `json:"created_at"`
+	UpdatedAt        int64               `json:"updated_at"`
 	// KeepFilledAt is the Unix ms at which a create or the first keep-state reconcile wrote this record's keep
 	// facts; zero on a record that predates them. The purge ages a chat from the later of this and UpdatedAt.
 	KeepFilledAt int64 `json:"keep_filled_at,omitempty"`
@@ -705,6 +708,59 @@ type Chat struct {
 	// running and outcome frames. It goes with the process that set it: the log's first open in a process clears one
 	// an earlier process left.
 	Compacting bool `json:"compacting,omitempty"`
+}
+
+// StoppedProcessNote is what one KAS session's agent is owed about the terminals marotte stopped when that session
+// ended: Processes holds at most MaxStoppedProcesses, More counts the rest.
+type StoppedProcessNote struct {
+	Session string `json:"session"`
+	// Cause completes "were stopped when ...".
+	Cause     string           `json:"cause"`
+	Processes []StoppedProcess `json:"processes"`
+	More      int              `json:"more,omitempty"`
+}
+
+// StoppedProcess is one stopped terminal and its command line.
+type StoppedProcess struct {
+	TerminalID string `json:"terminal_id"`
+	Line       string `json:"line"`
+}
+
+// MaxStoppedProcesses caps the processes a StoppedProcessNote lists.
+const MaxStoppedProcesses = 10
+
+// Merge folds a newer note for the same session into n, keeping the newer cause and each terminal once. A note
+// for another session replaces n.
+func (n *StoppedProcessNote) Merge(newer *StoppedProcessNote) *StoppedProcessNote {
+	if n == nil || n.Session != newer.Session {
+		return newer.Capped()
+	}
+	out := &StoppedProcessNote{Session: n.Session, Cause: newer.Cause, Processes: slices.Clone(n.Processes), More: n.More + newer.More}
+	for _, p := range newer.Processes {
+		if !slices.Contains(out.Processes, p) {
+			out.Processes = append(out.Processes, p)
+		}
+	}
+	return out.Capped()
+}
+
+// Capped is a copy of n listing at most MaxStoppedProcesses, the rest counted in More.
+func (n *StoppedProcessNote) Capped() *StoppedProcessNote {
+	out := *n
+	out.Processes = slices.Clone(n.Processes)
+	if extra := len(out.Processes) - MaxStoppedProcesses; extra > 0 {
+		out.Processes = out.Processes[:MaxStoppedProcesses]
+		out.More += extra
+	}
+	return &out
+}
+
+// Equal reports whether n and o hold the same note; nil equals only nil.
+func (n *StoppedProcessNote) Equal(o *StoppedProcessNote) bool {
+	if n == nil || o == nil {
+		return n == o
+	}
+	return n.Session == o.Session && n.Cause == o.Cause && n.More == o.More && slices.Equal(n.Processes, o.Processes)
 }
 
 // SessionCreditTotal is one session's running credit total.

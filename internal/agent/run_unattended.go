@@ -143,6 +143,9 @@ func (rs *Runs) answerUnattended(
 	if !ok {
 		return
 	}
+	if a.notice != "" {
+		rs.steerRefusalNotice(ctx, chatID, msgParams, a.notice)
+	}
 	switch answered, err := reply.Respond(ctx, a.outcome); answered {
 	case command.AnswerDelivered:
 	case command.AnswerWithdrawn:
@@ -188,14 +191,17 @@ const (
 	askUntrustedDefault
 	askSafetyCheck
 	askCloudFormation
+	askKiro
 )
 
-// askerOf names who asked for a person, the administrator first: no rule outranks an administrator one. The
-// CloudFormation block comes before the trust arms, since no rule answers it under either trust. untrusted says the
-// running engine was spawned with --workspace-trust=untrusted.
+// askerOf names who asked for a person, the organization first: no rule outranks one of its rules. The
+// CloudFormation block comes before the trust arms, since no rule answers it under either trust. Kiro's own ask rules
+// come after them: under an untrusted engine the trust mode's reason names the remedy. untrusted says the running
+// engine was spawned with --workspace-trust=untrusted.
 func askerOf(msgParams json.RawMessage, delegated, untrusted bool) refusedAsk {
+	scope := consentScope(msgParams)
 	switch {
-	case adminConsentAsk(msgParams):
+	case translate.ManagedConsentScope(scope):
 		// KAS would count any allow_once as the administrator's consent.
 		return askAdministrator
 	case infraSafetyBlockAsk(msgParams):
@@ -207,6 +213,8 @@ func askerOf(msgParams json.RawMessage, delegated, untrusted bool) refusedAsk {
 		return askUntrustedEngine
 	case untrusted:
 		return askUntrustedDefault
+	case scope == translate.ConsentScopeKiro:
+		return askKiro
 	case safetyCheckUncleared(msgParams, delegated):
 		// Kiro's safety check did not clear the call; approving it blind defeats the check.
 		return askSafetyCheck
@@ -225,13 +233,15 @@ func (a refusedAsk) refusal() string {
 		return "Kiro's safety check handed the request to a person"
 	case askCloudFormation:
 		return "Kiro's CloudFormation check blocked the change"
+	case askKiro:
+		return "Kiro's own rules require a person to approve"
 	}
 	return ""
 }
 
 // unattendedRefusalReason is the schedule row's reason for a refused ask on label (empty when the ask names
 // nothing).
-// An administrator ask gets no rule remedy: no workspace or user rule outranks an administrator one, and no rule
+// An organization's or Kiro's own ask gets no rule remedy: no workspace or user rule outranks either, and no rule
 // answers a CloudFormation block or an ask rule's ask.
 func unattendedRefusalReason(label string, asker refusedAsk) string {
 	switch {
@@ -255,6 +265,10 @@ func unattendedRefusalReason(label string, asker refusedAsk) string {
 		return "Kiro's safety check asked a person to approve " + label + " with nobody watching. Approve it in a chat, or add a permission rule to allow it"
 	case asker == askCloudFormation:
 		return "Kiro's CloudFormation check blocked a change that breaks one of your account's safety rules, and nobody was watching. Make the change in a chat to decide"
+	case asker == askKiro && label == "":
+		return "Kiro requires a person to approve this, and nobody was watching. Approve it in a chat"
+	case asker == askKiro:
+		return "Kiro requires a person to approve " + label + ", and nobody was watching. Approve it in a chat"
 	case label == "":
 		return "needed an approval with nobody watching. Add a permission rule to allow it"
 	default:
@@ -424,10 +438,8 @@ func safeToolName(s string) string {
 	return textsafe.SanitizeSingleLineBounded(s, maxToolNameBytes)
 }
 
-// consentScopeAdministration is the `_meta.kiro.consent.scope` KAS stamps on an administrator ask.
-const consentScopeAdministration = "administration"
-
-func adminConsentAsk(params json.RawMessage) bool {
+// consentScope is params' `_meta.kiro.consent.scope`, the policy scope whose rule asked; "" when none did.
+func consentScope(params json.RawMessage) string {
 	var p struct {
 		Meta struct {
 			Kiro struct {
@@ -437,7 +449,10 @@ func adminConsentAsk(params json.RawMessage) bool {
 			} `json:"kiro"`
 		} `json:"_meta"`
 	}
-	return json.Unmarshal(params, &p) == nil && p.Meta.Kiro.Consent.Scope == consentScopeAdministration
+	if json.Unmarshal(params, &p) != nil {
+		return ""
+	}
+	return p.Meta.Kiro.Consent.Scope
 }
 
 // The `_meta.kiro.consent` values that keep an ask out of Kiro's safety check: an ask rule's own ask, and a workflow

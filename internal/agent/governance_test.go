@@ -151,3 +151,71 @@ func TestApplyGovernance_CachesTheProfileFromAnySession(t *testing.T) {
 		t.Error("an invalid copy clobbered the cache")
 	}
 }
+
+// KAS reports the sandbox unavailable only while it requires one, so the block names the organization when its
+// policy is in force and kiro-cli's own fail-closed requirement when the policy is unread or undecided.
+func TestGovernanceCache_SandboxBlock(t *testing.T) {
+	t.Parallel()
+	profile := func(policyState string) marotte.GovernanceStatePayload {
+		p := sampleGovernance()
+		p.IsEnterprise, p.PolicyState = policyState == "in-force", policyState
+		return p
+	}
+	cases := []struct {
+		name        string
+		policyState string
+		unavailable bool
+		want        string
+	}{
+		{name: "in force and unavailable", policyState: "in-force", unavailable: true, want: marotte.SandboxBlockOrganization},
+		{name: "policy unavailable and sandbox unavailable", policyState: "unavailable", unavailable: true, want: marotte.SandboxBlockUnreadable},
+		{name: "undecided and unavailable", policyState: "undecided", unavailable: true, want: marotte.SandboxBlockUnreadable},
+		{name: "in force and not unavailable", policyState: "in-force", unavailable: false, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newGovernanceCache()
+			c.setProfile(profile(tc.policyState))
+			ch := c.setSandboxUnavailable(tc.unavailable)
+			if ch.next.SandboxBlock != tc.want {
+				t.Errorf("SandboxBlock = %q, want %q", ch.next.SandboxBlock, tc.want)
+			}
+			body, err := json.Marshal(ch.next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var keys map[string]json.RawMessage
+			if err := json.Unmarshal(body, &keys); err != nil {
+				t.Fatal(err)
+			}
+			for _, k := range []string{"policy_state", "PolicyState", "policyState"} {
+				if _, ok := keys[k]; ok {
+					t.Errorf("published JSON carries %s: %s", k, body)
+				}
+			}
+		})
+	}
+
+	t.Run("clears when the sandbox stops being unavailable", func(t *testing.T) {
+		t.Parallel()
+		c := newGovernanceCache()
+		c.setProfile(profile("in-force"))
+		c.setSandboxUnavailable(true)
+		ch := c.setSandboxUnavailable(false)
+		if !ch.changed || ch.next.SandboxBlock != "" {
+			t.Errorf("after disabled: changed=%v SandboxBlock=%q, want a change to empty", ch.changed, ch.next.SandboxBlock)
+		}
+	})
+
+	t.Run("a policyState-only change publishes nothing", func(t *testing.T) {
+		t.Parallel()
+		c := newGovernanceCache()
+		c.setProfile(profile("undecided"))
+		p := profile("undecided")
+		p.PolicyState = "in-force"
+		if ch := c.setProfile(p); ch.changed {
+			t.Errorf("policyState undecided to in-force with the sandbox available reported a change: %+v", ch.next)
+		}
+	})
+}
