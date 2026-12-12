@@ -748,6 +748,9 @@ type ChatDeletedPayload struct {
 // contradiction: that goes back to the device that already has the words.
 type DraftChangedPayload struct {
 	Text string `json:"text"`
+	// Taken is the draft a resend took from the composer: a device whose draft is still exactly it clears it, the
+	// chat it is typing in included, where a plain frame is ignored.
+	Taken string `json:"taken,omitempty"`
 	// Source is the MCP App server whose suggestion Text is; absent for the reader's own words.
 	Source      string   `json:"source,omitempty"`
 	Attachments []string `json:"attachments,omitempty"`

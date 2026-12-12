@@ -16,8 +16,9 @@ var autoContinueDelays = [...]time.Duration{
 // autoContinue reports marotte's continue of a chat turn that failed on a model throttle.
 func (e *runEntry) autoContinue() bool { return e.origin == marotte.RunFromThrottle }
 
-// gated reports an entry whose take passes the model gate: a turn marotte starts on its own.
-func (e *runEntry) gated() bool { return e.attention() || e.autoContinue() }
+// gated reports an entry whose take passes the model gate: a turn marotte starts on its own, a run-attention wake,
+// a continue or a released resend.
+func (e *runEntry) gated() bool { return e.attention() || e.autoContinue() || e.resend() }
 
 // gateCheck is the model gate's answer for a gated entry, which holds a continue until the queue across chats
 // releases it, the release shown on its row.
@@ -67,7 +68,7 @@ func (l *runList) continueDue(e *runEntry) time.Time {
 // rows the broken close paused go after its clean close. A queue the reader's stop holds gets none, nor does a list
 // where a row of the user's still waits pending, a steer kiro-cli handed back (returned) or send-now's lead: that row
 // is the user's own next prompt.
-func (l *runList) scheduleContinue(head *runEntry, c listClose, f *orderFacts) {
+func (l *runList) scheduleContinue(head *runEntry, c *listClose, f *orderFacts) {
 	attempt := 1
 	if head.auto != nil {
 		attempt = head.auto.Attempt + 1

@@ -1589,6 +1589,7 @@ func unionTurnClose(out, proj *marotte.Entry) {
 	r.Credits = p.Credits
 	r.ElapsedMs = p.ElapsedMs
 	r.EngineErrorClass = p.EngineErrorClass
+	r.EngineErrorSource = p.EngineErrorSource
 	if r.Refusal == nil {
 		r.Refusal = p.Refusal
 	}

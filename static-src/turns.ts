@@ -404,6 +404,7 @@ interface TurnLedger {
   recoveries: string[];
   steering: string[];
   engineErrorClass: string;
+  engineErrorSource: string;
   contextBreakdown: ContextBreakdown | undefined;
   firstOutput: TurnFirstOutput | undefined;
 }
@@ -437,6 +438,7 @@ export function turnLedger(t: Turn): TurnLedger {
     recoveries: close?.recoveries ?? [],
     steering: close?.steering ?? [],
     engineErrorClass: close?.engine_error_class ?? "",
+    engineErrorSource: close?.engine_error_source ?? "",
     contextBreakdown: close?.context_breakdown,
     firstOutput: close?.first_output,
   };

@@ -1,7 +1,7 @@
 // sendPrompt maps the server's answer:
 //   ack                  → its `as`: "sent" (started), "steered" or "queued", and the answer's `run` is held
 //   409 "prompt_only"    → "prompt_only", 409 "full" → "full"
-//   409 "chat_not_found" → "gone", 409 "chat_closed" → "closed"
+//   409 "chat_not_found" → "gone", 409 "chat_closed" → "closed", 409 "resent" → "resent"
 //   409 "bot_draft", "bot_closed" → a refusal in the server's sentence
 //   any other 409        → "starting"
 //   anything else        → null
@@ -128,13 +128,14 @@ describe("sendPrompt — the ack is the whole POST", () => {
 });
 
 // The server's prompt refusal reasons, mirroring the Go constants reasonPromptOnly, reasonFull, reasonStarting,
-// reasonChatGone and reasonChatClosed in internal/command, with the result each maps to.
+// reasonChatGone, reasonChatClosed and reasonResent in internal/command, with the result each maps to.
 const PROMPT_REFUSALS: readonly { reason: string | undefined; result: string }[] = [
   { reason: "prompt_only", result: "prompt_only" },
   { reason: "full", result: "full" },
   { reason: "starting", result: "starting" },
   { reason: "chat_not_found", result: "gone" },
   { reason: "chat_closed", result: "closed" },
+  { reason: "resent", result: "resent" },
   // An unknown 409 is a refusal: the idempotency layer's in-progress 409 carries none.
   { reason: undefined, result: "starting" },
   { reason: "elsewhere", result: "starting" },

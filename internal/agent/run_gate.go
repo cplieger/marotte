@@ -535,6 +535,10 @@ func (rs *Runs) applyGateMove(m gateMove) {
 			rs.startRelease(wf, m.released[wf], m.opening)
 		}
 		rs.findHoldsAsync()
+		if rs.coord != nil {
+			// Off the reader, as the run releases are: whoever read the edge must not wait on every chat's lock.
+			rs.coord.spawnRun(func() { rs.coord.releaseResends(resendSignIn) })
+		}
 	case m.closed():
 		slog.Warn("the agent's sign-in cannot be answered; pausing the running runs", "answerability", m.to.String())
 		rs.kickSweep()

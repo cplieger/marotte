@@ -628,6 +628,9 @@ type EntryTurnClose struct {
 	// EngineErrorClass is the engine's error class for a broken turn, set only
 	// for a class rpcerr.KnownClass names: an unmapped error's class is minified.
 	EngineErrorClass string `json:"engine_error_class,omitempty"`
+	// EngineErrorSource is EngineSourceGateway on a broken turn whose engine error the organization's
+	// gateway answered, whatever its class.
+	EngineErrorSource string `json:"engine_error_source,omitempty"`
 	// FirstOutput is KAS's measure of the wait before the turn's first displayed output.
 	FirstOutput *TurnFirstOutput `json:"first_output,omitempty"`
 	// RequestIDs are the backend request ids of the turn's model calls.

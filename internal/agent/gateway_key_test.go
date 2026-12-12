@@ -165,3 +165,22 @@ func TestGatewayKeySet_ReflectingRefusalNeverCarriesTheKey(t *testing.T) {
 		}
 	}
 }
+
+// A key the organization requires is never removed: kiro-cli refuses no state, so marotte refuses it first.
+func TestGatewayKeyRemove_EnforcedIsConflict(t *testing.T) {
+	t.Parallel()
+	h, lane := gatewayHub(t)
+	reportAccount(t, h, marotte.GovernanceStatePayload{
+		Known: true, IsEnterprise: true,
+		Gateway: &marotte.GovernanceGateway{State: marotte.GatewayStateEnforced, URL: testGatewayURL, KeyStored: true},
+	})
+
+	rec := sendGatewayKey(h, http.MethodDelete, `{"url":"`+testGatewayURL+`"}`)
+
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Your organization requires a gateway key, so it can’t be removed.") {
+		t.Fatalf("DELETE while enforced = %d %s, want 409 with the refusal", rec.Code, rec.Body.String())
+	}
+	if n := countCalls(lane, methodKiroGatewayRemoveKey); n != 0 {
+		t.Errorf("removeKey calls = %d, want 0", n)
+	}
+}

@@ -105,6 +105,7 @@ import {
   scheduleListRetry,
   requestTurnRange,
   rereadLiveness,
+  registerTakenDraft,
 } from "./store-load.js";
 import { IDLE_RUN } from "./run-order.js";
 import { rowEntry, runAt } from "./__test-helpers__/run-order.js";
@@ -225,6 +226,7 @@ interface PageAnswer {
   readonly live?: boolean;
   readonly subject?: SubjectStamp[];
   readonly draft?: string;
+  readonly taken?: string;
   readonly header?: Partial<ChatHeader>;
 }
 
@@ -240,6 +242,7 @@ function answerPage(chatID: string, o: PageAnswer = {}): void {
     live_rev: nextRev(),
     subject: o.subject ?? [],
     draft: o.draft ?? "",
+    taken: o.taken ?? "",
   });
 }
 
@@ -1559,6 +1562,32 @@ describe("loadMessages parks the server's draft", () => {
 
     await loadMessages("c1", "t2");
     expect(sessions.get("c1")?.draft).toBe("kept");
+  });
+});
+
+describe("loadMessages hands on the words a resend took", () => {
+  const taken = vi.fn<(chatID: string, text: string) => void>();
+  beforeEach(() => {
+    taken.mockReset();
+    registerTakenDraft(taken);
+  });
+
+  it("names them to the composer on a newest page, so a device that missed the frame drops them", async () => {
+    seedSession("c1");
+    answerPage("c1", { taken: "hello" });
+    await loadMessages("c1");
+    expect(taken.mock.calls).toEqual([["c1", "hello"]]);
+  });
+
+  it("names nothing for a page with none, or an older page", async () => {
+    seedSession("c1");
+    answerPage("c1");
+    await loadMessages("c1");
+    const s = seedSession("c2");
+    seedTurn(s, "t2", [turnOpen("t2", 2)]);
+    answerPage("c2", { entries: [turnOpen("t1", 1)], taken: "hello" });
+    await loadMessages("c2", "t2");
+    expect(taken).not.toHaveBeenCalled();
   });
 });
 

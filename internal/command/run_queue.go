@@ -78,6 +78,8 @@ var (
 	errSubmitFull = errors.New("this chat already holds the most follow-ups it can queue; wait for one to send, then try again")
 	// ErrSubmitIDInUse refuses a Claim whose id the list or the chat's log holds as another submission.
 	ErrSubmitIDInUse = errors.New("this message id was already sent with other words or by another sender")
+	// ErrSubmitResent refuses the user's send of the words a handed-back resend already took from the message box.
+	ErrSubmitResent = errors.New("this message was already sent again once the sign-in came back")
 	// ErrSubmitStarting refuses a submission whose life a held close kept from starting within its AdmitWait.
 	ErrSubmitStarting = errors.New("the chat is closing or starting; try again in a moment")
 	// ErrTakeWithdrawn refuses a launch's turn open: a stop withdrew the take before it opened.
@@ -168,6 +170,7 @@ type runQueue interface {
 	StopUndone(chatID marotte.ChatID, stop *TurnStop)
 	// RunView is the chat's run order as the header draws it.
 	RunView(ctx context.Context, chatID marotte.ChatID) marotte.RunView
+	draftWatcher
 }
 
 // LaunchEntry opens the turn of a taken run entry on its reservation and answers the opened turn's id, or the
@@ -304,7 +307,7 @@ func launchRetry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 	}
 	p := &marotte.PromptCommand{
 		Text: l.Row.Text, MessageID: l.Row.ID, DisplayText: l.Row.Label, Attachments: l.Row.Attachments,
-		Caller: l.Row.Caller, Model: l.Row.Model, Typed: l.Row.Typed,
+		Caller: l.Row.Caller, Model: l.Row.Model, Typed: l.Row.Typed, Parts: l.Row.Parts,
 	}
 	params, _ := buildPromptParams(ctx, roles.workspace, sb, p, l.Replaces, historyInlineImages(ctx, roles.chats, chatID))
 	slog.Warn("empty turn detected, refreshing its session", "chat_id", chatID)

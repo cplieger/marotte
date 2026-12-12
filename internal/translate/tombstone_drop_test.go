@@ -176,6 +176,9 @@ func TestHandleCompactionCompleted_TombstonedChatStopsAfterOneWrite(t *testing.T
 	if store.mutateCalls != 0 {
 		t.Errorf("mutateCalls = %d, want 0: the chat is gone, so there is nothing to watermark", store.mutateCalls)
 	}
+	if deps.completionsObserved != 0 {
+		t.Errorf("ObserveCompactionCompleted calls = %d, want 0 for a deleted chat", deps.completionsObserved)
+	}
 }
 
 // TestHandleCompactionCompleted_ADeletedChatsCountReadIsNotAnError pins that the log read

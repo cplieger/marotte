@@ -1185,6 +1185,10 @@ export const decodeDraftChangedPayload: Decoder<DraftChangedPayload> = (v) => {
     text: reqStr(o, "text", "$.draft_changed_payload"),
   };
   {
+    const $v = own(o, "taken");
+    if ($v !== undefined && $v !== null) out.taken = reqStr(o, "taken", "$.draft_changed_payload");
+  }
+  {
     const $v = own(o, "source");
     if ($v !== undefined && $v !== null) out.source = reqStr(o, "source", "$.draft_changed_payload");
   }
@@ -2329,6 +2333,10 @@ export const decodeEntryTurnClose: Decoder<EntryTurnClose> = (v) => {
   {
     const $v = own(o, "engine_error_class");
     if ($v !== undefined && $v !== null) out.engine_error_class = reqStr(o, "engine_error_class", "$.entry_turn_close");
+  }
+  {
+    const $v = own(o, "engine_error_source");
+    if ($v !== undefined && $v !== null) out.engine_error_source = reqStr(o, "engine_error_source", "$.entry_turn_close");
   }
   {
     const $v = own(o, "first_output");

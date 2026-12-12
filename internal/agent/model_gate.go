@@ -22,9 +22,9 @@ const (
 	continueSpacing = time.Minute
 )
 
-// modelGate spaces the turns marotte starts on its own (run-attention wakes, throttle continues) under the account's
-// model rate limit, one per runtime and shared by every chat, and queues the waiting continues across chats. Its
-// mutex is a leaf: check and start run under a chat's lc.mu.
+// modelGate spaces the turns marotte starts on its own (run-attention wakes, released resends, throttle continues)
+// under the account's model rate limit, one per runtime and shared by every chat, and queues the waiting continues
+// across chats. Its mutex is a leaf: check and start run under a chat's lc.mu.
 type modelGate struct {
 	now func() time.Time
 	// held is when each entry the gate holds was first held, keyed by entry id.

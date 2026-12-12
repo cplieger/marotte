@@ -1144,6 +1144,40 @@ func TestHandleSessionInfoUpdate_DisplayErrorLatchesOnTheOwnTurn(t *testing.T) {
 	}
 }
 
+// Only errorSource "gateway" is kept; "kiro", an absent field and any other value read as no source.
+func TestHandleSessionInfoUpdate_DisplayErrorKeepsOnlyAGatewaySource(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		source any
+		want   string
+	}{
+		{name: "gateway", source: "gateway", want: marotte.EngineSourceGateway},
+		{name: "kiro", source: "kiro"},
+		{name: "absent"},
+		{name: "other", source: "proxy"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			deps, _, _ := depsWithStore(t, "c1")
+			tr := New(rolesOf(deps))
+			turn := startedTurn(deps, "c1")
+			block := map[string]any{"message": "The gateway refused the request.", "errorType": "GatewayError"}
+			if tt.source != nil {
+				block["errorSource"] = tt.source
+			}
+			frame := mustJSON(t, map[string]any{"_meta": map[string]any{"kiro": map[string]any{
+				"kind": "display_error", "displayError": block,
+			}}})
+
+			tr.HandleSessionInfoUpdate(t.Context(), "c1", frame, FrameAttribution{})
+
+			got := turn.EngineError()
+			if got == nil || got.Source != tt.want {
+				t.Errorf("EngineError() = %+v, want source %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // An MCP connect failure is broadcast to every session with no turn; the MCP
 // status channel already reports it, so it must not become a turn's reason.
 func TestHandleSessionInfoUpdate_DisplayErrorDropsAnMCPConnectFailure(t *testing.T) {
