@@ -3,7 +3,7 @@
 // rule that pins one of the library's tier tokens on every tier, fails here. Node env.
 
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -82,8 +82,7 @@ const TIER_TOKENS = [
   "--cp-row-h",
 ];
 
-/** ui's two unnested stated-fine :root rules, merged. The data-targets exclusion holds on
- *  marotte's fine tier because marotte writes no data-targets, which the fine-floor test checks. */
+/** ui's two unnested stated-fine :root rules, merged. */
 function uiFineTier(): Map<string, string> {
   const out = new Map<string, string>();
   const keyed = rules(ui).filter(
@@ -98,6 +97,70 @@ function uiFineTier(): Map<string, string> {
     }
   }
   return out;
+}
+
+function splitTop(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "(") {
+      depth++;
+    } else if (s[i] === ")") {
+      depth--;
+    } else if (s[i] === "," && depth === 0) {
+      out.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return [...out, s.slice(start)].map((p) => p.trim());
+}
+
+// A comma at the top level or in an :is()/:where() is an OR, so each alternative is checked
+// alone; a comma inside :not() excludes every argument, so it does not split.
+function alternatives(sel: string): string[] {
+  const parts = splitTop(sel);
+  if (parts.length > 1) {
+    return parts.flatMap(alternatives);
+  }
+  let depth = 0;
+  for (let i = 0; i < sel.length; i++) {
+    const fn = depth === 0 ? /^:(?:is|where)\(/.exec(sel.slice(i)) : null;
+    if (fn !== null) {
+      const open = i + fn[0].length - 1;
+      let end = open;
+      for (let d = 0; end < sel.length; end++) {
+        d += sel[end] === "(" ? 1 : sel[end] === ")" ? -1 : 0;
+        if (d === 0) {
+          break;
+        }
+      }
+      return splitTop(sel.slice(open + 1, end)).flatMap((a) =>
+        alternatives(sel.slice(0, i) + a + sel.slice(end + 1)),
+      );
+    }
+    if (sel[i] === "(") {
+      depth++;
+    } else if (sel[i] === ")") {
+      depth--;
+    }
+  }
+  return [sel];
+}
+
+// A double :not() admits the coarse root again.
+function excludesCoarse(alt: string): boolean {
+  const nots: boolean[] = [];
+  for (let i = 0; i < alt.length; i++) {
+    if (alt[i] === "(") {
+      nots.push(alt.endsWith(":not", i));
+    } else if (alt[i] === ")") {
+      nots.pop();
+    } else if (alt.startsWith('[data-pointer="coarse"]', i) && nots.filter(Boolean).length === 1) {
+      return true;
+    }
+  }
+  return false;
 }
 
 describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
@@ -119,8 +182,8 @@ describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
     const sizes = arm.filter((r) => r.decls.has("--cp-hit-min"));
     expect(sizes, "the fine media arm's size rule").toHaveLength(1);
     expect(px(sizes[0]?.decls.get("--cp-hit-min"))).toBe(24);
-    const keepsCoarse = /:not\([^)]*\[data-pointer="coarse"\]/;
-    expect(arm.map((r) => r.selector).filter((s) => !keepsCoarse.test(s))).toEqual([]);
+    const leaks = arm.map((r) => r.selector).filter((s) => !alternatives(s).every(excludesCoarse));
+    expect(leaks, "a fine media-arm rule a stated coarse root matches").toEqual([]);
   });
 
   it("are set by no marotte sheet, so no tier is pinned to one value", () => {
@@ -162,7 +225,20 @@ describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
       .map((r) => r.decls.get("--hit-floor"))
       .filter((v) => v !== undefined && !v.startsWith("var("));
     expect(floor).toHaveLength(1);
-    const writers = [...marotteSheets(), { name: "pointer-tier.ts", css: read("pointer-tier.ts") }]
+    const sources = globSync("**/*.ts", {
+      cwd: here,
+      exclude: [
+        "**/node_modules/**",
+        "**/.stryker-tmp/**",
+        "**/__test-helpers__/**",
+        "**/*.test.ts",
+      ],
+    }).map((name) => ({ name, css: read(name) }));
+    const writers = [
+      ...marotteSheets(),
+      ...sources,
+      { name: "static/index.html", css: read("..", "static", "index.html") },
+    ]
       .filter((s) => /data-targets|dataset\.targets/.test(s.css))
       .map((s) => s.name);
     expect(writers, "a data-targets writer lifts ui's fine tier off marotte's floor").toEqual([]);
