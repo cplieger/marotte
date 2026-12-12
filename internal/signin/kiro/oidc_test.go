@@ -91,7 +91,7 @@ func TestDeviceFlow_SlowDownAndExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		if _, err := b.Poll(t.Context(), d); err != nil {
+		if _, err := b.Poll(t.Context(), d, noChoice(t)); err != nil {
 			t.Fatal(err)
 		}
 		// One interval (20 ms) before the slow_down, then 1 + 5 intervals before the approval.
@@ -142,7 +142,7 @@ func TestDeviceFlow_SlowDownAndExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 		clk.advance(601 * time.Second)
-		_, err = b.Poll(t.Context(), d)
+		_, err = b.Poll(t.Context(), d, noChoice(t))
 		if fe, ok := errors.AsType[*signin.FailureError](err); !ok || fe.Text != textExpired {
 			t.Errorf("error = %v, want the expired failure", err)
 		}
@@ -160,7 +160,7 @@ func TestDeviceFlow_SlowDownAndExpiry(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := b.Poll(ctx, d); !errors.Is(err, context.Canceled) {
+		if _, err := b.Poll(ctx, d, noChoice(t)); !errors.Is(err, context.Canceled) {
 			t.Errorf("error = %v, want context.Canceled", err)
 		}
 	})

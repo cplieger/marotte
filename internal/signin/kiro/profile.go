@@ -9,13 +9,18 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
 const (
 	listProfilesTarget = "AmazonCodeWhispererService.ListAvailableProfiles"
 	maxProfiles        = 10
-	emailTimeout       = 10 * time.Second
+	// maxProfilePages and maxListedProfiles bound what a control plane can make a sign-in hold; a list cut by either
+	// fails the lookup, since a choice over part of the account's profiles is no choice.
+	maxProfilePages   = 20
+	maxListedProfiles = 100
+	emailTimeout      = 10 * time.Second
 )
 
 // User text for the profile lookup's failures (IAM Identity Center only).
@@ -29,49 +34,90 @@ type profile struct {
 	ProfileName string `json:"profileName"`
 }
 
-// errNoProfile is a control plane that answered with no usable profile.
+// errNoProfile is every control plane answering with no usable profile.
 var errNoProfile = errors.New("kiro: the account has no Kiro profile")
 
-// firstProfile asks the control plane for the account's profiles and returns the first.
-func (b *Backend) firstProfile(ctx context.Context, management, accessToken string) (profile, error) {
-	body, err := json.Marshal(map[string]int{"maxResults": maxProfiles})
-	if err != nil {
-		return profile{}, err
+// listProfiles reads every page of the account's profiles from each host, in host order, keeping the first entry of
+// each ARN. Any host failing fails the list.
+func (b *Backend) listProfiles(ctx context.Context, hosts []string, accessToken string) ([]profile, error) {
+	var out []profile
+	seen := map[string]bool{}
+	for _, host := range hosts {
+		token := ""
+		for page := 0; ; page++ {
+			if page == maxProfilePages {
+				return nil, fmt.Errorf("kiro: the control plane's profile list did not end within %d pages", maxProfilePages)
+			}
+			profiles, next, err := b.profilePage(ctx, host, accessToken, token)
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range profiles {
+				if !seen[p.Arn] {
+					seen[p.Arn] = true
+					out = append(out, p)
+				}
+			}
+			if len(out) > maxListedProfiles {
+				return nil, fmt.Errorf("kiro: the account lists more than %d profiles", maxListedProfiles)
+			}
+			if next == "" {
+				break
+			}
+			token = next
+		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, management+"/", bytes.NewReader(body))
+	if len(out) == 0 {
+		return nil, errNoProfile
+	}
+	return out, nil
+}
+
+// profilePage asks one host for the page after nextToken ("" for the first).
+func (b *Backend) profilePage(ctx context.Context, host, accessToken, nextToken string) ([]profile, string, error) {
+	q := map[string]any{"maxResults": maxProfiles}
+	if nextToken != "" {
+		q["nextToken"] = nextToken
+	}
+	body, err := json.Marshal(q)
 	if err != nil {
-		return profile{}, err
+		return nil, "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, host+"/", bytes.NewReader(body))
+	if err != nil {
+		return nil, "", err
 	}
 	req.Header.Set("Content-Type", "application/x-amz-json-1.0")
 	req.Header.Set("X-Amz-Target", listProfilesTarget)
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	resp, err := b.do(req)
 	if err != nil {
-		return profile{}, err
+		return nil, "", err
 	}
 	if resp.status != http.StatusOK {
-		return profile{}, fmt.Errorf("kiro: the control plane answered %d", resp.status)
+		return nil, "", fmt.Errorf("kiro: the control plane answered %d", resp.status)
 	}
-	profiles, err := decodeProfiles(resp.body)
-	if err != nil {
-		return profile{}, err
-	}
-	if len(profiles) == 0 {
-		return profile{}, errNoProfile
-	}
-	if len(profiles) > 1 {
-		slog.Info("sign-in: the account has several Kiro profiles; using the first", "profile", profiles[0].ProfileName, "count", len(profiles))
-	}
-	return profiles[0], nil
+	return decodeProfiles(resp.body)
 }
 
-// decodeProfiles keeps the entries with a displayable ARN, dropping a name that is not displayable.
-func decodeProfiles(body []byte) ([]profile, error) {
+// profileRegion is the region an ARN names (arn:partition:service:region:account:resource), "" when it names none.
+func profileRegion(arn string) string {
+	parts := strings.SplitN(arn, ":", 5)
+	if len(parts) < 5 || parts[0] != "arn" {
+		return ""
+	}
+	return parts[3]
+}
+
+// decodeProfiles keeps the entries with a displayable ARN, dropping a name that is not displayable, and returns
+// the page's nextToken.
+func decodeProfiles(body []byte) ([]profile, string, error) {
 	var out struct {
-		Profiles []profile `json:"profiles"`
+		NextToken string    `json:"nextToken"`
+		Profiles  []profile `json:"profiles"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("kiro: the profile list: %w", err)
+		return nil, "", fmt.Errorf("kiro: the profile list: %w", err)
 	}
 	kept := make([]profile, 0, len(out.Profiles))
 	for _, p := range out.Profiles {
@@ -83,7 +129,7 @@ func decodeProfiles(body []byte) ([]profile, error) {
 		}
 		kept = append(kept, p)
 	}
-	return kept, nil
+	return kept, out.NextToken, nil
 }
 
 // readEmail asks the control plane for the account's email with the sign-in's own token. Anything

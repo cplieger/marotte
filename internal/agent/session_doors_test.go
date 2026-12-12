@@ -198,7 +198,7 @@ func (*flowBackend) Begin(context.Context, signin.FlowParams) (signin.DeviceStar
 	return signin.DeviceStart{}, nil
 }
 
-func (*flowBackend) Poll(context.Context, signin.DeviceStart) (signin.Credential, error) {
+func (*flowBackend) Poll(context.Context, signin.DeviceStart, signin.Choose) (signin.Credential, error) {
 	return signin.Credential{Data: json.RawMessage(`{}`)}, nil
 }
 

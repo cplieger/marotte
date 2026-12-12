@@ -3046,6 +3046,25 @@ export interface LocalWork {
 }
 
 /**
+ * LoginChoice is one option of a pending sign-in attempt: ID is what the pick posts, Label and Detail what the user
+ * reads.
+ */
+export interface LoginChoice {
+  id: string;
+  label: string;
+  detail?: string;
+}
+
+/**
+ * LoginChoiceRequest is POST /api/login/choice's body: Choice is one of whoami's loginChoices ids, picked for the
+ * sign-in attempt numbered Attempt.
+ */
+export interface LoginChoiceRequest {
+  choice: string;
+  attempt: number;
+}
+
+/**
  * LoginOptions is GET /api/login/options: which of marotte's two sign-in doors the administrator permits and the
  * start URL to pre-fill.
  */
@@ -6681,17 +6700,23 @@ export interface WhoamiResponse {
   /** Health is the sign-in's state on every arm, absent when no health source is wired. */
   health?: SignInHealth;
   state: WhoamiState;
-  /** Email and the four labels below belong to the signed_in arm. */
+  /**
+   * Email and the five labels below belong to the signed_in arm; Profile is absent for an account with no profile
+   * of its own.
+   */
   email?: string;
   auth?: string;
   accountType?: string;
   startUrl?: string;
   region?: string;
+  profile?: string;
   /** Reason belongs to the unavailable arm: a server-authored phrase. */
   reason?: string;
   /** LoginState is the attempt's signin.AttemptState, LoginError a failed attempt's user text. */
   loginState?: string;
   loginError?: string;
+  /** LoginChoices is what a pending attempt waits for the user to pick, through POST /api/login/choice. */
+  loginChoices?: LoginChoice[];
   loginAttempt?: number;
   /** APIKey is true while KIRO_API_KEY signs the engine in: sign-in and sign-out answer 409, so the UI offers neither. */
   apiKey?: boolean;

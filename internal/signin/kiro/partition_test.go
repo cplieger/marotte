@@ -11,6 +11,22 @@ import (
 )
 
 func TestEndpointsFor_EachPartitionsHosts(t *testing.T) {
+	const (
+		awsUSEast = "https://management.us-east-1.kiro.dev"
+		awsEU     = "https://management.eu-central-1.kiro.dev"
+		isofSouth = "https://kiro-management.us-isof-south-1.csp.hci.ic.gov"
+		isofEast  = "https://kiro-management.us-isof-east-1.csp.hci.ic.gov"
+		govEast   = "https://management.us-gov-east-1.kiro.dev"
+		govWest   = "https://management.us-gov-west-1.kiro.dev"
+		isoEast   = "https://kiro-management.us-iso-east-1.c2s.ic.gov"
+		isobEast  = "https://kiro-management.us-isob-east-1.sc2s.sgov.gov"
+	)
+	profileHosts := map[string][]string{
+		"us-east-1": {awsUSEast, awsEU}, "eu-central-1": {awsEU, awsUSEast}, "eu-west-1": {awsUSEast, awsEU},
+		"us-gov-east-1": {govEast, govWest}, "us-gov-west-1": {govWest, govEast},
+		"us-iso-east-1": {isoEast}, "us-iso-west-1": {isoEast}, "us-isob-east-1": {isobEast},
+		"us-isof-east-1": {isofEast, isofSouth}, "us-isof-west-1": {isofSouth, isofEast},
+	}
 	for _, tc := range []struct {
 		region     string
 		oidc       string
@@ -37,6 +53,9 @@ func TestEndpointsFor_EachPartitionsHosts(t *testing.T) {
 			}
 			if ep.management != tc.management {
 				t.Errorf("management = %q, want %q", ep.management, tc.management)
+			}
+			if want := profileHosts[tc.region]; !slices.Equal(ep.profileHosts, want) {
+				t.Errorf("profileHosts = %v, want %v", ep.profileHosts, want)
 			}
 		})
 	}
@@ -135,8 +154,8 @@ func TestDecodeRecord_RefusesARefusedRegion(t *testing.T) {
 	}
 }
 
-// TestBackend_TheSignInAndItsRenewalUseTheRecordsRegion: every host comes from the region the
-// portal named, for the device flow, the profile and email lookups and a later renewal alike.
+// TestBackend_TheSignInAndItsRenewalUseTheRecordsRegion: the device flow, the profile lookup and a
+// later renewal take their hosts from the region the portal named, the email read from the profile's.
 func TestBackend_TheSignInAndItsRenewalUseTheRecordsRegion(t *testing.T) {
 	aws := newFakeAWS(t, "alice")
 	b := backendFor(aws)
@@ -153,7 +172,7 @@ func TestBackend_TheSignInAndItsRenewalUseTheRecordsRegion(t *testing.T) {
 	if _, err := b.Refresh(t.Context(), credOf(t, r)); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"eu-west-1", "eu-west-1"}; !slices.Equal(asked, want) {
+	if want := []string{"eu-west-1", "us-east-1", "eu-west-1"}; !slices.Equal(asked, want) {
 		t.Errorf("regions resolved = %v, want %v", asked, want)
 	}
 }

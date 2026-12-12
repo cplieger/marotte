@@ -116,6 +116,46 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// LoginChoiceRequest is POST /api/login/choice's body: Choice is one of whoami's loginChoices ids, picked for the
+// sign-in attempt numbered Attempt.
+type LoginChoiceRequest struct {
+	Choice  string `json:"choice"`
+	Attempt uint64 `json:"attempt"`
+}
+
+// User text for a refused pick.
+const (
+	textChoiceNotWaiting = "This sign-in is not waiting for a choice. Check the account menu."
+	textChoiceUnknown    = "That choice was not offered. Pick one of the listed options."
+)
+
+// handleLoginChoice answers the question the sign-in attempt is waiting on: 204 once the vault took the pick.
+func (h *Handler) handleLoginChoice(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		httpreply.MethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	slog.Info("login: choice received",
+		"client_ip", httpserver.ClientIP(r, h.trusted...),
+		"user_agent", logsafe.Field(r.Header.Get("User-Agent")))
+	if h.apiKey {
+		httpreply.Conflict(w, textAPIKeyActive)
+		return
+	}
+	var body LoginChoiceRequest
+	if !httpreply.DecodeJSON(w, r, &body) {
+		return
+	}
+	switch err := h.vault.Choose(h.backend, body.Attempt, body.Choice); {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, signin.ErrUnknownChoice):
+		httpreply.BadRequest(w, textChoiceUnknown)
+	default:
+		httpreply.Conflict(w, textChoiceNotWaiting)
+	}
+}
+
 // signInErrorText is the user text of a failed start: the backend's own wording when it gave one.
 func signInErrorText(err error) string {
 	if fe, ok := errors.AsType[*signin.FailureError](err); ok {

@@ -259,7 +259,7 @@ func TestSignOut_CancelsARunningPoll(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := Attempt{ID: p.Attempt, State: attemptCancelled}
-			if st := h.v.Status("cb"); st.SignIn != want {
+			if st := h.v.Status("cb"); !sameAttempt(st.SignIn, want) {
 				t.Errorf("SignIn = %+v, want %+v", st.SignIn, want)
 			}
 			select {
@@ -271,7 +271,7 @@ func TestSignOut_CancelsARunningPoll(t *testing.T) {
 				t.Fatal("the sign-out did not cancel the poll")
 			}
 			st := h.v.Status("cb")
-			if st.Kind != StatusSignedOut || st.SignIn != want {
+			if st.Kind != StatusSignedOut || !sameAttempt(st.SignIn, want) {
 				t.Errorf("Status = %+v, want signed_out and the attempt still cancelled", st)
 			}
 		})
@@ -310,7 +310,7 @@ func TestSignOut_DuringBeginCancelsTheAttempt(t *testing.T) {
 			if err := <-out; !errors.Is(err, ErrSignInCancelled) {
 				t.Errorf("StartSignIn = %v, want ErrSignInCancelled", err)
 			}
-			if st := h.v.Status("cb"); st.SignIn != (Attempt{ID: 1, State: attemptCancelled}) {
+			if st := h.v.Status("cb"); !sameAttempt(st.SignIn, Attempt{ID: 1, State: attemptCancelled}) {
 				t.Errorf("SignIn = %+v, want attempt 1 cancelled", st.SignIn)
 			}
 		})
@@ -383,7 +383,7 @@ func TestStartSignIn_ABeginFailureEndsTheAttempt(t *testing.T) {
 	if _, err := h.v.StartSignIn(t.Context(), "cb", FlowParams{Flow: FlowDevice}); !errors.Is(err, ErrInvalidParams) {
 		t.Fatalf("StartSignIn = %v, want the backend's error", err)
 	}
-	if st := h.v.Status("cb"); st.SignIn != (Attempt{ID: 1, State: AttemptFailed, Error: textSignInFailed}) {
+	if st := h.v.Status("cb"); !sameAttempt(st.SignIn, Attempt{ID: 1, State: AttemptFailed, Error: textSignInFailed}) {
 		t.Errorf("SignIn = %+v, want attempt 1 failed, so a later sign-in is not refused", st.SignIn)
 	}
 }
@@ -399,12 +399,12 @@ func TestSignIn_AnAttemptIsPendingUntilItCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	mid := h.v.Status("cb")
-	if mid.SignIn != (Attempt{ID: p.Attempt, State: AttemptPending}) || mid.Kind != StatusSignedIn || mid.Label.Email != "alice@example.com" {
+	if !sameAttempt(mid.SignIn, Attempt{ID: p.Attempt, State: AttemptPending}) || mid.Kind != StatusSignedIn || mid.Label.Email != "alice@example.com" {
 		t.Errorf("Status while B polls = %+v, want B's attempt pending with alice still in place", mid)
 	}
 	fb.approvals <- approval{cred: credOf(t, h.account("bob"))}
 	after := h.settled("cb")
-	if after.Label.Email != "bob@example.com" || after.SignIn != (Attempt{ID: p.Attempt, State: AttemptSignedIn}) {
+	if after.Label.Email != "bob@example.com" || !sameAttempt(after.SignIn, Attempt{ID: p.Attempt, State: AttemptSignedIn}) {
 		t.Errorf("Status after B committed = %+v, want bob and B's attempt signed in", after)
 	}
 }
@@ -416,7 +416,7 @@ func TestSignIn_AFailedSwitchShowsItsErrorWhileTheOldAccountStays(t *testing.T) 
 	before := h.v.Status("cb")
 	st := h.signIn(fb, approval{err: &FailureError{Text: "The sign-in was declined in the browser."}})
 	want := Attempt{ID: before.SignIn.ID + 1, State: AttemptFailed, Error: "The sign-in was declined in the browser."}
-	if st.SignIn != want {
+	if !sameAttempt(st.SignIn, want) {
 		t.Errorf("SignIn = %+v, want %+v", st.SignIn, want)
 	}
 	if st.Kind != StatusSignedIn || st.Label.Email != "alice@example.com" {

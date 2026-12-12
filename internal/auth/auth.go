@@ -66,10 +66,12 @@ func NewHandler(vault *signin.Vault, backend signin.BackendID, opts ...Option) *
 	return h
 }
 
-// RegisterRoutes wires GET /api/whoami, POST /api/login, GET /api/login/options and POST /api/logout onto mux.
+// RegisterRoutes wires GET /api/whoami, POST /api/login, POST /api/login/choice, GET /api/login/options and POST
+// /api/logout onto mux.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/whoami", h.handleWhoami)
 	mux.HandleFunc("/api/login", h.handleLogin)
+	mux.HandleFunc("/api/login/choice", h.handleLoginChoice)
 	mux.HandleFunc("/api/login/options", h.handleLoginOptions)
 	mux.HandleFunc("/api/logout", h.handleLogout)
 }

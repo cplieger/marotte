@@ -405,7 +405,7 @@ func TestSignIn_SaveFailureChangesNothingAndReportsTheError(t *testing.T) {
 	seen := h.watch()
 	h.disk.set(func(d *faultDisk) { d.writeFails = 1 })
 	st := h.signIn(fb, approval{cred: credOf(t, h.account("alice"))})
-	if st.Kind != StatusSignedOut || st.SignIn != (Attempt{ID: 1, State: AttemptFailed, Error: textSaveFailed}) {
+	if st.Kind != StatusSignedOut || !sameAttempt(st.SignIn, Attempt{ID: 1, State: AttemptFailed, Error: textSaveFailed}) {
 		t.Errorf("Status = %+v, want signed_out and the attempt failed with the save error", st)
 	}
 	if got := seen.list(); len(got) != 0 {

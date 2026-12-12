@@ -31,20 +31,32 @@ type WhoamiResponse struct {
 	// Health is the sign-in's state on every arm, absent when no health source is wired.
 	Health *marotte.SignInHealth `json:"health,omitempty"`
 	State  WhoamiState           `json:"state"`
-	// Email and the four labels below belong to the signed_in arm.
+	// Email and the five labels below belong to the signed_in arm; Profile is absent for an account with no profile
+	// of its own.
 	Email       string `json:"email,omitempty"`
 	Auth        string `json:"auth,omitempty"`
 	AccountType string `json:"accountType,omitempty"`
 	StartURL    string `json:"startUrl,omitempty"`
 	Region      string `json:"region,omitempty"`
+	Profile     string `json:"profile,omitempty"`
 	// Reason belongs to the unavailable arm: a server-authored phrase.
 	Reason string `json:"reason,omitempty"`
 	// LoginState is the attempt's signin.AttemptState, LoginError a failed attempt's user text.
-	LoginState   string `json:"loginState,omitempty"`
-	LoginError   string `json:"loginError,omitempty"`
-	LoginAttempt uint64 `json:"loginAttempt,omitempty"`
+	LoginState string `json:"loginState,omitempty"`
+	LoginError string `json:"loginError,omitempty"`
+	// LoginChoices is what a pending attempt waits for the user to pick, through POST /api/login/choice.
+	LoginChoices []LoginChoice `json:"loginChoices,omitempty"`
+	LoginAttempt uint64        `json:"loginAttempt,omitempty"`
 	// APIKey is true while KIRO_API_KEY signs the engine in: sign-in and sign-out answer 409, so the UI offers neither.
 	APIKey bool `json:"apiKey,omitempty"`
+}
+
+// LoginChoice is one option of a pending sign-in attempt: ID is what the pick posts, Label and Detail what the user
+// reads.
+type LoginChoice struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // textAPIKeyAuth is the signed_in arm's method while KIRO_API_KEY signs the engine in.
@@ -76,6 +88,9 @@ func whoamiFrom(st *signin.Status) WhoamiResponse {
 	if st.SignIn.State == signin.AttemptFailed {
 		out.LoginError = identityText(st.SignIn.Error)
 	}
+	for _, c := range st.SignIn.Choices {
+		out.LoginChoices = append(out.LoginChoices, LoginChoice{ID: c.ID, Label: identityText(c.Label), Detail: identityText(c.Detail)})
+	}
 	switch st.Kind {
 	case signin.StatusSignedIn:
 		out.State = whoamiSignedIn
@@ -84,6 +99,7 @@ func whoamiFrom(st *signin.Status) WhoamiResponse {
 		out.AccountType = identityText(st.Label.AccountType)
 		out.StartURL = identityText(st.Label.StartURL)
 		out.Region = identityText(st.Label.Region)
+		out.Profile = identityText(st.Label.Profile)
 	case signin.StatusSignedOut:
 		out.State = whoamiSignedOut
 	default:

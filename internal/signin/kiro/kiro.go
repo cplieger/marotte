@@ -5,6 +5,7 @@
 package kiro
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,9 +159,9 @@ const (
 	maxIntervalSteps = 60
 )
 
-// Poll waits for approval, then looks up the Kiro profile and the account email with the new token,
-// all before the credential exists, so a SignOut cancelling ctx commits nothing.
-func (b *Backend) Poll(ctx context.Context, d signin.DeviceStart) (signin.Credential, error) {
+// Poll waits for approval, then looks up the Kiro profile, asking choose when the account has several, and the
+// account email with the new token, all before the credential exists, so a SignOut cancelling ctx commits nothing.
+func (b *Backend) Poll(ctx context.Context, d signin.DeviceStart, choose signin.Choose) (signin.Credential, error) {
 	st, ok := d.State.(*deviceState)
 	if !ok {
 		return signin.Credential{}, errors.New("kiro: Poll was handed another backend's device flow")
@@ -183,34 +184,70 @@ func (b *Backend) Poll(ctx context.Context, d signin.DeviceStart) (signin.Creden
 	if r.RefreshToken == "" {
 		return signin.Credential{}, &signin.FailureError{Text: textOIDCRefused, Err: errors.New("kiro: the token response has no refresh token")}
 	}
-	if err := b.attachProfile(ctx, st.ep.management, &r); err != nil {
+	if err := b.attachProfile(ctx, st.ep.profileHosts, choose, &r); err != nil {
 		return signin.Credential{}, err
 	}
-	r.Email = b.readEmail(ctx, st.ep.management, r.AccessToken, r.kasProfileArn())
+	r.Email = b.readEmail(ctx, b.profileManagement(r.ProfileArn, st.ep), r.AccessToken, r.kasProfileArn())
 	if err := ctx.Err(); err != nil {
 		return signin.Credential{}, err
 	}
 	return r.credential()
 }
 
-// attachProfile stores the account's first Kiro profile, whose absence fails the sign-in. Builder ID
-// is not looked up: the service denies it the lookup, and its profile is builderIDProfileArn.
-func (b *Backend) attachProfile(ctx context.Context, management string, r *record) error {
+// attachProfile stores the account's Kiro profile, the user's pick when it has several, and fails the sign-in when
+// it has none. Builder ID is not looked up: the service denies it the lookup, and its profile is builderIDProfileArn.
+func (b *Backend) attachProfile(ctx context.Context, hosts []string, choose signin.Choose, r *record) error {
 	if r.Provider == providerBuilderID {
 		return nil
 	}
-	p, err := b.firstProfile(ctx, management, r.AccessToken)
-	if err == nil {
-		r.ProfileArn, r.ProfileName = p.Arn, p.ProfileName
-		return nil
-	}
-	if ctx.Err() != nil {
+	profiles, err := b.listProfiles(ctx, hosts, r.AccessToken)
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
 		return ctx.Err()
-	}
-	if errors.Is(err, errNoProfile) {
+	case errors.Is(err, errNoProfile):
 		return &signin.FailureError{Text: textNoProfile, Err: err}
+	default:
+		return &signin.FailureError{Text: textProfileUnreachable, Err: err}
 	}
-	return &signin.FailureError{Text: textProfileUnreachable, Err: err}
+	p, err := pickProfile(ctx, profiles, choose)
+	if err != nil {
+		return err
+	}
+	r.ProfileArn, r.ProfileName = p.Arn, p.ProfileName
+	return nil
+}
+
+// pickProfile is the one profile, or the one the user chose among several.
+func pickProfile(ctx context.Context, profiles []profile, choose signin.Choose) (profile, error) {
+	if len(profiles) == 1 {
+		return profiles[0], nil
+	}
+	options := make([]signin.Option, len(profiles))
+	for i, p := range profiles {
+		options[i] = signin.Option{ID: p.Arn, Label: cmp.Or(p.ProfileName, p.Arn), Detail: profileRegion(p.Arn)}
+	}
+	id, err := choose(ctx, options)
+	if err != nil {
+		return profile{}, err
+	}
+	for _, p := range profiles {
+		if p.Arn == id {
+			return p, nil
+		}
+	}
+	return profile{}, fmt.Errorf("kiro: the chosen profile %q was not offered", id)
+}
+
+// profileManagement is the control plane of the profile's own region, which KAS sends the account's requests to,
+// or ep's when the ARN names no region a partition serves.
+func (b *Backend) profileManagement(arn string, ep endpoints) string {
+	if region := profileRegion(arn); region != "" {
+		if pe, err := b.resolve(region); err == nil {
+			return pe.management
+		}
+	}
+	return ep.management
 }
 
 // Refresh renews c. A client registration past its secret's expiry cannot renew, so it is a
@@ -246,6 +283,7 @@ func (*Backend) Label(c signin.Credential) signin.Identity {
 		id.Method, id.AccountType = "Logged in with Builder ID", "BuilderId"
 	} else {
 		id.Method, id.AccountType = "Logged in with IAM Identity Center", "IamIdentityCenter"
+		id.Profile = cmp.Or(r.ProfileName, r.ProfileArn)
 	}
 	return id
 }

@@ -368,6 +368,9 @@ class Elements {
   get stSignInRegion(): HTMLElement {
     return byId("st-signin-region");
   }
+  get stSignInProfile(): HTMLElement {
+    return byId("st-signin-profile");
+  }
   get stAccount(): HTMLElement {
     return byId("st-account");
   }

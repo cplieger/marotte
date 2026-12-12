@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -20,10 +21,13 @@ import (
 	"github.com/cplieger/marotte/internal/signin"
 )
 
-// fakeBackend is a device-flow backend whose Poll blocks until the test approves or fails it.
+// fakeBackend is a device-flow backend whose Poll blocks until the test approves or fails it, asking first when
+// options is set.
 type fakeBackend struct {
 	beginErr error
 	outcomes chan pollOutcome
+	picked   chan string
+	options  []signin.Option
 }
 
 type pollOutcome struct {
@@ -33,7 +37,9 @@ type pollOutcome struct {
 
 var _ signin.Backend = (*fakeBackend)(nil)
 
-func newFakeBackend() *fakeBackend { return &fakeBackend{outcomes: make(chan pollOutcome, 4)} }
+func newFakeBackend() *fakeBackend {
+	return &fakeBackend{outcomes: make(chan pollOutcome, 4), picked: make(chan string, 4)}
+}
 
 func (*fakeBackend) Declaration() signin.Declaration {
 	return signin.Declaration{Backend: "fake", HostCallback: "_test/auth/token", Flows: []signin.FlowKind{signin.FlowDevice}}
@@ -48,7 +54,14 @@ func (f *fakeBackend) Begin(context.Context, signin.FlowParams) (signin.DeviceSt
 	}, nil
 }
 
-func (f *fakeBackend) Poll(ctx context.Context, _ signin.DeviceStart) (signin.Credential, error) {
+func (f *fakeBackend) Poll(ctx context.Context, _ signin.DeviceStart, choose signin.Choose) (signin.Credential, error) {
+	if f.options != nil {
+		id, err := choose(ctx, f.options)
+		if err != nil {
+			return signin.Credential{}, err
+		}
+		f.picked <- id
+	}
 	select {
 	case o := <-f.outcomes:
 		if o.err != nil {
@@ -248,6 +261,85 @@ func TestWhoami_CarriesSignInHealth(t *testing.T) {
 			t.Errorf("health = %+v, want none with no source wired", *w.Health)
 		}
 	})
+}
+
+var profileChoices = []signin.Option{
+	{ID: "arn:aws:codewhisperer:us-east-1:111:profile/AAAA", Label: "Team one", Detail: "us-east-1"},
+	{ID: "arn:aws:codewhisperer:eu-central-1:111:profile/BBBB", Label: "Team \u202etwo", Detail: "eu-central-1"},
+}
+
+// awaitChoices polls whoami until attempt offers its choices.
+func (hs *harness) awaitChoices(attempt uint64) WhoamiResponse {
+	hs.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if w := hs.whoami(); w.LoginAttempt == attempt && len(w.LoginChoices) > 0 {
+			return w
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	hs.t.Fatalf("attempt %d never offered a choice", attempt)
+	return WhoamiResponse{}
+}
+
+func TestLoginChoice_MapsTheVaultsAnswers(t *testing.T) {
+	hs := newHarness(t)
+	hs.backend.options = profileChoices
+	lr := hs.login()
+	hs.awaitChoices(lr.Attempt)
+	choice := func(body string) int {
+		t.Helper()
+		return hs.do(http.MethodPost, "/api/login/choice", body).Code
+	}
+	pick := func(attempt uint64, id string) string {
+		b, _ := json.Marshal(LoginChoiceRequest{Attempt: attempt, Choice: id})
+		return string(b)
+	}
+	if code := choice(pick(lr.Attempt, "arn:not-offered")); code != http.StatusBadRequest {
+		t.Errorf("an unknown choice = %d, want 400", code)
+	}
+	if code := choice("{"); code != http.StatusBadRequest {
+		t.Errorf("a malformed body = %d, want 400", code)
+	}
+	if code := choice(pick(lr.Attempt+1, profileChoices[1].ID)); code != http.StatusConflict {
+		t.Errorf("a choice for another attempt = %d, want 409", code)
+	}
+	if rec := hs.do(http.MethodGet, "/api/login/choice", ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /api/login/choice = %d, want 405", rec.Code)
+	}
+	if code := choice(pick(lr.Attempt, profileChoices[1].ID)); code != http.StatusNoContent {
+		t.Fatalf("the offered choice = %d, want 204", code)
+	}
+	if got := <-hs.backend.picked; got != profileChoices[1].ID {
+		t.Errorf("the backend was answered %q, want %q", got, profileChoices[1].ID)
+	}
+	if code := choice(pick(lr.Attempt, profileChoices[0].ID)); code != http.StatusConflict {
+		t.Errorf("a second choice = %d, want 409, nothing is waiting", code)
+	}
+	keyed := NewHandler(hs.vault, "fake", WithAPIKey(true))
+	hk := &harness{t: t, backend: hs.backend, vault: hs.vault, h: keyed, dir: hs.dir}
+	if rec := hk.do(http.MethodPost, "/api/login/choice", pick(lr.Attempt, profileChoices[0].ID)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "KIRO_API_KEY") {
+		t.Errorf("a choice with the key = %d %s, want 409 naming the key", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWhoami_ReportsTheAttemptsChoicesAndTheProfile(t *testing.T) {
+	hs := newHarness(t)
+	hs.backend.options = profileChoices
+	lr := hs.login()
+	w := hs.awaitChoices(lr.Attempt)
+	want := []LoginChoice{
+		{ID: profileChoices[0].ID, Label: "Team one", Detail: "us-east-1"},
+		{ID: profileChoices[1].ID, Label: "Team  two", Detail: "eu-central-1"},
+	}
+	if w.LoginState != string(signin.AttemptPending) || !slices.Equal(w.LoginChoices, want) {
+		t.Errorf("whoami = %+v, want the attempt pending on %+v, each label one safe line", w, want)
+	}
+
+	got := whoamiFrom(&signin.Status{Kind: signin.StatusSignedIn, Label: signin.Identity{Profile: "Team \u202eone"}})
+	if got.Profile != "Team  one" {
+		t.Errorf("Profile = %q, want the profile as one safe line", got.Profile)
+	}
 }
 
 func TestLogout_ClearsTheVault(t *testing.T) {

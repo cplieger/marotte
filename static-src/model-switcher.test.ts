@@ -94,6 +94,7 @@ vi.mock("./settings.js", () => ({
     method: "",
     startUrl: "",
     region: "",
+    profile: "",
     apiKey: false,
   }),
 }));

@@ -32,6 +32,7 @@ describe("resolveIdentity", () => {
       accountType: "IamIdentityCenter",
       startUrl: "https://example.awsapps.com/start",
       region: "eu-west-1",
+      profile: "Team one",
     });
     expect(await resolveIdentity()).toEqual({
       state: "signed_in",
@@ -39,6 +40,7 @@ describe("resolveIdentity", () => {
       method: "Logged in with IAM Identity Center",
       startUrl: "https://example.awsapps.com/start",
       region: "eu-west-1",
+      profile: "Team one",
       apiKey: false,
       health: null,
     });
@@ -52,6 +54,7 @@ describe("resolveIdentity", () => {
       method: "API key (KIRO_API_KEY)",
       startUrl: "",
       region: "",
+      profile: "",
       apiKey: true,
       health: null,
     });

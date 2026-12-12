@@ -3,7 +3,9 @@ package kiro
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/cplieger/marotte/internal/signin"
@@ -27,6 +29,9 @@ var (
 type endpoints struct {
 	oidc       string
 	management string
+	// profileHosts are every Kiro control plane of the region's partition, management first: an account in one
+	// region can hold a profile in another.
+	profileHosts []string
 }
 
 // partition is an AWS partition. management maps a region to its Kiro control plane; every other
@@ -105,7 +110,13 @@ func endpointsFor(region string) (endpoints, error) {
 		if !ok {
 			mgmt = p.management[p.fallback]
 		}
-		return endpoints{oidc: "https://oidc." + region + "." + p.dnsSuffix, management: mgmt}, nil
+		hosts := []string{mgmt}
+		for _, h := range slices.Sorted(maps.Values(p.management)) {
+			if h != mgmt {
+				hosts = append(hosts, h)
+			}
+		}
+		return endpoints{oidc: "https://oidc." + region + "." + p.dnsSuffix, management: mgmt, profileHosts: hosts}, nil
 	}
 	return endpoints{}, regionRefusal(textRegionUnknown, errUnknownRegion)
 }

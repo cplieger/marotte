@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -238,11 +239,16 @@ func TestLabel_IsTheRecordsMethodStartURLRegionAndEmail(t *testing.T) {
 	r := testRecord(providerEnterprise, "arn:e")
 	r.StartURL, r.Region, r.Email = "https://d-1234.awsapps.com/start", "eu-west-1", "someone@example.com"
 	got := New().Label(credOf(t, r))
-	want := signin.Identity{Method: "Logged in with IAM Identity Center", AccountType: "IamIdentityCenter", StartURL: r.StartURL, Region: r.Region, Email: r.Email}
+	want := signin.Identity{Method: "Logged in with IAM Identity Center", AccountType: "IamIdentityCenter", StartURL: r.StartURL, Region: r.Region, Email: r.Email, Profile: "arn:e"}
 	if got != want {
 		t.Errorf("Label = %+v, want %+v", got, want)
 	}
-	if got := New().Label(credOf(t, testRecord(providerBuilderID, ""))); got.Method != "Logged in with Builder ID" || got.AccountType != "BuilderId" {
+	named := r
+	named.ProfileName = "Team one"
+	if got := New().Label(credOf(t, named)).Profile; got != "Team one" {
+		t.Errorf("a named profile's label = %q, want its name", got)
+	}
+	if got := New().Label(credOf(t, testRecord(providerBuilderID, ""))); got.Method != "Logged in with Builder ID" || got.AccountType != "BuilderId" || got.Profile != "" {
 		t.Errorf("Builder ID label = %+v", got)
 	}
 }
@@ -298,18 +304,145 @@ func TestSignIn_BuilderIDAnswersTheFixedProfileArnWithoutAProfileLookup(t *testi
 	}
 }
 
-func TestSignIn_IdCStoresTheProfileAndTheClass(t *testing.T) {
+// Profile ARNs in the shape ListAvailableProfiles returns: arn:aws:codewhisperer:<region>:<account>:profile/<id>.
+const (
+	arnUSEast   = "arn:aws:codewhisperer:us-east-1:111:profile/AAAA"
+	arnEUCentra = "arn:aws:codewhisperer:eu-central-1:111:profile/BBBB"
+	arnUSEast2  = "arn:aws:codewhisperer:us-east-1:111:profile/CCCC"
+)
+
+func profileList(next string, arns ...string) scripted {
+	ps := make([]map[string]string, len(arns))
+	for i, a := range arns {
+		ps[i] = map[string]string{"arn": a, "profileName": "name-" + a[len(a)-4:]}
+	}
+	body := map[string]any{"profiles": ps}
+	if next != "" {
+		body["nextToken"] = next
+	}
+	b, _ := json.Marshal(body)
+	return scripted{status: 200, body: string(b)}
+}
+
+func TestSignIn_IdCWithSeveralProfilesAsksAndStoresThePick(t *testing.T) {
 	h := newVaultHarness(t, "alice")
 	h.aws.set(func(f *fakeAWS) {
-		f.profiles = scripted{status: 200, body: `{"profiles":[{"arn":"arn:first","profileName":"one"},{"arn":"arn:second","profileName":"two"}]}`}
+		f.profiles = scripted{status: 200, body: `{"profiles":[{"arn":"` + arnUSEast + `","profileName":"Team one"},{"arn":"` + arnEUCentra + `"}]}`}
 	})
-	if _, err := h.v.StartSignIn(t.Context(), ID, signin.FlowParams{Flow: signin.FlowDevice, StartURL: "https://AMZN.awsapps.com/start#/", Region: "us-east-1"}); err != nil {
+	p, err := h.v.StartSignIn(t.Context(), ID, signin.FlowParams{Flow: signin.FlowDevice, StartURL: "https://AMZN.awsapps.com/start#/", Region: "us-east-1"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	h.settle()
+	var st signin.Status
+	deadline := time.Now().Add(5 * time.Second)
+	for st = h.v.Status(ID); len(st.SignIn.Choices) == 0 && st.SignIn.State == signin.AttemptPending && time.Now().Before(deadline); st = h.v.Status(ID) {
+		time.Sleep(time.Millisecond)
+	}
+	want := []signin.Option{
+		{ID: arnUSEast, Label: "Team one", Detail: "us-east-1"},
+		{ID: arnEUCentra, Label: arnEUCentra, Detail: "eu-central-1"},
+	}
+	if st.SignIn.State != signin.AttemptPending || !slices.Equal(st.SignIn.Choices, want) {
+		t.Fatalf("SignIn = %+v, want the attempt pending on %+v", st.SignIn, want)
+	}
+	if err := h.v.Choose(ID, p.Attempt, arnEUCentra); err != nil {
+		t.Fatalf("Choose = %v", err)
+	}
+	if st := h.settle(); st.Kind != signin.StatusSignedIn || st.Label.Profile != arnEUCentra {
+		t.Errorf("Status = %+v, want signed in on the unnamed profile, labelled by its ARN", st)
+	}
 	a, ok := h.answer()
-	if !ok || a.ProfileArn != "arn:first" || a.Provider != string(providerInternal) {
-		t.Errorf("answer = %+v, %v; want the first profile and Internal", a, ok)
+	if !ok || a.ProfileArn != arnEUCentra || a.Provider != string(providerInternal) {
+		t.Errorf("answer = %+v, %v; want the picked profile and Internal", a, ok)
+	}
+}
+
+func TestSignIn_IdCWithOneProfileAsksNothing(t *testing.T) {
+	h := newVaultHarness(t, "alice")
+	st := h.signIn("alice", idcParams, profilesOf("alice"))
+	if st.Kind != signin.StatusSignedIn || st.SignIn.State != signin.AttemptSignedIn || st.Label.Profile != "p" {
+		t.Errorf("Status = %+v, want signed in on the one profile, named p", st)
+	}
+	if a, ok := h.answer(); !ok || a.ProfileArn != "arn:aws:codewhisperer:us-east-1:111:profile/alice" {
+		t.Errorf("answer = %+v, %v; want the one profile", a, ok)
+	}
+}
+
+func TestListProfiles_ReadsEveryPageOfEveryControlPlane(t *testing.T) {
+	aws := newFakeAWS(t, "alice")
+	aws.set(func(f *fakeAWS) {
+		f.pages = map[string]map[string]scripted{
+			hostManagement:         {"": profileList("page-2", arnUSEast), "page-2": profileList("", arnEUCentra)},
+			hostManagement + "-eu": {"": profileList("", arnEUCentra, arnUSEast2)},
+		}
+	})
+	b := backendFor(aws)
+	pointAtHosts(b, aws.srv.URL, nil, hostManagement+"-eu")
+	c := &chooser{pick: arnUSEast2}
+	r, err := signInChoosing(t, b, idcParams, c.choose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.called != 1 {
+		t.Fatalf("choices asked = %d, want 1", c.called)
+	}
+	var got []string
+	for _, o := range c.asked[0] {
+		got = append(got, o.ID)
+	}
+	if want := []string{arnUSEast, arnEUCentra, arnUSEast2}; !slices.Equal(got, want) {
+		t.Errorf("options = %v, want every page of every control plane once, in order: %v", got, want)
+	}
+	if r.ProfileArn != arnUSEast2 || r.ProfileName != "name-CCCC" {
+		t.Errorf("record profile = %q %q, want the pick", r.ProfileArn, r.ProfileName)
+	}
+}
+
+func TestListProfiles_AFailingHostFailsTheLookup(t *testing.T) {
+	for _, tc := range []struct {
+		eu    map[string]scripted
+		first map[string]scripted
+		name  string
+	}{
+		{name: "second_host_500", first: map[string]scripted{"": profileList("", arnUSEast, arnUSEast2)}, eu: map[string]scripted{"": {status: 500}}},
+		{name: "a_page_refused", first: map[string]scripted{"": profileList("page-2", arnUSEast)}, eu: map[string]scripted{"": profileList("", arnEUCentra)}},
+		{name: "a_list_that_never_ends", first: map[string]scripted{"": profileList("again", arnUSEast), "again": profileList("again", arnUSEast)}, eu: map[string]scripted{"": profileList("", arnEUCentra)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			aws := newFakeAWS(t, "alice")
+			aws.set(func(f *fakeAWS) {
+				f.pages = map[string]map[string]scripted{hostManagement: tc.first, hostManagement + "-eu": tc.eu}
+			})
+			b := backendFor(aws)
+			pointAtHosts(b, aws.srv.URL, nil, hostManagement+"-eu")
+			c := &chooser{pick: arnUSEast}
+			_, err := signInChoosing(t, b, idcParams, c.choose)
+			if fe, ok := errors.AsType[*signin.FailureError](err); !ok || fe.Text != textProfileUnreachable {
+				t.Errorf("Poll = %v, want the unreachable text", err)
+			}
+			if c.called != 0 {
+				t.Errorf("choices asked = %d, want none over a partial list", c.called)
+			}
+		})
+	}
+}
+
+func TestSignIn_EmailIsReadFromTheChosenProfilesControlPlane(t *testing.T) {
+	aws := newFakeAWS(t, "alice")
+	aws.set(func(f *fakeAWS) {
+		f.pages = map[string]map[string]scripted{
+			hostManagement:         {"": profileList("")},
+			hostManagement + "-eu": {"": profileList("", arnEUCentra)},
+		}
+	})
+	b := backendFor(aws)
+	pointAtHosts(b, aws.srv.URL, map[string]string{"eu-central-1": hostManagement + "-eu"}, hostManagement+"-eu")
+	if _, err := signInDirect(t, b, idcParams); err != nil {
+		t.Fatal(err)
+	}
+	calls := aws.servedPath("/Get-Usage-Limits")
+	if len(calls) != 1 || calls[0].host != hostManagement+"-eu" || calls[0].query.Get("profileArn") != arnEUCentra {
+		t.Errorf("email reads = %+v, want one to the eu-central-1 profile's own control plane", calls)
 	}
 }
 

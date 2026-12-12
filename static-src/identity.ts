@@ -25,6 +25,8 @@ export interface SignedInAccount {
   method: string;
   startUrl: string;
   region: string;
+  /** The account's Kiro profile; empty for an account with none of its own. */
+  profile: string;
   /** KIRO_API_KEY signs the engine in, so marotte can neither sign in nor sign out. */
   apiKey: boolean;
 }
@@ -51,6 +53,7 @@ export async function resolveIdentity(): Promise<IdentityVerdict> {
         method: d.auth ?? "",
         startUrl: d.startUrl ?? "",
         region: d.region ?? "",
+        profile: d.profile ?? "",
         apiKey: d.apiKey === true,
       };
     case "signed_out":

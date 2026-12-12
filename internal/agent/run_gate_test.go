@@ -79,7 +79,7 @@ func (*gateBackend) Begin(context.Context, signin.FlowParams) (signin.DeviceStar
 	return signin.DeviceStart{}, nil
 }
 
-func (*gateBackend) Poll(context.Context, signin.DeviceStart) (signin.Credential, error) {
+func (*gateBackend) Poll(context.Context, signin.DeviceStart, signin.Choose) (signin.Credential, error) {
 	return signin.Credential{Data: json.RawMessage(`{}`)}, nil
 }
 

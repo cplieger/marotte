@@ -39,7 +39,7 @@ func FuzzDecodeTokenResponse(f *testing.F) {
 				t.Fatalf("accepted an unusable device authorization %+v", d)
 			}
 		}
-		if ps, err := decodeProfiles(body); err == nil {
+		if ps, _, err := decodeProfiles(body); err == nil {
 			for _, p := range ps {
 				if p.Arn == "" || !displayable(p.Arn, maxStartURLBytes) || !displayable(p.ProfileName, maxProfileNameBytes) {
 					t.Fatalf("kept an undisplayable profile %+v", p)
