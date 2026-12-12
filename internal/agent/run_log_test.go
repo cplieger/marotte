@@ -870,8 +870,12 @@ func TestRunLog_LogReadsAnExistingDirectoryAndCreatesNone(t *testing.T) {
 	if rows := l.RailRows(); len(rows) != 0 {
 		t.Fatalf("RailRows = %d rows, want 0: a turn with no content is undrawn", len(rows))
 	}
-	if _, _, err := l.TurnPage(turn.ID(), 0); err != nil {
-		t.Fatalf("TurnPage(the step's turn) = %v, want the reopened log to hold it", err)
+	read, err := l.SnapshotTurns([]string{turn.ID()}, 0)
+	if err != nil || read == nil {
+		t.Fatalf("SnapshotTurns(the step's turn) = %v, held %v; want the reopened log to hold it", err, read != nil)
+	}
+	if _, err := read.Entries(); err != nil {
+		t.Fatalf("decode the step's turn: %v", err)
 	}
 }
 

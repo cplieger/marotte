@@ -1538,16 +1538,16 @@ func (l *EntryLog) RailRows() []marotte.TurnSummary {
 	return rows
 }
 
-// window is a page of the log: the entries of a set of turns, in file order.
+// window is a page of the log: a read of a set of turns, decoded in file order with Entries.
 type window struct {
-	Entries []marotte.Entry
+	*TurnRead
 	// HasMore reports that an older turn exists outside this page.
 	HasMore bool
 }
 
-// window reads the newest surviving turns, or those below before when it names a surviving turn here: at most `turns`
-// of them, contiguous, and no more than maxBytes of log lines, except that the newest one is always served whole
-// however large. A turn is never split. One pread per byte range; lines of turns outside the set are skipped.
+// window snapshots the newest surviving turns, or those below before when it names a surviving turn here: at most
+// `turns` of them, contiguous, and no more than maxBytes of log lines, except that the newest one is always served
+// whole however large. A turn is never split.
 func (l *EntryLog) window(turns int, before string, maxBytes int64) (window, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1572,19 +1572,28 @@ func (l *EntryLog) window(turns int, before string, maxBytes int64) (window, err
 		taken += size
 		lower--
 	}
-	entries, err := l.readSurvivingLocked(order[lower:upper])
+	read, err := l.snapshotLocked(order[lower:upper], 0, l.messagesLocked())
 	if err != nil {
 		return window{}, err
 	}
-	return window{Entries: entries, HasMore: lower > 0}, nil
+	return window{TurnRead: read, HasMore: lower > 0}, nil
 }
 
 // All is every surviving entry in file order, the whole-transcript read. The whole file needs AllWithReverted by
 // name.
 func (l *EntryLog) All() ([]marotte.Entry, error) {
+	read, err := l.snapshotAll()
+	if err != nil {
+		return nil, err
+	}
+	return read.Entries()
+}
+
+// snapshotAll is All's read, for a caller that decodes it after releasing its own lock.
+func (l *EntryLog) snapshotAll() (*TurnRead, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.readSurvivingLocked(l.survivingOrderLocked())
+	return l.snapshotLocked(l.survivingOrderLocked(), 0, l.messagesLocked())
 }
 
 // AllWithReverted is the merge's read: every entry in file order, reverted included, with the set of reverted turn
@@ -1592,6 +1601,18 @@ func (l *EntryLog) All() ([]marotte.Entry, error) {
 // come as written, with no take-up settled onto a row: the merge rewrites them, and a settlement written into a row
 // would outlive a later rewind of its take-up.
 func (l *EntryLog) AllWithReverted() ([]marotte.Entry, map[string]struct{}, error) {
+	read, reverted, err := l.snapshotWithReverted()
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, err := read.Entries()
+	if err != nil {
+		return nil, nil, err
+	}
+	return entries, reverted, nil
+}
+
+func (l *EntryLog) snapshotWithReverted() (*TurnRead, map[string]struct{}, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	reverted := make(map[string]struct{})
@@ -1600,11 +1621,8 @@ func (l *EntryLog) AllWithReverted() ([]marotte.Entry, map[string]struct{}, erro
 			reverted[id] = struct{}{}
 		}
 	}
-	entries, err := l.readSetLocked(l.order)
-	if err != nil {
-		return nil, nil, err
-	}
-	return entries, reverted, nil
+	read, err := l.snapshotLocked(l.order, 0, marotte.WorkflowMessageFold{})
+	return read, reverted, err
 }
 
 // NewestRevert is the id of the last turn_revert in file order, false when none: the provenance a projection
@@ -1785,38 +1803,6 @@ func (l *EntryLog) unadoptedSessionLocked() string {
 // mean the log is unreadable, a 500.
 var errTurnNotInLog = errors.New("chat: turn is not in this log")
 
-// turnRangeLocked returns turn's entries from seq from inclusive, in seq order; from == 0 is the whole turn. The
-// wire's exclusive ?after= is translated at the door. A reverted turn returns the sentinel like an absent one.
-func (l *EntryLog) turnRangeLocked(turn string, from uint64) ([]marotte.Entry, error) {
-	if st := l.turns[turn]; st == nil || st.reverted {
-		return nil, fmt.Errorf("%w: %q", errTurnNotInLog, turn)
-	}
-	entries, err := l.readSurvivingLocked([]string{turn})
-	if err != nil {
-		return nil, err
-	}
-	if from == 0 {
-		return entries, nil
-	}
-	return slices.DeleteFunc(entries, func(e marotte.Entry) bool { return e.Seq < from }), nil
-}
-
-// TurnPage is a chat turn's page: turn's entries from from inclusive, plus the seq the page speaks for. newestSeq is
-// the page's newest entry, or from - 1 for an empty page, never the log's counter, which a concurrent seal could
-// advance past the page. A held turn always has its turn_open.
-func (l *EntryLog) TurnPage(turn string, from uint64) (entries []marotte.Entry, newestSeq uint64, err error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	entries, err = l.turnRangeLocked(turn, from)
-	if err != nil {
-		return nil, 0, err
-	}
-	if n := len(entries); n > 0 {
-		return entries, entries[n-1].Seq, nil
-	}
-	return entries, from - 1, nil
-}
-
 // TurnRead is a read of whole turns taken under the log's lock and decoded outside it, so an append to the log never
 // waits on the decode. It holds the file open: a Rewrite replaces the file by rename, so the read still decodes the
 // sealed bytes its ranges name.
@@ -1838,21 +1824,38 @@ func (l *EntryLog) SnapshotTurns(turns []string, from uint64) (*TurnRead, error)
 		st := l.turns[id]
 		return st == nil || st.reverted
 	})
-	if len(held) == 0 {
+	return l.snapshotLocked(held, from, l.messagesLocked())
+}
+
+// snapshotTurn is the whole of one turn's read, errTurnNotInLog when the log does not hold it or a rewind took it.
+func (l *EntryLog) snapshotTurn(turn string) (*TurnRead, error) {
+	read, err := l.SnapshotTurns([]string{turn}, 0)
+	if err == nil && read == nil {
+		err = fmt.Errorf("%w: %q", errTurnNotInLog, turn)
+	}
+	return read, err
+}
+
+// snapshotLocked is a read of set's lines, turns this log holds, settled by fold; nil for an empty set.
+func (l *EntryLog) snapshotLocked(set []string, from uint64, fold marotte.WorkflowMessageFold) (*TurnRead, error) {
+	if len(set) == 0 {
 		return nil, nil
 	}
 	f, _, err := openChatFile(l.path())
 	if err != nil {
 		return nil, err
 	}
-	want, ranges := l.rangesLocked(held)
-	return &TurnRead{f: f, want: want, ranges: ranges, fold: l.messagesLocked(), from: from}, nil
+	want, ranges := l.rangesLocked(set)
+	return &TurnRead{f: f, want: want, ranges: ranges, fold: fold, from: from}, nil
 }
 
 // Entries decodes the read's lines in file order, each workflow-message row carrying the take-up it had at the
-// snapshot, and closes the file.
+// snapshot, and closes the file. A nil read answers no entries.
 func (r *TurnRead) Entries() ([]marotte.Entry, error) {
-	defer func() { _ = r.f.Close() }()
+	if r == nil {
+		return nil, nil
+	}
+	defer r.close()
 	out, err := decodeRanges(r.f, r.ranges, r.want)
 	if err != nil {
 		return nil, err
@@ -1864,6 +1867,22 @@ func (r *TurnRead) Entries() ([]marotte.Entry, error) {
 		r.fold.Settle(&out[i])
 	}
 	return out, nil
+}
+
+// close releases a read that will not be decoded.
+func (r *TurnRead) close() {
+	if r != nil {
+		_ = r.f.Close()
+	}
+}
+
+// holds reports whether turn is one of the read's turns.
+func (r *TurnRead) holds(turn string) bool {
+	if r == nil {
+		return false
+	}
+	_, ok := r.want[turn]
+	return ok
 }
 
 // rangesLocked is set's byte ranges in file order. A span from lowest to highest offset would read every reverted byte
@@ -1879,19 +1898,6 @@ func (l *EntryLog) rangesLocked(set []string) (map[string]struct{}, []byteRange)
 	return want, ranges
 }
 
-func (l *EntryLog) readSetLocked(set []string) ([]marotte.Entry, error) {
-	if len(set) == 0 {
-		return nil, nil
-	}
-	want, ranges := l.rangesLocked(set)
-	f, _, err := openChatFile(l.path())
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	return decodeRanges(f, ranges, want)
-}
-
 func decodeRanges(f *os.File, ranges []byteRange, want map[string]struct{}) ([]marotte.Entry, error) {
 	r := readEntries(f)
 	var out []marotte.Entry
@@ -1903,19 +1909,6 @@ func decodeRanges(f *os.File, ranges []byteRange, want map[string]struct{}) ([]m
 		if out, err = decodeEntryRange(br, want, out); err != nil {
 			return nil, err
 		}
-	}
-	return out, nil
-}
-
-// readSurvivingLocked is readSetLocked over surviving turns, each workflow-message row carrying its surviving take-up.
-func (l *EntryLog) readSurvivingLocked(set []string) ([]marotte.Entry, error) {
-	out, err := l.readSetLocked(set)
-	if err != nil {
-		return nil, err
-	}
-	fold := l.messagesLocked()
-	for i := range out {
-		fold.Settle(&out[i])
 	}
 	return out, nil
 }

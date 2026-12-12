@@ -93,7 +93,11 @@ func TestArrivalOrderIsPersistedOrder(t *testing.T) {
 		}
 		d.step(n+1, -1, "")
 
-		persisted, _, err := lg.TurnPage(opened.Turn, 0)
+		read, err := lg.SnapshotTurns([]string{opened.Turn}, 0)
+		if err != nil || read == nil {
+			rt.Fatalf("read the turn back: %v (held %v)", err, read != nil)
+		}
+		persisted, err := read.Entries()
 		if err != nil {
 			rt.Fatalf("read the turn back: %v", err)
 		}

@@ -15,21 +15,26 @@ import (
 // bind on any of those turns whose session is the chat's current one, because a
 // bind is valid only on the session that minted it. Absent, the target has no KAS id.
 func (s *Store) PromptTarget(ctx context.Context, chatID marotte.ChatID, promptID string) (marotte.PromptTarget, bool, error) {
-	var target marotte.PromptTarget
-	found := false
+	var read *TurnRead
+	var session string
 	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
 		c, err := s.load(ctx, chatID)
 		if err != nil {
 			return err
 		}
-		entries, err := l.All()
-		if err != nil {
-			return err
-		}
-		target, found = promptTargetIn(entries, promptID, c.ACPSessionID)
-		return nil
+		session = c.ACPSessionID
+		read, err = l.snapshotAll()
+		return err
 	})
-	return target, found, err
+	if err != nil {
+		return marotte.PromptTarget{}, false, err
+	}
+	entries, err := read.Entries()
+	if err != nil {
+		return marotte.PromptTarget{}, false, err
+	}
+	target, found := promptTargetIn(entries, promptID, session)
+	return target, found, nil
 }
 
 // promptTargetIn is PromptTarget's scan over a whole log: the earliest turn_open
@@ -127,16 +132,11 @@ func (s *Store) HeldSubmission(ctx context.Context, chatID marotte.ChatID, row *
 // PromptReceipt reads what the log holds of promptID. A bind counts on any session: it proves KAS
 // accepted the message, whichever session the chat holds now.
 func (s *Store) PromptReceipt(ctx context.Context, chatID marotte.ChatID, promptID string) (marotte.PromptReceipt, error) {
-	var r marotte.PromptReceipt
-	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
-		entries, err := l.All()
-		if err != nil {
-			return err
-		}
-		r = promptReceiptIn(entries, promptID)
-		return nil
-	})
-	return r, err
+	entries, err := s.All(ctx, chatID)
+	if err != nil {
+		return marotte.PromptReceipt{}, err
+	}
+	return promptReceiptIn(entries, promptID), nil
 }
 
 func promptReceiptIn(entries []marotte.Entry, promptID string) marotte.PromptReceipt {
@@ -160,71 +160,62 @@ func promptReceiptIn(entries []marotte.Entry, promptID string) marotte.PromptRec
 // PromptAttachmentPaths is every attachment path on the log's prompts after the
 // compaction watermark entry (the whole log when watermark is ""), in turn order.
 func (s *Store) PromptAttachmentPaths(ctx context.Context, chatID marotte.ChatID, watermark string) ([]string, error) {
+	entries, err := s.All(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
 	var paths []string
-	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
-		entries, err := l.All()
-		if err != nil {
-			return err
+	for i := range entries {
+		e := &entries[i]
+		if e.Kind == marotte.EntryKindCompaction && e.ID == watermark {
+			paths = paths[:0]
+			continue
 		}
-		for i := range entries {
-			e := &entries[i]
-			if e.Kind == marotte.EntryKindCompaction && e.ID == watermark {
-				paths = paths[:0]
-				continue
-			}
-			open, ok := promptOf(e)
-			if !ok {
-				continue
-			}
-			for _, a := range open.Prompt.Attachments {
-				paths = append(paths, a.Path)
-			}
+		open, ok := promptOf(e)
+		if !ok {
+			continue
 		}
-		return nil
-	})
-	return paths, err
+		for _, a := range open.Prompt.Attachments {
+			paths = append(paths, a.Path)
+		}
+	}
+	return paths, nil
 }
 
 // PromptTexts is every prompt text the chat's log holds, in turn order.
 func (s *Store) PromptTexts(ctx context.Context, chatID marotte.ChatID) ([]string, error) {
+	entries, err := s.All(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
 	var texts []string
-	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
-		entries, err := l.All()
-		if err != nil {
-			return err
+	for i := range entries {
+		if open, ok := promptOf(&entries[i]); ok {
+			texts = append(texts, open.Prompt.Text)
 		}
-		for i := range entries {
-			if open, ok := promptOf(&entries[i]); ok {
-				texts = append(texts, open.Prompt.Text)
-			}
-		}
-		return nil
-	})
-	return texts, err
+	}
+	return texts, nil
 }
 
 // EmptyCompactions counts the chat's empty-summary compaction entries, which
 // numbers the next one's id.
 func (s *Store) EmptyCompactions(ctx context.Context, chatID marotte.ChatID) (int, error) {
+	entries, err := s.All(ctx, chatID)
+	if err != nil {
+		return 0, err
+	}
 	n := 0
-	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
-		entries, err := l.All()
-		if err != nil {
-			return err
+	for i := range entries {
+		e := &entries[i]
+		if e.Kind != marotte.EntryKindCompaction {
+			continue
 		}
-		for i := range entries {
-			e := &entries[i]
-			if e.Kind != marotte.EntryKindCompaction {
-				continue
-			}
-			var c marotte.EntryCompaction
-			if json.Unmarshal(e.Payload, &c) == nil && c.Summary == "" {
-				n++
-			}
+		var c marotte.EntryCompaction
+		if json.Unmarshal(e.Payload, &c) == nil && c.Summary == "" {
+			n++
 		}
-		return nil
-	})
-	return n, err
+	}
+	return n, nil
 }
 
 // TurnCount is the header's turn_count; found and err as Lookup answers them.

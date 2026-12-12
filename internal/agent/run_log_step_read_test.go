@@ -94,6 +94,46 @@ func TestRunLog_AnAppendLandsWhileAStepReadDecodes(t *testing.T) {
 	}
 }
 
+// A live frame of the run is never held behind a turn range read's decode either.
+func TestRunLog_AnAppendLandsWhileATurnRangeDecodes(t *testing.T) {
+	r := newRunLog(t.TempDir())
+	path := stepReadLog(t, r, 3, 200)
+	live := r.turn("wf1", "root/lane-2:build")
+	ctx := t.Context()
+	whole, _, _, _, err := r.stepTurns(ctx, "wf1", path)
+	if err != nil || len(whole) != 200 {
+		t.Fatalf("Setup: stepTurns = %d entries, err %v; want the step's 200", len(whole), err)
+	}
+	turn, from := whole[0].Turn, whole[1].Seq
+	appended := make(chan error, 1)
+	reached := false
+	stepReadHook = func() {
+		reached = true
+		go func() {
+			_, err := live.ModelSwitched(ctx, &marotte.EntryModelSwitched{From: "a", To: "b"})
+			appended <- err
+		}()
+		select {
+		case err := <-appended:
+			if err != nil {
+				t.Errorf("append during the decode: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("an append waited on a turn range read's decode")
+		}
+	}
+	t.Cleanup(func() { stepReadHook = nil })
+
+	entries, _, _, found, err := r.turnRange(ctx, "wf1", turn, from)
+
+	if !reached {
+		t.Fatal("the turn range read never decoded outside its locks")
+	}
+	if err != nil || !found || len(entries) != 199 {
+		t.Fatalf("turnRange(from its second entry) = %d entries, found %v, err %v; want the turn's 199 past its turn_open", len(entries), found, err)
+	}
+}
+
 // A rewrite that replaces the file between the read's snapshot and its decode leaves the answer
 // the snapshot's: the read holds the old file open and decodes sealed bytes no rewrite touches.
 func TestRunLog_AStepReadAnswersItsSnapshotAcrossARewrite(t *testing.T) {
