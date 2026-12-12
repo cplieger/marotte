@@ -2320,7 +2320,8 @@ func (bc *bridgeCoordinator) thinkingOffFor(rec *marotte.Chat, model string) (bo
 
 // persistModelSwitch records a landed switch: the model_switched entry into the open turn
 // (lanes sealed first) or after the newest close, none on an unstarted chat, then the header
-// lands the move (landOn) and resets usage. Detached context.
+// lands the move (landOn) and resets usage but the credit figure, since KAS's session_usage
+// total runs on across a switch. Detached context.
 func (bc *bridgeCoordinator) persistModelSwitch(ctx context.Context, chatID marotte.ChatID, mv *effortDecision, contextSize int) {
 	ctx = durable.Context(ctx)
 	bc.appendModelSwitched(ctx, chatID, "switch_model", &marotte.EntryModelSwitched{
@@ -2331,8 +2332,7 @@ func (bc *bridgeCoordinator) persistModelSwitch(ctx context.Context, chatID maro
 			return false
 		}
 		mv.landOn(c)
-		c.Usage = marotte.Usage{ContextSize: contextSize}
-		c.ResetSpend()
+		c.Usage = marotte.Usage{ContextSize: contextSize, Credits: c.Usage.Credits}
 		return true
 	}); err != nil {
 		slog.Error("switch_model: persist model", "chat_id", chatID, "error", err)

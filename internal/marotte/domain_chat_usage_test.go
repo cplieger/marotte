@@ -40,14 +40,14 @@ func TestRecordSession_FoldsTheSessionTotalIntoTheOffset(t *testing.T) {
 	}
 }
 
-// Subtracting a total and adding it back must read as no spend, not as a sub-cent one.
-func TestResetSpend_LeavesNoFloatResidue(t *testing.T) {
+// Subtracting an inherited baseline and adding the same spend back must read as no spend, not as a sub-cent one.
+func TestSetSessionCredits_InheritedBaselineLeavesNoFloatResidue(t *testing.T) {
 	// Runtime addition: Go folds a constant 0.1+0.2 to exactly 0.3.
 	tenth, fifth := 0.1, 0.2
 	var c Chat
 	c.RecordSession("s1")
-	c.SetSessionCredits("s1", 0.3, false)
-	c.ResetSpend()
+	c.SpendInherited = true
+	c.SetSessionCredits("s1", 0.3, true)
 	c.SetSessionCredits("s1", tenth+fifth, false)
 	if c.Usage.Credits != 0 {
 		t.Errorf("Usage.Credits = %v, want exactly 0", c.Usage.Credits)
