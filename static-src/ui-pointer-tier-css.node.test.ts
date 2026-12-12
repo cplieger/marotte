@@ -72,15 +72,25 @@ function marotteSheets(): { name: string; css: string }[] {
     .map((name) => ({ name, css: read("css", name) }));
 }
 
-/** The tokens ui's root rules keyed on the attribute set, with each tier's values. marotte writes
- *  no data-targets, so a rule that excludes only data-targets="larger" holds on its tier. */
-function uiTier(value: "fine" | "coarse"): Map<string, string> {
+// The six root properties ui's docs/design.md says the tier sets and an app never sets.
+const TIER_TOKENS = [
+  "--cp-pointer",
+  "--cp-targets",
+  "--cp-control-h",
+  "--cp-control-h-sm",
+  "--cp-hit-min",
+  "--cp-row-h",
+];
+
+/** ui's two unnested stated-fine :root rules, merged. The data-targets exclusion holds on
+ *  marotte's fine tier because marotte writes no data-targets, which the fine-floor test checks. */
+function uiFineTier(): Map<string, string> {
   const out = new Map<string, string>();
   const keyed = rules(ui).filter(
     (r) =>
       r.at.length === 0 &&
-      (r.selector === `:root:where([data-pointer="${value}"])` ||
-        r.selector === `:root:where([data-pointer="${value}"]:not([data-targets="larger"]))`),
+      (r.selector === ':root:where([data-pointer="fine"])' ||
+        r.selector === ':root:where([data-pointer="fine"]:not([data-targets="larger"]))'),
   );
   for (const r of keyed) {
     for (const [k, v] of r.decls) {
@@ -92,8 +102,8 @@ function uiTier(value: "fine" | "coarse"): Map<string, string> {
 
 describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
   // ui's coarse tier is its plain :root default, which a stated "coarse" keeps by
-  // excluding itself from the fine media arm; its fine tier has its own rule.
-  const fine = uiTier("fine");
+  // excluding itself from every fine media-arm rule; its stated fine tier has its own rules.
+  const fine = uiFineTier();
   const coarseDefault = new Map(
     rules(ui)
       .filter((r) => r.at.length === 0 && r.selector === ":root" && r.decls.has("--cp-pointer"))
@@ -103,12 +113,20 @@ describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
   it("follow the two values pointer-tier.ts writes", () => {
     expect(fine.get("--cp-pointer")).toBe("fine");
     expect(coarseDefault.get("--cp-pointer")).toBe("coarse");
-    expect(ui).toContain(':root:where(:not([data-pointer="coarse"]))');
+    const arm = rules(ui).filter(
+      (r) => r.at[0] === "@media not (pointer: coarse)" && TIER_TOKENS.some((t) => r.decls.has(t)),
+    );
+    const sizes = arm.filter((r) => r.decls.has("--cp-hit-min"));
+    expect(sizes, "the fine media arm's size rule").toHaveLength(1);
+    expect(px(sizes[0]?.decls.get("--cp-hit-min"))).toBe(24);
+    const keepsCoarse = /:not\([^)]*\[data-pointer="coarse"\]/;
+    expect(arm.map((r) => r.selector).filter((s) => !keepsCoarse.test(s))).toEqual([]);
   });
 
   it("are set by no marotte sheet, so no tier is pinned to one value", () => {
-    const tokens = [...fine.keys()];
-    expect(tokens, "the library's data-pointer keyed :root rules").toContain("--cp-hit-min");
+    expect([...fine.keys()]).toEqual(expect.arrayContaining(TIER_TOKENS));
+    expect([...coarseDefault.keys()]).toEqual(expect.arrayContaining(TIER_TOKENS));
+    const tokens = [...new Set([...fine.keys(), ...coarseDefault.keys()])];
     const pinned = marotteSheets().flatMap((s) =>
       rules(s.css).flatMap((r) =>
         tokens.filter((t) => r.decls.has(t)).map((t) => `${s.name} ${r.selector}: ${t}`),
@@ -144,6 +162,10 @@ describe("@cplieger/ui's control sizes on marotte's pointer tier", () => {
       .map((r) => r.decls.get("--hit-floor"))
       .filter((v) => v !== undefined && !v.startsWith("var("));
     expect(floor).toHaveLength(1);
+    const writers = [...marotteSheets(), { name: "pointer-tier.ts", css: read("pointer-tier.ts") }]
+      .filter((s) => /data-targets|dataset\.targets/.test(s.css))
+      .map((s) => s.name);
+    expect(writers, "a data-targets writer lifts ui's fine tier off marotte's floor").toEqual([]);
     expect(px(fine.get("--cp-hit-min"))).toBe(px(floor[0]));
     expect(px(floor[0])).toBe(24);
   });

@@ -140,8 +140,7 @@ const UI = "../node_modules/@cplieger/ui/css/system.css";
 
 // Each member's cost: the scroll hold's read p50 after a text write with every rule, minus the same with the member
 // dropped, two runs of eight interleaved pairs (chat-long x10, Chromium desktop, @cplieger/ui 1.3.0-dev.90).
-// Dropping nothing reads +0.25 and +0.75 ms, the noise; dropping these four, `.effort-row:has(> .effort-track)` and two
-// members ui has since removed together -0.55 and -0.25 ms. A new or changed member is measured the same way before it joins.
+// Dropping nothing reads +0.25 and +0.75 ms, the noise. A new or changed member is measured the same way before it joins.
 const MEASURED_CHEAP = [
   `${UI}: .cp-table tbody tr:has(:focus-visible) > :is(td, th)`, // -0.65, +0.35 ms
   `${UI}: .cp-table tr:has(> td[data-col="select"] input:checked) > :is(td, th)`, // -0.5, -0.1 ms
