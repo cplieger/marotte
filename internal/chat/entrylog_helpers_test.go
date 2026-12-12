@@ -19,16 +19,15 @@ func readWindow(l *EntryLog, turns int, before string, maxBytes int64) (decodedW
 
 // turnPage is the range read of turn from seq from inclusive, with the seq the page speaks for.
 func turnPage(l *EntryLog, turn string, from uint64) ([]marotte.Entry, uint64, error) {
-	read, err := l.snapshotTurn(turn)
+	read, err := l.snapshotTurn(turn, from)
 	if err != nil {
 		return nil, 0, err
 	}
-	whole, err := read.Entries()
+	page, err := read.Entries()
 	if err != nil {
 		return nil, 0, err
 	}
-	page, _, newestSeq := turnPageOf(whole, from)
-	return page, newestSeq, nil
+	return page, pageNewestSeq(page, from), nil
 }
 
 // turnRange is turnPage without the page's seq.

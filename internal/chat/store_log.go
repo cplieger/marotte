@@ -526,7 +526,7 @@ type TurnPage struct {
 	Entries     []marotte.Entry
 	OpenEntries []marotte.OpenEntry
 	Subject     []*marotte.SubjectStamp
-	// calls are the turn's tool_calls before `after`, which a result in Entries may settle.
+	// calls are the turn's tool_calls before `after` that a result in Entries may join.
 	calls []marotte.Entry
 }
 
@@ -543,15 +543,15 @@ func (s *Store) TurnPage(ctx context.Context, chatID marotte.ChatID, turn string
 	if s.openTurns != nil {
 		tails = s.openTurns(chatID)
 	}
-	read, cards, err := s.turnSnapshot(ctx, chatID, turn)
+	read, cards, err := s.turnSnapshot(ctx, chatID, turn, from)
 	if err != nil {
 		return nil, err
 	}
-	whole, err := read.Entries()
+	entries, calls, err := read.Range()
 	if err != nil {
 		return nil, err
 	}
-	entries, calls, newestSeq := turnPageOf(whole, from)
+	newestSeq := pageNewestSeq(entries, from)
 	nameChildCards(cards, entries)
 	page := &TurnPage{
 		Entries:     entries,
@@ -574,8 +574,8 @@ func (s *Store) TurnPage(ctx context.Context, chatID marotte.ChatID, turn string
 	return page, nil
 }
 
-// turnSnapshot is TurnPage's read under the chat's lock: the whole turn, and the cards to name.
-func (s *Store) turnSnapshot(ctx context.Context, chatID marotte.ChatID, turn string) (*TurnRead, map[string]string, error) {
+// turnSnapshot is TurnPage's read under the chat's lock: the turn from seq from, and the cards to name.
+func (s *Store) turnSnapshot(ctx context.Context, chatID marotte.ChatID, turn string, from uint64) (*TurnRead, map[string]string, error) {
 	m := s.lock(chatID)
 	m.Lock()
 	defer m.Unlock()
@@ -583,28 +583,21 @@ func (s *Store) turnSnapshot(ctx context.Context, chatID marotte.ChatID, turn st
 	if err != nil {
 		return nil, nil, err
 	}
-	read, err := l.snapshotTurn(turn)
+	read, err := l.snapshotTurn(turn, from)
 	if err != nil {
 		return nil, nil, err
 	}
 	return read, s.childCardsLocked(chatID), nil
 }
 
-// turnPageOf splits a whole turn at seq from: the page's entries from it inclusive, the tool_calls below it, which a
-// result in the page may settle, and the seq the page speaks for. That is the page's newest entry, or from - 1 for an
-// empty page, never the log's counter, which a concurrent seal could advance past the page. A held turn always has
-// its turn_open, so from == 0 is never an empty page.
-func turnPageOf(whole []marotte.Entry, from uint64) (page, calls []marotte.Entry, newestSeq uint64) {
-	if from > 0 {
-		calls = slices.DeleteFunc(slices.Clone(whole), func(e marotte.Entry) bool {
-			return e.Seq >= from || e.Kind != marotte.EntryKindToolCall
-		})
-		whole = slices.DeleteFunc(whole, func(e marotte.Entry) bool { return e.Seq < from })
+// pageNewestSeq is the seq a page of a turn from seq from speaks for: its newest entry, or from - 1 for an empty page,
+// never the log's counter, which a concurrent seal could advance past the page. A held turn always has its turn_open,
+// so from == 0 is never an empty page.
+func pageNewestSeq(page []marotte.Entry, from uint64) uint64 {
+	if n := len(page); n > 0 {
+		return page[n-1].Seq
 	}
-	if n := len(whole); n > 0 {
-		return whole, calls, whole[n-1].Seq
-	}
-	return whole, calls, from - 1
+	return from - 1
 }
 
 // liveTurnVersion is the live_turn subject's version, `<turn>:<seq>`: the one
