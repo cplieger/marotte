@@ -46,10 +46,16 @@ func (st *Settings) cacheConfigurationState(raw json.RawMessage) {
 	st.kiroDefaults.stated, st.kiroDefaults.fallbacks, st.kiroDefaults.picker, st.kiroDefaults.memory = stated, fallbacks, picker, memory
 	st.kiroDefaults.known = true
 	st.kiroDefaults.mu.Unlock()
+	afterMemory := st.DeviceMemory()
 	changed := !maps.Equal(before, st.KiroDefaults()) || !slices.Equal(beforeFallbacks, fallbacks) ||
-		!sameModelPicker(beforePicker, picker) || !sameDeviceMemory(beforeMemory, st.DeviceMemory())
+		!sameModelPicker(beforePicker, picker) || !sameDeviceMemory(beforeMemory, afterMemory)
 	if changed {
 		st.announceSettings()
+	}
+	// Every view, not only a mode move: a rule write that failed is retried, and steady state writes nothing.
+	st.followMemoryOffRule()
+	if !sameDeviceMemoryMode(beforeMemory, afterMemory) {
+		st.deviceMemoryChanged()
 	}
 	// Every view, not only a changed one: a restarted engine with Model fallback just turned on reports the same rows.
 	st.seedModelFallbacksSoon()
@@ -80,12 +86,36 @@ func (st *Settings) deviceMemoryView() translate.DeviceMemoryView {
 	return st.kiroDefaults.memory
 }
 
+// deviceMemoryMode is KAS's device memoryMode value, empty while no view has been read.
+func (st *Settings) deviceMemoryMode() string {
+	st.kiroDefaults.mu.Lock()
+	defer st.kiroDefaults.mu.Unlock()
+	if !st.kiroDefaults.known {
+		return ""
+	}
+	mode, _ := st.kiroDefaults.memory.Values()
+	return mode
+}
+
+func (st *Settings) deviceMemoryChanged() {
+	if st.onDeviceMemoryChanged != nil {
+		st.onDeviceMemoryChanged()
+	}
+}
+
 // storeDeviceMemoryRow puts a row _kiro/configuration/set answered in the cached view, so GET /api/settings answers it
 // before KAS pushes the next view.
 func (st *Settings) storeDeviceMemoryRow(row json.RawMessage) {
 	st.kiroDefaults.mu.Lock()
 	defer st.kiroDefaults.mu.Unlock()
 	st.kiroDefaults.memory.Store(row)
+}
+
+func sameDeviceMemoryMode(a, b *marotte.DeviceMemory) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Mode == b.Mode
 }
 
 func sameDeviceMemory(a, b *marotte.DeviceMemory) bool {

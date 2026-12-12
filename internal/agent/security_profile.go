@@ -200,7 +200,7 @@ func (bc *bridgeCoordinator) reloadWhenUnheld(chatID marotte.ChatID, lc *chatLif
 	for lc.awaitReloadUnheld(ctx, sb) && !bc.configHeld() && bc.bridge.mgr.get(chatID) == sb {
 		refused := lc.closeRefusalCount()
 		if err := bc.LoadSession(ctx, chatID); err != nil {
-			slog.Warn("a chat's session could not reload on its new security profile; its next message reloads it",
+			slog.Warn("a chat's session could not reload in the background; its next message reloads it",
 				"chat_id", chatID, "error", err)
 			return
 		}

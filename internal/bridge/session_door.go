@@ -122,6 +122,7 @@ func sessionSpawnOf(o *marotte.SessionOpts) kascap.SessionSpawn {
 		AutoCompactionThreshold: o.AutoCompactionThreshold,
 		ProfileAgentTurns:       o.Role == marotte.SessionRoleChat,
 		MemoryFromDevice:        o.MemoryFromDevice,
+		DeviceMemoryMode:        o.DeviceMemoryMode,
 		BackgroundJobs:          o.Features.BackgroundJobs,
 		BackgroundJobsAutoMove:  o.Features.BackgroundJobsAutoMove,
 		DefaultV2:               o.Features.DefaultV2,
@@ -433,6 +434,7 @@ func (e *Engine) LoadSession(ctx context.Context, o *marotte.SessionOpts, attach
 	s.applySupervised(dctx, o.Supervised)
 	// A chat created in another mode, or under another setting, never had the value applied.
 	s.applyConfigOptions(dctx)
+	s.stopStrandedReflection(dctx, resp.Result)
 	if err := s.open(false); err != nil {
 		return nil, err
 	}
@@ -642,6 +644,38 @@ func (s *Session) applyConfigOptions(ctx context.Context) {
 				"session_id", s.id, "option", id, "want", o.want, "error", err)
 		}
 	}
+}
+
+// stopStrandedReflection turns reflection off on a loaded session whose record kept memory on although the load stated
+// a Use-only device mode (kascap.SessionSpawn.LoadStatesMemory); reflection is the one member of such a record a client
+// can still change, and the record is already explicit, so the change pins nothing. Best-effort.
+func (s *Session) stopStrandedReflection(ctx context.Context, result json.RawMessage) {
+	if !s.spawn.LoadStatesMemory() {
+		return
+	}
+	var r struct {
+		Meta struct {
+			MemoryConfig *struct {
+				Mode       string `json:"mode"`
+				Reflection bool   `json:"reflection"`
+			} `json:"memoryConfig"`
+		} `json:"_meta"`
+	}
+	if json.Unmarshal(result, &r) != nil || r.Meta.MemoryConfig == nil || r.Meta.MemoryConfig.Mode != "read_write" ||
+		!r.Meta.MemoryConfig.Reflection {
+		return
+	}
+	if _, err := s.doorSetConfig(ctx, map[string]any{
+		marotte.KeySessionID: s.id,
+		keyConfigID:          marotte.ConfigOptionMemoryReflection,
+		keyConfigValue:       "off",
+	}); err != nil {
+		slog.Warn("a session kept memory on under a device choice that creates none, and its reflection could not be "+
+			"turned off", "session_id", s.id, "error", marotte.RefusalCause(err))
+		return
+	}
+	slog.Info("a session kept memory on under a device choice that creates none; its reflection is now off",
+		"session_id", s.id)
 }
 
 // adoptLoadedSession copies a session/load result onto the session, falling back to the requested model when the

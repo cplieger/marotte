@@ -2275,6 +2275,30 @@ func TestSessionDoor_MemoryOffUnlessTheDoorTakesTheDevice(t *testing.T) {
 	}
 }
 
+// TestSessionDoor_LoadStatesAUseOnlyDeviceMemory pins that a chat's session/load states a read_only device memory
+// mode, so a session KAS recorded before the device choice existed stops writing memories under Use-only; every other
+// mode, and session/new, stay withheld, so KAS reads the device itself and no load pins a record to off.
+func TestSessionDoor_LoadStatesAUseOnlyDeviceMemory(t *testing.T) {
+	for _, method := range []string{"session/new", "session/load"} {
+		for _, mode := range []string{"", "disabled", "read_only", "read_write"} {
+			t.Run(fmt.Sprintf("%s mode=%q", strings.TrimPrefix(method, "session/"), mode), func(t *testing.T) {
+				opts := &marotte.SessionOpts{Model: "m", Role: marotte.SessionRoleChat, MemoryFromDevice: true, DeviceMemoryMode: mode}
+				if method == "session/load" {
+					opts.SessionID = "sess_resume_door"
+				}
+				got, present := metaKiroSettings(t, captureRequest(t, method, opts))["memory"]
+				states := method == "session/load" && mode == "read_only"
+				switch want := map[string]any{"mode": mode, "reflection": false}; {
+				case states && !reflect.DeepEqual(got, want):
+					t.Errorf("%s sent memory %#v (present %v), want %#v", method, got, present, want)
+				case !states && present:
+					t.Errorf("%s sent memory %#v, want it withheld so KAS takes the device choice", method, got)
+				}
+			})
+		}
+	}
+}
+
 // TestSessionDoorCarriesDisableAutoCompaction pins SessionOpts.DisableAutoCompaction on both verbs in both states.
 func TestSessionDoorCarriesDisableAutoCompaction(t *testing.T) {
 	for _, method := range []string{"session/new", "session/load"} {

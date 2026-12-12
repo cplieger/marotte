@@ -194,6 +194,9 @@ const (
 	// _meta.kiro.settings.sessionTools.messaging sets at the door. Its value is the STRING SessionMessagingOn or
 	// SessionMessagingOff, and KAS refuses it with -32000 while a turn runs.
 	ConfigOptionSessionMessaging = "sessionToolsMessaging"
+	// ConfigOptionMemoryReflection is the session's automatic memory extraction, the STRING "on" or "off"; KAS offers
+	// no session option for the memory mode itself.
+	ConfigOptionMemoryReflection = "memoryReflection"
 )
 
 // The sessionToolsMessaging option's two values.

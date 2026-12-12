@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/workspace"
 )
 
 // Settings owns the KAS configuration surface (knowledge, hooks, governance, Cedar policy queries) and its
@@ -21,10 +22,14 @@ type Settings struct {
 	broadcast func(context.Context, marotte.ServerEvent)
 	// onLocksChanged runs when the lock map moves; it reads the locks itself, since two runs can finish in either order.
 	onLocksChanged func(context.Context)
+	// onDeviceMemoryChanged runs once the cached device Memory choice moved, after the cache holds the new one.
+	onDeviceMemoryChanged func()
 	// onGatewayKeyChanged runs once kiro-cli stored or removed the gateway key.
 	onGatewayKeyChanged func()
 	// onAdminResolved runs once, when the administrator rules first become known; publishGovernance calls it inline, so it must not block.
 	onAdminResolved func()
+	// kiroHomeDir is workspace.KiroHomeDir; a field because parallel tests cannot set HOME.
+	kiroHomeDir func() (string, error)
 	// kiroAccount reports whether a Kiro account, not an API key, signs the engine in now.
 	kiroAccount func() bool
 	// hookLocks orders a hook toggle's checks and write on one hook file (hook_entries.go).
@@ -37,9 +42,10 @@ type Settings struct {
 
 func newSettings(lc *lifetime, broadcast func(context.Context, marotte.ServerEvent)) *Settings {
 	return &Settings{
-		governance: newGovernanceCache(),
-		lifecycle:  lc,
-		broadcast:  broadcast,
+		governance:  newGovernanceCache(),
+		lifecycle:   lc,
+		broadcast:   broadcast,
+		kiroHomeDir: workspace.KiroHomeDir,
 	}
 }
 

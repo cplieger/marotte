@@ -135,6 +135,9 @@ type SessionSpawn struct {
 	WorkflowCreatorEffort string
 	// CodeReviewLaunch rides codeReview as launch while CodeReview is on; empty withholds the member.
 	CodeReviewLaunch string
+	// DeviceMemoryMode is KAS's device memoryMode ("disabled", "read_only" or "read_write") while MemoryFromDevice;
+	// empty while marotte has not read it. LoadStatesMemory says when a door states it.
+	DeviceMemoryMode string
 	// Presets are the KAS policy-preset ids of the active security profile (policyfile.Profile). EMPTY means the
 	// Custom profile, so the key is withheld. KAS persists neither door's ids, so both doors resolve from this field.
 	Presets []string
@@ -170,6 +173,13 @@ type SessionSpawn struct {
 	// RequireExisting is set by session/load only, which then refuses a session KAS holds no record of instead of
 	// creating it blank.
 	RequireExisting bool
+}
+
+// LoadStatesMemory is whether a device-memory load states the device mode: only read_only, which a record KAS has not
+// decided takes and keeps. Off is held live by internal/agent's user-scope memory deny instead, so a load never pins a
+// record to it, and a stated read_write would pin such a record to memory on through a later Off.
+func (s *SessionSpawn) LoadStatesMemory() bool {
+	return s.MemoryFromDevice && s.RequireExisting && s.DeviceMemoryMode == "read_only"
 }
 
 // Prompt carries the per-prompt facts the prompt door's rows read.

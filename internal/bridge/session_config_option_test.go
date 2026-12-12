@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,7 +14,8 @@ import (
 
 // configOptionScript is a fake kiro-cli whose door result offers workflowLaunch at $WL_OFFERED and codeReviewLaunch at
 // $CR_OFFERED (no option when empty), and whose set_config_option reply reports the value sent when $OPT_CONFIRM is
-// 1, else the offered one, as KAS's setter answers for a value it ignored. Every request is appended to $RPC_CAPTURE.
+// 1, else the offered one, as KAS's setter answers for a value it ignored. $MEM_CONFIG, when set, is the door result's
+// _meta.memoryConfig. Every request is appended to $RPC_CAPTURE.
 const configOptionScript = `#!/bin/sh
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$RPC_CAPTURE"
@@ -24,12 +26,14 @@ while IFS= read -r line; do
   opts=''
   if [ -n "$WL_OFFERED" ]; then opts="$opts"',{"id":"workflowLaunch","type":"select","currentValue":"'"$WL_OFFERED"'"}'; fi
   if [ -n "$CR_OFFERED" ]; then opts="$opts"',{"id":"codeReviewLaunch","type":"select","currentValue":"'"$CR_OFFERED"'"}'; fi
+  meta=''
+  if [ -n "$MEM_CONFIG" ]; then meta=',"_meta":{"memoryConfig":'"$MEM_CONFIG"'}'; fi
   case "$method" in
     initialize)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"serverInfo":{"name":"fake"}}}\n' "$id"
       ;;
     session/new|session/load)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"%s","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"d"}]},"configOptions":[{"id":"model","currentValue":"m","options":[{"value":"m","name":"M","description":"x","_meta":{"kiro":{"rateMultiplier":1.0}}}]}%s]}}\n' "$id" "$sid" "$opts"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"%s","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"d"}]},"configOptions":[{"id":"model","currentValue":"m","options":[{"value":"m","name":"M","description":"x","_meta":{"kiro":{"rateMultiplier":1.0}}}]}%s]%s}}\n' "$id" "$sid" "$opts" "$meta"
       ;;
     session/set_config_option)
       cid=$(echo "$line" | sed -n 's/.*"configId":"\([^"]*\)".*/\1/p')
@@ -88,6 +92,7 @@ func openConfigOptionSession(t *testing.T, offers map[string]string, confirm boo
 	t.Setenv("RPC_CAPTURE", capture)
 	t.Setenv("WL_OFFERED", offers["WL_OFFERED"])
 	t.Setenv("CR_OFFERED", offers["CR_OFFERED"])
+	t.Setenv("MEM_CONFIG", offers["MEM_CONFIG"])
 	confirmEnv := "0"
 	if confirm {
 		confirmEnv = "1"
@@ -246,6 +251,36 @@ func TestSessionDoors_CarryCodeReviewLaunch(t *testing.T) {
 			line := captureRequest(t, method, opts)
 			if got := metaKiroSettings(t, line)["codeReview"]; !reflect.DeepEqual(got, want) {
 				t.Errorf("%s codeReview = %#v, want %#v", method, got, want)
+			}
+		})
+	}
+}
+
+// TestLoadSession_StopsReflectionOnARecordThatKeptMemoryOn pins that a load stating a Use-only device memory, answered
+// with a record still at read_write and reflecting, turns the session's reflection off: KAS keeps an explicit record's
+// config whatever a load states, and reflection is the one member a client can still change.
+func TestLoadSession_StopsReflectionOnARecordThatKeptMemoryOn(t *testing.T) {
+	learning := `{"mode":"read_write","reflection":true}`
+	for _, tc := range []struct {
+		name, device, reply, sessionID string
+		fromDevice                     bool
+		want                           []string
+	}{
+		{name: "explicit record learns under use only", device: "read_only", reply: learning, sessionID: "sess_mem_load", fromDevice: true, want: []string{"off"}},
+		{name: "explicit record learns under off", device: "disabled", reply: learning, sessionID: "sess_mem_load", fromDevice: true},
+		{name: "record took the load", device: "read_only", reply: `{"mode":"read_only","reflection":false}`, sessionID: "sess_mem_load", fromDevice: true},
+		{name: "record writes without reflecting", device: "read_only", reply: `{"mode":"read_write","reflection":false}`, sessionID: "sess_mem_load", fromDevice: true},
+		{name: "device learns", device: "read_write", reply: learning, sessionID: "sess_mem_load", fromDevice: true},
+		{name: "device unread", reply: learning, sessionID: "sess_mem_load", fromDevice: true},
+		{name: "new session", device: "read_only", reply: learning, fromDevice: true},
+		{name: "door off", device: "read_only", reply: learning, sessionID: "sess_mem_load"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, capture := openConfigOptionSession(t, map[string]string{"MEM_CONFIG": tc.reply}, true, &marotte.SessionOpts{
+				Model: "m", SessionID: tc.sessionID, MemoryFromDevice: tc.fromDevice, DeviceMemoryMode: tc.device,
+			})
+			if got := configOptionSets(t, capture, "memoryReflection"); !slices.Equal(got, tc.want) {
+				t.Errorf("memoryReflection sets = %q, want %q", got, tc.want)
 			}
 		})
 	}

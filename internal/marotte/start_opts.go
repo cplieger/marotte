@@ -135,6 +135,8 @@ type SessionOpts struct {
 	// Thinking is the chat's thinking choice (ThinkingOn, ThinkingOff or empty), asserted after
 	// either door when the session reports a different value. Effort is already capped for it.
 	Thinking string
+	// DeviceMemoryMode is KAS's device memoryMode while MemoryFromDevice, empty while unread (kascap.SessionSpawn).
+	DeviceMemoryMode string
 	// Presets are the KAS policy-preset ids of the active security profile (policyfile.Profile),
 	// sent as _meta.kiro.policyPreset on BOTH doors since KAS persists neither. EMPTY is the Custom
 	// profile and withholds the key.
@@ -158,8 +160,8 @@ type SessionOpts struct {
 	// DisableAutoCompaction turns KAS's own compaction off for this session. KAS persists it per session, so every
 	// chat door sends it either way.
 	DisableAutoCompaction bool
-	// MemoryFromDevice withholds settings.memory, so KAS takes kiro-cli's device Memory choice; the zero value sends
-	// memory off. Each door's builder decides it.
+	// MemoryFromDevice lets KAS take kiro-cli's device Memory choice (what a door states then is
+	// kascap.SessionSpawn.LoadStatesMemory's); the zero value sends memory off. Each door's builder decides it.
 	MemoryFromDevice bool
 }
 
