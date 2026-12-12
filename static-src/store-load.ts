@@ -586,6 +586,7 @@ async function readChatList(signal: AbortSignal | undefined): Promise<boolean> {
       name: h.name,
       model: h.model ?? "",
       acp_session_id: h.acp_session_id ?? "",
+      prior_acp_session_ids: h.prior_acp_session_ids ?? [],
       current_mode_id: h.current_mode_id ?? "",
       supervised_mode: h.supervised_mode ?? false,
       messaging_off: h.messaging_off ?? false,

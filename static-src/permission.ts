@@ -114,6 +114,7 @@ function buildToolPermissionCard(
   const body = el("div", { className: "approval-body" });
   const mcp = payload.mcp_tool;
   const command = isModeSwitch || mcp !== undefined ? undefined : payload.command;
+  const createSession = payload.create_session;
   // The box below is the one statement of a command, whole; the title repeats it cut.
   const heading = isModeSwitch
     ? "Switch session mode"
@@ -121,7 +122,9 @@ function buildToolPermissionCard(
       ? formatMCPToolName(mcp.tool_name)
       : command !== undefined
         ? "Run this command"
-        : title;
+        : createSession !== undefined
+          ? "Start a new chat with this task"
+          : title;
   body.appendChild(el("strong", null, heading));
 
   if (isModeSwitch) {
@@ -217,7 +220,24 @@ function buildToolPermissionCard(
   const inputSlot = el("div", { className: "approval-tool-input" });
   body.appendChild(inputSlot);
   if (command !== undefined) {
-    appendCommandBox(body, command);
+    appendCommandBox(body, command, "command");
+  }
+  if (createSession !== undefined) {
+    appendCommandBox(body, createSession.prompt, "task");
+    const requested = [
+      createSession.agent !== undefined && `agent ${createSession.agent}`,
+      createSession.model !== undefined && `model ${createSession.model}`,
+      createSession.effort !== undefined && `effort ${createSession.effort}`,
+    ].filter((part) => part !== false);
+    if (requested.length > 0) {
+      body.appendChild(
+        el(
+          "div",
+          { className: "approval-origin approval-requested" },
+          `With ${requested.join(", ")}`,
+        ),
+      );
+    }
   }
 
   const noteKind = payload.rejection_note;
@@ -296,7 +316,13 @@ function buildToolPermissionCard(
     actions.appendChild(btn);
   }
 
-  const asks = command !== undefined ? "command" : isModeSwitch ? "mode" : "input";
+  // A create-session card states its input in the task box, as a command card does.
+  const asks =
+    command !== undefined || createSession !== undefined
+      ? "command"
+      : isModeSwitch
+        ? "mode"
+        : "input";
   const refill = bindToolInput(inputSlot, chatID, toolCallID, asks, (partial) => {
     for (const { btn, label } of allows) {
       btn.textContent = partial ? `${label} anyway` : label;
@@ -603,7 +629,11 @@ function buildGroupRow(g: ActionGroup, keep: Map<string, boolean>): HTMLElement 
 /** The command an ask would run, whole; past the server's cap, its head and tail around a count of
  *  what is left out, so a suffix is always on screen. A count with no text is a command the connect
  *  snapshot dropped to fit its frame. */
-function appendCommandBox(body: HTMLElement, command: PermissionCommand): void {
+function appendCommandBox(
+  body: HTMLElement,
+  command: PermissionCommand,
+  noun: "command" | "task",
+): void {
   const box = el("pre", { className: "approval-input" }, command.text);
   const omitted = command.omitted_bytes ?? 0;
   if (omitted <= 0) {
@@ -624,8 +654,8 @@ function appendCommandBox(body: HTMLElement, command: PermissionCommand): void {
       "p",
       { className: "approval-hint" },
       command.text === "" && (command.tail ?? "") === ""
-        ? "This command is not shown because too many approvals are waiting. Deny it unless you can vouch for it."
-        : "The middle of this command is too long to show. Deny it unless you can vouch for all of it.",
+        ? `This ${noun} is not shown because too many approvals are waiting. Deny it unless you can vouch for it.`
+        : `The middle of this ${noun} is too long to show. Deny it unless you can vouch for all of it.`,
     ),
   );
 }

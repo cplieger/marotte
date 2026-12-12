@@ -57,6 +57,8 @@ export interface BuildToolCardOpts {
   classifierNote?: string;
   /** The workspace-relative file a hook card's hook is defined in. */
   sourcePath?: string;
+  /** The session a local create_session call started, which the card's Open chat link opens the chat of. */
+  createdSession?: string;
   /** The document ids a steering box loaded, in its title's order. */
   steeringDocs?: readonly string[];
   /** `input`, `output` and `diffs` are a PREVIEW of `GET /api/chats/{id}/tools/{id}`;
@@ -175,6 +177,9 @@ export function toolCardOptsFor(
   }
   if (tc.source_path !== undefined && tc.source_path !== "") {
     opts.sourcePath = tc.source_path;
+  }
+  if (tc.created_session !== undefined && tc.created_session !== "") {
+    opts.createdSession = tc.created_session;
   }
   if (tc.steering_docs !== undefined && tc.steering_docs.length > 0) {
     opts.steeringDocs = tc.steering_docs;

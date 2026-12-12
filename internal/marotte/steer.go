@@ -39,7 +39,8 @@ const (
 	// (KAS's `sender: "step"`).
 	SteerOriginStep SteerOrigin = "step"
 	// SteerOriginPeer is one chat's send_message to another chat's session (KAS's
-	// `sender: "peer"`), which KAS sends only when its sessionToolsMessaging setting is on.
+	// `sender: "peer"`), which KAS sends when both have sessionToolsMessaging on, or between a
+	// session and a local session it created whatever that setting says.
 	SteerOriginPeer SteerOrigin = "peer"
 )
 

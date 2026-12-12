@@ -53,6 +53,20 @@ vi.mock("./tool-bulk.js", () => ({
   },
 }));
 
+// The chat an Open chat link opens, one entry per click that reached a chat.
+const openedChats = vi.hoisted(() => [] as string[]);
+vi.mock("./notice-subject.js", () => ({
+  noticeSubject: (chatID: string) => ({
+    name: chatID,
+    open: {
+      label: "Open",
+      onClick: () => {
+        openedChats.push(chatID);
+      },
+    },
+  }),
+}));
+
 const {
   extractSubtitle,
   mcpHue,
@@ -63,8 +77,11 @@ const {
   syncCodeIndex,
   syncInteractionFact,
   syncOffloadLink,
+  syncCreatedChatLink,
 } = await import("./tool-card.js");
 const { toolCardOptsFor } = await import("./tool-card-opts.js");
+const { setSessions } = await import("./store.js");
+const { makeSession } = await import("./__test-helpers__/model.js");
 
 describe("extractSubtitle", () => {
   const cases: {
@@ -2609,5 +2626,79 @@ describe("a Kiro Code Analysis card", () => {
     syncCodeIndex(card, progress, "aborted");
     expect(lines(card)).toEqual(["app"]);
     expect(card.querySelector<HTMLElement>(".tool-code-index > li")?.title).toBe("/workspace/app");
+  });
+});
+
+describe("a create_session card", () => {
+  const created = (): HTMLDivElement =>
+    buildToolCard(
+      toolCardOptsFor(
+        {
+          ...makeToolCall({
+            id: "tc-cs",
+            title: "Create Session",
+            kind: "other",
+            status: "completed",
+            input: { location: "local", prompt: "Check the build" },
+          }),
+          created_session: "sess_child",
+        } as ToolCall,
+        false,
+      ),
+    );
+
+  afterEach(() => {
+    setSessions([]);
+    openedChats.length = 0;
+  });
+
+  it("a create_session card offers Open chat for the chat it started", async () => {
+    setSessions([
+      makeSession({ id: "c-child", name: "Check the build", acp_session_id: "sess_child" }),
+    ]);
+    const link = created().querySelector<HTMLButtonElement>(".tool-summary > .tool-created-chat");
+    expect(link?.textContent).toBe("Open chat");
+    link?.click();
+    await vi.waitFor(() => {
+      expect(openedChats).toEqual(["c-child"]);
+    });
+  });
+
+  it("opens the started chat after it moved onto a new session", async () => {
+    setSessions([
+      makeSession({
+        id: "c-child",
+        acp_session_id: "sess_new",
+        prior_acp_session_ids: ["sess_child"],
+      }),
+    ]);
+    created().querySelector<HTMLButtonElement>(".tool-created-chat")?.click();
+    await vi.waitFor(() => {
+      expect(openedChats).toEqual(["c-child"]);
+    });
+  });
+
+  it("disables the link when the store holds no chat on that session", () => {
+    setSessions([makeSession({ id: "c-other", acp_session_id: "sess_other" })]);
+    const link = created().querySelector<HTMLButtonElement>(".tool-created-chat");
+    link?.click();
+    expect(link?.disabled).toBe(true);
+    expect(openedChats).toEqual([]);
+  });
+
+  it("draws no link on a card that started no chat", () => {
+    const card = buildToolCard(
+      toolCardOptsFor(
+        makeToolCall({ id: "tc-x", kind: "other", status: "completed" }) as ToolCall,
+        false,
+      ),
+    );
+    expect(card.querySelector(".tool-created-chat")).toBeNull();
+  });
+
+  it("adds one link however often the field arrives", () => {
+    const card = created();
+    syncCreatedChatLink(card, "sess_child");
+    expect(card.querySelectorAll(".tool-created-chat")).toHaveLength(1);
   });
 });

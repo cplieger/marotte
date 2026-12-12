@@ -99,6 +99,7 @@ func (rt *Runtime) translateRoles() *translate.Roles {
 		Metering:      rt.coord,
 		Compaction:    rt.coord,
 		Bracket:       rt.coord,
+		LocalSessions: localChildAdopter{rt: rt},
 	})
 }
 

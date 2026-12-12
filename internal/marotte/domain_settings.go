@@ -231,9 +231,9 @@ type EffectiveSettings struct {
 	// SupervisedDefault seeds newly created chats; ScheduledAutoApprove decides an unattended run's permission ask at
 	// its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
 	// level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
-	// BackgroundJobs, ChatMessaging, ChatAwareness and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled off
-	// leaves Default v2 to Kiro's rollout); BackgroundJobsAutoMove defaults on, as kiro-cli's does. WorkflowsEnabled
-	// defaults ON (user's choice, where the TUI's default is off).
+	// BackgroundJobs, ChatMessaging, ChatAwareness, ChatLocalSessions and DefaultV2Enabled default off, as in kiro-cli
+	// (DefaultV2Enabled off leaves Default v2 to Kiro's rollout); BackgroundJobsAutoMove defaults on, as kiro-cli's
+	// does. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
 	SpecPlanningAskFirst   bool `json:"spec_planning_ask_first"`
 	SteeringReminders      bool `json:"steering_reminders_enabled"`
 	CodeAnalysis           bool `json:"code_analysis_enabled"`
@@ -244,6 +244,7 @@ type EffectiveSettings struct {
 	WorkflowsEnabled       bool `json:"workflows_enabled"`
 	ChatMessaging          bool `json:"chat_messaging_enabled"`
 	ChatAwareness          bool `json:"chat_awareness_enabled"`
+	ChatLocalSessions      bool `json:"chat_local_sessions_enabled"`
 	SupervisedDefault      bool `json:"supervised_default"`
 	ScheduledAutoApprove   bool `json:"scheduled_auto_approve"`
 	BotAutoApprove         bool `json:"bot_auto_approve"`

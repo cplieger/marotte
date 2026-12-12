@@ -72,8 +72,8 @@ var (
 
 // TestSessionToolSwitchesMatchTheBundle pins sessionTools' four members: KAS's SessionToolSwitch rows named
 // messaging, awareness, cloud and local, settings sessionToolsMessaging, sessionToolsAwareness, sessionToolsCloud and
-// sessionToolsLocal, all default off, as the Messages between chats and Search other chats defaults are. A switch
-// KAS adds fails it, since only a stated member overrides the other settings layers.
+// sessionToolsLocal, all default off, as the Messages between chats, Search other chats and Chats can start chats
+// defaults are. A switch KAS adds fails it, since only a stated member overrides the other settings layers.
 func TestSessionToolSwitchesMatchTheBundle(t *testing.T) {
 	want := map[string]string{
 		"messaging": "sessionToolsMessaging", "awareness": "sessionToolsAwareness",
@@ -82,6 +82,7 @@ func TestSessionToolSwitchesMatchTheBundle(t *testing.T) {
 	defaults := map[string]bool{
 		"messaging": settings.EffectiveDefaults().ChatMessaging,
 		"awareness": settings.EffectiveDefaults().ChatAwareness,
+		"local":     settings.EffectiveDefaults().ChatLocalSessions,
 	}
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		classes := map[string]bool{}

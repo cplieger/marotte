@@ -21,6 +21,7 @@ import {
   syncCodeIndex,
   syncInteractionFact,
   syncOffloadLink,
+  syncCreatedChatLink,
   syncSilenceMarker,
   syncJobMark,
   setToolIdentity,
@@ -719,6 +720,7 @@ export function applyToolCallUpdate(
   syncRestingDiff(el, opts);
   syncToolInput(el, opts);
   syncOffloadLink(el, tc.offload);
+  syncCreatedChatLink(el, opts.createdSession);
   syncCodeIndex(el, tc.code_index, opts.status);
   syncInteractionFact(el, tc.interaction);
   syncClassifierMarks(el, tc.classifier_approved === true, tc.classifier_note ?? "");

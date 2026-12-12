@@ -47,6 +47,11 @@ type kasSessionRow struct {
 			ServerSession struct {
 				Role string `json:"role"`
 			} `json:"serverSession"`
+			// SessionRelationships is KAS's link record; Parent is the session that created this one with
+			// create_session.
+			SessionRelationships struct {
+				Parent string `json:"parent"`
+			} `json:"sessionRelationships"`
 			// Workflow is present only on a workflow-step session: the discriminator.
 			Workflow json.RawMessage `json:"workflow"`
 		} `json:"kiro"`

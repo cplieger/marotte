@@ -1083,6 +1083,7 @@ const agentCapabilities: readonly {
     | "workflows_enabled"
     | "chat_messaging_enabled"
     | "chat_awareness_enabled"
+    | "chat_local_sessions_enabled"
     | "content_collection_enabled";
   inputID: string;
 }[] = [
@@ -1099,6 +1100,7 @@ const agentCapabilities: readonly {
   { key: "workflows_enabled", inputID: "flag-workflows" },
   { key: "chat_messaging_enabled", inputID: "flag-chat-messaging" },
   { key: "chat_awareness_enabled", inputID: "flag-chat-awareness" },
+  { key: "chat_local_sessions_enabled", inputID: "flag-chat-local-sessions" },
   { key: "content_collection_enabled", inputID: "flag-content-collection" },
 ];
 
