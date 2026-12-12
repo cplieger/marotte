@@ -711,6 +711,7 @@ export const setMode = transportAction<
 >({
   name: "chat.set_mode",
   effect: "write",
+  networkMode: "always",
   idempotencyKey: true,
   replay: REPLAY,
   scope: ({ chatID }) => `chat:${chatID}`,
@@ -858,6 +859,7 @@ export const switchModel = transportAction<
 >({
   name: "chat.switch_model",
   effect: "write",
+  networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,
   idempotencyKey: true,
   replay: REPLAY,

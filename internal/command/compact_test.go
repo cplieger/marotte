@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -124,6 +125,17 @@ func TestCmdCompact_NoSessionSaysNothingWasCompacted(t *testing.T) {
 		t.Errorf("status = %d, want 409", got)
 	}
 	if got, want := errText(err), "this chat's agent session could not be started, so the conversation was not compacted"; got != want {
+		t.Errorf("refusal = %q, want %q", got, want)
+	}
+}
+
+// A close that ends the press before its call is spawned ran nothing, so it is a refusal the client can trust.
+func TestCmdCompact_AChatClosedDuringThePressIsRefused(t *testing.T) {
+	_, err := cmdCompact(t.Context(), &fakeCompactor{err: marotte.ErrChatClosedDuringCall}, compactReq("c1"))
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonChatClosed {
+		t.Errorf("compact = %d %q, want 409 %s", statusOf(err), reasonOf(err), reasonChatClosed)
+	}
+	if got, want := errText(err), "the chat's close ended this call"; got != want {
 		t.Errorf("refusal = %q, want %q", got, want)
 	}
 }

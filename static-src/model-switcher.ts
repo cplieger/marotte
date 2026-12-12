@@ -67,6 +67,7 @@ export const setEffortAction = transportAction<
 >({
   name: "chat.set_effort",
   effect: "write",
+  networkMode: "always",
   idempotencyKey: true,
   replay: REPLAY,
   scope: ({ chatID }) => `chat:${chatID}`,
@@ -117,6 +118,7 @@ export const setThinkingOffAction = transportAction<
 >({
   name: "chat.set_thinking",
   effect: "write",
+  networkMode: "always",
   idempotencyKey: true,
   replay: REPLAY,
   scope: ({ chatID }) => `chat:${chatID}`,

@@ -32,7 +32,6 @@ const RUNS = [
 
 beforeEach(() => {
   m.answers.clear();
-  // Re-armed per test: configureApi REPLACES the library's fetch and exports no reset.
   configureApi({
     fetchFn: (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

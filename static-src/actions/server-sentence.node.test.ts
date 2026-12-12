@@ -10,7 +10,7 @@ import {
 } from "./server-sentence.js";
 
 describe("a failure's words", () => {
-  // reactive words a may-have-run failure's message itself, and may reword it at any tag.
+  // A may-have-run failure's message is reactive's developer text, which may change at any tag.
   const lost = new ActionError("internal error: words reactive may change", {
     status: 500,
     mayHaveRun: true,

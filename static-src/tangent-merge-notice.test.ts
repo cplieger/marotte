@@ -78,7 +78,6 @@ beforeEach(() => {
   resetActionFramework();
   resetFailureNotices();
   vi.clearAllMocks();
-  // Re-armed per test: configureApi REPLACES the library's fetch and exports no reset.
   configureApi({ fetchFn: mockFetch });
   mockFetch.mockImplementation(() => Promise.reject(new TypeError("Failed to fetch")));
   store.setSessions([

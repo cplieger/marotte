@@ -324,6 +324,25 @@ describe("chat.switch_model", () => {
     expect(get("c1")!.model).toBe("model-a");
     expect(get("c1")!.effort).toBe("high");
   });
+
+  // The browser can read offline while marotte, on the LAN, still answers.
+  it("resends a lost switch while the browser reads offline", async () => {
+    const offline = vi.spyOn(Navigator.prototype, "onLine", "get").mockReturnValue(false);
+    onTestFinished(() => {
+      offline.mockRestore();
+    });
+    mockSend
+      .mockResolvedValueOnce({ ok: false, status: 0, error: "Failed to fetch", code: "network" })
+      .mockResolvedValueOnce({ ok: true, status: 200 });
+    const { switchModel } = await import("./chat.js");
+
+    const { outcome } = switchModel.dispatch({ chatID: "c1", model: "model-a" });
+
+    await vi.waitFor(() => {
+      expect(mockSend).toHaveBeenCalledTimes(2);
+    });
+    expect((await outcome).status).toBe("success");
+  });
 });
 
 describe("chat.compact", () => {
@@ -350,8 +369,26 @@ describe("chat.compact", () => {
     expect(toast.error).toHaveBeenCalledWith("Compact failed: a turn is running", undefined);
   });
 
-  // A second compact summarizes the summary, so a 502 that may follow a started compaction is
-  // neither replayed nor offered again.
+  it("shows a close during the press in the server's sentence, as a refusal", async () => {
+    mockSend.mockResolvedValue({
+      ok: false,
+      status: 409,
+      error: "the chat's close ended this call",
+      code: "chat_closed",
+    });
+    const { compactChat } = await import("./chat.js");
+
+    const outcome = await compactChat.dispatch({ chatID: "c1" }).outcome;
+
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBeFalsy();
+    expect(toast.error).toHaveBeenCalledWith(
+      "Compact failed: the chat's close ended this call",
+      undefined,
+    );
+  });
+
+  // A second compact summarizes the summary, so a proxy's 502, which may follow a started
+  // compaction, is neither replayed nor offered again.
   it("says a 502 may have started the compaction, with no Retry", async () => {
     mockSend.mockResolvedValue({ ok: false, status: 502, error: "upstream" });
     const { compactChat } = await import("./chat.js");

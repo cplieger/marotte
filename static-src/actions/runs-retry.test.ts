@@ -56,7 +56,6 @@ beforeEach(() => {
   m.result.current = undefined;
   m.result.err = undefined;
   m.invalidated.length = 0;
-  // Re-armed per test: configureApi REPLACES the library's fetch and exports no reset.
   stubFetch();
   // The app's boot notifier, so a refusal's sentence is observable (the headless default drops it).
   configure({

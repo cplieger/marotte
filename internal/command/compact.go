@@ -6,6 +6,7 @@ package command
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -59,6 +60,8 @@ func cmdCompact(ctx context.Context, compacts compactRequester, cmd *marotte.Cli
 	}
 	out, err := compacts.RequestCompact(ctx, cmd.ChatID)
 	switch {
+	case errors.Is(err, marotte.ErrChatClosedDuringCall):
+		return nil, StatusErrorReason(http.StatusConflict, reasonChatClosed, err)
 	case err != nil:
 		slog.Warn("compact: call failed", "chat", cmd.ChatID, keyError, err)
 		return nil, StatusError(http.StatusBadGateway, err)
