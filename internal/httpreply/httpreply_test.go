@@ -181,9 +181,9 @@ func TestInternalError_does_not_log_when_nil(t *testing.T) {
 	}
 }
 
-// TestDecodeBodyOptional_ProceedsWhenTheBodyIsAdvisory pins the bodies this door waves through,
-// leaving the response untouched.
-func TestDecodeBodyOptional_ProceedsWhenTheBodyIsAdvisory(t *testing.T) {
+// TestDecodeBodyOptional_ProceedsOnlyOnAnAbsentOrWellFormedBody pins the bodies this door waves
+// through, leaving the response untouched, and the ones it refuses with a 400.
+func TestDecodeBodyOptional_ProceedsOnlyOnAnAbsentOrWellFormedBody(t *testing.T) {
 	type payload struct {
 		Repo string `json:"repo"`
 	}
@@ -191,10 +191,16 @@ func TestDecodeBodyOptional_ProceedsWhenTheBodyIsAdvisory(t *testing.T) {
 	tests := []struct {
 		name     string
 		body     string
+		wantOK   bool
 		wantRepo string
 	}{
-		{name: "absent", body: ""},
-		{name: "valid", body: `{"repo":"marotte"}`, wantRepo: "marotte"},
+		{name: "absent", body: "", wantOK: true},
+		{name: "null", body: "null", wantOK: true},
+		{name: "valid", body: `{"repo":"marotte"}`, wantOK: true, wantRepo: "marotte"},
+		{name: "malformed", body: `{not json`},
+		{name: "truncated", body: `{"repo":"marotte"`},
+		{name: "trailingData", body: `{"repo":"marotte"}{"repo":"other"}`},
+		{name: "unknownMember", body: `{"repo":"marotte","force":true}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -202,34 +208,20 @@ func TestDecodeBodyOptional_ProceedsWhenTheBodyIsAdvisory(t *testing.T) {
 			rec := httptest.NewRecorder()
 
 			var got payload
-			if !DecodeBodyOptional(rec, req, &got) {
-				t.Fatalf("DecodeBodyOptional(%q) = false, want true", tt.body)
+			if ok := DecodeBodyOptional(rec, req, &got); ok != tt.wantOK {
+				t.Fatalf("DecodeBodyOptional(%q) = %v, want %v", tt.body, ok, tt.wantOK)
 			}
 			if got.Repo != tt.wantRepo {
 				t.Errorf("DecodeBodyOptional(%q) left repo = %q, want %q", tt.body, got.Repo, tt.wantRepo)
 			}
-			if rec.Body.Len() != 0 {
-				t.Errorf("DecodeBodyOptional(%q) wrote %q, want nothing", tt.body, rec.Body.String())
-			}
-		})
-	}
-}
-
-// A malformed body lost whatever it named, so proceeding would act on the zero value.
-func TestDecodeBodyOptional_RefusesAMalformedBody(t *testing.T) {
-	for _, body := range []string{`{not json`, `{"repo":"marotte"`, `{"repo":"marotte"}{"repo":"other"}`} {
-		t.Run(body, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/git/push", strings.NewReader(body))
-			rec := httptest.NewRecorder()
-
-			var got struct {
-				Repo string `json:"repo"`
-			}
-			if DecodeBodyOptional(rec, req, &got) {
-				t.Fatalf("DecodeBodyOptional(%q) = true, want false", body)
+			if tt.wantOK {
+				if rec.Body.Len() != 0 {
+					t.Errorf("DecodeBodyOptional(%q) wrote %q, want nothing", tt.body, rec.Body.String())
+				}
+				return
 			}
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid json") {
-				t.Errorf("DecodeBodyOptional(%q) wrote %d %s, want 400 invalid json", body, rec.Code, rec.Body.String())
+				t.Errorf("DecodeBodyOptional(%q) = %d %q, want 400 invalid json", tt.body, rec.Code, rec.Body.String())
 			}
 		})
 	}

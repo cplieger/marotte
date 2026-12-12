@@ -503,7 +503,7 @@ func TestDecodePostBodyOptional_EmptyBodyIgnored(t *testing.T) {
 }
 
 // TestSyncHandlers_OversizeBodyRefusedBeforeGit pins the refusal on the four handlers
-// whose body is advisory: an oversize body means the server stopped reading before Repo
+// whose body is optional: an oversize body means the server stopped reading before Repo
 // arrived, and a zero Repo resolves to the WORKSPACE ROOT, so waving it through runs
 // push/pull/stash against the wrong tree and answers 200. The status is what proves git
 // was never reached — writeCmdResult answers 200 either way, so only the decode refuses.
@@ -2609,6 +2609,7 @@ func TestHandlePush_ValidationMatrix(t *testing.T) {
 		{"empty_body_proceeds", "", http.StatusOK},
 		{"malformed_json_refused", "{not-json", http.StatusBadRequest},
 		{"truncated_json_refused", `{"repo":"myrepo"`, http.StatusBadRequest},
+		{"unknown_member_refused", `{"repo":"myrepo","force":true}`, http.StatusBadRequest},
 		{"valid_repo_proceeds", `{"repo":"myrepo"}`, http.StatusOK},
 		{"traversal_repo_clamped_to_workdir", `{"repo":"../escape"}`, http.StatusOK},
 	}

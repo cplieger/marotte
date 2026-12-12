@@ -2,6 +2,7 @@ package push
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -32,15 +33,24 @@ func (s *Service) handleVAPIDKey(w http.ResponseWriter, _ *http.Request) {
 	httpserver.WriteJSON(w, vapidKeyResponse{PublicKey: key})
 }
 
+// subscribeRequest is the browser's PushSubscription.toJSON() (W3C Push API PushSubscriptionJSON). marotte keeps no
+// expiry, so expirationTime is taken and dropped.
+type subscribeRequest struct {
+	marotte.PushSubscription
+
+	ExpirationTime json.RawMessage `json:"expirationTime"`
+}
+
 func (s *Service) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodPost) {
 		return
 	}
-	var sub marotte.PushSubscription
-	if err := httpserver.DecodeJSONInto(w, r, &sub, httpserver.MaxJSONBody); err != nil || sub.Endpoint == "" {
+	var req subscribeRequest
+	if err := httpserver.DecodeJSONInto(w, r, &req, httpserver.MaxJSONBody); err != nil || req.Endpoint == "" {
 		httpreply.BadRequest(w, "invalid subscription")
 		return
 	}
+	sub := req.PushSubscription
 	if !isAllowedPushEndpoint(sub.Endpoint) {
 		httpreply.BadRequest(w, "push endpoint not from a recognised browser push service")
 		return

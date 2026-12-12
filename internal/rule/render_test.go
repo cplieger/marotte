@@ -2,6 +2,7 @@ package rule
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -429,28 +430,38 @@ func TestManualEvent_IsTheRunNowPress(t *testing.T) {
 
 func msText(t time.Time) string { return strconv.FormatInt(t.UnixMilli(), 10) }
 
-// A dry run's sample arrives as decoded JSON: it must be an event of its trigger's kind, a list of strings arrives
-// as []any and stays a list, and any other value is refused as NewEvent refuses it.
+// A dry run's sample arrives as decoded JSON, its numbers as float64 or json.Number: it must be an event of its
+// trigger's kind, a list of strings arrives as []any and stays a list, and any other value is refused as NewEvent
+// refuses it.
 func TestSampleEvent_TakesAnEventOfTheTriggersKindAsJSONDecodesIt(t *testing.T) {
 	every := everyTrigger("t1", 60)
-	var sample map[string]any
-	if err := json.Unmarshal([]byte(`{"trigger":"every","rule":"Tidy","n":3,"labels":["a","b"]}`), &sample); err != nil {
-		t.Fatal(err)
-	}
+	const body = `{"trigger":"every","rule":"Tidy","n":3,"labels":["a","b"]}`
+	for _, useNumber := range []bool{false, true} {
+		t.Run(fmt.Sprintf("useNumber=%v", useNumber), func(t *testing.T) {
+			dec := json.NewDecoder(strings.NewReader(body))
+			if useNumber {
+				dec.UseNumber()
+			}
+			var sample map[string]any
+			if err := dec.Decode(&sample); err != nil {
+				t.Fatal(err)
+			}
 
-	data, err := SampleEvent(every, sample)
-	if err != nil {
-		t.Fatalf("SampleEvent: %v", err)
-	}
-	ev, err := DecodeEvent(data)
-	if err != nil {
-		t.Fatalf("DecodeEvent: %v", err)
-	}
-	if got, _ := ev.Fields["labels"].([]string); !slices.Equal(got, []string{"a", "b"}) {
-		t.Errorf("labels = %#v, want the list [a b]", ev.Fields["labels"])
-	}
-	if ev.Fields["n"] != float64(3) || ev.Fields["rule"] != "Tidy" {
-		t.Errorf("fields = %v, want n 3 and rule Tidy", ev.Fields)
+			data, err := SampleEvent(every, sample)
+			if err != nil {
+				t.Fatalf("SampleEvent: %v", err)
+			}
+			ev, err := DecodeEvent(data)
+			if err != nil {
+				t.Fatalf("DecodeEvent: %v", err)
+			}
+			if got, _ := ev.Fields["labels"].([]string); !slices.Equal(got, []string{"a", "b"}) {
+				t.Errorf("labels = %#v, want the list [a b]", ev.Fields["labels"])
+			}
+			if ev.Fields["n"] != float64(3) || ev.Fields["rule"] != "Tidy" {
+				t.Errorf("fields = %v, want n 3 and rule Tidy", ev.Fields)
+			}
+		})
 	}
 
 	for _, tc := range []struct {
@@ -461,6 +472,7 @@ func TestSampleEvent_TakesAnEventOfTheTriggersKindAsJSONDecodesIt(t *testing.T) 
 		{"no trigger field", map[string]any{"rule": "Tidy"}},
 		{"a list holding a number", map[string]any{"trigger": "every", "labels": []any{"a", 1.0}}},
 		{"an object", map[string]any{"trigger": "every", "rule": map[string]any{}}},
+		{"a number past float64's range", map[string]any{"trigger": "every", "n": json.Number("1e400")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := SampleEvent(every, tc.sample); err == nil {

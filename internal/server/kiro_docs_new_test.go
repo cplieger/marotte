@@ -701,7 +701,7 @@ func TestHandleKiroDocNew_SkillFrontMatterReadsBackAsStrings(t *testing.T) {
 	descs := []string{
 		".nan", ".NaN", ".NAN", ".inf", "-.Inf", "+.INF", "yes", "no", "on", "null", "~", "0x1", "0o7",
 		"1e3", "42", "true", "False", "Use when: reviewing", "it's # not a comment", "- starts a list",
-		`say "hi" \ back`, "{a: b}", "&anchor *alias", "a\u2028b", "a\ufeffb", "a\ufffeb", "a\uffffb",
+		`say "hi" \ back`, "{a: b}", "&anchor *alias", "a\u2028b", "a\ufeffb",
 	}
 	for i, desc := range descs {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
@@ -724,6 +724,20 @@ func TestHandleKiroDocNew_SkillFrontMatterReadsBackAsStrings(t *testing.T) {
 				t.Errorf("description loads as %#v, want the string %q (front matter %q)", got, desc, matter)
 			}
 		})
+	}
+}
+
+// The request door refuses a noncharacter, but frontMatter's output must stay loadable YAML for any string.
+func TestFrontMatter_NoncharactersOutsideYAMLsPrintableSetReadBackAsStrings(t *testing.T) {
+	for _, desc := range []string{"a\ufffeb", "a\uffffb"} {
+		var fields map[string]any
+		matter := strings.TrimSuffix(strings.TrimPrefix(frontMatter(yamlField{"description", desc}), "---\n"), "---\n")
+		if err := yaml.Unmarshal([]byte(matter), &fields); err != nil {
+			t.Fatalf("description %q: front matter %q does not load: %v", desc, matter, err)
+		}
+		if got := fields["description"]; got != desc {
+			t.Errorf("description loads as %#v, want the string %q (front matter %q)", got, desc, matter)
+		}
 	}
 }
 
