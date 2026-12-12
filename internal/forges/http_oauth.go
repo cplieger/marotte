@@ -94,7 +94,7 @@ func (h *HTTPHandler) handleDeviceGrant(w http.ResponseWriter, r *http.Request) 
 
 func (h *HTTPHandler) handleGrantStart(w http.ResponseWriter, r *http.Request, kind Kind) {
 	var body grantBody
-	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil && !errors.Is(err, io.EOF) {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil && !errors.Is(err, io.EOF) {
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}
@@ -244,7 +244,7 @@ func grantIDOf(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var body struct {
 		GrantID string `json:"grant_id"`
 	}
-	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "invalid json")
 		return "", false
 	}

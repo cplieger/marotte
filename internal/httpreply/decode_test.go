@@ -1,15 +1,10 @@
 package httpreply
 
 import (
-	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/jsonx"
 )
 
 // TestDecodeJSON_ReportsWhetherTheHandlerMayProceed pins the return value every handler branches
@@ -67,75 +62,6 @@ func TestDecodeJSON_ReportsWhetherTheHandlerMayProceed(t *testing.T) {
 		}
 		if got.Name != "" {
 			t.Errorf("decoded name = %q, want the destination untouched", got.Name)
-		}
-	})
-}
-
-// TestDecodeJSONInto_AdmitsANoncharacterAndRefusesTheRest pins the one refusal it drops from
-// httpserver.DecodeJSONInto: a Unicode noncharacter, raw or escaped, decodes; every other refusal stays,
-// under httpserver's sentinels.
-func TestDecodeJSONInto_AdmitsANoncharacterAndRefusesTheRest(t *testing.T) {
-	type doc struct {
-		Content string `json:"content"`
-	}
-	for _, c := range []struct {
-		name, body, want string
-		wantErr          error
-	}{
-		{name: "raw U+FFFF", body: "{\"content\":\"a\uffffb\"}", want: "a\uffffb"},
-		{name: "escaped U+FFFF", body: `{"content":"a\uffffb"}`, want: "a\uffffb"},
-		{name: "raw U+FFFE", body: "{\"content\":\"a\ufffeb\"}", want: "a\ufffeb"},
-		{name: "raw U+FDD0", body: "{\"content\":\"a\ufdd0b\"}", want: "a\ufdd0b"},
-		{name: "empty", body: "", wantErr: io.EOF},
-		{name: "blank", body: " \n", wantErr: io.EOF},
-		{name: "null", body: "null", wantErr: io.EOF},
-		{name: "unknown member", body: `{"content":"x","mode":1}`, wantErr: httpserver.ErrUnknownField},
-		{name: "unknown member, jsonx sentinel", body: `{"content":"x","mode":1}`, wantErr: jsonx.ErrUnknownField},
-		{name: "trailing data", body: `{"content":"x"} {}`, wantErr: httpserver.ErrTrailingData},
-		{name: "invalid UTF-8", body: "{\"content\":\"a\xffb\"}", wantErr: jsonx.ErrInvalidUTF8},
-		{name: "lone surrogate", body: `{"content":"a\ud800b"}`, wantErr: jsonx.ErrInvalidUTF8},
-		{name: "duplicate key", body: `{"content":"a","content":"b"}`, wantErr: jsonx.ErrDuplicateKey},
-		{name: "malformed", body: `{not json`, wantErr: jsonx.ErrMalformed},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPut, "/api/test", strings.NewReader(c.body))
-			got := doc{Content: "untouched"}
-			err := DecodeJSONInto(httptest.NewRecorder(), req, &got, 1<<10)
-			if c.wantErr != nil {
-				if !errors.Is(err, c.wantErr) || got.Content != "untouched" {
-					t.Fatalf("DecodeJSONInto(%q) = %v, content %q; want %v, untouched", c.body, err, got.Content, c.wantErr)
-				}
-				return
-			}
-			if err != nil || got.Content != c.want {
-				t.Fatalf("DecodeJSONInto(%q) = %v, content %q; want nil, %q", c.body, err, got.Content, c.want)
-			}
-		})
-	}
-
-	t.Run("null into a pointer chain ending at a struct", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPut, "/api/test", strings.NewReader("null"))
-		var got *doc
-		if err := DecodeJSONInto(httptest.NewRecorder(), req, &got, 1<<10); !errors.Is(err, io.EOF) {
-			t.Fatalf("DecodeJSONInto(null into **doc) = %v, want io.EOF", err)
-		}
-	})
-
-	t.Run("null into a map is its nil value", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPut, "/api/test", strings.NewReader("null"))
-		got := map[string]any{"k": 1}
-		if err := DecodeJSONInto(httptest.NewRecorder(), req, &got, 1<<10); err != nil || got != nil {
-			t.Fatalf("DecodeJSONInto(null into map) = %v, map %v; want nil, nil map", err, got)
-		}
-	})
-
-	t.Run("past the cap", func(t *testing.T) {
-		body := `{"content":"` + strings.Repeat("a", 64) + `"}`
-		req := httptest.NewRequest(http.MethodPut, "/api/test", strings.NewReader(body))
-		var got doc
-		err := DecodeJSONInto(httptest.NewRecorder(), req, &got, 16)
-		if _, ok := errors.AsType[*http.MaxBytesError](err); !ok {
-			t.Fatalf("DecodeJSONInto(64-byte content, cap 16) = %v, want *http.MaxBytesError", err)
 		}
 	})
 }
