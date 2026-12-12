@@ -30,11 +30,17 @@ function ask(over: Partial<PermissionNeededPayload>): PermissionNeededPayload {
 }
 
 /** Seeds the store with one tool call `tc-1` whose input is `input`, in chat `c-1`. */
-function seedToolInput(input: unknown, over: Partial<EntryToolCall> = {}, id = "tc-1"): void {
+function seedToolInput(
+  input: unknown,
+  over: Partial<EntryToolCall> = {},
+  id = "tc-1",
+  turn = "t-1",
+): void {
   setSessions([
     makeSession({
       turns: [
         makeTurn({
+          id: turn,
           body: [
             {
               kind: "tool_call",
@@ -259,6 +265,20 @@ describe("a tool input the store bounded", () => {
     toolCallSigs.clear(toolCallSigKey("c-1", "t-1", id));
   });
 
+  it.each([".", ".."])(
+    "keeps the gap and asks nothing for a call in a turn of id %j",
+    async (turn) => {
+      serveWholeInput({ path: "a.md", content: "whole" }).release();
+      seedToolInput({ path: "a.md" }, { has_full: true }, "tc-1", turn);
+      const card = buildPermissionCard("c-1", writeAsk(), vi.fn());
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(requested).toEqual([]);
+      expect(card.querySelector(".approval-input-gap")?.textContent).toBe(GAP);
+      toolCallSigs.clear(toolCallSigKey("c-1", turn, "tc-1"));
+    },
+  );
+
   it("replaces a preview's cut input with the whole one when it lands", async () => {
     const whole = { path: "a.md", content: "z".repeat(6000) };
     const server = serveWholeInput(whole);
@@ -277,7 +297,7 @@ describe("a tool input the store bounded", () => {
     });
     expect(card.querySelector(".approval-input-gap")).toBeNull();
     expect(card.querySelector(".approval-tool-input")).toBe(slot);
-    expect(requested).toEqual(["/api/chats/c-1/tools/tc-1?turn=t-1"]);
+    expect(requested).toEqual(["/api/chats/c-1/turns/t-1/tools/tc-1"]);
   });
 });
 

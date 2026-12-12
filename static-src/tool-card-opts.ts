@@ -59,7 +59,7 @@ export interface BuildToolCardOpts {
   sourcePath?: string;
   /** The document ids a steering box loaded, in its title's order. */
   steeringDocs?: readonly string[];
-  /** `input`, `output` and `diffs` are a PREVIEW of `GET /api/chats/{id}/tools/{id}`;
+  /** `input`, `output` and `diffs` are a PREVIEW of `GET /api/chats/{id}/turns/{turn}/tools/{id}`;
    *  set only by the transcript read path. */
   hasFull?: boolean;
   /** The full output's byte length, only alongside `hasFull`. */

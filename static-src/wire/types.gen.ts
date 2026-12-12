@@ -6168,7 +6168,7 @@ export interface ToolCall {
   output_bytes?: number;
   /**
    * HasFull says Input, Output and Diffs are a PREVIEW of GET
-   * /api/chats/{id}/tools/{id}. Set by the transcript read path alone.
+   * /api/chats/{id}/turns/{turn}/tools/{id}. Set by the transcript read path alone.
    */
   has_full?: boolean;
   /**
@@ -6191,7 +6191,7 @@ export interface ToolCall {
 }
 
 /**
- * ToolCallBulk is GET /api/chats/{id}/tools/{toolCallID}: the whole PERSISTED content of
+ * ToolCallBulk is GET /api/chats/{id}/turns/{turn}/tools/{toolCallID}: the whole PERSISTED content of
  * the three fields a HasFull preview cut.
  */
 export interface ToolCallBulk {

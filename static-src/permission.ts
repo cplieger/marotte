@@ -368,6 +368,7 @@ function bindToolInput(
       rec === asked ||
       found === undefined ||
       !isSegment(chatID) ||
+      !isSegment(found.turnID) ||
       !isSegment(toolCallID)
     ) {
       return;

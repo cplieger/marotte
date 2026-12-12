@@ -159,7 +159,7 @@ type ToolCall struct {
 	// the store also cut the call, Truncated carries the size before that cut.
 	OutputBytes int `json:"output_bytes,omitempty"`
 	// HasFull says Input, Output and Diffs are a PREVIEW of GET
-	// /api/chats/{id}/tools/{id}. Set by the transcript read path alone.
+	// /api/chats/{id}/turns/{turn}/tools/{id}. Set by the transcript read path alone.
 	HasFull bool `json:"has_full,omitempty"`
 	// Declined says the tool RAN CORRECTLY AND REFUSED, a card outcome distinct from
 	// Status. A field rather than a ToolStatus member because the predicates asking
@@ -186,7 +186,7 @@ type ToolTruncation struct {
 	DiffCount int `json:"diff_count,omitempty"`
 }
 
-// ToolCallBulk is GET /api/chats/{id}/tools/{toolCallID}: the whole PERSISTED content of
+// ToolCallBulk is GET /api/chats/{id}/turns/{turn}/tools/{toolCallID}: the whole PERSISTED content of
 // the three fields a HasFull preview cut.
 type ToolCallBulk struct {
 	// Field order is govet fieldalignment's and carries no meaning.

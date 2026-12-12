@@ -21,8 +21,8 @@ var readCosts = map[string]testsupport.Cost{
 	"window read x10":    {Allocs: 18830, Bytes: 17334288},
 	"range read x1":      {Allocs: 389, Bytes: 264260},
 	"range read x10":     {Allocs: 361, Bytes: 255076},
-	"tool-call read x1":  {Allocs: 17697, Bytes: 12775147},
-	"tool-call read x10": {Allocs: 176750, Bytes: 130662493},
+	"tool-call read x1":  {Allocs: 951, Bytes: 701335},
+	"tool-call read x10": {Allocs: 935, Bytes: 658978},
 }
 
 // serveOK answers one GET of url from the chat router and fails t unless it is a 200.
@@ -52,7 +52,8 @@ func TestReadCost_TranscriptReadsHoldTheirBudgets(t *testing.T) {
 			{"window read", "/api/chats/" + string(id), testsupport.CostRuns(scale, 5, 3)},
 			// The client's repair read for the last five entries of a turn.
 			{"range read", fmt.Sprintf("/api/chats/%s/turns/%s?after=%d", id, lc.newest, newest.Seq-5), 201},
-			{"tool-call read", "/api/chats/" + string(id) + "/tools/" + lc.toolCall + "?turn=" + lc.newest, testsupport.CostRuns(scale, 3, 1)},
+			// One turn's read, the same size at either scale.
+			{"tool-call read", fmt.Sprintf("/api/chats/%s/turns/%s/tools/%s", id, lc.newest, lc.toolCall), 51},
 		}
 		for _, r := range reads {
 			op := fmt.Sprintf("%s x%d", r.op, scale)

@@ -646,7 +646,8 @@ export function mountToolCallCard(
   detailsOpen = false,
 ): HTMLDivElement {
   const ended = tc.job === undefined ? undefined : peekJobEnd(chatID, tc.job.id);
-  // A previewed call's bulk is addressed by (chat, turn, call): `GET /api/chats/{id}/tools/{toolCallID}?turn=`.
+  // A previewed call's bulk is addressed by (chat, turn, call):
+  // `GET /api/chats/{id}/turns/{turn}/tools/{toolCallID}`.
   const opts = toolCardOptsFor(withJobEnd(tc, ended), true, chatID, turnID);
   if (detailsOpen) {
     // Not in `toolCardOptsFor`: an open card is a fact about the render, not the tool call.

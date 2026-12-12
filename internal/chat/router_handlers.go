@@ -53,12 +53,12 @@ func (rt *router) handleOne(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *router) routeChatSubResource(w http.ResponseWriter, r *http.Request, cid marotte.ChatID, sub string) {
-	// The two addressed sub-resources: /tools/{toolCallID} and /turns/{turn}.
-	if rest, ok := strings.CutPrefix(sub, "tools/"); ok {
-		rt.handleToolCall(w, r, cid, rest)
-		return
-	}
+	// The addressed sub-resources: /turns/{turn} and its /turns/{turn}/tools/{toolCallID}.
 	if rest, ok := strings.CutPrefix(sub, "turns/"); ok {
+		if turn, call, ok := strings.Cut(rest, "/tools/"); ok {
+			rt.handleToolCall(w, r, cid, turn, call)
+			return
+		}
 		rt.handleTurnRange(w, r, cid, rest)
 		return
 	}
