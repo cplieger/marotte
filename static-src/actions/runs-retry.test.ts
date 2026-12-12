@@ -26,6 +26,7 @@ vi.mock("../run-store.js", () => ({
 
 import { configure, configureApi } from "@cplieger/reactive/actions";
 import { pauseRun, retryRun } from "./runs.js";
+import { noticeWords } from "./server-sentence.js";
 import { configureSubjectNotice } from "./subject.js";
 import { error as toastError, success as toastSuccess } from "../toast.js";
 
@@ -62,8 +63,8 @@ beforeEach(() => {
     success: (msg) => {
       toastSuccess(msg);
     },
-    error: (msg) => {
-      toastError(msg);
+    error: (n) => {
+      toastError(noticeWords(n));
     },
   });
   configureSubjectNotice(

@@ -219,6 +219,8 @@ export const deleteChat = defineAction<
 
 export const setSupervised = transportAction<
   { chatID: string; enabled: boolean },
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+  void,
   { prev: boolean }
 >({
   name: "chat.set_supervised",
@@ -259,6 +261,8 @@ export const setSupervised = transportAction<
 // The server answers once the choice is recorded; a turn running now takes it when it ends.
 export const setChatMessaging = transportAction<
   { chatID: string; enabled: boolean },
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+  void,
   { prev: boolean }
 >({
   name: "chat.set_messaging",
@@ -295,6 +299,8 @@ export const setChatMessaging = transportAction<
 // one until it ends.
 export const setChatProfile = transportAction<
   { chatID: string; profile: string },
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+  void,
   { prev: string }
 >({
   name: "chat.set_security_profile",
@@ -670,6 +676,8 @@ export const sendQueuedNow = defineAction<
  *  Optimistic. Only CONFIRMED entries go: a `pending` one has no server id to address. */
 export const clearSteers = transportAction<
   { chatID: string },
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+  void,
   { chatID: string; removed: readonly PendingSteer[] }
 >({
   name: "chat.clear_steers",
@@ -722,7 +730,12 @@ export const removeSteer = defineAction<
 // A chat with a resident session switches in place (session/set_mode); an empty chat applies it at
 // the first prompt.
 
-export const setMode = transportAction<{ chatID: string; modeID: string }, { prev: string }>({
+export const setMode = transportAction<
+  { chatID: string; modeID: string },
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+  void,
+  { prev: string }
+>({
   name: "chat.set_mode",
   effect: "write",
   idempotencyKey: true,

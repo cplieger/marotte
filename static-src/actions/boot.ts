@@ -6,6 +6,7 @@ import { actionNotice, subjectName } from "../notice-subject.js";
 import { configureSubjectNotice, takeSubject } from "./subject.js";
 import { epochFetch } from "../server-epoch.js";
 import { send as transportSend } from "../transport.js";
+import { noticeWords } from "./server-sentence.js";
 import { forAction } from "./transport-result.js";
 
 export function initActions(): void {
@@ -14,9 +15,9 @@ export function initActions(): void {
       const { subject, name } = takeSubject();
       actionNotice(subject, msg, "success", undefined, name);
     },
-    error: (msg, retry) => {
+    error: (n) => {
       const { subject, name } = takeSubject();
-      actionNotice(subject, msg, "error", retry, name);
+      actionNotice(subject, noticeWords(n), "error", n.retry, name);
     },
   });
   configureSubjectNotice(actionNotice, subjectName);

@@ -61,6 +61,8 @@ import { bindLoadingSpinner } from "./spinner.js";
 /** Effort is per-chat on the chat record, so the optimistic write goes to the store. */
 export const setEffortAction = transportAction<
   { chatID: string; level: string },
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+  void,
   { prev: string; thinking: string; thinkingActive: string }
 >({
   name: "chat.set_effort",
@@ -109,6 +111,8 @@ export const setEffortAction = transportAction<
  *  never this command, because every way back is a tier pick and `set_effort` does it. */
 export const setThinkingOffAction = transportAction<
   { chatID: string },
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+  void,
   { thinking: string; thinkingActive: string }
 >({
   name: "chat.set_thinking",

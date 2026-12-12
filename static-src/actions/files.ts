@@ -7,7 +7,7 @@ import {
   REPLAY,
   withTimeout,
   API_TIMEOUT_MS,
-  type ApiErrorDecision,
+  type ErrorDecision,
   type ApiErrorInfo,
 } from "./index.js";
 
@@ -40,7 +40,7 @@ const NAME_TAKEN = "name_taken";
 
 const createdOrTaken = {
   decode: (): CreateOutcome => "created",
-  decodeError: (info: ApiErrorInfo): ApiErrorDecision<CreateOutcome> | undefined =>
+  decodeError: (info: ApiErrorInfo): ErrorDecision<CreateOutcome> | undefined =>
     info.status === HTTP_CONFLICT && info.code === NAME_TAKEN
       ? { kind: "success", value: "taken" }
       : undefined,

@@ -4,6 +4,7 @@ import { configure, configureTransport } from "@cplieger/reactive/actions";
 import { resetActionFramework as resetFramework } from "@cplieger/reactive/actions/testing";
 import { error as toastError, success as toastSuccess } from "../../toast.js";
 import { send as transportSend } from "../../transport.js";
+import { noticeWords } from "../server-sentence.js";
 import { forAction } from "../transport-result.js";
 
 export function resetActionFramework(): void {
@@ -12,8 +13,8 @@ export function resetActionFramework(): void {
     success: (msg) => {
       toastSuccess(msg);
     },
-    error: (msg, retry) => {
-      toastError(msg, retry);
+    error: (n) => {
+      toastError(noticeWords(n), n.retry);
     },
   });
   configureTransport(async (cmd, { signal }) =>

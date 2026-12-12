@@ -12,6 +12,7 @@ import {
 import { resetActionFramework } from "@cplieger/reactive/actions/testing";
 
 import { defineSwitchCommand, switchRefusal, type SwitchArgs, type SwitchHooks } from "./tabs.js";
+import { noticeWords } from "./server-sentence.js";
 
 const ARGS: SwitchArgs = { to: "tb_b", subject: "b" };
 
@@ -26,8 +27,8 @@ beforeEach(() => {
   resetActionFramework();
   notified = [];
   configure({
-    error: (message, retry) => {
-      notified.push({ message, retry });
+    error: (n) => {
+      notified.push({ message: noticeWords(n), retry: n.retry });
     },
   });
 });
