@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
@@ -60,7 +61,15 @@ func postWake(route http.Handler, source, key, text string) <-chan *httptest.Res
 	return got
 }
 
-// routeAnswerWithin is the route's answer, failing the test when it has none within notifyAnswerCeiling.
+// inNotifyBubble runs f in a synctest bubble, so notifyAnswerCeiling bounds the route's channel and timer waits, never
+// how fast a loaded host runs it. A route parked on a mutex is not durably blocked (inBubble): the bubble clock stops,
+// and the test hangs until the binary's -timeout instead of failing at the ceiling.
+func inNotifyBubble(f func(t *testing.T)) func(t *testing.T) {
+	return func(t *testing.T) { synctest.Test(t, f) }
+}
+
+// routeAnswerWithin is the route's answer, failing the test when it has none within notifyAnswerCeiling; run it
+// inside inNotifyBubble.
 func routeAnswerWithin(t *testing.T, got <-chan *httptest.ResponseRecorder, what string) *httptest.ResponseRecorder {
 	t.Helper()
 	select {
@@ -148,7 +157,7 @@ func holdFirstLaunch(t *testing.T, h *Runtime) (parked <-chan struct{}, release 
 
 func TestNotify_AnswerComesWhileTheDeliveryIsHeld(t *testing.T) {
 	t.Parallel()
-	t.Run("the steer reply held", func(t *testing.T) {
+	t.Run("the steer reply held", inNotifyBubble(func(t *testing.T) {
 		s, cs, br := steerOpsHub(t)
 		id, _ := s.h.stagePromptTurn(t, "c1")
 		s.h.translateACPEvent("c1", s.h.originOf("c1"), newPromptTurnStartMsg(id))
@@ -169,9 +178,9 @@ func TestNotify_AnswerComesWhileTheDeliveryIsHeld(t *testing.T) {
 		if err != nil || r.MessageID != wake || !r.Held {
 			t.Errorf("a second wake while kiro-cli holds the first = %+v, %v; want held by %q", r, err, wake)
 		}
-	})
+	}))
 
-	t.Run("the turn open held", func(t *testing.T) {
+	t.Run("the turn open held", inNotifyBubble(func(t *testing.T) {
 		s, cs, _ := steerOpsHub(t)
 		idleChat(t, s)
 		route := notifyRoute(t, s.h, cs)
@@ -188,9 +197,9 @@ func TestNotify_AnswerComesWhileTheDeliveryIsHeld(t *testing.T) {
 		if next := nextPrompt(t, cs, "c1", 1); next.Text != grelotWake || !fromGrelot(next.Caller) {
 			t.Errorf("turn after the release = %q (caller %+v), want the wake from grelot", next.Text, next.Caller)
 		}
-	})
+	}))
 
-	t.Run("a close held", func(t *testing.T) {
+	t.Run("a close held", inNotifyBubble(func(t *testing.T) {
 		s, cs, _ := steerOpsHub(t)
 		idleChat(t, s)
 		route := notifyRoute(t, s.h, cs)
@@ -206,12 +215,12 @@ func TestNotify_AnswerComesWhileTheDeliveryIsHeld(t *testing.T) {
 		if got := rowsFrom(s.h, "c1", "grelot"); len(got) != 0 {
 			t.Errorf("grelot rows = %q after the refusal, want none", got)
 		}
-	})
+	}))
 }
 
 func TestNotify_BackToBackWakesAnswerInOrderWhileTheFirstDeliveryIsHeld(t *testing.T) {
 	t.Parallel()
-	t.Run("two sources each answer and go in POST order", func(t *testing.T) {
+	t.Run("two sources each answer and go in POST order", inNotifyBubble(func(t *testing.T) {
 		s, cs, br := steerOpsHub(t)
 		k := kas320On(s.h, "c1", br)
 		idleChat(t, s)
@@ -233,9 +242,9 @@ func TestNotify_BackToBackWakesAnswerInOrderWhileTheFirstDeliveryIsHeld(t *testi
 			t.Fatalf("turn after the release = %q (caller %+v), want wake A from grelot", next.Text, next.Caller)
 		}
 		waitFor(t, func() bool { return sentAfterTurn(t, k, cs, "c1", 1, "new mail") })
-	})
+	}))
 
-	t.Run("later wakes from the same source behind a held take keep one waiting entry", func(t *testing.T) {
+	t.Run("later wakes from the same source behind a held take keep one waiting entry", inNotifyBubble(func(t *testing.T) {
 		s, cs, br := steerOpsHub(t)
 		k := kas320On(s.h, "c1", br)
 		idleChat(t, s)
@@ -260,47 +269,49 @@ func TestNotify_BackToBackWakesAnswerInOrderWhileTheFirstDeliveryIsHeld(t *testi
 		if sentAfterTurn(t, k, cs, "c1", 0, "wake 2") {
 			t.Errorf("wake 2 reached kiro-cli, want its text replaced by wake 3")
 		}
-	})
+	}))
 }
 
 // A wake taken at once whose turn then fails to open was already answered accepted: it waits paused, never lost and
 // never retried in a loop, and the caller's next send is the retry, which opens the turn with the later text.
 func TestNotify_AWakeWhoseLaunchFailsAfterItsAnswerIsRetriedByTheNextWake(t *testing.T) {
 	t.Parallel()
-	s, cs, _ := steerOpsHub(t)
-	idleChat(t, s)
-	route := notifyRoute(t, s.h, cs)
-	launch := s.h.coord.launchEntry
-	var first sync.Once
-	s.h.coord.launchEntry = func(ctx context.Context, chatID marotte.ChatID, l *command.EntryLaunch) (string, error) {
-		refused := false
-		first.Do(func() { refused = true })
-		if refused {
-			s.h.coord.ReleaseTurnReservation(l.Res)
-			return "", errors.New("kiro-cli refused the turn")
+	inNotifyBubble(func(t *testing.T) {
+		s, cs, _ := steerOpsHub(t)
+		idleChat(t, s)
+		route := notifyRoute(t, s.h, cs)
+		launch := s.h.coord.launchEntry
+		var first sync.Once
+		s.h.coord.launchEntry = func(ctx context.Context, chatID marotte.ChatID, l *command.EntryLaunch) (string, error) {
+			refused := false
+			first.Do(func() { refused = true })
+			if refused {
+				s.h.coord.ReleaseTurnReservation(l.Res)
+				return "", errors.New("kiro-cli refused the turn")
+			}
+			return launch(ctx, chatID, l)
 		}
-		return launch(ctx, chatID, l)
-	}
 
-	requireAccepted(t, routeAnswerWithin(t, postWake(route, "grelot", "k1", "wake 1"), "wake 1"), "wake 1")
-	joinInflight(s.h)
-	if _, state := entryFrom(s.h, "c1", "grelot"); state != marotte.RunPaused {
-		t.Fatalf("wake entry is %q after its failed launch, want paused", state)
-	}
-	if n := len(opensOf(t, logOf(t, cs, "c1"))); n != 1 {
-		t.Errorf("turns opened = %d after the failed launch, want none", n-1)
-	}
+		requireAccepted(t, routeAnswerWithin(t, postWake(route, "grelot", "k1", "wake 1"), "wake 1"), "wake 1")
+		joinInflight(s.h)
+		if _, state := entryFrom(s.h, "c1", "grelot"); state != marotte.RunPaused {
+			t.Fatalf("wake entry is %q after its failed launch, want paused", state)
+		}
+		if n := len(opensOf(t, logOf(t, cs, "c1"))); n != 1 {
+			t.Errorf("turns opened = %d after the failed launch, want none", n-1)
+		}
 
-	requireAccepted(t, routeAnswerWithin(t, postWake(route, "grelot", "k2", "wake 2"), "wake 2"), "wake 2")
-	if next := nextPrompt(t, cs, "c1", 1); next.Text != "wake 2" || !fromGrelot(next.Caller) {
-		t.Errorf("turn after the resend = %q (caller %+v), want wake 2 from grelot", next.Text, next.Caller)
-	}
+		requireAccepted(t, routeAnswerWithin(t, postWake(route, "grelot", "k2", "wake 2"), "wake 2"), "wake 2")
+		if next := nextPrompt(t, cs, "c1", 1); next.Text != "wake 2" || !fromGrelot(next.Caller) {
+			t.Errorf("turn after the resend = %q (caller %+v), want wake 2 from grelot", next.Text, next.Caller)
+		}
+	})(t)
 }
 
 // The accept line names the run entry carrying the wake, and the line that reports its delivery names the same id, so
 // one wake's answer and delivery join in the log.
 func TestNotify_TheAcceptLineJoinsTheDeliveryLine(t *testing.T) {
-	t.Run("steered", func(t *testing.T) {
+	t.Run("steered", inNotifyBubble(func(t *testing.T) {
 		logs := capture.Default(t)
 		s, cs, _ := steerOpsHub(t)
 		id, _ := s.h.stagePromptTurn(t, "c1")
@@ -319,8 +330,8 @@ func TestNotify_TheAcceptLineJoinsTheDeliveryLine(t *testing.T) {
 		if got, _ := logs.AttrValueExact("queued message steered", "message_id"); got != wake {
 			t.Errorf("steer line message_id = %q, want the wake entry %q", got, wake)
 		}
-	})
-	t.Run("a turn of its own", func(t *testing.T) {
+	}))
+	t.Run("a turn of its own", inNotifyBubble(func(t *testing.T) {
 		logs := capture.Default(t)
 		s, cs, _ := steerOpsHub(t)
 		idleChat(t, s)
@@ -334,5 +345,5 @@ func TestNotify_TheAcceptLineJoinsTheDeliveryLine(t *testing.T) {
 			t.Errorf("accept line message_id = %q, dispatch lines %q: want the accepted id among them",
 				accepted, logs.AttrValuesExact("queued prompt dispatched", "message_id"))
 		}
-	})
+	}))
 }
