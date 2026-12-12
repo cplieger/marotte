@@ -76,13 +76,13 @@ func (*Backend) Declaration() signin.Declaration {
 type deviceState struct {
 	expiresAt             time.Time
 	clientSecretExpiresAt time.Time
-	ep                    endpoints
 	region                string
 	startURL              string
 	clientID              string
 	clientSecret          string
 	deviceCode            string
 	provider              provider
+	ep                    endpoints
 	interval              time.Duration
 }
 

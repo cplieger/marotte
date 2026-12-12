@@ -266,8 +266,8 @@ var (
 	ErrSignInInProgress = errors.New("signin: a sign-in is already in progress")
 	// ErrSignInCancelled is StartSignIn whose attempt a SignOut cancelled before it returned.
 	ErrSignInCancelled = errors.New("signin: the sign-in was cancelled")
-	// ErrNoChoice is Vault.Choose for an attempt that is not current or is not waiting for a pick.
-	ErrNoChoice = errors.New("signin: the sign-in is not waiting for a choice")
+	// errNoChoice is Vault.Choose for an attempt that is not current or is not waiting for a pick.
+	errNoChoice = errors.New("signin: the sign-in is not waiting for a choice")
 	// ErrUnknownChoice is Vault.Choose naming an option the attempt did not offer.
 	ErrUnknownChoice   = errors.New("signin: the choice was not offered")
 	errUnknownBackend  = errors.New("signin: no such backend")

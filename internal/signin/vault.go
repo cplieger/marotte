@@ -218,7 +218,7 @@ type config struct {
 // unreadable or malformed file is an unavailable Status, and the file is kept. It panics when two
 // backends share an id or a non-empty HostCallback, a programming error in the compiled set.
 func Open(lifetime context.Context, configDir string, disk filemode.Disk, backends ...Backend) *Vault {
-	return open(lifetime, configDir, config{
+	return open(lifetime, configDir, &config{
 		disk:         disk,
 		now:          time.Now,
 		retryBase:    time.Second,
@@ -231,7 +231,7 @@ func Open(lifetime context.Context, configDir string, disk filemode.Disk, backen
 	}, backends...)
 }
 
-func open(lifetime context.Context, configDir string, cfg config, backends ...Backend) *Vault {
+func open(lifetime context.Context, configDir string, cfg *config, backends ...Backend) *Vault {
 	v := &Vault{
 		lifetime:     lifetime,
 		disk:         cfg.disk,
@@ -599,7 +599,7 @@ func (v *Vault) awaitChoice(ctx context.Context, s *slot, attempt uint64, option
 	}
 }
 
-// Choose answers the question the backend's attempt is waiting on with optionID. It fails with ErrNoChoice when
+// Choose answers the question the backend's attempt is waiting on with optionID. It fails with errNoChoice when
 // attempt is not current, asks nothing or was already answered, and ErrUnknownChoice when optionID was not offered.
 func (v *Vault) Choose(id BackendID, attempt uint64, optionID string) error {
 	s := v.slots[id]
@@ -610,7 +610,7 @@ func (v *Vault) Choose(id BackendID, attempt uint64, optionID string) error {
 	defer s.mu.Unlock()
 	pc := s.choice
 	if pc == nil || !s.currentLocked(attempt) {
-		return ErrNoChoice
+		return errNoChoice
 	}
 	if !slices.ContainsFunc(pc.options, func(o Option) bool { return o.ID == optionID }) {
 		return ErrUnknownChoice

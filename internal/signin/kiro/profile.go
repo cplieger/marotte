@@ -43,34 +43,42 @@ func (b *Backend) listProfiles(ctx context.Context, hosts []string, accessToken 
 	var out []profile
 	seen := map[string]bool{}
 	for _, host := range hosts {
-		token := ""
-		for page := 0; ; page++ {
-			if page == maxProfilePages {
-				return nil, fmt.Errorf("kiro: the control plane's profile list did not end within %d pages", maxProfilePages)
-			}
-			profiles, next, err := b.profilePage(ctx, host, accessToken, token)
-			if err != nil {
-				return nil, err
-			}
-			for _, p := range profiles {
-				if !seen[p.Arn] {
-					seen[p.Arn] = true
-					out = append(out, p)
-				}
-			}
-			if len(out) > maxListedProfiles {
-				return nil, fmt.Errorf("kiro: the account lists more than %d profiles", maxListedProfiles)
-			}
-			if next == "" {
-				break
-			}
-			token = next
+		var err error
+		if out, err = b.appendHostProfiles(ctx, host, accessToken, seen, out); err != nil {
+			return nil, err
 		}
 	}
 	if len(out) == 0 {
 		return nil, errNoProfile
 	}
 	return out, nil
+}
+
+// appendHostProfiles appends every page of host's profiles whose ARN seen lacks to out, marking each in seen.
+func (b *Backend) appendHostProfiles(
+	ctx context.Context, host, accessToken string, seen map[string]bool, out []profile,
+) ([]profile, error) {
+	token := ""
+	for range maxProfilePages {
+		profiles, next, err := b.profilePage(ctx, host, accessToken, token)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range profiles {
+			if !seen[p.Arn] {
+				seen[p.Arn] = true
+				out = append(out, p)
+			}
+		}
+		if len(out) > maxListedProfiles {
+			return nil, fmt.Errorf("kiro: the account lists more than %d profiles", maxListedProfiles)
+		}
+		if next == "" {
+			return out, nil
+		}
+		token = next
+	}
+	return nil, fmt.Errorf("kiro: the control plane's profile list did not end within %d pages", maxProfilePages)
 }
 
 // profilePage asks one host for the page after nextToken ("" for the first).

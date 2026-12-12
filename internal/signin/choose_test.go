@@ -36,8 +36,8 @@ func TestChoose_RefusesAnOptionNotOfferedAndAnAttemptNotWaiting(t *testing.T) {
 	if st.SignIn.State != AttemptPending || !slices.Equal(st.SignIn.Choices, twoOptions) {
 		t.Errorf("SignIn = %+v, want the attempt pending with both options", st.SignIn)
 	}
-	if err := h.v.Choose("cb", p.Attempt+1, "arn:two"); !errors.Is(err, ErrNoChoice) {
-		t.Errorf("Choose for another attempt = %v, want ErrNoChoice", err)
+	if err := h.v.Choose("cb", p.Attempt+1, "arn:two"); !errors.Is(err, errNoChoice) {
+		t.Errorf("Choose for another attempt = %v, want errNoChoice", err)
 	}
 	if err := h.v.Choose("cb", p.Attempt, "arn:three"); !errors.Is(err, ErrUnknownChoice) {
 		t.Errorf("Choose of an option not offered = %v, want ErrUnknownChoice", err)
@@ -45,8 +45,8 @@ func TestChoose_RefusesAnOptionNotOfferedAndAnAttemptNotWaiting(t *testing.T) {
 	if err := h.v.Choose("cb", p.Attempt, "arn:two"); err != nil {
 		t.Fatalf("Choose = %v", err)
 	}
-	if err := h.v.Choose("cb", p.Attempt, "arn:one"); !errors.Is(err, ErrNoChoice) {
-		t.Errorf("a second Choose = %v, want ErrNoChoice", err)
+	if err := h.v.Choose("cb", p.Attempt, "arn:one"); !errors.Is(err, errNoChoice) {
+		t.Errorf("a second Choose = %v, want errNoChoice", err)
 	}
 	if got := <-fb.picked; got != "arn:two" {
 		t.Errorf("the backend was answered %q, want arn:two", got)
@@ -87,8 +87,8 @@ func TestSignOut_DuringAChoiceCommitsNothing(t *testing.T) {
 	if want := (Attempt{ID: p.Attempt, State: attemptCancelled}); st.Kind != StatusSignedOut || !sameAttempt(st.SignIn, want) {
 		t.Errorf("Status = %+v, want signed_out and the attempt cancelled with no choices", st)
 	}
-	if err := h.v.Choose("cb", p.Attempt, "arn:one"); !errors.Is(err, ErrNoChoice) {
-		t.Errorf("Choose after the sign-out = %v, want ErrNoChoice", err)
+	if err := h.v.Choose("cb", p.Attempt, "arn:one"); !errors.Is(err, errNoChoice) {
+		t.Errorf("Choose after the sign-out = %v, want errNoChoice", err)
 	}
 }
 

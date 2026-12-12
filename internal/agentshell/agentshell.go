@@ -74,7 +74,7 @@ func Exec(args []string) error {
 	runtime.LockOSThread()
 	lower(Nice, OOMScoreAdj)
 	sh := Shell()
-	return syscall.Exec(sh, shellArgv(sh, args), os.Environ())
+	return syscall.Exec(sh, shellArgv(sh, args), os.Environ()) // #nosec G702 -- bash runs the caller's own command
 }
 
 // lower raises nice to niceFloor and the OOM score to adjFloor, each only when it is below: moving either back down

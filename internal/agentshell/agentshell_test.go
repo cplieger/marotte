@@ -89,7 +89,7 @@ func own(t *testing.T) (nice, adj int) {
 // runLower runs lowerChild in a fresh process and returns the nice and OOM score it reports.
 func runLower(t *testing.T, startNice, startAdj, niceFloor, adjFloor int) (nice, adj int) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0]) //nolint:gosec // G204: the test binary itself
+	cmd := exec.Command(os.Args[0])
 	cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%d %d %d %d", childVar, startNice, startAdj, niceFloor, adjFloor))
 	out, err := cmd.Output()
 	if err != nil {

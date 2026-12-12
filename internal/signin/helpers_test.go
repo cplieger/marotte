@@ -581,8 +581,8 @@ func (h *harness) open() {
 	h.v = open(ctx, h.dir, h.config(h.disk), h.backends...)
 }
 
-func (h *harness) config(disk filemode.Disk) config {
-	return config{
+func (h *harness) config(disk filemode.Disk) *config {
+	return &config{
 		disk: disk, now: h.clk.now, retryBase: h.retryBase, renewBudget: 5 * time.Second, verdictWait: h.verdictWait,
 		answerWindow: h.answerWindow, renewGap: h.renewGap, probeEvery: h.probeEvery, choiceWait: h.choiceWait,
 	}
