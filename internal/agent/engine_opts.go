@@ -237,6 +237,9 @@ func (rt *Runtime) chatSessionOpts(ctx context.Context, rec *marotte.Chat, ask *
 		// its memory config.
 		MemoryFromDevice: !rec.IsStartedBot(),
 	}
+	if opts.MemoryFromDevice {
+		opts.DeviceMemoryMode = rt.config.deviceMemoryMode()
+	}
 	opts.Features.Messaging = chatMessagingOn(s.Features.Messaging, rec)
 	if rec.IsStartedBot() {
 		// A session a Bot created would run outside the Bot's profile, pause and budgets.

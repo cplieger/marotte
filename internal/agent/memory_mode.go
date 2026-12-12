@@ -1,8 +1,9 @@
 package agent
 
 // The Memory setting: kiro-cli's device Memory choice, the memoryMode and memoryReflection rows KAS keeps for the
-// signed-in account on this machine. A chat session sends no memory key, so KAS's session/new takes this choice;
-// marotte keeps no copy beyond the pushed connection view.
+// signed-in account on this machine. A chat's session/new sends no memory key, so KAS takes this choice; its load
+// states a choice that writes nothing (kascap.SessionSpawn.LoadStatesMemory). marotte keeps no copy beyond the pushed
+// connection view.
 
 import (
 	"context"
@@ -74,6 +75,9 @@ func (st *Settings) setMemoryMode(ctx context.Context, modeValue, reflectionValu
 			return engineReply{err: err, write: func(w http.ResponseWriter) { writeConfigurationSetErr(w, err, "memory") }, applied: true}
 		}
 		st.storeDeviceMemoryRow(res.Setting)
+	}
+	if applied {
+		st.deviceMemoryChanged()
 	}
 	choice := view.Choice()
 	return engineReply{write: func(w http.ResponseWriter) { httpserver.WriteJSON(w, choice) }, applied: applied}

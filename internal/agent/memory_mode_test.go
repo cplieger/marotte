@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -186,5 +188,74 @@ func TestCacheConfigurationState_AnnouncesADeviceMemoryMove(t *testing.T) {
 	h.config.cacheConfigurationState(memoryView(deviceMemoryRow("memoryMode", "read_only")))
 	if n := settingsUpdatedCount(t, h); n != before+1 {
 		t.Errorf("settings_updated broadcasts after an unchanged view = %d, want still %d", n, before+1)
+	}
+}
+
+// memoryReloadFixture is a runtime whose every chat session is its own fake, with lane answering the engine's calls,
+// over a device view at learn.
+func memoryReloadFixture(t *testing.T) (*Runtime, *fakeBridge) {
+	t.Helper()
+	lane := newFakeBridge()
+	cs := newTestChatStore()
+	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, lane),
+		cs, WithConfigDir(t.TempDir()))
+	cs.wire(h)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
+	h.config.cacheConfigurationState(memoryView(deviceMemoryRow("memoryMode", "read_write"), deviceMemoryRow("memoryReflection", "on")))
+	return h, lane
+}
+
+// A chat KAS recorded before the device choice existed keeps writing memories until a load states the choice, so a
+// move to a mode that writes nothing reloads every open chat now: KAS starts turns of its own, and extraction follows
+// a turn.
+func TestDeviceMemoryOff_ReloadsEveryOpenChat(t *testing.T) {
+	for name, move := range map[string]func(h *Runtime, lane *fakeBridge){
+		"Settings": func(h *Runtime, lane *fakeBridge) {
+			recordMemorySets(lane)
+			if rec := putMemoryMode(h, `{"mode":"off"}`); rec.Code != http.StatusOK {
+				t.Fatalf("PUT off = %d %s", rec.Code, rec.Body.String())
+			}
+		},
+		"kiro-cli": func(h *Runtime, _ *fakeBridge) {
+			h.config.cacheConfigurationState(memoryView(deviceMemoryRow("memoryMode", "disabled"), deviceMemoryRow("memoryReflection", "off")))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, lane := memoryReloadFixture(t)
+			first, err := h.coord.openReleased(t.Context(), "c1", "")
+			if err != nil {
+				t.Fatalf("OpenBridge: %v", err)
+			}
+			move(h, lane)
+
+			second := awaitNextGeneration(t, h, "c1", first)
+			opts := fakeOf(second).lastSessionOpts()
+			if opts.SessionID != string(first.SessionID()) || opts.DeviceMemoryMode != "disabled" {
+				t.Errorf("the reload loaded %q with device mode %q, want %q with disabled",
+					opts.SessionID, opts.DeviceMemoryMode, first.SessionID())
+			}
+			if got := fakeOf(first).lastSessionOpts().DeviceMemoryMode; got != "read_write" {
+				t.Errorf("the chat's first door carried device mode %q, want read_write", got)
+			}
+		})
+	}
+}
+
+// A move to a mode that writes memories reloads nothing: a load stating it would pin the chat's record to it.
+func TestDeviceMemoryOn_ReloadsNoOpenChat(t *testing.T) {
+	h, lane := memoryReloadFixture(t)
+	h.config.cacheConfigurationState(memoryView(deviceMemoryRow("memoryMode", "disabled"), deviceMemoryRow("memoryReflection", "off")))
+	first, err := h.coord.openReleased(t.Context(), "c1", "")
+	if err != nil {
+		t.Fatalf("OpenBridge: %v", err)
+	}
+	recordMemorySets(lane)
+	if rec := putMemoryMode(h, `{"mode":"learn"}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT learn = %d %s", rec.Code, rec.Body.String())
+	}
+	time.Sleep(200 * time.Millisecond)
+	if h.bridge.mgr.get("c1") != first || sessionClosed(fakeOf(first)) {
+		t.Error("turning memory on reloaded an open chat")
 	}
 }

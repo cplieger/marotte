@@ -578,7 +578,8 @@ KAS's schema with no reader and stay unsent.
 thinking, tangentMode, checkpoint, _subagent and _delegate are declared in KAS's
 schema with zero readers, so this table has no row for them. marotte's fork and
 Rewind need neither tangentMode nor checkpoint: TestTangentModeAndCheckpointHaveNoReader.`,
-	"setting-object.memory": `WITHHELD on a regular chat's door, SENT {"mode": "disabled", "reflection":
+	"setting-object.memory": `WITHHELD on a regular chat's session/new, and on its session/load unless the
+device mode writes nothing; SENT {"mode": "disabled", "reflection":
 false} on a started Bot's door, a parentless run's host door and an observer pass
 (SessionOpts.MemoryFromDevice is false). A Bot keeps its memory in its own file,
 and a run no person's chat parents may read outsiders' text unattended; KAS
@@ -595,8 +596,18 @@ memoryMode and memoryReflection rows as composed for the signed-in account
 Memory dropdown write them (PUT /api/memory/mode), and falls back to {disabled,
 reflection: false} for a row no layer states. So marotte keeps no memory store, a
 choice made in either client applies to the other's new chats, and the dropdown
-shows the same composed value the session takes. A loaded session
-keeps the memory config its record holds, so the choice applies to new chats only.
+shows the same composed value the session takes.
+
+A chat's session/load SENDS {"mode": <device mode>, "reflection": false} when the
+device mode is disabled or read_only (SessionSpawn.LoadStatesMemory): KAS's
+recordedMemoryChoice lets a load's memory replace a record whose source is not
+explicit, which every chat opened before a device choice existed holds as
+{read_write, true}, so Off reaches those chats at their next load, and marotte
+reloads every open chat when the choice moves to one that writes nothing. A
+read_write or learn device mode stays withheld on load, since stating it would
+decide such a record explicit and pin it to memory on through a later Off. An
+explicit record keeps its own config whatever a load states (forRecord), so a
+turn-on reaches new chats only. TestLoadMemoryRouteMatchesBundle pins these.
 
 An observer pass sends disabled so a read-only pass never injects memories or
 learns; the zero spawn sends it too, so a role that does not opt in fails closed.

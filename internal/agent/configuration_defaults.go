@@ -46,10 +46,14 @@ func (st *Settings) cacheConfigurationState(raw json.RawMessage) {
 	st.kiroDefaults.stated, st.kiroDefaults.fallbacks, st.kiroDefaults.picker, st.kiroDefaults.memory = stated, fallbacks, picker, memory
 	st.kiroDefaults.known = true
 	st.kiroDefaults.mu.Unlock()
+	memoryMoved := !sameDeviceMemory(beforeMemory, st.DeviceMemory())
 	changed := !maps.Equal(before, st.KiroDefaults()) || !slices.Equal(beforeFallbacks, fallbacks) ||
-		!sameModelPicker(beforePicker, picker) || !sameDeviceMemory(beforeMemory, st.DeviceMemory())
+		!sameModelPicker(beforePicker, picker) || memoryMoved
 	if changed {
 		st.announceSettings()
+	}
+	if memoryMoved {
+		st.deviceMemoryChanged()
 	}
 	// Every view, not only a changed one: a restarted engine with Model fallback just turned on reports the same rows.
 	st.seedModelFallbacksSoon()
@@ -78,6 +82,23 @@ func (st *Settings) deviceMemoryView() translate.DeviceMemoryView {
 	st.kiroDefaults.mu.Lock()
 	defer st.kiroDefaults.mu.Unlock()
 	return st.kiroDefaults.memory
+}
+
+// deviceMemoryMode is KAS's device memoryMode value, empty while no view has been read.
+func (st *Settings) deviceMemoryMode() string {
+	st.kiroDefaults.mu.Lock()
+	defer st.kiroDefaults.mu.Unlock()
+	if !st.kiroDefaults.known {
+		return ""
+	}
+	mode, _ := st.kiroDefaults.memory.Values()
+	return mode
+}
+
+func (st *Settings) deviceMemoryChanged() {
+	if st.onDeviceMemoryChanged != nil {
+		st.onDeviceMemoryChanged()
+	}
 }
 
 // storeDeviceMemoryRow puts a row _kiro/configuration/set answered in the cached view, so GET /api/settings answers it

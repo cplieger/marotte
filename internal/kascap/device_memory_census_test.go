@@ -32,6 +32,20 @@ var (
 	// forRecordRe is MemoryChoiceSource.forRecord: an explicit record keeps its own config whatever the request says.
 	forRecordRe = regexp.MustCompile(`async forRecord\(([\w$]+),([\w$]+),([\w$]+)\)\{return ([\w$]+)\.source==="explicit"\?` +
 		`\{kind:"known",choice:([\w$]+)\}:await this\.withoutDecision\(([\w$]+),([\w$]+)\)\}`)
+	// clientWithoutDecisionRe is MemoryChoiceSource.client's withoutDecision: a local session's record that is not
+	// explicit takes the choice forRecord hands it, which is the load request's memory when the request states one.
+	clientWithoutDecisionRe = regexp.MustCompile(`static client\(\)\{return new [\w$]+\(async\([\w$]+,[\w$]+\)=>\{.{0,200}?\},` +
+		`([\w$]+)=>Promise\.resolve\(\{kind:"known",choice:([\w$]+)\}\)\)\}`)
+	// memoryReflectionIDRe names the memoryReflection config option's constant.
+	memoryReflectionIDRe = regexp.MustCompile(`[,;]([\w$]+)="memoryReflection"`)
+	// reflectionArmRe is setSessionConfigOptionAdmitted's memoryReflection arm: an on or off value reaches
+	// changeReflection.
+	reflectionArmRe = regexp.MustCompile(`let ([\w$]+)=[\w$]+\.configId===([\w$]+),([\w$]+)=([\w$]+)&&\([\w$]+\.value==="on"\|\|` +
+		`[\w$]+\.value==="off"\)\?[\w$]+\.value==="on":void 0;.{0,300}?([\w$]+)!==void 0\?await [\w$]+\.memory\.changeReflection\(([\w$]+)\)`)
+	// changeReflectionRe is the session memory's changeReflection: it keeps the record's mode, sets the reflection and
+	// decides the record explicit.
+	changeReflectionRe = regexp.MustCompile(`async changeReflection\(([\w$]+)\)\{.{0,100}?await this\.writeRecord\([^,]+,` +
+		`([\w$]+)=>\(\{config:\{\.\.\.([\w$]+)\.config,reflection:([\w$]+)\},source:"explicit"\}\)\)`)
 	// stepMemoryRe is a workflow step's session options: its memory is the run state's, fixed when the run was created.
 	stepMemoryRe = regexp.MustCompile(`memoryConfig:[\w$]+\(([\w$]+)\.state\.memoryConfig\),memoryConfigSource:([\w$]+)\.state\.memoryConfigSource`)
 )
@@ -66,6 +80,35 @@ func TestRetainedMemoryChoiceMatchesBundle(t *testing.T) {
 			!slices.ContainsFunc(steps, func(m []string) bool { return m[1] == m[2] }) {
 			t.Error("a workflow step no longer takes its memory from the run state; re-judge the upgrade note's " +
 				"\"steps included\"")
+		}
+	})
+}
+
+// TestLoadMemoryRouteMatchesBundle pins the premises of a chat load stating a device memory that writes nothing
+// (SessionSpawn.LoadStatesMemory) and of the bridge turning reflection off on a record that kept memory on: a record
+// that is not explicit takes the load's memory, a memoryReflection set reaches changeReflection, and that change keeps
+// the mode and decides the record explicit, so it must never reach a record a load could still replace.
+func TestLoadMemoryRouteMatchesBundle(t *testing.T) {
+	forEachBundle(t, func(t *testing.T, b bundle) {
+		if !slices.ContainsFunc(clientWithoutDecisionRe.FindAllStringSubmatch(b.src, -1), func(m []string) bool { return m[1] == m[2] }) {
+			t.Error("a local session's record that is not explicit no longer takes the load's memory; re-judge whether a " +
+				"load stating memory off reaches a chat recorded before the device choice")
+		}
+		ids := map[string]bool{}
+		for _, m := range memoryReflectionIDRe.FindAllStringSubmatch(b.src, -1) {
+			ids[m[1]] = true
+		}
+		if !slices.ContainsFunc(reflectionArmRe.FindAllStringSubmatch(b.src, -1), func(m []string) bool {
+			return ids[m[2]] && m[1] == m[4] && m[3] == m[5] && m[3] == m[6]
+		}) {
+			t.Error("a memoryReflection set_config_option no longer reaches changeReflection; re-judge the bridge's " +
+				"reflection off on a record that kept memory on")
+		}
+		if !slices.ContainsFunc(changeReflectionRe.FindAllStringSubmatch(b.src, -1), func(m []string) bool {
+			return m[2] == m[3] && m[4] == m[1]
+		}) {
+			t.Error("changeReflection no longer keeps the mode and decides the record explicit; re-judge when the bridge " +
+				"may turn reflection off")
 		}
 	})
 }

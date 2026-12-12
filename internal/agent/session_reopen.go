@@ -24,6 +24,27 @@ func (rt *Runtime) markSessionsForReload(reason string) {
 	slog.Info("open chats reload their session at their next message", "reason", reason, "marked", marked)
 }
 
+// reloadOpenChatsOnMemoryOff reloads every open chat in the background once the device Memory choice writes nothing,
+// since only a load states it to a session KAS recorded before the choice existed (kascap.SessionSpawn.LoadStatesMemory),
+// and waiting for the chat's next message is not enough: KAS starts turns of its own, and extraction follows a turn. A
+// choice that writes memories reloads nothing, as a load would pin it. A run's host session keeps its launch config.
+func (rt *Runtime) reloadOpenChatsOnMemoryOff() {
+	if m := rt.config.DeviceMemory(); m == nil || (m.Mode != marotte.DeviceMemoryOff && m.Mode != marotte.DeviceMemoryReadOnly) {
+		return
+	}
+	reloading := 0
+	for chatID, sb := range rt.bridge.mgr.all() {
+		lc, ok := rt.coord.turns.closeOwner(chatID, sb)
+		if !ok {
+			continue
+		}
+		lc.markReload(sb)
+		reloading++
+		rt.lifecycle.goUnlessDraining(func() { rt.coord.reloadWhenUnheld(chatID, lc, sb) })
+	}
+	slog.Info("open chats reload their session on the device memory choice", "reloading", reloading)
+}
+
 // MarkBotReload marks chatID's resident session for a reload, so an edited Bot's next open re-sends its role.
 func (rt *Runtime) MarkBotReload(chatID marotte.ChatID) {
 	if rt.coord.markChatReload(chatID) {

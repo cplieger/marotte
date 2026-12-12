@@ -135,6 +135,8 @@ type SessionOpts struct {
 	// Thinking is the chat's thinking choice (ThinkingOn, ThinkingOff or empty), asserted after
 	// either door when the session reports a different value. Effort is already capped for it.
 	Thinking string
+	// DeviceMemoryMode is KAS's device memoryMode while MemoryFromDevice, empty while unread (kascap.SessionSpawn).
+	DeviceMemoryMode string
 	// Presets are the KAS policy-preset ids of the active security profile (policyfile.Profile),
 	// sent as _meta.kiro.policyPreset on BOTH doors since KAS persists neither. EMPTY is the Custom
 	// profile and withholds the key.

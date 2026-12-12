@@ -544,7 +544,10 @@ var table = []decl{
 		door:     doorSession,
 		resolver: resolverSettingObject,
 		sessionGate: func(s *SessionSpawn) (any, bool) {
-			return map[string]any{"mode": "disabled", "reflection": false}, !s.MemoryFromDevice
+			if !s.MemoryFromDevice {
+				return map[string]any{"mode": "disabled", "reflection": false}, true
+			}
+			return map[string]any{"mode": s.DeviceMemoryMode, "reflection": false}, s.LoadStatesMemory()
 		},
 		send: true,
 	},
