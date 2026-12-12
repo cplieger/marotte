@@ -38,6 +38,7 @@ import {
   entryEnabled,
   initSlashMenu,
   invokesCatalogCommand,
+  leadsWithCatalogCommand,
   matchEntries,
   menuEntries,
   slashQuery,
@@ -199,6 +200,18 @@ describe("invokesCatalogCommand", () => {
     expect(invokesCatalogCommand("c-1", "/my/prompt x")).toBe(true);
     expect(invokesCatalogCommand("c-1", "/my_prompts")).toBe(false);
   });
+
+  it("matches a catalog name after any whitespace, as KAS's matchCommandNames does", () => {
+    expect(invokesCatalogCommand("c-1", "please apply /api-style here")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "first line\n/review src/a.ts")).toBe(true);
+    expect(invokesCatalogCommand("c-1", "see /usr/bin")).toBe(false);
+    expect(invokesCatalogCommand("c-1", "path/api-style")).toBe(false);
+  });
+
+  it("reads only the leading word for whether a command opens the text", () => {
+    expect(leadsWithCatalogCommand("c-1", "/review src/a.ts")).toBe(true);
+    expect(leadsWithCatalogCommand("c-1", "/quit and /api-style")).toBe(false);
+  });
 });
 
 describe("invokesCatalogCommand before a catalog has loaded", () => {
@@ -222,6 +235,7 @@ describe("invokesCatalogCommand before a catalog has loaded", () => {
     expect(invokesCatalogCommand("c-1", "/compact")).toBe(false);
     expect(invokesCatalogCommand("c-1", "/tmp/log is empty")).toBe(false);
     expect(invokesCatalogCommand("c-1", "review")).toBe(false);
+    expect(invokesCatalogCommand("c-1", "see /usr and /review")).toBe(false);
   });
 
   it("keeps holding after the first read fails", async () => {

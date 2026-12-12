@@ -1,5 +1,5 @@
 import { defineAction, ActionError, apiAction, retryNetwork } from "./index.js";
-import { apiGet, apiPost } from "../api-client.js";
+import { apiGetOrError, apiPost } from "../api-client.js";
 import { urlBase64ToUint8Array } from "../push-util.js";
 
 const API_PUSH_SUBSCRIBE = "/api/push/subscribe";
@@ -42,16 +42,22 @@ export const registerPush = defineAction<void, ServiceWorkerRegistration>({
       throw new ActionError("cancelled", { code: "cancelled" });
     }
 
-    const keyData = await apiGet<{ publicKey: string }>(API_PUSH_VAPID_KEY, signal);
+    const key = await apiGetOrError<{ publicKey: string }>(API_PUSH_VAPID_KEY, signal);
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive: signal can abort during await
     if (signal.aborted) {
       throw new ActionError("cancelled", { code: "cancelled" });
     }
-    if (keyData === null) {
-      throw new ActionError("Could not fetch VAPID key", { code: "network" });
+    if (key.data === null) {
+      // The server holds no key until it restarts, so its refusal is not retried.
+      throw new ActionError(
+        key.error === "" ? "Could not fetch VAPID key" : key.error,
+        key.status === 0
+          ? { status: 0, code: key.code ?? "network" }
+          : { status: key.status, final: true },
+      );
     }
 
-    const appServerKey = urlBase64ToUint8Array(keyData.publicKey);
+    const appServerKey = urlBase64ToUint8Array(key.data.publicKey);
     const sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: appServerKey as BufferSource,

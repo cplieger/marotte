@@ -415,7 +415,11 @@ describe("sandbox block", () => {
     bus.dispatch({
       type: "governance_state",
       chat_id: "",
-      payload: govState({ is_enterprise: false, sandbox_block: "unreadable", disabled_reason: "api_failure" }),
+      payload: govState({
+        is_enterprise: false,
+        sandbox_block: "unreadable",
+        disabled_reason: "api_failure",
+      }),
     });
     const section = document.getElementById("general-governance-section");
     expect(section?.hidden).toBe(false);
@@ -449,5 +453,18 @@ describe("sandbox block", () => {
     expect(banners()).toEqual([]);
     send({ is_enterprise: true, sandbox_block: "organization" });
     expect(banners()).toHaveLength(1);
+  });
+
+  it("paints the banner from a snapshot sent before the profile is known", async () => {
+    const { gov, bus } = await load();
+    gov.initGovernance();
+    bus.dispatch({
+      type: "governance_state",
+      chat_id: "",
+      payload: govState({ known: false, sandbox_block: "unreadable" }),
+    });
+    expect(banners()).toHaveLength(1);
+    expect(banners()[0]).toContain(UNREADABLE);
+    expect(document.getElementById("general-governance-section")?.hidden).toBe(true);
   });
 });

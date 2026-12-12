@@ -92,7 +92,7 @@ export function onGovernanceChange(fn: (g: GovernanceStatePayload) => void): voi
 function set(g: GovernanceStatePayload): void {
   current = g;
   renderOrgPolicy(g);
-  paintSandboxBanner(g.known ? g.sandbox_block : undefined);
+  paintSandboxBanner(g.sandbox_block);
   paintGatewayBanners(g);
   paintSettingLocks();
   maybeEl("security-profile-admin")?.classList.toggle("hidden", g.admin_restricted !== true);
@@ -252,7 +252,10 @@ function renderOrgPolicy(g: GovernanceStatePayload): void {
     children.push(el("p", { className: "governance-reason" }, sandboxSentence(g.sandbox_block)));
   }
   // The unreadable sandbox sentence already says the settings did not load.
-  if (g.sandbox_block !== "unreadable" && governanceReasonKind(g.disabled_reason) === "unavailable") {
+  if (
+    g.sandbox_block !== "unreadable" &&
+    governanceReasonKind(g.disabled_reason) === "unavailable"
+  ) {
     children.push(el("p", { className: "governance-reason" }, GOVERNANCE_UNAVAILABLE));
   }
   if (g.gateway !== undefined) {

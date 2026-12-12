@@ -21,8 +21,15 @@ type vapidKeyResponse struct {
 	PublicKey string `json:"publicKey"`
 }
 
+// handleVAPIDKey answers the public key, or 503 while this boot holds none to sign with.
 func (s *Service) handleVAPIDKey(w http.ResponseWriter, _ *http.Request) {
-	httpserver.WriteJSON(w, vapidKeyResponse{PublicKey: s.publicKey()})
+	key := s.publicKey()
+	if key == "" {
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
+			httpreply.ErrorJSON("push is off: the VAPID keys could not be read or generated; see the server log"))
+		return
+	}
+	httpserver.WriteJSON(w, vapidKeyResponse{PublicKey: key})
 }
 
 func (s *Service) handleSubscribe(w http.ResponseWriter, r *http.Request) {

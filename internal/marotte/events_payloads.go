@@ -563,9 +563,6 @@ type GovernanceStatePayload struct {
 	// AdminRestricted reports that the machine's administrator file holds at least one
 	// rule, so some tools ask or are refused whatever the security profile allows.
 	AdminRestricted bool `json:"admin_restricted,omitempty"`
-	// PolicyInForce is KAS's policyState reading in-force: the organization's policy is read and applies. Server-side
-	// only.
-	PolicyInForce bool `json:"-"`
 }
 
 // Lock keys. A key names the marotte or kiro-cli setting the lock pins, or, for a

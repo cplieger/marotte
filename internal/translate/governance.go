@@ -59,7 +59,6 @@ func (w v3GovernanceState) payload() marotte.GovernanceStatePayload {
 		Known:          true,
 		IsEnterprise:   w.IsEnterprise,
 		DisabledReason: w.DisabledReason,
-		PolicyInForce:  w.PolicyState == "in-force",
 		Gateway:        w.Gateway.payload(),
 		Features: marotte.GovernanceFeatures{
 			MCPEnabled:           w.Features.MCPEnabled,
@@ -74,14 +73,15 @@ func (w v3GovernanceState) payload() marotte.GovernanceStatePayload {
 }
 
 // DecodeGovernanceState decodes a raw _kiro/governance/state params object into the domain
-// payload, false on empty/invalid params. Exported for the runtime's governance cache.
-func DecodeGovernanceState(raw json.RawMessage) (marotte.GovernanceStatePayload, bool) {
+// payload, ok false on empty/invalid params. policyInForce is KAS's policyState reading in-force: the
+// organization's policy is read and applies. Exported for the runtime's governance cache.
+func DecodeGovernanceState(raw json.RawMessage) (p marotte.GovernanceStatePayload, policyInForce, ok bool) {
 	if len(raw) == 0 {
-		return marotte.GovernanceStatePayload{}, false
+		return marotte.GovernanceStatePayload{}, false, false
 	}
 	var w v3GovernanceState
 	if err := json.Unmarshal(raw, &w); err != nil {
-		return marotte.GovernanceStatePayload{}, false
+		return marotte.GovernanceStatePayload{}, false, false
 	}
-	return w.payload(), true
+	return w.payload(), w.PolicyState == "in-force", true
 }

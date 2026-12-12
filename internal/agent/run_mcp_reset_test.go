@@ -46,34 +46,51 @@ func shortenLaunchResetBound(t *testing.T, d time.Duration) {
 }
 
 // The reset precedes the host session's door: KAS's reset after the host's acquire would connect twice.
-func TestLaunchScheduled_ResetsAFailedMCPServerBeforeTheHostDoor(t *testing.T) {
+func TestLaunchByRule_ResetsAFailedMCPServerBeforeTheHostDoor(t *testing.T) {
 	t.Parallel()
-	h, br := resetHub(t, "everything")
-	reportStarted(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
-	resetsAtDoor := atomic.Int32{}
-	resetsAtDoor.Store(-1)
-	fakeSourceOf(t, h).setFactory(func() engineSession {
-		resetsAtDoor.Store(int32(countCalls(br, methodV3MCPResetServer)))
-		return br
-	})
+	for _, tc := range []struct {
+		name   string
+		launch func(t *testing.T, h *Runtime, br *fakeBridge)
+	}{
+		{"scheduled", func(t *testing.T, h *Runtime, br *fakeBridge) { launchScheduledOK(t, h, br) }},
+		{"triggered", func(t *testing.T, h *Runtime, br *fakeBridge) {
+			h.runs.confirmer = &fakeConfirmer{}
+			br.setCallResult(methodKiroWorkflowNew, json.RawMessage(`{"workflowId":"wf_t1"}`))
+			if _, err := launchTriggered(t, h, nil, marotte.RunDefaults{}); err != nil {
+				t.Fatalf("LaunchTriggered: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, br := resetHub(t, "everything")
+			reportStarted(t, h, "sess_chat", failedMCP("everything", marotte.MCPSource{}, "spawn ENOENT"))
+			resetsAtDoor := atomic.Int32{}
+			resetsAtDoor.Store(-1)
+			fakeSourceOf(t, h).setFactory(func() engineSession {
+				resetsAtDoor.Store(int32(countCalls(br, methodV3MCPResetServer)))
+				return br
+			})
 
-	launchScheduledOK(t, h, br)
+			tc.launch(t, h, br)
 
-	if n := countCalls(br, methodV3MCPResetServer); n != 1 {
-		t.Fatalf("resets sent = %d, want 1 (calls %v)", n, br.callLog())
-	}
-	if got := br.paramsFor(methodV3MCPResetServer); got[keyServerName] != "everything" || got[marotte.KeySessionID] != marotte.SessionID("sess_chat") {
-		t.Errorf("reset params = %v, want {sessionId: sess_chat, serverName: everything}", got)
-	}
-	if n := resetsAtDoor.Load(); n != 1 {
-		t.Errorf("resets sent when the host door opened = %d, want 1 (-1: no door)", n)
-	}
-	log := br.callLog()
-	reset := slices.Index(log, methodV3MCPResetServer)
-	for _, later := range []string{methodKiroWorkflowNew, methodKiroWorkflowInvoke} {
-		if i := slices.Index(log, later); i < reset {
-			t.Errorf("%s at %d, want after the reset at %d (calls %v)", later, i, reset, log)
-		}
+			if n := countCalls(br, methodV3MCPResetServer); n != 1 {
+				t.Fatalf("resets sent = %d, want 1 (calls %v)", n, br.callLog())
+			}
+			if got := br.paramsFor(methodV3MCPResetServer); got[keyServerName] != "everything" || got[marotte.KeySessionID] != marotte.SessionID("sess_chat") {
+				t.Errorf("reset params = %v, want {sessionId: sess_chat, serverName: everything}", got)
+			}
+			if n := resetsAtDoor.Load(); n != 1 {
+				t.Errorf("resets sent when the host door opened = %d, want 1 (-1: no door)", n)
+			}
+			log := br.callLog()
+			reset := slices.Index(log, methodV3MCPResetServer)
+			for _, later := range []string{methodKiroWorkflowNew, methodKiroWorkflowInvoke} {
+				if i := slices.Index(log, later); i < reset {
+					t.Errorf("%s at %d, want after the reset at %d (calls %v)", later, i, reset, log)
+				}
+			}
+		})
 	}
 }
 

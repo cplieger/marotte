@@ -198,7 +198,7 @@ func (rs *Runs) launchAs(
 	}
 	defer unlock()
 	inputs, dropped := o.sentInputs(inputs, recipe.Inputs)
-	if o.origin == runlease.OriginScheduled {
+	if byRule(o.origin) {
 		// Before the door: KAS's reset reconnects unconditionally, so a reset after the host's acquire began a fresh
 		// connect would connect twice and close the good one.
 		rs.resetFailedMCP(pctx)

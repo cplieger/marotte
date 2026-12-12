@@ -1,9 +1,9 @@
 package agent
 
 // Live MCP control over KAS's _kiro/mcp/*: a reconnect resets the server in the session its row represents
-// (resolveServers), on the user's press or for each failed server before a scheduled run's host session opens; a
-// sign-in resets it in the session waiting for one. KAS restarts no server itself, so marotte also resets one in its
-// own session when a call finds its transport gone or a new session's first status inherits it failed.
+// (resolveServers), on the user's press or for each failed server before a scheduled or triggered run's host session
+// opens; a sign-in resets it in the session waiting for one. KAS restarts no server itself, so marotte also resets one
+// in its own session when a call finds its transport gone or a new session's first status inherits it failed.
 // _kiro/mcp/toggle is not wired: it is a global notification with no serverName.
 
 import (
@@ -37,8 +37,8 @@ const (
 	maxSessionAutoResets = 3
 )
 
-// launchResetBound is how long a scheduled launch waits for its resets' answers, KAS's own answer ceiling. A var
-// for tests.
+// launchResetBound is how long a scheduled or triggered launch waits for its resets' answers, KAS's own answer
+// ceiling. A var for tests.
 var launchResetBound = 60 * time.Second
 
 // keyServerName is the _kiro/mcp/* params key naming the server.
@@ -342,7 +342,7 @@ func (reg *mcpRegistry) resetFailedForLaunch(ctx context.Context) {
 	if len(names) == 0 {
 		return
 	}
-	slog.Info("mcp: reset failed servers before a scheduled run", "servers", names)
+	slog.Info("mcp: reset failed servers before an unattended run", "servers", names)
 	bctx, cancel := context.WithTimeout(ctx, launchResetBound)
 	defer cancel()
 	var wg sync.WaitGroup

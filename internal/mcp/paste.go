@@ -370,7 +370,7 @@ const secondsTimeoutBelow = 1000
 
 // pastedTimeout is KAS's precedence: `timeout`, else a `timeoutMs` of at least 1 (KAS's own
 // minimum), else none. A `timeout` from 1 to below secondsTimeoutBelow is read as seconds and
-// converted to milliseconds. The conversion and a `timeoutMs` not taken are noted.
+// converted to milliseconds, at most maxTimeoutMS. The conversion and a `timeoutMs` not taken are noted.
 func pastedTimeout(spec *pasteServer, sc noteScope, req *importRequest) int {
 	switch {
 	case spec.Timeout != nil:
@@ -379,6 +379,10 @@ func pastedTimeout(spec *pasteServer, sc noteScope, req *importRequest) int {
 		}
 		if v := *spec.Timeout; v >= 1 && v < secondsTimeoutBelow {
 			ms := v * 1000
+			if ms > maxTimeoutMS {
+				req.note(sc, "timeout", fmt.Sprintf("Read as seconds; stored as %d, Kiro's longest timeout.", maxTimeoutMS))
+				return maxTimeoutMS
+			}
 			req.note(sc, "timeout", fmt.Sprintf("Read as seconds and stored as %d, because Kiro reads it in milliseconds.", ms))
 			return ms
 		}

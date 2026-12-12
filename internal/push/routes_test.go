@@ -44,6 +44,23 @@ func TestHandleVAPIDKey_ReturnsPublicKey(t *testing.T) {
 	}
 }
 
+func TestHandleVAPIDKey_AnswersUnavailableWithNoKey(t *testing.T) {
+	dir := t.TempDir()
+	New(t.Context(), dir, testSubject).Close()
+	failReadOf(t, "vapid-keys.json", syscall.EACCES)
+	s := New(context.Background(), dir, testSubject)
+	t.Cleanup(s.Close)
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/push/vapid-key", http.NoBody))
+
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "VAPID keys could not be read") {
+		t.Errorf("vapid-key = %d %s, want 503 naming the keys", rec.Code, rec.Body.String())
+	}
+}
+
 // validSubscribeBody builds RFC-compliant keys: p256dh is the 65-byte uncompressed
 // P-256 point (0x04 || X(32) || Y(32)); auth is 16 random bytes.
 func validSubscribeBody(t *testing.T) string {

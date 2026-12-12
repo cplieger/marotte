@@ -128,7 +128,9 @@ describe("buildUserInputCard", () => {
 
   it("a sub-agent's question names the sub-agent", () => {
     const asked = mount(payload({ subagent: { name: "reviewer", depth: 1 } }), () => undefined);
-    expect(asked.querySelector(".approval-subagent")?.textContent).toBe("Asked by sub-agent reviewer");
+    expect(asked.querySelector(".approval-subagent")?.textContent).toBe(
+      "Asked by sub-agent reviewer",
+    );
 
     const own = mount(payload(), () => undefined);
     expect(own.querySelector(".approval-subagent")).toBeNull();

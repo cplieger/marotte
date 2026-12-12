@@ -534,7 +534,7 @@ func TestGovernanceLockChange_ReopensOpenChatsOnlyWhenAFingerprintMoves(t *testi
 	orgAnalytics := func(on bool) func(context.Context, *Runtime) {
 		return func(ctx context.Context, h *Runtime) {
 			if src, ok := h.engine.source.(*fakeEngineSource); ok {
-				src.account.set(orgTelemetry(on))
+				src.account.set(orgTelemetry(on), false)
 			}
 			h.config.SetGovernance(ctx, orgTelemetry(on))
 		}

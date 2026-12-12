@@ -1819,7 +1819,12 @@ describe("a turn's end", () => {
         chatID: "c2",
         runID: "",
         requestID,
-        payload: { request_id: requestID, mode: "form", message: "Pick", from_app_view: fromAppView },
+        payload: {
+          request_id: requestID,
+          mode: "form",
+          message: "Pick",
+          from_app_view: fromAppView,
+        },
         submit: vi.fn(),
       });
     }

@@ -172,8 +172,9 @@ var ungovernedAccount = marotte.GovernanceStatePayload{Features: marotte.Governa
 	MCPEnabled: true, WebToolsEnabled: true, AutonomousAgents: true, ContentCollection: true,
 }}
 
-// governanceFrame is the `_kiro/governance/state` KAS sends at every session/new, reporting p.
-func governanceFrame(sid string, p marotte.GovernanceStatePayload) *marotte.RPCResponse {
+// governanceFrame is the `_kiro/governance/state` KAS sends at every session/new, reporting p and, when
+// policyInForce, the organization's policy in force.
+func governanceFrame(sid string, p marotte.GovernanceStatePayload, policyInForce bool) *marotte.RPCResponse {
 	var reason any
 	if p.DisabledReason != "" {
 		reason = p.DisabledReason
@@ -187,7 +188,7 @@ func governanceFrame(sid string, p marotte.GovernanceStatePayload) *marotte.RPCR
 			"codeReferenceTracker": f.CodeReferenceTracker, "autonomousAgents": f.AutonomousAgents,
 		},
 	}
-	if p.PolicyInForce {
+	if policyInForce {
 		frame["policyState"] = "in-force"
 	}
 	params, _ := json.Marshal(frame)
@@ -211,26 +212,27 @@ func doorSeedFrames(sid string) []*marotte.RPCResponse {
 
 // fakeAccount is the account profile the fake engine reports at every door, ungovernedAccount until set.
 type fakeAccount struct {
-	profile *marotte.GovernanceStatePayload
-	mu      sync.Mutex
+	profile       *marotte.GovernanceStatePayload
+	policyInForce bool
+	mu            sync.Mutex
 }
 
-func (a *fakeAccount) set(p marotte.GovernanceStatePayload) {
+func (a *fakeAccount) set(p marotte.GovernanceStatePayload, policyInForce bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.profile = &p
+	a.profile, a.policyInForce = &p, policyInForce
 }
 
-func (a *fakeAccount) current() marotte.GovernanceStatePayload {
+func (a *fakeAccount) current() (p marotte.GovernanceStatePayload, policyInForce bool) {
 	if a == nil {
-		return ungovernedAccount
+		return ungovernedAccount, false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.profile == nil {
-		return ungovernedAccount
+		return ungovernedAccount, false
 	}
-	return *a.profile
+	return *a.profile, a.policyInForce
 }
 
 // newFakeBridge is an open session, as a door hands one out.
@@ -296,7 +298,8 @@ func (b *fakeBridge) door(ctx context.Context, so *marotte.SessionOpts, eo *maro
 	sid, account := b.sessionID, b.account
 	b.mu.Unlock()
 	if governance {
-		b.deliver(governanceFrame(sid, account.current()))
+		p, inForce := account.current()
+		b.deliver(governanceFrame(sid, p, inForce))
 	}
 	if seeds {
 		for _, f := range doorSeedFrames(sid) {

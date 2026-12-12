@@ -13,6 +13,7 @@ const {
   mockTypedCommand,
   mockTerminalRefusal,
   mockInvokesCatalog,
+  mockLeadsWithCatalog,
   mockClearAgentDown,
   mockReportSendRefused,
   mockRestoreFailedSend,
@@ -26,6 +27,7 @@ const {
   mockTypedCommand: vi.fn(() => false),
   mockTerminalRefusal: vi.fn((): { notice: string; keepText: boolean } | null => null),
   mockInvokesCatalog: vi.fn(() => false),
+  mockLeadsWithCatalog: vi.fn(() => false),
   mockClearAgentDown: vi.fn(),
   mockReportSendRefused: vi.fn(),
   mockRestoreFailedSend: vi.fn(),
@@ -38,7 +40,10 @@ vi.mock("./typed-commands.js", () => ({
   handleTypedCommand: mockTypedCommand,
   terminalCommandRefusal: mockTerminalRefusal,
 }));
-vi.mock("./slash-menu.js", () => ({ invokesCatalogCommand: mockInvokesCatalog }));
+vi.mock("./slash-menu.js", () => ({
+  invokesCatalogCommand: mockInvokesCatalog,
+  leadsWithCatalogCommand: mockLeadsWithCatalog,
+}));
 vi.mock("./attachments.js", () => ({
   takeAttachments: mockTakeAttachments,
   hasAttachments: mockHasAttachments,
@@ -270,7 +275,7 @@ describe("submitPrompt on an idle chat", () => {
 
   it("answers a kiro-cli terminal command with its notice and sends nothing", async () => {
     resetStore("c1");
-    mockInvokesCatalog.mockReturnValue(false);
+    mockLeadsWithCatalog.mockReturnValue(false);
     mockTerminalRefusal.mockReturnValue({ notice: "marotte has no /theme.", keepText: false });
 
     expect(await submitPrompt("c1", "/theme")).toBe("sent");
@@ -282,7 +287,7 @@ describe("submitPrompt on an idle chat", () => {
 
   it("hands a terminal command with arguments back to the composer", async () => {
     resetStore("c1");
-    mockInvokesCatalog.mockReturnValue(false);
+    mockLeadsWithCatalog.mockReturnValue(false);
     mockTerminalRefusal.mockReturnValue({ notice: "marotte has no /theme.", keepText: true });
 
     expect(await submitPrompt("c1", "/theme dark")).toBe("held");
@@ -294,7 +299,7 @@ describe("submitPrompt on an idle chat", () => {
 
   it("clears a bare terminal command from the composer", async () => {
     resetStore("c1");
-    mockInvokesCatalog.mockReturnValue(false);
+    mockLeadsWithCatalog.mockReturnValue(false);
     mockTerminalRefusal.mockReturnValue({ notice: "marotte has no /theme.", keepText: false });
 
     await submitPrompt("c1", "/theme");
@@ -304,7 +309,7 @@ describe("submitPrompt on an idle chat", () => {
   it("sends a catalog entry that shares a terminal command's name", async () => {
     resetStore("c1");
     mockSendPromptTo.mockResolvedValue("sent");
-    mockInvokesCatalog.mockReturnValue(true);
+    mockLeadsWithCatalog.mockReturnValue(true);
     mockTerminalRefusal.mockReturnValue({ notice: "marotte has no /feedback.", keepText: false });
 
     expect(await submitPrompt("c1", "/feedback")).toBe("sent");

@@ -1340,7 +1340,6 @@ func TestImport_ASubSecondTimeoutIsReadAsSeconds(t *testing.T) {
 	for _, tc := range []struct {
 		name, keys, notes string
 		stored            int
-		refused           bool
 	}{
 		{
 			name: "sixty", keys: `"timeout":60`, stored: 60_000,
@@ -1355,7 +1354,14 @@ func TestImport_ASubSecondTimeoutIsReadAsSeconds(t *testing.T) {
 			notes: "timeout: Read as seconds and stored as 600000, because Kiro reads it in milliseconds.",
 		},
 		{name: "one thousand is milliseconds", keys: `"timeout":1000`, stored: 1000},
-		{name: "over the cap in seconds", keys: `"timeout":601`, refused: true},
+		{
+			name: "over the cap in seconds", keys: `"timeout":601`, stored: 600_000,
+			notes: "timeout: Read as seconds; stored as 600000, Kiro's longest timeout.",
+		},
+		{
+			name: "far over the cap in seconds", keys: `"timeout":900`, stored: 600_000,
+			notes: "timeout: Read as seconds; stored as 600000, Kiro's longest timeout.",
+		},
 		{
 			name: "with a timeoutMs", keys: `"timeout":60,"timeoutMs":90000`, stored: 60_000,
 			notes: "timeout: Read as seconds and stored as 60000, because Kiro reads it in milliseconds.\n" + timeoutMsNote,
@@ -1364,15 +1370,6 @@ func TestImport_ASubSecondTimeoutIsReadAsSeconds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, mux := newRoutedStore(t)
 			rec := postImport(t, mux, `{"mcpServers": {"x": {"command":"npx",`+tc.keys+`}}}`)
-			if tc.refused {
-				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), fieldTimeoutMS) {
-					t.Errorf("import = %d %s, want 400 naming %s", rec.Code, rec.Body.String(), fieldTimeoutMS)
-				}
-				if n := len(s.list(t.Context())); n != 0 {
-					t.Errorf("stored = %d, want nothing installed", n)
-				}
-				return
-			}
 			if joined := noteLines(decodeImport(t, rec).Notes); joined != tc.notes {
 				t.Errorf("notes = %q, want %q", joined, tc.notes)
 			}

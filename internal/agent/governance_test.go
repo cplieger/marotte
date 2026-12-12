@@ -35,7 +35,7 @@ func TestGovernanceCache_SetGetWarm(t *testing.T) {
 	default:
 	}
 
-	c.setProfile(sampleGovernance())
+	c.setProfile(sampleGovernance(), false)
 	c.markWarm()
 	got, ok := c.get()
 	if !ok || !got.Known || !got.Features.MCPEnabled {
@@ -48,7 +48,7 @@ func TestGovernanceCache_SetGetWarm(t *testing.T) {
 	}
 
 	// A second set must not panic (close-once) and must overwrite.
-	c.setProfile(marotte.GovernanceStatePayload{Known: true})
+	c.setProfile(marotte.GovernanceStatePayload{Known: true}, false)
 	c.markWarm()
 	if got, _ := c.get(); got.Features.MCPEnabled {
 		t.Error("second set did not overwrite the cached state")
@@ -129,8 +129,8 @@ func TestApplyGovernance_CachesTheProfileFromAnySession(t *testing.T) {
 		`"contentCollection":true,"promptLogging":false,"codeReferenceTracker":false,` +
 		`"autonomousAgents":true}}`)
 
-	if p, ok := translate.DecodeGovernanceState(raw); ok {
-		fakeSourceOf(t, h).account.set(p)
+	if p, inForce, ok := translate.DecodeGovernanceState(raw); ok {
+		fakeSourceOf(t, h).account.set(p, inForce)
 	}
 	h.config.applyGovernance(raw)
 
@@ -158,7 +158,7 @@ func TestGovernanceCache_SandboxBlock(t *testing.T) {
 	t.Parallel()
 	profile := func(policyState string) marotte.GovernanceStatePayload {
 		p := sampleGovernance()
-		p.IsEnterprise, p.PolicyInForce = policyState == "in-force", policyState == "in-force"
+		p.IsEnterprise = policyState == "in-force"
 		return p
 	}
 	cases := []struct {
@@ -176,7 +176,7 @@ func TestGovernanceCache_SandboxBlock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c := newGovernanceCache()
-			c.setProfile(profile(tc.policyState))
+			c.setProfile(profile(tc.policyState), tc.policyState == "in-force")
 			ch := c.setSandboxUnavailable(tc.unavailable)
 			if ch.next.SandboxBlock != tc.want {
 				t.Errorf("SandboxBlock = %q, want %q", ch.next.SandboxBlock, tc.want)
@@ -200,7 +200,7 @@ func TestGovernanceCache_SandboxBlock(t *testing.T) {
 	t.Run("clears when the sandbox stops being unavailable", func(t *testing.T) {
 		t.Parallel()
 		c := newGovernanceCache()
-		c.setProfile(profile("in-force"))
+		c.setProfile(profile("in-force"), true)
 		c.setSandboxUnavailable(true)
 		ch := c.setSandboxUnavailable(false)
 		if !ch.changed || ch.next.SandboxBlock != "" {
@@ -211,10 +211,8 @@ func TestGovernanceCache_SandboxBlock(t *testing.T) {
 	t.Run("a policyState-only change publishes nothing", func(t *testing.T) {
 		t.Parallel()
 		c := newGovernanceCache()
-		c.setProfile(profile("undecided"))
-		p := profile("undecided")
-		p.PolicyInForce = true
-		if ch := c.setProfile(p); ch.changed {
+		c.setProfile(profile("undecided"), false)
+		if ch := c.setProfile(profile("undecided"), true); ch.changed {
 			t.Errorf("policyState undecided to in-force with the sandbox available reported a change: %+v", ch.next)
 		}
 	})

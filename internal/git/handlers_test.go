@@ -475,18 +475,17 @@ func TestDecodePostBody_MalformedJSONRejected(t *testing.T) {
 	}
 }
 
-func TestDecodePostBodyOptional_MalformedJSONIgnored(t *testing.T) {
+func TestDecodePostBodyOptional_MalformedJSONRejected(t *testing.T) {
 	body := strings.NewReader(`{not-json`)
 	req := httptest.NewRequest(http.MethodPost, "/x", body)
 	rec := httptest.NewRecorder()
 
 	var got repoBody
-	if !decodePostBodyOptional(rec, req, &got) {
-		t.Fatalf("decodePostBodyOptional(%q) = false, want true", `{not-json`)
+	if decodePostBodyOptional(rec, req, &got) {
+		t.Fatalf("decodePostBodyOptional(%q) = true, want false", `{not-json`)
 	}
-
-	if got.Repo != "" {
-		t.Errorf("Repo = %q, want empty on malformed optional body", got.Repo)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("code = %d, want 400", rec.Code)
 	}
 }
 
@@ -535,6 +534,35 @@ func TestSyncHandlers_OversizeBodyRefusedBeforeGit(t *testing.T) {
 			if !strings.Contains(rec.Body.String(), "request body too large") {
 				t.Errorf("%s with an oversize body: body = %q, want it to name the refusal",
 					tt.name, rec.Body.String())
+			}
+		})
+	}
+}
+
+// A truncated body also lost its Repo, so it is refused before git like an oversize one.
+func TestSyncHandlers_TruncatedBodyRefusedBeforeGit(t *testing.T) {
+	tests := []struct {
+		handler func(h *Handler) http.HandlerFunc
+		name    string
+	}{
+		{func(h *Handler) http.HandlerFunc { return h.handlePush }, "push"},
+		{func(h *Handler) http.HandlerFunc { return h.handlePull }, "pull"},
+		{func(h *Handler) http.HandlerFunc { return h.handleStash }, "stash"},
+		{func(h *Handler) http.HandlerFunc { return h.handleStashPop }, "stash-pop"},
+		{func(h *Handler) http.HandlerFunc { return h.handlePullAll }, "pull-all"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workDir := t.TempDir()
+			initFixtureRepo(t, workDir)
+			h := newTestHandler(t, workDir)
+			req := httptest.NewRequest(http.MethodPost, "/api/git/"+tt.name, strings.NewReader(`{"repo":"marotte"`))
+			rec := httptest.NewRecorder()
+
+			tt.handler(h)(rec, req)
+
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid json") {
+				t.Errorf("%s with a truncated body: %d %s, want 400 invalid json", tt.name, rec.Code, rec.Body.String())
 			}
 		})
 	}
@@ -2579,7 +2607,8 @@ func TestHandlePush_ValidationMatrix(t *testing.T) {
 		wantCode int
 	}{
 		{"empty_body_proceeds", "", http.StatusOK},
-		{"malformed_json_proceeds", "{not-json", http.StatusOK},
+		{"malformed_json_refused", "{not-json", http.StatusBadRequest},
+		{"truncated_json_refused", `{"repo":"myrepo"`, http.StatusBadRequest},
 		{"valid_repo_proceeds", `{"repo":"myrepo"}`, http.StatusOK},
 		{"traversal_repo_clamped_to_workdir", `{"repo":"../escape"}`, http.StatusOK},
 	}

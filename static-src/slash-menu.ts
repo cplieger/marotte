@@ -134,10 +134,10 @@ export function entryEnabled(entry: MenuEntry, steers: boolean): boolean {
   return entry.kind === "marotte" || !steers;
 }
 
-/** Whether `text`, sent to `chatID`, invokes a catalog command, which a steer cannot carry. Until
- *  a ready read for that chat is applied (the workspace list while its session has sent none), any
- *  command-shaped name that is not a marotte verb counts, so a saved prompt is never steered as prose. */
-export function invokesCatalogCommand(chatID: string, text: string): boolean {
+/** Whether `text`, sent to `chatID`, opens with a catalog command. Until a ready read for that
+ *  chat is applied (the workspace list while its session has sent none), any command-shaped name
+ *  that is not a marotte verb counts, so a saved prompt is never steered as prose. */
+export function leadsWithCatalogCommand(chatID: string, text: string): boolean {
   const m = /^\s*\/(\S+)/.exec(text);
   if (m === null) {
     return false;
@@ -147,7 +147,27 @@ export function invokesCatalogCommand(chatID: string, text: string): boolean {
     // A name with a `/` in it is a path, never a command.
     return !name.includes("/") && !MAROTTE_COMMANDS.some((c) => c.name === name);
   }
-  const key = commandKey(name);
+  return namesCatalogRow(name);
+}
+
+/** Whether `text`, sent to `chatID`, invokes a catalog command, which a steer cannot carry. KAS's
+ *  `matchCommandNames` activates a command named after any whitespace, so a ready catalog is matched
+ *  against every such word; before then only the leading word counts, since a mid-text `/usr` would
+ *  otherwise hold any path as prompt-only. */
+export function invokesCatalogCommand(chatID: string, text: string): boolean {
+  if (!catalogReady || catalogFor !== chatID) {
+    return leadsWithCatalogCommand(chatID, text);
+  }
+  for (const m of text.matchAll(/(?:^|\s)\/(\S+)/g)) {
+    if (namesCatalogRow(m[1] ?? "")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function namesCatalogRow(word: string): boolean {
+  const key = commandKey(word);
   return menuEntries(catalog.peek()).some((e) => e.kind !== "marotte" && e.name === key);
 }
 
