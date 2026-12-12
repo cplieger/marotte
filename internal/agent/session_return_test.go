@@ -84,8 +84,8 @@ func TestEnsureResident_ARunFromTheChatsEarlierSessionReturnsTheChatToIt(t *test
 	if got := contextResets(t, cs, "c1"); !slices.Equal(got, []marotte.ContextResetCause{marotte.ContextResetLaunchingSession}) {
 		t.Errorf("context resets = %v, want exactly [launching_session]", got)
 	}
-	if !holdsTurnsOf(logOf(t, cs, "c1"), currentSession) {
-		t.Error("the turns the chat showed from the session it left are gone from its log")
+	if holds, err := cs.HoldsTurnsOf(t.Context(), "c1", currentSession); err != nil || !holds {
+		t.Errorf("HoldsTurnsOf(%s) = %v, %v; want the turns the chat showed from the session it left kept", currentSession, holds, err)
 	}
 }
 

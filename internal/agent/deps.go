@@ -44,6 +44,10 @@ type bridgeChatRecords interface {
 	Mutate(ctx context.Context, id marotte.ChatID, mutate func(c *marotte.Chat, exists bool) bool) (string, error)
 	// All answers every entry of the chat's log in file order.
 	All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry, error)
+	// ResentKeys are the steer keys the surviving turns' prompts resent, read from the log's index.
+	ResentKeys(ctx context.Context, chatID marotte.ChatID) (map[string]bool, error)
+	// HoldsTurnsOf reports whether a surviving turn was sent on session, read from the log's index.
+	HoldsTurnsOf(ctx context.Context, chatID marotte.ChatID, session string) (bool, error)
 	// OpenTurn appends a turn_open and answers it; init writes a missing header, nil refuses.
 	OpenTurn(ctx context.Context, chatID marotte.ChatID, spec *chat.TurnSpec, init func(c *marotte.Chat)) (*marotte.Entry, error)
 	// Sink is the chat's log as the accumulator's sink.

@@ -275,7 +275,7 @@ func TestRunTurnRange_SeeksToTheEntryItStartsFrom(t *testing.T) {
 		t.Fatalf("Setup: ToolResult: %v", err)
 	}
 	const from = 100
-	spoilRunLog(t, filepath.Join(dir, runLogDir, "wf1", "entries.jsonl"), func(e *marotte.Entry) bool {
+	spoilLogLines(t, filepath.Join(dir, runLogDir, "wf1", "entries.jsonl"), func(e *marotte.Entry) bool {
 		return e.Turn == turn.ID() && e.Seq < from-31 && e.ID != "tc-1"
 	})
 
@@ -312,15 +312,16 @@ func TestRunTurnRange_SeeksPastTheRangesAParallelStepInterleaves(t *testing.T) {
 		t.Fatalf("Setup: ToolResult: %v", err)
 	}
 	const from = 100
-	spoilRunLog(t, filepath.Join(dir, runLogDir, "wf1", "entries.jsonl"), func(e *marotte.Entry) bool {
+	spoilLogLines(t, filepath.Join(dir, runLogDir, "wf1", "entries.jsonl"), func(e *marotte.Entry) bool {
 		return e.Turn == other.ID() || e.Turn == turn.ID() && e.Seq < from-31 && e.ID != "tc-1"
 	})
 
 	checkSeekedTail(t, r, turn.ID(), from)
 }
 
-// spoilRunLog overwrites each line spoil picks at the same length with undecodable bytes, so the index's offsets hold.
-func spoilRunLog(t *testing.T, path string, spoil func(*marotte.Entry) bool) {
+// spoilLogLines overwrites each line of the log at path that spoil picks with undecodable bytes at the same length, so
+// the index's offsets hold and a read that decodes a spoilt line fails to parse it.
+func spoilLogLines(t *testing.T, path string, spoil func(*marotte.Entry) bool) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
