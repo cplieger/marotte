@@ -162,9 +162,7 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	before := open.Call
 	tc := open.Call
 	t.applyToolCallUpdate(ctx, chatID, attr, turn, &open, &tc, &tu, content)
-	if tc.Status == marotte.ToolFailed && tc.MCP != nil && rawOutputNotConnected(tu.RawOutput) {
-		t.mcp.NoteMCPCallDisconnected(ctx, chatID, marotte.SessionID(attr.SessionID), tc.MCP.ServerName)
-	}
+	t.noteMCPDisconnect(ctx, chatID, attr, &tc, &tu)
 	if tc.CreatedSession != before.CreatedSession {
 		t.localSessionCreated(ctx, chatID, attr, &tc)
 	}
@@ -182,6 +180,15 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	t.fileOpenResult(ctx, chatID, attr, turn, &open, &tc, tu.Meta.Kiro.AgentSubtaskID)
 	if sc.chatLog() {
 		t.jobEndOfCall(ctx, chatID, &tc)
+	}
+}
+
+// noteMCPDisconnect reports a failed MCP call whose server answered not connected.
+func (t *Translator) noteMCPDisconnect(
+	ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tc *marotte.ToolCall, tu *acpToolCallUpdateWire,
+) {
+	if tc.Status == marotte.ToolFailed && tc.MCP != nil && rawOutputNotConnected(tu.RawOutput) {
+		t.mcp.NoteMCPCallDisconnected(ctx, chatID, marotte.SessionID(attr.SessionID), tc.MCP.ServerName)
 	}
 }
 

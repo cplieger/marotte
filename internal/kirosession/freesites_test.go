@@ -149,7 +149,7 @@ var reviewedAgentCalls = set(
 	"(TriggerConfirmer).PruneAbandoned", "(acpCaller).Call", "(engineHandle).Call", "(launchOrigin).runLabel",
 	"(runAdmission).settle", "(runChatReader).Get", "(runChatReader).Lookup", "(runChatReader).SessionOwners",
 	"(runDiskStore).RemoveFinishedRun", "(runDiskStore).RunsOnDisk", "(runLease).end",
-	"(runTranslator).ForgetRunSteps", "(stepCalls).titles", "askByID", "attachNewRefusal", "attachedLaunch",
+	"(runTranslator).ForgetRunSteps", "(stepCalls).titles", "askByID", "attachNewRefusal", "attachedLaunch", "byRule",
 	"carryFailedReturn", "chatHeld", "classLaunch", "classifyRecipeListErr", "containerNode", "dockText", "headOf",
 	"hostSecurityOf", "isHoldReason", "logRemoved", "manualLaunch", "newHostRelay", "newSharedBridge", "nodeIDOf", "printedLine",
 	"refuseAttach", "removalWaitable", "respondOn", "scheduledLaunch", "scrubLog", "stepCloseOf", "topStepOf", "triggeredLaunch",
