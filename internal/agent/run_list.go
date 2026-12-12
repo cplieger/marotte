@@ -120,12 +120,23 @@ type runEntry struct {
 	handedBack bool
 	// autoEnded: the user sent since this live continue was taken, so its throttled close schedules no next attempt.
 	autoEnded bool
+	// botHeld: an outside sender's row the chat's paused Bot holds (runList.botPaused); only holdInjected(false)
+	// releases it.
+	botHeld bool
 }
 
 func (e *runEntry) live() bool { return e.state.Live() }
 
 // byUser reports an entry the user sent: one whose row names no caller.
 func (e *runEntry) byUser() bool { return e.row == nil || e.row.Caller == nil }
+
+// injected reports a row an outside sender put on the list: one with a caller that is not a rule, whose own pause
+// handling is the rule engine's.
+func (e *runEntry) injected() bool { return e.row != nil && injectedRow(e.row) }
+
+func injectedRow(row *marotte.QueuedPrompt) bool {
+	return row.Caller != nil && row.Caller.Kind != marotte.CallerKindRule
+}
 
 // attention reports a run-attention wake: a notify-door entry from marotte's own caller.
 func (e *runEntry) attention() bool {
@@ -255,8 +266,11 @@ type runList struct {
 	pressed bool
 	// stopped: the chat's last head close was a stopped turn's.
 	stopped bool
-	dirty   bool
-	ended   bool
+	// botPaused: the chat is a paused Bot, so every injected row joins held (join) and kiro-cli's own turns are
+	// stopped as they open (pausedStopReason).
+	botPaused bool
+	dirty     bool
+	ended     bool
 }
 
 // owedResend is a user's prompt whose turn failed before it ran: no send until its remedy's success releases it
@@ -491,6 +505,7 @@ func (l *runList) requeue(e *runEntry, by uint64) {
 		return
 	}
 	l.putBack(e, by)
+	l.holdIfPaused(e)
 	if !e.byUser() {
 		l.doorsBehindUsers()
 	}
@@ -509,17 +524,19 @@ func (l *runList) requeueUnsent(e *runEntry, by uint64) {
 	}
 	row := *e.row
 	row.ID = "m-" + newMessageID()
-	l.insert(l.liveLen(), &runEntry{
+	unsent := &runEntry{
 		id: row.ID, kind: marotte.RunKindRow, origin: e.origin, row: &row, state: marotte.RunPaused, pausedBy: by,
 		want: marotte.RunWantPrompt,
-	})
+	}
+	l.insert(l.liveLen(), unsent)
+	l.holdIfPaused(unsent)
 	l.doorsBehindUsers()
 }
 
-// waitingWake is of's caller's other notify row waiting on the list, pending or paused, or nil.
+// waitingWake is of's caller's other notify row waiting on the list, pending, paused or held for a paused Bot, or nil.
 func (l *runList) waitingWake(of *runEntry) *runEntry {
 	for _, e := range l.entries[l.liveLen():] {
-		if (e.state == marotte.RunPending || e.state == marotte.RunPaused) && sameWakeCaller(e, of) {
+		if (e.state == marotte.RunPending || e.state == marotte.RunPaused || e.botHeld) && sameWakeCaller(e, of) {
 			return e
 		}
 	}
@@ -630,6 +647,52 @@ func (l *runList) releaseHold(send bool) {
 		}
 	}
 	l.pausing = 0
+}
+
+// holdInjected is Pause Bot (on) and Resume Bot (off) on the chat's list. On: every injected row waiting (pending or
+// paused) is held for the Bot, and every one that joins from now on is held too (join). Off: each held row moves to
+// the end of the list in its order and joins it as a turn of its own, so the held rows go one per turn, in arrival
+// order, after everything already waiting; nothing else releases one.
+func (l *runList) holdInjected(on bool, f *orderFacts) {
+	if on {
+		l.botPaused = true
+		for _, e := range l.entries[l.liveLen():] {
+			if e.state == marotte.RunPending || e.state == marotte.RunPaused {
+				l.holdIfPaused(e)
+			}
+		}
+		return
+	}
+	l.releaseBotHeld()
+	l.advance(f)
+}
+
+// releaseBotHeld clears the Bot's pause and joins every row it held at the end of the list, in order.
+func (l *runList) releaseBotHeld() {
+	l.botPaused = false
+	var held []*runEntry
+	for _, e := range l.entries {
+		if e.botHeld {
+			held = append(held, e)
+		}
+	}
+	for _, e := range held {
+		l.remove(e)
+		e.botHeld, e.want = false, marotte.RunWantPrompt
+		l.join(e)
+		l.insert(len(l.entries), e)
+	}
+}
+
+// holdIfPaused holds injected row e for the chat's paused Bot; any other row, or any row while the Bot runs, is left
+// as it is.
+func (l *runList) holdIfPaused(e *runEntry) {
+	if !l.botPaused || !e.injected() || e.kind != marotte.RunKindRow {
+		return
+	}
+	e.state, e.botHeld, e.want, e.next = marotte.RunHeld, true, marotte.RunWantPrompt, false
+	e.pausedBy, e.pausedBefore, e.afterSend, e.failedLaunch = 0, false, false, false
+	l.touch()
 }
 
 func (l *runList) unpauseRows() {
@@ -1010,13 +1073,15 @@ func (l *runList) submit(e *runEntry, f *orderFacts, intentStamp uint64, waits b
 	return submitAnswer{}
 }
 
-// join gives an outside caller's entry e the state it takes on joining the queue: paused, with the pausedBy
-// queuePaused names, while a stop pauses the queue, else pending.
+// join gives an outside caller's entry e the state it takes on joining the queue: held while the chat's Bot is paused
+// and e is injected (holdIfPaused), paused, with the pausedBy queuePaused names, while a stop pauses the queue, else
+// pending.
 func (l *runList) join(e *runEntry) {
 	e.state = marotte.RunPending
 	if by, paused := l.queuePaused(); paused {
 		e.state, e.pausedBy, e.want = marotte.RunPaused, by, marotte.RunWantPrompt
 	}
+	l.holdIfPaused(e)
 }
 
 // answerQueued is the one section that answers e's submitter queued: it ends the wait and claims the composer
@@ -1041,7 +1106,7 @@ const (
 	doorTooBig
 )
 
-// doorSend places a notify-door send: one waiting entry per caller, pending or paused, since a caller's later wake
+// doorSend places a notify-door send: one waiting entry per caller, pending, paused or held for a paused Bot, since a caller's later wake
 // supersedes its earlier one, and none beside one kiro-cli holds unread, which the agent reads anyway. A waiting entry
 // is persisted with the list, so one paused or behind a running turn keeps the draft cap a user's queued row has. A
 // send onto an entry a failed launch paused (failedLaunch) puts it back in order as a new send would join (join), so
@@ -1064,7 +1129,7 @@ func (l *runList) doorSend(e *runEntry, f *orderFacts, intentStamp uint64) (subm
 		e.want = marotte.RunWantEither
 	}
 	_, paused := l.queuePaused()
-	if big && (paused || l.waitsBehindTurn(e)) {
+	if big && (paused || (l.botPaused && e.injected()) || l.waitsBehindTurn(e)) {
 		return submitAnswer{}, doorTooBig, ""
 	}
 	return l.submit(e, f, intentStamp, false), doorPlaced, e.id
@@ -1073,9 +1138,9 @@ func (l *runList) doorSend(e *runEntry, f *orderFacts, intentStamp uint64) (subm
 // doorOnto places the send e onto have, its caller's earlier entry, reporting false when have neither waits nor is
 // with kiro-cli.
 func (l *runList) doorOnto(have, e *runEntry, f *orderFacts, big bool) (doorPlace, bool) {
-	waiting := have.state == marotte.RunPending || have.state == marotte.RunPaused
+	waiting := have.state == marotte.RunPending || have.state == marotte.RunPaused || have.botHeld
 	retake := have.failedLaunch && have.pausedBy == 0
-	staysPaused := have.state == marotte.RunPaused
+	staysPaused := have.state == marotte.RunPaused || have.botHeld
 	if retake {
 		_, staysPaused = l.queuePaused()
 	}
@@ -1422,8 +1487,9 @@ func (l *runList) steerBack(id string) {
 	}
 }
 
-// returned puts a steer kiro-cli gave back on the list at its place: paused when the reader's stop stamped it
-// (holdReturns) or holds the queue, or when the reader's send released its stamp (afterSend), else pending. The
+// returned puts a steer kiro-cli gave back on the list at its place: held for a paused Bot when injected, paused when
+// the reader's stop stamped it (holdReturns) or holds the queue, or when the reader's send released its stamp
+// (afterSend), else pending. The
 // user's ends the continue schedule as a send does: it goes as the user's own next prompt.
 func (l *runList) returned(e *runEntry) {
 	if e.byUser() {
@@ -1438,6 +1504,7 @@ func (l *runList) returned(e *runEntry) {
 	}
 	e.afterSend, e.failedLaunch = false, false
 	l.touch()
+	l.holdIfPaused(e)
 }
 
 // steerCleared returns a steer a clear took out of kiro-cli's buffer (the user's, or a reloaded session's post-load
@@ -1508,7 +1575,7 @@ func (l *runList) steerRead(id string, gone bool) {
 func (l *runList) attentionEntry(id string) attnEntry {
 	if _, e := l.find(id); e != nil {
 		switch {
-		case e.state == marotte.RunPending || e.state == marotte.RunPaused:
+		case e.state == marotte.RunPending || e.state == marotte.RunPaused || e.botHeld:
 			return attnEntryWaiting
 		case e.inFlight():
 			return attnEntryUnread
@@ -2128,7 +2195,7 @@ func (e *runEntry) project() marotte.RunEntry {
 	return marotte.RunEntry{
 		Row: e.row, ID: e.id, Kind: e.kind, State: e.state, Origin: e.origin, Turn: e.turnID, Next: e.next,
 		Steerable: e.steerable, Yields: e.yields, Admits: e.admits, Want: e.want, Unread: e.unread,
-		StopPaused: e.stopPaused(), FailedLaunch: e.failedLaunch, AutoContinue: e.auto,
+		StopPaused: e.stopPaused(), FailedLaunch: e.failedLaunch, AutoContinue: e.auto, BotHeld: e.botHeld,
 	}
 }
 
@@ -2155,6 +2222,7 @@ func (l *runList) load(entries, stored []marotte.RunEntry, version uint64) {
 		e := &runEntry{
 			id: re.ID, kind: re.Kind, state: re.State, origin: re.Origin, row: re.Row, next: re.Next,
 			want: re.Want, unread: re.Unread, failedLaunch: re.FailedLaunch,
+			botHeld: re.BotHeld && re.State == marotte.RunHeld,
 		}
 		if re.StopPaused && re.State == marotte.RunPaused {
 			e.pausedBy = loadedStop
@@ -2162,4 +2230,13 @@ func (l *runList) load(entries, stored []marotte.RunEntry, version uint64) {
 		l.entries = append(l.entries, e)
 	}
 	l.stored, l.version = stored, version
+}
+
+// loadBotPause is the record's Pause Bot bit for a loaded list: a paused Bot holds what joins from now on, and a row
+// held for a Bot resumed while the chat had no live list is released, as Resume Bot releases it on a live one.
+func (l *runList) loadBotPause(paused bool) {
+	l.botPaused = paused
+	if !paused && slices.ContainsFunc(l.entries, func(e *runEntry) bool { return e.botHeld }) {
+		l.releaseBotHeld()
+	}
 }

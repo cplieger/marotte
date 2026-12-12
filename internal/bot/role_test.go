@@ -186,6 +186,43 @@ func TestRole_WorkersSectionHoldsNoMemoryPath(t *testing.T) {
 	}
 }
 
+func TestRole_TheUserSectionReadsStateLiveBeforeAsking(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		memory bool
+	}{
+		{"memory on", true},
+		{"memory off", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := section(t, Role(startedBot(tc.memory, ""), testPaths(t), shellPresets).Prompt, "## The user")
+			for _, want := range []string{"read it in this turn", "approve, merge, cancel, re-run", "inspect_workflow", "Quote what you read", "say so and why"} {
+				if !strings.Contains(user, want) {
+					t.Errorf("The user does not say %q:\n%s", want, user)
+				}
+			}
+			if got := strings.Contains(user, "your memory file"); got != tc.memory {
+				t.Errorf("The user names your memory file = %v, want %v (memory on):\n%s", got, tc.memory, user)
+			}
+		})
+	}
+}
+
+func TestRole_UnattendedTurnsAnswerNoNewsInOneLine(t *testing.T) {
+	prompt := Role(startedBot(true, ""), testPaths(t), shellPresets).Prompt
+	unattended := section(t, prompt, "## Unattended turns")
+	for _, want := range []string{"Unless the prompt asks for a report", "one short line", "Do not repeat an earlier report"} {
+		if !strings.Contains(unattended, want) {
+			t.Errorf("Unattended turns does not say %q:\n%s", want, unattended)
+		}
+	}
+	for _, refused := range []string{"question again", "do not ask it again"} {
+		if strings.Contains(strings.ToLower(prompt), refused) {
+			t.Errorf("the prompt says %q; a question the user left open may be asked again:\n%s", refused, prompt)
+		}
+	}
+}
+
 func TestRole_TheGoalIsTextNotTemplate(t *testing.T) {
 	rec := startedBot(false, "")
 	rec.Bot.Goal = "Report {{.Name}} and {{template \"x\"}} as written."

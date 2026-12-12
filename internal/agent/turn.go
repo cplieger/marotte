@@ -129,8 +129,9 @@ type activeTurn struct {
 	// automatic is startsUnattended at open, kept through a steer: the turn is still the one nobody started by hand,
 	// so its clean end notifies under bot_rule.
 	automatic bool
-	// chainStop is whether the turn is a wake whose run was launched at rule.MaxDepth or deeper (stopChain).
-	chainStop bool
+	// openStop is why the turn is stopped as it opens (stopAtOpen), "" for none: chainStopReason for a wake whose run
+	// was launched at rule.MaxDepth or deeper, pausedStopReason for kiro-cli's own turn on a paused Bot.
+	openStop string
 }
 
 type chatLifecycle struct {
@@ -616,7 +617,12 @@ func (lc *chatLifecycle) openTurnLocked(
 	}
 	t.automatic = startsUnattended(from, wake, leaseDepth)
 	t.unattended = t.automatic
-	t.chainStop = leaseDepth >= rule.MaxDepth
+	switch {
+	case leaseDepth >= rule.MaxDepth:
+		t.openStop = chainStopReason
+	case source == marotte.TurnSourceWireTurnStart && lc.run.botPaused:
+		t.openStop = pausedStopReason
+	}
 	return t
 }
 

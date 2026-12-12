@@ -801,6 +801,25 @@ type runCutter interface {
 	CancelRun(ctx context.Context, workflowID string) error
 }
 
+// botRunHold is what Pause Bot needs of the run registry: the runs a Bot launched, and a person's pause and resume of
+// one. *agent.Runs satisfies it.
+type botRunHold interface {
+	// LaunchedRuns is the workflow ids of the live runs chatID launched.
+	LaunchedRuns(chatID marotte.ChatID) []string
+	// HoldRun pauses one run as a person's pause would; held is false, with no error, for a run that waits on someone,
+	// is already paused, gone or ended.
+	HoldRun(ctx context.Context, workflowID string) (held bool, err error)
+	// ResumeHeldRun resumes one run as a person's resume would; resumed is false, with no error, when there is nothing
+	// to resume. An error is a run whose state could not be read or that refused.
+	ResumeHeldRun(ctx context.Context, workflowID string) (resumed bool, err error)
+}
+
+// pendingAskReader reports whether a chat's turn waits on someone's answer.
+type pendingAskReader interface {
+	// HasPendingAsk reports an unclaimed ask of chatID in scope.
+	HasPendingAsk(chatID marotte.ChatID, scope CancelScope) bool
+}
+
 // LiveRunRef names one live run to the reader: KAS's workflow id and the run's
 // display name, "" when nothing names it yet. The shape a rewind's 409 carries.
 type LiveRunRef struct {
@@ -880,6 +899,11 @@ type Roles struct {
 	// RunCutter is the run registry as a rewind uses it: the live runs a cut
 	// launched, and the cancel that stops them before the cut.
 	RunCutter runCutter
+	// BotRuns is the run registry as Pause Bot uses it: the runs a Bot launched, paused at a pause and resumed at its
+	// resume.
+	BotRuns botRunHold
+	// PendingAsks reports a turn waiting on the user's answer, which Pause Bot leaves running.
+	PendingAsks pendingAskReader
 	// Effort records the transcript entry a reader's reasoning-tier change leaves.
 	Effort effortRecorder
 	// Modes records the transcript entry a reader's mode switch leaves.

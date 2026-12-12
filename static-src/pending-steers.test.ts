@@ -1852,6 +1852,18 @@ describe("the steer stack", () => {
     expect(actions(firstRow())).toEqual(["Edit this follow-up", "Discard this follow-up"]);
   });
 
+  it("says a row held for a paused Bot waits for Resume Bot", () => {
+    withRun([
+      rowEntry(
+        "n-1",
+        { after: "bot_paused" },
+        { state: "held", bot_held: true, row: { id: "n-1", text: "1 new" } },
+      ),
+    ]);
+
+    expect(rows().map(labelOf)).toEqual(["Waits for Resume Bot"]);
+  });
+
   it("keeps a steer the agent has yet to read above every entry, under the running turn", () => {
     withRun(behindTurn([{ id: "m-q1", text: "then add tests" }]));
     recordSteerQueued("chat-1", { id: "steer-1", text: "in this turn", origin: "user" });

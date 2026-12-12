@@ -18,6 +18,8 @@ func (rt *Runtime) registerCommandHandlers() {
 		Notices:      noticeRole{push: rt.push, coord: rt.coord},
 		Runs:         rt.runs,
 		RunCutter:    rt.runs,
+		BotRuns:      rt.runs,
+		PendingAsks:  rt.bus,
 		Effort:       rt.coord,
 		Modes:        rt.coord,
 		Teardown:     rt,

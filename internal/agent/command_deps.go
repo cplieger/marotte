@@ -247,6 +247,11 @@ func (rt *Runtime) Resume(ctx context.Context, chatID marotte.ChatID, stamp uint
 	return rt.coord.Resume(ctx, chatID, stamp)
 }
 
+// HoldInjected holds (on) or releases (off) what outside senders send the chat's Bot (bridgeCoordinator.HoldInjected).
+func (rt *Runtime) HoldInjected(chatID marotte.ChatID, on bool) {
+	rt.coord.HoldInjected(chatID, on)
+}
+
 // Stop stops the live entry target names.
 func (rt *Runtime) Stop(ctx context.Context, chatID marotte.ChatID, target string) command.RunStop {
 	return rt.coord.Stop(ctx, chatID, target)

@@ -53,8 +53,34 @@ export const createBot = defineAction<{ opID: string }, CreatedChat | null>({
   error: (_args, err) => createRefusal("Could not create a Bot", err),
 });
 
-/** Pause or resume a created Bot's rules; true once the server has. */
-export const pauseBot = defineAction<{ chatID: string; paused: boolean }, boolean>({
+/** What a pause stopped (the Bot's turn, its runs) or a resume continued; a field the answer leaves out reads as zero,
+ *  false or "". `continueError` is a resume's carry-on refusal, "" when it went out or none was owed. */
+export interface BotPauseAnswer {
+  readonly turnStopped: boolean;
+  readonly runsStopped: number;
+  readonly runsResumed: number;
+  readonly runsNotResumed: number;
+  readonly continueError: string;
+}
+
+function pauseAnswer(body: unknown): BotPauseAnswer {
+  const o = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  const count = (key: string): number => {
+    const v = o[key];
+    return typeof v === "number" ? v : 0;
+  };
+  const continueError = o["continue_error"];
+  return {
+    turnStopped: o["turn_stopped"] === true,
+    runsStopped: count("runs_stopped"),
+    runsResumed: count("runs_resumed"),
+    runsNotResumed: count("runs_not_resumed"),
+    continueError: typeof continueError === "string" ? continueError : "",
+  };
+}
+
+/** Pause or resume a created Bot; what it stopped or continued once the server has. */
+export const pauseBot = defineAction<{ chatID: string; paused: boolean }, BotPauseAnswer>({
   name: "bot.pause",
   effect: "write",
   networkMode: "always",
@@ -80,7 +106,7 @@ export const pauseBot = defineAction<{ chatID: string; paused: boolean }, boolea
         code === undefined ? { status: r.status } : { status: r.status, code },
       );
     }
-    return true;
+    return pauseAnswer(r.body);
   },
   error: ({ paused }, err) =>
     failureText(err, paused ? "Could not pause the Bot" : "Could not resume the Bot"),

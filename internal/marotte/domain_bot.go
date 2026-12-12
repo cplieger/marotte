@@ -42,6 +42,9 @@ func (c *Chat) IsStartedBot() bool {
 // Bot is the block that makes a chat a Bot: a chat whose record carries it is one, for good, and every setting
 // marotte keeps about the Bot lives here, in the chat's own chat.json. Field order is fieldalignment's.
 type Bot struct {
+	// PauseHold is what the current pause stopped, which Resume continues; nil while not paused. Each writer sets a
+	// fresh value, since record writers copy a Bot shallowly.
+	PauseHold *BotPauseHold `json:"pause_hold,omitempty"`
 	// Goal is what the Bot keeps working toward.
 	Goal string `json:"goal"`
 	// Steering is the user's custom steering for the Bot, markdown.
@@ -59,6 +62,12 @@ type Bot struct {
 	RulesVersion int  `json:"rules_version,omitempty"`
 	Memory       bool `json:"memory"`
 	Paused       bool `json:"paused,omitempty"`
+}
+
+// BotPauseHold is what a Pause Bot press stopped: the Bot's turn, and the runs it launched that the press paused.
+type BotPauseHold struct {
+	Runs []string `json:"runs,omitempty"`
+	Turn bool     `json:"turn,omitempty"`
 }
 
 // BotView is a Bot as a save states it: the model and effort its next turn runs on, so a pick parked behind a turn

@@ -39,7 +39,7 @@ describe("a Bot gesture whose answer was lost", () => {
   it("resends Resume under the key its first attempt carried", async () => {
     mockSend.mockResolvedValueOnce(LOST).mockResolvedValueOnce(OK);
     const o = await pauseBot.dispatch({ chatID: "c-bot", paused: false }).outcome;
-    expect(o).toMatchObject({ status: "success", value: true });
+    expect(o).toMatchObject({ status: "success" });
     const [first, second] = keys();
     expect(typeof first).toBe("string");
     expect(second).toBe(first);

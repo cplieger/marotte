@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
@@ -193,12 +194,16 @@ func (bc *bridgeCoordinator) endPromptCall(turn command.TurnRef) {
 	}
 }
 
-// chainStopReason is what a wake turn stopped at the chain cap says (stopChain).
-const chainStopReason = "Stopped: 3 automatic turns in a row led here, so marotte did not wake this Bot. Send a message to carry on."
+// The reasons a turn is stopped as it opens (activeTurn.openStop), each its card's sentence.
+const (
+	chainStopReason  = "Stopped: 3 automatic turns in a row led here, so marotte did not wake this Bot. Send a message to carry on."
+	pausedStopReason = "Stopped: this Bot is paused. Press Resume Bot to carry on."
+)
 
-// stopChain stops t, a wake turn past rule.MaxDepth, as it opens: KAS's wake of an idle parent is a prompt of its own,
-// so its session/cancel leaves no notice to wake the Bot again. Unlike the reader's Stop it pauses no queued row.
-func (bc *bridgeCoordinator) stopChain(ctx context.Context, chatID marotte.ChatID, t *activeTurn) {
+// stopAtOpen stops t as it opens, for t.openStop: KAS's own turn (a wake of an idle parent included) is a prompt of
+// its own, so its session/cancel leaves no notice to wake the Bot again. Unlike the reader's Stop it pauses no queued
+// row. A paused Bot's stop is marked on the Bot's pause (Bot.PauseHold.Turn), so Resume Bot tells it to carry on.
+func (bc *bridgeCoordinator) stopAtOpen(ctx context.Context, chatID marotte.ChatID, t *activeTurn) {
 	stop := bc.turns.requestStop(chatID, marotte.TurnStopChain)
 	ctx = durable.Context(ctx)
 	started := bc.goUnlessDraining(func() {
@@ -208,10 +213,14 @@ func (bc *bridgeCoordinator) stopChain(ctx context.Context, chatID marotte.ChatI
 			return
 		}
 		if err := sb.Notify(ctx, marotte.MethodCancel, map[string]any{marotte.KeySessionID: sb.SessionID()}); err != nil {
-			slog.Warn("chain stop: the wake turn's cancel was not delivered", "chat_id", chatID, "turn", t.ID, "error", err)
+			slog.Warn("stop at open: the turn's cancel was not delivered", "chat_id", chatID, "turn", t.ID,
+				"reason", t.openStop, "error", err)
 			return
 		}
-		slog.Info("chain stop: stopped a wake turn past the automatic chain cap", "chat_id", chatID, "turn", t.ID)
+		slog.Info("stop at open: stopped a turn as it opened", "chat_id", chatID, "turn", t.ID, "reason", t.openStop)
+		if t.openStop == pausedStopReason {
+			bc.markPauseStoppedTurn(ctx, chatID)
+		}
 		bc.ArmStopGrace(stop, command.CancelGrace)
 	})
 	if !started {
@@ -219,16 +228,36 @@ func (bc *bridgeCoordinator) stopChain(ctx context.Context, chatID marotte.ChatI
 	}
 }
 
-// chainStopped reports a close that ends a chain-stopped wake turn on its cancel: KAS's cancelled end or the grace.
-func chainStopped(t *activeTurn, closer turnCloser, stop marotte.StopReason) bool {
-	return t.chainStop && (closer == closerCancelGrace || closer == closerWireEnd && stop == marotte.StopReasonCancelled)
+// markPauseStoppedTurn records on a paused Bot's pause that it stopped a turn of the Bot's.
+func (bc *bridgeCoordinator) markPauseStoppedTurn(ctx context.Context, chatID marotte.ChatID) {
+	_, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
+		if !exists || c.Bot == nil || !c.Bot.Paused || (c.Bot.PauseHold != nil && c.Bot.PauseHold.Turn) {
+			return false
+		}
+		hold := marotte.BotPauseHold{Turn: true}
+		if c.Bot.PauseHold != nil {
+			hold.Runs = slices.Clone(c.Bot.PauseHold.Runs)
+		}
+		b := *c.Bot
+		b.PauseHold = &hold
+		c.Bot = &b
+		return true
+	})
+	if err != nil {
+		slog.Warn("stop at open: the paused Bot's stopped turn was not recorded", "chat_id", chatID, "error", err)
+	}
 }
 
-// chainAccount is the close account of a turn closer ended: a chain-stopped wake's cancel closes interrupted with the
-// chain sentence, claimed, and any other close keeps the closer's own account.
-func chainAccount(t *activeTurn, closer turnCloser, stop marotte.StopReason, reason string, kind marotte.FailureKind) (marotte.StopReason, string, marotte.FailureKind, bool) {
-	if chainStopped(t, closer, stop) {
-		return marotte.StopReasonInterrupted, chainStopReason, "", true
+// stoppedAtOpen reports a close that ends a turn stopped at its open on its cancel: KAS's cancelled end or the grace.
+func stoppedAtOpen(t *activeTurn, closer turnCloser, stop marotte.StopReason) bool {
+	return t.openStop != "" && (closer == closerCancelGrace || closer == closerWireEnd && stop == marotte.StopReasonCancelled)
+}
+
+// openStopAccount is the close account of a turn closer ended: a turn stopped at its open closes interrupted with its
+// stop's sentence, claimed, and any other close keeps the closer's own account.
+func openStopAccount(t *activeTurn, closer turnCloser, stop marotte.StopReason, reason string, kind marotte.FailureKind) (marotte.StopReason, string, marotte.FailureKind, bool) {
+	if stoppedAtOpen(t, closer, stop) {
+		return marotte.StopReasonInterrupted, t.openStop, "", true
 	}
 	return stop, reason, kind, false
 }

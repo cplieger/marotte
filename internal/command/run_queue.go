@@ -168,6 +168,10 @@ type runQueue interface {
 	Stop(ctx context.Context, chatID marotte.ChatID, target string) RunStop
 	// StopUndone restores what a stop whose session/cancel was not delivered marked.
 	StopUndone(chatID marotte.ChatID, stop *TurnStop)
+	// HoldInjected on holds every message an outside sender sends the chat (the notify door, a run-attention wake, an
+	// API caller), and those already waiting, as held rows; off sends them in order behind what waits. A rule's
+	// prompt and the user's own send are never held.
+	HoldInjected(chatID marotte.ChatID, on bool)
 	// RunView is the chat's run order as the header draws it.
 	RunView(ctx context.Context, chatID marotte.ChatID) marotte.RunView
 	draftWatcher

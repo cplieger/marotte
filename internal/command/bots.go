@@ -41,6 +41,11 @@ const (
 const botKickoffText = "You have just been set up. Read your goal, say in a few lines how you will work toward it " +
 	"and what you will check each time a rule prompts you, then start."
 
+// botResumeText is the prompt Resume Bot sends, as the user's own, when its pause stopped a turn of the Bot's.
+const botResumeText = "The user paused you and has now resumed you. The pause stopped a turn of yours before it " +
+	"finished, and meanwhile a workflow you launched may have ended or a message may have arrived. Check your runs " +
+	"with inspect_workflow and read the messages above, then pick up where you left off."
+
 var (
 	errBotNotFound = errors.New("this chat is not a Bot")
 	errBotChanged  = errors.New("this Bot was changed elsewhere; reload its setup and save again")
@@ -113,7 +118,17 @@ type botRoles struct {
 	writes *keylock.Set[marotte.ChatID]
 	// rules is the rule engine, nil until composition wires it (Dispatcher.SetRuleEngine).
 	rules RuleEngine
-	paths bot.Paths
+	// runq holds what outside senders send a paused Bot (runQueue.HoldInjected); nil holds nothing.
+	runq runQueue
+	// asks reports a turn waiting on the user's answer, which a pause leaves running; nil reads none waiting.
+	asks pendingAskReader
+	// runs pauses and resumes the runs a Bot launched; nil pauses none.
+	runs botRunHold
+	// stopTurn stops the Bot's live turn as the reader's Stop does (stopReaderTurn); nil stops nothing.
+	stopTurn func(ctx context.Context, chatID marotte.ChatID) (bool, error)
+	// pauses serialises one Bot's pauses and resumes, so a resume never runs before the pause it continues ends.
+	pauses *keylock.Set[marotte.ChatID]
+	paths  bot.Paths
 }
 
 // botSave is a validated bot_save payload.
@@ -428,9 +443,21 @@ func startBot(ctx context.Context, roles *botRoles, chatID marotte.ChatID, rec *
 	return ""
 }
 
-// cmdBotSetPaused pauses or resumes a started Bot's rules: a pause drops what its rules hold waiting but a Run now
-// press, a resume arms them afresh. A closed Bot keeps closed_at either way and arms nothing, and the state it already
-// holds writes nothing.
+// The keys of bot_set_paused's answer.
+const (
+	keyTurnStopped    = "turn_stopped"
+	keyRunsStopped    = "runs_stopped"
+	keyRunsResumed    = "runs_resumed"
+	keyRunsNotResumed = "runs_not_resumed"
+	keyContinueError  = "continue_error"
+)
+
+// cmdBotSetPaused pauses or resumes a started Bot, one press at a time per Bot. A pause drops what its rules hold
+// waiting but a Run now press, then holds what outside senders send it, stops its live turn unless that turn waits on
+// the user's answer, and pauses each run it launched that waits on no one, recording each stop on pause_hold as it
+// lands. A resume arms the rules afresh, resumes the runs pause_hold names, sends the carry-on prompt when the pause
+// stopped a turn, and only then releases the held messages, which go after it. A closed Bot keeps closed_at, arms
+// nothing and gets no carry-on, and the state a Bot already holds writes nothing and answers zero counts.
 func cmdBotSetPaused(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand) (any, error) {
 	if err := requireChatID(cmd); err != nil {
 		return nil, err
@@ -439,33 +466,184 @@ func cmdBotSetPaused(ctx context.Context, roles *botRoles, cmd *marotte.ClientCo
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
+	if roles.pauses != nil {
+		unlock, err := lockSessionChange(ctx, roles.pauses, cmd.ChatID)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+	flip, err := flipBotPaused(ctx, roles.chats, cmd.ChatID, p.Paused)
+	if err != nil {
+		return nil, err
+	}
+	if !flip.changed {
+		if p.Paused {
+			return responseWith(map[string]any{keyTurnStopped: false, keyRunsStopped: 0}), nil
+		}
+		return responseWith(map[string]any{keyRunsResumed: 0, keyRunsNotResumed: 0}), nil
+	}
+	slog.Info("bots: Bot paused or resumed", "chat_id", cmd.ChatID, "paused", p.Paused)
+	reindex(roles.rules, cmd.ChatID)
+	if p.Paused {
+		return responseWith(pauseBot(ctx, roles, cmd.ChatID)), nil
+	}
+	return responseWith(resumeBot(ctx, roles, cmd.ChatID, &flip)), nil
+}
+
+// botPauseFlip is what flipBotPaused wrote: whether it changed the record, and for a resume what the pause it ends
+// stopped and the Bot's name and close.
+type botPauseFlip struct {
+	hold    *marotte.BotPauseHold
+	name    string
+	closed  bool
+	changed bool
+}
+
+// flipBotPaused writes paused onto a started Bot in one record write: a pause disarms its rules and starts an empty
+// pause_hold, a resume arms them and takes pause_hold.
+func flipBotPaused(ctx context.Context, chats chatStore, chatID marotte.ChatID, paused bool) (botPauseFlip, error) {
+	var f botPauseFlip
 	var refused error
-	changed := false
-	if _, err := roles.chats.Mutate(ctx, cmd.ChatID, func(c *marotte.Chat, exists bool) bool {
-		if refused = startedBotRefusal(c, exists); refused != nil || c.Bot.Paused == p.Paused {
+	if _, err := chats.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
+		if refused = startedBotRefusal(c, exists); refused != nil || c.Bot.Paused == paused {
 			return false
 		}
 		b := *c.Bot
-		b.Paused = p.Paused
-		if p.Paused {
+		b.Paused = paused
+		if paused {
 			disarmBot(&b, true)
+			b.PauseHold = &marotte.BotPauseHold{}
 		} else {
 			armBot(&b, time.Now())
+			f.hold, b.PauseHold = b.PauseHold, nil
+			f.name, f.closed = c.Name, b.ClosedAt != 0
 		}
 		c.Bot = &b
-		changed = true
+		f.changed = true
 		return true
 	}); err != nil {
-		return nil, StatusError(http.StatusInternalServerError, err)
+		return f, StatusError(http.StatusInternalServerError, err)
 	}
-	if refused != nil {
-		return nil, refused
+	return f, refused
+}
+
+// pauseBot stops what a just-paused Bot is doing and answers what it stopped. The hold goes first, so nothing an
+// outside sender sends while the turn and the runs stop starts another turn.
+func pauseBot(ctx context.Context, roles *botRoles, chatID marotte.ChatID) map[string]any {
+	if roles.runq != nil {
+		roles.runq.HoldInjected(chatID, true)
 	}
-	if changed {
-		slog.Info("bots: Bot paused or resumed", "chat_id", cmd.ChatID, "paused", p.Paused)
-		reindex(roles.rules, cmd.ChatID)
+	turn := stopBotTurn(ctx, roles, chatID)
+	if turn {
+		notePauseHold(ctx, roles.chats, chatID, func(h *marotte.BotPauseHold) { h.Turn = true })
 	}
-	return responseWith(nil), nil
+	runs := 0
+	if roles.runs != nil {
+		seen := map[string]bool{}
+		runs = holdBotRuns(ctx, roles, chatID, seen)
+		// A turn the stop had not yet ended may have launched a run since the first read.
+		runs += holdBotRuns(ctx, roles, chatID, seen)
+	}
+	return map[string]any{keyTurnStopped: turn, keyRunsStopped: runs}
+}
+
+// stopBotTurn stops a paused Bot's live turn unless it waits on the user's answer, reporting whether it stopped one.
+func stopBotTurn(ctx context.Context, roles *botRoles, chatID marotte.ChatID) bool {
+	if roles.stopTurn == nil || (roles.asks != nil && roles.asks.HasPendingAsk(chatID, ScopeChatSession)) {
+		return false
+	}
+	stopped, err := roles.stopTurn(ctx, chatID)
+	if err != nil {
+		slog.Warn("bots: a paused Bot's turn was not stopped", "chat_id", chatID, keyError, err)
+		return false
+	}
+	return stopped
+}
+
+// holdBotRuns pauses each run chatID launched that seen does not hold yet, marking each in seen, records each run it
+// paused on pause_hold, and answers how many it paused.
+func holdBotRuns(ctx context.Context, roles *botRoles, chatID marotte.ChatID, seen map[string]bool) int {
+	n := 0
+	for _, id := range roles.runs.LaunchedRuns(chatID) {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		held, err := roles.runs.HoldRun(ctx, id)
+		if err != nil {
+			slog.Warn("bots: a paused Bot's run was not paused", "chat_id", chatID, "workflow_id", id, keyError, err)
+			continue
+		}
+		if held {
+			notePauseHold(ctx, roles.chats, chatID, func(h *marotte.BotPauseHold) { h.Runs = append(h.Runs, id) })
+			n++
+		}
+	}
+	return n
+}
+
+// notePauseHold applies note to a paused Bot's pause_hold as a fresh value, in its own record write.
+func notePauseHold(ctx context.Context, chats chatStore, chatID marotte.ChatID, note func(h *marotte.BotPauseHold)) {
+	if _, err := chats.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
+		if !exists || c.Bot == nil || !c.Bot.Paused {
+			return false
+		}
+		var h marotte.BotPauseHold
+		if c.Bot.PauseHold != nil {
+			h = marotte.BotPauseHold{Turn: c.Bot.PauseHold.Turn, Runs: slices.Clone(c.Bot.PauseHold.Runs)}
+		}
+		note(&h)
+		b := *c.Bot
+		b.PauseHold = &h
+		c.Bot = &b
+		return true
+	}); err != nil {
+		slog.Warn("bots: what a Bot's pause stopped was not recorded", "chat_id", chatID, keyError, err)
+	}
+}
+
+// resumeBot continues what f's pause stopped and answers how it went: the runs it resumed, those whose resume failed,
+// and a carry-on prompt's refusal.
+func resumeBot(ctx context.Context, roles *botRoles, chatID marotte.ChatID, f *botPauseFlip) map[string]any {
+	var hold marotte.BotPauseHold
+	if f.hold != nil {
+		hold = *f.hold
+	}
+	resumed, notResumed := resumeBotRuns(ctx, roles.runs, chatID, hold.Runs)
+	out := map[string]any{keyRunsResumed: resumed, keyRunsNotResumed: notResumed}
+	if hold.Turn && !f.closed {
+		err := roles.kickoff(ctx, chatID, &marotte.PromptCommand{
+			Text: botResumeText, MessageID: "m-" + ids.NewMessageID(), DisplayText: "Resumed " + f.name,
+		})
+		if err != nil {
+			slog.Warn("bots: a resumed Bot's carry-on message was not sent", "chat_id", chatID, keyError, err)
+			out[keyContinueError] = rpcerr.Text(err)
+		}
+	}
+	if roles.runq != nil {
+		roles.runq.HoldInjected(chatID, false)
+	}
+	return out
+}
+
+// resumeBotRuns resumes each of a Bot's runs its pause paused, counting those it resumed and those whose resume
+// failed; a run with nothing to resume is neither.
+func resumeBotRuns(ctx context.Context, runs botRunHold, chatID marotte.ChatID, held []string) (resumed, failed int) {
+	if runs == nil {
+		return 0, 0
+	}
+	for _, id := range held {
+		ok, err := runs.ResumeHeldRun(ctx, id)
+		switch {
+		case err != nil:
+			failed++
+			slog.Warn("bots: a resumed Bot's run was not resumed", "chat_id", chatID, "workflow_id", id, keyError, err)
+		case ok:
+			resumed++
+		}
+	}
+	return resumed, failed
 }
 
 // cmdBotClearMemory rewrites a started Bot's memory file to its starting text; 404 memory_off while memory is off.

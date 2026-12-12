@@ -34,13 +34,14 @@ type idleReserver interface {
 }
 
 // launchingRun is runQueue over a fixture's admission: a send the fixture admits is taken and launched at once
-// (launchEntry), a busy holder steers it in steer mode or queues it, a steer-only send is offered only to a turn holding admission, and every queued row waits in rows. Stops and
-// send-now answers come from the scripted funcs, nothing when unset.
+// (launchEntry), a busy holder steers it in steer mode or queues it, a steer-only send is offered only to a turn holding admission, and every queued row waits in rows. Stops,
+// send-now answers and injected holds go to the scripted funcs, nothing when unset.
 type launchingRun struct {
 	roles   *promptRoles
 	sendNow func(id, stop string, hasStop bool) (RunStop, error)
 	stop    func(target string) RunStop
 	unqueue func(id string) error
+	hold    func(on bool)
 	rows    []marotte.QueuedPrompt
 	cleared []string
 	sentNow []string
@@ -215,6 +216,12 @@ func (q *launchingRun) StopUndone(_ marotte.ChatID, stop *TurnStop) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.undone = append(q.undone, stop)
+}
+
+func (q *launchingRun) HoldInjected(_ marotte.ChatID, on bool) {
+	if q.hold != nil {
+		q.hold(on)
+	}
 }
 
 func (*launchingRun) RunView(context.Context, marotte.ChatID) marotte.RunView {

@@ -29,8 +29,9 @@ var _ runEffectsHost = (*bridgeCoordinator)(nil)
 // runEffectsHost carries out what a chat's run list owes outside it; nil (a bare registry in tests) carries out
 // nothing.
 type runEffectsHost interface {
-	// storedRun reads the chat's stored list and its version, false for no record. Called under r.mu.
-	storedRun(chatID marotte.ChatID) ([]marotte.RunEntry, uint64, bool)
+	// storedRun reads the chat's stored list, its version and whether the chat is a paused Bot, false for no record.
+	// Called under r.mu.
+	storedRun(chatID marotte.ChatID) (stored []marotte.RunEntry, version uint64, botPaused, ok bool)
 	// writeRun applies mutate to the chat's record, which declines (false) for a missing record.
 	writeRun(chatID marotte.ChatID, mutate func(c *marotte.Chat) bool) error
 	// startEntry carries out a take's launch on its own goroutine.
@@ -278,11 +279,12 @@ func (r *turnRegistry) loadRunLocked(lc *chatLifecycle) {
 	if r.runHost == nil || marotte.IsRunHostChat(lc.chatID) {
 		return
 	}
-	stored, version, ok := r.runHost.storedRun(lc.chatID)
+	stored, version, botPaused, ok := r.runHost.storedRun(lc.chatID)
 	if !ok {
 		return
 	}
 	lc.run.load(marotte.SanitizeRun(stored, false), stored, version)
+	lc.run.loadBotPause(botPaused)
 	lc.runWritten = version
 }
 
@@ -342,12 +344,12 @@ func (lc *chatLifecycle) writeFinalRun() {
 	}
 }
 
-func (bc *bridgeCoordinator) storedRun(chatID marotte.ChatID) ([]marotte.RunEntry, uint64, bool) {
+func (bc *bridgeCoordinator) storedRun(chatID marotte.ChatID) (stored []marotte.RunEntry, version uint64, botPaused, ok bool) {
 	c, ok := recordOrSkip(context.Background(), bc.chatStore, chatID, "stored run list")
 	if !ok {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
-	return slices.Clone(c.Run), c.RunVersion, true
+	return slices.Clone(c.Run), c.RunVersion, c.Bot != nil && c.Bot.Paused, true
 }
 
 func (bc *bridgeCoordinator) writeRun(chatID marotte.ChatID, mutate func(c *marotte.Chat) bool) error {
@@ -679,6 +681,9 @@ func (lc *chatLifecycle) submitLocked(stamp uint64, s *command.Submission, mode 
 		return lc.doorSubmitLocked(stamp, s, mode)
 	}
 	entries := lc.run.project()
+	if lc.run.botPaused && injectedRow(&row) {
+		return lc.heldSubmitLocked(stamp, s, entries)
+	}
 	verb, err := submitVerb(entries, s, mode)
 	if err != nil {
 		return command.SubmitAnswer{}, nil, err
@@ -703,6 +708,28 @@ func (lc *chatLifecycle) submitLocked(stamp uint64, s *command.Submission, mode 
 		return command.SubmitAnswer{}, e, nil
 	}
 	return command.SubmitAnswer{As: command.SubmitQueued, Settle: s.Composer}, nil, nil
+}
+
+// heldSubmitLocked places an outside sender's send to a paused Bot as a held row (runList.join), whatever its verb
+// asked: every injected message waits for Resume Bot, refused only by the queue's own caps. Caller holds mu.
+func (lc *chatLifecycle) heldSubmitLocked(stamp uint64, s *command.Submission, entries []marotte.RunEntry) (command.SubmitAnswer, *runEntry, error) {
+	row := s.Row
+	if err := queueRefusal(entries, &row); err != nil {
+		return command.SubmitAnswer{}, nil, err
+	}
+	e := &runEntry{
+		id: row.ID, kind: marotte.RunKindRow, origin: s.Origin, row: &row, retry: s.Retry,
+		opts: launchOpts{model: row.Model}, want: marotte.RunWantPrompt,
+	}
+	f := lc.orderFactsLocked()
+	switch a := lc.run.submit(e, &f, stamp, false); a.refused {
+	case takeClosed:
+		return command.SubmitAnswer{}, nil, marotte.ErrChatClosedDuringCall
+	case takeGone:
+		return command.SubmitAnswer{}, nil, command.ErrChatNotFound
+	case takeGranted, takeWait:
+	}
+	return command.SubmitAnswer{As: command.SubmitQueued}, nil, nil
 }
 
 // doorSubmitLocked places a notify-door send (runList.doorSend) and answers at once, never with an entry to wait on:
@@ -1026,6 +1053,23 @@ func (bc *bridgeCoordinator) Unqueue(ctx context.Context, chatID marotte.ChatID,
 		return command.ErrRowInKAS
 	}
 	return nil
+}
+
+// HoldInjected is Pause Bot (on) and Resume Bot (off) on the chat's live list (runList.holdInjected). A chat with no
+// live list needs nothing: its next life reads the pause from the record (loadRunLocked).
+func (bc *bridgeCoordinator) HoldInjected(chatID marotte.ChatID, on bool) {
+	lc, ok := bc.turns.lookup(chatID)
+	if !ok {
+		return
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if lc.ended {
+		return
+	}
+	f := lc.orderFactsLocked()
+	lc.run.holdInjected(on, &f)
+	lc.wakeLocked()
 }
 
 // Resume lets the rows a stop paused go in order (command.runQueue.Resume).

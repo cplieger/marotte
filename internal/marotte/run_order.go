@@ -30,7 +30,8 @@ const (
 	// RunPaused is a row a stop or a broken close left: a broken close's waits for the next clean turn end or a
 	// send-now, a reader's stop's (StopPaused) for the reader's next send, a send-now or Resume.
 	RunPaused RunEntryState = "paused"
-	// RunHeld is a row from before a restart, or a carried row: shown, never taken.
+	// RunHeld is a row from before a restart, a carried row, or one an outside sender sent a paused Bot (BotHeld):
+	// shown, never taken.
 	RunHeld RunEntryState = "held"
 	// RunOffered is a row handed to kiro-cli as a steer, its answer not in yet.
 	RunOffered RunEntryState = "offered"
@@ -123,6 +124,8 @@ type RunEntry struct {
 	// FailedLaunch marks a paused wake whose turn failed to open after its caller was answered: the caller's next
 	// send puts it back in order.
 	FailedLaunch bool `json:"failed_launch,omitempty"`
+	// BotHeld marks a held row an outside sender sent a paused Bot: only the Bot's Resume releases it.
+	BotHeld bool `json:"bot_held,omitempty"`
 }
 
 func (e *RunEntry) kiroCLI() bool {
@@ -197,15 +200,16 @@ func WantFor(entries []RunEntry, mode InterruptMode, kind SendKind) RunWant {
 // RunWaitAfter names what an entry waits for.
 type RunWaitAfter string
 
-// What an entry waits for: it runs or starts, it goes next, after Turns turn ends, never by itself (held), or for the
-// reader's send or Resume (paused by the reader's stop).
+// What an entry waits for: it runs or starts, it goes next, after Turns turn ends, never by itself (held), for the
+// reader's send or Resume (paused by the reader's stop), or for Resume Bot (held for a paused Bot).
 const (
-	waitRunning  RunWaitAfter = "running"
-	waitStarting RunWaitAfter = "starting"
-	waitNext     RunWaitAfter = "next"
-	waitTurns    RunWaitAfter = "turns"
-	waitHeld     RunWaitAfter = "held"
-	waitPaused   RunWaitAfter = "paused"
+	waitRunning   RunWaitAfter = "running"
+	waitStarting  RunWaitAfter = "starting"
+	waitNext      RunWaitAfter = "next"
+	waitTurns     RunWaitAfter = "turns"
+	waitHeld      RunWaitAfter = "held"
+	waitPaused    RunWaitAfter = "paused"
+	waitBotPaused RunWaitAfter = "bot_paused"
 )
 
 // RunWait is when an entry runs, counted from the entries ahead of it.
@@ -302,14 +306,16 @@ func waitAt(entries []RunEntry, at int, rides []bool) RunWait {
 	return w
 }
 
-// ownWait is the wait e's own state fixes, whatever stands ahead of it: taken, live, held, riding the running turn, or
-// paused by the reader's stop.
+// ownWait is the wait e's own state fixes, whatever stands ahead of it: taken, live, held for a paused Bot or
+// otherwise, riding the running turn, or paused by the reader's stop.
 func ownWait(e *RunEntry, rides bool) (RunWait, bool) {
 	switch {
 	case e.State == RunStarting:
 		return RunWait{After: waitStarting}, true
 	case e.State.Live():
 		return RunWait{After: waitRunning}, true
+	case e.State == RunHeld && e.BotHeld:
+		return RunWait{After: waitBotPaused}, true
 	case e.State == RunHeld:
 		return RunWait{After: waitHeld}, true
 	case rides:
@@ -414,6 +420,7 @@ func withoutWaitingContinue(entries []RunEntry) []RunEntry {
 // notify door's entries (their callers send again while unread) but a rule's, whose engine settles it at boot, and
 // holds the rest, so a restart sends nothing unasked; a later life keeps a door entry as it was, pending or paused (a close never undoes a stop), keeps held rows
 // held and pauses the rest, so they wait for that life's next clean turn end; a row paused there keeps its StopPaused.
+// A row held for a paused Bot (BotHeld) stays held in every life, until Resume Bot releases it.
 func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 	var out []RunEntry
 	for _, e := range entries {
@@ -423,12 +430,13 @@ func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 		if (e.State.Live() && e.State != RunStarting) || e.State == RunOffered || e.State == RunInKAS {
 			continue
 		}
-		if e.Origin == RunFromNotify && firstLifeInProcess && !e.Row.FromRule() {
+		if e.Origin == RunFromNotify && firstLifeInProcess && !e.Row.FromRule() && !e.BotHeld {
 			continue
 		}
 		e.Next, e.State = false, sanitizedState(&e, firstLifeInProcess)
 		e.StopPaused = e.StopPaused && e.State == RunPaused
 		e.FailedLaunch = e.FailedLaunch && e.State == RunPaused
+		e.BotHeld = e.BotHeld && e.State == RunHeld
 		out = append(out, e)
 	}
 	return out
@@ -437,7 +445,7 @@ func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 // sanitizedState is the state SanitizeRun gives a row it keeps.
 func sanitizedState(e *RunEntry, firstLifeInProcess bool) RunEntryState {
 	switch {
-	case e.Origin == RunFromNotify && firstLifeInProcess:
+	case e.BotHeld, e.Origin == RunFromNotify && firstLifeInProcess:
 		return RunHeld
 	case e.Origin == RunFromNotify && e.State == RunPaused:
 		return RunPaused

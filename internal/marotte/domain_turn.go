@@ -25,7 +25,8 @@ const (
 	// TurnStopTeardown is a tab close or a chat delete: KAS's cancel starts re-delivering the
 	// notifications it cleared, and the session/close or session/delete that follows aborts that turn.
 	TurnStopTeardown
-	// TurnStopChain is marotte's stop of a wake turn past the chain cap: on the wire it is the reader's session/cancel.
+	// TurnStopChain is marotte's stop of a turn as it opens (a wake past the chain cap, kiro-cli's own turn on a paused
+	// Bot): on the wire it is the reader's session/cancel.
 	TurnStopChain
 )
 
