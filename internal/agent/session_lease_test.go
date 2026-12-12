@@ -90,9 +90,10 @@ var sessionTakers = map[string]string{
 }
 
 // recordSessionWriters are the only functions that write a chat record's session id: the door's record and detach,
-// the empty-turn refresh's lease, and the two record creations, which run before the chat has a life.
+// the empty-turn refresh's lease, and the three record creations (resume, fork and the adoption of an agent-started
+// local session), which run before the chat has a life.
 var recordSessionWriters = map[string][]string{
-	"agent":   {"bridgeCoordinator.detachRetried", "bridgeCoordinator.persistNewSessionMetadata", "bridgeCoordinator.retireSession"},
+	"agent":   {"Runtime.adoptLocalChild", "bridgeCoordinator.detachRetried", "bridgeCoordinator.persistNewSessionMetadata", "bridgeCoordinator.retireSession"},
 	"command": {"cmdResumeSession", "forkCreate"},
 }
 

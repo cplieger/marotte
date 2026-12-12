@@ -252,17 +252,17 @@
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:314",
+      "site": "internal/translate/streaming_tools.go:339",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:400",
+      "site": "internal/translate/streaming_tools.go:425",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:660",
+      "site": "internal/translate/streaming_tools.go:685",
       "form": "compare",
       "status": "failed"
     },
@@ -272,32 +272,32 @@
       "status": "pending"
     },
     {
-      "site": "internal/translate/streaming_tools.go:775",
+      "site": "internal/translate/streaming_tools.go:809",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:795",
+      "site": "internal/translate/streaming_tools.go:829",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:818",
+      "site": "internal/translate/streaming_tools.go:852",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:834",
+      "site": "internal/translate/streaming_tools.go:868",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:834",
+      "site": "internal/translate/streaming_tools.go:868",
       "form": "compare",
       "status": "failed"
     },
     {
-      "site": "internal/translate/streaming_tools.go:859",
+      "site": "internal/translate/streaming_tools.go:893",
       "form": "compare",
       "status": "completed"
     },

@@ -63,6 +63,7 @@ vi.mock("./tool-card.js", () => ({
   // Inert: the mount effect calls it per pass.
   syncSilenceMarker: vi.fn(),
   syncOffloadLink: vi.fn(),
+  syncCreatedChatLink: vi.fn(),
   syncCodeIndex: vi.fn(),
   syncInteractionFact: vi.fn(),
   syncHookRefusal: vi.fn(),
