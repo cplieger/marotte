@@ -57,11 +57,19 @@ export const pauseBot = defineAction<{ chatID: string; paused: boolean }, boolea
   name: "bot.pause",
   effect: "write",
   networkMode: "always",
+  idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
-  run: async ({ chatID, paused }, signal) => {
+  run: async ({ chatID, paused }, signal, ctx) => {
     const r = await transportSend(
-      { type: "bot_set_paused", chat_id: chatID, payload: { paused } },
+      {
+        type: "bot_set_paused",
+        chat_id: chatID,
+        payload: { paused },
+        ...(ctx?.idempotencyKey === undefined
+          ? {}
+          : { [IDEMPOTENCY_COMMAND_FIELD]: ctx.idempotencyKey }),
+      },
       { signal, reportSendState: false },
     );
     if (!r.ok) {
@@ -115,11 +123,18 @@ export const clearBotMemory = defineAction<string, boolean>({
   name: "bot.clear_memory",
   effect: "write",
   networkMode: "always",
+  idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
-  run: async (chatID, signal) => {
+  run: async (chatID, signal, ctx) => {
     const r = await transportSend(
-      { type: "bot_clear_memory", chat_id: chatID },
+      {
+        type: "bot_clear_memory",
+        chat_id: chatID,
+        ...(ctx?.idempotencyKey === undefined
+          ? {}
+          : { [IDEMPOTENCY_COMMAND_FIELD]: ctx.idempotencyKey }),
+      },
       { signal, reportSendState: false },
     );
     if (!r.ok) {
@@ -156,14 +171,13 @@ export interface BotFieldError {
   readonly error: string;
 }
 
-/** What a bot_save answered. A saved answer carries the ids minted for the rules it sent, index-aligned with them;
- *  `kickoffError` is the start's kickoff failure, "" when it went out. */
+/** What a bot_save answered: the saved Bot as a setup read gives it, or the refusal; `kickoffError` is the start's
+ *  kickoff failure, "" when it went out. */
 export type BotSaveResult =
   | {
       readonly ok: true;
       readonly version: number;
-      readonly ruleIDs: readonly string[];
-      readonly triggerIDs: readonly (readonly string[])[];
+      readonly setup: BotSetup;
       readonly kickoffError: string;
     }
   | {
@@ -173,9 +187,6 @@ export type BotSaveResult =
       readonly error: string;
       readonly fields: readonly BotFieldError[];
     };
-
-const strings = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 
 function fieldErrors(body: unknown): BotFieldError[] {
   const fields =
@@ -191,7 +202,7 @@ function fieldErrors(body: unknown): BotFieldError[] {
   });
 }
 
-/** A saved answer missing its version throws: the save landed, and the caller re-reads the setup. */
+/** A saved answer that does not decode throws: the save landed, and the caller's read settles it. */
 function saveAnswer(r: SendResult): BotSaveResult {
   if (!r.ok) {
     return {
@@ -208,30 +219,48 @@ function saveAnswer(r: SendResult): BotSaveResult {
   if (typeof version !== "number") {
     throw new TypeError("bot_save answered no spec_version");
   }
-  const triggerIDs = body["trigger_ids"];
   const kickoff = body["kickoff_error"];
   return {
     ok: true,
     version,
-    ruleIDs: strings(body["rule_ids"]),
-    triggerIDs: Array.isArray(triggerIDs) ? triggerIDs.map(strings) : [],
+    setup: decodeBotSetup(body["setup"]),
     kickoffError: typeof kickoff === "string" ? kickoff : "",
   };
 }
 
-/** Write a Bot's whole setup. A refusal is answered, not thrown, because each screen shows it beside its field; no
- *  retry, because `base_version` turns a lost answer's resend into a 409 the user would have to read. */
-export const saveBot = defineAction<{ chatID: string; payload: BotSavePayload }, BotSaveResult>({
+/** Write a Bot's whole setup under `key`, which names this one exact payload: the framework resends a request that
+ *  never answered under it, and the server replays its first answer. A refusal is answered, not thrown, because
+ *  each screen shows it beside its field. */
+export const saveBot = defineAction<
+  { chatID: string; payload: BotSavePayload; key: string },
+  BotSaveResult
+>({
   name: "bot.save",
   effect: "write",
   networkMode: "always",
-  run: async ({ chatID, payload }, signal) =>
-    saveAnswer(
-      await transportSend(
-        { type: "bot_save", chat_id: chatID, payload },
-        { signal, reportSendState: false },
-      ),
-    ),
+  idempotencyKey: ({ key }) => key,
+  retryable: retryNetwork,
+  retry: RETRY_STANDARD,
+  run: async ({ chatID, payload }, signal, ctx) => {
+    const r = await transportSend(
+      {
+        type: "bot_save",
+        chat_id: chatID,
+        payload,
+        ...(ctx?.idempotencyKey === undefined
+          ? {}
+          : { [IDEMPOTENCY_COMMAND_FIELD]: ctx.idempotencyKey }),
+      },
+      { signal, reportSendState: false },
+    );
+    if (!r.ok && r.status === 0) {
+      throw new ActionError(r.error ?? "the save got no answer", {
+        status: 0,
+        code: r.code ?? "network",
+      });
+    }
+    return saveAnswer(r);
+  },
   error: false,
 });
 
@@ -250,6 +279,7 @@ type RuleTestResult =
 export const testRule = apiAction<
   {
     chatID: string;
+    ruleID: string;
     spec: RuleSpec;
     triggerID: string;
     sample?: Record<string, unknown>;
@@ -258,10 +288,11 @@ export const testRule = apiAction<
 >({
   name: "bot.rule_test",
   effect: "read",
-  request: ({ chatID, spec, triggerID, sample }) => ({
+  request: ({ chatID, ruleID, spec, triggerID, sample }) => ({
     method: "POST",
     path: `/api/bots/${seg(chatID)}/rules/test`,
     body: {
+      rule_id: ruleID,
       spec,
       trigger_id: triggerID,
       ...(sample === undefined ? { use_last: true } : { sample }),

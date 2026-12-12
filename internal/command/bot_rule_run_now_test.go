@@ -192,7 +192,7 @@ func TestCmdCreateChat_ABotStartsWithTheStarterRuleUnarmed(t *testing.T) {
 	if st := r.Status.Triggers[tr.ID]; st.ArmedAt != 0 {
 		t.Errorf("armed_at = %d, want a draft's rule unarmed until Start", st.ArmedAt)
 	}
-	if errs := ValidateRuleSpec(s, rule.ValidateContext{Kept: map[string]bool{tr.ID: true}}); len(errs) != 0 {
+	if errs := ValidateRuleSpec(s); len(errs) != 0 {
 		t.Errorf("the starter rule fails validation: %v", errs)
 	}
 }

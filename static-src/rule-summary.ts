@@ -3,7 +3,7 @@
 import { flowOf, type FlowNode } from "./rule-flow-map.js";
 import { leafPhrase, triggerPhrase } from "./rule-phrase.js";
 import { startingPoint, type SimplePick } from "./rule-simple.js";
-import type { RuleCatalog, RuleSpec } from "./wire/types.gen.js";
+import type { RuleCatalog, RuleSpec, RuleTrigger } from "./wire/types.gen.js";
 
 const PROMPT_CHARS = 60;
 
@@ -17,15 +17,20 @@ function promptLine(prompt: string): string {
   return `${chars.slice(0, space > 0 ? space : PROMPT_CHARS).join("")}…`;
 }
 
-function nodeText(n: FlowNode, catalog: RuleCatalog, nested: boolean): string {
+interface Words {
+  readonly catalog: RuleCatalog;
+  readonly triggers: readonly RuleTrigger[];
+}
+
+function nodeText(n: FlowNode, w: Words, nested: boolean): string {
   switch (n.kind) {
     case "event":
-      return triggerPhrase(n.trigger, catalog);
+      return triggerPhrase(n.trigger, w.catalog);
     case "state":
-      return leafPhrase(n.leaf, catalog);
+      return leafPhrase(n.leaf, w.catalog, w.triggers);
     case "group": {
       const text = n.children
-        .map((c) => nodeText(c, catalog, true))
+        .map((c) => nodeText(c, w, true))
         .join(n.op === "all" ? " and " : " or ");
       return nested && n.children.length > 1 ? `(${text})` : text;
     }
@@ -33,20 +38,21 @@ function nodeText(n: FlowNode, catalog: RuleCatalog, nested: boolean): string {
 }
 
 /** A branch's members joined by "and", a member group in parentheses unless it stands alone. */
-function branchText(members: readonly FlowNode[], catalog: RuleCatalog): string {
-  return members.map((m) => nodeText(m, catalog, members.length > 1)).join(" and ");
+function branchText(members: readonly FlowNode[], w: Words): string {
+  return members.map((m) => nodeText(m, w, members.length > 1)).join(" and ");
 }
 
 function flowText(spec: RuleSpec, catalog: RuleCatalog): string {
   const flow = flowOf(spec);
+  const w = { catalog, triggers: spec.triggers };
   if (flow.op === "all") {
-    return branchText(flow.children, catalog);
+    return branchText(flow.children, w);
   }
   if (flow.children.every((c) => c.kind === "event")) {
-    return nodeText(flow, catalog, false);
+    return nodeText(flow, w, false);
   }
   return flow.children
-    .map((c) => branchText(c.kind === "group" && c.op === "all" ? c.children : [c], catalog))
+    .map((c) => branchText(c.kind === "group" && c.op === "all" ? c.children : [c], w))
     .join("; or when ");
 }
 

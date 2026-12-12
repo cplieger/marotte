@@ -2,6 +2,7 @@
 // groups on the sortable list, each edit refused at its point when the engine could not store it
 // (`rule-flow-map.ts` `flowRefusal`) and otherwise written back to the rule.
 import { el, patch } from "@cplieger/reactive";
+import { mintTriggerID } from "./bot-editor.js";
 import { confirm } from "./confirm.js";
 import { showContextMenu, type ContextMenuItem } from "./context-menu.js";
 import { iconEl } from "./icon-el.js";
@@ -20,7 +21,10 @@ import {
   flowNodeId,
   flowOf,
   flowRefusal,
+  pruned,
+  removalRefusal,
   withFlow,
+  without,
   type FlowEvent,
   type FlowGroup,
   type FlowNode,
@@ -30,7 +34,9 @@ import { leafPhrase, triggerPhrase } from "./rule-phrase.js";
 import type {
   AtTrigger,
   CondOp,
+  EventLeaf,
   FieldOp,
+  FieldType,
   LeafKind,
   RuleCatalog,
   RuleLeaf,
@@ -45,6 +51,9 @@ interface RuleFlowOptions {
   readonly catalog: RuleCatalog;
   /** Called with the whole rule after every accepted edit. */
   readonly onChange: (spec: RuleSpec) => void;
+  /** Called when a control starts showing a value the rule cannot hold, with the message under it, and with null once
+   *  it holds one again or leaves; `path` names the control ("trigger:<id>/at.time", "cond:<node>/time.from"). */
+  readonly onInvalid?: (path: string, message: string | null) => void;
 }
 
 export interface RuleFlow {
@@ -136,17 +145,13 @@ function keepIds<T extends FlowNode>(next: T, prev: FlowNode | undefined): T {
   };
 }
 
-/** `g` with `fn` applied to the node `id` wherever it is; `fn` answering null removes it. */
-function mapNode(g: FlowGroup, id: string, fn: (n: FlowNode) => FlowNode | null): FlowGroup {
-  const children: FlowNode[] = [];
-  for (const c of g.children) {
-    const next = c.id === id ? fn(c) : c.kind === "group" ? mapNode(c, id, fn) : c;
-    if (next !== null) {
-      children.push(next);
-    }
-  }
+/** `g` with `fn` applied to the node `id` wherever it is. */
+function mapNode(g: FlowGroup, id: string, fn: (n: FlowNode) => FlowNode): FlowGroup {
+  const children = g.children.map((c) =>
+    c.id === id ? fn(c) : c.kind === "group" ? mapNode(c, id, fn) : c,
+  );
   const self = { ...g, children };
-  return g.id === id ? ((fn(self) as FlowGroup | null) ?? self) : self;
+  return g.id === id ? (fn(self) as FlowGroup) : self;
 }
 
 const sameRule = (a: RuleSpec, b: RuleSpec): boolean =>
@@ -164,6 +169,9 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
   const units = new Map<string, Unit>();
   const errors = new Map<string, string>();
   const refusals = new Map<string, string>();
+  /** The text a control shows that the rule cannot hold, by error key, and the node and path it was reported under. */
+  const raw = new Map<string, string>();
+  const held = new Map<string, { readonly node: string; readonly path: string }>();
   const maxDepth = cat.rule.max_group_depth;
   const everyMin =
     cat.kinds.find((k) => k.kind === "every")?.params.find((p) => p.name === "minutes")?.min ?? 1;
@@ -172,7 +180,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     if (n.kind === "event") {
       return capitalize(triggerPhrase(n.trigger, cat));
     }
-    return n.kind === "state" ? capitalize(leafPhrase(n.leaf, cat)) : WORD[n.op];
+    return n.kind === "state" ? capitalize(leafPhrase(n.leaf, cat, spec.triggers)) : WORD[n.op];
   };
   const level = (depth: number): string => `level ${String(depth + 1)} of ${String(maxDepth + 1)}`;
 
@@ -213,9 +221,14 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
   host.replaceChildren(bar, listHost);
 
   const adopt = (next: FlowGroup): void => {
-    flow = next;
+    flow = pruned(next);
     nodes = nodesOf(flow);
     made.clear();
+    for (const [key, h] of held) {
+      if (!nodes.has(h.node)) {
+        release(key);
+      }
+    }
   };
 
   /** Writes the flow into the rule and hands it on. */
@@ -278,6 +291,62 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     }
     redraw();
   };
+
+  /** Keeps `text` on screen under `message` and reports the control as holding no value. */
+  const bad = (key: string, node: string, path: string, text: string, message: string): void => {
+    raw.set(key, text);
+    if (!held.has(key)) {
+      held.set(key, { node, path });
+    }
+    opts.onInvalid?.(path, message);
+    setError(key, message);
+  };
+
+  /** The control `key` holds a value again, or left. */
+  function release(key: string): void {
+    raw.delete(key);
+    const h = held.get(key);
+    if (h !== undefined) {
+      held.delete(key);
+      errors.delete(key);
+      opts.onInvalid?.(h.path, null);
+    }
+  }
+
+  const releaseNode = (id: string): void => {
+    for (const key of [...errors.keys(), ...held.keys()]) {
+      if (key.startsWith(`${id}-`)) {
+        release(key);
+        errors.delete(key);
+      }
+    }
+  };
+
+  const timeInput = (
+    key: string,
+    node: string,
+    path: string,
+    value: string,
+    onset: (v: string) => void,
+  ): HTMLElement =>
+    withError(
+      el("input", {
+        type: "time",
+        className: "rf-input",
+        required: true,
+        value: raw.get(key) ?? value,
+        onchange: (e: Event) => {
+          const v = (e.currentTarget as HTMLInputElement).value;
+          if (/^\d\d:\d\d$/.test(v)) {
+            release(key);
+            onset(v);
+          } else {
+            bad(key, node, path, v, "Enter a time");
+          }
+        },
+      }),
+      key,
+    );
 
   const q = (selector: string): HTMLElement | null => host.querySelector<HTMLElement>(selector);
   const kindOf = (id: string): HTMLElement | null =>
@@ -394,9 +463,11 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       }),
     );
 
-  /** A duration as a number and a unit; `min` is the stored minutes' floor, checked on blur. */
+  /** A duration as a number and a unit; `min` is the stored minutes' floor, checked on blur, and a blank number holds
+   *  no value at all. */
   const duration = (
     id: string,
+    path: string,
     name: string,
     minutes: number,
     min: number,
@@ -416,15 +487,19 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         className: "rf-input rule-flow-number",
         min: "1",
         inputmode: "numeric",
-        value: String(minutes / UNIT_MINUTES[unit]),
+        value: raw.get(key) ?? String(minutes / UNIT_MINUTES[unit]),
         oninput: (e: Event) => {
-          const m = read(e.currentTarget as HTMLInputElement);
-          if (m !== null) {
-            if (errors.has(key) && m >= min) {
-              errors.delete(key);
-            }
-            onset(m);
+          const input = e.currentTarget as HTMLInputElement;
+          const m = read(input);
+          if (m === null) {
+            bad(key, id, path, input.value, `Enter ${String(min)} minutes or more`);
+            return;
           }
+          release(key);
+          if (errors.has(key) && m >= min) {
+            errors.delete(key);
+          }
+          onset(m);
         },
         onblur: (e: Event) => {
           const m = read(e.currentTarget as HTMLInputElement);
@@ -439,6 +514,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       (u) => {
         const next = u as Unit;
         units.set(id, next);
+        release(key);
         onset(Math.round((minutes / UNIT_MINUTES[unit]) * UNIT_MINUTES[next]));
       },
     );
@@ -460,7 +536,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         onchange: (e: Event) => {
           const kind = (e.currentTarget as HTMLSelectElement).value as TriggerKind;
           units.delete(n.id);
-          errors.delete(`${n.id}-minutes`);
+          releaseNode(n.id);
           setTrigger(n.id, (t) => defaultTrigger(kind, t.id));
         },
       },
@@ -526,23 +602,21 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
               ),
             )
           : null;
-    const time = el("input", {
-      type: "time",
-      className: "rf-input",
-      required: true,
-      value: at.time,
-      onchange: (e: Event) => {
-        const v = (e.currentTarget as HTMLInputElement).value;
-        if (/^\d\d:\d\d$/.test(v)) {
-          setAt((a) => ({ ...a, time: v }));
-        }
+    const time = timeInput(
+      `${n.id}-time`,
+      n.id,
+      `trigger:${n.trigger.id}/at.time`,
+      at.time,
+      (v) => {
+        setAt((a) => ({ ...a, time: v }));
       },
-    });
+    );
     const zone = cat.zone ?? "";
     return [
       days,
       which,
       labelled(n.id, "time", "Time", time),
+      errorLine(`${n.id}-time`),
       zone === ""
         ? null
         : el("p", { className: "section-hint" }, `${zone}, this server's time zone`),
@@ -556,9 +630,16 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     if (t.every !== undefined) {
       const every = t.every;
       fields.push(
-        ...duration(n.id, "Every", every.minutes, everyMin, (minutes) => {
-          setTrigger(n.id, (x) => ({ ...x, every: { ...every, minutes } }));
-        }),
+        ...duration(
+          n.id,
+          `trigger:${t.id}/every.minutes`,
+          "Every",
+          every.minutes,
+          everyMin,
+          (minutes) => {
+            setTrigger(n.id, (x) => ({ ...x, every: { ...every, minutes } }));
+          },
+        ),
         radios(
           n.id,
           "anchor",
@@ -612,9 +693,47 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     return [...new Set([...own, ...cat.common_fields])];
   };
 
+  /** The type of the field an event check reads, from the kinds of the triggers it can see. */
+  const fieldType = (ev: EventLeaf): FieldType => {
+    const scope = ev.trigger ?? "";
+    const kinds = new Set(
+      spec.triggers.filter((t) => scope === "" || t.id === scope).map((t) => t.kind),
+    );
+    const own = cat.kinds.filter((k) => kinds.has(k.kind));
+    if (
+      cat.common_numbers.includes(ev.field) ||
+      own.some((k) => k.numbers?.includes(ev.field) === true)
+    ) {
+      return "number";
+    }
+    return own.some((k) => k.lists?.includes(ev.field) === true) ? "list" : "text";
+  };
+
+  const opsFor = (ev: EventLeaf): RuleOpEntry[] => {
+    const type = fieldType(ev);
+    return cat.ops.filter((o) => o.types.includes(type));
+  };
+
+  /** `ev` comparing with `op`, its value or values in the shape `op` reads. */
+  const shaped = (ev: EventLeaf, op: FieldOp): EventLeaf => {
+    const event = { ...ev, op };
+    if (op === "one_of") {
+      delete event.value;
+      event.values = event.values ?? [];
+    } else {
+      delete event.values;
+      if (op === "is_set") {
+        delete event.value;
+      } else {
+        event.value = event.value ?? "";
+      }
+    }
+    return event;
+  };
+
   const operatorChoices = (l: RuleLeaf): (readonly [string, string])[] => {
-    if (l.kind === "event_field") {
-      return cat.ops.flatMap((o: RuleOpEntry) => [
+    if (l.event !== undefined) {
+      return opsFor(l.event).flatMap((o: RuleOpEntry) => [
         [o.op, dropFills(o.phrase)] as const,
         [`not:${o.op}`, dropFills(o.negative)] as const,
       ]);
@@ -644,20 +763,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         delete next.not;
       }
       if (next.event !== undefined) {
-        const op = (not ? v.slice("not:".length) : v) as FieldOp;
-        const event = { ...next.event, op };
-        if (op === "one_of") {
-          delete event.value;
-          event.values = event.values ?? [];
-        } else {
-          delete event.values;
-          if (op === "is_set") {
-            delete event.value;
-          } else {
-            event.value = event.value ?? "";
-          }
-        }
-        next.event = event;
+        next.event = shaped(next.event, (not ? v.slice("not:".length) : v) as FieldOp);
       }
       return next;
     });
@@ -667,27 +773,20 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     const l = n.leaf;
     if (l.time !== undefined) {
       const time = l.time;
-      const at = (part: "from" | "to", text: string): HTMLElement =>
+      const at = (part: "from" | "to", text: string): HTMLElement[] => [
         labelled(
           n.id,
           part,
           text,
-          el("input", {
-            type: "time",
-            className: "rf-input",
-            required: true,
-            value: time[part],
-            onchange: (e: Event) => {
-              const v = (e.currentTarget as HTMLInputElement).value;
-              if (/^\d\d:\d\d$/.test(v)) {
-                setLeaf(n.id, (x) => ({ ...x, time: { ...time, [part]: v } }));
-              }
-            },
+          timeInput(`${n.id}-${part}`, n.id, `cond:${n.id}/time.${part}`, time[part], (v) => {
+            setLeaf(n.id, (x) => ({ ...x, time: { ...time, [part]: v } }));
           }),
-        );
+        ),
+        errorLine(`${n.id}-${part}`),
+      ];
       return [
-        at("from", "From"),
-        at("to", "To"),
+        ...at("from", "From"),
+        ...at("to", "To"),
         weekdays(time.weekdays, (weekdays) => {
           setLeaf(n.id, (x) => ({ ...x, time: { ...time, weekdays } }));
         }),
@@ -697,9 +796,16 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       const floor =
         cat.leaves.find((e) => e.kind === "rule_last_ran")?.params.find((p) => p.name === "minutes")
           ?.min ?? 1;
-      return duration(n.id, "How long", l.rule.minutes, floor, (minutes) => {
-        setLeaf(n.id, (x) => ({ ...x, rule: { minutes } }));
-      });
+      return duration(
+        n.id,
+        `cond:${n.id}/rule.minutes`,
+        "How long",
+        l.rule.minutes,
+        floor,
+        (minutes) => {
+          setLeaf(n.id, (x) => ({ ...x, rule: { minutes } }));
+        },
+      );
     }
     if (l.event !== undefined) {
       const ev = l.event;
@@ -733,7 +839,17 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         );
       return [
         text("field", "Field", ev.field, (field) => {
-          setEvent({ field });
+          setLeaf(n.id, (x) => {
+            if (x.event === undefined) {
+              return x;
+            }
+            const moved = { ...x.event, field };
+            const ops = opsFor(moved);
+            const first = ops[0];
+            return ops.some((o) => o.op === moved.op) || first === undefined
+              ? { ...x, event: moved }
+              : { ...x, event: shaped(moved, first.op) };
+          });
         }),
         el("datalist", { id: listId }, ...fieldNames().map((f) => el("option", { value: f }))),
         ev.op === "one_of"
@@ -774,7 +890,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         onchange: (e: Event) => {
           const kind = (e.currentTarget as HTMLSelectElement).value as LeafKind;
           units.delete(n.id);
-          errors.delete(`${n.id}-minutes`);
+          releaseNode(n.id);
           setLeaf(n.id, () => defaultLeaf(kind));
         },
       },
@@ -795,6 +911,21 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       ),
     );
   };
+
+  /** A `triggered_by` the stored rule holds where the flow has no event slot for it, kept as it is. */
+  const fixedItem = (n: FlowState): HTMLElement =>
+    el(
+      "div",
+      { className: "rule-flow-item" },
+      el(
+        "div",
+        { className: "rule-flow-line" },
+        iconEl(ICON_CIRCLE_CHECK_UI),
+        el("span", { className: "rule-flow-fixed" }, label(n)),
+        moreButton(n),
+      ),
+      el("p", { className: "section-hint" }, "This part can't be edited here"),
+    );
 
   const stateItem = (n: FlowState): HTMLElement =>
     el(
@@ -883,7 +1014,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
   const newEvent = (): FlowEvent => ({
     kind: "event",
     id: flowNodeId(),
-    trigger: defaultTrigger(cat.kinds[0]?.kind ?? "every", ""),
+    trigger: defaultTrigger(cat.kinds[0]?.kind ?? "every", mintTriggerID()),
   });
   const newGroup = (): FlowGroup => ({
     kind: "group",
@@ -959,7 +1090,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       return;
     }
     handleOf(n.id)?.focus();
-    if (commit(mapNode(flow, n.id, () => null)) && members > 0) {
+    if (commit(without(flow, n.id)) && members > 0) {
       announce(`Group removed with its ${countWord(members)}`);
     }
   };
@@ -990,10 +1121,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     };
     const grouped = wrap(n);
     const groupWhy = flowRefusal(grouped, cat);
-    const removeWhy = flowRefusal(
-      mapNode(flow, n.id, () => null),
-      cat,
-    );
+    const removeWhy = removalRefusal(flow, n.id, cat);
     showContextMenu(
       [
         moveItem("Move up", moveUp(tree, n.id, refuse), "up"),
@@ -1062,7 +1190,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         return eventItem(n);
       }
       if (n?.kind === "state") {
-        return stateItem(n);
+        return n.leaf.kind === "triggered_by" ? fixedItem(n) : stateItem(n);
       }
       return n?.kind === "group" ? groupHead(n, depth) : el("span", null, node.label);
     },
@@ -1099,6 +1227,9 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       return q(`#${CSS.escape(fieldId(n.id, "number"))}`);
     },
     dispose(): void {
+      for (const key of [...held.keys()]) {
+        release(key);
+      }
       list.dispose();
       host.replaceChildren();
     },

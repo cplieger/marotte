@@ -1,6 +1,7 @@
 // A fake marotte for the Bot setup screens: it answers the Bot commands and reads as the real server does, checks
-// every save's base_version as `lockedBotSave` does and mints rule and trigger ids. The caller mocks
-// `../transport.js` (`send`, `newOpID`); this installs the answers on that mock and on the API seam.
+// every save's base_version as `lockedBotSave` does, keeps the rule and trigger ids a save sends and refuses a missing
+// or repeated one, and replays a command's answer for a repeated Idempotency-Key as the header middleware does. The
+// caller mocks `../transport.js` (`send`, `newOpID`); this installs the answers on that mock and on the API seam.
 import { vi } from "vitest";
 import { configureApi } from "@cplieger/reactive/actions";
 import indexHtml from "../../static/index.html?raw";
@@ -81,8 +82,7 @@ interface SavePayload {
   steering?: string;
   model?: string;
   effort?: string;
-  op_id?: string;
-  rules?: { rule_id?: string; spec: RuleSpec }[];
+  rules?: { rule_id: string; spec: RuleSpec }[];
   base_version: number;
   memory: boolean;
   start?: boolean;
@@ -90,6 +90,7 @@ interface SavePayload {
 }
 
 interface TestRequest {
+  readonly rule_id?: string;
   readonly spec: RuleSpec;
   readonly trigger_id: string;
   readonly sample?: Record<string, unknown>;
@@ -129,14 +130,25 @@ export function setupOf(state: BotState, rules: Rule[], over: Partial<BotSetup> 
   };
 }
 
+/** Each Idempotency-Key's first answer below 500 other than a 429, the answers the header middleware keeps. */
+const answered = new Map<string, SendResult>();
+
 export const server = {
   setup: setupOf("draft", []),
   setupReads: 0,
   catalog: CATALOG as RuleCatalog,
-  /** The next bot_save answers this instead of saving. */
-  refuseNext: null as SendResult | null,
   /** The next bot_save waits on this before it answers. */
   holdNext: null as Deferred | null,
+  /** The next bot_save saves, then waits on this before its answer leaves. */
+  holdReply: null as Deferred | null,
+  /** bot_save answers these first, in order, instead of saving. */
+  refusals: [] as SendResult[],
+  /** How many of the next bot_save attempts never reach the server: each answers a network failure. */
+  loseSaves: 0,
+  /** How many of the next bot_save attempts are handled but lose their answer on the way back. */
+  dropReplies: 0,
+  /** The kept answers are gone before each bot_save, as after a restart or past the replay window. */
+  forgetKeys: false,
   /** The next setup read answers the setup as it was asked for, once this resolves. */
   holdSetup: null as Deferred | null,
   /** How many of the next setup reads answer 500. */
@@ -151,6 +163,8 @@ export const server = {
   /** What POST /rules/test answers: a body, or a refusal with its status. */
   testAnswer: { outcome: "fire", text: "", leaves: [], wait: {} } as
     RuleTestAnswer | { status: number; body: unknown },
+  /** The next POST /rules/test answers once this resolves. */
+  holdTest: null as Deferred | null,
   /** The next bot_set_paused answers this instead of ok. */
   pauseRefusal: null as SendResult | null,
 };
@@ -159,13 +173,19 @@ export function resetServer(): void {
   server.setup = setupOf("draft", []);
   server.setupReads = 0;
   server.catalog = CATALOG;
-  server.refuseNext = null;
   server.holdNext = null;
+  server.holdReply = null;
+  server.refusals = [];
+  server.loseSaves = 0;
+  server.dropReplies = 0;
+  server.forgetKeys = false;
+  answered.clear();
   server.holdSetup = null;
   server.failSetup = 0;
   server.runNow = { outcome: "fired", reason: undefined };
   server.tests = [];
   server.testAnswer = { outcome: "fire", text: "", leaves: [], wait: {} };
+  server.holdTest = null;
   server.pauseRefusal = null;
 }
 
@@ -189,22 +209,64 @@ function header(id: string, state: BotState): ChatHeader {
   };
 }
 
-export const commands = (type: string): { chat_id?: string; payload: SavePayload }[] =>
-  mockSend.mock.calls
-    .map(([cmd]) => cmd as { type: string; chat_id?: string; payload: SavePayload })
-    .filter((c) => c.type === type);
+interface SentCommand {
+  type: string;
+  chat_id?: string;
+  payload: SavePayload;
+  idempotency_key?: string;
+}
+
+export const commands = (type: string): SentCommand[] =>
+  mockSend.mock.calls.map(([cmd]) => cmd as SentCommand).filter((c) => c.type === type);
 
 export const saves = (): SavePayload[] => commands("bot_save").map((c) => c.payload);
 
-async function answerSave(chatID: string, p: SavePayload): Promise<SendResult> {
+/** The draft's starter rule as the server mints it. */
+export const STARTER: Rule = rule(
+  "starterrule234567starterab",
+  checkIn({}, every(120, "startertrig23")),
+);
+
+const NETWORK_DOWN: SendResult = { ok: false, status: 0, error: "Network error", code: "network" };
+
+/** What every rule the payload sends names wrong: a missing id, or one sent twice in the Bot. */
+function idErrors(
+  rules: readonly { rule_id: string; spec: RuleSpec }[],
+): { field: string; error: string }[] {
+  const ruleIDs = new Set<string>();
+  const triggerIDs = new Set<string>();
+  return rules.flatMap((r, i) => {
+    const errs: { field: string; error: string }[] = [];
+    if (r.rule_id === "" || ruleIDs.has(r.rule_id)) {
+      errs.push({ field: `rules[${String(i)}].rule_id`, error: "needs its own id" });
+    }
+    ruleIDs.add(r.rule_id);
+    r.spec.triggers.forEach((t, j) => {
+      if (t.id === "" || triggerIDs.has(t.id)) {
+        errs.push({
+          field: `rules[${String(i)}].triggers[${String(j)}].id`,
+          error: "needs its own id",
+        });
+      }
+      triggerIDs.add(t.id);
+    });
+    return errs;
+  });
+}
+
+/** The record part of a setup read, as a save answers it. */
+function savedSetup(s: BotSetup): BotSetup {
+  return { ...structuredClone(s), engine: {} };
+}
+
+async function applySave(chatID: string, p: SavePayload): Promise<SendResult> {
   const hold = server.holdNext;
   server.holdNext = null;
   if (hold !== null) {
     await hold.promise;
   }
-  const refused = server.refuseNext;
-  server.refuseNext = null;
-  if (refused !== null) {
+  const refused = server.refusals.shift();
+  if (refused !== undefined) {
     return refused;
   }
   const bot = server.setup.bot;
@@ -216,17 +278,26 @@ async function answerSave(chatID: string, p: SavePayload): Promise<SendResult> {
       error: "this Bot was changed elsewhere",
     };
   }
-  let minted = 0;
-  const kept = (p.rules ?? []).map((r) => {
-    const id = r.rule_id ?? `R-new-${String(++minted)}`;
-    const triggers = r.spec.triggers.map((t, i) =>
-      t.id === "" || t.id.startsWith("new:") ? { ...t, id: `T-new-${String(i)}` } : t,
-    );
-    return { id, spec: { ...r.spec, triggers }, status: {} };
-  });
+  const fields = idErrors(p.rules ?? []);
+  if (fields.length > 0) {
+    return {
+      ok: false,
+      status: 400,
+      reason: "bot_invalid",
+      error: "this Bot's setup has errors",
+      body: { error: "this Bot's setup has errors", reason: "bot_invalid", fields },
+    };
+  }
+  const status = new Map((bot.rules ?? []).map((r) => [r.id, r.status]));
+  const kept = (p.rules ?? []).map((r) => ({
+    id: r.rule_id,
+    spec: r.spec,
+    status: status.get(r.rule_id) ?? {},
+  }));
+  const started = p.start === true || (bot.started_at ?? 0) > 0;
   server.setup = {
     ...server.setup,
-    name: p.name,
+    name: p.name.trim(),
     ...(p.model === undefined ? {} : { model: p.model }),
     ...(p.effort === undefined ? {} : { effort: p.effort }),
     ...(p.supervised === undefined ? {} : { supervised: p.supervised }),
@@ -240,31 +311,67 @@ async function answerSave(chatID: string, p: SavePayload): Promise<SendResult> {
       ...(p.start === true ? { started_at: 1 } : {}),
     },
   };
-  return {
+  const answer: SendResult = {
     ok: true,
     status: 200,
     body: {
       ok: true,
-      chat: header(chatID, "active"),
+      chat: header(chatID, started ? "active" : "draft"),
       spec_version: bot.spec_version + 1,
-      ...(p.rules === undefined
-        ? {}
-        : {
-            rule_ids: kept.map((r) => r.id),
-            trigger_ids: kept.map((r) => r.spec.triggers.map((t) => t.id)),
-          }),
+      setup: savedSetup(server.setup),
     },
   };
+  const reply = server.holdReply;
+  server.holdReply = null;
+  if (reply !== null) {
+    await reply.promise;
+  }
+  return answer;
 }
+
+async function answerSave(
+  chatID: string,
+  p: SavePayload,
+  key: string | undefined,
+): Promise<SendResult> {
+  if (server.loseSaves > 0) {
+    server.loseSaves--;
+    return NETWORK_DOWN;
+  }
+  if (server.forgetKeys) {
+    answered.clear();
+  }
+  let r = key === undefined ? undefined : answered.get(key);
+  if (r === undefined) {
+    r = await applySave(chatID, p);
+    if (key !== undefined && r.status < 500 && r.status !== 429) {
+      answered.set(key, r);
+    }
+  }
+  if (server.dropReplies > 0) {
+    server.dropReplies--;
+    return NETWORK_DOWN;
+  }
+  return r;
+}
+
+/** The Idempotency-Key each bot_save attempt carried, in order. */
+export const saveKeys = (): (string | undefined)[] =>
+  commands("bot_save").map((c) => c.idempotency_key);
 
 export function installServer(): void {
   mockSend.mockImplementation(async (raw) => {
-    const cmd = raw as { type: string; chat_id?: string; payload: unknown };
+    const cmd = raw as {
+      type: string;
+      chat_id?: string;
+      payload: unknown;
+      idempotency_key?: string;
+    };
     switch (cmd.type) {
       case "create_chat":
         return { ok: true, status: 200, body: { ok: true, chat: header("c-draft", "draft") } };
       case "bot_save":
-        return answerSave(cmd.chat_id ?? "", cmd.payload as SavePayload);
+        return answerSave(cmd.chat_id ?? "", cmd.payload as SavePayload, cmd.idempotency_key);
       case "bot_rule_run_now":
         return { ok: true, status: 200, body: { ok: true, ...server.runNow } };
       case "bot_set_paused": {
@@ -312,6 +419,11 @@ export function installServer(): void {
       if (/^\/api\/bots\/[^/]+\/rules\/test$/.test(path) && init?.method === "POST") {
         server.tests.push(JSON.parse(String(init.body)) as TestRequest);
         const a = server.testAnswer;
+        const hold = server.holdTest;
+        server.holdTest = null;
+        if (hold !== null) {
+          await hold.promise;
+        }
         return "status" in a ? json(a.body, a.status) : json(a);
       }
       return new Response("{}", { status: 404 });

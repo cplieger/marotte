@@ -1,13 +1,13 @@
 // What closing a tab stops: the server's close cancels the chat's reply, its questions and its
 // unread queued messages, and stops its workflow runs, tangents included, and its working
 // sub-agents (kiro-cli stops them with the chat's session), with no undo. An idle close asks
-// nothing, unless it discards a Bot draft's typed fields or a Bot page's unsaved edits. The server
+// nothing, unless it discards a Bot draft's edits or a Bot page's unsaved edits. The server
 // checks the ids the dialog named against what it would stop and refuses a close another device
 // made stale (`close_impact_changed`).
 
 import { confirm } from "./confirm.js";
-import { draftTyped, forgetDraft } from "./bot-draft.js";
-import { botPageDirty, botPageOpen, LEAVE_PAGE, setBotPageOpen } from "./bot-view.js";
+import { dirty, dropEditor, findEditor } from "./bot-editor.js";
+import { botPageHoldsEdits, botPageOpen, LEAVE_PAGE, setBotPageOpen } from "./bot-view.js";
 import { pendingDecisionIDs } from "./decision-dock.js";
 import { liveRunIDsForChat, runLabelOf } from "./run-store.js";
 import { runQueuedIDs } from "./run-order.js";
@@ -224,10 +224,11 @@ export function confirmBusyClose(
 ): CloseConfirm {
   const impact =
     stale === undefined ? closeStopsWork(chats) : mergeImpact(stale.sent, stale.server);
-  if (stale === undefined && get(ref)?.bot?.state === "draft" && draftTyped(ref)) {
+  const draft = get(ref)?.bot?.state === "draft" ? findEditor(ref) : undefined;
+  if (stale === undefined && draft !== undefined && dirty(draft)) {
     return { verdict: askToDiscard(ref), impact };
   }
-  if (stale === undefined && botPageDirty(ref)) {
+  if (stale === undefined && botPageHoldsEdits(ref)) {
     return { verdict: askToLeave(name, ref, chats, impact), impact };
   }
   const verdict = askToStop(name, ref, chats, impact);
@@ -258,12 +259,13 @@ async function askToLeave(
   }
   const close = await askToStop(name, ref, chats, impact);
   if (close) {
+    dropEditor(ref);
     setBotPageOpen(ref, false);
   }
   return close;
 }
 
-/** A Bot draft holds nothing on the server until Create bot, so its × asks only about what was typed. */
+/** A Bot draft is started only by Create bot, so its × asks only about the edits its store holds. */
 async function askToDiscard(ref: string): Promise<boolean> {
   const yes = await confirm({
     title: "Discard this Bot?",
@@ -273,7 +275,7 @@ async function askToDiscard(ref: string): Promise<boolean> {
     variant: "destructive",
   });
   if (yes) {
-    forgetDraft(ref);
+    dropEditor(ref);
   }
   return yes;
 }

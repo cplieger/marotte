@@ -59,10 +59,6 @@ const (
 	LimitBot
 )
 
-// NewIDPrefix starts the placeholder id a save gives a new trigger, so its rule's condition can name the trigger
-// before the server mints its id; bot_save replaces every placeholder with a minted id.
-const NewIDPrefix = "new:"
-
 // Rule is one rule of a Bot, in the user's order in Bot.Rules.
 type Rule struct {
 	ID     string `json:"id"`
@@ -397,12 +393,6 @@ type PathValue struct {
 type FieldError struct {
 	Field string `json:"field"`
 	Error string `json:"error"`
-}
-
-// ValidateContext is what validation knows beyond the spec.
-type ValidateContext struct {
-	// Kept holds the stored rule's trigger ids when the save keeps the rule; nil for a new rule.
-	Kept map[string]bool
 }
 
 // Catalog is what the editor may offer and the words it says them in, generated from the tables Validate reads, so

@@ -3,7 +3,7 @@
 import { expect, vi } from "vitest";
 import { openBotSetup } from "../bot-setup.js";
 import { setPainted, setSessions } from "../store.js";
-import { checkIn, rule, server, session, setupOf } from "./bot-server.js";
+import { STARTER, checkIn, rule, server, session, setupOf } from "./bot-server.js";
 import type { BotSetup, Rule } from "../wire/types.gen.js";
 
 export const page = (): HTMLElement => document.getElementById("bot-advanced") as HTMLElement;
@@ -116,12 +116,13 @@ export function chooseMenuItem(label: string): void {
   item.click();
 }
 
-export async function showDraft(): Promise<void> {
-  server.setup = setupOf("draft", []);
+export async function showDraft(rules: Rule[] = [STARTER]): Promise<void> {
+  server.setup = setupOf("draft", rules);
   setSessions([session("c-draft", "draft"), session("c-other")]);
   setPainted("c-draft");
   await vi.waitFor(() => {
     expect(simple().querySelector("a.bot-setup-advanced")).not.toBeNull();
+    expect(simple().hasAttribute("aria-busy")).toBe(false);
   });
 }
 
@@ -132,6 +133,7 @@ async function showBot(rules: Rule[], over: Partial<BotSetup> = {}): Promise<voi
   openBotSetup("c-bot");
   await vi.waitFor(() => {
     expect(simple().querySelector("a.bot-setup-advanced")).not.toBeNull();
+    expect(simple().hasAttribute("aria-busy")).toBe(false);
   });
 }
 

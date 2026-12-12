@@ -56,6 +56,7 @@ import {
   setBrowserLanguages,
 } from "./__test-helpers__/browser-languages.js";
 import {
+  STARTER,
   checkIn,
   commands,
   every,
@@ -66,6 +67,7 @@ import {
   resetServer,
   deferred,
   rule,
+  saveKeys,
   saves,
   server,
   session,
@@ -91,6 +93,8 @@ import {
 } from "./__test-helpers__/bot-page.js";
 import type { BotSetup } from "./wire/types.gen.js";
 import { unsavedOwners } from "./unsaved.js";
+
+const ruleCards = (): HTMLElement[] => [...page().querySelectorAll<HTMLElement>(".bot-rule")];
 
 const LEAVE: Confirmation = {
   title: "Leave without saving?",
@@ -447,7 +451,7 @@ describe("Save changes", () => {
     expect(unsaved()).toBe("");
   });
 
-  it("sends one bot_save with every field, every rule and base_version, then clears the count", async () => {
+  it("sends one bot_save with every field and base_version, the rules only once one changed, then clears the count", async () => {
     await openBotPage([rule("R1", checkIn())]);
     type(page().querySelector(".bot-adv-name") as HTMLInputElement, "Morning triage");
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
@@ -466,35 +470,36 @@ describe("Save changes", () => {
       steering: "",
       memory: true,
       model: "claude-haiku-4.5",
-      effort: "",
       supervised: true,
-      op_id: "op-test",
-      rules: [{ rule_id: "R1", spec: checkIn() }],
       base_version: 3,
     });
     await vi.waitFor(() => {
       expect(unsaved()).toBe("");
       expect(announced()).toContain("Saved");
     });
+    field("Enabled", ruleCards()[0]).click();
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(2);
+    });
+    expect(saves()[1]?.rules).toEqual([{ rule_id: "R1", spec: checkIn({ enabled: false }) }]);
   });
 
-  it("shows a 409 bot_changed's notice with Reload, and Reload reads the Bot again", async () => {
+  it("reads the Bot after a 409 bot_changed and sends the save once more on what it read", async () => {
     await openBotPage();
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
-    server.refuseNext = { ok: false, status: 409, reason: "bot_changed", error: "changed" };
-    button("Save changes").click();
-    const line =
-      "This Bot was changed on another device. Reload to see the changes; your unsaved edits on this page will be replaced.";
-    await vi.waitFor(() => {
-      expect(page().querySelector(".bot-adv-changed")?.textContent).toContain(line);
-    });
+    server.refusals.push({ ok: false, status: 409, reason: "bot_changed", error: "changed" });
     const reads = server.setupReads;
-    button("Reload").click();
+    button("Save changes").click();
     await vi.waitFor(() => {
-      expect(server.setupReads).toBe(reads + 1);
-      expect(field<HTMLTextAreaElement>("Goal").value).toBe(server.setup.bot?.goal);
+      expect(announced()).toContain("Saved");
     });
+    expect(server.setupReads).toBe(reads + 1);
+    expect(saves()).toHaveLength(2);
+    expect(saveKeys()[1]).not.toBe(saveKeys()[0]);
+    expect(server.setup.bot?.goal).toBe("Triage the inbox.");
     expect(unsaved()).toBe("");
+    expect(page().querySelector(".bot-adv-changed")?.textContent).toBe("");
   });
 
   it("shows a 503's line above the bar's action, with every field left as typed", async () => {
@@ -502,7 +507,7 @@ describe("Save changes", () => {
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
     const line =
       "Could not reach GitHub to check cplieger/animap-source just now. Nothing was saved. Try again.";
-    server.refuseNext = { ok: false, status: 503, error: line };
+    server.refusals.push({ ok: false, status: 503, error: line });
     button("Save changes").click();
     await vi.waitFor(() => {
       expect(page().querySelector(".bot-adv-notice")?.textContent.trim()).toBe(line);
@@ -512,15 +517,24 @@ describe("Save changes", () => {
     expect(unsavedOwners()).toContain("a Bot's Advanced page");
   });
 
-  it("closes the page with a toast when the Bot was deleted meanwhile", async () => {
+  it("closes the page with a toast when the save finds the Bot deleted meanwhile, reading nothing more", async () => {
     await openBotPage();
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
-    server.refuseNext = { ok: false, status: 404, reason: "bot_not_found", error: "no such Bot" };
+    const reads = server.setupReads;
+    server.refusals.push({
+      ok: false,
+      status: 409,
+      reason: "bot_not_found",
+      error: "this Bot no longer exists",
+    });
     button("Save changes").click();
     await vi.waitFor(() => {
       expect(pageShown()).toBe(false);
     });
     expect(vi.mocked(toastError)).toHaveBeenCalledWith("This Bot was deleted");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(server.setupReads).toBe(reads);
+    expect(saves()).toHaveLength(1);
   });
 
   it("repaints from a refetch when the Bot's rules move elsewhere, keeping the user's edits", async () => {
@@ -542,26 +556,46 @@ describe("Save changes", () => {
     expect(page().querySelector(".bot-adv-changed")?.textContent).toBe("");
   });
 
-  it("says the Bot changed on another device when the refetch's version moved", async () => {
+  it("names a goal this page and another device both changed, and Use theirs shows the other device's", async () => {
     await openBotPage();
-    server.setup = {
-      ...server.setup,
-      bot: { ...(server.setup.bot as NonNullable<BotSetup["bot"]>), spec_version: 4 },
-    };
-    const moved = session("c-bot", "active");
-    setSessions([
-      {
-        ...moved,
-        bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 2, spec_version: 0 },
-      },
-      session("c-other"),
-    ]);
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    const version = writeBeside({
+      bot: { goal: "Watch the queue." } as BotSetup["bot"],
+    });
+    setSessions([movedSession("c-bot", "active", version), session("c-other")]);
     await vi.waitFor(() => {
       expect(page().querySelector(".bot-adv-changed")?.textContent).toContain(
-        "This Bot was changed on another device.",
+        "Also changed on another device: Goal.",
       );
     });
-    expect(buttons(page(), "Reload")).toHaveLength(1);
+    expect(field<HTMLTextAreaElement>("Goal").value).toBe("Triage the inbox.");
+    expect(field<HTMLTextAreaElement>("Goal").getAttribute("aria-invalid")).toBe("true");
+    expect(button("Save changes").disabled).toBe(true);
+    button("Use theirs").click();
+    expect(field<HTMLTextAreaElement>("Goal").value).toBe("Watch the queue.");
+    expect(field<HTMLTextAreaElement>("Goal").hasAttribute("aria-invalid")).toBe(false);
+    expect(unsaved()).toBe("");
+    expect(saves()).toEqual([]);
+  });
+
+  it("writes this page's goal over another device's after Keep mine", async () => {
+    await openBotPage();
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    const version = writeBeside({
+      bot: { goal: "Watch the queue." } as BotSetup["bot"],
+    });
+    setSessions([movedSession("c-bot", "active", version), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(buttons(page(), "Keep mine")).toHaveLength(1);
+    });
+    button("Keep mine").click();
+    expect(saves()).toEqual([]);
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(announced()).toContain("Saved");
+    });
+    expect(saves()[0]).toMatchObject({ goal: "Triage the inbox.", base_version: version });
+    expect(server.setup.bot?.goal).toBe("Triage the inbox.");
   });
 });
 
@@ -602,7 +636,7 @@ describe("reads and saves that cross", () => {
   it("keeps a model, effort and Supervised changed elsewhere when a retry follows a failed save", async () => {
     await openBotPage();
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
-    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    server.refusals.push({ ok: false, status: 503, error: "Could not reach marotte." });
     writeBeside({ model: "claude-haiku-4.5", effort: "", supervised: true });
     button("Save changes").click();
     await vi.waitFor(() => {
@@ -613,15 +647,70 @@ describe("reads and saves that cross", () => {
     });
     button("Save changes").click();
     await vi.waitFor(() => {
-      expect(saves()).toHaveLength(2);
+      expect(announced()).toContain("Saved");
     });
-    expect(saves()[1]).toMatchObject({
-      goal: "Triage the inbox.",
+    expect(saves()[1]).toMatchObject({ goal: "Triage the inbox.", base_version: 4 });
+    expect(server.setup).toMatchObject({
       model: "claude-haiku-4.5",
       effort: "",
       supervised: true,
-      base_version: 4,
+      bot: { goal: "Triage the inbox." },
     });
+  });
+
+  it("keeps a rename and a rule another device saved while its own save failed, and Retry writes both back", async () => {
+    await openBotPage();
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    server.refusals.push({ ok: false, status: 503, error: "Could not reach marotte." });
+    const added = rule("R2", checkIn({ name: "Evening check" }, every(360, "T2")));
+    writeBeside({
+      name: "Queue watcher",
+      bot: { rules: [rule("R1", checkIn()), added] } as BotSetup["bot"],
+    });
+    const reads = server.setupReads;
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBe(reads + 1);
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    expect((page().querySelector(".bot-adv-name") as HTMLInputElement).value).toBe("Queue watcher");
+    expect(ruleCards().map((c) => c.getAttribute("aria-label"))).toEqual([
+      "Check in on the goal",
+      "Evening check",
+    ]);
+    expect(field<HTMLTextAreaElement>("Goal").value).toBe("Triage the inbox.");
+    expect(unsaved()).toBe("1 unsaved change");
+    await vi.waitFor(() => {
+      expect(page().textContent).toContain("Could not save this Bot.");
+      expect(buttons(page(), "Retry")).toHaveLength(1);
+    });
+    button("Retry").click();
+    await vi.waitFor(() => {
+      expect(announced()).toContain("Saved");
+    });
+    expect(server.setup.name).toBe("Queue watcher");
+    expect(server.setup.bot?.goal).toBe("Triage the inbox.");
+    expect(server.setup.bot?.rules?.map((r) => r.id)).toEqual(["R1", "R2"]);
+    expect(unsaved()).toBe("");
+  });
+
+  it("keeps what is typed on its return to a page it had read, whatever a read sent then answers", async () => {
+    await openBotPage();
+    setPainted("c-other");
+    await vi.waitFor(() => {
+      expect(pageShown()).toBe(false);
+    });
+    const read = deferred();
+    server.holdSetup = read;
+    setPainted("c-bot");
+    await vi.waitFor(() => {
+      expect(pageShown()).toBe(true);
+    });
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    read.resolve();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(field<HTMLTextAreaElement>("Goal").value).toBe("Triage the inbox.");
+    expect(unsaved()).toBe("1 unsaved change");
   });
 
   it("reads the Bot again after a rename beside it, so Save changes is not refused", async () => {
@@ -641,27 +730,35 @@ describe("reads and saves that cross", () => {
     expect(saves()[0]).toMatchObject({ name: "Queue watcher", base_version: version });
   });
 
-  it("keeps its edits over a rename beside it, and Save changes says another device changed the Bot", async () => {
+  it("keeps its edits over a rename beside it, reads the rename in, and Save changes writes both", async () => {
     await openBotPage();
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
     const reads = server.setupReads;
     const version = writeBeside({ name: "Queue watcher" });
     setSessions([movedSession("c-bot", "active", version), session("c-other")]);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(server.setupReads).toBe(reads);
-    button("Save changes").click();
     await vi.waitFor(() => {
-      expect(page().querySelector(".bot-adv-changed")?.textContent).toContain(
-        "This Bot was changed on another device.",
+      expect((page().querySelector(".bot-adv-name") as HTMLInputElement).value).toBe(
+        "Queue watcher",
       );
     });
+    expect(server.setupReads).toBe(reads + 1);
     expect(field<HTMLTextAreaElement>("Goal").value).toBe("Triage the inbox.");
+    expect(unsaved()).toBe("1 unsaved change");
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(announced()).toContain("Saved");
+    });
+    expect(saves()).toHaveLength(1);
+    expect(server.setup).toMatchObject({
+      name: "Queue watcher",
+      bot: { goal: "Triage the inbox." },
+    });
   });
 
-  it("drops the read a failed save sent once a retry's answer moved the version past it", async () => {
+  it("holds Save changes while a failed save's read is out, then Retry saves on the version it read", async () => {
     await openBotPage();
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
-    server.refuseNext = { ok: false, status: 503, error: "Could not reach marotte." };
+    server.refusals.push({ ok: false, status: 503, error: "Could not reach marotte." });
     const stale = deferred();
     server.holdSetup = stale;
     const reads = server.setupReads;
@@ -669,11 +766,15 @@ describe("reads and saves that cross", () => {
     await vi.waitFor(() => {
       expect(server.setupReads).toBe(reads + 1);
     });
-    button("Save changes").click();
+    expect(button("Save changes").disabled).toBe(true);
+    stale.resolve();
+    await vi.waitFor(() => {
+      expect(page().textContent).toContain("Could not save this Bot.");
+    });
+    button("Retry").click();
     await vi.waitFor(() => {
       expect(announced()).toContain("Saved");
     });
-    stale.resolve();
     await new Promise((r) => setTimeout(r, 50));
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox twice.");
     button("Save changes").click();
@@ -737,7 +838,7 @@ describe("a draft on the Advanced page", () => {
       effort: "high",
       start: true,
       base_version: 3,
-      rules: [{ spec: checkIn({}, every(120, "")) }],
+      rules: [{ rule_id: STARTER.id, spec: STARTER.spec }],
     });
   });
 
@@ -792,20 +893,25 @@ describe("a draft on the Advanced page", () => {
 
   /** Create bot on the page, then wait for the started Bot's form. */
   async function createOnPage(): Promise<void> {
-    await showDraft();
+    await showDraft([STARTER]);
     await followAdvanced();
     type(field<HTMLTextAreaElement>("Goal"), "Watch the queue");
     button("Create bot").click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
-    expect(await mockSend.mock.results.at(-1)?.value).toMatchObject({ ok: true });
+    await vi.waitFor(() => {
+      expect(announced()).toContain("Saved");
+    });
+    const reads = server.setupReads;
     const created = server.setup.bot?.spec_version ?? 0;
     setSessions([movedSession("c-draft", "active", created), session("c-other")]);
     await vi.waitFor(() => {
       expect(buttons(page(), "Save changes")).toHaveLength(1);
       expect(field<HTMLTextAreaElement>("Goal").value).toBe("Watch the queue");
     });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(server.setupReads, "the save's answer is the started Bot's first read").toBe(reads);
   }
 
   it.each([
@@ -813,7 +919,7 @@ describe("a draft on the Advanced page", () => {
     ["Supervised switched on in the composer", { supervised: true }],
     ["a tab rename", { name: "Queue watcher" }],
   ])(
-    "reads the Bot it created again after %s, so Save changes is not refused",
+    "reads the Bot it created once after %s, so Save changes is not refused",
     async (_case, over) => {
       await createOnPage();
       const reads = server.setupReads;
@@ -823,6 +929,7 @@ describe("a draft on the Advanced page", () => {
         expect(server.setupReads).toBe(reads + 1);
       });
       await new Promise((r) => setTimeout(r, 50));
+      expect(server.setupReads).toBe(reads + 1);
       expect((page().querySelector(".bot-adv-name") as HTMLInputElement).value).toBe(
         server.setup.name,
       );
@@ -831,12 +938,13 @@ describe("a draft on the Advanced page", () => {
       await vi.waitFor(() => {
         expect(announced()).toContain("Saved");
       });
-      expect(saves()[1]).toMatchObject({ ...over, base_version: version });
+      expect(saves()[1]).toMatchObject({ goal: "Triage the inbox.", base_version: version });
+      expect(server.setup).toMatchObject(over);
       expect(page().querySelector(".bot-adv-changed")?.textContent).toBe("");
     },
   );
 
-  it("keeps an edit made during the catch-up read after Create bot, and Save changes says another device changed the Bot", async () => {
+  it("keeps an edit made during the catch-up read after Create bot, and Save changes writes it with the rename", async () => {
     await createOnPage();
     const read = deferred();
     server.holdSetup = read;
@@ -848,45 +956,52 @@ describe("a draft on the Advanced page", () => {
     });
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
     read.resolve();
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.waitFor(() => {
+      expect((page().querySelector(".bot-adv-name") as HTMLInputElement).value).toBe(
+        "Queue watcher",
+      );
+    });
     expect(field<HTMLTextAreaElement>("Goal").value).toBe("Triage the inbox.");
     expect(unsaved()).toBe("1 unsaved change");
     button("Save changes").click();
     await vi.waitFor(() => {
-      expect(page().querySelector(".bot-adv-changed")?.textContent).toContain(
-        "This Bot was changed on another device.",
-      );
+      expect(announced()).toContain("Saved");
     });
-    expect(field<HTMLTextAreaElement>("Goal").value).toBe("Triage the inbox.");
+    expect(saves()[1]).toMatchObject({
+      name: "Queue watcher",
+      goal: "Triage the inbox.",
+      base_version: version,
+    });
+    expect(page().querySelector(".bot-adv-changed")?.textContent).toBe("");
   });
 
-  it("takes no edit on the Bot it created until its first read lands", async () => {
-    await showDraft();
+  it("keeps an edit made while Create bot was out as an unsaved change of the started Bot", async () => {
+    await showDraft([STARTER]);
     await followAdvanced();
     type(field<HTMLTextAreaElement>("Goal"), "Watch the queue");
+    const reply = deferred();
+    server.holdReply = reply;
     button("Create bot").click();
     await vi.waitFor(() => {
-      expect(saves()).toHaveLength(1);
+      expect(server.setup.bot?.started_at).toBe(1);
     });
-    expect(await mockSend.mock.results.at(-1)?.value).toMatchObject({ ok: true });
-    const read = deferred();
-    server.holdSetup = read;
-    const reads = server.setupReads;
+    type(field<HTMLTextAreaElement>("Custom steering"), "Answer in French.");
+    reply.resolve();
     const created = server.setup.bot?.spec_version ?? 0;
     setSessions([movedSession("c-draft", "active", created), session("c-other")]);
     await vi.waitFor(() => {
-      expect(server.setupReads).toBe(reads + 1);
+      expect(buttons(page(), "Save changes")).toHaveLength(1);
     });
-    expect(page().getAttribute("aria-busy")).toBe("true");
-    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
-    expect(unsaved()).toBe("");
-    read.resolve();
+    expect(field<HTMLTextAreaElement>("Custom steering").value).toBe("Answer in French.");
     await vi.waitFor(() => {
-      expect(field<HTMLTextAreaElement>("Goal").value).toBe("Watch the queue");
+      expect(unsaved()).toBe("1 unsaved change");
     });
-    await new Promise((r) => setTimeout(r, 50));
-    expect(server.setupReads).toBe(reads + 1);
-    expect(unsaved()).toBe("");
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(server.setup.bot?.steering).toBe("Answer in French.");
+      expect(unsaved()).toBe("");
+    });
+    expect(server.setup.bot?.goal).toBe("Watch the queue");
   });
 
   it("creates once for a press the browser replays", async () => {
@@ -904,8 +1019,8 @@ describe("a draft on the Advanced page", () => {
     server.holdNext?.resolve();
   });
 
-  it("reads nothing while Create bot is in flight, and reads the Bot once it answers", async () => {
-    await showDraft();
+  it("starts the Bot under the name its tab was given while Create bot was out", async () => {
+    await showDraft([STARTER]);
     await followAdvanced();
     type(field<HTMLTextAreaElement>("Goal"), "Watch the queue");
     const create = deferred();
@@ -914,18 +1029,16 @@ describe("a draft on the Advanced page", () => {
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
-    const reads = server.setupReads;
     const version = writeBeside({ name: "Queue watcher" });
     setSessions([movedSession("c-draft", "draft", version), session("c-other")]);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(server.setupReads).toBe(reads);
     create.resolve();
     await vi.waitFor(() => {
-      expect(page().querySelector(".bot-adv-changed")?.textContent).toContain(
-        "This Bot was changed on another device.",
-      );
-      expect(server.setupReads).toBe(reads + 1);
+      expect(server.setup.bot?.started_at).toBe(1);
     });
+    expect(server.setup).toMatchObject({ name: "Queue watcher", bot: { goal: "Watch the queue" } });
+    expect(saves()).toHaveLength(2);
+    expect(saves()[1]).toMatchObject({ start: true, base_version: version });
+    expect(page().querySelector(".bot-adv-changed")?.textContent).toBe("");
   });
 
   it("disables Create bot with its hint while the goal is empty", async () => {
@@ -1020,12 +1133,87 @@ describe("leaving the page", () => {
     expect(pageShown()).toBe(true);
   });
 
+  it("saves nothing on a Save changes pressed after Leave, while the tab is still closing", async () => {
+    await openBotPage();
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    const save = button("Save changes");
+    mockConfirm.mockResolvedValue(true);
+    await expect(
+      confirmBusyClose("Inbox triage", "c-bot", [{ ref: "c-bot", name: "Inbox triage" }]).verdict,
+    ).resolves.toBe(true);
+    save.click();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(saves()).toEqual([]);
+  });
+
+  it("runs nothing on a Run now pressed after Leave, while the tab is still closing", async () => {
+    await openBotPage();
+    const card = ruleCards()[0] as HTMLElement;
+    (card.querySelector(".bot-rule-head") as HTMLButtonElement).click();
+    const run = button("Run now", card);
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    mockConfirm.mockResolvedValue(true);
+    await expect(
+      confirmBusyClose("Inbox triage", "c-bot", [{ ref: "c-bot", name: "Inbox triage" }]).verdict,
+    ).resolves.toBe(true);
+    run.click();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(commands("bot_rule_run_now")).toEqual([]);
+  });
+
+  it("holds the tab's × while a rule card shows a cleared time", async () => {
+    await openBotPage([
+      rule(
+        "R1",
+        checkIn({}, { at: { days: "daily", time: "09:00", weekdays: [] }, id: "T1", kind: "at" }),
+      ),
+    ]);
+    const card = ruleCards()[0] as HTMLElement;
+    (card.querySelector(".bot-rule-head") as HTMLButtonElement).click();
+    const time = field("Time", card);
+    time.value = "";
+    time.dispatchEvent(new Event("change", { bubbles: true }));
+    const verdict = confirmBusyClose("Inbox triage", "c-bot", [
+      { ref: "c-bot", name: "Inbox triage" },
+    ]).verdict;
+    expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining(LEAVE));
+    await expect(verdict).resolves.toBe(false);
+  });
+
   it("asks nothing before the × closes a page with nothing unsaved", async () => {
     await openBotPage();
     expect(
       confirmBusyClose("Inbox triage", "c-bot", [{ ref: "c-bot", name: "Inbox triage" }]).verdict,
     ).toBe(true);
     expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it("asks before the tab's × closes a draft whose only edit is a rule's prompt", async () => {
+    await showDraft([STARTER]);
+    await followAdvanced();
+    const card = ruleCards()[0] as HTMLElement;
+    (card.querySelector(".bot-rule-head") as HTMLButtonElement).click();
+    type(field<HTMLTextAreaElement>("Prompt", card), "Look at the queue.");
+    const verdict = confirmBusyClose("New Bot", "c-draft", [
+      { ref: "c-draft", name: "New Bot" },
+    ]).verdict;
+    expect(mockConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Discard this Bot?", confirmLabel: "Discard" }),
+    );
+    await expect(verdict).resolves.toBe(false);
+  });
+
+  it("holds a page reload for a draft's rule prompt while another tab is shown", async () => {
+    await showDraft([STARTER]);
+    await followAdvanced();
+    const card = ruleCards()[0] as HTMLElement;
+    (card.querySelector(".bot-rule-head") as HTMLButtonElement).click();
+    type(field<HTMLTextAreaElement>("Prompt", card), "Look at the queue.");
+    setPainted("c-other");
+    await vi.waitFor(() => {
+      expect(pageShown()).toBe(false);
+    });
+    expect(unsavedOwners()).not.toEqual([]);
   });
 
   it("keeps the page and its edits while another tab is shown, and shows them again on return", async () => {

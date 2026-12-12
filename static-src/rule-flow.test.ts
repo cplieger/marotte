@@ -27,7 +27,7 @@ import {
   type,
 } from "./__test-helpers__/bot-page.js";
 import { checkIn, every } from "./__test-helpers__/bot-server.js";
-import type { RuleCond, RuleSpec, RuleTrigger } from "./wire/types.gen.js";
+import type { FieldOp, RuleCond, RuleSpec, RuleTrigger } from "./wire/types.gen.js";
 
 const CAT = { ...CATALOG, zone: "Europe/Paris" };
 
@@ -302,6 +302,22 @@ describe("an event item", () => {
     expect(last().triggers[0]?.at?.days).toBe("monthly");
     expect(last().triggers[0]?.at?.weekdays).toBeUndefined();
   });
+
+  it("says a cleared time needs a time, under the field, until it holds one", () => {
+    mount(checkIn({ triggers: [at("T1")] }));
+    const time = control<HTMLInputElement>(events()[0] as HTMLElement, "Time");
+    time.value = "";
+    time.dispatchEvent(new Event("change", { bubbles: true }));
+    const cleared = control<HTMLInputElement>(events()[0] as HTMLElement, "Time");
+    expect(described(cleared)).toContain("Enter a time");
+    expect(cleared.getAttribute("aria-invalid")).toBe("true");
+    cleared.value = "10:30";
+    cleared.dispatchEvent(new Event("change", { bubbles: true }));
+    const filled = control<HTMLInputElement>(events()[0] as HTMLElement, "Time");
+    expect(described(filled).filter((t) => t !== "")).toEqual([]);
+    expect(filled.getAttribute("aria-invalid")).not.toBe("true");
+    expect(last().triggers[0]?.at?.time).toBe("10:30");
+  });
 });
 
 // ---- state items --------------------------------------------------------------------------------
@@ -314,6 +330,82 @@ describe("a state item", () => {
     expect(op.value).toBe("not");
     pick(op, "is");
     expect(last().condition).toEqual({ leaf: { kind: "bot_busy" } });
+  });
+
+  it("offers only the operators that can compare its field's type", () => {
+    const field = (name: string, op: FieldOp): RuleCond => ({
+      leaf: { kind: "event_field", event: { field: name, op, value: "5" } },
+    });
+    mount(checkIn({ condition: all(field("late_by", "above"), field("trigger_name", "matches")) }));
+    const opsOf = (item: HTMLElement): string[] =>
+      [...control<HTMLSelectElement>(item, "Operator").options].map((o) => o.value);
+    const [number, text] = states() as [HTMLElement, HTMLElement];
+    expect(opsOf(number)).toEqual(
+      ["is", "one_of", "above", "below", "is_set"].flatMap((o) => [o, `not:${o}`]),
+    );
+    expect(opsOf(text)).toEqual(
+      ["is", "one_of", "contains", "starts_with", "matches", "is_set"].flatMap((o) => [
+        o,
+        `not:${o}`,
+      ]),
+    );
+  });
+
+  it("picks the first operator that can compare a field it is changed to", () => {
+    mount(
+      checkIn({
+        condition: {
+          leaf: {
+            kind: "event_field",
+            event: { field: "trigger_name", op: "matches", value: "5" },
+          },
+        },
+      }),
+    );
+    type(control<HTMLInputElement>(states()[0] as HTMLElement, "Field"), "late_by");
+    expect(last().condition).toEqual({
+      leaf: { kind: "event_field", event: { field: "late_by", op: "is", value: "5" } },
+    });
+    expect(control<HTMLSelectElement>(states()[0] as HTMLElement, "Operator").value).toBe("is");
+  });
+
+  it("names the one trigger a check of the event is scoped to", () => {
+    mount(
+      checkIn({
+        condition: {
+          leaf: {
+            kind: "event_field",
+            event: { field: "late_by", op: "above", value: "5", trigger: "T1" },
+            not: true,
+          },
+        },
+      }),
+    );
+    expect(nameOf(handleOf(states()[0] as HTMLElement))).toBe(
+      "Move The event's late_by is at most 5, when it comes from 2 h after the Bot's last turn",
+    );
+  });
+
+  it("draws a branch led by a negated event as one part it cannot edit, and writes it back as stored", () => {
+    const lead: RuleCond = { leaf: { by: { triggers: ["T1"] }, kind: "triggered_by", not: true } };
+    const stored = (state: RuleCond): RuleCond =>
+      any(
+        all(lead, state),
+        all({ leaf: { by: { triggers: ["T2"] }, kind: "triggered_by" } }, waiting),
+      );
+    mount({ ...checkIn({ triggers: [every(120, "T1"), at("T2")] }), condition: stored(busy) });
+    const part = states().find((s) => s.textContent.includes("This part can't be edited here"));
+    if (part === undefined) {
+      throw new Error("no part is drawn as one it cannot edit");
+    }
+    expect(nameOf(handleOf(part))).toBe("Move Unless it comes from 2 h after the Bot's last turn");
+    expect(part.querySelector("select, input")).toBeNull();
+    moreOf(part).click();
+    expect(menuItems().map((i) => i.label)).toContain("Remove");
+    closeMenus();
+    const working = states().find((s) => nameOf(handleOf(s)) === "Move This Bot is not working");
+    pick(control<HTMLSelectElement>(working as HTMLElement, "Operator"), "is");
+    expect(last().condition).toEqual(stored({ leaf: { kind: "bot_busy" } }));
   });
 });
 
@@ -366,6 +458,15 @@ describe("Add and Add group", () => {
     expect(states()).toHaveLength(1);
     expect(last().condition).toEqual({ leaf: { kind: "bot_busy" } });
     expect(document.activeElement).toBe(control(states()[0] as HTMLElement, "What is true"));
+  });
+
+  it("adds a thing that happens to an OR under a trigger id of its own", () => {
+    mount(checkIn({ triggers: [every(120, "T1"), at("T2")] }));
+    control<HTMLButtonElement>(endOf(groups()[0] as HTMLElement), "Add").click();
+    chooseMenuItem("Something happens");
+    const ids = last().triggers.map((t) => t.id);
+    expect(ids.slice(0, 2)).toEqual(["T1", "T2"]);
+    expect(ids[2]).toMatch(/^[a-z2-7]{13}$/);
   });
 
   it("adds a group holding one state", () => {
@@ -423,10 +524,24 @@ describe("moving an item", () => {
     ]);
   });
 
-  it("moves down from the menu and on Alt+ArrowDown, keeping focus on the handle and saying where", async () => {
+  it("moves down and up by the menu's named items, keeping focus on the handle and saying where", async () => {
     mount(checkIn({ condition: all(busy, waiting) }));
-    const first = states()[0] as HTMLElement;
-    const handle = handleOf(first);
+    moreOf(states()[0] as HTMLElement).click();
+    chooseMenuItem("Move down");
+    expect(last().condition).toEqual(all(waiting, busy));
+    expect(document.activeElement).toBe(handleOf(states()[1] as HTMLElement));
+    await vi.waitFor(() => {
+      expect(announced()).toMatch(/^This Bot is not working moved/);
+    });
+    moreOf(states()[1] as HTMLElement).click();
+    chooseMenuItem("Move up");
+    expect(last().condition).toEqual(all(busy, waiting));
+    expect(document.activeElement).toBe(handleOf(states()[0] as HTMLElement));
+  });
+
+  it("moves down on Alt+ArrowDown, keeping focus on the handle", () => {
+    mount(checkIn({ condition: all(busy, waiting) }));
+    const handle = handleOf(states()[0] as HTMLElement);
     handle.focus();
     handle.dispatchEvent(
       new KeyboardEvent("keydown", {
@@ -438,12 +553,6 @@ describe("moving an item", () => {
     );
     expect(last().condition).toEqual(all(waiting, busy));
     expect(document.activeElement).toBe(handleOf(states()[1] as HTMLElement));
-    await vi.waitFor(() => {
-      expect(announced()).toMatch(/^This Bot is not working moved/);
-    });
-    moreOf(states()[1] as HTMLElement).click();
-    chooseMenuItem("Move up");
-    expect(last().condition).toEqual(all(busy, waiting));
   });
 
   it("opens the list of every slot on Move to…", () => {
@@ -457,6 +566,30 @@ describe("moving an item", () => {
 });
 
 describe("removing", () => {
+  const by = (id: string): RuleCond => ({ leaf: { by: { triggers: [id] }, kind: "triggered_by" } });
+  const branches = (second: RuleCond): RuleSpec => ({
+    ...checkIn({ triggers: [every(120, "T1"), at("T2")] }),
+    condition: any(all(by("T1"), busy), second),
+  });
+
+  it("removes a branch with the only item it holds", () => {
+    mount(branches(all(by("T2"))));
+    const second = events()[1] as HTMLElement;
+    moreOf(second).click();
+    chooseMenuItem("Remove");
+    expect(last().triggers.map((t) => t.id)).toEqual(["T1"]);
+    expect(last().condition).toEqual(busy);
+    expect(JSON.stringify(last())).not.toContain('"triggers":[]');
+  });
+
+  it("refuses to remove the event a branch still needs, saying so at the item", () => {
+    mount(branches(all(by("T2"), waiting)));
+    moreOf(events()[1] as HTMLElement).click();
+    const remove = menuItems().find((i) => i.label === "Remove");
+    expect(remove?.disabled).toBe(true);
+    expect(remove?.description).toBe("A branch needs one event. Remove the branch instead.");
+  });
+
   it("removes an item, moving focus to the previous item's handle", () => {
     mount(checkIn({ condition: all(busy, waiting) }));
     moreOf(states()[1] as HTMLElement).click();

@@ -1,36 +1,42 @@
-// The Advanced page (design.md §9.3): a Bot's whole setup at /chat/{id}/bot, one form with one Save. A started Bot's
-// edits are staged here until Save changes; a draft's go straight into the draft the simple setup shares, so
-// Create bot on either screen sends the same command.
-import { computed, effect, signal, untracked } from "@cplieger/reactive";
+// The Advanced page (design.md §9.3): a Bot's whole setup at /chat/{id}/bot, one form with one Save. It paints the
+// Bot's editor store (bot-editor.ts), which the simple setup shares, and holds only view state: a started Bot's
+// edits wait there for Save changes, a draft's for Create bot.
+import { computed, effect, signal, touch, untracked } from "@cplieger/reactive";
 import { el } from "@cplieger/reactive/dom";
+import { clearBotMemory, loadBotMemory, runRuleNow } from "./actions/bots.js";
 import {
-  clearBotMemory,
-  loadBotMemory,
-  readBotSetup,
-  saveBot,
-  type BotSaveResult,
-} from "./actions/bots.js";
-import {
-  draftFor,
-  draftName,
-  draftStart,
-  forgetDraft,
-  mintRuleKey,
-  setDraft,
-  type BotDraft,
-} from "./bot-draft.js";
-import { buildRulesBlock, type PageRule, type RuleError, type RulesBlock } from "./bot-rules.js";
-import { openBotSetup, watchBotSetupOpen } from "./bot-setup.js";
+  anyDirty,
+  createName,
+  discard,
+  edit as editStore,
+  editorFor,
+  findEditor,
+  keepMine,
+  onHeader,
+  pressLine,
+  read,
+  retry,
+  saveChanges,
+  setInvalid,
+  startBot,
+  unsavedCount,
+  useTheirs,
+  view,
+  watchEditors,
+  type Editor,
+  type FieldError,
+  type Form,
+} from "./bot-editor.js";
+import { buildRulesBlock, type RuleError, type RulesBlock } from "./bot-rules.js";
+import { closeBotSetup, openBotSetup, watchBotSetupOpen } from "./bot-setup.js";
 import {
   _resetBotViewForTest,
-  botPageDirty,
+  botPageHoldsEdits,
   botPageOpen,
   LEAVE_PAGE,
   openBotPages,
-  setBotPageDirty,
   setBotPageOpen,
   syncBotCovers,
-  watchAnyBotPageDirty,
   watchBotPage,
 } from "./bot-view.js";
 import { confirm } from "./confirm.js";
@@ -53,59 +59,31 @@ import { _resetRuleCatalogForTest, ensureRuleCatalog, watchRuleCatalog } from ".
 import { pushRoute, replaceRoute } from "./router.js";
 import { getEffortDefaultFor } from "./session-context.js";
 import { openSetting } from "./settings-highlight.js";
-import { get, watchPaintedId, watchSession } from "./store.js";
-import { error as toastError } from "./toast.js";
-import { newOpID, type BotSavePayload } from "./transport.js";
+import { watchPaintedId, watchSession } from "./store.js";
+import { newOpID } from "./transport.js";
 import { holdUnsaved } from "./unsaved.js";
-import type { BotSetup } from "./wire/types.gen.js";
 
-const CHANGED =
-  "This Bot was changed on another device. Reload to see the changes; your unsaved edits on this page will be replaced.";
 const UNATTENDED =
   "Settings → Permissions → Unattended Bot turns decides what an automatic turn may approve.";
 const WORKFLOWS_OFF = "Workflows are off in Settings, so this Bot can't hand work to a workflow.";
-const UNREAD = "Could not read this Bot.";
+const NOT_CREATED = "Could not create the Bot. Try again.";
 
-type ReadMode = "seed" | "rebase" | "refresh" | "catch-up";
-
-/** Everything the page edits, as one value: what a save sends, and what the unsaved count compares. */
-interface Form {
-  readonly name: string;
-  readonly goal: string;
-  readonly steering: string;
-  readonly memory: boolean;
-  readonly model: string;
-  readonly effort: string;
-  readonly supervised: boolean;
-  readonly rules: readonly PageRule[];
-}
-
-interface Page {
-  setup: BotSetup | null;
-  version: number;
-  /** The header's rules_version the last read answered for; a move refetches. */
-  rulesVersion: number | undefined;
-  /** The highest header spec_version a catch-up read was sent for. */
-  asked: number;
-  /** The form as last read or saved, and as edited; a draft's edits live in `bot-draft.ts`. */
-  base: Form | null;
-  form: Form | null;
-  saving: boolean;
-  refetchAfterSave: boolean;
-  /** The read that failed twice, which Retry sends again; null while none has. */
-  unread: ReadMode | null;
-  notice: string;
-  changed: boolean;
-  /** The memory file's text while View shows it. */
-  memoryText: string | null;
-}
-
-const pages = new Map<string, Page>();
+/** The memory file's text while View shows it, by chat. */
+const memoryTexts = new Map<string, string>();
 const revision = signal(0);
 const bump = (): void => {
   revision.value++;
 };
 let rereadCatalog: () => Promise<void> = () => Promise.resolve();
+/** The store the page painted, bound on each change of the shown Bot. */
+let bound: Editor | null = null;
+/** Each store's saved count when the page last said "Saved". */
+const heard = new WeakMap<Editor, number>();
+/** The field errors the page last drew, and the sentence of those no field shows. */
+let drawnErrors: { readonly of: readonly FieldError[] | null; readonly rest: string } = {
+  of: null,
+  rest: "",
+};
 
 /** "<id>|draft", "<id>|bot" or "" for the painted chat. */
 const viewKey = computed(() => {
@@ -117,6 +95,16 @@ const viewKey = computed(() => {
   return `${id}|${bot.state === "draft" ? "draft" : "bot"}`;
 });
 
+/** The shown Bot's id and header versions, so the store hears each header move once. */
+const shownHeader = computed(() => {
+  const key = viewKey.value;
+  const id = key.slice(0, key.lastIndexOf("|"));
+  const bot = key === "" ? undefined : watchSession(id)?.bot;
+  return bot === undefined
+    ? ""
+    : JSON.stringify([id, bot.spec_version, bot.rules_version] as const);
+});
+
 function current(): { id: string; draft: boolean } | null {
   const key = viewKey.value;
   if (key === "") {
@@ -126,71 +114,16 @@ function current(): { id: string; draft: boolean } | null {
   return { id: key.slice(0, at), draft: key.slice(at + 1) === "draft" };
 }
 
-function pageFor(id: string): Page {
-  let p = pages.get(id);
-  if (p === undefined) {
-    p = {
-      setup: null,
-      version: 0,
-      rulesVersion: undefined,
-      asked: 0,
-      base: null,
-      form: null,
-      saving: false,
-      refetchAfterSave: false,
-      unread: null,
-      notice: "",
-      changed: false,
-      memoryText: null,
-    };
-    pages.set(id, p);
-  }
-  return p;
+/** The store the page painted, while the page still shows its Bot and it is that Bot's store: every dispatch
+ *  checks this at the press. */
+function shownEditor(): Editor | null {
+  const v = current();
+  return v !== null && bound?.chatID === v.id && findEditor(v.id) === bound ? bound : null;
 }
 
 const pageRoute = (id: string): Route => ({ kind: "chat", id, bot: true });
 
-// ---- the form ------------------------------------------------------------------------------------
-
-/** The form a read describes, each rule keyed by the key `keep` gave its id, else a new one. */
-function formOf(s: BotSetup, keep: readonly PageRule[] = []): Form {
-  const keyOf = new Map(keep.filter((r) => r.id !== "").map((r) => [r.id, r.key]));
-  return {
-    name: s.name,
-    goal: s.bot?.goal ?? "",
-    steering: s.bot?.steering ?? "",
-    memory: s.bot?.memory ?? true,
-    model: s.model,
-    effort: s.effort,
-    supervised: s.supervised,
-    rules: (s.bot?.rules ?? []).map((r) => ({
-      key: keyOf.get(r.id) ?? mintRuleKey(),
-      id: r.id,
-      spec: r.spec,
-      status: r.status,
-    })),
-  };
-}
-
-function draftForm(d: BotDraft, s: BotSetup | null): Form {
-  return {
-    name: d.name,
-    goal: d.goal,
-    steering: d.steering,
-    memory: d.memory,
-    model: d.model ?? s?.model ?? "",
-    effort: d.effort ?? s?.effort ?? "",
-    supervised: d.supervised ?? s?.supervised ?? false,
-    rules: d.rules.map((r) => ({ key: r.key, id: "", spec: r.spec, status: {} })),
-  };
-}
-
-/** The form the page shows for `id`, or null before the Bot's first read. */
-function formFor(id: string, draft: boolean, p: Page): Form | null {
-  return draft ? draftForm(draftFor(id), p.setup) : p.form;
-}
-
-/** Objects compared with their keys sorted: a decoded rule and an edited copy order them differently. */
+/** Canonical JSON, objects with their keys sorted. */
 function canon(v: unknown): string {
   return JSON.stringify(v, (_k, x: unknown) =>
     x !== null && typeof x === "object" && !Array.isArray(x)
@@ -199,207 +132,31 @@ function canon(v: unknown): string {
   );
 }
 
-/** How many things differ: each field, model and effort as one, each rule added, removed or changed, and the order. */
-function changesOf(base: Form, form: Form): number {
-  let n = (["name", "goal", "steering", "memory", "supervised"] as const).filter(
-    (k) => base[k] !== form[k],
-  ).length;
-  if (base.model !== form.model || base.effort !== form.effort) {
-    n++;
-  }
-  const was = new Map(base.rules.map((r) => [r.key, r.spec]));
-  const kept = form.rules.filter((r) => was.has(r.key));
-  n += form.rules.length - kept.length + (base.rules.length - kept.length);
-  n += kept.filter((r) => canon(r.spec) !== canon(was.get(r.key))).length;
-  const now = new Set(form.rules.map((r) => r.key));
-  const order = base.rules.filter((r) => now.has(r.key)).map((r) => r.key);
-  if (canon(order) !== canon(kept.map((r) => r.key))) {
-    n++;
-  }
-  return n;
-}
+// ---- edits and saves -----------------------------------------------------------------------------
 
-function unsavedOf(p: Page): number {
-  return p.base === null || p.form === null ? 0 : changesOf(p.base, p.form);
-}
-
-/** Apply `fn` to the shown form: a draft's straight into its draft, a started Bot's staged. */
 function edit(fn: (f: Form) => Form): void {
-  const v = current();
-  if (v === null) {
-    return;
+  const e = shownEditor();
+  if (e !== null) {
+    editStore(e, fn, "advanced");
   }
-  const p = pageFor(v.id);
-  if (v.draft) {
-    const d = draftFor(v.id);
-    const was = draftForm(d, p.setup);
-    const next = fn(was);
-    setDraft(v.id, {
-      goal: next.goal,
-      name: next.name,
-      steering: next.steering,
-      memory: next.memory,
-      model: next.model === was.model ? d.model : next.model,
-      effort: next.effort === was.effort ? d.effort : next.effort,
-      supervised: next.supervised === was.supervised ? d.supervised : next.supervised,
-      rules: next.rules.map((r) => ({ key: r.key, spec: r.spec })),
-    });
-  } else if (p.form !== null) {
-    p.form = fn(p.form);
-    setBotPageDirty(v.id, unsavedOf(p) > 0);
-  }
-  bump();
 }
 
-// ---- reads ---------------------------------------------------------------------------------------
-
-/** Read the setup, once more if the read fails. "seed" takes it as the form; "rebase" takes it as what is saved, keeping the edits; "refresh"
- *  takes only the statuses and the memory file's size, and flags a version moved by another device; "catch-up" is
- *  "seed" unless the page holds an edit by the time it lands, then "refresh". A read older than a save's
- *  answer is dropped. */
-async function readSetup(id: string, p: Page, asked: ReadMode): Promise<void> {
-  const rulesVersion = get(id)?.bot?.rules_version;
-  let s = await readBotSetup.dispatch(id);
-  if (s === null && pages.get(id) === p) {
-    s = await readBotSetup.dispatch(id);
+function onSave(e: Editor): void {
+  if (refs?.rules.validate() !== false) {
+    saveChanges(e);
   }
-  if (pages.get(id) !== p) {
-    return;
-  }
-  p.unread = s === null ? asked : null;
-  const version = s?.bot?.spec_version ?? 0;
-  if (s === null || version < p.version) {
-    bump();
-    return;
-  }
-  const how = asked !== "catch-up" ? asked : unsavedOf(p) > 0 ? "refresh" : "seed";
-  p.setup = s;
-  p.rulesVersion = rulesVersion;
-  if (how === "seed" || p.form === null || p.base === null) {
-    p.version = version;
-    p.base = formOf(s);
-    p.form = p.base;
-  } else if (how === "rebase") {
-    const was = p.base;
-    p.version = version;
-    p.base = formOf(s, was.rules);
-    p.form = {
-      ...p.form,
-      ...rebaseSettings(was, p.form, p.base),
-      rules: withStatuses(p.form.rules, p.base.rules),
-    };
-  } else if (version > p.version) {
-    p.changed = true;
-  } else {
-    const read = formOf(s, p.base.rules).rules;
-    p.base = { ...p.base, rules: withStatuses(p.base.rules, read) };
-    p.form = { ...p.form, rules: withStatuses(p.form.rules, read) };
-  }
-  setBotPageDirty(id, unsavedOf(p) > 0);
-  bump();
 }
 
-/** The form's model, effort and Supervised rebased on `read`: each is the read's wherever the form still holds what
- *  was saved. */
-function rebaseSettings(
-  was: Form,
-  form: Form,
-  read: Form,
-): Pick<Form, "model" | "effort" | "supervised"> {
-  return {
-    model: form.model === was.model ? read.model : form.model,
-    effort: form.effort === was.effort ? read.effort : form.effort,
-    supervised: form.supervised === was.supervised ? read.supervised : form.supervised,
-  };
+function onCreate(e: Editor): void {
+  if ((view(e)?.goal.trim() ?? "") !== "" && refs?.rules.validate() !== false) {
+    startBot(e);
+  }
 }
 
-function withStatuses(rules: readonly PageRule[], read: readonly PageRule[]): PageRule[] {
-  const byID = new Map(read.map((r) => [r.id, r.status]));
-  return rules.map((r) => {
-    const status = r.id === "" ? undefined : byID.get(r.id);
-    return status === undefined ? r : { ...r, status };
-  });
-}
-
-// ---- saving --------------------------------------------------------------------------------------
-
-function payloadOf(f: Form, version: number): BotSavePayload {
-  return {
-    name: f.name,
-    goal: f.goal,
-    steering: f.steering,
-    memory: f.memory,
-    model: f.model,
-    effort: f.effort,
-    supervised: f.supervised,
-    op_id: newOpID(),
-    rules: f.rules.map((r) => (r.id === "" ? { spec: r.spec } : { rule_id: r.id, spec: r.spec })),
-    base_version: version,
-  };
-}
-
-/** The sent rules named by the ids the save minted, index for index, and every rule of `into` sharing a key. */
-function adoptIDs(
-  sent: Form,
-  into: Form,
-  r: BotSaveResult & { ok: true },
-): { saved: Form; form: Form } {
-  const named = new Map<string, PageRule>();
-  const rules = sent.rules.map((local, i) => {
-    const minted = r.triggerIDs[i] ?? [];
-    const triggers = local.spec.triggers.map((t, j) =>
-      t.id === "" || t.id.startsWith("new:") ? { ...t, id: minted[j] ?? t.id } : t,
-    );
-    const rule = {
-      ...local,
-      id: local.id === "" ? (r.ruleIDs[i] ?? "") : local.id,
-      spec: { ...local.spec, triggers },
-    };
-    named.set(local.key, rule);
-    return rule;
-  });
-  return {
-    saved: { ...sent, rules },
-    form: {
-      ...into,
-      rules: into.rules.map((x) => {
-        const n = named.get(x.key);
-        return n === undefined || canon(n.spec) === canon(x.spec) ? (n ?? x) : { ...x, id: n.id };
-      }),
-    },
-  };
-}
-
-async function save(id: string, p: Page): Promise<void> {
-  const sent = p.form;
-  if (p.saving || sent === null || p.base === null) {
-    return;
+function runNow(e: Editor, ruleID: string): void {
+  if (shownEditor() === e && (e.base?.rules.some((r) => r.id === ruleID) ?? false)) {
+    void runRuleNow.dispatch({ chatID: e.chatID, ruleID, opID: newOpID() });
   }
-  if (refs?.rules.validate() === false) {
-    return;
-  }
-  p.saving = true;
-  p.notice = "";
-  clearFieldErrors();
-  bump();
-  const r = await saveBot.dispatch({ chatID: id, payload: payloadOf(sent, p.version) });
-  if (pages.get(id) !== p) {
-    return;
-  }
-  p.saving = false;
-  settle(id, p, sent, r);
-  if (pages.get(id) === p && p.refetchAfterSave) {
-    p.refetchAfterSave = false;
-    void readSetup(id, p, "refresh");
-  }
-  bump();
-}
-
-function refusal(r: BotSaveResult | null, fallback: string): string {
-  if (r === null || r.ok) {
-    return fallback;
-  }
-  return r.error === "" ? fallback : r.error;
 }
 
 function clearFieldErrors(): void {
@@ -409,26 +166,27 @@ function clearFieldErrors(): void {
   }
 }
 
-/** A 400's errors under their fields, `keys` naming the sent rules in order; one error takes focus, two or more
- *  list in the focused summary at the top. Answers the sentence of the errors no field shows. */
-function showFieldErrors(r: BotSaveResult & { ok: false }, keys: readonly string[]): string {
+/** A refused save's errors under their fields; one takes focus, two or more list in the focused summary at the top.
+ *  Answers the sentence of the errors no field shows. */
+function showFieldErrors(fields: readonly FieldError[]): string {
   const x = refs;
   if (x === null) {
     return "";
   }
-  const shown = r.fields.map((f) => {
-    const m = /^rules\[(\d+)\]\.(.+)$/.exec(f.field);
-    const key = m === null ? undefined : keys[Number(m[1])];
-    if (m !== null && key !== undefined) {
-      const e: RuleError = { key, field: m[2] ?? "", error: f.error };
-      return { error: f.error, control: x.rules.showErrors([e])[0] ?? null, inline: true };
-    }
-    const control = f.field === "goal" ? x.goal : f.field === "name" ? x.name : null;
-    return { error: f.error, control, inline: false };
-  });
+  const shown = fields
+    .filter((f) => f.field !== "")
+    .map((f) => {
+      const m = /^rules\[\d+\]\.(.+)$/.exec(f.field);
+      if (m !== null && f.ruleID !== undefined) {
+        const e: RuleError = { ruleID: f.ruleID, field: m[1] ?? "", error: f.error };
+        return { error: f.error, control: x.rules.showErrors([e])[0] ?? null, inline: true };
+      }
+      const control = f.field === "goal" ? x.goal : f.field === "name" ? x.name : null;
+      return { error: f.error, control, inline: false };
+    });
   if (shown.length === 1) {
     shown[0]?.control?.focus();
-  } else {
+  } else if (shown.length > 1) {
     x.errors.replaceChildren(
       el("p", null, `${String(shown.length)} settings need a fix before they save`),
       el(
@@ -452,134 +210,77 @@ function showFieldErrors(r: BotSaveResult & { ok: false }, keys: readonly string
     x.errors.hidden = false;
     x.errors.focus();
   }
-  return shown
-    .filter((e) => !e.inline)
-    .map((e) => e.error)
-    .join(" ");
+  return [
+    ...fields.filter((f) => f.field === "").map((f) => f.error),
+    ...shown.filter((e) => !e.inline).map((e) => e.error),
+  ].join(" ");
 }
 
-function settle(id: string, p: Page, sent: Form, r: BotSaveResult | null): void {
-  if (r?.ok === true) {
-    p.version = r.version;
-    const { saved, form } = adoptIDs(sent, p.form ?? sent, r);
-    p.base = saved;
-    p.form = form;
-    setBotPageDirty(id, unsavedOf(p) > 0);
-    refs?.rules.settled(id);
-    announce("Saved");
-    return;
+/** The store's field errors, drawn once per refusal; answers the sentence of those no field shows. */
+function drawFieldErrors(e: Editor): string {
+  if (drawnErrors.of !== e.fieldErrors) {
+    clearFieldErrors();
+    drawnErrors = { of: e.fieldErrors, rest: showFieldErrors(e.fieldErrors) };
   }
-  if (r !== null && r.status === 409 && r.reason === "bot_changed") {
-    p.changed = true;
-    return;
-  }
-  if (r !== null && r.status === 404 && r.reason === "bot_not_found") {
-    toastError("This Bot was deleted");
-    dropPage(id);
-    replaceRoute({ kind: "chat", id });
-    return;
-  }
-  if (r?.status === 400 && r.fields.length > 0) {
-    p.notice = showFieldErrors(
-      r,
-      sent.rules.map((x) => x.key),
-    );
-    return;
-  }
-  p.notice = refusal(r, "Could not save this Bot. Try again.");
-  if (r?.status !== 400) {
-    void readSetup(id, p, "rebase");
-  }
-}
-
-async function create(id: string, p: Page): Promise<void> {
-  const s = p.setup;
-  const d = draftFor(id);
-  if (s === null || d.goal.trim() === "" || refs?.rules.validate() === false) {
-    return;
-  }
-  p.saving = true;
-  p.notice = "";
-  clearFieldErrors();
-  bump();
-  const keys = d.rules.map((x) => x.key);
-  const r = await saveBot.dispatch({ chatID: id, payload: draftStart(d, s, newOpID(), p.version) });
-  if (pages.get(id) !== p) {
-    return;
-  }
-  p.saving = false;
-  if (r?.ok === true) {
-    p.version = r.version;
-    forgetDraft(id);
-    if (r.kickoffError !== "") {
-      toastError(r.kickoffError);
-    }
-    bump();
-    return;
-  }
-  if (r !== null && r.status === 409 && r.reason === "bot_changed") {
-    p.changed = true;
-  } else if (r?.ok === false && r.status === 400 && r.fields.length > 0) {
-    p.notice = showFieldErrors(r, keys);
-  } else {
-    p.notice = refusal(r, "Could not create the Bot. Try again.");
-    if (r?.status !== 400) {
-      void readSetup(id, p, "refresh");
-    }
-  }
-  bump();
-}
-
-async function reload(id: string, p: Page): Promise<void> {
-  p.changed = false;
-  p.notice = "";
-  await readSetup(id, p, "seed");
-  refs?.rules.settled(id);
+  return drawnErrors.rest;
 }
 
 // ---- memory --------------------------------------------------------------------------------------
 
-async function viewMemory(id: string, p: Page): Promise<void> {
-  if (p.memoryText !== null) {
-    p.memoryText = null;
+async function viewMemory(e: Editor): Promise<void> {
+  const id = e.chatID;
+  if (memoryTexts.delete(id)) {
     bump();
     return;
   }
   const m = await loadBotMemory.dispatch(id);
-  if (m !== null && pages.get(id) === p) {
-    p.memoryText = m.text;
+  if (m !== null && shownEditor() === e) {
+    memoryTexts.set(id, m.text);
     bump();
   }
 }
 
-async function clearMemory(id: string, p: Page): Promise<void> {
+async function clearMemory(e: Editor): Promise<void> {
   const yes = await confirm({
     title: "Clear this Bot's memory?",
     body: "Its notes go back to the starting note. This can't be undone.",
     confirmLabel: "Clear memory",
     variant: "destructive",
   });
-  if (!yes || (await clearBotMemory.dispatch(id)) !== true || pages.get(id) !== p) {
+  if (!yes || shownEditor() !== e || (await clearBotMemory.dispatch(e.chatID)) !== true) {
     return;
   }
-  const shown = p.memoryText !== null;
-  p.memoryText = null;
-  await readSetup(id, p, "refresh");
-  if (shown) {
-    await viewMemory(id, p);
+  const shown = memoryTexts.delete(e.chatID);
+  read(e);
+  bump();
+  if (shown && shownEditor() === e) {
+    await viewMemory(e);
   }
 }
 
 // ---- leaving -------------------------------------------------------------------------------------
 
 function dropPage(id: string): void {
-  pages.delete(id);
+  memoryTexts.delete(id);
+  if (bound?.chatID === id) {
+    bound = null;
+  }
   setBotPageOpen(id, false);
 }
 
-/** Whether `id`'s page may go: nothing unsaved, or the user chose Leave. */
+/** Whether `id`'s page may go: nothing a leave drops, or the user chose Leave, which drops it. */
 async function mayLeave(id: string): Promise<boolean> {
-  return !botPageDirty(id) || confirm(LEAVE_PAGE);
+  if (!botPageHoldsEdits(id)) {
+    return true;
+  }
+  if (!(await confirm(LEAVE_PAGE))) {
+    return false;
+  }
+  const e = findEditor(id);
+  if (e !== undefined) {
+    discard(e);
+  }
+  return true;
 }
 
 /** Simple setup and Escape: back to the simple setup, a started Bot's over its transcript. */
@@ -699,101 +400,151 @@ function drawModel(r: Refs, f: Form): void {
   r.effortRow.hidden = tiers.length === 0;
 }
 
+const BLANK: Form = {
+  name: "",
+  goal: "",
+  steering: "",
+  memory: false,
+  supervised: false,
+  model: "",
+  effort: "",
+  rules: [],
+};
+
+function markConflict(control: HTMLElement, on: boolean): void {
+  if (on) {
+    control.setAttribute("aria-invalid", "true");
+  } else {
+    control.removeAttribute("aria-invalid");
+  }
+}
+
 function paint(): void {
   const r = refs;
   const v = current();
   if (r === null || v === null) {
     return;
   }
-  const p = pageFor(v.id);
-  const f = formFor(v.id, v.draft, p);
-  const n = v.draft ? 0 : unsavedOf(p);
-  r.back.href = buildPath({ kind: "chat", id: v.id });
-  r.save.hidden = v.draft;
-  r.save.disabled = p.saving || n === 0;
-  r.unsaved.textContent = n === 0 ? "" : `${String(n)} unsaved ${n === 1 ? "change" : "changes"}`;
-  r.create.hidden = !v.draft;
-  const goal = f?.goal ?? "";
-  const typed = goal.trim() !== "";
-  r.create.disabled = !typed || p.saving || p.setup === null;
-  r.createHint.hidden = !v.draft || typed;
-  r.notice.textContent = p.notice;
-  r.notice.hidden = p.notice === "";
-  const shows = p.changed ? "changed" : p.unread === null ? "" : "unread";
-  if (r.changed.dataset["shows"] !== shows) {
-    r.changed.dataset["shows"] = shows;
-    r.changed.replaceChildren(...lineFor(shows, v.id, p));
-  }
-  const catalog = watchRuleCatalog();
-  r.root.setAttribute("aria-busy", String(f === null || p.setup === null || catalog === null));
-  if (f === null) {
+  if (bound?.gone === true) {
+    const id = bound.chatID;
+    bound = null;
+    closeBotSetup();
+    dropPage(id);
+    replaceRoute({ kind: "chat", id });
     return;
   }
-  setValue(r.name, f.name);
-  r.name.placeholder = v.draft ? draftName(draftFor(v.id), p.setup) || "New Bot" : "";
+  const e = shownEditor();
+  if (e === null) {
+    return;
+  }
+  const shown = view(e);
+  const waiting = shown === null;
+  const f = shown ?? BLANK;
+  const catalog = watchRuleCatalog();
+  const busy = e.save.kind === "sending" || e.save.kind === "unknown";
+  const held = e.conflicts.size > 0 || e.invalid.size > 0;
+  const n = v.draft ? 0 : unsavedCount(e);
+  r.back.href = buildPath({ kind: "chat", id: v.id });
+  r.save.hidden = v.draft;
+  r.save.disabled = waiting || busy || held || n === 0;
+  r.unsaved.textContent = n === 0 ? "" : `${String(n)} unsaved ${n === 1 ? "change" : "changes"}`;
+  r.create.hidden = !v.draft;
+  const typed = f.goal.trim() !== "";
+  r.create.disabled = !typed || waiting || busy || held;
+  r.createHint.hidden = !v.draft || typed;
+  const rest = drawFieldErrors(e);
+  const lost = e.save.kind === "failed" && e.save.reason === "lost" ? e.save : null;
+  const notice =
+    rest !== "" ? rest : lost === null ? "" : lost.error || (v.draft ? NOT_CREATED : "");
+  r.notice.textContent = notice;
+  r.notice.hidden = notice === "";
+  const line = lineOf(e, v.draft);
+  if (r.changed.dataset["shows"] !== line.key) {
+    r.changed.dataset["shows"] = line.key;
+    r.changed.replaceChildren(...line.parts);
+  }
+  if (e.saved > (heard.get(e) ?? 0)) {
+    announce("Saved");
+    r.rules.settled(e.chatID);
+  }
+  heard.set(e, e.saved);
+  r.root.setAttribute("aria-busy", String(waiting || catalog === null));
+  for (const c of [r.name, r.goal, r.steering, r.memory, r.model, r.effort, r.supervised]) {
+    c.disabled = waiting;
+  }
+  const base = e.base;
+  setValue(r.name, v.draft && f.name === base?.name ? "" : f.name);
+  r.name.placeholder = v.draft ? createName(e) || "New Bot" : "";
   setValue(r.goal, f.goal);
   setValue(r.steering, f.steering);
   r.memory.checked = f.memory;
   r.supervised.checked = f.supervised;
-  const saved = new Map((p.base?.rules ?? []).map((x) => [x.key, x.spec]));
+  for (const [control, field] of [
+    [r.name, "name"],
+    [r.goal, "goal"],
+    [r.steering, "steering"],
+    [r.memory, "memory"],
+    [r.supervised, "supervised"],
+    [r.model, "model"],
+  ] as const) {
+    markConflict(control, e.conflicts.has(field));
+  }
+  const saved = new Map((base?.rules ?? []).map((x) => [x.id, canon(x.spec)]));
   r.rules.paint({
     chatID: v.id,
     draft: v.draft,
-    catalog,
-    rules: f.rules,
-    changed: new Set(
-      f.rules.filter((x) => canon(x.spec) !== canon(saved.get(x.key))).map((x) => x.key),
-    ),
+    catalog: waiting ? null : catalog,
+    rules: f.rules.map((x) => ({ ...x, status: e.statuses.get(x.id) ?? {} })),
+    changed: new Set(f.rules.filter((x) => saved.get(x.id) !== canon(x.spec)).map((x) => x.id)),
+    conflicted: new Set(f.rules.filter((x) => e.conflicts.has(`rule:${x.id}`)).map((x) => x.id)),
     edit: (rules) => {
-      edit((x) => ({ ...x, rules }));
+      edit((x) => ({ ...x, rules: rules.map(({ id, spec }) => ({ id, spec })) }));
+    },
+    run: (ruleID) => {
+      runNow(e, ruleID);
+    },
+    invalid: (path, message) => {
+      setInvalid(e, path, message);
     },
   });
-  const file = p.setup?.memory_file;
+  const file = waiting ? undefined : e.setup?.memory_file;
+  const text = memoryTexts.get(v.id);
   r.memorySize.textContent = file === undefined ? "" : formatSize(file.bytes);
   r.memorySize.hidden = file === undefined;
   r.view.hidden = file === undefined;
-  r.view.setAttribute("aria-expanded", String(p.memoryText !== null));
+  r.view.setAttribute("aria-expanded", String(text !== undefined));
   r.clear.hidden = file === undefined;
-  r.memoryText.textContent = p.memoryText ?? "";
-  r.memoryText.hidden = p.memoryText === null;
+  r.memoryText.textContent = text ?? "";
+  r.memoryText.hidden = text === undefined;
   drawModel(r, f);
   r.workflowsOff.hidden = shownSettingsSignal.value?.workflows_enabled !== false;
 }
 
-/** The changed notice with Reload, or the failed read's line with Retry. */
-function lineFor(shows: string, id: string, p: Page): HTMLElement[] {
-  if (shows === "") {
-    return [];
+/** The store's press line with its buttons, keyed by what it shows. */
+function lineOf(e: Editor, draft: boolean): { key: string; parts: HTMLElement[] } {
+  const line = pressLine(e, draft);
+  if (line === null) {
+    return { key: "", parts: [] };
   }
-  const changed = shows === "changed";
-  return [
-    el("span", null, changed ? CHANGED : UNREAD),
-    el(
-      "button",
-      {
-        type: "button",
-        className: "btn-small",
-        onclick: () => {
-          const mode = p.unread;
-          if (changed) {
-            void reload(id, p);
-          } else if (mode !== null) {
-            p.unread = null;
-            bump();
-            void readSetup(id, p, mode);
-          }
-        },
-      },
-      changed ? "Reload" : "Retry",
-    ),
-  ];
+  const buttons = line.retry
+    ? [smallButton("Retry", onShown(retry))]
+    : [smallButton("Use theirs", onShown(useTheirs)), smallButton("Keep mine", onShown(keepMine))];
+  return {
+    key: `${String(line.retry)}:${line.text}`,
+    parts: [el("span", null, line.text), ...buttons],
+  };
 }
 
-function onShown(run: (id: string, p: Page) => void): () => void {
+function smallButton(label: string, onPress: () => void): HTMLElement {
+  return el("button", { type: "button", className: "btn-small", onclick: onPress }, label);
+}
+
+/** Run `fn` on the painted store, if the page still shows it. */
+function onShown(fn: (e: Editor) => void): () => void {
   return () => {
-    const v = current();
-    if (v !== null) {
-      run(v.id, pageFor(v.id));
+    const e = shownEditor();
+    if (e !== null) {
+      fn(e);
     }
   };
 }
@@ -870,8 +621,9 @@ function build(root: HTMLElement): Refs {
       className: "bot-adv-name",
       "aria-label": "Name",
       oninput: (e: Event) => {
-        const name = (e.currentTarget as HTMLInputElement).value;
-        edit((f) => ({ ...f, name }));
+        const typed = (e.currentTarget as HTMLInputElement).value;
+        const draftDefault = current()?.draft === true && typed.trim() === "";
+        edit((f) => ({ ...f, name: draftDefault ? (bound?.base?.name ?? typed) : typed }));
       },
     }) as HTMLInputElement,
     unsaved: el("span", { className: "bot-adv-unsaved" }),
@@ -880,7 +632,7 @@ function build(root: HTMLElement): Refs {
       {
         type: "button",
         className: "btn-small btn-primary",
-        onclick: onShown((id, p) => void save(id, p)),
+        onclick: onShown(onSave),
       },
       "Save changes",
     ) as HTMLButtonElement,
@@ -890,7 +642,7 @@ function build(root: HTMLElement): Refs {
         type: "button",
         className: "btn-small btn-primary",
         "aria-describedby": "bot-adv-create-hint",
-        onclick: onShown((id, p) => void create(id, p)),
+        onclick: onShown(onCreate),
       },
       "Create bot",
     ) as HTMLButtonElement,
@@ -920,7 +672,7 @@ function build(root: HTMLElement): Refs {
       {
         type: "button",
         className: "btn-small",
-        onclick: onShown((id, p) => void viewMemory(id, p)),
+        onclick: onShown((e) => void viewMemory(e)),
       },
       "View",
     ) as HTMLButtonElement,
@@ -929,7 +681,7 @@ function build(root: HTMLElement): Refs {
       {
         type: "button",
         className: "btn-small",
-        onclick: onShown((id, p) => void clearMemory(id, p)),
+        onclick: onShown((e) => void clearMemory(e)),
       },
       "Clear memory",
     ) as HTMLButtonElement,
@@ -1049,7 +801,7 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
   rereadCatalog = reread;
   const root = byId("bot-advanced");
   refs = build(root);
-  holdUnsaved("a Bot's Advanced page", watchAnyBotPageDirty);
+  holdUnsaved("a Bot's Advanced page", () => anyDirty(watchBotPage));
   let shownKey = "";
   effect(() => {
     const key = viewKey.value;
@@ -1057,27 +809,24 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
       const v = current();
       root.classList.toggle("hidden", v === null);
       syncBotCovers();
-      const was = shownKey.slice(0, shownKey.lastIndexOf("|"));
-      const started = shownKey === `${was}|draft` && key === `${was}|bot`;
       if (key === shownKey) {
         return;
       }
+      const was = shownKey.slice(0, shownKey.lastIndexOf("|"));
       shownKey = key;
-      clearFieldErrors();
       if (v === null) {
         return;
       }
-      ensureRuleCatalog();
-      const p = pageFor(v.id);
-      if (started) {
-        // The form still holds the draft's record; its edits would save over the Bot just created.
-        p.base = null;
-        p.form = null;
+      const e = editorFor(v.id);
+      if (e !== bound) {
+        bound = e;
+        heard.set(e, e.saved);
+        drawnErrors = { of: null, rest: "" };
+        refs?.rules.reset();
       }
-      if (p.setup === null || (!v.draft && p.form === null)) {
-        void readSetup(v.id, p, "seed");
-      } else if (!v.draft && v.id !== was) {
-        void readSetup(v.id, p, botPageDirty(v.id) ? "refresh" : "seed");
+      ensureRuleCatalog();
+      if (e.base === null && !e.reading) {
+        read(e);
       }
       paint();
       if (v.id !== was) {
@@ -1091,32 +840,26 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
     });
   });
   effect(() => {
-    // eslint-disable-next-line @typescript-eslint/no-unused-expressions
-    revision.value;
-    // eslint-disable-next-line @typescript-eslint/no-unused-expressions
-    shownSettingsSignal.value;
+    const header = shownHeader.value;
+    untracked(() => {
+      if (header === "") {
+        return;
+      }
+      const [id, spec, rules] = JSON.parse(header) as [string, number, number];
+      onHeader(editorFor(id), { spec_version: spec, rules_version: rules });
+    });
+  });
+  effect(() => {
+    touch(revision);
+    touch(shownSettingsSignal);
     watchCatalog();
     watchRuleCatalog();
+    watchEditors();
     const v = current();
-    const bot = v === null ? undefined : watchSession(v.id)?.bot;
-    const rulesVersion = bot?.rules_version;
-    const specVersion = bot?.spec_version ?? 0;
-    untracked(() => {
-      const p = v === null ? undefined : pages.get(v.id);
-      const behind = p?.setup != null && specVersion > Math.max(p.version, p.asked);
-      if (v !== null && p !== undefined && behind && !p.saving && unsavedOf(p) === 0) {
-        p.asked = specVersion;
-        void readSetup(v.id, p, "catch-up");
-      } else if (v !== null && !v.draft && p?.base != null && rulesVersion !== p.rulesVersion) {
-        p.rulesVersion = rulesVersion;
-        if (p.saving) {
-          p.refetchAfterSave = true;
-        } else {
-          void readSetup(v.id, p, "refresh");
-        }
-      }
-      paint();
-    });
+    if (v !== null) {
+      watchSession(v.id);
+    }
+    untracked(paint);
   });
 }
 
@@ -1143,10 +886,13 @@ export async function closeBotAdvanced(chatID?: string): Promise<boolean> {
   return true;
 }
 
-// deadset:ignore DS1102 -- test seam: the pages, the open set, the drawn model list and the rule catalogue
+// deadset:ignore DS1102 -- test seam: the memory texts, the bound store, the drawn model list and the rule catalogue
 export function _resetBotAdvancedForTest(): void {
-  pages.clear();
+  memoryTexts.clear();
+  bound = null;
+  refs?.rules.reset();
   drawnModels = "";
+  drawnErrors = { of: null, rest: "" };
   _resetRuleCatalogForTest();
   _resetBotViewForTest();
   bump();

@@ -33,8 +33,6 @@ export interface FlowGroup {
 
 export type FlowNode = FlowEvent | FlowState | FlowGroup;
 
-const NEW_ID_PREFIX = "new:";
-
 let seq = 0;
 
 /** A node id no other node of this page holds. */
@@ -183,15 +181,11 @@ function store(flow: FlowGroup): Stored {
       parts.length > 1 ? { op: "all" as const, children: parts } : (parts[0] ?? null);
     return { triggers: all.map((e) => e.trigger), condition };
   }
-  // A new trigger in a branch needs a placeholder id its branch's lead can name; the save mints it.
-  const ids = new Map(
-    all.map((e, i) => [e.id, e.trigger.id === "" ? `${NEW_ID_PREFIX}${String(i)}` : e.trigger.id]),
-  );
-  const triggers = all.map((e) => ({ ...e.trigger, id: ids.get(e.id) ?? e.trigger.id }));
+  const triggers = all.map((e) => e.trigger);
   const children = branches.map((members) => {
     const by: RuleCond = {
       leaf: {
-        by: { triggers: members.flatMap(events).map((e) => ids.get(e.id) ?? "") },
+        by: { triggers: members.flatMap(events).map((e) => e.trigger.id) },
         kind: "triggered_by",
       },
     };
@@ -258,7 +252,8 @@ function shapeRefusal(flow: FlowGroup, catalog: RuleCatalog): string | null {
     const leaf =
       slots === 0 ? members.map(firstLeaf).find((l): l is RuleLeaf => l !== null) : undefined;
     if (leaf !== undefined) {
-      return `“${capitalize(leafPhrase(leaf, catalog))}” can't start the rule on its own. Put it under AND with something that happens.`;
+      const triggers = events(flow).map((e) => e.trigger);
+      return `“${capitalize(leafPhrase(leaf, catalog, triggers))}” can't start the rule on its own. Put it under AND with something that happens.`;
     }
   }
   return null;
@@ -276,6 +271,51 @@ function measure(c: RuleCond, depth = 0): { depth: number; children: number; lea
     children: Math.max(c.children?.length ?? 0, ...kids.map((k) => k.children)),
     leaves: kids.reduce((n, k) => n + k.leaves, 0),
   };
+}
+
+/** `g` with every group no item is left in removed, `g` itself kept. */
+export function pruned(g: FlowGroup): FlowGroup {
+  const children = g.children
+    .map((c) => (c.kind === "group" ? pruned(c) : c))
+    .filter((c) => c.kind !== "group" || c.children.length > 0);
+  return { ...g, children };
+}
+
+function holds(n: FlowNode, id: string): boolean {
+  return n.id === id || (n.kind === "group" && n.children.some((c) => holds(c, id)));
+}
+
+function dropNode(g: FlowGroup, id: string): FlowGroup {
+  return {
+    ...g,
+    children: g.children
+      .filter((c) => c.id !== id)
+      .map((c) => (c.kind === "group" ? dropNode(c, id) : c)),
+  };
+}
+
+/** `flow` without the node `id`, each group that leaves empty removed with it. */
+export function without(flow: FlowGroup, id: string): FlowGroup {
+  return pruned(dropNode(flow, id));
+}
+
+const BRANCH_EVENT = "A branch needs one event. Remove the branch instead.";
+
+/** Why the node `id` cannot be removed from `flow`, or null when it can. */
+export function removalRefusal(flow: FlowGroup, id: string, catalog: RuleCatalog): string | null {
+  const why = flowRefusal(without(flow, id), catalog);
+  if (why === null || flow.op !== "any") {
+    return why;
+  }
+  const branch = (branchMembers(flow) ?? []).find((m) => m.some((x) => holds(x, id)));
+  const slot = branch?.find(isSlot);
+  return branch !== undefined &&
+    branch.length > 1 &&
+    slot !== undefined &&
+    holds(slot, id) &&
+    events(slot).length === 1
+    ? BRANCH_EVENT
+    : why;
 }
 
 /** Why the engine cannot store `flow`, the flow's shape first and then its limits counted as

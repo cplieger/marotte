@@ -107,12 +107,26 @@ export function triggerPhrase(t: RuleTrigger, catalog: RuleCatalog): string {
   return t.kind;
 }
 
-/** A state item as written, its negative included ("this Bot is not working"); "" for a
- *  `triggered_by`, which leads a branch and is drawn as the branch's event. */
-export function leafPhrase(l: RuleLeaf, catalog: RuleCatalog): string {
+/** The trigger `id` names in `triggers` as the summary says it, or the id itself for one the rule no longer holds. */
+function sourcePhrase(id: string, triggers: readonly RuleTrigger[], catalog: RuleCatalog): string {
+  const t = triggers.find((x) => x.id === id);
+  return t === undefined ? id : triggerPhrase(t, catalog);
+}
+
+/** A state item as written, its negative included ("this Bot is not working"), a check scoped to one trigger naming
+ *  it from `triggers`. A `triggered_by` is "it comes from <trigger>" or "unless it comes from <trigger>". */
+export function leafPhrase(
+  l: RuleLeaf,
+  catalog: RuleCatalog,
+  triggers: readonly RuleTrigger[] = [],
+): string {
+  if (l.kind === "triggered_by") {
+    const from = (l.by?.triggers ?? []).map((id) => sourcePhrase(id, triggers, catalog));
+    return `${l.not === true ? "unless it" : "it"} comes from ${from.join(" or ")}`;
+  }
   const entry = catalog.leaves.find((e) => e.kind === l.kind);
   if (entry === undefined) {
-    return l.kind === "triggered_by" ? "" : l.kind;
+    return l.kind;
   }
   const w = catalog.words;
   const template = entry.phrases[l.not === true ? "not" : "is"] ?? "";
@@ -132,7 +146,11 @@ export function leafPhrase(l: RuleLeaf, catalog: RuleCatalog): string {
       value: l.event.value ?? "",
       values: (l.event.values ?? []).join(", "),
     });
-    return fill(template, { field: l.event.field, op: opText });
+    const phrase = fill(template, { field: l.event.field, op: opText });
+    const scope = l.event.trigger ?? "";
+    return scope === ""
+      ? phrase
+      : `${phrase}, when it comes from ${sourcePhrase(scope, triggers, catalog)}`;
   }
   return template;
 }

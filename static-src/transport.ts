@@ -17,10 +17,9 @@ export interface BotSavePayload {
   memory: boolean;
   model?: string;
   effort?: string;
-  /** Required when a rule has no `rule_id`. */
-  op_id?: string;
-  /** The whole rule list in order; absent keeps the stored rules. */
-  rules?: { rule_id?: string; spec: RuleSpec }[];
+  /** The whole rule list in order, each rule and trigger under the id the client minted; absent keeps the stored
+   *  rules. */
+  rules?: { rule_id: string; spec: RuleSpec }[];
   base_version: number;
   start?: boolean;
   supervised?: boolean;

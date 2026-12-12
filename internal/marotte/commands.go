@@ -331,8 +331,6 @@ type BotSaveCommand struct {
 	// Model and Effort go through the model pill's switch when they differ from BotSetup's; empty keeps it.
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
-	// OpID is required when a rule has no RuleID: a retry of the same op_id answers the ids the first one minted.
-	OpID string `json:"op_id,omitempty"`
 	// Rules is the Bot's whole rule list in the user's order; absent keeps the stored rules, empty deletes them.
 	Rules []BotRuleSave `json:"rules,omitempty"`
 	// BaseVersion is the Bot.SpecVersion the page loaded; another answers 409 bot_changed and saves nothing.
@@ -344,10 +342,10 @@ type BotSaveCommand struct {
 	Start bool `json:"start,omitempty"`
 }
 
-// BotRuleSave is one rule of a bot_save: a kept rule names its RuleID, a new one has none. Spec is a rule.Spec,
-// decoded strictly so an unknown or server-held field is refused at its path.
+// BotRuleSave is one rule of a bot_save: RuleID is the id the client minted, which names a kept rule or a new one.
+// Spec is a rule.Spec, decoded strictly so an unknown or server-held field is refused at its path.
 type BotRuleSave struct {
-	RuleID string          `json:"rule_id,omitempty"`
+	RuleID string          `json:"rule_id"`
 	Spec   json.RawMessage `json:"spec"`
 }
 

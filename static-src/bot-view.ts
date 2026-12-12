@@ -1,8 +1,10 @@
-// Which Bots have their Advanced page open (design.md §9.3) and which of those hold unsaved edits: what the simple
+// Which Bots have their Advanced page open (design.md §9.3) and whether leaving one drops edits: what the simple
 // setup and the tab's × read without importing the page.
 import { signal } from "@cplieger/reactive";
+import { findEditor, unsavedCount } from "./bot-editor.js";
 import type { Confirmation } from "./confirm.js";
 import { maybeEl } from "./dom.js";
+import { get } from "./store.js";
 
 /** What leaving the page with unsaved edits asks, by any way out. */
 export const LEAVE_PAGE: Confirmation = {
@@ -13,7 +15,6 @@ export const LEAVE_PAGE: Confirmation = {
 };
 
 const open = signal<ReadonlySet<string>>(new Set());
-const dirty = signal<ReadonlySet<string>>(new Set());
 
 /** Whether `chatID`'s Advanced page is open, shown or behind another tab; tracked. */
 export function watchBotPage(chatID: string): boolean {
@@ -29,7 +30,7 @@ export function botPageOpen(chatID: string): boolean {
   return open.peek().has(chatID);
 }
 
-/** Open or close `chatID`'s page; a close drops its unsaved mark. */
+/** Open or close `chatID`'s page. */
 export function setBotPageOpen(chatID: string, on: boolean): void {
   if (on === open.peek().has(chatID)) {
     return;
@@ -39,31 +40,20 @@ export function setBotPageOpen(chatID: string, on: boolean): void {
     next.add(chatID);
   } else {
     next.delete(chatID);
-    setBotPageDirty(chatID, false);
   }
   open.value = next;
 }
 
-export function setBotPageDirty(chatID: string, on: boolean): void {
-  if (on === dirty.peek().has(chatID)) {
-    return;
-  }
-  const next = new Set(dirty.peek());
-  if (on) {
-    next.add(chatID);
-  } else {
-    next.delete(chatID);
-  }
-  dirty.value = next;
-}
-
-export function botPageDirty(chatID: string): boolean {
-  return dirty.peek().has(chatID);
-}
-
-/** Whether any open page holds unsaved edits; tracked. */
-export function watchAnyBotPageDirty(): boolean {
-  return dirty.value.size > 0;
+/** Whether leaving `chatID`'s open page drops edits: a started Bot's changes or input it cannot hold. A draft's
+ *  edits are the draft, which the simple setup shows too. */
+export function botPageHoldsEdits(chatID: string): boolean {
+  const e = findEditor(chatID);
+  return (
+    botPageOpen(chatID) &&
+    e !== undefined &&
+    get(chatID)?.bot?.state !== "draft" &&
+    (unsavedCount(e) > 0 || e.invalid.size > 0)
+  );
 }
 
 /** The chat view under the Bot screens: the transcript takes no input under either; the composer steps aside for
@@ -87,8 +77,7 @@ export function syncBotCovers(): void {
   );
 }
 
-// deadset:ignore DS1001 -- test seam: the open-page set and the unsaved marks, reached only through _resetBotAdvancedForTest
+// deadset:ignore DS1001 -- test seam: the open-page set, reached only through _resetBotAdvancedForTest
 export function _resetBotViewForTest(): void {
   open.value = new Set();
-  dirty.value = new Set();
 }

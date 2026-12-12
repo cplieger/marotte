@@ -21,6 +21,7 @@ import type {
 
 interface RuleTestHost {
   readonly chatID: string;
+  readonly ruleID: string;
   readonly spec: RuleSpec;
   readonly status: RuleStatus;
   readonly catalog: RuleCatalog;
@@ -50,14 +51,6 @@ const MARK: Readonly<Record<RuleTestValue, string>> = {
   false: ICON_CIRCLE_X_UI,
   unknown: ICON_CIRCLE_HELP_UI,
 };
-
-/** The spec's triggers with an empty id given a placeholder, so the request can name any of them. */
-function withIds(spec: RuleSpec): RuleSpec {
-  return {
-    ...spec,
-    triggers: spec.triggers.map((t, i) => (t.id === "" ? { ...t, id: `new:t${String(i)}` } : t)),
-  };
-}
 
 /** The condition item at a dry run's path ("condition.children[0].children[1]"), or null. */
 function condAt(spec: RuleSpec, path: string): RuleCond | null {
@@ -99,6 +92,8 @@ export function buildRuleTest(id: string, host: () => RuleTestHost | null): Rule
   let source: "last" | "sample" = "sample";
   let chosen = 0;
   let drawnChoices = "";
+  /** The input the drawn result ran on; the result shows only while the card still holds that input. */
+  let ranOn = "";
   const edited = new Map<string, string>();
 
   const choices = el("div", { className: "bot-rule-test-choices" });
@@ -127,7 +122,7 @@ export function buildRuleTest(id: string, host: () => RuleTestHost | null): Rule
   const triggerOf = (h: RuleTestHost): RuleTrigger | undefined =>
     h.spec.triggers[Math.min(chosen, h.spec.triggers.length - 1)];
   const lastOf = (h: RuleTestHost, t: RuleTrigger | undefined) =>
-    t === undefined || t.id === "" ? undefined : h.status.triggers?.[t.id];
+    t === undefined ? undefined : h.status.triggers?.[t.id];
   const sampleOf = (h: RuleTestHost, t: RuleTrigger | undefined): Record<string, unknown> => {
     const s = h.catalog.kinds.find((k) => k.kind === t?.kind)?.sample;
     return typeof s === "object" && s !== null && !Array.isArray(s)
@@ -216,7 +211,7 @@ export function buildRuleTest(id: string, host: () => RuleTestHost | null): Rule
               ...h.spec.triggers.map((x, i) =>
                 el(
                   "option",
-                  { value: x.id === "" ? `#${String(i)}` : x.id, selected: i === chosen },
+                  { value: x.id, selected: i === chosen },
                   capitalize(triggerPhrase(x, h.catalog)),
                 ),
               ),
@@ -242,6 +237,7 @@ export function buildRuleTest(id: string, host: () => RuleTestHost | null): Rule
           value: edited.get(f) ?? shown(base[f]),
           oninput: (e: Event) => {
             edited.set(f, (e.currentTarget as HTMLInputElement).value);
+            paintPanel();
           },
         });
         return el(
@@ -254,6 +250,18 @@ export function buildRuleTest(id: string, host: () => RuleTestHost | null): Rule
     );
   }
 
+  /** What a dry run sends for the card as it is now. */
+  function inputOf(h: RuleTestHost): string {
+    const t = triggerOf(h);
+    return JSON.stringify([
+      h.chatID,
+      h.ruleID,
+      h.spec,
+      t?.id,
+      source === "sample" ? sample(h, t) : lastOf(h, t)?.last_at,
+    ]);
+  }
+
   function paintPanel(): void {
     const h = host();
     root.hidden = !open;
@@ -262,6 +270,7 @@ export function buildRuleTest(id: string, host: () => RuleTestHost | null): Rule
     }
     drawChoices(h);
     sampleFields.hidden = source !== "sample";
+    result.hidden = ranOn !== inputOf(h);
   }
 
   function drawAnswer(
@@ -274,7 +283,10 @@ export function buildRuleTest(id: string, host: () => RuleTestHost | null): Rule
       a.outcome === "fire" ? "Would send the prompt" : `Would skip: ${a.reason ?? ""}`;
     const leaves = a.leaves.flatMap((l) => {
       const leaf = condAt(spec, l.path)?.leaf;
-      const phrase = leaf === undefined ? "" : leafPhrase(leaf, h.catalog);
+      const phrase =
+        leaf === undefined || leaf.kind === "triggered_by"
+          ? ""
+          : leafPhrase(leaf, h.catalog, spec.triggers);
       return phrase === ""
         ? []
         : [
@@ -301,16 +313,24 @@ export function buildRuleTest(id: string, host: () => RuleTestHost | null): Rule
     if (h === null || run.disabled) {
       return;
     }
-    const spec = withIds(h.spec);
+    const spec = h.spec;
     const t = spec.triggers[Math.min(chosen, spec.triggers.length - 1)];
+    const input = inputOf(h);
     run.disabled = true;
     const r = await testRule.dispatch({
       chatID: h.chatID,
+      ruleID: h.ruleID,
       spec,
       triggerID: t?.id ?? "",
       ...(source === "sample" ? { sample: sample(h, triggerOf(h)) } : {}),
     });
     run.disabled = false;
+    const now = host();
+    if (now === null || inputOf(now) !== input) {
+      return;
+    }
+    ranOn = input;
+    paintPanel();
     if (r === null) {
       result.replaceChildren(
         el("p", { className: "bot-rule-test-error" }, "Could not test the rule. Try again."),

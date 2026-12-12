@@ -24,7 +24,7 @@ func hostileText(lo, hi int, extra ...string) *rapid.Generator[string] {
 }
 
 func timeTrigger(t *rapid.T, i int) rule.Trigger {
-	id := "new:" + string(rune('a'+i))
+	id := "new-" + string(rune('a'+i))
 	if rapid.Bool().Draw(t, "every") {
 		return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{
 			Minutes: rapid.IntRange(rule.MinEveryMinutes, rule.MaxEveryMinutes).Draw(t, "minutes"),
@@ -74,7 +74,7 @@ func TestRender_NeverFormsAMentionOrANotification(t *testing.T) {
 		for i := range rapid.IntRange(1, 3).Draw(t, "triggers") {
 			spec.Triggers = append(spec.Triggers, timeTrigger(t, i))
 		}
-		if errs := ValidateRuleSpec(spec, rule.ValidateContext{}); len(errs) != 0 {
+		if errs := ValidateRuleSpec(spec); len(errs) != 0 {
 			return
 		}
 		fields := hostileFields(t)

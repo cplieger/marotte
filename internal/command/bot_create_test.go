@@ -47,6 +47,18 @@ func TestCmdCreateChat_ABotIsADraftOnItsRoleWithAUserName(t *testing.T) {
 	}
 }
 
+func TestCmdCreateChat_ABotDraftKeepsMemory(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	mem, _, _ := newTabbedMembership(t, store)
+
+	id := createBot(t, mem, "op-bot")
+
+	c, _, _ := store.Lookup(t.Context(), id)
+	if c.Bot == nil || !c.Bot.Memory {
+		t.Fatal("a new draft's memory is off, want on: the default path's Create bot sends no memory change")
+	}
+}
+
 func TestCmdCreateChat_ABotOpensATopLevelBotTab(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	mem, st, _ := newTabbedMembership(t, store)

@@ -138,11 +138,6 @@ export function startingPoint(id: string): StartingPoint | undefined {
   return STARTING_POINTS.find((p) => p.id === id);
 }
 
-/** The starter rule a new Bot is created with: Check in regularly at its default rhythm. */
-export function starterSpec(): RuleSpec {
-  return applyStart(null, { start: CHECK_IN.id, choice: CHECK_IN.defaultChoice });
-}
-
 /** The rule `pick` writes, over `stored` (keeping its trigger id, name and enabled) or new; it
  *  throws for a pick no starting point offers, which only a programming error produces. */
 export function applyStart(stored: RuleSpec | null, pick: SimplePick): RuleSpec {

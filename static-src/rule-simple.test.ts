@@ -2,13 +2,7 @@
 // rule each writes, and `simpleShapeOf`, which accepts a rule only when the simple setup can edit
 // it without dropping anything.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import {
-  CHECK_IN,
-  applyStart,
-  simpleShapeOf,
-  starterSpec,
-  startingPointsFor,
-} from "./rule-simple.js";
+import { CHECK_IN, applyStart, simpleShapeOf, startingPointsFor } from "./rule-simple.js";
 import { CATALOG } from "./__test-helpers__/rule-phrases.js";
 import {
   restoreBrowserLanguages,
@@ -70,15 +64,6 @@ describe("Check in regularly", () => {
     const labels = CHECK_IN.choices().map((c) => c.label.replace(/\s/g, " "));
     expect(labels).toContain("Every morning at 9:00 AM");
     expect(labels).toContain("Every Monday at 9:00 AM");
-  });
-
-  it("is the starter rule: every 2 hours after the Bot's last reply, enabled, with no limits", () => {
-    expect(starterSpec()).toEqual({
-      name: "Check in on the goal",
-      prompt: PROMPT,
-      triggers: [{ every: { anchor: "idle", minutes: 120 }, id: "", kind: "every" }],
-      enabled: true,
-    });
   });
 
   it.each(RHYTHMS)("writes $label as its trigger on a new rule", ({ choice, trigger }) => {

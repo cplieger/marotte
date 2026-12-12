@@ -47,9 +47,10 @@ func serverZone(now time.Time) string {
 }
 
 // ruleTestRequest is POST /api/bots/{id}/rules/test's body. Spec is raw so rule.Decode names a mistyped field by its
-// path.
+// path. RuleID is the id the editor holds the rule under, saved or not.
 type ruleTestRequest struct {
 	Sample    map[string]any  `json:"sample"`
+	RuleID    string          `json:"rule_id"`
 	TriggerID string          `json:"trigger_id"`
 	Spec      json.RawMessage `json:"spec"`
 	UseLast   bool            `json:"use_last"`
@@ -102,12 +103,8 @@ func planRuleTest(c *marotte.Chat, body *ruleTestRequest) (ruleengine.DryRun, []
 	if len(errs) > 0 {
 		return ruleengine.DryRun{}, bad
 	}
-	saved := savedRule(c.Bot.Rules, &spec)
-	var ctx rule.ValidateContext
-	if saved >= 0 {
-		ctx.Kept = triggerIDs(&c.Bot.Rules[saved].Spec)
-	}
-	for _, e := range command.ValidateRuleSpec(spec, ctx) {
+	saved := slices.IndexFunc(c.Bot.Rules, func(r rule.Rule) bool { return r.ID == body.RuleID })
+	for _, e := range command.ValidateRuleSpec(spec) {
 		refuse(joinField("spec", e.Field), e.Error)
 	}
 	t, ok := testedTrigger(&spec, body.TriggerID, refuse)
@@ -153,27 +150,6 @@ func testedTrigger(spec *rule.Spec, id string, refuse func(field, msg string)) (
 		return rule.Trigger{}, false
 	}
 	return spec.Triggers[i], true
-}
-
-// savedRule is the index of the stored rule owning one of spec's minted trigger ids, -1 for a rule not yet saved.
-// The request names no rule id: a minted trigger id is unique within the Bot.
-func savedRule(rules []rule.Rule, spec *rule.Spec) int {
-	for _, t := range spec.Triggers {
-		for i := range rules {
-			if triggerIDs(&rules[i].Spec)[t.ID] {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
-func triggerIDs(spec *rule.Spec) map[string]bool {
-	set := make(map[string]bool, len(spec.Triggers))
-	for _, t := range spec.Triggers {
-		set[t.ID] = true
-	}
-	return set
 }
 
 func joinField(prefix, field string) string {

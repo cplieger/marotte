@@ -1,9 +1,9 @@
 // The Rules block of the Advanced page (triggers/design.md §13.1, §13.4): the Bot's rules as cards in the user's
 // order, and Add rule. It draws what the page hands it and gives every edit back as the whole new list; the page
-// stages and saves it.
+// stages and saves it. A card is keyed by its rule's id, which the rule holds from the moment it is added.
 import { el } from "@cplieger/reactive/dom";
-import { runRuleNow, type BotFieldError } from "./actions/bots.js";
-import { mintRuleKey } from "./bot-draft.js";
+import type { BotFieldError } from "./actions/bots.js";
+import { mintRuleID, mintTriggerID } from "./bot-editor.js";
 import { chevronEl } from "./chevron.js";
 import { carriesContextMention } from "./context-mentions.js";
 import { showContextMenu } from "./context-menu.js";
@@ -16,27 +16,25 @@ import { ruleNext, ruleStatus, type StatusLine } from "./rule-status.js";
 import { ruleSummary, ruleSummaryParts } from "./rule-summary.js";
 import { buildRuleTest, type RuleTest } from "./rule-test.js";
 import { get, turnLive } from "./store.js";
-import { newOpID } from "./transport.js";
-import type { RuleCatalog, RuleSpec, RuleStatus } from "./wire/types.gen.js";
-
-/** One rule on the page: `key` names it on screen, `id` is the server's ("" until saved). */
-export interface PageRule {
-  readonly key: string;
-  readonly id: string;
-  readonly spec: RuleSpec;
-  readonly status: RuleStatus;
-}
+import type { Rule, RuleCatalog, RuleSpec } from "./wire/types.gen.js";
 
 /** What the page hands the block on each paint. */
 interface RulesHost {
   readonly chatID: string;
   readonly draft: boolean;
   readonly catalog: RuleCatalog | null;
-  readonly rules: readonly PageRule[];
-  /** The keys of the rules that differ from what is saved, a new rule's among them. */
+  readonly rules: readonly Rule[];
+  /** The ids of the rules that differ from what is saved, a new rule's among them. */
   readonly changed: ReadonlySet<string>;
+  /** The ids of the rules another device changed too. */
+  readonly conflicted: ReadonlySet<string>;
   /** The block's one way to change the rules. */
-  edit(next: readonly PageRule[]): void;
+  edit(next: readonly Rule[]): void;
+  /** Run now on the saved rule `ruleID`, if the page still shows this Bot. */
+  run(ruleID: string): void;
+  /** A control at `path` ("rule:<id>/trigger:<id>/at.time") shows a value its rule cannot hold, or null once it
+   *  holds one again. */
+  invalid(path: string, message: string | null): void;
 }
 
 export interface RulesBlock {
@@ -44,16 +42,18 @@ export interface RulesBlock {
   paint(host: RulesHost): void;
   /** Check every card's fields as Save does: false with the first refused field focused, its card open. */
   validate(): boolean;
+  /** Drop every card and what it held (open, errors, test panels, Undo rows); the next paint draws afresh. */
+  reset(): void;
   /** A save or a reload of `chatID` landed: the Undo rows of its deleted rules go. */
   settled(chatID: string): void;
   /** Shows a refused save's errors, each under its card's field by rule-relative path, opening the card; answers
-   *  each error's control, its card's header when no field holds it, or null when no card has its key. */
+   *  each error's control, its card's header when no field holds it, or null when no card has its rule. */
   showErrors(errors: readonly RuleError[]): (HTMLElement | null)[];
 }
 
-/** A server error on one rule: its card's key and the path inside the rule ("prompt", "triggers[0].every.minutes"). */
+/** A server error on one rule: its rule's id and the path inside the rule ("prompt", "triggers[0].every.minutes"). */
 export interface RuleError extends BotFieldError {
-  readonly key: string;
+  readonly ruleID: string;
 }
 
 const HINT =
@@ -65,14 +65,13 @@ const RUN_SAVED = "Save changes first: Run now runs the saved rule";
 
 type Field = "name" | "prompt";
 
-function blankRule(): PageRule {
+function blankRule(): Rule {
   return {
-    key: mintRuleKey(),
-    id: "",
+    id: mintRuleID(),
     spec: {
       name: "",
       prompt: "",
-      triggers: [{ id: "", kind: "every", every: { anchor: "last", minutes: 60 } }],
+      triggers: [{ id: mintTriggerID(), kind: "every", every: { anchor: "last", minutes: 60 } }],
       enabled: true,
     },
     status: {},
@@ -160,7 +159,7 @@ interface Card {
 
 interface Deleted {
   readonly key: string;
-  readonly rule: PageRule;
+  readonly rule: Rule;
   readonly index: number;
   readonly row: HTMLElement;
   readonly undo: HTMLButtonElement;
@@ -188,8 +187,8 @@ export function buildRulesBlock(): RulesBlock {
           return;
         }
         const blank = blankRule();
-        open.add(blank.key);
-        edit([...h.rules, blank], () => cards.get(blank.key)?.name);
+        open.add(blank.id);
+        edit([...h.rules, blank], () => cards.get(blank.id)?.name);
       },
     },
     "Add rule",
@@ -203,7 +202,7 @@ export function buildRulesBlock(): RulesBlock {
     el("div", null, add),
   );
 
-  const ruleOf = (key: string): PageRule | undefined => host?.rules.find((r) => r.key === key);
+  const ruleOf = (key: string): Rule | undefined => host?.rules.find((r) => r.id === key);
 
   function flushFocus(): void {
     const target = focusNext?.();
@@ -214,7 +213,7 @@ export function buildRulesBlock(): RulesBlock {
   }
 
   /** Hand `next` to the page; `focus` names what takes focus once the cards are drawn in their new places. */
-  function edit(next: readonly PageRule[], focus?: () => HTMLElement | undefined): void {
+  function edit(next: readonly Rule[], focus?: () => HTMLElement | undefined): void {
     if (focus !== undefined) {
       focusNext = focus;
     }
@@ -232,7 +231,7 @@ export function buildRulesBlock(): RulesBlock {
       showError(c.flow, c.flowError, "");
     }
     if (h !== null) {
-      edit(h.rules.map((r) => (r.key === key ? { ...r, spec: fn(r.spec) } : r)));
+      edit(h.rules.map((r) => (r.id === key ? { ...r, spec: fn(r.spec) } : r)));
     }
   }
 
@@ -310,7 +309,7 @@ export function buildRulesBlock(): RulesBlock {
 
   function move(key: string, by: -1 | 1): void {
     const h = host;
-    const i = h?.rules.findIndex((r) => r.key === key) ?? -1;
+    const i = h?.rules.findIndex((r) => r.id === key) ?? -1;
     const j = i + by;
     if (h === null || i < 0 || j < 0 || j >= h.rules.length) {
       return;
@@ -329,7 +328,7 @@ export function buildRulesBlock(): RulesBlock {
 
   function remove(key: string): void {
     const h = host;
-    const index = h?.rules.findIndex((r) => r.key === key) ?? -1;
+    const index = h?.rules.findIndex((r) => r.id === key) ?? -1;
     const rule = h?.rules[index];
     if (h === null || rule === undefined) {
       return;
@@ -353,7 +352,7 @@ export function buildRulesBlock(): RulesBlock {
     );
     deleted.push({ key, rule, index, row, undo });
     edit(
-      h.rules.filter((r) => r.key !== key),
+      h.rules.filter((r) => r.id !== key),
       () => undo,
     );
   }
@@ -373,7 +372,7 @@ export function buildRulesBlock(): RulesBlock {
   function openMenu(key: string): void {
     const h = host;
     const c = cards.get(key);
-    const i = h?.rules.findIndex((r) => r.key === key) ?? -1;
+    const i = h?.rules.findIndex((r) => r.id === key) ?? -1;
     if (h === null || c === undefined || i < 0) {
       return;
     }
@@ -409,8 +408,8 @@ export function buildRulesBlock(): RulesBlock {
   function runNow(key: string): void {
     const h = host;
     const r = ruleOf(key);
-    if (h !== null && r !== undefined && !h.draft && r.id !== "" && !h.changed.has(key)) {
-      void runRuleNow.dispatch({ chatID: h.chatID, ruleID: r.id, opID: newOpID() });
+    if (h !== null && r !== undefined && !h.draft && !h.changed.has(key)) {
+      h.run(r.id);
     }
   }
 
@@ -512,6 +511,7 @@ export function buildRulesBlock(): RulesBlock {
           ? null
           : {
               chatID: h.chatID,
+              ruleID: r.id,
               spec: r.spec,
               status: r.status,
               catalog: h.catalog,
@@ -577,9 +577,14 @@ export function buildRulesBlock(): RulesBlock {
     return c;
   }
 
-  function paintCard(c: Card, r: PageRule, h: RulesHost, now: number): void {
+  function paintCard(c: Card, r: Rule, h: RulesHost, now: number): void {
     const label = labelOf(r.spec);
     c.root.setAttribute("aria-label", label);
+    if (h.conflicted.has(r.id)) {
+      c.head.setAttribute("aria-invalid", "true");
+    } else {
+      c.head.removeAttribute("aria-invalid");
+    }
     c.title.textContent = label;
     c.more.setAttribute("aria-label", `More for ${label}`);
     c.enabled.checked = r.spec.enabled;
@@ -595,6 +600,9 @@ export function buildRulesBlock(): RulesBlock {
           catalog: h.catalog,
           onChange: (spec) => {
             editSpec(c.key, () => spec);
+          },
+          onInvalid: (path, message) => {
+            host?.invalid(`rule:${c.key}/${path}`, message);
           },
         });
       } else {
@@ -625,11 +633,7 @@ export function buildRulesBlock(): RulesBlock {
     setValue(c.prompt, r.spec.prompt);
     drawErrors(c);
     c.testPanel.paint();
-    const why = h.draft
-      ? "Start the Bot first"
-      : h.changed.has(c.key) || r.id === ""
-        ? RUN_SAVED
-        : "";
+    const why = h.draft ? "Start the Bot first" : h.changed.has(c.key) ? RUN_SAVED : "";
     c.run.disabled = why !== "";
     if (why === "") {
       delete c.run.dataset["tooltip"];
@@ -655,22 +659,29 @@ export function buildRulesBlock(): RulesBlock {
     }
   }
 
+  function reset(): void {
+    shownChat = "";
+    for (const c of cards.values()) {
+      c.ruleFlow?.dispose();
+    }
+    cards.clear();
+    open.clear();
+    errors.clear();
+    deleted = [];
+    list.replaceChildren();
+  }
+
   return {
     root,
+    reset,
     paint(next: RulesHost): void {
       if (next.chatID !== shownChat) {
+        reset();
         shownChat = next.chatID;
-        for (const c of cards.values()) {
-          c.ruleFlow?.dispose();
-        }
-        cards.clear();
-        open.clear();
-        errors.clear();
-        deleted = [];
       }
       host = next;
       paints++;
-      const keys = new Set(next.rules.map((r) => r.key));
+      const keys = new Set(next.rules.map((r) => r.id));
       deleted = deleted.filter((d) => !keys.has(d.key));
       for (const k of [...cards.keys()]) {
         if (!keys.has(k)) {
@@ -682,10 +693,10 @@ export function buildRulesBlock(): RulesBlock {
       }
       const now = Date.now();
       const seq = next.rules.map((r) => {
-        let c = cards.get(r.key);
+        let c = cards.get(r.id);
         if (c === undefined) {
-          c = buildCard(r.key);
-          cards.set(r.key, c);
+          c = buildCard(r.id);
+          cards.set(r.id, c);
         }
         paintCard(c, r, next, now);
         return c.root;
@@ -716,8 +727,8 @@ export function buildRulesBlock(): RulesBlock {
       for (const r of h.rules) {
         for (const f of ["name", "prompt"] as const) {
           const error = check(f, r.spec, h.catalog);
-          setError(r.key, f, error);
-          const c = cards.get(r.key);
+          setError(r.id, f, error);
+          const c = cards.get(r.id);
           if (error !== "" && first === null && c !== undefined) {
             setOpen(c, true);
             first = f === "name" ? c.name : c.prompt;
@@ -726,7 +737,7 @@ export function buildRulesBlock(): RulesBlock {
         r.spec.triggers.forEach((t, j) => {
           if (t.every !== undefined && t.every.minutes < everyMin) {
             const at = placeError(
-              r.key,
+              r.id,
               `triggers[${String(j)}].every.minutes`,
               `Enter ${String(everyMin)} minutes or more`,
             );
@@ -738,7 +749,7 @@ export function buildRulesBlock(): RulesBlock {
       return first === null;
     },
     showErrors(list: readonly RuleError[]): (HTMLElement | null)[] {
-      return list.map((e) => placeError(e.key, e.field, e.error));
+      return list.map((e) => placeError(e.ruleID, e.field, e.error));
     },
     settled(chatID: string): void {
       if (chatID === shownChat && deleted.length > 0) {

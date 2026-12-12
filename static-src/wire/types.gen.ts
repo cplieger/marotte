@@ -444,8 +444,6 @@ export interface BackgroundJobsView {
  * marotte keeps about the Bot lives here, in the chat's own chat.json. Field order is fieldalignment's.
  */
 export interface Bot {
-  /** LastSave is the answer of the last bot_save that sent rules, nil when it sent no op_id. */
-  last_save?: BotSaveAnswer;
   /** Goal is what the Bot keeps working toward. */
   goal: string;
   /** Steering is the user's custom steering for the Bot, markdown. */
@@ -488,17 +486,6 @@ export interface BotMemoryText {
   text: string;
   bytes: number;
   updated_at: number;
-}
-
-/**
- * BotSaveAnswer is what a bot_save with rules and an op_id answered, stored with the Bot so a retry of that op_id
- * answers it again, across a restart, while SpecVersion is still Version.
- */
-export interface BotSaveAnswer {
-  op_id: string;
-  rule_ids: string[];
-  trigger_ids: string[][];
-  version: number;
 }
 
 /** BotSetup is GET /api/bots/{id}/setup: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */

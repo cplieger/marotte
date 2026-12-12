@@ -212,18 +212,11 @@ describe("writing an edited flow", () => {
     expect("condition" in out).toBe(false);
   });
 
-  it("leads each branch with the triggers it holds, naming a new trigger by a placeholder", () => {
-    const fresh: FlowNode = { kind: "event", id: "n-fresh", trigger: { ...trig(""), id: "" } };
+  it("leads each branch with the triggers it holds, by the id each trigger was given", () => {
+    const fresh: FlowNode = { kind: "event", id: "n-fresh", trigger: trig("T7") };
     const out = withFlow(spec([trig("T1")]), OR(AND(fresh, st()), ev("T1")));
-    const placeholder = out.triggers[0]?.id ?? "";
-    expect(placeholder).toMatch(/^new:[A-Za-z0-9_-]{1,16}$/);
-    expect(out.triggers.map((t) => t.id)).toEqual([placeholder, "T1"]);
-    expect(out.condition).toEqual(any(all(by(placeholder), busy), all(by("T1"))));
-  });
-
-  it("leaves a new trigger's id empty when no branch names it", () => {
-    const fresh: FlowNode = { kind: "event", id: "n-fresh", trigger: { ...trig(""), id: "" } };
-    expect(withFlow(spec([trig("T1")]), AND(fresh, st())).triggers[0]?.id).toBe("");
+    expect(out.triggers.map((t) => t.id)).toEqual(["T7", "T1"]);
+    expect(out.condition).toEqual(any(all(by("T7"), busy), all(by("T1"))));
   });
 });
 

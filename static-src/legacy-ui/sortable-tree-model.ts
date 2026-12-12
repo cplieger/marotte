@@ -255,7 +255,7 @@ function distinct(names: readonly (readonly [string, string])[]): string[] {
   });
 }
 
-export interface Grouping {
+interface Grouping {
   readonly targetId: string;
   /** "Group with “…”", qualified and numbered as a slot's name is when shared. */
   readonly name: string;

@@ -178,6 +178,7 @@ func TestRuleCatalogRoute_AnswersTheCatalogue(t *testing.T) {
 
 // testBody is the dry run's request.
 type testBody struct {
+	RuleID    string         `json:"rule_id,omitempty"`
 	Spec      rule.Spec      `json:"spec"`
 	TriggerID string         `json:"trigger_id,omitempty"`
 	Sample    map[string]any `json:"sample,omitempty"`
@@ -279,7 +280,7 @@ func TestRuleTestRoute_SaysWhatWouldHappenNext(t *testing.T) {
 		sent := time.Now().Add(-20 * time.Second).UnixMilli()
 		r.Status.Sent = []int64{sent}
 		seedRulesBot(t, cs, "c1", r)
-		got := decodeBody[marotte.RuleTestAnswer](t, runTest(t, h, "c1", testBody{Spec: spec, Sample: catalogSample(t, rule.KindEvery)}))
+		got := decodeBody[marotte.RuleTestAnswer](t, runTest(t, h, "c1", testBody{RuleID: "R1", Spec: spec, Sample: catalogSample(t, rule.KindEvery)}))
 		want := marotte.RuleTestWait{Reason: marotte.RuleWaitGap, Until: sent + rule.MinGap.Milliseconds()}
 		if got.Wait != want {
 			t.Errorf("wait %+v, want %+v", got.Wait, want)
@@ -287,8 +288,9 @@ func TestRuleTestRoute_SaysWhatWouldHappenNext(t *testing.T) {
 	})
 }
 
-// use_last evaluates the trigger's stored last real event.
-func TestRuleTestRoute_UsesTheTriggersLastRealEvent(t *testing.T) {
+// The dry run finds the saved rule by the rule_id the save names it with: use_last reads a kept trigger's stored last
+// real event, and a trigger the client added validates as new, as the save takes it.
+func TestRuleTestRoute_FindsTheSavedRuleByItsRuleID(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
 	r := everyRule("R1", "T1", 15)
@@ -300,21 +302,22 @@ func TestRuleTestRoute_UsesTheTriggersLastRealEvent(t *testing.T) {
 	st.LastEvent = last
 	r.Status.Triggers["T1"] = st
 	seedRulesBot(t, cs, "c1", r)
+	spec := testSpec(nil, newEvery("T1", 15), newEvery("addedtrigger2", 30))
 
-	rec := runTest(t, h, "c1", testBody{Spec: testSpec(nil, newEvery("T1", 15)), TriggerID: "T1", UseLast: true})
+	rec := runTest(t, h, "c1", testBody{RuleID: "R1", Spec: spec, TriggerID: "T1", UseLast: true})
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("rules/test = %d %s, want 200", rec.Code, rec.Body)
+		t.Fatalf("rules/test = %d %s, want 200: the added trigger is new to R1", rec.Code, rec.Body)
 	}
 	if got := decodeBody[marotte.RuleTestAnswer](t, rec); !strings.Contains(got.Text, "2026-11-16T09:00:00+01:00") {
-		t.Errorf("text = %q, want the stored event's due_at", got.Text)
+		t.Errorf("text = %q, want R1's T1 last event", got.Text)
 	}
 }
 
 // A body breaking the request's rules answers 400 naming the field, and an invalid spec its fields.
 func TestRuleTestRoute_RefusesABadBody(t *testing.T) {
 	t.Parallel()
-	two := testSpec(nil, newEvery("T1", 15), newEvery("new:b", 30))
+	two := testSpec(nil, newEvery("T1", 15), newEvery("new-b", 30))
 	sample := map[string]any{"trigger": "every", "rule": "Tidy", "due_at": "x", "late_by": 0, "anchor": "last"}
 	cases := []struct {
 		name  string
@@ -353,7 +356,7 @@ func TestRuleTestRoute_RefusesABadBody(t *testing.T) {
 	t.Run("a chat that is no Bot", func(t *testing.T) {
 		h, cs, _ := newTestHub()
 		seedChain(t, cs, "c-plain", "sess_a")
-		if rec := runTest(t, h, "c-plain", testBody{Spec: testSpec(nil, newEvery("new:a", 15)), Sample: sample}); rec.Code != http.StatusNotFound {
+		if rec := runTest(t, h, "c-plain", testBody{Spec: testSpec(nil, newEvery("new-a", 15)), Sample: sample}); rec.Code != http.StatusNotFound {
 			t.Errorf("rules/test on a plain chat = %d, want 404", rec.Code)
 		}
 	})

@@ -30,7 +30,12 @@ vi.mock("./router.js", async (importOriginal) => ({
 import { info as toastInfo, success as toastSuccess } from "./toast.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
 import { _resetBotSetupForTest, closeBotSetup, initBotSetup } from "./bot-setup.js";
-import { _resetBotAdvancedForTest, closeBotAdvanced, initBotAdvanced } from "./bot-advanced.js";
+import {
+  _resetBotAdvancedForTest,
+  closeBotAdvanced,
+  initBotAdvanced,
+  openBotAdvanced,
+} from "./bot-advanced.js";
 import { ruleSummary } from "./rule-summary.js";
 import { setCatalogModels, setCatalogPhase } from "./model-list.js";
 import { setPainted, setSessions } from "./store.js";
@@ -43,8 +48,11 @@ import {
 } from "./__test-helpers__/browser-languages.js";
 import {
   NESTED,
+  STARTER,
   checkIn,
   commands,
+  deferred,
+  every,
   installServer,
   mountChatView,
   resetServer,
@@ -52,6 +60,7 @@ import {
   saves,
   server,
   session,
+  setupOf,
 } from "./__test-helpers__/bot-server.js";
 import {
   announced,
@@ -66,12 +75,13 @@ import {
   nameOf,
   openBotPage,
   page,
+  pick,
   showDraft,
   type,
   unsaved,
   visible,
 } from "./__test-helpers__/bot-page.js";
-import type { Rule, RuleSpec } from "./wire/types.gen.js";
+import type { Rule, RuleSpec, RuleTrigger } from "./wire/types.gen.js";
 
 const HINT =
   "Each rule sends this Bot a prompt when something happens. Rules run only while the Bot is created, open and not paused.";
@@ -104,6 +114,27 @@ function moreOf(card: HTMLElement): HTMLButtonElement {
 }
 
 const named = (name: string, spec: RuleSpec = checkIn()): RuleSpec => ({ ...spec, name });
+
+const RULE_ID = /^[a-z2-7]{26}$/;
+const TRIGGER_ID = /^[a-z2-7]{13}$/;
+
+const at = (id: string): RuleTrigger => ({
+  at: { days: "weekdays", time: "09:00", weekdays: [1, 2, 3, 4, 5] },
+  id,
+  kind: "at",
+});
+
+/** The row that ends a card's top group, outside its members: its Add and Add group. */
+function rootEnd(card: HTMLElement): HTMLElement {
+  const root = card.querySelector<HTMLElement>("[data-sortable-group]");
+  const end = [...(root?.querySelectorAll<HTMLElement>(".rule-flow-end") ?? [])].find(
+    (e) => e.closest("[data-sortable-group]") === root,
+  );
+  if (end === undefined) {
+    throw new Error("the card's flow has no end row");
+  }
+  return end;
+}
 
 const three = (): Rule[] => [
   rule("R1", named("Morning check")),
@@ -360,7 +391,7 @@ describe("staged edits on a card", () => {
     expect(unsaved()).toBe("1 unsaved change");
   });
 
-  it("saves a new rule with no rule id, its trigger id empty", async () => {
+  it("saves a new rule under the ids it was given when added, and is clean once saved", async () => {
     await openBotPage([]);
     button("Add rule").click();
     const added = cards()[0] as HTMLElement;
@@ -371,14 +402,143 @@ describe("staged edits on a card", () => {
       expect(saves()).toHaveLength(1);
     });
     const [sent] = saves()[0]?.rules ?? [];
-    expect(sent?.rule_id).toBeUndefined();
+    expect(sent?.rule_id).toMatch(RULE_ID);
     expect(sent?.spec).toMatchObject({
       name: "Nightly digest",
       prompt: "Write the digest.",
       enabled: true,
     });
     expect(sent?.spec.triggers).toHaveLength(1);
-    expect(sent?.spec.triggers[0]?.id).toBe("");
+    expect(sent?.spec.triggers[0]?.id).toMatch(TRIGGER_ID);
+    await vi.waitFor(() => {
+      expect(announced()).toContain("Saved");
+    });
+    expect(unsaved()).toBe("");
+    expect(server.setup.bot?.rules?.map((r) => r.id)).toEqual([sent?.rule_id]);
+  });
+
+  it("saves a trigger added to a rule under the id it was given, is clean, and sends that id again", async () => {
+    await openBotPage([rule("R1", checkIn({ triggers: [every(120), at("T2")] }))]);
+    const card = cards()[0] as HTMLElement;
+    open(card);
+    button("Add", rootEnd(card)).click();
+    chooseMenuItem("Something happens");
+    expect(unsaved()).toBe("1 unsaved change");
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    const ids = saves()[0]?.rules?.[0]?.spec.triggers.map((t) => t.id) ?? [];
+    expect(ids.slice(0, 2)).toEqual(["T1", "T2"]);
+    expect(ids).toHaveLength(3);
+    expect(ids[2]).toMatch(TRIGGER_ID);
+    await vi.waitFor(() => {
+      expect(announced()).toContain("Saved");
+    });
+    expect(unsaved()).toBe("");
+    type(field<HTMLTextAreaElement>("Prompt", cards()[0] as HTMLElement), "Look again.");
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(2);
+    });
+    expect(saves()[1]?.rules?.[0]?.spec.triggers.map((t) => t.id)).toEqual(ids);
+    expect(server.setup.bot?.rules?.[0]?.spec.triggers.map((t) => t.id)).toEqual(ids);
+  });
+});
+
+describe("a control that holds no value", () => {
+  it("holds Save changes while a cleared time is on screen, saying why under it", async () => {
+    await openBotPage([rule("R1", checkIn({}, at("T1")))]);
+    const card = cards()[0] as HTMLElement;
+    open(card);
+    const time = field("Time", card);
+    time.value = "";
+    time.dispatchEvent(new Event("change", { bubbles: true }));
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox before noon.");
+    expect(described(field("Time", card))).toContain("Enter a time");
+    expect(button("Save changes").disabled).toBe(true);
+    button("Save changes").click();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(saves()).toEqual([]);
+    const filled = field("Time", card);
+    filled.value = "10:30";
+    filled.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(button("Save changes").disabled).toBe(false);
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(saves()[0]?.rules?.[0]?.spec.triggers[0]?.at?.time).toBe("10:30");
+    expect(saves()[0]?.goal).toBe("Triage the inbox before noon.");
+  });
+
+  it("holds Create bot while an interval is blank, saying why under it", async () => {
+    await showDraft([STARTER]);
+    await followAdvanced();
+    type(field<HTMLTextAreaElement>("Goal"), "Keep my open pull requests reviewed");
+    const card = cards()[0] as HTMLElement;
+    open(card);
+    type(field("Every", card), "");
+    expect(described(field("Every", card))).toContain("Enter 5 minutes or more");
+    expect(button("Create bot").disabled).toBe(true);
+    button("Create bot").click();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(saves()).toEqual([]);
+  });
+});
+
+describe("moving to another Bot's page", () => {
+  /** Show Bot c-bot2's page over c-bot's open one, its first read held by `read`, or failing when null. */
+  async function toOtherBot(read: ReturnType<typeof deferred> | null): Promise<void> {
+    server.setup = setupOf("active", [rule("R9", named("Evening check"))], {
+      name: "Release watch",
+    });
+    if (read === null) {
+      server.failSetup = 2;
+    } else {
+      server.holdSetup = read;
+    }
+    const reads = server.setupReads;
+    setSessions([session("c-bot", "active"), session("c-bot2", "active"), session("c-other")]);
+    openBotAdvanced("c-bot2");
+    setPainted("c-bot2");
+    await vi.waitFor(() => {
+      expect(server.setupReads).toBeGreaterThan(reads);
+      expect(page().getAttribute("aria-busy")).toBe("true");
+    });
+  }
+
+  it("clears the last Bot's cards and disables its form until the next Bot's first read lands", async () => {
+    await openBotPage([rule("R1", named("Morning check"))]);
+    open(cardNamed("Morning check"));
+    const read = deferred();
+    await toOtherBot(read);
+    expect(cards()).toEqual([]);
+    expect(buttons(page(), "Run now")).toEqual([]);
+    const goal = field<HTMLTextAreaElement>("Goal");
+    expect(goal.value).toBe("");
+    expect(goal.disabled).toBe(true);
+    read.resolve();
+    await vi.waitFor(() => {
+      expect(cards().map((c) => c.getAttribute("aria-label"))).toEqual(["Evening check"]);
+      expect(page().getAttribute("aria-busy")).toBe("false");
+    });
+    expect(field<HTMLTextAreaElement>("Goal").disabled).toBe(false);
+  });
+
+  it("runs nothing for a Run now pressed on the last Bot's card once the next Bot's read failed", async () => {
+    await openBotPage([rule("R1", named("Morning check"))]);
+    const card = cardNamed("Morning check");
+    open(card);
+    const stale = button("Run now", card);
+    await toOtherBot(null);
+    await vi.waitFor(() => {
+      expect(buttons(page(), "Retry")).toHaveLength(1);
+    });
+    expect(cards()).toEqual([]);
+    stale.click();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(commands("bot_rule_run_now")).toEqual([]);
   });
 });
 
@@ -585,19 +745,85 @@ describe("Test this rule", () => {
       expect(panel.textContent).toContain("Too many tests in a minute. Try again at 14:06.");
     });
   });
+
+  it("dry-runs a new rule under the rule and trigger ids its save then sends", async () => {
+    await openBotPage([]);
+    button("Add rule").click();
+    const card = cards()[0] as HTMLElement;
+    type(field("Name", card), "Nightly digest");
+    type(field<HTMLTextAreaElement>("Prompt", card), "Write the digest.");
+    button("Add", rootEnd(card)).click();
+    chooseMenuItem("Something is true");
+    button("Test this rule", card).click();
+    button("Run test", card.querySelector(".bot-rule-test") as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(server.tests).toHaveLength(1);
+    });
+    const [tested] = server.tests;
+    expect(tested?.rule_id).toMatch(RULE_ID);
+    const ids = tested?.spec.triggers.map((t) => t.id) ?? [];
+    expect(ids).toHaveLength(1);
+    expect(ids[0]).toMatch(TRIGGER_ID);
+    expect(tested?.trigger_id).toBe(ids[0]);
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    const [sent] = saves()[0]?.rules ?? [];
+    expect(sent?.rule_id).toBe(tested?.rule_id);
+    expect(sent?.spec.triggers.map((t) => t.id)).toEqual(ids);
+  });
+
+  it("hides a result once the rule it ran on is edited, and shows it again when the edit is undone", async () => {
+    const panel = await openTest();
+    const card = cards()[0] as HTMLElement;
+    button("Run test", panel).click();
+    const outcome = (): string =>
+      visible(panel.querySelector(".bot-rule-test-outcome"))
+        ? (panel.querySelector(".bot-rule-test-outcome")?.textContent.trim() ?? "")
+        : "";
+    await vi.waitFor(() => {
+      expect(outcome()).toBe("Would send the prompt");
+    });
+    const op = (): HTMLSelectElement =>
+      [...card.querySelectorAll<HTMLSelectElement>(".rule-flow-state select")].find(
+        (sel) => sel.labels?.[0]?.textContent.trim() === "Operator",
+      ) as HTMLSelectElement;
+    const was = op().value;
+    pick(op(), was === "not" ? "is" : "not");
+    expect(outcome()).toBe("");
+    pick(op(), was);
+    expect(outcome()).toBe("Would send the prompt");
+  });
+
+  it("drops a reply for a rule edited while its test was out", async () => {
+    const panel = await openTest();
+    const card = cards()[0] as HTMLElement;
+    const held = deferred();
+    server.holdTest = held;
+    button("Run test", panel).click();
+    await vi.waitFor(() => {
+      expect(server.tests).toHaveLength(1);
+    });
+    type(field<HTMLTextAreaElement>("Prompt", card), "Draft them now.");
+    held.resolve();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(panel.querySelector(".bot-rule-test-outcome")).toBeNull();
+    expect(announced()).not.toContain("Would send the prompt");
+  });
 });
 
 // ---- the server's refusals ----------------------------------------------------------------------
 
 describe("a refused save", () => {
   const refuse = (fields: { field: string; error: string }[]) => {
-    server.refuseNext = {
+    server.refusals.push({
       ok: false,
       status: 400,
       reason: "bot_invalid",
       error: "this Bot's setup has errors",
       body: { error: "this Bot's setup has errors", reason: "bot_invalid", fields },
-    };
+    });
   };
 
   it("puts one error under its field, opening its card and focusing the field", async () => {
