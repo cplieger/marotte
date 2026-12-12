@@ -438,6 +438,32 @@ func TestStart_ChildEnvironmentPinsTheLocale(t *testing.T) {
 	}
 }
 
+// KAS runs every command it hosts with SHELL, so the engine carries the agent shell and never an inherited SHELL. Not
+// parallel: it sets an environment variable.
+func TestEngineEnv_ShellNamesTheAgentShell(t *testing.T) {
+	t.Setenv("SHELL", "/usr/bin/zsh")
+	for _, tc := range []struct {
+		name       string
+		agentShell string
+		want       []string
+	}{
+		{name: "agent shell", agentShell: "/opt/marotte/agent-shell/bash", want: []string{"SHELL=/opt/marotte/agent-shell/bash"}},
+		{name: "no agent shell"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var carried []string
+			for _, line := range spawnEnvDump(t, &marotte.EngineOpts{AgentShell: tc.agentShell}) {
+				if strings.HasPrefix(line, "SHELL=") {
+					carried = append(carried, line)
+				}
+			}
+			if !slices.Equal(carried, tc.want) {
+				t.Errorf("AgentShell %q: engine environment carries %q, want %q", tc.agentShell, carried, tc.want)
+			}
+		})
+	}
+}
+
 // TestEngineEnv_NodeOptionsComposedByNodeopts pins that a heap setting reaches the engine's NODE_OPTIONS through
 // nodeopts.WithHeapLimit, with the inherited options kept, and that 0 leaves the inherited value untouched. Not
 // parallel: it sets an environment variable.
