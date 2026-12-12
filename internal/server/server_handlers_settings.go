@@ -165,7 +165,7 @@ func handleSteeringPut(w http.ResponseWriter, r *http.Request, path string) {
 	var body struct {
 		Content string `json:"content"`
 	}
-	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
+	if err := httpreply.DecodeStoredTextInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "bad request")
 		return
 	}

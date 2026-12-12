@@ -1,12 +1,15 @@
 package httpreply
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/jsonx"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
 
@@ -16,6 +19,33 @@ import (
 // Returns true when v was populated successfully; false when an error
 // response has already been written to w.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSON(w, r, v, httpserver.DecodeJSONInto)
+}
+
+// DecodeStoredText is DecodeJSON through DecodeStoredTextInto, for a body that sends back text the client loaded.
+func DecodeStoredText(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSON(w, r, v, DecodeStoredTextInto)
+}
+
+// DecodeStoredTextInto is httpserver.DecodeJSONInto for a body whose strings carry text the client loaded from
+// disk or a store and sends back: it admits a Unicode noncharacter, which is valid text a file can hold (jsonx
+// Limits.RefuseNoncharacters), and makes every other refusal. v points at a struct. Its error is io.EOF for an
+// empty, blank or null body, the *http.MaxBytesError past maxBytes, or jsonx.Unmarshal's.
+func DecodeStoredTextInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
+	httpserver.LimitBody(w, r, maxBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	if value := bytes.Trim(data, " \t\r\n"); len(value) == 0 || string(value) == "null" {
+		return io.EOF
+	}
+	return jsonx.Unmarshal(data, v, jsonx.Limits{MaxBytes: len(data), RefuseUnknownFields: true})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any,
+	decode func(http.ResponseWriter, *http.Request, any, int64) error,
+) bool {
 	if ct := r.Header.Get("Content-Type"); ct != "" &&
 		!strings.HasPrefix(ct, MIMETypeJSON) {
 		slog.Debug("httpreply: decode bad content-type",
@@ -23,9 +53,9 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		BadRequest(w, "expected "+MIMETypeJSON)
 		return false
 	}
-	// httpserver.DecodeJSONInto caps, decodes and rejects trailing data but writes
-	// nothing, so the 413/400 split and the envelope are written here.
-	if err := httpserver.DecodeJSONInto(w, r, v, httpserver.MaxJSONBody); err != nil {
+	// decode caps, decodes and rejects trailing data but writes nothing, so the
+	// 413/400 split and the envelope are written here.
+	if err := decode(w, r, v, httpserver.MaxJSONBody); err != nil {
 		if refuseTooLarge(w, r, err) {
 			return false
 		}

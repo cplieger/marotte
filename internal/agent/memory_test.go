@@ -76,6 +76,28 @@ func TestHandleMemoryOne_AddressesByIDAndMapsTheEdit(t *testing.T) {
 	}
 }
 
+// TestHandleMemoryOne_EditKeepsANoncharacter: the edit form sends back the content it loaded, which can hold
+// a Unicode noncharacter.
+func TestHandleMemoryOne_EditKeepsANoncharacter(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.callResults = map[string]json.RawMessage{methodKiroMemoryUpdate: json.RawMessage(
+		`{"memory":{"id":"m1","memoryType":"SEMANTIC","title":"t","summary":"s","content":"a\uffffb"}}`,
+	)}
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/memory/m1", strings.NewReader(`{"content":"a\uffffb"}`))
+	req.SetPathValue("id", "m1")
+	rec := httptest.NewRecorder()
+	h.config.handleMemoryOne(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if got := br.paramsFor(methodKiroMemoryUpdate)["content"]; got != "a\uffffb" {
+		t.Errorf("update content = %q, want %q", got, "a\uffffb")
+	}
+}
+
 func TestHandleMemoryOne_DeleteByID(t *testing.T) {
 	t.Parallel()
 	h, _, br := newTestHub()
