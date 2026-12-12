@@ -3,10 +3,12 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -248,6 +250,110 @@ func TestRunTurnRangeRoute_ServesTheTailAnd404sAnUnknownTurn(t *testing.T) {
 	if code := get("", turn, "").Code; code != http.StatusBadRequest {
 		t.Fatalf("missing workflow id status = %d, want 400", code)
 	}
+}
+
+// A range read decodes its answer and at most 31 entries below it, plus the call a returned result joins: every
+// other line further below is overwritten at the same length with undecodable bytes, which a whole-turn read fails on.
+func TestRunTurnRange_SeeksToTheEntryItStartsFrom(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	r := newRunLog(dir)
+	ctx := t.Context()
+	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "root/step", SessionID: "sess-a"}, "c-1")
+	if err != nil {
+		t.Fatalf("Setup: Open: %v", err)
+	}
+	if _, err := turn.ToolCall(ctx, "", loadSkillCall()); err != nil {
+		t.Fatalf("Setup: ToolCall: %v", err)
+	}
+	for i := range 100 {
+		if _, err := turn.ToolCall(ctx, "", &marotte.EntryToolCall{ID: fmt.Sprintf("filler-%d", i)}); err != nil {
+			t.Fatalf("Setup: ToolCall filler-%d: %v", i, err)
+		}
+	}
+	if _, err := turn.ToolResult(ctx, "", "tc-1", &marotte.EntryToolResult{Status: marotte.ToolCompleted}); err != nil {
+		t.Fatalf("Setup: ToolResult: %v", err)
+	}
+	const from = 100
+	spoilRunLog(t, filepath.Join(dir, runLogDir, "wf1", "entries.jsonl"), func(e *marotte.Entry) bool {
+		return e.Turn == turn.ID() && e.Seq < from-31 && e.ID != "tc-1"
+	})
+
+	checkSeekedTail(t, r, turn.ID(), from)
+}
+
+// A parallel step's lines split the read turn into one range per line: the ranges wholly below the seek point are
+// dropped, so neither their spoiled lines nor the other turn's are read.
+func TestRunTurnRange_SeeksPastTheRangesAParallelStepInterleaves(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	r := newRunLog(dir)
+	ctx := t.Context()
+	turn, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "root/a", SessionID: "sess-a"}, "c-1")
+	if err != nil {
+		t.Fatalf("Setup: Open root/a: %v", err)
+	}
+	if _, err := turn.ToolCall(ctx, "", loadSkillCall()); err != nil {
+		t.Fatalf("Setup: ToolCall: %v", err)
+	}
+	other, _, err := r.open(ctx, &translate.RunStep{RunID: "wf1", NodePath: "root/b", SessionID: "sess-b"}, "c-1")
+	if err != nil {
+		t.Fatalf("Setup: Open root/b: %v", err)
+	}
+	for i := range 100 {
+		if _, err := turn.ToolCall(ctx, "", &marotte.EntryToolCall{ID: fmt.Sprintf("filler-%d", i)}); err != nil {
+			t.Fatalf("Setup: ToolCall filler-%d: %v", i, err)
+		}
+		if _, err := other.ToolCall(ctx, "", &marotte.EntryToolCall{ID: fmt.Sprintf("other-%d", i)}); err != nil {
+			t.Fatalf("Setup: ToolCall other-%d: %v", i, err)
+		}
+	}
+	if _, err := turn.ToolResult(ctx, "", "tc-1", &marotte.EntryToolResult{Status: marotte.ToolCompleted}); err != nil {
+		t.Fatalf("Setup: ToolResult: %v", err)
+	}
+	const from = 100
+	spoilRunLog(t, filepath.Join(dir, runLogDir, "wf1", "entries.jsonl"), func(e *marotte.Entry) bool {
+		return e.Turn == other.ID() || e.Turn == turn.ID() && e.Seq < from-31 && e.ID != "tc-1"
+	})
+
+	checkSeekedTail(t, r, turn.ID(), from)
+}
+
+// spoilRunLog overwrites each line spoil picks at the same length with undecodable bytes, so the index's offsets hold.
+func spoilRunLog(t *testing.T, path string, spoil func(*marotte.Entry) bool) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("Setup: read the log: %v", err)
+	}
+	lines := bytes.SplitAfter(raw, []byte("\n"))
+	for i, line := range lines {
+		var e marotte.Entry
+		if json.Unmarshal(line, &e) != nil || !spoil(&e) {
+			continue
+		}
+		lines[i] = append(bytes.Repeat([]byte("x"), len(line)-1), '\n')
+	}
+	if err := os.WriteFile(path, bytes.Join(lines, nil), 0o600); err != nil {
+		t.Fatalf("Setup: spoil the log: %v", err)
+	}
+}
+
+// checkSeekedTail wants turn's seqs from to from+2, ending on tc-1's result titled from its call below from.
+func checkSeekedTail(t *testing.T, r *runLog, turn string, from uint64) {
+	t.Helper()
+	entries, _, _, found, err := r.turnRange(t.Context(), "wf1", turn, from)
+	if err != nil || !found {
+		t.Fatalf("turnRange(from=%d) = found %v, err %v; want the tail", from, found, err)
+	}
+	seqs := make([]uint64, len(entries))
+	for i := range entries {
+		seqs[i] = entries[i].Seq
+	}
+	if !slices.Equal(seqs, []uint64{from, from + 1, from + 2}) || entries[2].Kind != marotte.EntryKindToolResult {
+		t.Fatalf("turnRange(from=%d) = seqs %v kinds %v, want %d to %d ending on the tool_result", from, seqs, kinds(entries), from, from+2)
+	}
+	checkLandCard(t, entries, marotte.EntryKindToolResult)
 }
 
 func stampRefs(s []marotte.SubjectStamp) []string {

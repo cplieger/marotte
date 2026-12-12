@@ -239,6 +239,8 @@ func (rt *Runtime) chatSessionOpts(ctx context.Context, rec *marotte.Chat, ask *
 	}
 	opts.Features.Messaging = chatMessagingOn(s.Features.Messaging, rec)
 	if rec.IsStartedBot() {
+		// A session a Bot created would run outside the Bot's profile, pause and budgets.
+		opts.Features.LocalSessions = false
 		opts.CustomAgents = []marotte.ClientCustomAgent{bot.Role(rec, botPaths(), s.Presets)}
 		if doc, ok := bot.SteeringDoc(rec); ok {
 			opts.Steering = append(slices.Clone(steering), doc)

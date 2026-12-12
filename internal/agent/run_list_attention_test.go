@@ -18,7 +18,7 @@ func (w *tableWorld) closes() []attentionClose {
 	return w.l.takeEffects().closed
 }
 
-// steeredHead is a running user turn m-a whose prompt is written, with wake d offered to it and queued by kiro-cli.
+// steeredHead is a running user turn m-a kiro-cli started, with wake d offered to it and queued by kiro-cli.
 func steeredHead(t *testing.T) *tableWorld {
 	t.Helper()
 	w := newTableWorld()

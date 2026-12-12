@@ -91,10 +91,11 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 	consent := permissionConsent(&req.Meta.Kiro.Consent, t.askReachOrigin(chatID, &req.Meta.Kiro))
 
 	evt := marotte.NewEvent(marotte.EventPermissionNeeded, chatID, marotte.PermissionNeededPayload{
-		MCPTool:    mcpTool,
-		Consent:    consent,
-		Command:    permissionCommand(req.Meta.Kiro.Command),
-		ToolCallID: req.ToolCall.ToolCallID,
+		MCPTool:       mcpTool,
+		Consent:       consent,
+		Command:       permissionCommand(req.Meta.Kiro.Command),
+		CreateSession: createSessionAsk(req.Meta.Kiro.CreateSession),
+		ToolCallID:    req.ToolCall.ToolCallID,
 		// Every shown string here is a decision surface, defused: a Bidi override in the title could
 		// render `rm -rf /workspace` as a harmless command (see displayText).
 		Title:              title,
@@ -284,3 +285,18 @@ func ManagedConsentScope(scope string) bool {
 // ConsentScopeKiro is the `_meta.kiro.consent.scope` of Kiro's own ask rules, such as the one guarding the files it
 // loads or runs in later sessions; an explicit ask at it outranks every allow rule.
 const ConsentScopeKiro = "kiro"
+
+// createSessionAsk is the shown form of a create_session ask, nil on any other ask.
+func createSessionAsk(a *acpCreateSessionAsk) *marotte.CreateSessionAsk {
+	if a == nil {
+		return nil
+	}
+	out := &marotte.CreateSessionAsk{}
+	if p := permissionCommand(a.Prompt); p != nil {
+		out.Prompt = *p
+	}
+	if r := a.Requested; r != nil {
+		out.Agent, out.Model, out.Effort = displayText(r.Agent), displayText(r.ModelID), displayText(r.EffortLevel)
+	}
+	return out
+}

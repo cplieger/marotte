@@ -22,6 +22,7 @@ vi.mock("./tool-card.js", () => ({
   // Inert: these cards have no `.tool-header`, so the real writer would be a no-op anyway.
   syncSilenceMarker: vi.fn(),
   syncOffloadLink: vi.fn(),
+  syncCreatedChatLink: vi.fn(),
   syncCodeIndex: vi.fn(),
   syncInteractionFact: vi.fn(),
   syncHookRefusal: vi.fn(),

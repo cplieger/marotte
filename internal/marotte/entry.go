@@ -258,6 +258,8 @@ type EntryToolResult struct {
 	Output     string     `json:"output,omitempty"`
 	TerminalID string     `json:"terminal_id,omitempty"`
 	WorkflowID string     `json:"workflow_id,omitempty"`
+	// CreatedSession is ToolCall's.
+	CreatedSession string `json:"created_session,omitempty"`
 	// AgentSubtaskID is set when an update named the delegate after the create: a sub-agent kiro-cli runs as its
 	// own session is named by its job.
 	AgentSubtaskID string `json:"agent_subtask_id,omitempty"`
@@ -951,6 +953,7 @@ func EntryToolResultOf(tc *ToolCall) EntryToolResult {
 		OutputSpans: tc.OutputSpans,
 
 		AgentSubtaskID: tc.AgentSubtaskID,
+		CreatedSession: tc.CreatedSession,
 
 		Diffs:       tc.Diffs,
 		Locations:   tc.Locations,

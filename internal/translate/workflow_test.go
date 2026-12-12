@@ -475,7 +475,7 @@ func TestForgetRunSteps_DropsOneRunsSessions(t *testing.T) {
 	tr.RecordStepSession("sess_b", "wf_1", "b", "b")
 	tr.RecordStepSession("sess_c", "wf_2", "c", "c")
 
-	tr.ForgetRunSteps("wf_1")
+	tr.ForgetRunSteps(t.Context(), "wf_1")
 
 	for _, id := range []string{"sess_a", "sess_b"} {
 		if _, ok := tr.steps.lookup(id); ok {

@@ -118,15 +118,21 @@ func framedLen(frames [][]byte) int {
 	return n
 }
 
-// withoutCommandText is a permission ask with its command reduced to the byte count; ok is false for any other
-// event.
+// withoutCommandText is a permission ask with its command, or a create-session ask's task, reduced to the byte
+// count; ok is false for any other event.
 func withoutCommandText(evt marotte.ServerEvent) (marotte.ServerEvent, bool) {
 	p, ok := evt.Payload.(marotte.PermissionNeededPayload)
-	if !ok || p.Command == nil {
+	if !ok || (p.Command == nil && p.CreateSession == nil) {
 		return evt, false
 	}
-	c := p.Command
-	p.Command = &marotte.PermissionCommand{OmittedBytes: len(c.Text) + c.OmittedBytes + len(c.Tail)}
+	if c := p.Command; c != nil {
+		p.Command = &marotte.PermissionCommand{OmittedBytes: len(c.Text) + c.OmittedBytes + len(c.Tail)}
+	}
+	if s := p.CreateSession; s != nil {
+		slim := *s
+		slim.Prompt = marotte.PermissionCommand{OmittedBytes: len(s.Prompt.Text) + s.Prompt.OmittedBytes + len(s.Prompt.Tail)}
+		p.CreateSession = &slim
+	}
 	evt.Payload = p
 	return evt, true
 }

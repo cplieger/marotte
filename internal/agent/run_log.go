@@ -431,6 +431,14 @@ func decodeTurns(read *chat.TurnRead) ([]marotte.Entry, error) {
 	return read.Entries()
 }
 
+// decodeRange is decodeTurns for a read from a seq, with the tool_calls below it that its results join.
+func decodeRange(read *chat.TurnRead) (entries, calls []marotte.Entry, err error) {
+	if stepReadHook != nil {
+		stepReadHook()
+	}
+	return read.Range()
+}
+
 // stepTurns is one step path's transcript: its turns in file order, open tails, and one run_turn stamp per
 // open turn. found is false with no such turn.
 func (r *runLog) stepTurns(ctx context.Context, workflowID, nodePath string) (entries []marotte.Entry, open []marotte.OpenEntry, stamps []marotte.SubjectStamp, found bool, err error) {
@@ -488,24 +496,14 @@ func (r *runLog) turnRange(ctx context.Context, workflowID, turn string, from ui
 			}
 		}
 	}
-	// Read from 0: a result in the tail is titled from its call, which may precede from.
-	read, err := l.SnapshotTurns([]string{turn}, 0)
+	read, err := l.SnapshotTurns([]string{turn}, from)
 	r.mu.Unlock()
 	if err != nil || read == nil {
 		return nil, nil, nil, false, err
 	}
-	whole, err := decodeTurns(read)
+	entries, calls, err := decodeRange(read)
 	if err != nil {
 		return nil, nil, nil, false, err
-	}
-	var calls []marotte.Entry
-	for _, e := range whole {
-		switch {
-		case e.Seq >= from:
-			entries = append(entries, e)
-		case e.Kind == marotte.EntryKindToolCall:
-			calls = append(calls, e)
-		}
 	}
 	marotte.ServeToolEntries(entries, calls)
 	// The page speaks for its newest entry, or for the seq before from when empty.

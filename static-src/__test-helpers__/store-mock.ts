@@ -36,6 +36,7 @@ export const storeMock = {
   getPainted: vi.fn((): undefined => undefined),
   get: vi.fn((): undefined => undefined),
   watchSession: vi.fn((): undefined => undefined),
+  chatOnSession: vi.fn((): undefined => undefined),
   setSessions: vi.fn(),
   setActive: vi.fn(),
   setPainted: vi.fn(),

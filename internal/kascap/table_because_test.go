@@ -244,7 +244,7 @@ object without the member records no effort, so unset leaves the planning step
 of a run started from a prose request (wf-workflow-creator) at that agent's own
 effortLevel, and a stated value replaces the record on load.`,
 	"setting-object.sessionTools": `SENT on both session doors as {"messaging": {"enabled": bool},
-"awareness": {"enabled": bool}, "cloud": {"enabled": false}, "local": {"enabled": false}}. messaging is the Messages between chats
+"awareness": {"enabled": bool}, "cloud": {"enabled": false}, "local": {"enabled": bool}}. messaging is the Messages between chats
 setting (chat_messaging_enabled, default off, kiro-cli's own
 sessionToolsMessaging default); awareness is Search other chats
 (chat_awareness_enabled, default off, kiro-cli's own sessionToolsAwareness
@@ -275,13 +275,18 @@ on load an absent member leaves that in force. marotte therefore states it false
 on every session/new and session/load: the session layer overrides every other
 one, and a stated false clears the persisted field. There is no setting for it.
 
-local is sessionToolsLocal (default off, record field localSessionsEnabled), which
-gives the agent create_session for a new session on the same engine, opened and
-first prompted by KAS itself (localSessionCreation). marotte opens every session
-it hosts, so a session the agent made would have no chat, and its permission asks
-would reach the engine lane, which answers them cancelled. It is the same layered
-setting as cloud, so marotte states it false on both doors for the same reason.
-There is no setting for it.
+local is Chats can start chats (chat_local_sessions_enabled, default off, kiro-cli's
+own sessionToolsLocal default, record field localSessionsEnabled), which gives the
+agent create_session for a new session on the same engine and folders, opened,
+linked and first prompted by KAS itself (localSessionCreation) outside plan,
+autonomous and spec modes and never in a workflow step. marotte adopts that session
+as a chat from the creator's create_session result, so its frames and asks reach a
+chat. A started Bot's doors state it false, since a session a Bot created would run
+outside the Bot's profile, pause and budgets; run-host and observer doors state it
+false too. It is stated in every state for the reason cloud is: a layered setting,
+and a stated false clears the persisted field on load. KAS reads it only on
+session/new and session/load (only sessionToolsMessaging is a live config option),
+so it is in the session-door fingerprint and a change reloads resident chats.
 `,
 	"setting-object.sendMessage": `SENT on the engine's initialize as {"deliveryLimit": n} when "Messages per
 exchange" (chat_message_delivery_limit) holds a value other than kiro-cli's own
@@ -292,9 +297,11 @@ one exchange between two sessions passes it, until either side's user sends a ne
 prompt. Initialize-only, so a change applies when the engine restarts.`,
 	"setting-object.localSessions": `Withheld. KAS reads settings.localSessions {maxChildren, maxDepth} from the
 initialize block (the localSessionsMaxChildren and localSessionsMaxDepth registry
-rows) as the limits on sessions the agent creates with the local create_session.
-The sessionTools row states local false on every session door, so no session
-marotte opens can create one and the limits bound nothing.`,
+rows) as the limits on sessions the agent creates with the local create_session:
+how many children one session may create over its life (default 100, counted from
+KAS's link record, so a closed child still counts) and how deep a chain of created
+sessions may go (default 2). marotte has no reason to differ from kiro-cli's
+limits, so it withholds the object and KAS's defaults apply.`,
 	"setting.backgroundExecution": `SENT {"enabled": true} on both session doors, so every session marotte
 creates (chat, run host, observer) and every workflow step (KAS copies the
 parent's resolved value into run state) uses KAS's control_process class: a start

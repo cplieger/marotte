@@ -266,6 +266,19 @@ export function get(id: string): Session | undefined {
   return sessions.get(id);
 }
 
+/** The chat the store holds on ACP session `acpSessionID`, current or prior, undefined when it holds none. */
+export function chatOnSession(acpSessionID: string): Session | undefined {
+  return acpSessionID === ""
+    ? undefined
+    : sessions
+        .items()
+        .find(
+          (s) =>
+            s.acp_session_id === acpSessionID ||
+            s.prior_acp_session_ids?.includes(acpSessionID) === true,
+        );
+}
+
 /** One chat's session as a TRACKED read: re-runs on THIS session's field changes and on the
  *  session set's structure changing, never on another session's field churn. */
 export function watchSession(id: string): Session | undefined {
@@ -953,6 +966,7 @@ export function upsertHeader(h: ChatHeader): void {
         // record genuinely has no model.
         model: h.model !== undefined && h.model !== "" ? h.model : s.model,
         acp_session_id: h.acp_session_id ?? "",
+        prior_acp_session_ids: h.prior_acp_session_ids ?? [],
         current_mode_id: h.current_mode_id ?? "",
         supervised_mode: h.supervised_mode ?? false,
         messaging_off: h.messaging_off ?? false,
@@ -1011,6 +1025,7 @@ export function upsertHeader(h: ChatHeader): void {
     name: h.name,
     model: h.model ?? "",
     acp_session_id: h.acp_session_id ?? "",
+    prior_acp_session_ids: h.prior_acp_session_ids ?? [],
     current_mode_id: h.current_mode_id ?? "",
     supervised_mode: h.supervised_mode ?? false,
     messaging_off: h.messaging_off ?? false,
@@ -1936,6 +1951,7 @@ export function settledToolCall(
     ...(result.duration_ms !== undefined && { duration_ms: result.duration_ms }),
     ...(result.terminal_id !== undefined && { terminal_id: result.terminal_id }),
     ...(result.workflow_id !== undefined && { workflow_id: result.workflow_id }),
+    ...(result.created_session !== undefined && { created_session: result.created_session }),
     ...(result.checkpoint !== undefined && { checkpoint: result.checkpoint }),
     ...(result.disclosed !== undefined && { disclosed: result.disclosed }),
     ...(result.denial !== undefined && { denial: result.denial }),
@@ -1997,6 +2013,7 @@ export function paintsTheSame(shown: ToolCall, next: ToolCall): boolean {
     shown.input === next.input &&
     shown.delegate_stop === next.delegate_stop &&
     shown.terminal_id === next.terminal_id &&
+    shown.created_session === next.created_session &&
     (shown.has_full === true) === (next.has_full === true) &&
     shown.output_bytes === next.output_bytes &&
     shown.offload?.path === next.offload?.path &&

@@ -36,6 +36,9 @@ var failedCloseRetries = []time.Duration{time.Second, 5 * time.Second, 30 * time
 // 409s an open can meet (a run being purged, the idempotency layer's request already in progress).
 const reasonTabsFull = "tabs_full"
 
+// IsTabsFull reports whether err is a create or open refused because MaxOpenTabs tabs are open.
+func IsTabsFull(err error) bool { return errors.Is(err, errTabsFull) }
+
 // The coordinator's own refusals.
 var (
 	errTabsFull = errors.New("too many tabs are open. Close a tab first")
@@ -385,6 +388,9 @@ type ChatCreate struct {
 	// operation lock; outside it, a parent tab closing would leave Parent naming
 	// nothing.
 	ParentChat marotte.ChatID
+	// NoTab writes the record and claims the session without reserving or opening a tab: the record a tabless chat
+	// keeps, so a session already running has a chat when every tab slot is taken.
+	NoTab bool
 }
 
 // ChatOpened is what a create answers with.
@@ -413,7 +419,7 @@ type TabOpened struct {
 // Returns errOpenChatUnknown (404) when a required chat is absent, errChatUnread (503) when it, the session owners or
 // the session's runs could not be read, errSessionHostsRun (409) when ClaimSession hosts a parentless run,
 // errSessionClaimed (409) when another chat holds it, errSessionParentsRun (409) when it launched a live or shown run,
-// errTabsFull (409) at MaxOpenTabs, and errChatNotCreated (409) when the record is absent after a Mutate that reported
+// errTabsFull (409) at MaxOpenTabs unless NoTab, and errChatNotCreated (409) when the record is absent after a Mutate that reported
 // no error. A failed tab write leaves the chat created with its hold rolled back; a retry with the same op_id
 // finishes it.
 func (m *Membership) CreateChatAndOpen(ctx context.Context, req *ChatCreate) (ChatOpened, error) {
@@ -435,7 +441,7 @@ func (m *Membership) CreateChatAndOpen(ctx context.Context, req *ChatCreate) (Ch
 
 	// Reserve before anything mints. peek rather than resolve: a repeat whose tab
 	// is already open needs no slot, and refusing it would strand the chat.
-	if err := m.reserveSlot(marotte.TabKindChat, string(prior)); err != nil {
+	if err := m.reserveChatSlot(req, prior); err != nil {
 		return ChatOpened{}, err
 	}
 
@@ -473,12 +479,30 @@ func (m *Membership) CreateChatAndOpen(ctx context.Context, req *ChatCreate) (Ch
 	// attempt did not — Open is idempotent by (Kind, Ref). Owns is STATED rather than
 	// defaulted, because its zero value is a legal value: a chat tab owns the chat it
 	// shows, so the client counts it and runs its local teardown on close.
-	if m.tabs == nil {
-		return ChatOpened{Chat: c, Replay: replay}, nil
+	opened, err := m.openCreatedTab(ctx, req, chatID)
+	if err != nil {
+		return ChatOpened{}, err
+	}
+	return ChatOpened{Chat: c, Subject: opened.Subject, Version: opened.Version, Replay: replay}, nil
+}
+
+// reserveChatSlot is reserveSlot for req's chat tab; a NoTab create needs no slot.
+func (m *Membership) reserveChatSlot(req *ChatCreate, prior marotte.ChatID) error {
+	if req.NoTab {
+		return nil
+	}
+	return m.reserveSlot(marotte.TabKindChat, string(prior))
+}
+
+// openCreatedTab opens chatID's tab under req's parent; with no tab registry, or for a NoTab create, it opens
+// nothing and answers the zero TabOpened. A failed open rolls the tab hold back.
+func (m *Membership) openCreatedTab(ctx context.Context, req *ChatCreate, chatID marotte.ChatID) (TabOpened, error) {
+	if m.tabs == nil || req.NoTab {
+		return TabOpened{}, nil
 	}
 	claim, err := m.chats.Hold(ctx, chatID, marotte.KeyTab, chat.KeepDurable)
 	if err != nil {
-		return ChatOpened{}, holdTabErr(err)
+		return TabOpened{}, holdTabErr(err)
 	}
 	opened, err := m.openTab(ctx, marotte.OpenTab{
 		Kind:   marotte.TabKindChat,
@@ -488,9 +512,9 @@ func (m *Membership) CreateChatAndOpen(ctx context.Context, req *ChatCreate) (Ch
 	}, req.OpID)
 	if err != nil {
 		m.rollback(ctx, &claim)
-		return ChatOpened{}, err
+		return TabOpened{}, err
 	}
-	return ChatOpened{Chat: c, Subject: opened.Subject, Version: opened.Version, Replay: replay}, nil
+	return opened, nil
 }
 
 // createRefusal maps the record write's outcome: an id or a bound session whose purge teardown is running, then a

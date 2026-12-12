@@ -210,6 +210,7 @@ func applyToolResult(tc *marotte.ToolCall, r marotte.EntryToolResult) {
 	tc.Output = r.Output
 	tc.TerminalID = r.TerminalID
 	tc.WorkflowID = r.WorkflowID
+	tc.CreatedSession = r.CreatedSession
 	tc.OutputSpans = r.OutputSpans
 	tc.Diffs = r.Diffs
 	tc.Locations = r.Locations

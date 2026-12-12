@@ -99,6 +99,9 @@ type ToolCall struct {
 	// The client keys the run card on it, and a step's blocks carry the same id in
 	// `agent_subtask_id`.
 	WorkflowID string `json:"workflow_id,omitempty"`
+	// CreatedSession is the session a local `create_session` call created (rawOutput.sessionId), which the card links
+	// to the chat that claims it.
+	CreatedSession string `json:"created_session,omitempty"`
 	// TerminalID links an execute call to its agent terminal (the ACP type:"terminal"
 	// block), making the card the terminal's rendering surface.
 	TerminalID string `json:"terminal_id,omitempty"`

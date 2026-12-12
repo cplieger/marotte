@@ -8,6 +8,8 @@ package command
 // read it.
 
 import (
+	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,24 +33,31 @@ type steerKey struct {
 // concurrent use. Construct with NewSteerLedger.
 type SteerLedger struct {
 	sent map[steerKey]time.Time
-	now  func() time.Time
-	ttl  time.Duration
-	maxN int
-	mu   sync.Mutex
+	// inFlight is each buffer's steers kiro-cli was sent and has not queued or refused yet, oldest first. A hook card
+	// is the oldest's because issueSteers, under LockSteerOps, sends a buffer's steers one at a time; KAS 3.10.1
+	// does not order the hooks of two steers sent at once.
+	inFlight map[marotte.ChatID][]string
+	now      func() time.Time
+	unqueued func(ctx context.Context, key marotte.ChatID, steerID string)
+	ttl      time.Duration
+	maxN     int
+	mu       sync.Mutex
 }
 
 // NewSteerLedger returns an empty ledger.
 func NewSteerLedger() *SteerLedger {
 	return &SteerLedger{
-		sent: make(map[steerKey]time.Time),
-		now:  time.Now,
-		ttl:  steerTTL,
-		maxN: maxSteerOps,
+		sent:     make(map[steerKey]time.Time),
+		inFlight: make(map[marotte.ChatID][]string),
+		now:      time.Now,
+		ttl:      steerTTL,
+		maxN:     maxSteerOps,
 	}
 }
 
-// RecordUserSteer records that this server sent steerID for chatID. KAS builds its own steer id
-// from the messageId, so steerID matches every later frame.
+// RecordUserSteer records that this server sent steerID for chatID, and marks it chatID's steer in flight until
+// SteerQueued or SteerAnswered ends it. KAS builds its own steer id from the messageId, so steerID matches every
+// later frame.
 func (l *SteerLedger) RecordUserSteer(chatID marotte.ChatID, steerID string) {
 	if l == nil || steerID == "" {
 		return
@@ -58,6 +67,73 @@ func (l *SteerLedger) RecordUserSteer(chatID marotte.ChatID, steerID string) {
 	now := l.now()
 	l.sweep(now)
 	l.sent[steerKey{chat: chatID, id: steerID}] = now.Add(l.ttl)
+	l.inFlight[chatID] = append(l.inFlight[chatID], steerID)
+}
+
+// SteerInFlight answers key's oldest steer in flight: KAS runs the UserPromptSubmit hooks on a steer before it
+// queues it.
+func (l *SteerLedger) SteerInFlight(key marotte.ChatID) (string, bool) {
+	if l == nil {
+		return "", false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ids := l.inFlight[key]; len(ids) > 0 {
+		return ids[0], true
+	}
+	return "", false
+}
+
+// SteerQueued ends steerID's flight at its steering_queued, which KAS emits before it answers the call.
+func (l *SteerLedger) SteerQueued(key marotte.ChatID, steerID string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.endFlight(key, steerID)
+}
+
+// SteerAnswered records KAS's answer to steerID's send. A held steer stays in flight until its steering_queued folds:
+// the answer can overtake the fold of the frames KAS sent before it. Any other answer ends the flight and hands the
+// id to OnUnqueued's func.
+func (l *SteerLedger) SteerAnswered(ctx context.Context, key marotte.ChatID, steerID string, outcome SteerOutcome) {
+	if l == nil || outcome == SteerHeld {
+		return
+	}
+	l.mu.Lock()
+	l.endFlight(key, steerID)
+	unqueued := l.unqueued
+	l.mu.Unlock()
+	if unqueued != nil {
+		unqueued(ctx, key, steerID)
+	}
+}
+
+// ForgetFlights ends every flight into chatID's buffer, at its session's death: no steering_queued follows.
+func (l *SteerLedger) ForgetFlights(chatID marotte.ChatID) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.inFlight, chatID)
+}
+
+// OnUnqueued sets the func told of a sent steer KAS did not queue.
+func (l *SteerLedger) OnUnqueued(fn func(ctx context.Context, key marotte.ChatID, steerID string)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.unqueued = fn
+}
+
+func (l *SteerLedger) endFlight(key marotte.ChatID, steerID string) {
+	ids := slices.DeleteFunc(l.inFlight[key], func(id string) bool { return id == steerID })
+	if len(ids) == 0 {
+		delete(l.inFlight, key)
+		return
+	}
+	l.inFlight[key] = ids
 }
 
 // SteerOrigin answers whose words the steer is: a recorded, unexpired id is the user's, everything
@@ -87,6 +163,7 @@ func (l *SteerLedger) ForgetChat(chatID marotte.ChatID) {
 			delete(l.sent, k)
 		}
 	}
+	delete(l.inFlight, chatID)
 }
 
 // sweep drops expired entries and, if still full, the entry closest to expiry, so a full map costs

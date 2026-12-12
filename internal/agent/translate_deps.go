@@ -110,7 +110,8 @@ func (rt *Runtime) translateRoles() *translate.Roles {
 		Compaction:    rt.coord,
 		Bracket:       rt.coord,
 		// The mount table: an elicitation naming an app card's tool call is that card's.
-		AppViews: rt.mcpApps,
+		AppViews:      rt.mcpApps,
+		LocalSessions: localChildAdopter{rt: rt},
 	})
 }
 

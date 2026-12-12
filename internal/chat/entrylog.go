@@ -57,10 +57,21 @@ var errEntryLineTooLong = errors.New("chat: entry line exceeds the per-entry cap
 // errEntryLogFailed is the latch a write error leaves: every later append to this log is refused until restart.
 var errEntryLogFailed = errors.New("chat: entry log refused further appends after a write error")
 
-// entryCall is one tool_call in the index: its entry id and its result's lane, fixed at create.
+// entryCall is one tool_call in the index: its entry id, its result's lane, fixed at create, and its line's offset.
 type entryCall struct {
 	id   string
 	lane string
+	at   int64
+}
+
+// seekStride is how many of a turn's lines one seqMark spans, so a seek's scan decodes at most seekStride-1 lines the
+// answer leaves out. Range also reads, by offset, each tool_call below that point a returned tool_result joins.
+const seekStride = 32
+
+// seqMark is a turn line's seq and the offset its line starts at.
+type seqMark struct {
+	seq uint64
+	at  int64
 }
 
 type byteRange struct {
@@ -99,6 +110,9 @@ type turnState struct {
 	// ranges are the turn's lines in file order, one per contiguous run: turns can be open together and the merge files
 	// between-turns entries behind later turns, so a turn is not one span.
 	ranges []byteRange
+	// marks are every seekStride-th line of the turn, where a read from a seq starts. An unordered turn has none,
+	// since a seek would skip a line at or above its seq.
+	marks []seqMark
 	// messages are the turn's workflow-message rows and take-ups, so a rewind of the turn takes them out of the fold.
 	messages []messageFact
 	// steers are the lane-"" steer ids among drawing, each counted once per entry, and claims the workflow messages
@@ -111,11 +125,16 @@ type turnState struct {
 	closeTs   int64
 	n         uint64
 	nextSeq   uint64
+	lines     int
 	plans     int
 	// drawing counts what draws the turn: its source and every entry drawnBy accepts.
 	drawing int
 	closed  bool
 	carrier bool
+	// unordered records a line whose seq is not above every earlier line's; it drops the marks for good. This build's
+	// writers keep a turn's seqs rising, so only a line it did not write (another build's file or a hand edit, read
+	// back at open) sets it.
+	unordered bool
 	// reverted means a turn_revert took this turn, so every read surface skips it. The lines stay on disk.
 	reverted bool
 	// hasRevert is whether the turn holds its own turn_revert record, which tells a complete carrier from the crash state
@@ -791,7 +810,7 @@ func (l *EntryLog) observeLocked(e *marotte.Entry, start, end int64) error {
 func (l *EntryLog) foldKindLocked(st *turnState, e *marotte.Entry, start int64) error {
 	switch e.Kind {
 	case marotte.EntryKindToolCall:
-		foldToolCall(st, e)
+		foldToolCall(st, e, start)
 	case marotte.EntryKindPlan:
 		st.plans++
 	case marotte.EntryKindText, marotte.EntryKindThinking:
@@ -828,6 +847,7 @@ func (st *turnState) extend(e *marotte.Entry, start, end int64) {
 		st.ranges = append(st.ranges, byteRange{from: start, to: end})
 	}
 	st.lastTs = e.Ts
+	st.markLine(e.Seq, start)
 	if e.Seq >= st.nextSeq {
 		st.nextSeq = e.Seq + 1
 	}
@@ -837,6 +857,31 @@ func (st *turnState) extend(e *marotte.Entry, start, end int64) {
 			st.steers = append(st.steers, e.ID)
 		}
 	}
+}
+
+// markLine counts a line after the turn_open, marking every seekStride-th. extend calls it before nextSeq moves past
+// seq.
+func (st *turnState) markLine(seq uint64, start int64) {
+	if seq < st.nextSeq {
+		st.unordered, st.marks = true, nil
+	}
+	st.lines++
+	if !st.unordered && st.lines%seekStride == 0 {
+		st.marks = append(st.marks, seqMark{seq: seq, at: start})
+	}
+}
+
+// seekAt is the offset a read of the turn from seq from starts at: the newest mark at or below from, 0 for the whole
+// turn.
+func (st *turnState) seekAt(from uint64) int64 {
+	i, found := slices.BinarySearchFunc(st.marks, from, func(m seqMark, seq uint64) int { return cmp.Compare(m.seq, seq) })
+	if found {
+		return st.marks[i].at
+	}
+	if i == 0 {
+		return 0
+	}
+	return st.marks[i-1].at
 }
 
 // drawn reports whether anything still draws the turn once the steers a wake claimed are taken out.
@@ -929,8 +974,8 @@ func railLineOf(st *turnState, names map[string]string) string {
 	return firstLineOf(label)
 }
 
-func foldToolCall(st *turnState, e *marotte.Entry) {
-	st.calls = append(st.calls, entryCall{id: e.ID, lane: e.Lane})
+func foldToolCall(st *turnState, e *marotte.Entry, start int64) {
+	st.calls = append(st.calls, entryCall{id: e.ID, lane: e.Lane, at: start})
 }
 
 func foldSteer(st *turnState, e *marotte.Entry) error {
@@ -1810,13 +1855,21 @@ type TurnRead struct {
 	f      *os.File
 	want   map[string]struct{}
 	ranges []byteRange
-	fold   marotte.WorkflowMessageFold
-	from   uint64
+	// below are the turns' tool_calls under the lines the ranges start at, read only for a result Range answers.
+	below []turnCall
+	fold  marotte.WorkflowMessageFold
+	from  uint64
+}
+
+// turnCall is a tool_call of a read's turn, at its line's offset.
+type turnCall struct {
+	turn string
+	entryCall
 }
 
 // SnapshotTurns takes a read of turns' surviving lines from seq from inclusive (0 the whole turn), the turns this log
 // does not hold or a rewind took left out. It answers nil with no such turn; a non-nil read must be decoded once with
-// Entries, which closes it.
+// Entries or Range, which closes it. seekStride bounds what a read from seq from decodes below it.
 func (l *EntryLog) SnapshotTurns(turns []string, from uint64) (*TurnRead, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1827,9 +1880,9 @@ func (l *EntryLog) SnapshotTurns(turns []string, from uint64) (*TurnRead, error)
 	return l.snapshotLocked(held, from, l.messagesLocked())
 }
 
-// snapshotTurn is the whole of one turn's read, errTurnNotInLog when the log does not hold it or a rewind took it.
-func (l *EntryLog) snapshotTurn(turn string) (*TurnRead, error) {
-	read, err := l.SnapshotTurns([]string{turn}, 0)
+// snapshotTurn is one turn's read from seq from, errTurnNotInLog when the log does not hold it or a rewind took it.
+func (l *EntryLog) snapshotTurn(turn string, from uint64) (*TurnRead, error) {
+	read, err := l.SnapshotTurns([]string{turn}, from)
 	if err == nil && read == nil {
 		err = fmt.Errorf("%w: %q", errTurnNotInLog, turn)
 	}
@@ -1845,26 +1898,115 @@ func (l *EntryLog) snapshotLocked(set []string, from uint64, fold marotte.Workfl
 	if err != nil {
 		return nil, err
 	}
-	want, ranges := l.rangesLocked(set)
-	return &TurnRead{f: f, want: want, ranges: ranges, fold: fold, from: from}, nil
+	want, ranges, below := l.rangesLocked(set, from)
+	return &TurnRead{f: f, want: want, ranges: ranges, below: below, fold: fold, from: from}, nil
 }
 
-// Entries decodes the read's lines in file order, each workflow-message row carrying the take-up it had at the
-// snapshot, and closes the file. A nil read answers no entries.
+// Entries decodes the read's lines from seq from in file order, each workflow-message row carrying the take-up it had
+// at the snapshot, and closes the file. A nil read answers no entries.
 func (r *TurnRead) Entries() ([]marotte.Entry, error) {
+	entries, _, err := r.decode(false)
+	return entries, err
+}
+
+// Range is Entries with, beside them, the tool_calls below seq from that a returned tool_result may join
+// (marotte.ServeToolEntries' context): every decoded one, and each undecoded one a result names.
+func (r *TurnRead) Range() (entries, calls []marotte.Entry, err error) {
+	return r.decode(true)
+}
+
+func (r *TurnRead) decode(withCalls bool) (entries, calls []marotte.Entry, err error) {
 	if r == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	defer r.close()
-	out, err := decodeRanges(r.f, r.ranges, r.want)
+	entries, err = decodeRanges(r.f, r.ranges, r.want)
+	if err != nil {
+		return nil, nil, err
+	}
+	if r.from > 0 {
+		if withCalls {
+			if calls, err = r.callsBelow(entries); err != nil {
+				return nil, nil, err
+			}
+		}
+		entries = slices.DeleteFunc(entries, func(e marotte.Entry) bool { return e.Seq < r.from })
+	}
+	for i := range entries {
+		r.fold.Settle(&entries[i])
+	}
+	return entries, calls, nil
+}
+
+// callsBelow is the tool_calls below seq from that a join of out's results may read: the undecoded ones a result
+// joins, read by offset, then the decoded ones. A join reads the later of two calls with one id, so an undecoded call
+// is read only when no decoded call has its id.
+func (r *TurnRead) callsBelow(out []marotte.Entry) ([]marotte.Entry, error) {
+	need := make(map[turnCallKey]int64)
+	for i := range out {
+		if out[i].Kind == marotte.EntryKindToolResult && out[i].Seq >= r.from {
+			need[turnCallKey{out[i].Turn, marotte.ToolCallIDOfResult(out[i].ID)}] = -1
+		}
+	}
+	var calls []marotte.Entry
+	for i := range out {
+		if out[i].Kind != marotte.EntryKindToolCall {
+			continue
+		}
+		delete(need, turnCallKey{out[i].Turn, out[i].ID})
+		if out[i].Seq < r.from {
+			calls = append(calls, out[i])
+		}
+	}
+	read, err := decodeCallsAt(r.f, r.offsetsOf(need))
 	if err != nil {
 		return nil, err
 	}
-	if r.from > 0 {
-		out = slices.DeleteFunc(out, func(e marotte.Entry) bool { return e.Seq < r.from })
+	return append(read, calls...), nil
+}
+
+// turnCallKey is a tool_call's turn and entry id.
+type turnCallKey struct{ turn, id string }
+
+// offsetsOf is the ascending line offsets of the undecoded calls need names; a later call with one id wins.
+func (r *TurnRead) offsetsOf(need map[turnCallKey]int64) []int64 {
+	for _, c := range r.below {
+		if _, ok := need[turnCallKey{c.turn, c.id}]; ok {
+			need[turnCallKey{c.turn, c.id}] = c.at
+		}
 	}
-	for i := range out {
-		r.fold.Settle(&out[i])
+	var at []int64
+	for _, off := range need {
+		if off >= 0 {
+			at = append(at, off)
+		}
+	}
+	slices.Sort(at)
+	return at
+}
+
+// decodeCallsAt decodes the tool_call lines starting at the offsets at.
+func decodeCallsAt(f *os.File, at []int64) ([]marotte.Entry, error) {
+	if len(at) == 0 {
+		return nil, nil
+	}
+	r := readEntries(f)
+	br := bufio.NewReaderSize(nil, entryReadBuf)
+	out := make([]marotte.Entry, 0, len(at))
+	for _, off := range at {
+		br.Reset(io.NewSectionReader(r, off, maxEntryLineBytes+1))
+		line, err := readEntryLine(br)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		var e marotte.Entry
+		if err := json.Unmarshal(bytes.TrimSuffix(line, []byte("\n")), &e); err != nil {
+			return nil, fmt.Errorf("entry log: parse entry: %w", err)
+		}
+		if e.Kind != marotte.EntryKindToolCall {
+			return nil, fmt.Errorf("entry log: the index's tool_call at offset %d reads a %s", off, e.Kind)
+		}
+		out = append(out, e)
 	}
 	return out, nil
 }
@@ -1885,17 +2027,31 @@ func (r *TurnRead) holds(turn string) bool {
 	return ok
 }
 
-// rangesLocked is set's byte ranges in file order. A span from lowest to highest offset would read every reverted byte
-// up to the carrier's record at the file's tail.
-func (l *EntryLog) rangesLocked(set []string) (map[string]struct{}, []byteRange) {
+// rangesLocked is set's byte ranges in file order from each turn's seek point for seq from, and the turns' tool_calls
+// under it. A span from lowest to highest offset would read every reverted byte up to the carrier's record at the
+// file's tail.
+func (l *EntryLog) rangesLocked(set []string, from uint64) (map[string]struct{}, []byteRange, []turnCall) {
 	want := make(map[string]struct{}, len(set))
 	var ranges []byteRange
+	var below []turnCall
 	for _, id := range set {
 		want[id] = struct{}{}
-		ranges = append(ranges, l.turns[id].ranges...)
+		st := l.turns[id]
+		at := st.seekAt(from)
+		for _, rng := range st.ranges {
+			if rng.to > at {
+				ranges = append(ranges, byteRange{from: max(rng.from, at), to: rng.to})
+			}
+		}
+		for _, c := range st.calls {
+			if c.at >= at {
+				break
+			}
+			below = append(below, turnCall{turn: id, entryCall: c})
+		}
 	}
 	slices.SortFunc(ranges, func(a, b byteRange) int { return cmp.Compare(a.from, b.from) })
-	return want, ranges
+	return want, ranges, below
 }
 
 func decodeRanges(f *os.File, ranges []byteRange, want map[string]struct{}) ([]marotte.Entry, error) {

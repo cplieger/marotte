@@ -1,9 +1,14 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -11,7 +16,7 @@ import (
 
 // The lower bound is inclusive: from == 0 is the whole turn, a tail is the wire's exclusive `after` plus one. An
 // exclusive reading re-serves an entry the client holds, which its store treats as a hole.
-func TestTurnPageOf_TakesAnInclusiveLowerBound(t *testing.T) {
+func TestTurnPage_TakesAnInclusiveLowerBound(t *testing.T) {
 	f := newLogFixture(t)
 	turn := f.prompt("hello")
 	f.append(turn, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "one"})
@@ -46,9 +51,9 @@ func TestTurnPageOf_TakesAnInclusiveLowerBound(t *testing.T) {
 	}
 }
 
-// turnPageOf answers the seq the page speaks for: an empty page answers `from - 1`. The log's newest could be a seal
+// pageNewestSeq answers the seq the page speaks for: an empty page answers `from - 1`. The log's newest could be a seal
 // ahead of the page, a stamp the client could never satisfy.
-func TestTurnPageOf_StampsThePageRatherThanTheLog(t *testing.T) {
+func TestPageNewestSeq_StampsThePageRatherThanTheLog(t *testing.T) {
 	f := newLogFixture(t)
 	turn := f.prompt("hello")
 	f.append(turn, "", "say-1", marotte.EntryKindText, marotte.EntryText{Text: "one"})
@@ -148,5 +153,87 @@ func TestTurnRangeRoute_TranslatesTheExclusiveWireCursor(t *testing.T) {
 	if len(empty.Subject) != 1 || empty.Subject[0].Version != turn+":2" {
 		t.Errorf("?after=2 stamps %v, want one live_turn at %q: an empty page speaks for the cursor the caller held",
 			empty.Subject, turn+":2")
+	}
+}
+
+// spoilLinesBelow overwrites, at the same length, every line of the log at path whose seq is below seq, except those
+// keep names. The index's offsets still hold, so a read that decodes a spoilt line fails to parse it.
+func spoilLinesBelow(t *testing.T, path string, seq uint64, keep ...string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("Setup: read the log: %v", err)
+	}
+	lines := bytes.SplitAfter(raw, []byte("\n"))
+	for i, line := range lines {
+		var e marotte.Entry
+		if json.Unmarshal(line, &e) != nil || e.Seq >= seq || slices.Contains(keep, e.ID) {
+			continue
+		}
+		lines[i] = append(bytes.Repeat([]byte("x"), len(line)-1), '\n')
+	}
+	if err := os.WriteFile(path, bytes.Join(lines, nil), 0o600); err != nil {
+		t.Fatalf("Setup: spoil the log: %v", err)
+	}
+}
+
+// A range read decodes its answer and at most 31 entries below it, plus the call a returned result joins: every
+// other line further below is undecodable here, and a read of the whole turn fails on it.
+func TestHandleTurnRange_SeeksToTheEntryItStartsFrom(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("Setup: NewStore: %v", err)
+	}
+	turn := openPromptTurn(t, s, "c1", "m-1")
+	call := loadSkillCall("tc1")
+	if err := s.Append(t.Context(), "c1", entryOf(turn, "", call.ID, marotte.EntryKindToolCall, call)); err != nil {
+		t.Fatalf("Setup: append tool_call: %v", err)
+	}
+	for i := range 100 {
+		if err := appendText(t, s, turn, fmt.Sprintf("say-%d", i), "filler"); err != nil {
+			t.Fatalf("Setup: append say-%d: %v", i, err)
+		}
+	}
+	res := marotte.EntryToolResult{Status: marotte.ToolCompleted}
+	if err := s.Append(t.Context(), "c1", entryOf(turn, "", marotte.ToolResultID(call.ID), marotte.EntryKindToolResult, res)); err != nil {
+		t.Fatalf("Setup: append tool_result: %v", err)
+	}
+	const from = 100
+	spoilLinesBelow(t, filepath.Join(dir, "c1", EntriesFileName), from-31, call.ID)
+
+	page := decodeTurnRange(t, getTurnRangeQuery(t, s, "c1", turn, fmt.Sprintf("after=%d", from-1)))
+
+	wantShapes(t, page.Entries, []string{"100:/text", "101:/text", "102:/tool_result"}, "?after=99")
+	var got marotte.EntryToolResult
+	servedTool(t, page.Entries, marotte.EntryKindToolResult, &got)
+	if got.CardTitle != "Loaded skill: land" {
+		t.Errorf("served result card_title = %q, want the join's %q from the call at seq 1", got.CardTitle, "Loaded skill: land")
+	}
+}
+
+// A turn marks every 32nd line after its turn_open, and a seek starts at the newest mark at or below its seq. A line
+// whose seq does not rise drops the marks, so every later read decodes the whole turn.
+func TestTurnState_SeeksFromTheNewestMarkAtOrBelowTheSeq(t *testing.T) {
+	st := &turnState{nextSeq: 1}
+	line := func(seq uint64) {
+		st.markLine(seq, int64(seq)*100)
+		st.nextSeq = max(st.nextSeq, seq+1)
+	}
+	for seq := range uint64(70) {
+		line(seq + 1)
+	}
+	for _, c := range []struct {
+		from uint64
+		want int64
+	}{{0, 0}, {31, 0}, {32, 3200}, {63, 3200}, {64, 6400}, {70, 6400}, {500, 6400}} {
+		if got := st.seekAt(c.from); got != c.want {
+			t.Errorf("seekAt(%d) = %d, want %d", c.from, got, c.want)
+		}
+	}
+	line(5)
+	line(71)
+	if got := st.seekAt(70); got != 0 || st.marks != nil {
+		t.Errorf("after a falling seq: seekAt(70) = %d with marks %v, want 0 and none", got, st.marks)
 	}
 }

@@ -155,6 +155,8 @@ type PermissionNeededPayload struct {
 	Consent *PermissionConsent `json:"consent,omitempty"`
 	// Command is the command a shell, hook or watch ask would run, absent on any other ask.
 	Command *PermissionCommand `json:"command,omitempty"`
+	// CreateSession is what a create_session ask would start, absent on any other ask.
+	CreateSession *CreateSessionAsk `json:"create_session,omitempty"`
 	// AlwaysAllowBlocked names why the card must not offer to persist a rule for this
 	// command. Empty means the offer stands.
 	AlwaysAllowBlocked AlwaysAllowBlock `json:"always_allow_blocked,omitempty"`
@@ -208,6 +210,15 @@ type PermissionCommand struct {
 	Text         string `json:"text"`
 	Tail         string `json:"tail,omitempty"`
 	OmittedBytes int    `json:"omitted_bytes,omitempty"`
+}
+
+// CreateSessionAsk is the new session a create_session ask would start: its first prompt, display-treated and bounded
+// as a command is, and the agent, model and effort the asking agent requested, each empty when it requested none.
+type CreateSessionAsk struct {
+	Agent  string            `json:"agent,omitempty"`
+	Model  string            `json:"model,omitempty"`
+	Effort string            `json:"effort,omitempty"`
+	Prompt PermissionCommand `json:"prompt"`
 }
 
 // PermissionWatch names the workflow run and node a watch command belongs to.
@@ -396,6 +407,9 @@ const (
 	// ErrCodeEffortDefaultNotSaved means a reasoning tier the chat took was not saved as its model's kiro-cli
 	// default, so new chats keep theirs.
 	ErrCodeEffortDefaultNotSaved ErrorCode = "effort_default_not_saved"
+	// ErrCodeLocalChildNoTab means a chat this chat's agent started got no tab because every tab slot was taken; it
+	// runs all the same and History lists it.
+	ErrCodeLocalChildNoTab ErrorCode = "local_child_no_tab"
 )
 
 // ErrorPayload is the payload for type="error"; Code lets clients react per-class.

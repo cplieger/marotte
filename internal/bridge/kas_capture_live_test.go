@@ -101,6 +101,7 @@ func TestCaptureKASCorpus(t *testing.T) {
 		{name: "subagent_cancel", about: "A chat with Background jobs on delegates to a sub-agent session whose shell command asks permission; the ask is left open while _kiro/job/cancel stops the child, then answered late.", run: runSubagentCancel},
 		{name: "subagent_parent_close", about: "A chat with Background jobs on delegates to a sub-agent session that runs a long shell command; session/close of the chat while the child works, the frames that follow with no chat lane, then a same-id session/load of the chat.", run: runSubagentParentClose},
 		{name: "spec_editor_context", about: "A session/new in spec mode with a spec document on disk and a prompt; KAS's _kiro/workspace/active_file and currently_open_files pulls, answered as marotte answers an open spec tab, then session/cancel.", run: runSpecEditorContext},
+		{name: "local_session", about: "A chat door with Chats can start chats on asks for a local session with a one-line task that runs one shell command and messages the chat back; the ask approved, the child's task notify, its wake turn and its permission ask answered, the creator's completion and the child's message; then session/list for the workspace and a session/load of the child on the same engine.", run: runLocalSession},
 		{name: "bot_tangent", about: "A Bot with memory on and a prompt; a tangent forked from it on the default mode, loaded as a regular chat, asked to read the Bot's memory file, which the client refuses.", run: runBotTangent},
 	} {
 		t.Run(sc.name, func(t *testing.T) { captureScenario(t, &env, sc) })
@@ -2265,4 +2266,65 @@ func runSubagentParentClose(ctx context.Context, c *capture) error {
 	// The running job updates KAS re-sends on load, if any.
 	time.Sleep(10 * time.Second)
 	return nil
+}
+
+// localTask is the task the creating chat hands its local session, quoted so the corpus can name the child's first
+// prompt.
+const localTask = "Run the shell command `mkdir -p probe && echo child-ok > probe/out.txt`, then send a message to the session that created you saying: done."
+
+func runLocalSession(ctx context.Context, c *capture) error {
+	c.router = &childRouter{}
+	e, err := c.startEngine(ctx, marotte.EngineFeatures{})
+	if err != nil {
+		return err
+	}
+	s, lane, err := c.newSessionWith(ctx, e, &marotte.SessionOpts{
+		Role: marotte.SessionRoleChat,
+		Features: marotte.SessionFeatures{
+			Workflows: true, BackgroundJobs: true, BackgroundJobsAutoMove: true, LocalSessions: true,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	c.router.parent.Store(s.SessionID())
+	if err := c.prompt(ctx, s, lane, "Use the create_session tool with location local to start a new session whose prompt is exactly: "+
+		localTask+" Do not do the task yourself. Reply with the one word: started."); err != nil {
+		return err
+	}
+	created, err := c.awaitFrame(lane, 0, turnBudget, func(f *frameView) bool {
+		return f.Params.SessionID == s.SessionID() && f.Params.Update.SessionUpdate == "tool_call_update" &&
+			f.Params.Update.Status == "completed" && bytes.Contains(f.Params.Update.RawOutput, []byte(`"relationshipRecorded"`))
+	})
+	if err != nil {
+		return fmt.Errorf("no create_session completion carrying KAS's creation result: %w", err)
+	}
+	var out struct {
+		SessionID marotte.SessionID `json:"sessionId"`
+	}
+	if err := json.Unmarshal(c.inFrames(lane)[created].Params.Update.RawOutput, &out); err != nil || out.SessionID == "" {
+		return fmt.Errorf("the create_session result names no session: %v", err)
+	}
+	child := out.SessionID
+	asked, err := c.awaitFrame(lane, 0, 2*turnBudget, func(f *frameView) bool {
+		return f.Params.SessionID == child && f.Method == marotte.MethodRequestPermission
+	})
+	if err != nil {
+		return fmt.Errorf("the local session asked no permission for its command: %w", err)
+	}
+	ended, err := c.awaitFrame(lane, asked, 2*turnBudget, func(f *frameView) bool {
+		return f.Params.SessionID == child && infoKind("turn_end")(f)
+	})
+	if err != nil {
+		return fmt.Errorf("the local session's wake turn never ended: %w", err)
+	}
+	if _, err := c.awaitFrame(lane, ended, 2*turnBudget, func(f *frameView) bool {
+		return f.Params.SessionID == s.SessionID() && infoKind("turn_end")(f)
+	}); err != nil {
+		return fmt.Errorf("the local session's message never woke the chat: %w", err)
+	}
+	if _, err := c.call(ctx, s, lane, marotte.MethodSessionList, map[string]any{"cwd": c.work}); err != nil {
+		return fmt.Errorf("session/list: %w", err)
+	}
+	return c.loadSession(ctx, e, child)
 }

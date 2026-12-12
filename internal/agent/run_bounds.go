@@ -977,7 +977,7 @@ func (rs *Runs) observeComplete(ctx context.Context, chatID marotte.ChatID, msg 
 			rs.coord.turns.holdWake(chatID, f.WorkflowID, rs.wakeDepthKeeper(chatID, f.WorkflowID))
 		}
 		rs.forgetBounds(ctx, f.WorkflowID)
-		rs.translate.ForgetRunSteps(f.WorkflowID)
+		rs.translate.ForgetRunSteps(ctx, f.WorkflowID)
 		if rs.runEnded != nil {
 			defer rs.runEnded()
 		}

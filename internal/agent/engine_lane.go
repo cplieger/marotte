@@ -93,7 +93,8 @@ func (rt *Runtime) engineFrame(h engineHandle, msg *marotte.RPCResponse) {
 // A peer message (KAS's send_message between two chats, `sender: "peer"`) to a chat marotte holds no session for
 // is delivered all the same: KAS loads the target on demand and runs the turn it wakes inside the engine, so the
 // notify and that turn's frames reach the engine lane. hostPeerTarget makes the target's chat resident and replays
-// on its lane what the hold kept meanwhile.
+// on its lane what the hold kept meanwhile. A local child's task arrives the same way, before any chat records the
+// child (local_child.go).
 type peerHolds struct {
 	by map[marotte.SessionID]*peerHold
 	mu sync.Mutex
@@ -248,6 +249,10 @@ func (rt *Runtime) residePeerTarget(session marotte.SessionID) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
 	chatID, sb, release, err := rt.peerTargetChat(ctx, session)
+	if errors.Is(err, errPeerTargetUnknown) {
+		release()
+		chatID, sb, release, err = rt.awaitLocalChild(ctx, session)
+	}
 	defer release()
 	if err != nil {
 		slog.Warn("engine: a chat another chat messaged could not be opened, so the turn the message woke is not shown",

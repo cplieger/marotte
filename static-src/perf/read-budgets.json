@@ -48,7 +48,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -235,7 +235,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -422,7 +422,7 @@
         },
         "GET /api/settings": {
           "count": 2,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -633,7 +633,7 @@
         },
         "GET /api/settings": {
           "count": 3,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -793,7 +793,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         }
       },
       "topics": []
@@ -848,7 +848,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -928,13 +928,13 @@
           "count": 12,
           "maxBytes": 5187
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1039,7 +1039,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -1234,7 +1234,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -1421,7 +1421,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -1604,7 +1604,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -1783,7 +1783,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -1962,7 +1962,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -2153,7 +2153,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -2344,7 +2344,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -2535,7 +2535,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,
@@ -2681,7 +2681,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 1914
+          "maxBytes": 1950
         },
         "GET /api/governance": {
           "count": 1,

@@ -92,6 +92,9 @@ func (t *Translator) handleSteeringUpdate(ctx context.Context, sc steerScope, u 
 // refuses in a user's text) marks an agent's notice, which goes to the ephemeral stack instead of the chip row. A run
 // tab has no such stack, so a step's notice waits for its read entry.
 func (t *Translator) steeringQueued(ctx context.Context, sc steerScope, k *sessionInfoKiroBlock) {
+	if t.steers != nil {
+		t.steers.SteerQueued(sc.key, k.MessageID)
+	}
 	if k.NotificationSeverity != "" {
 		if sc.run == "" {
 			t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventAgentNotice, sc.key, marotte.AgentNoticePayload{
@@ -118,6 +121,7 @@ func (t *Translator) steeringInjected(ctx context.Context, sc steerScope, k *ses
 	if !t.read.add(sc.key, k.MessageID) {
 		return
 	}
+	t.fileSteerHooks(ctx, sc.key, k.MessageID)
 	// The bare text, as KAS persists it, or the merge would see two steers.
 	text := k.Content
 	if k.NotificationSeverity != "" {
@@ -150,6 +154,7 @@ func (t *Translator) steeringInjected(ctx context.Context, sc steerScope, k *ses
 // re-prompts every unread notification it cleared as its own turn (cancelLocalTurn's
 // rewakeClearedNotifications).
 func (t *Translator) steeringCleared(ctx context.Context, sc steerScope, k *sessionInfoKiroBlock, read map[string]struct{}) {
+	t.fileHeld(ctx, func(h *steerHook) bool { return h.key == sc.key })
 	held := make(map[string]marotte.SteerQueuedPayload)
 	cleared := t.steerBufferCleared(sc.key, k.MessageIDs)
 	for i := range cleared {
@@ -274,6 +279,7 @@ func (t *Translator) steerReadByAck(ctx context.Context, chatID marotte.ChatID, 
 	}
 	p := held[0]
 	t.read.add(chatID, steerID)
+	t.fileSteerHooks(ctx, chatID, steerID)
 	steer := &marotte.EntrySteer{
 		Text: p.Text, Origin: p.Origin, State: marotte.SteerStateRead, Resends: p.Replaces, Caller: p.Caller, Typed: p.Typed,
 		Parts: p.Parts,

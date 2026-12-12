@@ -42,6 +42,7 @@ func sessionFeatures(d settings.Document) marotte.SessionFeatures {
 	}
 	f.Messaging = settingBool(d, settings.KeyChatMessaging)
 	f.Awareness = settingBool(d, settings.KeyChatAwareness)
+	f.LocalSessions = settingBool(d, settings.KeyChatLocalSessions)
 	f.WorkValidation = settingString(d, settings.KeyWorkValidation, settings.ValidFeatureChoice)
 	f.BackgroundJobs = settings.DefaultBackgroundJobs
 	var jobs bool

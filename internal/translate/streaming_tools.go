@@ -165,6 +165,9 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	if tc.Status == marotte.ToolFailed && tc.MCP != nil && rawOutputNotConnected(tu.RawOutput) {
 		t.mcp.NoteMCPCallDisconnected(ctx, chatID, marotte.SessionID(attr.SessionID), tc.MCP.ServerName)
 	}
+	if tc.CreatedSession != before.CreatedSession {
+		t.localSessionCreated(ctx, chatID, attr, &tc)
+	}
 	if tc.Job != nil && sc.chatLog() {
 		t.jobs.noteCard(chatID, tc.Job.ID, tc.ID)
 		t.noteSubagentCard(ctx, chatID, &tc, tu.Meta.Kiro.Job)
@@ -180,6 +183,28 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 	if sc.chatLog() {
 		t.jobEndOfCall(ctx, chatID, &tc)
 	}
+}
+
+// localSessionCreated hands the session tc created to the adopter, for a chat's live frame only (a replayed frame
+// takes the replay ingest, never this fold); a step's or a run host's call adopts nothing.
+func (t *Translator) localSessionCreated(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, tc *marotte.ToolCall) {
+	prompt, ok := localSessionPrompt(tc.Input)
+	if t.localSessions == nil || !ok || attr.Step || marotte.IsRunHostChat(chatID) {
+		return
+	}
+	t.localSessions.LocalSessionCreated(ctx, chatID, tc.CreatedSession, prompt)
+}
+
+// localSessionPrompt is the task a create_session call's input gives a local session; false for any other input.
+func localSessionPrompt(input json.RawMessage) (string, bool) {
+	var in struct {
+		Location string `json:"location"`
+		Prompt   string `json:"prompt"`
+	}
+	if json.Unmarshal(input, &in) != nil || in.Location != "local" {
+		return "", false
+	}
+	return in.Prompt, true
 }
 
 // fileRan files a frame's terminal as its call's tool_ran. A terminal frame for an open call is its last, and the
@@ -736,10 +761,19 @@ func (t *Translator) applyToolCallUpdate(ctx context.Context, chatID marotte.Cha
 	if isUpdate := rawOutputStatesUpdate(tu.RawOutput); tc.WorkflowID == "" && !isUpdate {
 		tc.WorkflowID = rawOutputWorkflowID(tu.RawOutput)
 	}
+	adoptCreatedSession(tc, tu.RawOutput)
 	mergeCheckpoint(tc, tu.Meta.Kiro.Checkpoint)
 	mergeToolMeta(tc, tu)
 	// Last, so engineRefusal and gradeStoppedCall read KAS's own status.
 	tc.Status, tc.DelegateStop = delegateGrade(tc.Status, tu.Meta.Kiro.StopReason, tc.DelegateStop)
+}
+
+// adoptCreatedSession records the session a local create_session call created, once: a later frame cannot name
+// another.
+func adoptCreatedSession(tc *marotte.ToolCall, raw json.RawMessage) {
+	if tc.CreatedSession == "" {
+		tc.CreatedSession = rawOutputCreatedSession(raw)
+	}
 }
 
 // delegateGrade is a sub-agent result's status and stop, shared by the live fold and the replay so a

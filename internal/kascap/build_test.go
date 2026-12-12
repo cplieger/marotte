@@ -95,6 +95,7 @@ var sessionMatrix = []struct {
 	{"workflows on, planning effort high", SessionSpawn{Workflows: true, WorkflowCreatorEffort: "high"}},
 	{"messages between chats on", SessionSpawn{Messaging: true}},
 	{"search other chats on", SessionSpawn{Awareness: true}},
+	{"chats can start chats on", SessionSpawn{LocalSessions: true}},
 	{"a chat session", SessionSpawn{ProfileAgentTurns: true}},
 	{"a Bot's chat session", SessionSpawn{ProfileAgentTurns: true, CustomAgents: []marotte.ClientCustomAgent{probeAgent}}},
 	{"every gate on", SessionSpawn{
@@ -104,7 +105,7 @@ var sessionMatrix = []struct {
 		CodeReviewLaunch:      "before-pr",
 		DisableAutoCompaction: true, AutoCompactionThreshold: 80, SpecPlan: "full", SpecAskClarification: true,
 		WorkValidation: "on", Workflows: true, WorkflowCreatorEffort: "max", Messaging: true, Awareness: true,
-		ProfileAgentTurns: true, CustomAgents: []marotte.ClientCustomAgent{probeAgent},
+		LocalSessions: true, ProfileAgentTurns: true, CustomAgents: []marotte.ClientCustomAgent{probeAgent},
 	}},
 }
 
@@ -581,23 +582,27 @@ func TestSessionDoor_WithholdsSteeringSupervisor(t *testing.T) {
 	}
 }
 
-// TestSessionDoor_SessionToolsFollowTheSettings pins settings.sessionTools.messaging and .awareness in every state,
-// the shape KAS's session-tools reader takes (`keys:["sessionTools"]`, then `.<switch>.enabled` as a boolean): on
-// load a stated false clears the persisted sessionMessagingEnabled or sessionAwarenessEnabled, so off is sent too.
-// cloud and local are false in every state, which clears a persisted cloudSessionsEnabled or localSessionsEnabled
-// whatever layer set it.
+// TestSessionDoor_SessionToolsFollowTheSettings pins settings.sessionTools.messaging, .awareness and .local in every
+// state, the shape KAS's session-tools reader takes (`keys:["sessionTools"]`, then `.<switch>.enabled` as a boolean):
+// on load a stated false clears the persisted sessionMessagingEnabled, sessionAwarenessEnabled or
+// localSessionsEnabled, so off is sent too. cloud is false in every state, which clears a persisted
+// cloudSessionsEnabled whatever layer set it.
 func TestSessionDoor_SessionToolsFollowTheSettings(t *testing.T) {
 	for _, messaging := range []bool{false, true} {
 		for _, awareness := range []bool{false, true} {
-			settings, _ := SessionMeta(&SessionSpawn{Messaging: messaging, Awareness: awareness})[settingsKey].(map[string]any)
-			want := map[string]any{
-				"messaging": map[string]any{"enabled": messaging},
-				"awareness": map[string]any{"enabled": awareness},
-				"cloud":     map[string]any{"enabled": false},
-				"local":     map[string]any{"enabled": false},
-			}
-			if got := settings["sessionTools"]; !reflect.DeepEqual(got, want) {
-				t.Errorf("SessionMeta(Messaging=%v, Awareness=%v) sessionTools = %#v, want %#v", messaging, awareness, got, want)
+			for _, local := range []bool{false, true} {
+				spawn := SessionSpawn{Messaging: messaging, Awareness: awareness, LocalSessions: local}
+				settings, _ := SessionMeta(&spawn)[settingsKey].(map[string]any)
+				want := map[string]any{
+					"messaging": map[string]any{"enabled": messaging},
+					"awareness": map[string]any{"enabled": awareness},
+					"cloud":     map[string]any{"enabled": false},
+					"local":     map[string]any{"enabled": local},
+				}
+				if got := settings["sessionTools"]; !reflect.DeepEqual(got, want) {
+					t.Errorf("SessionMeta(Messaging=%v, Awareness=%v, LocalSessions=%v) sessionTools = %#v, want %#v",
+						messaging, awareness, local, got, want)
+				}
 			}
 		}
 	}
