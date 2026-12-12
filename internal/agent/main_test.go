@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
@@ -13,6 +14,11 @@ import (
 // A cold-governance fake pushes no profile, so its boot observer pass gives up quickly rather than holding inflight
 // work past joinInflight's bound. holdRouter is installed before m.Run, so no parallel test swaps the logger.
 func TestMain(m *testing.M) {
+	// A link named bash to this binary is the agent shell (agentShellLink).
+	if agentshell.Invoked(os.Args[0]) {
+		_ = agentshell.Exec(os.Args)
+		os.Exit(127)
+	}
 	slog.SetDefault(slog.New(holdRouter))
 	governanceWarmTimeout = 100 * time.Millisecond
 	bootSeedTimeout = 100 * time.Millisecond

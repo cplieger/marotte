@@ -36,7 +36,7 @@ func TestAgentCommand_RunsWithKiroCLISelfUpdateOff(t *testing.T) {
 				if args == nil {
 					line = "'" + cli + "'"
 				}
-				if out, err := agentCommand(t.Context(), line, args, "", tc.vars, nil).CombinedOutput(); err != nil {
+				if out, err := agentCommand(t.Context(), "", line, args, "", tc.vars, nil).CombinedOutput(); err != nil {
 					t.Fatalf("agent command: %v: %s", err, out)
 				}
 				if got := seen(); got != "1" {
@@ -153,7 +153,7 @@ func TestAgentCommand_ShellSeesNoScreenedCredential(t *testing.T) {
 			if args != nil {
 				line = "printenv"
 			}
-			out, _ := agentCommand(t.Context(), line, args, "", nil, nil).CombinedOutput()
+			out, _ := agentCommand(t.Context(), "", line, args, "", nil, nil).CombinedOutput()
 			if strings.Contains(string(out), "ghp_leak") {
 				t.Errorf("the agent's command printed the screened GITHUB_TOKEN: %q", out)
 			}

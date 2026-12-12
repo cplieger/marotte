@@ -85,6 +85,10 @@ In both modes, the agent's commands start without names ending in `_TOKEN` or `_
 
 A command runs as the container's user. It can read the container's starting environment from `/proc`, the files the container mounts, and marotte's credential files in `/config`: the Kiro sign-in, MCP sign-ins, forge credentials and push keys. It also gets forge tokens from git's credential helper. Untrusted under [Workspace trust](#workspace-trust) and keeping the port private are what protect them.
 
+marotte starts the agent's shell commands at nice 10, a lower CPU priority. It also makes them the first processes the kernel stops when memory runs out. The agent engine and marotte then keep running under a build that fills every core or uses up the memory. On an idle machine this costs nothing, because a command at nice 10 still gets every idle CPU cycle. It holds with **Background jobs** on or off, and the **Shell** panel and your own processes keep their priority.
+
+Inside the agent's commands, `SHELL` names marotte's agent shell, `/opt/marotte/agent-shell/bash`, which lowers itself and then starts bash. A `SHELL` you set in the container therefore no longer picks the shell the agent's commands run in.
+
 ## Tool installs
 
 Installing a tool from **Settings** runs as the container's own user. Anyone who can reach the port already has that user's shell, so the Add tool button gives no extra access.

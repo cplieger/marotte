@@ -362,6 +362,10 @@ COPY --from=ssm /out/ /
 # dpkg overwrites a path no package owns, so installing the real xclip (apt:xclip) replaces this link.
 RUN ln -s /app/marotte /usr/bin/xclip
 
+# SHELL for the agent's commands (internal/agentshell): this binary lowers their CPU priority and out-of-memory
+# rank, then execs bash.
+RUN mkdir -p /opt/marotte/agent-shell && ln -s /app/marotte /opt/marotte/agent-shell/bash
+
 # /opt is hidden from the file browser (internal/filebrowse/paths.go).
 COPY --chmod=755 entrypoint.sh /opt/marotte/entrypoint.sh
 COPY --chmod=644 identity.sh /opt/marotte/identity.sh

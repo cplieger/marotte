@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/composition"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/kasnode"
@@ -36,6 +37,12 @@ func runMain() int {
 	// Started through the image's xclip link, this binary is the clipboard tool kiro-cli calls, and must log nothing.
 	if slices.Contains(osc52copy.Names(), filepath.Base(os.Args[0])) {
 		return osc52copy.Main(os.Args[0], os.Args[1:], osc52copy.Streams{Stdin: os.Stdin, Stderr: os.Stderr})
+	}
+	// As the agent's shell this process is replaced by bash, and its output belongs to the command.
+	if agentshell.Invoked(os.Args[0]) {
+		err := agentshell.Exec(os.Args)
+		fmt.Fprintf(os.Stderr, "marotte: cannot start the agent shell: %v\n", err)
+		return 127
 	}
 	// As the agent server's node launcher this process is replaced by node, and must log nothing on the way.
 	if _, ok := os.LookupEnv(kasnode.LaunchVar); ok {

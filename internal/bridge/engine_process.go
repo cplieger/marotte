@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/kascap"
 	"github.com/cplieger/marotte/internal/kasnode"
 	"github.com/cplieger/marotte/internal/kirorelease"
@@ -346,6 +347,17 @@ func kasLogLevelEnv(debug bool) []string {
 	return []string{kasLogLevelEnvVar + "=debug"}
 }
 
+func isShellEnv(kv string) bool { return strings.HasPrefix(kv, agentshell.EnvVar+"=") }
+
+// shellEnv names the agent shell, whose SHELL KAS's getDefaultShell reads first for every command it hosts. Empty
+// sets none, so KAS falls back to bash as marotte's own terminals do, whatever SHELL the container sets.
+func shellEnv(agentShell string) []string {
+	if agentShell == "" {
+		return nil
+	}
+	return []string{agentshell.EnvVar + "=" + agentShell}
+}
+
 const nodeOptionsVar = "NODE_OPTIONS"
 
 // nodeOptionsRefusal refuses the start over a NODE_OPTIONS value Node would refuse too: Node's own refusal, on
@@ -483,11 +495,12 @@ func (e *Engine) processEnv() ([]string, error) {
 	env = append(env, e.extraEnv...)
 	// A setting decides these even when it withholds them (kascap.OwnsEnv), so no inherited value survives.
 	env = slices.DeleteFunc(env, func(kv string) bool {
-		return kascap.OwnsEnv(kv) || isToolkitTelemetryEnv(kv) || isKASLogLevelEnv(kv)
+		return kascap.OwnsEnv(kv) || isToolkitTelemetryEnv(kv) || isKASLogLevelEnv(kv) || isShellEnv(kv)
 	})
 	env = append(env, kascap.ChildEnv(&e.spawn)...)
 	env = append(env, toolkitTelemetryEnv(e.spawn.DisableTelemetry)...)
 	env = append(env, kasLogLevelEnv(e.debugLogs)...)
+	env = append(env, shellEnv(e.agentShell)...)
 	// After the screen and the door: os/exec keeps a key's last value.
 	env = kirorelease.SpawnEnv(append(env, localeEnv()...))
 	env, e.nodeArgs = e.withKASNodeLauncher(env)

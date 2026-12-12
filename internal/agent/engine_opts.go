@@ -135,6 +135,7 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		HighThroughput:    e.throughput,
 		Untrusted:         e.untrusted,
 		StateDir:          rt.lifecycle.configDir,
+		AgentShell:        rt.lifecycle.agentShell,
 	}
 	fp := map[marotte.EngineReason]string{
 		reasonKnowledge:                      strconv.FormatBool(e.knowledge),
