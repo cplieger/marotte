@@ -29,6 +29,8 @@ import (
 // bridgeCoordinator owns bridge lifecycle, notification forwarding, model
 // switching, and turn finalization.
 type bridgeCoordinator struct {
+	// remedied is when each engine-wide resend remedy last succeeded (remediedSince).
+	remedied  remedyMarks
 	bridge    *bridges
 	chatStore bridgeChatRecords
 	// catalog is the workspace mode and model vocabulary.
@@ -183,6 +185,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 	if h.bridge != nil && h.bridge.mgr != nil {
 		h.bridge.mgr.gates = turns.gates
 	}
+	turns.account = h.signin.account
 	bc := &bridgeCoordinator{
 		bridge:         h.bridge,
 		chatStore:      h.chatStore,
@@ -1773,6 +1776,9 @@ func (rt *Runtime) OpenTurns(chatID marotte.ChatID) []chat.OpenTurnTail {
 	}
 	return out
 }
+
+// TakenDraft is the words a resend took from the chat's message box, for the GET (chat.WithTakenDraft).
+func (rt *Runtime) TakenDraft(chatID marotte.ChatID) string { return rt.coord.takenDraft(chatID) }
 
 // closeBridge removes the chat's entry and releases its session, waits for the chat's forward to drain what its lane
 // had queued and exit, then closes every turn still open with outcome, and forgets a run chat. The release, then

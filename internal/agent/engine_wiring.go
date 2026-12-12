@@ -304,6 +304,7 @@ func (*Runtime) closeSession(s engineSession) { s.Release() }
 func (rt *Runtime) onSignInChange(c signin.Change) {
 	rt.kiroNoticesAccountChanged()
 	rt.engine.reconcile(rt.lifecycle.shutdownCtx)
+	rt.coord.dropForeignResends()
 	if c.To == signin.StatusSignedIn && c.From != signin.StatusSignedIn {
 		rt.markSessionsForReload("sign-in")
 	}

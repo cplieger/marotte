@@ -61,6 +61,9 @@ var (
 // failure reason naming the token stays one line.
 var mentionRe = regexp.MustCompile(`#\[\[([a-z]+):([^\]\r\n]*)\]\]`)
 
+// HasMention reports whether text holds a `#` reference, whose content is read when the prompt is sent.
+func HasMention(text string) bool { return mentionRe.MatchString(text) }
+
 // lineRangeRe and the trailing-colon rule in splitFileQuery are fileQuery in
 // static-src/context-mentions.ts: a path that itself ends in ":" or ":a-b" is
 // written with one more ":", so every file name has a whole-file query.

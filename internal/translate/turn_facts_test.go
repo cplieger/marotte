@@ -251,6 +251,30 @@ func TestEntryProjection_NamesAKnownEngineClass(t *testing.T) {
 	}
 }
 
+// A replayed errorSource "gateway" names the source on the broken turn's footer, even with a class marotte
+// does not know; "kiro" names none.
+func TestEntryProjection_NamesAGatewaySource(t *testing.T) {
+	for _, tt := range []struct{ source, want string }{
+		{source: "gateway", want: marotte.EngineSourceGateway},
+		{source: "kiro"},
+	} {
+		t.Run(tt.source, func(t *testing.T) {
+			turns := entryProject([][2]any{
+				turnStartFrame(t),
+				pair(replayFrame(t, marotte.ACPUpdateSessionInfo, "", infoKindDisplayError, map[string]any{
+					"displayError": map[string]any{"message": "Request too large.", "errorType": "ye", "errorSource": tt.source},
+				})),
+				turnEndFrame(t, "error"),
+			})
+			var footer marotte.EntryTurnClose
+			payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindTurnClose), &footer)
+			if footer.EngineErrorSource != tt.want || footer.EngineErrorClass != "" {
+				t.Errorf("engine_error_source = %q, class = %q, want source %q and no class", footer.EngineErrorSource, footer.EngineErrorClass, tt.want)
+			}
+		})
+	}
+}
+
 // A replayed byte-cap refusal closes as a context limit, so a reloaded chat keeps the Compact action the live
 // card had.
 func TestEntryProjection_RequestSizeCapIsAContextLimit(t *testing.T) {

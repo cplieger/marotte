@@ -78,6 +78,8 @@ export interface TurnSummaryData {
   recoveries?: string[];
   steering?: string[];
   engineErrorClass?: string;
+  /** `"gateway"` when the organization's gateway answered the failed call. */
+  engineErrorSource?: string;
   /** What the turn's last model request carried (`turn_close.context_breakdown`). */
   contextBreakdown?: ContextBreakdown | undefined;
 }
@@ -444,6 +446,9 @@ function diagnosticRows(d: TurnSummaryData): PanelRow[] {
   if ((d.engineErrorClass ?? "") !== "") {
     pairs.push(["Engine error", d.engineErrorClass ?? ""]);
   }
+  if (d.engineErrorSource === "gateway") {
+    pairs.push(["Error source", "Your organization's gateway"]);
+  }
   const rows = facts(pairs);
   const ids = d.requestIds ?? [];
   if (ids.length > 0) {
@@ -494,6 +499,7 @@ function panelSignature(d: TurnSummaryData): string[] {
     recoveries: join(...(d.recoveries ?? [])),
     steering: join(...(d.steering ?? [])),
     engineErrorClass: d.engineErrorClass ?? "",
+    engineErrorSource: d.engineErrorSource ?? "",
     // A decoded wire record, so the whole of it is the signature.
     contextBreakdown: d.contextBreakdown === undefined ? "" : JSON.stringify(d.contextBreakdown),
   };

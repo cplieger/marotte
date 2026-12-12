@@ -39,6 +39,7 @@ import {
   seedComposerState,
   adoptRemoteComposerState,
   dropComposerState,
+  takeResentDraft,
   _resetComposerStateForTest,
 } from "./composer-state.js";
 import {
@@ -395,6 +396,47 @@ describe("adopting the server's draft (the reload case)", () => {
   });
 });
 
+// A resend took the words handed back to the box: they go wherever they still stand untouched, and anything typed since
+// is newer and stays.
+describe("a draft a resend took", () => {
+  it("clears the live chat's box while it still holds the taken words", () => {
+    restoreComposerState("c1");
+    giveBackComposerText("c1", "hello");
+    mockPending.mockReturnValue(true);
+    mockDispatch.mockClear();
+
+    takeResentDraft("c1", "hello");
+
+    expect(input().value).toBe("");
+    expect(composerDraft("c1")).toBe("");
+    expect(mockDispatch).toHaveBeenLastCalledWith({ chatID: "c1", text: "" });
+  });
+
+  it("keeps an edit typed since", () => {
+    restoreComposerState("c1");
+    giveBackComposerText("c1", "hello");
+    type("hello, and more");
+
+    takeResentDraft("c1", "hello");
+
+    expect(input().value).toBe("hello, and more");
+    expect(composerDraft("c1")).toBe("hello, and more");
+  });
+
+  it("clears a chat off screen by its saved draft", () => {
+    restoreComposerState("c2");
+    giveBackComposerText("c1", "hello");
+
+    takeResentDraft("c1", "hello");
+
+    expect(composerDraft("c1")).toBe("");
+    expect(input().value).toBe("");
+    saveComposerState();
+    restoreComposerState("c1");
+    expect(input().value).toBe("");
+  });
+});
+
 describe("restoring a send that the server refused", () => {
   it("puts the text back when the failing chat is the one on screen", () => {
     restoreComposerState("c1");
@@ -495,6 +537,14 @@ describe("an app view's suggested message", () => {
     expect(input().value).toBe("Plot Lyon too");
     expect(composerSource.value).toBe("weather");
     type("Plot Lyon too, and Nice");
+    expect(composerSource.value).toBe("");
+  });
+
+  it("stops naming the app once a resend takes its words from the box", async () => {
+    restoreComposerState("c1");
+    await expect(suggestComposerText("c1", "Plot Lyon too", "weather")).resolves.toBe(true);
+    takeResentDraft("c1", "Plot Lyon too");
+    expect(input().value).toBe("");
     expect(composerSource.value).toBe("");
   });
 

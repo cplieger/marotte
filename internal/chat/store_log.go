@@ -377,6 +377,8 @@ func (s *Store) AwaitsRunName(ctx context.Context, chatID marotte.ChatID, run st
 // its own turn_opened frame.
 type logPage struct {
 	Draft string
+	// Taken is the words a resend took from the message box (WithTakenDraft), on the newest page only.
+	Taken string
 	// DraftSource is the MCP App server whose suggestion Draft is, "" for the reader's own words.
 	DraftSource string
 	Entries     []marotte.Entry
@@ -386,6 +388,18 @@ type logPage struct {
 	Chat        marotte.ChatHeader
 	HasMore     bool
 	Live        bool
+}
+
+// runtimeTails is what the runtime holds beside the newest page's log: the open turns' tails and the words a resend
+// took from the message box.
+func (s *Store) runtimeTails(chatID marotte.ChatID) (tails []OpenTurnTail, taken string) {
+	if s.openTurns != nil {
+		tails = s.openTurns(chatID)
+	}
+	if s.takenDraft != nil {
+		taken = s.takenDraft(chatID)
+	}
+	return tails, taken
 }
 
 // pageBytes caps the log bytes of a page's turns after its newest, which is served whole however large; a page never
@@ -407,9 +421,12 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 		return nil, false, ctx.Err()
 	}
 	live, liveRev := s.isLiveChat(chatID)
-	var tails []OpenTurnTail
-	if before == "" && s.openTurns != nil {
-		tails = s.openTurns(chatID)
+	var (
+		tails []OpenTurnTail
+		taken string
+	)
+	if before == "" {
+		tails, taken = s.runtimeTails(chatID)
 	}
 	snap, err := s.pageSnapshot(ctx, chatID, turns, before, tails)
 	if snap == nil || err != nil {
@@ -421,7 +438,7 @@ func (s *Store) page(ctx context.Context, chatID marotte.ChatID, turns int, befo
 	}
 	nameChildCards(snap.cards, entries)
 	page := snap.page
-	page.Entries, page.Live, page.LiveRev = entries, live, liveRev
+	page.Entries, page.Live, page.LiveRev, page.Taken = entries, live, liveRev, taken
 	for _, tail := range tails {
 		seq, inWindow := snap.tailSeqs[tail.ID]
 		if !inWindow {

@@ -30,8 +30,9 @@ type gatewayKeyReq struct {
 }
 
 // handleGatewayKey serves PUT (store {url, key}) and DELETE (remove {url}) on /api/governance/gateway-key: 204 once
-// kiro-cli did it, 409 when no gateway is in force or url is not the one it names, 400 for a key kiro-cli refuses,
-// 503 while no engine runs, 502 for a key file kiro-cli cannot use or any other failure.
+// kiro-cli did it, 409 when no gateway is in force, url is not the one it names or a removal meets an enforced
+// gateway, 400 for a key kiro-cli refuses, 503 while no engine runs, 502 for a key file kiro-cli cannot use or any
+// other failure.
 func (st *Settings) handleGatewayKey(w http.ResponseWriter, r *http.Request) {
 	var body gatewayKeyReq
 	if !httpreply.DecodeJSON(w, r, &body) {
@@ -45,8 +46,14 @@ func (st *Settings) handleGatewayKey(w http.ResponseWriter, r *http.Request) {
 		}
 		method, params["key"] = methodKiroGatewaySetKey, body.Key
 	}
-	if g := st.governance.peek().Gateway; g == nil || g.URL != body.URL {
+	g := st.governance.peek().Gateway
+	if g == nil || g.URL != body.URL {
 		httpreply.Conflict(w, "The organization's gateway changed. Reload Settings, then try again.")
+		return
+	}
+	// kiro-cli removes a key in any state; an enforced gateway would then refuse every call.
+	if method == methodKiroGatewayRemoveKey && g.State == marotte.GatewayStateEnforced {
+		httpreply.Conflict(w, "Your organization requires a gateway key, so it can’t be removed.")
 		return
 	}
 	h, release, ok := st.engine.tryDoor()
@@ -62,6 +69,9 @@ func (st *Settings) handleGatewayKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st.publishGovernance(st.lifecycle.shutdownCtx, st.governance.setGatewayKey(body.URL, method == methodKiroGatewaySetKey))
+	if st.onGatewayKeyChanged != nil {
+		st.onGatewayKeyChanged()
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

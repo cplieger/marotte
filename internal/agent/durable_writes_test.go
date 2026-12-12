@@ -162,6 +162,11 @@ var durableWriteSites = []durableSite{{
 
 // Writes ruled not durable, each with its reason, so the omission is a decision.
 var abandonableWriteSites = []durableSite{{
+	file:    "internal/agent/run_queue.go",
+	fn:      "takeHandedBack",
+	calls:   []string{"Mutate"},
+	because: "a resend's take of its handed-back words from the message box, on the process's lifetime: a take a shutdown cuts releases no resend, and the words stay in the box for the owner to send",
+}, {
 	file:    "internal/agent/turn_metering.go",
 	fn:      "mutateMetering",
 	calls:   []string{"Mutate"},

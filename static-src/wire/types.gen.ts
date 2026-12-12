@@ -1130,6 +1130,11 @@ export interface DeviceMemory {
  */
 export interface DraftChangedPayload {
   text: string;
+  /**
+   * Taken is the draft a resend took from the composer: a device whose draft is still exactly it clears it, the
+   * chat it is typing in included, where a plain frame is ignored.
+   */
+  taken?: string;
   /** Source is the MCP App server whose suggestion Text is; absent for the reader's own words. */
   source?: string;
   attachments?: string[];
@@ -2074,6 +2079,11 @@ export interface EntryTurnClose {
    * for a class rpcerr.KnownClass names: an unmapped error's class is minified.
    */
   engine_error_class?: string;
+  /**
+   * EngineErrorSource is EngineSourceGateway on a broken turn whose engine error the organization's
+   * gateway answered, whatever its class.
+   */
+  engine_error_source?: string;
   /** FirstOutput is KAS's measure of the wait before the turn's first displayed output. */
   first_output?: TurnFirstOutput;
   /** RequestIDs are the backend request ids of the turn's model calls. */

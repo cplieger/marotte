@@ -179,6 +179,8 @@ func (q *launchingRun) SendNow(_ context.Context, _ marotte.ChatID, _ uint64, id
 	return RunStop{}, nil
 }
 
+func (*launchingRun) DraftSaved(marotte.ChatID, string) {}
+
 func (q *launchingRun) ClearNext(_ marotte.ChatID, id string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

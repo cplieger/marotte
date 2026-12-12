@@ -2,8 +2,8 @@
 // - signOut: keyed, replayed under its key after a send that may have run (a second sign-out is harmless)
 // - startDeviceFlow: retryable, no auto-retry, no toast
 // - cloneRepo: NOT retryable (a partial destination makes a retry report "already exists")
-// - connectPAT: keyed, never resent automatically after a send that may have run; the next press of the same
-//   fields resends it under its key
+// - connectPAT: keyed and sensitive, never resent automatically; the next press of the same fields resends it
+//   under its key
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("../toast.js", () =>

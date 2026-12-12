@@ -19,6 +19,7 @@ type recoveryOutcome struct {
 	stopped     bool
 	reserved    bool
 	openedTurns []marotte.TurnOpenSource
+	opened      []*marotte.EntryPrompt
 	mu          sync.Mutex
 }
 
@@ -30,6 +31,7 @@ func (o *recoveryOutcome) OpenTurn(_ context.Context, _ marotte.ChatID, open Tur
 		return "", ErrTurnStopped
 	}
 	o.openedTurns = append(o.openedTurns, open.Source)
+	o.opened = append(o.opened, open.Prompt)
 	return "t-" + strconv.Itoa(len(o.openedTurns)), nil
 }
 
@@ -184,6 +186,25 @@ func TestLaunchRetry_AStopDuringTheReopenSendsNothing(t *testing.T) {
 	}
 	if bridges.bridge == nil || bridges.bridge.calls != 0 {
 		t.Errorf("prompt calls on the reloaded session = %v, want 0", bridges.bridge)
+	}
+}
+
+// The retry's turn records the parts of a prompt that carried several rows, as the empty turn's did.
+func TestLaunchRetry_TheRetryKeepsThePromptsParts(t *testing.T) {
+	outcome := &recoveryOutcome{}
+	roles := promptRolesOf(&recoveryBridges{benchDeps: newBenchDeps()})
+	roles.admission = outcome
+	roles.turnOutcome = outcome
+	parts := []marotte.PromptPart{{ID: "m1", Text: "a"}, {ID: "m2", Text: "b"}}
+	_, _ = launchRetry(t.Context(), roles, "c1", &EntryLaunch{
+		Kind: marotte.RunKindRetry, Row: marotte.QueuedPrompt{ID: "m-c", Text: "a\n\nb", Parts: parts},
+		Replaces: "t-0", Res: testReservation("c1", true),
+	})
+
+	outcome.mu.Lock()
+	defer outcome.mu.Unlock()
+	if len(outcome.opened) != 1 || outcome.opened[0] == nil || !slices.Equal(outcome.opened[0].Parts, parts) {
+		t.Errorf("opened prompts = %+v, want one carrying both parts", outcome.opened)
 	}
 }
 

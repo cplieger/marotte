@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +65,26 @@ func (l signinLink) readingAccount() (uint64, bool) {
 		return 0, true
 	}
 	return l.vault.ReadingAccount(l.backend)
+}
+
+// resendAccount names the Kiro account an owed resend was owed under; "" is no account.
+type resendAccount string
+
+// foreign reports a resend owed under a that may not go under now: a prompt that failed with no account signed in
+// binds to none, so it goes under the account the sign-in brings.
+func (a resendAccount) foreign(now resendAccount) bool { return a != "" && a != now }
+
+// account is the account a prompt fails under now. With no vault or with the API key the engine's account changes
+// only with a restart, so it is one account.
+func (l signinLink) account() resendAccount {
+	if l.vault == nil || l.apiKey {
+		return "engine"
+	}
+	id, ok := l.vault.Account(l.backend)
+	if !ok {
+		return ""
+	}
+	return resendAccount(strings.Join([]string{id.AccountType, id.StartURL, id.Region, id.Email}, "\x00"))
 }
 
 // engineSpawned promotes the desired account before a spawn records its fingerprint.

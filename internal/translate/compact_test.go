@@ -3,6 +3,7 @@ package translate
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -360,6 +361,22 @@ func TestHandleV3Summarization_ALandedCompactionIsSilent(t *testing.T) {
 
 	if got := logs.String(); strings.Contains(got, "level=WARN") || strings.Contains(got, "level=ERROR") {
 		t.Errorf("a landed compaction logged:\n%s", got)
+	}
+}
+
+// The host hears each landed compaction once, after its entry was written, and no failed or refused one.
+func TestHandleV3Summarization_TheHostHearsALandedCompaction(t *testing.T) {
+	deps, _, _ := depsWithStore(t, "c1")
+	tr := New(rolesOf(deps))
+
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "the model timed out", ""), FrameAttribution{})
+	if deps.completionsObserved != 0 {
+		t.Fatalf("ObserveCompactionCompleted calls after a failed summary = %d, want 0", deps.completionsObserved)
+	}
+
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", summarizationInfo(t, "success", "history summary"), FrameAttribution{})
+	if !slices.Equal(deps.compactionsAtObserve, []int{1}) {
+		t.Errorf("compaction entries at each ObserveCompactionCompleted = %v, want one call that found the entry written", deps.compactionsAtObserve)
 	}
 }
 

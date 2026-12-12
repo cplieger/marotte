@@ -197,8 +197,21 @@ func (c *governanceCache) locks() map[string]marotte.GovernanceLock {
 
 // SetGovernance caches the account profile. Satisfies translate.governanceAccess.
 func (st *Settings) SetGovernance(ctx context.Context, p marotte.GovernanceStatePayload) {
-	st.publishGovernance(ctx, st.governance.setProfile(p))
+	st.setProfile(ctx, p)
 	st.governance.markWarm()
+}
+
+// setProfile caches and publishes a governance profile kiro-cli sent. A key it shows moved for the same gateway is
+// the gateway key remedy's success: a key write whose reply never came, or one another kiro-cli client made.
+func (st *Settings) setProfile(ctx context.Context, p marotte.GovernanceStatePayload) governanceChange {
+	prev := st.governance.peek().Gateway
+	ch := st.governance.setProfile(p)
+	st.publishGovernance(ctx, ch)
+	if gatewayKeyMoved(prev, ch.next.Gateway) && st.onGatewayKeyChanged != nil && st.lifecycle != nil {
+		// Off the caller's goroutine, as publishGovernance's lock hook: a chat's forward loop may be the caller.
+		st.lifecycle.goUnlessDraining(st.onGatewayKeyChanged)
+	}
+	return ch
 }
 
 // setMCPRegistry caches the organization's MCP registry.
@@ -257,13 +270,18 @@ func (st *Settings) applyGovernance(raw json.RawMessage) {
 	if !ok {
 		return
 	}
-	ch := st.governance.setProfile(payload)
-	st.publishGovernance(st.lifecycle.shutdownCtx, ch)
+	ch := st.setProfile(st.lifecycle.shutdownCtx, payload)
 	if ch.changed {
 		st.refreshAdminPolicy()
 	}
 	// Last: whoever waits on warm then finds the lock hook and the rule read started above already on inflight.
 	st.governance.markWarm()
+}
+
+// gatewayKeyMoved reports a key stored, replaced or removed for the same gateway.
+func gatewayKeyMoved(prev, next *marotte.GovernanceGateway) bool {
+	return prev != nil && next != nil && prev.URL == next.URL &&
+		(prev.KeyStored != next.KeyStored || prev.KeyUpdatedAt != next.KeyUpdatedAt)
 }
 
 // adminRefresh coalesces administrator-rule reads: one in flight, at most one queued.

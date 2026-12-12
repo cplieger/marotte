@@ -13,6 +13,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
@@ -20,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/subject"
 )
 
 var _ runEffectsHost = (*bridgeCoordinator)(nil)
@@ -225,6 +227,7 @@ func (lc *chatLifecycle) orderFactsLocked() orderFacts {
 				r.gate.unstart(e.id)
 			}
 		},
+		account:       r.account,
 		queueContinue: lc.queueContinueLocked,
 		now:           now,
 		stamp:         lc.stamp,
@@ -404,21 +407,29 @@ func (bc *bridgeCoordinator) startEntry(lc *chatLifecycle, e *runEntry) {
 
 var errLaunchUnwired = errors.New("agent: no launcher for the chat's run list")
 
-// carryUnread makes l the one prompt of an Unread lead and the rows it joined: their words in order, under a new message
-// id, naming their dock keys. Each row stays a part with its own id, words and typed record, and the prompt is typed
-// only when every row is.
+// carryUnread makes l the one prompt of an Unread lead and the rows it joined (composedRow), naming their dock keys.
 func carryUnread(l *command.EntryLaunch, lead *runEntry) {
+	l.Row = composedRow(lead)
+	l.Resends = make([]string, 0, 1+len(lead.joined))
+	for _, m := range append([]*runEntry{lead}, lead.joined...) {
+		l.Resends = append(l.Resends, marotte.SteerIDFor(m.id))
+	}
+}
+
+// composedRow is the one prompt of an Unread lead and the rows it joined: their words in order, under a new message
+// id. Each row stays a part with its own id, words and typed record, and the prompt is typed only when every row is.
+func composedRow(lead *runEntry) marotte.QueuedPrompt {
+	row := *lead.row
 	members := append([]*runEntry{lead}, lead.joined...)
 	texts := make([]string, 0, len(members))
-	l.Resends = make([]string, 0, len(members))
-	l.Row.Parts = make([]marotte.PromptPart, 0, len(members))
+	row.Parts = make([]marotte.PromptPart, 0, len(members))
 	for _, m := range members {
 		texts = append(texts, m.row.Text)
-		l.Resends = append(l.Resends, marotte.SteerIDFor(m.id))
-		l.Row.Parts = append(l.Row.Parts, marotte.PromptPart{ID: m.row.ID, Text: m.row.Text, Typed: m.row.Typed})
-		l.Row.Typed = l.Row.Typed && m.row.Typed
+		row.Parts = append(row.Parts, marotte.PromptPart{ID: m.row.ID, Text: m.row.Text, Typed: m.row.Typed})
+		row.Typed = row.Typed && m.row.Typed
 	}
-	l.Row.ID, l.Row.Text = "m-"+newMessageID(), joinSteers(texts)
+	row.ID, row.Text = "m-"+newMessageID(), joinSteers(texts)
+	return row
 }
 
 // steerEntry carries out one offer of a row as a steer. A refusal before any send puts the row back on the list at
@@ -596,12 +607,20 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 		return command.SubmitAnswer{}, marotte.ErrChatClosedDuringCall
 	}
 	// Under mu, so two sends of one id cannot both pass the claim before either is placed.
-	if claimErr := bc.claimLocked(ctx, lc, chatID, s); claimErr != nil {
+	claimErr := bc.claimLocked(ctx, lc, chatID, s)
+	byUser := s.Row.Caller == nil
+	if claimErr == nil && byUser && lc.run.resending(s.Row.Text, time.Now()) {
+		claimErr = command.ErrSubmitResent
+	}
+	if claimErr != nil {
 		out := command.SubmitAnswer{Run: lc.runViewLocked()}
 		lc.mu.Unlock()
 		return out, claimErr
 	}
 	out, e, err := lc.submitLocked(stamp, s, mode)
+	if err == nil && byUser {
+		lc.run.resent = nil
+	}
 	lc.wakeLocked()
 	out.Run = lc.runViewLocked()
 	var w *launchWait
@@ -1022,6 +1041,179 @@ func (bc *bridgeCoordinator) Resume(ctx context.Context, chatID marotte.ChatID, 
 	return nil
 }
 
+const resendReleasedMsg = "resending a prompt that failed before it ran, now its remedy succeeded"
+
+// remedyMarks is when each engine-wide remedy last succeeded.
+type remedyMarks struct {
+	at [resendSignIn + 1]time.Time
+	mu sync.Mutex
+}
+
+func (m *remedyMarks) mark(r resendRemedy, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.at[r] = at
+}
+
+func (m *remedyMarks) since(r resendRemedy, t time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.at[r].After(t)
+}
+
+// remediedSince reports whether remedy succeeded for lc's chat after opened: a success that landed while a failed
+// turn was still closing found no debt to release.
+func (bc *bridgeCoordinator) remediedSince(lc *chatLifecycle, remedy resendRemedy, opened time.Time) bool {
+	if remedy != resendCompact {
+		return bc.remedied.since(remedy, opened)
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	return lc.compactedAt.After(opened)
+}
+
+// releaseResend releases chatID's resend owed to remedy, which succeeded on that chat (runList.releaseResend).
+func (bc *bridgeCoordinator) releaseResend(chatID marotte.ChatID, remedy resendRemedy) {
+	if lc, ok := bc.turns.lookup(chatID); ok && remedy == resendCompact {
+		lc.mu.Lock()
+		lc.compactedAt = time.Now()
+		lc.mu.Unlock()
+	}
+	bc.releaseOn(chatID, func(l *runList, f *orderFacts, id string, took func(string) draftFind) (resendRemedy, bool) {
+		return remedy, l.releaseResend(f, id, remedy, time.Now(), took)
+	})
+}
+
+// DraftSaved is chatID's draft saved as text, which can release a handed-back resend (runList.draftSaved) or end
+// the claim of one that was sent (runList.draftWritten).
+func (bc *bridgeCoordinator) DraftSaved(chatID marotte.ChatID, text string) {
+	if lc, ok := bc.turns.lookup(chatID); ok {
+		lc.mu.Lock()
+		lc.run.draftWritten(text)
+		lc.mu.Unlock()
+	}
+	bc.releaseOn(chatID, func(l *runList, f *orderFacts, id string, took func(string) draftFind) (resendRemedy, bool) {
+		remedy := l.owed.remedy
+		return remedy, l.draftSaved(f, id, text, time.Now(), took)
+	})
+}
+
+// releaseOn runs one release of chatID's owed resend under its life's lock, then sends the draft it took and logs it.
+func (bc *bridgeCoordinator) releaseOn(chatID marotte.ChatID, release func(l *runList, f *orderFacts, id string, took func(string) draftFind) (resendRemedy, bool)) {
+	lc, ok := bc.turns.lookup(chatID)
+	if !ok {
+		return
+	}
+	ctx := bc.lifeContext()
+	var (
+		taken    *marotte.ServerEvent
+		remedy   resendRemedy
+		released bool
+	)
+	lc.mu.Lock()
+	if !lc.ended && lc.run.owed != nil {
+		f := lc.orderFactsLocked()
+		remedy, released = release(&lc.run, &f, "m-"+newMessageID(), func(text string) draftFind {
+			var found draftFind
+			taken, found = bc.takeHandedBack(ctx, chatID, text)
+			return found
+		})
+		if released {
+			lc.wakeLocked()
+		}
+	}
+	lc.mu.Unlock()
+	if taken != nil {
+		bc.broadcast(ctx, *taken)
+	}
+	if released {
+		slog.Info(resendReleasedMsg, "chat_id", chatID, "remedy", remedy.String())
+	}
+}
+
+// takenDraft is the words a handed-back resend took from chatID's message box (runList.takenDraft), for the
+// transcript GET (chat.WithTakenDraft): a device that missed the draft_changed frame drops them from its box.
+func (bc *bridgeCoordinator) takenDraft(chatID marotte.ChatID) string {
+	lc, ok := bc.turns.lookup(chatID)
+	if !ok {
+		return ""
+	}
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if lc.ended {
+		return ""
+	}
+	return lc.run.takenDraft(time.Now())
+}
+
+// takeHandedBack clears chatID's saved draft while it is still exactly text, the words the client handed back to
+// the message box, and answers the draft_changed frame that tells every device. Lock order lifecycle.mu -> chat
+// record lock.
+func (bc *bridgeCoordinator) takeHandedBack(ctx context.Context, chatID marotte.ChatID, text string) (*marotte.ServerEvent, draftFind) {
+	var (
+		found = draftMoved
+		state marotte.ComposerState
+	)
+	version, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
+		switch {
+		case !exists:
+			return false
+		case c.Draft == "":
+			found = draftEmpty
+			return false
+		case c.Draft != text:
+			return false
+		}
+		c.Draft, c.DraftSource, found = "", "", draftTaken
+		state = c.Composer()
+		return true
+	})
+	if err != nil {
+		slog.Warn("resend: the handed-back draft could not be taken", "chat_id", chatID, "error", err)
+		return nil, draftMoved
+	}
+	if found != draftTaken {
+		return nil, found
+	}
+	frame := marotte.NewEvent(marotte.EventDraftChanged, chatID, marotte.DraftChangedPayload{
+		Text: "", Taken: text, Attachments: state.Attachments,
+	})
+	frame.Subject = marotte.NewSubjectStamp(string(subject.KindChat), string(chatID), version)
+	return &frame, draftTaken
+}
+
+// lifeContext is the process's lifetime, or a bare one in tests with no lifecycle.
+func (bc *bridgeCoordinator) lifeContext() context.Context {
+	if bc.lifecycle == nil {
+		return context.Background()
+	}
+	return bc.lifecycle.shutdownCtx
+}
+
+// releaseResends releases every live chat's resend owed to remedy, which succeeded for the whole engine.
+func (bc *bridgeCoordinator) releaseResends(remedy resendRemedy) {
+	bc.remedied.mark(remedy, time.Now())
+	for _, chatID := range bc.turns.chatIDs() {
+		bc.releaseResend(chatID, remedy)
+	}
+}
+
+// dropForeignResends drops every chat's resend another account than the signed-in one owes.
+func (bc *bridgeCoordinator) dropForeignResends() {
+	now := bc.signin.account()
+	for _, chatID := range bc.turns.chatIDs() {
+		lc, ok := bc.turns.lookup(chatID)
+		if !ok {
+			continue
+		}
+		lc.mu.Lock()
+		if !lc.ended && lc.run.dropForeignResends(now) {
+			lc.wakeLocked()
+		}
+		lc.mu.Unlock()
+	}
+}
+
 // Stop stops the live entry target names, or RunView.Cancel's with target "" (command.runQueue.Stop).
 func (bc *bridgeCoordinator) Stop(_ context.Context, chatID marotte.ChatID, target string) command.RunStop {
 	lc, ok := bc.turns.lookup(chatID)
@@ -1198,7 +1390,7 @@ func (lc *chatLifecycle) closeRunEntryLocked(t *activeTurn) {
 		lc.reg.gate.sawThrottle()
 	}
 	f := lc.orderFactsLocked()
-	lc.run.turnClosed(c, &f)
+	lc.run.turnClosed(&c, &f)
 }
 
 func (bc *bridgeCoordinator) attentionClosed(chatID marotte.ChatID, closes []attentionClose) {

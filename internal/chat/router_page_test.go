@@ -15,6 +15,7 @@ type chatPage struct {
 	Entries     []marotte.Entry        `json:"entries"`
 	OpenEntries []marotte.OpenEntry    `json:"open_entries"`
 	Subject     []marotte.SubjectStamp `json:"subject"`
+	Taken       string                 `json:"taken"`
 	HasMore     bool                   `json:"has_more"`
 	Live        bool                   `json:"live"`
 }
@@ -171,6 +172,28 @@ func TestChatGet_OlderPageCarriesTheChatStampAlone(t *testing.T) {
 	}
 	if len(page.Entries) == 0 || page.Entries[0].Turn != first {
 		t.Errorf("older page entries = %+v, want the first turn's", page.Entries)
+	}
+}
+
+// The newest page names the words a resend took from the message box (WithTakenDraft), so a device that missed the
+// draft_changed frame drops them; an older page names none.
+func TestChatGet_TheNewestPageNamesTheWordsAResendTook(t *testing.T) {
+	s := pageStore(t, false, nil)
+	WithTakenDraft(func(id marotte.ChatID) string {
+		if id == "c1" {
+			return "hello"
+		}
+		return ""
+	})(s)
+	first := openPromptTurn(t, s, "c1", "m-1")
+	closeTurn(t, s, "c1", first, marotte.TurnOutcomeCompleted)
+	second := openPromptTurn(t, s, "c1", "m-2")
+
+	if page := getPage(t, s, "c1", ""); page.Taken != "hello" {
+		t.Errorf("newest page taken = %q, want hello", page.Taken)
+	}
+	if page := getPage(t, s, "c1", "?before="+second); page.Taken != "" {
+		t.Errorf("older page taken = %q, want none", page.Taken)
 	}
 }
 

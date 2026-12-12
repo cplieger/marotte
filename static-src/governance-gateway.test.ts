@@ -47,6 +47,7 @@ vi.mock("./settings-highlight.js", async (importOriginal) => ({
 }));
 
 const { mountChatView, activeTranscriptView } = await import("./messages.js");
+const { formatShortDate } = await import("./locale-time.js");
 const { initGovernance, GATEWAY_KEY_INPUT_ID } = await import("./governance.js");
 const bus = await import("./bus.js");
 const { setSessions, setActive, setPainted, bumpMessages } = await import("./store.js");
@@ -57,7 +58,11 @@ initGovernance();
 const GATEWAY_URL = "https://gw.example.com/v1";
 
 function govern(gateway: GovernanceGateway | undefined): void {
-  const payload: GovernanceStatePayload = {
+  bus.dispatch({ type: "governance_state", chat_id: "", payload: stateOf(gateway) });
+}
+
+function stateOf(gateway: GovernanceGateway | undefined): GovernanceStatePayload {
+  return {
     known: true,
     is_enterprise: true,
     features: {
@@ -71,7 +76,6 @@ function govern(gateway: GovernanceGateway | undefined): void {
     },
     ...(gateway === undefined ? {} : { gateway }),
   };
-  bus.dispatch({ type: "governance_state", chat_id: "", payload });
 }
 
 const grace: GovernanceGateway = {
@@ -113,13 +117,22 @@ describe("the gateway block", () => {
     await vi.waitFor(() => {
       expect(puts).toEqual([{ method: "PUT", body: { url: GATEWAY_URL, key: "gw-key" } }]);
     });
+    const { getActionLog } = await import("@cplieger/reactive/actions");
+    await vi.waitFor(() => {
+      const saves = getActionLog().filter((e) => e.name === "governance.set_gateway_key");
+      expect(saves.some((e) => e.status === "success")).toBe(true);
+      expect(JSON.stringify(saves)).not.toContain("gw-key");
+    });
   });
 
-  it("names who stored the key and offers Remove", () => {
+  it("names who stored the key and offers Remove only during the grace period", () => {
+    govern({ ...grace, key_stored: true, key_updated_by: "admin" });
+    expect(section.textContent).toContain("Stored by your administrator");
+    expect(section.textContent).toContain("Remove key");
     govern({ ...grace, state: "enforced", key_stored: true, key_updated_by: "admin" });
     expect(section.textContent).toContain("Enforced");
     expect(section.textContent).toContain("Stored by your administrator");
-    expect(section.textContent).toContain("Remove key");
+    expect(section.textContent).not.toContain("Remove key");
   });
 
   it("says a key change no engine was running to take reached nothing", async () => {
@@ -152,6 +165,99 @@ describe("the gateway block", () => {
   it("is absent with no gateway in force", () => {
     govern(undefined);
     expect(document.getElementById(GATEWAY_KEY_INPUT_ID)).toBeNull();
+  });
+});
+
+function governUnknown(): void {
+  const payload: GovernanceStatePayload = {
+    known: false,
+    features: {
+      mcp_enabled: false,
+      web_tools_enabled: false,
+      usage_analytics: false,
+      content_collection: false,
+      prompt_logging: false,
+      code_reference_tracker: false,
+      autonomous_agents: false,
+    },
+  };
+  bus.dispatch({ type: "governance_state", chat_id: "", payload });
+}
+
+const shownBanners = (): HTMLElement[] => [
+  ...document.querySelectorAll<HTMLElement>("#banner-stack > .banner"),
+];
+
+describe("the gateway banners", () => {
+  it("re-read the state on a reconcile, so a device that missed the key's save drops a stale banner", async () => {
+    govern({ ...grace, state: "enforced" });
+    expect(shownBanners()).toHaveLength(1);
+    const { apiGetTyped } = await import("./api-client.js");
+    vi.mocked(apiGetTyped).mockResolvedValueOnce(
+      stateOf({ ...grace, state: "enforced", key_stored: true }),
+    );
+    bus.emitBus(bus.BUS_RECONCILE, { cause: "test", signal: new AbortController().signal });
+    await vi.waitFor(() => {
+      expect(shownBanners()).toEqual([]);
+    });
+  });
+
+  it("raises a standing error while enforced with no key, cleared once a key is stored", () => {
+    govern(undefined);
+    govern({ ...grace, state: "enforced" });
+    const [banner, ...rest] = shownBanners();
+    expect(rest).toEqual([]);
+    expect(banner?.classList.contains("banner-error")).toBe(true);
+    expect(banner?.querySelector(".banner-msg")?.textContent).toBe(
+      "Your organization sends AI requests through its gateway and no gateway key is stored, so chats and workflows fail. Enter the key in Settings.",
+    );
+    expect(banner?.querySelector(".banner-dismiss")).toBeNull();
+    banner?.querySelector<HTMLButtonElement>(".banner-link")?.click();
+    expect(openSetting).toHaveBeenCalledWith("general", GATEWAY_KEY_INPUT_ID);
+
+    govern({ ...grace, state: "enforced", key_stored: true });
+    expect(shownBanners()).toEqual([]);
+  });
+
+  it("warns during the grace period with the date, and shows again when the date moves", () => {
+    govern(undefined);
+    govern(grace);
+    const [banner] = shownBanners();
+    expect(banner?.classList.contains("banner-warning")).toBe(true);
+    const text = banner?.querySelector(".banner-msg")?.textContent ?? "";
+    const day = new Date(2027, 0, 15);
+    expect(text).toBe(
+      `Your organization requires a gateway key from ${formatShortDate(day.getTime(), { year: true })}. Until then Kiro connects directly; enter the key in Settings before that date.`,
+    );
+    banner?.querySelector<HTMLButtonElement>(".banner-dismiss")?.click();
+    expect(shownBanners()).toEqual([]);
+    govern(grace);
+    expect(shownBanners()).toEqual([]);
+
+    govern({ ...grace, enforced_date: "2027-03-01" });
+    const moved = shownBanners()[0]?.querySelector(".banner-msg")?.textContent;
+    expect(moved).toMatch(/^Your organization requires a gateway key from /u);
+    expect(moved).not.toBe(text);
+  });
+
+  it("words a grace period with no date, and clears with no gateway", () => {
+    govern(undefined);
+    const { enforced_date: _, ...undated } = grace;
+    govern(undated);
+    expect(shownBanners()[0]?.querySelector(".banner-msg")?.textContent).toBe(
+      "Your organization is moving AI requests to its gateway. Enter its key in Settings.",
+    );
+    govern(undefined);
+    expect(shownBanners()).toEqual([]);
+  });
+
+  it("keeps a grace dismissal through a snapshot that does not know the policy", () => {
+    govern(undefined);
+    govern(grace);
+    shownBanners()[0]?.querySelector<HTMLButtonElement>(".banner-dismiss")?.click();
+    governUnknown();
+    govern(grace);
+    expect(shownBanners()).toEqual([]);
   });
 });
 

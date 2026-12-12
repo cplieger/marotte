@@ -1,9 +1,9 @@
 // The one client owner of the governance snapshot (GET /api/governance plus the governance_state SSE), the
-// org-policy disclosure and the setting locks.
+// org-policy disclosure, the gateway banners and the setting locks.
 
 import { el } from "@cplieger/reactive";
 import { saidOr } from "./actions/server-sentence.js";
-import { onSSE } from "./bus.js";
+import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import { apiGetTyped } from "./api-client.js";
 import { decodeGovernanceStatePayload } from "./wire/decoders.gen.js";
 import type { GovernanceStatePayload, GovernanceFeatures, GovernanceLock } from "./types.js";
@@ -13,7 +13,9 @@ import { buildAddForm, wireAddForm } from "./add-form.js";
 import { formatShortDate } from "./locale-time.js";
 import type { GovernanceGateway } from "./wire/types.gen.js";
 import { holdFields } from "./unsaved.js";
-import { GLOBAL_BANNER, clearBannerCodes, showBanner } from "./banner-stack.js";
+import { GLOBAL_BANNER, clearBannerCodes, clearBannerFamily, showBanner } from "./banner-stack.js";
+import { join } from "@cplieger/keyenc";
+import { openSetting } from "./settings-highlight.js";
 
 let current: GovernanceStatePayload | null = null;
 const listeners = new Set<(g: GovernanceStatePayload) => void>();
@@ -60,24 +62,20 @@ function sandboxSentence(kind: string): string {
     : "Kiro could not read your organization's settings, so it requires its command sandbox until it can. Marotte's container cannot run that sandbox, so the agent's commands and local MCP servers are refused until the settings load.";
 }
 
-const SANDBOX_BANNER_PREFIX = "sandbox_block:";
-
-/** The banner code shown for the current block, null while none holds. */
-let sandboxBanner: string | null = null;
+const SANDBOX_BANNER = "sandbox_block";
 
 /**
  * One app-wide banner per block kind. A dismissal holds while that kind does; a new kind or the block clearing
  * forgets it, so the banner returns with the next block.
  */
 function paintSandboxBanner(kind: string | undefined): void {
-  const code = kind === undefined ? null : SANDBOX_BANNER_PREFIX + kind;
-  if (sandboxBanner !== null && sandboxBanner !== code) {
-    clearBannerCodes(GLOBAL_BANNER, [sandboxBanner]);
+  if (kind === undefined) {
+    clearBannerFamily(GLOBAL_BANNER, SANDBOX_BANNER, null);
+    return;
   }
-  sandboxBanner = code;
-  if (code !== null && kind !== undefined) {
-    showBanner(GLOBAL_BANNER, code, sandboxSentence(kind), "warning", true);
-  }
+  const code = join(SANDBOX_BANNER, kind);
+  clearBannerFamily(GLOBAL_BANNER, SANDBOX_BANNER, code);
+  showBanner(GLOBAL_BANNER, code, sandboxSentence(kind), "warning", true);
 }
 
 /**
@@ -95,6 +93,7 @@ function set(g: GovernanceStatePayload): void {
   current = g;
   renderOrgPolicy(g);
   paintSandboxBanner(g.known ? g.sandbox_block : undefined);
+  paintGatewayBanners(g);
   paintSettingLocks();
   maybeEl("security-profile-admin")?.classList.toggle("hidden", g.admin_restricted !== true);
   for (const fn of listeners) {
@@ -102,25 +101,38 @@ function set(g: GovernanceStatePayload): void {
   }
 }
 
+/** Counts governance_state frames, so a read that one overtook is not applied over it. */
+let frames = 0;
+
+function reread(signal?: AbortSignal): void {
+  const at = frames;
+  void apiGetTyped<GovernanceStatePayload>(
+    "/api/governance",
+    decodeGovernanceStatePayload,
+    signal,
+  ).then((g) => {
+    // A cold Known=false snapshot still carries the locks; consumers gate on `known` themselves.
+    if (g !== null && frames === at) {
+      set(g);
+    }
+  });
+}
+
 /**
- * Fetch the snapshot and subscribe to live updates; call once from app.ts. The snapshot may be Known=false until a
- * session pushes the policy over SSE.
+ * Fetch the snapshot and subscribe to live updates, re-reading it on a reconcile (frames were missed); call once from
+ * app.ts. The snapshot may be Known=false until a session pushes the policy over SSE.
  */
 export function initGovernance(): void {
   // A dismissal lasts for the page: forget the ones an earlier page of this device left.
-  clearBannerCodes(GLOBAL_BANNER, [`${SANDBOX_BANNER_PREFIX}organization`, `${SANDBOX_BANNER_PREFIX}unreadable`]);
+  clearBannerFamily(GLOBAL_BANNER, SANDBOX_BANNER, null);
   onSSE("governance_state", (_chatID, p) => {
+    frames += 1;
     set(p);
   });
-  void apiGetTyped<GovernanceStatePayload>("/api/governance", decodeGovernanceStatePayload).then(
-    (g) => {
-      // A cold Known=false snapshot still carries the locks; consumers gate on `known` themselves. An SSE frame that landed
-      // first is newer than this response.
-      if (g !== null && current === null) {
-        set(g);
-      }
-    },
-  );
+  onBus(BUS_RECONCILE, ({ signal }) => {
+    reread(signal);
+  });
+  reread();
 }
 
 /** A locked switch shows the required value, cannot be flipped, and names who set it. */
@@ -259,6 +271,7 @@ const GATEWAY_KEY_API = "/api/governance/gateway-key";
 const setGatewayKey = apiAction<{ url: string; key: string }, void>({
   name: "governance.set_gateway_key",
   effect: "write",
+  sensitive: true,
   scope: () => "governance-gateway-key",
   request: (body) => ({ method: "PUT", path: GATEWAY_KEY_API, body, ...ENGINE_DOWN }),
   error: false,
@@ -273,9 +286,61 @@ const removeGatewayKey = apiAction<{ url: string }, void>({
   error: false,
 });
 
-/** A date kiro-cli sends as an ISO string, read in the reader's locale; the raw text when it does not parse. */
+// Two codes, because a dismissal is kept per code: one code would let a dismissed grace warning hide the enforced error.
+const GATEWAY_REQUIRED_BANNER = "gateway_key_required";
+const GATEWAY_GRACE_BANNER = "gateway_grace";
+
+const GATEWAY_REQUIRED_TEXT =
+  "Your organization sends AI requests through its gateway and no gateway key is stored, so chats and workflows fail. Enter the key in Settings.";
+
+/** The grace warning's code carries its date: a dismissal, kept across page loads, then covers that date only. */
+function graceCode(gw: GovernanceGateway): string {
+  return gw.enforced_date === undefined
+    ? GATEWAY_GRACE_BANNER
+    : join(GATEWAY_GRACE_BANNER, gw.enforced_date);
+}
+
+function graceText(gw: GovernanceGateway): string {
+  return gw.enforced_date === undefined
+    ? "Your organization is moving AI requests to its gateway. Enter its key in Settings."
+    : `Your organization requires a gateway key from ${gatewayDate(gw.enforced_date)}. Until then Kiro connects directly; enter the key in Settings before that date.`;
+}
+
+/** The app-wide banners for a gateway with no key stored. A snapshot that does not know the policy paints nothing,
+ *  so a cold read keeps a grace dismissal. */
+function paintGatewayBanners(g: GovernanceStatePayload): void {
+  if (!g.known) {
+    return;
+  }
+  const gw = g.gateway;
+  const link = {
+    label: "Enter gateway key",
+    onClick: () => {
+      openSetting("general", GATEWAY_KEY_INPUT_ID);
+    },
+  };
+  if (gw?.state === "enforced" && !gw.key_stored) {
+    showBanner(GLOBAL_BANNER, GATEWAY_REQUIRED_BANNER, GATEWAY_REQUIRED_TEXT, "error", false, link);
+  } else {
+    clearBannerCodes(GLOBAL_BANNER, [GATEWAY_REQUIRED_BANNER]);
+  }
+  if (gw?.state === "grace" && !gw.key_stored) {
+    const code = graceCode(gw);
+    clearBannerFamily(GLOBAL_BANNER, GATEWAY_GRACE_BANNER, code);
+    showBanner(GLOBAL_BANNER, code, graceText(gw), "warning", true, link);
+  } else {
+    clearBannerFamily(GLOBAL_BANNER, GATEWAY_GRACE_BANNER, null);
+  }
+}
+
+/** A date kiro-cli sends as an ISO string, read in the reader's locale; the raw text when it does not parse. A
+ *  date-only value is that calendar day: Date.parse reads it as UTC midnight, the day before west of UTC. */
 function gatewayDate(raw: string): string {
-  const ms = Date.parse(raw);
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(raw);
+  const ms =
+    day === null
+      ? Date.parse(raw)
+      : new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])).getTime();
   return Number.isNaN(ms) ? raw : formatShortDate(ms, { year: true });
 }
 
@@ -344,7 +409,7 @@ function gatewayBlock(gw: GovernanceGateway): HTMLElement[] {
     grid,
     form,
   ];
-  if (gw.key_stored) {
+  if (gw.key_stored && gw.state === "grace") {
     const remove = el(
       "button",
       { type: "button", className: "btn btn-small" },

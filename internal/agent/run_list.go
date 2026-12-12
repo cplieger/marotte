@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
@@ -65,11 +66,13 @@ type runEntry struct {
 	listedAt time.Time
 	opts     launchOpts
 	id       string
-	kind     marotte.RunEntryKind
-	state    marotte.RunEntryState
-	origin   marotte.RunEntryOrigin
-	prior    marotte.RunEntryState
-	turnID   string
+	// account is a released resend's account, which a change of the signed-in account drops it on.
+	account resendAccount
+	kind    marotte.RunEntryKind
+	state   marotte.RunEntryState
+	origin  marotte.RunEntryOrigin
+	prior   marotte.RunEntryState
+	turnID  string
 	// replaces is a retry's empty turn, passed as TurnOpen.Replaces so a stop during its refresh refuses the open.
 	replaces string
 	want     marotte.RunWant
@@ -106,13 +109,15 @@ type runEntry struct {
 	// afterSend: the reader's send released this stamped steer kiro-cli holds (releaseHold), so it comes back paused
 	// with pausedBy 0 and waits for the next clean close, never steered into that send's reply (returned).
 	afterSend bool
-	// gateHeld: the model gate holds this attention entry for the advance in progress (advance), which takes another.
+	// gateHeld: the model gate holds this gated entry for the advance in progress (advance), which takes another.
 	gateHeld bool
 	// failedLaunch: a failed launch paused this door entry after its caller was answered, so the caller's next send
 	// puts it back in order while no stop holds it (doorOnto). It is stored with the list (RunEntry.FailedLaunch) and
 	// kept under a stop's hold, so it outlives a close and the stop's undo; a reader's send that lifts a hold, any
 	// other pause or an unpause clears it.
 	failedLaunch bool
+	// handedBack: a released resend whose words the release took from the message box (owedResend.handedBack).
+	handedBack bool
 	// autoEnded: the user sent since this live continue was taken, so its throttled close schedules no next attempt.
 	autoEnded bool
 }
@@ -139,6 +144,11 @@ func (e *runEntry) wire() bool {
 
 func (e *runEntry) runEntry() bool {
 	return e.kind == marotte.RunKindTurn && e.origin == marotte.RunFromRun
+}
+
+// resend is a failed prompt's resend its remedy released (runList.releaseResend).
+func (e *runEntry) resend() bool {
+	return e.kind == marotte.RunKindRow && e.origin == marotte.RunFromRetry
 }
 
 // kiroCLI is a turn kiro-cli runs by itself: a wire turn or a run with no turn here.
@@ -171,6 +181,8 @@ type orderFacts struct {
 	gateStart func(e *runEntry) (ok bool, openAt time.Time)
 	// gateUnstart takes back a start whose take was then refused (modelGate.unstart).
 	gateUnstart func(e *runEntry)
+	// account is the account a prompt would run under now (signinLink.account); nil checks none.
+	account func() resendAccount
 	// queueContinue puts continue e in the queue across chats, due in this chat at due (modelGate.queueContinue),
 	// and answers its release; nil releases it at due.
 	queueContinue func(e *runEntry, due time.Time) time.Time
@@ -211,6 +223,11 @@ type attentionClose struct {
 type runList struct {
 	// intent is submit's own entry and stamp for the advance it runs; intentRefused its refusal.
 	intent *runEntry
+	// owed is the prompt a failed close owes one resend, until its remedy releases it or the chat's next take, submit
+	// or wire open drops it.
+	owed *owedResend
+	// resent is the words the newest handed-back resend sent, from its turn's open (resentClaim).
+	resent *resentClaim
 	// attentionCarriers is, per turn id, the attention entries the agent read as steers in that turn, whose close
 	// is theirs.
 	attentionCarriers map[string][]string
@@ -240,6 +257,91 @@ type runList struct {
 	stopped bool
 	dirty   bool
 	ended   bool
+}
+
+// owedResend is a user's prompt whose turn failed before it ran: no send until its remedy's success releases it
+// (releaseResend), so it is never projected or stored.
+type owedResend struct {
+	// account is the account the prompt failed under: it is resent under no other (resendAccount.foreign).
+	account resendAccount
+	at      time.Time
+	// handedBack is the words the client put back in the message box for a sign-in failure kiro-cli never received
+	// (handlers/turn.ts giveBackUnsentPrompt), so the release must take them from the saved draft first.
+	handedBack string
+	row        marotte.QueuedPrompt
+	seq        uint64
+	remedy     resendRemedy
+	retry      bool
+	// restored: the client saved handedBack back as the draft, so an empty draft since is the user's.
+	restored bool
+	// met: the remedy succeeded while the draft was still empty, so the client's save of handedBack releases it.
+	met bool
+}
+
+// resentClaim is the words a handed-back resend took from the message box and sent: a device that missed the take
+// still holds them, so its send of them is the same message until resendWindow has passed, the user sends another
+// message or saves other words (runList.takenDraft).
+type resentClaim struct {
+	at   time.Time
+	text string
+}
+
+// draftFind is what a handed-back resend's taker found in the chat's saved draft.
+type draftFind uint8
+
+const (
+	// draftMoved: the draft holds other words, so the user took the prompt over.
+	draftMoved draftFind = iota
+	// draftTaken: the draft held the words, and the taker cleared it.
+	draftTaken
+	// draftEmpty: the draft is empty, which before the client saves the words back is the send's own clear.
+	draftEmpty
+)
+
+// resendWindow is how long after its failure a prompt's remedy may still resend it; later, its sender has moved on
+// and the failed turn's notice stands.
+const resendWindow = 15 * time.Minute
+
+// resendRemedy is the remedy whose success releases an owed resend.
+type resendRemedy uint8
+
+const (
+	resendNone resendRemedy = iota
+	// resendGatewayKey: the gateway key was stored or removed.
+	resendGatewayKey
+	// resendCompact: kiro-cli compacted the chat.
+	resendCompact
+	// resendSignIn: the engine's sign-in can be answered again.
+	resendSignIn
+)
+
+func (r resendRemedy) String() string {
+	switch r {
+	case resendGatewayKey:
+		return "gateway_key"
+	case resendCompact:
+		return "compact"
+	case resendSignIn:
+		return "sign_in"
+	}
+	return "none"
+}
+
+// resendRemedyOf is the remedy a failed turn's prompt waits on: none once the turn emitted anything, since the prompt
+// then ran.
+func resendRemedyOf(kind marotte.FailureKind, emittedNothing bool) resendRemedy {
+	if !emittedNothing {
+		return resendNone
+	}
+	switch kind {
+	case marotte.FailureKindGatewayKey:
+		return resendGatewayKey
+	case marotte.FailureKindContextLimit:
+		return resendCompact
+	case marotte.FailureKindSignIn, marotte.FailureKindSignInUnreachable:
+		return resendSignIn
+	}
+	return resendNone
 }
 
 var (
@@ -775,7 +877,7 @@ func (l *runList) nextPending(f *orderFacts) *runEntry {
 		switch {
 		case e == nil:
 			return nil
-		case e.kind == marotte.RunKindRetry && overtaken(e, f, l.wireSeq):
+		case e.origin == marotte.RunFromRetry && overtaken(e, f, l.wireSeq):
 			l.remove(e)
 		default:
 			return e
@@ -784,6 +886,7 @@ func (l *runList) nextPending(f *orderFacts) *runEntry {
 }
 
 func (l *runList) take(e *runEntry, at int) {
+	l.dropWaitingResends(e)
 	l.remove(e)
 	l.insert(at, e)
 	e.state = marotte.RunStarting
@@ -791,6 +894,16 @@ func (l *runList) take(e *runEntry, at int) {
 		e.state = marotte.RunRunning
 	}
 	l.fx.launch = append(l.fx.launch, e)
+}
+
+// dropWaitingResends drops the owed resend and every released one not yet taken but keep: whatever the chat sends or
+// takes first overtakes them.
+func (l *runList) dropWaitingResends(keep *runEntry) {
+	l.owed = nil
+	n := len(l.entries)
+	if l.entries = slices.DeleteFunc(l.entries, func(c *runEntry) bool { return c != keep && c.resend() && !c.live() }); len(l.entries) != n {
+		l.touch()
+	}
 }
 
 // answerSteerWaits answers each submitter whose row is not taken by its row's first outcome as a steer: steered once
@@ -865,6 +978,7 @@ type submitAnswer struct {
 // caller's row goes last, behind the user's paused rows, and paused while the queue is (queuePaused). The caller
 // answers an id already on the list and never submits it.
 func (l *runList) submit(e *runEntry, f *orderFacts, intentStamp uint64, waits bool) submitAnswer {
+	l.dropWaitingResends(e)
 	before := l.fx.changed
 	e.state, e.submitter, e.launch = marotte.RunPending, waits, newLaunchWait()
 	if !waits {
@@ -1146,6 +1260,7 @@ func (l *runList) unqueue(id string) (command.Reservation, error) {
 
 // openFacts name one turn open for turnOpened.
 type openFacts struct {
+	at     time.Time
 	turnID string
 	// admission is the reservation token a prompt-class open presents; zero for a wire open.
 	admission uint64
@@ -1168,6 +1283,9 @@ func (l *runList) turnOpened(o openFacts) bool {
 			return false
 		}
 		e.turnID = o.turnID
+		if e.handedBack {
+			l.resent = &resentClaim{at: o.at, text: e.row.Text}
+		}
 		l.touch()
 		return true
 	}
@@ -1177,6 +1295,7 @@ func (l *runList) turnOpened(o openFacts) bool {
 // wireOpened places a wire turn in two steps: it replaces a closing or run entry, then goes behind a running revert,
 // else first.
 func (l *runList) wireOpened(o openFacts) bool {
+	l.owed = nil
 	for _, h := range l.entries[:l.liveLen()] {
 		if h.wire() && h.state != marotte.RunClosing {
 			return false
@@ -1488,6 +1607,10 @@ func (e *runEntry) waitingDoor() bool {
 
 // listClose are one turn close's facts for turnClosed.
 type listClose struct {
+	// account is the account signed in at the close, which a resend is bound to.
+	account resendAccount
+	// at is when the turn closed, which starts its resend's window.
+	at     time.Time
 	turnID string
 	// retryID is the message id a retry would take.
 	retryID string
@@ -1503,10 +1626,14 @@ type listClose struct {
 	autoContinue bool
 	// emptyRetry: the closed turn ended clean on the wire with nothing emitted.
 	emptyRetry bool
+	// unbound: kiro-cli never received the closed turn's prompt (no turn_bind).
+	unbound bool
+	// resend is the remedy whose success re-sends the closed turn's prompt, which never ran.
+	resend resendRemedy
 }
 
 // turnClosed acts on the entry whose turn closed, wherever it sits.
-func (l *runList) turnClosed(c listClose, f *orderFacts) {
+func (l *runList) turnClosed(c *listClose, f *orderFacts) {
 	for _, id := range l.attentionCarriers[c.turnID] {
 		l.attentionEnded(id, c.outcome)
 	}
@@ -1523,6 +1650,9 @@ func (l *runList) turnClosed(c listClose, f *orderFacts) {
 	stopped := e.state == marotte.RunStopping
 	e.state, e.steerable, e.clean = marotte.RunClosing, false, c.clean
 	l.touch()
+	if c.resend != resendNone && !stopped {
+		l.oweResend(e, c)
+	}
 	if c.clean {
 		l.steerRefused = nil
 	}
@@ -1542,16 +1672,16 @@ func (l *runList) turnClosed(c listClose, f *orderFacts) {
 
 // retryOwed reports an empty turn of a retry-marked prompt that no later turn or stop overtook: its re-send goes after
 // every row queued before it, so its close unpauses them as a clean close does.
-func retryOwed(e *runEntry, c listClose, f *orderFacts) bool {
+func retryOwed(e *runEntry, c *listClose, f *orderFacts) bool {
 	return e.retry && c.emptyRetry && f.nextSeq <= c.seq && (f.stopSeq == 0 || f.stopSeq < c.seq) &&
 		e.row != nil && c.retryID != ""
 }
 
 // afterHeadClose inserts what the chat's last close owes: the re-send of an empty turn (retry), after the rows already
 // queued.
-func (l *runList) afterHeadClose(e *runEntry, c listClose, retry bool) {
+func (l *runList) afterHeadClose(e *runEntry, c *listClose, retry bool) {
 	if retry {
-		row := *e.row
+		row := promptOf(e)
 		l.insertPending(&runEntry{
 			id: c.retryID, kind: marotte.RunKindRetry, origin: marotte.RunFromRetry, state: marotte.RunPending,
 			row: &row, afterSeq: c.seq, replaces: c.turnID,
@@ -1559,10 +1689,141 @@ func (l *runList) afterHeadClose(e *runEntry, c listClose, retry bool) {
 	}
 }
 
+// oweResend parks the prompt e's turn sent as the chat's owed resend: a user's row only, since a door entry and an
+// attention wake have their own redelivery, and never one with an attachment or a `#` reference, whose file may have
+// changed by the remedy's success.
+func (l *runList) oweResend(e *runEntry, c *listClose) {
+	if !e.byUser() || e.kind != marotte.RunKindRow || e.row == nil {
+		return
+	}
+	row := promptOf(e)
+	if len(row.Attachments) > 0 || command.HasMention(row.Text) {
+		return
+	}
+	// The failed turn's open already carried these steer keys.
+	row.Resends = nil
+	l.owed = &owedResend{account: c.account, at: c.at, row: row, seq: c.seq, remedy: c.resend, retry: e.retry}
+	if c.resend == resendSignIn && c.unbound {
+		l.owed.handedBack = row.Text
+	}
+}
+
+// releaseResend puts the resend remedy releases at now on the list under id, at the head of the waiting entries,
+// where the failed prompt stood, so the rows its broken close paused stay behind it. It reports false when the owed
+// resend waits on another remedy, which it keeps, or when nothing is owed, a stop was asked for at or after the failed
+// turn, the failure is older than resendWindow, or took finds the handed-back words no longer in the message box.
+// A draft still empty before the client saved the words back keeps the debt for draftSaved.
+func (l *runList) releaseResend(f *orderFacts, id string, remedy resendRemedy, now time.Time, took func(text string) draftFind) bool {
+	if l.owed == nil || l.owed.remedy != remedy {
+		return false
+	}
+	return l.release(f, id, now, took)
+}
+
+// draftSaved is the chat's draft saved as text: the words handed back mark the debt restored, or release it under
+// id once its remedy has already succeeded (releaseResend's rules).
+func (l *runList) draftSaved(f *orderFacts, id, text string, now time.Time, took func(text string) draftFind) bool {
+	owed := l.owed
+	switch {
+	case owed == nil || owed.handedBack == "":
+		return false
+	case !owed.met:
+		if text == owed.handedBack {
+			owed.restored = true
+		}
+		return false
+	}
+	return l.release(f, id, now, took)
+}
+
+func (l *runList) release(f *orderFacts, id string, now time.Time, took func(text string) draftFind) bool {
+	owed := l.owed
+	l.owed = nil
+	if (f.stopSeq != 0 && f.stopSeq >= owed.seq) || now.Sub(owed.at) > resendWindow ||
+		(f.account != nil && owed.account.foreign(f.account())) {
+		return false
+	}
+	if owed.handedBack != "" {
+		found := draftMoved
+		if took != nil {
+			found = took(owed.handedBack)
+		}
+		if found == draftEmpty && !owed.restored {
+			owed.met, l.owed = true, owed
+			return false
+		}
+		if found != draftTaken {
+			return false
+		}
+	}
+	row := owed.row
+	row.ID = id
+	l.insert(l.liveLen(), &runEntry{
+		id: id, kind: marotte.RunKindRow, origin: marotte.RunFromRetry, state: marotte.RunPending,
+		want: marotte.RunWantPrompt, row: &row, afterSeq: owed.seq, retry: owed.retry, account: owed.account,
+		handedBack: owed.handedBack != "",
+	})
+	return true
+}
+
+// takenDraft is the words a handed-back resend took from the message box, at now: its own while it is on the list,
+// then the claim its turn's open left; "" when neither stands.
+func (l *runList) takenDraft(now time.Time) string {
+	for _, e := range l.entries {
+		if e.handedBack {
+			return e.row.Text
+		}
+	}
+	if l.resent != nil && now.Sub(l.resent.at) <= resendWindow {
+		return l.resent.text
+	}
+	return ""
+}
+
+// resending reports text as the words a handed-back resend took (takenDraft), so another device's send of them is
+// the same message.
+func (l *runList) resending(text string, now time.Time) bool {
+	taken := l.takenDraft(now)
+	return taken != "" && strings.TrimSpace(taken) == strings.TrimSpace(text)
+}
+
+// draftWritten drops the resend's claim once the user saves other words in the message box.
+func (l *runList) draftWritten(text string) {
+	if l.resent != nil && strings.TrimSpace(text) != "" && strings.TrimSpace(text) != strings.TrimSpace(l.resent.text) {
+		l.resent = nil
+	}
+}
+
+// dropForeignResends drops the owed resend and every released one not yet taken that another account than now owes,
+// reporting whether it dropped any.
+func (l *runList) dropForeignResends(now resendAccount) bool {
+	dropped := l.owed != nil && l.owed.account.foreign(now)
+	if dropped {
+		l.owed = nil
+	}
+	n := len(l.entries)
+	l.entries = slices.DeleteFunc(l.entries, func(e *runEntry) bool {
+		return e.resend() && !e.live() && e.account.foreign(now)
+	})
+	if len(l.entries) != n {
+		l.touch()
+		dropped = true
+	}
+	return dropped
+}
+
+// promptOf is the prompt e's take sent: an Unread lead's composed with the rows it joined (composedRow), else its row.
+func promptOf(e *runEntry) marotte.QueuedPrompt {
+	if e.unread {
+		return composedRow(e)
+	}
+	return *e.row
+}
+
 // closedBeside is turnClosed's arms for a two-entry prefix, reporting whether one applied: a wire turn closing while
 // the turn taken beside it is live goes at once; the second entry's close happens in place and decides nothing, since
 // the chat's next close does.
-func (l *runList) closedBeside(i int, e *runEntry, c listClose, stopped bool) bool {
+func (l *runList) closedBeside(i int, e *runEntry, c *listClose, stopped bool) bool {
 	other := l.entries[1-i]
 	switch {
 	case i == 0 && e.wire() && !other.kiroCLI() && other.kind.TurnKind() &&
@@ -1665,7 +1926,7 @@ func (l *runList) launched(id string, token uint64, turnID string, refusal launc
 		return false
 	}
 	switch {
-	case e.origin == marotte.RunFromSummary, e.kind == marotte.RunKindRetry, e.autoContinue(), refusal == launchRuleWithdrawn:
+	case e.origin == marotte.RunFromSummary, e.origin == marotte.RunFromRetry, e.autoContinue(), refusal == launchRuleWithdrawn:
 		l.remove(e)
 	case e.attention() && refusal == launchFailed:
 		l.endAttention(e)
@@ -1731,7 +1992,12 @@ func (l *runList) stopHead(target string, token uint64) stopPlan {
 	case e.state == marotte.RunStarting && e.turnID == "":
 		res := e.res
 		l.pauseRows(token)
-		l.requeue(e, token)
+		// A stopped resend is the user's no to it: requeued, a later Resume would send it after all.
+		if e.resend() {
+			l.remove(e)
+		} else {
+			l.requeue(e, token)
+		}
 		return stopPlan{entry: e, res: res, arm: stopWithdraw}
 	case e.state == marotte.RunStarting:
 		mark(e)

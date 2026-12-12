@@ -136,6 +136,8 @@ type activeTurn struct {
 type chatLifecycle struct {
 	// gateAt is when armGateLocked runs the taker again: the model gate opens then for a gated entry it held.
 	gateAt time.Time
+	// compactedAt is when kiro-cli last compacted the chat, the resendCompact remedy (remediedSince).
+	compactedAt time.Time
 	// gateContinue is the id of the list's continue last put in the model gate's queue; empty for none.
 	gateContinue string
 	// ctx is the life's: cancelled with marotte.ErrChatClosedDuringCall when the life ends, and every wait of the
@@ -284,6 +286,9 @@ type turnRegistry struct {
 	runHost runEffectsHost
 	// gate spaces the turns marotte starts on its own under the account's model rate limit, for every chat.
 	gate *modelGate
+	// account is the account a prompt would run under now (signinLink.account); nil checks none. Set once at
+	// construction.
+	account func() resendAccount
 	// onIdle runs, with no lock held, each time a chat leaves its last open turn or admission: an engine restart
 	// pending on quiescence re-checks there, and so does the chat's release check. Set once at construction.
 	onIdle func(marotte.ChatID, marotte.LiveRev)
@@ -599,7 +604,7 @@ func (lc *chatLifecycle) openTurnLocked(
 		t.bracketed = bracketed
 		wake = lc.takeWakeLocked()
 	}
-	of := openFacts{turnID: t.ID, admission: t.admission, seq: t.Seq, bracketed: bracketed}
+	of := openFacts{at: t.Opened, turnID: t.ID, admission: t.admission, seq: t.Seq, bracketed: bracketed}
 	of.wire = source == marotte.TurnSourceWireTurnStart
 	if (of.wire || source.Acknowledgeable()) && !lc.run.turnOpened(of) {
 		slog.Debug("run list: a turn opened that no entry was taken for", "chat_id", chatID, "turn", t.ID)

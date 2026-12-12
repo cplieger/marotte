@@ -671,8 +671,9 @@ func TestSessionInfoUpdate_AStepsTurnStartMarksItsRunTurn(t *testing.T) {
 	}
 }
 
-// TestStepFrame_ADisplayErrorReachesTheRunTurn pins that a step's model error reaches its run turn through both
-// doors a step's frames arrive by, and never from the chat's own frame: the throttled-ask heal reads the class.
+// TestStepFrame_ADisplayErrorReachesTheRunTurn pins that a step's model error, its gateway source included, reaches its
+// run turn through both doors a step's frames arrive by, and never from the chat's own frame: the throttled-ask heal
+// reads the class.
 func TestStepFrame_ADisplayErrorReachesTheRunTurn(t *testing.T) {
 	t.Parallel()
 	frame := func(t *testing.T, errorType, retryErrorType string) json.RawMessage {
@@ -683,6 +684,7 @@ func TestStepFrame_ADisplayErrorReachesTheRunTurn(t *testing.T) {
 				"message":        "You're sending requests faster than your rate limit allows (Request ID: 41949065)",
 				"errorType":      errorType,
 				"retryErrorType": retryErrorType,
+				"errorSource":    "gateway",
 			},
 		}}})
 		if err != nil {
@@ -694,7 +696,7 @@ func TestStepFrame_ADisplayErrorReachesTheRunTurn(t *testing.T) {
 	attr := FrameAttribution{Step: true, RunID: runID, NodePath: nodePath}
 	want := runCall{
 		kind: "step_error", runID: runID, nodePath: nodePath,
-		engine: marotte.EngineError{ErrorType: "ClientThrottleError", RetryErrorType: "THROTTLING"},
+		engine: marotte.EngineError{ErrorType: "ClientThrottleError", RetryErrorType: "THROTTLING", Source: marotte.EngineSourceGateway},
 	}
 	stepErrors := func(d *baseDeps) []runCall {
 		var out []runCall

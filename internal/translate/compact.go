@@ -54,6 +54,7 @@ func (t *Translator) handleCompactionCompleted(ctx context.Context, chatID marot
 	if err != nil {
 		slog.Error("compaction: set watermark", "chat_id", chatID, "error", err)
 	}
+	t.compaction.ObserveCompactionCompleted(chatID)
 }
 
 const maxCompactionDetailBytes = 200

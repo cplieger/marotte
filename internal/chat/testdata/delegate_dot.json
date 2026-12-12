@@ -60,7 +60,7 @@
       "sites": [
         "internal/marotte/settlement.go:319",
         "internal/translate/hook_status.go:187",
-        "internal/translate/projection_entries.go:1339",
+        "internal/translate/projection_entries.go:1340",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34"
       ]
@@ -242,7 +242,7 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/projection_entries.go:1339",
+      "site": "internal/translate/projection_entries.go:1340",
       "form": "status_field",
       "status": "completed"
     },

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
@@ -91,5 +92,87 @@ func TestSubmit_AnEntryOfTheListsOwnIsNoSubmission(t *testing.T) {
 	h, _ := claimHub(t)
 	if ans, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), claimed("t-1", "new words")); !errors.Is(err, command.ErrSubmitIDInUse) {
 		t.Errorf("a message under the wire turn's id = %+v, %v; want ErrSubmitIDInUse", ans, err)
+	}
+}
+
+// Once a sign-in resend takes its handed-back words from the message box, the user's send of the same words from
+// another device is the same message and is refused; other words are a new message, which drops the waiting resend.
+func TestSubmit_TheWordsAHandedBackResendTookAreRefused(t *testing.T) {
+	t.Parallel()
+	h, cs := claimHub(t)
+	cs.seed(t, "c1", func(c *marotte.Chat) { c.Draft = "hello" })
+	lc := oweOn(h, "c1", resendSignIn)
+	lc.mu.Lock()
+	lc.run.owed.handedBack, lc.run.owed.restored = "hello", true
+	lc.mu.Unlock()
+	h.coord.releaseResend("c1", resendSignIn)
+	lc.mu.Lock()
+	waiting := lc.run.resending("hello", time.Now())
+	lc.mu.Unlock()
+	if !waiting || owes(lc) {
+		t.Fatal("Setup: the release did not put the resend on the list")
+	}
+	typed := func(id, text string) *command.Submission {
+		return &command.Submission{Row: marotte.QueuedPrompt{ID: id, Text: text}, Origin: marotte.RunFromPrompt, Kind: marotte.SendQueuePrompt, NoSteer: true}
+	}
+
+	if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-2", " hello ")); !errors.Is(err, command.ErrSubmitResent) {
+		t.Errorf("a second device's send of the resent words = %v, want ErrSubmitResent", err)
+	}
+	if listed(h, "m-2") != 0 {
+		t.Error("the refused send was placed on the list")
+	}
+	if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-3", "something new")); err != nil {
+		t.Fatalf("a send of other words = %v, want placed", err)
+	}
+	if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-4", "hello")); err != nil {
+		t.Errorf("the resent words once the resend was dropped = %v, want placed", err)
+	}
+}
+
+// The words a handed-back resend sent stay its own once its turn is off the list, for a device that missed the clear:
+// their send is refused and the GET names them, until the user saves other words or sends another message.
+func TestSubmit_TheWordsAHandedBackResendSentStayRefusedAfterItsTurn(t *testing.T) {
+	t.Parallel()
+	typed := func(id, text string) *command.Submission {
+		return &command.Submission{Row: marotte.QueuedPrompt{ID: id, Text: text}, Origin: marotte.RunFromPrompt, Kind: marotte.SendQueuePrompt, NoSteer: true}
+	}
+	for _, tc := range []struct {
+		name string
+		end  func(t *testing.T, h *Runtime)
+	}{
+		{name: "other words saved", end: func(_ *testing.T, h *Runtime) { h.coord.DraftSaved("c1", "something else") }},
+		{name: "another message sent", end: func(t *testing.T, h *Runtime) {
+			if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-3", "something new")); err != nil {
+				t.Fatalf("a send of other words = %v, want placed", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, _ := claimHub(t)
+			lc := h.coord.turns.testLifecycle("c1")
+			lc.mu.Lock()
+			lc.run.resent = &resentClaim{at: time.Now(), text: "hello"}
+			lc.mu.Unlock()
+
+			if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-2", "hello")); !errors.Is(err, command.ErrSubmitResent) {
+				t.Errorf("a stale device's send of the sent words = %v, want ErrSubmitResent", err)
+			}
+			if got := h.coord.takenDraft("c1"); got != "hello" {
+				t.Errorf("takenDraft = %q, want hello", got)
+			}
+			h.coord.DraftSaved("c1", "")
+			if got := h.coord.takenDraft("c1"); got != "hello" {
+				t.Errorf("takenDraft after an emptied box = %q, want hello still claimed", got)
+			}
+			tc.end(t, h)
+			if got := h.coord.takenDraft("c1"); got != "" {
+				t.Errorf("takenDraft = %q, want the claim ended", got)
+			}
+			if _, err := h.coord.Submit(t.Context(), "c1", h.coord.LifeStamp(), typed("m-4", "hello")); err != nil {
+				t.Errorf("the words once the claim ended = %v, want placed", err)
+			}
+		})
 	}
 }

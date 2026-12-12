@@ -363,7 +363,7 @@ func (w *listWorld) closeTurn(turnID string, handoff bool) {
 		}
 	}
 	w.ids++
-	w.l.turnClosed(listClose{
+	w.l.turnClosed(&listClose{
 		turnID: turnID, retryID: "r-" + strconv.Itoa(w.ids), seq: tr.seq, clean: clean,
 		handoff: handoff, emptyRetry: clean && w.r.IntN(2) == 0,
 	}, w.facts())

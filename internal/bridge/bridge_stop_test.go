@@ -6,12 +6,13 @@ import (
 	"errors"
 	"io"
 	"os"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // A Start that fails before any process leaves no read loop, so Stop closes the engine lane and its consumer ends.
@@ -333,12 +334,7 @@ func (unclosableWriter) Close() error { return nil }
 // parkedOnMutexIn reports whether some goroutine is parked acquiring a sync.Mutex with fn on its stack: the
 // positive signal that a contended lock, not the scheduler, is what holds it.
 func parkedOnMutexIn(fn string) bool {
-	buf := make([]byte, 1<<20)
-	buf = buf[:runtime.Stack(buf, true)]
-	for g := range strings.SplitSeq(string(buf), "\n\n") {
-		if strings.Contains(g, "[sync.Mutex.Lock") && strings.Contains(g, fn) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(testsupport.Goroutines(), func(g string) bool {
+		return strings.Contains(g, "[sync.Mutex.Lock") && strings.Contains(g, fn)
+	})
 }
