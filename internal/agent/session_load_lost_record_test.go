@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -84,8 +87,9 @@ func onSession(t *testing.T, cs *testChatStore, chatID marotte.ChatID, session s
 	}
 }
 
-// boundTurn writes one closed prompt turn whose prompt KAS bound on session, as a sent prompt leaves it.
-func boundTurn(t *testing.T, cs *testChatStore, chatID marotte.ChatID, session string) {
+// boundTurn writes one closed prompt turn whose prompt KAS bound on session, as a sent prompt leaves it, and answers
+// its id.
+func boundTurn(t *testing.T, cs *testChatStore, chatID marotte.ChatID, session string) string {
 	t.Helper()
 	ctx := t.Context()
 	opened, err := cs.OpenTurn(ctx, chatID, &chat.TurnSpec{
@@ -106,6 +110,7 @@ func boundTurn(t *testing.T, cs *testChatStore, chatID marotte.ChatID, session s
 	}
 	appendTo(opened.Turn+":bind", marotte.EntryKindTurnBind, marotte.EntryTurnBind{KASMessageID: "kas-" + session, SessionID: session})
 	appendTo(opened.Turn+":close", marotte.EntryKindTurnClose, marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted})
+	return opened.Turn
 }
 
 func contextResets(t *testing.T, cs *testChatStore, chatID marotte.ChatID) []marotte.ContextResetCause {
@@ -369,32 +374,50 @@ func TestSessionLoad_ASessionEndingDuringItsReplayFailsTheOpenAndKeepsTheSession
 	}
 }
 
-func TestHoldsTurnsOf(t *testing.T) {
+// The context-reset check asks the index whether a surviving turn was sent on the session: every line the log held
+// before it is undecodable here, and a session only a rewound turn was sent records no reset.
+func TestRecordContextReset_AsksTheIndexWhetherASurvivingTurnWasSentOnTheSession(t *testing.T) {
 	t.Parallel()
-	bind := func(turn, session string) marotte.Entry {
-		raw, err := json.Marshal(marotte.EntryTurnBind{KASMessageID: "kas", SessionID: session})
-		if err != nil {
-			t.Fatal(err)
+	h, cs, _ := lostRecordHub(t, nil)
+	const chatID marotte.ChatID = "c1"
+	seedChat(t, cs, chatID)
+	boundTurn(t, cs, chatID, "sess-kept")
+	rewound := boundTurn(t, cs, chatID, "sess-rewound")
+	if _, _, err := cs.Revert(t.Context(), chatID, rewound, ""); err != nil {
+		t.Fatalf("Setup: Revert: %v", err)
+	}
+	path := filepath.Join(cs.Dir(), string(chatID), chat.EntriesFileName)
+	spoilLogLines(t, path, func(*marotte.Entry) bool { return true })
+
+	h.coord.recordContextReset(t.Context(), chatID, "sess-rewound", marotte.ContextResetEmptyRetry, false)
+	h.coord.recordContextReset(t.Context(), chatID, "", marotte.ContextResetLoadFailed, false)
+	h.coord.recordContextReset(t.Context(), chatID, "sess-kept", marotte.ContextResetLaunchingSession, false)
+
+	if got := readableContextResets(t, path); !slices.Equal(got, []marotte.ContextResetCause{marotte.ContextResetLaunchingSession}) {
+		t.Errorf("context resets = %v, want only the kept session's [launching_session]", got)
+	}
+}
+
+// readableContextResets answers the causes of the context_reset lines of the log at path that still decode.
+func readableContextResets(t *testing.T, path string) []marotte.ContextResetCause {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the log: %v", err)
+	}
+	var causes []marotte.ContextResetCause
+	for line := range bytes.Lines(raw) {
+		var e marotte.Entry
+		if json.Unmarshal(line, &e) != nil || e.Kind != marotte.EntryKindContextReset {
+			continue
 		}
-		return marotte.Entry{ID: turn + ":bind", Turn: turn, Kind: marotte.EntryKindTurnBind, Payload: raw}
+		var p marotte.EntryContextReset
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			t.Fatalf("decode context_reset: %v", err)
+		}
+		causes = append(causes, p.Cause)
 	}
-	text := marotte.Entry{ID: "t1:text", Turn: "t1", Kind: marotte.EntryKindText, Payload: json.RawMessage(`{"text":"hi"}`)}
-	cases := []struct {
-		name    string
-		entries []marotte.Entry
-		want    bool
-	}{
-		{name: "a_bind_to_the_session", entries: []marotte.Entry{text, bind("t1", "s")}, want: true},
-		{name: "a_bind_to_another_session", entries: []marotte.Entry{bind("t1", "other")}},
-		{name: "no_bind", entries: []marotte.Entry{text}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := holdsTurnsOf(tc.entries, "s"); got != tc.want {
-				t.Errorf("holdsTurnsOf = %v, want %v", got, tc.want)
-			}
-		})
-	}
+	return causes
 }
 
 // An empty turn's retry runs on a new session, so a chat that showed turns the old one was sent gets exactly one

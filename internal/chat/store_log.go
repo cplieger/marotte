@@ -373,6 +373,26 @@ func (s *Store) WakeCauses(ctx context.Context, chatID marotte.ChatID, session s
 	return out, err
 }
 
+// ResentKeys is the chat log's EntryLog.resentKeys.
+func (s *Store) ResentKeys(ctx context.Context, chatID marotte.ChatID) (map[string]bool, error) {
+	var out map[string]bool
+	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
+		out = l.resentKeys()
+		return nil
+	})
+	return out, err
+}
+
+// HoldsTurnsOf is the chat log's EntryLog.holdsTurnsOf for session.
+func (s *Store) HoldsTurnsOf(ctx context.Context, chatID marotte.ChatID, session string) (bool, error) {
+	var out bool
+	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
+		out = l.holdsTurnsOf(session)
+		return nil
+	})
+	return out, err
+}
+
 // AwaitsRunName is the chat log's EntryLog.awaitsRunName for run.
 func (s *Store) AwaitsRunName(ctx context.Context, chatID marotte.ChatID, run string) (bool, error) {
 	var out bool

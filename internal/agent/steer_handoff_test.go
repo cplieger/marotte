@@ -3,12 +3,15 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -270,4 +273,43 @@ func TestTeardown_ARowPickedBeforeTheOpenNeverOpens(t *testing.T) {
 			assertNotOpened(t, cs)
 		})
 	}
+}
+
+// The steer hand-off answers the surviving turns' resend keys from the index: every line of the log is undecodable
+// here, and the steers a rewound turn resent count as resent no more.
+func TestResentKeys_AnswersTheSurvivingTurnsResendsFromTheIndex(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := lostRecordHub(t, nil)
+	const chatID marotte.ChatID = "c1"
+	seedChat(t, cs, chatID)
+	resentTurn(t, cs, chatID, "m-1", "steer-a")
+	rewound := resentTurn(t, cs, chatID, "m-2", "steer-b", "steer-c")
+	if _, _, err := cs.Revert(t.Context(), chatID, rewound, ""); err != nil {
+		t.Fatalf("Setup: Revert: %v", err)
+	}
+	spoilLogLines(t, filepath.Join(cs.Dir(), string(chatID), chat.EntriesFileName), func(*marotte.Entry) bool { return true })
+
+	if got := h.resentKeys(t.Context(), chatID); !maps.Equal(got, map[string]bool{"steer-a": true}) {
+		t.Errorf("resentKeys = %v, want only the surviving turn's steer-a", got)
+	}
+}
+
+// resentTurn writes one closed prompt turn whose prompt resent the steers keys name, and answers its id.
+func resentTurn(t *testing.T, cs *testChatStore, chatID marotte.ChatID, messageID string, keys ...string) string {
+	t.Helper()
+	opened, err := cs.OpenTurn(t.Context(), chatID, &chat.TurnSpec{
+		Source: marotte.TurnOpenNamePrompt,
+		Prompt: &marotte.EntryPrompt{ID: messageID, Text: "resent", Resends: keys},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Setup: open the resend turn: %v", err)
+	}
+	closer := &marotte.Entry{
+		ID: opened.Turn + ":close", Turn: opened.Turn, Kind: marotte.EntryKindTurnClose,
+		Payload: mustJSON(t, marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted}),
+	}
+	if err := cs.Append(t.Context(), chatID, closer); err != nil {
+		t.Fatalf("Setup: close the resend turn: %v", err)
+	}
+	return opened.Turn
 }

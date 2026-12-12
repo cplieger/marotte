@@ -1542,12 +1542,12 @@ func (bc *bridgeCoordinator) recordContextReset(
 ) {
 	ctx = durable.Context(ctx)
 	if !always {
-		entries, err := bc.chatStore.All(ctx, chatID)
+		holds, err := bc.chatStore.HoldsTurnsOf(ctx, chatID, sessionID)
 		if err != nil {
 			slog.Error("context reset: read the chat's log", "chat_id", chatID, "error", err)
 			return
 		}
-		if !holdsTurnsOf(entries, sessionID) {
+		if !holds {
 			return
 		}
 	}
@@ -1555,26 +1555,6 @@ func (bc *bridgeCoordinator) recordContextReset(
 		marotte.EntryKindContextReset, "", marotte.EntryContextReset{Cause: cause}); err != nil {
 		slog.Error("context reset: record the entry between turns", "chat_id", chatID, "cause", cause, "error", err)
 	}
-}
-
-// holdsTurnsOf reports whether a turn_bind naming session is in entries: a prompt the session was sent and the chat
-// still shows. Replayed turns carry no bind, so a session only resumed from kiro-cli is not counted until its first
-// prompt here.
-func holdsTurnsOf(entries []marotte.Entry, session string) bool {
-	if session == "" {
-		return false
-	}
-	for i := range entries {
-		e := &entries[i]
-		if e.Kind != marotte.EntryKindTurnBind {
-			continue
-		}
-		var bind marotte.EntryTurnBind
-		if json.Unmarshal(e.Payload, &bind) == nil && bind.SessionID == session {
-			return true
-		}
-	}
-	return false
 }
 
 // markReplayLoaded records the read-loop position replay completion is measured against, with one

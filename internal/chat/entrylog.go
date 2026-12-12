@@ -117,8 +117,12 @@ type turnState struct {
 	messages []messageFact
 	// steers are the lane-"" steer ids among drawing, each counted once per entry, and claims the workflow messages
 	// this turn's turn_wake draws as its trigger: a claimed steer draws nothing where it was filed.
-	steers    []string
-	claims    []string
+	steers []string
+	claims []string
+	// resends are the steer keys the turn's prompt resent, and sessions the sessions its turn_binds name, so a rewind
+	// of the turn takes both out of the steer hand-off's and the context-reset check's reads.
+	resends   []string
+	sessions  []string
 	elapsedMs float64
 	openTs    int64
 	lastTs    int64
@@ -825,7 +829,7 @@ func (l *EntryLog) foldKindLocked(st *turnState, e *marotte.Entry, start int64) 
 	case marotte.EntryKindSteerDelivered, marotte.EntryKindSteerCleared:
 		return st.observeMessage(e, start)
 	case marotte.EntryKindTurnBind:
-		return l.foldTurnBindLocked(e)
+		return l.foldTurnBindLocked(st, e)
 	case marotte.EntryKindTurnWake:
 		return foldTurnWake(st, e)
 	case marotte.EntryKindRunNamed:
@@ -989,13 +993,16 @@ func foldSteer(st *turnState, e *marotte.Entry) error {
 	return nil
 }
 
-func (l *EntryLog) foldTurnBindLocked(e *marotte.Entry) error {
+func (l *EntryLog) foldTurnBindLocked(st *turnState, e *marotte.Entry) error {
 	payload, err := decodeEntry[marotte.EntryTurnBind](e)
 	if err != nil {
 		return err
 	}
 	if payload.SessionID != "" {
 		l.boundSessions[payload.SessionID] = struct{}{}
+		if !slices.Contains(st.sessions, payload.SessionID) {
+			st.sessions = append(st.sessions, payload.SessionID)
+		}
 	}
 	return nil
 }
@@ -1089,6 +1096,7 @@ func newTurnState(e *marotte.Entry, start, end int64) (*turnState, error) {
 	}
 	if payload.Prompt != nil {
 		st.firstLine = firstLineOf(payload.Prompt.Text)
+		st.resends = payload.Prompt.Resends
 	}
 	return st, nil
 }
@@ -1760,6 +1768,38 @@ func (l *EntryLog) awaitsRunName(run string) bool {
 	}
 	for _, id := range order {
 		if w := l.turns[id].wake; w != nil && slices.Contains(marotte.WakeRunsUnnamed(w), run) {
+			return true
+		}
+	}
+	return false
+}
+
+// resentKeys are the steer keys the surviving turns' prompts resent.
+func (l *EntryLog) resentKeys() map[string]bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	keys := make(map[string]bool)
+	for _, id := range l.order {
+		if st := l.turns[id]; !st.reverted {
+			for _, k := range st.resends {
+				keys[k] = true
+			}
+		}
+	}
+	return keys
+}
+
+// holdsTurnsOf reports whether a surviving turn was sent on session: a prompt the session was sent and the chat still
+// shows. Replayed turns carry no bind, so a session only resumed from kiro-cli is not counted until its first prompt
+// here.
+func (l *EntryLog) holdsTurnsOf(session string) bool {
+	if session == "" {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, id := range l.order {
+		if st := l.turns[id]; !st.reverted && slices.Contains(st.sessions, session) {
 			return true
 		}
 	}

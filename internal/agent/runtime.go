@@ -981,23 +981,10 @@ func (rt *Runtime) recordRestart(ctx context.Context, chatID marotte.ChatID, row
 
 // An unreadable log answers none.
 func (rt *Runtime) resentKeys(ctx context.Context, chatID marotte.ChatID) map[string]bool {
-	entries, err := rt.coord.chatStore.All(ctx, chatID)
+	keys, err := rt.coord.chatStore.ResentKeys(ctx, chatID)
 	if err != nil {
 		slog.Warn("steer handoff: the chat's log could not be read; no steer counts as resent", "chat_id", chatID, "error", err)
 		return nil
-	}
-	keys := make(map[string]bool)
-	for i := range entries {
-		if entries[i].Kind != marotte.EntryKindTurnOpen {
-			continue
-		}
-		var open marotte.EntryTurnOpen
-		if json.Unmarshal(entries[i].Payload, &open) != nil || open.Prompt == nil {
-			continue
-		}
-		for _, k := range open.Prompt.Resends {
-			keys[k] = true
-		}
 	}
 	return keys
 }
