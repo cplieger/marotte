@@ -476,7 +476,7 @@ describe("an approval asked about a call painted from the boot snapshot", () => 
   const GAP =
     "Part of this tool's input is too large to show. Deny it unless you can vouch for all of it.";
   const whole = { path: "a.md", text: "z".repeat(6 * 1024) };
-  const bulkPath = `/api/chats/${CHAT}/tools/${CALL}?turn=${TURN}`;
+  const bulkPath = `/api/chats/${CHAT}/turns/${TURN}/tools/${CALL}`;
 
   function writeCall(input: unknown, marks: object): Entry {
     return entry(

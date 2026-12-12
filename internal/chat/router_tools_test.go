@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,11 +42,22 @@ func appendCallTurn(t *testing.T, s *Store, promptID string, call marotte.EntryT
 // toolsPath is the bulk route for call id in the store's only turn.
 func toolsPath(t *testing.T, s *Store, id string) string {
 	t.Helper()
+	return toolCallPath(onlyTurn(t, s), id)
+}
+
+// onlyTurn is the id of the store's only turn in chat c1.
+func onlyTurn(t *testing.T, s *Store) string {
+	t.Helper()
 	all, err := s.All(t.Context(), "c1")
 	if err != nil || len(all) == 0 {
 		t.Fatalf("Setup: read c1: %v", err)
 	}
-	return "/api/chats/c1/tools/" + id + "?turn=" + all[0].Turn
+	return all[0].Turn
+}
+
+// toolCallPath is the bulk route for call id in turn of chat c1.
+func toolCallPath(turn, id string) string {
+	return "/api/chats/c1/turns/" + turn + "/tools/" + id
 }
 
 func windowedCall(t *testing.T, call marotte.EntryToolCall, res *marotte.EntryToolResult) (marotte.EntryToolCall, marotte.EntryToolResult) {
@@ -392,24 +404,24 @@ func TestToolBulk_ResultInputWins(t *testing.T) {
 	}
 }
 
-// TestToolBulk_Rejections pins that an unknown call is a miss, a malformed id a bad request.
+// TestToolBulk_Rejections pins that an unknown call, turn or chat is a miss, a malformed id a bad request, and the
+// turn-less route is gone.
 func TestToolBulk_Rejections(t *testing.T) {
 	s := storeWith(t, marotte.EntryToolCall{ID: "tc1", Title: "Execute", Kind: marotte.ToolKindExecute}, settled("ok"))
-	turn := "?turn=" + strings.TrimPrefix(toolsPath(t, s, "tc1"), "/api/chats/c1/tools/tc1?turn=")
+	turn := onlyTurn(t, s)
 	cases := []struct {
 		name string
 		path string
 		want int
 	}{
-		{"an unknown tool call is a miss", "/api/chats/c1/tools/nope" + turn, http.StatusNotFound},
-		{"an unknown chat is a miss", "/api/chats/c9/tools/tc1" + turn, http.StatusNotFound},
-		{"a call no turn of that id holds is a miss", "/api/chats/c1/tools/tc1?turn=t-other", http.StatusNotFound},
-		{
-			"a tool id outside the safe character set is refused",
-			"/api/chats/c1/tools/a%20b" + turn, http.StatusBadRequest,
-		},
-		{"an empty tool id is refused", "/api/chats/c1/tools/" + turn, http.StatusBadRequest},
-		{"a missing turn is refused", "/api/chats/c1/tools/tc1", http.StatusBadRequest},
+		{"an unknown tool call is a miss", toolCallPath(turn, "nope"), http.StatusNotFound},
+		{"an unknown chat is a miss", "/api/chats/c9/turns/" + turn + "/tools/tc1", http.StatusNotFound},
+		{"a turn the log does not hold is a miss", toolCallPath("t-other", "tc1"), http.StatusNotFound},
+		{"a tool id outside the safe character set is refused", toolCallPath(turn, "a%20b"), http.StatusBadRequest},
+		{"an empty tool id is refused", toolCallPath(turn, ""), http.StatusBadRequest},
+		{"a turn id outside the safe character set is refused", toolCallPath("a%20b", "tc1"), http.StatusBadRequest},
+		{"an empty turn id is refused", toolCallPath("", "tc1"), http.StatusBadRequest},
+		{"the turn-less route is gone", "/api/chats/c1/tools/tc1?turn=" + turn, http.StatusNotFound},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -616,7 +628,7 @@ func TestToolBulk_ServesTheNamedTurnsCall(t *testing.T) {
 	closeTurn(t, s, "c1", first, marotte.TurnOutcomeCompleted)
 	second := appendCallTurn(t, s, "m-2", call, settled("second"))
 	for turn, want := range map[string]string{first: "first", second: "second"} {
-		req := httptest.NewRequest(http.MethodGet, "/api/chats/c1/tools/tc1?turn="+turn, nil)
+		req := httptest.NewRequest(http.MethodGet, toolCallPath(turn, "tc1"), nil)
 		rec := httptest.NewRecorder()
 		newRouter(s).handleOne(rec, req)
 		var got marotte.ToolCallBulk
@@ -626,6 +638,31 @@ func TestToolBulk_ServesTheNamedTurnsCall(t *testing.T) {
 		if got.Output != want {
 			t.Errorf("turn %s output = %q, want %q", turn, got.Output, want)
 		}
+	}
+}
+
+// The read decodes only the named turn: every line of the turns before and after it is undecodable here, and a read
+// of the whole log fails on it.
+func TestToolBulk_DecodesOnlyItsOwnTurn(t *testing.T) {
+	s, _ := newTestStore(t)
+	call := marotte.EntryToolCall{ID: "tc1", Title: "Execute", Kind: marotte.ToolKindExecute}
+	first := appendCallTurn(t, s, "m-1", call, settled("first"))
+	closeTurn(t, s, "c1", first, marotte.TurnOutcomeCompleted)
+	second := appendCallTurn(t, s, "m-2", call, settled("second"))
+	closeTurn(t, s, "c1", second, marotte.TurnOutcomeCompleted)
+	third := appendCallTurn(t, s, "m-3", call, settled("third"))
+	spoilLines(t, filepath.Join(s.dir, "c1", EntriesFileName), func(e *marotte.Entry) bool { return e.Turn != second })
+
+	rec := getChatRoute(t, s, "c1", "/turns/"+second+"/tools/tc1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET the second turn's call = %d, want 200; body = %s", rec.Code, rec.Body.String())
+	}
+	var got marotte.ToolCallBulk
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal %s: %v", rec.Body.String(), err)
+	}
+	if got.Output != "second" {
+		t.Errorf("output = %q, want %q: the call of turn %s, not of %s or %s", got.Output, "second", second, first, third)
 	}
 }
 

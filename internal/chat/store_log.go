@@ -323,13 +323,28 @@ func (s *Store) openedLog(ctx context.Context, chatID marotte.ChatID) (*EntryLog
 	return s.logFor(ctx, chatID)
 }
 
-// All answers every entry of the chat's log in file order, decoded after the chat's lock: the whole-transcript read
-// the bulk tool fetch makes. Empty for a chat whose log does not exist.
+// All answers every entry of the chat's log in file order, decoded after the chat's lock. Empty for a chat whose log
+// does not exist.
 func (s *Store) All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry, error) {
 	var read *TurnRead
 	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
 		var err error
 		read, err = l.snapshotAll()
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return read.Entries()
+}
+
+// turnEntries answers one turn's surviving entries in file order, decoded after the chat's lock.
+// errTurnNotInLog when the log does not hold the turn or a rewind took it.
+func (s *Store) turnEntries(ctx context.Context, chatID marotte.ChatID, turn string) ([]marotte.Entry, error) {
+	var read *TurnRead
+	err := s.readLog(ctx, chatID, func(l *EntryLog) error {
+		var err error
+		read, err = l.snapshotTurn(turn, 0)
 		return err
 	})
 	if err != nil {
