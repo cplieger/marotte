@@ -23,6 +23,7 @@ import type {
 import { seg } from "../path-segment.js";
 import { send as transportSend, type BotSavePayload, type SendResult } from "../transport.js";
 import { chatFromReply, type CreatedChat } from "./chat.js";
+import { failureText } from "./server-sentence.js";
 import { createRefusal } from "./tabs.js";
 
 // `opID` is a dispatch argument for the reason `chat.create` gives: a retry past the Idempotency-Key TTL
@@ -82,7 +83,7 @@ export const pauseBot = defineAction<{ chatID: string; paused: boolean }, boolea
     return true;
   },
   error: ({ paused }, err) =>
-    `${paused ? "Could not pause the Bot" : "Could not resume the Bot"}: ${err.message}`,
+    failureText(err, paused ? "Could not pause the Bot" : "Could not resume the Bot"),
 });
 
 /** What the Bot holds (its rules, its memory file); null when the read failed. */

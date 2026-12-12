@@ -20,7 +20,7 @@ import {
 } from "./index.js";
 import type { Action } from "@cplieger/reactive/actions";
 import { errorAbout } from "./subject.js";
-import { inDoubt } from "./server-sentence.js";
+import { failureText, inDoubt } from "./server-sentence.js";
 import { send as transportSend, type SendResult } from "../transport.js";
 import type { TabKind, TabSubject } from "../types.js";
 import type { HistoryTab } from "../route-path.js";
@@ -56,15 +56,13 @@ export const TABS_FULL_REFUSAL = "Close a tab first, because this workspace has 
 /** The sentence a refused open reads as. Keyed on the server's reason, never on 409 alone: a run being purged
  *  and an idempotent retry still in progress answer 409 too. */
 export function openTabRefusal(err: ActionErrorLike): string {
-  return err.code === "tabs_full"
-    ? TABS_FULL_REFUSAL
-    : inDoubt(err, "Could not open that tab");
+  return err.code === "tabs_full" ? TABS_FULL_REFUSAL : inDoubt(err, "Could not open that tab");
 }
 
-/** A creating action's refusal: the tab limit's remedy, else `what` with the server's reason, as a string
- *  `error` reads. */
+/** A creating action's refusal: the tab limit's remedy, else `what` worded as a string `error` reads
+ *  (`failureText`). */
 export function createRefusal(what: string, err: ActionErrorLike): string {
-  return err.code === "tabs_full" ? TABS_FULL_REFUSAL : `${what}: ${err.message}`;
+  return err.code === "tabs_full" ? TABS_FULL_REFUSAL : failureText(err, what);
 }
 
 const openTabDefinition: EffectDefinition<OpenTabArgs, OpenTabReply | null> = {

@@ -37,7 +37,9 @@ import {
   reorderTabsCommand,
   REORDER_STALE,
   TABS_FULL_REFUSAL,
+  createRefusal,
 } from "./tabs.js";
+import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
 import { serverImpactOf } from "./close-impact.js";
 
 const mockSend = vi.mocked(transportSend);
@@ -87,6 +89,20 @@ beforeEach(() => {
   resetActionFramework();
   mockSend.mockReset();
   mockSend.mockResolvedValue(okWith({ ok: true }) as never);
+});
+
+describe("createRefusal", () => {
+  it("names the remedy at the tab limit, else the server's reason, in marotte's in-doubt words when it may have run", () => {
+    expect(
+      createRefusal("Could not create a Bot", { message: "too many", code: "tabs_full" }),
+    ).toBe(TABS_FULL_REFUSAL);
+    expect(createRefusal("Could not create a Bot", { message: "boom", status: 500 })).toBe(
+      "Could not create a Bot: boom",
+    );
+    expect(createRefusal("Could not create a chat", { message: "lost", mayHaveRun: true })).toBe(
+      `Could not create a chat: ${IN_DOUBT}`,
+    );
+  });
 });
 
 describe("open_tab", () => {
