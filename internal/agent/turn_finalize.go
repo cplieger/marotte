@@ -144,9 +144,11 @@ func (bc *bridgeCoordinator) finalizeTurn(ctx context.Context, chatID marotte.Ch
 	cf.answerWait = answerWait
 	retries := func() bool { return settings.RateLimitRetry(ctx, bc.lifecycle.configDir) }
 	t.closeFacts = listCloseOf(t, tc.Closer, &cf, &result, retries)
+	t.closeFacts.account = bc.signin.account()
 	// Before finish, whose idle edge asks the release: the tail's hold must already stand there.
 	lifeCtx, done, ok := bc.turns.beginTail(t.lc)
 	bc.turns.finish(t, &result)
+	bc.releaseRemediedDuring(t)
 	bc.publishClose(lifeCtx, t, &cf, done, ok)
 	return true
 }
@@ -174,20 +176,47 @@ func (bc *bridgeCoordinator) closeFactsOf(t *activeTurn, closer turnCloser, outc
 	return cf
 }
 
+// planned reports whether t wrote a plan, which the reader saw.
+func planned(t *activeTurn) bool { return t.Log != nil && t.Log.Planned() }
+
+// promptBound reports whether kiro-cli received t's prompt (its turn_bind landed).
+func promptBound(t *activeTurn) bool {
+	if t.Log == nil {
+		return false
+	}
+	select {
+	case <-t.Log.Bound():
+		return true
+	default:
+		return false
+	}
+}
+
 // listCloseOf is the close's facts the run list reads at finish (runList.turnClosed): its grade and outcome, whether it
-// failed on a model throttle and marotte continues it, and whether the turn ended clean on the wire with nothing
-// emitted, which re-sends a retry-marked prompt once. retries is the Settings switch, read only for a throttled turn.
+// failed on a model throttle and marotte continues it, whether the turn ended clean on the wire with nothing
+// emitted, which re-sends a retry-marked prompt once, and the remedy a failure that kept its prompt from running
+// waits on (runList.oweResend). retries is the Settings switch, read only for a throttled turn.
 func listCloseOf(t *activeTurn, closer turnCloser, cf *closeFacts, result *marotte.TurnResult, retries func() bool) *listClose {
 	throttled := cf.outcome == marotte.TurnOutcomeFailed && throttledTurn(t)
 	return &listClose{
 		clean:      command.CloseFacts{Outcome: cf.outcome, Unattended: cf.unattended}.Clean(),
 		handoff:    closer == closerPromptHandoff,
 		emptyRetry: result.WireEnded && result.Stop == marotte.StopReasonEndTurn && result.EmittedNothing,
+		resend:     resendRemedyOf(result.FailureKind, result.EmittedNothing && !planned(t)),
+		unbound:    !promptBound(t),
+		at:         time.Now(),
 		retryID:    "retry-" + t.ID,
 		outcome:    cf.outcome,
 		throttled:  throttled,
 		// A Bot turn and a run's host session have nobody to continue for; a step's session has no run list.
 		autoContinue: throttled && !t.automatic && !marotte.IsRunHostChat(t.Chat) && retries(),
+	}
+}
+
+// releaseRemediedDuring releases t's resend at once when its remedy succeeded while t was open (remediedSince).
+func (bc *bridgeCoordinator) releaseRemediedDuring(t *activeTurn) {
+	if r := t.closeFacts.resend; r != resendNone && bc.remediedSince(t.lc, r, t.Opened) {
+		bc.releaseResend(t.Chat, r)
 	}
 }
 

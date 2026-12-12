@@ -179,7 +179,7 @@ func TestComposerCommands_BroadcastDraftChanged(t *testing.T) {
 	host := newBridgeHost(store, &recordingBridge{})
 	bus := &capturingBus{}
 
-	if _, err := cmdSetDraft(t.Context(), host, bus, draftReq(t, "c1", "half a question")); err != nil {
+	if _, err := cmdSetDraft(t.Context(), host, bus, &launchingRun{}, draftReq(t, "c1", "half a question")); err != nil {
 		t.Fatalf("CmdSetDraft: %v", err)
 	}
 	if _, err := cmdSetAttachments(t.Context(), host, bus, attachmentsReq(t, "c1", []string{"docs/spec.pdf"})); err != nil {
@@ -219,7 +219,7 @@ func TestComposerCommands_NoBroadcastWhenNothingChanged(t *testing.T) {
 	bus := &capturingBus{}
 
 	for range 3 {
-		if _, err := cmdSetDraft(t.Context(), host, bus, draftReq(t, "c1", "same text")); err != nil {
+		if _, err := cmdSetDraft(t.Context(), host, bus, &launchingRun{}, draftReq(t, "c1", "same text")); err != nil {
 			t.Fatalf("CmdSetDraft: %v", err)
 		}
 		if _, err := cmdSetAttachments(t.Context(), host, bus, attachmentsReq(t, "c1", []string{"a.txt"})); err != nil {

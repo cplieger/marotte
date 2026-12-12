@@ -53,6 +53,14 @@ type Completion struct {
 	Recoveries       []string
 }
 
+// EngineSource is an engine error's source for a broken turn, and empty otherwise.
+func EngineSource(source string, outcome marotte.TurnOutcome) string {
+	if marotte.SeverityOf(outcome) != marotte.TurnSeverityBroken {
+		return ""
+	}
+	return source
+}
+
 // NoteTurnCompletion folds one turn_completion in. Ids and recoveries accumulate, and the newest
 // context breakdown wins (an absent one keeps the last).
 func (f *Facts) NoteTurnCompletion(c *Completion) {

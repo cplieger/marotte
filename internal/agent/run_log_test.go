@@ -1081,3 +1081,30 @@ func hostOf(r *runLog, workflowID string) marotte.ChatID {
 	}
 	return ""
 }
+
+// A step's displayed model error reaches its persisted close: the class, and the gateway source when the
+// organization's gateway answered the failed call.
+func TestRunLog_AStepsGatewayErrorReachesItsClose(t *testing.T) {
+	t.Parallel()
+	r := newRunLog(t.TempDir())
+	step := &translate.RunStep{RunID: "wf1", NodePath: "root/step", SessionID: "sess-a"}
+	if _, _, err := r.open(t.Context(), step, "c-1"); err != nil {
+		t.Fatal(err)
+	}
+	e := marotte.EngineError{ErrorType: "GatewayKeyRejectedError", RetryErrorType: "CLIENT_ERROR", Source: marotte.EngineSourceGateway}
+	if !r.stepError("wf1", "root/step", e) || !r.stopReason("wf1", "root/step", marotte.StopReasonError) {
+		t.Fatal("Setup: the step's error found no open turn")
+	}
+	if _, closed, err := r.closeNode(t.Context(), "wf1", "root/step", string(marotte.RunStatusFailed), "", nil); !closed || err != nil {
+		t.Fatalf("closeNode = %v, %v; want the step closed", closed, err)
+	}
+	var c marotte.EntryTurnClose
+	for _, entry := range runLogEntries(t, r, "wf1") {
+		if entry.Kind == marotte.EntryKindTurnClose {
+			c = closeEntryOf(t, entry)
+		}
+	}
+	if c.EngineErrorSource != marotte.EngineSourceGateway || c.EngineErrorClass == "" {
+		t.Errorf("turn_close = %+v, want the gateway source and the engine error class", c)
+	}
+}

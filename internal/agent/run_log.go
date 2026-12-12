@@ -966,7 +966,8 @@ func (r *runLog) stopReason(workflowID, nodePath string, raw marotte.StopReason)
 	return true
 }
 
-// stepError records a model error KAS displayed for a step on its open turn; false with no open turn.
+// stepError records a model error KAS displayed for a step on its open turn, whose close then names its class and
+// source; false with no open turn.
 func (r *runLog) stepError(workflowID, nodePath string, e marotte.EngineError) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -975,6 +976,7 @@ func (r *runLog) stepError(workflowID, nodePath string, e marotte.EngineError) b
 		return false
 	}
 	t.lastError = e
+	t.turn.SetEngineError(e)
 	return true
 }
 

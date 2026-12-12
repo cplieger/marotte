@@ -224,3 +224,31 @@ func TestCloseNamesAKnownEngineClassOnABrokenTurn(t *testing.T) {
 		})
 	}
 }
+
+// A gateway source reaches a broken turn's footer whatever its class, and never a completed turn's.
+func TestCloseNamesAGatewaySourceOnABrokenTurn(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  string
+		want    string
+		outcome marotte.TurnOutcome
+	}{
+		{name: "gateway on a failed turn", source: marotte.EngineSourceGateway, outcome: marotte.TurnOutcomeFailed, want: marotte.EngineSourceGateway},
+		{name: "gateway on a completed turn", source: marotte.EngineSourceGateway, outcome: marotte.TurnOutcomeCompleted},
+		{name: "no source on a failed turn", outcome: marotte.TurnOutcomeFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			turn, rec := open(t)
+			turn.SetEngineError(marotte.EngineError{Message: "boom", ErrorType: "ge", Source: tt.source})
+			rec.seal(turn.Close(t.Context(), marotte.TurnConclusion{Outcome: tt.outcome}))
+			var footer marotte.EntryTurnClose
+			if err := json.Unmarshal(rec.entries[0].Payload, &footer); err != nil {
+				t.Fatalf("parse turn_close: %v", err)
+			}
+			if footer.EngineErrorSource != tt.want || footer.EngineErrorClass != "" {
+				t.Errorf("engine_error_source = %q, class = %q, want source %q and no class", footer.EngineErrorSource, footer.EngineErrorClass, tt.want)
+			}
+		})
+	}
+}

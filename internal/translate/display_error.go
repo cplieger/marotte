@@ -14,6 +14,7 @@ type displayErrorBlock struct {
 	Message        string `json:"message"`
 	ErrorType      string `json:"errorType"`
 	RetryErrorType string `json:"retryErrorType"`
+	ErrorSource    string `json:"errorSource"`
 }
 
 // displayErrorMCPConnection is the MCP connect failure KAS sends the failing
@@ -39,5 +40,13 @@ func (t *Translator) handleDisplayError(chatID marotte.ChatID, d *displayErrorBl
 		slog.Debug("display_error with no open turn, dropped", "chat_id", chatID)
 		return
 	}
-	turn.SetEngineError(marotte.EngineError{Message: msg, ErrorType: d.ErrorType, RetryErrorType: d.RetryErrorType})
+	turn.SetEngineError(marotte.EngineError{Message: msg, ErrorType: d.ErrorType, RetryErrorType: d.RetryErrorType, Source: d.source()})
+}
+
+// source is the block's errorSource when it is "gateway", else empty, so no other wire text reaches a page.
+func (d *displayErrorBlock) source() string {
+	if d.ErrorSource == marotte.EngineSourceGateway {
+		return marotte.EngineSourceGateway
+	}
+	return ""
 }

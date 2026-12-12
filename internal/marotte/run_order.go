@@ -57,10 +57,12 @@ type RunEntryOrigin string
 // The paths that put an entry on the list: a message's (prompt to carried), kiro-cli's (wire, run), a rewind's, the
 // notify door's, and marotte's continue after a turn that failed on a model throttle.
 const (
-	RunFromPrompt   RunEntryOrigin = "prompt"
-	RunFromQueue    RunEntryOrigin = "queue"
-	RunFromTangent  RunEntryOrigin = "tangent"
-	RunFromSummary  RunEntryOrigin = "summary"
+	RunFromPrompt  RunEntryOrigin = "prompt"
+	RunFromQueue   RunEntryOrigin = "queue"
+	RunFromTangent RunEntryOrigin = "tangent"
+	RunFromSummary RunEntryOrigin = "summary"
+	// RunFromRetry is marotte's re-send of a prompt whose turn already closed: the empty retry (kind retry) or an
+	// owed resend its remedy released (kind row). Neither outlives the life that owes it.
 	RunFromRetry    RunEntryOrigin = "retry"
 	RunFromWire     RunEntryOrigin = "wire"
 	RunFromRun      RunEntryOrigin = "run"
@@ -69,6 +71,10 @@ const (
 	RunFromNotify   RunEntryOrigin = "notify"
 	RunFromThrottle RunEntryOrigin = "throttle"
 )
+
+// endsWithLife reports an origin whose entries no new life keeps: a re-send and a continue, whose turn or schedule
+// belongs to the life that owed it.
+func (o RunEntryOrigin) endsWithLife() bool { return o == RunFromRetry || o == RunFromThrottle }
 
 // RunWant is how a waiting row may be delivered, fixed when it is placed.
 type RunWant string
@@ -402,25 +408,22 @@ func withoutWaitingContinue(entries []RunEntry) []RunEntry {
 	})
 }
 
-// SanitizeRun is the list a new life starts from: only rows whose turn never opened, no steer handed to kiro-cli
-// (offered or in its buffer), whose words the life's end or the shutdown recorded, and no continue, whose schedule
-// ends with the life. A process's first life drops the
+// SanitizeRun is the list a new life starts from: only rows whose turn never opened and that re-send no turn, no
+// steer handed to kiro-cli (offered or in its buffer), whose words the life's end or the shutdown recorded, and no
+// continue, whose schedule ends with the life. A process's first life drops the
 // notify door's entries (their callers send again while unread) but a rule's, whose engine settles it at boot, and
 // holds the rest, so a restart sends nothing unasked; a later life keeps a door entry as it was, pending or paused (a close never undoes a stop), keeps held rows
 // held and pauses the rest, so they wait for that life's next clean turn end; a row paused there keeps its StopPaused.
 func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 	var out []RunEntry
 	for _, e := range entries {
-		if e.Kind != RunKindRow || e.Row == nil || e.Turn != "" {
+		if e.Kind != RunKindRow || e.Row == nil || e.Turn != "" || e.Origin.endsWithLife() {
 			continue
 		}
 		if (e.State.Live() && e.State != RunStarting) || e.State == RunOffered || e.State == RunInKAS {
 			continue
 		}
 		if e.Origin == RunFromNotify && firstLifeInProcess && !e.Row.FromRule() {
-			continue
-		}
-		if e.Origin == RunFromThrottle {
 			continue
 		}
 		e.Next, e.State = false, sanitizedState(&e, firstLifeInProcess)

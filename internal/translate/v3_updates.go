@@ -331,7 +331,7 @@ func (t *Translator) stepMetering(_ context.Context, attr FrameAttribution, k *s
 		return 0, false
 	case k.DisplayError != nil:
 		if d := k.DisplayError; d.ErrorType != displayErrorMCPConnection &&
-			!t.runs.RunStepError(attr.RunID, attr.NodePath, marotte.EngineError{ErrorType: d.ErrorType, RetryErrorType: d.RetryErrorType}) {
+			!t.runs.RunStepError(attr.RunID, attr.NodePath, marotte.EngineError{ErrorType: d.ErrorType, RetryErrorType: d.RetryErrorType, Source: d.source()}) {
 			slog.Debug("run log: display_error for a step path with no open turn, dropped",
 				"workflow_id", attr.RunID, "node_path", attr.NodePath)
 		}

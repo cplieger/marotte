@@ -94,7 +94,8 @@ var flagged = map[string]struct {
 var reviewedCalls = set(
 	"chat.NoHeader", "ids.ValidSessionID", "(*chat.TurnRead).Entries", "(*github.com/cplieger/go/keylock.Set[K]).Lock", "(*runlease.Store).SetDepth",
 	"(*runlease.Store).List", "(*runlease.Store).Unread", "(*turnlog.Turn).Close", "(*turnlog.Turn).ID", "(*turnlog.Turn).Meter",
-	"(*turnlog.Turn).OpenEntries", "(*turnlog.Turn).SealOpen", "(chat.SessionOwners).Of",
+	"(*turnlog.Turn).OpenEntries", "(*turnlog.Turn).SealOpen",
+	"(*turnlog.Turn).SetEngineError", "(chat.SessionOwners).Of",
 	"(marotte.RunStatus).Active", "(marotte.RunStatus).Terminal", "(rpcerr.Mapped).Throttle",
 	"(rpcerr.Mapped).Transient", "(runlease.Origin).ChatParented", "(workflow.StepRecord).Completed",
 	"(workflow.StepRecord).Ended", "chat.OwnersOfChain", "command.StatusError", "command.StatusOf",

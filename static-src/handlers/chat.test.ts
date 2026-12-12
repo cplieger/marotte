@@ -55,10 +55,12 @@ vi.mock("../banner-stack.js", () => ({ clearBannersForChat: vi.fn() }));
 // owns the ROUTING.
 const mockAdoptComposer = vi.fn();
 const mockDropComposer = vi.fn();
+const mockTakeResent = vi.fn();
 vi.mock("../composer-state.js", () => ({
   adoptUnownedComposer: vi.fn(),
   dropComposerState: mockDropComposer,
   adoptRemoteComposerState: mockAdoptComposer,
+  takeResentDraft: mockTakeResent,
   // Present-but-inert so real-ESM linking succeeds: another module in this graph
   // imports the name.
   giveBackComposerText: vi.fn(),
@@ -350,6 +352,23 @@ describe("draft_changed", () => {
   it("forwards an empty draft as the clear it is", () => {
     fireSSE("draft_changed", "c1", { text: "" });
     expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "", [], "");
+  });
+
+  // A resend took the handed-back words: the composer layer clears them where they still stand, the live chat too.
+  it("hands a taken draft to the composer layer before the adoption", () => {
+    mockTakeResent.mockClear();
+    mockAdoptComposer.mockClear();
+    fireSSE("draft_changed", "c1", { text: "", taken: "hello" });
+    expect(mockTakeResent).toHaveBeenCalledWith("c1", "hello");
+    expect(mockAdoptComposer).toHaveBeenCalledWith("c1", "", [], "");
+    const [take] = mockTakeResent.mock.invocationCallOrder;
+    const [adopt] = mockAdoptComposer.mock.invocationCallOrder;
+    expect(take).toBeLessThan(adopt ?? 0);
+  });
+
+  it("takes nothing for a plain frame", () => {
+    fireSSE("draft_changed", "c1", { text: "typed elsewhere" });
+    expect(mockTakeResent).not.toHaveBeenCalled();
   });
 
   // Chat-scoped: with no chat id there is nothing to apply the state to, so the

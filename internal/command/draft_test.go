@@ -54,7 +54,7 @@ func TestCmdSetDraft(t *testing.T) {
 			b := &recordingBridge{sessionID: "sess-1"}
 			host := newBridgeHost(store, b)
 
-			_, err := cmdSetDraft(t.Context(), host, host, draftReq(t, "c1", tc.text))
+			_, err := cmdSetDraft(t.Context(), host, host, &launchingRun{}, draftReq(t, "c1", tc.text))
 
 			if statusOf(err) != tc.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", statusOf(err), tc.wantStatus, errText(err))
@@ -81,7 +81,7 @@ func TestCmdSetDraft_JSONDecodingSanitizesInvalidUTF8(t *testing.T) {
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{})
 
-	_, err := cmdSetDraft(t.Context(), host, host, &marotte.ClientCommand{
+	_, err := cmdSetDraft(t.Context(), host, host, &launchingRun{}, &marotte.ClientCommand{
 		Type:    marotte.CmdSetDraft,
 		ChatID:  "c1",
 		Payload: append(append([]byte(`{"text":"`), 0xff, 0xfe), []byte(`"}`)...),
@@ -100,7 +100,7 @@ func TestCmdSetDraft_RefusesAMissingChatID(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	host := newBridgeHost(store, &recordingBridge{})
 
-	_, err := cmdSetDraft(t.Context(), host, host, draftReq(t, "", "text"))
+	_, err := cmdSetDraft(t.Context(), host, host, &launchingRun{}, draftReq(t, "", "text"))
 
 	if statusOf(err) != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", statusOf(err))
@@ -112,7 +112,7 @@ func TestCmdSetDraft_RejectsAMalformedPayload(t *testing.T) {
 	seedEmptyChat(t, store, "c1")
 	host := newBridgeHost(store, &recordingBridge{})
 
-	_, err := cmdSetDraft(t.Context(), host, host, &marotte.ClientCommand{
+	_, err := cmdSetDraft(t.Context(), host, host, &launchingRun{}, &marotte.ClientCommand{
 		Type:    marotte.CmdSetDraft,
 		ChatID:  "c1",
 		Payload: json.RawMessage(`{"text":42}`),
@@ -130,7 +130,7 @@ func TestCmdSetDraft_DoesNotCreateAChat(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	host := newBridgeHost(store, &recordingBridge{})
 
-	_, err := cmdSetDraft(t.Context(), host, host, draftReq(t, "c-never-prompted", "typed but nothing sent"))
+	_, err := cmdSetDraft(t.Context(), host, host, &launchingRun{}, draftReq(t, "c-never-prompted", "typed but nothing sent"))
 
 	if statusOf(err) != http.StatusOK {
 		t.Errorf("status = %d, want 200: a draft on an unsaved chat is a no-op, not an error", statusOf(err))
@@ -303,7 +303,7 @@ func TestCmdSuggestDraft_PlacesTheTextOnlyInAnEmptyDraftAndKeepsItsSource(t *tes
 		t.Errorf("a refused suggestion replaced the draft with %q", c.Draft)
 	}
 
-	if _, err := cmdSetDraft(t.Context(), host, host, draftReq(t, "c1", "show me June, please")); err != nil {
+	if _, err := cmdSetDraft(t.Context(), host, host, &launchingRun{}, draftReq(t, "c1", "show me June, please")); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
 	if c, _, _ := store.Lookup(t.Context(), "c1"); c.DraftSource != "" {
