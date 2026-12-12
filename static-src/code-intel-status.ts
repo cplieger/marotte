@@ -1,7 +1,10 @@
-// Settings > General > Code intelligence: a status row, not a switch. marotte always sends kiro-cli's
-// codeIntelligence on (kascap setting.codeIntelligence), so installing a language server is the control.
+// Settings > General > Agent capabilities > Code intelligence: the switch's status line and its language-server
+// button. The switch gives the agent kiro-cli's code tool; an installed language server adds its LSP operations.
+
+import { effect } from "@cplieger/reactive";
 
 import { byId } from "./dom.js";
+import { shownSettingsSignal } from "./persist.js";
 import { onToolInventory, refreshToolInventory, showLanguageServers } from "./tools.js";
 import type { Inventory } from "./types.js";
 
@@ -25,12 +28,14 @@ interface CodeIntelStatus {
   action: "Install" | "Manage";
 }
 
-/** The row for one inventory read; null is a failed read. A server counts once it is installed and
- *  switched on; an unnamed one reads as its tool name. */
-function codeIntelStatus(inv: Inventory | null): CodeIntelStatus {
+/** The row for one inventory read; null is a failed read. A server counts once it is installed and switched on; an
+ *  unnamed one reads as its tool name. */
+function codeIntelStatus(inv: Inventory | null, on: boolean): CodeIntelStatus {
   if (inv === null) {
     return {
-      text: "Could not read the installed tools. Settings > Tools says why.",
+      text: on
+        ? "Could not read the installed tools. Settings > Tools says why."
+        : "Off: the agent has no code tool and starts no language server.",
       action: "Manage",
     };
   }
@@ -40,11 +45,18 @@ function codeIntelStatus(inv: Inventory | null): CodeIntelStatus {
       languages.add(LANGUAGE_OF.get(t.name) ?? t.name);
     }
   }
+  const action = languages.size === 0 ? "Install" : "Manage";
+  if (!on) {
+    return { text: "Off: the agent has no code tool and starts no language server.", action };
+  }
   if (languages.size === 0) {
-    return { text: "Off. Install a language server to turn it on.", action: "Install" };
+    return {
+      text: "No language server: the agent has symbol search, file outlines and structural search. Install one for navigation, references, rename and error checks.",
+      action,
+    };
   }
   const names = [...languages].sort((a, b) => a.localeCompare(b));
-  return { text: `On for ${LIST.format(names)}.`, action: "Manage" };
+  return { text: `Language servers for ${LIST.format(names)}.`, action };
 }
 
 function paint(s: CodeIntelStatus): void {
@@ -57,13 +69,26 @@ function paint(s: CodeIntelStatus): void {
   );
 }
 
-/** Wire the row once; it repaints on every inventory read the Tools tab makes. */
+/** Wire the row once; it repaints on every inventory read the Tools tab makes and on every shown switch value,
+ *  reading on until the settings load, as the shipped markup does. */
 export function initCodeIntelStatus(): void {
   byId<HTMLButtonElement>("code-intel-action").addEventListener("click", () => {
     void showLanguageServers();
   });
+  let inventory: Inventory | null | undefined;
+  let on = true;
+  const repaint = (): void => {
+    if (inventory !== undefined) {
+      paint(codeIntelStatus(inventory, on));
+    }
+  };
   onToolInventory((inv) => {
-    paint(codeIntelStatus(inv));
+    inventory = inv;
+    repaint();
+  });
+  effect(() => {
+    on = shownSettingsSignal.value?.code_intelligence_enabled !== false;
+    repaint();
   });
 }
 

@@ -2048,8 +2048,10 @@ done
 		capture := filepath.Join(t.TempDir(), "init.jsonl")
 		t.Setenv("INIT_CAPTURE", capture)
 		b := NewEngine(scriptPath, dir)
-		// Knowledge on, so the per-key loop below has a true to check.
-		if err := b.Start(t.Context(), &marotte.EngineOpts{Lifetime: context.Background(), Knowledge: true}); err != nil {
+		// Knowledge and code intelligence on, so the per-key loop below has a true to check.
+		if err := b.Start(t.Context(), &marotte.EngineOpts{
+			Lifetime: context.Background(), Knowledge: true, Features: marotte.EngineFeatures{CodeIntelligence: true},
+		}); err != nil {
 			t.Fatalf("Start: %v", err)
 		}
 		defer b.Stop()
@@ -2841,11 +2843,11 @@ var initGateCases = []struct {
 	{"knowledge on", marotte.EngineFeatures{}, false, true, false},
 	// Proves Start copies EngineOpts.Features.
 	{"agent capabilities on", marotte.EngineFeatures{
-		SteeringReminders: true,
-		InfraSafety:       "on", TerminalCommandTimeoutMs: 300000,
+		SteeringReminders: true, CodeIntelligence: true,
+		InfraSafety: "on", TerminalCommandTimeoutMs: 300000,
 	}, false, false, false},
 	{"telemetry off", marotte.EngineFeatures{}, false, false, true},
-	{"every gate on", marotte.EngineFeatures{}, true, true, false},
+	{"every gate on", marotte.EngineFeatures{CodeIntelligence: true}, true, true, false},
 }
 
 // TestInitializeDeclaresExactly pins every initialize request's exact bytes against a golden, since each failure is

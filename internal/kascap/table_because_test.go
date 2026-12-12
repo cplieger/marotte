@@ -132,17 +132,16 @@ hooks autofire on their triggers during an agent turn or a workflow step. In v2
 mode KAS loads the hook files and runs runCommand hooks internally; it does not
 call back the client to run autofired hooks. A constant on the one engine. See
 agent/hooks.go.`,
-	"setting.codeIntelligence": `_meta.kiro.settings.codeIntelligence opts every session into KAS's
-native code tool (tree-sitter symbol navigation always; LSP-backed
-rename/references/diagnostics once the workspace is initialized —
-agent/code_intel.go). This is the client-owned settings channel KAS
-reads into clientMeta (the sqlite chat.enableCodeIntelligence
-setting does NOT apply to acp mode); lab-verified against 2.13.0.
-Costs nothing when unused: with no lsp.json and no servers on
-PATH the LSP operations degrade gracefully and tree-sitter still
-works. So it has no switch: installing a language server in
-Settings > Tools is the control, and the Code intelligence row
-in Agent capabilities shows which languages have one.`,
+	"setting.codeIntelligence": `SENT from "Code intelligence" (code_intelligence_enabled, default on, as
+kiro-cli's own client sends it: its TUI maps chat.enableCodeIntelligence, on unless
+false, onto this key; KAS's own default is off). Value-gated, so off is a stated
+false. While on, KAS adds its code tool to every session with no language-server
+precondition: symbol search, file outlines and structural search and rewrite run on
+tree-sitter, and an installed language server plus the lsp.json the init writes
+(agent/code_intel.go) adds navigation, references, rename and diagnostics. The tool's
+description and schema, about 4.7 KB, ride every model request while on. KAS refuses
+the init on an engine spawned off, so the init gate reads the running engine's value.
+Restart-only, like every connection row.`,
 	"setting.knowledge": `_meta.kiro.settings.knowledge is the THIRD part of the knowledge
 gate, and without it the other two are decoration.
 isSettingEnabled(settings, "knowledge") treats an absent key as

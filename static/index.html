@@ -846,11 +846,18 @@
                   <p class="section-hint" id="knowledge-chunking-hint">When you add or reindex a knowledge base, Kiro splits each file into passages of this many words, each starting with the last Overlap words of the one before. 512 and 128 by default; smaller passages make each search result shorter.</p>
                 </div>
               </div>
-              <div class="section-option section-option-fixed">
-                <div class="section-field">
-                  <span class="section-option-label">Code intelligence</span>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="flag-code-intelligence" checked aria-label="Code intelligence" aria-describedby="code-intel-hint">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Code intelligence</span>
+                    <span class="settings-save-status sr-only" data-save-status="code_intelligence_enabled" aria-live="polite"></span>
+                  </div>
+                  <p class="section-hint" id="code-intel-hint"><span id="code-intel-status" aria-live="polite">Checking the installed language servers.</span> Gives the agent symbol search, file outlines and structural search and rewrite, plus navigation, references, rename and error checks for each language with a language server. On by default, as in Kiro; a change applies after the agent engine restarts.</p>
                   <button type="button" id="code-intel-action" class="btn-small" aria-describedby="code-intel-hint">Install</button>
-                  <p class="section-hint" id="code-intel-hint"><span id="code-intel-status" aria-live="polite">Checking the installed language servers.</span> A language server gives the agent navigation, rename and error checking for its language, in open chats too.</p>
                 </div>
               </div>
               <div class="section-option">

@@ -96,6 +96,8 @@ type EngineFeatures struct {
 	SteeringReminders    bool
 	// CodeAnalysis registers KAS's code index tools (its c2s setting) on every session of the engine.
 	CodeAnalysis bool
+	// CodeIntelligence registers KAS's code tool on every session of the engine.
+	CodeIntelligence bool
 	// CodeReview is the engine half of KAS's codeReview gate; SessionFeatures.CodeReview carries the same value.
 	CodeReview bool
 	// ModelFallback sends KAS's refusal and availability fallback flags.

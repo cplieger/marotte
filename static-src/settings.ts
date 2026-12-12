@@ -1080,6 +1080,7 @@ const agentCapabilities: readonly {
     | "spec_planning_ask_first"
     | "steering_reminders_enabled"
     | "code_analysis_enabled"
+    | "code_intelligence_enabled"
     | "code_review_enabled"
     | "background_jobs"
     | "background_jobs_auto_move"
@@ -1097,6 +1098,7 @@ const agentCapabilities: readonly {
   { key: "spec_planning_ask_first", inputID: "flag-spec-ask-first" },
   { key: "steering_reminders_enabled", inputID: "flag-steering-reminders" },
   { key: "code_analysis_enabled", inputID: "flag-code-analysis" },
+  { key: "code_intelligence_enabled", inputID: "flag-code-intelligence" },
   { key: "code_review_enabled", inputID: "flag-code-review" },
   { key: "background_jobs", inputID: "flag-background-jobs" },
   { key: "background_jobs_auto_move", inputID: "flag-background-jobs-auto-move" },

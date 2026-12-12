@@ -20,6 +20,7 @@ const (
 	reasonKnowledge         = marotte.EngineReason(settings.KeyKnowledgeEnabled)
 	reasonSteeringReminders = marotte.EngineReason(settings.KeySteeringReminders)
 	reasonCodeAnalysis      = marotte.EngineReason(settings.KeyCodeAnalysis)
+	reasonCodeIntelligence  = marotte.EngineReason(settings.KeyCodeIntelligence)
 	reasonCodeReview        = marotte.EngineReason(settings.KeyCodeReview)
 	reasonCloudFormation    = marotte.EngineReason(settings.KeyCloudFormationSafety)
 	reasonModelFallback     = marotte.EngineReason(settings.KeyModelFallback)
@@ -43,6 +44,7 @@ var engineReasonLabels = map[marotte.EngineReason]string{
 	reasonKnowledge:                      "Knowledge",
 	reasonSteeringReminders:              "Steering reminders",
 	reasonCodeAnalysis:                   "Kiro Code Analysis",
+	reasonCodeIntelligence:               "Code intelligence",
 	reasonCodeReview:                     "Kiro reviewer",
 	reasonCloudFormation:                 "CloudFormation safety check",
 	reasonModelFallback:                  "Model fallback",
@@ -141,6 +143,7 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		reasonKnowledge:                      strconv.FormatBool(e.knowledge),
 		reasonSteeringReminders:              strconv.FormatBool(e.features.SteeringReminders),
 		reasonCodeAnalysis:                   strconv.FormatBool(e.features.CodeAnalysis),
+		reasonCodeIntelligence:               strconv.FormatBool(e.features.CodeIntelligence),
 		reasonCodeReview:                     strconv.FormatBool(e.features.CodeReview),
 		reasonCloudFormation:                 e.features.InfraSafety,
 		reasonModelFallback:                  strconv.FormatBool(e.features.ModelFallback),

@@ -594,8 +594,8 @@ func stringArrayBinding(src, ident string) ([]string, error) {
 }
 
 // TestBundledLanguageServersAreKiroServers pins the Code intelligence row's claim: every language server
-// bundled-tools.json marks lsp is a server in kiro-cli's language table, so installing it is what turns code
-// intelligence on for that language, and the row names its language (code-intel-status.ts LANGUAGE_OF).
+// bundled-tools.json marks lsp is a server in kiro-cli's language table, so installing it turns on the code tool's
+// language-server operations for that language, and the row names its language (code-intel-status.ts LANGUAGE_OF).
 func TestBundledLanguageServersAreKiroServers(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "bundled-tools.json"))
 	if err != nil {

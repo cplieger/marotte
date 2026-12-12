@@ -1,9 +1,12 @@
-// Settings > General > Code intelligence: the status row over the Tools inventory, on the shipped markup.
+// Settings > Agent capabilities > Code intelligence: the switch's status line over the Tools inventory, on the shipped
+// markup.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import indexHtml from "../static/index.html?raw";
+import { shownSettingsSignal } from "./persist.js";
 import type * as Tools from "./tools.js";
 import type { Inventory, ToolInfo } from "./types.js";
+import type { EffectiveSettings } from "./wire/types.gen.js";
 
 const mocks = vi.hoisted(() => ({
   listeners: [] as ((inv: Inventory | null) => void)[],
@@ -47,15 +50,25 @@ const status = (): string => document.getElementById("code-intel-status")?.textC
 const action = (): HTMLButtonElement =>
   document.getElementById("code-intel-action") as HTMLButtonElement;
 
+const NO_SERVER =
+  "No language server: the agent has symbol search, file outlines and structural search. Install one for " +
+  "navigation, references, rename and error checks.";
+const OFF = "Off: the agent has no code tool and starts no language server.";
+
+function switchTo(on: boolean): void {
+  shownSettingsSignal.value = { code_intelligence_enabled: on } as EffectiveSettings;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.listeners.length = 0;
+  shownSettingsSignal.value = null;
   mountRow();
   initCodeIntelStatus();
 });
 
 describe("Code intelligence status row", () => {
-  it("reads off with Install while no language server is installed and switched on", () => {
+  it("says what the agent has with Install while no language server is installed and switched on", () => {
     deliver({
       tools: [
         server("gopls", { installed: false, disabled: true }),
@@ -64,7 +77,7 @@ describe("Code intelligence status row", () => {
       ],
       system: [],
     });
-    expect(status()).toBe("Off. Install a language server to turn it on.");
+    expect(status()).toBe(NO_SERVER);
     expect(action().textContent).toBe("Install");
     expect(action().getAttribute("aria-label")).toBe("Install a language server");
   });
@@ -78,7 +91,7 @@ describe("Code intelligence status row", () => {
       ],
       system: [],
     });
-    expect(status()).toBe("On for Go and TypeScript/JavaScript.");
+    expect(status()).toBe("Language servers for Go and TypeScript/JavaScript.");
     expect(action().textContent).toBe("Manage");
     expect(action().getAttribute("aria-label")).toBe("Manage language servers");
   });
@@ -88,12 +101,35 @@ describe("Code intelligence status row", () => {
       tools: [server("gopls"), server("pyright", { installed: true, disabled: true })],
       system: [],
     });
-    expect(status()).toBe("On for Go.");
+    expect(status()).toBe("Language servers for Go.");
   });
 
   it("names a language server it has no language for by its tool name", () => {
     deliver({ tools: [server("solargraph")], system: [] });
-    expect(status()).toBe("On for solargraph.");
+    expect(status()).toBe("Language servers for solargraph.");
+  });
+
+  it("reads off while the switch is off, whatever is installed, keeping the button", () => {
+    switchTo(false);
+    deliver({ tools: [server("gopls")], system: [] });
+    expect(status()).toBe(OFF);
+    expect(action().textContent).toBe("Manage");
+    deliver({ tools: [], system: [] });
+    expect(status()).toBe(OFF);
+    expect(action().textContent).toBe("Install");
+  });
+
+  it("repaints when the switch moves after the inventory landed", () => {
+    deliver({ tools: [server("gopls")], system: [] });
+    switchTo(false);
+    expect(status()).toBe(OFF);
+    switchTo(true);
+    expect(status()).toBe("Language servers for Go.");
+  });
+
+  it("reads on before the settings load, as the shipped switch does", () => {
+    deliver({ tools: [], system: [] });
+    expect(status()).toBe(NO_SERVER);
   });
 
   it("says the read failed rather than reading off", () => {
