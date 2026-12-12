@@ -226,7 +226,7 @@ func sendStoppedNote(ctx context.Context, caller command.SessionCaller, note *ma
 
 func stoppedNoteText(note *marotte.StoppedProcessNote) string {
 	n := note.Capped()
-	listed := make([]string, 0, len(n.Processes)+1)
+	listed := make([]string, 0, len(n.Processes))
 	for _, p := range n.Processes {
 		listed = append(listed, "`"+commandLine(p.Line, nil)+"` (terminal "+p.TerminalID+")")
 	}
