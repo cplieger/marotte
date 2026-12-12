@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestReconcileGit_HealsALostEntryAtLoadAndEachPass(t *testing.T) {
@@ -85,14 +85,9 @@ func TestReconcileGit_HelperFollowsUsableRows(t *testing.T) {
 
 // parkedOnGitMu reports whether a goroutine waits for gitMu inside reconcileGit.
 func parkedOnGitMu() bool {
-	buf := make([]byte, 1<<22)
-	buf = buf[:runtime.Stack(buf, true)]
-	for g := range strings.SplitSeq(string(buf), "\n\n") {
-		if strings.Contains(g, "[sync.Mutex.Lock") && strings.Contains(g, ".(*Manager).reconcileGit(") {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(testsupport.Goroutines(), func(g string) bool {
+		return strings.Contains(g, "[sync.Mutex.Lock") && strings.Contains(g, ".(*Manager).reconcileGit(")
+	})
 }
 
 // queuedReconcile starts reconcileGit on ctx while the test holds gitMu, and

@@ -164,7 +164,7 @@ func LivePrefix(entries []RunEntry) []RunEntry {
 const sendProbeID = "\x00send"
 
 // VerbFor is what a user's send of kind does on the list as it stands, by Deliver: prompt (taken now), steer (into
-// the running turn, once its prompt is written and the steer offered ahead is answered) or queue. It reads no
+// the running turn, once kiro-cli started it and the steer offered ahead is answered) or queue. It reads no
 // HeadFacts but the mode, so the header projected from a stored list answers it too; a held close answers as if
 // resolved, since the send is taken when it is, and a waiting continue as gone, since the send ends it. A queue_prompt
 // answered prompt is a send with nothing to queue behind, which the caller refuses no_turn.
@@ -188,7 +188,7 @@ func VerbFor(entries []RunEntry, mode InterruptMode, kind SendKind) SendVerb {
 // meeting a running turn that takes steers, so a send queued behind anything else stays a turn of its own.
 func WantFor(entries []RunEntry, mode InterruptMode, kind SendKind) RunWant {
 	live := LivePrefix(entries)
-	if kind == SendPlain && len(live) == 1 && steerHead(&live[0], HeadFacts{Mode: mode, Prompted: true}) {
+	if kind == SendPlain && len(live) == 1 && steerHead(&live[0], HeadFacts{Mode: mode, Started: true}) {
 		return RunWantEither
 	}
 	return RunWantPrompt
@@ -235,7 +235,7 @@ type RunEntryView struct {
 	Wait RunWait `json:"wait"`
 	// CarriesUnread marks the entry whose turn the awaits-prompt steers ride.
 	CarriesUnread bool `json:"carries_unread,omitempty"`
-	// SteerInFlight marks a user row the running turn takes as a steer once the turn's prompt is written and the one
+	// SteerInFlight marks a user row the running turn takes as a steer once kiro-cli started the turn and the one
 	// steer offered is answered: drawn as a steer being sent, never as a queue row.
 	SteerInFlight bool `json:"steer_in_flight,omitempty"`
 }

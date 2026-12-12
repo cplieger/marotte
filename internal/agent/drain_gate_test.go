@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func awaitClosed(t *testing.T, ch <-chan struct{}, what string) {
@@ -334,9 +335,8 @@ func TestShutdown_ALaneJoinThatTimesOutStartsNoInflightWait(t *testing.T) {
 	}
 
 	waiting := fmt.Sprintf("sync.(*WaitGroup).Wait(%p)", &h.lifecycle.inflight)
-	buf := make([]byte, 1<<20)
 	for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		if strings.Contains(string(buf[:runtime.Stack(buf, true)]), waiting) {
+		if slices.ContainsFunc(testsupport.Goroutines(), func(g string) bool { return strings.Contains(g, waiting) }) {
 			t.Fatal("Shutdown started the in-flight wait though a lane frame was still running")
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/web-terminal-engine/v6/terminal"
 )
 
@@ -330,6 +331,13 @@ func TestEnvironmentShell_SecondOpenAttaches(t *testing.T) {
 		wg.Go(func() { codes[i] = shellRequest(t, h, http.MethodPost, "/api/environments/env-1/shell").Code })
 	}
 	waitFor(t, func() bool { return br.callCount(methodKiroEnvironmentStartSSH) == 2 })
+	// The other request must be waiting on the mint before it ends: one arriving after would find an unattached
+	// shell and mint afresh.
+	waitFor(t, func() bool {
+		return slices.ContainsFunc(testsupport.Goroutines(), func(g string) bool {
+			return strings.Contains(g, " [select") && strings.Contains(g, ".awaitMint(")
+		})
+	})
 	close(gate)
 	wg.Wait()
 	if n := br.callCount(methodKiroEnvironmentStartSSH); n != 2 || codes[0] != http.StatusNoContent || codes[1] != http.StatusNoContent {

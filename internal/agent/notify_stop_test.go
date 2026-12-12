@@ -160,7 +160,7 @@ func (rt *Runtime) stageUnpromptedTurn(t *testing.T, chatID marotte.ChatID) (tur
 	return id, commit
 }
 
-// A wake placed while the turn started, then the user's Send, which kiro-cli takes first once the prompt is written:
+// A wake placed while the turn opened, then the user's Send, which kiro-cli takes first once the turn starts:
 // when the user's send-now returns that steer unread, the user's words open the next turn and the wake, though placed
 // first, waits behind them; a plain Stop pauses both, the user's words ahead.
 func TestNotify_TheUsersSteerBackFromAStopGoesAheadOfAWakePlacedBeforeIt(t *testing.T) {
@@ -176,7 +176,6 @@ func TestNotify_TheUsersSteerBackFromAStopGoesAheadOfAWakePlacedBeforeIt(t *test
 			s, cs, br := steerOpsHub(t)
 			k := kas320On(s.h, "c1", br)
 			id, commit := s.h.stageUnpromptedTurn(t, "c1")
-			s.h.translateACPEvent("c1", s.h.originOf("c1"), newPromptTurnStartMsg(id))
 			placeWake(t, s.h, "c1", "n-1")
 			sent := sendAsUser(s.h, "c1", "m-u", "check the logs")
 			if !reachesState(s.h, "c1", "m-u", marotte.RunPending) {
@@ -185,6 +184,11 @@ func TestNotify_TheUsersSteerBackFromAStopGoesAheadOfAWakePlacedBeforeIt(t *test
 			if err := commit(); err != nil {
 				t.Fatalf("Setup: the prompt's write commit: %v", err)
 			}
+			joinInflight(s.h)
+			if got := k.steered(); len(got) != 0 {
+				t.Fatalf("Setup: steers sent before the turn started = %q, want none", got)
+			}
+			s.h.translateACPEvent("c1", s.h.originOf("c1"), newPromptTurnStartMsg(id))
 			if got := ackAs(t, awaitAnswer(t, sent)); got != "steered" {
 				t.Fatalf("Setup: the user's send answered %q, want steered", got)
 			}

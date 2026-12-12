@@ -256,7 +256,7 @@ type runTranslator interface {
 	// RunName is the run's display name the translator has learned, "" when none yet.
 	RunName(workflowID string) string
 	// ForgetRunSteps drops a run's step-session entries; the gate is the caller's, since `paused` reaches `run_complete` on a live run.
-	ForgetRunSteps(workflowID string)
+	ForgetRunSteps(ctx context.Context, workflowID string)
 	// SessionNotifySignal reads a `_kiro/session/notify` frame naming a run, or false.
 	SessionNotifySignal(msg *marotte.RPCResponse) (translate.NotifySignal, bool)
 	// HandleWorkflowMessage records the workflow message a `_kiro/session/notify` frame carries.

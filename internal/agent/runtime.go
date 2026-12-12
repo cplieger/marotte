@@ -735,6 +735,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.replay.hookTriggers, runs.hookTriggers = h.hookTriggers, h.hookTriggers
 	h.subagents = newSubagentLogs(chatStore, sseP)
 	h.translator = translate.New(h.translateRoles())
+	h.steerLedger.OnUnqueued(h.translator.SteerUnqueued)
 	runs.translate = h.translator
 	h.dispatcher = command.New()
 	runs.notifyChat = func(ctx context.Context, chat marotte.ChatID, text string) (command.NotifyReceipt, error) {

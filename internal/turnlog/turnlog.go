@@ -697,6 +697,20 @@ func (t *Turn) Steer(ctx context.Context, steerID string, steer *marotte.EntrySt
 	return t.interject(ctx, marotte.EntryKindSteer, steerID, steer)
 }
 
+// SteerHook appends a lane-less hook card that ran on a steer, sealing nothing, so it sits where that steer's entry
+// does (Steer).
+func (t *Turn) SteerHook(ctx context.Context, call *marotte.EntryToolCall) ([]Sealed, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sealed, err := t.interject(ctx, marotte.EntryKindToolCall, call.ID, call)
+	if err != nil {
+		return sealed, settledIsFiled(err)
+	}
+	t.emitted = true
+	t.trackCall(call.ID, "", call, sealed[0].Entry.Ts)
+	return sealed, nil
+}
+
 // SteerRead appends a steer whose read lane key's ack marker evidences, ahead of that ack. A
 // delegate's goes in its lane, sealing only it, so the lane records WHICH agent read the steer;
 // the agent's own (key "") is a lane-less boundary, since the marker sits in its stream. Either

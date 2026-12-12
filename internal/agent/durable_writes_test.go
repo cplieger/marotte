@@ -355,6 +355,11 @@ var inheritedWriteSites = []durableSite{{
 	calls:   []string{"AppendBetweenTurns"},
 	because: "appendLaneless's caller decides",
 }, {
+	file:    "internal/translate/steer_hooks.go",
+	fn:      "fileHeld",
+	calls:   []string{"appendBetweenTurns"},
+	because: "a held hook card: a frame files it on its own context, as handleHookUpdate files any card, and a flush at a death, a refusal or a run's end detaches",
+}, {
 	file:    "internal/translate/entries.go",
 	fn:      "appendLaneless",
 	calls:   []string{"appendBetweenTurns"},

@@ -1048,7 +1048,7 @@ type recordingRunTranslator struct {
 	forgotten []string
 }
 
-func (r *recordingRunTranslator) ForgetRunSteps(workflowID string) {
+func (r *recordingRunTranslator) ForgetRunSteps(_ context.Context, workflowID string) {
 	r.forgotten = append(r.forgotten, workflowID)
 }
 

@@ -164,6 +164,10 @@ type lineRecorder interface {
 // by construction: an unknown id still gets an answer.
 type sentSteers interface {
 	SteerOrigin(chatID marotte.ChatID, steerID string) marotte.SteerOrigin
+	// SteerInFlight answers the steer sent into key's buffer that KAS has not queued or refused yet.
+	SteerInFlight(key marotte.ChatID) (steerID string, ok bool)
+	// SteerQueued ends steerID's flight at its steering_queued.
+	SteerQueued(key marotte.ChatID, steerID string)
 }
 
 // steerBuffer is the host's record of KAS's steering buffer and of the user's own steers:
@@ -381,12 +385,14 @@ type Translator struct {
 	localSessions  localSessionAdopter
 	// steps maps a workflow step's ACP session id to its run and node, fed from the
 	// wire (node_start) and from an inspect read.
-	steps     *stepRegistry
-	read      *readSteers
-	wakes     *wakeLedger
-	wakeMem   *wakeMemory
-	runNames  *runNames
-	slotWaits *slotWaits
+	steps *stepRegistry
+	read  *readSteers
+	// steerHooks are the UserPromptSubmit cards held for the steer KAS ran them on.
+	steerHooks *steerHooks
+	wakes      *wakeLedger
+	wakeMem    *wakeMemory
+	runNames   *runNames
+	slotWaits  *slotWaits
 	// internalCalls are the dropped internal calls awaiting their settle (isInternalTool).
 	internalCalls *internalCalls
 	jobs          *jobRegistry
@@ -426,6 +432,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		localSessions:  r.LocalSessions,
 		steps:          newStepRegistry(),
 		read:           newReadSteers(),
+		steerHooks:     &steerHooks{},
 		wakes:          newWakeLedger(),
 		wakeMem:        newWakeMemory(),
 		runNames:       newRunNames(),

@@ -60,7 +60,7 @@ var stateSetups = map[string]stateSetup{
 		w := newTableWorld()
 		s.place(w, "x", marotte.RunWantPrompt)
 		w.running("x")
-		w.prompted("x")
+		w.started("x")
 		w.mustOrder(t, "x:running")
 		return w
 	},
@@ -414,7 +414,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 			run: func(t *testing.T, w *tableWorld) {
 				w.door("x", "1 new")
 				w.running("x")
-				w.prompted("x")
+				w.started("x")
 				w.door("x2", "2 new")
 				w.queued("x2")
 				w.mustOrder(t, "x:running x2:in_kas")
@@ -430,7 +430,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 			run: func(t *testing.T, w *tableWorld) {
 				w.door("x", "1 new")
 				w.running("x")
-				w.prompted("x")
+				w.started("x")
 				w.door("x2", "2 new")
 				w.queued("x2")
 				w.l.takeEffects()
@@ -459,7 +459,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 			run: func(t *testing.T, w *tableWorld) {
 				w.door("x", "1 new")
 				w.running("x")
-				w.prompted("x")
+				w.started("x")
 				w.door("x2", "2 new")
 				w.queued("x2")
 				w.l.takeEffects()
@@ -533,7 +533,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 			run: func(t *testing.T, w *tableWorld) {
 				w.door("x", "1 new")
 				w.running("x")
-				w.prompted("x")
+				w.started("x")
 				w.door("x2", "2 new")
 				w.queued("x2")
 				w.mustOrder(t, "x:running x2:in_kas")
@@ -569,7 +569,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 				w.wireOpen("t-w", false)
 				w.door("x", "1 new")
 				w.running("x")
-				w.prompted("x")
+				w.started("x")
 				w.door("x2", "2 new")
 				w.queued("x2")
 				w.l.takeEffects()
@@ -713,7 +713,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 				w.user("u", marotte.RunWantPrompt)
 				w.mustOrder(t, "u:starting y:paused x:paused")
 				w.running("u")
-				w.prompted("u")
+				w.started("u")
 				w.l.takeEffects()
 				w.closed("u", listClose{clean: true})
 			},
@@ -764,7 +764,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 				w.advance()
 				w.mustOrder(t, "y:starting x:pending")
 				w.running("y")
-				w.prompted("y")
+				w.started("y")
 				w.user("u", marotte.RunWantPrompt)
 				w.l.readerStop("y", 8)
 				w.closed("y", listClose{})
@@ -794,7 +794,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 					t.Errorf("the lead's prompt joins %v, want u", got)
 				}
 				w.running("y")
-				w.prompted("y")
+				w.started("y")
 				w.closed("y", listClose{clean: true})
 			},
 			want:     "x:starting",
@@ -874,7 +874,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 				w.user("v", marotte.RunWantPrompt)
 				w.mustOrder(t, "v:starting u:paused y:paused")
 				w.running("v")
-				w.prompted("v")
+				w.started("v")
 				w.l.takeEffects()
 				w.closed("v", listClose{clean: true})
 			},
@@ -894,7 +894,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 				w.l.turnEnded([]string{"y"})
 				w.closed("m-a", listClose{})
 				w.running("v")
-				w.prompted("v")
+				w.started("v")
 				w.mustOrder(t, "v:running y:paused")
 				if s := w.steered(); s != "" {
 					t.Errorf("steered %q into the reply to the user's message, want nothing", s)
@@ -918,7 +918,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 				w.l.turnEnded([]string{"y"})
 				w.closed("m-a", listClose{})
 				w.running("v")
-				w.prompted("v")
+				w.started("v")
 				w.mustOrder(t, "v:running y:paused")
 				if s := w.steered(); s != "" {
 					t.Errorf("steered %q into the reply to the user's message, want nothing", s)
@@ -946,7 +946,7 @@ func TestRunList_RowStatesWithASecondRow(t *testing.T) {
 				w.l.turnEnded([]string{"y", "s"})
 				w.closed("m-a", listClose{})
 				w.running("s")
-				w.prompted("s")
+				w.started("s")
 				w.mustOrder(t, "s:running y:paused")
 				if s := w.steered(); s != "" {
 					t.Errorf("steered %q into the lead's turn, want nothing", s)

@@ -422,3 +422,57 @@ func TestHandleSessionInfoUpdate_APluginHandlerNamesItsPluginAndTrigger(t *testi
 		})
 	}
 }
+
+// steerFlightDeps answers one steer in flight until check endsAt (0: never), as when the steer's answer ends its
+// flight between holdForSteer's check and its hold.
+type steerFlightDeps struct {
+	*hookTriggerDeps
+	checks, endsAt int
+}
+
+func (d *steerFlightDeps) SteerInFlight(marotte.ChatID) (string, bool) {
+	d.checks++
+	return "steer-1", d.endsAt == 0 || d.checks < d.endsAt
+}
+
+func steerFlightCase(base *baseDeps, endsAt int) (*steerFlightDeps, *Translator) {
+	d := &steerFlightDeps{
+		hookTriggerDeps: &hookTriggerDeps{baseDeps: base, triggers: map[string]string{"h1": "UserPromptSubmit"}},
+		endsAt:          endsAt,
+	}
+	return d, New(rolesOf(d))
+}
+
+// A steer's UserPromptSubmit card whose flight ended as it was held is filed at once, not left for a later turn end.
+func TestHandleSessionInfoUpdate_AHookCardWhoseSteerEndedAsItWasHeldIsFiled(t *testing.T) {
+	base, _ := newEventCaptureDeps()
+	d, tr := steerFlightCase(base, 2)
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", mustJSON(t, hookUpdateFrame(t, "grelot", hookStatusCompleted)), FrameAttribution{})
+
+	if filed := base.between["c1"]; len(filed) != 1 || filed[0].ID != "hook-op-1" {
+		t.Errorf("filed with no turn open = %+v, want the hook-op-1 card", filed)
+	}
+	if d.checks != 2 {
+		t.Errorf("in-flight checks = %d, want 2: the hold checks again", d.checks)
+	}
+	if held := tr.steerHooks.take(func(*steerHook) bool { return true }); len(held) != 0 {
+		t.Errorf("held after the frame = %d cards, want none", len(held))
+	}
+}
+
+// A step's card held for a steer into the step is filed when its run ends, not dropped with the run's step sessions.
+func TestForgetRunSteps_FilesTheRunsHeldHookCards(t *testing.T) {
+	base, _ := newEventCaptureDeps()
+	_, tr := steerFlightCase(base, 0)
+	path := []string{"wf_1", "review"}
+	attr := FrameAttribution{Step: true, RunID: "wf_1", SessionID: "sess_step", NodePath: workflow.PathKey(path)}
+	base.RunNodeStart(t.Context(), &RunStep{RunID: attr.RunID, NodePath: attr.NodePath}, "c1")
+	tr.HandleSessionInfoUpdate(t.Context(), "c1", mustJSON(t, hookUpdateFrame(t, "grelot", hookStatusCompleted)), attr)
+	base.RunNodeComplete(t.Context(), attr.RunID, path, "completed", "")
+
+	tr.ForgetRunSteps(t.Context(), attr.RunID)
+
+	if late := base.runBetween[runPathKey(attr.RunID, attr.NodePath)]; len(late) != 1 || late[0].ID != "hook-op-1" {
+		t.Errorf("filed after the step's close: %+v, want the held hook-op-1 card", late)
+	}
+}

@@ -3,13 +3,14 @@ package agent
 import (
 	"context"
 	"errors"
-	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // parkedIn waits until a goroutine whose stack shows from also shows fn, so a test knows its call reached that wait.
@@ -22,12 +23,11 @@ func parkedIn(t *testing.T, from, fn string) {
 
 // reachedIn is parkedIn's wait for a caller off the test's goroutine, reporting false once awaitPatience passed.
 func reachedIn(from, fn string) bool {
-	buf := make([]byte, 1<<22)
 	for deadline := time.Now().Add(awaitPatience); ; time.Sleep(time.Millisecond) {
-		for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
-			if strings.Contains(g, from) && strings.Contains(g, fn) {
-				return true
-			}
+		if slices.ContainsFunc(testsupport.Goroutines(), func(g string) bool {
+			return strings.Contains(g, from) && strings.Contains(g, fn)
+		}) {
+			return true
 		}
 		if time.Now().After(deadline) {
 			return false

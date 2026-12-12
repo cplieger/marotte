@@ -619,9 +619,10 @@ type summaryStreakEnder interface {
 
 // SteerRecorder is what the steer commands need of the steer ledger: record that
 // THIS server sent a steer under an id before the RPC, which is the only ordering
-// that beats KAS's own notification (see cmdSteer).
+// that beats KAS's own notification (see cmdSteer), and KAS's answer after it.
 type SteerRecorder interface {
 	RecordUserSteer(chatID marotte.ChatID, steerID string)
+	SteerAnswered(ctx context.Context, chatID marotte.ChatID, steerID string, outcome SteerOutcome)
 }
 
 // The refusal classes a steer operation answers with; the client branches on them.

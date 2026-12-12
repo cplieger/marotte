@@ -356,8 +356,7 @@ func (rt *Runtime) stagePromptTurnFrom(tb testing.TB, chatID marotte.ChatID, fro
 	if !rt.coord.startTurn(tb.Context(), command.TurnRef{Chat: chatID, Turn: id}, cancel) {
 		tb.Fatalf("startTurn(%q, %q) refused, so there is no turn to stage", chatID, id)
 	}
-	// The staged prompt counts as sent and written, so the turn_start a test delivers next is its own and kiro-cli has
-	// a turn to file a steer in.
+	// The staged prompt counts as sent and written, so the turn_start a test delivers next is its own.
 	commit, err := rt.coord.AwaitPromptSend(tb.Context(), chatID, id)
 	if err != nil {
 		tb.Fatalf("AwaitPromptSend(%q, %q): %v", chatID, id, err)
@@ -366,32 +365,12 @@ func (rt *Runtime) stagePromptTurnFrom(tb testing.TB, chatID marotte.ChatID, fro
 		if err := commit(); err != nil {
 			tb.Fatalf("the staged prompt's write commit refused: %v", err)
 		}
-		rt.awaitPrompted(chatID, id)
 	}
 	log, ok := rt.coord.OwnTurn(chatID)
 	if !ok {
 		tb.Fatalf("OwnTurn(%q) holds nothing after startTurn", chatID)
 	}
 	return id, log
-}
-
-// awaitPrompted waits for the commit's mark of turnID prompted (chatLifecycle.markPrompted runs it on a spawned
-// goroutine): a test entering a synctest bubble next would otherwise have that goroutine, started outside the bubble,
-// close a channel the bubble made. No deadline, as in awaitBoot: a mark that never lands is left to go test -timeout.
-func (rt *Runtime) awaitPrompted(chatID marotte.ChatID, turnID string) {
-	lc := rt.coord.turns.testLifecycle(chatID)
-	if lc.reg == nil || lc.reg.runHost == nil {
-		return
-	}
-	prompted := func() bool {
-		lc.mu.Lock()
-		defer lc.mu.Unlock()
-		_, e := lc.run.byTurn(turnID)
-		return lc.ended || (e != nil && e.prompted)
-	}
-	for !prompted() {
-		time.Sleep(time.Millisecond)
-	}
 }
 
 func endTurn(t *testing.T, h *Runtime, chatID marotte.ChatID, turnID string) {

@@ -747,7 +747,7 @@ func TestTurnWake_ANoteKeepsItsMarkWhenItsRunEndsBeforeTheWake(t *testing.T) {
 	h := newWakeHarness(t)
 	h.send("node_paused_retry_wait")
 	h.send("notify_network_waiting")
-	h.tr.ForgetRunSteps(wakeRun)
+	h.tr.ForgetRunSteps(t.Context(), wakeRun)
 	h.wake("chunk_send_message_wake")
 
 	if w := h.onlyWake(); w.Note != marotte.WakeNoteNetwork {

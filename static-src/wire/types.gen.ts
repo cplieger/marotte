@@ -4633,7 +4633,7 @@ export interface RunEntryView {
   /** CarriesUnread marks the entry whose turn the awaits-prompt steers ride. */
   carries_unread?: boolean;
   /**
-   * SteerInFlight marks a user row the running turn takes as a steer once the turn's prompt is written and the one
+   * SteerInFlight marks a user row the running turn takes as a steer once kiro-cli started the turn and the one
    * steer offered is answered: drawn as a steer being sent, never as a queue row.
    */
   steer_in_flight?: boolean;

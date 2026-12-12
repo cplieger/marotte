@@ -97,8 +97,8 @@ type runEntry struct {
 	released  bool
 	clean     bool
 	unread    bool
-	// prompted: the turn's session/prompt is written, so kiro-cli has a turn to file a steer in.
-	prompted bool
+	// started: kiro-cli's turn_start bound the turn (marotte.HeadFacts.Started).
+	started bool
 	// userNext: the turn is one the user's send-now or stop asked for (marotte.Delivery.UserNext).
 	userNext bool
 	// resent: an earlier offer of the row may have reached kiro-cli under its key.
@@ -234,7 +234,7 @@ type runList struct {
 	// lastClose is the newest turn close's turn and outcome: an attention steer whose read lands after its turn closed
 	// ends with that turn.
 	lastClose attentionClose
-	// steerRefused are the door entries kiro-cli refused as a steer since a turn's prompt was written or a turn
+	// steerRefused are the door entries kiro-cli refused as a steer since kiro-cli started a turn or a turn
 	// closed clean: they wait for a turn of their own rather than being offered into a full buffer again.
 	steerRefused []string
 	entries      []*runEntry
@@ -461,7 +461,7 @@ func (l *runList) putBack(e *runEntry, pausedBy uint64) {
 	e.res, e.turnID = command.Reservation{}, ""
 	e.released, e.tailDone = false, false
 	e.submitter, e.opts.awaited, e.opts.composer = false, false, false
-	e.stopBy, e.prior, e.prompted, e.userNext = 0, "", false, false
+	e.stopBy, e.prior, e.started, e.userNext = 0, "", false, false
 	e.state, e.pausedBy, e.pausedBefore, e.afterSend, e.failedLaunch = marotte.RunPaused, pausedBy, false, false, false
 	if e.launch != nil {
 		e.launch = newLaunchWait()
@@ -841,7 +841,7 @@ func (l *runList) carry(lead *runEntry, dl marotte.Delivery) {
 func (l *runList) headFacts() marotte.HeadFacts {
 	h := marotte.HeadFacts{SteerRefused: l.steerRefused, Stopped: l.stopped, EndsOwed: l.endsOwed}
 	if l.liveLen() == 1 {
-		h.Prompted, h.UserNext = l.entries[0].prompted, l.entries[0].userNext
+		h.Started, h.UserNext = l.entries[0].started, l.entries[0].userNext
 	}
 	return h
 }
@@ -936,7 +936,7 @@ func (l *runList) doorSteerBound(e *runEntry) bool {
 }
 
 // steersOnceSettled reports that marotte.Deliver steers id from entries now, or will once the two holds that settle by
-// themselves have: the head's prompt written and the one steer offered answered.
+// themselves have: the head's turn started and the one steer offered answered.
 func (l *runList) steersOnceSettled(entries []marotte.RunEntry, id string) bool {
 	for i := range entries {
 		if entries[i].State == marotte.RunOffered {
@@ -944,7 +944,7 @@ func (l *runList) steersOnceSettled(entries []marotte.RunEntry, id string) bool 
 		}
 	}
 	h := l.headFacts()
-	h.Prompted = true
+	h.Started = true
 	dl := marotte.Deliver(entries, h)
 	return dl.Kind == marotte.DeliverSteer && dl.IDs[0] == id
 }
@@ -1324,7 +1324,7 @@ func (l *runList) wireSlot() int {
 }
 
 // turnSent marks the taken entry whose turn that is running and steerable before its session/prompt is written, so a
-// send in that window steers and the header already says running.
+// send in that window waits to steer into it and the header already says running.
 func (l *runList) turnSent(turnID string) {
 	if _, e := l.byTurn(turnID); e != nil && e.state == marotte.RunStarting {
 		e.state, e.steerable = marotte.RunRunning, true
@@ -1332,11 +1332,11 @@ func (l *runList) turnSent(turnID string) {
 	}
 }
 
-// turnPrompted marks the entry whose turn that is as having its session/prompt written: kiro-cli files a steer only
-// in a turn it holds, and a door entry it refused before may be offered into this one.
-func (l *runList) turnPrompted(turnID string) {
+// turnBound marks the entry whose turn kiro-cli's turn_start bound as started: a door entry it refused before may be
+// offered into this one.
+func (l *runList) turnBound(turnID string) {
 	if _, e := l.byTurn(turnID); e != nil && e.live() {
-		e.prompted = true
+		e.started = true
 		l.steerRefused = nil
 	}
 }
@@ -1407,7 +1407,7 @@ func (l *runList) steerQueued(id string) {
 }
 
 // steerBack returns a steer kiro-cli refused or cleared to pending at its place. The user's waits for a turn of its
-// own, as a send with no turn to steer into does; a door entry is not offered again until a turn's prompt is written
+// own, as a send with no turn to steer into does; a door entry is not offered again until kiro-cli starts a turn
 // or a turn closes clean, so a full buffer is not retried in a loop.
 func (l *runList) steerBack(id string) {
 	_, e := l.find(id)
