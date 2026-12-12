@@ -61,8 +61,9 @@ func postWake(route http.Handler, source, key, text string) <-chan *httptest.Res
 	return got
 }
 
-// inNotifyBubble runs f in a synctest bubble, where notifyAnswerCeiling passes only while every goroutine waits: it
-// bounds the route's own waits, never how fast a loaded host runs the route.
+// inNotifyBubble runs f in a synctest bubble, so notifyAnswerCeiling bounds the route's channel and timer waits, never
+// how fast a loaded host runs it. A route parked on a mutex is not durably blocked (inBubble): the bubble clock stops,
+// and the test hangs until the binary's -timeout instead of failing at the ceiling.
 func inNotifyBubble(f func(t *testing.T)) func(t *testing.T) {
 	return func(t *testing.T) { synctest.Test(t, f) }
 }
