@@ -210,11 +210,11 @@ func RequireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 }
 
 // DecodeBody caps + decodes exactly one JSON value into v via
-// DecodeJSONInto (rejecting trailing data), returning true on success.
+// httpserver.DecodeJSONInto (rejecting trailing data), returning true on success.
 // On any decode failure it writes marotte's bare {"error":errMsg} 400 and
 // returns false.
 func DecodeBody(w http.ResponseWriter, r *http.Request, v any, errMsg string) bool {
-	if err := DecodeJSONInto(w, r, v, httpserver.MaxJSONBody); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, v, httpserver.MaxJSONBody); err != nil {
 		BadRequest(w, errMsg)
 		return false
 	}
@@ -226,7 +226,7 @@ func DecodeBody(w http.ResponseWriter, r *http.Request, v any, errMsg string) bo
 // and any other refused body a 400 "invalid json", since the zero value would act on a request the
 // client did not send.
 func DecodeBodyOptional(w http.ResponseWriter, r *http.Request, v any) bool {
-	err := DecodeJSONInto(w, r, v, httpserver.MaxJSONBody)
+	err := httpserver.DecodeJSONInto(w, r, v, httpserver.MaxJSONBody)
 	if err == nil || errors.Is(err, io.EOF) {
 		return true
 	}

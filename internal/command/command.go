@@ -327,7 +327,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cmd marotte.ClientCommand
-	if err := httpreply.DecodeJSONInto(w, r, &cmd, maxCommandBody); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &cmd, maxCommandBody); err != nil {
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			slog.Warn("command body too large",
 				"limit", maxCommandBody, keyError, maxErr)

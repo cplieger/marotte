@@ -46,7 +46,7 @@ func (s *Service) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req subscribeRequest
-	if err := httpreply.DecodeJSONInto(w, r, &req, httpserver.MaxJSONBody); err != nil || req.Endpoint == "" {
+	if err := httpserver.DecodeJSONInto(w, r, &req, httpserver.MaxJSONBody); err != nil || req.Endpoint == "" {
 		httpreply.BadRequest(w, "invalid subscription")
 		return
 	}
@@ -83,7 +83,7 @@ func (s *Service) handleUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Endpoint string `json:"endpoint"`
 	}
-	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Endpoint == "" {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Endpoint == "" {
 		httpreply.BadRequest(w, "invalid endpoint")
 		return
 	}

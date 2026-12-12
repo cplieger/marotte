@@ -93,7 +93,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body requestBody
-	if err := httpreply.DecodeJSONInto(w, r, &body, maxBodyBytes); err != nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, maxBodyBytes); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge, httpreply.ErrorJSON("body: over 512 KiB"))
 			return

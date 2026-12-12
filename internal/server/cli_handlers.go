@@ -189,7 +189,7 @@ func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
 		Value *string `json:"value"`
 		Key   string  `json:"key"`
 	}
-	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Value == nil {
+	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Value == nil {
 		httpreply.BadRequest(w, "bad request")
 		return
 	}

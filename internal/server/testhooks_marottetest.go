@@ -107,7 +107,7 @@ func (s *Server) registerTestHooks(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/test/sse/close-after", func(w http.ResponseWriter, r *http.Request) {
 		var req closeAfterRequest
-		if err := httpreply.DecodeJSONInto(w, r, &req, 1<<10); err != nil || req.After <= 0 {
+		if err := httpserver.DecodeJSONInto(w, r, &req, 1<<10); err != nil || req.After <= 0 {
 			httpreply.BadRequest(w, "after must be a positive frame count")
 			return
 		}
@@ -124,7 +124,7 @@ func (s *Server) registerRunLogTestHook(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/test/sse/run-log", func(w http.ResponseWriter, r *http.Request) {
 		var req runLogRequest
-		err := httpreply.DecodeJSONInto(w, r, &req, 1<<10)
+		err := httpserver.DecodeJSONInto(w, r, &req, 1<<10)
 		if err != nil || req.Run == "" || !sse.ValidTopic(marotte.RunTopic(req.Run)) {
 			httpreply.BadRequest(w, "run must be a workflow id its run topic admits")
 			return
@@ -156,7 +156,7 @@ func (s *Server) registerMcpAppTestHook(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/test/mcp-app", func(w http.ResponseWriter, r *http.Request) {
 		var req mcpAppMintRequest
-		if err := httpreply.DecodeJSONInto(w, r, &req, 4<<20); err != nil || req.Chat == "" || req.HTML == "" {
+		if err := httpserver.DecodeJSONInto(w, r, &req, 4<<20); err != nil || req.Chat == "" || req.HTML == "" {
 			httpreply.BadRequest(w, "body must be {chat, html, arguments?, result?}")
 			return
 		}
@@ -190,7 +190,7 @@ func (s *Server) registerPreviewTestHook(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/test/preview-token", func(w http.ResponseWriter, r *http.Request) {
 		var req previewTokenRequest
-		if err := httpreply.DecodeJSONInto(w, r, &req, 4<<10); err != nil {
+		if err := httpserver.DecodeJSONInto(w, r, &req, 4<<10); err != nil {
 			httpreply.BadRequest(w, "body must be {path, expires_at}")
 			return
 		}
@@ -203,7 +203,7 @@ func (s *Server) registerPreviewTestHook(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/test/preview-resolver", func(w http.ResponseWriter, r *http.Request) {
 		var req previewResolverRequest
-		if err := httpreply.DecodeJSONInto(w, r, &req, 1<<10); err != nil {
+		if err := httpserver.DecodeJSONInto(w, r, &req, 1<<10); err != nil {
 			httpreply.BadRequest(w, "body must be {unavailable}")
 			return
 		}
@@ -213,7 +213,7 @@ func (s *Server) registerPreviewTestHook(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/test/preview-grow", func(w http.ResponseWriter, r *http.Request) {
 		var req previewGrowRequest
-		if err := httpreply.DecodeJSONInto(w, r, &req, 4<<10); err != nil {
+		if err := httpserver.DecodeJSONInto(w, r, &req, 4<<10); err != nil {
 			httpreply.BadRequest(w, "body must be {path, bytes}")
 			return
 		}
