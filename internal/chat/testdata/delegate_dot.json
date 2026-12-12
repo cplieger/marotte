@@ -46,7 +46,7 @@
         "internal/marotte/settlement.go:322",
         "internal/marotte/settlement.go:329",
         "internal/marotte/turns.go:114",
-        "internal/translate/hook_status.go:189",
+        "internal/translate/hook_status.go:196",
         "internal/translate/wire_enums.go:36"
       ]
     },
@@ -59,8 +59,8 @@
       "terminal": true,
       "sites": [
         "internal/marotte/settlement.go:319",
-        "internal/translate/hook_status.go:187",
-        "internal/translate/projection_entries.go:1340",
+        "internal/translate/hook_status.go:194",
+        "internal/translate/projection_entries.go:1339",
         "internal/translate/steering_inclusion.go:88",
         "internal/translate/wire_enums.go:34"
       ]
@@ -74,8 +74,8 @@
       "terminal": true,
       "sites": [
         "internal/marotte/turns.go:112",
-        "internal/translate/hook_status.go:119",
-        "internal/translate/hook_status.go:191",
+        "internal/translate/hook_status.go:126",
+        "internal/translate/hook_status.go:198",
         "internal/translate/wire_enums.go:35"
       ]
     },
@@ -197,27 +197,27 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/hook_status.go:118",
+      "site": "internal/translate/hook_status.go:125",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/translate/hook_status.go:119",
+      "site": "internal/translate/hook_status.go:126",
       "form": "status_assign",
       "status": "failed"
     },
     {
-      "site": "internal/translate/hook_status.go:187",
+      "site": "internal/translate/hook_status.go:194",
       "form": "return",
       "status": "completed"
     },
     {
-      "site": "internal/translate/hook_status.go:189",
+      "site": "internal/translate/hook_status.go:196",
       "form": "return",
       "status": "aborted"
     },
     {
-      "site": "internal/translate/hook_status.go:191",
+      "site": "internal/translate/hook_status.go:198",
       "form": "return",
       "status": "failed"
     },
@@ -242,7 +242,7 @@
       "status": "failed"
     },
     {
-      "site": "internal/translate/projection_entries.go:1340",
+      "site": "internal/translate/projection_entries.go:1339",
       "form": "status_field",
       "status": "completed"
     },

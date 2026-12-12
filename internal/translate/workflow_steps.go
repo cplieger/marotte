@@ -199,6 +199,7 @@ func (s *stepRegistry) sessionAt(workflowID, nodePath string) string {
 // status gate is `internal/agent`'s, made in the same branch as `forgetBounds`. Both
 // `record` doors refuse an empty id, so no guard is needed.
 func (t *Translator) ForgetRunSteps(workflowID string) {
+	t.steerHooks.take(func(h *steerHook) bool { return h.attr.Step && h.attr.RunID == workflowID })
 	for _, session := range t.steps.forgetRun(workflowID) {
 		t.wakes.forget(session)
 	}

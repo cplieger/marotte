@@ -188,7 +188,7 @@ func VerbFor(entries []RunEntry, mode InterruptMode, kind SendKind) SendVerb {
 // meeting a running turn that takes steers, so a send queued behind anything else stays a turn of its own.
 func WantFor(entries []RunEntry, mode InterruptMode, kind SendKind) RunWant {
 	live := LivePrefix(entries)
-	if kind == SendPlain && len(live) == 1 && steerHead(&live[0], HeadFacts{Mode: mode, Prompted: true}) {
+	if kind == SendPlain && len(live) == 1 && steerHead(&live[0], HeadFacts{Mode: mode, Started: true}) {
 		return RunWantEither
 	}
 	return RunWantPrompt

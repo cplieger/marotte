@@ -41,10 +41,10 @@ func (w *tableWorld) doorFrom(id, text string, from *marotte.Caller) (doorPlace,
 	return at, holder
 }
 
-// prompted marks id's turn prompt written, then lets the list deliver.
-func (w *tableWorld) prompted(id string) {
+// started marks id's turn bound by kiro-cli's turn_start, then lets the list deliver.
+func (w *tableWorld) started(id string) {
 	_, e := w.l.find(id)
-	w.l.turnPrompted(e.turnID)
+	w.l.turnBound(e.turnID)
 	w.advance()
 }
 
@@ -52,7 +52,7 @@ func (w *tableWorld) prompted(id string) {
 func (w *tableWorld) head() {
 	w.user("m-a", marotte.RunWantPrompt)
 	w.running("m-a")
-	w.prompted("m-a")
+	w.started("m-a")
 }
 
 // queued is kiro-cli queueing the steer of id.
@@ -103,7 +103,7 @@ func TestRunList_Events(t *testing.T) {
 			wantOrder: "d:starting",
 		},
 		{
-			name: "a prompted turn with nothing of the user's waiting takes a door entry as a steer",
+			name: "a started turn with nothing of the user's waiting takes a door entry as a steer",
 			run: func(_ *testing.T, w *tableWorld) {
 				w.head()
 				w.door("d", "1 new")
@@ -129,12 +129,12 @@ func TestRunList_Events(t *testing.T) {
 				if got := w.steered(); got != "" {
 					t.Errorf("steered %q before the prompt was written, want nothing", got)
 				}
-				w.prompted("m-a")
+				w.started("m-a")
 			},
 			wantOrder: "m-a:running d:offered", wantSteer: "d",
 		},
 		{
-			name: "a wire head counts as prompted",
+			name: "a wire head counts as started",
 			run: func(_ *testing.T, w *tableWorld) {
 				w.wireOpen("t-w", true)
 				w.door("d", "1 new")
@@ -209,7 +209,7 @@ func TestRunList_Events(t *testing.T) {
 				w.running("d")
 				w.user("u", marotte.RunWantEither)
 				w.wantOrder(t, "before d's prompt is written", "d:running u:pending")
-				w.prompted("d")
+				w.started("d")
 			},
 			wantOrder: "d:running u:offered", wantSteer: "u",
 		},
@@ -246,7 +246,7 @@ func TestRunList_Events(t *testing.T) {
 				w.running("m-a")
 				w.door("d", "1 new")
 				w.user("u", marotte.RunWantEither)
-				w.prompted("m-a")
+				w.started("m-a")
 				w.queued("u")
 				w.l.readerStop("m-a", 1)
 				w.l.turnEnded([]string{"u"})
@@ -259,7 +259,7 @@ func TestRunList_Events(t *testing.T) {
 					t.Error("u's turn is not marked as one the user's stop asked for")
 				}
 				w.running("u")
-				w.prompted("u")
+				w.started("u")
 			},
 			wantOrder: "u:running d:pending", wantSteer: "u",
 		},
@@ -392,11 +392,11 @@ func TestRunList_Events(t *testing.T) {
 				w.l.stopHead("m-a", 7)
 				w.wantOrder(t, "at the stop", "m-a:stopping u1:paused u2:paused")
 				w.l.stopUndone(7, func(string) bool { return true })
-				w.prompted("m-a")
+				w.started("m-a")
 				w.wantOrder(t, "after the undo", "m-a:running u1:pending u2:pending")
 				w.closed("m-a", listClose{clean: true})
 				w.running("u1")
-				w.prompted("u1")
+				w.started("u1")
 			},
 			wantOrder: "u1:running u2:pending",
 		},
@@ -412,7 +412,7 @@ func TestRunList_Events(t *testing.T) {
 				w.closed("m-a", listClose{clean: true})
 				w.wantOrder(t, "after the head closed", "d:starting u:pending")
 				w.running("d")
-				w.prompted("d")
+				w.started("d")
 				w.wantOrder(t, "during d's turn", "d:running u:pending")
 				w.closed("d", listClose{clean: true})
 			},
@@ -435,7 +435,7 @@ func TestRunList_Events(t *testing.T) {
 					t.Error("u's turn is not marked as one the user's send-now asked for")
 				}
 				w.running("u")
-				w.prompted("u")
+				w.started("u")
 				w.wantOrder(t, "during the send-now turn", "u:running d:paused")
 				w.closed("u", listClose{clean: true})
 			},
@@ -449,7 +449,7 @@ func TestRunList_Events(t *testing.T) {
 				w.door("d", "1 new")
 				w.user("u1", marotte.RunWantEither)
 				w.user("u2", marotte.RunWantEither)
-				w.prompted("m-a")
+				w.started("m-a")
 				w.queued("u1")
 				w.queued("u2")
 				w.wantOrder(t, "before the press", "m-a:running d:pending u1:in_kas u2:in_kas")
@@ -568,7 +568,7 @@ func TestRunList_SteerFatesApplyOnlyToTheirOffer(t *testing.T) {
 	w.l.steerFates([]entryFate{{id: "d", offer: first, fate: fateBack}})
 	w.advance()
 	w.wantOrder(t, "after kiro-cli refused it", "m-a:running d:pending")
-	w.prompted("m-a")
+	w.started("m-a")
 	w.wantOrder(t, "offered again once a prompt is written", "m-a:running d:offered")
 	if e := w.entry(t, "d"); e.offer == first || !e.resent {
 		t.Fatalf("second offer = token %d (first %d), resent %v, want a new token marked resent", e.offer, first, e.resent)
@@ -737,7 +737,7 @@ func TestRunList_AnEntryWhoseLaunchFailsIsPausedNotTakenAgain(t *testing.T) {
 		w.closed("u", listClose{})
 		w.user("v", marotte.RunWantPrompt)
 		w.running("v")
-		w.prompted("v")
+		w.started("v")
 		w.l.takeEffects()
 		w.door("d2", "2 new")
 		w.wantOrder(t, "the caller's next send during the reader's reply", "v:running d:paused")
@@ -754,7 +754,7 @@ func TestRunList_AnEntryWhoseLaunchFailsIsPausedNotTakenAgain(t *testing.T) {
 		w.failLaunch(t, "d")
 		w.user("u", marotte.RunWantPrompt)
 		w.running("u")
-		w.prompted("u")
+		w.started("u")
 		w.send("q", marotte.SendPlain, marotte.InterruptQueue)
 		h, err := w.l.sendNow("q", "", false)
 		if err != nil {
@@ -766,7 +766,7 @@ func TestRunList_AnEntryWhoseLaunchFailsIsPausedNotTakenAgain(t *testing.T) {
 		w.l.readerStop(h.id, 8)
 		w.closed("u", listClose{})
 		w.running("q")
-		w.prompted("q")
+		w.started("q")
 		w.l.takeEffects()
 		w.door("d2", "2 new")
 		w.wantOrder(t, "the caller's next send during the sent-ahead reply", "q:running d:paused")
@@ -777,7 +777,7 @@ func TestRunList_AnEntryWhoseLaunchFailsIsPausedNotTakenAgain(t *testing.T) {
 		w := newTableWorld()
 		w.user("s", marotte.RunWantPrompt)
 		w.running("s")
-		w.prompted("s")
+		w.started("s")
 		w.l.readerStop("s", 5)
 		w.closed("s", listClose{})
 		w.l.takeEffects()
@@ -786,7 +786,7 @@ func TestRunList_AnEntryWhoseLaunchFailsIsPausedNotTakenAgain(t *testing.T) {
 		w.failLaunch(t, "d")
 		w.user("v", marotte.RunWantPrompt)
 		w.running("v")
-		w.prompted("v")
+		w.started("v")
 		w.l.takeEffects()
 		w.closed("v", listClose{})
 		w.wantOrder(t, "after the reader's broken close", "d:paused")
@@ -861,7 +861,7 @@ func TestRunList_AnEntryWhoseLaunchFailsIsPausedNotTakenAgain(t *testing.T) {
 		w.user("u", marotte.RunWantPrompt)
 		w.wantOrder(t, "the user's send", "u:starting d:paused")
 		w.running("u")
-		w.prompted("u")
+		w.started("u")
 		w.l.takeEffects()
 		w.closed("u", listClose{clean: true})
 		w.wantOrder(t, "after the user's clean turn", "d:starting")

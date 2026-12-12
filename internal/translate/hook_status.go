@@ -71,21 +71,28 @@ const hookStatusRunning = "running"
 // handleHookUpdate appends a `Hook fired` tool_call card to the turn a content frame with
 // attr folds into (the chat's, or a step's run turn), in the lane of the sub-agent that ran
 // it (subtask, "" for the session's own agent). Every hook is recorded: hooks.showStatus is
-// applied where the transcript draws.
+// applied where the transcript draws. A steer's UserPromptSubmit card is filed with its steer (holdForSteer).
 func (t *Translator) handleHookUpdate(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, h *hookUpdateBlock, subtask string) {
 	if h.Status == hookStatusRunning {
 		return
 	}
 	call := hookToolCall(h, time.Now().UnixMilli(), t.workDir, t.liveHookTrigger(attr.SessionID, h))
 	entry := marotte.EntryToolCallOf(&call)
+	if t.holdForSteer(chatID, attr, subtask, &entry) {
+		return
+	}
+	t.fileHook(ctx, chatID, attr, subtask, &entry)
+}
+
+func (t *Translator) fileHook(ctx context.Context, chatID marotte.ChatID, attr FrameAttribution, subtask string, entry *marotte.EntryToolCall) {
 	turn, sc, ok := t.foldTarget(ctx, chatID, attr, "")
 	if !ok {
 		if attr.Step {
-			t.lateStepHook(ctx, attr, subtask, &entry)
+			t.lateStepHook(ctx, attr, subtask, entry)
 		}
 		return
 	}
-	sealed, err := turn.ToolCall(ctx, subtask, &entry)
+	sealed, err := turn.ToolCall(ctx, subtask, entry)
 	t.publishSealed(ctx, sc, sealed)
 	if err != nil {
 		appendFailed(sc, "hook tool_call", err)

@@ -372,33 +372,14 @@ func (lc *chatLifecycle) sendAttempt(
 
 // sendCommitLocked is the write commit of an attempt markSentLocked just let t's send go for: a stop requested since
 // t's first attempt was let through (sendStops) refuses the frame with command.ErrPromptStopped, and a stop requested
-// once it passed writes its session/cancel behind the frame, since both take the engine's write lock. A frame let
-// through marks t's entry prompted (runList.turnPrompted). Caller holds mu.
+// once it passed writes its session/cancel behind the frame, since both take the engine's write lock. Caller holds mu.
 func (lc *chatLifecycle) sendCommitLocked(t *activeTurn) func() error {
 	base := t.sendStops
 	return func() error {
 		if lc.stopCount.Load() != base {
 			return command.ErrPromptStopped
 		}
-		lc.markPrompted(t.ID)
 		return nil
-	}
-}
-
-// markPrompted marks turnID's entry prompted on another goroutine, so the commit, which runs under the engine's write
-// lock, takes no lifecycle lock; a steer the list then offers waits on that write lock behind the prompt's frame.
-func (lc *chatLifecycle) markPrompted(turnID string) {
-	mark := func() {
-		lc.mu.Lock()
-		defer lc.mu.Unlock()
-		if lc.ended {
-			return
-		}
-		lc.run.turnPrompted(turnID)
-		lc.wakeLocked()
-	}
-	if lc.reg != nil && lc.reg.runHost != nil {
-		lc.reg.runHost.spawnRun(mark)
 	}
 }
 

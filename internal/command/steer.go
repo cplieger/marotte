@@ -200,10 +200,12 @@ func issueSteers(ctx context.Context, t SteerTarget, sends []SteerSend, key stri
 	for _, s := range sends {
 		t.Ledger.RecordUserSteer(t.Key, s.ID)
 		if t.Caller == nil {
+			t.Ledger.SteerAnswered(ctx, t.Key, s.ID, SteerDropped)
 			done(s, SteerDropped)
 			continue
 		}
 		outcome, reply, err := sendGated(ctx, t, s, done)
+		t.Ledger.SteerAnswered(ctx, t.Key, s.ID, outcome)
 		switch outcome {
 		case SteerUnknown:
 			slog.Warn("steer: bridge call failed", "chat", t.Key, "steer_id", s.ID, "message_ids", steerMessageIDs(s), keyError, err)

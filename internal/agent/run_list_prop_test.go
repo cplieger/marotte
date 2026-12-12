@@ -880,7 +880,7 @@ func (h *holdWorld) launchOne() {
 		case e.state == marotte.RunStarting && e.turnID == "":
 			h.log = append(h.log, "opened "+e.id)
 			h.running(e.id)
-			h.prompted(e.id)
+			h.started(e.id)
 			return
 		}
 	}

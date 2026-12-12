@@ -1,6 +1,8 @@
 package command
 
 import (
+	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -112,4 +114,30 @@ func TestSteerLedger_NilAnswersAgent(t *testing.T) {
 		t.Errorf("SteerOrigin on a nil ledger = %q, want %q", got, marotte.SteerOriginAgent)
 	}
 	l.ForgetChat("c1")
+}
+
+// KAS runs one steer's UserPromptSubmit hooks at a time in send order, and its answer can overtake the fold of the
+// frames sent before it: a held steer stays in flight until its steering_queued, a refused one ends at its answer.
+func TestSteerLedger_AHeldSteerStaysInFlightUntilItIsQueued(t *testing.T) {
+	l := NewSteerLedger()
+	var unqueued []string
+	l.OnUnqueued(func(_ context.Context, _ marotte.ChatID, id string) { unqueued = append(unqueued, id) })
+	l.RecordUserSteer("c1", "steer-a")
+	l.RecordUserSteer("c1", "steer-b")
+	l.SteerAnswered(t.Context(), "c1", "steer-a", SteerHeld)
+
+	if id, ok := l.SteerInFlight("c1"); !ok || id != "steer-a" {
+		t.Errorf("in flight after a's held answer = %q (%t), want steer-a", id, ok)
+	}
+	l.SteerQueued("c1", "steer-a")
+	if id, ok := l.SteerInFlight("c1"); !ok || id != "steer-b" {
+		t.Errorf("in flight after a was queued = %q (%t), want steer-b", id, ok)
+	}
+	l.SteerAnswered(t.Context(), "c1", "steer-b", SteerDropped)
+	if id, ok := l.SteerInFlight("c1"); ok {
+		t.Errorf("in flight after b was refused = %q, want none", id)
+	}
+	if !slices.Equal(unqueued, []string{"steer-b"}) {
+		t.Errorf("unqueued = %v, want [steer-b]", unqueued)
+	}
 }

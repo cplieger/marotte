@@ -267,7 +267,7 @@ func TestRunViewOf_SendIsDeliversAnswerForAUserSend(t *testing.T) {
 				}
 			}
 			with = slices.Insert(with, insertAt(with), u(probe, RunPending, RunWantEither))
-			dl := Deliver(with, HeadFacts{Mode: tc.facts.Mode, Prompted: true})
+			dl := Deliver(with, HeadFacts{Mode: tc.facts.Mode, Started: true})
 			want := SendQueue
 			switch {
 			case dl.Kind == DeliverSteer && userIDs(with)[dl.IDs[0]]:
@@ -341,7 +341,7 @@ func TestRunViewOf_WakesAndSteers(t *testing.T) {
 			},
 		},
 		{
-			name:    "R22 a user steer waiting for the wake's turn to be prompted is a sending steer",
+			name:    "R22 a user steer waiting for the wake's turn to start is a sending steer",
 			entries: list(dTurn("D", RunRunning), u("u", RunPending, RunWantEither)),
 			want: want{
 				waits:  map[string]RunWait{"u": thisTurn()},

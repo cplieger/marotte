@@ -51,6 +51,7 @@ func (r *turnRegistry) bindPending(ctx context.Context, chatID marotte.ChatID, f
 			return nil
 		}
 		p.acked = true
+		lc.run.turnBound(p.ID)
 		lc.setLiveLocked(p, nil, lc.reserved)
 		lc.setStateLocked(turnOpen)
 		bound = p.ID
