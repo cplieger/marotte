@@ -6,7 +6,7 @@ import type { RequestSpec } from "@cplieger/reactive/actions";
 import { retryOutcomeText } from "../run-controls.js";
 import { invalidateRun } from "../run-store.js";
 import { errorAbout, noticeAbout } from "./subject.js";
-import { serverSentence } from "./server-sentence.js";
+import { inDoubt, serverSentence } from "./server-sentence.js";
 import { mayStillApply } from "./still-applying.js";
 import { decodeRunRetriedResponse, decodeRunStepMessageResponse } from "../wire/decoders.gen.js";
 import type {
@@ -91,7 +91,8 @@ export interface RunRef {
 }
 
 /** A verb sent to many runs at once through each run's own route, every POST in flight together. Each run is re-read
- *  after its answer, refused or not, so a surface shows what the runs did; one toast names every run that refused. */
+ *  after its answer, refused or not, so a surface shows what the runs did; one toast names every run that failed, and
+ *  the batch may have run when any failed run may have. */
 function runBatch(verb: "pause" | "resume", errorLead: string) {
   const one = apiAction<string, { ok: boolean }>({
     name: `runs.${verb}_one`,
@@ -108,12 +109,17 @@ function runBatch(verb: "pause" | "resume", errorLead: string) {
       const failed = runs.filter((_, i) => outcomes[i]?.status === "error");
       if (failed.length > 0) {
         const count = failed.length === 1 ? "1 run" : `${String(failed.length)} runs`;
+        const mayHaveRun = outcomes.some(
+          (o) => o.status === "error" && o.error.mayHaveRun === true,
+        );
         throw new ActionError(`${errorLead} ${count}: ${failed.map((r) => r.name).join(", ")}`, {
           code: "partial",
+          ...(mayHaveRun ? { mayHaveRun } : {}),
         });
       }
     },
-    error: (_runs, err) => err.message,
+    error: (_runs, err) =>
+      err.mayHaveRun === true ? inDoubt(err, `${err.message}.`) : err.message,
   });
 }
 
