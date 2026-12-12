@@ -66,9 +66,8 @@ func TestReadCost_ChatLogReadsHoldTheirBudgets(t *testing.T) {
 				testsupport.HoldCost(t, op, readCosts[op], got)
 			})
 		}
-		// The two reads a send and a session's retirement make before they write; a session no turn was sent on walks
-		// every turn.
-		writePath := []struct {
+		// The steer hand-off's and the context-reset check's index reads; a session no turn was sent on walks every turn.
+		indexReads := []struct {
 			op   string
 			read func(t *testing.T)
 		}{
@@ -83,7 +82,7 @@ func TestReadCost_ChatLogReadsHoldTheirBudgets(t *testing.T) {
 				}
 			}},
 		}
-		for _, r := range writePath {
+		for _, r := range indexReads {
 			op := fmt.Sprintf("%s x%d", r.op, scale)
 			t.Run(op, func(t *testing.T) {
 				got := testsupport.MeasureCost(201, func() { r.read(t) })
