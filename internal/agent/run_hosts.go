@@ -250,12 +250,13 @@ func (rs *Runs) openHost(workflowID, session string, presets []string, sb *share
 		err = fmt.Errorf("%w: %w", errLaunchSessionUnavailable, err)
 	}
 	if err == nil {
-		defer release()
 		sb.setReady()
 		// A session that ended before setReady was not retired by its forward (removeIfBridge).
 		if !sb.open() {
 			err = fmt.Errorf("%w: the run's launching session ended as it loaded", marotte.ErrBridgeExited)
 		}
+		// Before the load answers: its caller may restart the engine next, which waits for every door.
+		release()
 	}
 	if err != nil {
 		rs.bridges.removeIfSame(chatID, sb)
