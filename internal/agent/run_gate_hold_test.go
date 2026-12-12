@@ -1428,6 +1428,8 @@ type kasRun struct {
 	// listHolds the next run list a lister asks, by lister, until theirs closes.
 	writeHold *holdBlock
 	listHolds map[string]*holdBlock
+	// onPause, when set, runs once inside the next pause write, before KAS takes it.
+	onPause func()
 	// handles are the sessions answering from this run: the engine's lane and one per door (door).
 	handles []*fakeBridge
 	// lastCall is when the runtime last called the run's KAS, in Unix nanoseconds.
@@ -1583,6 +1585,13 @@ func (k *kasRun) answer(method string, params map[string]any) (json.RawMessage, 
 		if b := k.takeListHold(listerIn(stack())); b != nil {
 			close(b.reached)
 			<-b.retried
+		}
+	}
+	if method == methodKiroWorkflowPause {
+		var fn func()
+		k.set(func(k *kasRun) { fn, k.onPause = k.onPause, nil })
+		if fn != nil {
+			fn()
 		}
 	}
 	k.mu.Lock()
@@ -3413,6 +3422,38 @@ func TestGateHold_EachDoorOpensItsOwnHandleOverTheCellsRun(t *testing.T) {
 	if err != nil || resp.Error != nil || !strings.Contains(string(resp.Result), c.id) {
 		t.Errorf("the replacement's inspect = %v, %v; want the cell's run %s from its one KAS state", resp, err, c.id)
 	}
+}
+
+// A gate pause still pending when the opening edge reaches its own writer is resumed once it lands: the writer
+// releases only a pause that landed, so the landing frame's finder claims that edge's release. A release that read the
+// pause pending would end serving the edge, and the gate would refuse the finder's claim, leaving the run paused with
+// the gate open.
+func TestGateHold_APausePendingAtItsWritersOpeningEdgeIsResumedOnceItLands(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := newHoldCell(t, holdCombo{kind: kindManual, form: formGate, land: landAfter})
+		c.k.set(func(k *kasRun) { k.onPause = c.signInNow })
+		c.lapse(t)
+		c.awaitInfo(t, "sign-in gate: paused a running run until the agent's sign-in can be answered")
+		c.awaitTransitionEnd(t)
+		waitUntil(t, "any release of the edge to end", func() bool {
+			c.h.runs.gate.mu.Lock()
+			defer c.h.runs.gate.mu.Unlock()
+			return !c.h.runs.gate.releases[c.id].live
+		})
+		if got := c.k.reads(); got != kasPausePending {
+			t.Fatalf("Setup: the closing sweep left the run %v, want %v", got, kasPausePending)
+		}
+		c.k.set(func(k *kasRun) {
+			k.landLater = false
+			k.landLocked()
+		})
+		c.frame()
+		awaitResumes(t, &c.k.resumes, 1)
+		if got := c.k.reads(); got != kasHoldRunning {
+			t.Errorf("the run is %v once its pause landed at the open gate, want %v", got, kasHoldRunning)
+		}
+	})
 }
 
 // holdCellsAtOnce bounds the cells running side by side.
