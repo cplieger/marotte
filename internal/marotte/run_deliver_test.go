@@ -36,10 +36,10 @@ func nothing() Delivery               { return Delivery{} }
 func steer(id string) Delivery        { return Delivery{Kind: DeliverSteer, IDs: []string{id}} }
 func prompt(ids ...string) Delivery   { return Delivery{Kind: DeliverPrompt, IDs: ids} }
 func userNext(dl Delivery) Delivery   { dl.UserNext = true; return dl }
-func prompted() HeadFacts             { return HeadFacts{Prompted: true} }
+func started() HeadFacts              { return HeadFacts{Started: true} }
 func stopped() HeadFacts              { return HeadFacts{Stopped: true} }
-func promptedUserNext() HeadFacts     { return HeadFacts{Prompted: true, UserNext: true} }
-func refused(ids ...string) HeadFacts { return HeadFacts{Prompted: true, SteerRefused: ids} }
+func startedUserNext() HeadFacts      { return HeadFacts{Started: true, UserNext: true} }
+func refused(ids ...string) HeadFacts { return HeadFacts{Started: true, SteerRefused: ids} }
 
 type deliverRow struct {
 	name    string
@@ -55,21 +55,21 @@ func deliverRows() []deliverRow {
 		{name: "R1 an idle chat prompts a wake", entries: list(d("d", RunPending)), want: prompt("d")},
 		{
 			name:    "R2 a busy chat steers a wake with nothing of the user's waiting",
-			entries: list(turn("A", RunRunning), d("d", RunPending)), facts: prompted(), want: steer("d"),
+			entries: list(turn("A", RunRunning), d("d", RunPending)), facts: started(), want: steer("d"),
 		},
 		{
 			name:    "R3 a wake waits behind the user's queued row",
 			entries: list(turn("A", RunRunning), u("u", RunPending, RunWantPrompt), d("d", RunPending)),
-			facts:   prompted(), want: nothing(),
+			facts:   started(), want: nothing(),
 		},
 		{
 			name:    "R4 a wake waits behind the user's steer in kiro-cli",
 			entries: list(turn("A", RunRunning), u("u", RunInKAS, RunWantEither), d("d", RunPending)),
-			facts:   prompted(), want: nothing(),
+			facts:   started(), want: nothing(),
 		},
 		{
 			name:    "R5 the wake is steered once kiro-cli read the user's steer",
-			entries: list(turn("A", RunRunning), d("d", RunPending)), facts: prompted(), want: steer("d"),
+			entries: list(turn("A", RunRunning), d("d", RunPending)), facts: started(), want: steer("d"),
 		},
 		{
 			name: "R6 send-now on the only steer prompts the user's message alone",
@@ -80,7 +80,7 @@ func deliverRows() []deliverRow {
 		},
 		{
 			name:    "R7 no wake is steered into the turn the user's send-now opened",
-			entries: list(turn("U", RunRunning), d("d", RunPending)), facts: promptedUserNext(), want: nothing(),
+			entries: list(turn("U", RunRunning), d("d", RunPending)), facts: startedUserNext(), want: nothing(),
 		},
 		{
 			name: "R8 the wake goes once the send-now turn closed", entries: list(d("d", RunPending)),
@@ -88,7 +88,7 @@ func deliverRows() []deliverRow {
 		},
 		{
 			name: "R9 a stopping head delivers nothing", entries: list(turn("A", RunStopping), d("d", RunPending)),
-			facts: prompted(), want: nothing(),
+			facts: started(), want: nothing(),
 		},
 		{
 			name: "R9 the wake goes after the stopped turn closed", entries: list(d("d", RunPending)),
@@ -156,31 +156,31 @@ func deliverRows() []deliverRow {
 			entries: list(
 				notSteerable(turn("A", RunRunning)), d("d", RunPending), u("u", RunPending, RunWantPrompt),
 			),
-			facts: prompted(), want: nothing(),
+			facts: started(), want: nothing(),
 		},
 		{
 			name:    "R19 a wake already in kiro-cli is not delivered again",
-			entries: list(turn("A", RunRunning), d("d", RunInKAS)), facts: prompted(), want: nothing(),
+			entries: list(turn("A", RunRunning), d("d", RunInKAS)), facts: started(), want: nothing(),
 		},
 		{
 			name:    "R20 R30 an offered wake is not taken while its steer answer is out",
 			entries: list(d("d", RunOffered)), want: nothing(),
 		},
 		{
-			name:    "R22 a user steer waits for the wake's turn to be prompted",
+			name:    "R22 a user steer waits for the wake's turn to start",
 			entries: list(dTurn("D", RunRunning), u("u", RunPending, RunWantEither)), want: nothing(),
 		},
 		{
-			name:    "R22 the user's steer goes into the wake's turn once prompted, under the user's name",
-			entries: list(dTurn("D", RunRunning), u("u", RunPending, RunWantEither)), facts: prompted(),
+			name:    "R22 the user's steer goes into the wake's turn once started, under the user's name",
+			entries: list(dTurn("D", RunRunning), u("u", RunPending, RunWantEither)), facts: started(),
 			want: steer("u"),
 		},
 		{
-			name:    "R23 nothing is steered into an unprompted turn",
+			name:    "R23 nothing is steered into a turn kiro-cli has not started",
 			entries: list(turn("A", RunRunning), d("d", RunPending)), want: nothing(),
 		},
 		{
-			name:    "R24 a wire head counts as prompted",
+			name:    "R24 a wire head counts as started",
 			entries: list(wire("W", RunRunning), d("d", RunPending)), want: steer("d"),
 		},
 		{
@@ -205,13 +205,13 @@ func deliverRows() []deliverRow {
 		},
 		{
 			name:    "R27 a wake is not steered into a non-steerable turn",
-			entries: list(notSteerable(turn("A", RunRunning)), d("d", RunPending)), facts: prompted(),
+			entries: list(notSteerable(turn("A", RunRunning)), d("d", RunPending)), facts: started(),
 			want: nothing(),
 		},
 		{
 			name:    "R27 a wake is not steered in queue mode",
 			entries: list(turn("A", RunRunning), d("d", RunPending)),
-			facts:   HeadFacts{Prompted: true, Mode: InterruptQueue}, want: nothing(),
+			facts:   HeadFacts{Started: true, Mode: InterruptQueue}, want: nothing(),
 		},
 		{
 			name:    "R28 a wake that arrived first is prompted first",
@@ -223,7 +223,7 @@ func deliverRows() []deliverRow {
 		},
 		{
 			name:    "R29 the refused wake is offered after the next turn opened",
-			entries: list(turn("B", RunRunning), d("d", RunPending)), facts: prompted(), want: steer("d"),
+			entries: list(turn("B", RunRunning), d("d", RunPending)), facts: started(), want: steer("d"),
 		},
 		{
 			name:    "R30 a wake whose steer came back at a turn end is prompted once",
@@ -231,7 +231,7 @@ func deliverRows() []deliverRow {
 		},
 		{
 			name:    "R31 the user's queued row is not steered into the wake's turn",
-			entries: list(dTurn("D", RunRunning), u("u", RunPending, RunWantPrompt)), facts: prompted(),
+			entries: list(dTurn("D", RunRunning), u("u", RunPending, RunWantPrompt)), facts: started(),
 			want: nothing(),
 		},
 		{
@@ -247,7 +247,7 @@ func deliverRows() []deliverRow {
 		},
 		{
 			name:    "R32 the second send is not steered into the first one's turn",
-			entries: list(turn("u1", RunRunning), u("u2", RunPending, RunWantPrompt)), facts: prompted(),
+			entries: list(turn("u1", RunRunning), u("u2", RunPending, RunWantPrompt)), facts: started(),
 			want: nothing(),
 		},
 		{
@@ -281,7 +281,7 @@ func deliverRows() []deliverRow {
 			entries: list(
 				turn("A", RunRunning), d("d", RunPending), u("u", RunPending, RunWantEither),
 			),
-			facts: prompted(), want: steer("u"),
+			facts: started(), want: steer("u"),
 		},
 		{
 			name: "R36 the user's steer back from a stop opens the next turn ahead of the wake",
@@ -307,11 +307,11 @@ func deliverRows() []deliverRow {
 			entries: list(
 				turn("A", RunRunning), u("u2", RunInKAS, RunWantEither), d("d", RunPending),
 			),
-			facts: prompted(), want: nothing(),
+			facts: started(), want: nothing(),
 		},
 		{
 			name:    "R40 the user's kept steer stays in kiro-cli alone",
-			entries: list(turn("A", RunRunning), u("u1", RunInKAS, RunWantEither)), facts: prompted(),
+			entries: list(turn("A", RunRunning), u("u1", RunInKAS, RunWantEither)), facts: started(),
 			want: nothing(),
 		},
 		{
@@ -319,7 +319,7 @@ func deliverRows() []deliverRow {
 			entries: list(
 				turn("A", RunRunning), u("u1", RunPending, RunWantPrompt), d("d", RunPending),
 			),
-			facts: prompted(), want: nothing(),
+			facts: started(), want: nothing(),
 		},
 		{
 			name:    "R41 the user's row is prompted first after the turn",
@@ -330,14 +330,14 @@ func deliverRows() []deliverRow {
 			entries: list(
 				turn("A", RunRunning), u("u1", RunOffered, RunWantEither), u("u2", RunPending, RunWantEither),
 			),
-			facts: prompted(), want: nothing(),
+			facts: started(), want: nothing(),
 		},
 		{
 			name: "the user's steer still goes into the running turn ahead of a pending retry",
 			entries: list(
 				turn("A", RunRunning), retryOf(RunPending), u("u", RunPending, RunWantEither),
 			),
-			facts: prompted(), want: steer("u"),
+			facts: started(), want: steer("u"),
 		},
 		{
 			name:    "a held close delivers nothing",
@@ -357,7 +357,7 @@ func deliverRows() []deliverRow {
 		},
 		{
 			name:    "nothing is steered into kiro-cli's own run",
-			entries: list(runEntry(), d("d", RunPending)), facts: prompted(), want: nothing(),
+			entries: list(runEntry(), d("d", RunPending)), facts: started(), want: nothing(),
 		},
 		{
 			name:    "a held user row does not hold a wake",

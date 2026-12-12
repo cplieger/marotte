@@ -133,6 +133,9 @@ type bridgeCoordinator struct {
 	steerTurnBound   func(chatID marotte.ChatID, turnID string) `wiring:"optional"`
 	steerBridgeGone  func(marotte.ChatID)                       `wiring:"optional"`
 	steerKASSettled  func(marotte.ChatID)                       `wiring:"optional"`
+	// flushSteerHooks ends the chat's steers in flight and files the hook cards held for them, before the death closer
+	// closes their turns.
+	flushSteerHooks func(context.Context, marotte.ChatID) `wiring:"optional"`
 	// chatHasLiveRun reports whether the chat launched a run still live. Nil means none.
 	chatHasLiveRun func(marotte.ChatID) bool `wiring:"optional"`
 	// sessionLeased reports whether a lease of the chat keeps the session (Runs.sessionLeased). Nil means none.
@@ -270,6 +273,12 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		steerTurnBound:   h.bus.steers.turnBound,
 		steerBridgeGone:  h.bus.steers.bridgeGone,
 		steerKASSettled:  h.bus.steers.kasSettled,
+		flushSteerHooks: func(ctx context.Context, chatID marotte.ChatID) {
+			h.steerLedger.ForgetFlights(chatID)
+			if h.translator != nil {
+				h.translator.FlushSteerHooks(ctx, chatID)
+			}
+		},
 	}
 	turns.runHost = bc
 	turns.sendRole = bc.reassertBotRole
@@ -2659,6 +2668,9 @@ func (bc *bridgeCoordinator) AppendLate(ctx context.Context, chatID marotte.Chat
 func (bc *bridgeCoordinator) closeTurnOnBridgeDeath(ctx context.Context, chatID marotte.ChatID, outcome marotte.TurnOutcome) {
 	// Detached once for all three steps.
 	ctx = durable.Context(ctx)
+	if bc.flushSteerHooks != nil {
+		bc.flushSteerHooks(ctx, chatID)
+	}
 	stop := marotte.StopReasonInterrupted
 	if outcome == marotte.TurnOutcomeCancelled {
 		stop = marotte.StopReasonCancelled

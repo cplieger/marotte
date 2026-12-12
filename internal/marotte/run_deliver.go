@@ -29,8 +29,9 @@ type HeadFacts struct {
 	Mode InterruptMode
 	// SteerRefused names the door entries kiro-cli refused as a steer since a turn last opened or closed.
 	SteerRefused []string
-	// Prompted reports that the running head's session/prompt is written.
-	Prompted bool
+	// Started reports that kiro-cli's turn_start bound the running head. kiro-cli runs a steer's UserPromptSubmit hooks
+	// as it is sent, so a steer sent before the turn starts runs them beside the prompt's.
+	Started bool
 	// UserNext reports that the outstanding session/prompt is one the user's send-now or stop asked for.
 	UserNext bool
 	// Stopped reports that the last turn end was a stop.
@@ -90,20 +91,19 @@ func steerSlot(entries []RunEntry, head *RunEntry, h HeadFacts) bool {
 	return steerHead(head, h) && !slices.ContainsFunc(entries, func(e RunEntry) bool { return e.State == RunOffered })
 }
 
-// steerHead reports a running turn that takes steers. A wire head counts as prompted, since kiro-cli wrote its own
-// prompt.
+// steerHead reports a running turn that takes steers. A wire head counts as started, since kiro-cli opened it.
 func steerHead(head *RunEntry, h HeadFacts) bool {
 	return head.Kind.TurnKind() && head.Origin != RunFromRun && head.State == RunRunning && head.Steerable &&
-		h.Mode != InterruptQueue && (h.Prompted || head.Origin == RunFromWire)
+		h.Mode != InterruptQueue && (h.Started || head.Origin == RunFromWire)
 }
 
 // steerBound reports a user row the running turn takes as a steer: Deliver steers it now, or will once the head's
-// prompt is written and the one steer offered is answered, both of which settle by themselves. The row's Want holds
+// turn has started and the one steer offered is answered, both of which settle by themselves. The row's Want holds
 // its send's interrupt mode.
 func steerBound(entries []RunEntry, i int) bool {
 	e := &entries[i]
 	live := LivePrefix(entries)
-	return e.ByUser() && steerable(e) && len(live) == 1 && steerHead(&live[0], HeadFacts{Prompted: true})
+	return e.ByUser() && steerable(e) && len(live) == 1 && steerHead(&live[0], HeadFacts{Started: true})
 }
 
 func steerable(e *RunEntry) bool {

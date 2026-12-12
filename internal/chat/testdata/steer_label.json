@@ -41,8 +41,8 @@
       "reason": "boundary",
       "label": "Workflow result not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:203",
-        "internal/translate/steering.go:212"
+        "internal/translate/steering.go:208",
+        "internal/translate/steering.go:217"
       ]
     },
     {
@@ -51,9 +51,9 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2708",
+        "internal/agent/bridge_coord.go:2720",
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:971"
+        "internal/agent/runtime.go:972"
       ]
     },
     {
@@ -65,8 +65,8 @@
         "internal/agent/run_appender.go:235",
         "internal/agent/run_bounds.go:480",
         "internal/agent/run_plan.go:138",
-        "internal/translate/steering.go:130",
-        "internal/translate/steering.go:277"
+        "internal/translate/steering.go:134",
+        "internal/translate/steering.go:283"
       ]
     },
     {
@@ -85,7 +85,7 @@
       "reason": "boundary",
       "label": "Message from the main agent not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:203"
+        "internal/translate/steering.go:208"
       ]
     },
     {
@@ -103,8 +103,8 @@
       "reason": "",
       "label": "Message from the main agent",
       "sites": [
-        "internal/translate/steering.go:130",
-        "internal/translate/steering.go:277"
+        "internal/translate/steering.go:134",
+        "internal/translate/steering.go:283"
       ]
     },
     {
@@ -123,7 +123,7 @@
       "reason": "boundary",
       "label": "Message from another chat not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:203"
+        "internal/translate/steering.go:208"
       ]
     },
     {
@@ -141,8 +141,8 @@
       "reason": "",
       "label": "Message from another chat",
       "sites": [
-        "internal/translate/steering.go:130",
-        "internal/translate/steering.go:277"
+        "internal/translate/steering.go:134",
+        "internal/translate/steering.go:283"
       ]
     },
     {
@@ -161,7 +161,7 @@
       "reason": "boundary",
       "label": "Message to the main agent not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:203"
+        "internal/translate/steering.go:208"
       ]
     },
     {
@@ -179,8 +179,8 @@
       "reason": "",
       "label": "Message to the main agent",
       "sites": [
-        "internal/translate/steering.go:130",
-        "internal/translate/steering.go:277"
+        "internal/translate/steering.go:134",
+        "internal/translate/steering.go:283"
       ]
     },
     {
@@ -201,7 +201,7 @@
       "sites": [
         "internal/agent/command_chat_ops.go:164",
         "internal/agent/steer_buffer.go:536",
-        "internal/translate/steering.go:203"
+        "internal/translate/steering.go:208"
       ]
     },
     {
@@ -220,7 +220,7 @@
       "label": "Not read · the session restarted",
       "sites": [
         "internal/agent/entry_merge.go:963",
-        "internal/agent/runtime.go:965",
+        "internal/agent/runtime.go:966",
         "internal/chat/store_log.go:140"
       ]
     },
@@ -232,8 +232,8 @@
       "sites": [
         "internal/agent/run_appender.go:435",
         "internal/agent/run_message.go:542",
-        "internal/translate/steering.go:130",
-        "internal/translate/steering.go:277"
+        "internal/translate/steering.go:134",
+        "internal/translate/steering.go:283"
       ]
     },
     {
@@ -249,7 +249,7 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2708",
+      "site": "internal/agent/bridge_coord.go:2720",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
@@ -305,14 +305,14 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:965",
+      "site": "internal/agent/runtime.go:966",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:971",
+      "site": "internal/agent/runtime.go:972",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",
@@ -347,28 +347,28 @@
       "reason": ""
     },
     {
-      "site": "internal/translate/steering.go:130",
+      "site": "internal/translate/steering.go:134",
       "form": "literal",
       "origin": "",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/translate/steering.go:203",
+      "site": "internal/translate/steering.go:208",
       "form": "literal",
       "origin": "",
       "state": "dropped",
       "reason": "boundary"
     },
     {
-      "site": "internal/translate/steering.go:212",
+      "site": "internal/translate/steering.go:217",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
       "reason": "boundary"
     },
     {
-      "site": "internal/translate/steering.go:277",
+      "site": "internal/translate/steering.go:283",
       "form": "literal",
       "origin": "",
       "state": "read",

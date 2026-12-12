@@ -859,7 +859,7 @@ func (h *holdWorld) closeOne() {
 	h.closed(e.id, listClose{clean: clean})
 }
 
-// launchOne moves a take on: its turn opens and its prompt is written, or its launch fails; kiro-cli takes a steer
+// launchOne moves a take on: its turn opens and kiro-cli starts it, or its launch fails; kiro-cli takes a steer
 // offered, or refuses it.
 func (h *holdWorld) launchOne() {
 	for _, e := range h.l.entries {
@@ -880,7 +880,7 @@ func (h *holdWorld) launchOne() {
 		case e.state == marotte.RunStarting && e.turnID == "":
 			h.log = append(h.log, "opened "+e.id)
 			h.running(e.id)
-			h.prompted(e.id)
+			h.started(e.id)
 			return
 		}
 	}

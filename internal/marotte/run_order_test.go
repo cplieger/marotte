@@ -197,7 +197,7 @@ func TestVerbFor_Labelled(t *testing.T) {
 }
 
 // A user's send beside wakes (PROPOSAL rules 1 to 3): it outranks a wake for the running turn, rides the running turn
-// once its prompt is written and the steer offered ahead of it is answered, and is taken on an idle chat whose only
+// once kiro-cli started it and the steer offered ahead of it is answered, and is taken on an idle chat whose only
 // waiting wake is held behind the user's paused row.
 func TestVerbFor_AUserSendBesideWakes(t *testing.T) {
 	cases := []struct {
@@ -254,7 +254,7 @@ func TestVerbFor_AUserSendBesideWakes(t *testing.T) {
 }
 
 // The header's send verb is Deliver's answer for a new user send on every delivery-table shape: steer when the
-// running turn would take the user's steers once its prompt is written and the steer offered is answered, prompt when
+// running turn would take the user's steers once kiro-cli started it and the steer offered is answered, prompt when
 // the send itself is taken, else queue.
 func TestRunViewOf_SendIsDeliversAnswerForAUserSend(t *testing.T) {
 	const probe = "the-user's-new-send"
@@ -267,7 +267,7 @@ func TestRunViewOf_SendIsDeliversAnswerForAUserSend(t *testing.T) {
 				}
 			}
 			with = slices.Insert(with, insertAt(with), u(probe, RunPending, RunWantEither))
-			dl := Deliver(with, HeadFacts{Mode: tc.facts.Mode, Prompted: true})
+			dl := Deliver(with, HeadFacts{Mode: tc.facts.Mode, Started: true})
 			want := SendQueue
 			switch {
 			case dl.Kind == DeliverSteer && userIDs(with)[dl.IDs[0]]:
@@ -341,7 +341,7 @@ func TestRunViewOf_WakesAndSteers(t *testing.T) {
 			},
 		},
 		{
-			name:    "R22 a user steer waiting for the wake's turn to be prompted is a sending steer",
+			name:    "R22 a user steer waiting for the wake's turn to start is a sending steer",
 			entries: list(dTurn("D", RunRunning), u("u", RunPending, RunWantEither)),
 			want: want{
 				waits:  map[string]RunWait{"u": thisTurn()},

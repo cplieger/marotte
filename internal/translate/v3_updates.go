@@ -416,6 +416,7 @@ func (t *Translator) handleWireTurnEnd(ctx context.Context, chatID marotte.ChatI
 		slog.Debug("turn_end stopDetails carried no refusal block",
 			"chat_id", chatID, "stop_reason", e.StopReason, "bytes", len(e.StopDetails))
 	}
+	t.fileHeld(ctx, func(h *steerHook) bool { return h.key == chatID })
 	t.bracket.WireTurnEnd(ctx, chatID, marotte.StopReason(e.StopReason))
 	return true
 }

@@ -200,6 +200,10 @@ func (d *baseDeps) SteerOrigin(_ marotte.ChatID, steerID string) marotte.SteerOr
 	return marotte.SteerOriginAgent
 }
 
+func (*baseDeps) SteerInFlight(marotte.ChatID) (string, bool) { return "", false }
+
+func (*baseDeps) SteerQueued(marotte.ChatID, string) {}
+
 func (d *baseDeps) Broadcast(ctx context.Context, evt marotte.ServerEvent) {
 	if d.onBroadcast != nil {
 		d.onBroadcast(ctx, evt)
