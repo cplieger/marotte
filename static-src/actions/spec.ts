@@ -1,8 +1,8 @@
 // The spec-approval action RECORDS a human sign-off of one phase against the exact version read;
-// nothing enforces phase order. The chat id is EMPTY on purpose: a spec is workspace-global.
+// nothing enforces phase order. The command carries no chat id on purpose: a spec is workspace-global.
 
-import { ActionError, defineAction, IDEMPOTENCY_COMMAND_FIELD } from "./index.js";
-import { send as transportSend, type SendResult } from "../transport.js";
+import { transportAction, type ActionOutcome } from "./index.js";
+import { failureText, inDoubt } from "./server-sentence.js";
 
 interface ApproveSpecPhaseArgs {
   /** The workspace-relative spec directory, the tab's own ref. */
@@ -14,38 +14,35 @@ interface ApproveSpecPhaseArgs {
   hash: string;
 }
 
-/** approveSpecPhase records a human sign-off on one phase of one spec. A custom runner: only the
- *  envelope's `reason` says `doc_changed` (the page re-reads) versus a plain failure. `scope` per
- *  SPEC keeps two phases' read-backs in click order. `idempotencyKey: true` mints one key per
- *  dispatch, so a repeat reaches the server instead of replaying a cached success. `error: false`:
- *  the page's status row is the surface. */
-export const approveSpecPhase = defineAction<
-  ApproveSpecPhaseArgs,
-  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- nothing reads a result; the page refetches
-  void
->({
+/** approveSpecPhase records a human sign-off on one phase of one spec. A refusal's `reason` is its
+ *  code, so `doc_changed` (the page re-reads) is told from a plain failure. `scope` per SPEC keeps
+ *  two phases' read-backs in click order. `idempotencyKey: true` mints one key per dispatch, so a
+ *  repeat reaches the server instead of replaying a cached success. `error: false`: the page's
+ *  status row is the surface, worded by {@link approvalStatus}. */
+export const approveSpecPhase = transportAction<ApproveSpecPhaseArgs>({
   name: "spec.approve_phase",
   effect: "write",
   networkMode: "always",
   scope: ({ dir }) => `spec-approve:${dir}`,
   idempotencyKey: true,
   error: false,
-  run: async ({ dir, phase, hash }, signal, ctx) => {
-    const cmd: Parameters<typeof transportSend>[0] = {
-      type: "approve_spec_phase",
-      payload: { dir, phase, hash },
-    };
-    if (ctx?.idempotencyKey !== undefined) {
-      (cmd as Record<string, unknown>)[IDEMPOTENCY_COMMAND_FIELD] = ctx.idempotencyKey;
-    }
-    const r: SendResult = await transportSend(cmd, { signal, reportSendState: false });
-    if (!r.ok) {
-      const opts: { status: number; code?: string } = { status: r.status };
-      const code = r.reason ?? r.code;
-      if (code !== undefined) {
-        opts.code = code;
-      }
-      throw new ActionError(r.error ?? `approve failed (${String(r.status)})`, opts);
-    }
-  },
+  command: ({ dir, phase, hash }) => ({
+    type: "approve_spec_phase",
+    payload: { dir, phase, hash },
+  }),
 });
+
+/** The spec page's status row after an approval of `phase` settled as `out`: "" when nothing is owed. */
+export function approvalStatus(phase: string, out: ActionOutcome<unknown>): string {
+  if (out.status === "error") {
+    return out.error.code === "doc_changed"
+      ? `${phase} changed since you read it. Reload before approving`
+      : failureText(out.error, "The approval could not be recorded");
+  }
+  if (out.status === "cancelled") {
+    return out.mayHaveRun === true
+      ? inDoubt(out, "The approval was cancelled")
+      : "The approval was cancelled before it ran";
+  }
+  return "";
+}

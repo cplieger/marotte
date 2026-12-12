@@ -449,27 +449,13 @@ export const setAttachments = transportAction<{ chatID: string; paths: string[] 
 /** Summarizes through KAS's native `compact` verb (typed `/compact` reaches the model as prose). The server answers
  *  once the call is under way; the dock's running row (`ChatHeader.compacting`), then kiro-cli's compaction entry or
  *  one toast, is the outcome. `idempotencyKey`: a double compact summarizes a summary. */
-export const compactChat = defineAction<{ chatID: string }, undefined>({
+export const compactChat = transportAction<{ chatID: string }>({
   name: "chat.compact",
   effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `compact:${chatID}`,
   idempotencyKey: true,
-  run: async ({ chatID }, signal, ctx) => {
-    const r = await transportSend(
-      {
-        type: "compact",
-        chat_id: chatID,
-        ...(ctx?.idempotencyKey === undefined
-          ? {}
-          : { [IDEMPOTENCY_COMMAND_FIELD]: ctx.idempotencyKey }),
-      },
-      { signal, reportSendState: false },
-    );
-    if (!r.ok) {
-      throw refusalOf(r, `compact failed with status ${String(r.status)}`);
-    }
-  },
+  command: ({ chatID }) => ({ type: "compact", chat_id: chatID }),
   success: false,
   error: errorAbout(onChat, stillOr("starting the compaction", "Compact failed", "chat")),
 });
@@ -695,16 +681,11 @@ export const clearSteers = transportAction<
   error: errorAbout(onChat, "Could not discard"),
 });
 
-/** Delete ONE dock row. The wire has no per-steer removal, so the server clears KAS's buffer and
- *  resends the kept rows as one steer; nothing is drawn here. A refusal is an `ActionError` with
- *  the server's sentence, status and `reason`, so Edit can tell a refusal from a lost reply.
- *  Deduped per row. */
-/** Deletes one dock row, or with `queue` hands it back to the chat's queue as a follow-up. */
-export const removeSteer = defineAction<
-  { chatID: string; steerID: string; queue?: true },
-  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
-  void
->({
+/** Deletes one dock row, or with `queue` hands it back to the chat's queue as a follow-up. The wire
+ *  has no per-steer removal, so the server clears KAS's buffer and resends the kept rows as one
+ *  steer; nothing is drawn here. A refusal keeps the server's sentence, status and `reason`, so
+ *  Edit can tell it from a reply that may have deleted the row. Deduped per row. */
+export const removeSteer = transportAction<{ chatID: string; steerID: string; queue?: true }>({
   name: "chat.remove_steer",
   effect: "write",
   networkMode: "always",
@@ -712,19 +693,11 @@ export const removeSteer = defineAction<
   dedupe: ({ chatID, steerID, queue }) =>
     joinKey("chat.remove_steer", chatID, steerID, queue === true ? "queue" : "delete"),
   error: false,
-  run: async ({ chatID, steerID, queue }, signal) => {
-    const r: SendResult = await transportSend(
-      {
-        type: "steer_remove",
-        chat_id: chatID,
-        payload: { steer_id: steerID, ...(queue === true && { queue }) },
-      },
-      { signal, reportSendState: false },
-    );
-    if (!r.ok) {
-      throw refusalOf(r, `delete failed (${String(r.status)})`);
-    }
-  },
+  command: ({ chatID, steerID, queue }) => ({
+    type: "steer_remove",
+    chat_id: chatID,
+    payload: { steer_id: steerID, ...(queue === true && { queue }) },
+  }),
 });
 
 // A chat with a resident session switches in place (session/set_mode); an empty chat applies it at
@@ -874,18 +847,20 @@ export const cancelTurn = defineAction<{ chatID: string; target?: string; lead?:
   },
 );
 
-// defineAction: the caller needs a boolean. Rollback restores the previous model and tier. The key rides every
-// retry, so a retry of a switch that landed replays its answer rather than re-running it.
+// Rollback restores the previous model and tier. The key rides every retry, so a retry of a switch that landed
+// replays its answer rather than re-running it.
 
-export const switchModel = defineAction<
+export const switchModel = transportAction<
   { chatID: string; model: string; effort?: string },
-  boolean,
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+  void,
   { prev: string; prevEffort: string; thinking: string; thinkingActive: string }
 >({
   name: "chat.switch_model",
   effect: "write",
   scope: ({ chatID }) => `chat:${chatID}`,
   idempotencyKey: true,
+  replay: REPLAY,
   retryable: retryUnlessStill,
   retry: RETRY_STANDARD,
   ...rolledBackWhileStill(
@@ -931,27 +906,11 @@ export const switchModel = defineAction<
       }
     },
   ),
-  run: async ({ chatID, model, effort }, signal, ctx) => {
-    // The switcher button's bindLoadingState shows progress.
-    const r = await transportSend(
-      {
-        type: "switch_model",
-        chat_id: chatID,
-        ...(ctx?.idempotencyKey === undefined
-          ? {}
-          : { [IDEMPOTENCY_COMMAND_FIELD]: ctx.idempotencyKey }),
-        payload: effort === undefined ? { model } : { model, effort },
-      },
-      { signal, reportSendState: false },
-    );
-    if (!r.ok) {
-      if (signal.aborted || r.code === "cancelled") {
-        throw new ActionError("cancelled", { code: "cancelled" });
-      }
-      throw refusalOf(r, `send failed with status ${String(r.status)}`);
-    }
-    return true;
-  },
+  command: ({ chatID, model, effort }) => ({
+    type: "switch_model",
+    chat_id: chatID,
+    payload: effort === undefined ? { model } : { model, effort },
+  }),
   error: errorAbout(onChat, stillOr("switching model", "Could not switch model", "chat")),
 });
 

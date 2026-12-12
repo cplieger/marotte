@@ -90,8 +90,8 @@ func TestCmdSteerRemove_AReadThatCannotFoldBeforeTheBarrierDeletesNothing(t *tes
 
 	rec := postCmd(t, s.h, removeCmd("steer-a"))
 
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("steer_remove = %d %s, want 502: the clear's outcome is unknown", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"reason":"no_reply"`) {
+		t.Fatalf("steer_remove = %d %s, want 409 no_reply: the clear's outcome is unknown, so nothing was deleted", rec.Code, rec.Body.String())
 	}
 	if n := s.spy.note("steer-a"); n != nil {
 		t.Errorf("the target got entry %+v before its read folded", n)

@@ -53,7 +53,7 @@ func steerRefusal(reason string) error {
 	case SteerRefuseConsumed:
 		return StatusErrorReason(http.StatusConflict, SteerRefuseNotWaiting, errSteerRemoveConsumed)
 	case SteerRefuseNoReply:
-		return StatusError(http.StatusBadGateway, errSteerNoReply)
+		return StatusErrorReason(http.StatusConflict, reason, errSteerNoReply)
 	default:
 		return StatusErrorReason(http.StatusNotFound, SteerRefuseNotWaiting, errSteerRemoveNotWaiting)
 	}
