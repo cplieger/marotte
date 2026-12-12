@@ -1430,6 +1430,8 @@ type kasRun struct {
 	listHolds map[string]*holdBlock
 	// onPause, when set, runs once inside the next pause write, before KAS takes it.
 	onPause func()
+	// failPauseRead: the next read of the run by the gate's pause writer (holdPause) fails.
+	failPauseRead bool
 	// handles are the sessions answering from this run: the engine's lane and one per door (door).
 	handles []*fakeBridge
 	// lastCall is when the runtime last called the run's KAS, in Unix nanoseconds.
@@ -1594,6 +1596,9 @@ func (k *kasRun) answer(method string, params map[string]any) (json.RawMessage, 
 			fn()
 		}
 	}
+	if method == methodKiroWorkflowInspect && k.pauseReadArmed(stack) {
+		return nil, nil, true, errHoldReadFault
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	switch method {
@@ -1721,6 +1726,17 @@ func (k *kasRun) entryReadArmed(method string, stack func() []string) bool {
 	default:
 		return false
 	}
+	return true
+}
+
+// pauseReadArmed reports whether this inspect is the pause writer's read failPauseRead fails, and disarms it.
+func (k *kasRun) pauseReadArmed(stack func() []string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.failPauseRead || innermostIn(stack(), ".(*Runs).holdPause") == "" {
+		return false
+	}
+	k.failPauseRead = false
 	return true
 }
 
@@ -3430,9 +3446,26 @@ func TestGateHold_EachDoorOpensItsOwnHandleOverTheCellsRun(t *testing.T) {
 // the gate open.
 func TestGateHold_APausePendingAtItsWritersOpeningEdgeIsResumedOnceItLands(t *testing.T) {
 	t.Parallel()
+	pausedAtItsWritersOpeningEdge(t, func(c *holdCell) { c.signInNow() })
+}
+
+// A gate pause its writer cannot read after the opening edge is resumed once it lands, as a pending one is: the
+// failed read shows no landed pause, so the writer leaves the edge to the landing frame's finder.
+func TestGateHold_APauseItsWriterCannotReadAtItsOpeningEdgeIsResumedOnceItLands(t *testing.T) {
+	t.Parallel()
+	pausedAtItsWritersOpeningEdge(t, func(c *holdCell) {
+		c.signInNow()
+		c.k.set(func(k *kasRun) { k.failPauseRead = true })
+	})
+}
+
+// pausedAtItsWritersOpeningEdge runs onPause inside a manual run's gate pause write, which KAS holds pending, then
+// lands the pause and checks its landing frame resumes the run once.
+func pausedAtItsWritersOpeningEdge(t *testing.T, onPause func(c *holdCell)) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		c := newHoldCell(t, holdCombo{kind: kindManual, form: formGate, land: landAfter})
-		c.k.set(func(k *kasRun) { k.onPause = c.signInNow })
+		c.k.set(func(k *kasRun) { k.onPause = func() { onPause(c) } })
 		c.lapse(t)
 		c.awaitInfo(t, "sign-in gate: paused a running run until the agent's sign-in can be answered")
 		c.awaitTransitionEnd(t)
@@ -3443,6 +3476,11 @@ func TestGateHold_APausePendingAtItsWritersOpeningEdgeIsResumedOnceItLands(t *te
 		})
 		if got := c.k.reads(); got != kasPausePending {
 			t.Fatalf("Setup: the closing sweep left the run %v, want %v", got, kasPausePending)
+		}
+		var unread bool
+		c.k.set(func(k *kasRun) { unread = k.failPauseRead })
+		if unread {
+			t.Fatal("Setup: the pause writer never read the run after the edge, so its read did not fail")
 		}
 		c.k.set(func(k *kasRun) {
 			k.landLater = false

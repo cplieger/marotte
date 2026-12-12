@@ -500,12 +500,13 @@ func (rs *Runs) holdPause(ctx context.Context, workflowID string) error {
 	}
 	slog.Info("sign-in gate: paused a running run until the agent's sign-in can be answered",
 		"workflow_id", workflowID, "answerability", m.to.String())
-	// An opening edge while the pause was in flight listed the run as running, so its finder skipped it. A pause KAS
-	// still holds pending is left to its landing frame's finder: a release reading it pending would serve this edge
-	// and resume nothing, and the gate would then refuse that finder's claim of the same edge.
+	// An opening edge while the pause was in flight listed the run as running, so its finder skipped it. Only a pause
+	// this read finds a heal would resume is released here; any other is left to its landing frame's finder, because
+	// a release that reads the pause still pending serves this edge and resumes nothing, and the gate then refuses
+	// that finder's claim of the same edge.
 	if open, moved := rs.gate.now(); open {
 		rs.applyGateMove(moved)
-		if rs.readPauseState(ctx, workflowID).seen != seenPausing {
+		if _, heals := runTransitions[healResume][rs.readPauseState(ctx, workflowID).seen]; heals {
 			rs.startRelease(workflowID, "", moved.opening)
 		}
 	}
