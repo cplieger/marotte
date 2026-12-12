@@ -24,6 +24,7 @@ func TestRedactCredentials(t *testing.T) {
 		{name: "ssh_scheme_userinfo", in: "ssh://deploy:key@gitlab.com/repo.git", want: "ssh://gitlab.com/repo.git"},
 		{name: "git_scheme_userinfo", in: "git://token@example.com/repo.git", want: "git://example.com/repo.git"},
 		{name: "chained_userinfo", in: "http://a@b@c@host.com/path", want: "http://host.com/path"},
+		{name: "userinfo_behind_ignorable", in: "https:/\u200b/user:C4N4RY@host/r", want: "https:/\u200b/host/r"},
 
 		{name: "query_token", in: "https://gitea.io/repo?token=abc123", want: "https://gitea.io/repo?token=[REDACTED]"},
 		{name: "query_access_token", in: "https://host.com/r?access_token=xyz", want: "https://host.com/r?access_token=[REDACTED]"},

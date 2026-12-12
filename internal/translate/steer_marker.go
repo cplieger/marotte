@@ -3,7 +3,8 @@ package translate
 // Stripping the steering ack marker from assistant text: KAS has the agent close with
 // `[STEERING steer-<id>: what I did]` and never removes it, so it arrives inside text deltas
 // split across chunks. A carry withholds bytes that could still become a marker; turnlog
-// settles it at the seal. Text only, like KAS's `getLastAssistantText`.
+// settles it at the seal, and the same carry holds a say's head (alternation_echo.go). Text
+// only, like KAS's `getLastAssistantText`.
 
 import (
 	"regexp"
@@ -65,13 +66,6 @@ func splitSteerAcks(carry, incoming string) (texts []string, acks []steerAck, ne
 		i = at + 1
 	}
 	return append(texts, tail), acks, ""
-}
-
-// stripSteerAcks is splitSteerAcks for a caller that discards the acks' positions: the emitted
-// text joined, the withheld bytes, and the acks in order.
-func stripSteerAcks(carry, incoming string) (emit, newCarry string, acks []steerAck) {
-	texts, acks, newCarry := splitSteerAcks(carry, incoming)
-	return strings.Join(texts, ""), newCarry, acks
 }
 
 // couldBecomeSteerAck reports whether s, starting at `[` and holding no complete marker (the

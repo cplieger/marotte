@@ -308,7 +308,7 @@ func TestSteerCarryIsSettledAtTheSeal(t *testing.T) {
 	t.Run("a prefix-bearing carry is dropped before the card", func(t *testing.T) {
 		turn, rec := open(t)
 		rec.seal(turn.TextDelta(ctx, "", "s1-say", "done. "))
-		turn.SetSteerCarry("", "s1-say", SteerAckPrefix+"7: partial")
+		turn.SetCarry("", "s1-say", SteerAckPrefix+"7: partial")
 		rec.seal(turn.ToolCall(ctx, "", &marotte.EntryToolCall{ID: "call-1"}))
 		equalShape(t, rec.shape(), []string{"/text", "/tool_call"}, "a dropped carry")
 		if got := rec.text(0); got != "done. " {
@@ -322,7 +322,7 @@ func TestSteerCarryIsSettledAtTheSeal(t *testing.T) {
 	t.Run("a prefix-bearing carry holding a bracket is shown", func(t *testing.T) {
 		turn, rec := open(t)
 		rec.seal(turn.TextDelta(ctx, "", "s1-say", "see "))
-		turn.SetSteerCarry("", "s1-say", SteerAckPrefix+"abc].")
+		turn.SetCarry("", "s1-say", SteerAckPrefix+"abc].")
 		rec.seal(turn.ToolCall(ctx, "", &marotte.EntryToolCall{ID: "call-1"}))
 		if got := rec.text(0); got != "see "+SteerAckPrefix+"abc]." {
 			t.Errorf("sealed text is %q, want the carry appended", got)
@@ -332,7 +332,7 @@ func TestSteerCarryIsSettledAtTheSeal(t *testing.T) {
 	t.Run("a prose carry becomes the sealed entry's last delta", func(t *testing.T) {
 		turn, rec := open(t)
 		rec.seal(turn.TextDelta(ctx, "", "s1-say", "see "))
-		turn.SetSteerCarry("", "s1-say", "[note")
+		turn.SetCarry("", "s1-say", "[note")
 		sealed := rec.seal(turn.ToolCall(ctx, "", &marotte.EntryToolCall{ID: "call-1"}))
 		if got := rec.text(0); got != "see [note" {
 			t.Errorf("sealed text is %q, want the released carry appended", got)
@@ -344,7 +344,7 @@ func TestSteerCarryIsSettledAtTheSeal(t *testing.T) {
 
 	t.Run("a released carry with nothing open opens an entry and seals it", func(t *testing.T) {
 		turn, rec := open(t)
-		turn.SetSteerCarry("d1", "s9-say", "[tail")
+		turn.SetCarry("d1", "s9-say", "[tail")
 		rec.seal(turn.ToolCall(ctx, "d1", &marotte.EntryToolCall{ID: "call-1"}))
 		equalShape(t, rec.shape(), []string{"d1/text", "d1/tool_call"}, "a carry with nothing open")
 		if got := rec.text(0); got != "[tail" {
@@ -357,11 +357,11 @@ func TestSteerCarryIsSettledAtTheSeal(t *testing.T) {
 
 	t.Run("the carry is handed back once so the filter can re-join it", func(t *testing.T) {
 		turn, _ := open(t)
-		turn.SetSteerCarry("", "s1-say", "[STE")
-		if got, sealed, err := turn.TakeCarry(ctx, "", "s1-say"); got != "[STE" || len(sealed) != 0 || err != nil {
+		turn.SetCarry("", "s1-say", "[STE")
+		if got, _, sealed, err := turn.TakeCarry(ctx, "", "s1-say"); got != "[STE" || len(sealed) != 0 || err != nil {
 			t.Errorf("TakeCarry is %q, %d sealed, %v; want the withheld text and no seal", got, len(sealed), err)
 		}
-		if got, _, _ := turn.TakeCarry(ctx, "", "s1-say"); got != "" {
+		if got, _, _, _ := turn.TakeCarry(ctx, "", "s1-say"); got != "" {
 			t.Errorf("a second TakeCarry is %q, want empty", got)
 		}
 	})
@@ -369,8 +369,8 @@ func TestSteerCarryIsSettledAtTheSeal(t *testing.T) {
 	t.Run("another message's delta settles the carry into its own say", func(t *testing.T) {
 		turn, rec := open(t)
 		rec.seal(turn.TextDelta(ctx, "", "s1-say", "see "))
-		turn.SetSteerCarry("", "", "[note")
-		got, sealed, err := turn.TakeCarry(ctx, "", "s2-say")
+		turn.SetCarry("", "", "[note")
+		got, _, sealed, err := turn.TakeCarry(ctx, "", "s2-say")
 		rec.seal(sealed, err)
 		if got != "" {
 			t.Errorf("TakeCarry handed over %q, want nothing across a message boundary", got)
@@ -385,8 +385,8 @@ func TestSteerCarryIsSettledAtTheSeal(t *testing.T) {
 		turn, rec := open(t)
 		rec.seal(turn.TextDelta(ctx, "", "s1-say", "one. "))
 		rec.seal(turn.SteerAck(ctx, "", "steer-1", "noted"))
-		turn.SetSteerCarry("", "", "[note")
-		got, sealed, err := turn.TakeCarry(ctx, "", "s2-say")
+		turn.SetCarry("", "", "[note")
+		got, _, sealed, err := turn.TakeCarry(ctx, "", "s2-say")
 		rec.seal(sealed, err)
 		if got != "" {
 			t.Errorf("TakeCarry handed %q to another message, want the carry kept in s1-say", got)
@@ -399,9 +399,104 @@ func TestSteerCarryIsSettledAtTheSeal(t *testing.T) {
 	t.Run("a carry under a minted say joins any message", func(t *testing.T) {
 		turn, rec := open(t)
 		rec.seal(turn.TextDelta(ctx, "", "", "one. "))
-		turn.SetSteerCarry("", "", "[STE")
-		if got, sealed, _ := turn.TakeCarry(ctx, "", "s1-say"); got != "[STE" || len(sealed) != 0 {
+		turn.SetCarry("", "", "[STE")
+		if got, _, sealed, _ := turn.TakeCarry(ctx, "", "s1-say"); got != "[STE" || len(sealed) != 0 {
 			t.Errorf("TakeCarry is %q with %d sealed, want the carry joined", got, len(sealed))
+		}
+	})
+}
+
+// longPlaceholder is the assistant message KAS 3.10.2 inserts to keep alternation.
+const longPlaceholder = "(No assistant response was recorded for the preceding turn. This placeholder was inserted " +
+	"automatically to preserve message alternation \u2014 it is not a reply the assistant produced.)"
+
+func TestSeal_DropsAWholeAlternationEchoCarry(t *testing.T) {
+	ctx := t.Context()
+	for name, carry := range map[string]string{"alone": longPlaceholder, "then a newline": longPlaceholder + "\n"} {
+		t.Run(name, func(t *testing.T) {
+			turn, rec := open(t)
+			turn.SetCarry("", "s1-say", carry)
+			rec.seal(turn.SealOpen(ctx))
+			if len(rec.entries) != 0 {
+				t.Errorf("the seal filed %v, want nothing for a carry of %q", rec.shape(), carry)
+			}
+			if turn.Emitted() {
+				t.Error("the turn counts as having emitted content, want the placeholder to be none")
+			}
+		})
+	}
+
+	t.Run("an unfinished opener is released", func(t *testing.T) {
+		turn, rec := open(t)
+		turn.SetCarry("", "s1-say", "(No assistant resp")
+		rec.seal(turn.SealOpen(ctx))
+		equalShape(t, rec.shape(), []string{"/text"}, "an unfinished opener")
+		if got := rec.text(0); got != "(No assistant resp" {
+			t.Errorf("sealed text is %q, want the carry", got)
+		}
+	})
+}
+
+func TestTakeCarry_ReportsWhetherTheDeltaOpensItsSay(t *testing.T) {
+	ctx := t.Context()
+	head := func(t *testing.T, turn *Turn, sayID string) bool {
+		t.Helper()
+		_, head, _, err := turn.TakeCarry(ctx, "", sayID)
+		if err != nil {
+			t.Fatalf("TakeCarry: %v", err)
+		}
+		return head
+	}
+
+	t.Run("a fresh lane is at its head", func(t *testing.T) {
+		turn, _ := open(t)
+		if !head(t, turn, "s1-say") {
+			t.Error("head is false on a lane with no entry")
+		}
+	})
+
+	t.Run("a say with an entry is past its head and another say is not", func(t *testing.T) {
+		turn, rec := open(t)
+		rec.seal(turn.TextDelta(ctx, "", "s1-say", "one."))
+		if head(t, turn, "s1-say") {
+			t.Error("head is true for s1-say after its first entry")
+		}
+		if !head(t, turn, "s2-say") {
+			t.Error("head is false for s2-say, which opened nothing")
+		}
+	})
+
+	t.Run("a say an ack split stays past its head", func(t *testing.T) {
+		turn, rec := open(t)
+		rec.seal(turn.TextDelta(ctx, "", "s1-say", "one."))
+		rec.seal(turn.SteerAck(ctx, "", "steer-1", "noted"))
+		if head(t, turn, "s1-say") {
+			t.Error("head is true for s1-say's next segment after an ack sealed it")
+		}
+		if head(t, turn, "") {
+			t.Error("head is true for an id-less delta continuing s1-say after an ack")
+		}
+	})
+
+	t.Run("an id-less delta after a seal that ended the say is at a head", func(t *testing.T) {
+		turn, rec := open(t)
+		rec.seal(turn.TextDelta(ctx, "", "s1-say", "one."))
+		rec.seal(turn.ToolCall(ctx, "", &marotte.EntryToolCall{ID: "call-1"}))
+		if !head(t, turn, "") {
+			t.Error("head is false for an id-less delta with no say in the lane")
+		}
+	})
+
+	t.Run("head is read after the seal a message boundary makes", func(t *testing.T) {
+		turn, rec := open(t)
+		turn.SetCarry("", "s1-say", "[note")
+		_, h, sealed, err := turn.TakeCarry(ctx, "", "s2-say")
+		rec.seal(sealed, err)
+		if !h {
+			t.Error("head is false for s2-say after the boundary settled s1-say's carry")
+		}
+		if ids := rec.ids(); len(ids) != 1 || ids[0] != "s1-say" {
+			t.Errorf("entries are %v, want s1-say's carry settled", ids)
 		}
 	})
 }
@@ -512,7 +607,7 @@ func TestSealLaneEndsOneLanesProse(t *testing.T) {
 	t.Run("it settles the lane's steer carry", func(t *testing.T) {
 		turn, rec := open(t)
 		rec.seal(turn.TextDelta(ctx, "", "s1-say", "see "))
-		turn.SetSteerCarry("", "s1-say", "[note")
+		turn.SetCarry("", "s1-say", "[note")
 		if _, err := turn.SealLane(ctx, ""); err != nil {
 			t.Fatalf("SealLane: %v", err)
 		}
@@ -523,7 +618,7 @@ func TestSealLaneEndsOneLanesProse(t *testing.T) {
 		if got := rec.text(0); got != "see [note" {
 			t.Errorf("sealed text is %q, want the released carry appended", got)
 		}
-		if got, _, _ := turn.TakeCarry(ctx, "", "s1-say"); got != "" {
+		if got, _, _, _ := turn.TakeCarry(ctx, "", "s1-say"); got != "" {
 			t.Errorf("TakeCarry after the seal is %q, want empty", got)
 		}
 	})

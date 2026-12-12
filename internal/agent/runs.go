@@ -65,7 +65,7 @@ type Runs struct {
 	servedModels func(context.Context) ([]marotte.SessionModel, bool)
 	// dropMCPSessions ends the MCP views of a deleted run's step sessions (mcpRegistry.dropSessions).
 	dropMCPSessions func(context.Context, []marotte.SessionID)
-	// resetFailedMCP re-attempts the failed MCP servers before a scheduled run (mcpRegistry.resetFailedForLaunch).
+	// resetFailedMCP re-attempts the failed MCP servers before a scheduled or triggered run (mcpRegistry.resetFailedForLaunch).
 	resetFailedMCP func(context.Context)
 	// now dates a resume's output for the heal budget (healHeadway); a field for tests.
 	now func() time.Time

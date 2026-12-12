@@ -99,9 +99,22 @@ export function slashQuery(text: string, caret: number): string | null {
   return m === null ? null : (m[1] ?? "");
 }
 
-/** Prefix matches first, then substring matches, each in input order. */
+/** The catalog name KAS resolves a typed command word to. An exact port of KAS's `toKebabCase`,
+ *  which names every catalog row and looks up a typed prompt; a drift misroutes a saved prompt. */
+export function commandKey(word: string): string {
+  return word
+    .toLowerCase()
+    .replace(/[\s_/]+/g, "-")
+    .replace(/[^a-z0-9\u00C0-\u024F\u0400-\u04FF\u3000-\u9FFF\uAC00-\uD7AF.-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/** Prefix matches first, then substring matches, each in input order. A query that keys to
+ *  nothing (`/_`, `/-`) matches as typed rather than listing every row. */
 export function matchEntries(query: string, entries: readonly MenuEntry[]): MenuEntry[] {
-  const q = query.toLowerCase();
+  const key = commandKey(query);
+  const q = key === "" ? query.toLowerCase() : key;
   const prefix: MenuEntry[] = [];
   const inner: MenuEntry[] = [];
   for (const e of entries) {
@@ -121,10 +134,10 @@ export function entryEnabled(entry: MenuEntry, steers: boolean): boolean {
   return entry.kind === "marotte" || !steers;
 }
 
-/** Whether `text`, sent to `chatID`, invokes a catalog command, which a steer cannot carry. Until
- *  a ready read for that chat is applied (the workspace list while its session has sent none), any
- *  command-shaped name that is not a marotte verb counts, so a saved prompt is never steered as prose. */
-export function invokesCatalogCommand(chatID: string, text: string): boolean {
+/** Whether `text`, sent to `chatID`, opens with a catalog command. Until a ready read for that
+ *  chat is applied (the workspace list while its session has sent none), any command-shaped name
+ *  that is not a marotte verb counts, so a saved prompt is never steered as prose. */
+export function leadsWithCatalogCommand(chatID: string, text: string): boolean {
   const m = /^\s*\/(\S+)/.exec(text);
   if (m === null) {
     return false;
@@ -134,9 +147,28 @@ export function invokesCatalogCommand(chatID: string, text: string): boolean {
     // A name with a `/` in it is a path, never a command.
     return !name.includes("/") && !MAROTTE_COMMANDS.some((c) => c.name === name);
   }
-  return menuEntries(catalog.peek()).some(
-    (e) => e.kind !== "marotte" && e.name.toLowerCase() === name,
-  );
+  return namesCatalogRow(name);
+}
+
+/** Whether `text`, sent to `chatID`, invokes a catalog command, which a steer cannot carry. KAS's
+ *  `matchCommandNames` activates a command named after any whitespace, so a ready catalog is matched
+ *  against every such word; before then only the leading word counts, since a mid-text `/usr` would
+ *  otherwise hold any path as prompt-only. */
+export function invokesCatalogCommand(chatID: string, text: string): boolean {
+  if (!catalogReady || catalogFor !== chatID) {
+    return leadsWithCatalogCommand(chatID, text);
+  }
+  for (const m of text.matchAll(/(?:^|\s)\/(\S+)/g)) {
+    if (namesCatalogRow(m[1] ?? "")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function namesCatalogRow(word: string): boolean {
+  const key = commandKey(word);
+  return menuEntries(catalog.peek()).some((e) => e.kind !== "marotte" && e.name === key);
 }
 
 interface Row {

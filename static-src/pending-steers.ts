@@ -887,7 +887,7 @@ async function resumeStoppedQueue(): Promise<void> {
 
 const COMPACTING_TEXT = "Compacting the context\u2026";
 
-/** The chat's compaction while it runs: kiro-cli has no verb to stop one, so the row has no control. */
+/** The chat's running compaction, with no control: a stop ends a turn, never the summary alone. */
 function buildCompactRow(): HTMLElement {
   const word = "Running";
   return el(

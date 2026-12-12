@@ -265,3 +265,49 @@ func TestHandleElicitationCreate_NamesTheServerOfTheChildsCall(t *testing.T) {
 		t.Errorf("mcp_tool = %+v, want %+v", p.MCPTool, want)
 	}
 }
+
+// appViewDouble answers every tool call id as an app card in state, its calls running tool.
+type appViewDouble struct {
+	tool  *marotte.MCPToolIdentity
+	state ViewCallState
+}
+
+func (d appViewDouble) ViewCallFor(marotte.ChatID, string, string) (*marotte.MCPToolIdentity, ViewCallState) {
+	return d.tool, d.state
+}
+
+func newAppViewHarness(views appViewDouble) (*elicitationHarness, *Translator) {
+	h := &elicitationHarness{deps: &pendingCaptureDeps{baseDeps: newBaseDeps()}}
+	h.deps.onBroadcast = func(_ context.Context, evt marotte.ServerEvent) { h.events = append(h.events, evt) }
+	roles := rolesOf(h.deps)
+	roles.AppViews = views
+	return h, New(roles)
+}
+
+// An app view's own call has no turn tool call, so the card names the asking server and tool, and marks the ask its.
+func TestElicitationFromAppViewNamesCard(t *testing.T) {
+	tool := &marotte.MCPToolIdentity{ServerName: "charts", ToolName: "refresh"}
+	h, tr := newAppViewHarness(appViewDouble{tool: tool, state: ViewCallLive})
+
+	h.ask(t, tr, "s", map[string]any{"mode": "form", "message": "Pick"})
+
+	p, shown := h.needed(t)
+	if !shown || !p.FromAppView || !reflect.DeepEqual(p.MCPTool, tool) {
+		t.Errorf("shown %v, from_app_view %v, mcp_tool %+v; want shown as the card's ask from %+v", shown, p.FromAppView, p.MCPTool, tool)
+	}
+}
+
+// A card with no call in flight cannot own the ask: KAS already answered its server, so the ask is cancelled unshown.
+func TestElicitationForEndedAppCallCancelled(t *testing.T) {
+	h, tr := newAppViewHarness(appViewDouble{state: ViewCallIdle})
+
+	h.ask(t, tr, "s", map[string]any{"mode": "form", "message": "Pick"})
+
+	if len(h.deps.asked) != 1 || h.deps.asked[0].requestID != 31 ||
+		!reflect.DeepEqual(h.deps.asked[0].result, marotte.ElicitationResult{Action: marotte.ElicitationActionCancel}) {
+		t.Errorf("answers = %+v, want one cancel for request 31", h.deps.asked)
+	}
+	if len(h.deps.pendingAdds) != 0 || len(h.events) != 0 {
+		t.Errorf("filed %v, broadcast %d events; want nothing filed or shown", h.deps.pendingAdds, len(h.events))
+	}
+}

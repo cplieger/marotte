@@ -8,9 +8,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -169,9 +171,7 @@ func TestApprove_RefusesANewSpecAtTheBoundAndStillTakesAKnownOne(t *testing.T) {
 	}
 }
 
-// TestNewStore_WarnsAndStartsEmptyOnADocumentItCannotRead pins warn-and-start-empty
-// (invariant 6) with the error still returned.
-func TestNewStore_WarnsAndStartsEmptyOnADocumentItCannotRead(t *testing.T) {
+func TestNewStore_MovesAsideADocumentItCannotParse(t *testing.T) {
 	cases := map[string]string{
 		"not json":         "{{{",
 		"wrong shape":      `{"specs": "a string"}`,
@@ -185,18 +185,45 @@ func TestNewStore_WarnsAndStartsEmptyOnADocumentItCannotRead(t *testing.T) {
 			s, err := NewStore(dir)
 
 			if err == nil {
-				t.Error("NewStore reported no error for a document it could not read")
-			}
-			if s == nil {
-				t.Fatal("NewStore returned no store, so the caller cannot warn and continue")
+				t.Error("NewStore reported no error for a document it could not parse")
 			}
 			if got := s.For(specDir); got != nil {
 				t.Errorf("the started-empty store holds %+v", got)
 			}
+			aside, ferr := asidefile.Find(dir, fileName)
+			if ferr != nil || aside == "" {
+				t.Fatalf("no aside of the unparseable document (err %v)", ferr)
+			}
+			if got := readFile(t, aside); got != body {
+				t.Errorf("aside holds %q, want %q", got, body)
+			}
 			if err := s.Approve(t.Context(), specDir, "design", hashA, ""); err != nil {
-				t.Errorf("Approve on a started-empty store = %v, want nil", err)
+				t.Fatalf("Approve after the move aside = %v, want nil", err)
+			}
+			if got := newStoreIn(t, dir).For(specDir); len(got) != 1 || got["design"].Hash != hashA {
+				t.Errorf("fresh file holds %+v, want only the new approval", got)
 			}
 		})
+	}
+}
+
+func TestNewStore_AFailedMoveAsideHoldsTheDocument(t *testing.T) {
+	dir := t.TempDir()
+	writeDoc(t, dir, "{{{")
+	orig := moveAside
+	moveAside = func(string) (string, error) { return "", syscall.EBUSY }
+	t.Cleanup(func() { moveAside = orig })
+
+	s, err := NewStore(dir)
+
+	if err == nil {
+		t.Error("NewStore reported no error for a document it could neither parse nor move")
+	}
+	if err := s.Approve(t.Context(), specDir, "design", hashA, ""); !errors.Is(err, ErrUnread) {
+		t.Errorf("Approve over a held document = %v, want ErrUnread", err)
+	}
+	if got := readFile(t, filepath.Join(dir, fileName)); got != "{{{" {
+		t.Errorf("document = %q, want it untouched", got)
 	}
 }
 
@@ -204,7 +231,8 @@ func TestNewStore_WarnsAndStartsEmptyOnADocumentItCannotRead(t *testing.T) {
 // so the hostile file is never fully allocated.
 func TestNewStore_RefusesADocumentOverTheDecodeBound(t *testing.T) {
 	dir := t.TempDir()
-	writeDoc(t, dir, `{"specs":{},"pad":"`+strings.Repeat("p", maxBytes)+`"}`)
+	body := `{"specs":{},"pad":"` + strings.Repeat("p", maxBytes) + `"}`
+	writeDoc(t, dir, body)
 
 	s, err := NewStore(dir)
 
@@ -213,6 +241,12 @@ func TestNewStore_RefusesADocumentOverTheDecodeBound(t *testing.T) {
 	}
 	if got := s.For(specDir); got != nil {
 		t.Errorf("the store holds %+v after refusing the document", got)
+	}
+	if err := s.Approve(t.Context(), specDir, "design", hashA, ""); !errors.Is(err, ErrUnread) {
+		t.Errorf("Approve over a held document = %v, want ErrUnread", err)
+	}
+	if got := readFile(t, filepath.Join(dir, fileName)); got != body {
+		t.Errorf("the oversized document changed (%d bytes), want it untouched", len(got))
 	}
 }
 
@@ -230,7 +264,8 @@ func TestNewStore_RefusesASymlinkAtTheNameRatherThanParsingItsTarget(t *testing.
 	if err := os.WriteFile(target, data, fileMode); err != nil {
 		t.Fatalf("write the target document: %v", err)
 	}
-	if err := os.Symlink(target, filepath.Join(dir, fileName)); err != nil {
+	link := filepath.Join(dir, fileName)
+	if err := os.Symlink(target, link); err != nil {
 		t.Fatalf("plant the symlink: %v", err)
 	}
 
@@ -242,6 +277,21 @@ func TestNewStore_RefusesASymlinkAtTheNameRatherThanParsingItsTarget(t *testing.
 	if got := s.For(specDir); got != nil {
 		t.Errorf("the store read %+v through the symlink", got)
 	}
+	if err := s.Approve(t.Context(), specDir, "design", hashB, ""); !errors.Is(err, ErrUnread) {
+		t.Errorf("Approve over a held symlink = %v, want ErrUnread", err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the name no longer holds the symlink (err %v)", err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(data)
 }
 
 // TestNewStore_DropsAnEntryThisStoreCouldNotHaveWritten pins per-entry sanitize.

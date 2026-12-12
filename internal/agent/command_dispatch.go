@@ -48,6 +48,7 @@ func (rt *Runtime) registerCommandHandlers() {
 		SummaryStreaks: rt.translator,
 		SignIn:         rt,
 		SendGate:       rt.coord,
+		StopNotes:      rt,
 		Renamer:        rt,
 		BotReloads:     rt,
 		Models:         rt,

@@ -34,9 +34,11 @@ func TestFeatures_TakesValidValuesAndDefaultsTheRest(t *testing.T) {
 		SpecPlan:             settings.SpecPlanningQuick,
 		SpecAskClarification: true,
 		WorkValidation:       settings.FeatureOff,
-		// Absent: workflows default on, at kiro-cli's own workflow use.
-		Workflows:      true,
-		WorkflowLaunch: marotte.WorkflowLaunchWhenAsked,
+		// Absent: workflows and background jobs default on, at kiro-cli's own workflow use and auto-move.
+		Workflows:              true,
+		WorkflowLaunch:         marotte.WorkflowLaunchWhenAsked,
+		BackgroundJobs:         true,
+		BackgroundJobsAutoMove: true,
 	}
 	if session != wantSession {
 		t.Errorf("sessionFeatures() = %+v, want %+v", session, wantSession)
@@ -67,6 +69,31 @@ func TestFeatures_WorkflowsFollowsTheToggle(t *testing.T) {
 		if got := sessionFeatures(docAt(t, dir)).Workflows; got != tc.want {
 			t.Errorf("sessionFeatures(%s).Workflows = %v, want %v", tc.body, got, tc.want)
 		}
+	}
+}
+
+// Background jobs reach the session door on unless the user turns them off, the default Settings shows.
+func TestSessionFeatures_BackgroundJobsDefaultsOn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		body               string
+		wantJobs, wantMove bool
+	}{
+		{"absent", `{}`, true, true},
+		{"off", `{"background_jobs": false, "background_jobs_auto_move": true}`, false, false},
+		{"on", `{"background_jobs": true}`, true, true},
+		{"invalid", `{"background_jobs": "yes"}`, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeAgentSettings(t, dir, tc.body)
+			got := sessionFeatures(docAt(t, dir))
+			if got.BackgroundJobs != tc.wantJobs || got.BackgroundJobsAutoMove != tc.wantMove {
+				t.Errorf("sessionFeatures(%s) BackgroundJobs, BackgroundJobsAutoMove = %v, %v, want %v, %v",
+					tc.body, got.BackgroundJobs, got.BackgroundJobsAutoMove, tc.wantJobs, tc.wantMove)
+			}
+		})
 	}
 }
 

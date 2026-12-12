@@ -13,8 +13,8 @@ const ReasonOwnerOnly = "owner_only"
 // Is reports whether r came from a program other than a browser page. A browser sends Sec-Fetch-Site only to a
 // potentially trustworthy URL (https://www.w3.org/TR/fetch-metadata/), so a plain-HTTP LAN origin gets none, but it
 // sends Origin on every non-GET fetch (https://fetch.spec.whatwg.org/#origin-header), and curl sends neither. It
-// attributes a request and gates the owner-only ones under the accident model (marotte/settings-decisions.md): a
-// program that forges either header gets through, which that model accepts.
+// attributes a request and gates the owner-only ones against a program approving by mistake: a program that forges
+// either header gets through, which docs/hardening.md discloses.
 func Is(r *http.Request) bool {
 	return r.Header.Get("Sec-Fetch-Site") == "" && r.Header.Get("Origin") == ""
 }

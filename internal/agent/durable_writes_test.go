@@ -158,6 +158,11 @@ var durableWriteSites = []durableSite{{
 	fn:      "appendAppCall",
 	calls:   []string{"Append"},
 	because: "the record of a tool call an MCP App view made itself, which KAS records nowhere",
+}, {
+	file:    "internal/agent/stopped_processes.go",
+	fn:      "steerChat",
+	calls:   []string{"Mutate"},
+	because: "the clear of a note the agent was sent, whose loss steers the same note into the next prompt again",
 }}
 
 // Writes ruled not durable, each with its reason, so the omission is a decision.
@@ -369,6 +374,11 @@ var inheritedWriteSites = []durableSite{{
 	fn:      "append",
 	calls:   []string{"Append"},
 	because: "the seal path; the frame's context, refused on a dead ctx by EntryLog.Append, which the turnlog and entrylog tests pin",
+}, {
+	file:    "internal/agent/stopped_processes.go",
+	fn:      "oweChat",
+	calls:   []string{"Mutate"},
+	because: "owe's detach, the only caller",
 }}
 
 // The seam: one detach, below the position wait, above every closer. Either misplacement fails

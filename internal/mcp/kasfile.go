@@ -169,7 +169,7 @@ func (s *Store) bootReconcile(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if s.recordOversized {
+	if s.recordHeld != nil {
 		return nil
 	}
 	doc, _, err := s.readKASDoc()
@@ -419,7 +419,7 @@ func (s *Store) RenderKASConfig(ctx context.Context) error {
 	}
 	defer s.releaseWrite()
 	policy, readable := s.renderPolicy(ctx)
-	if !readable || s.recordOversized {
+	if !readable || s.recordHeld != nil {
 		return nil
 	}
 	doc, _, err := s.readKASDoc()

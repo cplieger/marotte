@@ -1,5 +1,5 @@
 // Package turnlog is the in-memory accumulator for one open turn: per lane, the text or
-// thinking entry still coalescing deltas and the steer carry withheld beside it, frozen
+// thinking entry still coalescing deltas and the text carry withheld beside it, frozen
 // into a marotte.Entry when an append ends it.
 //
 // It never touches disk or assigns a position: a seal hands the entry to the injected
@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,15 +27,42 @@ import (
 )
 
 // SteerAckPrefix is the shortest span a seal can drop as an unclosed steering acknowledgement
-// marker (SealDropsSteerCarry owns the rule); a shorter carry is shown, since `[STEERING ` alone
+// marker (SealDropsCarry owns the rule); a shorter carry is shown, since `[STEERING ` alone
 // can open real prose.
 const SteerAckPrefix = "[STEERING steer-"
 
-// SealDropsSteerCarry reports whether a seal drops carry: it starts with SteerAckPrefix and holds
-// no `]`. Carry holding a `]` is shown even while still a marker prefix (`[STEERING steer-0: ]`),
-// because a reply can end on such a span (`see [STEERING steer-x].`) and hiding prose is worse.
-func SealDropsSteerCarry(carry string) bool {
-	return strings.HasPrefix(carry, SteerAckPrefix) && !strings.Contains(carry, "]")
+// AlternationEchoOpener opens the assistant placeholder KAS inserts to keep user and assistant
+// messages alternating, in both its long form and the short form a model repeats.
+const AlternationEchoOpener = "(No assistant response was recorded"
+
+// MaxAlternationEcho bounds where a placeholder's closing `)` may sit, so a long unclosed opener is
+// cut or kept the same however the stream chunked it.
+const MaxAlternationEcho = 400
+
+var alternationEchoRe = regexp.MustCompile(`^\s*` + regexp.QuoteMeta(AlternationEchoOpener) + `[^()]*\)`)
+
+// AlternationEchoLen is the length of the placeholder (with the whitespace before it) text opens
+// with, 0 when it opens with none or the placeholder ends past MaxAlternationEcho bytes.
+func AlternationEchoLen(text string) int {
+	m := alternationEchoRe.FindStringIndex(text[:min(len(text), MaxAlternationEcho)])
+	if m == nil {
+		return 0
+	}
+	return m[1]
+}
+
+// IsAlternationEcho reports whether text is a placeholder and only whitespace after it.
+func IsAlternationEcho(text string) bool {
+	n := AlternationEchoLen(text)
+	return n > 0 && strings.TrimLeft(text[n:], "\t\n\f\r ") == ""
+}
+
+// SealDropsCarry reports whether a seal drops carry: an unclosed steer marker (it starts with
+// SteerAckPrefix and holds no `]`), or a whole placeholder held at a say's head. Carry holding a
+// `]` is shown even while still a marker prefix (`[STEERING steer-0: ]`), because a reply can end
+// on such a span (`see [STEERING steer-x].`) and hiding prose is worse.
+func SealDropsCarry(carry string) bool {
+	return (strings.HasPrefix(carry, SteerAckPrefix) && !strings.Contains(carry, "]")) || IsAlternationEcho(carry)
 }
 
 // ErrClosed reports an append to a turn whose turn_close is already on disk. The
@@ -56,7 +84,7 @@ type Sink interface {
 	Owner(callID string) (turn string, final, ok bool)
 }
 
-// Sealed is one entry a step froze, with the steer carry that seal released into it (Delta,
+// Sealed is one entry a step froze, with the carry that seal released into it (Delta,
 // broadcast as entry_delta before entry_sealed). N is the delta count at the seal; 0 marks
 // an entry born sealed, which travels as one entry_appended frame. Call is the call a tool_result
 // settles as its tool_call entry stored it, the pair its card is titled from (marotte.ToolCard);
@@ -84,14 +112,15 @@ type OpenCall struct {
 }
 
 // lane is one agent's state inside a turn: at most one open entry, and the bytes
-// withheld from it because they might still grow into a steer marker.
+// withheld from it because they might still grow into text the filter drops.
 type lane struct {
 	open *marotte.OpenEntry
 	// seg counts the entries each say opened in this lane, so a split say's later segments are
 	// `<say>#2`, `<say>#3`.
 	seg map[string]int
-	// carry is the withheld text and carrySay the say it came from, so a
-	// released carry with no open entry opens an entry under its own say.
+	// carry is the withheld text (a possible steer marker, or a say's head that may still be KAS's
+	// placeholder) and carrySay the say it came from, so a released carry with no open entry opens
+	// an entry under its own say.
 	carry string
 	// say is the text say the lane is accumulating, which an id-less text delta continues. A steer
 	// ack and the read it evidences keep it in the ack's lane, as the replay projection never
@@ -307,33 +336,44 @@ func (t *Turn) IssuerLane() string {
 	return t.issuer
 }
 
-// TakeCarry hands the text lane key withholds to the marker filter for a text delta of say
+// TakeCarry hands the text lane key withholds to the text filter for a text delta of say
 // sayID ("" when the delta carries none) and clears it. A delta of another message ends the
 // carry's say instead: the carry settles into it, as at any seal, and nothing is handed over.
 // Only two message ids differ; an id-less delta, or a carry under a minted say or none, joins.
-func (t *Turn) TakeCarry(ctx context.Context, key, sayID string) (string, []Sealed, error) {
+// head reports whether the delta's say (sayID, else the say the lane is accumulating) has opened
+// no text entry in this lane yet, read after any seal TakeCarry made.
+func (t *Turn) TakeCarry(ctx context.Context, key, sayID string) (carry string, head bool, sealed []Sealed, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	l := t.lanes[key]
-	if l == nil || l.carry == "" {
-		return "", nil, nil
+	if l == nil {
+		return "", true, nil, nil
 	}
-	if from := l.carrySay; sayID != "" && from.id != "" && !from.minted && from.id != sayID {
+	if from := l.carrySay; l.carry != "" && sayID != "" && from.id != "" && !from.minted && from.id != sayID {
 		if t.closed {
-			return "", nil, ErrClosed
+			return "", false, nil, ErrClosed
 		}
-		sealed, err := t.sealLane(ctx, key)
-		return "", sealed, err
+		sealed, err = t.sealLane(ctx, key)
+		return "", l.opensSay(sayID), sealed, err
 	}
-	carry := l.carry
+	carry = l.carry
 	l.carry, l.carrySay = "", sayRef{}
-	return carry, nil, nil
+	return carry, l.opensSay(sayID), nil, nil
 }
 
-// SetSteerCarry replaces what lane key withholds. sayID attributes it, so a carry released
+// opensSay reports whether a text delta of sayID would open its say's first entry in l.
+func (l *lane) opensSay(sayID string) bool {
+	say := sayID
+	if say == "" {
+		say = l.say.id
+	}
+	return say == "" || l.seg[say] == 0
+}
+
+// SetCarry replaces what lane key withholds. sayID attributes it, so a carry released
 // with nothing open opens an entry under its own say. An absent sayID takes the say the lane
 // is accumulating, which an id-less delta continues; with none it stays absent.
-func (t *Turn) SetSteerCarry(key, sayID, carry string) {
+func (t *Turn) SetCarry(key, sayID, carry string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	l := t.laneOf(key)
@@ -391,7 +431,7 @@ func (t *Turn) EngineError() *marotte.EngineError {
 	return t.agg.engine
 }
 
-// SealLane freezes lane key's open entry and settles its steer carry, for a caller that
+// SealLane freezes lane key's open entry and settles its carry, for a caller that
 // must END a lane's prose with nothing to append (a refusal explanation is metadata, not
 // assistant text). A no-op on a lane with nothing open or withheld.
 func (t *Turn) SealLane(ctx context.Context, key string) ([]Sealed, error) {
@@ -403,7 +443,7 @@ func (t *Turn) SealLane(ctx context.Context, key string) ([]Sealed, error) {
 	return t.sealLane(ctx, key)
 }
 
-// SealOpen freezes every lane's open entry and settles its steer carry, as Close does first, for a caller that
+// SealOpen freezes every lane's open entry and settles its carry, as Close does first, for a caller that
 // reads the sealed entries before choosing the turn's conclusion.
 func (t *Turn) SealOpen(ctx context.Context) ([]Sealed, error) {
 	t.mu.Lock()
@@ -976,7 +1016,7 @@ func (t *Turn) sealLane(ctx context.Context, key string) ([]Sealed, error) {
 func (l *lane) settleCarry() (released string, say sayRef) {
 	carry, carrySay := l.carry, l.carrySay
 	l.carry, l.carrySay = "", sayRef{}
-	if carry == "" || SealDropsSteerCarry(carry) {
+	if carry == "" || SealDropsCarry(carry) {
 		return "", sayRef{}
 	}
 	return carry, carrySay

@@ -49,7 +49,7 @@ type DefineEffect = Effect | "local";
 export const REPLAY_WINDOW_MS = 300_000;
 
 /** A keyed write's `replay`, declared only by a write whose second apply is harmless (a delete, a
- *  sign-out, a set-to-value): the server keeps no answer for a 5xx, a 429 or across its restart,
+ *  sign-out, a set-to-value): the server keeps only a 2xx answer, and none across its restart,
  *  so a replay can run the write again. A create with an error notification declares it with no
  *  `retry`, so only the person's Retry resends it; one whose form shows its failure takes
  *  `pressAgainReplays` (press-again.ts) instead. */

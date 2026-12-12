@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
+	"github.com/cplieger/marotte/internal/translate"
 )
 
 const (
@@ -133,12 +134,18 @@ type mcpAppCardKey struct {
 	callID string
 }
 
-// mcpAppCard is how many per-call app_call entries a card's log holds, counted from the log at its first mount and
-// kept while any mount of the card or any of their calls lives, so two tabs share one cap.
+// mcpAppCard is one card's state its mounts share, kept while any mount of the card or any of their calls lives: so
+// two tabs share one cap on the per-call app_call entries its log holds, counted from the log at its first mount.
 type mcpAppCard struct {
-	key   mcpAppCardKey
-	filed int
-	refs  int
+	key mcpAppCardKey
+	// calls is the tool of each view call in flight, by call id: the owner of the asks those calls raise.
+	calls map[string]string
+	// server and session are the first mount's, which every mount of the card shares; the card outlives its mounts
+	// while a call is in flight.
+	server  string
+	session string
+	filed   int
+	refs    int
 }
 
 // mcpAppMounts is the in-memory mount table; a restart drops every mount, which the host meets as mount-gone.
@@ -180,7 +187,7 @@ func (t *mcpAppMounts) add(m *mcpAppMount, filed int) {
 	t.mu.Lock()
 	key := mcpAppCardKey{chat: m.chat, turn: m.turn, callID: m.callID}
 	if m.card = t.cards[key]; m.card == nil {
-		m.card = &mcpAppCard{key: key, filed: filed}
+		m.card = &mcpAppCard{key: key, server: m.server, session: m.session, filed: filed}
 		t.cards[key] = m.card
 	}
 	m.card.refs++
@@ -244,8 +251,8 @@ func (m *mcpAppMount) takeCounterLocked() int {
 	return more
 }
 
-// beginCall admits one call of the view into m, false once m has ended. Every admitted call is recorded once.
-func (t *mcpAppMounts) beginCall(m *mcpAppMount) bool {
+// beginCall admits m's view call callID of tool into m, false once m has ended. Every admitted call is recorded once.
+func (t *mcpAppMounts) beginCall(m *mcpAppMount, callID, tool string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if m.ended || t.byID[m.id] != m {
@@ -253,6 +260,10 @@ func (t *mcpAppMounts) beginCall(m *mcpAppMount) bool {
 	}
 	m.inflight++
 	m.card.refs++
+	if m.card.calls == nil {
+		m.card.calls = map[string]string{}
+	}
+	m.card.calls[callID] = tool
 	return true
 }
 
@@ -278,19 +289,45 @@ func (t *mcpAppMounts) unclaimRow(m *mcpAppMount) {
 	m.card.filed--
 }
 
-// endCall settles one admitted call. A call whose start was filed already holds its entry; any other gets one when
-// the card has room (file), else it is counted. more is the counter m files now.
-func (t *mcpAppMounts) endCall(m *mcpAppMount, started bool) (file bool, more int) {
+// endCall settles admitted call callID. A call whose start was filed already holds its entry; any other gets one when
+// the card has room (file), else it is counted. more is the counter m files now; idle is true when callID was the
+// card's last call in flight, so the asks its calls raised have no owner left.
+func (t *mcpAppMounts) endCall(m *mcpAppMount, callID string, started bool) (file bool, more int, idle bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	m.inflight--
+	delete(m.card.calls, callID)
+	idle = len(m.card.calls) == 0
 	if !started {
 		if file = m.claimRowLocked(); !file {
 			m.more++
 		}
 	}
 	t.releaseLocked(m.card)
-	return file, m.takeCounterLocked()
+	return file, m.takeCounterLocked(), idle
+}
+
+// viewCall answers chatID's card for tool call toolCallID read on session: its server, the tool of its in-flight
+// view calls ("" when they are of several), and whether one is in flight.
+func (t *mcpAppMounts) viewCall(chatID marotte.ChatID, session, toolCallID string) (server, tool string, state translate.ViewCallState) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for key, c := range t.cards {
+		if key.chat != chatID || key.callID != toolCallID || c.session != session {
+			continue
+		}
+		if len(c.calls) == 0 {
+			return c.server, "", translate.ViewCallIdle
+		}
+		for _, name := range c.calls {
+			if tool != "" && name != tool {
+				return c.server, "", translate.ViewCallLive
+			}
+			tool = name
+		}
+		return c.server, tool, translate.ViewCallLive
+	}
+	return "", "", translate.ViewCallNone
 }
 
 func (t *mcpAppMounts) noteRevert(m *mcpAppMount, revert string) {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/specapproval"
 )
 
 // An unread document is a retryable 503: never a 404, and never an approval of a design
@@ -61,5 +63,20 @@ func TestCmdApproveSpecPhase_AnUnreadRepoTreeLeavesOtherTreesAnswerable(t *testi
 		if statusOf(err) != want {
 			t.Errorf("approve %s: status = %d, want %d (body %s)", dir, statusOf(err), want, errText(err))
 		}
+	}
+}
+
+func TestCmdApproveSpecPhase_AnUnreadApprovalsFileIsUnavailable(t *testing.T) {
+	ws, hashes := seedSpec(t, map[string]string{"design.md": "# Design\n"})
+	bus := &capturingBus{}
+
+	_, err := cmdApproveSpecPhase(t.Context(), &fakeApprovals{err: specapproval.ErrUnread}, ws, bus,
+		approveReq(t, ".kiro/specs/demo", "design", hashes["design.md"]))
+
+	if statusOf(err) != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503 (body %s)", statusOf(err), errText(err))
+	}
+	if len(bus.events) != 0 {
+		t.Errorf("an unrecorded approval broadcast %d frames", len(bus.events))
 	}
 }

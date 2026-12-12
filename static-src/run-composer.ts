@@ -104,7 +104,7 @@ let draftKey = "";
  *  to the same step reuses that id, the action's idempotency key, so the server replays the first
  *  answer rather than delivering the words twice. Keyed by id because drafts are per step: a send
  *  settles only its own entry, so another send, to any step, cannot orphan a restored draft's id. A
- *  refusal drops its entry and the next send mints a fresh id, or the replay would refuse again. */
+ *  refusal drops its entry and the next send mints a fresh id. */
 const unknownSends = new Map<string, { key: string; text: string }>();
 /** Draft keys with a send awaiting its reply. While a key is here its draft cannot change (the box
  *  is held read-only and Edit takes nothing into it), so a refusal restores without overwriting. */

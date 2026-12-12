@@ -4,8 +4,9 @@
 //
 // One 0600 file beside the chats directory (not beside the docs, which are often a git
 // tree). Shaped like internal/tabs: whole-document atomic rewrites, mode verified on a
-// descriptor, a malformed file warns and starts empty (invariant 6). Unlike tabs it MERGES a
-// phase into the record under the write lock, so a phase approved in between is not dropped.
+// descriptor. A file it cannot read is held and every write refused until a later start reads
+// it; a file it cannot parse is moved aside (invariant 6). Unlike tabs it MERGES a phase into
+// the record under the write lock, so a phase approved in between is not dropped.
 package specapproval
 
 import (
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -62,7 +64,13 @@ var (
 	// ErrTooMany means maxSpecs specs already carry an approval. Approving a
 	// phase of a spec already in the record is never refused by it.
 	ErrTooMany = errors.New("too many specs carry an approval")
+	// ErrUnread means this start could not read the file, so the store refuses every write
+	// rather than replace it.
+	ErrUnread = errors.New("spec approvals file unread")
 )
+
+// moveAside is a seam: a test running as root cannot make a rename fail.
+var moveAside = asidefile.Move
 
 // sha256Hex matches a lowercase sha256 hex digest, which is what internal/spec
 // hashes a document to.
@@ -103,7 +111,7 @@ type record struct {
 }
 
 // file is the on-disk document: one entry per spec dir, each a phase-keyed map. No version
-// field: an unreadable document already warns and starts empty.
+// field: an unparseable document is moved aside.
 type file struct {
 	Specs map[string]map[string]record `json:"specs"`
 }
@@ -112,6 +120,8 @@ type file struct {
 // The ZERO VALUE IS NOT USABLE — it would persist to the empty path; construct
 // with NewStore.
 type Store struct {
+	// held is non-nil while the file is held unread; set in NewStore and never changed.
+	held  error
 	specs map[string]map[string]record // guarded by stateMu
 	// path is immutable after construction, so it is read without a lock.
 	path    string
@@ -120,24 +130,33 @@ type Store struct {
 }
 
 // NewStore opens (or starts) the store at <dir>/spec-approvals.json. It ALWAYS returns a
-// usable store; the error is diagnostic (warn and continue). The mode verdict comes BEFORE any
-// read: filemode.EnforceFile refuses a planted symlink and a FIFO that would block boot.
+// store that serves reads; the error is diagnostic (warn and continue) and names what was done.
+// A file it cannot verify or read is held: the store serves empty and Approve returns
+// ErrUnread. A file it cannot parse is moved aside and the store starts empty; a failed move
+// holds it. The mode verdict comes BEFORE any read: filemode.EnforceFile refuses a planted
+// symlink and a FIFO that would block boot.
 func NewStore(dir string) (*Store, error) {
 	s := &Store{path: filepath.Join(dir, fileName), specs: map[string]map[string]record{}}
 	if _, err := filemode.EnforceFile(s.path, fileMode); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if asidefile.Absent(err) {
 			return s, nil // first run
 		}
-		// No read on this branch: the name is exactly what could not be verified.
-		return s, fmt.Errorf("verify mode of %s (starting empty): %w", s.path, err)
+		s.held = ErrUnread
+		return s, fmt.Errorf("verify mode of %s (held, approvals refused): %w", s.path, err)
 	}
 	data, err := readBounded(s.path)
 	if err != nil {
-		return s, fmt.Errorf("read %s (starting empty): %w", s.path, err)
+		s.held = ErrUnread
+		return s, fmt.Errorf("read %s (held, approvals refused): %w", s.path, err)
 	}
 	var doc file
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return s, fmt.Errorf("parse %s (starting empty): %w", s.path, err)
+		aside, mvErr := moveAside(s.path)
+		if mvErr != nil {
+			s.held = ErrUnread
+			return s, fmt.Errorf("parse %s (held, approvals refused; move aside: %w): %w", s.path, mvErr, err)
+		}
+		return s, fmt.Errorf("parse %s (moved aside to %s, starting empty): %w", s.path, aside, err)
 	}
 	s.specs = sanitize(doc.Specs)
 	return s, nil
@@ -194,8 +213,8 @@ func validDir(dir string) bool {
 
 // Approve records that a human approved phase of the spec at dir, against hash, MERGED into
 // the record under the write lock. Re-approving overwrites. Whether hash still matches the
-// document is the caller's precondition. Returns ErrBadDir, ErrBadPhase, errBadHash or
-// ErrTooMany; on any error nothing is applied.
+// document is the caller's precondition. Returns ErrUnread while the file is held, else
+// errBadDir, errBadPhase, errBadHash or ErrTooMany; on any error nothing is applied.
 func (s *Store) Approve(ctx context.Context, dir, phase, hash, user string) error {
 	switch {
 	case !validDir(dir):
@@ -206,6 +225,10 @@ func (s *Store) Approve(ctx context.Context, dir, phase, hash, user string) erro
 		return fmt.Errorf("%w: %q", errBadHash, hash)
 	case len(user) > maxUserBytes:
 		return fmt.Errorf("%w: %d bytes", errBadDir, len(user))
+	}
+
+	if s.held != nil {
+		return s.held
 	}
 
 	s.writeMu.Lock()

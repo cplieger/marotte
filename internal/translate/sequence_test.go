@@ -286,24 +286,32 @@ func TestSequence_MCPStatus_CapturesResourceTemplates(t *testing.T) {
 
 type mcpCaptureDeps struct {
 	*baseDeps
-	frames    *[]capturedMCPFrame
-	connected *string
-	tools     *[]string
-	prompts   *[]marotte.MCPPromptInfo
-	resources *[]marotte.MCPResourceInfo
-	templates *[]marotte.MCPResourceTemplateInfo
-	disabled  *[]string
-	failures  *[]mcpFailure
-	oauth     *[]string
-	sources   map[string]marotte.MCPSource
+	frames      *[]capturedMCPFrame
+	connected   *string
+	tools       *[]string
+	prompts     *[]marotte.MCPPromptInfo
+	resources   *[]marotte.MCPResourceInfo
+	templates   *[]marotte.MCPResourceTemplateInfo
+	disabled    *[]string
+	failures    *[]mcpFailure
+	oauth       *[]string
+	sources     map[string]marotte.MCPSource
+	disconnects *[]mcpDisconnect
 }
 
 func (d *mcpCaptureDeps) MCPRecorder() mcpRecorder {
 	return &captureMCPRecorder{
 		frames: d.frames, connected: d.connected, tools: d.tools, prompts: d.prompts,
 		resources: d.resources, templates: d.templates, disabled: d.disabled, failures: d.failures,
-		oauth: d.oauth, sources: d.sources,
+		oauth: d.oauth, sources: d.sources, disconnects: d.disconnects,
 	}
+}
+
+// mcpDisconnect is one NoteMCPCallDisconnected call.
+type mcpDisconnect struct {
+	chat    marotte.ChatID
+	session marotte.SessionID
+	server  string
 }
 
 // mcpFailure is one failed server in a recorded frame, so a test can read the reason
@@ -320,16 +328,24 @@ type capturedMCPFrame struct {
 }
 
 type captureMCPRecorder struct {
-	frames    *[]capturedMCPFrame
-	connected *string
-	tools     *[]string
-	prompts   *[]marotte.MCPPromptInfo
-	resources *[]marotte.MCPResourceInfo
-	templates *[]marotte.MCPResourceTemplateInfo
-	disabled  *[]string
-	failures  *[]mcpFailure
-	oauth     *[]string
-	sources   map[string]marotte.MCPSource
+	frames      *[]capturedMCPFrame
+	connected   *string
+	tools       *[]string
+	prompts     *[]marotte.MCPPromptInfo
+	resources   *[]marotte.MCPResourceInfo
+	templates   *[]marotte.MCPResourceTemplateInfo
+	disabled    *[]string
+	failures    *[]mcpFailure
+	oauth       *[]string
+	sources     map[string]marotte.MCPSource
+	disconnects *[]mcpDisconnect
+}
+
+// NoteMCPCallDisconnected records each disconnected call's chat, session and server.
+func (r *captureMCPRecorder) NoteMCPCallDisconnected(_ context.Context, chatID marotte.ChatID, sessionID marotte.SessionID, server string) {
+	if r.disconnects != nil {
+		*r.disconnects = append(*r.disconnects, mcpDisconnect{chat: chatID, session: sessionID, server: server})
+	}
 }
 
 // RecordSessionStatus fans the frame out by state, so each test reads only what it pins.

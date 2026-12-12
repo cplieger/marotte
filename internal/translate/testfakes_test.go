@@ -76,6 +76,9 @@ type nopMCPRecorder struct{}
 
 func (nopMCPRecorder) RecordSessionStatus(context.Context, marotte.SessionID, MCPSessionStatus) {}
 
+func (nopMCPRecorder) NoteMCPCallDisconnected(context.Context, marotte.ChatID, marotte.SessionID, string) {
+}
+
 var _ mcpRecorder = nopMCPRecorder{}
 
 // hostDouble names every role a Translator takes, so one value fills every slot of Roles.
@@ -132,5 +135,15 @@ func rolesOf(d hostDouble) *Roles {
 		TurnInterrupt: d,
 		Metering:      d,
 		Compaction:    d,
+		AppViews:      noAppViews{},
 	}
 }
+
+// noAppViews names no app card, so every elicitation is a turn's.
+type noAppViews struct{}
+
+func (noAppViews) ViewCallFor(marotte.ChatID, string, string) (*marotte.MCPToolIdentity, ViewCallState) {
+	return nil, ViewCallNone
+}
+
+var _ appViewCalls = noAppViews{}

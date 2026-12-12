@@ -412,25 +412,28 @@ func TestStepEnd_AStoredModelCallLimitFailureOfAStepKASCompletedOnSuccessReadsCo
 	})
 }
 
-// TestStepEnd_AStepKASCompletedWithNoSignalAfterAnEmptyAnswerReadsFailed replays kiro-cli 3.0.0's empty end_turn
-// after a tool result: KAS records the step completed with no signal, and its session holds no answer or KAS's
-// "No assistant response was recorded" stand-in.
+// TestStepEnd_AStepKASCompletedWithNoSignalAfterAnEmptyAnswerReadsFailed replays an empty end_turn after a tool
+// result: KAS records the step completed with no signal, and its session holds no answer or only KAS's
+// alternation placeholder, which the text filter drops.
 func TestStepEnd_AStepKASCompletedWithNoSignalAfterAnEmptyAnswerReadsFailed(t *testing.T) {
 	t.Parallel()
 	const (
 		id      = "wf_aabb60d3e105b178"
 		session = "step-session-1"
-		stand   = "(No assistant response was recorded for the preceding turn. This placeholder was inserted automatically to preserve message alternation.)"
 	)
 	path := []string{id, "review-b"}
 	nodePath := workflow.PathKey(path)
 	for _, tc := range []struct {
 		desc, before, after, signal string
+		// answer is the text entry after the tool result, when it is not after itself.
+		answer string
 		// card is a marotte card filed after the answer: kiro-cli fires a Stop hook after the model's last word.
 		card   marotte.ToolKind
 		failed bool
 	}{
-		{desc: "KAS's stand-in after the tool result", before: "Reading the diff.", after: stand, failed: true},
+		{desc: "KAS's stand-in after the tool result", before: "Reading the diff.", after: kasStandIn, failed: true},
+		{desc: "the stand-in's short form after the tool result", before: "Reading the diff.", after: kasStandInShort, failed: true},
+		{desc: "the stand-in, then an answer", after: kasStandIn + "\n\nTwo findings, written to the review file.", answer: "Two findings, written to the review file."},
 		{desc: "an answer, then a Stop hook's card", after: "Two findings, written to the review file.", card: marotte.ToolKindHook},
 		{desc: "an answer, then a steering box", after: "Two findings, written to the review file.", card: marotte.ToolKindSteering},
 		{desc: "nothing after the tool result but a Stop hook's card", before: "Reading the diff.", card: marotte.ToolKindHook, failed: true},
@@ -453,9 +456,7 @@ func TestStepEnd_AStepKASCompletedWithNoSignalAfterAnEmptyAnswerReadsFailed(t *t
 				t.Fatal("Setup: the step has no open turn")
 			}
 			if tc.before != "" {
-				if _, err := turn.TextDelta(t.Context(), "", "say-1", tc.before); err != nil {
-					t.Fatalf("Setup: text: %v", err)
-				}
+				stepSays(t, h, "", step, "say-1", tc.before)
 			}
 			if _, err := turn.ToolCall(t.Context(), "", &marotte.EntryToolCall{ID: "call-1", Title: "rg", Kind: marotte.ToolKindOther}); err != nil {
 				t.Fatalf("Setup: tool call: %v", err)
@@ -464,9 +465,7 @@ func TestStepEnd_AStepKASCompletedWithNoSignalAfterAnEmptyAnswerReadsFailed(t *t
 				t.Fatalf("Setup: tool result: %v", err)
 			}
 			if tc.after != "" {
-				if _, err := turn.TextDelta(t.Context(), "", "say-2", tc.after); err != nil {
-					t.Fatalf("Setup: text: %v", err)
-				}
+				stepSays(t, h, "", step, "say-2", tc.after)
 			}
 			if tc.card != "" {
 				if _, err := turn.ToolCall(t.Context(), "", &marotte.EntryToolCall{ID: "card-1", Title: "Hook fired: news", Kind: tc.card}); err != nil {
@@ -497,6 +496,23 @@ func TestStepEnd_AStepKASCompletedWithNoSignalAfterAnEmptyAnswerReadsFailed(t *t
 					t.Errorf("step_ends[%s] = %+v, want no row", nodePath, end)
 				case grade != nil && (!named || end != marotte.RunStepEnd{Outcome: grade.Outcome, FailureKind: grade.FailureKind, FailureReason: grade.FailureReason}):
 					t.Errorf("step_ends[%s] = %+v (named %v), want %+v", nodePath, end, named, *grade)
+				}
+			})
+			t.Run("the step's text", func(t *testing.T) {
+				var texts []string
+				for _, e := range transcriptOf(t, h, id, nodePath) {
+					var p marotte.EntryText
+					if e.Kind == marotte.EntryKindText && json.Unmarshal(e.Payload, &p) == nil {
+						texts = append(texts, p.Text)
+					}
+				}
+				for _, text := range texts {
+					if strings.Contains(text, turnlog.AlternationEchoOpener) {
+						t.Errorf("a text entry holds KAS's placeholder: %q", text)
+					}
+				}
+				if tc.answer != "" && (len(texts) == 0 || texts[len(texts)-1] != tc.answer) {
+					t.Errorf("text entries are %q, want the last to read %q", texts, tc.answer)
 				}
 			})
 			t.Run("the step's turn", func(t *testing.T) {

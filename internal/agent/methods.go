@@ -26,6 +26,13 @@ const (
 	methodKiroConfigurationSet   = "_kiro/configuration/set"                 // C→A request: {krn, value, layer} → {setting}; a refusal carries data {reason: locked|notGranted|unavailable, layer}
 )
 
+// KAS's command sandbox status, engine-global and pushed to every local session, and the MCP refusal that
+// _kiro/governance/state's features.mcpEnabled and disabledReason already carry whole.
+const (
+	methodKiroSandboxStatus         = "_kiro/sandbox/status"          // A→C notification: {sessionId, status, backend?, reason?, fsMode?, networkMode?, mcpSandboxed?}
+	methodKiroMCPGovernanceDisabled = "_kiro/mcp/governance_disabled" // A→C notification: {sessionId, reason}
+)
+
 // KAS's MCP client-secret requests, C→A and session-less, advertised only with _meta.kiro.secretStorage declared:
 // KAS stores the secret through _kiro/secret/store and reconnects every running server with that url and clientId.
 const (

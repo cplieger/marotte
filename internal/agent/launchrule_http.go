@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -102,6 +103,9 @@ func (rr *runRoutes) ruleState(r *launchrule.Rule) (launchrule.State, error) {
 }
 
 func (rr *runRoutes) handleLaunchRuleCreate(w http.ResponseWriter, r *http.Request) {
+	if refuseProgramSave(w, r) {
+		return
+	}
 	rule, _, ok := readRuleBody(w, r, false)
 	if !ok || !rr.prepareRule(r.Context(), w, &rule, nil) {
 		return
@@ -113,6 +117,9 @@ func (rr *runRoutes) handleLaunchRuleCreate(w http.ResponseWriter, r *http.Reque
 // handleLaunchRuleReplace serves PUT /api/launch-rules/{id}: the rule's recipe stays, everything else is
 // replaced. A body may carry confirm_drop, the held-event count an edit of the watched population drops.
 func (rr *runRoutes) handleLaunchRuleReplace(w http.ResponseWriter, r *http.Request) {
+	if refuseProgramSave(w, r) {
+		return
+	}
 	id := r.PathValue("id")
 	prev, found := rr.runs.launchRules.Get(id)
 	if !found {
@@ -186,6 +193,20 @@ func (rr *runRoutes) handleLaunchRuleDismissGap(w http.ResponseWriter, r *http.R
 	state, stateErr := rr.ruleState(&rule)
 	slog.Info("launch rule gaps dismissed", "id", logsafe.Field(id))
 	httpserver.WriteJSON(w, launchRuleViewOf(&rule, &state, stateErr))
+}
+
+// refuseProgramSave answers 403 owner_only and reports true when a program (apicaller.Is) sends a rule save: a saved
+// rule's runs take the owner's scheduled auto-approve. A delete or a gap dismissal starts no run, so it stays open.
+func refuseProgramSave(w http.ResponseWriter, r *http.Request) bool {
+	if !apicaller.Is(r) {
+		return false
+	}
+	slog.Warn("request refused: owner-only route from a program", "method", r.Method, "route", r.Pattern)
+	httpserver.WriteJSONStatus(w, http.StatusForbidden, map[string]string{
+		"error":  "launch rules are changed from marotte's page; a program cannot change them",
+		"reason": apicaller.ReasonOwnerOnly,
+	})
+	return true
 }
 
 // readRuleBody decodes a client's rule, refusing server-written and unknown fields with a 400. withConfirm takes

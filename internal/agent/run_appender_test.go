@@ -437,8 +437,28 @@ func (g *wakeRig) wakes() []string {
 
 var wakeStepPath = []string{wakeRunID, "seat-b"}
 
-// kasStandIn is KAS's ensureAlternatingMessages placeholder, which one model echoed as its whole answer.
-const kasStandIn = "(No assistant response was recorded for the preceding turn. This placeholder was inserted automatically to preserve message alternation.)"
+const (
+	// kasStandIn is KAS's ensureAlternatingMessages placeholder (kiro-cli 3.10.2), which one model echoed as its
+	// whole answer; kasStandInShort is the shorter form a model repeats.
+	kasStandIn = "(No assistant response was recorded for the preceding turn. This placeholder was inserted " +
+		"automatically to preserve message alternation \u2014 it is not a reply the assistant produced.)"
+	kasStandInShort = "(No assistant response was recorded for the preceding turn. This placeholder was inserted " +
+		"automatically to preserve message alternation.)"
+)
+
+// stepSays sends text as say sayID of a step's session through the translator, so it meets the text filter.
+func stepSays(t *testing.T, h *Runtime, chatID marotte.ChatID, step *translate.RunStep, sayID, text string) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"content": map[string]any{"type": "text", "text": text},
+		"_meta":   map[string]any{"kiro": map[string]any{"messageId": sayID}},
+	})
+	if err != nil {
+		t.Fatalf("Setup: chunk: %v", err)
+	}
+	attr := translate.FrameAttribution{Step: true, RunID: step.RunID, NodePath: step.NodePath, SessionID: step.SessionID}
+	h.translator.HandleAssistantChunk(t.Context(), chatID, raw, false, attr)
+}
 
 // endStep drives the step's one turn as the frames recorded it: text, a tool call to its result, then after, then
 // the turn_end and KAS's node_complete.
@@ -452,9 +472,7 @@ func (g *wakeRig) endStep(t *testing.T, before, after string, stop marotte.StopR
 		t.Fatal("Setup: the step has no open turn")
 	}
 	if before != "" {
-		if _, err := turn.TextDelta(t.Context(), "", "say-1", before); err != nil {
-			t.Fatalf("Setup: text: %v", err)
-		}
+		stepSays(t, g.h, parkChat, step, "say-1", before)
 	}
 	if _, err := turn.ToolCall(t.Context(), "", &marotte.EntryToolCall{ID: "call-1", Title: "rg", Kind: marotte.ToolKindOther}); err != nil {
 		t.Fatalf("Setup: tool call: %v", err)
@@ -463,9 +481,7 @@ func (g *wakeRig) endStep(t *testing.T, before, after string, stop marotte.StopR
 		t.Fatalf("Setup: tool result: %v", err)
 	}
 	if after != "" {
-		if _, err := turn.TextDelta(t.Context(), "", "say-2", after); err != nil {
-			t.Fatalf("Setup: text: %v", err)
-		}
+		stepSays(t, g.h, parkChat, step, "say-2", after)
 	}
 	if !g.h.runs.RunStopReason(wakeRunID, nodePath, stop) {
 		t.Fatal("Setup: RunStopReason refused on the open turn")

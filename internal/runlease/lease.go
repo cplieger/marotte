@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/marotte"
 )
 
 // Origin says which launch produced the run: scheduled (bounded by its next slot and the
@@ -90,6 +91,9 @@ type Lease struct {
 	RunLabel string `json:"run_label,omitempty"`
 	// KeepChats is every chat holding this run's keep fact, which each sign of life rewrites. It only grows.
 	KeepChats []string `json:"keep_chats,omitempty"`
+	// StoppedProcesses is, per step session, the note owed about the terminals a recycle of the run's host session
+	// stopped, sent when that step's turn is next bound.
+	StoppedProcesses []marotte.StoppedProcessNote `json:"stopped_processes,omitempty"`
 	// Depth is the chain depth of the turn whose agent launched the run, 0 for a run a person launched.
 	Depth int `json:"depth,omitempty"`
 	// Unattended marks a run with nobody to answer a permission request, which arms
@@ -119,10 +123,14 @@ func (l *Lease) HostPresets() ([]string, error) {
 	return slices.Clone(l.Host.Presets), nil
 }
 
-// clone copies l, its host security included, so no caller shares the store's slice.
+// clone copies l, its host security and notes included, so no caller shares the store's slices.
 func (l *Lease) clone() Lease {
 	out := *l
 	out.KeepChats = slices.Clone(l.KeepChats)
+	out.StoppedProcesses = slices.Clone(l.StoppedProcesses)
+	for i := range out.StoppedProcesses {
+		out.StoppedProcesses[i].Processes = slices.Clone(out.StoppedProcesses[i].Processes)
+	}
 	if out.Host != nil {
 		h := HostSecurity{Presets: slices.Clone(out.Host.Presets)}
 		out.Host = &h

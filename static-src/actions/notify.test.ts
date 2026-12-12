@@ -20,7 +20,7 @@ vi.mock("../push-util.js", () => ({
 }));
 
 import { unsubscribePush, registerPush } from "./notify.js";
-import { apiGet, apiPost } from "../api-client.js";
+import { apiGetOrError, apiPost } from "../api-client.js";
 import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
 import { getActionLog as recentLog } from "@cplieger/reactive/actions";
 import * as toast from "../toast.js";
@@ -87,13 +87,39 @@ describe("registerPush", () => {
       value: { register: () => Promise.resolve(mockReg) },
       configurable: true,
     });
-    vi.mocked(apiGet).mockResolvedValue(null);
+    vi.mocked(apiGetOrError).mockResolvedValue({
+      ok: false,
+      status: 0,
+      data: null,
+      error: "",
+      code: "network",
+    });
 
     const result = await registerPush.dispatch(undefined);
     expect(result).toBeNull();
     const log = recentLog();
     expect(log[0]?.status).toBe("error");
     expect(log[0]?.error?.code).toBe("network");
+  });
+
+  it("names the server's reason when it holds no VAPID key", async () => {
+    const mockReg = { pushManager: { subscribe: vi.fn() } };
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { register: () => Promise.resolve(mockReg), ready: Promise.resolve(mockReg) },
+      configurable: true,
+    });
+    const reason = "push is off: the VAPID keys could not be read or generated; see the server log";
+    vi.mocked(apiGetOrError).mockResolvedValue({
+      ok: false,
+      status: 503,
+      data: null,
+      error: reason,
+    });
+
+    const result = await registerPush.dispatch(undefined);
+    expect(result).toBeNull();
+    expect(recentLog()[0]?.error?.message).toBe(reason);
+    expect(mockReg.pushManager.subscribe).not.toHaveBeenCalled();
   });
 
   it("unsubscribes by the endpoint it posted when cancelled after the post", async () => {
@@ -104,7 +130,12 @@ describe("registerPush", () => {
       value: { register: async () => reg, ready: Promise.resolve(reg) },
       configurable: true,
     });
-    vi.mocked(apiGet).mockResolvedValue({ publicKey: "key" });
+    vi.mocked(apiGetOrError).mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { publicKey: "key" },
+      error: "",
+    });
     let answerPost = (_v: unknown): void => undefined;
     vi.mocked(apiPost).mockImplementation(async (path: string) =>
       path === "/api/push/subscribe"

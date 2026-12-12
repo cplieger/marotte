@@ -680,6 +680,27 @@ func TestOrphanStateFileReportedNotRemoved(t *testing.T) {
 	}
 }
 
+func TestOrphansOmitsAStateFileItCannotLoad(t *testing.T) {
+	dir := t.TempDir()
+	openStore(t, dir)
+	orphan := statePath(dir, "AAAAAAAAAAAAAAAAAAAAAA")
+	if err := os.MkdirAll(filepath.Dir(orphan), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(orphan, []byte(`{"status":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := openStore(t, dir).Orphans()
+
+	if _, ok := got["AAAAAAAAAAAAAAAAAAAAAA"]; ok {
+		t.Errorf("Orphans() = %v, want the unparseable file left out", got)
+	}
+	if _, err := os.Stat(orphan); err != nil {
+		t.Errorf("the unparseable orphan after a load: %v, want it left on disk", err)
+	}
+}
+
 // unreadableBodies are state files that do not parse.
 var unreadableBodies = map[string]string{
 	"not json":                  `{"status":`,

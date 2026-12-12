@@ -9,15 +9,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/marotte"
 )
+
+// Seams: a test running as root cannot provoke EACCES or a failed rename.
+var (
+	readFile  = os.ReadFile
+	moveAside = asidefile.Move
+)
+
+// errSubsUnread is Subscribe's refusal while push-subs.json is held.
+var errSubsUnread = errors.New("the push subscription file could not be read, so this browser was not subscribed; " +
+	"fix push-subs.json and restart marotte")
 
 func (s *Service) keysPath() string { return filepath.Join(s.dir, "vapid-keys.json") }
 func (s *Service) subsPath() string { return filepath.Join(s.dir, "push-subs.json") }
@@ -56,36 +66,46 @@ func (s *Service) loadKeys() {
 	slog.Info("push: generated VAPID keys")
 }
 
-// adoptStoredKeys loads vapid-keys.json and reports whether the service now has
-// its keypair settled. false means the caller must generate one.
+// adoptStoredKeys loads vapid-keys.json and reports whether loadKeys is done: the stored keypair adopted, or
+// the file held because it could not be read. false means the caller must generate one.
 //
-// Every outcome short of a missing file is logged, because the contents of this
-// file are the only explanation a reader gets for the stored subscriptions
-// dying: a replacement keypair cannot sign for any of them.
+// A held file stays untouched and push stays off for this boot, because a replacement keypair cannot sign for
+// any stored subscription. An unusable file is moved aside before the caller writes a new one.
 func (s *Service) adoptStoredKeys() bool {
-	data, err := os.ReadFile(s.keysPath())
+	data, err := readFile(s.keysPath())
+	if asidefile.Absent(err) {
+		return false
+	}
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			slog.Error("push: read VAPID keys", "error", err, "path", s.keysPath())
-		}
-		return false
+		slog.Error("push: read VAPID keys, push is off; fix its permissions and restart marotte",
+			"error", err, "path", s.keysPath())
+		s.healthy = false
+		return true
 	}
-	if unusable := s.adoptKeyPair(data); unusable != nil {
-		slog.Error("push: stored VAPID keys unusable, generating a replacement",
-			"path", s.keysPath(), "error", unusable, "hint", pushResubscribeHint)
-		return false
+	unusable := s.adoptKeyPair(data)
+	if unusable == nil {
+		return true
 	}
-	return true
+	s.keys = vapidKeys{}
+	aside, mvErr := moveAside(s.keysPath())
+	if mvErr != nil {
+		slog.Error("push: stored VAPID keys unusable and could not be moved aside, push is off",
+			"path", s.keysPath(), "error", unusable, "move_error", mvErr)
+		s.healthy = false
+		return true
+	}
+	slog.Error("push: stored VAPID keys unusable, generating a replacement",
+		"path", s.keysPath(), "aside", aside, "error", unusable, "hint", pushResubscribeHint)
+	return false
 }
 
 // adoptKeyPair takes the keypair in data as the service's own, or reports why it
 // cannot sign. s.vapidPriv is set only on success.
 //
 // A file present but unable to sign is reported as unusable, so adoptStoredKeys
-// treats it exactly like a MISSING one and the caller's generate-and-persist path
-// heals it. Adopting one left the service permanently unhealthy with no way back:
-// a half-written {"publicKey":"…"} was accepted, every send was then dropped by
-// preflightSend's health gate, and no later boot could repair it (invariant 6).
+// moves it aside and the caller's generate-and-persist path heals it. Adopting a
+// half-written {"publicKey":"…"} would leave every send dropped by preflightSend's
+// health gate with no later boot able to repair it (invariant 6).
 func (s *Service) adoptKeyPair(data []byte) error {
 	if err := json.Unmarshal(data, &s.keys); err != nil {
 		return errors.New(jsonfault.Reason(err))
@@ -109,8 +129,7 @@ func (s *Service) adoptKeyPair(data []byte) error {
 // 401/403 forever and nothing here can tell them from working ones — which is
 // how push comes to be silently dead with no cause on the box.
 //
-// stored is the count loadSubs already read, so this costs no second read of
-// push-subs.json. A read or parse failure reaches loadSubs' own warning instead.
+// stored is the count loadSubs already read, so this costs no second read of push-subs.json.
 func (s *Service) reportOrphanedSubs(stored int) {
 	if !s.keysGenerated || stored == 0 {
 		return
@@ -119,26 +138,30 @@ func (s *Service) reportOrphanedSubs(stored int) {
 		"count", stored, "hint", pushResubscribeHint)
 }
 
-// A missing file is the first-boot state, reported as no subscriptions and no error.
-func (s *Service) readPersistedSubs() ([]marotte.PushSubscription, error) {
-	data, err := os.ReadFile(s.subsPath())
+// loadSubs reads push-subs.json. A missing file is the first-boot state. A file it cannot read is held (subsHeld),
+// so no write replaces it; one it cannot parse is moved aside, and a failed move holds it.
+func (s *Service) loadSubs() {
+	data, err := readFile(s.subsPath())
+	if asidefile.Absent(err) {
+		return
+	}
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
+		slog.Error("push: read subs, holding the file; fix its permissions and restart marotte",
+			"error", err, "path", s.subsPath())
+		s.subsHeld = errSubsUnread
+		return
 	}
 	var subs []marotte.PushSubscription
 	if err := json.Unmarshal(data, &subs); err != nil {
-		return nil, fmt.Errorf("parse %d bytes: %s", len(data), jsonfault.Reason(err))
-	}
-	return subs, nil
-}
-
-func (s *Service) loadSubs() {
-	subs, err := s.readPersistedSubs()
-	if err != nil {
-		slog.Warn("push: read subs", "error", err)
+		reason := fmt.Sprintf("parse %d bytes: %s", len(data), jsonfault.Reason(err))
+		aside, mvErr := moveAside(s.subsPath())
+		if mvErr != nil {
+			slog.Error("push: subs unparseable and could not be moved aside, holding the file",
+				"path", s.subsPath(), "error", reason, "move_error", mvErr)
+			s.subsHeld = errSubsUnread
+			return
+		}
+		slog.Error("push: subs unparseable, moved aside", "aside", aside, "error", reason)
 		return
 	}
 	// Re-run the allowlist at load time so a prior looser ruleset
@@ -207,6 +230,10 @@ func (s *Service) saveSubs(ctx context.Context) {
 }
 
 func (s *Service) writeSubsSnapshot(subs []marotte.PushSubscription) {
+	if s.subsHeld != nil {
+		slog.Warn("push: subscriptions not persisted", "error", s.subsHeld)
+		return
+	}
 	data, err := json.MarshalIndent(subs, "", "  ")
 	if err != nil {
 		slog.Error("push: marshal subscriptions", "error", err)

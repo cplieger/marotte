@@ -269,6 +269,21 @@ func TestOrphanStateFileCancelsItsRuns(t *testing.T) {
 	})
 }
 
+func TestOrphanStateFileThatDoesNotLoadIsLeftOnDisk(t *testing.T) {
+	inBubble(t, func(t *testing.T, tc *testConfirmer) {
+		kept := tc.createRule(runSpec("failure"))
+		tc.persist(kept.ID)
+		const orphan = "AAAAAAAAAAAAAAAAAAAAAA"
+		if err := os.WriteFile(statePath(tc, orphan), []byte(`{"status":`), 0o600); err != nil {
+			t.Fatalf("Setup: %v", err)
+		}
+		tc.restart()
+		if _, err := os.Stat(statePath(tc, orphan)); err != nil {
+			t.Errorf("the unparseable orphan after boot: %v, want it left on disk", err)
+		}
+	})
+}
+
 // A rule booted over an unparseable state file holds nothing a poll, an update or the write-failure tick could
 // write over the file.
 func TestUnreadableStateFileSurvivesPollAndTick(t *testing.T) {

@@ -76,8 +76,8 @@ func (s *Store) persist(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if s.recordOversized {
-		return errRecordOversized
+	if s.recordHeld != nil {
+		return s.recordHeld
 	}
 	kasDoc, _, err := s.readKASDoc()
 	if err != nil {

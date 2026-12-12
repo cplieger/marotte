@@ -120,8 +120,11 @@ type mcpView struct {
 	// failedSignIn is the last Sign in the engine refused in this session, kept while its server still waits so the
 	// row says why and offers Sign in again; a new claim clears it.
 	failedSignIn viewSignInFailure
-	session      marotte.SessionID
-	servers      []translate.MCPServerReport
+	// autoResets counts, per server, the automatic resets spent in this session over its life
+	// (maxSessionAutoResets). Every frame rebuilds the view, so RecordSessionStatus carries it forward.
+	autoResets map[string]int
+	session    marotte.SessionID
+	servers    []translate.MCPServerReport
 }
 
 // viewSignInFailure is a refused Sign in's server and the engine's reason; the zero value is none.
@@ -165,6 +168,9 @@ type mcpRegistry struct {
 	notifyCh chan struct{}
 	// launchResets counts each server's automatic resets since it last connected (resetFailedForLaunch).
 	launchResets map[string]int
+	// autoResetting is the servers with an automatic reset unanswered, at most one per name: KAS runs one instance's
+	// resets one at a time, and a second would connect it again.
+	autoResetting map[string]bool
 	// versions mints the `mcp_status` version commitLocked stamps rows with.
 	versions *subject.Versions
 	// now reads the clock for the sign-ins' and the anchors' deadlines.
@@ -206,6 +212,7 @@ func newMCPRegistry(engine *engineOwner, b *bus, lt *lifetime, cfg mcpNameSets,
 		servers:       make(map[string]*mcpServerRuntime),
 		rows:          make(map[string]*marotte.MCPServerStatus),
 		launchResets:  make(map[string]int),
+		autoResetting: make(map[string]bool),
 		notifyCh:      make(chan struct{}, 1),
 		now:           time.Now,
 	}
@@ -296,7 +303,8 @@ func (reg *mcpRegistry) RegisterRoutes(mux *http.ServeMux) {
 
 // RecordSessionStatus replaces sessionID's view with its frame and re-derives the records. A server the frame
 // reports connecting keeps the view's previous entry for it, and its standing Sign in; any other report for the
-// signing-in server ends that sign-in. The frame's identity provider block replaces the engine's.
+// signing-in server ends that sign-in. A new session's first frame resets each server it lists failed
+// (autoResetFirstFailedLocked). The frame's identity provider block replaces the engine's.
 func (reg *mcpRegistry) RecordSessionStatus(ctx context.Context, sessionID marotte.SessionID, status translate.MCPSessionStatus) {
 	configured := reg.configuredNames(ctx)
 	reg.mu.Lock()
@@ -305,8 +313,9 @@ func (reg *mcpRegistry) RecordSessionStatus(ctx context.Context, sessionID marot
 	var prev []translate.MCPServerReport
 	var signIns []viewSignIn
 	var failed viewSignInFailure
+	var autoResets map[string]int
 	if i >= 0 {
-		prev, failed = reg.views[i].servers, reg.views[i].failedSignIn
+		prev, failed, autoResets = reg.views[i].servers, reg.views[i].failedSignIn, reg.views[i].autoResets
 		signIns = slices.DeleteFunc(slices.Clone(reg.views[i].signIns), func(s viewSignIn) bool {
 			return !reportsState(status.Servers, s.server, translate.MCPReportConnecting)
 		})
@@ -316,18 +325,23 @@ func (reg *mcpRegistry) RecordSessionStatus(ctx context.Context, sessionID marot
 	}
 	v := mcpView{
 		session: sessionID, registry: status.Registry, signIns: signIns, failedSignIn: failed,
-		servers: settleConnecting(status.Servers, prev),
+		servers: settleConnecting(status.Servers, prev), autoResets: autoResets,
 	}
 	poolMoved := i < 0 || !slices.EqualFunc(viewPool(prev), viewPool(v.servers), poolServerEqual)
+	var inherited []autoResetClaim
 	if i >= 0 {
 		reg.views[i] = v
 	} else {
 		reg.views = append(reg.views, v)
+		inherited = reg.autoResetFirstFailedLocked(&reg.views[len(reg.views)-1])
 	}
 	d := reg.deriveLocked(configured)
 	d.poolMoved = poolMoved
 	reg.mu.Unlock()
 	reg.publish(ctx, d)
+	for _, c := range inherited {
+		reg.startAutoReset(sessionID, c, "the session's first status lists it failed")
+	}
 }
 
 // dropSessions ends the views of sessions marotte no longer holds: KAS sends nothing at a session-scoped close.
@@ -957,6 +971,7 @@ func (reg *mcpRegistry) clearAll() {
 	had := len(reg.servers) > 0
 	reg.servers = make(map[string]*mcpServerRuntime)
 	reg.launchResets = make(map[string]int)
+	reg.autoResetting = make(map[string]bool)
 	hadPool := slices.ContainsFunc(reg.views, func(v mcpView) bool { return len(viewPool(v.servers)) > 0 })
 	reg.views = nil
 	reg.anchors = nil

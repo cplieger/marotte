@@ -140,7 +140,7 @@ func TestSettings_SessionDoorMoveReloadsSessionsAndNeverRestarts(t *testing.T) {
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("OpenBridge: %v", err)
 	}
-	writeSetting(t, dir, settings.KeyBackgroundJobs, true)
+	writeSetting(t, dir, settings.KeyBackgroundJobs, false)
 	h.ReconcileSessionSettings(t.Context())
 	if !reloadMarked(h, "c1") {
 		t.Error("a session-door move left the resident session unmarked")
@@ -280,7 +280,7 @@ func TestEnsureResident_ACallerWaitsOnlyItsOwnContextAndALaterCallerJoinsTheLoad
 
 func TestUnreadableConfig_AResidentSessionIsNotMarkedUntilTheRepairMovesAValue(t *testing.T) {
 	t.Parallel()
-	dir := writeSettings(t, `{"background_jobs":true}`)
+	dir := writeSettings(t, `{"background_jobs":false}`)
 	h := reopenFixtureIn(t, dir, nil)
 	awaitBoot(h)
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
@@ -292,12 +292,12 @@ func TestUnreadableConfig_AResidentSessionIsNotMarkedUntilTheRepairMovesAValue(t
 	if reloadMarked(h, "c1") {
 		t.Error("an unreadable config.json marked the open chat to reload onto the defaults")
 	}
-	rewriteConfigByHand(t, dir, `{"background_jobs":true}`)
+	rewriteConfigByHand(t, dir, `{"background_jobs":false}`)
 	h.ReconcileSessionSettings(t.Context())
 	if reloadMarked(h, "c1") {
 		t.Error("a repair to the same document marked the open chat to reload")
 	}
-	rewriteConfigByHand(t, dir, `{"background_jobs":false}`)
+	rewriteConfigByHand(t, dir, `{"background_jobs":true}`)
 	h.ReconcileSessionSettings(t.Context())
 	if !reloadMarked(h, "c1") {
 		t.Error("a repair that moved background jobs left the open chat unmarked")
@@ -312,7 +312,7 @@ func TestUnreadableConfig_AMarkedSessionWaitsForConfigToReadBeforeItReloads(t *t
 		t.Fatalf("OpenBridge: %v", err)
 	}
 	sb1 := h.bridge.mgr.get("c1")
-	writeSetting(t, dir, settings.KeyBackgroundJobs, true)
+	writeSetting(t, dir, settings.KeyBackgroundJobs, false)
 	h.ReconcileSessionSettings(t.Context())
 	if !reloadMarked(h, "c1") {
 		t.Fatal("Setup: a background jobs move left the open chat unmarked")
@@ -329,7 +329,7 @@ func TestUnreadableConfig_AMarkedSessionWaitsForConfigToReadBeforeItReloads(t *t
 		t.Error("the marked chat lost its mark while config.json cannot be read")
 	}
 
-	rewriteConfigByHand(t, dir, `{"background_jobs":true}`)
+	rewriteConfigByHand(t, dir, `{"background_jobs":false}`)
 	sb2, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
 		t.Fatalf("OpenBridge after the repair: %v", err)
@@ -340,7 +340,7 @@ func TestUnreadableConfig_AMarkedSessionWaitsForConfigToReadBeforeItReloads(t *t
 	if reloadMarked(h, "c1") {
 		t.Error("the reloaded chat is still marked")
 	}
-	if so := fakeOf(sb2).lastSessionOpts(); so == nil || !so.Features.BackgroundJobs {
-		t.Errorf("the reload's door = %+v, want background jobs on", so)
+	if so := fakeOf(sb2).lastSessionOpts(); so == nil || so.Features.BackgroundJobs {
+		t.Errorf("the reload's door = %+v, want background jobs off", so)
 	}
 }

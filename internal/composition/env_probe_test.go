@@ -3,7 +3,7 @@ package composition
 import (
 	"testing"
 
-	"github.com/cplieger/marotte/internal/bridge"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/mcp"
 )
 
@@ -12,7 +12,7 @@ func TestKiroCLIEnvProbe(t *testing.T) {
 	t.Setenv("P08_FUNC", " () { echo; }")
 	t.Setenv("P08_API_TOKEN", "t")
 	t.Setenv("P08_ALLOWED_TOKEN", "t")
-	probe := kiroCLIEnvProbe(bridge.ParseEnvAllowlist("P08_ALLOWED_TOKEN"))
+	probe := kiroCLIEnvProbe(kirorelease.ParseEnvAllowlist("P08_ALLOWED_TOKEN"))
 	tests := []struct {
 		name string
 		want mcp.EnvRefCause

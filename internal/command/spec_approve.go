@@ -81,12 +81,7 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 	}
 
 	if err := approvals.Approve(ctx, p.Dir, p.Phase, p.Hash, ""); err != nil {
-		if errors.Is(err, specapproval.ErrTooMany) {
-			return nil, StatusErrorReason(http.StatusConflict, "too_many_specs", err)
-		}
-		slog.Warn("approve_spec_phase: record failed",
-			"dir", logsafe.Field(p.Dir), "phase", logsafe.Field(p.Phase), keyError, err)
-		return nil, StatusError(http.StatusInternalServerError, errApprovalNotRecorded)
+		return nil, approvalNotRecorded(&p, err)
 	}
 
 	// Pure invalidation, broadcast after the record is durable so a refetch cannot read the old
@@ -99,6 +94,18 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 	return responseWith(map[string]any{"phase": p.Phase, "hash": p.Hash}), nil
 }
 
+func approvalNotRecorded(p *marotte.ApproveSpecPhaseCommand, err error) error {
+	switch {
+	case errors.Is(err, specapproval.ErrTooMany):
+		return StatusErrorReason(http.StatusConflict, "too_many_specs", err)
+	case errors.Is(err, specapproval.ErrUnread):
+		return StatusError(http.StatusServiceUnavailable, errApprovalsUnread)
+	}
+	slog.Warn("approve_spec_phase: record failed",
+		"dir", logsafe.Field(p.Dir), "phase", logsafe.Field(p.Phase), keyError, err)
+	return StatusError(http.StatusInternalServerError, errApprovalNotRecorded)
+}
+
 // The prose this command answers with. Each is a sentence a reader can act on;
 // the machine-readable half is the reason on the status error.
 var (
@@ -109,4 +116,6 @@ var (
 	errDocChanged           = errors.New("the document changed since you reviewed it. Reload before approving")
 	errApprovalNotRecorded  = errors.New("the approval could not be recorded")
 	errApprovalsUnavailable = errors.New("spec approvals are unavailable on this server")
+	errApprovalsUnread      = errors.New("the approvals file could not be read, so no approval was recorded; " +
+		"fix it and restart marotte")
 )

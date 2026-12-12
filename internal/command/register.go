@@ -122,6 +122,7 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 		jobs:        r.SteerJobs,
 		runq:        r.Run,
 		sendGate:    r.SendGate,
+		stopNotes:   r.StopNotes,
 		signIn:      r.SignIn,
 		door:        mem,
 		newModel:    r.DefaultModel,

@@ -122,7 +122,7 @@ func (s *fakeEngineSource) sessions() sessionFactory {
 // KAS reports the one account profile at each.
 func reportAccount(t *testing.T, h *Runtime, p marotte.GovernanceStatePayload) {
 	t.Helper()
-	fakeSourceOf(t, h).account.set(p)
+	fakeSourceOf(t, h).account.set(p, false)
 	h.config.SetGovernance(t.Context(), p)
 }
 

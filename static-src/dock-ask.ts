@@ -1,8 +1,9 @@
-// The prose-question card's regions (`user-input.ts`).
+// The ask cards' shared regions (`user-input.ts`, `permission.ts`).
 
 import { el } from "@cplieger/reactive";
 import { attachClamp } from "./clamp-text.js";
 import { holdFields } from "./unsaved.js";
+import type { AskSubagent } from "./wire/types.gen.js";
 
 /**
  * Four lines, as `.steer-text` uses: the bar grows upward into the transcript. The stylesheet clamps to the same count
@@ -46,6 +47,24 @@ export function askHead(question: string): AskHead {
   const body = el("div", { className: "dock-ask-body" }, text, more);
   attachClamp(text, more, { lines: CLAMP_LINES });
   return { body, text };
+}
+
+/** The row naming the sub-agent that asked, undefined when the chat's own agent did. */
+export function askedBySubagent(s: AskSubagent | undefined): HTMLElement | undefined {
+  if (s === undefined) {
+    return undefined;
+  }
+  const name = s.name ?? "";
+  const row = el("div", { className: "approval-origin approval-subagent" });
+  if (name === "") {
+    row.append("Asked by a sub-agent");
+  } else {
+    row.append("Asked by sub-agent ", el("strong", null, name));
+  }
+  if (s.depth >= 2) {
+    row.append(", started by another sub-agent");
+  }
+  return row;
 }
 
 /**

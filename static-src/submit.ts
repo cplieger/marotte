@@ -16,7 +16,7 @@ import { hasMessage, hasQueued } from "./store.js";
 import { clearAgentDown, reportSendRefused } from "./send-state.js";
 import { giveBackComposerText } from "./composer-state.js";
 import { isSendable } from "./composer-value.js";
-import { invokesCatalogCommand } from "./slash-menu.js";
+import { invokesCatalogCommand, leadsWithCatalogCommand } from "./slash-menu.js";
 import { carriesContextMention } from "./context-mentions.js";
 import { chatNotice } from "./notice-subject.js";
 import { interruptDefault } from "./interrupt-default.js";
@@ -129,7 +129,7 @@ export async function submitPrompt(
   if (handleTypedCommand(chatID, text)) {
     return "sent";
   }
-  const refusal = invokesCatalogCommand(chatID, text) ? null : terminalCommandRefusal(text);
+  const refusal = leadsWithCatalogCommand(chatID, text) ? null : terminalCommandRefusal(text);
   if (refusal !== null) {
     chatNotice(chatID, refusal.notice);
     return refusal.keepText ? holdText(chatID, text) : "sent";

@@ -8,6 +8,7 @@ package server
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"io"
 	"net/http"
 	"slices"
@@ -39,10 +40,6 @@ const idempotencyMaxBody = 1 << 20
 // idempotencyMaxFingerprint caps the request body read to fingerprint it; a larger request skips dedup, as a
 // missing key does.
 const idempotencyMaxFingerprint = 32 << 20
-
-// fingerprintedPath is the one route whose key is checked against the request it was first used with: a command's
-// body names what it does. Every other route replays by key alone, an upload of any size included.
-const fingerprintedPath = "/api/command"
 
 // codeKeyReused is the 422 code for a key retried with another request (IETF Idempotency-Key draft 07 §2.7).
 const codeKeyReused = "idempotency_key_reused"
@@ -76,21 +73,18 @@ func validIdempotencyKey(key string) bool {
 	return true
 }
 
-// idempotencyCompositeKey scopes the key to method+path+key; NUL separators keep the parts
-// unambiguous.
-func idempotencyCompositeKey(method, path, key string) string {
-	return method + "\x00" + path + "\x00" + key
+// idempotencyCompositeKey scopes a key to its route and caller ("page" or "program"), so one caller's key is to
+// another a key never sent; NUL separators keep the parts unambiguous.
+func idempotencyCompositeKey(method, path, caller, key string) string {
+	return method + "\x00" + path + "\x00" + caller + "\x00" + key
 }
 
 // An in-flight slot (inflight = true) marks a request currently executing under the key; a
 // completed slot carries the captured response for replay until ts+ttl.
 // fingerprint is the request the key was first used with.
 type idempotencyEntry struct {
-	ts    time.Time
-	ct    string
-	allow string
-	// requestID is the first request's id, which a refusal body names; a replay names its own.
-	requestID   string
+	ts          time.Time
+	ct          string
 	body        []byte
 	status      int
 	fingerprint [sha256.Size]byte
@@ -222,25 +216,13 @@ func (c *idempotencyCache) evictOldestCompletedLocked() {
 // through and buffer.
 func (c *idempotencyCache) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !idempotentMethod(r.Method) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		key := r.Header.Get(idempotencyHeader)
-		if !validIdempotencyKey(key) {
-			// Empty or malformed key: skip dedup rather than 400.
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		fp, ok := requestFingerprint(r)
+		ck, fp, ok := dedupKey(r)
 		if !ok {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ck := idempotencyCompositeKey(r.Method, r.URL.Path, key)
 		replay, inflight := c.begin(ck, fp)
-		if answered(w, r, fp, replay, inflight) {
+		if answered(w, fp, replay, inflight) {
 			return
 		}
 
@@ -255,28 +237,42 @@ func (c *idempotencyCache) middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(cw, r)
 		settled = true
 
-		// Cache only deterministic outcomes (<500) within the cap; a 5xx stays retryable, and so does a 429, which asks for the retry.
-		if st := cw.rec.Status(); st < 500 && st != http.StatusTooManyRequests && !cw.overflow {
-			c.complete(ck, fp, &idempotencyEntry{
-				status: st, ct: cw.Header().Get("Content-Type"), allow: cw.Header().Get("Allow"),
-				requestID: httpserver.RequestIDFromContext(r.Context()), body: cw.buf.Bytes(),
-			})
+		// Keep only a write that ran: a refusal changed nothing, so a resend runs again; a 5xx and a 429 ask for the resend.
+		if st := cw.rec.Status(); st >= 200 && st < 300 && !cw.overflow {
+			c.complete(ck, fp, &idempotencyEntry{status: st, ct: cw.Header().Get("Content-Type"), body: cw.buf.Bytes()})
 		} else {
 			c.abort(ck)
 		}
 	})
 }
 
+// dedupKey is r's cache key and fingerprint, or false when r is not deduplicated: a method that is not, an empty or
+// malformed key (skipped rather than refused 400), or a body the fingerprint cannot read.
+func dedupKey(r *http.Request) (ck string, fp [sha256.Size]byte, ok bool) {
+	key := r.Header.Get(idempotencyHeader)
+	if !idempotentMethod(r.Method) || !validIdempotencyKey(key) {
+		return "", fp, false
+	}
+	if fp, ok = requestFingerprint(r); !ok {
+		return "", fp, false
+	}
+	caller := "page"
+	if apicaller.Is(r) {
+		caller = "program"
+	}
+	return idempotencyCompositeKey(r.Method, r.URL.Path, caller, key), fp, true
+}
+
 // answered writes begin's answer when it is not the caller's to run: 422 for a key first used with another request,
 // the replay, or 409 while another request holds the key. False when the caller claimed the key.
-func answered(w http.ResponseWriter, r *http.Request, fp [sha256.Size]byte, replay *idempotencyEntry, inflight bool) bool {
+func answered(w http.ResponseWriter, fp [sha256.Size]byte, replay *idempotencyEntry, inflight bool) bool {
 	switch {
 	case replay != nil && replay.fingerprint != fp:
 		httpserver.WriteJSONStatus(w, http.StatusUnprocessableEntity, httpreply.ErrorJSONWithCode(
 			"this Idempotency-Key was already used with a different request", codeKeyReused,
 		))
 	case replay != nil:
-		writeIdempotentReplay(w, r, replay)
+		writeIdempotentReplay(w, replay)
 	case inflight:
 		// Genuine retries are sequential, so a true-concurrent duplicate gets 409.
 		httpreply.Conflict(w, "request already in progress")
@@ -286,14 +282,10 @@ func answered(w http.ResponseWriter, r *http.Request, fp [sha256.Size]byte, repl
 	return true
 }
 
-// requestFingerprint is a hash of whether a program or marotte's page sent r (apicaller.Is) and r's body, which it
-// reads and puts back for the handler; the zero fingerprint for any path but fingerprintedPath. False, with the body
-// restored, for a body over idempotencyMaxFingerprint or one that failed to read.
+// requestFingerprint is a hash of r's query and body, the body read and put back for the handler. False, with the
+// body restored, for a body over idempotencyMaxFingerprint or one that failed to read.
 func requestFingerprint(r *http.Request) ([sha256.Size]byte, bool) {
 	var fp [sha256.Size]byte
-	if r.URL.Path != fingerprintedPath {
-		return fp, true
-	}
 	head, err := io.ReadAll(io.LimitReader(r.Body, idempotencyMaxFingerprint+1))
 	r.Body = struct {
 		io.Reader
@@ -303,37 +295,22 @@ func requestFingerprint(r *http.Request) ([sha256.Size]byte, bool) {
 		return fp, false
 	}
 	h := sha256.New()
-	if apicaller.Is(r) {
-		h.Write([]byte{1})
-	} else {
-		h.Write([]byte{0})
-	}
+	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(r.URL.RawQuery))))
+	h.Write([]byte(r.URL.RawQuery))
 	h.Write(head)
 	copy(fp[:], h.Sum(nil))
 	return fp, true
 }
 
-// writeIdempotentReplay writes a cached response under r's request id. securityMiddleware already
-// set the baseline security headers; only the Content-Type and a 405's Allow need restoring.
-func writeIdempotentReplay(w http.ResponseWriter, r *http.Request, e *idempotencyEntry) {
+// writeIdempotentReplay writes a cached response. securityMiddleware already set the baseline
+// security headers; only the Content-Type needs restoring.
+func writeIdempotentReplay(w http.ResponseWriter, e *idempotencyEntry) {
 	if e.ct != "" {
 		w.Header().Set("Content-Type", e.ct)
 	}
-	if e.allow != "" {
-		w.Header().Set("Allow", e.allow)
-	}
-	body := e.body
-	id := httpserver.RequestIDFromContext(r.Context())
-	if e.status >= 400 && httpserver.ValidRequestID(e.requestID) && httpserver.ValidRequestID(id) {
-		body = bytes.Replace(body, requestIDMember(e.requestID), requestIDMember(id), 1)
-	}
 	w.WriteHeader(e.status)
-	_, _ = w.Write(body)
+	_, _ = w.Write(e.body)
 }
-
-// requestIDMember is the request_id member as an envelope's JSON encoding writes it, for an id
-// httpserver.ValidRequestID accepts, which needs no escaping.
-func requestIDMember(id string) []byte { return []byte(`"request_id":"` + id + `"`) }
 
 // idempotencyWriter writes through to the client while buffering status and body. It
 // implements only http.ResponseWriter, deliberately not Flusher/Hijacker/ReaderFrom, so every

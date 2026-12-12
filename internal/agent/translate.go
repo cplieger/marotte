@@ -96,9 +96,10 @@ func (rt *Runtime) initDispatch() {
 	}
 	// Recognised and ignored, kept out of the Debug log.
 	rt.noopMethods = map[string]struct{}{
-		methodV3SessionsChanged: {},
-		methodV3ToolsDidChange:  {},
-		methodKiroHooksCancel:   {},
+		methodV3SessionsChanged:         {},
+		methodV3ToolsDidChange:          {},
+		methodKiroHooksCancel:           {},
+		methodKiroMCPGovernanceDisabled: {},
 	}
 	rt.initWorkspaceHandlers()
 	// Eager: several bridge goroutines read it.

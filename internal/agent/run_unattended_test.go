@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -426,6 +429,8 @@ func TestAnswerUnattended_DenyUsesTheAdvertisedRejectOption(t *testing.T) {
 		wantOpt     string
 		wantOutcome string
 		wantReason  string
+		// wantNotice says the floor steers its note to the asking session before it answers.
+		wantNotice bool
 	}{
 		"a reject option is selected by id": {
 			options: `[{"optionId":"accept","kind":"allow_once"},
@@ -443,15 +448,17 @@ func TestAnswerUnattended_DenyUsesTheAdvertisedRejectOption(t *testing.T) {
 		"a plan approval is refused with no note": {
 			options: `[{"optionId":"accept","kind":"allow_once"},
 				{"optionId":"reject","kind":"reject_once"}]`,
-			meta:        `,"_meta":{"kiro":{"toolId":"update_workflow","workflowPlan":{}}}`,
+			meta:        `,"sessionId":"sess_plan","_meta":{"kiro":{"toolId":"update_workflow","workflowPlan":{}}}`,
 			wantOpt:     "reject",
 			wantOutcome: "selected",
+			wantNotice:  true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, br := hubForFSTest(t, t.TempDir())
 			chatID := marotte.RunHostChatID("wf_deny")
 			h.insertBridgeNow(chatID, testBridge(br, bridgeReady))
+			steers := recordNoticeSteers(t, h, br)
 
 			id := int64(90210)
 			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
@@ -490,6 +497,96 @@ func TestAnswerUnattended_DenyUsesTheAdvertisedRejectOption(t *testing.T) {
 			if outcome.Outcome.OptionID == "always-reject" {
 				t.Error("the floor selected the PERSISTENT reject; one automated refusal became a " +
 					"standing rule nobody wrote")
+			}
+			got2 := steers()
+			if !tc.wantNotice {
+				if len(got2) != 0 {
+					t.Errorf("steered %+v, want no notice for a refusal whose answer carries its note", got2)
+				}
+				return
+			}
+			if len(got2) != 1 {
+				t.Fatalf("steered %+v, want one notice", got2)
+			}
+			wantNoticeSteer(t, got2[0], "sess_plan", unattendedRejectionReason)
+		})
+	}
+}
+
+// noticeSteer is one _session/steer the engine lane received, and whether the ask was already answered then.
+type noticeSteer struct {
+	session, message string
+	afterAnswer      bool
+}
+
+// recordNoticeSteers records every _session/steer on h's engine lane, answering it queued, and whether br had
+// answered the ask by then.
+func recordNoticeSteers(t *testing.T, h *Runtime, br *respondingBridge) func() []noticeSteer {
+	t.Helper()
+	var mu sync.Mutex
+	var got []noticeSteer
+	fakeSourceOf(t, h).lane.setOnCall(func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
+		if method != marotte.MethodSessionSteer {
+			return nil, nil, false
+		}
+		br.respMu.Lock()
+		answered := br.response.result != nil
+		br.respMu.Unlock()
+		session, _ := p[marotte.KeySessionID].(marotte.SessionID)
+		message, _ := p["message"].(string)
+		mu.Lock()
+		got = append(got, noticeSteer{session: string(session), message: message, afterAnswer: answered})
+		mu.Unlock()
+		return json.RawMessage(`{"queued":true}`), nil, true
+	})
+	return func() []noticeSteer {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+// wantNoticeSteer checks s is a system notification to session, carrying note, sent before the ask's answer.
+func wantNoticeSteer(t *testing.T, s noticeSteer, session, note string) {
+	t.Helper()
+	const lead = "[notification/warning] No person answered your update_workflow plan approval"
+	if s.session != session || !strings.HasPrefix(s.message, lead) || !strings.Contains(s.message, note) {
+		t.Errorf("notice = (%q, %q), want one to %q starting %q and carrying %q", s.session, s.message, session, lead, note)
+	}
+	if s.afterAnswer {
+		t.Error("the notice was steered after the refusal, so the model resumed before KAS held it")
+	}
+}
+
+// A plan approval's refusal goes out with no note, since KAS would hand it to the next plan as the user's
+// correction; the note becomes the answer's notice. Every other answer keeps its note in the answer, or has none.
+func TestDecideUnattended_APlanRefusalCarriesItsNoteAsANotice(t *testing.T) {
+	t.Parallel()
+	const (
+		both     = `"options":[{"optionId":"accept","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]`
+		planMeta = `"_meta":{"kiro":{"toolId":"update_workflow","workflowPlan":{"kind":"launch"}}}`
+		note     = "nobody watched"
+	)
+	for _, tc := range []struct {
+		name, params, wantOpt, wantReason, wantNotice string
+		approve                                       bool
+	}{
+		{name: "plan_refused", params: `{` + both + `,` + planMeta + `}`, wantOpt: "reject", wantNotice: note},
+		{name: "plan_approved", params: `{` + both + `,` + planMeta + `}`, approve: true, wantOpt: "accept"},
+		{name: "shell_refused", params: `{` + both + `,"_meta":{"kiro":{"toolId":"execute_bash"}}}`, wantOpt: "reject", wantReason: note},
+		{name: "plan_without_reject", params: `{"options":[{"optionId":"accept","kind":"allow_once"}],` + planMeta + `}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := decideUnattended("c1", json.RawMessage(tc.params), tc.approve, false, false, note)
+			if a.outcome.Outcome.OptionID != tc.wantOpt {
+				t.Errorf("optionId = %q, want %q", a.outcome.Outcome.OptionID, tc.wantOpt)
+			}
+			if got := rejectionReasonOf(a.outcome); got != tc.wantReason {
+				t.Errorf("rejectionReason = %q, want %q", got, tc.wantReason)
+			}
+			if a.notice != tc.wantNotice {
+				t.Errorf("notice = %q, want %q", a.notice, tc.wantNotice)
 			}
 		})
 	}
@@ -931,13 +1028,124 @@ func TestUnattendedLineCarriesRuleID(t *testing.T) {
 	}
 }
 
-// An administrator ask needs a person, for a triggered run as for a scheduled one.
+// An organization's ask needs a person, for a triggered run as for a scheduled one: its Kiro policy asks at scope
+// organization, the machine's managed settings at administration.
 func TestTriggeredAdminAskStillRefused(t *testing.T) {
 	t.Parallel()
-	outcome, _ := answerTriggered(t, true, `{`+triggeredAskOptions+`,"_meta":{"kiro":{"consent":{"scope":"administration"}}}}`)
+	for _, scope := range []string{"administration", "organization"} {
+		t.Run(scope, func(t *testing.T) {
+			t.Parallel()
+			outcome, _ := answerTriggered(t, true, `{`+triggeredAskOptions+`,"_meta":{"kiro":{"consent":{"scope":"`+scope+`"}}}}`)
+			if outcome.Outcome.OptionID != "reject" {
+				t.Errorf("optionId = %q, want reject: an %s ask was auto-approved in a triggered run",
+					outcome.Outcome.OptionID, scope)
+			}
+		})
+	}
+}
+
+// An organization's rules (scope organization or administration) and Kiro's own ask rules (scope kiro) need a
+// person whatever the trust mode, and every other scope is one a switch may answer. Under an untrusted engine a kiro
+// ask keeps the trust mode's reason, whose remedy is Settings → Workspace trust.
+func TestAskerOf_ConsentScopes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		scope                      string
+		wantTrusted, wantUntrusted refusedAsk
+	}{
+		{scope: "administration", wantTrusted: askAdministrator, wantUntrusted: askAdministrator},
+		{scope: "organization", wantTrusted: askAdministrator, wantUntrusted: askAdministrator},
+		{scope: "kiro", wantTrusted: askKiro, wantUntrusted: askUntrustedEngine},
+		{scope: "user", wantTrusted: askPolicy, wantUntrusted: askUntrustedEngine},
+		{scope: "workspace", wantTrusted: askPolicy, wantUntrusted: askUntrustedEngine},
+		{scope: "agent", wantTrusted: askPolicy, wantUntrusted: askUntrustedEngine},
+		{scope: "session", wantTrusted: askPolicy, wantUntrusted: askUntrustedEngine},
+		{scope: "", wantTrusted: askPolicy, wantUntrusted: askUntrustedEngine},
+	} {
+		t.Run(cmp.Or(tc.scope, "absent"), func(t *testing.T) {
+			t.Parallel()
+			params := json.RawMessage(`{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":` +
+				`{"askType":"explicit","capability":"fs_write","scope":` + jsonString(tc.scope) + `}}}}`)
+			if got := askerOf(params, false, false); got != tc.wantTrusted {
+				t.Errorf("askerOf(trusted) = %d, want %d", got, tc.wantTrusted)
+			}
+			if got := askerOf(params, false, true); got != tc.wantUntrusted {
+				t.Errorf("askerOf(untrusted) = %d, want %d", got, tc.wantUntrusted)
+			}
+		})
+	}
+}
+
+// An explicit ask at Kiro's own scope outranks every allow rule, so its row offers no rule remedy.
+func TestUnattendedRefusalReason_KiroAsk(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, label, want string }{
+		{
+			name: "named", label: "fs_write (/workspace/.kiro/hooks/gate.json)",
+			want: "Kiro requires a person to approve fs_write (/workspace/.kiro/hooks/gate.json), and nobody was watching. Approve it in a chat",
+		},
+		{name: "unnamed", want: "Kiro requires a person to approve this, and nobody was watching. Approve it in a chat"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := unattendedRefusalReason(tc.label, askKiro); got != tc.want {
+				t.Errorf("unattendedRefusalReason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// With scheduled_auto_approve on, the run floor refuses a write to a file Kiro protects on a trusted engine, and the
+// schedule row says so with no rule remedy.
+func TestAnswerUnattended_AKiroProtectedWriteIsRefusedAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	body, err := json.Marshal(map[string]any{settings.KeyScheduledAutoApprove: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, br := hubForFSTest(t, t.TempDir(), WithConfigDir(dir))
+	chatID := marotte.RunHostChatID("wf_kiro")
+	h.insertBridgeNow(chatID, testBridge(br, bridgeReady))
+	st, _, err := launchrule.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("launchrule.NewStore: %v", err)
+	}
+	entry := putClockRule(t, st, "bundled://nightly", launchrule.Spec{Freq: launchrule.FreqDaily, Hour: 2}, true)
+	h.runs.launchRules = st
+	l := scheduledLease(entry.ID, "wf_kiro")
+	if rErr := st.RecordStart(t.Context(), ruleRun(l)); rErr != nil {
+		t.Fatalf("RecordStart: %v", rErr)
+	}
+	id := int64(4260)
+	h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, chatID,
+		marotte.PermissionNeededPayload{RequestID: id}), br)
+
+	params := json.RawMessage(trustedKiroProtectedWrite)
+	h.runs.answerUnattended(chatID, br, id, l, false, permissionAskName(params), params)
+
+	select {
+	case <-br.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the floor answered nothing")
+	}
+	br.respMu.Lock()
+	got := br.response
+	br.respMu.Unlock()
+	outcome, ok := got.result.(*marotte.PermissionOutcome)
+	if !ok {
+		t.Fatalf("answered with %T (%v), want a permission outcome", got.result, got.result)
+	}
 	if outcome.Outcome.OptionID != "reject" {
-		t.Errorf("optionId = %q, want reject: an administrator ask was auto-approved in a triggered run",
-			outcome.Outcome.OptionID)
+		t.Errorf("optionId = %q, want reject: a protected .kiro write was auto-approved with nobody watching", outcome.Outcome.OptionID)
+	}
+	const wantReason = "Kiro requires a person to approve fs_write (/workspace/.kiro/hooks/gate.json), and nobody was watching. Approve it in a chat"
+	rows := st.Clocks()
+	if len(rows) != 1 || rows[0].LastStatus != launchrule.StatusFailed || rows[0].LastReason != wantReason {
+		t.Errorf("schedule rows = %+v, want one failed row reading %q", rows, wantReason)
 	}
 }
 
@@ -997,10 +1205,16 @@ const (
 	untrustedShellAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"execute_bash","consent":{"askType":"explicit","capability":"shell","resource":"ls","alwaysAllowUnavailableReason":"untrusted_workspace"}}}}`
 	untrustedMCPAsk    = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"mcp_github_create_issue","consent":{"askType":"explicit","capability":"mcp","resource":"github/create_issue","alwaysAllowUnavailableReason":"untrusted_workspace"}}}}`
 	untrustedPowerAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"kiro_powers","consent":{"askType":"explicit","capability":"power","resource":"github/github/create_pr","alwaysAllowUnavailableReason":"untrusted_workspace"}}}}`
-	untrustedKiroWrite = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write","resource":"/config/home/.kiro/steering/notes.txt","alwaysAllowUnavailableReason":"untrusted_kiro_file"}}}}`
-	userRuleWriteAsk   = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write","resource":"/workspace/a.txt"}}}}`
-	defaultWriteAsk    = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"implicit","capability":"fs_write","resource":"/tmp/out.txt"}}}}`
-	untrustedAdminAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"execute_bash","consent":{"scope":"administration","capability":"shell"}}}}`
+	untrustedKiroWrite = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write","resource":"/config/home/.kiro/steering/notes.txt","alwaysAllowUnavailableReason":"untrusted_kiro_file",` +
+		`"matchedRule":{"capability":"fs_write","effect":"ask"},"scope":"kiro","source":"kiro-scope:untrusted-kiro"}}}}`
+	userRuleWriteAsk  = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write","resource":"/workspace/a.txt"}}}}`
+	defaultWriteAsk   = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"implicit","capability":"fs_write","resource":"/tmp/out.txt"}}}}`
+	untrustedAdminAsk = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"execute_bash","consent":{"scope":"administration","capability":"shell"}}}}`
+	orgRuleAsk        = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"execute_bash","consent":{"askType":"explicit","capability":"shell","scope":"organization","alwaysAllowUnavailableReason":"managed_rule"}}}}`
+	// trustedKiroProtectedWrite is KAS's ask for a write to a file it loads or runs in later sessions, on a trusted
+	// engine.
+	trustedKiroProtectedWrite = `{` + untrustedOptions + `,"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write","resource":"/workspace/.kiro/hooks/gate.json",` +
+		`"matchedRule":{"capability":"fs_write","effect":"ask"},"scope":"kiro","source":"kiro-scope:protected-path","alwaysAllowUnavailableReason":"protected_path"}}}}`
 )
 
 // markEngineUntrusted makes h's running engine one spawned with --workspace-trust=untrusted.
@@ -1027,6 +1241,9 @@ func TestDecideUnattended_AnUntrustedEngineApprovesNothing(t *testing.T) {
 		{name: "user_rule_write", params: userRuleWriteAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedEngine},
 		{name: "default_write", params: defaultWriteAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askUntrustedDefault},
 		{name: "administrator", params: untrustedAdminAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askAdministrator},
+		{name: "organization", params: orgRuleAsk, untrusted: true, wantVerb: outcomeRefused, wantAsker: askAdministrator},
+		{name: "trusted_organization", params: orgRuleAsk, wantVerb: outcomeRefused, wantAsker: askAdministrator},
+		{name: "trusted_kiro_protected_write", params: trustedKiroProtectedWrite, wantVerb: outcomeRefused, wantAsker: askKiro},
 		{name: "trusted_user_rule_write", params: userRuleWriteAsk, wantVerb: outcomeApproved, wantAsker: askPolicy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -45,9 +45,6 @@ type stepGrade struct {
 	grade     stepClose // the close under the grade (withGrade)
 }
 
-// kasNoAnswerText opens the text KAS records in place of a model answer that came back empty (kiro-cli 3.0.0).
-const kasNoAnswerText = "No assistant response was recorded for the preceding turn"
-
 // answerFold folds one KAS turn's entries, in order, into whether it said anything after its last tool call: answer
 // text, or a send_message or update_workflow call, the tools a step reports through.
 type answerFold struct {
@@ -82,10 +79,10 @@ func (a *answerFold) reset() {
 	a.signalled = false
 }
 
-// silent is whether the turn said nothing: no signal call, and a blank answer or KAS's stand-in for an empty one.
+// silent is whether the turn said nothing: no signal call and a blank answer. The text filter drops KAS's
+// alternation placeholder before it is an entry, so an answer that was only the placeholder reads blank.
 func (a *answerFold) silent() bool {
-	t := strings.TrimSpace(a.text.String())
-	return !a.signalled && (t == "" || strings.HasPrefix(strings.TrimPrefix(t, "("), kasNoAnswerText))
+	return !a.signalled && strings.TrimSpace(a.text.String()) == ""
 }
 
 func stepCloseOf(c *marotte.EntryTurnClose, turn string) stepClose {

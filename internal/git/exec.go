@@ -52,10 +52,6 @@ func defaultTimeouts() gitTimeouts {
 
 // --- Credential scrubbing ---
 
-// urlCredPattern matches `scheme://user:pwd@host` or `scheme://token@host` anywhere in a line, a JSON member name
-// included. Any RFC 3986 scheme, so ssh and git:// URLs with credential-helper rewrites are scrubbed too.
-var urlCredPattern = regexp.MustCompile(`(://)[^/]*@`)
-
 // urlQueryTokenPattern matches the secret-bearing query parameters self-hosted Gitea/Forgejo and GitHub's legacy
 // OAuth flow emit. The value runs to the next `&` or blank, quotes included; the key name is kept for context.
 var urlQueryTokenPattern = regexp.MustCompile(`([?&](?:token|access_token|private_token|api_key|apikey)=)[^&\s]+`)
@@ -89,7 +85,7 @@ func logField(s string) string {
 
 // clientBlock prepares multi-line git output for a client transcript: redact, sanitize.Output,
 // redact AGAIN, cap with a marker. The second pass is required because sanitize.Output DELETES
-// hidden runes and can construct a match (`https:/<U+200B>/user:tok@host`). Each helper's pass
+// escape sequences and can construct a match (`https:/<ESC>[0m/user:tok@host`). Each helper's pass
 // count follows from its sanitizer; do not align them. Multi-line is preserved.
 func clientBlock(s string) string {
 	out := sanitize.Output(redactCredentials(s))
@@ -122,7 +118,7 @@ func redactCredentials(s string) string {
 		return ""
 	}
 	for {
-		out := urlCredPattern.ReplaceAllString(s, "${1}")
+		out := logsafe.URLUserinfo.ReplaceAllString(s, "${1}")
 		if out == s {
 			break
 		}

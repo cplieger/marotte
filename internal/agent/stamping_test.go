@@ -28,7 +28,7 @@ var stampWalkPackages = []string{
 var versionSources = []string{
 	"Mutate", "Remove", "setComposer", "Reconcile", "stepTurns",
 	"MarkOverCap", "SplitSegment", "AppendToolCall", "SetToolCall",
-	"SetSteerCarry", "AppendCodeReferences", "SetModel", "SetRefusal",
+	"SetCarry", "AppendCodeReferences", "SetModel", "SetRefusal",
 	"AppendTextDelta", "AppendThinkingDelta", "AppendToolUseBlock",
 	"TrackFileChanges", "RecordToolStart", "ComputeDuration", "MarkInFlightToolsAborted",
 	"mergeStamped", "snapshotStamped", "pendingSnapshotStamped", "pendingSnapshot",

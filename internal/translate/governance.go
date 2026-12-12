@@ -2,6 +2,7 @@ package translate
 
 // _kiro/governance/state, pushed at session/new and session/load and on change. The state is
 // account-global: the runtime caches it and owns the governance_state SSE, which adds the lock map.
+// policyState is undecided, unavailable or in-force, and absent on an ungoverned account.
 
 import (
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 type v3GovernanceState struct {
 	Gateway        *v3GovernanceGateway `json:"gateway"`
 	DisabledReason string               `json:"disabledReason"`
+	PolicyState    string               `json:"policyState"`
 	Features       v3GovernanceFeatures `json:"features"`
 	IsEnterprise   bool                 `json:"isEnterprise"`
 }
@@ -71,14 +73,15 @@ func (w v3GovernanceState) payload() marotte.GovernanceStatePayload {
 }
 
 // DecodeGovernanceState decodes a raw _kiro/governance/state params object into the domain
-// payload, false on empty/invalid params. Exported for the runtime's governance cache.
-func DecodeGovernanceState(raw json.RawMessage) (marotte.GovernanceStatePayload, bool) {
+// payload, ok false on empty/invalid params. policyInForce is KAS's policyState reading in-force: the
+// organization's policy is read and applies. Exported for the runtime's governance cache.
+func DecodeGovernanceState(raw json.RawMessage) (p marotte.GovernanceStatePayload, policyInForce, ok bool) {
 	if len(raw) == 0 {
-		return marotte.GovernanceStatePayload{}, false
+		return marotte.GovernanceStatePayload{}, false, false
 	}
 	var w v3GovernanceState
 	if err := json.Unmarshal(raw, &w); err != nil {
-		return marotte.GovernanceStatePayload{}, false
+		return marotte.GovernanceStatePayload{}, false, false
 	}
-	return w.payload(), true
+	return w.payload(), w.PolicyState == "in-force", true
 }

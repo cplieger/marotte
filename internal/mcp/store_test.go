@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1024,35 +1025,46 @@ func TestDelete_RollsBackOnPersistFailure(t *testing.T) {
 	}
 }
 
-// When renaming a corrupt file aside fails, load() must still return nil (store comes
-// up empty) and must leave the corrupt file in place. Triggered by
-// making the parent dir read-only so os.Rename returns EACCES.
-func TestLoad_CorruptFileRenameFailureDoesNotError(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses 0o500 so rename does not fail")
-	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "mcp.json")
-	if err := os.WriteFile(path, []byte("{garbage"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Deny writes on the parent dir after the corrupt file exists —
-	// os.Rename needs write on the source dir's inode.
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+// A record that can be neither parsed nor moved aside is held: KAS's file keeps the servers it serves and no save
+// overwrites the record.
+func TestLoad_AnUnmovableCorruptRecordIsHeldReadOnly(t *testing.T) {
+	const kasBody = `{"mcpServers":{"kept":{"command":"c1"}}}`
+	dir, kas := seedStoreDir(t, "{garbage", kasBody)
+	orig := renameAside
+	renameAside = func(string, string) error { return syscall.EBUSY }
+	t.Cleanup(func() { renameAside = orig })
 
-	s, err := New(t.Context(), dir, nil, withKASConfigPath(filepath.Join(dir, "kas-mcp.json")))
-	if err != nil {
-		t.Fatalf("New must tolerate rename failure, got: %v", err)
-	}
+	s := openSeeded(t, dir, kas)
+
 	if got := len(s.list(t.Context())); got != 0 {
-		t.Errorf("corrupt file with failed rename still loaded %d servers, want 0", got)
+		t.Errorf("held record loaded %d servers, want 0", got)
 	}
-	// The corrupt file should remain (rename failed), not vanish.
-	if _, err := os.Stat(path); err != nil {
-		t.Errorf("corrupt file disappeared despite rename failure: %v", err)
+	if _, err := s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "new", Command: "c2", Enabled: true}); !errors.Is(err, errRecordHeld) {
+		t.Errorf("Create = %v, want errRecordHeld", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "mcp.json")); err != nil || string(got) != "{garbage" {
+		t.Errorf("record = %q (%v), want it untouched", got, err)
+	}
+	if got, err := os.ReadFile(kas); err != nil || string(got) != kasBody {
+		t.Errorf("KAS file = %q (%v), want it still serving 'kept'", got, err)
+	}
+}
+
+// A record that exists but cannot be read is held rather than read as empty, and boot goes on.
+func TestLoad_AnUnreadableRecordIsHeldReadOnly(t *testing.T) {
+	const kasBody = `{"mcpServers":{"kept":{"command":"c1"}}}`
+	dir, kas := seedStoreDir(t, `{"version":1,"servers":[]}`, kasBody)
+	orig := readRecordFile
+	readRecordFile = func(context.Context, string, int64) ([]byte, error) { return nil, syscall.EACCES }
+	t.Cleanup(func() { readRecordFile = orig })
+
+	s := openSeeded(t, dir, kas)
+
+	if _, err := s.Create(t.Context(), &Server{Transport: TransportStdio, Name: "new", Command: "c2", Enabled: true}); !errors.Is(err, errRecordHeld) {
+		t.Errorf("Create = %v, want errRecordHeld", err)
+	}
+	if got, err := os.ReadFile(kas); err != nil || string(got) != kasBody {
+		t.Errorf("KAS file = %q (%v), want it still serving 'kept'", got, err)
 	}
 }
 

@@ -204,6 +204,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.FilesChangedPayload](),
 	wiregen.TypeRef[marotte.SpecApprovedPayload](),
 	wiregen.TypeRef[marotte.MCPToolIdentity](),
+	wiregen.TypeRef[marotte.AskSubagent](),
 	wiregen.TypeRef[marotte.PermissionConsent](),
 	wiregen.TypeRef[marotte.PermissionCommand](),
 	wiregen.TypeRef[marotte.CreateSessionAsk](),

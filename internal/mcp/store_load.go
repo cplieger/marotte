@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/marotte/internal/asidefile"
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/userjson"
@@ -25,39 +26,48 @@ type entryError struct {
 	position int
 }
 
+// recordMaxBytes caps the read of mcp.json, marotte's own record, at KAS's file's cap: both hold the same servers.
+const recordMaxBytes = kasFileMaxBytes
+
+// Seams: a test running as root cannot make a read or a rename fail.
+var (
+	readRecordFile = filesafe.ReadBounded
+	renameAside    = os.Rename
+)
+
+// readRecord reads mcp.json, bounded; ok is false when there is no record to load: none, one that is no regular
+// file, moved aside like a corrupt record, so a FIFO planted at the name never blocks boot, or one over the cap or
+// unreadable, left in place with recordHeld set.
+func (s *Store) readRecord() (raw []byte, ok bool) {
+	raw, err := readRecordFile(context.Background(), s.path, recordMaxBytes)
+	switch {
+	case asidefile.Absent(err):
+		return nil, false
+	case errors.Is(err, filesafe.ErrFileTooLarge):
+		slog.Error("mcp: mcp.json is over its size cap; it and KAS's file are left as they are and MCP changes are refused until it is shrunk",
+			"path", s.path, "limit", recordMaxBytes)
+		s.recordHeld = errRecordOversized
+		return nil, false
+	case errors.Is(err, filesafe.ErrNotRegular):
+		s.moveAside(err)
+		return nil, false
+	case err != nil:
+		slog.Error("mcp: mcp.json could not be read; it and KAS's file are left as they are and MCP changes are refused until it reads",
+			"path", s.path, "error", err)
+		s.recordHeld = errRecordUnread
+		return nil, false
+	}
+	return raw, true
+}
+
 // load reads the record. A file that does not decode as the record's envelope, or whose every
 // entry is unreadable, is moved aside and the store starts empty. Otherwise each unreadable entry
 // is logged by its 1-based position and kept for persist, the file is copied aside, and the KAS
 // keys the entries may own are held (held, orphanCheck).
-// recordMaxBytes caps the read of mcp.json, marotte's own record, at KAS's file's cap: both hold the same servers.
-const recordMaxBytes = kasFileMaxBytes
-
-// readRecord reads mcp.json, bounded; ok is false when there is no record to load: none, or one that is no regular
-// file, moved aside like a corrupt record, so a FIFO planted at the name never blocks boot, or one over the cap,
-// left in place with recordOversized set.
-func (s *Store) readRecord() (raw []byte, ok bool, err error) {
-	raw, err = filesafe.ReadBounded(context.Background(), s.path, recordMaxBytes)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return nil, false, nil
-	case errors.Is(err, filesafe.ErrFileTooLarge):
-		slog.Error("mcp: mcp.json is over its size cap; it and KAS's file are left as they are and MCP changes are refused until it is shrunk",
-			"path", s.path, "limit", recordMaxBytes)
-		s.recordOversized = true
-		return nil, false, nil
-	case errors.Is(err, filesafe.ErrNotRegular):
-		s.moveAside(err)
-		return nil, false, nil
-	case err != nil:
-		return nil, false, fmt.Errorf("read mcp.json: %w", err)
-	}
-	return raw, true, nil
-}
-
-func (s *Store) load() error {
-	raw, ok, err := s.readRecord()
-	if err != nil || !ok {
-		return err
+func (s *Store) load() {
+	raw, ok := s.readRecord()
+	if !ok {
+		return
 	}
 	// mcp.json holds plaintext API keys, so its 0600 is the whole protection; EnforceFile reports a
 	// filesystem that stores wider and refuses a symlink. Warn-and-continue, so a reshaped /config
@@ -69,20 +79,20 @@ func (s *Store) load() error {
 	data, bErr := userjson.Body(raw)
 	if bErr != nil {
 		s.moveAside(bErr)
-		return nil
+		return
 	}
 	if userjson.Empty(data) {
-		return nil
+		return
 	}
 	var f file
 	if uErr := json.Unmarshal(data, &f); uErr != nil {
 		s.moveAside(errors.New(jsonfault.Reason(uErr)))
-		return nil
+		return
 	}
 	servers, unreadable, errs := decodeEntries(f.Servers)
 	if len(servers) == 0 && len(unreadable) > 0 {
 		s.moveAside(fmt.Errorf("entry at position %d: %s", errs[0].position, jsonfault.Reason(errs[0].err)))
-		return nil
+		return
 	}
 	s.servers = servers
 	s.loadIdentityProvider(f.IdentityProvider)
@@ -90,7 +100,7 @@ func (s *Store) load() error {
 		if s.heldIdentityProvider != nil {
 			s.copyAside(raw)
 		}
-		return nil
+		return
 	}
 	s.unreadable = unreadable
 	s.unreadableAt = make([]int, len(unreadable))
@@ -109,7 +119,6 @@ func (s *Store) load() error {
 		}
 	}
 	s.copyAside(raw)
-	return nil
 }
 
 // serverKeys is the nameKey of every stored server.
@@ -250,12 +259,14 @@ func (s *Store) asidePath() string {
 	return fmt.Sprintf("%s.corrupt.%s.%d", s.path, time.Now().UTC().Format("20060102-150405"), os.Getpid())
 }
 
-// moveAside renames a record load cannot use, so the next persist does not overwrite it.
+// moveAside renames a record load cannot use, so the next persist does not overwrite it. A failed rename holds the
+// record (errRecordUnmoved) instead.
 func (s *Store) moveAside(cause error) {
 	aside := s.asidePath()
-	if err := os.Rename(s.path, aside); err != nil {
-		slog.Error("mcp: preserve corrupt mcp.json failed",
+	if err := renameAside(s.path, aside); err != nil {
+		slog.Error("mcp: preserve corrupt mcp.json failed; it and KAS's file are left as they are and MCP changes are refused",
 			"path", s.path, "error", err, "parse_error", cause)
+		s.recordHeld = errRecordUnmoved
 		return
 	}
 	slog.Warn("mcp: mcp.json unparseable, moved aside",

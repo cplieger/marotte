@@ -759,3 +759,19 @@ func TestSessionUpdateDoors_ReportAnUnnamedKind(t *testing.T) {
 		})
 	}
 }
+
+// _kiro/mcp/governance_disabled repeats what _kiro/governance/state carries, so it is recognised and dropped.
+func TestDispatch_GovernanceDisabledIsRecognised(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	if _, ok := h.noopMethods[methodKiroMCPGovernanceDisabled]; !ok {
+		t.Errorf("%s is not a no-op method", methodKiroMCPGovernanceDisabled)
+	}
+	if _, ok := h.chatHandlers[methodKiroMCPGovernanceDisabled]; ok {
+		t.Errorf("%s is also a chat handler", methodKiroMCPGovernanceDisabled)
+	}
+	if _, ok := h.workspaceHandlers[methodKiroMCPGovernanceDisabled]; ok {
+		t.Errorf("%s is also a workspace handler", methodKiroMCPGovernanceDisabled)
+	}
+}

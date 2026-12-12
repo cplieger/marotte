@@ -105,6 +105,7 @@ type Manager struct {
 	writer       ServersWriter
 	cliPath      func() string
 	env          func() []string
+	allow        map[string]struct{}
 	installedDir string
 	// mu serializes installs, removals and syncs: each rewrites shared files.
 	mu sync.Mutex
@@ -112,10 +113,12 @@ type Manager struct {
 
 // NewManager wires the catalogue, the legacy-block writer and the kiro-cli
 // resolvers (read per run, so a version switch reaches the next one). env is
-// an overlay appended to the inherited environment. installedDir is
-// `<KiroHome>/powers/installed`.
-func NewManager(catalog *Catalog, writer ServersWriter, cliPath func() string, env func() []string, installedDir string) *Manager {
-	return &Manager{catalog: catalog, writer: writer, cliPath: cliPath, env: env, installedDir: installedDir}
+// an overlay appended to the inherited environment, which kirorelease.ScreenEnv
+// screens with allow as its allowlist. installedDir is `<KiroHome>/powers/installed`.
+func NewManager(catalog *Catalog, writer ServersWriter, cliPath func() string, env func() []string,
+	allow map[string]struct{}, installedDir string,
+) *Manager {
+	return &Manager{catalog: catalog, writer: writer, cliPath: cliPath, env: env, allow: allow, installedDir: installedDir}
 }
 
 // Catalog returns the official catalogue.
@@ -231,8 +234,9 @@ func (m *Manager) run(ctx context.Context, verb, name string) error {
 	cctx, cancel := context.WithTimeout(ctx, cliTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, m.cliPath(), "powers", verb, name) //nolint:gosec // G204: binary path from the install manager; name passed ValidName
+	env, _ := kirorelease.ScreenEnv(os.Environ(), m.allow)
 	// The overlay lands after the inherited environment: os/exec keeps the last value for a repeated key.
-	kirorelease.SetCommandEnv(cmd, append(os.Environ(), m.env()...))
+	kirorelease.SetCommandEnv(cmd, append(env, m.env()...))
 	// kiro-cli runs a tree (tar among it), so a cancel kills the whole session.
 	procgroup.OwnSession(cmd, 5*time.Second)
 	var out procout.Counter

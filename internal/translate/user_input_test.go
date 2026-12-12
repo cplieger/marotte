@@ -3,6 +3,7 @@ package translate
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -239,4 +240,47 @@ func TestSanitizeUserInputOptions(t *testing.T) {
 			t.Errorf("got %#v, want an empty non-nil slice", got)
 		}
 	})
+}
+
+func TestHandleUserInput_NamesTheAskingSubagent(t *testing.T) {
+	for _, tc := range []struct {
+		requester map[string]any
+		want      *marotte.AskSubagent
+		name      string
+	}{
+		{
+			name: "subagent",
+			requester: map[string]any{
+				"sessionId": "sess_1",
+				"subagent":  map[string]any{"agentSubtaskId": "st-1", "agentName": "reviewer", "depth": 2},
+			},
+			want: &marotte.AskSubagent{Name: "reviewer", Depth: 2},
+		},
+		{name: "own_agent", requester: map[string]any{"sessionId": "sess_1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, events := newEventCaptureDeps()
+			deps := &pendingCaptureDeps{baseDeps: base}
+			reqID := int64(8)
+			New(rolesOf(deps)).HandleUserInput(t.Context(), "c1", nopOrigin{}, userInputMsg(t, &reqID, map[string]any{
+				"sessionId":  "sess_1",
+				"toolCallId": "tc-1",
+				"question":   "Which approach?",
+				"_meta":      map[string]any{"kiro": map[string]any{"askId": "pr-1", "requester": tc.requester}},
+			}))
+			var got *marotte.UserInputNeededPayload
+			for _, e := range *events {
+				if e.Type == marotte.EventUserInputNeeded {
+					p := e.Payload.(marotte.UserInputNeededPayload)
+					got = &p
+				}
+			}
+			if got == nil {
+				t.Fatal("no user_input_needed event broadcast")
+			}
+			if !reflect.DeepEqual(got.Subagent, tc.want) {
+				t.Errorf("Subagent = %+v, want %+v", got.Subagent, tc.want)
+			}
+		})
+	}
 }

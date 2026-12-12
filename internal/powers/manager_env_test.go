@@ -17,7 +17,7 @@ func TestManager_TheCLIRunsWithSelfUpdateOff(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			testsupport.EmptyEnv(t)
 			cli, seen := testsupport.EnvRecorder(t, "KIRO_NO_AUTO_UPDATE")
-			m := NewManager(nil, &recordingWriter{}, func() string { return cli }, env, filepath.Join(t.TempDir(), "installed"))
+			m := NewManager(nil, &recordingWriter{}, func() string { return cli }, env, nil, filepath.Join(t.TempDir(), "installed"))
 			if err := m.Uninstall(t.Context(), "postman", fixedMode(ServersActive)); err != nil {
 				t.Fatalf("Uninstall: %v", err)
 			}

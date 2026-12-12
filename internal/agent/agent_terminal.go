@@ -73,7 +73,11 @@ type agentTerminal struct {
 	chatID marotte.ChatID
 	signal string
 	// turn is the spawning turn's id, so an interrupt kills only that turn's processes.
-	turn     string
+	turn string
+	// session is the KAS session whose terminal/create made this terminal, and line its commandLine: what its
+	// agent is told when a bridge's end stops it.
+	session  string
+	line     string
 	exitCode int
 	// sid is the session the command leads, read right after Start; 0 when none. Guarded by procMu.
 	sid int
@@ -147,11 +151,12 @@ func termLocaleEnv() []string {
 	return []string{termLocaleEnvVar + "=C.UTF-8"}
 }
 
-// termEnv layers the requested vars over the process environment, then the locale pin
-// (last wins in os/exec). RIPGREP_CONFIG_PATH is dropped: rg would add the flags in its file to a
-// read the shell guard judged by its argv.
-func termEnv(vars []termEnvVar) []string {
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+// termEnv layers the requested vars over the credential-screened process environment (allowed as in
+// kirorelease.ScreenEnv), then the locale pin (last wins in os/exec). RIPGREP_CONFIG_PATH is dropped: rg would add
+// the flags in its file to a read the shell guard judged by its argv.
+func termEnv(vars []termEnvVar, allowed map[string]struct{}) []string {
+	inherited, _ := kirorelease.ScreenEnv(os.Environ(), allowed)
+	env := slices.DeleteFunc(inherited, func(kv string) bool {
 		return strings.HasPrefix(kv, ripgrepConfigEnvVar+"=")
 	})
 	for _, v := range vars {
@@ -204,6 +209,8 @@ type agentTerminals struct {
 	lifecycle *lifetime
 	// kiroHome is workspace.KiroHome; a field because parallel tests cannot set HOME.
 	kiroHome func() string
+	// envAllow re-permits names the credential screen drops from a command's environment.
+	envAllow map[string]struct{}
 	mu       sync.Mutex
 }
 
@@ -221,6 +228,7 @@ type retiredOutput struct {
 func newAgentTerminals(bridges *bridgeManager, lc *lifetime,
 	broadcast func(context.Context, marotte.ServerEvent),
 	currentTurn func(marotte.ChatID) (string, bool),
+	envAllow map[string]struct{},
 ) *agentTerminals {
 	return &agentTerminals{
 		terms:       make(map[string]*agentTerminal),
@@ -232,6 +240,7 @@ func newAgentTerminals(bridges *bridgeManager, lc *lifetime,
 		broadcast:   broadcast,
 		currentTurn: currentTurn,
 		kiroHome:    workspace.KiroHome,
+		envAllow:    envAllow,
 	}
 }
 
@@ -426,14 +435,18 @@ func (at *agentTerminals) release(chatID marotte.ChatID, terminalID string) (*ag
 // releaseForBridge releases every terminal origin created, as KAS's session dispose would if
 // the closed connection could still carry it: retired, unregistered, its session killed. Like
 // terminal/release, a finished command's backgrounded child is left running. A run host session's
-// retired records go with it, since a run chat has no turn whose close would evict them.
-func (at *agentTerminals) releaseForBridge(chatID marotte.ChatID, origin acpResponder) {
+// retired records go with it, since a run chat has no turn whose close would evict them. Every
+// terminal it unregisters is owed to notes under cause, a finished one too: KAS never released it.
+func (at *agentTerminals) releaseForBridge(
+	ctx context.Context, chatID marotte.ChatID, origin acpResponder, cause string, notes stopNotes,
+) {
 	if origin == nil {
 		return
 	}
 	stamp := at.stampTurn(chatID)
 	at.mu.Lock()
 	var doomed []doomedTerminal
+	var stopped []stoppedTerminal
 	for id, term := range at.terms {
 		if term.origin != origin {
 			continue
@@ -442,11 +455,15 @@ func (at *agentTerminals) releaseForBridge(chatID marotte.ChatID, origin acpResp
 		delete(at.terms, id)
 		at.unindex(term.chatID, id)
 		doomed = append(doomed, doomedTerminal{id: id, term: term})
+		stopped = append(stopped, stoppedTerminal{id: id, session: term.session, line: term.line})
 	}
 	if marotte.IsRunHostChat(chatID) {
 		at.dropRetired(chatID)
 	}
 	at.mu.Unlock()
+	if notes != nil {
+		notes.owe(ctx, chatID, cause, stopped)
+	}
 	for _, d := range doomed {
 		if d.term.cmd.Process != nil {
 			killReleased(d.term, d.id, releaseOnBridgeEnd)
@@ -525,7 +542,9 @@ var agentShell = sync.OnceValue(func() string {
 // `args` runs through a shell and a present one, empty included, is an argv. Presence, not length,
 // decides. The env always goes through kirorelease.SetCommandEnv: the command can run the pinned kiro-cli
 // from PATH, and a marotte started under `env -i` has no image ENV to pass on.
-func agentCommand(ctx context.Context, line string, args *[]string, dir string, vars []termEnvVar) *exec.Cmd {
+func agentCommand(ctx context.Context, line string, args *[]string, dir string, vars []termEnvVar,
+	allowed map[string]struct{},
+) *exec.Cmd {
 	var cmd *exec.Cmd
 	if args != nil {
 		cmd = exec.CommandContext(ctx, line, *args...) // #nosec G204 -- agent-controlled
@@ -533,7 +552,7 @@ func agentCommand(ctx context.Context, line string, args *[]string, dir string, 
 		cmd = exec.CommandContext(ctx, agentShell(), "-c", line) // #nosec G204 -- agent-controlled
 	}
 	cmd.Dir = dir
-	kirorelease.SetCommandEnv(cmd, termEnv(vars))
+	kirorelease.SetCommandEnv(cmd, termEnv(vars, allowed))
 	return cmd
 }
 
@@ -633,8 +652,9 @@ func (at *agentTerminals) fail(ctx context.Context, chatID marotte.ChatID, origi
 
 func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse) {
 	var params struct {
-		Command string `json:"command"`
-		Cwd     string `json:"cwd"`
+		SessionID string `json:"sessionId"`
+		Command   string `json:"command"`
+		Cwd       string `json:"cwd"`
 		// Args is a pointer so an explicit `[]` stays distinct from an omitted field.
 		Args *[]string `json:"args"`
 		// Env is KAS's own (KIRO_SESSION_ID, AWS_SDK_UA_APP_ID): its shell tool takes no env,
@@ -680,7 +700,7 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	// the AfterFunc re-attaches shutdown.
 	cmdCtx, cmdCancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(at.lifecycle.shutdownCtx, cmdCancel)
-	cmd := agentCommand(cmdCtx, run.Line, run.Args, dir, params.Env)
+	cmd := agentCommand(cmdCtx, run.Line, run.Args, dir, params.Env, at.envAllow)
 	// Own session, so a group or session id read inside the command names only its tree, never
 	// marotte's, and teardown signals the whole session. Headless, so no controlling tty to take.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -734,6 +754,8 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	at.mu.Lock()
 	term.turn = turn
 	term.origin = origin
+	term.session = params.SessionID
+	term.line = commandLine(params.Command, params.Args)
 	at.terms[termID] = term
 	at.byChatID[chatID] = append(at.byChatID[chatID], termID)
 	at.mu.Unlock()

@@ -2,6 +2,7 @@ package translate
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -12,7 +13,9 @@ import (
 // HandleElicitationCreate processes a _kiro/mcp/elicitation request: an MCP server asked for
 // structured input mid-tool-call. The form is surfaced and CmdElicitationResponse answers on
 // msg.ID. On v3 the body is NESTED under "elicitation". The pending-permissions tracker
-// replays it on reconnect. KAS signals no upstream cancel.
+// replays it on reconnect. KAS signals no upstream cancel. An MCP App view's own call names
+// its card's tool call as toolCallId: that ask is the card's, and one for a card with no call
+// in flight is answered cancel unshown.
 func (t *Translator) HandleElicitationCreate(ctx context.Context, chatID marotte.ChatID, origin AskOrigin, msg *marotte.RPCResponse) {
 	if msg.ID == nil {
 		// No id means no route for the answer: drop rather than show an unanswerable dialog.
@@ -48,17 +51,27 @@ func (t *Translator) HandleElicitationCreate(ctx context.Context, chatID marotte
 	// registry attributes it.
 	step := t.steps.refFor(p.SessionID)
 	message := displayText(p.Elicitation.Message)
-	evt := marotte.NewEvent(marotte.EventElicitationNeeded, chatID, marotte.ElicitationNeededPayload{
+	payload := marotte.ElicitationNeededPayload{
 		Mode:            p.Elicitation.Mode,
 		Message:         message,
 		URL:             p.Elicitation.URL,
 		ToolCallID:      p.ToolCallID,
-		MCPTool:         t.askingTool(chatID, step, p.SessionID, p.ToolCallID),
 		RunID:           step.WorkflowID,
 		NodeID:          step.NodeID,
 		SessionID:       p.SessionID,
 		RequestedSchema: displaySchema(p.Elicitation.RequestedSchema),
-	})
+	}
+	switch tool, state := t.appViews.ViewCallFor(chatID, p.SessionID, p.ToolCallID); state {
+	case ViewCallIdle:
+		refuseAsk(ctx, chatID, origin, marotte.MethodElicitationCreate, reqID,
+			marotte.ElicitationResult{Action: marotte.ElicitationActionCancel}, errAppViewCallEnded)
+		return
+	case ViewCallLive:
+		payload.FromAppView, payload.MCPTool = true, tool
+	default:
+		payload.MCPTool = t.askingTool(chatID, step, p.SessionID, p.ToolCallID)
+	}
+	evt := marotte.NewEvent(marotte.EventElicitationNeeded, chatID, payload)
 	evt, filed := t.pendingPerms.PendingPermsAdd(ctx, reqID, "", evt, origin)
 	if !filed {
 		return
@@ -70,6 +83,9 @@ func (t *Translator) HandleElicitationCreate(ctx context.Context, chatID marotte
 	n.Ask = notice.AskKey(marotte.DecisionRequestID(evt.Payload))
 	t.push.Notify(ctx, chatID, &n)
 }
+
+// errAppViewCallEnded is an elicitation naming an app card none of whose view calls is still running.
+var errAppViewCallEnded = errors.New("elicitation: the app view call that asked has ended")
 
 // askingTool is the MCP identity of the open call an elicitation names, from the turn of the session that asked: the
 // step's run turn, the sub-agent's or the chat's own; KAS's request carries no server name of its own.

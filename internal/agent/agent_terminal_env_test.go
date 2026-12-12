@@ -36,7 +36,7 @@ func TestAgentCommand_RunsWithKiroCLISelfUpdateOff(t *testing.T) {
 				if args == nil {
 					line = "'" + cli + "'"
 				}
-				if out, err := agentCommand(t.Context(), line, args, "", tc.vars).CombinedOutput(); err != nil {
+				if out, err := agentCommand(t.Context(), line, args, "", tc.vars, nil).CombinedOutput(); err != nil {
 					t.Fatalf("agent command: %v: %s", err, out)
 				}
 				if got := seen(); got != "1" {
@@ -91,7 +91,7 @@ func TestTermEnv_KeepsTheIdentityMapping(t *testing.T) {
 	for k, v := range want {
 		t.Setenv(k, v)
 	}
-	env := termEnv([]termEnvVar{{Name: "KIRO_SESSION_ID", Value: "s"}})
+	env := termEnv([]termEnvVar{{Name: "KIRO_SESSION_ID", Value: "s"}}, nil)
 	for k, v := range want {
 		if !slices.Contains(env, k+"="+v) {
 			t.Errorf("termEnv lacks %s=%s: %q", k, v, env)
@@ -105,8 +105,58 @@ func TestTermEnv_DropsTheRipgrepConfig(t *testing.T) {
 	testsupport.EmptyEnv(t)
 	t.Setenv("RIPGREP_CONFIG_PATH", "/tmp/rgrc")
 	t.Setenv("MAROTTE_A", "1")
-	env := termEnv([]termEnvVar{{Name: "KIRO_SESSION_ID", Value: "s"}})
+	env := termEnv([]termEnvVar{{Name: "KIRO_SESSION_ID", Value: "s"}}, nil)
 	if got := lastValueFor(env, "RIPGREP_CONFIG_PATH"); got != "" || !slices.Contains(env, "MAROTTE_A=1") {
 		t.Errorf("termEnv = %q, want MAROTTE_A kept and no RIPGREP_CONFIG_PATH", env)
+	}
+}
+
+// An agent command starts without the credential-shaped names the engine spawn drops, and keeps the rest of the
+// environment, KAS's own vars and the locale pin last.
+func TestTermEnv_ScreensCredentialShapedNames(t *testing.T) {
+	testsupport.EmptyEnv(t)
+	screened := []string{"GITHUB_TOKEN", "X_SECRET", "KIRO_API_KEY", "AWS_SECRET_ACCESS_KEY"}
+	for _, name := range screened {
+		t.Setenv(name, "leak")
+	}
+	t.Setenv("MAROTTE_A", "1")
+	env := termEnv([]termEnvVar{{Name: "KIRO_SESSION_ID", Value: "s"}}, nil)
+	for _, name := range screened {
+		if slices.Contains(env, name+"=leak") {
+			t.Errorf("termEnv carries %s: %q", name, env)
+		}
+	}
+	if !slices.Contains(env, "MAROTTE_A=1") || !slices.Contains(env, "KIRO_SESSION_ID=s") {
+		t.Errorf("termEnv = %q, want MAROTTE_A and the requested KIRO_SESSION_ID kept", env)
+	}
+	if env[len(env)-1] != termLocaleEnv()[0] {
+		t.Errorf("termEnv ends with %q, want the locale pin %q last", env[len(env)-1], termLocaleEnv()[0])
+	}
+}
+
+// The operator's allowlist reaches agent commands as it reaches the engine.
+func TestTermEnv_AllowlistPassesANameThrough(t *testing.T) {
+	testsupport.EmptyEnv(t)
+	t.Setenv("GITHUB_TOKEN", "needed")
+	env := termEnv(nil, map[string]struct{}{"GITHUB_TOKEN": {}})
+	if !slices.Contains(env, "GITHUB_TOKEN=needed") {
+		t.Errorf("termEnv with GITHUB_TOKEN allowed = %q, want it kept", env)
+	}
+}
+
+// A shell the agent starts cannot print a screened credential, in either command form.
+func TestAgentCommand_ShellSeesNoScreenedCredential(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "ghp_leak")
+	for form, args := range map[string]*[]string{"shell": nil, "argv": {"GITHUB_TOKEN"}} {
+		t.Run(form, func(t *testing.T) {
+			line := "printenv GITHUB_TOKEN"
+			if args != nil {
+				line = "printenv"
+			}
+			out, _ := agentCommand(t.Context(), line, args, "", nil, nil).CombinedOutput()
+			if strings.Contains(string(out), "ghp_leak") {
+				t.Errorf("the agent's command printed the screened GITHUB_TOKEN: %q", out)
+			}
+		})
 	}
 }

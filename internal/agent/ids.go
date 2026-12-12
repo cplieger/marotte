@@ -6,3 +6,6 @@ import "github.com/cplieger/marotte/internal/ids"
 func newMessageID() string {
 	return ids.NewMessageID()
 }
+
+// logKeySession is the log attribute naming an ACP session id.
+const logKeySession = "session"

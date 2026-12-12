@@ -59,6 +59,9 @@ func (rt *Runtime) answerBotTurn(chatID marotte.ChatID, origin acpResponder, acp
 	if !ok {
 		return
 	}
+	if a.notice != "" {
+		rt.runs.steerRefusalNotice(ctx, chatID, params, a.notice)
+	}
 	switch answered, err := reply.Respond(ctx, a.outcome); answered {
 	case command.AnswerDelivered:
 	case command.AnswerWithdrawn:

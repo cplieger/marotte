@@ -184,7 +184,7 @@ func TestLaunchRuleRoute_StoresThePickAndRefusesAnUnknownOne(t *testing.T) {
 	t.Parallel()
 	h, _, mux := runDefaultsHub(t)
 	const spec = `"when":{"clock":{"freq":"daily","hour":2,"minute":0}}`
-	rec := postRoute(t, mux, "/api/launch-rules", `{"source":"bundled://publish","model":"model-a","effort":"high",`+spec+`,"enabled":true}`)
+	rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules", `{"source":"bundled://publish","model":"model-a","effort":"high",`+spec+`,"enabled":true}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /api/launch-rules = %d %s, want 200", rec.Code, rec.Body.String())
 	}
@@ -196,7 +196,7 @@ func TestLaunchRuleRoute_StoresThePickAndRefusesAnUnknownOne(t *testing.T) {
 		t.Errorf("saved view model/effort = %q/%q, want model-a/high", view.Model, view.Effort)
 	}
 
-	rec = postRoute(t, mux, "/api/launch-rules", `{"source":"bundled://publish","model":"model-e-9",`+spec+`,"enabled":true}`)
+	rec = sendRoute(t, mux, http.MethodPost, "/api/launch-rules", `{"source":"bundled://publish","model":"model-e-9",`+spec+`,"enabled":true}`)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(errorText(t, rec), "the chosen model is not offered") ||
 		strings.Contains(errorText(t, rec), "model-e-9") {
 		t.Errorf("POST /api/launch-rules with an unknown model = %d %s, want 400 refusing it without its name", rec.Code, rec.Body.String())

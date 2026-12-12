@@ -29,7 +29,7 @@ func TestDecodeGovernanceState(t *testing.T) {
 		"disabledReason": "org policy",
 		"features":       fullFeatures(),
 	})
-	g, ok := DecodeGovernanceState(raw)
+	g, _, ok := DecodeGovernanceState(raw)
 	if !ok {
 		t.Fatal("DecodeGovernanceState returned !ok for valid input")
 	}
@@ -40,10 +40,10 @@ func TestDecodeGovernanceState(t *testing.T) {
 		t.Errorf("features = %+v", g.Features)
 	}
 
-	if _, ok := DecodeGovernanceState(nil); ok {
+	if _, _, ok := DecodeGovernanceState(nil); ok {
 		t.Error("empty params should decode to !ok")
 	}
-	if _, ok := DecodeGovernanceState([]byte("{")); ok {
+	if _, _, ok := DecodeGovernanceState([]byte("{")); ok {
 		t.Error("malformed params should decode to !ok")
 	}
 }
@@ -51,7 +51,7 @@ func TestDecodeGovernanceState(t *testing.T) {
 func TestDecodeGovernanceState_Gateway(t *testing.T) {
 	decode := func(t *testing.T, gateway map[string]any) *marotte.GovernanceGateway {
 		t.Helper()
-		g, ok := DecodeGovernanceState(mustJSON(t, map[string]any{
+		g, _, ok := DecodeGovernanceState(mustJSON(t, map[string]any{
 			"isEnterprise": true, "features": fullFeatures(), "gateway": gateway,
 		}))
 		if !ok {
@@ -86,6 +86,25 @@ func TestDecodeGovernanceState_Gateway(t *testing.T) {
 	t.Run("absent is no gateway", func(t *testing.T) {
 		if g := decode(t, nil); g != nil {
 			t.Errorf("gateway = %+v, want nil", g)
+		}
+	})
+}
+
+func TestDecodeGovernanceState_PolicyState(t *testing.T) {
+	for _, state := range []string{"in-force", "unavailable", "undecided"} {
+		t.Run(state, func(t *testing.T) {
+			_, inForce, ok := DecodeGovernanceState(mustJSON(t, map[string]any{
+				"isEnterprise": state == "in-force", "features": fullFeatures(), "policyState": state,
+			}))
+			if want := state == "in-force"; !ok || inForce != want {
+				t.Errorf("policyInForce = %v (ok %v), want %v", inForce, ok, want)
+			}
+		})
+	}
+	t.Run("absent on an ungoverned account", func(t *testing.T) {
+		_, inForce, ok := DecodeGovernanceState(mustJSON(t, map[string]any{"isEnterprise": false, "features": fullFeatures()}))
+		if !ok || inForce {
+			t.Errorf("policyInForce = %v (ok %v), want false", inForce, ok)
 		}
 	})
 }

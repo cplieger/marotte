@@ -48,10 +48,11 @@ func (t *Translator) HandleAssistantChunk(ctx context.Context, chatID marotte.Ch
 	}
 }
 
-// foldText folds a text delta with its steer ack markers stripped, filing each span of prose and
-// each ack in stream order: an ack seals the lane, so prose the stream put after a marker opens
-// the say's next segment. The carry is cleared before the chunk's own folds and stored after the
-// last, so no seal they trigger releases bytes that belong after it.
+// foldText folds a text delta through filterText, filing each span of prose and each ack in stream
+// order: an ack seals the lane, so prose the stream put after a marker opens the say's next segment.
+// At a say's head the carry also withholds what could still be KAS's placeholder. The carry is
+// cleared before the chunk's own folds and stored after the last, so no seal they trigger releases
+// bytes that belong after it.
 func (t *Translator) foldText(
 	ctx context.Context,
 	sc entryScope,
@@ -61,13 +62,13 @@ func (t *Translator) foldText(
 	attr FrameAttribution,
 	text string,
 ) {
-	carry, sealed, err := turn.TakeCarry(ctx, lane, sayID)
+	carry, head, sealed, err := turn.TakeCarry(ctx, lane, sayID)
 	t.publishSealed(ctx, sc, sealed)
 	if err != nil {
 		appendFailed(sc, "text delta", err)
 		return
 	}
-	texts, acks, held := splitSteerAcks(carry, text)
+	texts, acks, held := filterText(head, carry, text)
 	for i, seg := range texts {
 		if seg != "" {
 			t.foldDelta(ctx, sc, turn, lane, sayID, seg, false)
@@ -76,7 +77,7 @@ func (t *Translator) foldText(
 			t.appendSteerAck(ctx, chatID, lane, attr, acks[i])
 		}
 	}
-	turn.SetSteerCarry(lane, sayID, held)
+	turn.SetCarry(lane, sayID, held)
 }
 
 // foldDelta folds one text or reasoning delta into lane's open entry and announces it, with

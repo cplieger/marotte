@@ -163,11 +163,13 @@ const (
 	gatewayError                   = "GatewayError"
 	contextWindowExceededError     = "ContextWindowExceededError"
 	genericValidationError         = "GenericValidationError"
+	bedrockValidationError         = "BedrockValidationError"
 	modelRegistryUnavailableError  = "ModelRegistryUnavailableError"
 	mappedProseCap                 = 1024
 	mappedRequestIDCap             = 128
 	contextLimitSentence           = "This chat reached the model's context limit. Compact the context, then send the prompt again."
 	requestSizeSentence            = "This chat is larger than the model service accepts in one request, usually because of earlier images. Compact the context, then send the prompt again."
+	malformedRequestSentence       = "The model service refused this chat's request (Improperly formed request). Sending it again fails the same way, and so does compacting, which sends the same conversation to be summarized. Start a new chat with /clear."
 	modelRegistryUnavailableRemedy = " Sign in to Kiro from the account menu, then send the prompt again."
 	throttledRemedy                = " kiro-cli already retried. Wait before sending again."
 	mappedFallbackProse            = "the model backend refused the request"
@@ -217,7 +219,7 @@ var knownClasses = map[string]struct{}{
 	"StreamIdleTimeoutError":            {},
 	"ModelRefreshTimeoutError":          {},
 	genericValidationError:              {},
-	"BedrockValidationError":            {},
+	bedrockValidationError:              {},
 	"InvalidModelError":                 {},
 	"TokenInvalidError":                 {},
 	"TokenExpiredError":                 {},
@@ -360,6 +362,11 @@ func mappedOf(raw json.RawMessage) (Mapped, bool) {
 // message that only quotes the phrase further in is not taken for it.
 var requestSizeRe = regexp.MustCompile(`(?i)^Request exceeds the maximum allowed size\b`)
 
+// malformedRequestRe is the model service's refusal of a request body it cannot parse, which KAS types
+// GenericValidationError when a ValidationException carries no reason and BedrockValidationError for
+// REQUEST_BODY_INVALID. Anchored as requestSizeRe is.
+var malformedRequestRe = regexp.MustCompile(`(?i)^Improperly formed request\b`)
+
 // kasRequestIDRe is the request id KAS's withRequestId appends to a model-call message.
 var kasRequestIDRe = regexp.MustCompile(`\(Request ID: ([^()\s]+)\)\s*$`)
 
@@ -377,6 +384,8 @@ func Account(m Mapped, message string) (text string, contextLimit bool) {
 		return withRequestID(contextLimitSentence, id), true
 	case m.ErrorType == genericValidationError && requestSizeRe.MatchString(strings.TrimSpace(message)):
 		return withRequestID(requestSizeSentence, id), true
+	case (m.ErrorType == genericValidationError || m.ErrorType == bedrockValidationError) && malformedRequestRe.MatchString(strings.TrimSpace(message)):
+		return withRequestID(malformedRequestSentence, id), false
 	case m.ErrorType == userPromptBlockedError:
 		// KAS's sentence points at hook output without saying where marotte shows it.
 		return withRequestID(promptBlockedSentence, id), false

@@ -15,8 +15,8 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
@@ -112,7 +112,7 @@ func (reg *mcpRegistry) callClientSecret(ctx context.Context, method string, cli
 // kiroCLIEnv reads name as kiro-cli inherits it: from this process, after the bridge's credential screen. The
 // variables the bridge sets on top (PATH, locale, kiro-cli's own settings) are not read.
 func (reg *mcpRegistry) kiroCLIEnv(name string) (string, bool) {
-	if bridge.Withholds(name, reg.engine.source.EnvAllow()) {
+	if kirorelease.Withholds(name, reg.engine.source.EnvAllow()) {
 		return "", false
 	}
 	return os.LookupEnv(name)

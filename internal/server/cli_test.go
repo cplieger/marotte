@@ -42,8 +42,8 @@ func TestWithKiroCLI_RunsInTheWorkspace(t *testing.T) {
 	cli, ranIn := cwdRecorder(t)
 	resolve := func() string { return cli }
 	cases := map[string][]Option{
-		"workspace option after the binary":  {WithKiroCLI(resolve, nil), WithWorkDir(work)},
-		"workspace option before the binary": {WithWorkDir(work), WithKiroCLI(resolve, nil)},
+		"workspace option after the binary":  {WithKiroCLI(resolve, nil, nil), WithWorkDir(work)},
+		"workspace option before the binary": {WithWorkDir(work), WithKiroCLI(resolve, nil, nil)},
 	}
 	for name, opts := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -75,7 +75,7 @@ func TestWithKiroCLI_ARelativeWorkspaceKeepsTheProcessDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	cli, ranIn := cwdRecorder(t)
-	s := New(WithKiroCLI(func() string { return cli }, nil), WithWorkDir("workspace"))
+	s := New(WithKiroCLI(func() string { return cli }, nil, nil), WithWorkDir("workspace"))
 	if out, err := s.cliRunner.Run(t.Context(), "settings", "list"); err != nil {
 		t.Fatalf("Run: %v: %s", err, out)
 	}

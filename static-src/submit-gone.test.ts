@@ -12,6 +12,7 @@ const {
   mockAttachmentGeneration,
   mockTypedCommand,
   mockInvokesCatalog,
+  mockLeadsWithCatalog,
   mockClearAgentDown,
   mockReportSendRefused,
   mockRestoreFailedSend,
@@ -23,6 +24,7 @@ const {
   mockAttachmentGeneration: vi.fn(() => 0),
   mockTypedCommand: vi.fn(() => false),
   mockInvokesCatalog: vi.fn(() => false),
+  mockLeadsWithCatalog: vi.fn(() => false),
   mockClearAgentDown: vi.fn(),
   mockReportSendRefused: vi.fn(),
   mockRestoreFailedSend: vi.fn(),
@@ -35,7 +37,10 @@ vi.mock("./typed-commands.js", () => ({
   handleTypedCommand: mockTypedCommand,
   terminalCommandRefusal: () => null,
 }));
-vi.mock("./slash-menu.js", () => ({ invokesCatalogCommand: mockInvokesCatalog }));
+vi.mock("./slash-menu.js", () => ({
+  invokesCatalogCommand: mockInvokesCatalog,
+  leadsWithCatalogCommand: mockLeadsWithCatalog,
+}));
 vi.mock("./attachments.js", () => ({
   takeAttachments: mockTakeAttachments,
   hasAttachments: vi.fn(() => false),

@@ -1,9 +1,8 @@
-// Credential names the kiro-cli child would inherit are dropped and logged by name. A denylist, because build tools
-// read an unenumerable environment; a drop, because refusing would refuse the chat. marotte's agent terminals are not
-// screened: they keep the server's environment. A background-jobs chat's commands run inside kiro-cli, which screens
-// their environment itself.
+// Credential names a kiro-cli spawn or an agent command would inherit are dropped. A denylist, because build tools
+// read an unenumerable environment; a drop, because refusing would refuse the chat. The screen keeps a credential
+// out of command output by accident, not out of a deliberate read: a command can still read /proc and /config.
 
-package bridge
+package kirorelease
 
 import (
 	"strings"
@@ -15,7 +14,7 @@ import (
 const EnvAllowVar = "MAROTTE_ALLOW_BRIDGE_ENV"
 
 // credentialEnvSuffixes catch the two conventional credential shapes, `*_TOKEN` and `*_SECRET`, which cover every
-// forge and registry spelling (TestScreenBridgeEnv_DropsEveryNameTheDecisionNames pins them). Case-sensitive like
+// forge and registry spelling (TestScreenEnv_DropsEveryNameTheDecisionNames pins them). Case-sensitive like
 // POSIX: a case variant is a variable nobody reads.
 var credentialEnvSuffixes = []string{"_TOKEN", "_SECRET"}
 
@@ -46,7 +45,7 @@ func ParseEnvAllowlist(raw string) map[string]struct{} {
 	return out
 }
 
-// Withholds reports whether the credential screen drops name from kiro-cli's environment, given the operator's
+// Withholds reports whether the credential screen drops name from a spawn's environment, given the operator's
 // allowlist (a ParseEnvAllowlist result).
 func Withholds(name string, allowed map[string]struct{}) bool {
 	if _, ok := allowed[name]; ok {
@@ -64,11 +63,11 @@ func Withholds(name string, allowed map[string]struct{}) bool {
 	return false
 }
 
-// screenBridgeEnv composes the kiro-cli spawn environment: inherited minus credential-shaped names, then extra
-// unfiltered, returning the dropped names in order. extra is marotte's own overlay (the active install leading PATH)
-// and os/exec keeps the last value of a key, so filtering it could resolve PATH out of the wrong install.
-func screenBridgeEnv(inherited, extra []string, allowed map[string]struct{}) (env, dropped []string) {
-	env = make([]string, 0, len(inherited)+len(extra))
+// ScreenEnv is inherited minus every name Withholds drops, with the dropped names in order. A caller appends its
+// own overlay after it unscreened: os/exec keeps a key's last value, so screening the overlay could resolve PATH
+// out of the wrong install.
+func ScreenEnv(inherited []string, allowed map[string]struct{}) (env, dropped []string) {
+	env = make([]string, 0, len(inherited))
 	for _, kv := range inherited {
 		// `KEY=` is an assignment; an entry with no `=` (seen on exotic platforms) is classified by its whole text.
 		name, _, ok := strings.Cut(kv, "=")
@@ -81,5 +80,5 @@ func screenBridgeEnv(inherited, extra []string, allowed map[string]struct{}) (en
 		}
 		env = append(env, kv)
 	}
-	return append(env, extra...), dropped
+	return env, dropped
 }

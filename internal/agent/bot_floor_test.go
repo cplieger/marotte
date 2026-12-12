@@ -32,6 +32,15 @@ const (
 		`"_meta":{"kiro":{"toolId":"fs_write","trustClassifier":{"reason":"breaker"}}}}`
 	floorNoAllowAsk = `{"options":[{"optionId":"reject","kind":"reject_once"}],` +
 		`"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"implicit","capability":"fs_write"}}}}`
+	floorOrgAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"execute_bash","consent":{"askType":"explicit","capability":"shell","scope":"organization"}}}}`
+	floorKiroProtectedAsk = `{"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"fs_write","consent":{"askType":"explicit","capability":"fs_write",` +
+		`"resource":"/workspace/.kiro/hooks/gate.json","matchedRule":{"capability":"fs_write","effect":"ask"},` +
+		`"scope":"kiro","source":"kiro-scope:protected-path","alwaysAllowUnavailableReason":"protected_path"}}}}`
+	floorPlanAsk = `{"sessionId":"sess_plan","options":[{"optionId":"once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}],` +
+		`"_meta":{"kiro":{"toolId":"update_workflow","workflowPlan":{"kind":"launch"},` +
+		`"requester":{"sessionId":"sess_plan","workflow":{"workflowId":"wf_plan","nodeId":"plan"}}}}}`
 )
 
 // floorHub is c1 over a responding bridge with a rule engine wired, the ask budget shortened and Settings holding
@@ -219,6 +228,10 @@ func TestBotFloor_TheSwitchStillRefusesWhatNeedsAPerson(t *testing.T) {
 		params  string
 	}{
 		{name: "administrator", profile: policyfile.ProfileTrusted, params: floorAdminAsk},
+		{name: "organization", profile: policyfile.ProfileTrusted, params: floorOrgAsk},
+		{name: "kiro_protected_trusted", profile: policyfile.ProfileTrusted, params: floorKiroProtectedAsk},
+		// The safety-check arm skips an explicit ask, so the kiro arm alone refuses it here.
+		{name: "kiro_protected_delegated", profile: policyfile.ProfileDelegated, params: floorKiroProtectedAsk},
 		{name: "safety_check_delegated", profile: policyfile.ProfileDelegated, params: floorPolicyAsk},
 		{name: "safety_check_stamped_not_delegated", profile: policyfile.ProfileTrusted, params: floorClassifierAsk},
 		{name: "no_recorded_presets", params: floorPolicyAsk},
@@ -535,6 +548,8 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 	}{
 		{name: "policy", params: floorPolicyAsk, want: "once"},
 		{name: "administrator", params: floorAdminAsk, want: "reject"},
+		{name: "organization", params: floorOrgAsk, want: "reject"},
+		{name: "kiro_protected", params: floorKiroProtectedAsk, want: "reject"},
 		{name: "classifier", params: floorClassifierAsk, want: "reject"},
 		{name: "no_allow_option", params: floorNoAllowAsk, want: "reject"},
 	} {
@@ -561,6 +576,103 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 				t.Errorf("run floor optionId = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// floorDrive sends params to one floor of h, with nobody watching, and returns the reason that floor refuses with.
+type floorDrive struct {
+	name   string
+	reason string
+	send   func(t *testing.T, h *Runtime, br *respondingBridge, params string)
+}
+
+var unattendedFloors = []floorDrive{
+	{name: "bot", reason: botTurnRejectionReason, send: func(t *testing.T, h *Runtime, _ *respondingBridge, params string) {
+		t.Helper()
+		openedWith(t, h, policyfile.ProfileTrusted)
+		openRuleTurn(t, h, 1)
+		sendFloorAsk(t, h, 7040, params)
+	}},
+	{name: "run", reason: unattendedRejectionReason, send: func(t *testing.T, h *Runtime, br *respondingBridge, params string) {
+		t.Helper()
+		trusted, _ := policyfile.ProfileFor(policyfile.ProfileTrusted)
+		runChat := marotte.RunHostChatID("wf_notice")
+		h.insertBridgeNow(runChat, testBridge(br, bridgeReady))
+		h.runs.grantLease(t.Context(), "wf_notice", "nightly",
+			scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{}), &runlease.HostSecurity{Presets: trusted.Presets})
+		id := int64(7041)
+		h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, runChat,
+			marotte.PermissionNeededPayload{RequestID: id}), br)
+		h.runs.permissionWithUnattendedFloor(func(context.Context, marotte.ChatID, translate.AskOrigin, *marotte.RPCResponse) {})(
+			t.Context(), runChat, br, &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &id, Params: json.RawMessage(params)},
+		)
+	}},
+}
+
+// Each floor refuses a plan approval with no note and first steers its note to the asking session as a system
+// notification, so the model does not read the refusal as a person's.
+func TestUnattendedFloors_APlanRefusalSteersANoticeFirst(t *testing.T) {
+	t.Parallel()
+	for _, f := range unattendedFloors {
+		t.Run(f.name, func(t *testing.T) {
+			t.Parallel()
+			h, br := floorHub(t, map[string]any{})
+			steers := recordNoticeSteers(t, h, br)
+			f.send(t, h, br, floorPlanAsk)
+			o := floorAnswer(t, br)
+			if o.Outcome.OptionID != "reject" || rejectionReasonOf(o) != "" {
+				t.Errorf("answer = %q with note %q, want the one-shot reject with no note", o.Outcome.OptionID, rejectionReasonOf(o))
+			}
+			got := steers()
+			if len(got) != 1 {
+				t.Fatalf("steered %+v, want one notice", got)
+			}
+			wantNoticeSteer(t, got[0], "sess_plan", f.reason)
+		})
+	}
+}
+
+// A notice KAS refuses, drops or never answers still leaves the refusal to arrive, within the notice's bound.
+func TestUnattendedFloors_AFailedNoticeStillRefuses(t *testing.T) {
+	bound := refusalNoticeTimeout
+	t.Cleanup(func() { refusalNoticeTimeout = bound })
+	refusalNoticeTimeout = 100 * time.Millisecond
+	for _, tc := range []struct {
+		name string
+		arm  func(lane *fakeBridge) func()
+	}{
+		{name: "error", arm: func(lane *fakeBridge) func() {
+			lane.setCallErr(marotte.MethodSessionSteer, errors.New("kas gone"))
+			return func() {}
+		}},
+		{name: "dropped", arm: func(lane *fakeBridge) func() {
+			lane.setCallResult(marotte.MethodSessionSteer, json.RawMessage(`{"queued":false,"dropped":"epoch_changed"}`))
+			return func() {}
+		}},
+		{name: "hang", arm: func(lane *fakeBridge) func() {
+			never := make(chan struct{})
+			lane.setBlockOn(marotte.MethodSessionSteer, never)
+			return func() { close(never) }
+		}},
+	} {
+		for _, f := range unattendedFloors {
+			t.Run(tc.name+"_"+f.name, func(t *testing.T) {
+				h, br := floorHub(t, map[string]any{})
+				lane := fakeSourceOf(t, h).lane
+				t.Cleanup(tc.arm(lane))
+				start := time.Now()
+				f.send(t, h, br, floorPlanAsk)
+				if got := floorAnswer(t, br).Outcome.OptionID; got != "reject" {
+					t.Errorf("optionId = %q, want the reject despite the failed notice", got)
+				}
+				if elapsed := time.Since(start); elapsed > time.Second {
+					t.Errorf("the refusal took %v, want it inside the notice's %v bound", elapsed, refusalNoticeTimeout)
+				}
+				if n := countCalls(lane, marotte.MethodSessionSteer); n != 1 {
+					t.Errorf("notices sent = %d, want 1", n)
+				}
+			})
+		}
 	}
 }
 

@@ -24,7 +24,7 @@ func TestManager_AFailedRunCarriesItsExitCodeNotItsOutput(t *testing.T) {
 	writeFile(t, cli, "#!/bin/sh\necho 'progress review-marker'\necho 'error: invalid option review-marker' >&2\nexit 3\n", 0o755)
 	buf := &bytes.Buffer{}
 	capture.SwapDefault(t, slog.New(slog.NewTextHandler(buf, nil)))
-	m := NewManager(NewCatalog(srv.Client(), srv.URL), &recordingWriter{}, func() string { return cli }, noOverlay,
+	m := NewManager(NewCatalog(srv.Client(), srv.URL), &recordingWriter{}, func() string { return cli }, noOverlay, nil,
 		filepath.Join(dir, "installed"))
 	err := m.Install(t.Context(), "postman", fixedMode(ServersActive))
 	if err == nil {

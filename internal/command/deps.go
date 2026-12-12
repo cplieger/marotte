@@ -913,6 +913,8 @@ type Roles struct {
 	// SendGate holds each session/prompt a chat's prompt sends until the session may
 	// take it. Nil sends at once.
 	SendGate promptSendGate
+	// StopNotes tells a chat's agent which of its processes a recycle stopped. Nil tells nothing.
+	StopNotes StoppedProcessNotes
 	// Renamer renames every KAS session in a chat's chain, so a closed chat's
 	// rename reaches History at once.
 	Renamer SessionRenamer
@@ -965,8 +967,17 @@ type promptRoles struct {
 	sendGate    promptSendGate
 	signIn      signInReach
 	door        messageDoor
+	stopNotes   StoppedProcessNotes
 	newModel    defaultModel
 	workspace   Workspace // last for fieldalignment, as in Roles
+}
+
+// StoppedProcessNotes holds what a chat's agent is owed about the background processes marotte stopped when the
+// chat's session ended.
+type StoppedProcessNotes interface {
+	// SteerStoppedProcesses steers the chat's held note into caller's session ahead of a prompt, clearing it once
+	// KAS holds it; a note for another session is dropped.
+	SteerStoppedProcesses(ctx context.Context, chatID marotte.ChatID, caller SessionCaller)
 }
 
 // defaultModel reads kiro-cli's saved default model, "" for KAS's own default. Nil reads "".

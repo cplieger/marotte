@@ -60,8 +60,8 @@ type ElicitationRequestSchema struct {
 // elicitations carry URL and no RequestedSchema.
 type ElicitationNeededPayload struct {
 	RequestedSchema *ElicitationRequestSchema `json:"requested_schema,omitempty"`
-	// MCPTool is the asking server and tool, read from the turn's tool call ToolCallID names;
-	// nil when no open MCP call has that id.
+	// MCPTool is the asking server and tool, read from the turn's tool call ToolCallID names, or from the
+	// app card for a FromAppView ask; nil when neither names one tool.
 	MCPTool    *MCPToolIdentity `json:"mcp_tool,omitempty"`
 	Mode       string           `json:"mode,omitempty"`
 	Message    string           `json:"message,omitempty"`
@@ -74,6 +74,9 @@ type ElicitationNeededPayload struct {
 	// SessionID: as on PermissionNeededPayload. Server-side only.
 	SessionID string `json:"-"`
 	RequestID int64  `json:"request_id"`
+	// FromAppView marks an ask an MCP App card's own view call raised: the card's running calls own it, not the
+	// turn, so a turn's end or Stop leaves it and the card's last call ending cancels it.
+	FromAppView bool `json:"from_app_view,omitempty"`
 }
 
 // ElicitationModeURL is a link the user opens; MCP's other mode, "form", is built from RequestedSchema.

@@ -478,7 +478,9 @@ func (e *Engine) startProcess() error {
 // processEnv builds the engine's environment. Always set: a nil Env inherits the parent implicitly, which would
 // bypass the credential screen. err refuses the start (withHeapLimit).
 func (e *Engine) processEnv() ([]string, error) {
-	env, dropped := screenBridgeEnv(os.Environ(), e.extraEnv, e.envAllow)
+	env, dropped := kirorelease.ScreenEnv(os.Environ(), e.envAllow)
+	// Unscreened and after the inherited half: os/exec keeps a key's last value, and extraEnv leads PATH.
+	env = append(env, e.extraEnv...)
 	// A setting decides these even when it withholds them (kascap.OwnsEnv), so no inherited value survives.
 	env = slices.DeleteFunc(env, func(kv string) bool {
 		return kascap.OwnsEnv(kv) || isToolkitTelemetryEnv(kv) || isKASLogLevelEnv(kv)
@@ -496,9 +498,9 @@ func (e *Engine) processEnv() ([]string, error) {
 	}
 	if len(dropped) > 0 {
 		// Names only: the values are the credentials.
-		slog.Warn("dropped credential-shaped variables from the kiro-cli process; agent shell commands still inherit them",
+		slog.Warn("dropped credential-shaped variables from the kiro-cli process",
 			"variables", strings.Join(dropped, ","),
-			"hint", "keep credentials out of the server environment, or allow the name via "+EnvAllowVar)
+			"hint", "keep credentials out of the server environment, or allow the name via "+kirorelease.EnvAllowVar)
 	}
 	return env, nil
 }

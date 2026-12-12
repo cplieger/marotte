@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -44,7 +45,7 @@ func appCallsOf(t *testing.T, cs *testChatStore) (calls []marotte.Entry, counter
 // endedCall records one view call of m start to end.
 func endedCall(t *testing.T, h *Runtime, m *mcpAppMount, callID string) {
 	t.Helper()
-	if !h.mcpApps.beginCall(m) {
+	if !h.mcpApps.beginCall(m, callID, "refresh") {
 		t.Fatalf("beginCall(%s) refused a live mount", callID)
 	}
 	h.recordAppCall(m, &appCall{CallID: callID, Tool: "refresh", Status: marotte.AppCallDone})
@@ -54,7 +55,7 @@ func TestMcpAppRecord_FilesAnAppCallInTheSettledCardsTurnAndLane(t *testing.T) {
 	h, cs, m, turn := mountedCard(t, "sub-1")
 	before := len(bufferedSince(h, 0))
 
-	if !h.mcpApps.beginCall(m) {
+	if !h.mcpApps.beginCall(m, "ac-1", "refresh") {
 		t.Fatal("beginCall refused a live mount")
 	}
 	h.recordAppCall(m, &appCall{
@@ -119,11 +120,11 @@ func TestMcpAppRecord_ACallEndingAfterItsMountStillFilesAndTheCounterWaitsForIt(
 	for i := range mcpAppCallsPerCard + 1 {
 		endedCall(t, h, m, "ac-"+itoa(i))
 	}
-	if !h.mcpApps.beginCall(m) {
+	if !h.mcpApps.beginCall(m, "late", "refresh") {
 		t.Fatal("beginCall refused a live mount")
 	}
 	h.mcpApps.dispose(m.id)
-	if h.mcpApps.beginCall(m) {
+	if h.mcpApps.beginCall(m, "later", "refresh") {
 		t.Error("beginCall admitted a call on an ended mount")
 	}
 	if _, counters := appCallsOf(t, cs); len(counters) != 0 {
@@ -159,7 +160,7 @@ func TestMcpAppRecord_ACallPastTheCapFilesItsMountsMarkerBeforeItRuns(t *testing
 	}
 	past := []*appCall{{CallID: "past-1", Tool: "refresh"}, {CallID: "past-2", Tool: "refresh"}}
 	for _, call := range past {
-		if !h.mcpApps.beginCall(m) {
+		if !h.mcpApps.beginCall(m, call.CallID, call.Tool) {
 			t.Fatal("beginCall refused a live mount")
 		}
 		if err := h.startAppCall(m, call); err != nil {
@@ -198,7 +199,7 @@ func TestMcpAppRecord_ACallPastTheCapWhoseMarkerCannotBeFiledNeverRuns(t *testin
 		t.Fatalf("Setup: delete: %v", err)
 	}
 	for _, id := range []string{"past-1", "past-2"} {
-		if !h.mcpApps.beginCall(m) {
+		if !h.mcpApps.beginCall(m, id, "refresh") {
 			t.Fatal("beginCall refused a live mount")
 		}
 		if err := h.startAppCall(m, &appCall{CallID: id, Tool: "refresh"}); err == nil {
@@ -248,5 +249,36 @@ func TestMergeEntries_KeepsTheRecordsAppCalls(t *testing.T) {
 	if len(merged) != 1 || countKind(merged[0], marotte.EntryKindAppCall) != 1 ||
 		merged[0].Entries[3].ID != marotte.AppCallID("ac-1") {
 		t.Errorf("merged turns:\n%s\nwant the record's app_call kept right after its card's result", dumpMerged(merged))
+	}
+}
+
+// KAS names a view call's elicitation by the card's tool call id, not the call's own id, so the ask lives until the
+// card's last call in flight ends, then is answered cancel and settled moot.
+func TestAppViewAskCancelledWhenCardLastCallEnds(t *testing.T) {
+	h, _, m, _ := mountedCard(t, "")
+	origin := newFakeBridge()
+	for _, id := range []string{"ac-1", "ac-2"} {
+		if !h.mcpApps.beginCall(m, id, "refresh") {
+			t.Fatalf("beginCall(%s) refused a live mount", id)
+		}
+	}
+	ask := requestIDOf(t, h.bus.pendingPerms.add(5, "", marotte.NewEvent(marotte.EventElicitationNeeded, "c1",
+		marotte.ElicitationNeededPayload{ToolCallID: m.callID, SessionID: m.session, FromAppView: true}), origin))
+	before := len(bufferedSince(h, 0))
+
+	h.recordAppCall(m, &appCall{CallID: "ac-1", Tool: "refresh", Status: marotte.AppCallDone})
+	if _, open := h.bus.PendingElicitation("c1", ask); !open || origin.respondCount() != 0 {
+		t.Fatalf("after the first call ended: open %v, %d answers; want the ask still pending", open, origin.respondCount())
+	}
+
+	h.recordAppCall(m, &appCall{CallID: "ac-2", Tool: "refresh", Status: marotte.AppCallDone})
+	res, answered := origin.responseTo(5)
+	if _, open := h.bus.PendingElicitation("c1", ask); open || !answered ||
+		!reflect.DeepEqual(res.result, marotte.ElicitationResult{Action: marotte.ElicitationActionCancel}) {
+		t.Errorf("after the last call ended: open %v, answer %+v (%v); want it answered cancel", open, res.result, answered)
+	}
+	settled := payloadsOfType[marotte.DecisionSettledPayload](t, bufferedSince(h, 0)[before:], marotte.EventDecisionSettled)
+	if len(settled) != 1 || settled[0].RequestID != ask || settled[0].SettledBy != marotte.SettledByMoot {
+		t.Errorf("decision_settled = %+v, want one for %d settled moot", settled, ask)
 	}
 }

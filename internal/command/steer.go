@@ -95,6 +95,13 @@ type SteerTarget struct {
 	Key    marotte.ChatID
 }
 
+// SendNotice steers text, a marotte-authored notice, into caller's session under messageID. It is not a send on
+// the chat's run list: a notice only reaches a turn that is live or that the session's own next prompt opens.
+func SendNotice(ctx context.Context, caller SessionCaller, messageID, text string) (outcome SteerOutcome, dropped string, err error) {
+	outcome, reply, err := sendSteer(ctx, caller, messageID, text)
+	return outcome, reply.Dropped, err
+}
+
 func (r *promptRoles) steerTarget(chatID marotte.ChatID) SteerTarget {
 	t := SteerTarget{Queue: r.queue, Ledger: r.steers, Key: chatID}
 	if sb := r.bridges.Bridge(chatID); sb != nil {

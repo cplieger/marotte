@@ -204,10 +204,13 @@ func WithStaticFS(staticFS fs.FS) Option {
 
 // WithKiroCLI sets the resolvers for the kiro-cli binary and its environment: resolvers
 // because the install manager selects (and can switch) the active version after the bind.
-// kiro-cli runs in the WithWorkDir directory, whichever option comes first.
-func WithKiroCLI(resolvePath func() string, resolveEnv func() []string) Option {
+// allow re-permits names the credential screen drops (kirorelease.Runner.Allow). kiro-cli runs
+// in the WithWorkDir directory, whichever option comes first.
+func WithKiroCLI(resolvePath func() string, resolveEnv func() []string, allow map[string]struct{}) Option {
 	return func(s *Server) {
-		s.cliRunner = &kirorelease.Runner{Path: resolvePath, Env: resolveEnv, Dir: func() string { return s.workDir }}
+		s.cliRunner = &kirorelease.Runner{
+			Path: resolvePath, Env: resolveEnv, Allow: allow, Dir: func() string { return s.workDir },
+		}
 	}
 }
 

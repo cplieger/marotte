@@ -44,9 +44,14 @@ async function load() {
   return { gov, bus };
 }
 
+// The banner stack binds its container once per file, so the one container survives every test's body reset.
+const bannerStack = document.createElement("div");
+bannerStack.id = "banner-stack";
+
 beforeEach(() => {
   document.body.innerHTML =
     '<div class="page-section" id="general-governance-section" hidden></div>';
+  document.body.append(bannerStack);
 });
 
 describe("governance state", () => {
@@ -379,5 +384,87 @@ describe("cold snapshot", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(gov.currentGovernance()?.known).toBe(true);
+  });
+});
+
+describe("sandbox block", () => {
+  const ORGANIZATION = "Your organization requires Kiro's command sandbox";
+  const UNREADABLE = "Kiro could not read your organization's settings";
+
+  function banners(): string[] {
+    return [...bannerStack.querySelectorAll(".banner .banner-msg")].map((m) => m.textContent ?? "");
+  }
+
+  it("shows the sandbox sentence under Organization policy for an organization requirement", async () => {
+    const { gov, bus } = await load();
+    gov.initGovernance();
+    bus.dispatch({
+      type: "governance_state",
+      chat_id: "",
+      payload: govState({ is_enterprise: true, sandbox_block: "organization" }),
+    });
+    const section = document.getElementById("general-governance-section");
+    expect(section?.hidden).toBe(false);
+    expect(section?.querySelector(".governance-reason")?.textContent).toContain(ORGANIZATION);
+    expect(section?.textContent).toContain("Prompt logging");
+  });
+
+  it("shows the section for a sandbox block on a non-enterprise reading, with the unreadable sentence in place of the unavailable line", async () => {
+    const { gov, bus } = await load();
+    gov.initGovernance();
+    bus.dispatch({
+      type: "governance_state",
+      chat_id: "",
+      payload: govState({
+        is_enterprise: false,
+        sandbox_block: "unreadable",
+        disabled_reason: "api_failure",
+      }),
+    });
+    const section = document.getElementById("general-governance-section");
+    expect(section?.hidden).toBe(false);
+    const text = section?.textContent ?? "";
+    expect(text).toContain(UNREADABLE);
+    expect(text).not.toContain("Couldn't load your organization's settings.");
+    expect(text).not.toContain("Prompt logging");
+  });
+
+  it("paints the app-wide sandbox banner while the block holds, keeps it dismissed for the page, and drops it when the block clears", async () => {
+    const { gov, bus } = await load();
+    gov.initGovernance();
+    const send = (over: Partial<GovernanceStatePayload>): void => {
+      bus.dispatch({ type: "governance_state", chat_id: "", payload: govState(over) });
+    };
+
+    send({ is_enterprise: true, sandbox_block: "organization" });
+    expect(banners()).toHaveLength(1);
+    expect(banners()[0]).toContain(ORGANIZATION);
+
+    bannerStack.querySelector<HTMLButtonElement>(".banner-dismiss")?.click();
+    expect(banners()).toEqual([]);
+    send({ is_enterprise: true, sandbox_block: "organization" });
+    expect(banners()).toEqual([]);
+
+    send({ is_enterprise: true, sandbox_block: "unreadable" });
+    expect(banners()).toHaveLength(1);
+    expect(banners()[0]).toContain(UNREADABLE);
+
+    send({ is_enterprise: true });
+    expect(banners()).toEqual([]);
+    send({ is_enterprise: true, sandbox_block: "organization" });
+    expect(banners()).toHaveLength(1);
+  });
+
+  it("paints the banner from a snapshot sent before the profile is known", async () => {
+    const { gov, bus } = await load();
+    gov.initGovernance();
+    bus.dispatch({
+      type: "governance_state",
+      chat_id: "",
+      payload: govState({ known: false, sandbox_block: "unreadable" }),
+    });
+    expect(banners()).toHaveLength(1);
+    expect(banners()[0]).toContain(UNREADABLE);
+    expect(document.getElementById("general-governance-section")?.hidden).toBe(true);
   });
 });

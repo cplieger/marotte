@@ -131,7 +131,7 @@ func (k *kiroRepo) empty() bool {
 }
 
 // hasKiroContent reports what scanKiroRepo's empty would, through the finders' filters, with no
-// front-matter read: a hooks dir counts only once a document in it parses to a hook.
+// front-matter read: a hooks dir counts only once findRepoHooks lists a hook from it.
 func hasKiroContent(repoDir string) bool {
 	dir := filepath.Join(repoDir, ".kiro")
 	skills := filepath.Join(dir, "skills")
