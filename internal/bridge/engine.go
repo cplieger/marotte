@@ -134,7 +134,7 @@ type Engine struct {
 	// cpuTicks is the engine's CPU-progress probe (engineCPU); a field so a test can stub it.
 	cpuTicks func() (ticks uint64, ok bool)
 	sessions map[marotte.SessionID]*Session
-	// envAllow re-permits names the credential screen would drop (bridge_env.go).
+	// envAllow re-permits names the credential screen would drop (kirorelease.ScreenEnv).
 	envAllow map[string]struct{}
 	// done closes once the engine has ended: lanes closed, pending failed, process reaped. stopping closes at the
 	// first teardown; exited closes when the exit path finished.
@@ -216,7 +216,7 @@ type Option func(*Engine)
 // WithEnv appends environment variables to the engine's process, to put the active install directory first on PATH.
 func WithEnv(env []string) Option { return func(e *Engine) { e.extraEnv = env } }
 
-// WithEnvAllow re-permits credential-shaped names the inherit screen would drop (ParseEnvAllowlist, EnvAllowVar).
+// WithEnvAllow re-permits credential-shaped names the inherit screen would drop (kirorelease.ParseEnvAllowlist).
 func WithEnvAllow(allowed map[string]struct{}) Option {
 	return func(e *Engine) { e.envAllow = allowed }
 }

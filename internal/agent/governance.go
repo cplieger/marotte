@@ -38,8 +38,13 @@ type governanceCache struct {
 	adminFailed bool
 	// adminKnown is false until the administrator rules were read or failed closed; Powers' MCP servers stay suppressed until then.
 	adminKnown bool
-	mu         sync.RWMutex
-	once       sync.Once
+	// sandboxUnavailable is the last _kiro/sandbox/status reading unavailable. marotte never turns the sandbox on, so it
+	// means KAS requires one it cannot start.
+	sandboxUnavailable bool
+	// policyInForce is the last profile's policyState reading in-force.
+	policyInForce bool
+	mu            sync.RWMutex
+	once          sync.Once
 }
 
 func newGovernanceCache() *governanceCache {
@@ -56,7 +61,7 @@ type governanceChange struct {
 }
 
 // update applies one source change under the lock and recomposes.
-func (c *governanceCache) update(apply func()) governanceChange {
+func (c *governanceCache) update(apply func()) *governanceChange {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	wasKnown := c.adminKnown
@@ -67,7 +72,7 @@ func (c *governanceCache) update(apply func()) governanceChange {
 	}
 	next := c.composeLocked()
 	c.snapshot = &next
-	return governanceChange{
+	return &governanceChange{
 		next: next, prevLocks: prev.Locks, changed: !reflect.DeepEqual(prev, next),
 		adminResolved: !wasKnown && c.adminKnown,
 	}
@@ -85,18 +90,32 @@ func (c *governanceCache) composeLocked() marotte.GovernanceStatePayload {
 	out.Locks = composeLocks(c.profile, admin, c.telemetryOffVar)
 	out.MCPRegistry = c.registry
 	out.AdminRestricted = admin.any
+	out.SandboxBlock = sandboxBlock(c.sandboxUnavailable, c.policyInForce)
 	return out
 }
 
+// sandboxBlock names why KAS refuses commands while its sandbox is unavailable: the organization's own requirement
+// when its policy is in force, else kiro-cli's fail-closed requirement while the policy is unread or undecided.
+func sandboxBlock(unavailable, policyInForce bool) string {
+	switch {
+	case !unavailable:
+		return ""
+	case policyInForce:
+		return marotte.SandboxBlockOrganization
+	default:
+		return marotte.SandboxBlockUnreadable
+	}
+}
+
 // setProfile leaves warm open: the caller closes it with markWarm once the work the profile starts is in flight.
-func (c *governanceCache) setProfile(p marotte.GovernanceStatePayload) governanceChange {
+func (c *governanceCache) setProfile(p marotte.GovernanceStatePayload, policyInForce bool) *governanceChange {
 	p.Locks, p.MCPRegistry, p.AdminRestricted = nil, nil, false
-	return c.update(func() { c.profile = &p })
+	return c.update(func() { c.profile, c.policyInForce = &p, policyInForce })
 }
 
 // setGatewayKey records a key kiro-cli stored (or removed) for url, as its key file now reads, so Settings shows it
 // with no session open to carry kiro-cli's own push.
-func (c *governanceCache) setGatewayKey(url string, stored bool) governanceChange {
+func (c *governanceCache) setGatewayKey(url string, stored bool) *governanceChange {
 	return c.update(func() {
 		if c.profile == nil || c.profile.Gateway == nil || c.profile.Gateway.URL != url {
 			return
@@ -116,11 +135,15 @@ func (c *governanceCache) markWarm() {
 	c.once.Do(func() { close(c.warm) })
 }
 
-func (c *governanceCache) setRegistry(r *marotte.GovernanceMCPRegistry) governanceChange {
+func (c *governanceCache) setRegistry(r *marotte.GovernanceMCPRegistry) *governanceChange {
 	return c.update(func() { c.registry = r })
 }
 
-func (c *governanceCache) setAdmin(a adminPolicy) governanceChange {
+func (c *governanceCache) setSandboxUnavailable(unavailable bool) *governanceChange {
+	return c.update(func() { c.sandboxUnavailable = unavailable })
+}
+
+func (c *governanceCache) setAdmin(a adminPolicy) *governanceChange {
 	return c.update(func() { c.admin, c.adminKnown = a, true })
 }
 
@@ -129,7 +152,7 @@ func (c *governanceCache) setTelemetryOffVar(name string) {
 	c.update(func() { c.telemetryOffVar = name })
 }
 
-func (c *governanceCache) setAdminFailed(failed bool) governanceChange {
+func (c *governanceCache) setAdminFailed(failed bool) *governanceChange {
 	return c.update(func() {
 		c.adminFailed = failed
 		c.adminKnown = c.adminKnown || failed
@@ -172,17 +195,20 @@ func (c *governanceCache) locks() map[string]marotte.GovernanceLock {
 	return c.snapshot.Locks
 }
 
-// SetGovernance caches the account profile. Satisfies translate.governanceAccess.
+// SetGovernance caches the account profile, with no organization policy in force. Satisfies
+// translate.governanceAccess.
 func (st *Settings) SetGovernance(ctx context.Context, p marotte.GovernanceStatePayload) {
-	st.setProfile(ctx, p)
+	st.setProfile(ctx, p, false)
 	st.governance.markWarm()
 }
 
 // setProfile caches and publishes a governance profile kiro-cli sent. A key it shows moved for the same gateway is
 // the gateway key remedy's success: a key write whose reply never came, or one another kiro-cli client made.
-func (st *Settings) setProfile(ctx context.Context, p marotte.GovernanceStatePayload) governanceChange {
+func (st *Settings) setProfile(
+	ctx context.Context, p marotte.GovernanceStatePayload, policyInForce bool,
+) *governanceChange {
 	prev := st.governance.peek().Gateway
-	ch := st.governance.setProfile(p)
+	ch := st.governance.setProfile(p, policyInForce)
 	st.publishGovernance(ctx, ch)
 	if gatewayKeyMoved(prev, ch.next.Gateway) && st.onGatewayKeyChanged != nil && st.lifecycle != nil {
 		// Off the caller's goroutine, as publishGovernance's lock hook: a chat's forward loop may be the caller.
@@ -194,6 +220,11 @@ func (st *Settings) setProfile(ctx context.Context, p marotte.GovernanceStatePay
 // setMCPRegistry caches the organization's MCP registry.
 func (st *Settings) setMCPRegistry(ctx context.Context, r *marotte.GovernanceMCPRegistry) {
 	st.publishGovernance(ctx, st.governance.setRegistry(r))
+}
+
+// setSandboxStatus records whether KAS reports its command sandbox unavailable.
+func (st *Settings) setSandboxStatus(unavailable bool) {
+	st.publishGovernance(st.lifecycle.shutdownCtx, st.governance.setSandboxUnavailable(unavailable))
 }
 
 // PolicyChanged re-reads the administrator rules after a policy notification. A fatal
@@ -216,7 +247,7 @@ func (st *Settings) adminPolicyKnown() bool {
 }
 
 // publishGovernance broadcasts a changed snapshot and runs the lock hook when the locks moved.
-func (st *Settings) publishGovernance(ctx context.Context, ch governanceChange) {
+func (st *Settings) publishGovernance(ctx context.Context, ch *governanceChange) {
 	// Before the changed check: rules that lock nothing leave the snapshot unchanged.
 	if ch.adminResolved && st.onAdminResolved != nil {
 		st.onAdminResolved()
@@ -238,11 +269,11 @@ func (st *Settings) publishGovernance(ctx context.Context, ch governanceChange) 
 // administrator rules when it moved: KAS does not watch the managed file. A repeat copy re-reads nothing, so the
 // observer pass that reads the rules cannot trigger another.
 func (st *Settings) applyGovernance(raw json.RawMessage) {
-	payload, ok := translate.DecodeGovernanceState(raw)
+	payload, policyInForce, ok := translate.DecodeGovernanceState(raw)
 	if !ok {
 		return
 	}
-	ch := st.setProfile(st.lifecycle.shutdownCtx, payload)
+	ch := st.setProfile(st.lifecycle.shutdownCtx, payload, policyInForce)
 	if ch.changed {
 		st.refreshAdminPolicy()
 	}

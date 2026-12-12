@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"log/slog"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -30,6 +32,7 @@ func (rt *Runtime) initWorkspaceHandlers() {
 		methodV3Governance: func(_ context.Context, _ marotte.ChatID, _ uint64, msg *marotte.RPCResponse) {
 			rt.config.applyGovernance(msg.Params)
 		},
+		methodKiroSandboxStatus: anyGeneration(rt.onSandboxStatus),
 		methodKiroConfigurationState: func(_ context.Context, _ marotte.ChatID, _ uint64, msg *marotte.RPCResponse) {
 			rt.config.cacheConfigurationState(msg.Params)
 			rt.standing.scanMoved()
@@ -50,6 +53,21 @@ func (rt *Runtime) initWorkspaceHandlers() {
 		// A run lane's run:<id> keeps naming the run in the toast.
 		methodV3SystemNotify: anyGeneration(rt.translator.HandleSystemNotify),
 	}
+}
+
+// sandboxStatusUnavailable is `_kiro/sandbox/status`'s status while KAS's command sandbox is not running.
+const sandboxStatusUnavailable = "unavailable"
+
+// onSandboxStatus records whether KAS's command sandbox is unavailable; an unreadable frame keeps the last value.
+func (rt *Runtime) onSandboxStatus(_ context.Context, _ marotte.ChatID, msg *marotte.RPCResponse) {
+	var p struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(msg.Params, &p); err != nil || p.Status == "" {
+		slog.Warn("sandbox status: kiro-cli sent one marotte cannot read, so the last status stands", "error", err)
+		return
+	}
+	rt.config.setSandboxStatus(p.Status == sandboxStatusUnavailable)
 }
 
 // workspaceHandler handles one workspace-global notification; gen is the engine generation that sent it, 0 when the

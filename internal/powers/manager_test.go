@@ -21,7 +21,7 @@ func TestManager_TheCLIInheritsTheEnvironmentUnderTheOverlay(t *testing.T) {
 echo "$MAROTTE_POWERS_INHERITED $MAROTTE_POWERS_OVERLAID" > "`+out+`"
 `, 0o755)
 	m := NewManager(nil, &recordingWriter{}, func() string { return cli },
-		func() []string { return []string{"MAROTTE_POWERS_OVERLAID=overlay"} },
+		func() []string { return []string{"MAROTTE_POWERS_OVERLAID=overlay"} }, nil,
 		filepath.Join(dir, "installed"))
 
 	if err := m.Uninstall(t.Context(), "postman", fixedMode(ServersActive)); err != nil {
@@ -55,7 +55,7 @@ func TestManager_ARefusalCountsTheBytesKiroCLIWrote(t *testing.T) {
 			dir := t.TempDir()
 			cli := filepath.Join(dir, "kiro-cli")
 			writeFile(t, cli, "#!/bin/sh\n"+tc.script+"\n", 0o755)
-			m := NewManager(nil, &recordingWriter{}, func() string { return cli }, func() []string { return nil },
+			m := NewManager(nil, &recordingWriter{}, func() string { return cli }, func() []string { return nil }, nil,
 				filepath.Join(dir, "installed"))
 
 			err := m.run(t.Context(), "install", "postman")
@@ -67,6 +67,37 @@ func TestManager_ARefusalCountsTheBytesKiroCLIWrote(t *testing.T) {
 			got := logs.String()
 			if !strings.Contains(got, `"output_bytes":`+strconv.Itoa(tc.want)) || strings.Contains(got, "SECRET-MARKER") {
 				t.Errorf("logs = %s, want output_bytes %d and never the output", got, tc.want)
+			}
+		})
+	}
+}
+
+// `kiro-cli powers` inherits the screened environment: a credential-shaped name stays out unless allowlisted.
+func TestManager_TheCLIGetsTheScreenedEnvironment(t *testing.T) {
+	t.Setenv("FOO_TOKEN", "leak")
+	for name, tc := range map[string]struct {
+		allow map[string]struct{}
+		want  string
+	}{
+		"no allowlist":      {want: ""},
+		"FOO_TOKEN allowed": {allow: map[string]struct{}{"FOO_TOKEN": {}}, want: "leak"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			out := filepath.Join(dir, "env")
+			cli := filepath.Join(dir, "kiro-cli")
+			writeFile(t, cli, "#!/bin/sh\nprintf %s \"$FOO_TOKEN\" > \""+out+"\"\n", 0o755)
+			m := NewManager(nil, &recordingWriter{}, func() string { return cli }, noOverlay, tc.allow,
+				filepath.Join(dir, "installed"))
+			if err := m.Uninstall(t.Context(), "postman", fixedMode(ServersActive)); err != nil {
+				t.Fatalf("Uninstall: %v", err)
+			}
+			got, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatalf("the fake kiro-cli did not run: %v", err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("kiro-cli saw FOO_TOKEN=%q, want %q", got, tc.want)
 			}
 		})
 	}

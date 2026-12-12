@@ -419,7 +419,7 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 		return
 	}
 	sayID := p.sayIDFor(kind, lane, c.Meta.Kiro.MessageID)
-	// Another message, or thinking over text, is a barrier: settle the held carry first so a `[`
+	// Another message, or thinking over text, is a barrier: settle the held carry first so a held
 	// tail stays off the next say's head. A minted say is no evidence of another message
 	// (turnlog.TakeCarry's rule), so its carry joins.
 	if held, ok := p.heldSay(lane); ok && (held.kind != kind || (held.id != sayID && !p.minted[held.id])) {
@@ -427,11 +427,12 @@ func (p *EntryProjection) ingestAgentText(raw json.RawMessage, kind marotte.Entr
 	}
 	text := c.Content.Text
 	if kind == marotte.EntryKindText {
-		// The live marker filter, required here: KAS replays the acks it never scrubbed, so without it
-		// the projected text outgrows the record's. The acks are discarded.
-		emit, held, _ := stripSteerAcks(p.carry[lane], text)
+		// The live text filter, required here: KAS replays the acks and placeholders it sent, so without
+		// it the projected text outgrows the record's. The acks are discarded.
+		_, opened := p.sayAt[sayID]
+		texts, _, held := filterText(!opened, p.carry[lane], text)
 		p.setCarry(lane, sayID, held)
-		text = emit
+		text = strings.Join(texts, "")
 		if text == "" {
 			return
 		}
@@ -556,12 +557,12 @@ func (p *EntryProjection) setCarry(lane, sayID, held string) {
 	p.carrySay[lane] = sayID
 }
 
-// sealLane settles one lane's carry and closes its say: turnlog.SealDropsSteerCarry owns which
-// carry is dropped; anything else returns to its say.
+// sealLane settles one lane's carry and closes its say: turnlog.SealDropsCarry owns which carry
+// is dropped; anything else returns to its say.
 func (p *EntryProjection) sealLane(lane string) {
 	held, sayID := p.carry[lane], p.carrySay[lane]
 	p.setCarry(lane, "", "")
-	if held != "" && !turnlog.SealDropsSteerCarry(held) {
+	if held != "" && !turnlog.SealDropsCarry(held) {
 		p.extendSay(marotte.EntryKindText, sayID, lane, 0, held)
 	}
 	delete(p.laneOpen, lane)

@@ -90,6 +90,19 @@ func TestHandleCollection_POST_createsAndPersists(t *testing.T) {
 	}
 }
 
+func TestHandleCollection_POST_aHeldRecordIs409(t *testing.T) {
+	s, mux := newRoutedStore(t)
+	s.recordHeld = errRecordUnmoved
+
+	rec := doJSON(t, mux, http.MethodPost, "/api/mcp", &Server{
+		Transport: TransportStdio, Name: "gh", Command: "bash", Enabled: true,
+	})
+
+	if rec.Code != http.StatusConflict {
+		t.Errorf("POST over a held record status = %d body = %s, want 409", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHandleCollection_POST_invalidJSON_is400(t *testing.T) {
 	_, mux := newRoutedStore(t)
 

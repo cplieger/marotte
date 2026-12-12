@@ -36,7 +36,9 @@ func (rs *Runs) RunNodeStart(ctx context.Context, step *translate.RunStep, chatI
 	if opened != nil {
 		translate.PublishAppended(ctx, rs.bus, "", step.RunID, opened)
 	}
-	rs.steers.bind(step.RunID, step.NodePath, step.SessionID, hostFor(step.RunID, chatID), turn.ID())
+	if rs.steers.bind(step.RunID, step.NodePath, step.SessionID, hostFor(step.RunID, chatID), turn.ID()) {
+		rs.steerStepStoppedProcesses(step.RunID, step.SessionID)
+	}
 }
 
 // RunNodeComplete closes the step path's turn with KAS's status and announces what

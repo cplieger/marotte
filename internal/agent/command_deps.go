@@ -197,6 +197,13 @@ func (rt *Runtime) AbandonInFlightTurn(ctx context.Context, chatID marotte.ChatI
 // TurnBlocked reports whether the identity provider stayed down through one bounded reprobe.
 func (rt *Runtime) TurnBlocked(ctx context.Context) bool { return rt.signin.turnBlocked(ctx) }
 
+var _ command.StoppedProcessNotes = (*Runtime)(nil)
+
+// SteerStoppedProcesses steers the chat's held stopped-processes note (stoppedProcesses.steerChat).
+func (rt *Runtime) SteerStoppedProcesses(ctx context.Context, chatID marotte.ChatID, caller command.SessionCaller) {
+	rt.stoppedProcesses().steerChat(ctx, chatID, caller)
+}
+
 var _ command.SessionRenamer = (*Runtime)(nil)
 
 // RenameSession renames a session, resident or not, with an engine call.

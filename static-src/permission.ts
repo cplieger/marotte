@@ -13,6 +13,7 @@ import type {
 import type { AlwaysReach, PermissionCommand, RejectionNote } from "./wire/types.gen.js";
 import { decodeToolCallBulk } from "./wire/decoders.gen.js";
 import { apiGetTyped } from "./api-client.js";
+import { askedBySubagent } from "./dock-ask.js";
 import { el } from "@cplieger/reactive";
 import { formatMCPToolName } from "./tool-schema.js";
 import { openChange } from "./navigate.js";
@@ -139,6 +140,11 @@ function buildToolPermissionCard(
         " MCP integration",
       ),
     );
+  }
+
+  const asker = askedBySubagent(payload.subagent);
+  if (asker !== undefined) {
+    body.appendChild(asker);
   }
 
   // An administrator's ask outranks every allow rule, so neither Always allow nor the profile

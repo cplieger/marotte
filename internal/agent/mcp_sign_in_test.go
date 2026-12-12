@@ -136,7 +136,7 @@ func TestSignIn_RefusesAConnectedServer(t *testing.T) {
 		},
 		"failed for another reason": {
 			record: func(t *testing.T, h *Runtime) {
-				reportMCP(t, h, sessionOf("linear"), failedMCP("linear", marotte.MCPSource{}, "boom"))
+				reportStarted(t, h, sessionOf("linear"), failedMCP("linear", marotte.MCPSource{}, "boom"))
 			},
 			want: errSignInNotNeeded.Error(),
 		},

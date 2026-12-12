@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
@@ -13,9 +15,9 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// workspaceMethods are the fourteen workspace-global notifications KAS sends to every resident session or none.
+// workspaceMethods are the workspace-global notifications KAS sends to every resident session or none.
 var workspaceMethods = []string{
-	methodKiroHooksDidChange, methodV3Powers, methodKiroWorkflowRecipesChanged, methodV3Governance,
+	methodKiroHooksDidChange, methodV3Powers, methodKiroWorkflowRecipesChanged, methodV3Governance, methodKiroSandboxStatus,
 	methodKiroConfigurationState, methodV3PolicyChanged, methodV3PolicyError, methodV3SteeringDocs, methodV3SystemNotify,
 	methodKiroMemoryChanged, methodKiroMemorySyncStatus, methodV3ProgressiveContext, methodKiroCodeIndexStatus,
 	methodKiroInAppNotificationsChanged, methodKiroCodeReviewChanged,
@@ -153,4 +155,39 @@ func TestWorkspaceNotifications_CatalogMoveRefetchesTheDocsPage(t *testing.T) {
 		Method: methodV3ProgressiveContext, Params: json.RawMessage(`{"status":"ok","items":[]}`),
 	})
 	awaitEventCount(t, h, marotte.EventKiroDocsChanged, before+1)
+}
+
+// KAS pushes its sandbox status to every local session's lane; an unavailable one under an organization policy in
+// force reaches Settings and the banner through the governance snapshot.
+func TestWorkspaceNotifications_SandboxStatusFeedsGovernance(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	seedChat(t, cs, "c1")
+	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
+		t.Fatalf("Setup: OpenBridge: %v", err)
+	}
+	inForce := sampleGovernance()
+	inForce.IsEnterprise = true
+	fakeSourceOf(t, h).account.set(inForce, true)
+	h.translateACPEvent("c1", h.originOf("c1"), governanceFrame("sess_any", inForce, true))
+	joinInflight(h)
+	before := len(eventsOfType(h, marotte.EventGovernanceState))
+
+	params, _ := json.Marshal(map[string]any{"sessionId": "sess_any", "status": "unavailable", "backend": "bubblewrap"})
+	h.translateACPEvent("c1", h.originOf("c1"), &marotte.RPCResponse{Method: methodKiroSandboxStatus, Params: params})
+	joinInflight(h)
+
+	if n := len(eventsOfType(h, marotte.EventGovernanceState)) - before; n != 1 {
+		t.Errorf("governance_state events after the sandbox status = %d, want 1", n)
+	}
+	rec := httptest.NewRecorder()
+	h.config.handleGovernance(rec, httptest.NewRequest(http.MethodGet, "/api/governance", nil))
+	var got marotte.GovernanceStatePayload
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SandboxBlock != marotte.SandboxBlockOrganization {
+		t.Errorf("GET /api/governance sandbox_block = %q, want %q", got.SandboxBlock, marotte.SandboxBlockOrganization)
+	}
 }

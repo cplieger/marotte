@@ -333,7 +333,7 @@ func TestFinalizeTurn_MeasuresEmittedAfterReleasingTheCarry(t *testing.T) {
 	h, cs, _ := newTestHub()
 	id, log := h.stagePromptTurn(t, "c1")
 	const reply = "see the note in ["
-	log.SetSteerCarry("", "say-1", reply)
+	log.SetCarry("", "say-1", reply)
 
 	h.coord.settleTurnOnResponse(t.Context(), "c1", id, 0,
 		&marotte.RPCResponse{Result: mustJSON(t, map[string]any{"stopReason": "end_turn"})})

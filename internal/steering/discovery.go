@@ -339,8 +339,9 @@ func asJSONParsed(v any) any {
 }
 
 // findRepoHooks scans `.kiro/hooks/` for JSON hook documents. Each file
-// is a v1 envelope carrying one or more hooks; every hook renders as
-// its own entry. It returns the first 10, and more reports an 11th.
+// is a v1 envelope carrying one or more hooks; every enabled hook renders as
+// its own entry, and a disabled one is left out, as KAS never runs it. It
+// returns the first 10, and more reports an 11th.
 func findRepoHooks(repoDir string) (hooks []HookEntry, more bool) {
 	dir := filepath.Join(repoDir, ".kiro", "hooks")
 	entries, err := os.ReadDir(dir)
@@ -357,10 +358,15 @@ func findRepoHooks(repoDir string) (hooks []HookEntry, more bool) {
 		}
 		path := filepath.Join(dir, e.Name())
 		data, _ := readCappedFile(path, 16<<10)
-		for _, h := range parseHookDoc(data) {
+		defs := HookDefinitions(data)
+		for i := range defs {
+			if !defs[i].Enabled {
+				continue
+			}
 			if len(out) >= 10 {
 				return out, true
 			}
+			h := hookEntryFor(&defs[i])
 			h.Filename = defuse(e.Name())
 			out = append(out, h)
 		}
@@ -386,19 +392,24 @@ func parseHookDoc(data []byte) []HookEntry {
 		return nil
 	}
 	out := make([]HookEntry, 0, len(defs))
-	for _, d := range defs {
-		preview := d.Command
-		if d.ActionType == hookActionAgent {
-			preview = d.Prompt
-		}
-		out = append(out, HookEntry{
-			Name:    defuse(d.Name),
-			Trigger: defuse(d.Trigger),
-			Command: capPreview(defuse(preview)),
-			ID:      d.ID,
-		})
+	for i := range defs {
+		out = append(out, hookEntryFor(&defs[i]))
 	}
 	return out
+}
+
+// hookEntryFor is d's entry, every field defused, with no Filename.
+func hookEntryFor(d *HookDefinition) HookEntry {
+	preview := d.Command
+	if d.ActionType == hookActionAgent {
+		preview = d.Prompt
+	}
+	return HookEntry{
+		Name:    defuse(d.Name),
+		Trigger: defuse(d.Trigger),
+		Command: capPreview(defuse(preview)),
+		ID:      d.ID,
+	}
 }
 
 // hookActionAgent is the v1 action type of a hook that prompts the agent.

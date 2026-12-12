@@ -284,7 +284,7 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, errNameConflict):
 		slog.Debug("mcp: http name conflict", "error", err)
 		httpreply.Conflict(w, err.Error())
-	case errors.Is(err, errRecordOversized):
+	case errors.Is(err, errRecordHeld):
 		httpreply.Conflict(w, err.Error())
 	case errors.Is(err, ErrKASUnreadable):
 		// readKASDoc logged the cause.

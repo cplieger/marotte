@@ -278,9 +278,9 @@ var configWrites = []struct {
 	key   string
 	reach settingReach
 }{
-	{key: settings.KeyBackgroundJobs, value: true, reach: reachReopen},
+	{key: settings.KeyBackgroundJobs, value: false, reach: reachReopen},
 	// Read only while jobs are on: TestBackgroundJobsAutoMove_ReopensOnlyWhileJobsAreOn.
-	{key: settings.KeyBackgroundJobsAutoMove, value: false, reach: reachNoChat},
+	{key: settings.KeyBackgroundJobsAutoMove, value: false, reach: reachReopen},
 	{key: settings.KeyDefaultV2, value: true, reach: reachReopen},
 	{key: settings.KeyCodeAnalysis, value: true, reach: reachEngine},
 	// Both doors: the restart reloads every session, so the engine route covers the session half too.
@@ -535,7 +535,7 @@ func TestGovernanceLockChange_ReopensOpenChatsOnlyWhenAFingerprintMoves(t *testi
 	orgAnalytics := func(on bool) func(context.Context, *Runtime) {
 		return func(ctx context.Context, h *Runtime) {
 			if src, ok := h.engine.source.(*fakeEngineSource); ok {
-				src.account.set(orgTelemetry(on))
+				src.account.set(orgTelemetry(on), false)
 			}
 			h.config.SetGovernance(ctx, orgTelemetry(on))
 		}
@@ -678,7 +678,7 @@ func TestOpenBridge_AHandEditOfConfigReopensTheChatAtItsNextOpen(t *testing.T) {
 	}
 	session := first.session().SessionID()
 
-	rewriteConfigByHand(t, configDir, `{"`+settings.KeyBackgroundJobs+`":true}`)
+	rewriteConfigByHand(t, configDir, `{"`+settings.KeyBackgroundJobs+`":false}`)
 
 	second, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
@@ -688,8 +688,8 @@ func TestOpenBridge_AHandEditOfConfigReopensTheChatAtItsNextOpen(t *testing.T) {
 		t.Fatal("a hand edit of background_jobs left the chat on its old session")
 	}
 	opts := fakeOf(second).lastSessionOpts()
-	if !opts.Features.BackgroundJobs || opts.SessionID != string(session) {
-		t.Errorf("the reopened bridge started with background jobs %v loading %q, want on loading %q", opts.Features.BackgroundJobs, opts.SessionID, session)
+	if opts.Features.BackgroundJobs || opts.SessionID != string(session) {
+		t.Errorf("the reopened bridge started with background jobs %v loading %q, want off loading %q", opts.Features.BackgroundJobs, opts.SessionID, session)
 	}
 }
 
@@ -702,7 +702,7 @@ func TestReconcileSessionSettings_ABusyChatSwitchesAfterItsTurn(t *testing.T) {
 			t.Fatalf("OpenBridge: %v", err)
 		}
 		turnID, _ := h.stagePromptTurn(t, "c1")
-		writeSetting(t, configDir, settings.KeyBackgroundJobs, true)
+		writeSetting(t, configDir, settings.KeyBackgroundJobs, false)
 
 		h.ReconcileSessionSettings(t.Context())
 
@@ -719,8 +719,8 @@ func TestReconcileSessionSettings_ABusyChatSwitchesAfterItsTurn(t *testing.T) {
 			t.Fatal("the first open after the turn kept the session opened under the old settings")
 		}
 		opts := fakeOf(after).lastSessionOpts()
-		if !opts.Features.BackgroundJobs || opts.SessionID != string(first.session().SessionID()) {
-			t.Errorf("the reopened bridge started with background jobs %v loading %q, want on loading the chat's session", opts.Features.BackgroundJobs, opts.SessionID)
+		if opts.Features.BackgroundJobs || opts.SessionID != string(first.session().SessionID()) {
+			t.Errorf("the reopened bridge started with background jobs %v loading %q, want off loading the chat's session", opts.Features.BackgroundJobs, opts.SessionID)
 		}
 	})
 }
@@ -733,7 +733,7 @@ func TestReconcileSessionSettings_AChatHostingALiveRunSwitchesAfterTheRun(t *tes
 		if err != nil {
 			t.Fatalf("OpenBridge: %v", err)
 		}
-		writeSetting(t, configDir, settings.KeyBackgroundJobs, true)
+		writeSetting(t, configDir, settings.KeyBackgroundJobs, false)
 
 		endStep := hostStepOn(t, h, "sess-step")
 		h.ReconcileSessionSettings(t.Context())
@@ -750,8 +750,8 @@ func TestReconcileSessionSettings_AChatHostingALiveRunSwitchesAfterTheRun(t *tes
 		if after == first || !sessionClosed(fakeOf(first)) {
 			t.Fatal("the first open after the run kept the session opened under the old settings")
 		}
-		if got := fakeOf(after).lastSessionOpts().Features.BackgroundJobs; !got {
-			t.Errorf("the reopened bridge's background jobs = %v, want on", got)
+		if got := fakeOf(after).lastSessionOpts().Features.BackgroundJobs; got {
+			t.Errorf("the reopened bridge's background jobs = %v, want off", got)
 		}
 	})
 }

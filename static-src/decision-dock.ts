@@ -376,13 +376,18 @@ export function dropRunRequests(workflowID: string): void {
  * Drop the decisions a turn owned, leaving run asks alone. Triggers: `turn_ended`, and a run's terminal frame while
  * the launching chat is idle (a step's ask can arrive with empty `run_id`). A blocking ask cannot outlive its turn.
  * Run-scoped asks are exempt: an agent-launched run outlives the turn that launched it; `dropRunRequests` ends that.
+ * So is an app view's elicitation, which its card's calls own: its `decision_settled` ends it.
  */
 export function dropTurnDecisions(chatID: string): void {
   const q = queues.get(chatID);
   if (q === undefined) {
     return;
   }
-  const rest = q.filter((d) => d.runID !== undefined && d.runID !== "");
+  const rest = q.filter(
+    (d) =>
+      (d.runID !== undefined && d.runID !== "") ||
+      (d.kind === "elicitation" && d.payload.from_app_view === true),
+  );
   if (rest.length === q.length) {
     return;
   }

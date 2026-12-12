@@ -57,11 +57,26 @@ describe("a tool ask's context lines", () => {
     );
   });
 
-  it("shows none of the three on a first ask with no paths and no watch", () => {
+  it("names the sub-agent that asked, and says when another sub-agent started it", () => {
+    const text = (subagent: NonNullable<PermissionNeededPayload["subagent"]>): string | undefined =>
+      buildPermissionCard("chat-1", ask({ subagent }), vi.fn()).querySelector(".approval-subagent")
+        ?.textContent;
+
+    expect(text({ name: "general-task-execution", depth: 1 })).toBe(
+      "Asked by sub-agent general-task-execution",
+    );
+    expect(text({ name: "reviewer", depth: 2 })).toBe(
+      "Asked by sub-agent reviewer, started by another sub-agent",
+    );
+    expect(text({ name: "", depth: 1 })).toBe("Asked by a sub-agent");
+  });
+
+  it("shows none of them on a first ask with no paths, no watch and no sub-agent", () => {
     const card = buildPermissionCard("chat-1", ask({ consent_round: 1 }), vi.fn());
 
     expect(card.querySelector(".approval-locations")).toBeNull();
     expect(card.querySelector(".approval-watch")).toBeNull();
     expect(card.querySelector(".approval-round")).toBeNull();
+    expect(card.querySelector(".approval-subagent")).toBeNull();
   });
 });

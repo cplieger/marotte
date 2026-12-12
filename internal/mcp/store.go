@@ -175,6 +175,9 @@ type Store struct {
 	// Shutdown's cancel, so none is added once Wait may have begun.
 	ctx context.Context
 	end context.CancelFunc
+	// recordHeld is non-nil while load left mcp.json in place unread (errRecordHeld): no write touches it or KAS's
+	// file, which still serves the servers it holds. Set before New returns and never changed, so read without mu.
+	recordHeld error
 	// rendered is written on the write turn and read without it, so RenderedWaitForReady never queues behind a render.
 	rendered atomic.Pointer[renderedWait]
 	// kasRefused is the last KAS file state readKASDoc refused, nil after a clean read. Written on the write
@@ -225,9 +228,6 @@ type Store struct {
 	callbacks            sync.WaitGroup
 	// mu guards servers and onChange; a writer of servers holds it only alongside the turn.
 	mu sync.RWMutex
-	// recordOversized is set by load when mcp.json is over recordMaxBytes: no write touches it or KAS's file, which
-	// still serves the servers it holds. Set before New returns and never changed, so read without mu.
-	recordOversized bool
 }
 
 // renderedWait is the wait value KAS's config file holds; known is false while no write has landed.
@@ -259,10 +259,7 @@ func New(ctx context.Context, configDir string, onChange func(context.Context), 
 	for _, opt := range opts {
 		opt(s)
 	}
-	if err := s.load(); err != nil {
-		end()
-		return nil, err
-	}
+	s.load()
 	// Boot reconcile, before anything can race on the store. A failure must not stop the server:
 	// the user needs the UI to fix the path or disk, and a stale KAS file keeps the previous set.
 	// readKASDoc has already reported an ErrKASUnreadable refusal.

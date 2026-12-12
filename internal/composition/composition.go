@@ -22,7 +22,6 @@ import (
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/bot"
-	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
@@ -30,6 +29,7 @@ import (
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/git"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/logctl"
@@ -197,7 +197,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	powersMgr := powers.NewManager(
 		powers.NewCatalog(&http.Client{Timeout: 30 * time.Second}, powers.RegistryURL),
-		mcpStore, kiro.cliPath, kiro.env,
+		mcpStore, kiro.cliPath, kiro.env, cfg.BridgeEnvAllow,
 		filepath.Join(workspace.KiroHome(), "powers", "installed"),
 	)
 
@@ -416,7 +416,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		// profile that was in force before it.
 		server.WithPolicyReload(h),
 		server.WithStaticFS(static),
-		server.WithKiroCLI(kiro.cliPath, kiro.env),
+		server.WithKiroCLI(kiro.cliPath, kiro.env, cfg.BridgeEnvAllow),
 		server.WithKiroVersion(kiro.version),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
@@ -1170,12 +1170,12 @@ func openTabStore(ctx context.Context, dir string, chats *chat.Store) *tabs.Stor
 	return st
 }
 
-// openSpecApprovalStore opens the spec-phase approval record, ALWAYS returning a store: an approval
-// is re-creatable, and no store would take the approve command down.
+// openSpecApprovalStore opens the spec-phase approval record, ALWAYS returning a store: no store
+// would take the approve command down.
 func openSpecApprovalStore(dir string) *specapproval.Store {
 	st, err := specapproval.NewStore(dir)
 	if err != nil {
-		slog.Warn("spec approvals starting empty", "error", err)
+		slog.Warn("spec approvals file not loaded", "error", err)
 	}
 	return st
 }
@@ -1392,7 +1392,7 @@ func (l *lateLockSink) bind(ctx context.Context, apply func(context.Context)) {
 // refuses to expand.
 func kiroCLIEnvProbe(allow map[string]struct{}) mcp.EnvProbe {
 	return func(name string) mcp.EnvRefCause {
-		if bridge.Withholds(name, allow) {
+		if kirorelease.Withholds(name, allow) {
 			return mcp.EnvRefWithheld
 		}
 		v, ok := os.LookupEnv(name)

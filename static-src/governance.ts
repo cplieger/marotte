@@ -53,6 +53,32 @@ export function governanceReasonKind(reason: string | undefined): GovernanceReas
 export const GOVERNANCE_UNAVAILABLE = "Couldn't load your organization's settings.";
 
 /**
+ * Why kiro-cli refuses every command and local MCP server, by the server's `sandbox_block`: `organization` when the
+ * organization requires the sandbox, otherwise kiro-cli requiring it because it cannot read the organization's settings.
+ */
+function sandboxSentence(kind: string): string {
+  return kind === "organization"
+    ? "Your organization requires Kiro's command sandbox, which Marotte's container cannot run, so the agent's commands and local MCP servers are refused. Your organization's administrator controls this."
+    : "Kiro could not read your organization's settings, so it requires its command sandbox until it can. Marotte's container cannot run that sandbox, so the agent's commands and local MCP servers are refused until the settings load.";
+}
+
+const SANDBOX_BANNER = "sandbox_block";
+
+/**
+ * One app-wide banner per block kind. A dismissal holds while that kind does; a new kind or the block clearing
+ * forgets it, so the banner returns with the next block.
+ */
+function paintSandboxBanner(kind: string | undefined): void {
+  if (kind === undefined) {
+    clearBannerFamily(GLOBAL_BANNER, SANDBOX_BANNER, null);
+    return;
+  }
+  const code = join(SANDBOX_BANNER, kind);
+  clearBannerFamily(GLOBAL_BANNER, SANDBOX_BANNER, code);
+  showBanner(GLOBAL_BANNER, code, sandboxSentence(kind), "warning", true);
+}
+
+/**
  * Subscribe to governance changes. Fires immediately when a state is known, then on every update. No unsubscribe:
  * the consumers live for the app's lifetime.
  */
@@ -66,6 +92,7 @@ export function onGovernanceChange(fn: (g: GovernanceStatePayload) => void): voi
 function set(g: GovernanceStatePayload): void {
   current = g;
   renderOrgPolicy(g);
+  paintSandboxBanner(g.sandbox_block);
   paintGatewayBanners(g);
   paintSettingLocks();
   maybeEl("security-profile-admin")?.classList.toggle("hidden", g.admin_restricted !== true);
@@ -96,6 +123,8 @@ function reread(signal?: AbortSignal): void {
  * app.ts. The snapshot may be Known=false until a session pushes the policy over SSE.
  */
 export function initGovernance(): void {
+  // A dismissal lasts for the page: forget the ones an earlier page of this device left.
+  clearBannerFamily(GLOBAL_BANNER, SANDBOX_BANNER, null);
   onSSE("governance_state", (_chatID, p) => {
     frames += 1;
     set(p);
@@ -186,35 +215,47 @@ const POLICY_ROWS: readonly { key: keyof GovernanceFeatures; label: string }[] =
   { key: "code_reference_tracker", label: "Code-reference tracking" },
 ];
 
-/** Shown only for a known enterprise policy: on a personal account no organization controls these flags. */
+/**
+ * Shown for a known enterprise policy, whose flags it lists, and for a sandbox block on any account. On a personal
+ * account no organization controls the flags.
+ */
 function renderOrgPolicy(g: GovernanceStatePayload): void {
   const section = maybeEl("general-governance-section");
   if (section === null) {
     return;
   }
-  if (!g.known || g.is_enterprise !== true) {
+  const enterprise = g.is_enterprise === true;
+  if (!g.known || (!enterprise && g.sandbox_block === undefined)) {
     section.hidden = true;
     section.replaceChildren();
     return;
   }
   section.hidden = false;
 
-  const grid = el("dl", { className: "about-grid governance-grid" });
-  for (const row of POLICY_ROWS) {
-    grid.appendChild(el("dt", {}, row.label));
-    grid.appendChild(policyValue(g.features[row.key]));
+  const children: HTMLElement[] = [el("h2", { className: "section-title" }, "Organization policy")];
+  if (enterprise) {
+    const grid = el("dl", { className: "about-grid governance-grid" });
+    for (const row of POLICY_ROWS) {
+      grid.appendChild(el("dt", {}, row.label));
+      grid.appendChild(policyValue(g.features[row.key]));
+    }
+    children.push(
+      el(
+        "p",
+        { className: "section-hint" },
+        "Controlled by your organization or account. Shown here for transparency, and Marotte cannot change it.",
+      ),
+      grid,
+    );
   }
-
-  const children: HTMLElement[] = [
-    el("h2", { className: "section-title" }, "Organization policy"),
-    el(
-      "p",
-      { className: "section-hint" },
-      "Controlled by your organization or account. Shown here for transparency, and Marotte cannot change it.",
-    ),
-    grid,
-  ];
-  if (governanceReasonKind(g.disabled_reason) === "unavailable") {
+  if (g.sandbox_block !== undefined) {
+    children.push(el("p", { className: "governance-reason" }, sandboxSentence(g.sandbox_block)));
+  }
+  // The unreadable sandbox sentence already says the settings did not load.
+  if (
+    g.sandbox_block !== "unreadable" &&
+    governanceReasonKind(g.disabled_reason) === "unavailable"
+  ) {
     children.push(el("p", { className: "governance-reason" }, GOVERNANCE_UNAVAILABLE));
   }
   if (g.gateway !== undefined) {

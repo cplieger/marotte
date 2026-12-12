@@ -26,14 +26,16 @@ const (
 )
 
 // Runner runs one-shot kiro-cli commands in their own process session. Path is a function because the
-// install manager selects, and can switch, the active version after construction; Env returns assignments
-// that override the inherited environment, and a nil Env adds none. Dir returns the directory kiro-cli
-// runs in: `settings list` merges <cwd>/.kiro/settings/cli.json, so a list run elsewhere misses the
-// workspace's values. A nil Dir or a relative path keeps marotte's own directory.
+// install manager selects, and can switch, the active version after construction. kiro-cli inherits the
+// environment through ScreenEnv, with Allow its allowlist; Env returns assignments that override it, and a
+// nil Env adds none. Dir returns the directory kiro-cli runs in: `settings list` merges
+// <cwd>/.kiro/settings/cli.json, so a list run elsewhere misses the workspace's values. A nil Dir or a
+// relative path keeps marotte's own directory.
 type Runner struct {
-	Path func() string
-	Env  func() []string
-	Dir  func() string
+	Path  func() string
+	Env   func() []string
+	Dir   func() string
+	Allow map[string]struct{}
 }
 
 func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -44,7 +46,7 @@ func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
 			cmd.Dir = d
 		}
 	}
-	env := os.Environ()
+	env, _ := ScreenEnv(os.Environ(), r.Allow)
 	if r.Env != nil {
 		// The overlay lands after the inherited environment: os/exec keeps the last value for a repeated key.
 		env = append(env, r.Env()...)

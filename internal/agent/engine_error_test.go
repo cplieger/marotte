@@ -120,6 +120,32 @@ func TestCloseTurn_RequestSizeCapIsAContextLimit(t *testing.T) {
 	}
 }
 
+// A latched improperly-formed-request refusal closes with the new-chat sentence and no Compact action.
+func TestCloseTurn_MalformedRequestNamesANewChat(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	_, log := streamingPromptTurn(t, h, "c1", "half an answer")
+	log.SetEngineError(marotte.EngineError{
+		Message:        "Improperly formed request. (Request ID: req-400)",
+		ErrorType:      "GenericValidationError",
+		RetryErrorType: "CLIENT_ERROR",
+	})
+
+	h.coord.WireTurnEnd(t.Context(), "c1", marotte.StopReasonError)
+
+	closes := closesOf(t, logOf(t, cs, "c1"))
+	if len(closes) != 1 {
+		t.Fatalf("turn_close entries = %d, want exactly one", len(closes))
+	}
+	if closes[0].FailureKind != "" {
+		t.Errorf("failure_kind = %q, want none", closes[0].FailureKind)
+	}
+	want := "The model service refused this chat's request (Improperly formed request). Sending it again fails the same way, and so does compacting, which sends the same conversation to be summarized. Start a new chat with /clear. (request req-400)"
+	if closes[0].FailureReason != want {
+		t.Errorf("failure_reason = %q, want %q", closes[0].FailureReason, want)
+	}
+}
+
 // A model-call-limit stop names its own cause, so an earlier recovered display_error does not replace it.
 func TestWireTurnEnd_AModelCallLimitStopOutranksALatchedEngineError(t *testing.T) {
 	t.Parallel()

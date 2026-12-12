@@ -53,7 +53,7 @@ type bridgeCoordinator struct {
 	parkedProfiles   parkedProfiles
 	broadcast        func(ctx context.Context, e marotte.ServerEvent)
 	translateEvent   func(chatID marotte.ChatID, origin acpResponder, msg *marotte.RPCResponse)
-	releaseTerminals func(chatID marotte.ChatID, origin acpResponder)
+	releaseTerminals func(ctx context.Context, chatID marotte.ChatID, origin acpResponder, cause string)
 	// push is optional; nil means no notification.
 	push        pushNotifier `wiring:"optional"`
 	mcpRegistry *mcpRegistry
@@ -201,8 +201,8 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		broadcast:      h.bus.Broadcast,
 		translateEvent: h.translateACPEvent,
 		// Read per call: agentTerms is built after the coordinator.
-		releaseTerminals: func(chatID marotte.ChatID, origin acpResponder) {
-			h.agentTerms.releaseForBridge(chatID, origin)
+		releaseTerminals: func(ctx context.Context, chatID marotte.ChatID, origin acpResponder, cause string) {
+			h.agentTerms.releaseForBridge(ctx, chatID, origin, cause, h.stoppedProcesses())
 		},
 		push:            h.push,
 		mcpRegistry:     h.mcpRegistry,
@@ -2005,9 +2005,9 @@ func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSessi
 	// Still registered means the session ended on its own (the engine ended, or its lane overflowed), so this closer
 	// owns the open turn.
 	endedItself := bc.bridge.mgr.removeIfBridge(chatID, bridge, lane)
-	cause := "closed"
+	cause, stopCause := "closed", stoppedOnSessionEnd
 	if endedItself {
-		cause = "ended"
+		cause, stopCause = "ended", stoppedOnEngineEnd
 	}
 	slog.Info("bridge exited", "chat_id", chatID, "session_id", bridge.SessionID(), "cause", cause)
 	if endedItself {
@@ -2024,7 +2024,7 @@ func (bc *bridgeCoordinator) forwardAt(chatID marotte.ChatID, bridge engineSessi
 	}
 	// Last, for every end (tab close, reload, engine end): KAS's own dispose releases them on a session that is
 	// already closed, and no later session can see, read or stop them.
-	bc.releaseTerminals(chatID, bridge)
+	bc.releaseTerminals(bc.lifecycle.shutdownCtx, chatID, bridge, stopCause)
 	// A reload that reuses the session id may already serve it from a new bridge, whose view this must keep.
 	if sid := bridge.SessionID(); sid != "" {
 		if cur := bc.bridge.mgr.get(chatID); cur == nil || cur.SessionID() != sid {

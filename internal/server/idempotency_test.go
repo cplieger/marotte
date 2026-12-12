@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +11,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/marotte/internal/httpreply"
 )
 
 func idemHandler(status int, ct, body string) (http.Handler, *atomic.Int32) {
@@ -151,115 +154,6 @@ func TestIdempotency_serverErrorNotCached(t *testing.T) {
 	}
 	if rec1.Code != http.StatusServiceUnavailable || rec2.Code != http.StatusServiceUnavailable {
 		t.Fatalf("statuses = %d, %d, want 503, 503", rec1.Code, rec2.Code)
-	}
-}
-
-// (9): a 4xx is a deterministic outcome — cache and replay it.
-func TestIdempotency_clientErrorCachedAndReplayed(t *testing.T) {
-	c := newIdempotencyCache(idempotencyTTL)
-	defer c.stop()
-	h, calls := idemHandler(http.StatusConflict, "application/json", `{"error":"dup"}`)
-	mw := c.middleware(h)
-
-	rec1 := serveIdem(mw, idemReq(http.MethodPost, "/api/git/stash", "c4"))
-	rec2 := serveIdem(mw, idemReq(http.MethodPost, "/api/git/stash", "c4"))
-	if calls.Load() != 1 {
-		t.Fatalf("handler calls = %d, want 1 (4xx should replay)", calls.Load())
-	}
-	if rec1.Code != http.StatusConflict || rec2.Code != http.StatusConflict {
-		t.Fatalf("statuses = %d, %d, want 409, 409", rec1.Code, rec2.Code)
-	}
-	if rec2.Body.String() != `{"error":"dup"}` {
-		t.Errorf("replay body = %q", rec2.Body.String())
-	}
-}
-
-// A replayed refusal names the retry's request id, as its X-Request-ID header does, and a replayed
-// 405 keeps its Allow.
-func TestIdempotency_aReplayedRefusalNamesTheRetrysRequestAndKeepsAllow(t *testing.T) {
-	c := newIdempotencyCache(idempotencyTTL)
-	defer c.stop()
-	var calls atomic.Int32
-	mw := c.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		w.Header().Set("Allow", "GET, HEAD")
-		httpserver.WriteJSONStatus(w, http.StatusMethodNotAllowed, map[string]string{
-			"error": "method not allowed", "code": "method_not_allowed", "request_id": httpserver.RequestIDFromContext(r.Context()),
-		})
-	}))
-	send := func(id string) *httptest.ResponseRecorder {
-		req := idemReq(http.MethodPost, "/api/git/stash", "r1")
-		return serveIdem(mw, req.WithContext(httpserver.WithRequestID(req.Context(), id)))
-	}
-
-	send("firstRequest01")
-	rec := send("retryRequest02")
-
-	if calls.Load() != 1 || rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("retry = %d after %d handler calls, want the replayed 405 after 1", rec.Code, calls.Load())
-	}
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode %q: %v", rec.Body.String(), err)
-	}
-	if body["request_id"] != "retryRequest02" || body["error"] != "method not allowed" {
-		t.Errorf("replayed body = %q, want the refusal under request_id retryRequest02", rec.Body.String())
-	}
-	if got := rec.Header().Get("Allow"); got != "GET, HEAD" {
-		t.Errorf("replayed Allow = %q, want %q", got, "GET, HEAD")
-	}
-}
-
-// A retry whose context id is not a well-formed request id gets the cached body unchanged, never the id spliced in.
-func TestIdempotency_aReplayKeepsTheCachedIDForAMalformedRetryID(t *testing.T) {
-	c := newIdempotencyCache(idempotencyTTL)
-	defer c.stop()
-	mw := c.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpserver.WriteJSONStatus(w, http.StatusConflict, map[string]string{
-			"error": "conflict", "request_id": httpserver.RequestIDFromContext(r.Context()),
-		})
-	}))
-	send := func(id string) *httptest.ResponseRecorder {
-		req := idemReq(http.MethodPost, "/api/git/stash", "r1")
-		return serveIdem(mw, req.WithContext(httpserver.WithRequestID(req.Context(), id)))
-	}
-
-	send("firstRequest01")
-	rec := send(`x","injected":"1`)
-
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode %q: %v", rec.Body.String(), err)
-	}
-	if _, ok := body["injected"]; ok || body["request_id"] != "firstRequest01" {
-		t.Errorf("replayed body = %q, want the cached body under request_id firstRequest01", rec.Body.String())
-	}
-}
-
-// A 429 asks the client to retry, so a retry under the same key must reach the handler again;
-// a 400 beside it stays a replayed outcome.
-func TestIdempotency_tooManyRequestsNotReplayed(t *testing.T) {
-	c := newIdempotencyCache(idempotencyTTL)
-	defer c.stop()
-	for _, tc := range []struct {
-		name, key         string
-		status, wantCalls int
-	}{
-		{"429 runs again", "k429", http.StatusTooManyRequests, 2},
-		{"400 replays", "k400", http.StatusBadRequest, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h, calls := idemHandler(tc.status, "application/json", `{"error":"x"}`)
-			mw := c.middleware(h)
-			rec1 := serveIdem(mw, idemReq(http.MethodPost, "/api/git/stash", tc.key))
-			rec2 := serveIdem(mw, idemReq(http.MethodPost, "/api/git/stash", tc.key))
-			if got := int(calls.Load()); got != tc.wantCalls {
-				t.Errorf("handler calls = %d, want %d", got, tc.wantCalls)
-			}
-			if rec1.Code != tc.status || rec2.Code != tc.status {
-				t.Errorf("statuses = %d, %d, want %d, %d", rec1.Code, rec2.Code, tc.status, tc.status)
-			}
-		})
 	}
 }
 
@@ -513,9 +407,9 @@ func TestIdempotency_middlewareDoesNotCache500(t *testing.T) {
 		t.Fatalf("response status = %d, want 500", rec.Code)
 	}
 
-	ck := idempotencyCompositeKey(http.MethodPost, "/x", "k500")
+	ck := idempotencyCompositeKey(http.MethodPost, "/x", "program", "k500")
 	if _, cached := c.entries[ck]; cached {
-		t.Errorf("a 500 response was cached; want aborted (status < 500 boundary)")
+		t.Errorf("a 500 response was cached; want aborted (only a 2xx is kept)")
 	}
 }
 
@@ -583,66 +477,152 @@ func TestIdempotency_commandRouteParticipates(t *testing.T) {
 	}
 }
 
-// TestIdempotency_aChangedRequestUnderAKeyIsRefused: a key names one request. A retry carrying other words, or sent
-// by another kind of caller, is refused 422 and never answered with the first request's result; an identical retry
-// replays it.
-func TestIdempotency_aChangedRequestUnderAKeyIsRefused(t *testing.T) {
-	c := newIdempotencyCache(idempotencyTTL)
-	defer c.stop()
-	h, calls := idemHandler(http.StatusOK, "application/json", `{"ok":true}`)
-	mw := c.middleware(h)
-	post := func(body, origin string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "http://example.com/api/command", strings.NewReader(body))
-		req.Header.Set(idempotencyHeader, "k1")
-		if origin != "" {
-			req.Header.Set("Origin", origin)
-		}
-		return serveIdem(mw, req)
+// keyedPost is a POST under key, from marotte's page when origin is set and from a program otherwise.
+func keyedPost(target, key, body, origin string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "http://example.com"+target, strings.NewReader(body))
+	req.Header.Set(idempotencyHeader, key)
+	if origin != "" {
+		req.Header.Set("Origin", origin)
 	}
-	const one = `{"type":"prompt","payload":{"message_id":"m1","text":"one"}}`
-	if rec := post(one, ""); rec.Code != http.StatusOK {
-		t.Fatalf("first = %d", rec.Code)
-	}
-	if rec := post(`{"type":"prompt","payload":{"message_id":"m1","text":"two"}}`, ""); rec.Code != http.StatusUnprocessableEntity {
-		t.Errorf("changed words = %d %q, want 422", rec.Code, rec.Body.String())
-	}
-	if rec := post(one, "http://example.com"); rec.Code != http.StatusUnprocessableEntity {
-		t.Errorf("same words from the page = %d %q, want 422: another caller", rec.Code, rec.Body.String())
-	}
-	if rec := post(one, ""); rec.Code != http.StatusOK || calls.Load() != 1 {
-		t.Errorf("identical retry = %d with %d handler calls, want the replay and 1 call", rec.Code, calls.Load())
-	}
-	// The handler still reads the whole body the middleware fingerprinted.
-	var got string
-	read := c.middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		got = string(b)
-	}))
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/api/command", strings.NewReader(one))
-	req.Header.Set(idempotencyHeader, "k2")
-	serveIdem(read, req)
-	if got != one {
-		t.Errorf("handler read %q, want the full body", got)
+	return req
+}
+
+// A refusal changed nothing and a 5xx or 429 asks for the resend, so only a success is replayed.
+func TestIdempotency_aRefusalIsNotKept(t *testing.T) {
+	for _, tc := range []struct {
+		status, wantCalls int
+	}{
+		{http.StatusBadRequest, 2},
+		{http.StatusNotFound, 2},
+		{http.StatusMethodNotAllowed, 2},
+		{http.StatusConflict, 2},
+		{http.StatusUnprocessableEntity, 2},
+		{http.StatusTooManyRequests, 2},
+		{http.StatusServiceUnavailable, 2},
+		{http.StatusOK, 1},
+		{http.StatusCreated, 1},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			c := newIdempotencyCache(idempotencyTTL)
+			defer c.stop()
+			h, calls := idemHandler(tc.status, "application/json", `{"error":"x"}`)
+			mw := c.middleware(h)
+			first := serveIdem(mw, idemReq(http.MethodPost, "/api/git/stash", "k1"))
+			second := serveIdem(mw, idemReq(http.MethodPost, "/api/git/stash", "k1"))
+			if got := int(calls.Load()); got != tc.wantCalls {
+				t.Errorf("handler calls = %d, want %d", got, tc.wantCalls)
+			}
+			if second.Code != tc.status || second.Body.String() != first.Body.String() {
+				t.Errorf("resend = %d %q, want %d %q", second.Code, second.Body.String(), tc.status, first.Body.String())
+			}
+		})
 	}
 }
 
-// TestIdempotency_aKeyedUploadOverTheFingerprintCapIsReplayed: only /api/command is fingerprinted, so a keyed upload
-// larger than the fingerprint read keeps the replay it had, and a retry never writes the file again.
-func TestIdempotency_aKeyedUploadOverTheFingerprintCapIsReplayed(t *testing.T) {
+// A body the connection cut short is refused 400, and its whole resend under the same key runs.
+func TestIdempotency_aTruncatedBodyIsNotReplayed(t *testing.T) {
+	c := newIdempotencyCache(idempotencyTTL)
+	defer c.stop()
+	var calls atomic.Int32
+	mw := c.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var v struct {
+			Message string `json:"message"`
+		}
+		if httpreply.DecodeBody(w, r, &v, "invalid request body") {
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	const body = `{"message":"wip"}`
+	cut := keyedPost("/api/git/stash", "k1", "", "")
+	cut.Body = io.NopCloser(io.MultiReader(strings.NewReader(body[:len(body)/2]), iotest.ErrReader(io.ErrUnexpectedEOF)))
+	if rec := serveIdem(mw, cut); rec.Code != http.StatusBadRequest {
+		t.Fatalf("truncated send = %d, want 400", rec.Code)
+	}
+	rec := serveIdem(mw, keyedPost("/api/git/stash", "k1", body, ""))
+	if rec.Code != http.StatusOK || calls.Load() != 2 {
+		t.Errorf("whole resend = %d after %d handler calls, want 200 after 2", rec.Code, calls.Load())
+	}
+}
+
+// A key names one request on every route: a resend with another body or query is refused 422, never answered with
+// the first request's result, and the handler still reads the whole body the middleware hashed.
+func TestIdempotency_everyRouteChecksTheRequest(t *testing.T) {
+	for _, tc := range []struct{ name, path string }{
+		{"command", "/api/command"},
+		{"git stash", "/api/git/stash"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newIdempotencyCache(idempotencyTTL)
+			defer c.stop()
+			var calls atomic.Int32
+			var read string
+			mw := c.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				b, _ := io.ReadAll(r.Body)
+				read = string(b)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			const one = `{"text":"one"}`
+			post := func(target, body string) *httptest.ResponseRecorder {
+				return serveIdem(mw, keyedPost(target, "k1", body, ""))
+			}
+			if rec := post(tc.path, one); rec.Code != http.StatusOK || read != one {
+				t.Fatalf("first = %d with the handler reading %q, want 200 and %q", rec.Code, read, one)
+			}
+			for _, changed := range []struct{ name, target, body string }{
+				{"another body", tc.path, `{"text":"two"}`},
+				{"another query", tc.path + "?force=1", one},
+			} {
+				rec := post(changed.target, changed.body)
+				var got map[string]string
+				_ = json.Unmarshal(rec.Body.Bytes(), &got)
+				if rec.Code != http.StatusUnprocessableEntity || got["code"] != "idempotency_key_reused" {
+					t.Errorf("%s = %d %q, want 422 idempotency_key_reused", changed.name, rec.Code, rec.Body.String())
+				}
+			}
+			if rec := post(tc.path, one); rec.Code != http.StatusOK || calls.Load() != 1 {
+				t.Errorf("identical resend = %d after %d handler calls, want the replay after 1", rec.Code, calls.Load())
+			}
+		})
+	}
+}
+
+// The page and a program hold separate slots: to one caller, the other's key is a key it never sent.
+func TestIdempotency_aKeyIsHeldPerCaller(t *testing.T) {
+	c := newIdempotencyCache(idempotencyTTL)
+	defer c.stop()
+	var calls atomic.Int32
+	mw := c.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"run":%d}`, calls.Add(1))
+	}))
+	const body = `{"message":"wip"}`
+	program := serveIdem(mw, keyedPost("/api/git/stash", "k1", body, ""))
+	page := serveIdem(mw, keyedPost("/api/git/stash", "k1", body, "http://example.com"))
+	if calls.Load() != 2 || page.Body.String() != `{"run":2}` {
+		t.Errorf("the page got %d %q after %d handler calls, want its own run after 2", page.Code, page.Body.String(), calls.Load())
+	}
+	again := serveIdem(mw, keyedPost("/api/git/stash", "k1", body, ""))
+	if calls.Load() != 2 || again.Body.String() != program.Body.String() {
+		t.Errorf("the program's resend got %q after %d handler calls, want its replay %q", again.Body.String(), calls.Load(), program.Body.String())
+	}
+}
+
+// A body too large to hash skips dedup, as a missing key does.
+func TestIdempotency_aBodyOverTheFingerprintCapIsNotDeduplicated(t *testing.T) {
 	c := newIdempotencyCache(idempotencyTTL)
 	defer c.stop()
 	h, calls := idemHandler(http.StatusOK, "application/json", `{"ok":true}`)
 	mw := c.middleware(h)
 	big := strings.Repeat("x", idempotencyMaxFingerprint+1)
 	for range 2 {
-		req := httptest.NewRequest(http.MethodPost, "http://example.com/api/files/upload", strings.NewReader(big))
-		req.Header.Set(idempotencyHeader, "up-1")
-		if rec := serveIdem(mw, req); rec.Code != http.StatusOK {
+		if rec := serveIdem(mw, keyedPost("/api/file/upload", "up-1", big, "")); rec.Code != http.StatusOK {
 			t.Fatalf("upload = %d", rec.Code)
 		}
 	}
-	if calls.Load() != 1 {
-		t.Errorf("handler ran %d times, want 1: the retry is the first upload's replay", calls.Load())
+	if calls.Load() != 2 {
+		t.Errorf("handler ran %d times, want 2: an unhashed body is never deduplicated", calls.Load())
 	}
 }
 

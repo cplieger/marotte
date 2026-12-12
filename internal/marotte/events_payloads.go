@@ -122,12 +122,21 @@ type MCPToolIdentity struct {
 	ToolName   string `json:"tool_name"`
 }
 
+// AskSubagent names the sub-agent that raised a permission ask or a question, and is absent when the chat's own
+// agent did. Depth 1 is a sub-agent the chat's agent started, 2 or more one another sub-agent started. Display only:
+// no unattended floor, grant or always reach reads it.
+type AskSubagent struct {
+	Name  string `json:"name,omitempty"`
+	Depth int    `json:"depth"`
+}
+
 // PermissionNeededPayload is the payload for type="permission_needed".
 type PermissionNeededPayload struct {
 	MCPTool *MCPToolIdentity `json:"mcp_tool,omitempty"`
 	// Watch marks an ask a workflow WATCH raised on the launching session, naming the
 	// run and node it polls for; RunID and NodeID repeat it so the run's asks retire with it.
 	Watch      *PermissionWatch `json:"watch,omitempty"`
+	Subagent   *AskSubagent     `json:"subagent,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`
 	Title      string           `json:"title,omitempty"`
 	// Kind forwards the ACP toolCall.kind so the client can style distinctive prompts
@@ -170,8 +179,8 @@ type PermissionNeededPayload struct {
 	// RequestID is marotte's id for this ask, unique in the process, which the answer echoes;
 	// never the ACP request id, which KAS mints and may repeat after an engine restart. All three asks share it.
 	RequestID int64 `json:"request_id"`
-	// AdminRequired marks an ask raised by the administrator's rules, which a
-	// person must answer: the card says so, and unattended runs refuse it.
+	// AdminRequired marks an ask raised by the organization's rules (its Kiro policy or the machine's
+	// managed settings), which a person must answer: the card says so, and unattended runs refuse it.
 	AdminRequired bool `json:"admin_required,omitempty"`
 	// TurnApproval is KAS's askKind turn_approval, which a turn approval carries whatever its file list. Server-side only.
 	TurnApproval bool `json:"-"`
@@ -555,6 +564,9 @@ type GovernanceStatePayload struct {
 	// (admin_disabled, api_failure, no_endpoint), worded by the client; empty on a
 	// normal account.
 	DisabledReason string `json:"disabled_reason,omitempty"`
+	// SandboxBlock is set while KAS requires its command sandbox and reports it unavailable, so it refuses every
+	// command and stdio MCP server: SandboxBlockOrganization or SandboxBlockUnreadable. Empty otherwise.
+	SandboxBlock string `json:"sandbox_block,omitempty"`
 	// Features is the resolved effective feature-flag set.
 	Features GovernanceFeatures `json:"features"`
 	// Known is true once the real policy has been observed. Clients MUST only gate
@@ -576,6 +588,13 @@ const (
 	LockWebTools          = "web_tools"
 	LockPowers            = "powers"
 	LockMCP               = "mcp"
+)
+
+// Sandbox blocks: the organization requires the sandbox, or kiro-cli requires it because it cannot read the
+// organization's settings.
+const (
+	SandboxBlockOrganization = "organization"
+	SandboxBlockUnreadable   = "unreadable"
 )
 
 // Lock sources: the organization's account profile, the machine administrator's managed-settings rules, or a

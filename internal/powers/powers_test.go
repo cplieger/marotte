@@ -293,7 +293,7 @@ func TestManager_AConfirmationReadsTheRegistryAsItIsNow(t *testing.T) {
 	}))
 	defer srv.Close()
 	client := &http.Client{Transport: toServer{srv}}
-	m := NewManager(NewCatalog(client, srv.URL+"/registry"), &recordingWriter{}, nil, nil, t.TempDir())
+	m := NewManager(NewCatalog(client, srv.URL+"/registry"), &recordingWriter{}, nil, nil, nil, t.TempDir())
 	if names, known, err := m.Servers(t.Context(), "x"); err != nil || !known || !slices.Equal(names, []string{"old"}) {
 		t.Fatalf("Setup: Servers(x) = %v, %v, %v; want [old]", names, known, err)
 	}
@@ -462,7 +462,7 @@ func newTestManager(t *testing.T, exit int) (*Manager, *recordingWriter, string,
 	cli, args := fakeCLI(t, installed, exit)
 	w := &recordingWriter{}
 	m := NewManager(NewCatalog(srv.Client(), srv.URL), w,
-		func() string { return cli }, noOverlay, installed)
+		func() string { return cli }, noOverlay, nil, installed)
 	return m, w, args, installed
 }
 
@@ -523,7 +523,7 @@ while [ ! -e "`+gate+`" ]; do sleep 0.01; done
 `, 0o755)
 	w := &recordingWriter{}
 	m := NewManager(NewCatalog(srv.Client(), srv.URL), w,
-		func() string { return cli }, noOverlay, installed)
+		func() string { return cli }, noOverlay, nil, installed)
 
 	var mode atomic.Int32
 	mode.Store(int32(ServersActive))
@@ -629,7 +629,7 @@ func TestManager_ACancelledRunKillsTheCLIsChildren(t *testing.T) {
 	cli := filepath.Join(dir, "kiro-cli")
 	writeFile(t, cli, "#!/bin/sh\nsleep 300 &\necho $! > \""+pidFile+"\"\nwait\n", 0o755)
 	m := NewManager(NewCatalog(srv.Client(), srv.URL), &recordingWriter{},
-		func() string { return cli }, os.Environ, filepath.Join(dir, "installed"))
+		func() string { return cli }, os.Environ, nil, filepath.Join(dir, "installed"))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)

@@ -10,6 +10,12 @@ import (
 
 const ack = "[STEERING steer-abc123: adjusted the approach]"
 
+// stripSteerAcks is splitSteerAcks with the emitted text joined.
+func stripSteerAcks(carry, incoming string) (emit, newCarry string, acks []steerAck) {
+	texts, acks, newCarry := splitSteerAcks(carry, incoming)
+	return strings.Join(texts, ""), newCarry, acks
+}
+
 // feed streams s through the filter one rune-safe slice at a time using the
 // given split points, returning everything emitted plus the final carry. This
 // is the shape the real caller has: one filter call per chunk, carry threaded

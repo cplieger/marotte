@@ -528,7 +528,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		kiroDefaultModel:  newDefaultModelFields(workDir),
 		kiroModelDefaults: newModelDefaultsFields(workDir),
 		effortDefaults: &effortDefaultsWriter{
-			run:  &kirorelease.Runner{Path: source.CLIPath, Env: source.Env},
+			run:  &kirorelease.Runner{Path: source.CLIPath, Env: source.Env, Allow: source.EnvAllow()},
 			path: source.CLIPath,
 		},
 		answerBudget:  defaultAnswerBudget,
@@ -702,7 +702,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.shellMgr = newShellManager(lc.shutdownCtx, workDir)
 	h.environments = newEnvironmentList()
 	h.lines = buffer.NewLineTracker()
-	h.agentTerms = newAgentTerminals(bridgeP.mgr, lc, sseP.Broadcast, h.coord.turns.currentTurn)
+	h.agentTerms = newAgentTerminals(bridgeP.mgr, lc, sseP.Broadcast, h.coord.turns.currentTurn, source.EnvAllow())
 	// A method value on the built Runtime (load_projection.go).
 	h.replay.onProjection = h.replay.swapProjectedTranscript
 	h.replay.underLifecycle = func(ctx context.Context, chatID marotte.ChatID, fn func() error) error {

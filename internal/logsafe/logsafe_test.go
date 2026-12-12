@@ -79,15 +79,75 @@ func TestSecretName(t *testing.T) {
 	}
 }
 
+// TestCredentials_JudgesANameAsItReads pins that a secret name spelled with default-ignorable or full-width runes is
+// redacted as its plain spelling, and that the text around the value keeps its bytes.
+func TestCredentials_JudgesANameAsItReads(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "zero_width_space_in_name", in: "pass\u200bword=S3NT1NEL", want: "pass\u200bword=[REDACTED]"},
+		{name: "word_joiner_in_name", in: "pass\u2060word: S3NT1NEL", want: "pass\u2060word: [REDACTED]"},
+		{name: "grapheme_joiner_in_name", in: "pass\u034fword=S3NT1NEL", want: "pass\u034fword=[REDACTED]"},
+		{name: "mongolian_separator_in_name", in: "pass\u180eword=S3NT1NEL", want: "pass\u180eword=[REDACTED]"},
+		{name: "variation_selector_supplement_in_name", in: "api\U000E0100_key=S3NT1NEL", want: "api\U000E0100_key=[REDACTED]"},
+		{name: "ignorable_before_separator", in: "password\u200b=S3NT1NEL", want: "password\u200b=[REDACTED]"},
+		{name: "full_width_colon", in: "password\uff1aS3NT1NEL", want: "password\uff1a[REDACTED]"},
+		{name: "full_width_equals", in: "API_TOKEN\uff1d S3NT1NEL", want: "API_TOKEN\uff1d [REDACTED]"},
+		{name: "full_width_name", in: "\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44=S3NT1NEL", want: "\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44=[REDACTED]"},
+		{name: "ideographic_space_around_separator", in: "token\u3000\uff1a\u3000S3NT1NEL", want: "token\u3000\uff1a\u3000[REDACTED]"},
+		{name: "full_width_authorization_keeps_scheme", in: "\uff21uthorization: Bearer S3NT1NEL", want: "\uff21uthorization: Bearer [REDACTED]"},
+		{name: "json_key_full_width", in: `{"\uff50assword":"S3NT1NEL"}`, want: `{"\uff50assword":"[REDACTED]"}`},
+		{name: "json_key_zero_width", in: "{\"pass\u200bword\":\"S3NT1NEL\"}", want: "{\"pass\u200bword\":\"[REDACTED]\"}"},
+		{
+			name: "full_width_quotes",
+			in:   "\uff02\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44\uff02\uff1a\uff02S3NT1NEL\uff02",
+			want: "\uff02\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44\uff02\uff1a[REDACTED]",
+		},
+		{name: "url_userinfo_behind_ignorable", in: "https:/\u200b/user:S3NT1NEL@host/r", want: "https:/\u200b/host/r"},
+		{name: "full_width_sort_key_readable", in: "\uff53\uff4f\uff52\uff54\uff3f\uff4b\uff45\uff59\uff1d42", want: "\uff53\uff4f\uff52\uff54\uff3f\uff4b\uff45\uff59\uff1d42"},
+		{name: "lone_ignorable_name_readable", in: "\u200b=keep", want: "\u200b=keep"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := Credentials(tt.in)
+			if got != tt.want {
+				t.Errorf("Credentials(%q)\n got: %q\nwant: %q", tt.in, got, tt.want)
+			}
+			if twice := Credentials(got); twice != got {
+				t.Errorf("Credentials not idempotent on %q: second call = %q", got, twice)
+			}
+		})
+	}
+}
+
+func TestSecretName_ReadsANameAsItReads(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		"pass\u200bword": true, "\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44": true, "API\uff3fKEY": true,
+		"access\u00adToken": true,
+		"\uff53\uff4f\uff52\uff54\uff3f\uff4b\uff45\uff59": false, "\u200b": false,
+	} {
+		if got := SecretName(name); got != want {
+			t.Errorf("SecretName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 // fuzzShapes are the shapes a secret reaches a log in; each holds one %s for the name and one for the value.
 var fuzzShapes = []string{
 	"%s: %s", "%s=%s", "%s = %s", `"%s":"%s"`, `"%s": ["%s"]`, `'%s': '%s'`, `\"%s\":\"%s\"`,
 	`{"%s":{"v":["%s"]}}`, `[{"%s":"%s"}]`, "?%s=%s&x=1", `"%s":["a","%s"]`,
 	"%s: %s trailing", `{"n":1e999999,"%s":"%s"}`, `?%s="%s"&x=1`, `?%s=\"%s\"&x=1`,
+	"%s\uff1a%s", "%s\uff1d %s", "%s\u200b=%s",
 }
 
 var fuzzNames = []string{
 	"Authorization", "Cookie", "x-api-key", "apiKey", "token", "password", "client_secret", "KIRO_API_KEY", "STRIPE_KEY",
+	"pass\u200bword", "\uff54\uff4f\uff4b\uff45\uff4e", "api\u034f_key",
 }
 
 // FuzzCredentials_PlantedSecretNeverSurvives plants the sentinel as a secret-named value in every shape, nested in

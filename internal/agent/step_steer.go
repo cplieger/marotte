@@ -87,9 +87,10 @@ func (s *stepSteers) sessionsAt(workflowID, nodePath string) []string {
 	return out
 }
 
-func (s *stepSteers) bind(workflowID, nodePath, session string, host marotte.ChatID, turnID string) {
+// bind binds session's steering turn to turnID, and reports whether it bound a new one.
+func (s *stepSteers) bind(workflowID, nodePath, session string, host marotte.ChatID, turnID string) bool {
 	if s == nil || session == "" || nodePath == "" {
-		return
+		return false
 	}
 	want := stepSteerTarget{workflowID: workflowID, nodePath: nodePath, host: host}
 	s.mu.Lock()
@@ -100,9 +101,46 @@ func (s *stepSteers) bind(workflowID, nodePath, session string, host marotte.Cha
 	// KAS re-sends node_start for the execution already bound after a retry wait; a rebind would end
 	// its open channel and retire the steers it still holds.
 	if had && prev == want && s.recs.boundTo(key, turnID) {
-		return
+		return false
 	}
 	s.recs.turnBound(key, turnID)
+	return true
+}
+
+// steerStepStoppedProcesses steers session's held stopped-processes note into the step turn just bound, through the
+// step's own steer target, so it rides the run's admission and gate. Off the read loop that bound the turn, whose
+// turn end takes that gate.
+func (rs *Runs) steerStepStoppedProcesses(workflowID, session string) {
+	notes := stoppedProcesses{leases: rs.leaseStore}
+	if rs.lifecycle == nil || rs.steers == nil {
+		return
+	}
+	if _, owed := notes.stepNote(workflowID, session); !owed {
+		return
+	}
+	rs.lifecycle.inflight.Go(func() {
+		ctx, cancel := rs.lifecycle.derivedContext()
+		defer cancel()
+		a, err := rs.admitRunWork(refuseClosed, workflowID, "")
+		if err != nil {
+			slog.Info("stopped processes: the step's note waits, the run is not admitted",
+				"workflow_id", workflowID, "session", session, "error", err)
+			return
+		}
+		defer a.settle(workflowID)
+		t := rs.steers.steerTarget(runLease{}, a, session)
+		if t.Caller == nil {
+			return
+		}
+		unlock, err := t.Gate(ctx)
+		if err != nil {
+			slog.Debug("stopped processes: the step's turn ended before its note was sent",
+				"workflow_id", workflowID, "session", session, "error", err)
+			return
+		}
+		defer unlock()
+		notes.steerStep(ctx, workflowID, session, t.Caller)
+	})
 }
 
 // A cancelled ctx still ends, ungated: ending is the safe side.

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/launchrule"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/schedule"
@@ -128,11 +129,31 @@ func (c *changeRecorder) delivered() []launchrule.Change {
 	return append([]launchrule.Change(nil), c.changes...)
 }
 
+// sendRoute sends a request as marotte's own page (apicaller.Is); sendProgram sends it as another program.
 func sendRoute(t *testing.T, mux *http.ServeMux, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func sendProgram(t *testing.T, mux *http.ServeMux, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(method, target, strings.NewReader(body)))
 	return rec
+}
+
+// assertOwnerOnly fails unless rec is the 403 owner_only refusal.
+func assertOwnerOnly(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	var body struct{ Error, Reason string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusForbidden ||
+		body.Reason != apicaller.ReasonOwnerOnly || body.Error == "" {
+		t.Errorf("answer = %d %s, want 403 %s with an error sentence", rec.Code, rec.Body.String(), apicaller.ReasonOwnerOnly)
+	}
 }
 
 func rulesFile(t *testing.T, dir string) []byte {
@@ -288,6 +309,48 @@ func TestLaunchRulesRoute(t *testing.T) {
 			t.Errorf("second DELETE = %d %s, want 404", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+// A program's save would schedule runs that take the owner's scheduled auto-approve, so only the page saves a rule.
+func TestLaunchRuleCreateFromProgramRefused(t *testing.T) {
+	t.Parallel()
+	const clock = `{"source":"bundled://publish","enabled":true,"when":{"clock":{"freq":"daily","hour":3,"minute":0}}}`
+	forge := &fakeEventRuleChecker{}
+	dir, st, mux := launchRuleHub(t, forge)
+	for _, body := range []string{clock, runRuleBody} {
+		assertOwnerOnly(t, sendProgram(t, mux, http.MethodPost, "/api/launch-rules", body))
+	}
+	if got := st.List(); len(got) != 0 || rulesFile(t, dir) != nil || forge.count() != 0 {
+		t.Fatalf("after a program's posts: rules %+v, %d forge checks, want none and no launch-rules.json", got, forge.count())
+	}
+	if rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules", clock); rec.Code != http.StatusOK {
+		t.Errorf("POST from the page = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLaunchRuleReplaceFromProgramRefused(t *testing.T) {
+	t.Parallel()
+	const clock = `{"source":"bundled://publish","enabled":false,"when":{"clock":{"freq":"daily","hour":3,"minute":0}}}`
+	dir, st, mux := launchRuleHub(t, &fakeEventRuleChecker{})
+	rec := sendRoute(t, mux, http.MethodPost, "/api/launch-rules", clock)
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("POST from the page = %d %s, want the created rule", rec.Code, rec.Body.String())
+	}
+	before := rulesFile(t, dir)
+	enable := strings.Replace(clock, `"enabled":false`, `"enabled":true`, 1)
+	assertOwnerOnly(t, sendProgram(t, mux, http.MethodPut, "/api/launch-rules/"+created.ID, enable))
+	if !bytes.Equal(before, rulesFile(t, dir)) {
+		t.Fatalf("a program's PUT rewrote launch-rules.json")
+	}
+	if rec := sendRoute(t, mux, http.MethodPut, "/api/launch-rules/"+created.ID, enable); rec.Code != http.StatusOK {
+		t.Fatalf("PUT from the page = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if got, _ := st.Get(created.ID); !got.Enabled {
+		t.Errorf("rule after the page's PUT = %+v, want enabled", got)
+	}
 }
 
 func TestLaunchRuleWritesNeedWriteGuard(t *testing.T) {

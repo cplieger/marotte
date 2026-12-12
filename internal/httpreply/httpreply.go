@@ -222,15 +222,15 @@ func DecodeBody(w http.ResponseWriter, r *http.Request, v any, errMsg string) bo
 }
 
 // DecodeBodyOptional caps the body and decodes JSON into v, reporting whether the caller may
-// proceed. An absent or malformed body is ignored (v keeps its zero value) because these callers
-// treat the body as advisory; an oversize body writes a 413 and returns false.
+// proceed. An absent body is allowed (v keeps its zero value); a malformed one writes a 400 and an
+// oversize one a 413, and both return false, since proceeding would act on a body it never read.
 func DecodeBodyOptional(w http.ResponseWriter, r *http.Request, v any) bool {
 	err := httpserver.DecodeJSONInto(w, r, v, httpserver.MaxJSONBody)
 	if err == nil || errors.Is(err, io.EOF) {
 		return true
 	}
-	if refuseTooLarge(w, r, err) {
-		return false
+	if !refuseTooLarge(w, r, err) {
+		BadRequest(w, "invalid json")
 	}
-	return true
+	return false
 }

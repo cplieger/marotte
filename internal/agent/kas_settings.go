@@ -44,7 +44,11 @@ func sessionFeatures(d settings.Document) marotte.SessionFeatures {
 	f.Awareness = settingBool(d, settings.KeyChatAwareness)
 	f.LocalSessions = settingBool(d, settings.KeyChatLocalSessions)
 	f.WorkValidation = settingString(d, settings.KeyWorkValidation, settings.ValidFeatureChoice)
-	f.BackgroundJobs = settingBool(d, settings.KeyBackgroundJobs)
+	f.BackgroundJobs = settings.DefaultBackgroundJobs
+	var jobs bool
+	if d.Into(settings.KeyBackgroundJobs, &jobs) {
+		f.BackgroundJobs = jobs
+	}
 	f.DefaultV2 = settingBool(d, settings.KeyDefaultV2)
 	f.CodeReview = settingBool(d, settings.KeyCodeReview)
 	// Read only while review is on, so a change with it off reloads no chat.
@@ -56,7 +60,7 @@ func sessionFeatures(d settings.Document) marotte.SessionFeatures {
 	}
 	// Read only while jobs are on, so a change with them off reloads no chat.
 	if f.BackgroundJobs {
-		f.BackgroundJobsAutoMove = true
+		f.BackgroundJobsAutoMove = settings.DefaultBackgroundJobsAutoMove
 		var autoMove bool
 		if d.Into(settings.KeyBackgroundJobsAutoMove, &autoMove) {
 			f.BackgroundJobsAutoMove = autoMove

@@ -50,6 +50,7 @@ func (t *Translator) HandleUserInput(ctx context.Context, chatID marotte.ChatID,
 		RunID:      step.WorkflowID,
 		NodeID:     step.NodeID,
 		SessionID:  p.Meta.Kiro.Requester.sessionID(),
+		Subagent:   p.Meta.Kiro.Requester.asker(),
 	})
 	evt, filed := t.pendingPerms.PendingPermsAdd(ctx, reqID, p.Meta.Kiro.AskID, evt, origin)
 	if !filed {

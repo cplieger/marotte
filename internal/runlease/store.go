@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/asidefile"
+	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/subject"
 )
 
@@ -280,6 +281,21 @@ func (s *Store) update(ctx context.Context, workflowID string, change func(l *Le
 	s.leases[workflowID] = l
 	s.commitLocked(workflowID, before, true)
 	return s.persistLocked(ctx)
+}
+
+// UpdateStoppedProcesses rewrites the run's stopped-process notes through change, which reports whether it changed
+// them; ErrNotFound when no lease holds the run.
+func (s *Store) UpdateStoppedProcesses(
+	ctx context.Context, workflowID string,
+	change func(notes []marotte.StoppedProcessNote) ([]marotte.StoppedProcessNote, bool),
+) error {
+	return s.update(ctx, workflowID, func(l *Lease) bool {
+		notes, changed := change(l.StoppedProcesses)
+		if changed {
+			l.StoppedProcesses = notes
+		}
+		return changed
+	})
 }
 
 // SetParentSessionID records the run's parent session; ErrNotFound when no lease holds the run.

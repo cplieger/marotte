@@ -62,7 +62,7 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/agent/run_appender.go:235",
+        "internal/agent/run_appender.go:237",
         "internal/agent/run_bounds.go:480",
         "internal/agent/run_plan.go:138",
         "internal/translate/steering.go:134",
@@ -230,7 +230,7 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/agent/run_appender.go:435",
+        "internal/agent/run_appender.go:437",
         "internal/agent/run_message.go:542",
         "internal/translate/steering.go:134",
         "internal/translate/steering.go:283"
@@ -270,14 +270,14 @@
       "reason": "restart"
     },
     {
-      "site": "internal/agent/run_appender.go:235",
+      "site": "internal/agent/run_appender.go:237",
       "form": "literal",
       "origin": "agent",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/agent/run_appender.go:435",
+      "site": "internal/agent/run_appender.go:437",
       "form": "literal",
       "origin": "user",
       "state": "read",

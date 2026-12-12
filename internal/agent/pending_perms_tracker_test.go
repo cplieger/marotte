@@ -369,3 +369,34 @@ func TestClearForRun_RefusesAnEmptyRunID(t *testing.T) {
 		t.Errorf("an empty run id left %d cards, want the chat's own 1", got)
 	}
 }
+
+// An app card's view ask is the card's, not the turn's: Stop and the chat's own-ask reads leave it, and only a
+// teardown of the chat and its runs answers it.
+func TestCancelPendingAsksSparesAppViewAsk(t *testing.T) {
+	for name, tc := range map[string]struct {
+		scope command.CancelScope
+		want  []int64
+	}{
+		"chat session":  {scope: command.ScopeChatSession, want: []int64{1}},
+		"chat and runs": {scope: command.ScopeChatAndRuns, want: []int64{1, 2}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, sess := cancelFixture(t)
+			addPermission(t, h, sess, 1, "")
+			requestIDOf(t, h.bus.pendingPerms.add(2, "", marotte.NewEvent(marotte.EventElicitationNeeded, "c1",
+				marotte.ElicitationNeededPayload{ToolCallID: "card-1", FromAppView: true}), sess))
+
+			if err := h.bus.CancelPendingAsks(t.Context(), "c1", tc.scope); err != nil {
+				t.Fatalf("CancelPendingAsks = %v", err)
+			}
+
+			if got := sess.answeredIDs(); !slices.Equal(got, tc.want) {
+				t.Errorf("answered ACP ids = %v, want %v", got, tc.want)
+			}
+			if open := pendingAskIDs(t, h); len(open) != 2-len(tc.want) || h.coord.chatHasAsk("c1") {
+				t.Errorf("pending %v, chatHasAsk %v; want %d open and no ask of the chat's own", open,
+					h.coord.chatHasAsk("c1"), 2-len(tc.want))
+			}
+		})
+	}
+}

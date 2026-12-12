@@ -60,8 +60,8 @@ const (
 	defaultSteeringReminders        = false
 	defaultCodeAnalysis             = false
 	defaultCodeReview               = false
-	defaultBackgroundJobs           = true
-	defaultBackgroundJobsAutoMove   = true
+	DefaultBackgroundJobs           = true
+	DefaultBackgroundJobsAutoMove   = true
 	defaultDefaultV2                = false
 	DefaultWorkflowsEnabled         = true
 	defaultChatMessaging            = false

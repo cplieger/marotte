@@ -1333,6 +1333,53 @@ func TestImport_TimeoutWinsOverTimeoutMs(t *testing.T) {
 	}
 }
 
+// Other clients write `timeout` in seconds and KAS reads it in milliseconds, so a value below 1000 is converted and
+// noted, and the converted value meets the same 600000 ms cap as a typed one.
+func TestImport_ASubSecondTimeoutIsReadAsSeconds(t *testing.T) {
+	const timeoutMsNote = `timeoutMs: Kiro uses "timeout" instead.`
+	for _, tc := range []struct {
+		name, keys, notes string
+		stored            int
+	}{
+		{
+			name: "sixty", keys: `"timeout":60`, stored: 60_000,
+			notes: "timeout: Read as seconds and stored as 60000, because Kiro reads it in milliseconds.",
+		},
+		{
+			name: "one", keys: `"timeout":1`, stored: 1000,
+			notes: "timeout: Read as seconds and stored as 1000, because Kiro reads it in milliseconds.",
+		},
+		{
+			name: "the cap in seconds", keys: `"timeout":600`, stored: 600_000,
+			notes: "timeout: Read as seconds and stored as 600000, because Kiro reads it in milliseconds.",
+		},
+		{name: "one thousand is milliseconds", keys: `"timeout":1000`, stored: 1000},
+		{
+			name: "over the cap in seconds", keys: `"timeout":601`, stored: 600_000,
+			notes: "timeout: Read as seconds; stored as 600000, Kiro's longest timeout.",
+		},
+		{
+			name: "far over the cap in seconds", keys: `"timeout":900`, stored: 600_000,
+			notes: "timeout: Read as seconds; stored as 600000, Kiro's longest timeout.",
+		},
+		{
+			name: "with a timeoutMs", keys: `"timeout":60,"timeoutMs":90000`, stored: 60_000,
+			notes: "timeout: Read as seconds and stored as 60000, because Kiro reads it in milliseconds.\n" + timeoutMsNote,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, mux := newRoutedStore(t)
+			rec := postImport(t, mux, `{"mcpServers": {"x": {"command":"npx",`+tc.keys+`}}}`)
+			if joined := noteLines(decodeImport(t, rec).Notes); joined != tc.notes {
+				t.Errorf("notes = %q, want %q", joined, tc.notes)
+			}
+			if stored := s.list(t.Context()); len(stored) != 1 || stored[0].TimeoutMS != tc.stored {
+				t.Errorf("stored = %+v, want timeout_ms %d", stored, tc.stored)
+			}
+		})
+	}
+}
+
 // KAS takes the nested `oauth.oauthScopes`, else `oauth.scopes`, when the server has no `oauthScopes`.
 func TestImport_NestedOAuthScopesFillTheScopes(t *testing.T) {
 	for _, tc := range []struct {

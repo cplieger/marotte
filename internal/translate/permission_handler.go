@@ -103,6 +103,7 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 		RunID:              step.WorkflowID,
 		NodeID:             step.NodeID,
 		SessionID:          req.SessionID,
+		Subagent:           req.Meta.Kiro.Requester.asker(),
 		TurnApproval:       req.Meta.Kiro.AskKind == askKindTurnApproval,
 		Watch:              watch,
 		Locations:          locations,
@@ -110,7 +111,7 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 		Options:            options,
 		Files:              files,
 		AlwaysAllowBlocked: alwaysAllowBlocked,
-		AdminRequired:      req.Meta.Kiro.Consent.Scope == consentScopeAdministration,
+		AdminRequired:      ManagedConsentScope(req.Meta.Kiro.Consent.Scope),
 		ClassifierNote:     classifierNote(req.Meta.Kiro.TrustClassifier),
 		RejectionNote:      rejectionNote(&req.Meta.Kiro, options),
 	})
@@ -274,6 +275,17 @@ func permissionCommand(raw string) *marotte.PermissionCommand {
 	return &marotte.PermissionCommand{Text: head, Tail: tail, OmittedBytes: len(clean) - len(head) - len(tail)}
 }
 
+// ManagedConsentScope reports whether scope, an ask's `_meta.kiro.consent.scope`, is one KAS gives an
+// organization's rules (its Kiro policy and the machine's managed settings, both read as managed_rule): no allow
+// rule, Always allow or hook settles such an ask, so a person must answer it.
+func ManagedConsentScope(scope string) bool {
+	return scope == "organization" || scope == "administration"
+}
+
+// ConsentScopeKiro is the `_meta.kiro.consent.scope` of Kiro's own ask rules, such as the one guarding the files it
+// loads or runs in later sessions; an explicit ask at it outranks every allow rule.
+const ConsentScopeKiro = "kiro"
+
 // createSessionAsk is the shown form of a create_session ask, nil on any other ask.
 func createSessionAsk(a *acpCreateSessionAsk) *marotte.CreateSessionAsk {
 	if a == nil {
@@ -288,5 +300,3 @@ func createSessionAsk(a *acpCreateSessionAsk) *marotte.CreateSessionAsk {
 	}
 	return out
 }
-
-const consentScopeAdministration = "administration"

@@ -76,7 +76,10 @@ type vapidKeys struct {
 type Service struct {
 	// lifetime is the service's OWN child of New's ctx: the writeLoop-liveness signal.
 	// Merging it with a caller's ctx reopens a shutdown hang (see persist.go's guarded waits).
-	lifetime      context.Context
+	lifetime context.Context
+	// subsHeld is non-nil while push-subs.json is held unread: every write refuses. Set in New
+	// before the write loop starts and never changed, so it is read without mu.
+	subsHeld      error
 	saveCh        chan saveRequest
 	writeLoopDone chan struct{}
 	cancel        context.CancelFunc
@@ -201,8 +204,12 @@ func (s *Service) Preferences() map[marotte.PushKind]bool {
 	return maps.Clone(s.prefs)
 }
 
-// Subscribe registers a push subscription endpoint. Duplicate endpoints are silently overwritten.
-func (s *Service) Subscribe(sub marotte.PushSubscription) {
+// Subscribe registers a push subscription endpoint. Duplicate endpoints are silently overwritten. It refuses,
+// registering nothing, while push-subs.json is held because this boot could not read it.
+func (s *Service) Subscribe(sub marotte.PushSubscription) error {
+	if s.subsHeld != nil {
+		return s.subsHeld
+	}
 	s.mu.Lock()
 	s.subs[sub.Endpoint] = sub
 	s.mu.Unlock()
@@ -213,6 +220,7 @@ func (s *Service) Subscribe(sub marotte.PushSubscription) {
 		host = u.Host
 	}
 	slog.Info("push: subscribed", "host", host)
+	return nil
 }
 
 // unsubscribe removes the subscription for the given push endpoint.
