@@ -50,11 +50,11 @@ func TestWireTurnStart_BindsThePendingPreOpen(t *testing.T) {
 	h, cs, _ := newTestHub()
 	const chatID marotte.ChatID = "c1"
 	id, _ := h.stagePromptTurn(t, chatID)
-	defer h.coord.ReleaseTurn(chatID, id)
+	defer h.coord.releaseTurn(chatID, id)
 
 	h.translateACPEvent(chatID, h.originOf(chatID), newTurnStartMsg())
 
-	if h.coord.TurnOpenedAfter(chatID, id) {
+	if h.coord.turnOpenedAfter(chatID, id) {
 		t.Error("the bracket opened a SECOND turn instead of binding to the prompt's")
 	}
 	if own, _ := ownID(h, chatID); own != id {
@@ -99,7 +99,7 @@ func TestReviseTurnBinding_HandsTheLogToTheAgentsTurn(t *testing.T) {
 	h, _, _ := newTestHub()
 	const chatID marotte.ChatID = "c1"
 	preOpen, _ := h.stagePromptTurn(t, chatID)
-	defer h.coord.ReleaseTurn(chatID, preOpen)
+	defer h.coord.releaseTurn(chatID, preOpen)
 	h.translateACPEvent(chatID, h.originOf(chatID), newTurnStartMsg())
 
 	h.translateACPEvent(chatID, h.originOf(chatID), newAgentInitiatedChunkMsg("the agent woke itself"))
@@ -111,7 +111,7 @@ func TestReviseTurnBinding_HandsTheLogToTheAgentsTurn(t *testing.T) {
 	if agentTurn == preOpen {
 		t.Fatal("the agent's content is still folding into the prompt's turn, so the binding was never revised")
 	}
-	if !h.coord.TurnOpenedAfter(chatID, preOpen) {
+	if !h.coord.turnOpenedAfter(chatID, preOpen) {
 		t.Error("the agent's turn does not follow the prompt's in the open sequence, which the empty-turn gate's structural clause reads")
 	}
 	if got := openText(h, chatID); got != "the agent woke itself" {
@@ -128,8 +128,8 @@ func TestPreOpen_IsRetiredWhenItFinalizes(t *testing.T) {
 	h, _, _ := newTestHub()
 	const chatID marotte.ChatID = "c1"
 	failed, _ := h.stagePromptTurn(t, chatID)
-	h.coord.AbandonInFlightTurn(t.Context(), chatID, failed, marotte.StopReasonInterrupted, "the pipe died", "", 0)
-	h.coord.ReleaseTurn(chatID, failed)
+	h.coord.abandonInFlightTurn(t.Context(), chatID, failed, marotte.StopReasonInterrupted, "the pipe died", "", 0)
+	h.coord.releaseTurn(chatID, failed)
 
 	if _, ok := pendingID(h, chatID); ok {
 		t.Fatal("a finalized prompt turn is still the binding candidate, so the NEXT prompt's bracket would acknowledge a dead turn")
@@ -137,12 +137,12 @@ func TestPreOpen_IsRetiredWhenItFinalizes(t *testing.T) {
 
 	// The next prompt gets its own bracket and outcome.
 	next, _ := h.stagePromptTurn(t, chatID)
-	defer h.coord.ReleaseTurn(chatID, next)
+	defer h.coord.releaseTurn(chatID, next)
 	h.translateACPEvent(chatID, h.originOf(chatID), newTurnStartMsg())
 	h.translateACPEvent(chatID, h.originOf(chatID), newChunkMsg("the second answer"))
 	h.translateACPEvent(chatID, h.originOf(chatID), newTurnEndMsg("refusal"))
 
-	result, err := h.coord.AwaitTurn(t.Context(), chatID, next)
+	result, err := h.coord.awaitTurn(t.Context(), chatID, next)
 	if err != nil {
 		t.Fatalf("AwaitTurn: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestReviseTurnBinding_ThePreOpenStillReceivesItsOwnBracket(t *testing.T) {
 	h, cs, _ := newTestHub()
 	const chatID marotte.ChatID = "c1"
 	preOpen, _ := h.stagePromptTurn(t, chatID)
-	defer h.coord.ReleaseTurn(chatID, preOpen)
+	defer h.coord.releaseTurn(chatID, preOpen)
 	h.translateACPEvent(chatID, h.originOf(chatID), newTurnStartMsg())
 	h.translateACPEvent(chatID, h.originOf(chatID), newAgentInitiatedChunkMsg("the agent woke itself"))
 	h.translateACPEvent(chatID, h.originOf(chatID), newTurnEndMsg("end_turn"))
@@ -232,7 +232,7 @@ func TestReviseTurnBinding_ThePreOpenStillReceivesItsOwnBracket(t *testing.T) {
 	}
 
 	h.translateACPEvent(chatID, h.originOf(chatID), newTurnEndMsg("end_turn"))
-	result, err := h.coord.AwaitTurn(t.Context(), chatID, preOpen)
+	result, err := h.coord.awaitTurn(t.Context(), chatID, preOpen)
 	if err != nil {
 		t.Fatalf("AwaitTurn on the turn this caller opened: %v; a handle holder can never be told its own turn does not exist", err)
 	}

@@ -98,7 +98,7 @@ func (bc *bridgeCoordinator) openTurnNow(ctx context.Context, chatID marotte.Cha
 	if _, ok := bc.turns.lookup(chatID); !ok {
 		bc.turns.testLifecycle(chatID)
 	}
-	return bc.OpenTurn(ctx, chatID, open)
+	return bc.openTurn(ctx, chatID, open)
 }
 
 // foldTargetNow is TurnFoldTarget on a chat whose life a test creates first, as a forward's attach does.

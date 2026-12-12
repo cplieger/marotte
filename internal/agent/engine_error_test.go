@@ -85,7 +85,7 @@ func TestAbandonInFlightTurn_ClosesOnACancelledContextWithASeq(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	h.coord.AbandonInFlightTurn(ctx, "c1", id, marotte.StopReasonInterrupted, "the prompt failed", "", 7)
+	h.coord.abandonInFlightTurn(ctx, "c1", id, marotte.StopReasonInterrupted, "the prompt failed", "", 7)
 
 	closes := closesOf(t, logOf(t, cs, "c1"))
 	if len(closes) != 1 || closes[0].FailureReason != "the prompt failed" {
