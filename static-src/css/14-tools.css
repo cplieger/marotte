@@ -587,11 +587,6 @@
   cursor: pointer;
 }
 
-.tool-summary > .tool-created-chat:disabled {
-  color: var(--c-text-secondary);
-  cursor: default;
-}
-
 /* A claim-only card has no output region, so its offload link joins the claim row. */
 .tool-summary > .tool-offload-link {
   margin: 0 0.75rem var(--sp-2) calc(0.75rem + var(--tool-chev-box) + var(--sp-2));
