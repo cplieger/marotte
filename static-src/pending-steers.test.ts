@@ -120,7 +120,7 @@ import {
 } from "./store.js";
 import { initPendingSteers, mountSteerStack, type SteerStackSource } from "./pending-steers.js";
 import { signal } from "@cplieger/reactive";
-import { ICON_PAPERCLIP, ICON_QUEUE_UI, ICON_STEER } from "./icons.js";
+import { ICON_PAPERCLIP, ICON_QUEUE_UI, ICON_STEER, ICON_ZAP } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 // `vitest/browser` is the Vitest 5 spelling; `@vitest/browser/context` throws.
 import { page } from "vitest/browser";
@@ -390,6 +390,18 @@ describe("the steer stack", () => {
       "Sent by Agent Mail, waiting for the agent: Agent Mail: 1 new message",
     );
     expect(labelOf(rowAt(1))).toBe("Sent by an API caller \u00b7 unread \u00b7 sends next");
+  });
+
+  it("names a Bot's rule as the sender of a steer it posted", () => {
+    recordSteerQueued("chat-1", {
+      id: "steer-1",
+      text: "Run report:fast and post it.",
+      origin: "user",
+      caller: { kind: "rule", label: "Fast report", rule: "R2", event: "e-2" },
+      state: "unsent",
+    });
+
+    expect(labelOf(rowAt(0))).toBe("Rule: Fast report \u00b7 unread \u00b7 sends next");
   });
 
   // A wake kiro-cli holds is the caller's words, not the reader's: it can be deleted, never edited,
@@ -1026,6 +1038,21 @@ describe("the steer stack", () => {
     withRun(behindTurn([{ id: "m-q1", text: "from grelot", caller: { label: "grelot" } }]));
 
     expect(labelOf(firstRow())).toBe("Sent by grelot \u00b7 after this turn");
+  });
+
+  // A Bot's rule queued its prompt: the row reads as the rule's label, under the zap glyph.
+  it("reads a rule's queued prompt as Rule: <name> under the zap glyph", () => {
+    const caller = { kind: "rule", label: "Fast report", rule: "R2", event: "e-2" };
+    withRun(
+      behindTurn([
+        { id: "m-q1", text: "Run report:fast and post it.", label: "Rule: Fast report", caller },
+      ]),
+    );
+
+    expect(labelOf(firstRow())).toBe("After this turn");
+    expect(textOf(firstRow())).toBe("Rule: Fast report");
+    expect(firstRow().getAttribute("aria-label")).toBe("After this turn: Rule: Fast report");
+    expect(stateGlyph(firstRow())).toBe(glyph(ICON_ZAP));
   });
 
   /** A wake the notify door holds behind the reader's rows, waiting `wait`, as the server lists it. */

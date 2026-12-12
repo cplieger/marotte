@@ -143,7 +143,8 @@
 .ev-dock-rows:has(> li + li) .ev-dock-row[aria-current="true"],
 .pr-merge-method:has(input:checked),
 .editor-find-case[aria-pressed="true"],
-.history-more.active {
+.history-more.active,
+.bot-setup-start[aria-selected="true"] {
   background: var(--c-selected-bg);
   color: var(--c-selected-fg);
 }
@@ -181,6 +182,7 @@
   .ev-tl-lane.ev-selected:hover,
   .editor-find-case[aria-pressed="true"]:hover,
   .history-more.active:hover,
+  .bot-setup-start[aria-selected="true"]:hover,
 
   /* Keyboard focus, not decoration: `.pill-role-item`'s focus indicator IS a
      background change (this app has no global :focus-visible ring — 02-reset.css
@@ -226,6 +228,7 @@
 .ev-tl-lane.ev-selected:active,
 .editor-find-case[aria-pressed="true"]:active,
 .history-more.active:active,
+.bot-setup-start[aria-selected="true"]:active,
 .tab.active:active {
   background: var(--c-selected-bg-press);
 
@@ -303,6 +306,7 @@
 .repo-picker-row-selected .repo-picker-row-meta,
 .repo-picker-row-selected .repo-picker-row-age,
 .pr-merge-method:has(input:checked) .pr-merge-method-desc,
+.bot-setup-start[aria-selected="true"] .bot-setup-start-help,
 
 /* The exec view's tree row and timeline lane. Every one of these children sets its
    own `--c-text-tertiary`, so the fill's inherited ink never reaches them: axe

@@ -171,6 +171,11 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 			chat: Chat{Bot: func() *Bot { b := activeBot(); b.RulesVersion = 7; return b }()},
 			want: BotSummary{RulesVersion: 7},
 		},
+		{
+			name: "the spec version is the record's, so a setup screen sees a write it did not make",
+			chat: Chat{Bot: func() *Bot { b := activeBot(); b.SpecVersion = 5; return b }()},
+			want: BotSummary{SpecVersion: 5},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -188,14 +193,15 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 	}
 }
 
-// The summary's wire names are what the sidebar and the Bot pill read; the counts are always present, so the client
-// never invents a default for them.
+// The summary's wire names are what the sidebar, the Bot pill and the setup read; the counts and versions are always
+// present, so the client never invents a default for them.
 func TestChatHeader_TheBotsRuleFactsOnTheWire(t *testing.T) {
 	c := &Chat{ID: "c1", LastTurnEndedAt: at(10 * time.Minute), Bot: activeBot(
 		armed("r1", "Check in", at(0), everyIdle("t1", 120)),
 		armed("r2", "Daily", at(0), atDaily("t2", "16:00")),
 	)}
 	c.Bot.RulesVersion = 3
+	c.Bot.SpecVersion = 6
 	c.Bot.Goal = "Answer animap's weekly questions.\nThen stop."
 	c.Bot.Rules[0].Status.LastFailure = &rule.Mark{At: at(time.Minute), Trigger: "t1", EventID: "e1"}
 	raw, err := json.Marshal(c.Header().Bot)
@@ -210,7 +216,7 @@ func TestChatHeader_TheBotsRuleFactsOnTheWire(t *testing.T) {
 		"state": "active", "next_at": float64(at(130 * time.Minute)), "next_rule": "Check in",
 		"next_timed_at": float64(at(4 * time.Hour)), "next_timed_rule": "Daily",
 		"idle_minutes": float64(120), "idle_rule": "Check in", "rules": float64(2),
-		"attention": "rule_failed", "rules_version": float64(3), "goal": "Answer animap's weekly questions.",
+		"attention": "rule_failed", "rules_version": float64(3), "spec_version": float64(6), "goal": "Answer animap's weekly questions.",
 	}
 	if !reflect.DeepEqual(keyed, want) {
 		t.Errorf("summary JSON = %s, want %v", raw, want)
@@ -224,7 +230,7 @@ func TestChatHeader_TheBotsRuleFactsOnTheWire(t *testing.T) {
 	if err := json.Unmarshal(raw, &keyed); err != nil {
 		t.Fatalf("unmarshal %s: %v", raw, err)
 	}
-	if want := map[string]any{"state": "draft", "idle_minutes": float64(0), "rules": float64(0), "rules_version": float64(0)}; !reflect.DeepEqual(keyed, want) {
+	if want := map[string]any{"state": "draft", "idle_minutes": float64(0), "rules": float64(0), "rules_version": float64(0), "spec_version": float64(0)}; !reflect.DeepEqual(keyed, want) {
 		t.Errorf("a draft with no rules = %s, want %v", raw, want)
 	}
 }

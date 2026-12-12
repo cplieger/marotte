@@ -9,7 +9,7 @@ import { el } from "@cplieger/reactive";
 import { chevronEl } from "../chevron.js";
 import { selectableButton } from "../disclosure-row.js";
 import { iconEl } from "../icon-el.js";
-import { workflowIcon } from "../icons.js";
+import { ICON_ZAP, workflowIcon } from "../icons.js";
 import { watchCut } from "../clamp-text.js";
 import { linkifyPaths } from "../linkify.js";
 import { buildAttachmentPill, type AttachmentRef } from "../attachment-pill.js";
@@ -20,7 +20,7 @@ import { buildQuoteBand, drawParts } from "../quote-band.js";
 import { OUTCOME_LABEL, OUTCOME_TOOLTIP, severityOf } from "../turn-severity.js";
 import type { TurnOutcome } from "../turns.js";
 import { WAKE_FALLBACK_LINE, type WakeLine, type WakeRow, type WakeRun } from "../turn-wake.js";
-import { senderWords } from "../sent-by.js";
+import { isRule, senderWords, sentBy } from "../sent-by.js";
 import type { Caller } from "../types.js";
 import { formatClock } from "../locale-time.js";
 
@@ -148,6 +148,20 @@ export function updateTurnHeader(header: HTMLElement, d: TurnHeaderData): void {
     return;
   }
 
+  const rule = d.request === undefined ? undefined : d.caller;
+  syncRuleGlyph(header, isRule(rule));
+  if (rule !== undefined && isRule(rule) && d.request !== undefined) {
+    header.dataset["trigger"] = "rule";
+    syncWakeLabel(header, undefined, undefined);
+    text.hidden = false;
+    syncQuote(header, undefined);
+    syncSentBy(header, undefined);
+    const label = d.label?.trim() ?? "";
+    setRequestText(text, label === "" ? sentBy(rule) : label);
+    syncFullText(header, d.request.trim());
+    return;
+  }
+
   if (d.request === undefined && d.wake !== undefined && !d.wake.fallback) {
     header.dataset["trigger"] = "wake";
     syncQuote(header, undefined);
@@ -263,6 +277,23 @@ function setWakeRows(
     parts.push(wakeRunEl(r.run, "turn-wake-row-run", open), r.rest, message);
   });
   text.replaceChildren(...parts);
+}
+
+/** The zap glyph leading a rule's request text; `on` false removes it. */
+function syncRuleGlyph(header: HTMLElement, on: boolean): void {
+  const req = header.querySelector<HTMLElement>(":scope > .turn-req");
+  const glyph = req?.querySelector(":scope > .turn-req-glyph") ?? null;
+  if (!on) {
+    glyph?.remove();
+    return;
+  }
+  if (glyph === null) {
+    req
+      ?.querySelector(":scope > .turn-req-text")
+      ?.before(
+        el("span", { className: "turn-req-glyph", "aria-hidden": "true" }, iconEl(ICON_ZAP)),
+      );
+  }
 }
 
 /** Who sent a request the user did not write, one line above the request text and outside its clamp, so a folded

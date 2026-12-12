@@ -996,6 +996,47 @@ describe("the busy placeholder", () => {
   });
 });
 
+// A Bot draft's setup is its whole view: its composer is off until Create bot starts the Bot.
+describe("a Bot draft's composer", () => {
+  const withBot = (state: "draft" | "active"): void => {
+    setSessions([
+      {
+        ...makeSession([]),
+        bot: { state, idle_minutes: 0, rules: 1, rules_version: 1, spec_version: 0 },
+      },
+    ]);
+    setActive(CHAT);
+  };
+
+  it("is disabled and says what turns it on", () => {
+    withBot("draft");
+    expect(input().disabled).toBe(true);
+    expect(input().placeholder).toBe("Create the Bot to send it a message");
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it("sends nothing from a draft, whatever the box holds", () => {
+    type("hello");
+    withBot("draft");
+    sendComposer();
+    const form = document.getElementById("prompt-form") as HTMLFormElement;
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(submitted).toEqual([]);
+  });
+
+  it("turns on once the Bot is created, and is on in any other chat", () => {
+    withBot("draft");
+    withBot("active");
+    expect(input().disabled).toBe(false);
+    expect(input().placeholder).toBe("Message Kiro…");
+    expect(sendButton().disabled).toBe(false);
+    withBot("draft");
+    setSessions([makeSession([])]);
+    setActive(CHAT);
+    expect(input().disabled).toBe(false);
+  });
+});
+
 // Send never disables and nothing disables the composer: mid-turn the button becomes
 // Cancel (a `type="button"` click, so it cannot submit the form) and a failure keeps
 // both controls live so the reader can retry at once.

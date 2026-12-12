@@ -8,9 +8,6 @@ import { signal } from "@cplieger/reactive";
 /** The pills that can leave the row, in the order they leave. */
 export type MovablePill = "mode" | "profile";
 const ORDER: readonly MovablePill[] = ["mode", "profile"];
-/** The steps the fit takes: each pill in `ORDER`, then the send buttons' words, then the task list's count. */
-const WORDLESS = ORDER.length + 1;
-const STEPS = WORDLESS + 1;
 
 /** The pills the row has moved into the Chat options card. */
 export const movedPills = signal<readonly MovablePill[]>([]);
@@ -24,13 +21,16 @@ export function watchPillRow(
   placeCards: () => void = () => undefined,
 ): () => void {
   const fit = (): void => {
+    // A slot marked `data-pinned` holds a pill that never leaves the row (a Bot's pill in the mode slot).
+    const order = ORDER.filter((p) => row.querySelector(`.pill-slot-${p}[data-pinned]`) === null);
+    const steps = order.length + 2;
     let n = 0;
-    apply(row, n);
-    while (n < STEPS && row.scrollWidth > row.clientWidth) {
+    apply(row, order, n);
+    while (n < steps && row.scrollWidth > row.clientWidth) {
       n += 1;
-      apply(row, n);
+      apply(row, order, n);
     }
-    commit(row, ORDER.slice(0, n), closeCards);
+    commit(row, order.slice(0, n), closeCards);
     placeCards();
   };
   const ro = new ResizeObserver(fit);
@@ -42,13 +42,13 @@ export function watchPillRow(
       fit();
     }
   });
-  // Among attributes only class and hidden move a control's width (names, tooltips and --ctx-ink do not); text stays
-  // observed because the task list's count is a text node.
+  // Among attributes only class and hidden move a control's width (names, tooltips and --ctx-ink do not), and
+  // data-pinned changes what may move; text stays observed because the task list's count is a text node.
   mo.observe(row, {
     subtree: true,
     childList: true,
     characterData: true,
-    attributeFilter: ["class", "hidden"],
+    attributeFilter: ["class", "hidden", "data-pinned"],
   });
   fit();
   return () => {
@@ -58,15 +58,16 @@ export function watchPillRow(
   };
 }
 
-function apply(row: HTMLElement, n: number): void {
-  const moved = ORDER.slice(0, n).join(" ");
+/** Step `n` of the fit: each pill in `order`, then the send buttons' words, then the task list's count. */
+function apply(row: HTMLElement, order: readonly MovablePill[], n: number): void {
+  const moved = order.slice(0, n).join(" ");
   if (moved === "") {
     row.removeAttribute("data-moved");
   } else if (row.dataset["moved"] !== moved) {
     row.dataset["moved"] = moved;
   }
-  flag(row, "data-wordless", n >= WORDLESS);
-  flag(row, "data-countless", n >= STEPS);
+  flag(row, "data-wordless", n > order.length);
+  flag(row, "data-countless", n > order.length + 1);
 }
 
 function flag(row: HTMLElement, name: string, on: boolean): void {
@@ -77,7 +78,7 @@ function flag(row: HTMLElement, name: string, on: boolean): void {
 
 function commit(row: HTMLElement, moved: readonly MovablePill[], closeCards: () => void): void {
   const before = movedPills.peek();
-  if (moved.length === before.length) {
+  if (moved.length === before.length && moved.every((m, i) => before[i] === m)) {
     return;
   }
   movedPills.value = moved;

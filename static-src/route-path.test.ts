@@ -377,6 +377,11 @@ describe("parseRoute/buildPath round-trip (property-based)", () => {
       .string({ minLength: 1, maxLength: 30 })
       .filter((s) => !s.includes("/") && !s.includes("#"))
       .map((id): Route => ({ kind: "chat", id })),
+    // a Bot's Advanced page
+    fc
+      .string({ minLength: 1, maxLength: 30 })
+      .filter((s) => !s.includes("/") && !s.includes("#"))
+      .map((id): Route => ({ kind: "chat", id, bot: true })),
     // chat WITH a turn permalink
     fc
       .tuple(
@@ -615,5 +620,33 @@ describe("the git #pr= fragment", () => {
     expect(buildPath({ kind: "git", tab: "changes" })).toBe("/git");
     expect(buildPath({ kind: "git", tab: "prs" })).toBe("/git/prs");
     expect(buildPath({ kind: "git", tab: "prs", pr: "" })).toBe("/git/prs");
+  });
+});
+
+// A Bot's Advanced page: one more segment on its chat's path, so a reload or a link lands on it.
+
+describe("the Bot page segment", () => {
+  it("reads /chat/{id}/bot as the chat with its Bot page", () => {
+    expect(parseRoute("/chat/c-1/bot", "")).toEqual({ kind: "chat", id: "c-1", bot: true });
+    expect(parseRoute("/chat/with%20space/bot/", "")).toEqual({
+      kind: "chat",
+      id: "with space",
+      bot: true,
+    });
+  });
+
+  it("writes the segment after the id, and only for the page", () => {
+    expect(buildPath({ kind: "chat", id: "c 1", bot: true })).toBe("/chat/c%201/bot");
+    expect(buildPath({ kind: "chat", id: "c-1" })).toBe("/chat/c-1");
+  });
+
+  it("carries no turn: the page shows no transcript", () => {
+    expect(parseRoute("/chat/c-1/bot", "#turn-4")).toEqual({ kind: "chat", id: "c-1", bot: true });
+    expect(buildPath({ kind: "chat", id: "c-1", bot: true, turn: 4 })).toBe("/chat/c-1/bot");
+  });
+
+  it("reads any other segment after the id as the chat alone", () => {
+    expect(parseRoute("/chat/c-1/settings", "")).toEqual({ kind: "chat", id: "c-1" });
+    expect(parseRoute("/chat/c-1/bot/x", "")).toEqual({ kind: "chat", id: "c-1" });
   });
 });

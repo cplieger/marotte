@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strings"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,24 +35,6 @@ func newRuleRoles(t *testing.T, store chatStore) (*botRoles, *fakeRuleEngine) {
 	return roles, eng
 }
 
-func stringsOf(t *testing.T, v any) []string {
-	t.Helper()
-	s, ok := v.([]string)
-	if !ok {
-		t.Fatalf("answer = %T %v, want a []string", v, v)
-	}
-	return s
-}
-
-func triggerIDsOf(t *testing.T, v any) [][]string {
-	t.Helper()
-	s, ok := v.([][]string)
-	if !ok {
-		t.Fatalf("answer trigger_ids = %T %v, want a [][]string", v, v)
-	}
-	return s
-}
-
 func TestCmdBotSave_RefusesEveryInvalidRuleAtItsPathAndSavesNothing(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
@@ -60,11 +42,11 @@ func TestCmdBotSave_RefusesEveryInvalidRuleAtItsPathAndSavesNothing(t *testing.T
 		Rules: []rule.Rule{storedRule("kept", 1, 2)},
 	})
 	roles, eng := newRuleRoles(t, store)
-	bad := everyRule("Weekly #[[a:b]]", "", 1)
-	p := &marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch.", BaseVersion: 2, OpID: "op-1", Rules: []marotte.BotRuleSave{
-		ruleSave(t, "", everyRule("Fine", "", 60)),
-		ruleSave(t, "", bad),
-		{Spec: json.RawMessage(`{"name":"X","prompt":"p","enabled":true,"triggers":[{"kind":"every","every":{"minutes":60}}],"bogus":1}`)},
+	bad := everyRule("Weekly #[[a:b]]", "t-bad", 1)
+	p := &marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch.", BaseVersion: 2, Rules: []marotte.BotRuleSave{
+		ruleSave(t, "r-fine", everyRule("Fine", "t-fine", 60)),
+		ruleSave(t, "r-bad", bad),
+		{RuleID: "r-raw", Spec: json.RawMessage(`{"name":"X","prompt":"p","enabled":true,"triggers":[{"kind":"every","every":{"minutes":60}}],"bogus":1}`)},
 	}}
 
 	_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot", p))
@@ -92,11 +74,12 @@ func TestCmdBotSave_RefusesMoreThanTwentyRulesAtRules(t *testing.T) {
 	roles, _ := newRuleRoles(t, store)
 	rules := make([]marotte.BotRuleSave, rule.MaxRules+1)
 	for i := range rules {
-		rules[i] = ruleSave(t, "", everyRule("Rule", "", 60))
+		n := strconv.Itoa(i)
+		rules[i] = ruleSave(t, "r-"+n, everyRule("Rule", "t-"+n, 60))
 	}
 
 	_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot",
-		&marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch.", OpID: "op-1", Rules: rules}))
+		&marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch.", Rules: rules}))
 
 	if statusOf(err) != http.StatusBadRequest || !slices.Equal(fieldsOf(err), []string{"rules"}) {
 		t.Errorf("bot_save of 21 rules = %d at %v, want 400 at rules", statusOf(err), fieldsOf(err))
@@ -112,13 +95,14 @@ func TestCmdBotSave_CountsTheRulesAsSentBesideAnInvalidOne(t *testing.T) {
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	roles, _ := newRuleRoles(t, store)
 	rules := make([]marotte.BotRuleSave, rule.MaxRules+1)
-	rules[0] = marotte.BotRuleSave{Spec: json.RawMessage(`{"name":"X","prompt":"p","enabled":true,"triggers":[{"kind":"every","every":{"minutes":60}}],"bogus":1}`)}
+	rules[0] = marotte.BotRuleSave{RuleID: "r-0", Spec: json.RawMessage(`{"name":"X","prompt":"p","enabled":true,"triggers":[{"kind":"every","every":{"minutes":60}}],"bogus":1}`)}
 	for i := 1; i < len(rules); i++ {
-		rules[i] = ruleSave(t, "", everyRule("Rule", "", 60))
+		n := strconv.Itoa(i)
+		rules[i] = ruleSave(t, "r-"+n, everyRule("Rule", "t-"+n, 60))
 	}
 
 	_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot",
-		&marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch.", OpID: "op-1", Rules: rules}))
+		&marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch.", Rules: rules}))
 
 	got := fieldsOf(err)
 	slices.Sort(got)
@@ -127,67 +111,7 @@ func TestCmdBotSave_CountsTheRulesAsSentBesideAnInvalidOne(t *testing.T) {
 	}
 }
 
-func TestCmdBotSave_ANewRuleNeedsAnOpID(t *testing.T) {
-	for name, op := range map[string]string{"none": "", "not an identifier": "op 1"} {
-		t.Run(name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
-			seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
-			roles, _ := newRuleRoles(t, store)
-
-			_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot", &marotte.BotSaveCommand{
-				Name: "Watcher", Goal: "Watch.", OpID: op, Rules: []marotte.BotRuleSave{ruleSave(t, "", everyRule("New", "", 60))},
-			}))
-
-			if statusOf(err) != http.StatusBadRequest || !slices.Equal(fieldsOf(err), []string{"op_id"}) {
-				t.Errorf("bot_save = %d at %v, want 400 at op_id", statusOf(err), fieldsOf(err))
-			}
-		})
-	}
-}
-
-func TestCmdBotSave_AKeptRuleNeedsNoOpID(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, Rules: []rule.Rule{storedRule("kept", 1, 2)}})
-	roles, _ := newRuleRoles(t, store)
-
-	saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.",
-		Rules: []marotte.BotRuleSave{ruleSave(t, "r-kept", everyRule("kept", "t-kept", 60))},
-	})
-}
-
-func TestCmdBotSave_RefusesARuleIDTheBotDoesNotHoldOrSendsTwice(t *testing.T) {
-	cases := []struct {
-		name  string
-		rules func(t *testing.T) []marotte.BotRuleSave
-		want  string
-	}{
-		{name: "an unknown id", want: "rules[0].rule_id", rules: func(t *testing.T) []marotte.BotRuleSave {
-			return []marotte.BotRuleSave{ruleSave(t, "r-gone", everyRule("gone", "", 60))}
-		}},
-		{name: "one id twice", want: "rules[1].rule_id", rules: func(t *testing.T) []marotte.BotRuleSave {
-			return []marotte.BotRuleSave{
-				ruleSave(t, "r-kept", everyRule("kept", "t-kept", 60)), ruleSave(t, "r-kept", everyRule("kept", "t-kept", 60)),
-			}
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			store := testsupport.NewInMemoryChatStore()
-			seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, Rules: []rule.Rule{storedRule("kept", 1, 2)}})
-			roles, _ := newRuleRoles(t, store)
-
-			_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot",
-				&marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch.", OpID: "op-1", Rules: tc.rules(t)}))
-
-			if statusOf(err) != http.StatusBadRequest || !slices.Equal(fieldsOf(err), []string{tc.want}) {
-				t.Errorf("bot_save = %d at %v, want 400 at %s", statusOf(err), fieldsOf(err), tc.want)
-			}
-		})
-	}
-}
-
-func TestCmdBotSave_MintsIDsWritesOnceAndRewritesEveryPlaceholder(t *testing.T) {
+func TestCmdBotSave_StoresTheRulesAsSentInOneWrite(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
 	counter := &mutateCounter{chatStore: store}
@@ -198,60 +122,30 @@ func TestCmdBotSave_MintsIDsWritesOnceAndRewritesEveryPlaceholder(t *testing.T) 
 	two := rule.Spec{
 		Name: "Two", Prompt: "Look.", Enabled: true,
 		Triggers: []rule.Trigger{
-			{ID: "new:a", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 60}},
-			{ID: "new:b", Kind: rule.KindAt, At: &rule.AtTrigger{Days: rule.DaysDaily, Time: "09:00"}},
+			{ID: "t-a", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 60}},
+			{ID: "t-b", Kind: rule.KindAt, At: &rule.AtTrigger{Days: rule.DaysDaily, Time: "09:00"}},
 		},
 		Condition: &rule.Cond{Op: rule.OpAny, Children: []rule.Cond{
-			{Op: rule.OpAll, Children: []rule.Cond{by("new:a"), {Leaf: &rule.Leaf{Kind: rule.LeafBotBusy, Not: true}}}},
-			{Op: rule.OpAll, Children: []rule.Cond{by("new:b"), {Leaf: &rule.Leaf{Kind: rule.LeafBotWaiting, Not: true}}}},
+			{Op: rule.OpAll, Children: []rule.Cond{by("t-a"), {Leaf: &rule.Leaf{Kind: rule.LeafBotBusy, Not: true}}}},
+			{Op: rule.OpAll, Children: []rule.Cond{by("t-b"), {Leaf: &rule.Leaf{Kind: rule.LeafBotWaiting, Not: true}}}},
 		}},
 	}
 
 	body := saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.", OpID: "op-1",
-		Rules: []marotte.BotRuleSave{ruleSave(t, "", two), ruleSave(t, "", everyRule("One", "", 30))},
+		Name: "Watcher", Goal: "Watch.",
+		Rules: []marotte.BotRuleSave{ruleSave(t, "r-two", two), ruleSave(t, "r-one", everyRule("One", "t-one", 30))},
 	})
 
-	ruleIDs := stringsOf(t, body["rule_ids"])
-	triggerIDs := triggerIDsOf(t, body["trigger_ids"])
-	if len(ruleIDs) != 2 || len(triggerIDs) != 2 || len(triggerIDs[0]) != 2 || len(triggerIDs[1]) != 1 {
-		t.Fatalf("answer rule_ids %v trigger_ids %v, want 2 rules of 2 and 1 triggers", ruleIDs, triggerIDs)
-	}
-	minted := append(slices.Clone(ruleIDs), slices.Concat(triggerIDs...)...)
-	for _, id := range ruleIDs {
-		if !ruleIDShape.MatchString(id) {
-			t.Errorf("rule id %q, want 16 random bytes in the id vocabulary's lowercase base32", id)
-		}
-	}
-	for _, id := range slices.Concat(triggerIDs...) {
-		if !triggerIDShape.MatchString(id) {
-			t.Errorf("trigger id %q, want 8 random bytes in the id vocabulary's lowercase base32", id)
-		}
-	}
-	if s := slices.Clone(minted); len(slices.Compact(slices.Sorted(slices.Values(s)))) != len(minted) {
-		t.Errorf("minted ids %v, want every one distinct", minted)
-	}
 	c := botOf(t, store, "c-bot")
-	if got := ruleIDsOf(c); !slices.Equal(got, ruleIDs) {
-		t.Fatalf("stored rules %v, want the answered ids in the sent order %v", got, ruleIDs)
+	if got := ruleIDsOf(c); !slices.Equal(got, []string{"r-two", "r-one"}) {
+		t.Fatalf("stored rules %v, want the sent ids in the sent order", got)
 	}
-	stored := c.Bot.Rules[0].Spec
-	if stored.Triggers[0].ID != triggerIDs[0][0] || stored.Triggers[1].ID != triggerIDs[0][1] {
-		t.Errorf("stored trigger ids %q %q, want the answered %v", stored.Triggers[0].ID, stored.Triggers[1].ID, triggerIDs[0])
-	}
-	branches := stored.Condition.Children
-	if got := branches[0].Children[0].Leaf.By.Triggers; !slices.Equal(got, []string{triggerIDs[0][0]}) {
-		t.Errorf("the first branch leads with %v, want the minted %q", got, triggerIDs[0][0])
-	}
-	if got := branches[1].Children[0].Leaf.By.Triggers; !slices.Equal(got, []string{triggerIDs[0][1]}) {
-		t.Errorf("the second branch leads with %v, want the minted %q", got, triggerIDs[0][1])
-	}
-	raw, err := json.Marshal(c.Bot.Rules)
+	want, err := json.Marshal(two)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), rule.NewIDPrefix) {
-		t.Errorf("the stored rules still name a placeholder: %s", raw)
+	if got, err := json.Marshal(c.Bot.Rules[0].Spec); err != nil || string(got) != string(want) {
+		t.Errorf("stored spec %s, want the sent %s", got, want)
 	}
 	if c.Bot.SpecVersion != 1 || body["spec_version"] != 1 {
 		t.Errorf("spec_version %d answered %v, want 1", c.Bot.SpecVersion, body["spec_version"])
@@ -264,105 +158,14 @@ func TestCmdBotSave_MintsIDsWritesOnceAndRewritesEveryPlaceholder(t *testing.T) 
 	}
 }
 
-func TestCmdBotSave_AReplayedOpIDAnswersTheSameIDsAndSavesOnce(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
-	roles, _ := newRuleRoles(t, store)
-	p := &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.", OpID: "op-1",
-		Rules: []marotte.BotRuleSave{ruleSave(t, "", everyRule("One", "", 30))},
-	}
-
-	first := saveBot(t, roles, "c-bot", p)
-	again := saveBot(t, roles, "c-bot", p)
-
-	if a, b := stringsOf(t, first["rule_ids"]), stringsOf(t, again["rule_ids"]); !slices.Equal(a, b) {
-		t.Errorf("replayed rule_ids %v, want the first answer's %v", b, a)
-	}
-	a, b := triggerIDsOf(t, first["trigger_ids"]), triggerIDsOf(t, again["trigger_ids"])
-	if !slices.EqualFunc(a, b, slices.Equal[[]string]) {
-		t.Errorf("replayed trigger_ids %v, want the first answer's %v", b, a)
-	}
-	c := botOf(t, store, "c-bot")
-	if len(c.Bot.Rules) != 1 || c.Bot.SpecVersion != 1 || again["spec_version"] != 1 {
-		t.Errorf("after the replay %d rules, version %d answered %v; want one rule saved once at version 1",
-			len(c.Bot.Rules), c.Bot.SpecVersion, again["spec_version"])
-	}
-}
-
-func TestCmdBotSave_AReplayAfterARestartAnswersTheFirstSave(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
-	before, _ := newRuleRoles(t, store)
-	p := &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.", OpID: "op-1",
-		Rules: []marotte.BotRuleSave{ruleSave(t, "", everyRule("One", "", 30))},
-	}
-	first := saveBot(t, before, "c-bot", p)
-
-	after, _ := newRuleRoles(t, store)
-	again := saveBot(t, after, "c-bot", p)
-
-	if a, b := stringsOf(t, first["rule_ids"]), stringsOf(t, again["rule_ids"]); !slices.Equal(a, b) {
-		t.Errorf("replayed rule_ids %v, want the first answer's %v", b, a)
-	}
-	a, b := triggerIDsOf(t, first["trigger_ids"]), triggerIDsOf(t, again["trigger_ids"])
-	if !slices.EqualFunc(a, b, slices.Equal[[]string]) {
-		t.Errorf("replayed trigger_ids %v, want the first answer's %v", b, a)
-	}
-	if c := botOf(t, store, "c-bot"); len(c.Bot.Rules) != 1 || c.Bot.SpecVersion != 1 || again["spec_version"] != 1 {
-		t.Errorf("after the replay %d rules, version %d answered %v; want one rule saved once at version 1",
-			len(c.Bot.Rules), c.Bot.SpecVersion, again["spec_version"])
-	}
-}
-
-func TestCmdBotSave_AnEarlierSavesReplayAfterALaterSaveAnswersChanged(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
-	roles, _ := newRuleRoles(t, store)
-	p := &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.", OpID: "op-1",
-		Rules: []marotte.BotRuleSave{ruleSave(t, "", everyRule("One", "", 30))},
-	}
-	saveBot(t, roles, "c-bot", p)
-	saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.", BaseVersion: 1, OpID: "op-2",
-		Rules: []marotte.BotRuleSave{ruleSave(t, "", everyRule("Two", "", 60))},
-	})
-
-	_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot", p))
-
-	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
-		t.Errorf("op-1 again = %d %q, want 409 %q: its rule ids are no longer the Bot's", statusOf(err), reasonOf(err), reasonBotChanged)
-	}
-}
-
-func TestCmdBotSave_AReplayAfterAnotherEditAnswersChanged(t *testing.T) {
-	store := testsupport.NewInMemoryChatStore()
-	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1})
-	roles, _ := newRuleRoles(t, store)
-	p := &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.", OpID: "op-1",
-		Rules: []marotte.BotRuleSave{ruleSave(t, "", everyRule("One", "", 30))},
-	}
-	saveBot(t, roles, "c-bot", p)
-	saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{Name: "Watcher", Goal: "Watch closely.", BaseVersion: 1})
-
-	_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot", p))
-
-	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
-		t.Errorf("op-1 again = %d %q, want 409 %q: the goal moved since", statusOf(err), reasonOf(err), reasonBotChanged)
-	}
-}
-
 func TestCmdBotSave_AStaleBaseSavesNoRule(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch.", StartedAt: 1, SpecVersion: 3, Rules: []rule.Rule{storedRule("kept", 1, 2)}})
 	roles, eng := newRuleRoles(t, store)
 
 	_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot", &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.", BaseVersion: 2, OpID: "op-1",
-		Rules: []marotte.BotRuleSave{ruleSave(t, "", everyRule("New", "", 30))},
+		Name: "Watcher", Goal: "Watch.", BaseVersion: 2,
+		Rules: []marotte.BotRuleSave{ruleSave(t, "r-new", everyRule("New", "t-new", 30))},
 	}))
 
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
@@ -384,8 +187,8 @@ func TestCmdBotSave_AStaleBaseNamingADeletedRuleAnswersChanged(t *testing.T) {
 	roles, _ := newRuleRoles(t, store)
 
 	_, err := cmdBotSave(t.Context(), roles, botSaveReq(t, "c-bot", &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch closely.", BaseVersion: 2, OpID: "op-1",
-		Rules: []marotte.BotRuleSave{ruleSave(t, "r-kept", everyRule("kept", "t-kept", 60)), ruleSave(t, "r-gone", everyRule("gone", "", 60))},
+		Name: "Watcher", Goal: "Watch closely.", BaseVersion: 2,
+		Rules: []marotte.BotRuleSave{ruleSave(t, "r-kept", everyRule("kept", "t-kept", 60)), ruleSave(t, "r-gone", everyRule("gone", "t-gone", 60))},
 	}))
 
 	if statusOf(err) != http.StatusConflict || reasonOf(err) != reasonBotChanged {
@@ -408,7 +211,7 @@ func TestCmdBotSave_AKeptRuleKeepsItsStatusAndAnAbsentOneGoesWithItsQueue(t *tes
 	edited := everyRule("kept", "t-kept", 60)
 	edited.Prompt = "Look at the open issues too."
 
-	body := saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
+	saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
 		Name: "Watcher", Goal: "Watch.",
 		Rules: []marotte.BotRuleSave{ruleSave(t, "r-kept", edited)},
 	})
@@ -427,9 +230,6 @@ func TestCmdBotSave_AKeptRuleKeepsItsStatusAndAnAbsentOneGoesWithItsQueue(t *tes
 	}
 	if st := r.Status.Triggers["t-kept"]; st.ArmedAt != 1_000 || st.LastAt != 5_000 {
 		t.Errorf("trigger state %+v, want armed_at 1000 and last_at 5000 kept: a prompt edit keeps the anchor", st)
-	}
-	if got := stringsOf(t, body["rule_ids"]); !slices.Equal(got, []string{"r-kept"}) {
-		t.Errorf("answer rule_ids %v, want [r-kept]", got)
 	}
 }
 
@@ -451,12 +251,12 @@ func TestCmdBotSave_RearmsAChangedTriggerAndKeepsAnUnchangedOne(t *testing.T) {
 	spec.Triggers = []rule.Trigger{
 		{ID: "t-a", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 90}},
 		{ID: "t-b", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 30}},
-		{ID: "new:c", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 15}},
+		{ID: "t-c", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 15}},
 	}
 
 	before := time.Now()
-	body := saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.", OpID: "op-1",
+	saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
+		Name: "Watcher", Goal: "Watch.",
 		Rules: []marotte.BotRuleSave{ruleSave(t, "r-two", spec)},
 	})
 	after := time.Now()
@@ -466,8 +266,7 @@ func TestCmdBotSave_RearmsAChangedTriggerAndKeepsAnUnchangedOne(t *testing.T) {
 	if got := st["t-b"]; got.ArmedAt != 1_000 || got.LastAt != 6_000 {
 		t.Errorf("the unchanged trigger's state %+v, want armed_at 1000 and last_at 6000 kept", got)
 	}
-	added := triggerIDsOf(t, body["trigger_ids"])[0][2]
-	armedWindow(t, "the added trigger", st[added], 0, before, after)
+	armedWindow(t, "the added trigger", st["t-c"], 0, before, after)
 }
 
 func TestCmdBotSave_ArmsOnlyWhatCanRun(t *testing.T) {
@@ -490,19 +289,18 @@ func TestCmdBotSave_ArmsOnlyWhatCanRun(t *testing.T) {
 			b.Goal = "Watch."
 			seedBot(t, store, "c-bot", "Watcher", &b)
 			roles, _ := newRuleRoles(t, store)
-			spec := everyRule("New", "", 30)
+			spec := everyRule("New", "t-new", 30)
 			spec.Enabled = tc.enabled
 
 			before := time.Now()
-			body := saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
-				Name: "Watcher", Goal: "Watch.", OpID: "op-1",
-				Rules: []marotte.BotRuleSave{ruleSave(t, "", spec)},
+			saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
+				Name: "Watcher", Goal: "Watch.",
+				Rules: []marotte.BotRuleSave{ruleSave(t, "r-new", spec)},
 			})
 			after := time.Now()
 
 			c := botOf(t, store, "c-bot")
-			tid := triggerIDsOf(t, body["trigger_ids"])[0][0]
-			st := c.Bot.Rules[0].Status.Triggers[tid]
+			st := c.Bot.Rules[0].Status.Triggers["t-new"]
 			if tc.armed {
 				armedWindow(t, "the new trigger", st, 0, before, after)
 				return
@@ -518,16 +316,16 @@ func TestCmdBotSave_StartArmsEveryEnabledRuleWithOneStamp(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{Rules: []rule.Rule{storedRule("starter", 0, 0)}})
 	roles, eng := newRuleRoles(t, store)
-	off := everyRule("Off", "", 30)
+	off := everyRule("Off", "t-off", 30)
 	off.Enabled = false
 
 	before := time.Now()
-	body := saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
-		Name: "Watcher", Goal: "Watch.", Start: true, OpID: "op-1",
+	saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
+		Name: "Watcher", Goal: "Watch.", Start: true,
 		Rules: []marotte.BotRuleSave{
 			ruleSave(t, "r-starter", everyRule("starter", "t-starter", 60)),
-			ruleSave(t, "", everyRule("Also", "", 45)),
-			ruleSave(t, "", off),
+			ruleSave(t, "r-also", everyRule("Also", "t-also", 45)),
+			ruleSave(t, "r-off", off),
 		},
 	})
 	after := time.Now()
@@ -536,15 +334,14 @@ func TestCmdBotSave_StartArmsEveryEnabledRuleWithOneStamp(t *testing.T) {
 	if c.Bot.StartedAt == 0 {
 		t.Fatal("the Bot did not start")
 	}
-	tids := triggerIDsOf(t, body["trigger_ids"])
 	starter := c.Bot.Rules[0].Status.Triggers["t-starter"]
-	also := c.Bot.Rules[1].Status.Triggers[tids[1][0]]
+	also := c.Bot.Rules[1].Status.Triggers["t-also"]
 	armedWindow(t, "the kept starter rule", starter, 0, before, after)
 	armedWindow(t, "the new enabled rule", also, 0, before, after)
 	if starter.ArmedAt != also.ArmedAt {
 		t.Errorf("armed_at %d and %d, want one stamp for every rule the start arms", starter.ArmedAt, also.ArmedAt)
 	}
-	if st := c.Bot.Rules[2].Status.Triggers[tids[2][0]]; st.ArmedAt != 0 {
+	if st := c.Bot.Rules[2].Status.Triggers["t-off"]; st.ArmedAt != 0 {
 		t.Errorf("the disabled rule's armed_at = %d, want 0", st.ArmedAt)
 	}
 	if h := c.Header(); h.Bot == nil || h.Bot.NextAt != also.ArmedAt+45*time.Minute.Milliseconds() || h.Bot.NextRule != "Also" {

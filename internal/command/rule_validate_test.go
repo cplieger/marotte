@@ -10,12 +10,12 @@ import (
 func ruleSpecForValidation() rule.Spec {
 	return rule.Spec{
 		Name: "Check in", Prompt: "Look at the open pull requests.", Enabled: true,
-		Triggers: []rule.Trigger{{ID: "new:a", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 60}}},
+		Triggers: []rule.Trigger{{ID: "new-a", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 60}}},
 	}
 }
 
 func TestValidateRuleSpec_AcceptsAValidSpec(t *testing.T) {
-	if errs := ValidateRuleSpec(ruleSpecForValidation(), rule.ValidateContext{}); len(errs) != 0 {
+	if errs := ValidateRuleSpec(ruleSpecForValidation()); len(errs) != 0 {
 		t.Fatalf("errors %v, want none", errs)
 	}
 }
@@ -37,7 +37,7 @@ func TestValidateRuleSpec_RefusesAContextMentionInThePromptAndTheName(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			s := ruleSpecForValidation()
 			tc.edit(&s)
-			errs := ValidateRuleSpec(s, rule.ValidateContext{})
+			errs := ValidateRuleSpec(s)
 			if len(errs) != 1 || errs[0].Field != tc.field || errs[0].Error != tc.want {
 				t.Fatalf("errors %v, want one at %q reading %q", errs, tc.field, tc.want)
 			}
@@ -51,7 +51,7 @@ func TestValidateRuleSpec_AnswersTheMentionsBesideRuleValidatesErrors(t *testing
 	s.Prompt = "See #[[url:https://example.com]]"
 	s.Triggers[0].Every.Minutes = 1
 	var got []string
-	for _, e := range ValidateRuleSpec(s, rule.ValidateContext{}) {
+	for _, e := range ValidateRuleSpec(s) {
 		got = append(got, e.Field)
 	}
 	slices.Sort(got)
@@ -64,13 +64,13 @@ func TestValidateRuleSpec_TextThatIsNotAMentionPasses(t *testing.T) {
 	for _, text := range []string{"#[[File:x]]", "#[file:x]", "[[file:x]]", "#[[file:x\n]]", "use #42 and [[x]]"} {
 		s := ruleSpecForValidation()
 		s.Prompt = text
-		if errs := ValidateRuleSpec(s, rule.ValidateContext{}); len(errs) != 0 {
+		if errs := ValidateRuleSpec(s); len(errs) != 0 {
 			t.Errorf("%q: errors %v, want none", text, errs)
 		}
 	}
 	s := ruleSpecForValidation()
 	s.Name = "Weekly #[[File:x]] and #42"
-	if errs := ValidateRuleSpec(s, rule.ValidateContext{}); len(errs) != 0 {
+	if errs := ValidateRuleSpec(s); len(errs) != 0 {
 		t.Errorf("name: errors %v, want none", errs)
 	}
 }

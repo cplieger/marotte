@@ -150,7 +150,7 @@ import { relativeTime } from "./relative-time.js";
 import { adoptUnownedComposer, retargetComposer } from "./composer-state.js";
 import { info, error as toastError } from "./toast.js";
 import { BUS_TAB_CHANGED, emitBus } from "./bus.js";
-import { setPageTitle, clearPageTitle } from "./page-title.js";
+import { setPageSubtitle, setPageTitle, clearPageTitle } from "./page-title.js";
 import type { ClosingChat } from "./close-busy.js";
 import type { BotSummary, CloseImpact, RecentClose } from "./wire/types.gen.js";
 import { holdFields } from "./unsaved.js";
@@ -2338,6 +2338,9 @@ function paintTooltip(node: HTMLElement, name: string): void {
 
 const CLS_META = "tab-meta";
 
+/** The heading's kind for a Bot's chat, whose subtitle is "Bot". */
+const BOT_KIND = "bot";
+
 function isBotRow(row: TabRow): boolean {
   return row.subject.kind === "chat" && row.subject.bot === true;
 }
@@ -3018,7 +3021,10 @@ function showView(row: TabRow): void {
   }
 
   // The tab's name IS the page title; the kind lets the heading recover a subtitle (page-title.ts).
-  setPageTitle(row.name, row.subject.kind);
+  if (isBotRow(row)) {
+    setPageSubtitle(BOT_KIND, "Bot");
+  }
+  setPageTitle(row.name, isBotRow(row) ? BOT_KIND : row.subject.kind);
 
   // The phone drawer is NOT dismissed here: this runs on every projection mutation, a close included.
   // `revealActiveView` belongs to the navigation gesture.

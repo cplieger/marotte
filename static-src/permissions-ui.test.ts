@@ -121,6 +121,26 @@ describe("supervised default toggle", () => {
   });
 });
 
+describe("the Unattended Bot turns switch", () => {
+  it("seeds from bot_auto_approve, PATCHes it on change and follows another device's write", async () => {
+    document.body.appendChild(checkbox("bot-auto-approve-checkbox"));
+    initPermissionsUI(settingsPayload({ bot_auto_approve: true }));
+    const box = byId<HTMLInputElement>("bot-auto-approve-checkbox");
+    expect(box.checked).toBe(true);
+
+    box.checked = false;
+    box.dispatchEvent(new Event("change"));
+    await flush();
+    expect(mocks.patchSettings).toHaveBeenCalledWith(
+      { bot_auto_approve: false },
+      { el: box, key: "bot_auto_approve", on: true },
+    );
+
+    applyPermissionsPanel(settingsPayload({ bot_auto_approve: true }));
+    expect(box.checked).toBe(true);
+  });
+});
+
 // Another device's settings reach the panel through applyPermissionsPanel.
 
 describe("the panel follows the settings as shown", () => {

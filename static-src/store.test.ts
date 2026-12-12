@@ -1124,7 +1124,13 @@ describe("upsertHeader re-syncs an existing row", () => {
   });
 
   it("takes the header's Bot summary, and an absent one as a regular chat's", () => {
-    const draft = { state: "draft", idle_minutes: 0, rules: 1, rules_version: 0 } as const;
+    const draft = {
+      state: "draft",
+      idle_minutes: 0,
+      rules: 1,
+      rules_version: 0,
+      spec_version: 0,
+    } as const;
     resetStore("a");
     upsertHeader({ ...headerFor("a"), bot: draft });
     expect(get("a")?.bot?.state).toBe("draft");

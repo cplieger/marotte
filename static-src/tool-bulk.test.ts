@@ -12,7 +12,7 @@ const api = vi.hoisted(() => ({
 vi.mock("./api-client.js", () => ({
   apiGetTyped: (path: string) => {
     api.paths.push(path);
-    const answer = api.answers.get(path.slice(path.lastIndexOf("/") + 1).split("?")[0] ?? "");
+    const answer = api.answers.get(path.slice(path.lastIndexOf("/") + 1));
     return answer === undefined ? Promise.resolve(null) : answer();
   },
 }));
@@ -26,7 +26,7 @@ const TURN = "t-1";
 const HALF_BUDGET_CHARS = MAX_RETAINED_BYTES / 4;
 
 function requests(id: string): number {
-  return api.paths.filter((p) => p.endsWith(`/${id}?turn=${TURN}`)).length;
+  return api.paths.filter((p) => p.endsWith(`/turns/${TURN}/tools/${id}`)).length;
 }
 
 /** Answer `id` with an output of `chars` code units, so its charge is `chars * 2`. */
@@ -46,18 +46,14 @@ describe("toolCallBulk", () => {
     await toolCallBulk(CHAT, "t-1", "t1");
     await toolCallBulk(CHAT, "t-2", "t1");
     expect(api.paths).toEqual([
-      `/api/chats/${CHAT}/tools/t1?turn=t-1`,
-      `/api/chats/${CHAT}/tools/t1?turn=t-2`,
+      `/api/chats/${CHAT}/turns/t-1/tools/t1`,
+      `/api/chats/${CHAT}/turns/t-2/tools/t1`,
     ]);
   });
 
-  it("answers null for a call with no turn, unsent", async () => {
-    await expect(toolCallBulk(CHAT, "", "t1")).resolves.toBeNull();
-    expect(api.paths).toEqual([]);
-  });
-
-  it.each(["", ".", ".."])("answers null for a tool call id of %j, unsent", async (id) => {
+  it.each(["", ".", ".."])("answers null for a chat, turn or call id of %j, unsent", async (id) => {
     await expect(toolCallBulk(CHAT, TURN, id)).resolves.toBeNull();
+    await expect(toolCallBulk(CHAT, id, "t1")).resolves.toBeNull();
     await expect(toolCallBulk(id, TURN, "t1")).resolves.toBeNull();
     expect(api.paths).toEqual([]);
   });

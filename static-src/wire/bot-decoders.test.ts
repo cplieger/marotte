@@ -18,7 +18,7 @@ function without<T extends object>(arb: fc.Arbitrary<T>): Record<string, unknown
 
 describe("Bot wire facts", () => {
   it("keeps a Bot's state on its chat header", () => {
-    const bot = { state: "paused", idle_minutes: 0, rules: 2, rules_version: 5 };
+    const bot = { state: "paused", idle_minutes: 0, rules: 2, rules_version: 5, spec_version: 0 };
     const header = { ...without(arbChatHeader), bot };
     expect(decodeChatHeader(header).bot).toEqual(bot);
   });

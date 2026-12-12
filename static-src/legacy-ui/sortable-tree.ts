@@ -35,7 +35,7 @@ import type {
   TreeNode,
 } from "./sortable-tree-model.js";
 
-export interface SortableTreeOptions {
+interface SortableTreeOptions {
   readonly tree: Tree;
   readonly refuse: Refuse;
   readonly makeGroup: MakeGroup;

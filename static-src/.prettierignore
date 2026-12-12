@@ -6,3 +6,5 @@
 perf/canned/
 # Written by the read-budget tests under READ_BUDGET_RECORD=1
 perf/read-budgets.json
+# Written by internal/rule's TestClientPhraseFixture
+__fixtures__/rule-phrases.json

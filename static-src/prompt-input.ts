@@ -46,6 +46,10 @@ import type { InterruptMode, SendVerb } from "./wire/types.gen.js";
 /** What a plain send naming steer does now, from the server's run order (`RunView.send`). */
 const sendVerb = computed<SendVerb>(() => activeSession.value?.run?.send ?? "prompt");
 
+/** A Bot draft's setup is its view, so its composer stays off until Create bot starts the Bot. */
+const botDraft = computed(() => activeSession.value?.bot?.state === "draft");
+const BOT_DRAFT_PLACEHOLDER = "Create the Bot to send it a message";
+
 /** How long a message queued now would wait, in the dock's words, so the two agree. */
 const queueWait = computed(() => {
   const wait = activeSession.value?.run?.next_wait;
@@ -226,7 +230,7 @@ class PromptInputController {
   sendComposer(mode: InterruptMode = this.enterMode()): void {
     const raw = $.promptInput.value;
     const text = raw.trim();
-    if (this.heldHere() || !isSendable(text, this.staged.peek())) {
+    if (botDraft.peek() || this.heldHere() || !isSendable(text, this.staged.peek())) {
       return;
     }
     // Before the box clears, so no late words refill it.
@@ -726,13 +730,13 @@ class PromptInputController {
 
   private applyButtonState(): void {
     this.paintMain();
-    // Unconditional, so nothing that ever set them can leave the composer off.
-    $.sendBtn.disabled = false;
-    $.promptInput.disabled = false;
-    $.promptInput.placeholder = placeholderFor(
-      midTurnVerbs(this.staged.peek()).main,
-      queueWait.peek(),
-    );
+    // Written on every paint, so nothing but a Bot draft can leave the composer off.
+    const off = botDraft.peek();
+    $.sendBtn.disabled = off;
+    $.promptInput.disabled = off;
+    $.promptInput.placeholder = off
+      ? BOT_DRAFT_PLACEHOLDER
+      : placeholderFor(midTurnVerbs(this.staged.peek()).main, queueWait.peek());
     this.applyMidTurnSend();
   }
 
@@ -814,6 +818,7 @@ class PromptInputController {
     effect(() => {
       touch(sendVerb);
       touch(queueWait);
+      touch(botDraft);
       touch(interruptDefault);
       touch(staged);
       this.applyButtonState();

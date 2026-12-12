@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rpcerr"
+	"github.com/cplieger/marotte/internal/rule"
 )
 
 const (
@@ -125,20 +126,20 @@ type botSave struct {
 	steering string
 	model    string
 	effort   marotte.EffortLevel
-	plan     rulePlan
+	plan     []rule.Rule
 	base     int
 	memory   bool
 	start    bool
 }
 
-// cmdBotSave writes a Bot's setup, rules included, in one record write and applies what the save changed: a renamed
+// cmdBotSave writes a Bot's setup, rules included, in one record write, applies what the save changed (a renamed
 // started Bot's KAS sessions, a reload mark when the role's text moved, the rule engine's reindex, and on a draft's
-// start the memory file and kickoff prompt. A retried op_id answers its first save's ids until spec_version moves.
-// The model switch, the supervised switch and the save's write each move spec_version when they change the Bot's
-// view, so the answered version is above every one published during the save. A stale base_version, or a model pick
-// the switch refuses, saves nothing. A supervised switch refused after a model pick that changed the record answers
-// bot_supervised naming the field and keeps that pick with spec_version bumped; bot_supervised, whatever its status,
-// leaves the base stale, as does a refused model pick whose stop already landed.
+// start the memory file and kickoff prompt) and answers the saved Bot as its setup read gives it. The model switch,
+// the supervised switch and the save's write each move spec_version when they change the Bot's view, so the answered
+// version is above every one published during the save. A stale base_version, or a model pick the switch refuses,
+// saves nothing. A supervised switch refused after a model pick that changed the record answers bot_supervised naming
+// the field and keeps that pick with spec_version bumped; bot_supervised, whatever its status, leaves the base stale,
+// as does a refused model pick whose stop already landed.
 func cmdBotSave(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand) (any, error) {
 	if err := requireChatID(cmd); err != nil {
 		return nil, err
@@ -155,10 +156,7 @@ func cmdBotSave(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"chat": w.header, "spec_version": w.version}
-	if s.rules != nil {
-		out["rule_ids"], out["trigger_ids"] = w.answer.RuleIDs, w.answer.TriggerIDs
-	}
+	out := map[string]any{"chat": w.header, "spec_version": w.version, "setup": w.rec.BotSetup()}
 	if w.changes.has(fieldStarted) {
 		if msg := startBot(ctx, roles, cmd.ChatID, w.rec); msg != "" {
 			out["kickoff_error"] = msg
@@ -182,13 +180,10 @@ func lockedBotSave(ctx context.Context, roles *botRoles, chatID marotte.ChatID, 
 	if !found || cur.Bot == nil {
 		return botWrite{}, StatusErrorReason(http.StatusConflict, reasonBotNotFound, errBotNotFound)
 	}
-	if a := savedAnswer(cur.Bot, s); a != nil {
-		return botWrite{rec: cur, header: cur.Header(), version: a.Version, answer: *a}, nil
-	}
 	if cur.Bot.SpecVersion != s.base {
 		return botWrite{}, StatusErrorReason(http.StatusConflict, reasonBotChanged, errBotChanged)
 	}
-	if err := planBotRules(cur, s); err != nil {
+	if err := planBotRules(s); err != nil {
 		return botWrite{}, err
 	}
 	read := cur.BotView()
@@ -352,7 +347,6 @@ type botWrite struct {
 	rec     *marotte.Chat
 	chain   []string
 	changes botChanges
-	answer  marotte.BotSaveAnswer
 	header  marotte.ChatHeader
 	version int
 	// rulesWritten says the write changed a rule's spec or status, which the rule engine reads again.
@@ -376,9 +370,6 @@ func writeBotSave(
 			return false
 		}
 		wrote := write(c, exists)
-		if s != nil && s.rules != nil {
-			w.answer = recordAnswer(c, s)
-		}
 		now := c.BotView()
 		w.changes = diffBotViews(read, &now)
 		w.version = c.Bot.SpecVersion
@@ -406,7 +397,7 @@ func putBotSave(c *marotte.Chat, s *botSave, w *botWrite) bool {
 	}
 	switch {
 	case s.rules != nil:
-		applyRules(&b, &was, &s.plan, now)
+		applyRules(&b, &was, s.plan, now)
 		w.rulesWritten = true
 	case !rulesArmed(&was) && rulesArmed(&b):
 		w.rulesWritten = armBot(&b, now)

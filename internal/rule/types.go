@@ -59,10 +59,6 @@ const (
 	LimitBot
 )
 
-// NewIDPrefix starts the placeholder id a save gives a new trigger, so its rule's condition can name the trigger
-// before the server mints its id; bot_save replaces every placeholder with a minted id.
-const NewIDPrefix = "new:"
-
 // Rule is one rule of a Bot, in the user's order in Bot.Rules.
 type Rule struct {
 	ID     string `json:"id"`
@@ -399,12 +395,6 @@ type FieldError struct {
 	Error string `json:"error"`
 }
 
-// ValidateContext is what validation knows beyond the spec.
-type ValidateContext struct {
-	// Kept holds the stored rule's trigger ids when the save keeps the rule; nil for a new rule.
-	Kept map[string]bool
-}
-
 // Catalog is what the editor may offer and the words it says them in, generated from the tables Validate reads, so
 // the client mirrors no bound or phrase by hand. A phrase is a template whose {name} placeholders the client fills
 // from the item's fields: {minutes} as a duration ("1 h 30 min"), {time}, {from} and {to} as HH:MM, {weekdays} as
@@ -417,10 +407,13 @@ type Catalog struct {
 	Leaves []LeafEntry `json:"leaves"`
 	Ops    []OpEntry   `json:"ops"`
 	// Common names the fields every event carries; CommonNumbers are those holding a number.
-	Common        []string    `json:"common_fields"`
-	CommonNumbers []string    `json:"common_numbers"`
-	Limits        LimitBounds `json:"limits"`
-	Rule          Bounds      `json:"rule"`
+	Common        []string `json:"common_fields"`
+	CommonNumbers []string `json:"common_numbers"`
+	// Zone is the server's time zone, which time triggers and windows read. NewCatalog leaves it empty; the route
+	// sets it.
+	Zone   string      `json:"zone,omitempty"`
+	Limits LimitBounds `json:"limits"`
+	Rule   Bounds      `json:"rule"`
 }
 
 // Bounds are a rule's and a condition's bounds.

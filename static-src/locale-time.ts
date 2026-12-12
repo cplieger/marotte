@@ -106,6 +106,16 @@ export function formatClock(ms: number, opts: { seconds?: boolean } = {}): strin
   return format(ms, { timeStyle: opts.seconds === true ? "medium" : "short" });
 }
 
+/** A wall-clock `HH:MM`, such as a rule's `09:00`, as `formatClock` draws it; the text as given
+ *  when it is not one. */
+export function formatTimeOfDay(hhmm: string): string {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
+  if (m === null) {
+    return hhmm;
+  }
+  return formatClock(new Date(2000, 0, 1, Number(m[1]), Number(m[2])).getTime());
+}
+
 /** A short date, such as `Oct 9`; the year only when `year` is set. */
 export function formatShortDate(ms: number, opts: { year?: boolean } = {}): string {
   return format(ms, {

@@ -147,6 +147,8 @@ describe("the Settings booleans", () => {
     "flag-prune-step-logs",
     "supervised-default-checkbox",
     "scheduled-auto-approve-checkbox",
+    "bot-auto-approve-checkbox",
+    "notify-bot-rule-toggle",
   ])("%s is a standard toggle row", (id) => {
     const input = page.querySelector(`input[type="checkbox"][id="${id}"]`);
     expect(input, `#${id} in index.html`).not.toBeNull();
@@ -215,6 +217,57 @@ describe("the unattended runs section", () => {
     expect(hint).toContain(
       "A triggered run can read text other people wrote, such as an issue body",
     );
+  });
+});
+
+// One switch for every automatic Bot turn, below Unattended runs until that section goes.
+describe("the Unattended Bot turns section", () => {
+  const LABEL = "Approve tool requests in automatic Bot turns instead of refusing them";
+  const HINT =
+    "A rule's prompt starts a turn nobody is watching. By default a request that needs approval waits 3 minutes, then is refused. On approves it once instead; a Bot can read text from outside, such as issues and web pages, during such a turn.";
+  const norm = (t: string | null | undefined): string => (t ?? "").replace(/\s+/g, " ").trim();
+  const input = (): HTMLInputElement | null =>
+    page.querySelector<HTMLInputElement>("#bot-auto-approve-checkbox");
+  const section = (): Element | null | undefined => input()?.closest(".page-section");
+
+  it("sits right below Unattended runs, in the Permissions panel", () => {
+    const runs = page.querySelector("#scheduled-auto-approve-checkbox")?.closest(".page-section");
+    expect(norm(section()?.querySelector(".section-title")?.textContent)).toBe(
+      "Unattended Bot turns",
+    );
+    expect(section()?.previousElementSibling).toBe(runs);
+    expect(section()?.closest('[data-settings-panel="permissions"]')).not.toBeNull();
+  });
+
+  it("holds the one switch, named, explained, off as authored, with its own save slot", () => {
+    const row = input()?.closest(".section-option");
+    expect(norm(row?.querySelector(".section-option-label")?.textContent)).toBe(LABEL);
+    expect(input()?.getAttribute("aria-label")).toBe(LABEL);
+    expect(input()?.checked).toBe(false);
+    expect(norm(section()?.querySelector(".section-hint")?.textContent)).toBe(HINT);
+    expect(section()?.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+    const slot = section()?.querySelector('[data-save-status="bot_auto_approve"]');
+    expect(
+      slot?.closest(".section-title-status-row")?.querySelector(".section-title"),
+    ).not.toBeNull();
+  });
+});
+
+// The Bot turns push switch, a kind of its own under Notifications.
+describe("the Bot turns push row", () => {
+  const HINT =
+    "When a Bot finishes a turn one of its rules started, or the turn after a run it launched. Off by default, because a Bot's rules can start a turn every few minutes.";
+  const norm = (t: string | null | undefined): string => (t ?? "").replace(/\s+/g, " ").trim();
+
+  it("is a kind row under Push notifications, before the always-on permission row", () => {
+    const input = page.querySelector<HTMLInputElement>("#notify-bot-rule-toggle");
+    const row = input?.closest(".section-option");
+    expect(row?.parentElement?.id).toBe("notify-sub-options");
+    expect(row?.nextElementSibling?.classList.contains("section-option-fixed")).toBe(true);
+    expect(input?.getAttribute("aria-label")).toBe("Bot turns");
+    expect(norm(row?.querySelector(".section-option-label")?.textContent)).toBe("Bot turns");
+    expect(norm(row?.querySelector(".section-hint")?.textContent)).toBe(HINT);
+    expect(row?.querySelector('[data-save-status="notify_bot_rule"]')).not.toBeNull();
   });
 });
 

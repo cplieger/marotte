@@ -1,6 +1,6 @@
-// The rest of a `has_full` tool call (GET /api/chats/{id}/tools/{toolCallID}?turn={turn}), memoised per CALL of a
-// turn: one call can be on screen twice, and a call id can recur in another turn. A BULK IS IMMUTABLE (`HasFull` is set only on persisted
-// messages), so there is no invalidation and must not be one; the cache needs only a BOUND.
+// The rest of a `has_full` tool call (GET /api/chats/{id}/turns/{turn}/tools/{toolCallID}), memoised per CALL of a
+// turn: one call can be on screen twice, and a call id can recur in another turn. A BULK IS IMMUTABLE (`HasFull` is
+// set only on persisted messages), so there is no invalidation and must not be one; the cache needs only a BOUND.
 
 import { apiGetTyped } from "./api-client.js";
 import { decodeToolCallBulk } from "./wire/decoders.gen.js";
@@ -102,7 +102,7 @@ export function toolCallBulk(
   turnID: string,
   toolCallID: string,
 ): Promise<ToolBulk | null> {
-  if (!isSegment(chatID) || !isSegment(toolCallID) || turnID === "") {
+  if (!isSegment(chatID) || !isSegment(turnID) || !isSegment(toolCallID)) {
     return Promise.resolve(null);
   }
   const k = key(chatID, turnID, toolCallID);
@@ -122,9 +122,9 @@ export function toolCallBulk(
   return entry.promise;
 }
 
-/** The bulk route for one turn's tool call; the caller checks both ids are segments. */
+/** The bulk route for one turn's tool call; the caller checks the three ids are segments. */
 export function toolCallBulkPath(chatID: string, turnID: string, toolCallID: string): string {
-  return `/api/chats/${seg(chatID)}/tools/${seg(toolCallID)}?turn=${encodeURIComponent(turnID)}`;
+  return `/api/chats/${seg(chatID)}/turns/${seg(turnID)}/tools/${seg(toolCallID)}`;
 }
 
 /** Drop every held bulk. Test seam: the cache is module state, so a file's cases

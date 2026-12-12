@@ -82,6 +82,7 @@ const EXPECTED_KEYS = [
   // Permissions
   "supervised_default",
   "scheduled_auto_approve",
+  "bot_auto_approve",
   "agent_ignore_files",
   "additional_directories",
   // Custom instructions

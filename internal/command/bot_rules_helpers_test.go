@@ -52,7 +52,7 @@ var (
 	triggerIDShape = regexp.MustCompile(`^[a-z2-7]{13}$`)
 )
 
-// everyRule is an enabled rule named name with one every trigger of minutes, id tid ("" or "new:<ref>" for a new one).
+// everyRule is an enabled rule named name with one every trigger of minutes, id tid.
 func everyRule(name, tid string, minutes int) rule.Spec {
 	return rule.Spec{
 		Name: name, Prompt: "Look at the open pull requests.", Enabled: true,

@@ -662,7 +662,7 @@ describe("painting over rows a frame already built", () => {
   it("keeps a held row and adds a hint only for a chat the store lacks", () => {
     const held = {
       ...session("c1", "Held"),
-      bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 1 },
+      bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 1, spec_version: 0 },
     };
     setSessions([held as Session]);
     expect(

@@ -10,6 +10,12 @@ describe("sentBy", () => {
     expect(sentBy({})).toBe("Sent by an API caller");
     expect(sentBy({ label: "  " })).toBe("Sent by an API caller");
   });
+
+  it("names a Bot's rule by the rule, as the server's SentBy does", () => {
+    expect(sentBy({ kind: "rule", label: "Weekly questions", rule: "R1", event: "e-1" })).toBe(
+      "Rule: Weekly questions",
+    );
+  });
 });
 
 describe("senderWords", () => {
