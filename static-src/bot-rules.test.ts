@@ -1,4 +1,4 @@
-// The Rules block of the Advanced page (triggers/design.md §13.1, §13.4, §13.6, §13.8): rule cards folded and open,
+// The Rules block of the Advanced page: rule cards folded and open,
 // their staged edits under the page's one Save, Test this rule and Run now, and the server's refusals mapped onto
 // the fields they name. Real store, actions, stylesheet and authored markup; the transport, the network seam, the
 // router's history writes and the confirm dialog are faked.

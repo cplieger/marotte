@@ -1,4 +1,4 @@
-// The simple setup's starting points (design.md §9.3): each is a template that writes one
+// The simple setup's starting points: each is a template that writes one
 // `RuleSpec`, and `simpleShapeOf` reads a stored rule back as a starting point only when the
 // template would write that rule exactly, so the simple setup never drops what the Advanced page set.
 import { ICON_RUN_WHEN_UI } from "./icons.js";
@@ -128,7 +128,7 @@ export const CHECK_IN: StartingPoint = {
 
 const STARTING_POINTS: readonly StartingPoint[] = [CHECK_IN];
 
-/** The starting points the catalogue can store, in the design's order. */
+/** The starting points the catalogue can store, in `STARTING_POINTS`' order. */
 export function startingPointsFor(catalog: RuleCatalog): StartingPoint[] {
   const listed = new Set(catalog.kinds.map((k) => k.kind));
   return STARTING_POINTS.filter((p) => p.kinds.every((k) => listed.has(k)));

@@ -1,4 +1,4 @@
-// A Bot's chat view (design.md §9.4, triggers/design.md §14.2): the Bot pill in the mode pill's slot, Pause and Resume
+// A Bot's chat view: the Bot pill in the mode pill's slot, Pause and Resume
 // in the title bar, and what a Bot's chat leaves out. Real store, actions, stylesheet and authored markup; the transport
 // and the API seam are bot-server.ts's fake marotte.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
@@ -236,7 +236,7 @@ describe("the Bot pill", () => {
     expect(pill().getAttribute("data-tooltip")).toBe("Next: Weekly fallback, in 2 hours");
   });
 
-  it("follows the header through each state of §14.2's table", () => {
+  it("follows the header through each state the pill draws", () => {
     show("c-bot");
     const cases: Partial<BotSummary>[] = [
       { state: "paused", next_at: Date.now() + 30 * MIN, next_rule: "R" },

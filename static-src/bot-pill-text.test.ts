@@ -1,4 +1,4 @@
-// The Bot pill's words (triggers/design.md §14.2): the state in precedence, the next rule and its
+// The Bot pill's words: the state in precedence, the next rule and its
 // countdown, and an accessible name that says what a press opens.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { botPillText } from "./bot-pill-text.js";

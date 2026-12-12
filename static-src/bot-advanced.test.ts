@@ -1,4 +1,4 @@
-// The Advanced page (design.md §9.3 "The Advanced page"): the Bot's whole setup at /chat/{id}/bot, one form with one
+// The Advanced page: the Bot's whole setup at /chat/{id}/bot, one form with one
 // Save, reached from the simple setup's Advanced setup link and left through Simple setup, Back, Escape or the ×.
 // Real store, actions, stylesheet and authored markup; the transport, the network seam, the router's history writes
 // and the confirm dialog are faked.
@@ -28,6 +28,11 @@ vi.mock("./router.js", async (importOriginal) => ({
   pushRoute: vi.fn(),
   replaceRoute: vi.fn(),
 }));
+vi.mock("./tabs.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  closeTab: vi.fn(async () => undefined),
+  tabIdFor: vi.fn(() => ""),
+}));
 vi.mock("./settings-highlight.js", async (importOriginal) => ({
   ...(await importOriginal<typeof SettingsHighlight>()),
   openSetting: vi.fn(),
@@ -48,6 +53,7 @@ import { confirmBusyClose } from "./close-busy.js";
 import { RETRY_LABEL, setCatalogModels, setCatalogPhase } from "./model-list.js";
 import { shownSettingsSignal } from "./persist.js";
 import { setPainted, setSessions } from "./store.js";
+import { closeTab, tabIdFor } from "./tabs.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import { _resetForTest as resetAnnounce, mountLiveRegions } from "./legacy-ui/announce.js";
@@ -150,6 +156,7 @@ afterEach(async () => {
   setSessions([]);
   _resetBotAdvancedForTest();
   _resetBotSetupForTest();
+  vi.mocked(tabIdFor).mockImplementation(() => "");
   setCatalogModels([]);
   shownSettingsSignal.value = null;
   releaseRegions();
@@ -537,6 +544,28 @@ describe("Save changes", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  it("closes a draft's tab when Create bot finds the draft deleted", async () => {
+    vi.mocked(tabIdFor).mockImplementation((kind, ref) =>
+      kind === "chat" && ref === "c-draft" ? "t-draft" : "",
+    );
+    await showDraft();
+    await followAdvanced();
+    server.refusals.push({
+      ok: false,
+      status: 409,
+      reason: "bot_not_found",
+      error: "this Bot no longer exists",
+    });
+    type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+    button("Create bot").click();
+    await vi.waitFor(() => {
+      expect(vi.mocked(closeTab)).toHaveBeenCalledWith("t-draft");
+    });
+    expect(pageShown()).toBe(false);
+    expect(vi.mocked(toastError)).toHaveBeenCalledWith("This Bot was deleted");
+    expect(saves()).toHaveLength(1);
+  });
+
   it("repaints from a refetch when the Bot's rules move elsewhere, keeping the user's edits", async () => {
     await openBotPage();
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
@@ -576,6 +605,20 @@ describe("Save changes", () => {
     expect(field<HTMLTextAreaElement>("Goal").hasAttribute("aria-invalid")).toBe(false);
     expect(unsaved()).toBe("");
     expect(saves()).toEqual([]);
+  });
+
+  it("names Effort when only the effort both changed differs", async () => {
+    await openBotPage();
+    const effort = field<HTMLSelectElement>("Effort");
+    effort.value = "medium";
+    effort.dispatchEvent(new Event("change", { bubbles: true }));
+    const version = writeBeside({ effort: "low" });
+    setSessions([movedSession("c-bot", "active", version), session("c-other")]);
+    await vi.waitFor(() => {
+      expect(page().querySelector(".bot-adv-changed")?.textContent).toContain(
+        "Also changed on another device: Effort.",
+      );
+    });
   });
 
   it("writes this page's goal over another device's after Keep mine", async () => {

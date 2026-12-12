@@ -1,6 +1,6 @@
-// A rule's summary line (triggers/design.md §13.5): prompt first, then the flow in the catalogue's
+// A rule's summary line: prompt first, then the flow in the catalogue's
 // phrases, which internal/rule's TestClientPhraseFixture pins to the server's own words; and the
-// simple setup's wording of each starting point (design.md §9.3).
+// simple setup's wording of each starting point.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { ruleSummary, ruleSummaryParts, simpleSummary } from "./rule-summary.js";
 import { leafPhrase, triggerPhrase } from "./rule-phrase.js";

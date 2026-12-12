@@ -1,5 +1,5 @@
-// A rule's summary line (triggers/design.md §13.5), "Prompt: “<prompt>” · when <flow>", and the
-// simple setup's sentence for a starting point (design.md §9.3).
+// A rule's summary line, "Prompt: “<prompt>” · when <flow>", and the
+// simple setup's sentence for a starting point.
 import { flowOf, type FlowNode } from "./rule-flow-map.js";
 import { leafPhrase, triggerPhrase } from "./rule-phrase.js";
 import { startingPoint, type SimplePick } from "./rule-simple.js";

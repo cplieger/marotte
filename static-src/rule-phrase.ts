@@ -1,4 +1,4 @@
-// A trigger or a state item in the catalogue's own words (triggers/design.md §13.2): the client
+// A trigger or a state item in the catalogue's own words: the client
 // fills the catalogue's templates as internal/rule's phrase.go does, and
 // internal/rule's TestClientPhraseFixture pins the two to one fixture. Times of day follow the
 // Clock setting.

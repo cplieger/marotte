@@ -1,4 +1,4 @@
-// The Advanced page (design.md §9.3): a Bot's whole setup at /chat/{id}/bot, one form with one Save. It paints the
+// The Advanced page: a Bot's whole setup at /chat/{id}/bot, one form with one Save. It paints the
 // Bot's editor store (bot-editor.ts), which the simple setup shares, and holds only view state: a started Bot's
 // edits wait there for Save changes, a draft's for Create bot.
 import { computed, effect, signal, touch, untracked } from "@cplieger/reactive";
@@ -28,7 +28,7 @@ import {
   type Form,
 } from "./bot-editor.js";
 import { buildRulesBlock, type RuleError, type RulesBlock } from "./bot-rules.js";
-import { closeBotSetup, openBotSetup, watchBotSetupOpen } from "./bot-setup.js";
+import { closeBotSetup, leaveDraft, openBotSetup, watchBotSetupOpen } from "./bot-setup.js";
 import {
   _resetBotViewForTest,
   botPageHoldsEdits,
@@ -431,6 +431,9 @@ function paint(): void {
     closeBotSetup();
     dropPage(id);
     replaceRoute({ kind: "chat", id });
+    if (v.draft) {
+      leaveDraft(id);
+    }
     return;
   }
   const e = shownEditor();

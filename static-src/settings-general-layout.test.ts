@@ -220,7 +220,7 @@ describe("the unattended runs section", () => {
   });
 });
 
-// triggers/design.md §12: one switch for every automatic Bot turn, below Unattended runs until that section goes.
+// One switch for every automatic Bot turn, below Unattended runs until that section goes.
 describe("the Unattended Bot turns section", () => {
   const LABEL = "Approve tool requests in automatic Bot turns instead of refusing them";
   const HINT =
@@ -253,7 +253,7 @@ describe("the Unattended Bot turns section", () => {
   });
 });
 
-// triggers/design.md §14.4: the Bot turns push switch, a kind of its own under Notifications.
+// The Bot turns push switch, a kind of its own under Notifications.
 describe("the Bot turns push row", () => {
   const HINT =
     "When a Bot finishes a turn one of its rules started, or the turn after a run it launched. Off by default, because a Bot's rules can start a turn every few minutes.";

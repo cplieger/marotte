@@ -996,7 +996,7 @@ describe("the busy placeholder", () => {
   });
 });
 
-// A Bot draft's setup is its whole view (design.md §9.4): its composer is off until Create bot starts the Bot.
+// A Bot draft's setup is its whole view: its composer is off until Create bot starts the Bot.
 describe("a Bot draft's composer", () => {
   const withBot = (state: "draft" | "active"): void => {
     setSessions([

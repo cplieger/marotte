@@ -1,4 +1,4 @@
-// One rule's flow (triggers/design.md §13.2, §13.3): its event and state items under AND and OR
+// One rule's flow: its event and state items under AND and OR
 // groups on the sortable list, each edit refused at its point when the engine could not store it
 // (`rule-flow-map.ts` `flowRefusal`) and otherwise written back to the rule.
 import { el, patch } from "@cplieger/reactive";

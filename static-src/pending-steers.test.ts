@@ -1040,7 +1040,7 @@ describe("the steer stack", () => {
     expect(labelOf(firstRow())).toBe("Sent by grelot \u00b7 after this turn");
   });
 
-  // A Bot's rule queued its prompt (triggers/design.md §14.3): the row reads as the rule's label, under the zap glyph.
+  // A Bot's rule queued its prompt: the row reads as the rule's label, under the zap glyph.
   it("reads a rule's queued prompt as Rule: <name> under the zap glyph", () => {
     const caller = { kind: "rule", label: "Fast report", rule: "R2", event: "e-2" };
     withRun(

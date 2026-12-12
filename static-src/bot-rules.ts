@@ -1,4 +1,4 @@
-// The Rules block of the Advanced page (triggers/design.md §13.1, §13.4): the Bot's rules as cards in the user's
+// The Rules block of the Advanced page: the Bot's rules as cards in the user's
 // order, and Add rule. It draws what the page hands it and gives every edit back as the whole new list; the page
 // stages and saves it. A card is keyed by its rule's id, which the rule holds from the moment it is added.
 import { el } from "@cplieger/reactive/dom";

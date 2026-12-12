@@ -1,4 +1,4 @@
-// Pause Bot and Resume Bot (design.md §9.4): the one control in a created Bot's chat that stops and restarts its rules.
+// Pause Bot and Resume Bot: the one control in a created Bot's chat that stops and restarts its rules.
 
 import { effect } from "@cplieger/reactive";
 import { byId } from "./dom.js";

@@ -1,4 +1,4 @@
-// Which Bots have their Advanced page open (design.md §9.3) and whether leaving one drops edits: what the simple
+// Which Bots have their Advanced page open and whether leaving one drops edits: what the simple
 // setup and the tab's × read without importing the page.
 import { signal } from "@cplieger/reactive";
 import { findEditor, unsavedCount } from "./bot-editor.js";

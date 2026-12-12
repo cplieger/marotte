@@ -422,7 +422,7 @@
   }
 }
 
-/* A rule card: a box on the page with its header row, folded or open (triggers/design.md §13.1). */
+/* A rule card: a box on the page with its header row, folded or open. */
 .bot-rule {
   overflow: clip;
   background: var(--c-bg-secondary);

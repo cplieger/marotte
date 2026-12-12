@@ -1,4 +1,4 @@
-// The rule catalogue (triggers/design.md §4): the kinds, states, phrases and bounds every rule screen draws from,
+// The rule catalogue: the kinds, states, phrases and bounds every rule screen draws from,
 // read once and shared by the simple setup and the Advanced page.
 import { signal } from "@cplieger/reactive";
 import { loadRuleCatalog } from "./actions/bots.js";

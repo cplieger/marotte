@@ -1,4 +1,4 @@
-// The flow editor's mapping onto a stored rule (triggers/design.md §13.3). A flow is one branch
+// The flow editor's mapping onto a stored rule. A flow is one branch
 // (an AND root) or a top-level OR of branches; a branch is one event slot (an event, or an OR of
 // events) ANDed with states. One branch stores its states as the condition; several store an
 // `any` of one `all` per branch, each led by a `triggered_by` naming the branch's triggers.

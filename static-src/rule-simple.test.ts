@@ -1,4 +1,4 @@
-// The simple setup's starting points (design.md §9.3 "The four starting points" and "Simple"): the
+// The simple setup's starting points: the
 // rule each writes, and `simpleShapeOf`, which accepts a rule only when the simple setup can edit
 // it without dropping anything.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
@@ -51,7 +51,7 @@ beforeEach(() => {
 afterEach(restoreBrowserLanguages);
 
 describe("Check in regularly", () => {
-  it("reads as the design's option, with its one choice and its default", () => {
+  it("reads as the Check in option, with its one choice and its default", () => {
     expect(CHECK_IN.name).toBe("Check in regularly");
     expect(CHECK_IN.help).toBe("Picks up where it left off, on a rhythm");
     expect(CHECK_IN.choiceLabel).toBe("Check in");

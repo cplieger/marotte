@@ -1,4 +1,4 @@
-// The simple setup (design.md §9.3): a draft's whole view, centred like the empty chat, and a cover a started Bot's
+// The simple setup: a draft's whole view, centred like the empty chat, and a cover a started Bot's
 // pill opens over its transcript. Real store, actions, stylesheet and authored markup; the transport, the network
 // seam and the confirm dialog are faked, and the fake server checks every save's base_version as the real one does.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
@@ -16,6 +16,11 @@ vi.mock("./transport.js", async (importOriginal) => ({
   newOpID: vi.fn(() => "op-test"),
 }));
 const mockConfirm = vi.hoisted(() => vi.fn(async (_q: Confirmation) => false));
+vi.mock("./tabs.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  closeTab: vi.fn(async () => undefined),
+  tabIdFor: vi.fn(() => ""),
+}));
 vi.mock("./confirm.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Confirm>()),
   confirm: mockConfirm,
@@ -29,6 +34,7 @@ import { _resetBotSetupForTest, closeBotSetup, initBotSetup, openBotSetup } from
 import { confirmBusyClose } from "./close-busy.js";
 import { ruleSummary } from "./rule-summary.js";
 import { setPainted, setSessions } from "./store.js";
+import { closeTab, tabIdFor } from "./tabs.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { CATALOG } from "./__test-helpers__/rule-phrases.js";
 import {
@@ -231,6 +237,7 @@ afterEach(() => {
   setPainted("");
   setSessions([]);
   _resetBotSetupForTest();
+  vi.mocked(tabIdFor).mockImplementation(() => "");
   restoreBrowserLanguages();
 });
 
@@ -363,7 +370,7 @@ describe("a draft's simple setup", () => {
     expect(chrome().filter((w) => BANNED.test(w))).toEqual([]);
   });
 
-  it("says exactly the words design.md §9.3 lists for a draft", async () => {
+  it("says exactly the words a draft's setup lists", async () => {
     await showDraft();
     expect(labels()).toEqual(
       [
@@ -731,6 +738,26 @@ describe("Create bot", () => {
       { timeout: 3_000 },
     );
     expect(saves()[0]).toMatchObject({ goal: "Watch the queue", start: true });
+  });
+
+  it("closes a draft's tab when Create bot finds the draft deleted", async () => {
+    vi.mocked(tabIdFor).mockImplementation((kind, ref) =>
+      kind === "chat" && ref === "c-draft" ? "t-draft" : "",
+    );
+    await showDraft();
+    server.refusals.push({
+      ok: false,
+      status: 409,
+      reason: "bot_not_found",
+      error: "this Bot no longer exists",
+    });
+    typeGoal("Triage the inbox.");
+    button("Create bot")?.click();
+    await vi.waitFor(() => {
+      expect(vi.mocked(closeTab)).toHaveBeenCalledWith("t-draft");
+    });
+    expect(vi.mocked(toastError)).toHaveBeenCalledWith("This Bot was deleted");
+    expect(saves()).toHaveLength(1);
   });
 });
 
@@ -1706,7 +1733,7 @@ describe("a started Bot's simple setup", () => {
     });
   });
 
-  describe("says exactly the words design.md §9.3 lists for a created Bot", () => {
+  describe("says exactly the words a created Bot's setup lists", () => {
     const head = ["Back to chat", "Inbox triage", DESC, "What should this Bot do?", PLACEHOLDER];
     const options = [
       "Pick when it acts:",

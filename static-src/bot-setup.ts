@@ -1,4 +1,4 @@
-// The simple setup (design.md §9.3): a draft Bot's whole view, and a cover the Bot pill opens over a started Bot's
+// The simple setup: a draft Bot's whole view, and a cover the Bot pill opens over a started Bot's
 // transcript. It paints the Bot's editor store (bot-editor.ts) and holds only view state; a started Bot's changes
 // save through the store's autosave, a draft's through Create bot.
 import { computed, effect, signal, untracked } from "@cplieger/reactive";
@@ -45,6 +45,7 @@ import { _resetRuleCatalogForTest, ensureRuleCatalog, watchRuleCatalog } from ".
 import { ruleNext, ruleStatus } from "./rule-status.js";
 import { ruleSummaryParts, simpleSummary } from "./rule-summary.js";
 import { get, turnLive, watchPaintedId, watchSession } from "./store.js";
+import { closeTab, tabIdFor } from "./tabs.js";
 import { newOpID } from "./transport.js";
 import { holdUnsaved } from "./unsaved.js";
 import type { Rule, RuleCatalog, RuleSpec } from "./wire/types.gen.js";
@@ -505,6 +506,14 @@ function lineOf(e: Editor, draft: boolean): { key: string; parts: HTMLElement[] 
   };
 }
 
+/** A draft's setup is its whole view, so a deleted draft leaves by closing its tab, as its × does. */
+export function leaveDraft(id: string): void {
+  const tab = tabIdFor("chat", id);
+  if (tab !== "") {
+    void closeTab(tab);
+  }
+}
+
 function paint(): void {
   const r = refs;
   const v = current();
@@ -512,8 +521,13 @@ function paint(): void {
     return;
   }
   if (bound?.gone === true) {
+    const id = bound.chatID;
     bound = null;
-    closeBotSetup();
+    if (v.draft) {
+      leaveDraft(id);
+    } else {
+      closeBotSetup();
+    }
     return;
   }
   const e = shownEditor();

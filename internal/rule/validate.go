@@ -101,8 +101,8 @@ func checkTriggerID(id string, seen map[string]bool, path string, add addFunc) {
 	seen[id] = true
 }
 
-// ValidID reports whether id can name a rule or a trigger: 1 to MaxIDLen letters, digits, - or _. The client mints
-// every id, and the server stores each as sent.
+// ValidID reports whether id can name a rule or a trigger: 1 to MaxIDLen letters, digits, - or _. A save stores
+// every id as sent; the client mints new ones.
 func ValidID(id string) bool {
 	if id == "" || len(id) > MaxIDLen {
 		return false

@@ -1,4 +1,4 @@
-// A rule's status (triggers/design.md §14.1): folded, the first two that apply in the design's
+// A rule's status: folded, the first two that apply in `ruleStatus`'s
 // order; open, every one on its own line. Times read "14:02" today, "Mon 14:02" within the week and
 // a date beyond, on the Clock setting's clock.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";

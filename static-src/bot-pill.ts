@@ -1,4 +1,4 @@
-// The Bot pill (triggers/design.md §14.2): in a created Bot's chat it takes the mode pill's place, which a Bot has no
+// The Bot pill: in a created Bot's chat it takes the mode pill's place, which a Bot has no
 // use for, says what the Bot does next, and opens the Bot's simple setup.
 
 import { effect, el, signal, touch } from "@cplieger/reactive";

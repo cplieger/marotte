@@ -289,7 +289,7 @@ describe("applyRoute for a turn permalink", () => {
   });
 });
 
-// A Bot's Advanced page is `/chat/{id}/bot` (design.md §9.3): the Bot's own tab, then the page.
+// A Bot's Advanced page is `/chat/{id}/bot`: the Bot's own tab, then the page.
 describe("applyRoute for a Bot's page", () => {
   const bot = {
     id: "c1",

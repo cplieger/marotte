@@ -623,8 +623,7 @@ describe("the git #pr= fragment", () => {
   });
 });
 
-// A Bot's Advanced page: one more segment on its chat's path, so a reload or a link lands on it
-// (design.md §9.3 "The Advanced page").
+// A Bot's Advanced page: one more segment on its chat's path, so a reload or a link lands on it.
 
 describe("the Bot page segment", () => {
   it("reads /chat/{id}/bot as the chat with its Bot page", () => {

@@ -872,7 +872,7 @@ describe("a request an API caller sent", () => {
   });
 });
 
-// A Bot's rule sent the prompt (triggers/design.md §14.3): the zap glyph and "Rule: <name>" in the request's place,
+// A Bot's rule sent the prompt: the zap glyph and "Rule: <name>" in the request's place,
 // the prompt the rule sent one click away, and no Sent-by line repeating the rule.
 describe("a prompt a Bot's rule sent", () => {
   const RULE = { kind: "rule", label: "Weekly questions", rule: "R1", event: "e-1" };

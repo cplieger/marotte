@@ -1,4 +1,4 @@
-// A rule card's Test this rule panel (triggers/design.md §13.6): a dry run of the card as it is on screen, with the
+// A rule card's Test this rule panel: a dry run of the card as it is on screen, with the
 // trigger's last real event or the catalogue's sample, drawn as the outcome, each state's value, what would hold the
 // prompt back, and the exact text the Bot would receive.
 import { el } from "@cplieger/reactive/dom";

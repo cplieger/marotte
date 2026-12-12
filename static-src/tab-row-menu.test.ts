@@ -253,7 +253,7 @@ describe("focus after a tab row menu item", () => {
   });
 });
 
-// Pause Bot and Resume Bot are the title bar's, the one place they live (design.md §9.4).
+// Pause Bot and Resume Bot are the title bar's, the one place they live.
 describe("a Bot's tab row menu", () => {
   it("offers no Pause, Resume or Bot settings entry", async () => {
     tabServer.markBots("b");

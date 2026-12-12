@@ -1,4 +1,4 @@
-// The Bot pill's words (triggers/design.md §14.2): the state in precedence, else the next rule's
+// The Bot pill's words: the state in precedence, else the next rule's
 // time, read by `nextTime`'s rule, which the sidebar row shares.
 import { nextTime } from "./bot-row-meta.js";
 import { formatDateClock, formatWeekdayClock } from "./locale-time.js";

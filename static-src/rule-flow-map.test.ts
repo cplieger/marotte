@@ -1,6 +1,6 @@
-// The flow editor's mapping (triggers/design.md §13.3): a stored rule reads back as a flow of
+// The flow editor's mapping: a stored rule reads back as a flow of
 // events and states joined by AND and OR, and the flow writes back the same rule; a flow the
-// engine cannot store is refused with its reason, its limits counted as stored (§5.4).
+// engine cannot store is refused with its reason, its limits counted as stored.
 import { describe, it, expect } from "vitest";
 import { flowOf, flowRefusal, withFlow, type FlowGroup, type FlowNode } from "./rule-flow-map.js";
 import { CATALOG } from "./__test-helpers__/rule-phrases.js";

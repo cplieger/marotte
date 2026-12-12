@@ -262,7 +262,7 @@ describe("the chat-options menu", () => {
     ]);
   });
 
-  // Chat options gains nothing for a Bot (design.md §9.4): Pause Bot and Resume Bot are the title bar's.
+  // Chat options gains nothing for a Bot: Pause Bot and Resume Bot are the title bar's.
   it("holds the same entries in a Bot's chat, none of them pausing or resuming it", async () => {
     const { card: regular } = await mountMenu();
     const want = Array.from(regular.querySelectorAll(".chat-opt-name")).map((n) => n.textContent);

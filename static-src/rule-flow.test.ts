@@ -1,4 +1,4 @@
-// One rule's flow (triggers/design.md §13.2, §13.3): event items and state items joined by AND and OR on the sortable
+// One rule's flow: event items and state items joined by AND and OR on the sortable
 // list, the joiner switched on a press, Add and Add group with their refusals at the point of the edit, every move by
 // menu and key, and each change written back to the rule. Real list, menus and stylesheet; the confirm dialog is
 // faked.

@@ -1,4 +1,4 @@
-// One editor store per Bot (design.md §9.3), shared by the simple setup and the Advanced page: `base` is the last
+// One editor store per Bot, shared by the simple setup and the Advanced page: `base` is the last
 // record the server answered, `changes` the edits over it, keyed by field and by rule id. A read rebases the
 // changes onto the record it brings and never replaces one; a save sends base with its changes and leaves only the
 // edits made while it was out.
@@ -37,7 +37,7 @@ const LABELS: Readonly<Record<Field, string>> = {
   memory: "Memory file",
   supervised: "Supervised",
   model: "Model",
-  effort: "Model",
+  effort: "Effort",
 };
 
 /** One exact request: Retry resends `payload` unchanged under `key`, so the server replays its first answer. */
@@ -87,7 +87,7 @@ export interface Editor {
   readonly chatID: string;
   base: Form | null;
   version: number;
-  /** The header rules_version the last header-driven read was sent for. */
+  /** The header rules_version last heard. */
   rulesVersion: number;
   statuses: Map<string, RuleStatus>;
   setup: BotSetup | null;

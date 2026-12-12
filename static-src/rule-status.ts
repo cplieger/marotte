@@ -1,5 +1,5 @@
-// A rule's status lines (triggers/design.md §14.1): folded, the first two that apply in the
-// design's order; open, each on its own line.
+// A rule's status lines: folded, the first two that apply in `ruleStatus`'s
+// order; open, each on its own line.
 import { dayStart, nextTime } from "./bot-row-meta.js";
 import { formatClock, formatDateClock, formatWeekdayClock } from "./locale-time.js";
 import type { BotSummary, Rule, RuleMark } from "./wire/types.gen.js";
