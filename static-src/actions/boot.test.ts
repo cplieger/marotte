@@ -2,6 +2,7 @@ import { ActionError, type NotifierRetry } from "@cplieger/reactive/actions";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
+import type * as NoticeSubject from "../notice-subject.js";
 
 const m = vi.hoisted(() => ({
   notices: [] as {
@@ -13,7 +14,8 @@ const m = vi.hoisted(() => ({
   }[],
 }));
 
-vi.mock("../notice-subject.js", () => ({
+vi.mock("../notice-subject.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof NoticeSubject>()),
   actionNotice: (
     subject: string,
     text: string,
@@ -33,7 +35,7 @@ import { errorAbout } from "./subject.js";
 let attempts = 0;
 let failure = new ActionError("That name is taken.", { status: 409 });
 
-const save = defineAction<{ chatID: string }, void>({
+const save = defineAction<{ chatID: string }, undefined>({
   name: "test.save_notes",
   effect: "write",
   run: () => {
@@ -41,13 +43,13 @@ const save = defineAction<{ chatID: string }, void>({
     if (attempts === 1) {
       return Promise.reject(failure);
     }
-    return Promise.resolve();
+    return Promise.resolve(undefined);
   },
   retryable: () => true,
   error: errorAbout(({ chatID }) => chatID, "Could not save the notes"),
 });
 
-const unworded = defineAction<undefined, void>({
+const unworded = defineAction<undefined, undefined>({
   name: "test.save_draft",
   effect: "write",
   run: () => Promise.reject(failure),

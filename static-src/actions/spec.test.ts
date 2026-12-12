@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type * as Toast from "../toast.js";
+import type * as Transport from "../transport.js";
 
-vi.mock("../toast.js", () =>
-  import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
-);
+vi.mock("../toast.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Toast>()),
+  ...(await import("../__test-helpers__/toast-mock.js")).toastMock(),
+}));
 
-vi.mock("../transport.js", () => ({
+vi.mock("../transport.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Transport>()),
   send: vi.fn(),
-  // Inert: present only so real-ESM linking succeeds.
-  newOpID: vi.fn(() => "op-test"),
 }));
 
 import { send as transportSend } from "../transport.js";

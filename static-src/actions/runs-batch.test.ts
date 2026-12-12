@@ -3,18 +3,20 @@
 
 import { vi, describe, it, expect, beforeEach } from "vitest";
 import { IN_DOUBT_SENTENCE } from "../__test-helpers__/in-doubt.js";
+import type * as RunStore from "../run-store.js";
+import type * as Toast from "../toast.js";
 
 const m = vi.hoisted(() => ({
   answers: new Map<string, { status: number; body: unknown }>(),
 }));
 
-vi.mock("../toast.js", () => ({
-  success: vi.fn(),
-  error: vi.fn(),
-  info: vi.fn(),
+vi.mock("../toast.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Toast>()),
+  ...(await import("../__test-helpers__/toast-mock.js")).toastMock(),
 }));
 
-vi.mock("../run-store.js", () => ({
+vi.mock("../run-store.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof RunStore>()),
   invalidateRun: vi.fn(),
 }));
 
