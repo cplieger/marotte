@@ -64,8 +64,8 @@ type entryCall struct {
 	at   int64
 }
 
-// seekStride is how many of a turn's lines one seqMark spans, so a seek decodes at most seekStride-1 lines it does not
-// answer.
+// seekStride is how many of a turn's lines one seqMark spans, so a seek's scan decodes at most seekStride-1 lines the
+// answer leaves out. Range also reads, by offset, each tool_call below that point a returned tool_result joins.
 const seekStride = 32
 
 // seqMark is a turn line's seq and the offset its line starts at.
@@ -110,8 +110,8 @@ type turnState struct {
 	// ranges are the turn's lines in file order, one per contiguous run: turns can be open together and the merge files
 	// between-turns entries behind later turns, so a turn is not one span.
 	ranges []byteRange
-	// marks are every seekStride-th line of the turn, where a read from a seq starts. A turn whose seqs do not rise in
-	// file order has none, since a seek would skip a line at or above its seq.
+	// marks are every seekStride-th line of the turn, where a read from a seq starts. An unordered turn has none,
+	// since a seek would skip a line at or above its seq.
 	marks []seqMark
 	// messages are the turn's workflow-message rows and take-ups, so a rewind of the turn takes them out of the fold.
 	messages []messageFact
@@ -131,7 +131,9 @@ type turnState struct {
 	drawing int
 	closed  bool
 	carrier bool
-	// unordered records a line whose seq is not above every earlier line's; it drops the marks for good.
+	// unordered records a line whose seq is not above every earlier line's; it drops the marks for good. This build's
+	// writers keep a turn's seqs rising, so only a line it did not write (another build's file or a hand edit, read
+	// back at open) sets it.
 	unordered bool
 	// reverted means a turn_revert took this turn, so every read surface skips it. The lines stay on disk.
 	reverted bool
@@ -1867,7 +1869,7 @@ type turnCall struct {
 
 // SnapshotTurns takes a read of turns' surviving lines from seq from inclusive (0 the whole turn), the turns this log
 // does not hold or a rewind took left out. It answers nil with no such turn; a non-nil read must be decoded once with
-// Entries or Range, which closes it. A read from seq from decodes at most seekStride-1 lines below it.
+// Entries or Range, which closes it. seekStride bounds what a read from seq from decodes below it.
 func (l *EntryLog) SnapshotTurns(turns []string, from uint64) (*TurnRead, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
