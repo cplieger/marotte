@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -241,15 +242,28 @@ func heldInspect(t *testing.T, reason string) json.RawMessage {
 
 func (g *gateRun) signIn(t *testing.T) {
 	t.Helper()
-	if _, err := g.vault.StartSignIn(t.Context(), gateBackendID, signin.FlowParams{Flow: signin.FlowDevice}); err != nil {
-		t.Fatalf("StartSignIn: %v", err)
+	if err := g.trySignIn(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	waitUntil(t, "the sign-in to commit", func() bool { return g.vault.Answerability(gateBackendID) == signin.Answerable })
+}
+
+// trySignIn is signIn for a goroutine other than the test's, which must not fail the test itself.
+func (g *gateRun) trySignIn(ctx context.Context) error {
+	if _, err := g.vault.StartSignIn(ctx, gateBackendID, signin.FlowParams{Flow: signin.FlowDevice}); err != nil {
+		return fmt.Errorf("StartSignIn: %w", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); g.vault.Answerability(gateBackendID) != signin.Answerable; {
+		if time.Now().After(deadline) {
+			return errors.New("timed out waiting for the sign-in to commit")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	// The vault's listener reaches the gate asynchronously, and a lapse before the gate read the sign-in would leave
 	// no closing edge to observe: read it now, as any admission does.
 	if !g.h.runs.gateOpen() {
-		t.Error("the gate reads closed on an answerable sign-in")
+		return errors.New("the gate reads closed on an answerable sign-in")
 	}
+	return nil
 }
 
 // awaitEdgeFinder waits for the opening edge's finder of gate pauses to read the one run newGateRun lists, so a later

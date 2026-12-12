@@ -740,6 +740,7 @@ func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
 		map[string]any{"workflowId": "wf_2", "name": "y", "status": "running", "parentSessionId": parkSession},
 	))
 	var pauses atomic.Int32
+	signedIn := make(chan error, 1)
 	g.br.mu.Lock()
 	g.br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		switch {
@@ -751,7 +752,7 @@ func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
 			// again the moment the sign-in opens the gate.
 			g.h.signin.engineSpawned()
 			g.b.set(true, true, nil)
-			g.signIn(t)
+			signedIn <- g.trySignIn(context.Background())
 		}
 		return nil, nil, false
 	}
@@ -760,6 +761,14 @@ func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
 	answer, _ := g.h.hostCallbackNow(gateCallback)
 	r := &orderedResponder{log: &eventLog{}}
 	g.h.answerHostCallback(r, 7, answer)
+	select {
+	case err := <-signedIn:
+		if err != nil {
+			t.Fatalf("the sign-in inside the pause: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first pause was never written, so nothing signed in")
+	}
 
 	var got *marotte.RPCError
 	if want := signin.ReplacedReply().Err; !errors.As(r.err, &got) || got.Code != want.Code || got.Message != want.Message {
