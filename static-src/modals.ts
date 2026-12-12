@@ -448,46 +448,73 @@ async function pollLoginAttempt(
   if (signal.aborted) {
     return;
   }
-  if (outcome.status !== "done") {
-    abortLogin();
-    status.textContent = TEXT_SIGN_IN_TIMED_OUT;
-    return;
-  }
-  const verdict = loginPollVerdict(outcome.result, attempt);
-  switch (verdict.kind) {
-    case "choose":
-      showLoginChoices(attempt, verdict.choices, status, signal, () => {
+  const follow = (verdict: LoginPollVerdict): void => {
+    switch (verdict.kind) {
+      case "waiting":
         void pollLoginAttempt(attempt, status, onLoggedIn, signal, deadline);
-      });
-      return;
-    case "ended":
-      abortLogin();
-      status.textContent = verdict.text;
-      return;
-    case "signed_in":
-    case "waiting":
-      abortLogin();
-      onLoggedIn();
-  }
+        return;
+      case "choose":
+        showLoginChoices(attempt, verdict.choices, status, signal, deadline, follow);
+        return;
+      case "ended":
+        abortLogin();
+        status.textContent = verdict.text;
+        return;
+      case "signed_in":
+        abortLogin();
+        onLoggedIn();
+    }
+  };
+  follow(
+    outcome.status === "done"
+      ? loginPollVerdict(outcome.result, attempt)
+      : ended(TEXT_SIGN_IN_TIMED_OUT),
+  );
 }
 
-/** One button per option of `attempt`; a click posts the pick and calls `resume` once the server took it. A refusal
- *  of a pick the server holds no question for (409) ends the sign-in with the server's text. */
+/** One button per option of `attempt`. Until a pick is posted, whoami is read so an attempt that ends while the
+ *  buttons wait passes its verdict to `next`; a pick the server took passes WAITING. A refusal of a pick the server
+ *  holds no question for (409) ends the sign-in with the server's text. */
 function showLoginChoices(
   attempt: number,
   choices: readonly LoginChoice[],
   status: HTMLDivElement,
   signal: AbortSignal,
-  resume: () => void,
+  deadline: number,
+  next: (verdict: LoginPollVerdict) => void,
 ): void {
   const note = el("span", null);
   note.style.color = "var(--c-text-tertiary)";
+  let watch = new AbortController();
+  const watchChoice = (): void => {
+    watch = new AbortController();
+    const watchSignal = AbortSignal.any([signal, watch.signal]);
+    void pollUntil((s) => apiGetTyped("/api/whoami", decodeWhoamiResponse, s), {
+      intervalMs: LOGIN_POLL_INTERVAL_MS,
+      until: (wd) => loginPollVerdict(wd, attempt).kind !== "choose",
+      timeoutMs: Math.max(0, deadline - Date.now()),
+      signal: watchSignal,
+    }).then((outcome) => {
+      if (watchSignal.aborted) {
+        return;
+      }
+      const verdict =
+        outcome.status === "done"
+          ? loginPollVerdict(outcome.result, attempt)
+          : ended(TEXT_SIGN_IN_TIMED_OUT);
+      if (verdict.kind === "waiting") {
+        status.textContent = TEXT_CHOICE_SENDING;
+      }
+      next(verdict);
+    });
+  };
   const setDisabled = (disabled: boolean): void => {
     for (const b of buttons) {
       b.disabled = disabled;
     }
   };
   const pick = async (choice: string): Promise<void> => {
+    watch.abort();
     setDisabled(true);
     const body: LoginChoiceRequest = { attempt, choice };
     const r = await apiWriteOrError("POST", "/api/login/choice", body, signal);
@@ -496,7 +523,7 @@ function showLoginChoices(
     }
     if (r.ok) {
       status.textContent = TEXT_CHOICE_SENDING;
-      resume();
+      next(WAITING);
       return;
     }
     const text = r.error === "" ? TEXT_CHOICE_FAILED : r.error;
@@ -507,6 +534,7 @@ function showLoginChoices(
     }
     note.textContent = text;
     setDisabled(false);
+    watchChoice();
   };
   const buttons = choices.map(
     (c) =>
@@ -528,4 +556,5 @@ function showLoginChoices(
     el("div", { className: "modal-actions" }, ...buttons),
     note,
   );
+  watchChoice();
 }

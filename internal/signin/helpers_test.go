@@ -94,6 +94,7 @@ type fakeBackend struct {
 	renewWithin time.Duration
 	staleFloor  time.Duration
 	expiresIn   time.Duration
+	askAfter    time.Duration
 	code        int
 	mu          sync.Mutex
 	// staleBandOnly makes Servable false for a Fresh record, as Backend.Servable's contract allows.
@@ -129,9 +130,11 @@ func (f *fakeBackend) Begin(context.Context, FlowParams) (DeviceStart, error) {
 	return DeviceStart{VerificationURL: "https://device.example/" + string(f.decl.Backend), UserCode: "CODE-1", ExpiresIn: f.expiresIn}, nil
 }
 
-// Poll asks options first when set, sending the pick on picked, then waits for an approval.
+// Poll, when options is set, waits askAfter as a profile listing does, asks them and sends the pick on picked; then
+// it waits for an approval.
 func (f *fakeBackend) Poll(ctx context.Context, _ DeviceStart, choose Choose) (Credential, error) {
 	if f.options != nil {
+		time.Sleep(f.askAfter)
 		id, err := choose(ctx, f.options)
 		if err != nil {
 			f.pollEnded <- err

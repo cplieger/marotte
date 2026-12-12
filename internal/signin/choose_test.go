@@ -125,3 +125,21 @@ func TestChoose_TimesOutWithItsOwnText(t *testing.T) {
 		t.Errorf("Status = %+v, want the attempt failed with the choice's own text and no choices", st)
 	}
 }
+
+// An approval near the code's expiry leaves the poll's deadline less than choiceWait after the listing.
+func TestChoose_TimesOutWithItsOwnTextAtThePollsDeadline(t *testing.T) {
+	fb := newFake(nil, "cb", "_test/auth/token")
+	fb.options = twoOptions
+	fb.expiresIn = 20 * time.Millisecond
+	fb.askAfter = 150 * time.Millisecond
+	h := newChoosingHarness(t, 100*time.Millisecond, fb)
+	if _, err := h.v.StartSignIn(t.Context(), "cb", FlowParams{Flow: FlowDevice}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-fb.pollEnded; !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the choice ended with %v, want the poll's deadline", err)
+	}
+	if st := h.settled("cb"); st.SignIn.State != AttemptFailed || st.SignIn.Error != textChoiceTimeout {
+		t.Errorf("Status = %+v, want the attempt failed with the choice's own text", st)
+	}
+}

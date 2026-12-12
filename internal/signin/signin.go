@@ -105,8 +105,8 @@ type Option struct {
 	Detail string
 }
 
-// Choose asks the user to pick one of options and returns the picked Option.ID. It fails with ctx's error, or a
-// *FailureError once the vault stops waiting.
+// Choose asks the user to pick one of options and returns the picked Option.ID. It fails with ctx's error,
+// ErrSignInCancelled when the attempt ended before the ask, or a *FailureError once the vault stops waiting.
 type Choose func(ctx context.Context, options []Option) (string, error)
 
 // FlowParams selects a flow and its inputs.

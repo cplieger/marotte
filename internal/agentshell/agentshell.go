@@ -77,9 +77,10 @@ func Exec(args []string) error {
 	return syscall.Exec(sh, shellArgv(sh, args), os.Environ()) // #nosec G702 -- bash runs the caller's own command
 }
 
-// lower raises nice to niceFloor and the OOM score to adjFloor, each only when it is below: moving either back down
-// needs a capability the container lacks. Errors are ignored, so the command runs at the values it inherited, and its
-// stdout and stderr belong to the command.
+// lower raises nice to niceFloor and the OOM score to adjFloor, each only when it is below. A raised nice cannot be
+// lowered without a capability the container lacks; the OOM score is only the value written at start, because the
+// process may rewrite its own oom_score_adj. Errors are ignored, so the command runs at the values it inherited, and
+// its stdout and stderr belong to the command.
 func lower(niceFloor, adjFloor int) {
 	// Go returns the kernel's raw 20-nice.
 	if prio, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0); err == nil && 20-prio < niceFloor {

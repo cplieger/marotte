@@ -331,7 +331,10 @@ describe("the profile choice", () => {
     whoami = [CHOOSING, { ...OLD_ACCOUNT_PENDING, loginState: "signed_in" }];
     const buttons = await shownChoices();
     expect(status().textContent).toContain("several Kiro profiles");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Team oneus-east-1", "Team twoeu-central-1"]);
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Team oneus-east-1",
+      "Team twoeu-central-1",
+    ]);
     buttons[1]?.click();
     await vi.waitFor(() => {
       expect(posted).toEqual([{ attempt: 2, choice: "arn:b" }]);
@@ -355,7 +358,11 @@ describe("the profile choice", () => {
       expect(status().textContent).toContain("That choice was not offered.");
     });
     expect(profileButtons().every((b) => !b.disabled)).toBe(true);
-    expect(doors().filter((b) => !profileButtons().includes(b)).every((b) => b.disabled)).toBe(true);
+    expect(
+      doors()
+        .filter((b) => !profileButtons().includes(b))
+        .every((b) => b.disabled),
+    ).toBe(true);
     buttons[1]?.click();
     await vi.waitFor(() => {
       expect(posted).toEqual([
@@ -370,7 +377,9 @@ describe("the profile choice", () => {
   });
 
   it("ends the sign-in with the server's text when nothing waits for the pick", async () => {
-    answerChoices(HttpResponse.json({ error: "This sign-in is not waiting for a choice." }, { status: 409 }));
+    answerChoices(
+      HttpResponse.json({ error: "This sign-in is not waiting for a choice." }, { status: 409 }),
+    );
     whoami = [CHOOSING];
     const buttons = await shownChoices();
     buttons[0]?.click();
@@ -381,6 +390,28 @@ describe("the profile choice", () => {
     const reads = whoamiReads;
     await vi.advanceTimersByTimeAsync(9000);
     expect(whoamiReads).toBe(reads);
+  });
+
+  it("shows the attempt's ending while the profiles wait, and reopens the doors", async () => {
+    const posted = answerChoices(new HttpResponse(null, { status: 204 }));
+    whoami = [
+      CHOOSING,
+      {
+        ...OLD_ACCOUNT_PENDING,
+        loginState: "failed",
+        loginError: "The Kiro profile was not chosen in time. Sign in again.",
+      },
+    ];
+    await shownChoices();
+    await poll();
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("The Kiro profile was not chosen in time. Sign in again.");
+    });
+    expect(doors().every((b) => !b.disabled)).toBe(true);
+    const reads = whoamiReads;
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(whoamiReads).toBe(reads);
+    expect(posted).toEqual([]);
   });
 });
 
@@ -395,7 +426,11 @@ describe("loginPollVerdict", () => {
     ],
     [
       "a later attempt waiting for a choice",
-      { ...OLD_ACCOUNT_PENDING, loginAttempt: 3, loginChoices: [{ id: "arn:a", label: "Team one" }] },
+      {
+        ...OLD_ACCOUNT_PENDING,
+        loginAttempt: 3,
+        loginChoices: [{ id: "arn:a", label: "Team one" }],
+      },
       {
         kind: "ended",
         text: "Another sign-in started, so this one stopped. Check the account menu.",

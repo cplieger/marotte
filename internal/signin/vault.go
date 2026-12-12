@@ -20,7 +20,7 @@ const (
 	// maxSignInWait bounds a device poll whatever expiry the backend's code carries.
 	maxSignInWait = 16 * time.Minute
 	// choiceWait bounds the wait for a pick after the approval, on top of the device poll's bound: the device
-	// code is spent once approved, so an approval near its expiry still leaves the whole wait.
+	// code is spent once approved, so an approval near its expiry still leaves the wait less the profile listing.
 	choiceWait = 10 * time.Minute
 	// renewBudget bounds one renewal, so an engine asking for a credential always gets an answer.
 	renewBudget = 30 * time.Second
@@ -593,6 +593,9 @@ func (v *Vault) awaitChoice(ctx context.Context, s *slot, attempt uint64, option
 	case id := <-pc.picked:
 		return id, nil
 	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", &FailureError{Text: textChoiceTimeout, Err: ctx.Err()}
+		}
 		return "", ctx.Err()
 	case <-t.C:
 		return "", &FailureError{Text: textChoiceTimeout, Err: errors.New("signin: no choice was made")}
