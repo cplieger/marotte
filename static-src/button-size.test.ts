@@ -915,6 +915,7 @@ const CENSUS: readonly Family[] = [
       "15-input.css `.attachment-open::after, .attachment-close::after`: a block-only reach keeps the destructive x off the filename",
   },
   { name: "new chat", selector: "#new-chat", kind: "tab-row" },
+  { name: "new bot", selector: "#new-bot", kind: "tab-row" },
   { name: "closed row", selector: "#history-list .history-row", kind: "tab-row" },
   { name: "history more", selector: "#history-more", kind: "tab-row" },
   { name: "run row", selector: "#runs-list .runs-row", kind: "tab-row" },
@@ -1314,6 +1315,7 @@ async function mountSurface(
 /** The sidebar controls the checks must reach at every preset. */
 const SIDEBAR_COVERS = [
   "#new-chat",
+  "#new-bot",
   "#history-list .history-row",
   ".history-row-delete",
   "#history-more",

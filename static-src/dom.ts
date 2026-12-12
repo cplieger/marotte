@@ -200,6 +200,9 @@ class Elements {
   get newChatBtn(): HTMLButtonElement {
     return byId("new-chat");
   }
+  get newBotBtn(): HTMLButtonElement {
+    return byId("new-bot");
+  }
   get menuToggle(): HTMLButtonElement {
     return byId("menu-toggle");
   }

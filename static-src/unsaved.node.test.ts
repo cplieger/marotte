@@ -42,6 +42,13 @@ const VIEW_QUERIES: Readonly<Record<string, string>> = {
   "#mcp-search-input": "the MCP server list's filter",
   "#native-explain-resource": "the resource whose rule verdict is shown, asked again on each run",
   "#editor-goto-input": "the editor's go-to line",
+  "rule-test.ts": "Test this rule's sample event, sent only to try the rule and never saved",
+};
+
+/** Modules whose fields are one form another module holds, by that module. */
+const HELD_WITHIN: Readonly<Record<string, string>> = {
+  "bot-rules.ts": "bot-advanced.ts",
+  "rule-flow.ts": "bot-advanced.ts",
 };
 
 /** index.html's held fields, by the module that holds them. */
@@ -153,6 +160,7 @@ const listed = (key: string): string[] =>
     [READ_ONLY, "read-only"],
     [VIEW_QUERIES, "view query"],
     [HELD_BY, "held"],
+    [HELD_WITHIN, "held within"],
   ].flatMap(([list, name]) => (Object.hasOwn(list as object, key) ? [name as string] : []));
 
 describe("every text field holds the build reload or says why it need not", () => {
@@ -169,6 +177,13 @@ describe("every text field holds the build reload or says why it need not", () =
         );
       }
     }
+    expect(wrong).toEqual([]);
+  });
+
+  it("each module whose fields another module holds names a holder that imports unsaved.ts", () => {
+    const wrong = Object.entries(HELD_WITHIN).filter(
+      ([, holder]) => !holds(sources.get(holder) ?? ""),
+    );
     expect(wrong).toEqual([]);
   });
 
@@ -193,7 +208,9 @@ describe("every text field holds the build reload or says why it need not", () =
   });
 
   it("names no module or field that no longer exists", () => {
-    const keys = [SAVES_AS_IT_CHANGES, READ_ONLY, VIEW_QUERIES, HELD_BY].flatMap(Object.keys);
+    const keys = [SAVES_AS_IT_CHANGES, READ_ONLY, VIEW_QUERIES, HELD_BY, HELD_WITHIN].flatMap(
+      Object.keys,
+    );
     const stale = keys.filter((k) =>
       k.startsWith("#") ? !indexFields.includes(k) : !buildsTextField(sources.get(k) ?? ""),
     );

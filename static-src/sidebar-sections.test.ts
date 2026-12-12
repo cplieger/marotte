@@ -1464,6 +1464,14 @@ describe("the Bots section", () => {
     expect(toggle("bot").querySelector(".side-section-count")?.textContent).toBe("2");
   });
 
+  it("subtitles a Bot's chat Bot in the title bar, and a regular chat with nothing", async () => {
+    await openChats("a");
+    await openBots("x");
+    expect(el("titlebar-subtitle").textContent).toBe("Bot");
+    await openChats("a");
+    expect(el("titlebar-subtitle").textContent).toBe("");
+  });
+
   it("tabs from Pinned's stop to the Bots header, then to the Bots stop", async () => {
     await openChats("a", "p");
     await setTabPinned(chatID("p"), true);
@@ -1548,6 +1556,7 @@ describe("the Bots section", () => {
       idle_minutes: 0,
       rules: 1,
       rules_version: 1,
+      spec_version: 0,
       ...over,
     });
     const setHeader = (ref: string, bot: BotSummary): void => {

@@ -63,7 +63,7 @@ func TestTest_SaysWhatHoldsAFiredPromptInDeliverysOrder(t *testing.T) {
 	t.Run("the Bot's ceiling counts every other rule beside a new one", func(t *testing.T) {
 		other := armedRule("R2", specOf("Other", nil, everyT("T2", 15, rule.AnchorLast)), 1)
 		other.Status.Sent = sentTimes(now, rule.BotMaxPerHour)
-		fresh := specOf("New", nil, everyT("new:a", 15, rule.AnchorLast))
+		fresh := specOf("New", nil, everyT("new-a", 15, rule.AnchorLast))
 		got, err := Test(dryRunAt(t, now, fresh, -1, other))
 		if err != nil {
 			t.Fatal(err)

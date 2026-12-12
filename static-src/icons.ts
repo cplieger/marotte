@@ -68,6 +68,16 @@ export const ICON_CIRCLE_X_UI = svg(
   "ui",
   '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
 );
+/** Lucide `circle-check`: something that is true, a rule's state item. */
+export const ICON_CIRCLE_CHECK_UI = svg(
+  "ui",
+  '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+);
+/** Lucide `circle-help`: a value that is unknown. */
+export const ICON_CIRCLE_HELP_UI = svg(
+  "ui",
+  '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+);
 export const ICON_EYE_UI = svg("ui", PATH_EYE);
 export const ICON_FILE_TEXT_UI = svg(
   "ui",
@@ -135,6 +145,7 @@ export const ICON_RUN_WHEN_UI = svg(
 export const ICON_PLAY = svg("ui", '<polygon points="5 3 19 12 5 21 5 3"/>');
 export const ICON_CHEVRON_DOWN = svg("ui", '<path d="M6 9l6 6 6-6"/>');
 export const ICON_CHEVRON_UP = svg("ui", '<path d="M18 15l-6-6-6 6"/>');
+export const ICON_CHEVRON_LEFT = svg("ui", '<path d="M15 18l-6-6 6-6"/>');
 /**
  * The turn map's steps draw one chevron of the 10×5 pair `#scroll-bottom` stacks in `static/index.html`, so the two
  * navigators at the map's foot read as one set (`icon-step-chevron.test.ts`).
@@ -489,11 +500,14 @@ const ICON_TOOL_CODE_INDEX = svg(
   '<path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/>',
 );
 
-/** The docs page's Powers tab glyph, duplicated as static markup there (pinned by `menu-icons.test.ts`). */
-const ICON_TAB_POWER = svg(
+/** Lucide `zap`: something that happens, a rule's event and the prompt a rule sent. */
+export const ICON_ZAP = svg(
   "ui",
   '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
 );
+
+/** The docs page's Powers tab glyph, duplicated as static markup there (pinned by `menu-icons.test.ts`). */
+const ICON_TAB_POWER = ICON_ZAP;
 
 const ICON_BY_KIND: Record<ToolKind, string> = {
   read: ICON_TOOL_READ,

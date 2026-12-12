@@ -516,7 +516,13 @@ describe("what the handshake says of a chat's own turn", () => {
     });
 
     it("re-reads each owed row's page, Bot or not, when the handshake after the gap states nothing", () => {
-      const bot = { state: "active" as const, idle_minutes: 0, rules: 0, rules_version: 0 };
+      const bot = {
+        state: "active" as const,
+        idle_minutes: 0,
+        rules: 0,
+        rules_version: 0,
+        spec_version: 0,
+      };
       setSessions([makeSession("b-gone", { bot }), makeSession("c-plain")]);
       fireConnected({ busy_chats: ["b-gone", "c-plain"] });
       fireGap();

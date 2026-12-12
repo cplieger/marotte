@@ -30,6 +30,8 @@ export interface Confirmation {
   readonly body?: string;
   /** The confirm button's text. Default "Confirm". */
   readonly confirmLabel?: string;
+  /** The cancel button's text. Default "Cancel". */
+  readonly cancelLabel?: string;
   readonly variant?: "destructive" | "normal";
 }
 
@@ -41,6 +43,7 @@ export async function confirm(q: Confirmation): Promise<boolean> {
   const yes = await ask(q.body ?? "", {
     title: q.title,
     confirmLabel: q.confirmLabel ?? "Confirm",
+    ...(q.cancelLabel === undefined ? {} : { cancelLabel: q.cancelLabel }),
     variant: q.variant ?? "normal",
   });
   await asksClosed();

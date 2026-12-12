@@ -444,8 +444,6 @@ export interface BackgroundJobsView {
  * marotte keeps about the Bot lives here, in the chat's own chat.json. Field order is fieldalignment's.
  */
 export interface Bot {
-  /** LastSave is the answer of the last bot_save that sent rules, nil when it sent no op_id. */
-  last_save?: BotSaveAnswer;
   /** Goal is what the Bot keeps working toward. */
   goal: string;
   /** Steering is the user's custom steering for the Bot, markdown. */
@@ -488,17 +486,6 @@ export interface BotMemoryText {
   text: string;
   bytes: number;
   updated_at: number;
-}
-
-/**
- * BotSaveAnswer is what a bot_save with rules and an op_id answered, stored with the Bot so a retry of that op_id
- * answers it again, across a restart, while SpecVersion is still Version.
- */
-export interface BotSaveAnswer {
-  op_id: string;
-  rule_ids: string[];
-  trigger_ids: string[][];
-  version: number;
 }
 
 /** BotSetup is GET /api/bots/{id}/setup: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
@@ -549,6 +536,8 @@ export interface BotSummary {
   /** Rules counts the enabled rules. */
   rules: number;
   rules_version: number;
+  /** SpecVersion is Bot.SpecVersion, so a setup screen sees a write it did not make before its next save. */
+  spec_version: number;
 }
 
 /** BusyChat is one chat the handshake states, with the revision of its last liveness decision. */
@@ -4284,6 +4273,11 @@ export interface RuleCatalog {
   /** Common names the fields every event carries; CommonNumbers are those holding a number. */
   common_fields: string[];
   common_numbers: string[];
+  /**
+   * Zone is the server's time zone, which time triggers and windows read. NewCatalog leaves it empty; the route
+   * sets it.
+   */
+  zone?: string;
   limits: RuleLimitBounds;
   rule: RuleBounds;
 }

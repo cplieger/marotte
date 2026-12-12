@@ -3,10 +3,28 @@
 // 409's `reason` names its class; what each class means for a prompt is `actions/chat.ts`'s.
 
 import type { TabKind } from "./types.js";
-import type { AlwaysReach } from "./wire/types.gen.js";
+import type { AlwaysReach, RuleSpec } from "./wire/types.gen.js";
 
 /** A `/context` form the server's edit_context runs (`marotte.SessionContext*`). */
 export type ContextSubcommand = "add" | "remove" | "clear" | "show";
+
+/** bot_save's payload (`marotte.BotSaveCommand`): the Bot's whole setup. `steering` is omitempty on the server, so a
+ *  save that leaves it out clears it. */
+export interface BotSavePayload {
+  name: string;
+  goal: string;
+  steering?: string;
+  memory: boolean;
+  model?: string;
+  effort?: string;
+  /** The whole rule list in order, each rule and trigger under the id the client minted; absent keeps the stored
+   *  rules. */
+  rules?: { rule_id: string; spec: RuleSpec }[];
+  base_version: number;
+  start?: boolean;
+  supervised?: boolean;
+}
+
 import { BUS_COMMAND_FAILED, emitBus } from "./bus.js";
 import { flushFrames } from "./frame-dispatch.js";
 import { sentWrite } from "./pending-writes.js";
@@ -110,11 +128,18 @@ type TypedCommand =
   // Addresses a USER MESSAGE, not a turn ordinal: KAS's revertMultiple takes a
   // messageId and refuses a non-user one.
   | { type: "rewind_chat"; chat_id: string; payload: { message_id: string } }
+  | { type: "bot_save"; chat_id: string; payload: BotSavePayload }
+  | { type: "bot_rule_run_now"; chat_id: string; payload: { rule_id: string; op_id: string } }
+  | { type: "bot_clear_memory"; chat_id: string }
+  | { type: "bot_set_paused"; chat_id: string; payload: { paused: boolean } }
   // The three CREATING commands: the only members with no `chat_id`, because the
   // server mints the id and returns it. `op_id` correlates every attempt of ONE
   // gesture and is NOT the idempotency token — that one is the header, per
   // dispatch, in a 5-minute cache.
-  | { type: "create_chat"; payload: { op_id: string; name?: string; model?: string } }
+  | {
+      type: "create_chat";
+      payload: { op_id: string; name?: string; model?: string; bot?: boolean };
+    }
   | { type: "resume_session"; payload: { op_id: string; session_id: string; name: string } }
   | {
       type: "fork_chat";

@@ -541,9 +541,30 @@ func TestWriteUIGuide_NotificationsPath(t *testing.T) {
 		`"Agent finished"`,
 		`"Pull request checks"`,
 		`"Workflow runs"`,
+		`"Kiro sign-in"`,
 		"has no switch of its own",
 		// The one off-by-default kind, named with its reason.
 		`"Pull request checks" starts OFF`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("writeUIGuide output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// The Bot controls an agent directs a user to, by their on-screen labels.
+func TestWriteUIGuide_NamesTheBotControls(t *testing.T) {
+	var b strings.Builder
+	writeUIGuide(&b, "/w", "/cfg")
+	out := b.String()
+	for _, want := range []string{
+		`"New Bot"`,
+		`"Bots"`,
+		`"Advanced setup"`,
+		`"Pause Bot"`,
+		`"Resume Bot"`,
+		`"Bot turns"`,
+		`"Unattended Bot turns"`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("writeUIGuide output missing %q:\n%s", want, out)

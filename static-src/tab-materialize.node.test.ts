@@ -628,6 +628,14 @@ describe("subjectForRoute inverts the factory's route", () => {
     expect(subjectForRoute({ kind: "run", id: "wf_1" })).toEqual(subject);
   });
 
+  // The Bot page is a view of the Bot's own chat tab, not a tab of its own.
+  it("drops a chat route's Bot page", () => {
+    expect(subjectForRoute({ kind: "chat", id: "c-1", bot: true })).toEqual({
+      kind: "chat",
+      ref: "c-1",
+    });
+  });
+
   // "/" names no chat, so the back/forward guard redirects it to whatever is on screen.
   it("answers an unmatchable subject for the default chat route", () => {
     expect(subjectForRoute({ kind: "chat", id: "" })).toEqual({ kind: "chat", ref: "" });

@@ -29,10 +29,11 @@ import {
   ICON_RESUME,
   ICON_STEER,
   ICON_TRASH,
+  ICON_ZAP,
 } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 import { spinnerEl } from "./spinner.js";
-import { callerName, sentBy } from "./sent-by.js";
+import { callerName, isRule, sentBy } from "./sent-by.js";
 import { wireSignature } from "./paint-sig.js";
 import { dockEntries, entryLive, rowIsSteer, waitWords } from "./run-order.js";
 import { pendingSteerRow, steerIDFor } from "./steer-rows.js";
@@ -921,7 +922,8 @@ function queuedWords(entry: RunEntryView): StateWords {
     return { sender: sentBy(caller), rest: " \u00b7 retrying" };
   }
   const word = waitWords(entry.wait);
-  if (caller === undefined) {
+  // A rule's row text is already its label, "Rule: <name>".
+  if (caller === undefined || isRule(caller)) {
     return { rest: word };
   }
   return { sender: sentBy(caller), rest: ` \u00b7 ${lowerFirst(word)}` };
@@ -1054,7 +1056,7 @@ function buildQueuedRow(entry: RunEntryView, stop: string | undefined): HTMLElem
       el(
         "span",
         { className: "steer-state-icon", "aria-hidden": "true" },
-        iconEl(retry ? ICON_REFRESH : ICON_QUEUE_UI),
+        iconEl(retry ? ICON_REFRESH : isRule(caller) ? ICON_ZAP : ICON_QUEUE_UI),
       ),
       el("span", { className: "steer-state-label" }),
     ),

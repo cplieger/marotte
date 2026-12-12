@@ -121,7 +121,7 @@ Thresholds and the `severity` labels are starting points. Keep the scrape job na
 
 A catch-up gap is an `outage` (marotte was down longer than the rule reads back), an `aged_out` run (still running at its last check and not seen to end) or a `result_window` (the forge lists no rows that far back). The rule's row on the **Workflows** panel names the range and its cause. Check the range by hand, then dismiss the gap there.
 
-A requested engine restart is back within seconds, and a first start can spend up to 5 minutes downloading kiro-cli, so `MarotteEngineDown` waits 10 minutes. `MarotteUnattendedRunSelfApproved` reports what the **Unattended runs** switch on the **Permissions** tab in **Settings** allows. Turn the switch off, or delete the rule, if you do not want to hear about it.
+A requested engine restart is back within seconds, and a first start can spend up to 5 minutes downloading kiro-cli, so `MarotteEngineDown` waits 10 minutes. `MarotteUnattendedRunSelfApproved` reports what the **Unattended runs** switch on the **Permissions** tab in **Settings** allows. Turn the switch off, or delete the rule, if you do not want to hear about it. `MarotteBotTurnSelfApproved` does the same for the **Unattended Bot turns** switch on that tab, and `MarotteBotTurnNeedsApproval` fires while it is off and a Bot's turn needed an approval: add a rule for that tool, or turn the switch on.
 
 ## Knowing the app is alive
 

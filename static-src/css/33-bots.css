@@ -1,0 +1,788 @@
+/* ==========================================================================
+   Bots: the simple setup (bot-setup.ts) and the Advanced page (bot-advanced.ts)
+   ========================================================================== */
+
+/* The scroller's box, over the transcript, with one centred column like the empty chat's mark. */
+.bot-setup {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-5) var(--sp-4);
+  background: var(--c-bg-primary);
+}
+
+/* Its parts set `display`, which beats the UA sheet's `[hidden]`. */
+.bot-setup [hidden] {
+  display: none;
+}
+
+.bot-setup-col {
+  inline-size: 100%;
+  max-inline-size: 36rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+/* `.bot-adv-link`'s face, laid out as the Advanced page's own back link; the selector outranks its `font`. */
+.bot-setup .bot-setup-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-block-size: var(--btn-h);
+  font-size: var(--fs-sm);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.bot-setup-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-medium);
+  color: var(--c-text-primary);
+}
+
+.bot-setup-desc {
+  margin: 0;
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.bot-setup-label {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--c-text-primary);
+}
+
+/* The scope outranks `.page-textarea` (18-pages.css, later in the bundle), so the goal keeps the choice's size. */
+.bot-setup .bot-setup-goal {
+  min-block-size: 4.75rem;
+  field-sizing: content;
+  font-size: var(--fs-md);
+}
+
+.bot-setup-or {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.bot-setup-starts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+}
+
+.bot-setup-start {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  text-align: start;
+  font: inherit;
+  color: var(--c-text-primary);
+  background: var(--c-bg-secondary);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  cursor: pointer;
+}
+
+@media (any-hover: hover) {
+  .bot-setup-start:hover {
+    background: var(--c-bg-tertiary);
+  }
+
+  .bot-setup-advanced:hover {
+    text-decoration: underline;
+  }
+}
+
+.bot-setup-start svg {
+  flex: none;
+  margin-block-start: 0.125rem;
+}
+
+.bot-setup-start-name {
+  display: block;
+  font-weight: var(--fw-medium);
+}
+
+.bot-setup-start-help {
+  display: block;
+  margin-block-start: var(--sp-05);
+  font-size: var(--fs-xs);
+  color: var(--c-text-secondary);
+}
+
+.bot-setup-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.bot-setup-choice .page-select {
+  flex: 1;
+  inline-size: auto;
+  max-inline-size: 18rem;
+}
+
+.bot-setup-choice .field-error {
+  flex-basis: 100%;
+}
+
+.bot-setup-summary,
+.bot-setup-none,
+.bot-setup-rules-note,
+.bot-setup-status,
+.bot-setup-notice {
+  margin: 0;
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--c-text-primary);
+}
+
+.bot-setup-status {
+  font-size: var(--fs-xs);
+  color: var(--c-text-tertiary);
+}
+
+.bot-setup-status.warn,
+.bot-setup-notice,
+.bot-setup-rule-status .warn {
+  color: var(--c-warning);
+}
+
+.bot-setup-run,
+.bot-setup-changed,
+.bot-setup-cta,
+.bot-setup-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-1);
+  margin: 0;
+}
+
+.bot-setup-changed {
+  flex-direction: row;
+  justify-content: center;
+  font-size: var(--fs-sm);
+}
+
+.bot-setup-cta {
+  margin-block-start: var(--sp-2);
+}
+
+.bot-setup-hint,
+.bot-setup-advanced-help {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--c-text-tertiary);
+}
+
+.bot-setup-advanced {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--hit-floor);
+  font-size: var(--fs-sm);
+  color: var(--c-accent);
+  text-decoration: none;
+}
+
+.bot-setup-rules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.bot-setup-rules:empty,
+.bot-setup-changed:empty {
+  display: none;
+}
+
+.bot-setup-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  background: var(--c-turn-body);
+}
+
+.bot-setup-rule-text {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.bot-setup-rule-say,
+.bot-setup-rule-status {
+  margin: 0;
+}
+
+.bot-setup-rule-say {
+  font-size: var(--fs-sm);
+  color: var(--c-text-primary);
+}
+
+.bot-setup-rule-status {
+  font-size: var(--fs-xs);
+  color: var(--c-text-tertiary);
+}
+
+.bot-setup-rule .page-select {
+  inline-size: auto;
+}
+
+/* The Advanced page: the same box as the simple setup, a sticky bar, then one 56rem column. */
+.bot-advanced {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--c-bg-primary);
+}
+
+.bot-advanced [hidden] {
+  display: none;
+}
+
+.bot-adv-top {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--c-bg-primary);
+  border-block-end: 1px solid var(--c-border);
+}
+
+.bot-adv-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+}
+
+.bot-adv-back {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--btn-h);
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.bot-adv-name {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: var(--btn-h);
+  padding: var(--sp-1) var(--sp-2);
+  font: inherit;
+  font-weight: var(--fw-medium);
+  color: var(--c-text-primary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  text-overflow: ellipsis;
+}
+
+.bot-adv-name:hover,
+.bot-adv-name:focus-visible {
+  border-color: var(--c-border);
+}
+
+.bot-adv-unsaved,
+.bot-adv-hint,
+.bot-adv-memory-size {
+  font-size: var(--fs-xs);
+  color: var(--c-text-tertiary);
+  white-space: nowrap;
+}
+
+.bot-adv-notice,
+.bot-adv-changed {
+  margin: 0;
+  padding: 0 var(--sp-4) var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--c-warning);
+}
+
+.bot-adv-changed {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--c-text-primary);
+}
+
+.bot-adv-changed:empty {
+  display: none;
+}
+
+.bot-adv-col {
+  max-inline-size: 56rem;
+  margin-inline: auto;
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.bot-adv-h {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  color: var(--c-text-primary);
+}
+
+.bot-rules,
+.bot-rules-cards,
+.bot-adv-this,
+.bot-adv-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.bot-rules .section-hint,
+.bot-adv-field .section-hint,
+.bot-adv-this .section-hint {
+  margin: 0;
+}
+
+.bot-adv-label {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--c-text-primary);
+}
+
+.bot-adv-memory-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.bot-adv-memory-actions:not(:has(button:not([hidden]))) {
+  display: none;
+}
+
+.bot-adv-memory-text {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  max-block-size: 20rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: var(--fs-sm);
+  background: var(--c-bg-secondary);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r);
+}
+
+.bot-adv-model-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.bot-adv-model .page-select,
+.bot-adv-effort .page-select {
+  max-inline-size: 24rem;
+}
+
+.bot-adv-link {
+  padding: 0;
+  font: inherit;
+  color: var(--c-accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+@media (any-hover: hover) {
+  .bot-adv-link:hover,
+  .bot-adv-back:hover {
+    text-decoration: underline;
+  }
+}
+
+/* A rule card: a box on the page with its header row, folded or open. */
+.bot-rule {
+  overflow: clip;
+  background: var(--c-bg-secondary);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+}
+
+.bot-rule-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.bot-rule-head {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  color: var(--c-text-primary);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.bot-rule-head[aria-expanded="true"] > .disclosure-chevron {
+  --chev-turn: 0deg;
+}
+
+.bot-rule-head > .disclosure-chevron {
+  color: var(--c-text-tertiary);
+  margin-block-start: calc((1lh - var(--chev-size)) / 2);
+}
+
+.bot-rule-text {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.bot-rule-title {
+  font-weight: var(--fw-medium);
+}
+
+.bot-rule-say,
+.bot-rule-status {
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.bot-rule-say {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.bot-rule-status .warn,
+.bot-rule-status-block .warn {
+  color: var(--c-warning);
+}
+
+.bot-rule-enabled {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+  white-space: nowrap;
+}
+
+.bot-rule-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-1) var(--sp-3) var(--sp-3);
+}
+
+.bot-rule .bot-rule-prompt {
+  field-sizing: content;
+  min-block-size: 4.75rem;
+}
+
+.bot-rule-body .section-hint,
+.bot-rule-status-block p {
+  margin: 0;
+}
+
+.bot-rule-body .field-error {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.bot-rule-actions,
+.bot-rule-deleted {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.bot-rule-status-block {
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.bot-rule-deleted {
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+/* One rule's flow (rule-flow.ts): items and groups on the sortable list, each group's joiner at
+ * its head, the root's above the list. */
+.rule-flow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.rule-flow-root,
+.rule-flow-joiner-row,
+.rule-flow-group-head,
+.rule-flow-line,
+.rule-flow-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.rule-flow-joiner {
+  min-inline-size: 3rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.rule-flow-item {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-inline-size: 0;
+  padding-block: var(--sp-1);
+}
+
+.rule-flow-line > svg {
+  flex: none;
+  color: var(--c-text-secondary);
+}
+
+.rule-flow-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.rule-flow-fields:empty {
+  display: none;
+}
+
+.rule-flow-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.rule-flow-label {
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.rule-flow-number {
+  inline-size: 5rem;
+}
+
+.rule-flow-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  inline-size: 100%;
+}
+
+.rule-flow-option {
+  display: flex;
+  flex-direction: column;
+}
+
+.rule-flow-option label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.rule-flow-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.rule-flow-day[aria-pressed="true"] {
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+}
+
+.rule-flow-more {
+  margin-inline-start: auto;
+}
+
+.rule-flow-end {
+  padding-block: var(--sp-1);
+  padding-inline-start: var(--hit-floor);
+}
+
+@media (any-hover: hover) {
+  .bot-rule-row:hover {
+    background: var(--c-hover);
+  }
+}
+
+@media (width <= 48rem) {
+  .bot-setup {
+    place-items: start center;
+    padding: var(--sp-4) var(--sp-3);
+  }
+
+  .bot-setup-starts {
+    grid-template-columns: 1fr;
+  }
+
+  .bot-adv-bar {
+    padding-inline: var(--sp-3);
+  }
+
+  .bot-adv-col {
+    padding: var(--sp-3);
+  }
+}
+
+.bot-adv-errors {
+  margin: 0 var(--sp-4) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  color: var(--c-text-primary);
+}
+
+.bot-adv-errors p,
+.bot-adv-errors ul {
+  margin: 0;
+}
+
+.bot-adv-errors ul {
+  padding-inline-start: var(--sp-4);
+}
+
+.bot-rule-test {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.bot-rule-test-with,
+.bot-rule-test-sample {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.bot-rule-test-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.bot-rule-test-result p,
+.bot-rule-test-leaves {
+  margin: 0;
+}
+
+.bot-rule-test-outcome {
+  font-weight: 600;
+}
+
+.bot-rule-test-leaves {
+  padding: 0;
+  list-style: none;
+}
+
+.bot-rule-test-leaf {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.bot-rule-test-leaf.is-true svg {
+  color: var(--c-green);
+}
+
+.bot-rule-test-leaf.is-false svg {
+  color: var(--c-red);
+}
+
+.bot-rule-test-leaf.is-unknown svg {
+  color: var(--c-yellow);
+}
+
+.bot-rule-test-text {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  background: var(--c-well);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The Bot pill (bot-pill.ts): the phone's words replace the desktop's below 48rem, where the rule's name is dropped. */
+.pill-bot {
+  gap: var(--sp-1);
+  white-space: nowrap;
+
+  &.is-warn {
+    color: var(--c-warning);
+  }
+}
+
+.pill-bot-phone {
+  display: none;
+}
+
+@media (width < 48rem) {
+  .pill-bot-text:not(.pill-bot-phone) {
+    display: none;
+  }
+
+  .pill-bot-phone {
+    display: inline;
+  }
+}
+
+/* The composer under the Bot screens (bot-view.ts `syncBotCovers`). A draft keeps its disabled box and Send. The
+   Advanced page has its own model and approval controls, so the composer steps aside, but a waiting question's card
+   stays: a supervised Bot's turn may wait on it. */
+[id="prompt-form"][data-bot-draft] .pill-slot,
+[id="prompt-form"][data-bot-page] > :not(.decision-dock),
+[id="prompt-form"][data-bot-page]:not(:has(> .decision-dock:not(.hidden))) {
+  display: none;
+}

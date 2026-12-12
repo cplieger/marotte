@@ -43,6 +43,10 @@ import { setParkedViewExemption } from "./messages.js";
 import { onPopState } from "./router.js";
 import type { Route } from "./route-path.js";
 import { initEmptyChatLogo } from "./empty-chat-logo.js";
+import { initBotSetup } from "./bot-setup.js";
+import { initBotPill } from "./bot-pill.js";
+import { initBotPauseButton } from "./bot-pause.js";
+import { initBotAdvanced } from "./bot-advanced.js";
 import { refreshRuntimeLine } from "./status.js";
 import { initShellPanel, revealShellKeys } from "./shell.js";
 import { focusComposerOnTyping } from "./composer-type-ahead.js";
@@ -73,7 +77,7 @@ import { initTooltips } from "./tooltip.js";
 import { guardBackspaceChars } from "./backspace-char.js";
 import { initHistorySection } from "./history-section.js";
 import { initRunsSection } from "./runs-section.js";
-import { initNewChatControl } from "./new-chat-control.js";
+import { initNewBotControl, initNewChatControl } from "./new-chat-control.js";
 import { initKeyboardShortcuts } from "./keys.js";
 import { openShortcutsSheet } from "./shortcuts.js";
 import {
@@ -83,6 +87,7 @@ import {
 } from "./find-dispatch.js";
 import { handleFilesTypeAhead } from "./files-search.js";
 import {
+  createBotSession,
   createSession,
   sendPrompt,
   installStoreSubscribers,
@@ -504,6 +509,7 @@ function setupInput(): void {
     void createSession();
     $.sidebar.classList.remove("open");
   });
+  initNewBotControl($.newBotBtn, $.sidebar, createBotSession);
   $.menuToggle.addEventListener("click", () => $.sidebar.classList.toggle("open"));
   $.sidebarClose.addEventListener("click", () => {
     $.sidebar.classList.remove("open");
@@ -512,10 +518,14 @@ function setupInput(): void {
   // The model switcher owns its button click, popover, queue and outside-click dismissal.
   initModelSwitcher(() => fetchCatalog());
   initEmptyChatLogo();
+  initBotSetup();
+  initBotAdvanced(() => fetchCatalog());
   // The role picker owns the prompt-bar role pill (expand, list, selection).
   initRolePicker(() => {
     void fetchCatalog();
   });
+  initBotPill();
+  initBotPauseButton();
   initProfilePill();
   // Queued-prompt chips (pending sends buffered while a turn is in flight).
   initPendingSteers();

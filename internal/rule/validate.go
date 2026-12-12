@@ -18,7 +18,11 @@ const (
 	sentenceLeadsBranch = "“Triggered by” only leads a branch"
 	sentenceTooLarge    = `This Bot's rules could hold more waiting events than a Bot can store. Lower "keep up to" on a trigger.`
 	sentenceTooMany     = "This Bot's rules could hold more than a Bot can store. Remove a trigger or a rule."
+	sentenceSharedID    = "Another rule has a trigger with this id"
 )
+
+// MaxIDLen is the longest rule or trigger id ValidID takes.
+const MaxIDLen = 32
 
 // opNotGroup is the NOT group the condition model has none of, refused with the sentence that points at each
 // item's own negative. It stays untyped so the wire codegen leaves it out of CondOp's values.
@@ -32,11 +36,11 @@ func (e *errList) add(path, msg string) { *e = append(*e, FieldError{Field: path
 
 // Validate checks one rule's spec in full and answers every error, each at its JSON path; nil when it is valid.
 // The context-mention check is command.ValidateRuleSpec's, which calls this.
-func Validate(spec Spec, ctx ValidateContext) []FieldError {
+func Validate(spec Spec) []FieldError {
 	var errs errList
 	checkName(spec.Name, errs.add)
 	checkPrompt(spec.Prompt, errs.add)
-	checkTriggers(spec.Triggers, ctx, errs.add)
+	checkTriggers(spec.Triggers, errs.add)
 	if spec.Condition != nil {
 		checkCondition(&spec, errs.add)
 	}
@@ -75,40 +79,35 @@ func checkPrompt(prompt string, add addFunc) {
 	}
 }
 
-func checkTriggers(ts []Trigger, ctx ValidateContext, add addFunc) {
+func checkTriggers(ts []Trigger, add addFunc) {
 	if len(ts) == 0 || len(ts) > maxTriggers {
 		add("triggers", fmt.Sprintf("A rule has 1 to %d triggers", maxTriggers))
 	}
 	seen := map[string]bool{}
 	for i := range ts {
 		path := fmt.Sprintf("triggers[%d]", i)
-		checkTriggerID(ts[i].ID, ctx, seen, path+".id", add)
+		checkTriggerID(ts[i].ID, seen, path+".id", add)
 		checkTrigger(&ts[i], path, add)
 	}
 }
 
-func checkTriggerID(id string, ctx ValidateContext, seen map[string]bool, path string, add addFunc) {
-	if id == "" {
-		return
-	}
+func checkTriggerID(id string, seen map[string]bool, path string, add addFunc) {
 	switch {
+	case !ValidID(id):
+		add(path, fmt.Sprintf("A trigger's id is 1 to %d letters, digits, - or _", MaxIDLen))
 	case seen[id]:
 		add(path, "Two triggers have this id")
-	case strings.HasPrefix(id, NewIDPrefix):
-		if !validRef(id[len(NewIDPrefix):]) {
-			add(path, "A new trigger's id is new: and 1 to 16 letters, digits, - or _")
-		}
-	case !ctx.Kept[id]:
-		add(path, "This rule has no trigger with this id")
 	}
 	seen[id] = true
 }
 
-func validRef(ref string) bool {
-	if ref == "" || len(ref) > 16 {
+// ValidID reports whether id can name a rule or a trigger: 1 to MaxIDLen letters, digits, - or _. A save stores
+// every id as sent; the client mints new ones.
+func ValidID(id string) bool {
+	if id == "" || len(id) > MaxIDLen {
 		return false
 	}
-	return !strings.ContainsFunc(ref, func(r rune) bool {
+	return !strings.ContainsFunc(id, func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_'
 	})
 }
@@ -537,14 +536,15 @@ const (
 	triggerStateBytes = 29 * kib
 )
 
-// ValidateBot checks what binds a Bot's rules together, specs in the order sent with nil for a rule the size check
-// skips: at most MaxRules, and the other rules' worst-case size at most maxBotBytes, refused at the largest hold cap
-// when lowering one can help.
+// ValidateBot checks what binds a Bot's rules together, specs in the order sent with nil for a rule it skips: at most
+// MaxRules, no trigger id in two rules, and the other rules' worst-case size at most maxBotBytes, refused at the
+// largest hold cap when lowering one can help.
 func ValidateBot(specs []*Spec) []FieldError {
 	var errs errList
 	if len(specs) > MaxRules {
 		errs.add("rules", fmt.Sprintf("A Bot has at most %d rules", MaxRules))
 	}
+	checkSharedTriggerIDs(specs, errs.add)
 	size, largest := worstCase(specs)
 	switch {
 	case size <= maxBotBytes:
@@ -554,6 +554,23 @@ func ValidateBot(specs []*Spec) []FieldError {
 		errs.add(largest, sentenceTooLarge)
 	}
 	return errs
+}
+
+// checkSharedTriggerIDs refuses a trigger id an earlier rule also holds, so a trigger id names one trigger in the Bot.
+func checkSharedTriggerIDs(specs []*Spec, add addFunc) {
+	owner := map[string]int{}
+	for i, spec := range specs {
+		if spec == nil {
+			continue
+		}
+		for j, t := range spec.Triggers {
+			if o, ok := owner[t.ID]; ok && o != i {
+				add(fmt.Sprintf("rules[%d].triggers[%d].id", i, j), sentenceSharedID)
+				continue
+			}
+			owner[t.ID] = i
+		}
+	}
 }
 
 // worstCase answers the Bot's worst-case encoded size and the path of its largest hold cap, the first on a tie.

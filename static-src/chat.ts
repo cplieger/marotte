@@ -81,6 +81,7 @@ import { $ } from "./dom.js";
 import { info } from "./toast.js";
 import { chatNotice, named, noticeSubject } from "./notice-subject.js";
 import { cancelTurn, createChat, forkChat, setMode, type CreatedChat } from "./actions/chat.js";
+import { createBot } from "./actions/bots.js";
 import { ActionError } from "./actions/index.js";
 import { SWITCH_LOAD_MS } from "./tab-view.js";
 import { newOpID } from "./transport.js";
@@ -535,6 +536,31 @@ export async function createSession(initialPrompt?: string): Promise<string> {
   }
   if (sends) {
     void submitPrompt(id, initialPrompt);
+  }
+  return id;
+}
+
+/** Create a Bot draft and show it as `createSession` shows a new chat, sending nothing: a draft takes no
+ *  message until it is created. Resolves to the id, or "" when refused. */
+export async function createBotSession(): Promise<string> {
+  const ticket = claimNavigation();
+  const opID = newOpID();
+  beginAdopt(opID);
+  const created = await createBot.dispatch({ opID });
+  if (created === null) {
+    opFailed(opID);
+    return "";
+  }
+  seedChat(created.chat);
+  const id = created.chat.id;
+  const tabID = adoptCreatedTab(opID, created);
+  if (!navigationHeld(ticket)) {
+    return id;
+  }
+  setActive(id);
+  retargetComposer(id);
+  if (tabID !== "") {
+    void activateTab(tabID);
   }
   return id;
 }

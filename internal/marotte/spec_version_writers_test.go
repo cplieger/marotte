@@ -11,8 +11,9 @@ import (
 	"testing"
 )
 
-// specVersionWrites names each function in the module's non-test Go code that assigns, increments, takes the address
-// of or sets in a literal a field called SpecVersion, as "<path>:<func>".
+// specVersionWrites names each function in the module's non-test Go code that assigns, increments or takes the address
+// of a field called SpecVersion, or sets it in a Bot literal (or one whose type is elided), as "<path>:<func>". A
+// header's copy in a BotSummary literal reads the field.
 func specVersionWrites(t *testing.T, root string) []string {
 	t.Helper()
 	var out []string
@@ -67,9 +68,18 @@ func writesSpecVersion(n ast.Node) bool {
 		return isField(n.X)
 	case *ast.UnaryExpr:
 		return n.Op == token.AND && isField(n.X)
-	case *ast.KeyValueExpr:
-		key, ok := n.Key.(*ast.Ident)
-		return ok && key.Name == "SpecVersion"
+	case *ast.CompositeLit:
+		if n.Type != nil && !namesBot(n.Type) {
+			return false
+		}
+		return slices.ContainsFunc(n.Elts, func(e ast.Expr) bool {
+			kv, ok := e.(*ast.KeyValueExpr)
+			if !ok {
+				return false
+			}
+			key, ok := kv.Key.(*ast.Ident)
+			return ok && key.Name == "SpecVersion"
+		})
 	}
 	return false
 }
@@ -85,6 +95,41 @@ func TestBotSpecVersion_OnlyBotWriterWritesIt(t *testing.T) {
 	for _, w := range writes {
 		if w != "internal/marotte/domain_bot.go:BotWriter" {
 			t.Errorf("%s writes SpecVersion, want only BotWriter to", w)
+		}
+	}
+}
+
+// namesBot reports whether a literal's type is Bot, in this package or another.
+func namesBot(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.Ident:
+		return e.Name == "Bot"
+	case *ast.SelectorExpr:
+		return e.Sel.Name == "Bot"
+	}
+	return false
+}
+
+func TestWritesSpecVersion_ReadsOnlyABotLiteralsKey(t *testing.T) {
+	cases := map[string]bool{
+		"Bot{SpecVersion: 1}":                    true,
+		"marotte.Bot{SpecVersion: 1}":            true,
+		"[]Bot{{SpecVersion: 1}}":                true,
+		"BotSummary{SpecVersion: b.SpecVersion}": false,
+		"Bot{Goal: \"g\"}":                       false,
+	}
+	for src, want := range cases {
+		expr, err := parser.ParseExpr(src)
+		if err != nil {
+			t.Fatalf("parse %s: %v", src, err)
+		}
+		got := false
+		ast.Inspect(expr, func(n ast.Node) bool {
+			got = got || writesSpecVersion(n)
+			return true
+		})
+		if got != want {
+			t.Errorf("writesSpecVersion(%s) = %v, want %v", src, got, want)
 		}
 	}
 }

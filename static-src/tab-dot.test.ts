@@ -2812,6 +2812,7 @@ describe("a Bot row's meta follows its own turn", () => {
         idle_minutes: 30,
         rules: 1,
         rules_version: 1,
+        spec_version: 0,
         next_at: Date.now() - 10 * MIN,
       },
     });

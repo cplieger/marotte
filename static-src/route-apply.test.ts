@@ -151,6 +151,11 @@ vi.mock("./docs.js", async (importOriginal) => ({
   showDocsTab: vi.fn(),
   refreshDocsView: vi.fn(),
 }));
+vi.mock("./bot-advanced.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  openBotAdvanced: vi.fn(),
+  closeBotAdvanced: vi.fn(() => Promise.resolve(true)),
+}));
 vi.mock("./api-client.js", async (importOriginal) => ({
   ...(await importOriginal<typeof ApiClient>()),
   apiGetTyped: (await import("./__test-helpers__/tabs-server.js")).tabListRead(),
@@ -164,6 +169,7 @@ import { jumpToTurn as jumpToTurnFn } from "./turn-rail.js";
 
 const jumpToTurn = vi.mocked(jumpToTurnFn);
 import { applyRoute } from "./route-apply.js";
+import { closeBotAdvanced, openBotAdvanced } from "./bot-advanced.js";
 import { replaceRoute } from "./router.js";
 import { registerTabOpeners, _resetTabOpenersForTest } from "./tab-materialize.js";
 import { ingestTabsChanged, listTabs, _resetTabsSyncForTest } from "./tabs-sync.js";
@@ -280,6 +286,50 @@ describe("applyRoute for a turn permalink", () => {
     await applyRoute({ kind: "chat", id: "c1", turn: 7 }, "deeplink");
     await settled(() => jumpToTurn.mock.calls.length > 0, "the permalink's jump ran");
     expect(jumpToTurn.mock.calls).toEqual([["c1", 7]]);
+  });
+});
+
+// A Bot's Advanced page is `/chat/{id}/bot`: the Bot's own tab, then the page.
+describe("applyRoute for a Bot's page", () => {
+  const bot = {
+    id: "c1",
+    bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 1, spec_version: 0 },
+  };
+
+  beforeEach(() => {
+    vi.mocked(openBotAdvanced).mockClear();
+    vi.mocked(closeBotAdvanced).mockClear();
+    vi.mocked(switchSession).mockReset();
+    vi.mocked(switchSession).mockResolvedValue("activated");
+  });
+
+  it("opens the Bot's tab, then its page", async () => {
+    vi.mocked(get).mockReturnValue(bot as ReturnType<typeof get>);
+    vi.mocked(getActiveId).mockReturnValue("c1");
+    await applyRoute({ kind: "chat", id: "c1", bot: true }, "deeplink");
+    await settled(() => vi.mocked(openBotAdvanced).mock.calls.length > 0, "the page opened");
+    expect(switchSession).toHaveBeenCalledWith("c1");
+    expect(openBotAdvanced).toHaveBeenCalledWith("c1");
+    expect(replaceRoute).not.toHaveBeenCalled();
+  });
+
+  it("canonicalizes the segment away on a chat that is not a Bot", async () => {
+    vi.mocked(get).mockReturnValue({ id: "c1" } as ReturnType<typeof get>);
+    vi.mocked(getActiveId).mockReturnValue("c1");
+    useSteppableClock();
+    await applyRoute({ kind: "chat", id: "c1", bot: true }, "deeplink");
+    await vi.runAllTimersAsync();
+    expect(replaceRoute).toHaveBeenCalledWith({ kind: "chat", id: "c1" });
+    expect(switchSession).toHaveBeenCalledWith("c1");
+    expect(openBotAdvanced).not.toHaveBeenCalled();
+  });
+
+  it("leaves the page for the view under it when Back lands on the Bot's chat", async () => {
+    vi.mocked(get).mockReturnValue(bot as ReturnType<typeof get>);
+    vi.mocked(getActiveId).mockReturnValue("c1");
+    await applyRoute({ kind: "chat", id: "c1" }, "deeplink");
+    await settled(() => vi.mocked(closeBotAdvanced).mock.calls.length > 0, "the page closed");
+    expect(openBotAdvanced).not.toHaveBeenCalled();
   });
 });
 

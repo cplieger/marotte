@@ -239,43 +239,67 @@ describe("the composer, measured at real viewport sizes", () => {
       if (model !== null) {
         model.textContent = "model-alpha-4.5-thinking";
       }
-      const at = `${String(w)}x${String(h)} ${tier}`;
-      const pills = [
+      const census = [
         ...document.querySelectorAll<HTMLElement>(".prompt-pills > .pill-slot > .pill"),
       ];
-      expect(
-        pills.map((p) => p.id),
-        at,
-      ).toEqual([
+      expect(census.map((p) => p.id)).toEqual([
         "context-indicator",
         "switch-model-btn",
         "profile-pill",
         "role-pill",
+        "bot-pill",
         "chat-options-btn",
         "task-list-pill",
       ]);
-      const gaps = pills
-        .slice(1)
-        .map((p, i) => p.getBoundingClientRect().left - pills[i]!.getBoundingClientRect().right);
-      const first = gaps[0]!;
-      expect(first, `${at}: the row has a gap`).toBeGreaterThan(0);
-      for (const [i, g] of gaps.entries()) {
-        expect(g, `${at}: the gap before ${pills[i + 1]!.id}`).toBeCloseTo(first, 1);
-      }
-      if (w === 390) {
-        const send = document.getElementById("send-btn");
-        if (send === null) {
-          throw new Error("the composer subtree did not mount");
-        }
-        const spacer = document.querySelector(".pill-spacer")!.getBoundingClientRect().width;
-        const last = pills.at(-1)!.getBoundingClientRect().right;
-        expect(send.getBoundingClientRect().left - last, `${at}: the gap before Send`).toBeCloseTo(
-          first + spacer,
-          1,
-        );
+      // A Bot's chat draws the Bot pill in the mode pill's place, so each row is measured as each chat shows it.
+      for (const bot of [false, true]) {
+        document.getElementById("role-pill")?.classList.toggle("hidden", bot);
+        const botPill = document.getElementById("bot-pill")!;
+        botPill.classList.toggle("hidden", !bot);
+        botPill.textContent = bot ? "Every 2 hours" : "";
+        await new Promise(requestAnimationFrame);
+        rowGaps(w, bot);
       }
     }
   });
+
+  function rowGaps(w: number, bot: boolean): void {
+    const at = `${String(w)} ${bot ? "a Bot" : "a chat"}`;
+    const pills = [
+      ...document.querySelectorAll<HTMLElement>(".prompt-pills > .pill-slot > .pill:not(.hidden)"),
+    ];
+    expect(
+      pills.map((p) => p.id),
+      at,
+    ).toEqual([
+      "context-indicator",
+      "switch-model-btn",
+      "profile-pill",
+      bot ? "bot-pill" : "role-pill",
+      "chat-options-btn",
+      "task-list-pill",
+    ]);
+    const gaps = pills
+      .slice(1)
+      .map((p, i) => p.getBoundingClientRect().left - pills[i]!.getBoundingClientRect().right);
+    const first = gaps[0]!;
+    expect(first, `${at}: the row has a gap`).toBeGreaterThan(0);
+    for (const [i, g] of gaps.entries()) {
+      expect(g, `${at}: the gap before ${pills[i + 1]!.id}`).toBeCloseTo(first, 1);
+    }
+    if (w === 390) {
+      const send = document.getElementById("send-btn");
+      if (send === null) {
+        throw new Error("the composer subtree did not mount");
+      }
+      const spacer = document.querySelector(".pill-spacer")!.getBoundingClientRect().width;
+      const last = pills.at(-1)!.getBoundingClientRect().right;
+      expect(send.getBoundingClientRect().left - last, `${at}: the gap before Send`).toBeCloseTo(
+        first + spacer,
+        1,
+      );
+    }
+  }
 
   it("matches the two rows on a touch DESKTOP, which is the case a width query cannot reach", async () => {
     // Wide coarse: a width query cannot see the tier, so the textarea could sit over a taller pill row.

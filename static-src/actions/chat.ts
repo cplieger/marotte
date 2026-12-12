@@ -65,6 +65,7 @@ import type {
   InterruptMode,
 } from "../wire/types.gen.js";
 import { impactRefusal } from "./close-impact.js";
+import { createRefusal } from "./tabs.js";
 import { seg } from "../path-segment.js";
 
 const onChat = ({ chatID }: { readonly chatID: string }): string => chatID;
@@ -96,7 +97,7 @@ export const createChat = defineAction<{ opID: string; name?: string }, CreatedC
     );
     return chatFromReply(r, signal, "create a chat");
   },
-  error: "Could not create a chat",
+  error: (_args, err) => createRefusal("Could not create a chat", err),
 });
 
 /** What a creating command committed: the chat and the tab opened for it in the same operation,
@@ -108,7 +109,7 @@ export interface CreatedChat {
 }
 
 /** The chat a creating command returned; a reply with no chat throws even at HTTP 200. */
-function chatFromReply(r: SendResult, signal: AbortSignal, what: string): CreatedChat {
+export function chatFromReply(r: SendResult, signal: AbortSignal, what: string): CreatedChat {
   if (!r.ok) {
     if (signal.aborted || r.code === "cancelled") {
       throw new ActionError("cancelled", { code: "cancelled" });

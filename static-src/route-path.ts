@@ -31,6 +31,8 @@ interface RouteChat {
   /** The turn this URL asks to land on, by its session-absolute ordinal (`#turn-<n>`). A
    *  fragment, because the tab's identity is `(chat, id)`. */
   turn?: number;
+  /** The Bot's Advanced page, `/chat/{id}/bot`; it shows no transcript, so it carries no turn. */
+  bot?: true;
 }
 interface RouteGit {
   kind: "git";
@@ -187,6 +189,9 @@ export function parseRoute(pathname: string, hash: string): Route {
           return { kind: "subagent", chat: id, id: subtask };
         }
       }
+      if (segments[2] === "bot" && segments.length === 3) {
+        return { kind: "chat", id, bot: true };
+      }
       const turn = parseHashTurn(hash);
       return turn !== undefined ? { kind: "chat", id, turn } : { kind: "chat", id };
     }
@@ -326,6 +331,9 @@ export function buildPath(route: Route): string {
     case "chat":
       if (route.id === "") {
         return "/";
+      }
+      if (route.bot === true) {
+        return `/chat/${encodeURIComponent(route.id)}/bot`;
       }
       return route.turn !== undefined && route.turn > 0
         ? `/chat/${encodeURIComponent(route.id)}#turn-${String(route.turn)}`
