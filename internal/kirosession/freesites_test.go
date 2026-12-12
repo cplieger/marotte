@@ -92,7 +92,7 @@ var flagged = map[string]struct {
 // marotte's own prefix cut (shortName) and other modules by full path, each read to make no os or unix write in its body. Interface methods are named
 // by their interface: (runDiskStore).RemoveFinishedRun is this package's removal.
 var reviewedCalls = set(
-	"chat.NoHeader", "ids.ValidSessionID", "(*chat.TurnRead).Entries", "(*github.com/cplieger/go/keylock.Set[K]).Lock", "(*runlease.Store).SetDepth",
+	"chat.NoHeader", "ids.ValidSessionID", "(*chat.TurnRead).Entries", "(*chat.TurnRead).Range", "(*github.com/cplieger/go/keylock.Set[K]).Lock", "(*runlease.Store).SetDepth",
 	"(*runlease.Store).List", "(*runlease.Store).Unread", "(*turnlog.Turn).Close", "(*turnlog.Turn).ID", "(*turnlog.Turn).Meter",
 	"(*turnlog.Turn).OpenEntries", "(*turnlog.Turn).SealOpen", "(chat.SessionOwners).Of",
 	"(marotte.RunStatus).Active", "(marotte.RunStatus).Terminal", "(rpcerr.Mapped).Throttle",
