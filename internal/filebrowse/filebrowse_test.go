@@ -430,6 +430,51 @@ func TestWriteFile_InvalidJSON(t *testing.T) {
 	}
 }
 
+// TestWriteFile_RoundTripsANoncharacter: the editor sends back the text it loaded, and a file can hold a
+// Unicode noncharacter, raw or as JSON's escape.
+func TestWriteFile_RoundTripsANoncharacter(t *testing.T) {
+	for _, c := range []struct{ name, body string }{
+		{"raw", "{\"content\":\"a\uffffb\"}"},
+		{"escaped", `{"content":"a\uffffb"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, dir, prefix := testDir(t)
+			if rec := putReq(t, h, "/api/file?path="+prefix+"/nonchar.txt", c.body); rec.Code != http.StatusOK {
+				t.Fatalf("PUT = %d, want 200; body %s", rec.Code, rec.Body)
+			}
+			if data, _ := os.ReadFile(filepath.Join(dir, "nonchar.txt")); string(data) != "a\uffffb" {
+				t.Errorf("disk content = %q, want %q", data, "a\uffffb")
+			}
+			rec := getReq(t, h, "/api/file?path="+prefix+"/nonchar.txt")
+			var resp struct{ Content string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Content != "a\uffffb" {
+				t.Errorf("GET = %d content %q (%v), want %q", rec.Code, resp.Content, err, "a\uffffb")
+			}
+		})
+	}
+}
+
+func TestWriteFile_RefusesABodyItCannotTakeWhole(t *testing.T) {
+	for _, c := range []struct{ name, body string }{
+		{"empty", ""},
+		{"null", "null"},
+		{"unknown member", `{"content":"x","mode":1}`},
+		{"trailing data", `{"content":"x"} {}`},
+		{"invalid UTF-8", "{\"content\":\"a\xffb\"}"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, dir, prefix := testDir(t)
+			rec := putReq(t, h, "/api/file?path="+prefix+"/x.txt", c.body)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid json") {
+				t.Errorf("PUT %q = %d %s, want 400 invalid json", c.body, rec.Code, rec.Body)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "x.txt")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a refused PUT left x.txt on disk (stat err %v)", err)
+			}
+		})
+	}
+}
+
 func TestFile_MethodNotAllowed(t *testing.T) {
 	h, _, prefix := testDir(t)
 	mux := http.NewServeMux()

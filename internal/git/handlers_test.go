@@ -503,7 +503,7 @@ func TestDecodePostBodyOptional_EmptyBodyIgnored(t *testing.T) {
 }
 
 // TestSyncHandlers_OversizeBodyRefusedBeforeGit pins the refusal on the four handlers
-// whose body is advisory: an oversize body means the server stopped reading before Repo
+// whose body is optional: an oversize body means the server stopped reading before Repo
 // arrived, and a zero Repo resolves to the WORKSPACE ROOT, so waving it through runs
 // push/pull/stash against the wrong tree and answers 200. The status is what proves git
 // was never reached — writeCmdResult answers 200 either way, so only the decode refuses.
@@ -2012,6 +2012,26 @@ func TestHandleDiscard_ClearsTrackedAndUntracked(t *testing.T) {
 	}
 }
 
+// A path from the status listing can hold a Unicode noncharacter, and the panel sends it back unchanged.
+func TestHandleStage_APathHoldingANoncharacter(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	const name = "a\uffffb.txt"
+	writeFileT(t, dir, name, "x\n")
+
+	h := newTestHandler(t, dir)
+	req := httptest.NewRequest(http.MethodPost, "/api/git/stage", strings.NewReader(`{"files":[`+strconv.Quote(name)+`]}`))
+	rec := httptest.NewRecorder()
+	h.handleStage(rec, req)
+
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"error"`) {
+		t.Fatalf("stage %q = %d %q, want 200 with no error envelope", name, rec.Code, rec.Body.String())
+	}
+	if staged := runGitOut(t, dir, "-c", "core.quotePath=false", "diff", "--cached", "--name-only"); !strings.Contains(staged, name) {
+		t.Errorf("staged changes = %q, want %q staged", staged, name)
+	}
+}
+
 // A discard failure must name a cause: the message joins per-subcommand
 // failures, so an empty subprocess output would render as a bare "<subcommand>:".
 func TestHandleDiscard_FailureNamesACause(t *testing.T) {
@@ -2609,6 +2629,7 @@ func TestHandlePush_ValidationMatrix(t *testing.T) {
 		{"empty_body_proceeds", "", http.StatusOK},
 		{"malformed_json_refused", "{not-json", http.StatusBadRequest},
 		{"truncated_json_refused", `{"repo":"myrepo"`, http.StatusBadRequest},
+		{"unknown_member_refused", `{"repo":"myrepo","force":true}`, http.StatusBadRequest},
 		{"valid_repo_proceeds", `{"repo":"myrepo"}`, http.StatusOK},
 		{"traversal_repo_clamped_to_workdir", `{"repo":"../escape"}`, http.StatusOK},
 	}

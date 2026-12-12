@@ -1,9 +1,6 @@
 package agent
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"unicode/utf8"
 
@@ -62,7 +59,7 @@ func (rt *Runtime) handleView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var v marotte.PageView
-	if err := decodeEventReport(w, r, &v); err != nil || !validPageView(&v) {
+	if err := httpreply.DecodeJSONInto(w, r, &v, maxEventReportBytes); err != nil || !validPageView(&v) {
 		httpreply.Refuse(w, r, http.StatusBadRequest, eventReportInvalidCode, "malformed view report")
 		return
 	}
@@ -80,7 +77,7 @@ func (rt *Runtime) handleNotice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var n marotte.NoticeReport
-	if err := decodeEventReport(w, r, &n); err != nil || !httpserver.ValidRequestID(n.ID) ||
+	if err := httpreply.DecodeJSONInto(w, r, &n, maxEventReportBytes); err != nil || !httpserver.ValidRequestID(n.ID) ||
 		(n.Outcome != marotte.NoticeShown && n.Outcome != marotte.NoticeDeclined) {
 		httpreply.Refuse(w, r, http.StatusBadRequest, eventReportInvalidCode, "malformed notice report")
 		return
@@ -106,20 +103,6 @@ func reportTag(w http.ResponseWriter, r *http.Request) (string, bool) {
 		return "", false
 	}
 	return tag, true
-}
-
-// decodeEventReport decodes exactly one JSON object of known fields from a body of at most maxEventReportBytes.
-func decodeEventReport(w http.ResponseWriter, r *http.Request, v any) error {
-	httpserver.LimitBody(w, r, maxEventReportBytes)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return httpserver.ErrTrailingData
-	}
-	return nil
 }
 
 // validPageView reports whether v names a page by id and, unless it is a close, a tab the ledger

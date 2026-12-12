@@ -35,7 +35,7 @@ func TestPATLogin_ValidatesItsBodyAndAnswersTheServerMintedID(t *testing.T) {
 		message    string
 	}{
 		{"an unknown kind", `{"kind":"bitbucket","token":"t"}`, http.StatusBadRequest, codeKindInvalid, ""},
-		{"a null body", `null`, http.StatusBadRequest, codeKindInvalid, ""},
+		{"a null body", `null`, http.StatusBadRequest, "", "invalid json"},
 		{"an array body", `[{"kind":"github","token":"t"}]`, http.StatusBadRequest, "", "invalid json"},
 		{"a trailing value", `{"kind":"github","token":"t"}{"kind":"gitlab"}`, http.StatusBadRequest, "", "invalid json"},
 		{"a host with a path", `{"kind":"gitea","host":"git.test/x","token":"t"}`, http.StatusBadRequest, "", errHostInvalid.Error()},

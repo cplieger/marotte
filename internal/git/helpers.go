@@ -22,9 +22,7 @@ func decodePostBody(w http.ResponseWriter, r *http.Request, v any, decodeErrMsg 
 	return httpreply.DecodeBody(w, r, v, decodeErrMsg)
 }
 
-// decodePostBodyOptional enforces the body cap and decodes into v; an absent body is allowed (v
-// stays zero) because push/pull/stash name no required field. A malformed body writes a 400 and an
-// oversize one a 413, and both return false.
+// decodePostBodyOptional is httpreply.DecodeBodyOptional; that function owns which bodies proceed.
 func decodePostBodyOptional(w http.ResponseWriter, r *http.Request, v any) bool {
 	return httpreply.DecodeBodyOptional(w, r, v)
 }

@@ -1,12 +1,17 @@
 package httpreply
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/jsonx"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
 
@@ -23,9 +28,7 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		BadRequest(w, "expected "+MIMETypeJSON)
 		return false
 	}
-	// httpserver.DecodeJSONInto caps, decodes and rejects trailing data but writes
-	// nothing, so the 413/400 split and the envelope are written here.
-	if err := httpserver.DecodeJSONInto(w, r, v, httpserver.MaxJSONBody); err != nil {
+	if err := DecodeJSONInto(w, r, v, httpserver.MaxJSONBody); err != nil {
 		if refuseTooLarge(w, r, err) {
 			return false
 		}
@@ -35,6 +38,47 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+// DecodeJSONInto is httpserver.DecodeJSONInto admitting a Unicode noncharacter, raw or escaped, which a listed file
+// name, a file or a pasted prompt can hold. httpserver v3 through dev.25 refuses one with no opt-out; delete this copy
+// once the pinned httpserver.DecodeJSONInto stops setting RefuseNoncharacters.
+// Its error is the *http.MaxBytesError past maxBytes, io.EOF for an empty or blank body or a top-level null into
+// a struct, httpserver.ErrUnknownField, httpserver.ErrTrailingData, or jsonx.Unmarshal's own.
+func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
+	httpserver.LimitBody(w, r, maxBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	value := bytes.Trim(data, " \t\r\n")
+	if len(value) == 0 || string(value) == "null" && pointsAtStruct(v) {
+		return io.EOF
+	}
+	if err := jsonx.Unmarshal(data, v, jsonx.Limits{MaxBytes: len(data), RefuseUnknownFields: true}); err != nil {
+		switch {
+		case errors.Is(err, jsonx.ErrTrailingData):
+			return httpserver.ErrTrailingData
+		case errors.Is(err, jsonx.ErrUnknownField):
+			return fmt.Errorf("%w: %w", httpserver.ErrUnknownField, jsonx.ErrUnknownField)
+		}
+		return err
+	}
+	return nil
+}
+
+// pointsAtStruct reports a non-nil pointer v whose pointer chain ends at a struct. seen stops a pointer type that
+// points at itself.
+func pointsAtStruct(v any) bool {
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return false
+	}
+	t := rv.Type().Elem()
+	for seen := map[reflect.Type]bool{}; t.Kind() == reflect.Pointer && !seen[t]; t = t.Elem() {
+		seen[t] = true
+	}
+	return t.Kind() == reflect.Struct
 }
 
 // routePath is the request's route pattern path for a log line, never the raw path: a path segment can be a

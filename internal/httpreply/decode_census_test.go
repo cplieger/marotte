@@ -315,7 +315,7 @@ func TestOneShotDecodes_ReadsHowEachDecoderIsUsed(t *testing.T) {
 	}
 }
 
-// Every JSON value the module decodes is read as exactly one value: httpserver.DecodeJSONInto, json.Unmarshal, or
+// Every JSON value the module decodes is read as exactly one value: DecodeJSONInto, json.Unmarshal, or
 // a decoder that asks for the next token. Build-tagged files are read too, since ParseFile ignores tags.
 func TestJSONDecoders_RefuseDataAfterTheValue(t *testing.T) {
 	fset := token.NewFileSet()
@@ -337,12 +337,99 @@ func TestJSONDecoders_RefuseDataAfterTheValue(t *testing.T) {
 			return err
 		}
 		for _, pos := range oneShotDecodes(file) {
-			t.Errorf("%s decodes JSON with no check for data after the value; use httpserver.DecodeJSONInto or ask the decoder for io.EOF",
+			t.Errorf("%s decodes JSON with no check for data after the value; use httpreply.DecodeJSONInto or ask the decoder for io.EOF",
 				fset.Position(pos))
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("walk the module: %v", err)
+	}
+}
+
+// libraryDecodes is each use in file of httpserver's own body decoders, which refuse a Unicode noncharacter.
+func libraryDecodes(file *ast.File) []token.Pos {
+	pkg := ""
+	for _, imp := range file.Imports {
+		if path, _ := strconv.Unquote(imp.Path.Value); path == "github.com/cplieger/go/httpserver/v3" {
+			pkg = "httpserver"
+			if imp.Name != nil {
+				pkg = imp.Name.Name
+			}
+		}
+	}
+	if pkg == "" {
+		return nil
+	}
+	var bad []token.Pos
+	ast.Inspect(file, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if x, ok := sel.X.(*ast.Ident); ok && x.Name == pkg && (sel.Sel.Name == "DecodeJSONInto" || sel.Sel.Name == "DecodeBody") {
+			bad = append(bad, sel.Pos())
+		}
+		return true
+	})
+	return bad
+}
+
+// No file in the module decodes a body with httpserver/v3's decoders, which refuse a noncharacter.
+func TestRequestBodies_DecodeThroughHTTPReply(t *testing.T) {
+	fset := token.NewFileSet()
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != "../.." && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		for _, pos := range libraryDecodes(file) {
+			t.Errorf("%s decodes a body with httpserver's decoder, which refuses a noncharacter; use httpreply.DecodeJSONInto, DecodeJSON, DecodeBody or DecodeBodyOptional",
+				fset.Position(pos))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk the module: %v", err)
+	}
+}
+
+func TestLibraryDecodes_FindsEachCallUnderItsImportName(t *testing.T) {
+	for _, c := range []struct {
+		name, src string
+		bad       int
+	}{
+		{"DecodeJSONInto", `import "github.com/cplieger/go/httpserver/v3"
+func f() { _ = httpserver.DecodeJSONInto(nil, nil, nil, 0) }`, 1},
+		{"DecodeBody under an alias", `import hs "github.com/cplieger/go/httpserver/v3"
+func f() { _ = hs.DecodeBody(nil, nil, nil, "") }`, 1},
+		{"a func value", `import "github.com/cplieger/go/httpserver/v3"
+var g = httpserver.DecodeJSONInto`, 1},
+		{"another httpserver helper", `import "github.com/cplieger/go/httpserver/v3"
+func f() { httpserver.LimitBody(nil, nil, 0) }`, 0},
+		{"another package's DecodeBody", `import "example.com/httpserver"
+func f() { _ = httpserver.DecodeBody(nil) }`, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			file, err := parser.ParseFile(token.NewFileSet(), "p.go", "package p\n"+c.src+"\n", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(libraryDecodes(file)); got != c.bad {
+				t.Errorf("%d found, want %d", got, c.bad)
+			}
+		})
 	}
 }

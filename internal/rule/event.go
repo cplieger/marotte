@@ -54,25 +54,33 @@ func NewEvent(fields map[string]any) (json.RawMessage, error) {
 var errUnrenderable = errors.New("not a string, a bool, a finite number or a list of strings")
 
 // SampleEvent bounds a dry run's sample, decoded from JSON, into a QueuedEvent's Data for trigger t: its trigger
-// field must name t's kind, and a list arrives as []any whose items must all be strings.
+// field must name t's kind, a number may arrive as a json.Number or a float64, and a list arrives as []any whose
+// items must all be strings.
 func SampleEvent(t Trigger, sample map[string]any) (json.RawMessage, error) {
 	if kind, _ := sample[fieldTrigger].(string); kind != string(t.Kind) {
 		return nil, fmt.Errorf("this is not an event of a %s trigger", t.Kind)
 	}
 	fields := make(map[string]any, len(sample))
 	for name, v := range sample {
-		list, ok := v.([]any)
-		if !ok {
-			fields[name] = v
-			continue
-		}
-		strs := make([]string, len(list))
-		for i, item := range list {
-			if strs[i], ok = item.(string); !ok {
+		switch v := v.(type) {
+		case json.Number:
+			f, err := v.Float64()
+			if err != nil {
 				return nil, fmt.Errorf("event field %q: %w", name, errUnrenderable)
 			}
+			fields[name] = f
+		case []any:
+			strs := make([]string, len(v))
+			for i, item := range v {
+				var ok bool
+				if strs[i], ok = item.(string); !ok {
+					return nil, fmt.Errorf("event field %q: %w", name, errUnrenderable)
+				}
+			}
+			fields[name] = strs
+		default:
+			fields[name] = v
 		}
-		fields[name] = strs
 	}
 	return NewEvent(fields)
 }

@@ -75,7 +75,8 @@ func validSubscribeBody(t *testing.T) string {
 		t.Fatalf("auth: %v", err)
 	}
 	auth := base64.RawURLEncoding.EncodeToString(authRaw)
-	return `{"endpoint":"https://fcm.googleapis.com/fcm/send/abc",` +
+	// The shape PushSubscription.toJSON() gives the client, expirationTime included.
+	return `{"endpoint":"https://fcm.googleapis.com/fcm/send/abc","expirationTime":null,` +
 		`"keys":{"p256dh":"` + p256dh + `","auth":"` + auth + `"}}`
 }
 

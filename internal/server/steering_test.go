@@ -155,6 +155,23 @@ func TestHandleSteeringPut_StoresTheDocument0600(t *testing.T) {
 	}
 }
 
+// TestHandleSteeringPut_RoundTripsANoncharacter: the editor sends back the document it loaded, which can
+// hold a Unicode noncharacter.
+func TestHandleSteeringPut_RoundTripsANoncharacter(t *testing.T) {
+	s, path := steeringServer(t)
+
+	if rec := putSteering(t, s, steeringAbsentETag, "a\uffffb"); rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/steering = %d, want 200; body %s", rec.Code, rec.Body)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "a\uffffb" {
+		t.Errorf("custom.md = %q (%v), want %q", data, err, "a\uffffb")
+	}
+	var got struct{ Content string }
+	if rec := getSteering(t, s); json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Content != "a\uffffb" {
+		t.Errorf("GET /api/steering = %s, want content %q", rec.Body, "a\uffffb")
+	}
+}
+
 // TestHandleSteeringPut_RequiresAValidatorToken is the 428 arm: a save offering no
 // If-Match tag cannot be told from one that would overwrite a newer document, so it is
 // refused before anything is written. An If-Match whose list is empty (RFC 9110 section
