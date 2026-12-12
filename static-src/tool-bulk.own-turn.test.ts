@@ -68,12 +68,19 @@ describe("a previewed tool call read whole", () => {
   it("names the call's turn for a card's expand and for a permission prompt", async () => {
     expect(expanded, "the long chat's newest turn holds a settled command").toBeDefined();
     expect(asked, "the long chat's newest turn holds an edit with no result").toBeDefined();
+    const bulkPaths: string[] = [];
     const overrides = new Map([
       [
         PAGE,
         (req: { url: string }) => (req.url.endsWith(`/api/chats/${long}`) ? previewedPage() : null),
       ],
-      [BULK, () => ({ body: { id: "", output: "the whole output", input: { path: "a.md" } } })],
+      [
+        BULK,
+        (req: { url: string }) => {
+          bulkPaths.push(new URL(req.url, location.origin).pathname);
+          return { body: { id: "", output: "the whole output", input: { path: "a.md" } } };
+        },
+      ],
     ]);
     const app = await bootCanned("chat-long", overrides);
 
@@ -81,6 +88,9 @@ describe("a previewed tool call read whole", () => {
     clickRow(`.tool-call[data-tool-id="${expanded?.id ?? ""}"] .tool-disclosure`);
     await app.settle(false);
     expect(readsSince(app, from), "the card's expand").toEqual([BULK]);
+    expect(bulkPaths.at(-1), "the card's expand").toBe(
+      `/api/chats/${long}/turns/${expanded?.turn ?? ""}/tools/${expanded?.id ?? ""}`,
+    );
 
     from = app.counted.length;
     app.hub.send(
@@ -99,5 +109,8 @@ describe("a previewed tool call read whole", () => {
     );
     await app.settle(false);
     expect(readsSince(app, from), "the permission prompt").toEqual([BULK]);
+    expect(bulkPaths.at(-1), "the permission prompt").toBe(
+      `/api/chats/${long}/turns/${asked?.turn ?? ""}/tools/${asked?.id ?? ""}`,
+    );
   }, 180_000);
 });

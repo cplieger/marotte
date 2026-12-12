@@ -338,7 +338,7 @@ func (s *Store) All(ctx context.Context, chatID marotte.ChatID) ([]marotte.Entry
 	return read.Entries()
 }
 
-// turnEntries answers one turn's surviving entries in file order, decoded after the chat's lock: the tool-call read.
+// turnEntries answers one turn's surviving entries in file order, decoded after the chat's lock.
 // errTurnNotInLog when the log does not hold the turn or a rewind took it.
 func (s *Store) turnEntries(ctx context.Context, chatID marotte.ChatID, turn string) ([]marotte.Entry, error) {
 	var read *TurnRead
