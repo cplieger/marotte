@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 )
 
@@ -97,7 +99,8 @@ func TestMemoryMode_AnUnreadableUserFileFailsTheChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := putMemoryMode(h, `{"mode":"off"}`)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"memory_rule_unwritten"`) {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"memory_rule_unwritten"`) ||
+		!strings.Contains(rec.Body.String(), "chats started before can still add memories") {
 		t.Errorf("PUT off over an unreadable user file = %d %s, want 409 memory_rule_unwritten", rec.Code, rec.Body.String())
 	}
 	if got, _ := os.ReadFile(path); string(got) != string(broken) {
@@ -105,5 +108,59 @@ func TestMemoryMode_AnUnreadableUserFileFailsTheChange(t *testing.T) {
 	}
 	if got := sets(); len(got) == 0 || got[0].value != "disabled" {
 		t.Errorf("device writes = %+v, want memoryMode disabled stored first", got)
+	}
+}
+
+// Each 409 says which way the rule failed: a missing Off rule leaves older chats adding memories, a stuck one keeps
+// memory off for new chats too.
+func TestMemoryMode_ARuleFailureNamesItsDirection(t *testing.T) {
+	h, lane := memoryReloadFixture(t)
+	recordMemorySets(lane)
+	if rec := putMemoryMode(h, `{"mode":"off"}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT off = %d %s", rec.Code, rec.Body.String())
+	}
+	home, _ := h.config.kiroHomeDir()
+	if err := os.WriteFile(filepath.Join(home, "settings", "permissions.yaml"), []byte("rules: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ mode, want string }{
+		{"read_only", "could not take out the rule that turns memory off"},
+		{"off", "Memory is off for new chats"},
+	} {
+		rec := putMemoryMode(h, `{"mode":"`+step.mode+`"}`)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), step.want) {
+			t.Errorf("PUT %s over an unreadable user file = %d %s, want 409 saying %q", step.mode, rec.Code, rec.Body.String(), step.want)
+		}
+	}
+}
+
+// A pushed view retries a rule write that failed although the mode did not move, and a permissions change puts back a
+// rule taken out while Memory is Off.
+func TestMemoryMode_TheMemoryDenyComesBackWhileOff(t *testing.T) {
+	h, _ := memoryReloadFixture(t)
+	home, _ := h.config.kiroHomeDir()
+	path := filepath.Join(home, "settings", "permissions.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("rules: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	off := memoryView(deviceMemoryRow("memoryMode", "disabled"), deviceMemoryRow("memoryReflection", "off"))
+	h.config.cacheConfigurationState(off)
+	if err := os.WriteFile(path, []byte("rules: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.config.cacheConfigurationState(off)
+	if !hasRule(userRules(t, h), kasMemoryDeny) {
+		t.Fatal("a second view at disabled left the memory deny out of a user file that is readable again")
+	}
+
+	if err := os.WriteFile(path, []byte("rules: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.workspaceHandlers[methodV3PolicyChanged](t.Context(), "", 0, &marotte.RPCResponse{Params: json.RawMessage(`{"errors":[]}`)})
+	if !hasRule(userRules(t, h), kasMemoryDeny) {
+		t.Error("a permissions change while Memory is Off left the memory deny out of the user file")
 	}
 }

@@ -24,12 +24,13 @@ func (rt *Runtime) markSessionsForReload(reason string) {
 	slog.Info("open chats reload their session at their next message", "reason", reason, "marked", marked)
 }
 
-// reloadOpenChatsOnUseOnlyMemory reloads every open chat in the background once the device Memory choice is Use-only,
-// since only a load reaches an open session (kascap.SessionSpawn.LoadStatesMemory), and waiting for the chat's next
-// message is not enough: KAS starts turns of its own, and extraction follows a turn. A run's host session keeps its
-// launch config.
-func (rt *Runtime) reloadOpenChatsOnUseOnlyMemory() {
-	if m := rt.config.DeviceMemory(); m == nil || m.Mode != marotte.DeviceMemoryReadOnly {
+// reloadOpenChatsOnLessMemory reloads every open chat in the background once the device Memory choice is Use-only or
+// Off, since only a new session reaches what KAS fixes at construction: Use-only's load route
+// (kascap.SessionSpawn.LoadStatesMemory), and under memoryOffRule the memory tool grant and index. Waiting for the
+// chat's next message is not enough: KAS starts turns of its own. A run's host session keeps its launch config.
+func (rt *Runtime) reloadOpenChatsOnLessMemory() {
+	m := rt.config.DeviceMemory()
+	if m == nil || (m.Mode != marotte.DeviceMemoryReadOnly && m.Mode != marotte.DeviceMemoryOff) {
 		return
 	}
 	reloading := 0
@@ -42,7 +43,7 @@ func (rt *Runtime) reloadOpenChatsOnUseOnlyMemory() {
 		reloading++
 		rt.lifecycle.goUnlessDraining(func() { rt.coord.reloadWhenUnheld(chatID, lc, sb) })
 	}
-	slog.Info("open chats reload their session on the Use-only memory choice", "reloading", reloading)
+	slog.Info("open chats reload their session on a memory choice that keeps less", "mode", m.Mode, "reloading", reloading)
 }
 
 // MarkBotReload marks chatID's resident session for a reload, so an edited Bot's next open re-sends its role.

@@ -52,8 +52,9 @@ func (st *Settings) cacheConfigurationState(raw json.RawMessage) {
 	if changed {
 		st.announceSettings()
 	}
+	// Every view, not only a mode move: a rule write that failed is retried, and steady state writes nothing.
+	st.followMemoryOffRule()
 	if !sameDeviceMemoryMode(beforeMemory, afterMemory) {
-		st.followMemoryOffRule()
 		st.deviceMemoryChanged()
 	}
 	// Every view, not only a changed one: a restarted engine with Model fallback just turned on reports the same rows.

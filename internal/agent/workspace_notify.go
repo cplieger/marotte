@@ -43,7 +43,7 @@ func (rt *Runtime) initWorkspaceHandlers() {
 		methodKiroCodeReviewChanged:         anyGeneration(rt.onCodeReviewChanged),
 		methodKiroCodeIndexStatus:           rt.onCodeIndexStatus,
 		methodKiroInAppNotificationsChanged: rt.onKiroNotices,
-		methodV3PolicyChanged:               anyGeneration(rt.translator.HandlePolicyChanged),
+		methodV3PolicyChanged:               anyGeneration(rt.onPolicyChanged),
 		methodV3PolicyError:                 anyGeneration(rt.translator.HandlePolicyError),
 		methodV3SteeringDocs:                anyGeneration(rt.translator.HandleSteeringDocuments),
 		methodKiroEnvironmentChanged:        anyGeneration(rt.onEnvironmentChanged),
