@@ -380,8 +380,10 @@ func TestCmdBotSetPaused_ResumeContinuesExactlyWhatItStopped(t *testing.T) {
 		launched  []string
 		notCalled string
 	}{
-		{name: "a stopped turn and a paused run", turn: true, carryOns: 1, heldRuns: []string{"wf-1"},
-			launched: []string{"wf-1", "wf-mine"}, wantRuns: 1, notCalled: "resume-run wf-mine"},
+		{
+			name: "a stopped turn and a paused run", turn: true, carryOns: 1, heldRuns: []string{"wf-1"},
+			launched: []string{"wf-1", "wf-mine"}, wantRuns: 1, notCalled: "resume-run wf-mine",
+		},
 		{name: "no stopped turn", carryOns: 0, heldRuns: []string{"wf-1"}, launched: []string{"wf-1"}, wantRuns: 1},
 	}
 	for _, tc := range cases {

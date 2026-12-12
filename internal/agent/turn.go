@@ -79,6 +79,9 @@ type activeTurn struct {
 	statusDesc string
 	// kasTurn is KAS's id for a wire turn, from its bracket or the content that opened it; "" when none named one.
 	kasTurn string
+	// openStop is why the turn is stopped as it opens (stopAtOpen), "" for none: chainStopReason for a wake whose run
+	// was launched at rule.MaxDepth or deeper, pausedStopReason for kiro-cli's own turn on a paused Bot.
+	openStop string
 	// result is immutable once done is closed.
 	result  marotte.TurnResult
 	resends []string
@@ -129,9 +132,6 @@ type activeTurn struct {
 	// automatic is startsUnattended at open, kept through a steer: the turn is still the one nobody started by hand,
 	// so its clean end notifies under bot_rule.
 	automatic bool
-	// openStop is why the turn is stopped as it opens (stopAtOpen), "" for none: chainStopReason for a wake whose run
-	// was launched at rule.MaxDepth or deeper, pausedStopReason for kiro-cli's own turn on a paused Bot.
-	openStop string
 }
 
 type chatLifecycle struct {

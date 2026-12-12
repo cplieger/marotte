@@ -424,13 +424,7 @@ func withoutWaitingContinue(entries []RunEntry) []RunEntry {
 func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 	var out []RunEntry
 	for _, e := range entries {
-		if e.Kind != RunKindRow || e.Row == nil || e.Turn != "" || e.Origin.endsWithLife() {
-			continue
-		}
-		if (e.State.Live() && e.State != RunStarting) || e.State == RunOffered || e.State == RunInKAS {
-			continue
-		}
-		if e.Origin == RunFromNotify && firstLifeInProcess && !e.Row.FromRule() && !e.BotHeld {
+		if !keptAcrossLife(&e, firstLifeInProcess) {
 			continue
 		}
 		e.Next, e.State = false, sanitizedState(&e, firstLifeInProcess)
@@ -440,6 +434,20 @@ func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 		out = append(out, e)
 	}
 	return out
+}
+
+// keptAcrossLife reports whether SanitizeRun keeps e: a row whose turn never opened, not handed to kiro-cli, and, on
+// a process's first life, no door entry but a rule's or one held for a paused Bot.
+func keptAcrossLife(e *RunEntry, firstLifeInProcess bool) bool {
+	switch {
+	case e.Kind != RunKindRow || e.Row == nil || e.Turn != "" || e.Origin.endsWithLife():
+		return false
+	case (e.State.Live() && e.State != RunStarting) || e.State == RunOffered || e.State == RunInKAS:
+		return false
+	case e.Origin == RunFromNotify && firstLifeInProcess && !e.Row.FromRule() && !e.BotHeld:
+		return false
+	}
+	return true
 }
 
 // sanitizedState is the state SanitizeRun gives a row it keeps.
