@@ -3,12 +3,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -192,13 +192,15 @@ func TestCacheConfigurationState_AnnouncesADeviceMemoryMove(t *testing.T) {
 }
 
 // memoryReloadFixture is a runtime whose every chat session is its own fake, with lane answering the engine's calls,
-// over a device view at learn.
+// over a device view at learn, its user permissions file under a temp kiro home.
 func memoryReloadFixture(t *testing.T) (*Runtime, *fakeBridge) {
 	t.Helper()
 	lane := newFakeBridge()
 	cs := newTestChatStore()
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, lane),
 		cs, WithConfigDir(t.TempDir()))
+	home := t.TempDir()
+	h.config.kiroHomeDir = func() (string, error) { return home, nil }
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
@@ -206,19 +208,34 @@ func memoryReloadFixture(t *testing.T) (*Runtime, *fakeBridge) {
 	return h, lane
 }
 
-// A chat KAS recorded before the device choice existed keeps writing memories until a load states the choice, so a
-// move to a mode that writes nothing reloads every open chat now: KAS starts turns of its own, and extraction follows
-// a turn.
-func TestDeviceMemoryOff_ReloadsEveryOpenChat(t *testing.T) {
+// A chat KAS recorded before the device choice existed keeps writing memories until a load states Use-only, so a move
+// to it reloads every open chat now: KAS starts turns of its own, and extraction follows a turn.
+func TestDeviceMemoryUseOnly_ReloadsEveryOpenChat(t *testing.T) {
 	for name, move := range map[string]func(h *Runtime, lane *fakeBridge){
 		"Settings": func(h *Runtime, lane *fakeBridge) {
 			recordMemorySets(lane)
-			if rec := putMemoryMode(h, `{"mode":"off"}`); rec.Code != http.StatusOK {
-				t.Fatalf("PUT off = %d %s", rec.Code, rec.Body.String())
+			if rec := putMemoryMode(h, `{"mode":"read_only"}`); rec.Code != http.StatusOK {
+				t.Fatalf("PUT read_only = %d %s", rec.Code, rec.Body.String())
+			}
+		},
+		"Settings, reflection write failing": func(h *Runtime, lane *fakeBridge) {
+			lane.mu.Lock()
+			lane.onCallFails = func(method string, p map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+				if method != methodKiroConfigurationSet {
+					return nil, nil, false, nil
+				}
+				if krn, _ := p["krn"].(string); krn == memoryReflectionKRN {
+					return nil, nil, false, errors.New("reply lost")
+				}
+				return json.RawMessage(`{"setting":` + deviceMemoryRow("memoryMode", "read_only") + `}`), nil, true, nil
+			}
+			lane.mu.Unlock()
+			if rec := putMemoryMode(h, `{"mode":"read_only"}`); rec.Code == http.StatusOK {
+				t.Fatalf("PUT read_only with the reflection write failing = 200, want an error")
 			}
 		},
 		"kiro-cli": func(h *Runtime, _ *fakeBridge) {
-			h.config.cacheConfigurationState(memoryView(deviceMemoryRow("memoryMode", "disabled"), deviceMemoryRow("memoryReflection", "off")))
+			h.config.cacheConfigurationState(memoryView(deviceMemoryRow("memoryMode", "read_only"), deviceMemoryRow("memoryReflection", "off")))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -231,8 +248,8 @@ func TestDeviceMemoryOff_ReloadsEveryOpenChat(t *testing.T) {
 
 			second := awaitNextGeneration(t, h, "c1", first)
 			opts := fakeOf(second).lastSessionOpts()
-			if opts.SessionID != string(first.SessionID()) || opts.DeviceMemoryMode != "disabled" {
-				t.Errorf("the reload loaded %q with device mode %q, want %q with disabled",
+			if opts.SessionID != string(first.SessionID()) || opts.DeviceMemoryMode != "read_only" {
+				t.Errorf("the reload loaded %q with device mode %q, want %q with read_only",
 					opts.SessionID, opts.DeviceMemoryMode, first.SessionID())
 			}
 			if got := fakeOf(first).lastSessionOpts().DeviceMemoryMode; got != "read_write" {
@@ -242,20 +259,32 @@ func TestDeviceMemoryOff_ReloadsEveryOpenChat(t *testing.T) {
 	}
 }
 
-// A move to a mode that writes memories reloads nothing: a load stating it would pin the chat's record to it.
-func TestDeviceMemoryOn_ReloadsNoOpenChat(t *testing.T) {
-	h, lane := memoryReloadFixture(t)
-	h.config.cacheConfigurationState(memoryView(deviceMemoryRow("memoryMode", "disabled"), deviceMemoryRow("memoryReflection", "off")))
-	first, err := h.coord.openReleased(t.Context(), "c1", "")
-	if err != nil {
-		t.Fatalf("OpenBridge: %v", err)
-	}
-	recordMemorySets(lane)
-	if rec := putMemoryMode(h, `{"mode":"learn"}`); rec.Code != http.StatusOK {
-		t.Fatalf("PUT learn = %d %s", rec.Code, rec.Body.String())
-	}
-	time.Sleep(200 * time.Millisecond)
-	if h.bridge.mgr.get("c1") != first || sessionClosed(fakeOf(first)) {
-		t.Error("turning memory on reloaded an open chat")
+// Off and a mode that writes memories reload nothing: Off is held by the user-scope rule, which every session reads
+// live, and a load stating a writing mode would pin the chat's record to it.
+func TestDeviceMemoryOffOrOn_ReloadsNoOpenChat(t *testing.T) {
+	for _, mode := range []string{"off", "learn"} {
+		t.Run(mode, func(t *testing.T) {
+			h, lane := memoryReloadFixture(t)
+			h.config.cacheConfigurationState(memoryView(deviceMemoryRow("memoryMode", "read_only"), deviceMemoryRow("memoryReflection", "off")))
+			first, err := h.coord.openReleased(t.Context(), "c1", "")
+			if err != nil {
+				t.Fatalf("OpenBridge: %v", err)
+			}
+			recordMemorySets(lane)
+			if rec := putMemoryMode(h, `{"mode":"`+mode+`"}`); rec.Code != http.StatusOK {
+				t.Fatalf("PUT %s = %d %s", mode, rec.Code, rec.Body.String())
+			}
+			// The hook runs before the PUT answers and marks a reload before it starts one, so the mark is already settled.
+			lc, ok := h.coord.turns.closeOwner("c1", first)
+			if !ok {
+				t.Fatal("the open chat has no life")
+			}
+			lc.mu.Lock()
+			marked := lc.reloadFor == first
+			lc.mu.Unlock()
+			if marked || h.bridge.mgr.get("c1") != first || sessionClosed(fakeOf(first)) {
+				t.Errorf("PUT %s reloaded an open chat", mode)
+			}
+		})
 	}
 }

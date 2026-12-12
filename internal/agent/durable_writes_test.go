@@ -192,6 +192,11 @@ var abandonableWriteSites = []durableSite{{
 	calls:   []string{"Mutate"},
 	because: "the new session's id and facts — no conversational record; a record that did not take them fails the generation, which reaps the session, and the next open runs again",
 }, {
+	file:    "internal/agent/memory_off_rule.go",
+	fn:      "holdMemoryOffRule",
+	calls:   []string{"Mutate"},
+	because: "the Memory Off rule, which follows the device mode: a write a shutdown cuts leaves the file as it was, and the next start's first view moves the mode and writes it again",
+}, {
 	file:    "internal/agent/security_profile.go",
 	fn:      "moveProfile",
 	calls:   []string{"Mutate"},

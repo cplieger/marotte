@@ -46,13 +46,14 @@ func (st *Settings) cacheConfigurationState(raw json.RawMessage) {
 	st.kiroDefaults.stated, st.kiroDefaults.fallbacks, st.kiroDefaults.picker, st.kiroDefaults.memory = stated, fallbacks, picker, memory
 	st.kiroDefaults.known = true
 	st.kiroDefaults.mu.Unlock()
-	memoryMoved := !sameDeviceMemory(beforeMemory, st.DeviceMemory())
+	afterMemory := st.DeviceMemory()
 	changed := !maps.Equal(before, st.KiroDefaults()) || !slices.Equal(beforeFallbacks, fallbacks) ||
-		!sameModelPicker(beforePicker, picker) || memoryMoved
+		!sameModelPicker(beforePicker, picker) || !sameDeviceMemory(beforeMemory, afterMemory)
 	if changed {
 		st.announceSettings()
 	}
-	if memoryMoved {
+	if !sameDeviceMemoryMode(beforeMemory, afterMemory) {
+		st.followMemoryOffRule()
 		st.deviceMemoryChanged()
 	}
 	// Every view, not only a changed one: a restarted engine with Model fallback just turned on reports the same rows.
@@ -107,6 +108,13 @@ func (st *Settings) storeDeviceMemoryRow(row json.RawMessage) {
 	st.kiroDefaults.mu.Lock()
 	defer st.kiroDefaults.mu.Unlock()
 	st.kiroDefaults.memory.Store(row)
+}
+
+func sameDeviceMemoryMode(a, b *marotte.DeviceMemory) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Mode == b.Mode
 }
 
 func sameDeviceMemory(a, b *marotte.DeviceMemory) bool {

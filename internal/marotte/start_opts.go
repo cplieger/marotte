@@ -160,8 +160,8 @@ type SessionOpts struct {
 	// DisableAutoCompaction turns KAS's own compaction off for this session. KAS persists it per session, so every
 	// chat door sends it either way.
 	DisableAutoCompaction bool
-	// MemoryFromDevice withholds settings.memory, so KAS takes kiro-cli's device Memory choice; the zero value sends
-	// memory off. Each door's builder decides it.
+	// MemoryFromDevice lets KAS take kiro-cli's device Memory choice (what a door states then is
+	// kascap.SessionSpawn.LoadStatesMemory's); the zero value sends memory off. Each door's builder decides it.
 	MemoryFromDevice bool
 }
 

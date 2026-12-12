@@ -647,9 +647,8 @@ func (s *Session) applyConfigOptions(ctx context.Context) {
 }
 
 // stopStrandedReflection turns reflection off on a loaded session whose record kept memory on although the load stated
-// a device mode that writes nothing: KAS lets a load replace only a record it never decided explicitly, so this one
-// keeps read_write, and reflection is the one member a client can still change. Never sent to a record the load could
-// still replace, since a reflection change decides it as explicit. Best-effort.
+// a Use-only device mode (kascap.SessionSpawn.LoadStatesMemory); reflection is the one member of such a record a client
+// can still change, and the record is already explicit, so the change pins nothing. Best-effort.
 func (s *Session) stopStrandedReflection(ctx context.Context, result json.RawMessage) {
 	if !s.spawn.LoadStatesMemory() {
 		return
@@ -671,11 +670,11 @@ func (s *Session) stopStrandedReflection(ctx context.Context, result json.RawMes
 		keyConfigID:          marotte.ConfigOptionMemoryReflection,
 		keyConfigValue:       "off",
 	}); err != nil {
-		slog.Warn("a session kept memory on under a device choice that writes nothing, and its reflection could not be "+
+		slog.Warn("a session kept memory on under a device choice that creates none, and its reflection could not be "+
 			"turned off", "session_id", s.id, "error", marotte.RefusalCause(err))
 		return
 	}
-	slog.Info("a session kept memory on under a device choice that writes nothing; its reflection is now off",
+	slog.Info("a session kept memory on under a device choice that creates none; its reflection is now off",
 		"session_id", s.id)
 }
 

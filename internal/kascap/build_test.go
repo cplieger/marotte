@@ -288,7 +288,8 @@ func TestSessionDoor_RequireExistingOnlyOnLoad(t *testing.T) {
 
 // TestMemoryRow_WithheldOnlyForADeviceDoor pins the memory row's load-bearing facts: a spawn with MemoryFromDevice
 // sends no memory key on session/new, so KAS's chooseSessionMemory reads the device rows, and on session/load states
-// only a device mode that writes nothing; the zero spawn sends mode disabled; and userMemoryOptIn and memory ride no other door, since KAS would read an initialize memory as explicit
+// only a read_only device mode; the zero spawn sends mode disabled; and userMemoryOptIn and memory ride no other
+// door, since KAS would read an initialize memory as explicit
 // and skip the device read. Which doors set the flag is internal/agent's.
 func TestMemoryRow_WithheldOnlyForADeviceDoor(t *testing.T) {
 	settings, _ := SessionMeta(&SessionSpawn{})[settingsKey].(map[string]any)
@@ -301,6 +302,7 @@ func TestMemoryRow_WithheldOnlyForADeviceDoor(t *testing.T) {
 		"new":             {MemoryFromDevice: true, OverrideSessionID: newID},
 		"new off":         {MemoryFromDevice: true, OverrideSessionID: newID, DeviceMemoryMode: "disabled"},
 		"load unread":     {MemoryFromDevice: true, RequireExisting: true},
+		"load disabled":   {MemoryFromDevice: true, RequireExisting: true, DeviceMemoryMode: "disabled"},
 		"load read_write": {MemoryFromDevice: true, RequireExisting: true, DeviceMemoryMode: "read_write"},
 	} {
 		s, _ := SessionMeta(spawn)[settingsKey].(map[string]any)
@@ -308,11 +310,9 @@ func TestMemoryRow_WithheldOnlyForADeviceDoor(t *testing.T) {
 			t.Errorf("%s door with MemoryFromDevice: memory = %#v, want it absent", name, got)
 		}
 	}
-	for _, mode := range []string{"disabled", "read_only"} {
-		s, _ := SessionMeta(&SessionSpawn{MemoryFromDevice: true, RequireExisting: true, DeviceMemoryMode: mode})[settingsKey].(map[string]any)
-		if want := map[string]any{"mode": mode, "reflection": false}; !reflect.DeepEqual(s["memory"], want) {
-			t.Errorf("load door with device mode %s: memory = %#v, want %#v", mode, s["memory"], want)
-		}
+	s, _ := SessionMeta(&SessionSpawn{MemoryFromDevice: true, RequireExisting: true, DeviceMemoryMode: "read_only"})[settingsKey].(map[string]any)
+	if want := map[string]any{"mode": "read_only", "reflection": false}; !reflect.DeepEqual(s["memory"], want) {
+		t.Errorf("load door with device mode read_only: memory = %#v, want %#v", s["memory"], want)
 	}
 	for _, tc := range sessionMatrix {
 		s, _ := SessionMeta(&tc.spawn)[settingsKey].(map[string]any)

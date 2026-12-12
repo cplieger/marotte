@@ -46,6 +46,26 @@ var (
 	// decides the record explicit.
 	changeReflectionRe = regexp.MustCompile(`async changeReflection\(([\w$]+)\)\{.{0,100}?await this\.writeRecord\([^,]+,` +
 		`([\w$]+)=>\(\{config:\{\.\.\.([\w$]+)\.config,reflection:([\w$]+)\},source:"explicit"\}\)\)`)
+	// memoryPolicyRe is deriveMemoryPolicy: a deny permission gives the frozen all-off policy, whatever the mode.
+	memoryPolicyRe = regexp.MustCompile(`function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+)="allow"\)\{if\(!([\w$]+)\|\|` +
+		`([\w$]+)\.mode==="disabled"\|\|([\w$]+)==="deny"\)return\{\.\.\.([\w$]+),permission:([\w$]+)\}`)
+	// memoryOffPolicyRe is that frozen policy: no index, no tool, no writes, no extraction.
+	memoryOffPolicyRe = regexp.MustCompile(`([\w$]+)=Object\.freeze\(\{injectIndex:!1,toolEnabled:!1,allowWrites:!1,` +
+		`autoExtraction:!1,permission:"deny"\}\)`)
+	// memoryPermissionRe is the session's memory permission: the policy's effect on context/<the memory resource>.
+	memoryPermissionRe = regexp.MustCompile(`function ([\w$]+)\(([\w$]+)\)\{return ([\w$]+)\.mayRestrict\("context"\)\?` +
+		`([\w$]+)\.resourceEffect\("context",([\w$]+)\):"allow"\}`)
+	// memoryResourceRe names the memory resource's constant.
+	memoryResourceRe = regexp.MustCompile(`[,;]([\w$]+)="memory";`)
+	// resolveMemoryPolicyRe is a session's live policy read: deriveMemoryPolicy over the record's config and the
+	// session policy's memory permission, evaluated at each call.
+	resolveMemoryPolicyRe = regexp.MustCompile(`resolveMemoryPolicy:[\w$]+\(\(\)=>([\w$]+)\([\w$]+\.memoryEnabled&&` +
+		`[\w$]+\.memory\.storeReadable,[\w$]+\.memory\.choice\.config,([\w$]+)\([\w$]+\.policySession\)\)`)
+	// memoryWriteCheckRe is the check before each memory write: a resolved policy whose tool is off or whose permission
+	// is deny refuses it.
+	memoryWriteCheckRe = regexp.MustCompile(`let ([\w$]+)=[\w$]+\?\.resolveMemoryPolicy\?\.\(\);if\(!this\.allowWrites\|\|` +
+		`([\w$]+)!==void 0&&!([\w$]+)\.allowWrites\)throw [\w$]+\("add"\);if\(([\w$]+)!==void 0&&\(!([\w$]+)\.toolEnabled\|\|` +
+		`([\w$]+)\.permission==="deny"\)\)throw`)
 	// stepMemoryRe is a workflow step's session options: its memory is the run state's, fixed when the run was created.
 	stepMemoryRe = regexp.MustCompile(`memoryConfig:[\w$]+\(([\w$]+)\.state\.memoryConfig\),memoryConfigSource:([\w$]+)\.state\.memoryConfigSource`)
 )
@@ -153,6 +173,47 @@ func TestDeviceMemoryDefaultMatchesBundle(t *testing.T) {
 		if !chosen {
 			t.Error("chooseSessionMemory no longer takes the device read for a request with no memory and no opt-out; " +
 				"re-judge withholding the memory row on chat and host doors")
+		}
+	})
+}
+
+// TestMemoryOffRuleMatchesBundle pins the premises of internal/agent's memoryOffRule, a user-scope deny on context/memory
+// held while the device mode is Off: each memory write reads the session's policy again, that policy takes the session
+// policy's effect on context/memory, and a deny gives the all-off policy whatever mode the session's record holds, so
+// the rule stops a session KAS decided read_write explicitly without a reload.
+func TestMemoryOffRuleMatchesBundle(t *testing.T) {
+	forEachBundle(t, func(t *testing.T, b bundle) {
+		off := map[string]bool{}
+		for _, m := range memoryOffPolicyRe.FindAllStringSubmatch(b.src, -1) {
+			off[m[1]] = true
+		}
+		derive := map[string]bool{}
+		for _, m := range memoryPolicyRe.FindAllStringSubmatch(b.src, -1) {
+			if m[5] == m[2] && m[6] == m[3] && m[7] == m[4] && off[m[8]] && m[9] == m[4] {
+				derive[m[1]] = true
+			}
+		}
+		resources := map[string]bool{}
+		for _, m := range memoryResourceRe.FindAllStringSubmatch(b.src, -1) {
+			resources[m[1]] = true
+		}
+		permission := map[string]bool{}
+		for _, m := range memoryPermissionRe.FindAllStringSubmatch(b.src, -1) {
+			if m[3] == m[2] && m[4] == m[2] && resources[m[5]] {
+				permission[m[1]] = true
+			}
+		}
+		if !slices.ContainsFunc(resolveMemoryPolicyRe.FindAllStringSubmatch(b.src, -1), func(m []string) bool {
+			return derive[m[1]] && permission[m[2]]
+		}) {
+			t.Error("a session's memory policy no longer turns everything off under a context/memory deny; re-judge " +
+				"whether the Memory Off rule still stops a chat KAS decided read_write")
+		}
+		if !slices.ContainsFunc(memoryWriteCheckRe.FindAllStringSubmatch(b.src, -1), func(m []string) bool {
+			return m[2] == m[1] && m[3] == m[1] && m[4] == m[1] && m[5] == m[1] && m[6] == m[1]
+		}) {
+			t.Error("a memory write no longer re-reads the session's policy and refuses a deny; re-judge whether the " +
+				"Memory Off rule reaches an open chat without a reload")
 		}
 	})
 }

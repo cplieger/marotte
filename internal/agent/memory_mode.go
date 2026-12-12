@@ -1,9 +1,8 @@
 package agent
 
 // The Memory setting: kiro-cli's device Memory choice, the memoryMode and memoryReflection rows KAS keeps for the
-// signed-in account on this machine. A chat's session/new sends no memory key, so KAS takes this choice; its load
-// states a choice that writes nothing (kascap.SessionSpawn.LoadStatesMemory). marotte keeps no copy beyond the pushed
-// connection view.
+// signed-in account on this machine. What a chat's door states is kascap.SessionSpawn.LoadStatesMemory's, and Off is
+// held by memoryOffRule; marotte keeps no copy beyond the pushed connection view.
 
 import (
 	"context"
@@ -49,12 +48,23 @@ func (st *Settings) handleMemoryMode(w http.ResponseWriter, r *http.Request) {
 
 // setMemoryMode writes the mode row before the reflection row, as kiro-cli's terminal UI does, skipping a row whose
 // composed value already matches.
-func (st *Settings) setMemoryMode(ctx context.Context, modeValue, reflectionValue string) engineReply {
+func (st *Settings) setMemoryMode(ctx context.Context, modeValue, reflectionValue string) (reply engineReply) {
 	cctx, cancel := st.engine.stallAware(ctx, memoryCallTimeout)
 	defer cancel()
 	view := st.deviceMemoryView()
 	curMode, curReflection := view.Values()
 	applied := false
+	defer func() {
+		// A stored mode row moved the cached choice even when the reflection row then fails, and the rule follows the
+		// cache even when no row moved, so choosing a mode again retries a rule write that failed.
+		ruleErr := st.holdMemoryOffRule(ctx)
+		if applied {
+			st.deviceMemoryChanged()
+		}
+		if ruleErr != nil && reply.err == nil {
+			reply = engineReply{err: ruleErr, write: func(w http.ResponseWriter) { writeMemoryOffRuleErr(w, ruleErr) }, applied: applied}
+		}
+	}()
 	for _, row := range []struct{ krn, want, have string }{
 		{memoryModeKRN, modeValue, curMode},
 		{memoryReflectionKRN, reflectionValue, curReflection},
@@ -75,9 +85,6 @@ func (st *Settings) setMemoryMode(ctx context.Context, modeValue, reflectionValu
 			return engineReply{err: err, write: func(w http.ResponseWriter) { writeConfigurationSetErr(w, err, "memory") }, applied: true}
 		}
 		st.storeDeviceMemoryRow(res.Setting)
-	}
-	if applied {
-		st.deviceMemoryChanged()
 	}
 	choice := view.Choice()
 	return engineReply{write: func(w http.ResponseWriter) { httpserver.WriteJSON(w, choice) }, applied: applied}

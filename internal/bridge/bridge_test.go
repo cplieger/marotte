@@ -2275,10 +2275,10 @@ func TestSessionDoor_MemoryOffUnlessTheDoorTakesTheDevice(t *testing.T) {
 	}
 }
 
-// TestSessionDoor_LoadStatesADeviceMemoryThatWritesNothing pins that a chat's session/load states the device memory
-// mode when it writes nothing, so a session KAS recorded before the device choice existed stops writing memories once
-// Memory is off; read_write and session/new stay withheld, so KAS reads the device itself.
-func TestSessionDoor_LoadStatesADeviceMemoryThatWritesNothing(t *testing.T) {
+// TestSessionDoor_LoadStatesAUseOnlyDeviceMemory pins that a chat's session/load states a read_only device memory
+// mode, so a session KAS recorded before the device choice existed stops writing memories under Use-only; every other
+// mode, and session/new, stay withheld, so KAS reads the device itself and no load pins a record to off.
+func TestSessionDoor_LoadStatesAUseOnlyDeviceMemory(t *testing.T) {
 	for _, method := range []string{"session/new", "session/load"} {
 		for _, mode := range []string{"", "disabled", "read_only", "read_write"} {
 			t.Run(fmt.Sprintf("%s mode=%q", strings.TrimPrefix(method, "session/"), mode), func(t *testing.T) {
@@ -2287,7 +2287,7 @@ func TestSessionDoor_LoadStatesADeviceMemoryThatWritesNothing(t *testing.T) {
 					opts.SessionID = "sess_resume_door"
 				}
 				got, present := metaKiroSettings(t, captureRequest(t, method, opts))["memory"]
-				states := method == "session/load" && (mode == "disabled" || mode == "read_only")
+				states := method == "session/load" && mode == "read_only"
 				switch want := map[string]any{"mode": mode, "reflection": false}; {
 				case states && !reflect.DeepEqual(got, want):
 					t.Errorf("%s sent memory %#v (present %v), want %#v", method, got, present, want)

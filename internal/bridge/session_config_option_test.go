@@ -256,9 +256,9 @@ func TestSessionDoors_CarryCodeReviewLaunch(t *testing.T) {
 	}
 }
 
-// TestLoadSession_StopsReflectionOnARecordThatKeptMemoryOn pins that a load stating a device memory that writes nothing,
-// answered with a record still at read_write and reflecting, turns the session's reflection off: KAS keeps an explicit
-// record's config whatever a load states, and reflection is the one member a client can still change.
+// TestLoadSession_StopsReflectionOnARecordThatKeptMemoryOn pins that a load stating a Use-only device memory, answered
+// with a record still at read_write and reflecting, turns the session's reflection off: KAS keeps an explicit record's
+// config whatever a load states, and reflection is the one member a client can still change.
 func TestLoadSession_StopsReflectionOnARecordThatKeptMemoryOn(t *testing.T) {
 	learning := `{"mode":"read_write","reflection":true}`
 	for _, tc := range []struct {
@@ -266,14 +266,14 @@ func TestLoadSession_StopsReflectionOnARecordThatKeptMemoryOn(t *testing.T) {
 		fromDevice                     bool
 		want                           []string
 	}{
-		{name: "explicit record learns under off", device: "disabled", reply: learning, sessionID: "sess_mem_load", fromDevice: true, want: []string{"off"}},
 		{name: "explicit record learns under use only", device: "read_only", reply: learning, sessionID: "sess_mem_load", fromDevice: true, want: []string{"off"}},
-		{name: "record took the load", device: "disabled", reply: `{"mode":"disabled","reflection":false}`, sessionID: "sess_mem_load", fromDevice: true},
-		{name: "record writes without reflecting", device: "disabled", reply: `{"mode":"read_write","reflection":false}`, sessionID: "sess_mem_load", fromDevice: true},
+		{name: "explicit record learns under off", device: "disabled", reply: learning, sessionID: "sess_mem_load", fromDevice: true},
+		{name: "record took the load", device: "read_only", reply: `{"mode":"read_only","reflection":false}`, sessionID: "sess_mem_load", fromDevice: true},
+		{name: "record writes without reflecting", device: "read_only", reply: `{"mode":"read_write","reflection":false}`, sessionID: "sess_mem_load", fromDevice: true},
 		{name: "device learns", device: "read_write", reply: learning, sessionID: "sess_mem_load", fromDevice: true},
 		{name: "device unread", reply: learning, sessionID: "sess_mem_load", fromDevice: true},
-		{name: "new session", device: "disabled", reply: learning, fromDevice: true},
-		{name: "door off", device: "disabled", reply: learning, sessionID: "sess_mem_load"},
+		{name: "new session", device: "read_only", reply: learning, fromDevice: true},
+		{name: "door off", device: "read_only", reply: learning, sessionID: "sess_mem_load"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, capture := openConfigOptionSession(t, map[string]string{"MEM_CONFIG": tc.reply}, true, &marotte.SessionOpts{
