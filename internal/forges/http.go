@@ -97,7 +97,7 @@ func (h *HTTPHandler) handleInventoryWatch(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var body watchBody
-	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Watching == nil ||
+	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Watching == nil ||
 		(body.Page != "" && !httpserver.ValidRequestID(body.Page)) {
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest,
 			httpreply.ErrorJSONWithCode("the body must be {watching: true|false, page?: [A-Za-z0-9_-]{1,64}}", codeWatchInvalid))
@@ -244,7 +244,7 @@ func (h *HTTPHandler) handleOwners(w http.ResponseWriter, r *http.Request, id st
 	}
 	deadline := h.manager.deadlines.from(time.Now())
 	var body ownersBody
-	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Owners == nil {
+	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil || body.Owners == nil {
 		httpserver.WriteJSONStatus(w, http.StatusBadRequest,
 			httpreply.ErrorJSONWithCode("the body must be {owners: [string, ...]}", codeOwnersInvalid))
 		return
@@ -372,7 +372,7 @@ func (h *HTTPHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	deadline := h.manager.deadlines.from(time.Now())
 	var body patLoginBody
-	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
+	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}

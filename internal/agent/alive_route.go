@@ -59,7 +59,7 @@ func (rt *Runtime) handleView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var v marotte.PageView
-	if err := httpserver.DecodeJSONInto(w, r, &v, maxEventReportBytes); err != nil || !validPageView(&v) {
+	if err := httpreply.DecodeJSONInto(w, r, &v, maxEventReportBytes); err != nil || !validPageView(&v) {
 		httpreply.Refuse(w, r, http.StatusBadRequest, eventReportInvalidCode, "malformed view report")
 		return
 	}
@@ -77,7 +77,7 @@ func (rt *Runtime) handleNotice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var n marotte.NoticeReport
-	if err := httpserver.DecodeJSONInto(w, r, &n, maxEventReportBytes); err != nil || !httpserver.ValidRequestID(n.ID) ||
+	if err := httpreply.DecodeJSONInto(w, r, &n, maxEventReportBytes); err != nil || !httpserver.ValidRequestID(n.ID) ||
 		(n.Outcome != marotte.NoticeShown && n.Outcome != marotte.NoticeDeclined) {
 		httpreply.Refuse(w, r, http.StatusBadRequest, eventReportInvalidCode, "malformed notice report")
 		return

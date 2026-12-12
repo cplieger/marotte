@@ -165,7 +165,7 @@ func handleSteeringPut(w http.ResponseWriter, r *http.Request, path string) {
 	var body struct {
 		Content string `json:"content"`
 	}
-	if err := httpreply.DecodeStoredTextInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
+	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "bad request")
 		return
 	}
@@ -286,7 +286,7 @@ func mergeSettingsPatch(dirs settings.AgentDirs, patch map[string]json.RawMessag
 // the document it committed, resolved as a GET resolves it.
 func (s *Server) handleSettingsWrite(w http.ResponseWriter, r *http.Request) {
 	var patch map[string]json.RawMessage
-	if err := httpserver.DecodeJSONInto(w, r, &patch, httpserver.MaxJSONBody); err != nil {
+	if err := httpreply.DecodeJSONInto(w, r, &patch, httpserver.MaxJSONBody); err != nil {
 		httpreply.BadRequest(w, "invalid json")
 		return
 	}

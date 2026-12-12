@@ -75,6 +75,22 @@ func TestDispatcher_UnknownCommand(t *testing.T) {
 	}
 }
 
+// A prompt pasted from a file can hold a Unicode noncharacter, and it reaches the handler unchanged.
+func TestDispatcher_APromptHoldingANoncharacterReachesItsHandler(t *testing.T) {
+	d := New()
+	var got marotte.PromptCommand
+	d.register(marotte.CmdPrompt, func(_ context.Context, cmd *marotte.ClientCommand) (any, error) {
+		return nil, json.Unmarshal(cmd.Payload, &got)
+	})
+	body := "{\"type\":\"prompt\",\"chat_id\":\"c-abc123\",\"payload\":{\"text\":\"a\uffffb\",\"message_id\":\"m1\"}}"
+	req := httptest.NewRequest(http.MethodPost, "/api/command", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || got.Text != "a\uffffb" {
+		t.Fatalf("prompt = %d %q, text %q; want 200 and %q", w.Code, w.Body, got.Text, "a\uffffb")
+	}
+}
+
 func TestDispatcher_BodyTooLarge(t *testing.T) {
 	d := New()
 	bigBody := bytes.Repeat([]byte("x"), 2*1024*1024)

@@ -2012,6 +2012,26 @@ func TestHandleDiscard_ClearsTrackedAndUntracked(t *testing.T) {
 	}
 }
 
+// A path from the status listing can hold a Unicode noncharacter, and the panel sends it back unchanged.
+func TestHandleStage_APathHoldingANoncharacter(t *testing.T) {
+	dir := t.TempDir()
+	initFixtureRepo(t, dir)
+	const name = "a\uffffb.txt"
+	writeFileT(t, dir, name, "x\n")
+
+	h := newTestHandler(t, dir)
+	req := httptest.NewRequest(http.MethodPost, "/api/git/stage", strings.NewReader(`{"files":[`+strconv.Quote(name)+`]}`))
+	rec := httptest.NewRecorder()
+	h.handleStage(rec, req)
+
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"error"`) {
+		t.Fatalf("stage %q = %d %q, want 200 with no error envelope", name, rec.Code, rec.Body.String())
+	}
+	if staged := runGitOut(t, dir, "-c", "core.quotePath=false", "diff", "--cached", "--name-only"); !strings.Contains(staged, name) {
+		t.Errorf("staged changes = %q, want %q staged", staged, name)
+	}
+}
+
 // A discard failure must name a cause: the message joins per-subcommand
 // failures, so an empty subprocess output would render as a bare "<subcommand>:".
 func TestHandleDiscard_FailureNamesACause(t *testing.T) {

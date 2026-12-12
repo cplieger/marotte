@@ -195,7 +195,7 @@ func (st *Settings) handleMemoryOne(w http.ResponseWriter, r *http.Request) {
 		st.memoryOne(r.Context(), methodKiroMemoryGet, map[string]any{"id": id}).write(w)
 	case http.MethodPatch:
 		var body memoryUpdateReq
-		if !httpreply.DecodeStoredText(w, r, &body) {
+		if !httpreply.DecodeJSON(w, r, &body) {
 			return
 		}
 		params := map[string]any{"id": id}

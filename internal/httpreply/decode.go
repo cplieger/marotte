@@ -3,9 +3,11 @@ package httpreply
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -19,33 +21,6 @@ import (
 // Returns true when v was populated successfully; false when an error
 // response has already been written to w.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	return decodeJSON(w, r, v, httpserver.DecodeJSONInto)
-}
-
-// DecodeStoredText is DecodeJSON through DecodeStoredTextInto, for a body that sends back text the client loaded.
-func DecodeStoredText(w http.ResponseWriter, r *http.Request, v any) bool {
-	return decodeJSON(w, r, v, DecodeStoredTextInto)
-}
-
-// DecodeStoredTextInto is httpserver.DecodeJSONInto for a body whose strings carry text the client loaded from
-// disk or a store and sends back: it admits a Unicode noncharacter, which is valid text a file can hold (jsonx
-// Limits.RefuseNoncharacters), and makes every other refusal. v points at a struct. Its error is io.EOF for an
-// empty, blank or null body, the *http.MaxBytesError past maxBytes, or jsonx.Unmarshal's.
-func DecodeStoredTextInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
-	httpserver.LimitBody(w, r, maxBytes)
-	data, err := io.ReadAll(r.Body)
-	if err != nil {
-		return err
-	}
-	if value := bytes.Trim(data, " \t\r\n"); len(value) == 0 || string(value) == "null" {
-		return io.EOF
-	}
-	return jsonx.Unmarshal(data, v, jsonx.Limits{MaxBytes: len(data), RefuseUnknownFields: true})
-}
-
-func decodeJSON(w http.ResponseWriter, r *http.Request, v any,
-	decode func(http.ResponseWriter, *http.Request, any, int64) error,
-) bool {
 	if ct := r.Header.Get("Content-Type"); ct != "" &&
 		!strings.HasPrefix(ct, MIMETypeJSON) {
 		slog.Debug("httpreply: decode bad content-type",
@@ -53,9 +28,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any,
 		BadRequest(w, "expected "+MIMETypeJSON)
 		return false
 	}
-	// decode caps, decodes and rejects trailing data but writes nothing, so the
-	// 413/400 split and the envelope are written here.
-	if err := decode(w, r, v, httpserver.MaxJSONBody); err != nil {
+	if err := DecodeJSONInto(w, r, v, httpserver.MaxJSONBody); err != nil {
 		if refuseTooLarge(w, r, err) {
 			return false
 		}
@@ -65,6 +38,47 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any,
 		return false
 	}
 	return true
+}
+
+// DecodeJSONInto is httpserver.DecodeJSONInto admitting a Unicode noncharacter, raw or escaped, which a listed file
+// name, a file or a pasted prompt can hold; every marotte request body goes through it. httpserver v3.0.0-dev.24
+// refuses one with no opt-out, and its next dev tag stops refusing them: delete this copy for it then.
+// Its error is the *http.MaxBytesError past maxBytes, io.EOF for an empty or blank body or a top-level null into
+// a struct, httpserver.ErrUnknownField, httpserver.ErrTrailingData, or jsonx.Unmarshal's own.
+func DecodeJSONInto(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
+	httpserver.LimitBody(w, r, maxBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	value := bytes.Trim(data, " \t\r\n")
+	if len(value) == 0 || string(value) == "null" && pointsAtStruct(v) {
+		return io.EOF
+	}
+	if err := jsonx.Unmarshal(data, v, jsonx.Limits{MaxBytes: len(data), RefuseUnknownFields: true}); err != nil {
+		switch {
+		case errors.Is(err, jsonx.ErrTrailingData):
+			return httpserver.ErrTrailingData
+		case errors.Is(err, jsonx.ErrUnknownField):
+			return fmt.Errorf("%w: %w", httpserver.ErrUnknownField, jsonx.ErrUnknownField)
+		}
+		return err
+	}
+	return nil
+}
+
+// pointsAtStruct reports a non-nil pointer v whose pointer chain ends at a struct. seen stops a pointer type that
+// points at itself.
+func pointsAtStruct(v any) bool {
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return false
+	}
+	t := rv.Type().Elem()
+	for seen := map[reflect.Type]bool{}; t.Kind() == reflect.Pointer && !seen[t]; t = t.Elem() {
+		seen[t] = true
+	}
+	return t.Kind() == reflect.Struct
 }
 
 // routePath is the request's route pattern path for a log line, never the raw path: a path segment can be a

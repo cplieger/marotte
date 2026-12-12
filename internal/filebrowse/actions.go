@@ -53,7 +53,7 @@ func (h *Handler) handleFilesAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body fileAction
-	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
+	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil {
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			slog.Warn("filebrowse: action body too large",
 				"limit", httpserver.MaxJSONBody, "error", maxErr)

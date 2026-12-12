@@ -43,7 +43,7 @@ func parseLoginRequest(w http.ResponseWriter, r *http.Request) (provider, region
 		Provider string `json:"provider"`
 		Region   string `json:"region"`
 	}
-	if err := httpserver.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil && !errors.Is(err, io.EOF) {
+	if err := httpreply.DecodeJSONInto(w, r, &body, httpserver.MaxJSONBody); err != nil && !errors.Is(err, io.EOF) {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			slog.Warn("login: body exceeds limit", "limit_bytes", httpserver.MaxJSONBody)
 			httpserver.WriteJSONStatus(w, http.StatusRequestEntityTooLarge, httpreply.ErrorJSON("request too large"))

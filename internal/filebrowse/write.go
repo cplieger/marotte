@@ -99,7 +99,7 @@ func runWritten(onWritten func()) {
 // decodeWriteBody reads and validates the PUT body before anything on disk is opened.
 func decodeWriteBody(w http.ResponseWriter, r *http.Request, l loc) (writeBody, bool) {
 	var body writeBody
-	if err := httpreply.DecodeStoredTextInto(w, r, &body, writeBodyLimit); err != nil {
+	if err := httpreply.DecodeJSONInto(w, r, &body, writeBodyLimit); err != nil {
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			slog.Warn("filebrowse: write body too large",
 				"path", logsafe.Field(l.abs), "limit", writeBodyLimit, "error", logsafe.Field(maxErr.Error()))
