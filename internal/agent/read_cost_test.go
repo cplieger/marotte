@@ -152,7 +152,7 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 
 // historySessions seeds tests/perf/synth's History at scale: 150 sessions, 30 of them owned by a chat (the rows
 // History lists), and 21 runs per x1, and answers session/list and the run list with them.
-func historySessions(t *testing.T, scale int) *Runtime {
+func historySessions(t *testing.T, scale int) (*Runtime, *testChatStore) {
 	t.Helper()
 	h, cs, br := newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -195,7 +195,7 @@ func historySessions(t *testing.T, scale int) *Runtime {
 		}
 		br.setCallResult(method, raw)
 	}
-	return h
+	return h, cs
 }
 
 func TestReadCost_SessionListingHoldsItsBudget(t *testing.T) {
@@ -206,7 +206,7 @@ func TestReadCost_SessionListingHoldsItsBudget(t *testing.T) {
 	for _, scale := range []int{1, 10} {
 		op := fmt.Sprintf("session listing x%d", scale)
 		inBubble(t, op, func(t *testing.T) {
-			h := historySessions(t, scale)
+			h, _ := historySessions(t, scale)
 			rec := httptest.NewRecorder()
 			h.handleSessionList(rec, httptest.NewRequest(http.MethodGet, "/api/sessions", http.NoBody))
 			var listed marotte.SessionListResponse

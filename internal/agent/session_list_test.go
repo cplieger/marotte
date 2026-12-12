@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -470,6 +471,33 @@ func TestHandleSessionList_ListsChatsInAStepHeavyWorkspace(t *testing.T) {
 	}
 	if len(got.Sessions) != 1 || got.Sessions[0].SessionID != "sess_chat" || got.Sessions[0].ChatID != "c1" {
 		t.Errorf("sessions = %+v, want sess_chat owned by c1", got.Sessions)
+	}
+}
+
+// TestHandleSessionList_ScansTheChatHeadersOnce pins one chat header scan per listing: the owners, the chat
+// facts, the sessionless bots and the run parents all read the handler's one List.
+func TestHandleSessionList_ScansTheChatHeadersOnce(t *testing.T) {
+	for _, scale := range []int{1, 10} {
+		t.Run(fmt.Sprintf("x%d", scale), func(t *testing.T) {
+			h, cs := historySessions(t, scale)
+			cs.Lists.Store(0)
+			cs.OwnerScans.Store(0)
+
+			rec := httptest.NewRecorder()
+			h.handleSessionList(rec, httptest.NewRequest(http.MethodGet, "/api/sessions", http.NoBody))
+
+			var got marotte.SessionListResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode reply %q: %v", rec.Body.String(), err)
+			}
+			if got.SessionsState != marotte.ReadReady || got.RunsState != marotte.ReadReady {
+				t.Fatalf("sessions_state = %q, runs_state = %q, want both %q", got.SessionsState, got.RunsState, marotte.ReadReady)
+			}
+			if scans := cs.Lists.Load() + cs.OwnerScans.Load(); scans != 1 {
+				t.Errorf("one GET /api/sessions scanned the chat headers %d times (List %d, SessionOwners %d), want 1",
+					scans, cs.Lists.Load(), cs.OwnerScans.Load())
+			}
+		})
 	}
 }
 

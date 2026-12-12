@@ -1104,7 +1104,8 @@ type testChatStore struct {
 	onLookup atomic.Pointer[func(id marotte.ChatID)]
 	// Lookups counts Lookup calls, for a test about how often the store is read.
 	Lookups atomic.Int64
-	// OwnerScans counts SessionOwners calls, for a test about how often the whole store is scanned.
+	// Lists and OwnerScans count List and SessionOwners calls: each scans every chat header.
+	Lists      atomic.Int64
 	OwnerScans atomic.Int64
 	// runtime receives the store's broadcasts once wire names it (storeRelay).
 	runtime atomic.Pointer[Runtime]
@@ -1138,6 +1139,11 @@ func (s *testChatStore) SessionInTeardown(sessionID string) bool {
 	torn := s.tornDown[sessionID]
 	s.tornDownMu.Unlock()
 	return torn || s.Store.SessionInTeardown(sessionID)
+}
+
+func (s *testChatStore) List(ctx context.Context) ([]marotte.ChatHeader, error) {
+	s.Lists.Add(1)
+	return s.Store.List(ctx)
 }
 
 func (s *testChatStore) SessionOwners(ctx context.Context) chat.OwnerScan {
