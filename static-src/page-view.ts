@@ -45,7 +45,8 @@ function currentView(): PageView {
 }
 
 /** keepalive, so the hidden report a phone sends as it locks outlives the freeze that may follow;
- *  a raw fetch because a beacon cannot carry the SSE-Client header. */
+ *  a raw fetch because a beacon cannot carry the SSE-Client header and reactive offers keepalive
+ *  only on httpwire's `clientRequest`, which this server does not speak. */
 function post(path: string, body: unknown): void {
   const tag = presentedTag();
   if (tag === "") {
