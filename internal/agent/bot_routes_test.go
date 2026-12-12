@@ -34,10 +34,10 @@ func seedSetupBot(t *testing.T, cs *testChatStore, memory bool) {
 	}
 }
 
-// writeBotNotes writes c1's memory file under the test's temp KIRO_HOME, stamped at.
-func writeBotNotes(t *testing.T, notes string, at time.Time) {
+// writeBotNotes writes c1's memory file in its chat directory in cs, stamped at.
+func writeBotNotes(t *testing.T, cs *testChatStore, notes string, at time.Time) {
 	t.Helper()
-	_, file := botMemoryHome(t)
+	_, file := botMemoryOf(t, cs)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestBotSetupRoute_AnswersTheBotsSetup(t *testing.T) {
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, true)
 	at := time.UnixMilli(1_700_000_456_000)
-	writeBotNotes(t, "- seven open\n", at)
+	writeBotNotes(t, cs, "- seven open\n", at)
 
 	rec := getRoute(t, h, "/api/bots/c1/setup")
 
@@ -147,7 +147,7 @@ func TestBotSetupRoute_StatesNoMemoryBeforeTheFileExists(t *testing.T) {
 	tempHome(t)
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, true)
-	_, file := botMemoryHome(t)
+	_, file := botMemoryOf(t, cs)
 	if _, err := os.Lstat(file); !os.IsNotExist(err) {
 		t.Fatalf("Setup: %s exists (%v), want no memory file", file, err)
 	}
@@ -169,7 +169,7 @@ func TestBotSetupRoute_StatesTheMemoryFileWhileMemoryIsOff(t *testing.T) {
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, false)
 	at := time.UnixMilli(1_700_000_789_000)
-	writeBotNotes(t, "- left from before\n", at)
+	writeBotNotes(t, cs, "- left from before\n", at)
 
 	rec := getRoute(t, h, "/api/bots/c1/setup")
 
@@ -191,7 +191,7 @@ func TestBotSetupRoute_StatesAnEmptyMemoryFile(t *testing.T) {
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, true)
 	at := time.UnixMilli(1_700_000_321_000)
-	writeBotNotes(t, "", at)
+	writeBotNotes(t, cs, "", at)
 
 	got := decodeBody[marotte.BotSetup](t, getRoute(t, h, "/api/bots/c1/setup"))
 
@@ -210,8 +210,8 @@ func TestBotSetupRoute_StatesAMemoryFileItCannotRead(t *testing.T) {
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, false)
 	at := time.UnixMilli(1_700_000_654_000)
-	writeBotNotes(t, "- private\n", at)
-	_, file := botMemoryHome(t)
+	writeBotNotes(t, cs, "- private\n", at)
+	_, file := botMemoryOf(t, cs)
 	if err := os.Chmod(file, 0o000); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestBotMemoryRoute_AnswersTheNotes(t *testing.T) {
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, true)
 	at := time.UnixMilli(1_700_000_789_000)
-	writeBotNotes(t, "- seven open\n", at)
+	writeBotNotes(t, cs, "- seven open\n", at)
 
 	rec := getRoute(t, h, "/api/bots/c1/memory")
 
@@ -294,7 +294,7 @@ func TestBotMemoryRoute_IsNotFoundWhileMemoryIsOff(t *testing.T) {
 	tempHome(t)
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, false)
-	writeBotNotes(t, "- left from before\n", time.UnixMilli(1_700_000_000_000))
+	writeBotNotes(t, cs, "- left from before\n", time.UnixMilli(1_700_000_000_000))
 
 	rec := getRoute(t, h, "/api/bots/c1/memory")
 
@@ -310,7 +310,7 @@ func TestBotMemoryRoute_RefusesALinkedFile(t *testing.T) {
 	tempHome(t)
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, true)
-	linkBotNotes(t)
+	linkBotNotes(t, cs)
 
 	rec := getRoute(t, h, "/api/bots/c1/memory")
 
@@ -327,7 +327,7 @@ func TestBotSetupRoute_RefusesALinkedMemoryFile(t *testing.T) {
 	tempHome(t)
 	h, cs, _ := newTestHub()
 	seedSetupBot(t, cs, false)
-	linkBotNotes(t)
+	linkBotNotes(t, cs)
 
 	rec := getRoute(t, h, "/api/bots/c1/setup")
 
@@ -336,18 +336,14 @@ func TestBotSetupRoute_RefusesALinkedMemoryFile(t *testing.T) {
 	}
 }
 
-// linkBotNotes makes c1's memory file a link to a secret beside KIRO_HOME's bots directory.
-func linkBotNotes(t *testing.T) {
+// linkBotNotes makes c1's memory file a link to the chat's own record beside its memory folder.
+func linkBotNotes(t *testing.T, cs *testChatStore) {
 	t.Helper()
-	kiroHome, file := botMemoryHome(t)
-	secret := filepath.Join(kiroHome, "bot-routes-secret.json")
-	if err := os.WriteFile(secret, []byte(`{"token":"x"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	_, file := botMemoryOf(t, cs)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join("..", "..", "bot-routes-secret.json"), file); err != nil {
+	if err := os.Symlink(filepath.Join("..", "chat.json"), file); err != nil {
 		t.Fatal(err)
 	}
 }

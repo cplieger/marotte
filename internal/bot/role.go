@@ -1,5 +1,5 @@
 // Package bot builds what a Bot's session doors carry from its chat record (the session-scoped role, its custom
-// steering) and keeps each Bot's own directory under KIRO_HOME.
+// steering) and keeps each Bot's memory folder in its chat's directory.
 package bot
 
 import (
@@ -14,7 +14,8 @@ import (
 
 // Paths are the directories a Bot's role names.
 type Paths struct {
-	KiroHome string
+	// ChatsDir is the chat store's directory, chat.Store.Dir.
+	ChatsDir string
 }
 
 // excludedTools are the ids KAS's tool alias table maps to the sub-agent class, then switch_to_execution, which would
@@ -121,8 +122,9 @@ func SteeringDoc(rec *marotte.Chat) (marotte.ClientSteeringDoc, bool) {
 	return marotte.ClientSteeringDoc{Name: "bot-steering", Inclusion: "always", Content: rec.Bot.Steering}, true
 }
 
-// MemoryFile is the memory file of the Bot rec, <KiroHome>/bots/<chat id>/memory.md, which the Bot's session door loads
-// as a context file when memory is on. False where Dir is: KAS resolves a relative context path against the workspace.
+// MemoryFile is the memory file of the Bot rec, <ChatsDir>/<chat id>/memory/memory.md, which the Bot's session door
+// loads as a context file when memory is on. False where Dir is: KAS resolves a relative context path against the
+// workspace.
 func MemoryFile(rec *marotte.Chat, paths Paths) (string, bool) {
 	dir, ok := Dir(rec.ID, paths)
 	if !ok {

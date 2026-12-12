@@ -106,7 +106,7 @@ func (f *botFakes) kickoff(_ context.Context, _ marotte.ChatID, p *marotte.Promp
 }
 
 // newBotRoles is bot_save's roles over store, with every collaborator recorded and the memory files under a temp
-// KIRO_HOME.
+// chats directory.
 func newBotRoles(t *testing.T, store chatStore) (*botRoles, *botFakes) {
 	t.Helper()
 	f := &botFakes{store: store}
@@ -117,7 +117,7 @@ func newBotRoles(t *testing.T, store chatStore) (*botRoles, *botFakes) {
 		reload:          f,
 		models:          f,
 		kickoff:         f.kickoff,
-		paths:           bot.Paths{KiroHome: t.TempDir()},
+		paths:           bot.Paths{ChatsDir: t.TempDir()},
 		supervisedLocks: keylock.New(cmp.Compare[marotte.ChatID]),
 		writes:          keylock.New(cmp.Compare[marotte.ChatID]),
 	}, f
@@ -664,6 +664,10 @@ func TestCmdBotSave_StartStampsTheBotAndSendsTheKickoff(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, f := newBotRoles(t, store)
+	// The chat store makes a record's directory; the in-memory store keeps none.
+	if err := os.Mkdir(filepath.Join(roles.paths.ChatsDir, "c-bot"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 
 	body := saveBot(t, roles, "c-bot", &marotte.BotSaveCommand{
 		Name: "CI watcher", Goal: "Keep CI green.", Memory: true, Start: true,
@@ -699,7 +703,7 @@ func TestCmdBotSave_StartStampsTheBotAndSendsTheKickoff(t *testing.T) {
 		t.Errorf("a sent kickoff answered kickoff_error %v", body["kickoff_error"])
 	}
 	dir, _ := bot.Dir("c-bot", roles.paths)
-	if info, err := os.Stat(filepath.Join(dir, "memory.md")); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(filepath.Join(dir, "memory.md")); err != nil || !info.Mode().IsRegular() || dir != filepath.Join(roles.paths.ChatsDir, "c-bot", "memory") {
 		t.Errorf("memory file: %v, want it created at the start", err)
 	}
 }
@@ -713,7 +717,7 @@ func TestCmdBotSave_AStartWithMemoryOffMakesNoFile(t *testing.T) {
 
 	dir, _ := bot.Dir("c-bot", roles.paths)
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("Bot directory: %v, want none with memory off", err)
+		t.Errorf("memory folder: %v, want none with memory off", err)
 	}
 }
 

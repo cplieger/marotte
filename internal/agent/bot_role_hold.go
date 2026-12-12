@@ -11,7 +11,6 @@ import (
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/translate"
-	"github.com/cplieger/marotte/internal/workspace"
 )
 
 // botRoleNotLoaded is the Bot's own mode_not_applied text: a Bot's pill has no mode menu, so the regular chat's "pick
@@ -126,34 +125,29 @@ const botMemoryNotLoaded = "This Bot's memory did not load, so it is working wit
 
 var errBotMemoryRefused = errors.New("the session refused the context file")
 
-// botPaths are the directories a Bot's role and memory file live under.
-func botPaths() bot.Paths {
-	return bot.Paths{KiroHome: workspace.KiroHome()}
-}
-
 // holdBotMemory makes a Bot's just-opened session load its memory file as a context file while memory is on, made first
 // where it is missing, and drop it on a load while memory is off or the file is refused: KAS keeps a session's context
 // files across loads, and a new session has none. A call is tried twice; a file that cannot be made or a failed add
 // warns in the chat, and the open goes on either way.
 func (bc *bridgeCoordinator) holdBotMemory(ctx context.Context, rec *marotte.Chat, session engineSession, loaded bool) {
 	chatID := marotte.ChatID(rec.ID)
-	file, ok := bot.MemoryFile(rec, botPaths())
+	file, ok := bot.MemoryFile(rec, bc.botPaths)
 	params := marotte.SessionContextParams{SessionID: session.SessionID(), Subcommand: marotte.SessionContextAdd, Path: file, Force: true}
 	switch {
 	case !rec.Bot.Memory && !loaded:
 		return
 	case !rec.Bot.Memory && !ok:
 		slog.Warn("a Bot's session may still hold its memory file after memory was turned off: no path under an "+
-			"absolute KIRO_HOME names it to remove", "chat_id", chatID)
+			"absolute chats directory names it to remove", "chat_id", chatID)
 		return
 	case !rec.Bot.Memory:
 		params.Subcommand, params.Force = marotte.SessionContextRemove, false
 	case !ok:
-		bc.warnBotMemory(ctx, chatID, errors.New("no memory file under an absolute KIRO_HOME"))
+		bc.warnBotMemory(ctx, chatID, errors.New("no memory file under an absolute chats directory"))
 		return
 	default:
 		// KAS would load whatever a refused link points at.
-		if err := bot.EnsureMemory(rec, botPaths()); err != nil {
+		if err := bot.EnsureMemory(rec, bc.botPaths); err != nil {
 			bc.warnBotMemory(ctx, chatID, err)
 			if !loaded {
 				return

@@ -36,7 +36,7 @@ func (in *inbound) confineFor(
 	return fsTarget{}, err
 }
 
-// confineBotDir confines an absolute p to the Bot's own directory when chatID is a started Bot with memory on and
+// confineBotDir confines an absolute p to the Bot's memory folder when chatID is a started Bot with memory on and
 // sessionID is in its session chain. The grant is keyed on the request's session, not the routing: a step of a run the
 // Bot launched routes here under its own session id, and KAS gives a step session the launching session's roots.
 func (in *inbound) confineBotDir(
@@ -54,14 +54,14 @@ func (in *inbound) confineBotDir(
 	if err != nil {
 		return fsTarget{}, false
 	}
-	if !linkFreeBelow(root, botPaths().KiroHome, dir) || !linkFreeNames(root, rel, access) {
+	if !linkFreeBelow(root, in.coord.botPaths.ChatsDir, dir) || !linkFreeNames(root, rel, access) {
 		_ = root.Close()
 		return fsTarget{}, false
 	}
 	return fsTarget{root: root, rel: rel, opened: true}, true
 }
 
-// botDirFor is the directory of chatID's Bot when it is started, keeps a memory and holds sessionID in its chain. An id
+// botDirFor is the memory folder of chatID's Bot when it is started, keeps a memory and holds sessionID in its chain. An id
 // no chat can hold (a parentless run's routing, the observer pass's "") is refused before the store logs it invalid.
 func (in *inbound) botDirFor(ctx context.Context, chatID marotte.ChatID, sessionID marotte.SessionID) (string, bool) {
 	if !ids.ValidChatID(string(chatID)) {
@@ -71,11 +71,11 @@ func (in *inbound) botDirFor(ctx context.Context, chatID marotte.ChatID, session
 	if !ok || !rec.IsStartedBot() || !rec.Bot.Memory || !slices.Contains(rec.SessionChain(), string(sessionID)) {
 		return "", false
 	}
-	return bot.Dir(rec.ID, botPaths())
+	return bot.Dir(rec.ID, in.coord.botPaths)
 }
 
-// relBelow is p's name below dir, spelled through dir or through what dir resolves to: KIRO_HOME may be reached
-// through a link, and a path KAS sends may name either side of it.
+// relBelow is p's name below dir, spelled through dir or through what dir resolves to: the chats directory may be
+// reached through a link, and a path KAS sends may name either side of it.
 func relBelow(dir, p string) (string, bool) {
 	bases := []string{dir}
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != dir {

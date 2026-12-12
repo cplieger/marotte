@@ -58,8 +58,10 @@ func captureBot(id, goal string, memory bool) *marotte.Chat {
 }
 
 func (c *capture) botRole(rec *marotte.Chat, presets []string) marotte.ClientCustomAgent {
-	return bot.Role(rec, bot.Paths{KiroHome: c.home}, presets)
+	return bot.Role(rec, c.botPaths(), presets)
 }
+
+func (c *capture) botPaths() bot.Paths { return bot.Paths{ChatsDir: c.chats} }
 
 func botOpts(role marotte.ClientCustomAgent, presets []string) *marotte.SessionOpts {
 	return &marotte.SessionOpts{
@@ -69,9 +71,9 @@ func botOpts(role marotte.ClientCustomAgent, presets []string) *marotte.SessionO
 }
 
 func (c *capture) memoryFile(rec *marotte.Chat) string {
-	file, ok := bot.MemoryFile(rec, bot.Paths{KiroHome: c.home})
+	file, ok := bot.MemoryFile(rec, c.botPaths())
 	if !ok {
-		c.t.Fatalf("no memory file for %s under %s", rec.ID, c.home)
+		c.t.Fatalf("no memory file for %s under %s", rec.ID, c.chats)
 	}
 	return file
 }
@@ -84,7 +86,7 @@ func (c *capture) writeMemory(rec *marotte.Chat, body string) error {
 	return os.WriteFile(file, []byte(body), 0o600)
 }
 
-// botDoor opens rec's session as marotte's Bot door does: the role on the door, the Bot's directory among the
+// botDoor opens rec's session as marotte's Bot door does: the role on the door, the Bot's memory folder among the
 // session's additional directories and granted to it while memory is on, then the memory file added as a context file,
 // or removed on a load while memory is off (internal/agent holdBotMemory).
 func (c *capture) botDoor(ctx context.Context, e *bridge.Engine, rec *marotte.Chat, sessionID string, presets []string) (*bridge.Session, int, error) {
@@ -92,7 +94,7 @@ func (c *capture) botDoor(ctx context.Context, e *bridge.Engine, rec *marotte.Ch
 	o.SessionID = sessionID
 	var dirs []string
 	if rec.Bot.Memory {
-		dir, _ := bot.Dir(rec.ID, bot.Paths{KiroHome: c.home})
+		dir, _ := bot.Dir(rec.ID, c.botPaths())
 		dirs = []string{dir}
 		o.AdditionalDirectories = dirs
 	}
@@ -543,11 +545,11 @@ func (c *capture) checkMemoryScope(ctx context.Context, e *bridge.Engine, s *bri
 	return c.persistedOnlyBy(string(s.SessionID()), forked.SessionID, file)
 }
 
-// persistedOnlyBy fails when a file under KIRO_HOME or the workspace names path and belongs to neither the Bot's
-// session nor its fork, whose copied conversation carries the snapshots taken before the fork.
+// persistedOnlyBy fails when a file under KIRO_HOME, the chats directory or the workspace names path and belongs to
+// neither the Bot's session nor its fork, whose copied conversation carries the snapshots taken before the fork.
 func (c *capture) persistedOnlyBy(botSession, fork, path string) error {
 	var found []string
-	for _, root := range []string{c.home, c.work} {
+	for _, root := range []string{c.home, c.chats, c.work} {
 		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || p == path {
 				return err

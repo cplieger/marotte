@@ -12,7 +12,7 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 )
 
-// botRoleMatrix is every shape of the Bot role's entry; its order is bot_role.golden's line order. KiroHome is a test
+// botRoleMatrix is every shape of the Bot role's entry; its order is bot_role.golden's line order. ChatsDir is a test
 // path, never the instance's.
 var botRoleMatrix = []struct {
 	name     string
@@ -25,7 +25,7 @@ var botRoleMatrix = []struct {
 	{"memory on, steering set", true, "Always answer in French."},
 }
 
-var botRolePaths = bot.Paths{KiroHome: "/kiro-home-test"}
+var botRolePaths = bot.Paths{ChatsDir: "/chats-test"}
 
 // botRolePresets are Trusted's, a door whose presets grant shell, so the role carries the whole default agent policy.
 var botRolePresets = func() []string {

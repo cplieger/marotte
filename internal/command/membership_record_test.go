@@ -22,8 +22,8 @@ import (
 	"github.com/cplieger/marotte/internal/tabs"
 )
 
-// recordHost is a coordinator over the real chat store whose by-chain teardown parks at a gate before it removes the
-// chat's Bot directory, which it models as <bots>/<id>/memory.md.
+// recordHost is a coordinator over the real chat store whose by-chain teardown parks at a gate. A Bot's memory file is
+// in its chat directory in that store, as the chat's own delete removes it.
 type recordHost struct {
 	mem      *Membership
 	store    *chat.Store
@@ -35,10 +35,9 @@ type recordHost struct {
 	gone *headerGoneAtSample
 }
 
-// parkedTeardown is a chatTeardown whose by-chain grade parks at its chat's gate, then removes the Bot directory.
+// parkedTeardown is a chatTeardown whose by-chain grade parks at its chat's gate.
 type parkedTeardown struct {
 	recordingTeardown
-	bots    string
 	gates   gates
 	started map[marotte.ChatID]chan struct{}
 	mu      sync.Mutex
@@ -60,7 +59,6 @@ func (p *parkedTeardown) DeleteChatStateByChain(ctx context.Context, id marotte.
 	close(p.startedCh(id))
 	p.gates.wait(id)
 	p.recordingTeardown.DeleteChatStateByChain(ctx, id, chain, cause)
-	_ = os.RemoveAll(filepath.Join(p.bots, string(id)))
 }
 
 func (*parkedTeardown) CloseChatState(context.Context, marotte.ChatID, *chat.Claim) {}
@@ -80,7 +78,7 @@ func newRecordHost(t *testing.T, store membershipChats, real *chat.Store, retent
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}
-	h := &recordHost{store: real, tabs: st, bus: &tabBus{}, life: &fakeLife{}, teardown: &parkedTeardown{bots: t.TempDir()}}
+	h := &recordHost{store: real, tabs: st, bus: &tabBus{}, life: &fakeLife{}, teardown: &parkedTeardown{}}
 	if store == nil {
 		h.gone = &headerGoneAtSample{Store: real, t: t}
 		store = h.gone
@@ -122,10 +120,10 @@ func (h *recordHost) record(t *testing.T, id marotte.ChatID) marotte.RecordID {
 	return c.Record
 }
 
-// writeMemory makes id's Bot directory with its memory file, as a started Bot's first open does.
+// writeMemory makes id's memory folder with its memory file, as a started Bot's first open does.
 func (h *recordHost) writeMemory(t *testing.T, id marotte.ChatID) string {
 	t.Helper()
-	file := filepath.Join(h.teardown.bots, string(id), "memory.md")
+	file := filepath.Join(h.store.Dir(), string(id), "memory", "memory.md")
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +325,7 @@ func TestRetentionClose_TheMarkerOutlivesItsGiveUp(t *testing.T) {
 }
 
 // A Bot recreated at an id freed by its predecessor's teardown keeps its memory file: the id is fenced until that
-// teardown, which removes the old Bot directory, has returned.
+// teardown has returned, and nothing it runs reaches the new chat's directory.
 func TestTeardownJob_ABotRecreatedAfterItKeepsItsMemory(t *testing.T) {
 	real := newRealStore(t)
 	h := newRecordHost(t, nil, real, retentionOff)
@@ -353,7 +351,7 @@ func TestTeardownJob_ABotRecreatedAfterItKeepsItsMemory(t *testing.T) {
 		h.writeMemory(t, draft)
 	}
 
-	if _, err := os.Stat(filepath.Join(h.teardown.bots, string(draft), "memory.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(h.store.Dir(), string(draft), "memory", "memory.md")); err != nil {
 		t.Errorf("the recreated Bot's memory file is gone: %v", err)
 	}
 }

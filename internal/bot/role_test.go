@@ -17,7 +17,7 @@ const testChatID = "c-bot-0001"
 
 func testPaths(t *testing.T) Paths {
 	t.Helper()
-	return Paths{KiroHome: filepath.Join(t.TempDir(), "kiro-home")}
+	return Paths{ChatsDir: filepath.Join(t.TempDir(), "chats")}
 }
 
 func startedBot(memory bool, steering string) *marotte.Chat {
@@ -44,7 +44,7 @@ func presetsOf(id string) []string {
 var shellPresets = presetsOf(policyfile.ProfileTrusted)
 
 func memoryFile(p Paths) string {
-	return filepath.Join(p.KiroHome, "bots", testChatID, "memory.md")
+	return filepath.Join(p.ChatsDir, testChatID, "memory", "memory.md")
 }
 
 // sections are the role prompt's headings in order; Memory is present only with memory on.
@@ -115,7 +115,7 @@ func TestRole_DescriptionIsTheNameAndTheGoalsFirstLine(t *testing.T) {
 	})
 }
 
-func TestRole_MemoryOnAllowsWritingTheFileUnderKiroHome(t *testing.T) {
+func TestRole_MemoryOnAllowsWritingTheOneFileInTheChatsMemoryFolder(t *testing.T) {
 	paths := testPaths(t)
 	role := Role(startedBot(true, ""), paths, shellPresets)
 	file := memoryFile(paths)
@@ -143,7 +143,7 @@ func TestRole_MemoryOffNamesNoFile(t *testing.T) {
 	if len(role.Permissions.Rules) == 0 {
 		t.Error("memory off dropped the default rules too")
 	}
-	if strings.Contains(role.Prompt, "## Memory") || strings.Contains(role.Prompt, paths.KiroHome) {
+	if strings.Contains(role.Prompt, "## Memory") || strings.Contains(role.Prompt, paths.ChatsDir) {
 		t.Errorf("the prompt names memory with memory off:\n%s", role.Prompt)
 	}
 }
@@ -176,7 +176,7 @@ func TestRole_PromptSectionsInOrder(t *testing.T) {
 func TestRole_WorkersSectionHoldsNoMemoryPath(t *testing.T) {
 	paths := testPaths(t)
 	workers := section(t, Role(startedBot(true, ""), paths, shellPresets).Prompt, "## Workers")
-	if strings.Contains(workers, paths.KiroHome) || strings.Contains(workers, "memory.md") {
+	if strings.Contains(workers, paths.ChatsDir) || strings.Contains(workers, "memory.md") {
 		t.Errorf("Workers names the memory file's path, which a step cannot open:\n%s", workers)
 	}
 	for _, want := range []string{"run_workflow", "modelId", "inspect_workflow", "update_workflow"} {
@@ -218,28 +218,28 @@ func TestSteeringDoc(t *testing.T) {
 	})
 }
 
-// TestMemoryFile_IsTheBotsOwnFileUnderKiroHome pins that the door's context path is
-// <KiroHome>/bots/<chat id>/memory.md, built from the server-minted id alone, and nothing is built from an id that is
-// not one folder name or a KiroHome KAS would resolve against the workspace.
-func TestMemoryFile_IsTheBotsOwnFileUnderKiroHome(t *testing.T) {
+// TestMemoryFile_IsTheOneFileInTheChatsMemoryFolder pins that the door's context path is
+// <ChatsDir>/<chat id>/memory/memory.md, built from the server-minted id alone, and nothing is built from an id that is
+// not one folder name or a ChatsDir KAS would resolve against the workspace.
+func TestMemoryFile_IsTheOneFileInTheChatsMemoryFolder(t *testing.T) {
 	paths := testPaths(t)
 	got, ok := MemoryFile(startedBot(true, ""), paths)
-	if want := filepath.Join(paths.KiroHome, "bots", testChatID, "memory.md"); !ok || got != want {
+	if want := filepath.Join(paths.ChatsDir, testChatID, "memory", "memory.md"); !ok || got != want {
 		t.Errorf("MemoryFile = %q, %v; want %q, true", got, ok, want)
 	}
 	for _, tc := range []struct {
-		name, id, home string
+		name, id, chats string
 	}{
-		{"a parent step", "..", paths.KiroHome},
-		{"a nested path", "c1/../../steering", paths.KiroHome},
-		{"a dotted id", "c1.md", paths.KiroHome},
-		{"no id", "", paths.KiroHome},
-		{"a relative KiroHome", testChatID, "kiro-home"},
+		{"a parent step", "..", paths.ChatsDir},
+		{"a nested path", "c1/../../steering", paths.ChatsDir},
+		{"a dotted id", "c1.md", paths.ChatsDir},
+		{"no id", "", paths.ChatsDir},
+		{"a relative ChatsDir", testChatID, "chats"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := startedBot(true, "")
 			rec.ID = tc.id
-			if got, ok := MemoryFile(rec, Paths{KiroHome: tc.home}); ok {
+			if got, ok := MemoryFile(rec, Paths{ChatsDir: tc.chats}); ok {
 				t.Errorf("MemoryFile = %q, want none", got)
 			}
 		})
@@ -248,7 +248,7 @@ func TestMemoryFile_IsTheBotsOwnFileUnderKiroHome(t *testing.T) {
 
 // TestRole_AMemoryFileItCannotNameGrantsNoWrite pins that the role's write rule and Memory section follow MemoryFile.
 func TestRole_AMemoryFileItCannotNameGrantsNoWrite(t *testing.T) {
-	role := Role(startedBot(true, ""), Paths{KiroHome: "kiro-home"}, shellPresets)
+	role := Role(startedBot(true, ""), Paths{ChatsDir: "chats"}, shellPresets)
 	for _, r := range role.Permissions.Rules {
 		if r.Capability == "fs_write" {
 			t.Errorf("rule %+v grants a write the door never loads", r)

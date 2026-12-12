@@ -91,7 +91,7 @@ func (s *fakeEngineSource) setCLIPath(path string) {
 }
 
 func (s *fakeEngineSource) spawnEngine(gen uint64, path string, _ ...bridge.Option) engineHandle {
-	e := &fakeEngine{src: s, gen: gen, path: path, done: make(chan struct{}), notifCh: make(chan marotte.Notification, 16)}
+	e := &fakeEngine{src: s, gen: gen, path: path, done: make(chan struct{}), watched: make(chan struct{}), notifCh: make(chan marotte.Notification, 16)}
 	s.mu.Lock()
 	s.engines = append(s.engines, e)
 	s.mu.Unlock()
@@ -155,10 +155,12 @@ func (s *fakeEngineSource) generations() int {
 // fakeEngine is one generation: its sessions come from the source's factory and its connection calls go to the
 // source's lane. Stop runs the runtime's exit hook first, as the read loop does, then ends every session.
 type fakeEngine struct {
-	src      *fakeEngineSource
-	opts     *marotte.EngineOpts
-	path     string
-	done     chan struct{}
+	src  *fakeEngineSource
+	opts *marotte.EngineOpts
+	path string
+	done chan struct{}
+	// watched closes at the first Done call, which the supervisor makes once the generation's spawn has returned.
+	watched  chan struct{}
 	notifCh  chan marotte.Notification
 	sessions []engineSession
 	exit     bridge.ExitInfo
@@ -173,6 +175,7 @@ type fakeEngine struct {
 	sessionsEnded bool
 	sendMu        sync.RWMutex
 	stopOnce      sync.Once
+	watchOnce     sync.Once
 	mu            sync.Mutex
 }
 
@@ -273,7 +276,10 @@ func (e *fakeEngine) end(info bridge.ExitInfo) {
 	})
 }
 
-func (e *fakeEngine) Done() <-chan struct{} { return e.done }
+func (e *fakeEngine) Done() <-chan struct{} {
+	e.watchOnce.Do(func() { close(e.watched) })
+	return e.done
+}
 
 func (e *fakeEngine) Exit() bridge.ExitInfo {
 	e.src.mu.Lock()

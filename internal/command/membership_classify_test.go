@@ -126,7 +126,7 @@ func TestMembershipDestructive_RecordBAtTheIdSurvivesRecordAsIdentity(t *testing
 				t.Fatal("B's header is gone")
 			}
 			if _, err := os.Stat(memory); err != nil {
-				t.Errorf("B's Bot directory: %v", err)
+				t.Errorf("B's memory file: %v", err)
 			}
 			if real.SessionInTeardown("sess_b") || real.InTeardown(id) {
 				t.Error("B's id or session was fenced")

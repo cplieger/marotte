@@ -27,8 +27,11 @@ func gatewayHub(t *testing.T) (*Runtime, *fakeBridge) {
 	// An enterprise account moves the engine's spawn inputs, so the engine restarts once; a call before it lands
 	// finds no engine.
 	src := fakeSourceOf(t, h)
-	waitGenerations(t, src, 2)
+	eng := waitGenerations(t, src, 2)
 	waitReady(t, h.engine, 2)
+	// A generation reads ready before its spawn starts the ready hook's and the resume's work, and an inflight Add
+	// from zero beside a caller's joinInflight is a WaitGroup misuse; the supervisor watches Done only after.
+	<-eng.watched
 	return h, src.lane
 }
 

@@ -16,10 +16,10 @@ func clearMemoryReq(id marotte.ChatID) *marotte.ClientCommand {
 	return &marotte.ClientCommand{Type: marotte.CmdBotClearMemory, ChatID: id, Payload: []byte(`{}`)}
 }
 
-// botNotes writes notes as the Bot id's memory file under roles' KIRO_HOME and answers its path.
+// botNotes writes notes as the Bot id's memory file in its chat directory under roles' ChatsDir and answers its path.
 func botNotes(t *testing.T, roles *botRoles, id marotte.ChatID, notes string) string {
 	t.Helper()
-	file := filepath.Join(roles.paths.KiroHome, "bots", string(id), "memory.md")
+	file := filepath.Join(roles.paths.ChatsDir, string(id), "memory", "memory.md")
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -93,8 +93,8 @@ func TestCmdBotClearMemory_RefusesWhatIsNoStartedBot(t *testing.T) {
 			if statusOf(err) != http.StatusConflict || reasonOf(err) != tc.reason {
 				t.Errorf("status %d reason %q, want 409 %s", statusOf(err), reasonOf(err), tc.reason)
 			}
-			if _, err := os.Lstat(filepath.Join(roles.paths.KiroHome, "bots", "c-x")); !os.IsNotExist(err) {
-				t.Errorf("a refused clear left a Bot directory (stat %v)", err)
+			if _, err := os.Lstat(filepath.Join(roles.paths.ChatsDir, "c-x", "memory")); !os.IsNotExist(err) {
+				t.Errorf("a refused clear left a memory folder (stat %v)", err)
 			}
 		})
 	}

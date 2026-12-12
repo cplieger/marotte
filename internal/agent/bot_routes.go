@@ -34,7 +34,7 @@ func (rt *Runtime) handleBotSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	out := c.BotSetup()
 	out.Engine = rt.botEngine(marotte.ChatID(c.ID))
-	stat, found, err := bot.StatMemory(c, botPaths())
+	stat, found, err := bot.StatMemory(c, rt.coord.botPaths)
 	if err != nil {
 		httpreply.ServerError(w, msgNoMemory, err)
 		return
@@ -72,7 +72,7 @@ func (rt *Runtime) handleBotMemory(w http.ResponseWriter, r *http.Request) {
 		httpreply.NotFound(w, msgMemoryOff)
 		return
 	}
-	read, _, err := bot.ReadMemory(c, botPaths())
+	read, _, err := bot.ReadMemory(c, rt.coord.botPaths)
 	if err != nil {
 		httpreply.ServerError(w, msgNoMemory, err)
 		return

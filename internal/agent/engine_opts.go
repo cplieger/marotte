@@ -244,12 +244,12 @@ func (rt *Runtime) chatSessionOpts(ctx context.Context, rec *marotte.Chat, ask *
 	if rec.IsStartedBot() {
 		// A session a Bot created would run outside the Bot's profile, pause and budgets.
 		opts.Features.LocalSessions = false
-		opts.CustomAgents = []marotte.ClientCustomAgent{bot.Role(rec, botPaths(), s.Presets)}
+		opts.CustomAgents = []marotte.ClientCustomAgent{bot.Role(rec, rt.coord.botPaths, s.Presets)}
 		if doc, ok := bot.SteeringDoc(rec); ok {
 			opts.Steering = append(slices.Clone(steering), doc)
 		}
 		// A root, so KAS's own checks treat the memory file as the session's; marotte's grant is confineBotDir.
-		if dir, ok := bot.Dir(rec.ID, botPaths()); ok && rec.Bot.Memory {
+		if dir, ok := bot.Dir(rec.ID, rt.coord.botPaths); ok && rec.Bot.Memory {
 			opts.AdditionalDirectories = append(slices.Clone(s.AdditionalDirectories), dir)
 		}
 	}
