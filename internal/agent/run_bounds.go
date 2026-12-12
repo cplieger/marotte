@@ -881,7 +881,7 @@ func (rs *Runs) chatResumes(workflowID string) bool {
 // kasPaused reports whether KAS's own read says the run is paused. The error is a read kiro-cli did not answer
 // (errRunUnread); a refusal or an undecodable reply is not paused.
 func (rs *Runs) kasPaused(ctx context.Context, workflowID string) (bool, error) {
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		if rErr := runReadErr(err); errors.Is(rErr, errRunUnread) {
 			return false, rErr
@@ -889,7 +889,7 @@ func (rs *Runs) kasPaused(ctx context.Context, workflowID string) (bool, error) 
 		return false, nil
 	}
 	var res inspectRunState
-	if !unmarshalKeepingReadable(raw, &res) {
+	if !unmarshalKeepingReadable(r.raw, &res) {
 		return false, nil
 	}
 	return res.WorkflowID == workflowID && res.State.Status == marotte.RunStatusPaused, nil

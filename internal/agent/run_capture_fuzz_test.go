@@ -3,11 +3,14 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/workflow"
 )
 
-// The run read's summary pass yields valid JSON with no step capture left under state.root, and a
-// second pass changes nothing.
+// The run read's summary pass yields valid JSON with no step capture left under state.root, a second
+// pass changes nothing, and the revision's pass serves the same bytes indexed as IndexRead indexes them.
 func FuzzSummarizedRead_idempotent(f *testing.F) {
 	f.Add([]byte(`{"workflowId":"wf","state":{"status":"running","root":{"nodeId":"wf","type":"sequence","children":[` +
 		`{"capturedOutput":"a\nb\nc\nd","nodeId":"s","type":"step"},` +
@@ -31,6 +34,12 @@ func FuzzSummarizedRead_idempotent(f *testing.F) {
 		again, err := summarizedRead(out)
 		if err != nil || !bytes.Equal(again, out) {
 			t.Fatalf("a second pass over %q gave %q (%v)", out, again, err)
+		}
+		served, ix, ixErr := workflow.CopyIndexed(in, summarizeCapture)
+		want, wantErr := workflow.IndexRead(out)
+		if !bytes.Equal(served, out) || (ixErr == nil) != (wantErr == nil) || (ixErr == nil && !reflect.DeepEqual(ix, want)) {
+			t.Fatalf("the revision's pass over %q served %q indexed %+v (%v), want %q indexed %+v (%v)",
+				in, served, ix, ixErr, out, want, wantErr)
 		}
 		var reply struct {
 			State struct {

@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/workflow"
 )
 
-func inspectReply(t *testing.T, run, runLabel, workflowName string) json.RawMessage {
+// inspectState is the decoded state of an inspect of run, as the run surface hands it to RecordInspect.
+func inspectState(t *testing.T, run, runLabel, workflowName string) *workflow.State {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
 		"workflowId": run,
@@ -20,7 +22,17 @@ func inspectReply(t *testing.T, run, runLabel, workflowName string) json.RawMess
 	if err != nil {
 		t.Fatal(err)
 	}
-	return raw
+	return decodedState(t, run, raw)
+}
+
+// decodedState is raw's state as workflow.DecodeInspect reads it for run.
+func decodedState(t *testing.T, run string, raw json.RawMessage) *workflow.State {
+	t.Helper()
+	in, err := workflow.DecodeInspect(run, raw)
+	if err != nil {
+		t.Fatalf("Setup: decode inspect: %v", err)
+	}
+	return in.State
 }
 
 func (h *wakeHarness) runNamed() (names []marotte.EntryRunNamed, turns []string) {
@@ -61,8 +73,8 @@ func TestRunName_AWakeRecordedBeforeItsRunsNameAsksOnceAndIsNamedWhenTheReadLand
 		t.Errorf("reads asked = %v, want still one: the run is already being read", h.deps.runReads)
 	}
 
-	h.tr.RecordInspect(t.Context(), inspectReply(t, wakeRun, "publish-docs", "workflow-from-prompt"))
-	h.tr.RecordInspect(t.Context(), inspectReply(t, wakeRun, "publish-docs", "workflow-from-prompt"))
+	h.tr.RecordInspect(t.Context(), inspectState(t, wakeRun, "publish-docs", "workflow-from-prompt"))
+	h.tr.RecordInspect(t.Context(), inspectState(t, wakeRun, "publish-docs", "workflow-from-prompt"))
 
 	names, turns := h.runNamed()
 	if len(names) != 1 || names[0] != (marotte.EntryRunNamed{Run: wakeRun, Name: "publish-docs"}) {
@@ -79,7 +91,7 @@ func TestRunName_ANameLearnedAfterTheWakeTurnClosedIsFiledBetweenTurns(t *testin
 	h.wake("chunk_send_message_wake")
 	closeChatTurn(t, h.deps, testChat)
 
-	h.tr.RecordInspect(t.Context(), inspectReply(t, wakeRun, "publish-docs", ""))
+	h.tr.RecordInspect(t.Context(), inspectState(t, wakeRun, "publish-docs", ""))
 
 	between := h.deps.between[testChat]
 	last := len(between) - 1
@@ -94,12 +106,12 @@ func TestRunName_KASsGenericPromptRecipeNamesNoRun(t *testing.T) {
 	h.send("notify_warning")
 	h.wake("chunk_send_message_wake")
 
-	h.tr.RecordInspect(t.Context(), inspectReply(t, wakeRun, "", "workflow-from-prompt"))
+	h.tr.RecordInspect(t.Context(), inspectState(t, wakeRun, "", "workflow-from-prompt"))
 
 	if names, _ := h.runNamed(); len(names) != 0 {
 		t.Errorf("run_named entries = %+v, want none: workflow-from-prompt is every prompt-built run's recipe", names)
 	}
-	h.tr.RecordInspect(t.Context(), inspectReply(t, wakeRun, "", "release-notes"))
+	h.tr.RecordInspect(t.Context(), inspectState(t, wakeRun, "", "release-notes"))
 	if names, _ := h.runNamed(); len(names) != 1 || names[0].Name != "release-notes" {
 		t.Errorf("run_named entries = %+v, want the recipe's own name", names)
 	}
@@ -147,7 +159,7 @@ func TestRunName_AWakeAfterAReadThatNamedNothingAsksAgain(t *testing.T) {
 	if !slices.Equal(h.deps.runReads, []string{wakeRun, wakeRun}) {
 		t.Errorf("reads asked = %v, want a second: the first read ended with no name", h.deps.runReads)
 	}
-	h.tr.RecordInspect(t.Context(), inspectReply(t, wakeRun, "publish-docs", ""))
+	h.tr.RecordInspect(t.Context(), inspectState(t, wakeRun, "publish-docs", ""))
 	if names, _ := h.runNamed(); len(names) != 1 {
 		t.Errorf("run_named entries = %+v, want one: the chat awaited the name through both reads", names)
 	}
@@ -170,7 +182,7 @@ func TestRunName_AfterARestartTheLeaseChatsUnnamedWakeIsNamed(t *testing.T) {
 			h.wake("chunk_send_message_wake")
 			closeChatTurn(t, h.deps, testChat)
 			if tc.named {
-				h.tr.RecordInspect(t.Context(), inspectReply(t, wakeRun, "publish-docs", ""))
+				h.tr.RecordInspect(t.Context(), inspectState(t, wakeRun, "publish-docs", ""))
 			}
 			before, _ := h.runNamed()
 			h.tr.runNames = newRunNames()
@@ -178,8 +190,8 @@ func TestRunName_AfterARestartTheLeaseChatsUnnamedWakeIsNamed(t *testing.T) {
 				h.deps.leaseChats = map[string]marotte.ChatID{wakeRun: testChat}
 			}
 
-			h.tr.RecordInspect(t.Context(), inspectReply(t, wakeRun, "publish-docs", ""))
-			h.tr.RecordInspect(t.Context(), inspectReply(t, wakeRun, "publish-docs", ""))
+			h.tr.RecordInspect(t.Context(), inspectState(t, wakeRun, "publish-docs", ""))
+			h.tr.RecordInspect(t.Context(), inspectState(t, wakeRun, "publish-docs", ""))
 
 			after, _ := h.runNamed()
 			if got := len(after) - len(before); got != tc.wantNew {
@@ -193,7 +205,7 @@ func TestRunName_ARunStartCarriesTheNameARunReadLearned(t *testing.T) {
 	t.Parallel()
 	var events []marotte.ServerEvent
 	tr := New(rolesOf(capturing(&events)))
-	tr.RecordInspect(t.Context(), inspectReply(t, "wf_1", "Fix the run bar", "workflow-from-prompt"))
+	tr.RecordInspect(t.Context(), inspectState(t, "wf_1", "Fix the run bar", "workflow-from-prompt"))
 
 	tr.HandleRunStart(t.Context(), testChat,
 		notif("_kiro/workflow/run_start", map[string]any{"workflowId": "wf_1", "workflowName": "workflow-from-prompt"}))
@@ -219,7 +231,7 @@ func TestRunName_ARunStartOfAnUnnamedRunAsksForOneRead(t *testing.T) {
 		t.Fatalf("reads asked = %v, want one read of wf_1: the second start finds it in flight", d.runReads)
 	}
 
-	tr.RecordInspect(t.Context(), inspectReply(t, "wf_1", "Fix the run bar", ""))
+	tr.RecordInspect(t.Context(), inspectState(t, "wf_1", "Fix the run bar", ""))
 	d.readDone[0]()
 	tr.HandleRunStart(t.Context(), testChat, start)
 	if len(d.runReads) != 1 {

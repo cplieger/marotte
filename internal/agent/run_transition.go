@@ -354,7 +354,7 @@ type pauseRead struct {
 }
 
 func (rs *Runs) readPauseState(ctx context.Context, workflowID string) pauseRead {
-	res, raw, err := rs.readInspect(ctx, workflowID)
+	res, reply, err := rs.readInspect(ctx, workflowID)
 	switch {
 	case workflowNotFound(err):
 		return pauseRead{err: err, seen: seenGone}
@@ -364,7 +364,7 @@ func (rs *Runs) readPauseState(ctx context.Context, workflowID string) pauseRead
 		named := cmp.Or(res.WorkflowID, res.State.WorkflowID)
 		return pauseRead{err: fmt.Errorf("the reply names run %q, not %q", named, workflowID), seen: seenUnreadable}
 	}
-	tree, dErr := workflow.DecodeInspect(workflowID, raw)
+	tree, dErr := reply.in, reply.undecoded
 	r := pauseRead{tree: tree, res: res, seen: res.seen(asksOf(tree))}
 	if r.seen == seenAskPaused {
 		if r.throttled, r.transientCode = rs.throttledAsks(workflowID, tree); r.throttled != nil {

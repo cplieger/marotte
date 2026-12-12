@@ -1351,3 +1351,46 @@ func TestBootHeldReleasedOnAbandonClearedByBackstop(t *testing.T) {
 		t.Error("the cleared run kept its triggered lease")
 	}
 }
+
+// Only a reply about the run seeds its step sessions; any other is still answered, with its bytes and why it did
+// not decode.
+func TestRawInspect_SeedsOnlyAReplyAboutTheRun(t *testing.T) {
+	t.Parallel()
+	about := func(id string) string {
+		return `{"workflowId":"` + id + `","state":{"workflowId":"` + id + `","status":"running","root":{"nodeId":"` + id +
+			`","type":"sequence","children":[{"nodeId":"build","type":"step","sessionId":"sess_build"}]}}}`
+	}
+	for name, c := range map[string]struct {
+		reply string
+		seeds bool
+	}{
+		"about the run":     {about("wf_1"), true},
+		"about another run": {about("wf_2"), false},
+		"not JSON":          {`{`, false},
+		"null":              {`null`, false},
+		"an array":          {`[]`, false},
+		"a string":          {`"a string"`, false},
+		"no state":          {`{"workflowId":"wf_1","state":null}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _, br := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(c.reply))
+
+			r, err := h.runs.rawInspect(t.Context(), "wf_1")
+			if err != nil {
+				t.Fatalf("rawInspect = %v, want the reply answered", err)
+			}
+			if string(r.raw) != c.reply || (r.undecoded == nil) != c.seeds || r.in.OK != c.seeds {
+				t.Errorf("rawInspect = %s ok=%v undecoded=%v, want %s decoded=%v", r.raw, r.in.OK, r.undecoded, c.reply, c.seeds)
+			}
+			if _, routed := h.runs.router.StepRun("sess_build"); routed != c.seeds {
+				t.Errorf("the router places sess_build = %v, want %v", routed, c.seeds)
+			}
+			if placed := h.translator.StepAttribution("wf_1", "sess_build", nil).NodePath != ""; placed != c.seeds {
+				t.Errorf("the translator places sess_build = %v, want %v", placed, c.seeds)
+			}
+		})
+	}
+}

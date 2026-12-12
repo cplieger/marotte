@@ -188,22 +188,20 @@ func kasSteps(in workflow.Inspect) map[string]workflow.StepRecord {
 
 // kasRunSteps is KAS's record of the run's steps by PathKey; false when it could not be read.
 func (rs *Runs) kasRunSteps(ctx context.Context, workflowID string) (map[string]workflow.StepRecord, bool) {
-	raw, err := rs.rawInspect(ctx, workflowID)
-	var in workflow.Inspect
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err == nil {
-		in, err = workflow.DecodeInspect(workflowID, raw)
+		err = r.undecoded
 	}
 	if err != nil {
 		slog.Warn("a step's end could not be checked against the run's state", "workflow_id", logsafe.Field(workflowID),
 			"error", err)
 		return nil, false
 	}
-	return kasSteps(in), true
+	return kasSteps(r.in), true
 }
 
-func kasStepIn(workflowID string, raw json.RawMessage, nodePath string) (workflow.StepRecord, bool) {
-	in, err := workflow.DecodeInspect(workflowID, raw)
-	if err != nil {
+func kasStepIn(in workflow.Inspect, nodePath string) (workflow.StepRecord, bool) {
+	if !in.OK {
 		return workflow.StepRecord{}, false
 	}
 	st, ok := workflow.StepRecords(in.State)[nodePath]

@@ -181,13 +181,13 @@ type runRead struct {
 func (rs *Runs) openRun(ctx context.Context, workflowID string) (runRead, error) {
 	c := rs.cellFor(workflowID)
 	if c == nil {
-		raw, err := rs.rawInspect(ctx, workflowID)
+		r, err := rs.rawInspect(ctx, workflowID)
 		if err != nil {
 			return runRead{}, err
 		}
-		in, dErr := workflow.DecodeInspect(workflowID, raw)
 		return runRead{
-			raw: raw, in: in, inErr: dErr, reachable: dErr == nil && marotte.RunStatus(in.State.Status).Terminal(),
+			raw: r.raw, in: r.in, inErr: r.undecoded,
+			reachable: r.undecoded == nil && marotte.RunStatus(r.in.State.Status).Terminal(),
 		}, nil
 	}
 	r, err := rs.readAsks(ctx, c)
@@ -521,17 +521,17 @@ func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, erro
 	if rr.runs.absentOnDisk(workflowID) {
 		return runHead{}, nil
 	}
-	raw, err := rr.runs.rawInspect(ctx, workflowID)
+	r, err := rr.runs.rawInspect(ctx, workflowID)
 	if err != nil {
 		if workflowNotFound(err) {
 			return runHead{}, nil
 		}
 		return runHead{}, err
 	}
-	if nErr := workflow.NamesRun(workflowID, raw); nErr != nil {
+	if nErr := workflow.NamesRun(workflowID, r.raw); nErr != nil {
 		return runHead{}, nErr
 	}
-	head, err := headOf(raw)
+	head, err := headOf(r.raw)
 	if err == nil && head.Status == "" {
 		return runHead{}, errRunStateUndecodable
 	}

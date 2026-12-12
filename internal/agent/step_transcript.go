@@ -46,7 +46,7 @@ func (rs *Runs) stepTranscript(ctx context.Context, workflowID, nodePath string)
 			return out, nil
 		}
 	}
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		// A missing workflow engine is the run endpoint's to report.
 		slog.Warn("step transcript: run state unreadable", "workflow_id", workflowID,
@@ -54,7 +54,7 @@ func (rs *Runs) stepTranscript(ctx context.Context, workflowID, nodePath string)
 		return out, nil
 	}
 	// A KAS refusal errors above; an empty reply or one naming another run fails to decode below.
-	sessionID, err := stepSessionAt(workflowID, raw, nodePath)
+	sessionID, err := stepSessionAt(r.in, nodePath)
 	if errors.Is(err, errRunStateUndecodable) {
 		// Not a 404: the path may be real in bytes this build cannot read.
 		slog.Warn("step transcript: run state undecodable", "workflow_id", workflowID,
@@ -73,7 +73,7 @@ func (rs *Runs) stepTranscript(ctx context.Context, workflowID, nodePath string)
 	turns, state := rs.replayStepSession(ctx, sessionID)
 	// A terminal run's step session is closed once its replay settled; a live run's never is, since close quiesces
 	// the session and would abort its step. A gone one was never loaded.
-	if state != marotte.RunStepTranscriptGone && workflowTerminal(workflowID, raw) {
+	if state != marotte.RunStepTranscriptGone && workflowTerminal(r.in) {
 		rs.closeStepSession(sessionID)
 	}
 	out.State = state
@@ -82,7 +82,7 @@ func (rs *Runs) stepTranscript(ctx context.Context, workflowID, nodePath string)
 	}
 	markInstruction(out.Entries)
 	marotte.ServeToolEntries(out.Entries, nil)
-	gradeNewestClose(out.Entries, func() (workflow.StepRecord, bool) { return kasStepIn(workflowID, raw, nodePath) })
+	gradeNewestClose(out.Entries, func() (workflow.StepRecord, bool) { return kasStepIn(r.in, nodePath) })
 	return out, nil
 }
 
@@ -105,12 +105,11 @@ func markInstruction(entries []marotte.Entry) {
 	}
 }
 
-// stepSessionAt resolves the step path's ACP session off workflowID's inspect reply: errStepUnknown for no
-// such path in that run's tree, "" for a step not yet run (hence workflow.Steps). A reply with no state, or
-// naming another run or none, is errRunStateUndecodable: it proves no step absent.
-func stepSessionAt(workflowID string, raw json.RawMessage, nodePath string) (string, error) {
-	in, err := workflow.DecodeInspect(workflowID, raw)
-	if err != nil {
+// stepSessionAt resolves the step path's ACP session off the run's decoded inspect reply: errStepUnknown for no
+// such path in that run's tree, "" for a step not yet run (hence workflow.Steps). A reply that did not decode
+// (no state, naming another run or none) is errRunStateUndecodable: it proves no step absent.
+func stepSessionAt(in workflow.Inspect, nodePath string) (string, error) {
+	if !in.OK {
 		return "", errRunStateUndecodable
 	}
 	for _, st := range workflow.Steps(in.State) {
@@ -199,9 +198,8 @@ func (rs *Runs) fromRunLog(ctx context.Context, out *marotte.RunStepTranscript) 
 }
 
 // workflowTerminal reports whether an inspect reply shows the run ended.
-func workflowTerminal(workflowID string, raw json.RawMessage) bool {
-	in, err := workflow.DecodeInspect(workflowID, raw)
-	return err == nil && marotte.RunStatus(in.State.Status).Terminal()
+func workflowTerminal(in workflow.Inspect) bool {
+	return in.OK && marotte.RunStatus(in.State.Status).Terminal()
 }
 
 // closeStepSession disposes a loaded step session of an ended run in KAS's memory, off the reader's path; the next

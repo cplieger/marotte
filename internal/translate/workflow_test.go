@@ -774,14 +774,14 @@ func TestRecordInspect_SeedsFromAnInspectRead(t *testing.T) {
 	if _, ok := tr.steps.lookup("sess_build"); ok {
 		t.Fatal("Setup: sess_build is placed before the read")
 	}
-	tr.RecordInspect(t.Context(), json.RawMessage(`{
+	tr.RecordInspect(t.Context(), decodedState(t, "wf_1", json.RawMessage(`{
 	  "workflowId": "wf_1",
 	  "state": {"workflowId": "wf_1", "root": {"nodeId": "wf_1", "type": "sequence", "children": [
 	    {"nodeId": "build", "type": "step", "sessionId": "sess_build"},
 	    {"nodeId": "test", "type": "step", "sessionId": "sess_test"},
 	    {"nodeId": "later", "type": "step"}
 	  ]}}
-	}`))
+	}`)))
 
 	for _, id := range []string{"sess_build", "sess_test"} {
 		if ref, ok := tr.steps.lookup(id); !ok || ref.WorkflowID != "wf_1" {
@@ -803,26 +803,16 @@ func TestRecordInspect_SlashBearingNodeIDsStayDistinct(t *testing.T) {
 	var events []marotte.ServerEvent
 	tr := New(rolesOf(capturing(&events)))
 
-	tr.RecordInspect(t.Context(), json.RawMessage(`{"state": {"workflowId": "wf_1", "root": {"nodeId": "wf_1", "type": "sequence", "children": [
+	tr.RecordInspect(t.Context(), decodedState(t, "wf_1", json.RawMessage(`{"state": {"workflowId": "wf_1", "root": {"nodeId": "wf_1", "type": "sequence", "children": [
 	  {"nodeId": "a/b", "type": "sequence", "children": [{"nodeId": "c", "type": "step", "sessionId": "sess_ab_c"}]},
 	  {"nodeId": "a", "type": "sequence", "children": [{"nodeId": "b/c", "type": "step", "sessionId": "sess_a_bc"}]}
-	]}}}`))
+	]}}}`)))
 
 	if got := tr.steps.refFor("sess_ab_c").NodePath; got != `wf_1:a/b:c` {
 		t.Errorf("refFor(sess_ab_c).NodePath = %q, want %q", got, `wf_1:a/b:c`)
 	}
 	if got := tr.steps.refFor("sess_a_bc").NodePath; got != `wf_1:a:b/c` {
 		t.Errorf("refFor(sess_a_bc).NodePath = %q, want %q", got, `wf_1:a:b/c`)
-	}
-}
-
-// TestRecordInspect_ToleratesJunk pins that seeding cannot fail a read.
-func TestRecordInspect_ToleratesJunk(t *testing.T) {
-	t.Parallel()
-	var events []marotte.ServerEvent
-	tr := New(rolesOf(capturing(&events)))
-	for _, raw := range []string{`{`, `null`, `[]`, `{"state":null}`, `{"state":{"root":null}}`, `"a string"`, ``} {
-		tr.RecordInspect(t.Context(), json.RawMessage(raw))
 	}
 }
 

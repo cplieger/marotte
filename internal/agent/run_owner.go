@@ -65,7 +65,7 @@ func (rs *Runs) RunOwner(ctx context.Context, workflowID string) (command.RunOwn
 	if l, held := rs.lease(workflowID); held {
 		return rs.ownersOf(ctx, workflowID, []string{l.ParentSessionID}, &l)
 	}
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if workflowNotFound(err) {
 		return command.RunOwner{Verdict: command.RunUnknown}, nil
 	}
@@ -73,7 +73,7 @@ func (rs *Runs) RunOwner(ctx context.Context, workflowID string) (command.RunOwn
 		return command.RunOwner{}, fmt.Errorf("%w: reading the run: %w", errRunHostStart, runReadErr(err))
 	}
 	var res inspectRunState
-	if json.Unmarshal(raw, &res) != nil || !res.names(workflowID) {
+	if json.Unmarshal(r.raw, &res) != nil || !res.names(workflowID) {
 		return command.RunOwner{Verdict: command.RunUnknown}, nil
 	}
 	return rs.ownersOf(ctx, workflowID, []string{res.State.ParentSessionID}, nil)

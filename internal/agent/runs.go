@@ -3,7 +3,6 @@ package agent
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -19,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/trigger"
+	"github.com/cplieger/marotte/internal/workflow"
 )
 
 // Runs owns the workflow-run surface: launch, cancel, retry, the durable lease, the deadline and turn-cap
@@ -252,7 +252,7 @@ func runEnding(status marotte.RunStatus, stopReason string) launchrule.Outcome {
 type runTranslator interface {
 	HandleRunStart(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse)
 	HandleRunComplete(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse)
-	RecordInspect(ctx context.Context, raw json.RawMessage)
+	RecordInspect(ctx context.Context, s *workflow.State)
 	// RunName is the run's display name the translator has learned, "" when none yet.
 	RunName(workflowID string) string
 	// ForgetRunSteps drops a run's step-session entries; the gate is the caller's, since `paused` reaches `run_complete` on a live run.

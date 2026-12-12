@@ -806,7 +806,7 @@ const (
 )
 
 func (rs *Runs) readBack(ctx context.Context, workflowID string) readBackVerdict {
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		if workflowNotFound(err) {
 			return runGone
@@ -814,7 +814,7 @@ func (rs *Runs) readBack(ctx context.Context, workflowID string) readBackVerdict
 		slog.Warn("could not read back a run whose delete was unconfirmed", "workflow_id", workflowID, "error", err)
 		return runUnread
 	}
-	if _, err := workflow.DecodeInspect(workflowID, raw); err != nil {
+	if r.undecoded != nil {
 		return runUnread
 	}
 	return runKept
@@ -1331,7 +1331,7 @@ var errLauncherUnread = errors.New("a chat file could not be read, so which chat
 // as the run's recorded host (parentlessHost): loading a chat's session as a run host replays that chat's transcript
 // into the run.
 func (rs *Runs) originOf(ctx context.Context, workflowID string) runOrigin {
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if workflowNotFound(err) {
 		return runOrigin{err: errRunNotListed}
 	}
@@ -1343,7 +1343,7 @@ func (rs *Runs) originOf(ctx context.Context, workflowID string) runOrigin {
 		}
 		return runOrigin{err: fmt.Errorf("%w: reading the run: %w", errRunHostStart, err)}
 	}
-	head, err := headOf(raw)
+	head, err := headOf(r.raw)
 	if err != nil {
 		return runOrigin{err: fmt.Errorf("%w: the run's state is undecodable: %w", errRunHostStart, err)}
 	}

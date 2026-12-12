@@ -9,6 +9,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/workflow"
 )
 
 // promptRecipe is the workflowName KAS gives every run built from a prompt rather than a recipe.
@@ -29,6 +30,16 @@ func labelledInspect(t *testing.T, workflowID, runLabel, workflowName string) js
 	return raw
 }
 
+// labelledState is labelledInspect decoded, as rawInspect hands it to the translator.
+func labelledState(t *testing.T, workflowID, runLabel, workflowName string) *workflow.State {
+	t.Helper()
+	in, err := workflow.DecodeInspect(workflowID, labelledInspect(t, workflowID, runLabel, workflowName))
+	if err != nil {
+		t.Fatalf("Setup: decode inspect: %v", err)
+	}
+	return in.State
+}
+
 func busyRun(t *testing.T, h *Runtime, workflowID string) marotte.EngineBusyRun {
 	t.Helper()
 	runs := h.engine.status().Busy.Runs
@@ -46,7 +57,7 @@ func TestEngineStatus_NamesABusyRunByItsDisplayNameNeverItsRecipe(t *testing.T) 
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_read", Recipe: promptRecipe, Deadline: deadline})
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_unread", Recipe: promptRecipe, Deadline: deadline})
 	leaseRun(t, h, runlease.Lease{WorkflowID: "wf_recipe", Recipe: "release-notes", Deadline: deadline})
-	h.translator.RecordInspect(t.Context(), labelledInspect(t, "wf_read", "Fix the run bar", promptRecipe))
+	h.translator.RecordInspect(t.Context(), labelledState(t, "wf_read", "Fix the run bar", promptRecipe))
 
 	for id, want := range map[string]string{
 		"wf_read":   "Fix the run bar",
@@ -83,7 +94,7 @@ func TestEngineStatus_NamesABusyRunsLaunchingChat(t *testing.T) {
 func TestLiveRuns_NamesALeasedRunByItsDisplayName(t *testing.T) {
 	t.Parallel()
 	h, _ := heldRun(t, "wf_held", promptRecipe)
-	h.translator.RecordInspect(t.Context(), labelledInspect(t, "wf_held", "Fix the run bar", promptRecipe))
+	h.translator.RecordInspect(t.Context(), labelledState(t, "wf_held", "Fix the run bar", promptRecipe))
 
 	got := h.runs.LiveRuns([]string{"wf_held"})
 	want := []command.LiveRunRef{{ID: "wf_held", Label: "Fix the run bar"}}

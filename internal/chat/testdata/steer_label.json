@@ -231,7 +231,7 @@
       "label": "Mid-turn message",
       "sites": [
         "internal/agent/run_appender.go:437",
-        "internal/agent/run_message.go:542",
+        "internal/agent/run_message.go:540",
         "internal/translate/steering.go:134",
         "internal/translate/steering.go:283"
       ]
@@ -291,7 +291,7 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/run_message.go:542",
+      "site": "internal/agent/run_message.go:540",
       "form": "literal",
       "origin": "user",
       "state": "read",

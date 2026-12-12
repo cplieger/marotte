@@ -31,6 +31,12 @@ type IndexedNode struct {
 	Index  int
 }
 
+// The reply members a copy or an index descends into.
+const (
+	memberState = "state"
+	memberRoot  = "root"
+)
+
 // indexLenient reads KAS's bytes as encoding/json does: a duplicate name or invalid UTF-8 is
 // passed on, not refused.
 var indexLenient = []jsontext.Options{jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)}
@@ -43,9 +49,9 @@ func IndexRead(raw []byte) (ReadIndex, error) {
 	var root *indexNode
 	err := eachMember(dec, func(name string) error {
 		switch name {
-		case "state":
+		case memberState:
 			return eachMember(dec, func(member string) error {
-				if member == "root" {
+				if member == memberRoot {
 					n, err := readIndexNode(dec)
 					root = n
 					return err
@@ -83,14 +89,20 @@ type indexNode struct {
 }
 
 func (n *indexNode) index(ix *ReadIndex, trail []string, parentKey, parentType string, at int) {
-	path := make([]string, 0, len(trail)+1)
-	path = append(path, trail...)
-	path = append(path, segmentOf(n.nodeID, n.iteration, parentType))
-	key := PathKey(path)
-	ix.Nodes[key] = IndexedNode{Own: n.own, Parent: parentKey, Index: at}
+	path, key := ix.enter(n, trail, parentKey, parentType, at)
 	for i, k := range n.children {
 		k.index(ix, path, key, n.kind, i)
 	}
+}
+
+// enter adds n, its children aside, at its path under trail, and answers that path and its key.
+func (ix *ReadIndex) enter(n *indexNode, trail []string, parentKey, parentType string, at int) (path []string, key string) {
+	path = make([]string, 0, len(trail)+1)
+	path = append(path, trail...)
+	path = append(path, segmentOf(n.nodeID, n.iteration, parentType))
+	key = PathKey(path)
+	ix.Nodes[key] = IndexedNode{Own: n.own, Parent: parentKey, Index: at}
+	return path, key
 }
 
 func readIndexNode(dec *jsontext.Decoder) (*indexNode, error) {

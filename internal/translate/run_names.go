@@ -3,7 +3,6 @@ package translate
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -200,16 +199,12 @@ func (t *Translator) fileRunNamed(ctx context.Context, chatID marotte.ChatID, n 
 	t.appendBetweenTurns(ctx, chatID, marotte.EntryKindRunNamed, "", *n)
 }
 
-// RecordInspect reads a raw `_kiro/workflow/inspect` reply on every run read: it seeds the step
-// registry, so a restart does not leave a resumed run's frames classified as a subagent's, and learns
-// the run's name. Best-effort: a decode failure must not fail the read.
-func (t *Translator) RecordInspect(ctx context.Context, raw json.RawMessage) {
-	var res workflow.InspectResult
-	if json.Unmarshal(raw, &res) != nil || res.State == nil {
-		return
+// RecordInspect reads a run's decoded `_kiro/workflow/inspect` state, which names its run, on every run
+// read: it seeds the step registry, so a restart does not leave a resumed run's frames classified as a
+// subagent's, and learns the run's name.
+func (t *Translator) RecordInspect(ctx context.Context, s *workflow.State) {
+	for _, st := range workflow.StepSessions(s) {
+		t.RecordStepSession(st.SessionID, s.WorkflowID, st.NodeID, workflow.PathKey(st.Path))
 	}
-	for _, st := range workflow.StepSessions(res.State) {
-		t.RecordStepSession(st.SessionID, res.State.WorkflowID, st.NodeID, workflow.PathKey(st.Path))
-	}
-	t.learnRunName(ctx, cmp.Or(res.State.WorkflowID, res.WorkflowID), marotte.RunDisplayName(res.State.RunLabel, res.State.WorkflowName), "")
+	t.learnRunName(ctx, s.WorkflowID, marotte.RunDisplayName(s.RunLabel, s.WorkflowName), "")
 }
