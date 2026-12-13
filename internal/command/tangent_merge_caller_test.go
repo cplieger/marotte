@@ -5,6 +5,7 @@ package command
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -116,5 +117,40 @@ func TestMergeTangent_RecordsAnAPICallersMerge(t *testing.T) {
 	}
 	if rec := awaitMergeSettled(t, f); rec.State != marotte.TangentMergeSucceeded {
 		t.Errorf("merge = %+v, want succeeded into the open parent", rec)
+	}
+}
+
+// The findings reach the parent as a message from whoever merged, so a paused Bot parent holds an outside caller's
+// findings as it holds every message an outside sender sends, and the page's merge stays the user's own.
+func TestMergeTangent_TheFindingsCarryWhoMerged(t *testing.T) {
+	for name, tc := range map[string]struct {
+		from      *marotte.Caller
+		wantLabel string
+	}{
+		"the page":      {},
+		"an API caller": {from: grelotCaller, wantLabel: grelotCaller.Label},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, _ := callerMergeFixture(t)
+			if _, err := f.mergeFrom(t, findingsOfTheCache, `{"op_id":"op-1"}`, tc.from); err != nil {
+				t.Fatalf("CmdMergeTangent = %v, want accepted", err)
+			}
+			if rec := awaitMergeSettled(t, f); rec.State != marotte.TangentMergeSucceeded {
+				t.Fatalf("merge = %+v, want succeeded into the open parent", rec)
+			}
+			f.host.mu.Lock()
+			opened := slices.Clone(f.host.opened)
+			f.host.mu.Unlock()
+			if len(opened) != 2 {
+				t.Fatalf("prompts opened = %d, want the summary then the findings", len(opened))
+			}
+			label := ""
+			if c := opened[1].Caller; c != nil {
+				label = c.Label
+			}
+			if label != tc.wantLabel {
+				t.Errorf("the findings' caller = %q, want %q", label, tc.wantLabel)
+			}
+		})
 	}
 }

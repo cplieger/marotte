@@ -450,6 +450,11 @@ func (t *pendingPermsTracker) list(chatFilter marotte.ChatID) []marotte.ServerEv
 	return result
 }
 
+// HasPendingAsk reports an unclaimed ask of chatID in scope: the chat's turn waits on its answer.
+func (b *bus) HasPendingAsk(chatID marotte.ChatID, scope command.CancelScope) bool {
+	return len(b.pendingPerms.askRefs(chatID, scope)) > 0
+}
+
 // cancelAttempts bounds the answers one ask gets when its write fails on a session that stays live.
 const cancelAttempts = 3
 

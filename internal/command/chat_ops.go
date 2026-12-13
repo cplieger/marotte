@@ -175,29 +175,49 @@ func leadThenStop(ctx context.Context, runq runQueue, queue SteerQueue, chatID m
 // keyStopped is a stop's answer field: whether anything was stopped.
 const keyStopped = "stopped"
 
-// carryOutStop finishes a stop the run order applied: nothing for a target it would not stop, no session/cancel for
-// a take whose prompt was never written, else one session/cancel and the grace on each captured target. A cancel
-// not delivered (502) restores what the stop marked and runs undo; a session that ended runs undo and answers
-// stopped, its turns closing on the death fan-out.
+// carryOutStop is stopCarried answered as a stop command's answer, the run order after it.
 func carryOutStop(
 	ctx context.Context, runq runQueue, bridges bridgeAccess, perms pendingPermAccess, terms terminalAccess,
 	stops turnStopper, chatID marotte.ChatID, rs RunStop, undo func(),
 ) (any, error) {
+	stopped, err := stopCarried(ctx, runq, bridges, perms, terms, stops, chatID, rs, undo)
+	if err != nil {
+		return nil, err
+	}
+	return runAnswer(ctx, runq, chatID, map[string]any{keyStopped: stopped}), nil
+}
+
+// stopReaderTurn stops the chat's live turn as the reader's plain Stop does, reporting whether it stopped one.
+func stopReaderTurn(
+	ctx context.Context, runq runQueue, bridges bridgeAccess, perms pendingPermAccess, terms terminalAccess,
+	stops turnStopper, chatID marotte.ChatID,
+) (bool, error) {
+	return stopCarried(ctx, runq, bridges, perms, terms, stops, chatID, runq.Stop(ctx, chatID, ""), func() {})
+}
+
+// stopCarried finishes a stop the run order applied: nothing for a target it would not stop, no session/cancel for
+// a take whose prompt was never written, else one session/cancel and the grace on each captured target. A cancel
+// not delivered (502) restores what the stop marked and runs undo; a session that ended runs undo and counts as
+// stopped, its turns closing on the death fan-out.
+func stopCarried(
+	ctx context.Context, runq runQueue, bridges bridgeAccess, perms pendingPermAccess, terms terminalAccess,
+	stops turnStopper, chatID marotte.ChatID, rs RunStop, undo func(),
+) (stopped bool, err error) {
 	switch rs.Arm {
 	case StopNothing:
-		return runAnswer(ctx, runq, chatID, map[string]any{keyStopped: false}), nil
+		return false, nil
 	case StopQuiet:
 		stops.ReleaseStop(rs.Stop)
-		return runAnswer(ctx, runq, chatID, map[string]any{keyStopped: true}), nil
+		return true, nil
 	case StopCancel:
 	}
 	stop := rs.Stop
 	defer stops.ReleaseStop(stop)
-	err := cancelSession(ctx, perms, bridges.Bridge(chatID), chatID, ScopeChatSession)
+	err = cancelSession(ctx, perms, bridges.Bridge(chatID), chatID, ScopeChatSession)
 	if errors.Is(err, ErrCancelNotDelivered) {
 		runq.StopUndone(chatID, stop)
 		undo()
-		return nil, StatusError(http.StatusBadGateway, errCancelNotDelivered)
+		return false, StatusError(http.StatusBadGateway, errCancelNotDelivered)
 	}
 	// Stopping the model does not stop the processes its turn already spawned.
 	terms.KillForTurn(stop.Own)
@@ -207,14 +227,14 @@ func carryOutStop(
 	if err != nil {
 		undo()
 		slog.Error("cancel failed", "chat_id", chatID, keyError, err)
-		return runAnswer(ctx, runq, chatID, map[string]any{keyStopped: true}), nil
+		return true, nil
 	}
 	// session/cancel is a notification nothing acks: a turn ends only when KAS answers or ends it, so the grace
 	// budget backstops each captured target (ArmStopGrace).
 	if !stops.ArmStopGrace(stop, CancelGrace) {
 		slog.Debug("cancel: no live turn to arm a grace budget against", "chat_id", chatID)
 	}
-	return runAnswer(ctx, runq, chatID, map[string]any{keyStopped: true}), nil
+	return true, nil
 }
 
 // closeChatTeardown is the tab-close teardown: the turn and the session go, and the runs too when

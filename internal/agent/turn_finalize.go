@@ -129,7 +129,7 @@ func (bc *bridgeCoordinator) finalizeTurn(ctx context.Context, chatID marotte.Ch
 			reason, kind, claimed = string(cause), "", true
 		}
 	case closerWireEnd, closerCancelGrace, closerKASIdle, closerPromptHandoff:
-		stop, reason, kind, claimed = chainAccount(t, tc.Closer, stop, reason, kind)
+		stop, reason, kind, claimed = openStopAccount(t, tc.Closer, stop, reason, kind)
 	}
 	if !claimed {
 		reason, kind = bc.unclaimedAccount(t, stop, reason, kind)
@@ -168,7 +168,7 @@ func (bc *bridgeCoordinator) unclaimedAccount(t *activeTurn, stop marotte.StopRe
 func (bc *bridgeCoordinator) closeFactsOf(t *activeTurn, closer turnCloser, outcome marotte.TurnOutcome) closeFacts {
 	cf := closeFacts{
 		outcome: outcome, fence: fenceOf(t), turnID: t.ID,
-		unattended: closer == closerKASIdle || closer == closerPromptHandoff || t.chainStop,
+		unattended: closer == closerKASIdle || closer == closerPromptHandoff || t.openStop != "",
 	}
 	if closer == closerBridgeDeath {
 		cf.exit = bc.turns.forwardExit(t.Chat)

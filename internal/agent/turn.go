@@ -79,6 +79,9 @@ type activeTurn struct {
 	statusDesc string
 	// kasTurn is KAS's id for a wire turn, from its bracket or the content that opened it; "" when none named one.
 	kasTurn string
+	// openStop is why the turn is stopped as it opens (stopAtOpen), "" for none: chainStopReason for a wake whose run
+	// was launched at rule.MaxDepth or deeper, pausedStopReason for kiro-cli's own turn on a paused Bot.
+	openStop string
 	// result is immutable once done is closed.
 	result  marotte.TurnResult
 	resends []string
@@ -129,8 +132,6 @@ type activeTurn struct {
 	// automatic is startsUnattended at open, kept through a steer: the turn is still the one nobody started by hand,
 	// so its clean end notifies under bot_rule.
 	automatic bool
-	// chainStop is whether the turn is a wake whose run was launched at rule.MaxDepth or deeper (stopChain).
-	chainStop bool
 }
 
 type chatLifecycle struct {
@@ -616,8 +617,19 @@ func (lc *chatLifecycle) openTurnLocked(
 	}
 	t.automatic = startsUnattended(from, wake, leaseDepth)
 	t.unattended = t.automatic
-	t.chainStop = leaseDepth >= rule.MaxDepth
+	switch {
+	case leaseDepth >= rule.MaxDepth:
+		t.openStop = chainStopReason
+	case source == marotte.TurnSourceWireTurnStart && lc.run.botPaused && !lc.userCallLocked():
+		t.openStop = pausedStopReason
+	}
 	return t
+}
+
+// userCallLocked reports the user's own session/prompt still unanswered. A wire turn opening then is kiro-cli's
+// continuation of that prompt for steering it left unread, which is part of the user's send. Caller holds mu.
+func (lc *chatLifecycle) userCallLocked() bool {
+	return lc.call != nil && lc.call.caller == nil
 }
 
 // awaitsSend reports a prompt-class turn whose session/prompt has not gone out: KAS cannot be running it, so no

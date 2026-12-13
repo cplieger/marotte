@@ -102,6 +102,10 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 			return d.Run(ctx, &marotte.ClientCommand{Type: marotte.CmdPrompt, ChatID: chatID, Payload: payload})
 		},
 		supervisedLocks: supervisedLocks, writes: d.botWrites, paths: r.BotPaths,
+		runq: r.Run, asks: r.PendingAsks, runs: r.BotRuns, pauses: keylock.New(cmp.Compare[marotte.ChatID]),
+		stopTurn: func(ctx context.Context, chatID marotte.ChatID) (bool, error) {
+			return stopReaderTurn(ctx, r.Run, r.Bridges, r.Perms, r.Terminals, r.Stops, chatID)
+		},
 	}
 	d.registerChange(marotte.CmdBotSave, bind1(bots, cmdBotSave))
 	d.register(marotte.CmdBotSetPaused, bind1(bots, cmdBotSetPaused))

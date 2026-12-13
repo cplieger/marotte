@@ -34,7 +34,7 @@ import indexHtml from "../static/index.html?raw";
 import { error as toastError } from "./toast.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
 import { initBotPill } from "./bot-pill.js";
-import { initBotPauseButton } from "./bot-pause.js";
+import { initBotPauseButton, pauseAnnouncement } from "./bot-pause.js";
 import { botPillText } from "./bot-pill-text.js";
 import { _resetBotSetupForTest, closeBotSetup, initBotSetup } from "./bot-setup.js";
 import { initRolePicker } from "./role-picker.js";
@@ -416,7 +416,9 @@ describe("Pause Bot and Resume Bot", () => {
       payload: { paused: true },
     });
     await vi.waitFor(() => {
-      expect(announced()).toBe("Bot paused. No rule runs until you resume it.");
+      expect(announced()).toBe(
+        "Bot paused. Its rules and other senders' messages wait until you resume it.",
+      );
     });
     upsertHeader(botHeader("c-bot", summary({ state: "paused" })));
     expect(pauseBtn().getAttribute("aria-label")).toBe("Resume Bot");
@@ -436,7 +438,7 @@ describe("Pause Bot and Resume Bot", () => {
 
   it("keeps its state and says why when the server refuses", async () => {
     show("c-bot");
-    server.pauseRefusal = {
+    server.pauseAnswer = {
       ok: false,
       status: 409,
       reason: "bot_closed",
@@ -449,6 +451,65 @@ describe("Pause Bot and Resume Bot", () => {
     expect(mockToastError.mock.calls[0]?.[0]).toBe("Could not pause the Bot: this Bot is closed");
     expect(pauseBtn().getAttribute("aria-label")).toBe("Pause Bot");
     expect(announced()).toBe("");
+  });
+
+  it("names the turn and the runs a pause stopped", async () => {
+    show("c-bot");
+    server.pauseAnswer = {
+      ok: true,
+      status: 200,
+      body: { ok: true, turn_stopped: true, runs_stopped: 2 },
+    };
+    pauseBtn().click();
+    await vi.waitFor(() => {
+      expect(announced()).toBe(
+        "Bot paused. Its rules and other senders' messages wait until you resume it. Its turn and 2 runs stopped.",
+      );
+    });
+  });
+
+  it("says which runs a resume could not resume, and a carry-on that was not sent", async () => {
+    show("c-bot", "paused");
+    server.pauseAnswer = {
+      ok: true,
+      status: 200,
+      body: {
+        ok: true,
+        runs_resumed: 1,
+        runs_not_resumed: 2,
+        continue_error: "the chat is closing",
+      },
+    };
+    pauseBtn().click();
+    await vi.waitFor(() => {
+      expect(announced()).toBe(
+        "Bot resumed. 1 run resumed. 2 runs could not be resumed; resume them from their tabs. " +
+          "Its resume message was not sent (the chat is closing); send it a message to carry on.",
+      );
+    });
+  });
+
+  it("counts one run and many in their own words", () => {
+    const none = {
+      turnStopped: false,
+      runsStopped: 0,
+      runsResumed: 0,
+      runsNotResumed: 0,
+      continueError: "",
+    };
+    const head = "Bot paused. Its rules and other senders' messages wait until you resume it.";
+    expect(pauseAnnouncement(true, none)).toBe(head);
+    expect(pauseAnnouncement(true, { ...none, turnStopped: true })).toBe(
+      `${head} Its turn stopped.`,
+    );
+    expect(pauseAnnouncement(true, { ...none, runsStopped: 1 })).toBe(`${head} 1 run stopped.`);
+    expect(pauseAnnouncement(true, { ...none, turnStopped: true, runsStopped: 1 })).toBe(
+      `${head} Its turn and 1 run stopped.`,
+    );
+    expect(pauseAnnouncement(false, none)).toBe("Bot resumed.");
+    expect(pauseAnnouncement(false, { ...none, runsResumed: 3, runsNotResumed: 1 })).toBe(
+      "Bot resumed. 3 runs resumed. 1 run could not be resumed; resume it from its tab.",
+    );
   });
 
   it("is the one place pause lives: no other control in the chat view pauses, resumes or opens Bot settings", () => {

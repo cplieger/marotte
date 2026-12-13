@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rule"
 )
 
 // autoContinueDelays is how long attempt n of the continue waits after the throttled close that scheduled it, at
@@ -17,8 +18,15 @@ var autoContinueDelays = [...]time.Duration{
 func (e *runEntry) autoContinue() bool { return e.origin == marotte.RunFromThrottle }
 
 // gated reports an entry whose take passes the model gate: a turn marotte starts on its own, a run-attention wake,
-// a continue or a released resend.
-func (e *runEntry) gated() bool { return e.attention() || e.autoContinue() || e.resend() }
+// a rule's prompt (a Run now press is the person's), a continue or a released resend.
+func (e *runEntry) gated() bool {
+	return e.attention() || e.ruleTurn() || e.autoContinue() || e.resend()
+}
+
+// ruleTurn reports a rule's prompt that a trigger fired, not a Run now press.
+func (e *runEntry) ruleTurn() bool {
+	return e.row != nil && e.row.FromRule() && !rule.IsManualEvent(e.row.Caller.Event)
+}
 
 // gateCheck is the model gate's answer for a gated entry, which holds a continue until the queue across chats
 // releases it, the release shown on its row.

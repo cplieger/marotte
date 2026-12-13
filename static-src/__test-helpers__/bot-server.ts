@@ -165,8 +165,8 @@ export const server = {
     RuleTestAnswer | { status: number; body: unknown },
   /** The next POST /rules/test answers once this resolves. */
   holdTest: null as Deferred | null,
-  /** The next bot_set_paused answers this instead of ok. */
-  pauseRefusal: null as SendResult | null,
+  /** The next bot_set_paused answers this instead of a bare ok. */
+  pauseAnswer: null as SendResult | null,
 };
 
 export function resetServer(): void {
@@ -186,7 +186,7 @@ export function resetServer(): void {
   server.tests = [];
   server.testAnswer = { outcome: "fire", text: "", leaves: [], wait: {} };
   server.holdTest = null;
-  server.pauseRefusal = null;
+  server.pauseAnswer = null;
 }
 
 function header(id: string, state: BotState): ChatHeader {
@@ -375,9 +375,9 @@ export function installServer(): void {
       case "bot_rule_run_now":
         return { ok: true, status: 200, body: { ok: true, ...server.runNow } };
       case "bot_set_paused": {
-        const refused = server.pauseRefusal;
-        server.pauseRefusal = null;
-        return refused ?? { ok: true, status: 200, body: { ok: true } };
+        const answer = server.pauseAnswer;
+        server.pauseAnswer = null;
+        return answer ?? { ok: true, status: 200, body: { ok: true } };
       }
       case "bot_clear_memory":
         server.memory = { text: "# Memory\n\n", bytes: 10, updated_at: 2 };

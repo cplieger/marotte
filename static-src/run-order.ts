@@ -123,6 +123,8 @@ export function waitWords(wait: RunWait): string {
       return "Not sent \u00b7 the server restarted";
     case "paused":
       return "Paused";
+    case "bot_paused":
+      return "Waits for Resume Bot";
     case "turns":
       return `After ${afterWords(wait)}`;
   }

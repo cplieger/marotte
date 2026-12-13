@@ -136,7 +136,7 @@ export type RunStepMessageVerb = "steer" | "answer" | "prompt";
 
 export type RunStepTranscriptState = "ready" | "gone" | "unavailable";
 
-export type RunWaitAfter = "running" | "starting" | "next" | "turns" | "held" | "paused";
+export type RunWaitAfter = "running" | "starting" | "next" | "turns" | "held" | "paused" | "bot_paused";
 
 export type RunWant = "either" | "prompt";
 
@@ -454,6 +454,11 @@ export interface BackgroundJobsView {
  * marotte keeps about the Bot lives here, in the chat's own chat.json. Field order is fieldalignment's.
  */
 export interface Bot {
+  /**
+   * PauseHold is what the current pause stopped, which Resume continues; nil while not paused. Each writer sets a
+   * fresh value, since record writers copy a Bot shallowly.
+   */
+  pause_hold?: BotPauseHold;
   /** Goal is what the Bot keeps working toward. */
   goal: string;
   /** Steering is the user's custom steering for the Bot, markdown. */
@@ -496,6 +501,15 @@ export interface BotMemoryText {
   text: string;
   bytes: number;
   updated_at: number;
+}
+
+/**
+ * BotPauseHold is what a Pause Bot press stopped: the runs the Bot launched that the press paused, and, when it
+ * stopped the Bot's turn, CarryOn, the message id Resume Bot sends its carry-on prompt under.
+ */
+export interface BotPauseHold {
+  carry_on?: string;
+  runs?: string[];
 }
 
 /** BotSetup is GET /api/bots/{id}/setup: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
@@ -4628,6 +4642,11 @@ export interface RunEntry {
    * send puts it back in order.
    */
   failed_launch?: boolean;
+  /**
+   * BotHeld marks a row an outside sender sent a paused Bot: held, only the Bot's Resume releases it; pending or
+   * paused, Resume released it and its turn has not opened, so it still goes in every life.
+   */
+  bot_held?: boolean;
 }
 
 /** RunEntryView is one entry as the header draws it. */
@@ -4664,6 +4683,11 @@ export interface RunEntryView {
    * send puts it back in order.
    */
   failed_launch?: boolean;
+  /**
+   * BotHeld marks a row an outside sender sent a paused Bot: held, only the Bot's Resume releases it; pending or
+   * paused, Resume released it and its turn has not opened, so it still goes in every life.
+   */
+  bot_held?: boolean;
   wait: RunWait;
   /** CarriesUnread marks the entry whose turn the awaits-prompt steers ride. */
   carries_unread?: boolean;

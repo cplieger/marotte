@@ -613,6 +613,44 @@ func TestSanitizeRun_KeepsTheFailedLaunchOnAPausedWake(t *testing.T) {
 	}
 }
 
+// A row an outside sender sent a paused Bot stays held with its mark at a process start and at every life end: only
+// Resume Bot releases it, whichever door it came through.
+func TestSanitizeRun_KeepsABotHeldRowHeld(t *testing.T) {
+	botHeld := func(e RunEntry) RunEntry {
+		e.State, e.BotHeld = RunHeld, true
+		return e
+	}
+	api := botHeld(u("m-api", RunPending, RunWantPrompt))
+	api.Row.Caller = &Caller{Label: "ci"}
+	in := list(botHeld(d("n-1", RunPending)), api)
+	marks := func(es []RunEntry) (out []string) {
+		for _, e := range es {
+			out = append(out, e.ID+":"+string(e.State)+":"+strconv.FormatBool(e.BotHeld))
+		}
+		return out
+	}
+	want := []string{"n-1:held:true", "m-api:held:true"}
+	for _, first := range []bool{true, false} {
+		if got := marks(SanitizeRun(in, first)); !slices.Equal(got, want) {
+			t.Errorf("first life %v: got %v, want %v", first, got, want)
+		}
+	}
+}
+
+// A row held for a paused Bot waits for Resume Bot, and has no send-now arrow.
+func TestRunViewOf_ABotHeldRowWaitsForResume(t *testing.T) {
+	held := d("n-1", RunHeld)
+	held.BotHeld = true
+	v := RunViewOf(list(turn("A", RunRunning), held), 1)
+	got := v.Entries[1]
+	if got.Wait.After != waitBotPaused {
+		t.Errorf("wait = %q, want %q", got.Wait.After, waitBotPaused)
+	}
+	if got.SendNow != "" {
+		t.Errorf("send-now arrow = %q, want none", got.SendNow)
+	}
+}
+
 // KAS re-prompts what the reader's session/cancel cleared; a teardown's cancel is followed by the session's close.
 func TestTurnStopCause_KASRewakes(t *testing.T) {
 	for _, tc := range []struct {

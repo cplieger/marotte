@@ -150,8 +150,8 @@ func (bc *bridgeCoordinator) openWireTurn(ctx context.Context, chatID marotte.Ch
 	if err := bc.chatStore.WriteCounters(ctx, chatID); err != nil {
 		slog.Warn("turn opened but the header's counters did not follow", "chat_id", chatID, "turn", t.ID, "error", err)
 	}
-	if t.chainStop {
-		bc.stopChain(ctx, chatID, t)
+	if t.openStop != "" {
+		bc.stopAtOpen(ctx, chatID, t)
 	}
 	return t
 }
