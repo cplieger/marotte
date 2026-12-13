@@ -79,9 +79,12 @@ func (s *Store) syncBotFile(ctx context.Context, chatID marotte.ChatID, c *marot
 	if s.botFiles.held(chatID, sum) {
 		return
 	}
-	err := botFileWriteFault(chatID)
+	path, err := s.botFilePath(chatID)
 	if err == nil {
-		err = writeBotFile(ctx, filepath.Join(s.dir, string(chatID), botFileName), data)
+		err = botFileWriteFault(chatID)
+	}
+	if err == nil {
+		err = writeBotFile(ctx, path, data)
 	}
 	if err != nil {
 		if s.botFiles.firstFailure(chatID) {
@@ -90,6 +93,14 @@ func (s *Store) syncBotFile(ctx context.Context, chatID marotte.ChatID, c *marot
 		return
 	}
 	s.botFiles.hold(chatID, sum)
+}
+
+func (s *Store) botFilePath(chatID marotte.ChatID) (string, error) {
+	dir, err := s.pathFor(chatID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, botFileName), nil
 }
 
 // writeBotFile replaces the file at path with data. filesafe refuses to write through a link, and the name is the
@@ -143,9 +154,11 @@ func (s *Store) syncBootBotFile(ctx context.Context, chatID marotte.ChatID) {
 	botFilePassLoaded(chatID)
 	f := botfile.FromRecord(c)
 	data := botfile.Encode(&f)
-	if onDisk, ok := readBotFile(filepath.Join(s.dir, string(chatID), botFileName)); ok && bytes.Equal(onDisk, data) {
-		s.botFiles.hold(chatID, sha256.Sum256(data))
-		return
+	if path, err := s.botFilePath(chatID); err == nil {
+		if onDisk, ok := readBotFile(path); ok && bytes.Equal(onDisk, data) {
+			s.botFiles.hold(chatID, sha256.Sum256(data))
+			return
+		}
 	}
 	s.botFiles.forget(chatID)
 	s.syncBotFile(ctx, chatID, c)
