@@ -4,18 +4,27 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // serverFields are written only by the server, so a client body naming one is refused with its own sentence.
 var serverFields = map[string]bool{"id": true, "status": true, "hook_id": true, "secret": true, "digest": true, "rotated_at": true}
 
+// UnknownMemberSentence refuses an unknown member by its 1-based position in its object, the %d.
+const UnknownMemberSentence = "Field %d of this object is not part of a rule"
+
+// ServerFields are the member names only the server writes in a rule, sorted.
+func ServerFields() []string { return slices.Sorted(maps.Keys(serverFields)) }
+
 // Decode reads a client's rule spec, refusing every server-held and mistyped field at its own path and every
 // unknown one at its object's path by position, all at once. A spec it answers with no error still needs Validate.
 func Decode(data []byte) (Spec, []FieldError) {
 	var errs errList
-	if !json.Valid(data) {
+	if !json.Valid(data) || !utf8.Valid(data) {
 		errs.add("", "This is not a rule")
 		return Spec{}, errs
 	}
@@ -78,7 +87,7 @@ func checkObject(raw json.RawMessage, typ reflect.Type, path string, add addFunc
 		case serverFields[k]:
 			add(joinPath(path, k), "The server writes this field")
 		default:
-			add(path, fmt.Sprintf("Field %d of this object is not part of a rule", i+1))
+			add(path, fmt.Sprintf(UnknownMemberSentence, i+1), KindUnknownMember)
 		}
 	}
 	for _, name := range order {

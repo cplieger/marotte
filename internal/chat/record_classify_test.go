@@ -72,6 +72,7 @@ var storeNonDestructive = map[string]string{
 	"SubagentEntries":           "reads a child log",
 	"SubagentSink":              "answers a child log sink",
 	"SwapTabForStop":            "swaps keep facts",
+	"SyncBotFiles":              "writes each Bot's bot.json copy",
 	"TurnCount":                 "reads a header counter",
 	"TurnPage":                  "reads a log",
 	"TurnSeq":                   "reads a log",

@@ -129,6 +129,7 @@ import { type Press, focusAs } from "./legacy-ui/scripted-focus.js";
 import type { ContextMenuItem } from "./context-menu.js";
 import { downloadChatExport } from "./chat-export.js";
 import { MAX_CHAT_NAME_UNITS, downloadKiroSession, renameChat } from "./actions/chat.js";
+import { exportBot } from "./actions/bots.js";
 import {
   get,
   getActiveId,
@@ -3580,6 +3581,16 @@ function openTabMenu(node: HTMLElement, id: string, x: number, y: number): void 
         downloadChatExport(current.subject.ref, current.name, "json");
       },
     },
+    ...(isBotRow(current) && (get(current.subject.ref)?.bot?.state ?? "draft") !== "draft"
+      ? [
+          {
+            label: "Export Bot file",
+            action: () => {
+              void exportBot.dispatch({ chatID: current.subject.ref, name: current.name });
+            },
+          },
+        ]
+      : []),
     {
       label: "Download Kiro session",
       action: () => {

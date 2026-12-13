@@ -194,6 +194,16 @@
   color: var(--c-text-tertiary);
 }
 
+.bot-setup-more[hidden] {
+  display: none;
+}
+
+/* `.bot-adv-link`'s face at the Advanced setup link's size; the selector outranks its `font`. */
+.bot-setup .bot-setup-import {
+  min-block-size: var(--hit-floor);
+  font-size: var(--fs-sm);
+}
+
 .bot-setup-advanced {
   display: inline-flex;
   align-items: center;
@@ -321,6 +331,23 @@
   padding: 0 var(--sp-4) var(--sp-2);
   font-size: var(--fs-sm);
   color: var(--c-warning);
+}
+
+.bot-adv-import {
+  margin: 0;
+  padding: 0 var(--sp-4) var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+}
+
+.bot-adv-this .bot-adv-note,
+.bot-rule-notice {
+  color: var(--c-warning);
+}
+
+.bot-rule-notice {
+  margin: 0;
+  padding: 0 var(--sp-3) var(--sp-2);
 }
 
 .bot-adv-changed {

@@ -1,7 +1,8 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { BUS_COMMAND_FAILED, onBus } from "./bus.js";
 import { defaultUsage, setSessions } from "./store.js";
-import { send } from "./transport.js";
+import { saveCommand } from "./actions/bots.js";
+import { send, type BotSavePayload } from "./transport.js";
 import type { Session } from "./types.js";
 
 function session(id: string, name: string): Session {
@@ -58,6 +59,20 @@ describe("the command request", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.redirect).toBe("manual");
     expect(new Headers(calls[0]?.headers).get("Accept")).toBe("application/json");
+  });
+
+  it("sends a bot_save's body as saveCommand with no key encodes it, the key in its header", async () => {
+    const calls: RequestInit[] = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      calls.push(init);
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    const payload: BotSavePayload = { name: "Bot", goal: "Watch", memory: false, base_version: 3 };
+
+    await send(saveCommand("c1", payload, "key-1"));
+
+    expect(calls[0]?.body).toBe(JSON.stringify(saveCommand("c1", payload, undefined)));
+    expect(new Headers(calls[0]?.headers).get("Idempotency-Key")).toBe("key-1");
   });
 
   it("fails a redirected command with its error", async () => {

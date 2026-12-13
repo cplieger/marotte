@@ -11,7 +11,7 @@ import {
   CHAT_UNREADABLE,
 } from "./index.js";
 import type { ActionErrorLike } from "./index.js";
-import { readDownload } from "./download.js";
+import { readDownload, saveBlob } from "./download.js";
 import { exportFilename } from "../export-filename.js";
 import { THINKING_OFF, thinkingIsOff } from "../effort.js";
 import { getCachedModels } from "../model-list.js";
@@ -381,19 +381,8 @@ export const downloadKiroSession = defineAction<{ chatID: string; name: string }
       signal,
       SESSION_DOWNLOAD_TIMEOUT_MS,
     );
-    if (signal.aborted) {
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    try {
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = exportFilename(name, chatID, "kiro-session");
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    } finally {
-      URL.revokeObjectURL(url);
+    if (!signal.aborted) {
+      saveBlob(blob, exportFilename(name, chatID, "kiro-session"));
     }
   },
   error: errorAbout(onChat, "Couldn't download the Kiro session"),

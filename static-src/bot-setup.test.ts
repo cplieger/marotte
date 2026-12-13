@@ -65,6 +65,7 @@ import {
   writeBeside,
 } from "./__test-helpers__/bot-server.js";
 import { unsavedOwners } from "./unsaved.js";
+import { pickWith } from "./__test-helpers__/bot-page.js";
 
 // ---- the page -----------------------------------------------------------------------------------
 
@@ -180,6 +181,7 @@ const RHYTHMS = [
 const DESC = "Say what it should do. Pick when it acts. You can change anything later.";
 const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell me what needs me";
 const ADVANCED = ["Advanced setup", "More ways to act, limits, memory, model and approvals"];
+const IMPORT = ["Import a Bot file…", "Start from a file exported from marotte"];
 const OFF = "This is turned off, so it will not run. Turn it on in Advanced setup.";
 const NO_RULES = "This Bot acts only when you or its workflows wake it.";
 const AGAIN = "Changed on another device again.";
@@ -387,6 +389,7 @@ describe("a draft's simple setup", () => {
         "Create bot",
         "Say what it should do",
         ...ADVANCED,
+        ...IMPORT,
       ].sort(),
     );
   });
@@ -1864,3 +1867,196 @@ function hitFloorPx(): number {
   const root = getComputedStyle(document.documentElement);
   return Number.parseFloat(root.getPropertyValue("--hit-floor")) * Number.parseFloat(root.fontSize);
 }
+
+// ---- importing a Bot file -------------------------------------------------------------------------
+
+describe("Import a Bot file…", () => {
+  const link = (): HTMLButtonElement | undefined => button("Import a Bot file…");
+  const notice = (): string =>
+    screen().querySelector(".bot-setup-notice")?.textContent.trim() ?? "";
+  const FILE_TEXT = '{"format":"marotte-bot","version":"1.0"}\n';
+  const refusal = (
+    fields: { field: string; error: string }[],
+    error = "this file was refused",
+  ) => ({
+    status: 400,
+    body: { error, fields },
+  });
+
+  async function importing(
+    file: File = new File([FILE_TEXT], "ci.marotte-bot.json"),
+  ): Promise<void> {
+    pickWith(file);
+    link()?.click();
+    await vi.waitFor(() => {
+      expect(server.imports.length + mockConfirm.mock.calls.length).toBeGreaterThan(0);
+    });
+  }
+
+  it("sits under Advanced setup on a draft, with its help, accepting one .json file", async () => {
+    await showDraft();
+    const b = link();
+    expect(b).toBeDefined();
+    expect(described(b as HTMLElement)).toEqual(["Start from a file exported from marotte"]);
+    const advanced = screen().querySelector("a.bot-setup-advanced") as HTMLElement;
+    expect(
+      advanced.compareDocumentPosition(b as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const opened = pickWith(new File([FILE_TEXT], "a.json"));
+    b?.click();
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.accept).toBe(".json");
+    expect(opened[0]?.multiple).toBe(false);
+  });
+
+  it("is absent from a started Bot's setup", async () => {
+    await showBot([rule("R1", checkIn())]);
+    expect(link()).toBeUndefined();
+    expect(labels().filter((w) => IMPORT.includes(w))).toEqual([]);
+  });
+
+  it("sends the file's text as is, as JSON, to the draft's import, asking nothing of an untouched draft", async () => {
+    await showDraft();
+    server.importAnswer = refusal([{ field: "", error: "This is not a Bot file." }]);
+    await importing();
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(server.imports).toEqual([
+      {
+        path: "/api/bots/c-draft/import",
+        contentType: "application/json",
+        body: FILE_TEXT,
+        bytes: [...new TextEncoder().encode(FILE_TEXT)],
+      },
+    ]);
+    expect(saves()).toEqual([]);
+  });
+
+  it("sends a file's invalid UTF-8 byte undecoded and shows the server's refusal", async () => {
+    await showDraft();
+    const said = "This is not a Bot file. Export one from a Bot's Advanced page.";
+    server.importAnswer = refusal([{ field: "", error: said }]);
+    const raw = [
+      ...new TextEncoder().encode('{"name":"a'),
+      0xff,
+      ...new TextEncoder().encode('"}'),
+    ];
+    await importing(new File([new Uint8Array(raw)], "bad.json"));
+    await vi.waitFor(() => {
+      expect(notice()).toBe(`Couldn't import this file: ${said}`);
+    });
+    expect(server.imports.map((i) => i.bytes)).toEqual([raw]);
+  });
+
+  it("asks before replacing a draft holding edits, and Keep editing keeps it, sending nothing", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    await importing();
+    expect(mockConfirm).toHaveBeenCalledWith({
+      title: "Replace this draft with the file?",
+      body: "What you set up here is lost.",
+      confirmLabel: "Replace",
+      cancelLabel: "Keep editing",
+      variant: "destructive",
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(server.imports).toEqual([]);
+    expect(goal().value).toBe("Watch the queue");
+  });
+
+  it("sends the file on Replace", async () => {
+    await showDraft();
+    typeGoal("Watch the queue");
+    mockConfirm.mockResolvedValue(true);
+    server.importAnswer = refusal([{ field: "", error: "This is not a Bot file." }]);
+    await importing();
+    await vi.waitFor(() => {
+      expect(server.imports).toHaveLength(1);
+    });
+  });
+
+  it("refuses a file over 4 MB before reading it, sending nothing", async () => {
+    await showDraft();
+    const read = vi.spyOn(Blob.prototype, "arrayBuffer");
+    pickWith(new File([new Uint8Array(4 * 1024 * 1024 + 1).fill(0x61)], "big.json"));
+    link()?.click();
+    await vi.waitFor(() => {
+      expect(notice()).toBe("This file is over 4 MB, more than this marotte imports.");
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(server.imports).toEqual([]);
+  });
+
+  it("sends a file of exactly 4 MB", async () => {
+    await showDraft();
+    server.importAnswer = refusal([{ field: "", error: "This is not a Bot file." }]);
+    pickWith(new File([new Uint8Array(4 * 1024 * 1024).fill(0x61)], "big.json"));
+    link()?.click();
+    await vi.waitFor(() => {
+      expect(server.imports).toHaveLength(1);
+    });
+  });
+
+  it("shows a refusal's first error with its place and the count of the others, the draft unchanged", async () => {
+    await showDraft();
+    server.importAnswer = refusal([
+      { field: "rules[2].triggers[0]", error: "Field 3 of this object is not part of a rule" },
+      { field: "goal", error: "Use at most 8 KiB" },
+      { field: "rules[0].name", error: "Name the rule" },
+    ]);
+    await importing();
+    await vi.waitFor(() => {
+      expect(notice()).toBe(
+        "Couldn't import this file: rule 3, trigger 1: Field 3 of this object is not part of a rule (and 2 more)",
+      );
+    });
+    expect(goal().value).toBe("");
+    expect(options()).toHaveLength(1);
+    expect(choice()?.value).toBe("every-120");
+    expect(saves()).toEqual([]);
+  });
+
+  it.each([
+    [
+      [{ field: "", error: "This is not a Bot file. Export one from a Bot's Advanced page." }],
+      "This is not a Bot file. Export one from a Bot's Advanced page.",
+    ],
+    [[{ field: "goal", error: "Use at most 8 KiB" }], "Goal: Use at most 8 KiB"],
+    [
+      [
+        { field: "rules[0].prompt", error: "Say what the rule asks" },
+        { field: "name", error: "x" },
+      ],
+      "rule 1: Say what the rule asks (and 1 more)",
+    ],
+    [
+      [{ field: "rules[1].triggers[3].every.minutes", error: "Use at least 5 minutes" }],
+      "rule 2, trigger 4: Use at least 5 minutes",
+    ],
+  ])("places %j as %j", async (fields, said) => {
+    await showDraft();
+    server.importAnswer = refusal(fields);
+    await importing();
+    await vi.waitFor(() => {
+      expect(notice()).toBe(`Couldn't import this file: ${said}`);
+    });
+  });
+
+  it("shows a refusal that names no field in the server's own words", async () => {
+    await showDraft();
+    server.importAnswer = {
+      status: 503,
+      body: { error: "The agent engine is starting. Try again in a moment.", reason: "no_models" },
+    };
+    await importing();
+    await vi.waitFor(() => {
+      expect(notice()).toBe(
+        "Couldn't import this file: The agent engine is starting. Try again in a moment.",
+      );
+    });
+  });
+
+  it("names no trigger, condition, hold or event in its own words", async () => {
+    await showDraft();
+    expect(chrome().filter((w) => BANNED.test(w))).toEqual([]);
+  });
+});

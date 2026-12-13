@@ -167,6 +167,14 @@ export const server = {
   holdTest: null as Deferred | null,
   /** The next bot_set_paused answers this instead of a bare ok. */
   pauseAnswer: null as SendResult | null,
+  /** Every POST /api/bots/{id}/import, as sent. */
+  imports: [] as { path: string; contentType: string; body: string; bytes: number[] }[],
+  /** What POST /api/bots/{id}/import answers. */
+  importAnswer: { status: 200, body: {} } as { status: number; body: unknown },
+  /** Every GET /api/bots/{id}/export, its path and query as sent. */
+  exports: [] as string[],
+  /** What GET /api/bots/{id}/export answers: the file's text, or a refusal's JSON body. */
+  exportAnswer: { status: 200, body: "" } as { status: number; body: string },
 };
 
 export function resetServer(): void {
@@ -187,6 +195,10 @@ export function resetServer(): void {
   server.testAnswer = { outcome: "fire", text: "", leaves: [], wait: {} };
   server.holdTest = null;
   server.pauseAnswer = null;
+  server.imports = [];
+  server.importAnswer = { status: 200, body: {} };
+  server.exports = [];
+  server.exportAnswer = { status: 200, body: "" };
 }
 
 function header(id: string, state: BotState): ChatHeader {
@@ -359,7 +371,39 @@ async function answerSave(
 export const saveKeys = (): (string | undefined)[] =>
   commands("bot_save").map((c) => c.idempotency_key);
 
+const realFetch = globalThis.fetch.bind(globalThis);
+
+/** The Bot file routes, which the page reads through `fetch` rather than the API seam; every other request goes on. */
+async function fileRoutes(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const req = new Request(input, init);
+  const url = new URL(req.url, location.href);
+  if (/^\/api\/bots\/[^/]+\/import$/.test(url.pathname) && req.method === "POST") {
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    server.imports.push({
+      path: url.pathname,
+      contentType: req.headers.get("content-type") ?? "",
+      body: new TextDecoder().decode(bytes),
+      bytes: [...bytes],
+    });
+    const a = server.importAnswer;
+    return new Response(JSON.stringify(a.body), {
+      status: a.status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  if (/^\/api\/bots\/[^/]+\/export$/.test(url.pathname) && req.method === "GET") {
+    server.exports.push(url.pathname + url.search);
+    const a = server.exportAnswer;
+    return new Response(a.body, {
+      status: a.status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  return realFetch(input, init);
+}
+
 export function installServer(): void {
+  vi.stubGlobal("fetch", fileRoutes);
   mockSend.mockImplementation(async (raw) => {
     const cmd = raw as {
       type: string;

@@ -276,7 +276,7 @@ export async function apiBlobOrError(
  *  and `cancelled` once reads stop, as for a GET. Unlogged: the caller reports the failure. */
 export async function apiPostRawOrError(
   path: string,
-  rawBody: string,
+  rawBody: string | ArrayBuffer,
   contentType: string,
   signal: AbortSignal,
   timeoutMs: number,

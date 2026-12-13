@@ -89,6 +89,7 @@ import {
   followAdvanced,
   openBotPage,
   page,
+  pickWith,
   pageShown,
   showDraft,
   simple,
@@ -97,7 +98,8 @@ import {
   unsaved,
   visible,
 } from "./__test-helpers__/bot-page.js";
-import type { BotSetup } from "./wire/types.gen.js";
+import type { BotFile, BotImportAnswer, BotSetup } from "./wire/types.gen.js";
+import { editorFor, edit as editStore } from "./bot-editor.js";
 import { unsavedOwners } from "./unsaved.js";
 
 const ruleCards = (): HTMLElement[] => [...page().querySelectorAll<HTMLElement>(".bot-rule")];
@@ -1273,5 +1275,299 @@ describe("leaving the page", () => {
     expect(field<HTMLTextAreaElement>("Goal").value).toBe("Triage the inbox.");
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(replaceRoute).not.toHaveBeenCalledWith({ kind: "chat", id: "c-bot" });
+  });
+});
+
+// ---- the Bot file ---------------------------------------------------------------------------------
+
+const FILE: BotFile = {
+  format: "marotte-bot",
+  version: "1.0",
+  name: "CI watcher",
+  goal: "Keep CI green on cplieger/marotte and tell me what breaks.",
+  steering: "Answer in English.",
+  memory: true,
+  model: "claude-sonnet-4.5",
+  effort: "high",
+  supervised: false,
+  rules: [
+    { id: "filerule1", spec: checkIn({ name: "Check in on the goal" }, every(120, "filetrig1")) },
+    { id: "filerule2", spec: checkIn({ name: "Hourly", enabled: false }, every(60, "filetrig2")) },
+  ],
+};
+
+const IMPORTED =
+  "Imported from ci-watcher.marotte-bot.json. Its goal, steering and rule prompts become this Bot's instructions. Read them before you press Create bot, and import files only from people you trust.";
+const OFF_LINE =
+  "Imported turned off: anyone who opens a pull request can start this rule. Turn it on once you have checked it.";
+const SUPERVISED = "This file turns Supervised off. It stays on until you turn it off here.";
+const MODEL_NOTICE =
+  "This file's model, claude-opus-4.1, is not on your plan here, so this Bot uses Claude Sonnet 4.5. Pick another above.";
+const EFFORT_NOTICE = "This model does not offer the file's effort, max, so it uses high.";
+const TOO_BIG =
+  "This Bot's setup is more than the 1 MB one save holds. Remove a rule or shorten a prompt.";
+const EXPORT_HELP =
+  "Holds the goal, steering, rules, model and settings. Never a webhook secret, the Bot's memory or anything the Bot did.";
+const EXPORT_UNSAVED = "Exports the saved Bot. Save first to include your changes.";
+
+/** Import `answer` into a fresh draft from its simple setup, landing on the Advanced page. */
+async function importInto(
+  answer: Partial<BotImportAnswer> = {},
+  over: Partial<BotSetup> = {},
+): Promise<void> {
+  await showDraft();
+  if (Object.keys(over).length > 0) {
+    server.setup = { ...server.setup, ...over };
+  }
+  server.importAnswer = {
+    status: 200,
+    body: { file: FILE, notices: [], errors: [], ...answer },
+  };
+  pickWith(new File([JSON.stringify(FILE)], "ci-watcher.marotte-bot.json"));
+  button("Import a Bot file…", simple()).click();
+  await vi.waitFor(() => {
+    expect(pageShown()).toBe(true);
+    expect(field<HTMLTextAreaElement>("Goal").value).toBe(FILE.goal);
+  });
+}
+
+const topNotice = (): string => page().querySelector(".bot-adv-import")?.textContent.trim() ?? "";
+
+/** The one control the page marks invalid, with what describes it. */
+function invalidControl(): { card: number; label: string; said: string[] } {
+  const marked = [...page().querySelectorAll<HTMLElement>("[aria-invalid='true']")].filter(visible);
+  expect(marked).toHaveLength(1);
+  const c = marked[0] as HTMLElement;
+  return {
+    card: ruleCards().indexOf(c.closest(".bot-rule") as HTMLElement),
+    label: c.getAttribute("aria-label") ?? c.id,
+    said: described(c),
+  };
+}
+
+describe("importing a Bot file", () => {
+  it("opens the Advanced page with the file's setup in place of the starter, saving nothing", async () => {
+    await importInto();
+    expect(pushRoute).toHaveBeenCalledWith({ kind: "chat", id: "c-draft", bot: true });
+    expect((page().querySelector(".bot-adv-name") as HTMLInputElement).value).toBe("CI watcher");
+    expect(ruleCards()).toHaveLength(2);
+    expect(ruleCards()[1]?.textContent).toContain("Hourly");
+    expect(saves()).toEqual([]);
+  });
+
+  it("says at its top which file it came from and that its texts become instructions", async () => {
+    await importInto();
+    expect(topNotice()).toBe(IMPORTED);
+  });
+
+  it("shows the file's steering in Custom steering, not folded away", async () => {
+    await importInto();
+    const steering = field<HTMLTextAreaElement>("Custom steering");
+    expect(steering.value).toBe("Answer in English.");
+    expect(steering.checkVisibility()).toBe(true);
+  });
+
+  it("creates the Bot on Create bot only, under new rule and trigger ids", async () => {
+    await importInto();
+    button("Create bot").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    const sent = saves()[0];
+    expect(sent).toMatchObject({
+      name: "CI watcher",
+      goal: FILE.goal,
+      steering: "Answer in English.",
+      start: true,
+    });
+    const rules = sent?.rules ?? [];
+    expect(rules.map((r) => r.spec.name)).toEqual(["Check in on the goal", "Hourly"]);
+    expect(rules.map((r) => r.rule_id)).not.toContain(STARTER.id);
+    for (const [i, r] of rules.entries()) {
+      expect(r.rule_id).toMatch(/^[a-z2-7]{26}$/);
+      expect(r.rule_id).not.toBe(FILE.rules[i]?.id);
+      expect(r.spec.triggers[0]?.id).toMatch(/^[a-z2-7]{13}$/);
+    }
+  });
+
+  it("sends no memory text, and the draft shows no memory notes control", async () => {
+    await importInto();
+    expect(buttons(page(), "View")).toEqual([]);
+    expect(buttons(page(), "Clear memory")).toEqual([]);
+    button("Create bot").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(Object.keys(saves()[0] ?? {})).not.toContain("memory_notes");
+    expect(JSON.stringify(saves()[0])).not.toContain(server.memory.text.trim());
+  });
+
+  it("shows the model and effort notices beside their fields", async () => {
+    await importInto({
+      notices: [
+        { field: "model", code: "model_not_offered", text: MODEL_NOTICE },
+        { field: "effort", code: "effort_not_offered", text: EFFORT_NOTICE },
+      ],
+    });
+    expect(described(field<HTMLSelectElement>("Model"))).toContain(MODEL_NOTICE);
+    expect(described(field<HTMLSelectElement>("Effort"))).toContain(EFFORT_NOTICE);
+  });
+
+  it("keeps Supervised on, with its notice at the switch", async () => {
+    await importInto(
+      {
+        file: { ...FILE, supervised: true },
+        notices: [{ field: "supervised", code: "supervised_kept", text: SUPERVISED }],
+      },
+      { supervised: true },
+    );
+    const sw = field("Supervised");
+    expect(sw.checked).toBe(true);
+    expect(described(sw)).toContain(SUPERVISED);
+  });
+
+  it("drops a notice once its field is changed", async () => {
+    await importInto(
+      { notices: [{ field: "supervised", code: "supervised_kept", text: SUPERVISED }] },
+      { supervised: true },
+    );
+    field("Supervised").click();
+    await vi.waitFor(() => {
+      expect(described(field("Supervised"))).not.toContain(SUPERVISED);
+    });
+  });
+
+  it("shows an imported-off rule's line on its card with Enabled off, and after Create bot and a reload, Enabled off alone", async () => {
+    await importInto({
+      file: {
+        ...FILE,
+        rules: [
+          { ...FILE.rules[0], spec: { ...checkIn(), enabled: false } } as BotFile["rules"][number],
+        ],
+      },
+      notices: [{ field: "rules[0].enabled", code: "imported_off", text: OFF_LINE }],
+    });
+    const card = ruleCards()[0] as HTMLElement;
+    expect(card.textContent).toContain(OFF_LINE);
+    const enabled = [...card.querySelectorAll<HTMLInputElement>("input[type='checkbox']")].find(
+      (c) => c.closest("label")?.textContent.includes("Enabled") === true,
+    );
+    expect(enabled?.checked).toBe(false);
+    button("Create bot").click();
+    await vi.waitFor(() => {
+      expect(server.setup.bot?.started_at).toBe(1);
+    });
+    await closeBotAdvanced();
+    _resetBotAdvancedForTest();
+    _resetBotSetupForTest();
+    setSessions([session("c-draft", "active")]);
+    setPainted("c-draft");
+    openBotAdvanced("c-draft");
+    await vi.waitFor(() => {
+      expect(ruleCards()).toHaveLength(1);
+    });
+    const after = ruleCards()[0] as HTMLElement;
+    expect(after.textContent).not.toContain(OFF_LINE);
+    expect(topNotice()).toBe("");
+    const off = [...after.querySelectorAll<HTMLInputElement>("input[type='checkbox']")].find(
+      (c) => c.closest("label")?.textContent.includes("Enabled") === true,
+    );
+    expect(off?.checked).toBe(false);
+  });
+
+  it("puts an import error under the control the same save error goes under", async () => {
+    const error = { field: "rules[0].triggers[0].every.minutes", error: "Use at least 5 minutes" };
+    await importInto({ errors: [error] });
+    const fromImport = invalidControl();
+    expect(fromImport.card).toBe(0);
+    expect(fromImport.said).toContain("Use at least 5 minutes");
+    server.refusals.push({
+      ok: false,
+      status: 400,
+      reason: "bot_invalid",
+      error: "this Bot's setup has errors",
+      body: { error: "this Bot's setup has errors", reason: "bot_invalid", fields: [error] },
+    });
+    button("Create bot").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+      expect(invalidControl()).toEqual(fromImport);
+    });
+  });
+
+  it("sends nothing for a Create bot past one save's 1 MB, and says so at the top", async () => {
+    await importInto();
+    editStore(editorFor("c-draft"), (f) => ({ ...f, steering: "x".repeat(1 << 20) }), "advanced");
+    button("Create bot").click();
+    await vi.waitFor(() => {
+      expect(page().querySelector(".bot-adv-notice")?.textContent.trim()).toBe(TOO_BIG);
+    });
+    expect(saves()).toEqual([]);
+  });
+});
+
+describe("the Bot file row", () => {
+  const row = (): HTMLElement | null => page().querySelector(".bot-adv-file");
+
+  it("closes a started Bot's This Bot block with Export Bot file and its help, and no checkbox", async () => {
+    for (const over of [{}, { memory_file: { bytes: 4096, updated_at: 1 } }]) {
+      await openBotPage([rule("R1", checkIn())], over);
+      const r = row() as HTMLElement;
+      expect(r.parentElement?.lastElementChild).toBe(r);
+      expect(r.closest(".bot-adv-this")).not.toBeNull();
+      expect(r.querySelector(".bot-adv-label, .section-option-label")?.textContent.trim()).toBe(
+        "Bot file",
+      );
+      expect(described(button("Export Bot file"))).toEqual([EXPORT_HELP]);
+      expect(r.querySelector("input")).toBeNull();
+      await closeBotAdvanced();
+      _resetBotAdvancedForTest();
+      _resetBotSetupForTest();
+    }
+  });
+
+  it("adds that it exports the saved Bot while changes are unsaved", async () => {
+    await openBotPage();
+    type(field<HTMLTextAreaElement>("Goal"), "Something else");
+    expect(described(button("Export Bot file"))).toEqual([EXPORT_HELP, EXPORT_UNSAVED]);
+  });
+
+  it("downloads the Bot's file from its export, with no query, under the Bot's name", async () => {
+    await openBotPage();
+    server.exportAnswer = { status: 200, body: '{"format":"marotte-bot"}\n' };
+    const clicked: HTMLAnchorElement[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(this);
+    });
+    button("Export Bot file").click();
+    await vi.waitFor(() => {
+      expect(clicked).toHaveLength(1);
+    });
+    expect(server.exports).toEqual(["/api/bots/c-bot/export"]);
+    expect(clicked[0]?.download).toBe("Inbox triage-c-bot.marotte-bot.json");
+    expect(vi.mocked(toastError)).not.toHaveBeenCalled();
+  });
+
+  it("says why when the export is refused", async () => {
+    await openBotPage();
+    server.exportAnswer = {
+      status: 409,
+      body: JSON.stringify({ error: "Create the Bot first to export it", reason: "bot_draft" }),
+    };
+    button("Export Bot file").click();
+    await vi.waitFor(() => {
+      expect(vi.mocked(toastError).mock.calls.map((c) => c[0])).toEqual([
+        "Couldn't export this Bot: Create the Bot first to export it",
+      ]);
+    });
+  });
+
+  it("is absent from a draft's page", async () => {
+    await showDraft();
+    await followAdvanced();
+    expect(row()).toBeNull();
+    expect(buttons(page(), "Export Bot file")).toEqual([]);
   });
 });

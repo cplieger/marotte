@@ -391,9 +391,24 @@ type PathValue struct {
 
 // FieldError is one refused field of a spec, named by its JSON path ("triggers[1].every.minutes").
 type FieldError struct {
-	Field string `json:"field"`
-	Error string `json:"error"`
+	Field string    `json:"field"`
+	Error string    `json:"error"`
+	Kind  ErrorKind `json:"-"`
 }
+
+// ErrorKind classes a FieldError for the server, so a Bot file from a newer minor names what this build lacks.
+type ErrorKind uint8
+
+// The classes; KindOther is every refusal the others do not name.
+const (
+	KindOther ErrorKind = iota
+	// KindUnknownMember is a member the shape check does not know.
+	KindUnknownMember
+	// KindUnknownValue is a value a table of known values lacks: a kind, an operator, an enum.
+	KindUnknownValue
+	// KindOverBound is a value past a published bound.
+	KindOverBound
+)
 
 // Catalog is what the editor may offer and the words it says them in, generated from the tables Validate reads, so
 // the client mirrors no bound or phrase by hand. A phrase is a template whose {name} placeholders the client fills

@@ -3,7 +3,7 @@
 // edits wait there for Save changes, a draft's for Create bot.
 import { computed, effect, signal, touch, untracked } from "@cplieger/reactive";
 import { el } from "@cplieger/reactive/dom";
-import { clearBotMemory, loadBotMemory, runRuleNow } from "./actions/bots.js";
+import { clearBotMemory, exportBot, loadBotMemory, runRuleNow } from "./actions/bots.js";
 import {
   anyDirty,
   createName,
@@ -26,6 +26,7 @@ import {
   type Editor,
   type FieldError,
   type Form,
+  type ImportNotice,
 } from "./bot-editor.js";
 import { buildRulesBlock, type RuleError, type RulesBlock } from "./bot-rules.js";
 import { closeBotSetup, leaveDraft, openBotSetup, watchBotSetupOpen } from "./bot-setup.js";
@@ -67,6 +68,14 @@ const UNATTENDED =
   "Settings → Permissions → Unattended Bot turns decides what an automatic turn may approve.";
 const WORKFLOWS_OFF = "Workflows are off in Settings, so this Bot can't hand work to a workflow.";
 const NOT_CREATED = "Could not create the Bot. Try again.";
+const EXPORT_HELP =
+  "Holds the goal, steering, rules, model and settings. Never a webhook secret, the Bot's memory or anything the Bot did.";
+const EXPORT_UNSAVED = "Exports the saved Bot. Save first to include your changes.";
+/** The fields whose import notice shows beside their control; any other shows at the page's top. */
+const NOTED = ["model", "effort", "supervised"] as const;
+
+const importedFrom = (file: string): string =>
+  `Imported from ${file}. Its goal, steering and rule prompts become this Bot's instructions. Read them before you press Create bot, and import files only from people you trust.`;
 
 /** The memory file's text while View shows it, by chat. */
 const memoryTexts = new Map<string, string>();
@@ -324,6 +333,12 @@ interface Refs {
   readonly effort: HTMLSelectElement;
   readonly supervised: HTMLInputElement;
   readonly workflowsOff: HTMLElement;
+  readonly imported: HTMLElement;
+  readonly notes: Readonly<Record<(typeof NOTED)[number], HTMLElement>>;
+  readonly thisBot: HTMLElement;
+  readonly fileRow: HTMLElement;
+  readonly fileUnsaved: HTMLElement;
+  readonly fileExport: HTMLButtonElement;
 }
 
 let refs: Refs | null = null;
@@ -455,12 +470,6 @@ function paint(): void {
   const typed = f.goal.trim() !== "";
   r.create.disabled = !typed || waiting || busy || held;
   r.createHint.hidden = !v.draft || typed;
-  const rest = drawFieldErrors(e);
-  const lost = e.save.kind === "failed" && e.save.reason === "lost" ? e.save : null;
-  const notice =
-    rest !== "" ? rest : lost === null ? "" : lost.error || (v.draft ? NOT_CREATED : "");
-  r.notice.textContent = notice;
-  r.notice.hidden = notice === "";
   const line = lineOf(e, v.draft);
   if (r.changed.dataset["shows"] !== line.key) {
     r.changed.dataset["shows"] = line.key;
@@ -509,7 +518,26 @@ function paint(): void {
     invalid: (path, message) => {
       setInvalid(e, path, message);
     },
+    notices: ruleNotices(e.importNotices),
   });
+  const rest = drawFieldErrors(e);
+  const lost = e.save.kind === "failed" && e.save.reason === "lost" ? e.save : null;
+  const notice =
+    rest !== "" ? rest : lost === null ? "" : lost.error || (v.draft ? NOT_CREATED : "");
+  r.notice.textContent = notice;
+  r.notice.hidden = notice === "";
+  drawImport(r, e, v.draft);
+  if (v.draft) {
+    r.fileRow.remove();
+  } else if (r.thisBot.lastElementChild !== r.fileRow) {
+    r.thisBot.append(r.fileRow);
+  }
+  r.fileUnsaved.textContent = n === 0 ? "" : EXPORT_UNSAVED;
+  r.fileUnsaved.hidden = n === 0;
+  r.fileExport.setAttribute(
+    "aria-describedby",
+    n === 0 ? "bot-adv-file-help" : "bot-adv-file-help bot-adv-file-unsaved",
+  );
   const file = waiting ? undefined : e.setup?.memory_file;
   const text = memoryTexts.get(v.id);
   r.memorySize.textContent = file === undefined ? "" : formatSize(file.bytes);
@@ -521,6 +549,37 @@ function paint(): void {
   r.memoryText.hidden = text === undefined;
   drawModel(r, f);
   r.workflowsOff.hidden = shownSettingsSignal.value?.workflows_enabled !== false;
+}
+
+/** Each imported rule's notices, by rule id. */
+function ruleNotices(notices: readonly ImportNotice[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const n of notices) {
+    if (n.ruleID !== undefined) {
+      out.set(n.ruleID, [...(out.get(n.ruleID) ?? []), n.text]);
+    }
+  }
+  return out;
+}
+
+/** The import's line at the page's top and its notices beside their fields. */
+function drawImport(r: Refs, e: Editor, draft: boolean): void {
+  const notices = draft ? e.importNotices : [];
+  const top = notices.filter(
+    (n) => n.ruleID === undefined && !(NOTED as readonly string[]).includes(n.field),
+  );
+  const lead = draft && e.importedFrom !== "" ? [importedFrom(e.importedFrom)] : [];
+  const said = [...lead, ...top.map((n) => n.text)].join(" ");
+  r.imported.textContent = said;
+  r.imported.hidden = said === "";
+  for (const f of NOTED) {
+    const text = notices
+      .filter((n) => n.field === f)
+      .map((n) => n.text)
+      .join(" ");
+    r.notes[f].textContent = text;
+    r.notes[f].hidden = text === "";
+  }
 }
 
 /** The store's press line with its buttons, keyed by what it shows. */
@@ -723,7 +782,46 @@ function build(root: HTMLElement): Refs {
       `${WORKFLOWS_OFF} `,
       settingsLink("general", "flag-workflows"),
     ),
+    imported: el("p", { className: "bot-adv-import", hidden: true }),
+    notes: {
+      model: el("p", {
+        id: "bot-adv-model-note",
+        className: "section-hint bot-adv-note",
+        hidden: true,
+      }),
+      effort: el("p", {
+        id: "bot-adv-effort-note",
+        className: "section-hint bot-adv-note",
+        hidden: true,
+      }),
+      supervised: el("p", {
+        id: "bot-adv-supervised-note",
+        className: "section-hint bot-adv-note",
+        hidden: true,
+      }),
+    },
+    thisBot: el("section", { className: "bot-adv-this", "aria-labelledby": "bot-adv-this-h" }),
+    fileRow: el("div", { className: "bot-adv-field bot-adv-file" }),
+    fileUnsaved: el("p", { id: "bot-adv-file-unsaved", className: "section-hint", hidden: true }),
+    fileExport: el(
+      "button",
+      {
+        type: "button",
+        className: "btn-small",
+        onclick: onShown((e) => {
+          void exportBot.dispatch({ chatID: e.chatID, name: e.base?.name ?? "" });
+        }),
+      },
+      "Export Bot file",
+    ) as HTMLButtonElement,
   };
+  r.fileRow.append(
+    el("span", { className: "bot-adv-label" }, "Bot file"),
+    el("div", null, r.fileExport),
+    el("p", { id: "bot-adv-file-help", className: "section-hint" }, EXPORT_HELP),
+    r.fileUnsaved,
+  );
+  r.supervised.setAttribute("aria-describedby", r.notes.supervised.id);
   r.back.onclick = (e: MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
       return;
@@ -733,6 +831,40 @@ function build(root: HTMLElement): Refs {
   };
   r.modelRow.append(fieldRow("bot-adv-model", "Model", r.model));
   r.effortRow.append(fieldRow("bot-adv-effort", "Effort", r.effort));
+  r.model.setAttribute("aria-describedby", r.notes.model.id);
+  r.effort.setAttribute("aria-describedby", r.notes.effort.id);
+  r.thisBot.append(
+    el("h2", { className: "bot-adv-h", id: "bot-adv-this-h" }, "This Bot"),
+    switchRow(
+      r.memory,
+      "Keep a memory file",
+      "The Bot writes notes to a file it reads at every turn",
+      " ",
+      r.memorySize,
+    ),
+    el("div", { className: "bot-adv-memory-actions" }, r.view, r.clear),
+    r.memoryText,
+    fieldRow(
+      "bot-adv-steering",
+      "Custom steering",
+      r.steering,
+      "Rules this Bot follows on top of your workspace steering",
+    ),
+    r.modelNotice,
+    r.modelRow,
+    r.notes.model,
+    r.effortRow,
+    r.notes.effort,
+    switchRow(r.supervised, "Supervised", "Review each change before it is kept"),
+    r.notes.supervised,
+    el(
+      "p",
+      { className: "section-hint" },
+      `${UNATTENDED} `,
+      settingsLink("permissions", "bot-auto-approve-checkbox"),
+    ),
+    r.workflowsOff,
+  );
   root.replaceChildren(
     el(
       "div",
@@ -747,6 +879,7 @@ function build(root: HTMLElement): Refs {
         r.save,
         r.create,
       ),
+      r.imported,
       r.notice,
       r.errors,
       r.changed,
@@ -756,37 +889,7 @@ function build(root: HTMLElement): Refs {
       { className: "bot-adv-col" },
       fieldRow("bot-adv-goal", "Goal", r.goal),
       r.rules.root,
-      el(
-        "section",
-        { className: "bot-adv-this", "aria-labelledby": "bot-adv-this-h" },
-        el("h2", { className: "bot-adv-h", id: "bot-adv-this-h" }, "This Bot"),
-        switchRow(
-          r.memory,
-          "Keep a memory file",
-          "The Bot writes notes to a file it reads at every turn",
-          " ",
-          r.memorySize,
-        ),
-        el("div", { className: "bot-adv-memory-actions" }, r.view, r.clear),
-        r.memoryText,
-        fieldRow(
-          "bot-adv-steering",
-          "Custom steering",
-          r.steering,
-          "Rules this Bot follows on top of your workspace steering",
-        ),
-        r.modelNotice,
-        r.modelRow,
-        r.effortRow,
-        switchRow(r.supervised, "Supervised", "Review each change before it is kept"),
-        el(
-          "p",
-          { className: "section-hint" },
-          `${UNATTENDED} `,
-          settingsLink("permissions", "bot-auto-approve-checkbox"),
-        ),
-        r.workflowsOff,
-      ),
+      r.thisBot,
     ),
   );
   root.addEventListener("keydown", (e) => {
@@ -831,9 +934,13 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
       if (e.base === null && !e.reading) {
         read(e);
       }
-      paint();
+      // Before the paint, which may focus a field an error is under; focusing after it would blur that field,
+      // whose blur check clears the error.
       if (v.id !== was) {
         refs?.back.focus();
+      }
+      paint();
+      if (v.id !== was) {
         queueMicrotask(() => {
           if (current()?.id === v.id) {
             replaceRoute(pageRoute(v.id));

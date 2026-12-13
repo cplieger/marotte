@@ -6,13 +6,18 @@ import {
   RETRY_STANDARD,
   IDEMPOTENCY_COMMAND_FIELD,
 } from "./index.js";
+import { apiPostRawOrError } from "../api-client.js";
+import { exportFilename } from "../export-filename.js";
+import { readDownload, saveBlob } from "./download.js";
 import {
+  decodeBotImportAnswer,
   decodeBotMemoryText,
   decodeBotSetup,
   decodeRuleCatalog,
   decodeRuleTestAnswer,
 } from "../wire/decoders.gen.js";
 import type {
+  BotImportAnswer,
   BotMemoryText,
   BotSetup,
   PressOutcome,
@@ -23,7 +28,7 @@ import type {
 import { seg } from "../path-segment.js";
 import { send as transportSend, type BotSavePayload, type SendResult } from "../transport.js";
 import { chatFromReply, type CreatedChat } from "./chat.js";
-import { failureText } from "./server-sentence.js";
+import { failedTo, failureText } from "./server-sentence.js";
 import { createRefusal } from "./tabs.js";
 
 // `opID` is a dispatch argument for the reason `chat.create` gives: a retry past the Idempotency-Key TTL
@@ -255,6 +260,26 @@ function saveAnswer(r: SendResult): BotSaveResult {
   };
 }
 
+/** The command a save sends; with no `key` it encodes to the exact /api/command body, since transport sends
+ *  the key as a header. */
+export function saveCommand(
+  chatID: string,
+  payload: BotSavePayload,
+  key: string | undefined,
+): {
+  type: "bot_save";
+  chat_id: string;
+  payload: BotSavePayload;
+  [IDEMPOTENCY_COMMAND_FIELD]?: string;
+} {
+  return {
+    type: "bot_save",
+    chat_id: chatID,
+    payload,
+    ...(key === undefined ? {} : { [IDEMPOTENCY_COMMAND_FIELD]: key }),
+  };
+}
+
 /** Write a Bot's whole setup under `key`, which names this one exact payload: the framework resends a request that
  *  never answered under it, and the server replays its first answer. A refusal is answered, not thrown, because
  *  each screen shows it beside its field. */
@@ -269,17 +294,10 @@ export const saveBot = defineAction<
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
   run: async ({ chatID, payload }, signal, ctx) => {
-    const r = await transportSend(
-      {
-        type: "bot_save",
-        chat_id: chatID,
-        payload,
-        ...(ctx?.idempotencyKey === undefined
-          ? {}
-          : { [IDEMPOTENCY_COMMAND_FIELD]: ctx.idempotencyKey }),
-      },
-      { signal, reportSendState: false },
-    );
+    const r = await transportSend(saveCommand(chatID, payload, ctx?.idempotencyKey), {
+      signal,
+      reportSendState: false,
+    });
     if (!r.ok && r.status === 0) {
       throw new ActionError(r.error ?? "the save got no answer", {
         status: 0,
@@ -391,4 +409,54 @@ export const runRuleNow = defineAction<
   },
   success: (_args, { outcome, reason }) => RUN_NOW_TOAST[outcome](reason),
   error: "Could not run the rule",
+});
+
+const BOT_FILE_TIMEOUT_MS = 30_000;
+
+/** Download a started Bot's file (GET /api/bots/{id}/export) under its name; a refusal is a toast. */
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
+export const exportBot = defineAction<{ chatID: string; name: string }, void>({
+  name: "bot.export",
+  effect: "read",
+  dedupe: ({ chatID }) => chatID,
+  run: async ({ chatID, name }, signal) => {
+    const blob = await readDownload(
+      { method: "GET", path: `/api/bots/${seg(chatID)}/export` },
+      signal,
+      BOT_FILE_TIMEOUT_MS,
+      true,
+    );
+    if (!signal.aborted) {
+      saveBlob(blob, exportFilename(name, chatID, "marotte-bot"));
+    }
+  },
+  error: failedTo("Couldn't export this Bot"),
+});
+
+/** What an import answered: the file as the draft takes it, or a refusal's sentence and fields. */
+type BotImportResult =
+  | { readonly ok: true; readonly answer: BotImportAnswer }
+  | { readonly ok: false; readonly error: string; readonly fields: readonly BotFieldError[] };
+
+/** Check a Bot file's bytes, sent undecoded, against a draft (POST /api/bots/{id}/import), which writes nothing. */
+export const importBotFile = defineAction<{ chatID: string; bytes: ArrayBuffer }, BotImportResult>({
+  name: "bot.import",
+  effect: "read",
+  run: async ({ chatID, bytes }, signal) => {
+    const r = await apiPostRawOrError(
+      `/api/bots/${seg(chatID)}/import`,
+      bytes,
+      "application/json",
+      signal,
+      BOT_FILE_TIMEOUT_MS,
+    );
+    if (r.ok) {
+      return { ok: true, answer: decodeBotImportAnswer(r.data) };
+    }
+    if (r.code === "cancelled") {
+      throw new ActionError("Request cancelled", { code: "cancelled" });
+    }
+    return { ok: false, error: r.error, fields: fieldErrors(r.body) };
+  },
+  error: false,
 });

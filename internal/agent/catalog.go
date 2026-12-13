@@ -172,6 +172,17 @@ func (c *catalog) tiersOf(model string) modelTiers {
 	return tiersIn(c.lookupLocked(), model)
 }
 
+// nameOf is model's display name in the catalog, else its id.
+func (c *catalog) nameOf(model string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	models := c.lookupLocked()
+	if i := slices.IndexFunc(models, func(m marotte.SessionModel) bool { return m.ID == model }); i >= 0 && models[i].Name != "" {
+		return models[i].Name
+	}
+	return model
+}
+
 // tiersIn is models' account of model's effort tiers.
 func tiersIn(models []marotte.SessionModel, model string) modelTiers {
 	for i := range models {

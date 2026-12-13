@@ -85,8 +85,10 @@ type Store struct {
 	subLogs   sync.Map
 	keep      keepSets
 	listScans listFlight
-	dir       string
-	index     searchIndex
+	// botFiles is each Bot's bot.json digest (store_botfile.go).
+	botFiles botFileSums
+	dir      string
+	index    searchIndex
 	// headers folds a chat's header saves into one chat_updated per window (publishHeader).
 	headers *coalesce.Notifier[marotte.ChatID]
 	// boot is minted once per process; a process-scope keep fact under another boot id is dead.

@@ -337,6 +337,8 @@ type Runtime struct {
 	rules ruleEngine `wiring:"optional"`
 	// ruleTests is Test this rule's per-Bot rate limit.
 	ruleTests *keyedrate.Limiter
+	// botImports is Import a Bot file's per-Bot rate limit.
+	botImports *keyedrate.Limiter
 
 	// specApprovals is the spec-phase approval record; nil means unavailable.
 	specApprovals *specapproval.Store
@@ -591,6 +593,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		noopMethods:    make(map[string]struct{}),
 		mcpApps:        newMcpAppMounts(lc.afterUnlessDraining),
 		ruleTests:      keyedrate.New(keyedrate.Config{Burst: ruleTestsPerMinute, Every: time.Minute / ruleTestsPerMinute}),
+		botImports:     keyedrate.New(keyedrate.Config{Burst: botImportsPerMinute, Every: time.Minute / botImportsPerMinute}),
 	}
 	h.mcpApps.counter = h.recordAppCounter
 	// Options may write the run surface's two stores, so they run after it exists.

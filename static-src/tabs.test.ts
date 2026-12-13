@@ -225,6 +225,9 @@ import { pushRoute, replaceRoute } from "./router.js";
 // faking the verdict. `chat` is the one kind whose ledger can answer "fresh" at all.
 import { observeStamp, _resetForTest as _resetFreshnessForTest } from "./subject-versions.js";
 import { closeTabCommand } from "./actions/tabs.js";
+import { exportBot } from "./actions/bots.js";
+import { get as getSession } from "./store.js";
+import type { Session } from "./types.js";
 import { adoptUnownedComposer, retargetComposer } from "./composer-state.js";
 import { info as toastInfo, error as toastErrorFn } from "./toast.js";
 import {
@@ -4165,6 +4168,46 @@ describe("Move up / Move down in the chat menu", () => {
       "Export as JSON",
       "Download Kiro session",
     ]);
+  });
+
+  it("offers Export Bot file after Export as JSON on a started Bot's row only", async () => {
+    expect.assertions(4);
+    tabServer.markBots("x", "d");
+    await openChats("a", "x", "d");
+    vi.mocked(getSession).mockImplementation(
+      (id: string) =>
+        ({
+          bot: {
+            state: id === "d" ? "draft" : "active",
+            idle_minutes: 0,
+            rules: 1,
+            rules_version: 1,
+            spec_version: 1,
+          },
+        }) as unknown as Session,
+    );
+    try {
+      const labels = (await menuFor("x")).map((i) => i.label);
+      expect(
+        labels.slice(labels.indexOf("Export as JSON"), labels.indexOf("Export as JSON") + 2),
+      ).toEqual(["Export as JSON", "Export Bot file"]);
+      expect((await menuFor("d")).map((i) => i.label)).not.toContain("Export Bot file");
+      vi.mocked(getSession).mockImplementation(() => undefined);
+      expect((await menuFor("a")).map((i) => i.label)).not.toContain("Export Bot file");
+      vi.mocked(getSession).mockImplementation(
+        () =>
+          ({
+            bot: { state: "active", idle_minutes: 0, rules: 1, rules_version: 1, spec_version: 1 },
+          }) as unknown as Session,
+      );
+      const run = vi
+        .spyOn(exportBot, "dispatch")
+        .mockImplementation(() => Promise.resolve(undefined) as never);
+      item(await menuFor("x"), "Export Bot file").action();
+      expect(run).toHaveBeenCalledWith({ chatID: "x", name: expect.any(String) as string });
+    } finally {
+      vi.mocked(getSession).mockImplementation(() => undefined);
+    }
   });
 
   it("keeps a Bot inside Bots at either edge", async () => {

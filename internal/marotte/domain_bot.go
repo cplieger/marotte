@@ -39,6 +39,12 @@ func (c *Chat) IsStartedBot() bool {
 	return c.Bot != nil && c.Bot.StartedAt != 0
 }
 
+// The bounds bot_save holds a Bot's goal and steering to, in bytes.
+const (
+	MaxBotGoalBytes     = 8 << 10
+	MaxBotSteeringBytes = 64 << 10
+)
+
 // Bot is the block that makes a chat a Bot: a chat whose record carries it is one, for good, and every setting
 // marotte keeps about the Bot lives here, in the chat's own chat.json. Field order is fieldalignment's.
 type Bot struct {

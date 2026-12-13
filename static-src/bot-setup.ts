@@ -3,13 +3,16 @@
 // save through the store's autosave, a draft's through Create bot.
 import { computed, effect, signal, untracked } from "@cplieger/reactive";
 import { el } from "@cplieger/reactive/dom";
-import { runRuleNow } from "./actions/bots.js";
+import { importBotFile, runRuleNow } from "./actions/bots.js";
 import {
   _resetEditorsForTest,
   anyDirty,
+  dirty,
   edit,
   editorFor,
   findEditor,
+  importFile,
+  importRefused,
   keepMine,
   mintRuleID,
   mintTriggerID,
@@ -25,8 +28,11 @@ import {
   type Editor,
   type Form,
 } from "./bot-editor.js";
+import { BOT_FILE_MAX_BYTES, FILE_TOO_BIG, importRefusal, remintFile } from "./bot-file.js";
 import { setBotPageOpen, syncBotCovers, watchBotPage } from "./bot-view.js";
+import { confirm } from "./confirm.js";
 import { byId } from "./dom.js";
+import { openFileDialog } from "./file-dialog.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CHEVRON_LEFT, ICON_MODEL_UI } from "./icons.js";
 import { announce } from "./legacy-ui/announce.js";
@@ -55,6 +61,8 @@ const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell m
 const OFF = "This is turned off, so it will not run. Turn it on in Advanced setup.";
 const NO_RULES = "This Bot acts only when you or its workflows wake it.";
 const NOT_CREATED = "Could not create the Bot. Try again.";
+const UNREAD_FILE = "Couldn't import this file: it could not be read.";
+const NO_ANSWER = "Couldn't import this file. Try again.";
 const GOAL_SAVE_MS = 1_000;
 
 /** The started Bot whose cover the pill opened, "" for none. */
@@ -218,6 +226,67 @@ function onShown(fn: (e: Editor) => void): () => void {
   };
 }
 
+// ---- importing a Bot file ------------------------------------------------------------------------
+
+/** Open the Advanced page on the draft: the full review an import, or Advanced setup, leads to. */
+function openAdvanced(id: string): void {
+  pushRoute({ kind: "chat", id, bot: true });
+  setBotPageOpen(id, true);
+}
+
+/** Replace the draft with `file` once the server has read it, asking first when the draft holds edits. */
+async function importPicked(e: Editor, file: File): Promise<void> {
+  if (file.size > BOT_FILE_MAX_BYTES) {
+    importRefused(e, FILE_TOO_BIG);
+    return;
+  }
+  const yes =
+    !dirty(e) ||
+    (await confirm({
+      title: "Replace this draft with the file?",
+      body: "What you set up here is lost.",
+      confirmLabel: "Replace",
+      cancelLabel: "Keep editing",
+      variant: "destructive",
+    }));
+  // Bytes, not file.text(): decoding would turn an invalid UTF-8 byte into U+FFFD before the server's check sees it.
+  const bytes = yes ? await file.arrayBuffer().catch(() => null) : null;
+  if (!yes || shownEditor() !== e) {
+    return;
+  }
+  if (bytes === null) {
+    importRefused(e, UNREAD_FILE);
+    return;
+  }
+  const r = await importBotFile.dispatch({ chatID: e.chatID, bytes });
+  if (shownEditor() !== e) {
+    return;
+  }
+  if (r?.ok !== true) {
+    importRefused(e, r === null ? NO_ANSWER : importRefusal(r.fields, r.error));
+    return;
+  }
+  importFile(e, remintFile(r.answer.file), r.answer.notices, r.answer.errors, file.name);
+  openAdvanced(e.chatID);
+}
+
+function onImport(trigger: HTMLElement): void {
+  const e = shownEditor();
+  if (e === null || current()?.draft !== true) {
+    return;
+  }
+  openFileDialog(
+    trigger,
+    (files) => {
+      const file = files[0];
+      if (file !== undefined) {
+        void importPicked(e, file);
+      }
+    },
+    { multiple: false, accept: ".json" },
+  );
+}
+
 // ---- the screen -----------------------------------------------------------------------------------
 
 type Mode = "none" | "one" | "list";
@@ -251,6 +320,7 @@ interface Refs {
   readonly create: HTMLButtonElement;
   readonly createHint: HTMLElement;
   readonly advanced: HTMLAnchorElement;
+  readonly importRow: HTMLElement;
 }
 
 let refs: Refs | null = null;
@@ -625,6 +695,7 @@ function paint(): void {
   r.create.disabled = !typed || waiting || busy(e) || e.conflicts.size > 0 || e.invalid.size > 0;
   r.createHint.hidden = typed;
   r.advanced.href = buildPath({ kind: "chat", id: v.id, bot: true });
+  r.importRow.hidden = !v.draft;
 }
 
 /** `p` reads `text`, and is drawn only while it has some, so a hidden line's words never reach the screen's text. */
@@ -699,7 +770,28 @@ function build(root: HTMLElement): Refs {
       "Say what it should do",
     ),
     advanced: el("a", { className: "bot-setup-advanced" }, "Advanced setup") as HTMLAnchorElement,
+    importRow: el("p", { className: "bot-setup-more" }),
   };
+  const importLink = el(
+    "button",
+    {
+      type: "button",
+      className: "bot-adv-link bot-setup-import",
+      "aria-describedby": "bot-setup-import-help",
+    },
+    "Import a Bot file…",
+  ) as HTMLButtonElement;
+  importLink.onclick = () => {
+    onImport(importLink);
+  };
+  r.importRow.append(
+    importLink,
+    el(
+      "span",
+      { id: "bot-setup-import-help", className: "bot-setup-advanced-help" },
+      "Start from a file exported from marotte",
+    ),
+  );
   r.run.onclick = onShown((e) => {
     runNow(e, view(e)?.rules[0]?.id ?? "");
   });
@@ -717,8 +809,7 @@ function build(root: HTMLElement): Refs {
       return;
     }
     e.preventDefault();
-    pushRoute({ kind: "chat", id: v.id, bot: true });
-    setBotPageOpen(v.id, true);
+    openAdvanced(v.id);
   };
   root.replaceChildren(
     el(
@@ -761,6 +852,7 @@ function build(root: HTMLElement): Refs {
           "More ways to act, limits, memory, model and approvals",
         ),
       ),
+      r.importRow,
     ),
   );
   rovingFocus(r.starts, "[role='option']");

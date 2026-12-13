@@ -3,10 +3,23 @@
 // changes onto the record it brings and never replaces one; a save sends base with its changes and leaves only the
 // edits made while it was out.
 import { signal } from "@cplieger/reactive";
-import { readBotSetup, saveBot, type BotFieldError, type BotSaveResult } from "./actions/bots.js";
+import {
+  readBotSetup,
+  saveBot,
+  saveCommand,
+  type BotFieldError,
+  type BotSaveResult,
+} from "./actions/bots.js";
 import { error as toastError } from "./toast.js";
 import type { BotSavePayload } from "./transport.js";
-import type { BotSetup, RuleCond, RuleSpec, RuleStatus } from "./wire/types.gen.js";
+import type {
+  BotImportError,
+  BotImportNotice,
+  BotSetup,
+  RuleCond,
+  RuleSpec,
+  RuleStatus,
+} from "./wire/types.gen.js";
 
 /** The editable part of a Bot: its rules in order, each with its id. */
 export interface Form {
@@ -39,6 +52,11 @@ const LABELS: Readonly<Record<Field, string>> = {
   model: "Model",
   effort: "Effort",
 };
+
+/** A top-level member's label, its own name for one the page has no field for. */
+export function fieldLabel(member: string): string {
+  return Object.hasOwn(LABELS, member) ? LABELS[member as Field] : member;
+}
 
 /** One exact request: Retry resends `payload` unchanged under `key`, so the server replays its first answer. */
 interface Sent {
@@ -75,6 +93,11 @@ export interface FieldError extends BotFieldError {
   readonly ruleID?: string;
 }
 
+/** An import's notice; `ruleID` names the imported rule a `rules[i]…` field is under. */
+export interface ImportNotice extends BotImportNotice {
+  readonly ruleID?: string;
+}
+
 interface Changes {
   fields: Partial<Record<Field, string | boolean>>;
   /** By rule id: an edited or added rule's spec, null for a removed one. */
@@ -96,8 +119,13 @@ export interface Editor {
   conflicts: Set<string>;
   /** Displayed input the form cannot hold, by control path (`rule:<id>/trigger:<tid>/at.time`). */
   invalid: Map<string, string>;
-  /** The last 400 or 502 bot_supervised; cleared by the next edit. A field of "" is the save's own error. */
+  /** The last 400 or 502 bot_supervised, or a refused import; cleared by the next edit. A field of "" is the
+   *  save's own error. */
   fieldErrors: readonly FieldError[];
+  /** The last import's notices, each cleared by an edit of its field. */
+  importNotices: readonly ImportNotice[];
+  /** The file the draft was imported from, "" for none. */
+  importedFrom: string;
   /** Set by a simple-setup edit, cleared by an Advanced one. */
   autosave: boolean;
   save: SaveState;
@@ -141,6 +169,8 @@ export function editorFor(chatID: string): Editor {
       conflicts: new Set(),
       invalid: new Map(),
       fieldErrors: [],
+      importNotices: [],
+      importedFrom: "",
       autosave: false,
       save: { kind: "idle" },
       saved: 0,
@@ -729,6 +759,7 @@ export function edit(e: Editor, fn: (f: Form) => Form, from: "simple" | "advance
   e.changes = diff(e.base, next);
   e.autosave = from === "simple";
   e.fieldErrors = [];
+  e.importNotices = e.importNotices.filter((n) => !touches(n, before, next));
   clearFailed(e);
   changed();
 }
@@ -784,17 +815,85 @@ export function useTheirs(e: Editor): void {
   changed();
 }
 
-/** Drop every change, conflict, invalid input and field error. */
+/** Drop every change, conflict, invalid input, field error and import. */
 export function discard(e: Editor): void {
   e.changes = { fields: {}, rules: new Map(), order: null };
   e.conflicts.clear();
   e.invalid.clear();
   e.fieldErrors = [];
+  forgetImport(e);
   clearFailed(e);
   changed();
 }
 
+/** The value at a rule-relative `path` ("enabled", "triggers[0].every.minutes"). */
+function valueAt(v: unknown, path: string): unknown {
+  for (const k of path.split(/[.[\]]+/).filter((s) => s !== "")) {
+    v = typeof v === "object" && v !== null ? (v as Record<string, unknown>)[k] : undefined;
+  }
+  return v;
+}
+
+/** Whether the edit from `before` to `next` changed the field notice `n` stands beside. */
+function touches(n: ImportNotice, before: Form, next: Form): boolean {
+  if (n.ruleID !== undefined) {
+    const path = n.field.replace(/^rules\[\d+\]\.?/, "");
+    const spec = (f: Form): RuleSpec | undefined => f.rules.find((r) => r.id === n.ruleID)?.spec;
+    return !same(valueAt(spec(before), path), valueAt(spec(next), path));
+  }
+  return (
+    (FIELDS as readonly string[]).includes(n.field) &&
+    !same(before[n.field as Field], next[n.field as Field])
+  );
+}
+
+/** `fields` with each `rules[i]…` one naming the rule `ids[i]`. */
+function withRuleIDs<T extends { readonly field: string }>(
+  fields: readonly T[],
+  ids: readonly string[],
+): (T & { readonly ruleID?: string })[] {
+  return fields.map((f) => {
+    const id = ids[Number(/^rules\[(\d+)\]/.exec(f.field)?.[1] ?? -1)];
+    return id === undefined ? f : { ...f, ruleID: id };
+  });
+}
+
+function forgetImport(e: Editor): void {
+  e.importNotices = [];
+  e.importedFrom = "";
+}
+
+/** Replace a draft's view with an imported `form`, keeping the import's notices and errors beside their fields. */
+export function importFile(
+  e: Editor,
+  form: Form,
+  notices: readonly BotImportNotice[],
+  errors: readonly BotImportError[],
+  fileName: string,
+): void {
+  if (started(e) || e.base === null) {
+    return;
+  }
+  edit(e, () => form, "advanced");
+  const ids = form.rules.map((r) => r.id);
+  e.fieldErrors = withRuleIDs(errors, ids);
+  e.importNotices = withRuleIDs(notices, ids);
+  e.importedFrom = fileName;
+}
+
+/** Show `text` as the draft's own error, as a refused import does, until the next edit. */
+export function importRefused(e: Editor, text: string): void {
+  e.fieldErrors = [{ field: "", error: text }];
+  changed();
+}
+
 // ---- saves ----------------------------------------------------------------------------------------
+
+/** The server's bound on one command's body (`httpserver.MaxJSONBody`), which a save past it gets a 413 for. */
+const MAX_SAVE_BYTES = 1 << 20;
+const TOO_BIG =
+  "This Bot's setup is more than the 1 MB one save holds. Remove a rule or shorten a prompt.";
+const utf8 = new TextEncoder();
 
 const blocked = (e: Editor): boolean => e.conflicts.size > 0 || e.invalid.size > 0;
 
@@ -889,14 +988,17 @@ function send(e: Editor, start: boolean, auto: boolean): void {
     e.changed = null;
   }
   const named = start ? { ...form, name: createName(e) } : form;
-  dispatch(e, {
-    payload: payloadOf(e, base, named, start),
-    form: named,
-    was: base,
-    base: e.version,
-    key: crypto.randomUUID(),
-    start,
-  });
+  const payload = payloadOf(e, base, named, start);
+  const key = crypto.randomUUID();
+  // Measured without the key, which transport sends as a header: this is the body the server bounds.
+  if (
+    utf8.encode(JSON.stringify(saveCommand(e.chatID, payload, undefined))).length > MAX_SAVE_BYTES
+  ) {
+    e.fieldErrors = [{ field: "", error: TOO_BIG }];
+    changed();
+    return;
+  }
+  dispatch(e, { payload, form: named, was: base, base: e.version, key, start });
 }
 
 function dispatch(e: Editor, sent: Sent): void {
@@ -918,6 +1020,9 @@ function answer(e: Editor, sent: Sent, r: BotSaveResult | null): void {
     e.save = { kind: "idle" };
     e.saved++;
     e.changed = null;
+    if (sent.start) {
+      forgetImport(e);
+    }
     if (r.version > e.version) {
       const old = e.setup;
       land(e, r.setup, sent.form, true);
@@ -960,12 +1065,7 @@ function answer(e: Editor, sent: Sent, r: BotSaveResult | null): void {
   e.save = { kind: "idle" };
   const sentIDs = sent.payload.rules?.map((x) => x.rule_id) ?? sent.was.rules.map((x) => x.id);
   e.fieldErrors =
-    r.fields.length === 0
-      ? [{ field: "", error: r.error }]
-      : r.fields.map((f) => {
-          const id = sentIDs[Number(/^rules\[(\d+)\]/.exec(f.field)?.[1] ?? -1)];
-          return id === undefined ? f : { ...f, ruleID: id };
-        });
+    r.fields.length === 0 ? [{ field: "", error: r.error }] : withRuleIDs(r.fields, sentIDs);
   if (r.reason === "bot_supervised") {
     read(e);
   }

@@ -11,7 +11,7 @@ import {
   type ApiErrorInfo,
 } from "./index.js";
 
-import { readDownload } from "./download.js";
+import { readDownload, saveBlob } from "./download.js";
 import { saidOr, serverSentence } from "./server-sentence.js";
 import { joinPath } from "../files-shared.js";
 import { uploadFiles } from "../upload.js";
@@ -218,23 +218,8 @@ export const downloadFiles = defineAction<{ paths: string[] }, void>({
       signal,
       DOWNLOAD_TIMEOUT_MS,
     );
-    if (signal.aborted) {
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive check after async
-      if (signal.aborted) {
-        return;
-      }
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "download.zip";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    } finally {
-      URL.revokeObjectURL(url);
+    if (!signal.aborted) {
+      saveBlob(blob, "download.zip");
     }
   },
   error: "Download failed",

@@ -22,6 +22,8 @@ func (rt *Runtime) registerBotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bots/{id}/setup", rt.handleBotSetup)
 	mux.HandleFunc("GET /api/bots/{id}/memory", rt.handleBotMemory)
 	mux.HandleFunc("POST /api/bots/{id}/rules/test", rt.handleRuleTest)
+	mux.HandleFunc("GET /api/bots/{id}/export", rt.handleBotExport)
+	mux.HandleFunc("POST /api/bots/{id}/import", rt.handleBotImport)
 }
 
 // handleBotSetup serves GET /api/bots/{id}/setup: the Bot's setup from its record, with its memory file's size and last
@@ -83,6 +85,15 @@ func (rt *Runtime) handleBotMemory(w http.ResponseWriter, r *http.Request) {
 // botRecord reads the {id} path value's record, answering 400 for an id that is no chat id, 500 for a header the
 // store cannot read, and 404 only for no record or a chat with no bot block; false means the reply is written.
 func (rt *Runtime) botRecord(w http.ResponseWriter, r *http.Request) (*marotte.Chat, bool) {
+	return rt.lookupBot(w, r, func() { httpreply.NotFound(w, msgNoBot) })
+}
+
+// botFileRecord is botRecord with its 404 refused under code bot_not_found, as the Bot file routes answer it.
+func (rt *Runtime) botFileRecord(w http.ResponseWriter, r *http.Request) (*marotte.Chat, bool) {
+	return rt.lookupBot(w, r, func() { httpreply.Refuse(w, r, http.StatusNotFound, codeBotNotFound, msgNoBot) })
+}
+
+func (rt *Runtime) lookupBot(w http.ResponseWriter, r *http.Request, notFound func()) (*marotte.Chat, bool) {
 	id := r.PathValue("id")
 	if !ids.ValidChatID(id) {
 		httpreply.BadRequest(w, ids.ErrMsgInvalidChatID)
@@ -94,7 +105,7 @@ func (rt *Runtime) botRecord(w http.ResponseWriter, r *http.Request) (*marotte.C
 		return nil, false
 	}
 	if !found || c.Bot == nil {
-		httpreply.NotFound(w, msgNoBot)
+		notFound()
 		return nil, false
 	}
 	return c, true

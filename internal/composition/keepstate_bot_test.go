@@ -198,3 +198,38 @@ func TestKeepRound_HealsNothingUntilTheChatScanIsComplete(t *testing.T) {
 	}
 	wantHealedTab(t, r, "c-lost")
 }
+
+// The round that heals Bot tabs from a complete scan also writes each Bot's bot.json copy the boot found missing,
+// for a closed Bot too, whose heal writes nothing.
+func TestKeepRound_WritesEachBotsFileOnceTheChatScanIsComplete(t *testing.T) {
+	root := t.TempDir()
+	first := newKeepRig(t, root)
+	seedBotRecord(t, first.chats, "c-closed", false, 1_700_000_000_500)
+	seedChat(t, first.chats, "c-unread", "sess_a")
+	botFile := filepath.Join(first.chatDir, "c-closed", "bot.json")
+	if err := os.Remove(botFile); err != nil {
+		t.Fatalf("Setup: remove the Bot's copy: %v", err)
+	}
+	path := filepath.Join(first.chatDir, "c-unread", "chat.json")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("Setup: read: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("{garbage"), 0o600); err != nil {
+		t.Fatalf("Setup: corrupt: %v", err)
+	}
+	r := newKeepRig(t, root)
+
+	r.round(t)
+	if _, err := os.Lstat(botFile); !os.IsNotExist(err) {
+		t.Errorf("bot.json after a round over an incomplete scan: Lstat = %v, want none yet", err)
+	}
+
+	if err := os.WriteFile(path, good, 0o600); err != nil {
+		t.Fatalf("repair: %v", err)
+	}
+	r.round(t)
+	if info, err := os.Lstat(botFile); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("bot.json after a round over a complete scan: %v, %v; want the Bot's copy", info, err)
+	}
+}

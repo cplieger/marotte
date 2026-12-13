@@ -28,6 +28,7 @@ type keepChats interface {
 	SessionOwners(ctx context.Context) chat.OwnerScan
 	Reconciled(id marotte.ChatID) bool
 	Boot() string
+	SyncBotFiles(ctx context.Context) error
 }
 
 type keepMembership interface {
@@ -78,6 +79,8 @@ type keepStateDeps struct {
 	ready     <-chan struct{}
 	retry     time.Duration
 	listRetry time.Duration
+	// botFilesSynced is set once a round's complete scan has run the chat store's Bot file pass.
+	botFilesSynced bool
 }
 
 // reconcileKeepState is the per-boot keep-state reconcile: it adds the keep facts every record read this boot is
@@ -200,6 +203,9 @@ func keepRound(ctx context.Context, d *keepStateDeps, retry, listRetry time.Dura
 	left := keepReconcileRead(ctx, d, st, &scan)
 	if scan.Complete {
 		st.heal = d.membership.HealBotTabs(ctx, scan.Bots)
+		if !d.botFilesSynced {
+			d.botFilesSynced = d.chats.SyncBotFiles(ctx) == nil
+		}
 	}
 	for _, f := range st.stuckTabs {
 		slog.Warn("keep fact stuck: no open tab shows it and no close recorded its release; the chat stays kept",

@@ -54,6 +54,7 @@ func (s *Store) remove(chatID marotte.ChatID) (string, error) {
 	// has no business staying findable.
 	s.index.drop(chatID)
 	s.bots.drop(chatID)
+	s.botFiles.forget(chatID)
 	if err := headerStat(filepath.Join(dir, headerFileName)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// A directory with no header is not a chat; sweep whatever is there, and say so when the sweep fails.
@@ -299,6 +300,9 @@ func (s *Store) writeHeader(ctx context.Context, chatID marotte.ChatID, chat *ma
 		return err
 	}
 	s.bots.note(chatID, chat.Bot != nil)
+	if chat.Bot != nil {
+		s.syncBotFile(ctx, chatID, chat)
+	}
 	return nil
 }
 

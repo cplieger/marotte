@@ -152,3 +152,23 @@ export async function openBotPage(
   await showBot(rules, over);
   await followAdvanced();
 }
+
+/** Make the next file dialog choose `file`, as the browser hands a pick over; answers the inputs it opened. */
+export function pickWith(file: File): HTMLInputElement[] {
+  const opened: HTMLInputElement[] = [];
+  const real = HTMLInputElement.prototype.click;
+  vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (
+    this: HTMLInputElement,
+  ) {
+    if (this.type !== "file") {
+      real.call(this);
+      return;
+    }
+    opened.push(this);
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    this.files = dt.files;
+    this.dispatchEvent(new Event("change"));
+  });
+  return opened;
+}
