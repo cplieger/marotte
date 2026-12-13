@@ -232,7 +232,7 @@ Reported as [kirodotdev/Kiro#11819](https://github.com/kirodotdev/Kiro/issues/11
 
 kiro-cli starts the agent's shell commands at the agent engine's own CPU priority and out-of-memory score. A build or test that fills every core then slows the replies in every chat. When memory runs out, the kernel can stop the engine instead of the command, which ends the reply in every chat.
 
-kiro-cli has no setting for this, and it is not reported upstream yet. marotte starts every agent command through its own shell. That shell sets nice 10 and the kernel's highest out-of-memory score, then starts bash. [Security](hardening.md#the-agents-shell-commands) says what that changes. marotte drops its shell once kiro-cli lowers the commands itself.
+kiro-cli has no setting for this. Reported as [kirodotdev/Kiro#12818](https://github.com/kirodotdev/Kiro/issues/12818), open. marotte starts every agent command through its own shell. That shell sets nice 10 and the kernel's highest out-of-memory score, then starts bash. [Security](hardening.md#the-agents-shell-commands) says what that changes. marotte drops its shell once kiro-cli lowers the commands itself.
 
 ## Fixed upstream, workaround still in marotte
 
