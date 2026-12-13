@@ -5,7 +5,7 @@
 
 import { el, patch, reconcile } from "@cplieger/reactive";
 
-import { SCROLL_SETTLED_MS, caughtFling, watchForFlings } from "../context-hold.js";
+import { SCROLL_SETTLED_MS, caughtFling, watchForFlings } from "../caught-fling.js";
 import { showContextMenu } from "../context-menu.js";
 import { iconEl } from "../icon-el.js";
 import { ICON_CIRCLE_X_UI, ICON_GRIP_UI } from "../icons.js";

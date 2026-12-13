@@ -2,7 +2,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountAppCSS } from "../__test-helpers__/css-rules.js";
-import { TOUCH_SLOP_PX } from "../context-hold.js";
 import { TOUCH_DRAG } from "../tabs-drag.js";
 
 import { mountSortableTree } from "./sortable-tree.js";
@@ -117,7 +116,7 @@ describe("a touch on a handle", () => {
   it("a hold then a move past the slop onto an allowed slot moves the row", () => {
     const at = pressHandle("st:z");
     vi.advanceTimersByTime(TOUCH_DRAG.holdMs);
-    document.dispatchEvent(ptr("pointermove", at.x, at.y - TOUCH_SLOP_PX - 1));
+    document.dispatchEvent(ptr("pointermove", at.x, at.y - TOUCH_DRAG.slopPx - 1));
     const s = document.querySelector<HTMLElement>(
       '[data-sortable-slot][data-slot-parent="and:2"][data-slot-index="0"]',
     );
