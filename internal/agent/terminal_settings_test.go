@@ -47,6 +47,8 @@ func TestFeatures_TakesValidValuesAndDefaultsTheRest(t *testing.T) {
 	wantEngine := marotte.EngineFeatures{
 		AutoRouting:   settings.FeatureOn,
 		ModelFallback: true,
+		// Absent: Code intelligence defaults on, as kiro-cli's own client sends it.
+		CodeIntelligence: true,
 		// Invalid values fall back, so KAS's own experiment and 120 s decide.
 	}
 	if !reflect.DeepEqual(engine, wantEngine) {

@@ -120,8 +120,9 @@ func TestSwitchModel_WithModelOverride(t *testing.T) {
 	}
 }
 
-// An idle live chat switches at once, records one model_switched entry and resets usage; context_size is kept.
-func TestSwitchModel_ALiveIdleChatRecordsTheSwitchAndResetsUsage(t *testing.T) {
+// An idle live chat switches at once, records one model_switched entry and resets usage; context_size and the credit
+// figure are kept, since KAS's session total runs on across a switch.
+func TestSwitchModel_ALiveIdleChatRecordsTheSwitchAndKeepsTheCredits(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
 	finishedTurn(t, h, "c1")
@@ -160,13 +161,13 @@ func TestSwitchModel_ALiveIdleChatRecordsTheSwitchAndResetsUsage(t *testing.T) {
 	if c.Model != "m-new" || c.PendingModel != "" {
 		t.Errorf("model = %q pending_model = %q, want m-new applied with nothing pending", c.Model, c.PendingModel)
 	}
-	if c.Usage.ContextSize != 200000 || c.Usage.ContextPct != nil || c.Usage.Credits != 0 {
-		t.Errorf("usage = %+v, want no context reading, the credits reset and context_size 200000 preserved", c.Usage)
+	if c.Usage.ContextSize != 200000 || c.Usage.ContextPct != nil || c.Usage.Credits != 1.23 {
+		t.Errorf("usage = %+v, want no context reading, the credits kept and context_size 200000 preserved", c.Usage)
 	}
-	// The session keeps counting from its old total, so the reset must hold against the next one.
+	// The session keeps counting from its old total, so the next one is the chat's figure.
 	h.handleSessionUpdate(t.Context(), "c1", sessionUsageFrame(t, sessionID, 1.53, false))
-	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Usage.Credits < 0.29 || c.Usage.Credits > 0.31 {
-		t.Errorf("credits after the next session total = %v, want the 0.3 spent since the switch", c.Usage.Credits)
+	if c, _, _ := cs.Lookup(t.Context(), "c1"); c.Usage.Credits < 1.52 || c.Usage.Credits > 1.54 {
+		t.Errorf("credits after the next session total = %v, want the session's 1.53", c.Usage.Credits)
 	}
 }
 
