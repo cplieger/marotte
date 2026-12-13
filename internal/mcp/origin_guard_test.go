@@ -86,6 +86,35 @@ func TestUpdate_URLOriginChangeAcceptsARetypedSecret(t *testing.T) {
 	}
 }
 
+// strings.ToLower folds U+0130 to "i" and U+212A to "k", so a homograph host
+// read as the stored origin and the bearer was carried over to it.
+func TestUpdate_AHomographHostIsAnotherOrigin(t *testing.T) {
+	cases := map[string]struct{ stored, next string }{
+		"U+0130":          {"https://mcp.github.com/mcp", "https://mcp.g\u0130thub.com/mcp"},
+		"percent-encoded": {"https://mcp.github.com/mcp", "https://mcp.g%C4%B0thub.com/mcp"},
+		"U+212A":          {"https://kube.example/mcp", "https://\u212Aube.example/mcp"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			stored := newRemoteServer(t, s, transportHTTP, tc.stored)
+			_, err := s.update(t.Context(), stored.ID, &Server{
+				Transport: transportHTTP,
+				Name:      "hosted",
+				URL:       tc.next,
+				Headers:   []keyPair{{Name: "Authorization", Value: secretMask}},
+				Enabled:   true,
+			})
+			if err == nil || !strings.Contains(err.Error(), "header 1") {
+				t.Fatalf("update to %q = %v, want the preserved header refused", tc.next, err)
+			}
+			if raw := s.enabledRaw(t.Context()); raw[0].URL != tc.stored {
+				t.Errorf("url = %q, want the refusal to leave %q", raw[0].URL, tc.stored)
+			}
+		})
+	}
+}
+
 // The negative half: without it the guard could be a blanket refusal of every
 // remote edit and still pass the tests above.
 func TestUpdate_SameOriginStillPreservesSecrets(t *testing.T) {

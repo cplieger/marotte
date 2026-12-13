@@ -816,6 +816,12 @@ func TestValidateRelayAddress(t *testing.T) {
 			pasted: "http://\u212Aocalhost:41234/oauth/callback?code=abc&state=" + state,
 			want:   errRelayBadBytes,
 		},
+		// url.Parse decodes a percent-encoded host, so the byte gate does not keep
+		// U+0130 out of Hostname.
+		"a percent-encoded non-ASCII host is not loopback": {
+			pasted: "http://%C4%B0ocalhost:41234/oauth/callback?code=abc&state=" + state,
+			want:   errRelayNotLoopback,
+		},
 		"https is a different address, not a nicer one": {
 			pasted: "https://" + host + "/oauth/callback?code=abc&state=" + state,
 			want:   errRelayNotHTTP,

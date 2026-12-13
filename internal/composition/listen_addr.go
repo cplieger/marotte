@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
-	"strings"
 
 	"github.com/cplieger/go/envx/v3"
 	"github.com/cplieger/go/health/v2/probe"
+	"github.com/cplieger/go/urlform"
 )
 
 const (
@@ -39,7 +39,7 @@ func listenAddrFromEnv() (addr, local string, err error) {
 // canonicalisation reads no zoned address as loopback. 127.255.255.255 is refused because it
 // binds but cannot be dialled.
 func loopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
+	if urlform.EqualASCIIFold(host, "localhost") {
 		return true
 	}
 	a, err := netip.ParseAddr(host)

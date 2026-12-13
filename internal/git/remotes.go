@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/url"
 	"strings"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // RepoRemote is one workspace repo's origin in the coordinates a forge addresses it by: WebBase
@@ -53,7 +55,9 @@ func (h *Handler) RepoRemotes(ctx context.Context) []RepoRemote {
 }
 
 // remoteWebBase is the scheme and authority of an http or https remote URL,
-// lower-cased and without userinfo, and "" for any other remote.
+// lower-cased and without userinfo, and "" for any other remote. A non-ASCII
+// host answers "": WebBase picks a forge connection, and a Unicode fold reads
+// "gİthub.com" as github.com.
 func remoteWebBase(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -63,10 +67,11 @@ func remoteWebBase(raw string) string {
 	if scheme != "https" && scheme != "http" {
 		return ""
 	}
-	host := strings.ToLower(sanitizeHost(u.Hostname()))
-	if host == "" {
+	host := sanitizeHost(u.Hostname())
+	if host == "" || !urlform.IsASCIIHost(host) {
 		return ""
 	}
+	host = urlform.FoldHostASCII(host)
 	if port := u.Port(); port != "" {
 		host = net.JoinHostPort(host, port)
 	}

@@ -40,6 +40,11 @@ func TestCanonicalStartURL(t *testing.T) {
 		"https:///start",
 		"   ",
 		"https://x.example/" + strings.Repeat("a", maxStartURLBytes),
+		// strings.ToLower folds U+0130 to "i": the paste named a lookalike and
+		// signed in to the Builder ID portal.
+		"https://v\u0130ew.awsapps.com/start",
+		"v\u0130ew.awsapps.com",
+		"https://v%C4%B0ew.awsapps.com/start",
 	} {
 		_, err := canonicalStartURL(in)
 		fe, ok := errors.AsType[*signin.FailureError](err)

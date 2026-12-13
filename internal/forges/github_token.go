@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // dotcomAPIBase is github.com's API root, the one host the tools engine sends a
@@ -36,8 +38,8 @@ func dotcomGitHub(hs []readHandle) (readHandle, bool) {
 	for i := range hs {
 		h := &hs[i]
 		api := strings.TrimSuffix(h.apiBase, "/")
-		if h.kind == KindGitHub && strings.EqualFold(h.host, KindGitHub.defaultHost()) &&
-			(api == "" || strings.EqualFold(api, dotcomAPIBase)) {
+		if h.kind == KindGitHub && urlform.EqualASCIIFold(h.host, KindGitHub.defaultHost()) &&
+			(api == "" || urlform.EqualASCIIFold(api, dotcomAPIBase)) {
 			return *h, true
 		}
 	}

@@ -51,6 +51,12 @@ func TestPATLogin_ValidatesItsBodyAndAnswersTheServerMintedID(t *testing.T) {
 			http.StatusBadRequest, codeWebBaseInvalid, "",
 		},
 		{"a Gitea body with no host", `{"kind":"gitea","token":"t"}`, http.StatusBadRequest, "", errHostInvalid.Error()},
+		{"a non-ASCII host", `{"kind":"gitea","host":"g\u0130thub.com","token":"t"}`, http.StatusBadRequest, "", errHostInvalid.Error()},
+		{
+			"a web base whose host equals the host only under a Unicode fold",
+			`{"kind":"gitea","host":"kit.test","token":"t","web_base_url":"https://\u212Ait.test"}`,
+			http.StatusBadRequest, codeWebBaseInvalid, "",
+		},
 		{
 			"a 260-byte host", `{"kind":"gitea","host":"` + dnsName253 + `.e:65535","token":"t"}`,
 			http.StatusBadRequest, "", errHostInvalid.Error(),

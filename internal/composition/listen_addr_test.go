@@ -66,6 +66,7 @@ func TestListenAddrFromEnv_RefusesAHostTheContainerCannotReachAsLoopback(t *test
 		{"one LAN address", "192.0.2.10:9847"},
 		{"one IPv6 address", "[2001:db8::1]:9847"},
 		{"a hostname", "marotte.lan:9847"},
+		{"a long-s spelling of localhost, which strings.EqualFold reads as localhost", "localho\u017Ft:9847"},
 		{"a zoned IPv6 loopback, whose Host the allowlist cannot read", "[::1%lo]:9847"},
 		{"the IPv4 loopback broadcast address, which binds but cannot be dialled", "127.255.255.255:9847"},
 	}

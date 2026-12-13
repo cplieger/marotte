@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // Every value here is interpolated into ssh_config or an argv, so each rule admits no whitespace, quote, '#',
@@ -76,7 +78,7 @@ func parseHostName(s string) (string, error) {
 	if numericLabelRE.MatchString(labels[len(labels)-1]) {
 		return "", errors.New("not a valid host name or IP address")
 	}
-	return strings.ToLower(s), nil
+	return urlform.FoldHostASCII(s), nil
 }
 
 func validUser(s string) error {

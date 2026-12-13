@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/cplieger/go/urlform"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
@@ -35,11 +36,15 @@ func canonicalStartURL(raw string) (string, error) {
 	if u.User != nil {
 		return "", shapeError("the start URL must not contain credentials")
 	}
+	// A Unicode fold reads "vİew.awsapps.com" as the Builder ID portal.
+	if !urlform.IsASCIIHost(u.Host) {
+		return "", shapeError("the start URL's host must be ASCII")
+	}
 	path := strings.TrimRight(u.EscapedPath(), "/")
 	if path == "" {
 		path = "/start"
 	}
-	return "https://" + strings.ToLower(u.Host) + path, nil
+	return "https://" + urlform.FoldHostASCII(u.Host) + path, nil
 }
 
 // CheckStartURL refuses a start URL a sign-in through it would refuse, for a caller that only pre-fills one.
