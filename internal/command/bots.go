@@ -32,11 +32,6 @@ const (
 	reasonSupervised   = "bot_supervised"
 )
 
-const (
-	maxBotGoalBytes     = 8 << 10
-	maxBotSteeringBytes = 64 << 10
-)
-
 // botKickoffText is the first prompt a Bot gets, sent as the user's own when Create bot starts it.
 const botKickoffText = "You have just been set up. Read your goal, say in a few lines how you will work toward it " +
 	"and what you will check each time a rule prompts you, then start."
@@ -237,33 +232,53 @@ func applyBotSave(ctx context.Context, roles *botRoles, chatID marotte.ChatID, w
 	}
 }
 
-// validBotSave trims and checks p, naming every field it refuses.
-func validBotSave(p *marotte.BotSaveCommand) (botSave, []fieldError) {
-	var bad []fieldError
-	refuse := func(field string, err error) { bad = append(bad, fieldError{Field: field, Error: err.Error()}) }
-	name, err := userChatName(p.Name)
-	if err != nil {
+// ValidateBotFields checks a Bot's name, goal, steering, model and effort as bot_save does, every refusal at its
+// field; it holds no start check, so an empty goal passes.
+func ValidateBotFields(name, goal, steering, model, effort string) []rule.FieldError {
+	return botFieldErrors(name, goal, steering, model, effort, false)
+}
+
+func botFieldErrors(name, goal, steering, model, effort string, start bool) []rule.FieldError {
+	var bad []rule.FieldError
+	refuse := func(field string, err error) {
+		kind := rule.KindOther
+		if errors.Is(err, errRenameTooLong) || errors.Is(err, errBotTextLong) {
+			kind = rule.KindOverBound
+		}
+		bad = append(bad, rule.FieldError{Field: field, Error: err.Error(), Kind: kind})
+	}
+	if _, err := userChatName(name); err != nil {
 		refuse("name", err)
 	}
-	if err := botText(p.Goal, maxBotGoalBytes); err != nil {
+	if err := botText(goal, marotte.MaxBotGoalBytes); err != nil {
 		refuse("goal", err)
-	} else if p.Start && strings.TrimSpace(p.Goal) == "" {
+	} else if start && strings.TrimSpace(goal) == "" {
 		refuse("goal", errBotNoGoal)
 	}
-	if err := botText(p.Steering, maxBotSteeringBytes); err != nil {
+	if err := botText(steering, marotte.MaxBotSteeringBytes); err != nil {
 		refuse("steering", err)
 	}
-	if !ids.ValidIdent(p.Model) {
+	if !ids.ValidIdent(model) {
 		refuse("model", ErrInvalidPayload)
 	}
-	effort := marotte.EffortLevel(p.Effort)
-	if effort != "" && effort != marotte.SwitchEffortOff && !effort.Valid() {
+	if e := marotte.EffortLevel(effort); e != "" && e != marotte.SwitchEffortOff && !e.Valid() {
 		refuse("effort", ErrInvalidPayload)
 	}
+	return bad
+}
+
+// validBotSave trims and checks p, naming every field it refuses.
+func validBotSave(p *marotte.BotSaveCommand) (botSave, []fieldError) {
+	errs := botFieldErrors(p.Name, p.Goal, p.Steering, p.Model, p.Effort, p.Start)
+	bad := make([]fieldError, 0, len(errs))
+	for _, e := range errs {
+		bad = append(bad, fieldError{Field: e.Field, Error: e.Error})
+	}
+	name, _ := userChatName(p.Name) // its error is botFieldErrors' name refusal
 	return botSave{
 		rules:      decodeRulesSave(p),
-		supervised: p.Supervised, name: name, goal: p.Goal, steering: p.Steering, model: p.Model, effort: effort,
-		base: p.BaseVersion, memory: p.Memory, start: p.Start,
+		supervised: p.Supervised, name: name, goal: p.Goal, steering: p.Steering, model: p.Model,
+		effort: marotte.EffortLevel(p.Effort), base: p.BaseVersion, memory: p.Memory, start: p.Start,
 	}, bad
 }
 

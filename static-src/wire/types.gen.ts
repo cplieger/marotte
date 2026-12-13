@@ -16,6 +16,8 @@ export type BackgroundJobState = "running" | "completed" | "failed" | "cancelled
 
 export type BotEngineState = "write_failing";
 
+export type BotImportNoticeCode = "imported_off" | "model_not_offered" | "effort_not_offered" | "supervised_kept";
+
 export type BotState = "draft" | "active" | "paused" | "closed";
 
 export type CatalogReason = "rpc" | "decode";
@@ -487,6 +489,46 @@ export interface BotEngine {
   since?: number;
   /** CeilingUntil is when the Bot falls back under its hourly ceiling, while a prompt waits on it. */
   ceiling_until?: number;
+}
+
+/** File is a Bot's setup. */
+export interface BotFile {
+  format: string;
+  version: string;
+  name: string;
+  goal: string;
+  steering?: string;
+  memory: boolean;
+  model: string;
+  effort?: string;
+  supervised: boolean;
+  rules: BotFileRule[];
+}
+
+/** RuleEntry is one rule of a File, in the user's order. */
+export interface BotFileRule {
+  id: string;
+  spec: RuleSpec;
+}
+
+/** ImportAnswer is an import's 200: the file as the draft takes it, with what was changed and what bot_save will refuse. */
+export interface BotImportAnswer {
+  notices: BotImportNotice[];
+  errors: BotImportError[];
+  file: BotFile;
+}
+
+/** ImportError is one refusal bot_save will answer for the imported file, at its field. */
+export interface BotImportError {
+  field: string;
+  error: string;
+}
+
+/** Notice is one value an import changed, at its field's path, with the sentence the page shows beside it. */
+export interface BotImportNotice {
+  field: string;
+  code: BotImportNoticeCode;
+  text: string;
 }
 
 /** BotMemoryStat is the memory file's size and last write. */

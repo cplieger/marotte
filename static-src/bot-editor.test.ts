@@ -24,6 +24,7 @@ import {
   discard,
   edit,
   editorFor,
+  importFile,
   keepMine,
   mintRuleID,
   mintTriggerID,
@@ -1011,3 +1012,167 @@ async function until(cond: () => boolean): Promise<void> {
     await new Promise((r) => setTimeout(r, 5));
   }
 }
+
+// ---- an imported Bot file -------------------------------------------------------------------------
+
+/** A form as remintFile gives one: two rules under ids minted on this page. */
+const IMPORTED: Form = {
+  name: "CI watcher",
+  goal: "Keep CI green on the main branch.",
+  steering: "Answer in English.",
+  memory: true,
+  supervised: false,
+  model: "claude-sonnet-4.5",
+  effort: "high",
+  rules: [
+    {
+      id: "importedrulea2345678901234",
+      spec: checkIn({ name: "Mornings", enabled: false }, AT_NINE),
+    },
+    { id: "importedruleb2345678901234", spec: checkIn({ name: "Hourly" }, every(60, "T60")) },
+  ],
+};
+
+const TOO_BIG =
+  "This Bot's setup is more than the 1 MB one save holds. Remove a rule or shorten a prompt.";
+
+describe("importFile", () => {
+  it("makes the imported form the draft's view, the starter gone, saving nothing", async () => {
+    const e = await draft();
+    importFile(e, IMPORTED, [], [], "ci-watcher.marotte-bot.json");
+    expect(formOf(e)).toEqual(IMPORTED);
+    expect(dirty(e)).toBe(true);
+    expect(e.importedFrom).toBe("ci-watcher.marotte-bot.json");
+    await quiet(e);
+    expect(saves()).toEqual([]);
+  });
+
+  it("puts each error under the imported rule its rules[n] path names", async () => {
+    const e = await draft();
+    importFile(
+      e,
+      IMPORTED,
+      [],
+      [
+        { field: "rules[1].triggers[0].every.minutes", error: "Use at least 5 minutes" },
+        { field: "goal", error: "Use at most 8 KiB" },
+        { field: "", error: "This Bot's setup is more than the 1 MB one save holds." },
+      ],
+      "f.json",
+    );
+    expect(e.fieldErrors).toEqual([
+      {
+        field: "rules[1].triggers[0].every.minutes",
+        error: "Use at least 5 minutes",
+        ruleID: "importedruleb2345678901234",
+      },
+      { field: "goal", error: "Use at most 8 KiB" },
+      { field: "", error: "This Bot's setup is more than the 1 MB one save holds." },
+    ]);
+  });
+
+  it("keeps each notice, a rule's naming its rule, until its own field is edited", async () => {
+    const e = await draft();
+    const off = {
+      field: "rules[0].enabled",
+      code: "imported_off",
+      text: "Imported turned off: x",
+    } as const;
+    const model = { field: "model", code: "model_not_offered", text: "Not on your plan" } as const;
+    const kept = { field: "supervised", code: "supervised_kept", text: "It stays on" } as const;
+    importFile(e, IMPORTED, [off, model, kept], [], "f.json");
+    expect(e.importNotices).toEqual([
+      { ...off, ruleID: "importedrulea2345678901234" },
+      model,
+      kept,
+    ]);
+    type(e, (f) => ({ ...f, name: "Renamed", goal: "Another goal" }));
+    expect(e.importNotices.map((n) => n.field)).toEqual([
+      "rules[0].enabled",
+      "model",
+      "supervised",
+    ]);
+    type(e, (f) => ({ ...f, model: "claude-haiku-4.5" }));
+    expect(e.importNotices.map((n) => n.field)).toEqual(["rules[0].enabled", "supervised"]);
+    type(e, (f) => withRule(f, "importedruleb2345678901234", (r) => ({ ...r, enabled: false })));
+    expect(e.importNotices.map((n) => n.field)).toEqual(["rules[0].enabled", "supervised"]);
+    type(e, (f) => withRule(f, "importedrulea2345678901234", (r) => ({ ...r, enabled: true })));
+    expect(e.importNotices.map((n) => n.field)).toEqual(["supervised"]);
+    type(e, (f) => ({ ...f, supervised: true }));
+    expect(e.importNotices).toEqual([]);
+  });
+
+  it("starts the Bot with the imported setup and no memory text, and forgets the import once it runs", async () => {
+    const e = await draft();
+    importFile(
+      e,
+      IMPORTED,
+      [{ field: "model", code: "model_not_offered", text: "Not on your plan" }],
+      [],
+      "f.json",
+    );
+    startBot(e);
+    await quiet(e);
+    expect(saves()).toHaveLength(1);
+    const sent = saves()[0];
+    expect(sent).toMatchObject({
+      name: "CI watcher",
+      goal: IMPORTED.goal,
+      steering: IMPORTED.steering,
+      memory: true,
+      start: true,
+      rules: IMPORTED.rules.map((r) => ({ rule_id: r.id, spec: r.spec })),
+    });
+    expect(Object.keys(sent ?? {}).sort()).toEqual(
+      [
+        "base_version",
+        "effort",
+        "goal",
+        "memory",
+        "model",
+        "name",
+        "rules",
+        "start",
+        "steering",
+      ].sort(),
+    );
+    expect(e.importNotices).toEqual([]);
+    expect(e.importedFrom).toBe("");
+  });
+
+  it("replaces only a draft: a started Bot's view stays as it was", async () => {
+    const e = await opened();
+    const before = formOf(e);
+    importFile(e, IMPORTED, [], [], "f.json");
+    expect(formOf(e)).toEqual(before);
+    expect(e.importedFrom).toBe("");
+  });
+});
+
+describe("a save past one command's 1 MiB", () => {
+  it("sends nothing and says so at the page's top", async () => {
+    const e = await draft();
+    type(e, (f) => ({ ...f, goal: "Watch", steering: "x".repeat(1 << 20) }));
+    startBot(e);
+    await quiet(e);
+    expect(saves()).toEqual([]);
+    expect(e.fieldErrors).toEqual([{ field: "", error: TOO_BIG }]);
+  });
+
+  it("counts the body as UTF-8 bytes, so a setup under 1 MiB in characters can still pass it", async () => {
+    const e = await draft();
+    type(e, (f) => ({ ...f, goal: "Watch", steering: "\u00e9".repeat(600 * 1024) }));
+    startBot(e);
+    await quiet(e);
+    expect(saves()).toEqual([]);
+    expect(e.fieldErrors).toEqual([{ field: "", error: TOO_BIG }]);
+  });
+
+  it("sends a setup well under it", async () => {
+    const e = await draft();
+    type(e, (f) => ({ ...f, goal: "Watch", steering: "x".repeat(900 * 1024) }));
+    startBot(e);
+    await quiet(e);
+    expect(saves()).toHaveLength(1);
+  });
+});

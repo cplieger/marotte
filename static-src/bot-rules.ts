@@ -35,6 +35,8 @@ interface RulesHost {
   /** A control at `path` ("rule:<id>/trigger:<id>/at.time") shows a value its rule cannot hold, or null once it
    *  holds one again. */
   invalid(path: string, message: string | null): void;
+  /** An import's notices on each rule, by rule id, shown on its card. */
+  readonly notices: ReadonlyMap<string, readonly string[]>;
 }
 
 export interface RulesBlock {
@@ -140,6 +142,7 @@ interface Card {
   readonly say: HTMLElement;
   readonly status: HTMLElement;
   readonly enabled: HTMLInputElement;
+  readonly notice: HTMLElement;
   readonly more: HTMLButtonElement;
   readonly body: HTMLElement;
   readonly name: HTMLInputElement;
@@ -444,11 +447,17 @@ export function buildRulesBlock(): RulesBlock {
       status: el("span", { className: "bot-rule-status", id: id("status") }),
       enabled: el("input", {
         type: "checkbox",
+        "aria-describedby": id("notice"),
         onchange: (e: Event) => {
           const enabled = (e.currentTarget as HTMLInputElement).checked;
           editSpec(key, (s) => ({ ...s, enabled }));
         },
       }) as HTMLInputElement,
+      notice: el("p", {
+        id: id("notice"),
+        className: "section-hint bot-rule-notice",
+        hidden: true,
+      }),
       more: el(
         "button",
         {
@@ -572,6 +581,7 @@ export function buildRulesBlock(): RulesBlock {
         el("label", { className: "bot-rule-enabled" }, c.enabled, "Enabled"),
         c.more,
       ),
+      c.notice,
       c.body,
     );
     return c;
@@ -588,6 +598,9 @@ export function buildRulesBlock(): RulesBlock {
     c.title.textContent = label;
     c.more.setAttribute("aria-label", `More for ${label}`);
     c.enabled.checked = r.spec.enabled;
+    const notice = (h.notices.get(r.id) ?? []).join(" ");
+    c.notice.textContent = notice;
+    c.notice.hidden = notice === "";
     const on = open.has(c.key);
     c.head.setAttribute("aria-expanded", String(on));
     if (!isSliding(c.root)) {

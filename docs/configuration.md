@@ -295,6 +295,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 | --- | --- |
 | `/config/chats/` | Chat history, one folder per chat |
 | `/config/chats/<id>/memory/memory.md` | A Bot's notes while its memory is on. Only that Bot's own sessions can read or write them through the agent's file tools. Turning memory off keeps the notes, and deleting the Bot deletes them with its chat |
+| `/config/chats/<id>/bot.json` | A copy of a Bot's setup as a [Bot file](bot-file.md), written each time the setup changes and at start. marotte never reads it: import it to bring the Bot back on this or another marotte |
 | `/config/signin.json` | marotte's Kiro sign-in, readable only by the container's user |
 | `/config/home/` | The container's home folder: SSH keys, git settings, build caches, and the separate sign-in of a `kiro-cli` you run in the terminal |
 | `/config/home/.ssh/` | SSH keys and client files. `marotte-keys/` holds the keys made in **SSH hosts** on the **Integrations** tab in **Settings**, one folder per key, and the keys you made yourself sit beside it. `config` is yours, and marotte only adds `Include config.d/*.conf` at its top when the file's first option is not already that line. `config.d/marotte.conf` is marotte's, rewritten whole on each change. marotte only appends to `known_hosts`. `.marotte/` is marotte's private folder: staging for its changes and the copies of `config` it kept |

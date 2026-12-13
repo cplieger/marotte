@@ -22,6 +22,8 @@ func (rt *Runtime) registerBotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bots/{id}/setup", rt.handleBotSetup)
 	mux.HandleFunc("GET /api/bots/{id}/memory", rt.handleBotMemory)
 	mux.HandleFunc("POST /api/bots/{id}/rules/test", rt.handleRuleTest)
+	mux.HandleFunc("GET /api/bots/{id}/export", rt.handleBotExport)
+	mux.HandleFunc("POST /api/bots/{id}/import", rt.handleBotImport)
 }
 
 // handleBotSetup serves GET /api/bots/{id}/setup: the Bot's setup from its record, with its memory file's size and last

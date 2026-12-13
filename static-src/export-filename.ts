@@ -1,11 +1,12 @@
 // A DOM-free leaf so the anchor exports and the Kiro session download share one rule.
 
-type ExportFormat = "md" | "json" | "kiro-session";
+type ExportFormat = "md" | "json" | "kiro-session" | "marotte-bot";
 
 const EXT: Record<ExportFormat, string> = {
   md: ".md",
   json: ".json",
   "kiro-session": ".kiro-session.zip",
+  "marotte-bot": ".marotte-bot.json",
 };
 
 /** Strip control chars and filesystem-/header-unsafe punctuation, then trim. */

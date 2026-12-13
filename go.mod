@@ -8,7 +8,6 @@ require (
 	github.com/cplieger/go/httpclient v1.2.1 // indirect
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.9 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.2 // indirect
-	github.com/cplieger/go/jsonx v1.2.0-dev.6 // indirect
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.3 // indirect
 	github.com/cplieger/go/ssrf v1.1.1 // indirect
 	github.com/expr-lang/expr v1.18.2 // indirect
@@ -24,6 +23,7 @@ require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.3
 	github.com/cplieger/go/health/v2 v2.1.0-dev.5
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.26
+	github.com/cplieger/go/jsonx v1.2.0-dev.6
 	github.com/cplieger/go/keyenc v1.4.0-dev.2
 	github.com/cplieger/go/keylock v1.2.0-dev.2
 	github.com/cplieger/go/masked v1.1.0-dev.3

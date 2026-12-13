@@ -28,11 +28,18 @@ const MaxIDLen = 32
 // item's own negative. It stays untyped so the wire codegen leaves it out of CondOp's values.
 const opNotGroup = "not"
 
-type addFunc func(path, msg string)
+// addFunc records a refusal; a call naming no kind records KindOther.
+type addFunc func(path, msg string, kind ...ErrorKind)
 
 type errList []FieldError
 
-func (e *errList) add(path, msg string) { *e = append(*e, FieldError{Field: path, Error: msg}) }
+func (e *errList) add(path, msg string, kind ...ErrorKind) {
+	fe := FieldError{Field: path, Error: msg}
+	if len(kind) > 0 {
+		fe.Kind = kind[0]
+	}
+	*e = append(*e, fe)
+}
 
 // Validate checks one rule's spec in full and answers every error, each at its JSON path; nil when it is valid.
 // The context-mention check is command.ValidateRuleSpec's, which calls this.
@@ -60,7 +67,7 @@ func checkName(name string, add addFunc) {
 	case strings.TrimSpace(name) == "":
 		add("name", "Give the rule a name")
 	case utf8.RuneCountInString(name) > maxNameRunes:
-		add("name", fmt.Sprintf("Use at most %d characters", maxNameRunes))
+		add("name", fmt.Sprintf("Use at most %d characters", maxNameRunes), KindOverBound)
 	case hasControl(name, false):
 		add("name", "Keep the name on one line")
 	}
@@ -73,7 +80,7 @@ func checkPrompt(prompt string, add addFunc) {
 	case strings.TrimSpace(prompt) == "":
 		add("prompt", "Write what the Bot should do")
 	case len(prompt) > maxPromptBytes:
-		add("prompt", fmt.Sprintf("Use at most %d KiB", maxPromptBytes>>10))
+		add("prompt", fmt.Sprintf("Use at most %d KiB", maxPromptBytes>>10), KindOverBound)
 	case hasControl(prompt, true):
 		add("prompt", "Remove the control characters")
 	}
@@ -81,7 +88,7 @@ func checkPrompt(prompt string, add addFunc) {
 
 func checkTriggers(ts []Trigger, add addFunc) {
 	if len(ts) == 0 || len(ts) > maxTriggers {
-		add("triggers", fmt.Sprintf("A rule has 1 to %d triggers", maxTriggers))
+		add("triggers", fmt.Sprintf("A rule has 1 to %d triggers", maxTriggers), KindOverBound)
 	}
 	seen := map[string]bool{}
 	for i := range ts {
@@ -115,7 +122,7 @@ func ValidID(id string) bool {
 func checkTrigger(t *Trigger, path string, add addFunc) {
 	def, ok := kinds[t.Kind]
 	if !ok {
-		add(path+".kind", "marotte has no trigger of this kind")
+		add(path+".kind", "marotte has no trigger of this kind", KindUnknownValue)
 		return
 	}
 	for _, p := range []struct {
@@ -147,16 +154,16 @@ func checkLimits(l *TriggerLimits, timeKind bool, path string, add addFunc) {
 		return
 	}
 	if l.MaxPerHour < minPerHour || l.MaxPerHour > maxPerHour {
-		add(path+".max_per_hour", fmt.Sprintf("Use %d to %d an hour", minPerHour, maxPerHour))
+		add(path+".max_per_hour", fmt.Sprintf("Use %d to %d an hour", minPerHour, maxPerHour), KindOverBound)
 	}
 	if l.MaxPerDay < 0 || l.MaxPerDay > maxPerDay {
-		add(path+".max_per_day", fmt.Sprintf("Use up to %d a day, or no daily cap", maxPerDay))
+		add(path+".max_per_day", fmt.Sprintf("Use up to %d a day, or no daily cap", maxPerDay), KindOverBound)
 	}
 	if l.HoldCap < minHoldCap || l.HoldCap > maxHoldCap {
-		add(path+".hold_cap", fmt.Sprintf("Keep %d to %d waiting events", minHoldCap, maxHoldCap))
+		add(path+".hold_cap", fmt.Sprintf("Keep %d to %d waiting events", minHoldCap, maxHoldCap), KindOverBound)
 	}
 	if l.Hold != "" && l.Hold != HoldFIFO && l.Hold != holdNewest {
-		add(path+".hold", "Keep every event or only the newest")
+		add(path+".hold", "Keep every event or only the newest", KindUnknownValue)
 	}
 }
 
@@ -166,10 +173,10 @@ func checkEvery(t *Trigger, path string, add addFunc) {
 		return
 	}
 	if e.Minutes < MinEveryMinutes || e.Minutes > MaxEveryMinutes {
-		add(path+".minutes", fmt.Sprintf("Use %s to %s", formatMinutes(MinEveryMinutes), formatMinutes(MaxEveryMinutes)))
+		add(path+".minutes", fmt.Sprintf("Use %s to %s", formatMinutes(MinEveryMinutes), formatMinutes(MaxEveryMinutes)), KindOverBound)
 	}
 	if e.Anchor != "" && e.Anchor != AnchorLast && e.Anchor != AnchorIdle {
-		add(path+".anchor", "Count from the last run or from the Bot's last turn")
+		add(path+".anchor", "Count from the last run or from the Bot's last turn", KindUnknownValue)
 	}
 }
 
@@ -204,7 +211,7 @@ func checkAt(t *Trigger, path string, add addFunc) {
 			add(path+".month_day", "Use a day from 1 to 31, or the last day")
 		}
 	default:
-		add(path+".days", "Pick every day, some days of the week, or a day of the month")
+		add(path+".days", "Pick every day, some days of the week, or a day of the month", KindUnknownValue)
 	}
 }
 
@@ -264,7 +271,7 @@ func checkRuleLeaf(l *Leaf, path string, add addFunc) {
 		return
 	}
 	if m := l.Rule.Minutes; m < minLastRanMinutes || m > maxLastRanMinutes {
-		add(path+".minutes", fmt.Sprintf("Use %s to %s", formatMinutes(minLastRanMinutes), formatMinutes(maxLastRanMinutes)))
+		add(path+".minutes", fmt.Sprintf("Use %s to %s", formatMinutes(minLastRanMinutes), formatMinutes(maxLastRanMinutes)), KindOverBound)
 	}
 }
 
@@ -336,14 +343,14 @@ func (v *condCheck) group(c *Cond, path string, depth int) {
 		v.add(path+".op", sentenceNotGroup)
 		return
 	case c.Op != OpAll && c.Op != OpAny:
-		v.add(path+".op", "Join a group with AND or OR")
+		v.add(path+".op", "Join a group with AND or OR", KindUnknownValue)
 		return
 	case depth > maxGroupDepth:
-		v.add(path, fmt.Sprintf("Groups nest at most %d deep", maxGroupDepth))
+		v.add(path, fmt.Sprintf("Groups nest at most %d deep", maxGroupDepth), KindOverBound)
 		return
 	}
 	if n := len(c.Children); n == 0 || n > maxGroupChildren {
-		v.add(path+".children", fmt.Sprintf("A group holds 1 to %d items", maxGroupChildren))
+		v.add(path+".children", fmt.Sprintf("A group holds 1 to %d items", maxGroupChildren), KindOverBound)
 	}
 	for i := range c.Children {
 		v.node(&c.Children[i], fmt.Sprintf("%s.children[%d]", path, i), depth+1, v.flow && depth == 1 && i == 0)
@@ -353,12 +360,12 @@ func (v *condCheck) group(c *Cond, path string, depth int) {
 func (v *condCheck) leaf(l *Leaf, path string, lead bool) {
 	v.leaves++
 	if v.leaves == maxLeaves+1 {
-		v.add(path, fmt.Sprintf("A rule holds at most %d items", maxLeaves))
+		v.add(path, fmt.Sprintf("A rule holds at most %d items", maxLeaves), KindOverBound)
 	}
 	lp := path + ".leaf"
 	def, ok := leafDefs[l.Kind]
 	if !ok {
-		v.add(lp+".kind", "marotte has no item of this kind")
+		v.add(lp+".kind", "marotte has no item of this kind", KindUnknownValue)
 		return
 	}
 	for _, p := range []struct {
@@ -411,7 +418,7 @@ func (v *condCheck) triggeredBy(by *ByLeaf, path, bp string, lead bool) {
 func (v *condCheck) eventLeaf(e *EventLeaf, path string) {
 	d, opOK := findOp(e.Op)
 	if !opOK {
-		v.add(path+".op", "Pick how to compare the field")
+		v.add(path+".op", "Pick how to compare the field", KindUnknownValue)
 	} else {
 		checkOperand(e, &d, path, v.add)
 	}
@@ -481,8 +488,8 @@ func checkOperand(e *EventLeaf, d *opDef, path string, add addFunc) {
 		if len(e.Values) > 0 {
 			add(path+".values", "This comparison reads one value")
 		}
-		if msg := valueError(e.Value, d.op == fieldAbove || d.op == fieldBelow); msg != "" {
-			add(path+".value", msg)
+		if msg, kind := valueError(e.Value, d.op == fieldAbove || d.op == fieldBelow); msg != "" {
+			add(path+".value", msg, kind)
 		}
 	default:
 		if e.Value != "" {
@@ -499,28 +506,28 @@ func checkOneOf(e *EventLeaf, path string, add addFunc) {
 		add(path+".value", "This comparison reads a list of values")
 	}
 	if n := len(e.Values); n == 0 || n > maxOneOfValues {
-		add(path+".values", fmt.Sprintf("Give 1 to %d values", maxOneOfValues))
+		add(path+".values", fmt.Sprintf("Give 1 to %d values", maxOneOfValues), KindOverBound)
 		return
 	}
 	for i, val := range e.Values {
-		if msg := valueError(val, false); msg != "" {
-			add(fmt.Sprintf("%s.values[%d]", path, i), msg)
+		if msg, kind := valueError(val, false); msg != "" {
+			add(fmt.Sprintf("%s.values[%d]", path, i), msg, kind)
 		}
 	}
 }
 
-func valueError(s string, number bool) string {
+func valueError(s string, number bool) (string, ErrorKind) {
 	switch {
 	case len(s) > maxValueBytes:
-		return fmt.Sprintf("Use at most %d bytes", maxValueBytes)
+		return fmt.Sprintf("Use at most %d bytes", maxValueBytes), KindOverBound
 	case !utf8.ValidString(s) || hasControl(s, false):
-		return "Use plain text on one line"
+		return "Use plain text on one line", KindOther
 	case number:
 		if f, err := strconv.ParseFloat(s, 64); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return "Use a number"
+			return "Use a number", KindOther
 		}
 	}
-	return ""
+	return "", KindOther
 }
 
 // The worst case a Bot's record can grow to, per what a full queue and full state hold.
@@ -542,16 +549,16 @@ const (
 func ValidateBot(specs []*Spec) []FieldError {
 	var errs errList
 	if len(specs) > MaxRules {
-		errs.add("rules", fmt.Sprintf("A Bot has at most %d rules", MaxRules))
+		errs.add("rules", fmt.Sprintf("A Bot has at most %d rules", MaxRules), KindOverBound)
 	}
 	checkSharedTriggerIDs(specs, errs.add)
 	size, largest := worstCase(specs)
 	switch {
 	case size <= maxBotBytes:
 	case largest == "":
-		errs.add("rules", sentenceTooMany)
+		errs.add("rules", sentenceTooMany, KindOverBound)
 	default:
-		errs.add(largest, sentenceTooLarge)
+		errs.add(largest, sentenceTooLarge, KindOverBound)
 	}
 	return errs
 }

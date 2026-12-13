@@ -10,6 +10,7 @@ package wirespec
 import (
 	"github.com/cplieger/go/wiregen/v2"
 	"github.com/cplieger/marotte/internal/auth"
+	"github.com/cplieger/marotte/internal/botfile"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/forges"
@@ -129,6 +130,12 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[rule.TriggerState](),
 	wiregen.TypeRef[rule.DayCount](),
 	wiregen.TypeRef[marotte.RuleTestLeaf](),
+	// The Bot file, as POST /api/bots/{id}/import answers it.
+	wiregen.TypeRef[botfile.File](),
+	wiregen.TypeRef[botfile.RuleEntry](),
+	wiregen.TypeRef[botfile.ImportAnswer](),
+	wiregen.TypeRef[botfile.Notice](),
+	wiregen.TypeRef[botfile.ImportError](),
 	wiregen.TypeRef[marotte.RuleTestWait](),
 	wiregen.TypeRef[marotte.RuleTestAnswer](),
 	wiregen.TypeRef[rule.Words](),
@@ -580,6 +587,7 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[rule.CondOp](),
 	wiregen.StringEnum[rule.LeafKind](),
 	wiregen.StringEnum[rule.FieldOp](),
+	wiregen.StringEnum[botfile.NoticeCode](),
 	wiregen.StringEnum[rule.FieldType](),
 	wiregen.StringEnum[rule.PressOutcome](),
 	// The composer's placeholder and the chat-options menu's radio branch on it.
@@ -639,9 +647,10 @@ var wireEnums = []wiregen.EnumRef{
 }
 
 var enumTSNames = map[string]string{
-	"Kind":   "ForgeKind", // forges.Kind → ForgeKind in TS
-	"Origin": "MCPOrigin", // a bare Origin reads ambiguously beside SteerOrigin
-	"Anchor": "RuleAnchor",
+	"Kind":       "ForgeKind", // forges.Kind → ForgeKind in TS
+	"Origin":     "MCPOrigin", // a bare Origin reads ambiguously beside SteerOrigin
+	"Anchor":     "RuleAnchor",
+	"NoticeCode": "BotImportNoticeCode",
 	// sshhosts' bare names read ambiguously in TS's one namespace.
 	"ProblemCode": "SSHProblemCode", "ScanState": "SSHScanState", "CheckCode": "SSHCheckCode", "Reason": "SSHRefusalCode", "KeyStatus": "SSHKeyStatus",
 	"BackupState":       "SSHBackupState",
@@ -655,7 +664,9 @@ var typeTSNames = map[string]string{
 	"Mark": "RuleMark", "QueuedEvent": "RuleQueuedEvent", "DayCount": "RuleDayCount", "Catalog": "RuleCatalog",
 	"Words": "RuleWords", "Bounds": "RuleBounds", "Param": "RuleParam", "KindEntry": "RuleKindEntry",
 	"LeafEntry": "RuleLeafEntry", "OpEntry": "RuleOpEntry", "LimitBounds": "RuleLimitBounds",
-	"View": "SSHView", "Key": "SSHKey", "Host": "SSHHost", "Problem": "SSHProblem", "Scan": "SSHScan",
+	"File": "BotFile", "RuleEntry": "BotFileRule", "ImportAnswer": "BotImportAnswer", "Notice": "BotImportNotice",
+	"ImportError": "BotImportError",
+	"View":        "SSHView", "Key": "SSHKey", "Host": "SSHHost", "Problem": "SSHProblem", "Scan": "SSHScan",
 	"HostKey": "SSHHostKey", "CheckResult": "SSHCheck", "HostInput": "SSHHostInput", "Refusal": "SSHRefusal",
 	"FieldError": "SSHFieldError", "Save": "SSHSave", "Verification": "SSHVerification", "Backup": "SSHBackup",
 }

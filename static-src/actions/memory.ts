@@ -3,7 +3,7 @@
 
 import { ActionError, API_TIMEOUT_MS, apiAction, defineAction } from "./index.js";
 import { apiPostRawOrError } from "../api-client.js";
-import { readDownload } from "./download.js";
+import { readDownload, saveBlob } from "./download.js";
 import { failureText } from "./server-sentence.js";
 import { stillOr } from "./still-applying.js";
 import { seg } from "../path-segment.js";
@@ -132,19 +132,8 @@ export const downloadMemoryExport = defineAction<Record<string, never>, void>({
       signal,
       API_TIMEOUT_MS,
     );
-    if (signal.aborted) {
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    try {
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `kiro-memories-${localDate(new Date())}.jsonl`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    } finally {
-      URL.revokeObjectURL(url);
+    if (!signal.aborted) {
+      saveBlob(blob, `kiro-memories-${localDate(new Date())}.jsonl`);
     }
   },
   error: (_args, err) => `Couldn't export the memories: ${err.message}`,

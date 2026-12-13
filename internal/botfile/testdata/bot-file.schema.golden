@@ -1,0 +1,106 @@
+version 1.0
+member format string omitempty=false
+member version string omitempty=false
+member name string omitempty=false
+member goal string omitempty=false
+member steering string omitempty=true
+member memory bool omitempty=false
+member model string omitempty=false
+member effort string omitempty=true
+member supervised bool omitempty=false
+member rules []botfile.RuleEntry omitempty=false
+member rules[].id string omitempty=false
+member rules[].spec rule.Spec omitempty=false
+member rules[].spec.condition *rule.Cond omitempty=true
+member rules[].spec.condition.leaf *rule.Leaf omitempty=true
+member rules[].spec.condition.leaf.event *rule.EventLeaf omitempty=true
+member rules[].spec.condition.leaf.event.field string omitempty=false
+member rules[].spec.condition.leaf.event.op rule.FieldOp omitempty=false
+member rules[].spec.condition.leaf.event.value string omitempty=true
+member rules[].spec.condition.leaf.event.trigger string omitempty=true
+member rules[].spec.condition.leaf.event.values []string omitempty=true
+member rules[].spec.condition.leaf.time *rule.TimeLeaf omitempty=true
+member rules[].spec.condition.leaf.time.from string omitempty=false
+member rules[].spec.condition.leaf.time.to string omitempty=false
+member rules[].spec.condition.leaf.time.weekdays []int omitempty=false
+member rules[].spec.condition.leaf.rule *rule.LastRanLeaf omitempty=true
+member rules[].spec.condition.leaf.rule.minutes int omitempty=false
+member rules[].spec.condition.leaf.by *rule.ByLeaf omitempty=true
+member rules[].spec.condition.leaf.by.triggers []string omitempty=false
+member rules[].spec.condition.leaf.kind rule.LeafKind omitempty=false
+member rules[].spec.condition.leaf.not bool omitempty=true
+member rules[].spec.condition.op rule.CondOp omitempty=true
+member rules[].spec.condition.children []rule.Cond omitempty=true
+member rules[].spec.condition.children[] = rules[].spec.condition
+member rules[].spec.name string omitempty=false
+member rules[].spec.prompt string omitempty=false
+member rules[].spec.triggers []rule.Trigger omitempty=false
+member rules[].spec.triggers[].limits *rule.TriggerLimits omitempty=true
+member rules[].spec.triggers[].limits.hold rule.HoldPolicy omitempty=false
+member rules[].spec.triggers[].limits.max_per_hour int omitempty=false
+member rules[].spec.triggers[].limits.max_per_day int omitempty=true
+member rules[].spec.triggers[].limits.hold_cap int omitempty=false
+member rules[].spec.triggers[].every *rule.EveryTrigger omitempty=true
+member rules[].spec.triggers[].every.anchor rule.Anchor omitempty=true
+member rules[].spec.triggers[].every.minutes int omitempty=false
+member rules[].spec.triggers[].at *rule.AtTrigger omitempty=true
+member rules[].spec.triggers[].at.days rule.AtDays omitempty=false
+member rules[].spec.triggers[].at.time string omitempty=false
+member rules[].spec.triggers[].at.weekdays []int omitempty=true
+member rules[].spec.triggers[].at.month_day int omitempty=true
+member rules[].spec.triggers[].id string omitempty=false
+member rules[].spec.triggers[].kind rule.TriggerKind omitempty=false
+member rules[].spec.enabled bool omitempty=false
+kind every time=true fields=due_at,anchor lists= numbers=
+kind every param minutes choices= range=5..10080 named=
+kind every param anchor choices=last|idle range=0..0 named=
+kind at time=true fields=due_at lists= numbers=
+kind at param days choices=daily|weekdays|monthly range=0..0 named=
+kind at param time choices= range=0..0 named=
+kind at param weekdays choices= range=0..6 named=
+kind at param month_day choices= range=1..31 named=last=-1
+leaf bot_busy
+leaf bot_waiting
+leaf time_window
+leaf time_window param from choices= range=0..0 named=
+leaf time_window param to choices= range=0..0 named=
+leaf time_window param weekdays choices= range=0..6 named=
+leaf event_field
+leaf event_field param field choices= range=0..0 named=
+leaf event_field param op choices=is|one_of|contains|starts_with|matches|above|below|is_set range=0..0 named=
+leaf event_field param value choices= range=0..256 named=
+leaf event_field param values choices= range=0..50 named=
+leaf rule_last_ran
+leaf rule_last_ran param minutes choices= range=5..44640 named=
+leaf triggered_by
+op is value=true types=[text number list]
+op one_of value=false types=[text number list]
+op contains value=true types=[text list]
+op starts_with value=true types=[text list]
+op matches value=true types=[text list]
+op above value=true types=[number]
+op below value=true types=[number]
+op is_set value=false types=[text number list]
+join all|any
+holds [fifo newest]
+common event_id,trigger,trigger_name,rule,at,late_by numbers=late_by
+bound rule.max_rules 20
+bound rule.max_triggers 8
+bound rule.max_name_runes 80
+bound rule.max_prompt_bytes 8192
+bound rule.max_leaves 24
+bound rule.max_group_depth 4
+bound rule.max_group_children 12
+bound rule.max_one_of_values 50
+bound rule.max_value_bytes 256
+bound limits.min_per_hour 1
+bound limits.max_per_hour 60
+bound limits.max_per_day 1440
+bound limits.min_hold_cap 1
+bound limits.max_hold_cap 25
+secret kinds []
+bound id_len 32
+bound name_units 128
+bound goal_bytes 8192
+bound steering_bytes 65536
+bound file_bytes 4194304

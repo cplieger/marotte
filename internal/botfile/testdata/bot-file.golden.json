@@ -1,0 +1,31 @@
+{
+  "format": "marotte-bot",
+  "version": "1.0",
+  "name": "CI watcher",
+  "goal": "Keep CI green on cplieger/marotte and tell me what breaks.",
+  "steering": "Answer in English.",
+  "memory": true,
+  "model": "claude-sonnet-4.5",
+  "effort": "high",
+  "supervised": false,
+  "rules": [
+    {
+      "id": "r7k2mq4xwz3a5b6c7d8e9f0g1h",
+      "spec": {
+        "name": "Check in on the goal",
+        "enabled": true,
+        "prompt": "Re-read your goal and your memory file, check the workflows you launched, then take the next step toward the goal. If nothing is due, answer in one line and stop.",
+        "triggers": [
+          {
+            "id": "t3n5p7r9s2u4w",
+            "kind": "every",
+            "every": {
+              "anchor": "idle",
+              "minutes": 120
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

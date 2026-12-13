@@ -9,19 +9,20 @@ let pending: HTMLInputElement | null = null;
 
 /**
  * Open the OS file dialog and hand the chosen files to `onPick`; `multiple: false` lets it pick
- * only one. A dialog that ends with no files shows an info toast, and a throw from `onPick` an error
+ * only one, and `accept` narrows the types it offers. A dialog that ends with no files shows an info toast, and a throw from `onPick` an error
  * toast. Call it synchronously from the press's own handler: the dialog opens only under that
  * press's user activation.
  */
 export function openFileDialog(
   trigger: Element,
   onPick: (files: FileList) => void,
-  opts: { readonly multiple?: boolean } = {},
+  opts: { readonly multiple?: boolean; readonly accept?: string } = {},
 ): void {
   pending?.remove();
   const input = el("input", {
     type: "file",
     multiple: opts.multiple ?? true,
+    accept: opts.accept ?? "",
     className: "file-dialog-input",
     tabIndex: -1,
     "aria-hidden": "true",
