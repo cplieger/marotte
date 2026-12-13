@@ -266,6 +266,11 @@ var abandonableWriteSites = []durableSite{{
 	fn:      "fileRunNamed",
 	calls:   []string{"appendBetweenTurns"},
 	because: "a run's display name for wakes recorded before it: lost, those wakes keep the placeholder, never a wrong name",
+}, {
+	file:    "internal/agent/bot_pause_runs.go",
+	fn:      "leaveBotPause",
+	calls:   []string{"Mutate"},
+	because: "a person's resume taking its run off the Bot's pause_hold, on the request's context, never a conversational record: a take-off a shutdown cuts leaves the run listed, and Resume Bot's resume of a running run is a no-op",
 }}
 
 // Sites that take the caller's context and must not wrap it: the decision is not theirs.
@@ -384,6 +389,11 @@ var inheritedWriteSites = []durableSite{{
 	fn:      "oweChat",
 	calls:   []string{"Mutate"},
 	because: "owe's detach, the only caller",
+}, {
+	file:    "internal/agent/turn_stop.go",
+	fn:      "markPauseStoppedTurn",
+	calls:   []string{"Mutate"},
+	because: "stopAtOpen's detach, the only caller",
 }}
 
 // The seam: one detach, below the position wait, above every closer. Either misplacement fails
