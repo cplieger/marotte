@@ -52,12 +52,12 @@ func (rs *Runs) RunRows(ctx context.Context) ([]RunRow, error) {
 // InspectRunRow reads one run by inspect. "Workflow not found", a failed call and a reply that does not name the
 // run are all errors: none of them shows the run's status or its launcher.
 func (rs *Runs) InspectRunRow(ctx context.Context, workflowID string) (RunRow, error) {
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		return RunRow{}, err
 	}
 	var res inspectRunState
-	if err := json.Unmarshal(raw, &res); err != nil {
+	if err := json.Unmarshal(r.raw, &res); err != nil {
 		return RunRow{}, err
 	}
 	if !res.names(workflowID) {

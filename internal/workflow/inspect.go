@@ -19,8 +19,9 @@ type Inspect struct {
 	OK      bool
 }
 
-// errOtherRun means an inspect reply described a run other than the one asked for.
-var errOtherRun = errors.New("the inspect reply names another run")
+// ErrOtherRun means an inspect reply described a run other than the one asked for, or named none: nothing in it is
+// about that run.
+var ErrOtherRun = errors.New("the inspect reply names another run")
 
 // errNoState means an inspect reply carried no state: it proves nothing about the run, present or absent.
 var errNoState = errors.New("decode inspect: the reply has no state")
@@ -49,11 +50,11 @@ func NamesRun(workflowID string, raw json.RawMessage) error {
 func namesRun(workflowID, replyID, stateID string) error {
 	for _, got := range []string{stateID, replyID} {
 		if got != "" && got != workflowID {
-			return fmt.Errorf("%w: asked %q, got %q", errOtherRun, workflowID, got)
+			return fmt.Errorf("%w: asked %q, got %q", ErrOtherRun, workflowID, got)
 		}
 	}
 	if replyID == "" && stateID == "" {
-		return fmt.Errorf("%w: asked %q, the reply names none", errOtherRun, workflowID)
+		return fmt.Errorf("%w: asked %q, the reply names none", ErrOtherRun, workflowID)
 	}
 	return nil
 }
@@ -64,6 +65,10 @@ func namesRun(workflowID, replyID, stateID string) error {
 func DecodeInspect(workflowID string, raw json.RawMessage) (Inspect, error) {
 	var res InspectResult
 	if err := json.Unmarshal(raw, &res); err != nil {
+		// A drifted field must not hide that the reply is about another run: callers refuse only ErrOtherRun.
+		if other := NamesRun(workflowID, raw); errors.Is(other, ErrOtherRun) {
+			return Inspect{}, other
+		}
 		return Inspect{}, fmt.Errorf("decode inspect: %w", err)
 	}
 	if res.State == nil {

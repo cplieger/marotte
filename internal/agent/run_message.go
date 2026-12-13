@@ -3,7 +3,6 @@ package agent
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -49,15 +48,14 @@ type runNow struct {
 var errStepUnreadable = errors.New("the run's state could not be read")
 
 func (rs *Runs) readRun(ctx context.Context, workflowID string) (runNow, error) {
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		return runNow{}, fmt.Errorf("%w: %w", errStepUnreadable, err)
 	}
-	var res workflow.InspectResult
-	if json.Unmarshal(raw, &res) != nil || res.State == nil {
+	if r.undecoded != nil {
 		return runNow{}, errRunStateUndecodable
 	}
-	return runNow{workflowID: workflowID, run: marotte.RunStatus(res.State.Status), steps: workflow.Steps(res.State)}, nil
+	return runNow{workflowID: workflowID, run: marotte.RunStatus(r.in.State.Status), steps: workflow.Steps(r.in.State)}, nil
 }
 
 // stepsAt is every execution at nodePath: fan-out sessions can share one path.

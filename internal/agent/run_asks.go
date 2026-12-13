@@ -539,7 +539,7 @@ func (rs *Runs) refreshCell(ctx context.Context, c *askCell) (askRead, error) {
 	basis := c.basisLocked()
 	c.mu.Unlock()
 	turns := rs.turnsBefore(ctx, c.workflowID)
-	raw, err := rs.rawInspect(ctx, c.workflowID)
+	r, err := rs.rawInspect(ctx, c.workflowID)
 	if workflowNotFound(err) {
 		rs.markGone(ctx, c)
 		return askRead{}, err
@@ -548,7 +548,7 @@ func (rs *Runs) refreshCell(ctx context.Context, c *askCell) (askRead, error) {
 		rs.markUnreadable(ctx, c)
 		return askRead{}, err
 	}
-	in, decodeErr := workflow.DecodeInspect(c.workflowID, raw)
+	raw, in, decodeErr := r.raw, r.in, r.undecoded
 	if decodeErr != nil {
 		c.mu.Lock()
 		warned := c.decodeWarns

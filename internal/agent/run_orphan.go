@@ -173,7 +173,7 @@ func (rs *Runs) releaseIfOver(ctx context.Context, workflowID string) {
 		return
 	}
 	res, ok := rs.inspect(ctx, workflowID)
-	if !ok || res.WorkflowID != workflowID || !res.State.Status.Terminal() {
+	if !ok || !res.names(workflowID) || !res.State.Status.Terminal() {
 		return
 	}
 	slog.Info("releasing the lease of a run that stopped without a terminal frame",
@@ -237,7 +237,7 @@ func goneLeaseMessage(ending launchrule.Outcome) string {
 func (rs *Runs) readEnding(
 	ctx context.Context, workflowID string,
 ) (status marotte.RunStatus, ending launchrule.Outcome, over bool, err error) {
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		if workflowNotFound(err) {
 			return "", launchrule.Outcome{Status: launchrule.StatusUnknown, Reason: reasonRunNotFound}, true, nil
@@ -245,7 +245,7 @@ func (rs *Runs) readEnding(
 		return "", launchrule.Outcome{}, false, err
 	}
 	var res inspectRunState
-	if json.Unmarshal(raw, &res) != nil || res.WorkflowID != workflowID {
+	if json.Unmarshal(r.raw, &res) != nil || !res.names(workflowID) {
 		return "", launchrule.Outcome{}, false, errInspectUndecoded
 	}
 	if !res.State.Status.Terminal() {
@@ -400,31 +400,40 @@ func (rs *Runs) inspect(ctx context.Context, workflowID string) (inspectRunState
 
 var errInspectUndecoded = errors.New("a run's inspect reply could not be decoded")
 
-// readInspect is inspect with the raw reply and its failure: the RPC's, or errInspectUndecoded.
-func (rs *Runs) readInspect(ctx context.Context, workflowID string) (inspectRunState, json.RawMessage, error) {
-	raw, err := rs.rawInspect(ctx, workflowID)
+// readInspect is inspect with the reply and its failure: the RPC's, or errInspectUndecoded.
+func (rs *Runs) readInspect(ctx context.Context, workflowID string) (inspectRunState, inspectRead, error) {
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		slog.Warn("could not read a run's state",
 			"workflow_id", workflowID, "error", err)
-		return inspectRunState{}, nil, err
+		return inspectRunState{}, inspectRead{}, err
 	}
 	var res inspectRunState
-	if !unmarshalKeepingReadable(raw, &res) {
-		return inspectRunState{}, nil, errInspectUndecoded
+	if !unmarshalKeepingReadable(r.raw, &res) {
+		return inspectRunState{}, inspectRead{}, errInspectUndecoded
 	}
-	return res, raw, nil
+	return res, r, nil
 }
 
 // errRunRemovedOnDisk is an inspect of a run marotte's removal record names as removed: kiro-cli may still answer it
 // from memory, and workflowNotFound reads this as gone.
 var errRunRemovedOnDisk = errors.New("marotte removed this run")
 
+// inspectRead is one `_kiro/workflow/inspect` reply: its bytes and their one decode for the run asked about,
+// undecoded saying why in is not OK.
+type inspectRead struct {
+	undecoded error
+	raw       json.RawMessage
+	in        workflow.Inspect
+}
+
 // rawInspect issues `_kiro/workflow/inspect` and types its failure, so callers use errors.Is. Every
-// successful read seeds the step-session registry before any caller acts on it: after a restart it is
+// reply about the run seeds the step-session registry before any caller acts on it: after a restart it is
 // the only attribution a step's unmarked frames get, and a caller may send to a step from this read.
-func (rs *Runs) rawInspect(ctx context.Context, workflowID string) (json.RawMessage, error) {
+// A reply that does not decode seeds nothing and is still answered.
+func (rs *Runs) rawInspect(ctx context.Context, workflowID string) (inspectRead, error) {
 	if rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceRemoved {
-		return nil, errRunRemovedOnDisk
+		return inspectRead{}, errRunRemovedOnDisk
 	}
 	cctx, cancel := context.WithTimeout(ctx, sessionListTimeout)
 	defer cancel()
@@ -434,20 +443,20 @@ func (rs *Runs) rawInspect(ctx context.Context, workflowID string) (json.RawMess
 	// run it loaded before marotte removed it.
 	if rs.store != nil && rs.store.Resolve(workflowID) == kirosession.PresenceRemoved {
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errRunRemovedOnDisk, workflow.Classify(err))
+			return inspectRead{}, fmt.Errorf("%w: %w", errRunRemovedOnDisk, workflow.Classify(err))
 		}
-		return nil, errRunRemovedOnDisk
+		return inspectRead{}, errRunRemovedOnDisk
 	}
 	if err != nil {
-		return nil, workflow.Classify(err)
+		return inspectRead{}, workflow.Classify(err)
 	}
-	rs.translate.RecordInspect(context.WithoutCancel(ctx), raw)
-	var res workflow.InspectResult
-	if json.Unmarshal(raw, &res) == nil && res.State != nil {
-		rs.seedRouterSteps(workflowID, res.State)
-		rs.signals.observe(workflowID, res.State)
+	in, undecoded := workflow.DecodeInspect(workflowID, raw)
+	if in.OK {
+		rs.translate.RecordInspect(context.WithoutCancel(ctx), in.State)
+		rs.seedRouterSteps(workflowID, in.State)
+		rs.signals.observe(workflowID, in.State)
 	}
-	return raw, nil
+	return inspectRead{raw: raw, in: in, undecoded: undecoded}, nil
 }
 
 // seedRouterSteps teaches the router every step session an inspect names, so a step's frames after a restart reach
@@ -468,18 +477,17 @@ func (rs *Runs) seedRouterSteps(workflowID string, s *workflow.State) {
 // observeInspected reads workflowID once and feeds its status to the run clock: an executing run is armed, a stopped
 // one disarmed. It decides a run mutation no frame settled.
 func (rs *Runs) observeInspected(ctx context.Context, workflowID string) error {
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		if workflowNotFound(err) {
 			return nil
 		}
 		return err
 	}
-	in, err := workflow.DecodeInspect(workflowID, raw)
-	if err != nil {
-		return err
+	if r.undecoded != nil {
+		return r.undecoded
 	}
-	switch marotte.RunStatus(in.State.Status) {
+	switch marotte.RunStatus(r.in.State.Status) {
 	case marotte.RunStatusRunning:
 		if !rs.bounded(workflowID) {
 			rs.armDeadline(ctx, workflowID)

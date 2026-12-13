@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/workflow"
 )
 
 // leased grants a manual lease: a lease-less run is unbounded, so a fixture forgetting it passes vacuously.
@@ -1033,7 +1034,7 @@ type noopRunTranslator struct{}
 
 func (noopRunTranslator) HandleRunStart(context.Context, marotte.ChatID, *marotte.RPCResponse)    {}
 func (noopRunTranslator) HandleRunComplete(context.Context, marotte.ChatID, *marotte.RPCResponse) {}
-func (noopRunTranslator) RecordInspect(context.Context, json.RawMessage)                          {}
+func (noopRunTranslator) RecordInspect(context.Context, *workflow.State)                          {}
 func (noopRunTranslator) RunName(string) string                                                   { return "" }
 
 func (noopRunTranslator) HandleWorkflowMessage(context.Context, marotte.ChatID, *marotte.RPCResponse) {

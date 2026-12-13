@@ -363,8 +363,9 @@ func TestDecodeInspect_Refuses(t *testing.T) {
 		"no run named":   `{"state":{"status":"paused"}}`,
 		"a reply naming another run than its state": `{"workflowId":"wf_other","state":{"workflowId":"` + fixtureRun + `","status":"paused"}}`,
 		"a state naming another run than its reply": `{"workflowId":"` + fixtureRun + `","state":{"workflowId":"wf_other","status":"paused"}}`,
-		"a type drift":     `{"state":{"workflowId":"` + fixtureRun + `","status":"paused","root":{"nodeId":"r","attention":"yes"}}}`,
-		"a drifted signal": `{"state":{"workflowId":"` + fixtureRun + `","status":"paused","root":{"nodeId":"r","completionSignal":7}}}`,
+		"a type drift":                  `{"state":{"workflowId":"` + fixtureRun + `","status":"paused","root":{"nodeId":"r","attention":"yes"}}}`,
+		"a drifted signal":              `{"state":{"workflowId":"` + fixtureRun + `","status":"paused","root":{"nodeId":"r","completionSignal":7}}}`,
+		"another run with a type drift": `{"state":{"workflowId":"wf_other","status":"paused","createdAt":7}}`,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -378,8 +379,10 @@ func TestDecodeInspect_Refuses(t *testing.T) {
 			}
 		})
 	}
-	if _, err := DecodeInspect(fixtureRun, json.RawMessage(cases["another run"])); !errors.Is(err, errOtherRun) {
-		t.Errorf("another run's reply = %v, want errOtherRun", err)
+	for _, name := range []string{"another run", "another run with a type drift"} {
+		if _, err := DecodeInspect(fixtureRun, json.RawMessage(cases[name])); !errors.Is(err, ErrOtherRun) {
+			t.Errorf("%s = %v, want ErrOtherRun", name, err)
+		}
 	}
 }
 

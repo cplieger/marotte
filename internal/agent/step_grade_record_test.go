@@ -598,7 +598,7 @@ func TestRunNodeComplete_ALastStepIsNotedThoughARunReadRecordsItsGradeAfterTheRu
 	h.runs.RunNodeComplete(t.Context(), id, path, "completed", "")
 	waitForCall(t, br, methodKiroWorkflowInspect)
 	h.runs.releaseLease(t.Context(), id)
-	st, ok := kasStepIn(id, rec, nodePath)
+	st, ok := kasStepIn(decodedInspect(t, id, rec), nodePath)
 	if !ok {
 		t.Fatal("the inspect reply holds no record of the step")
 	}
@@ -646,7 +646,7 @@ func TestRunNodeComplete_ALastStepIsNotedThoughARunReadRecordsItsGradeBeforeTheS
 	leaseToChat(t, h, cs, id, chatID)
 	rec := inspectWithStep(t, id, "build", "completed", "")
 	br.setCallResult(methodKiroWorkflowInspect, rec)
-	st, ok := kasStepIn(id, rec, nodePath)
+	st, ok := kasStepIn(decodedInspect(t, id, rec), nodePath)
 	if !ok {
 		t.Fatal("the inspect reply holds no record of the step")
 	}
@@ -700,7 +700,7 @@ func TestRunNodeComplete_AStepEndThatRecordsTheGradeNotesItOnce(t *testing.T) {
 	leaseToChat(t, h, cs, id, chatID)
 	rec := inspectWithStep(t, id, "build", "completed", "")
 	br.setCallResult(methodKiroWorkflowInspect, rec)
-	st, ok := kasStepIn(id, rec, nodePath)
+	st, ok := kasStepIn(decodedInspect(t, id, rec), nodePath)
 	if !ok {
 		t.Fatal("the inspect reply holds no record of the step")
 	}
@@ -745,7 +745,7 @@ func TestStepGrade_AGradeRecordedAfterARestartLeavesNoNote(t *testing.T) {
 
 	h.runs.log = newRunLog(filepath.Dir(h.runs.log.root))
 	rec := inspectWithStep(t, id, "build", "completed", "")
-	st, ok := kasStepIn(id, rec, nodePath)
+	st, ok := kasStepIn(decodedInspect(t, id, rec), nodePath)
 	if !ok {
 		t.Fatal("the inspect reply holds no record of the step")
 	}
@@ -994,4 +994,14 @@ func TestStepGrade_ARefusedGradeWriteIsRetriedAtMostTheBound(t *testing.T) {
 		t.Errorf("node_complete and %d transcript opens read KAS's record %d times, want %d: calls %v",
 			gradeReadAttempts, n, gradeReadAttempts, br.callLog())
 	}
+}
+
+// decodedInspect is raw as rawInspect decodes it for workflowID.
+func decodedInspect(t *testing.T, workflowID string, raw json.RawMessage) workflow.Inspect {
+	t.Helper()
+	in, err := workflow.DecodeInspect(workflowID, raw)
+	if err != nil {
+		t.Fatalf("Setup: decode inspect: %v", err)
+	}
+	return in
 }

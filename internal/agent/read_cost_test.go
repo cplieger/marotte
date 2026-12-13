@@ -1,16 +1,20 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/workflow"
 )
 
 // readCosts is what each run and session read costs the server per request at x1 and x10 (tests/perf/synth's
@@ -22,8 +26,8 @@ var readCosts = map[string]testsupport.Cost{
 	"since read x10":       {Allocs: 131, Bytes: 48637},
 	"glance read x1":       {Allocs: 37457, Bytes: 4306895},
 	"glance read x10":      {Allocs: 383808, Bytes: 43866332},
-	"ask core refresh x1":  {Allocs: 74597, Bytes: 14449340},
-	"ask core refresh x10": {Allocs: 750518, Bytes: 151345832},
+	"ask core refresh x1":  {Allocs: 57195, Bytes: 13307172},
+	"ask core refresh x10": {Allocs: 576310, Bytes: 140517888},
 	"session listing x1":   {Allocs: 1464, Bytes: 398983},
 	"session listing x10":  {Allocs: 13396, Bytes: 3759047},
 }
@@ -148,6 +152,67 @@ func TestReadCost_RunReadsHoldTheirBudgets(t *testing.T) {
 			}))
 		})
 	}
+}
+
+// The ask core decodes each inspect reply once. The count is the allocations a refresh adds per padded attention
+// entry over what one DecodeInspect adds: an entry no reader acts on, so only a decode allocates for it.
+func TestReadCost_TheAskCoreRefreshDecodesItsReplyOnce(t *testing.T) {
+	testsupport.RequireCostBuild(t)
+	if !testsupport.Alone(t) {
+		return
+	}
+	const pad = 20000
+	plain := lanesRuns[10]().inspect
+	var attention strings.Builder
+	attention.WriteString(`"attention":[`)
+	for i := range pad {
+		if i > 0 {
+			attention.WriteByte(',')
+		}
+		fmt.Fprintf(&attention, `{"kind":"note-%05d","since":"at-%05d"}`, i, i)
+	}
+	attention.WriteString(`],`)
+	padded := padRoot(t, plain, attention.String())
+
+	refreshes := map[string]uint64{}
+	for name, reply := range map[string]json.RawMessage{"plain": plain, "padded": padded} {
+		inBubble(t, name, func(t *testing.T) {
+			h, _ := hostedLeasedRun(t, reply)
+			c := h.runs.cellFor("wf_1")
+			refreshes[name] = testsupport.MeasureCost(1, func() {
+				if _, err := h.runs.refreshCell(t.Context(), c); err != nil {
+					t.Fatalf("refreshCell: %v", err)
+				}
+			}).Allocs
+		})
+	}
+	decode := func(raw json.RawMessage) float64 {
+		return float64(testsupport.MeasureCost(3, func() {
+			if _, err := workflow.DecodeInspect("wf_1", raw); err != nil {
+				t.Fatalf("DecodeInspect: %v", err)
+			}
+		}).Allocs)
+	}
+	perDecode := decode(padded) - decode(plain)
+	if perDecode < pad {
+		t.Fatalf("Setup: a decode adds %.0f allocations for %d padded entries, under one each", perDecode, pad)
+	}
+	times := (float64(refreshes["padded"]) - float64(refreshes["plain"])) / perDecode
+	t.Logf("a refresh decodes its reply %.2f times", times)
+	if times > 1.5 {
+		t.Errorf("a refresh of the x10 run decodes its reply %.2f times, want once", times)
+	}
+}
+
+// padRoot is raw with members spliced in as the first members of state.root.
+func padRoot(t *testing.T, raw json.RawMessage, members string) json.RawMessage {
+	t.Helper()
+	at := bytes.Index(raw, []byte(`"root":{`))
+	if at < 0 {
+		t.Fatal("Setup: the reply has no state.root object")
+	}
+	at += len(`"root":{`)
+	return slices.Concat(raw[:at:at], []byte(members), raw[at:])
 }
 
 // historySessions seeds tests/perf/synth's History at scale: 150 sessions, 30 of them owned by a chat (the rows

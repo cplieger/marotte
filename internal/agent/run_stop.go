@@ -215,12 +215,12 @@ func (rs *Runs) deleteStoppedRun(ctx context.Context, j *runStopJob) {
 // runReadTerminal reports an inspect reply that names the run with a terminal status, or KAS's complete-search not
 // found (workflowNotFound); anything else is not proof the run stopped.
 func (rs *Runs) runReadTerminal(ctx context.Context, workflowID string) bool {
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		return workflowNotFound(err)
 	}
 	var res inspectRunState
-	return unmarshalKeepingReadable(raw, &res) && res.names(workflowID) && res.State.Status.Terminal()
+	return unmarshalKeepingReadable(r.raw, &res) && res.names(workflowID) && res.State.Status.Terminal()
 }
 
 // releaseStoppedRun releases the stopped run's keep mark on every holder; a failed release keeps that chat until the

@@ -130,7 +130,8 @@ func (m *revMint) mint() uint64 {
 }
 
 // revise moves c's revision to fresh and publishes run_rev when anything moved. A read it cannot
-// index drops the revision, so every client reads the run whole until the next read indexes.
+// index drops the revision, so every client reads the run whole until the next read indexes; one
+// that does not parse goes out as KAS sent it.
 func (rs *Runs) revise(ctx context.Context, c *askCell, fresh *freshRead) revSnapshot {
 	if c.transient {
 		return revSnapshot{}
@@ -138,12 +139,14 @@ func (rs *Runs) revise(ctx context.Context, c *askCell, fresh *freshRead) revSna
 	rv := &c.revision
 	rv.mu.Lock()
 	defer rv.mu.Unlock()
-	served := summarizedOrWhole(c.workflowID, fresh.raw)
-	ix, err := workflow.IndexRead(served)
+	served, ix, err := workflow.CopyIndexed(fresh.raw, summarizeCapture)
 	if err != nil {
 		slog.Warn("run revision: the read could not be indexed; clients read it whole",
 			"workflow_id", logsafe.Field(c.workflowID), "error", err)
 		rv.resetLocked()
+		if served == nil {
+			served = fresh.raw
+		}
 		return revSnapshot{served: served}
 	}
 	next := map[revSlot][]byte{}
@@ -609,18 +612,21 @@ func (rs *Runs) headerRead(ctx context.Context, workflowID string) (json.RawMess
 // unheldHeader is the header view of a run with no revision, from one engine read.
 func (rs *Runs) unheldHeader(ctx context.Context, workflowID string) (json.RawMessage, error) {
 	turns := rs.turnsBefore(ctx, workflowID)
-	raw, err := rs.rawInspect(ctx, workflowID)
+	r, err := rs.rawInspect(ctx, workflowID)
 	if err != nil {
 		return nil, err
 	}
-	ix, err := workflow.IndexRead(raw)
+	if errors.Is(r.undecoded, workflow.ErrOtherRun) {
+		return nil, r.undecoded
+	}
+	ix, err := workflow.IndexRead(r.raw)
 	if err != nil {
 		return nil, err
 	}
 	rv := runRevision{head: ix.Head, turns: turns}
 	doc := rv.headDocLocked(workflowID)
 	// The whole reply, since the head doc leaves out the tree Retry is decided from.
-	head, err := headOf(raw)
+	head, err := headOf(r.raw)
 	if err != nil {
 		return nil, err
 	}

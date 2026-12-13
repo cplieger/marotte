@@ -74,6 +74,9 @@ func (rs *Runs) wholeRead(ctx context.Context, id string) (raw json.RawMessage, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if errors.Is(read.inErr, workflow.ErrOtherRun) {
+		return nil, nil, read.inErr
+	}
 	raw = read.rev.served
 	if raw == nil {
 		raw = summarizedOrWhole(id, read.raw)
@@ -181,13 +184,13 @@ type runRead struct {
 func (rs *Runs) openRun(ctx context.Context, workflowID string) (runRead, error) {
 	c := rs.cellFor(workflowID)
 	if c == nil {
-		raw, err := rs.rawInspect(ctx, workflowID)
+		r, err := rs.rawInspect(ctx, workflowID)
 		if err != nil {
 			return runRead{}, err
 		}
-		in, dErr := workflow.DecodeInspect(workflowID, raw)
 		return runRead{
-			raw: raw, in: in, inErr: dErr, reachable: dErr == nil && marotte.RunStatus(in.State.Status).Terminal(),
+			raw: r.raw, in: r.in, inErr: r.undecoded,
+			reachable: r.undecoded == nil && marotte.RunStatus(r.in.State.Status).Terminal(),
 		}, nil
 	}
 	r, err := rs.readAsks(ctx, c)
@@ -195,7 +198,8 @@ func (rs *Runs) openRun(ctx context.Context, workflowID string) (runRead, error)
 	case err == nil:
 		return runRead{raw: r.raw, in: r.in, asks: wireAsks(r.asks), rev: r.rev, reachable: true}, nil
 	case r.raw != nil:
-		// The engine answered something this build cannot read: the state goes out as KAS gave it.
+		// A reply about this run that this build cannot parse goes out as KAS gave it; wholeRead refuses one about
+		// another run or none.
 		return runRead{raw: r.raw, inErr: err, asks: rs.lastAsks(c), reachable: false}, nil
 	}
 	return runRead{}, err
@@ -521,17 +525,17 @@ func (rr *runRoutes) head(ctx context.Context, workflowID string) (runHead, erro
 	if rr.runs.absentOnDisk(workflowID) {
 		return runHead{}, nil
 	}
-	raw, err := rr.runs.rawInspect(ctx, workflowID)
+	r, err := rr.runs.rawInspect(ctx, workflowID)
 	if err != nil {
 		if workflowNotFound(err) {
 			return runHead{}, nil
 		}
 		return runHead{}, err
 	}
-	if nErr := workflow.NamesRun(workflowID, raw); nErr != nil {
+	if nErr := workflow.NamesRun(workflowID, r.raw); nErr != nil {
 		return runHead{}, nErr
 	}
-	head, err := headOf(raw)
+	head, err := headOf(r.raw)
 	if err == nil && head.Status == "" {
 		return runHead{}, errRunStateUndecodable
 	}
