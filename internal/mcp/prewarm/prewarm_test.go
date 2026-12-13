@@ -2,16 +2,14 @@ package prewarm
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport/pidfile"
 )
 
 // TestExtractNpxPackage consolidates the 12 single-case tests into a
@@ -235,27 +233,6 @@ func TestExtractNpxPackage_NoPackageAfterYes_returnsEmpty(t *testing.T) {
 	}
 }
 
-// awaitChildPID reads the pid fake npm records with a write to path+".tmp" and a rename to path,
-// so a file that exists holds the whole pid.
-func awaitChildPID(t *testing.T, path string) int {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		raw, err := os.ReadFile(path)
-		if err == nil {
-			pid, cErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-			if cErr != nil {
-				t.Fatalf("parse child pid %q: %v", raw, cErr)
-			}
-			return pid
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("fake npm never recorded its child: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 // TestInstallOne_ACancelledInstallDoesNotWaitOnAPipeHoldingChild: npm's node children inherit the
 // output pipe, so a head-only kill would leave installOne waiting out the child.
 func TestInstallOne_ACancelledInstallDoesNotWaitOnAPipeHoldingChild(t *testing.T) {
@@ -279,7 +256,7 @@ sleep 30
 	}()
 	// A fixed deadline can kill fake npm between its fork and its record, leaving the child
 	// unknown, so the cancel comes only once the child is recorded.
-	child := awaitChildPID(t, pidFile)
+	child := pidfile.Await(t, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
 	cancel()
 	start := time.Now()

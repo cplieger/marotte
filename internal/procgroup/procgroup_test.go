@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport/pidfile"
 )
 
 // TestOwns pins the guard that keeps the group-kill form off marotte's own
@@ -173,33 +175,12 @@ while [ ! -e "`+release+`" ]; do sleep 0.05; done`)
 		_ = syscall.Kill(-head.Process.Pid, syscall.SIGKILL)
 		_ = head.Wait()
 	})
-	outside = awaitPID(t, pidFile)
+	outside = pidfile.Await(t, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(-outside, syscall.SIGKILL) })
 	if g, err := syscall.Getpgid(outside); err != nil || g != outside {
 		t.Fatalf("Setup: outside child pgid = %d, %v; want its own group %d", g, err, outside)
 	}
 	return head, outside
-}
-
-// awaitPID reads the pid a script records with a write to path+".tmp" and a rename to path, so a
-// file that exists holds the whole pid.
-func awaitPID(t *testing.T, path string) int {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		raw, err := os.ReadFile(path)
-		if err == nil {
-			pid, cErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-			if cErr != nil {
-				t.Fatalf("Setup: parse pid %q: %v", raw, cErr)
-			}
-			return pid
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("Setup: no pid was recorded in %s", path)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 func TestGroupsBelow_ReportsAnOutsideGroupAndSkipsOwnAndInit(t *testing.T) {
@@ -411,7 +392,7 @@ sleep 30`)
 		}
 		// A fixed deadline can kill the head between its fork and its record, leaving the
 		// child unknown, so the context ends only once the child is recorded.
-		child = awaitPID(t, pidFile)
+		child = pidfile.Await(t, pidFile)
 		t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
 		cancel()
 		start := time.Now()

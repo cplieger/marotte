@@ -16,6 +16,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/testsupport"
+	"github.com/cplieger/marotte/internal/testsupport/pidfile"
 )
 
 func captureLogs(t *testing.T) *bytes.Buffer {
@@ -188,7 +189,7 @@ sleep 30`)
 			}()
 			// A fixed deadline can kill the fake CLI between its fork and its record, leaving
 			// the child unknown, so the context ends only once the child is recorded.
-			child := readChildPID(t, pidFile)
+			child := pidfile.Await(t, pidFile)
 			t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
 			cancel()
 			start := time.Now()
@@ -208,27 +209,6 @@ sleep 30`)
 				time.Sleep(20 * time.Millisecond)
 			}
 		})
-	}
-}
-
-// readChildPID reads the pid the fake CLI records with a write to path+".tmp" and a rename to
-// path, so a file that exists holds the whole pid.
-func readChildPID(t *testing.T, path string) int {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		raw, err := os.ReadFile(path)
-		if err == nil {
-			pid, cErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-			if cErr != nil {
-				t.Fatalf("parse child pid %q: %v", raw, cErr)
-			}
-			return pid
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("the fake CLI never recorded its child: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
