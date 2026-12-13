@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/marotte/internal/testsupport/pidfile"
 )
 
 // fakeRG writes an executable sh script standing in for rg. The script runs with an empty
@@ -258,27 +259,22 @@ exit 2`)
 	}
 }
 
+// recordedSleep is a shell command for a fake rg that forks a child sleeping secs seconds, after it records its own
+// pid in pidFile (package pidfile's contract). prefix runs the child under another program (setsid).
+func recordedSleep(prefix, pidFile string, secs int) string {
+	return prefix + `/bin/sh -c 'echo $$ > "` + pidFile + `.tmp" && /bin/mv "` + pidFile + `.tmp" "` + pidFile +
+		`" && exec /bin/sleep ` + strconv.Itoa(secs) + `' &`
+}
+
 // slowRG prints one result, then runs a child that would outlive the search, writing its pid to pidFile.
 func slowRG(t *testing.T, firstLine, pidFile string) string {
 	t.Helper()
 	return fakeRG(t, `printf '%s\n' '`+firstLine+`'
-/bin/sleep 60 &
-echo $! > `+pidFile+`
+`+recordedSleep("", pidFile, 60)+`
 wait`)
 }
 
-func alive(t *testing.T, pidFile string) bool {
-	t.Helper()
-	raw, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("the fake rg never started its child: %v", err)
-	}
-	// A stop between the shell's open of the pid file and its write leaves the file empty, and
-	// "/proc//stat" is the system-wide /proc/stat.
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatalf("the fake rg's pid file holds %q, want the pid of its child", raw)
-	}
+func alive(pid int) bool {
 	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return false
@@ -287,10 +283,16 @@ func alive(t *testing.T, pidFile string) bool {
 	return !strings.HasPrefix(rest, "Z")
 }
 
+// awaitGone waits for the child the fake rg recorded in pidFile to die. A child the session kill reached before it
+// recorded itself never writes the file, so a file still absent after a second counts as gone.
 func awaitGone(t *testing.T, pidFile string) {
 	t.Helper()
+	pid, ok := pidfile.AwaitWithin(t, pidFile, time.Second)
+	if !ok {
+		return
+	}
 	deadline := time.Now().Add(5 * time.Second)
-	for alive(t, pidFile) {
+	for alive(pid) {
 		if time.Now().After(deadline) {
 			t.Fatal("rg's child outlived the search")
 		}
@@ -396,8 +398,7 @@ func TestText_PartialNoticeCountsTowardTheEntryCap(t *testing.T) {
 		lines.WriteString(matchLine("./f"+strconv.Itoa(i)+".go", "hit", 1) + "\n")
 	}
 	bin := fakeRG(t, `printf '%s' '`+lines.String()+`'
-/bin/sleep 60 &
-echo $! > `+pidFile+`
+`+recordedSleep("", pidFile, 60)+`
 wait`)
 	shortDeadline(t, 300*time.Millisecond)
 
@@ -415,15 +416,12 @@ func escapedRG(t *testing.T, firstLine, end string) string {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	t.Cleanup(func() {
-		if raw, err := os.ReadFile(pidFile); err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-			}
+		if pid, ok := pidfile.AwaitWithin(t, pidFile, time.Second); ok {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 	})
 	return fakeRG(t, `printf '%s\n' '`+firstLine+`'
-/usr/bin/setsid /bin/sleep 30 &
-echo $! > `+pidFile+`
+`+recordedSleep("/usr/bin/setsid ", pidFile, 30)+`
 `+end)
 }
 
@@ -472,8 +470,7 @@ func twoRootRG(t *testing.T, n int, pidFile string) string {
   while [ ! -s `+pidFile+` ]; do /bin/sleep 0.01; done
   i=0; while [ $i -lt `+strconv.Itoa(n)+` ]; do echo ./f$i.go; i=$((i+1)); done
 else
-  /bin/sleep 60 &
-  echo $! > `+pidFile+`
+  `+recordedSleep("", pidFile, 60)+`
   wait
 fi`)
 }
@@ -542,8 +539,7 @@ func TestFiles_PartialNoticeCountsTowardMaxResults(t *testing.T) {
   i=0; while [ $i -lt 5 ]; do echo ./f$i.go; i=$((i+1)); done
 else
   i=0; while [ $i -lt 8 ]; do echo ./g$i.go; i=$((i+1)); done
-  /bin/sleep 60 &
-  echo $! > `+pidFile+`
+  `+recordedSleep("", pidFile, 60)+`
   wait
 fi`)
 	shortDeadline(t, 300*time.Millisecond)
@@ -749,7 +745,7 @@ func TestText_DeadlineNoticeWinsOverTheOutputCap(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	bin := fakeRG(t, `case "$(/bin/pwd)" in
 */capped) /usr/bin/yes '`+matchLine("./a.go", "hit", 1)+`' | /usr/bin/head -c `+strconv.Itoa(maxOutputBytes+1<<20)+` ;;
-*) printf '%s\n' '`+matchLine("./b.go", "hit", 1)+`'; /bin/sleep 60 & echo $! > `+pidFile+`; wait ;;
+*) printf '%s\n' '`+matchLine("./b.go", "hit", 1)+`'; `+recordedSleep("", pidFile, 60)+` wait ;;
 esac`)
 	shortDeadline(t, 300*time.Millisecond)
 
