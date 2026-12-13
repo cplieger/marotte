@@ -8,7 +8,6 @@ import { presetSingle } from "@cplieger/web-terminal-ui/presets/single";
 import { mobileToolbar } from "@cplieger/web-terminal-ui/features/mobile-toolbar";
 import type { MobileToolbarApi } from "@cplieger/web-terminal-ui/features/mobile-toolbar";
 import type {
-  CreateTerminalOptions,
   PaneHandle,
   TerminalContext,
   TerminalFeature,
@@ -478,13 +477,6 @@ function initShellResize(): void {
   splitter.syncAria(clampShellH(SHELL_DEFAULT_H));
 }
 
-/** Raise one of the terminal's toasts on marotte's stack at info level: `sticky` stays until dismissed,
- *  `ms` is its duration, and neither takes marotte's info default. */
-const terminalToast: NonNullable<CreateTerminalOptions["toast"]> = (t) => {
-  const dismiss = showToast(t.message, "info", t.sticky === true ? 0 : t.ms);
-  return { update: dismiss.update, dismiss };
-};
-
 /** Build the current target's terminal into the (empty) #shell-terminal root, once per target: the
  *  server PTY persists across WS reconnects, so reopening the panel reuses the same terminal and its
  *  live connection, and only rebuildTerminal, on a target switch, replaces it. */
@@ -501,8 +493,8 @@ function ensureTerminal(): void {
     wsPath: shellWsPath(target),
     fontReady: SHELL_FONT_READY,
     theme: SHELL_THEME,
+    // The Shell panel is a secondary surface and raises no toast, so `toast` stays unset; announcements go to the announcer.
     announce,
-    toast: terminalToast,
     // Local's end is recoverable (the next connect gets a fresh PTY), so typing `exit` or wedging a child ends with
     // a new prompt rather than a dead panel. A sandbox's has no successor until Restart or Open, so a Run waiting
     // for it would otherwise run minutes later on whatever replaces it.
