@@ -107,7 +107,7 @@ func TestRemoteWebBase(t *testing.T) {
 		{name: "LocalPath", raw: "/srv/git/thing.git", want: ""},
 		{name: "RemoteHelper", raw: "ext::sh -c whoami", want: ""},
 		{name: "ControlCharInHost", raw: "https://git\x01hub.com/a/b", want: ""},
-		// strings.ToLower folds U+0130 to "i", which named github.com's connection.
+		// strings.ToLower folds U+0130 to "i": a fold-equal web base would pick github.com's connection.
 		{name: "HomographHost", raw: "https://g\u0130thub.com/a/b", want: ""},
 		{name: "PercentEncodedHomographHost", raw: "https://g%C4%B0thub.com/a/b", want: ""},
 		{name: "KelvinSignHost", raw: "https://\u212Airo.dev/a/b", want: ""},

@@ -296,10 +296,9 @@ func recipientLabel(next *Server) string {
 	return originLabel(next.URL)
 }
 
-// An unparseable or empty value counts as different: the conservative answer is the one that
-// refuses to hand a credential over.
-// The fold is ASCII-only: strings.ToLower reads "gİthub.com" as github.com,
-// which would carry that origin's secrets over to the lookalike.
+// changesOrigin reports whether next names another origin than prev. The host
+// fold is ASCII-only, since strings.ToLower reads "gİthub.com" as github.com and
+// would carry that origin's secrets over to the lookalike.
 func changesOrigin(prev, next string) bool {
 	return !urlform.EqualASCIIFold(originLabel(prev), originLabel(next))
 }

@@ -174,7 +174,7 @@ func TestMappingRule(t *testing.T) {
 }
 
 // ssh compares host names byte for byte after an ASCII tolower, so a Kelvin sign
-// is another host name, which strings.EqualFold read as "k".
+// is another host name, which strings.EqualFold reads as "k".
 func TestMappingRule_AUnicodeFoldIsAnotherHostName(t *testing.T) {
 	t.Parallel()
 	row := Host{Alias: "web1", HostName: "kite.example", User: "deploy", Port: 22}

@@ -86,8 +86,8 @@ func TestUpdate_URLOriginChangeAcceptsARetypedSecret(t *testing.T) {
 	}
 }
 
-// strings.ToLower folds U+0130 to "i" and U+212A to "k", so a homograph host
-// read as the stored origin and the bearer was carried over to it.
+// strings.ToLower folds U+0130 to "i" and U+212A to "k": a homograph host would
+// read as the stored origin and carry the bearer over to it.
 func TestUpdate_AHomographHostIsAnotherOrigin(t *testing.T) {
 	cases := map[string]struct{ stored, next string }{
 		"U+0130":          {"https://mcp.github.com/mcp", "https://mcp.g\u0130thub.com/mcp"},

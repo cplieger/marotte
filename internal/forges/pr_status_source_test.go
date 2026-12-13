@@ -159,8 +159,8 @@ func TestCloneRepos_AnswersDirForgeAndCanonicalRepoID(t *testing.T) {
 	}
 }
 
-// strings.ToLower folds U+0130 to "i", so a homograph on either side read the
-// other host's slug with the github.com connection's token.
+// strings.ToLower folds U+0130 to "i": a fold-equal key on either side would
+// read the other host's slug with the github.com connection's token.
 func TestCloneRepos_AHomographHostJoinsNoConnection(t *testing.T) {
 	cases := []struct {
 		name            string

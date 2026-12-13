@@ -347,6 +347,7 @@ export const MAX_CHAT_NAME_UNITS = 128;
  *  server's `chat_updated`, and a refused name leaves the old one standing. */
 export const renameChat = transportAction<{ chatID: string; name: string }>({
   name: "chat.rename",
+  ...CHAT_UNREADABLE,
   effect: "write",
   idempotencyKey: true,
   replay: REPLAY,

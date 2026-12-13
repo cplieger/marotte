@@ -158,6 +158,27 @@ func TestDetect_WebBaseMustBeAnOrigin(t *testing.T) {
 	}
 }
 
+// Detection takes the host rule connect takes, so it never names a kind for a
+// host connect would then refuse. Each case has its own harness: the six above
+// empty the outbound bucket.
+func TestDetect_WebBaseHostFollowsTheHostRule(t *testing.T) {
+	for _, webBase := range []string{
+		"https://g\u0130thub.com",
+		"https://g%C4%B0thub.com",
+		"https://" + dnsName253 + ".e:65535",
+	} {
+		wire := &pathWire{bodies: giteaReads}
+		h := newConnectHarness(t, wire)
+		rec := h.do(t, http.MethodPost, detectPath, detectRequest(webBase, ""))
+		if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["code"] != codeWebBaseInvalid {
+			t.Errorf("detect %q = %d %v, want 400 coded %q", webBase, rec.Code, got, codeWebBaseInvalid)
+		}
+		if seen := wire.requests(); len(seen) != 0 {
+			t.Errorf("detect %q sent %v, want no request", webBase, seen)
+		}
+	}
+}
+
 func TestDetect_ProxyWithUserinfoIsRefused(t *testing.T) {
 	wire := &pathWire{bodies: giteaReads}
 	h := newConnectHarness(t, wire)

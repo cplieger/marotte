@@ -897,6 +897,19 @@ describe("a 5xx that says nothing ran", () => {
     );
   });
 
+  it("words a rename on chat_unreadable as nothing sent", async () => {
+    mockSend.mockResolvedValue(UNREAD);
+    const before = get("c1")?.name;
+    const { renameChat } = await import("./chat.js");
+    const outcome = await renameChat.dispatch({ chatID: "c1", name: "Other" }).outcome;
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBeFalsy();
+    expect(get("c1")?.name).toBe(before);
+    expect(toast.error).toHaveBeenLastCalledWith(
+      "Couldn't rename the chat: the chat record could not be read",
+      expect.objectContaining({ onClick: expect.any(Function) }),
+    );
+  });
+
   it("words a compaction that never started as nothing sent", async () => {
     mockSend.mockResolvedValue({
       ok: false,
