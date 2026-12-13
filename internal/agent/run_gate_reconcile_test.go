@@ -762,7 +762,7 @@ func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
 			// again the moment the sign-in opens the gate.
 			g.h.signin.engineSpawned()
 			g.b.set(true, true, nil)
-			signedIn <- g.trySignIn(context.Background())
+			signedIn <- g.trySignIn(t.Context())
 		}
 		return nil, nil, false
 	}
@@ -998,8 +998,12 @@ func TestSignInGate_APauseTakenAfterTheGateOpenedIsResumed(t *testing.T) {
 	}
 	g.br.mu.Unlock()
 	g.b.set(false, false, func() error { return signin.ErrRejected })
+	answer, ok := g.h.hostCallbackNow(gateCallback)
+	if !ok {
+		t.Fatal("the backend's host callback is not answered")
+	}
 	asked := make(chan *marotte.RPCError, 1)
-	go func() { asked <- g.askVault(t.Context(), t) }()
+	go func() { asked <- answer(t.Context()).Err }()
 	select {
 	case <-sent:
 	case <-time.After(5 * time.Second):
@@ -1009,7 +1013,11 @@ func TestSignInGate_APauseTakenAfterTheGateOpenedIsResumed(t *testing.T) {
 	g.b.set(true, true, nil)
 	g.signIn(t)
 	close(take)
-	<-asked
+	select {
+	case <-asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the vault ask never returned")
+	}
 	waitUntil(t, "the pause taken", func() bool { return len(verbs.pauseParams()) == 1 })
 
 	awaitResumes(t, &verbs.resumes, 1)
