@@ -1,10 +1,11 @@
 // The fold of a tracker above the composer (the run bar, the jobs tracker): from `HEADER_AT` items a header row heads
-// the list with a summary toggle, and the list starts folded from `FOLD_AT` items until the reader chooses.
+// the list with a summary toggle, and the list is a section of the holding area's accordion (`holding-accordion.ts`).
 
 import { el } from "@cplieger/reactive";
 import { chevronEl } from "./chevron.js";
 import { isSliding, selectableButton, slideBox, targetOpen } from "./disclosure-row.js";
 import { setAttr, setText } from "./dom.js";
+import { chooseSection, defaultOpen, openSection, sectionChoices } from "./holding-accordion.js";
 import { followShortTouchScreen, shortTouchScreen } from "./screen-shape.js";
 import { FOLD_AT } from "./stack-fold.js";
 
@@ -18,11 +19,12 @@ interface TrackerFoldSpec {
   readonly header: HTMLElement;
   /** The summary's mark, painted by the owner. */
   readonly glyph: HTMLElement;
-  /** How many items the list shows now, read when the reader toggles. */
+  /** How many items the list shows now; tracked where the owner's state is a signal. */
   readonly count: () => number;
-  /** The reader's last choice on this device, or null when never chosen. */
-  readonly stored: () => boolean | null;
-  readonly store: (open: boolean) => void;
+  /** The accordion section the list's body is. */
+  readonly section: "runs" | "jobs";
+  /** Whether an open section lies inside the list (a job's output inside the jobs list), which keeps it open. */
+  readonly holds?: (open: string) => boolean;
   /** Repaints the owner after a toggle, which ends in `paint`. */
   readonly repaint: () => void;
 }
@@ -32,26 +34,31 @@ export interface TrackerFold {
   paint(count: number, summary: string, resized: boolean): void;
   /** The toggle, once a header has shown. */
   toggle(): HTMLElement | null;
+  /** Whether the list shows its rows for `count` items; tracked. */
+  isOpen(count: number): boolean;
 }
 
 export function trackerFold(spec: TrackerFoldSpec): TrackerFold {
-  const { list, header } = spec;
+  const { list, header, section } = spec;
   let btn: HTMLElement | null = null;
   const words = el("span", { className: "tracker-count" });
-  /** Whether the list shows its rows for `count` items. A phone on its side leaves the transcript a few
-   *  lines, so with no choice stored it starts folded from the header's count. */
-  const isOpen = (count: number): boolean =>
-    count < HEADER_AT || (spec.stored() ?? (count < FOLD_AT && !shortTouchScreen()));
+  /** A phone on its side leaves the transcript a few lines, so with no choice stored it starts folded from the
+   *  header's count. */
+  defaultOpen(section, () => {
+    const n = spec.count();
+    return n >= HEADER_AT && n < FOLD_AT && !shortTouchScreen();
+  });
+  const isOpen = (count: number): boolean => {
+    const open = openSection();
+    return count < HEADER_AT || open === section || spec.holds?.(open) === true;
+  };
   const apply = (open: boolean): void => {
     list.toggleAttribute("data-folded", !open);
   };
 
   const build = (): HTMLElement => {
     const b = selectableButton("div", "tracker-toggle", () => {
-      const open = !isOpen(spec.count());
-      spec.store(open);
-      // 0 is `.tracker-host > [data-folded]`'s `block-size` (26-dock.css).
-      slideBox(list, open, apply, { fade: true, closedHeight: 0 });
+      chooseSection(isOpen(spec.count()) ? "" : section);
       spec.repaint();
     });
     b.setAttribute("aria-expanded", "false");
@@ -63,16 +70,23 @@ export function trackerFold(spec: TrackerFoldSpec): TrackerFold {
     return b;
   };
 
-  /** Brings the list to `open` at once, unless the reader's slide is already heading there: it owns the attribute
-   *  until it ends, so a repaint mid-close keeps the rows shown. An open whose rows came or went slides on to the
-   *  new height; a slide heading the other way (the header left) is cut. */
+  /** The reader's choice since the last paint, which a list it opens or closes slides to. */
+  let choices = sectionChoices();
+  /** Brings the list to `open`: a choice slides it, anything else flips it at once unless the reader's slide is
+   *  already heading there, which owns the attribute until it ends. An open whose rows came or went slides on to the
+   *  new height. */
   const settle = (open: boolean, resized: boolean): void => {
-    if (!isSliding(list)) {
-      apply(open);
-    } else if (targetOpen(list, open) !== open) {
-      slideBox(list, open, apply, { motion: false });
-    } else if (open && resized) {
+    const chose = sectionChoices() !== choices;
+    choices = sectionChoices();
+    const sliding = isSliding(list);
+    const heading = sliding ? targetOpen(list, open) : !list.hasAttribute("data-folded");
+    if (heading !== open) {
+      // 0 is `.tracker-host > [data-folded]`'s `block-size` (26-dock.css).
+      slideBox(list, open, apply, chose ? { fade: true, closedHeight: 0 } : { motion: false });
+    } else if (sliding && open && resized) {
       slideBox(list, true, apply, { fade: true });
+    } else if (!sliding) {
+      apply(open);
     }
   };
 
@@ -95,5 +109,6 @@ export function trackerFold(spec: TrackerFoldSpec): TrackerFold {
       setAttr(btn, "aria-expanded", String(open));
     },
     toggle: () => btn,
+    isOpen,
   };
 }

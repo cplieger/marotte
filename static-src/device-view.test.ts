@@ -11,24 +11,20 @@ import {
   cachedTheme,
   clockChoice,
   coarseEverSeen,
-  jobsOpen,
   loadDeviceView,
   markCoarseSeen,
   pointerModeChoice,
-  runBarOpen,
+  holdOpen,
   setActiveView,
   setClockChoice,
-  setJobsOpen,
   setPointerModeChoice,
-  setRunBarOpen,
+  setHoldOpen,
   setShellHeight,
   setShellOpen,
-  setStackOpen,
   setSidebarWidth,
   shellHeight,
   shellOpen,
   sidebarWidth,
-  stackOpen,
 } from "./device-view.js";
 import { LS_UI_STATE_KEY, clearDeviceKeys } from "./ls-keys.js";
 
@@ -60,40 +56,18 @@ describe("the layout fields this screen keeps to itself", () => {
       shell_open: false,
       shell_h: 0,
       sidebar_w: 0,
-      run_bar_open: null,
-      jobs_open: null,
-      stack_open: null,
+      hold_open: null,
     });
   });
 
-  it("tells a run bar choice apart from no choice, and reads a non-boolean as none", () => {
-    expect(runBarOpen()).toBeNull();
-    setRunBarOpen(false);
-    expect(runBarOpen()).toBe(false);
-    setRunBarOpen(true);
-    expect(runBarOpen()).toBe(true);
-    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ run_bar_open: "yes" }));
-    expect(runBarOpen()).toBeNull();
-  });
-
-  it("tells a jobs tracker choice apart from no choice, and reads a non-boolean as none", () => {
-    expect(jobsOpen()).toBeNull();
-    setJobsOpen(true);
-    expect(jobsOpen()).toBe(true);
-    setJobsOpen(false);
-    expect(jobsOpen()).toBe(false);
-    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ jobs_open: 1 }));
-    expect(jobsOpen()).toBeNull();
-  });
-
-  it("tells a steer stack choice apart from no choice, and reads a non-boolean as none", () => {
-    expect(stackOpen()).toBeNull();
-    setStackOpen(true);
-    expect(stackOpen()).toBe(true);
-    setStackOpen(false);
-    expect(stackOpen()).toBe(false);
-    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ stack_open: 1 }));
-    expect(stackOpen()).toBeNull();
+  it("tells the holding area's choice apart from no choice, and reads a non-string as none", () => {
+    expect(holdOpen()).toBeNull();
+    setHoldOpen("runs");
+    expect(holdOpen()).toBe("runs");
+    setHoldOpen("");
+    expect(holdOpen()).toBe("");
+    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ hold_open: true }));
+    expect(holdOpen()).toBeNull();
   });
 
   it("keeps a valid field when a sibling is the wrong type", () => {
@@ -108,9 +82,7 @@ describe("the layout fields this screen keeps to itself", () => {
       shell_open: false,
       shell_h: 0,
       sidebar_w: 0,
-      run_bar_open: null,
-      jobs_open: null,
-      stack_open: null,
+      hold_open: null,
     });
   });
 
@@ -142,9 +114,7 @@ describe("the layout fields this screen keeps to itself", () => {
       shell_open: false,
       shell_h: 0,
       sidebar_w: 0,
-      run_bar_open: null,
-      jobs_open: null,
-      stack_open: null,
+      hold_open: null,
     };
     localStorage.setItem(LS_UI_STATE_KEY, '"a string"');
     expect(loadDeviceView()).toEqual(defaults);
@@ -288,9 +258,7 @@ describe("one owner of the key", () => {
       shell_open: true,
       shell_h: 420,
       sidebar_w: 380,
-      run_bar_open: null,
-      jobs_open: null,
-      stack_open: null,
+      hold_open: null,
     });
   });
 
@@ -319,9 +287,7 @@ describe("one owner of the key", () => {
       shell_open: true,
       shell_h: 420,
       sidebar_w: 380,
-      run_bar_open: null,
-      jobs_open: null,
-      stack_open: null,
+      hold_open: null,
     });
   });
 
@@ -345,9 +311,7 @@ describe("one owner of the key", () => {
       shell_open: true,
       shell_h: 420,
       sidebar_w: 380,
-      run_bar_open: null,
-      jobs_open: null,
-      stack_open: null,
+      hold_open: null,
     });
   });
 

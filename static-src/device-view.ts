@@ -17,9 +17,7 @@ interface DeviceView {
   shell_open: boolean;
   shell_h: number;
   sidebar_w: number;
-  run_bar_open: boolean | null;
-  jobs_open: boolean | null;
-  stack_open: boolean | null;
+  hold_open: string | null;
 }
 
 function empty(): DeviceView {
@@ -28,9 +26,7 @@ function empty(): DeviceView {
     shell_open: false,
     shell_h: 0,
     sidebar_w: 0,
-    run_bar_open: null,
-    jobs_open: null,
-    stack_open: null,
+    hold_open: null,
   };
 }
 
@@ -70,9 +66,7 @@ export function loadDeviceView(): DeviceView {
     shell_open: typeof o["shell_open"] === "boolean" ? o["shell_open"] : e.shell_open,
     shell_h: validLength(o["shell_h"]) ?? e.shell_h,
     sidebar_w: validLength(o["sidebar_w"]) ?? e.sidebar_w,
-    run_bar_open: typeof o["run_bar_open"] === "boolean" ? o["run_bar_open"] : e.run_bar_open,
-    jobs_open: typeof o["jobs_open"] === "boolean" ? o["jobs_open"] : e.jobs_open,
-    stack_open: typeof o["stack_open"] === "boolean" ? o["stack_open"] : e.stack_open,
+    hold_open: typeof o["hold_open"] === "string" ? o["hold_open"] : e.hold_open,
   };
 }
 
@@ -112,32 +106,14 @@ export function setSidebarWidth(px: number): void {
   writeBlob({ sidebar_w: px });
 }
 
-/** Whether the reader last opened (true) or folded (false) the chat's run bar list; null when this screen never chose. */
-export function runBarOpen(): boolean | null {
-  return loadDeviceView().run_bar_open;
+/** The holding area's open section (`holding-accordion.ts`), `""` once the reader closed it; null when this screen
+ *  never chose. */
+export function holdOpen(): string | null {
+  return loadDeviceView().hold_open;
 }
 
-export function setRunBarOpen(open: boolean): void {
-  writeBlob({ run_bar_open: open });
-}
-
-/** Whether the reader last opened (true) or folded (false) the chat's jobs tracker list; null when this screen never
- *  chose. */
-export function jobsOpen(): boolean | null {
-  return loadDeviceView().jobs_open;
-}
-
-export function setJobsOpen(open: boolean): void {
-  writeBlob({ jobs_open: open });
-}
-
-/** Whether the reader last opened (true) or folded (false) a folding steer stack; null when this screen never chose. */
-export function stackOpen(): boolean | null {
-  return loadDeviceView().stack_open;
-}
-
-export function setStackOpen(open: boolean): void {
-  writeBlob({ stack_open: open });
+export function setHoldOpen(key: string): void {
+  writeBlob({ hold_open: key });
 }
 
 /** Whether this screen folded the sidebar section `key`; `fallback`, the section's default, when nothing valid is stored. */

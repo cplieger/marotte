@@ -1,29 +1,44 @@
 // The jobs tracker: the active chat's running background jobs, one compact row each above the message box under the
-// run bar's fold, with Stop and Show output. Hidden while the chat runs none. Show output opens a modal with the job's
-// last lines.
+// run bar's fold, hidden while the chat runs none. A row opens the job's output under it, a section of the holding
+// area's accordion that follows kiro-cli's log while open; Stop ends the job.
 
-import { effect, el } from "@cplieger/reactive";
+import { effect, el, untracked } from "@cplieger/reactive";
 import { saidOr } from "./actions/server-sentence.js";
 
 import { apiAction } from "./actions/index.js";
-import { apiGetTyped, apiGetTypedOrError, CancellableSlot } from "./api-client.js";
+import { apiGetTypedOrError, CancellableSlot, apiGetTyped } from "./api-client.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
-import { jobsOpen, setJobsOpen } from "./device-view.js";
-import { byId } from "./dom.js";
+import { chevronEl } from "./chevron.js";
+import { selectableButton, slideBox } from "./disclosure-row.js";
+import { byId, setAttr } from "./dom.js";
+import {
+  chooseSection,
+  openSection,
+  sectionChoices,
+  type HoldSection,
+} from "./holding-accordion.js";
+import { iconEl } from "./icon-el.js";
+import { ICON_CANCEL, ICON_PAUSE, ICON_RESUME } from "./icons.js";
 import { applyJobUpdate, beginJobsRead, runningJobs } from "./job-state.js";
 import { reconcile } from "./reconcile.js";
+import { spinnerEl } from "./spinner.js";
 import { watchActiveId } from "./store.js";
 import { formatElapsed } from "./strings.js";
 import { trackerFold } from "./tracker-fold.js";
 import { decodeBackgroundJobOutput, decodeBackgroundJobsView } from "./wire/decoders.gen.js";
-import type { BackgroundJobPayload } from "./wire/types.gen.js";
+import type { BackgroundJobOutput, BackgroundJobPayload } from "./wire/types.gen.js";
 import { isSegment, seg } from "./path-segment.js";
 
-/** The lines Show output reads, the most kiro-cli serves. */
+/** The lines an open output reads, the most kiro-cli serves. */
 const OUTPUT_LINES = 1000;
 
 /** How often the elapsed times repaint; the text changes, nothing moves. */
 const ELAPSED_TICK_MS = 5_000;
+
+/** The pause between an open output's reads, each sent once the last one answered. */
+const FOLLOW_MS = 1_000;
+
+const UNREAD = "kiro-cli did not read the job's output.";
 
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
 const stopJob = apiAction<{ chatID: string; jobID: string }, void>({
@@ -37,6 +52,16 @@ const stopJob = apiAction<{ chatID: string; jobID: string }, void>({
 interface RowState {
   stopping: boolean;
   message: string;
+}
+
+/** The accordion section of a job's output. */
+function outputSection(jobID: string): HoldSection {
+  return `job:${jobID}`;
+}
+
+/** How a job reads in its row and its controls' names. */
+function jobWords(job: BackgroundJobPayload): string {
+  return job.description === "" ? `Job ${job.id}` : job.description;
 }
 
 /** One running job's elapsed time, from its start to now. */
@@ -54,7 +79,7 @@ export function mountJobsTracker(): void {
   const tracker = byId<HTMLElement>("jobs-tracker");
   const list = byId<HTMLUListElement>("jobs-tracker-list");
   const states = new Map<string, RowState>();
-  const output = createOutputDialog();
+  const output = createOutput();
 
   const stateOf = (jobID: string): RowState => {
     let st = states.get(jobID);
@@ -75,27 +100,29 @@ export function mountJobsTracker(): void {
       "data-status": "background",
       "aria-hidden": "true",
     }),
-    count: () => shownJobs.length,
-    stored: jobsOpen,
-    store: setJobsOpen,
+    count: () => (runningJobs.value.get(watchActiveId()) ?? []).length,
+    section: "jobs",
+    holds: (open) => shownJobs.some((j) => outputSection(j.id) === open),
     repaint: () => {
       paint();
     },
   });
+  let choices = sectionChoices();
   const paint = (): void => {
     const now = Date.now();
     const count = shownJobs.length;
+    const open = untracked(openSection);
     tracker.hidden = count === 0;
     const before = list.childElementCount;
     reconcile(list, shownJobs, {
       key: (job) => job.id,
       mount: (job) => {
         const li = buildRow(job);
-        paintRow(li, job, stateOf(job.id), now);
+        paintRow(li, job, stateOf(job.id), now, open);
         return li;
       },
       update: (li, job) => {
-        paintRow(li, job, stateOf(job.id), now);
+        paintRow(li, job, stateOf(job.id), now, open);
       },
     });
     fold.paint(
@@ -103,21 +130,36 @@ export function mountJobsTracker(): void {
       `${String(count)} background jobs running`,
       list.childElementCount !== before,
     );
+    const chose = untracked(sectionChoices) !== choices;
+    choices = untracked(sectionChoices);
+    const job = shownJobs.find((j) => outputSection(j.id) === open);
+    const li =
+      job === undefined
+        ? null
+        : list.querySelector<HTMLElement>(`:scope > [data-job-id="${CSS.escape(job.id)}"]`);
+    if (job === undefined || li === null) {
+      output.hide(chose);
+    } else {
+      output.show(shownChat, job, li, chose);
+    }
   };
 
   const buildRow = (job: BackgroundJobPayload): HTMLElement => {
-    const desc = el("span", { className: "jobs-tracker-desc" });
-    const elapsed = el("span", { className: "jobs-tracker-elapsed" });
+    const toggle = selectableButton("div", "jobs-tracker-open", () => {
+      const key = outputSection(job.id);
+      chooseSection(untracked(openSection) === key ? "" : key);
+    });
+    toggle.append(
+      el("span", { className: "jobs-tracker-chev", "aria-hidden": "true" }, chevronEl()),
+      spinnerEl("spinner-work jobs-tracker-spinner"),
+      el("span", { className: "jobs-tracker-desc" }),
+      el("span", { className: "jobs-tracker-elapsed" }),
+    );
     const message = el("span", { className: "jobs-tracker-message", role: "status" });
     const stop = el(
       "button",
-      { type: "button", className: "btn-small jobs-tracker-stop" },
-      "Stop",
-    ) as HTMLButtonElement;
-    const show = el(
-      "button",
-      { type: "button", className: "btn-small jobs-tracker-show" },
-      "Show output",
+      { type: "button", className: "icon-btn run-bar-all jobs-tracker-stop" },
+      iconEl(ICON_CANCEL),
     ) as HTMLButtonElement;
     stop.addEventListener("click", () => {
       const st = stateOf(job.id);
@@ -133,29 +175,25 @@ export function mountJobsTracker(): void {
         paint();
       });
     });
-    show.addEventListener("click", () => {
-      output.open(shownChat, job);
-    });
     return el(
       "li",
       { className: "jobs-tracker-row", "data-job-id": job.id },
-      desc,
-      elapsed,
-      message,
+      toggle,
       stop,
-      show,
+      message,
     );
   };
 
   effect(() => {
     shownChat = watchActiveId();
     shownJobs = runningJobs.value.get(shownChat) ?? [];
+    void openSection();
     for (const id of states.keys()) {
       if (!shownJobs.some((j) => j.id === id)) {
         states.delete(id);
       }
     }
-    paint();
+    untracked(paint);
   });
   window.setInterval(() => {
     if (shownJobs.length > 0) {
@@ -180,118 +218,182 @@ export function mountJobsTracker(): void {
   read();
 }
 
-function paintRow(li: HTMLElement, job: BackgroundJobPayload, st: RowState, now: number): void {
+function paintRow(
+  li: HTMLElement,
+  job: BackgroundJobPayload,
+  st: RowState,
+  now: number,
+  open: string,
+): void {
+  const toggle = li.querySelector<HTMLElement>(".jobs-tracker-open");
   const desc = li.querySelector<HTMLElement>(".jobs-tracker-desc");
   const elapsed = li.querySelector<HTMLElement>(".jobs-tracker-elapsed");
   const message = li.querySelector<HTMLElement>(".jobs-tracker-message");
   const stop = li.querySelector<HTMLButtonElement>(".jobs-tracker-stop");
-  if (desc === null || elapsed === null || message === null || stop === null) {
+  if (toggle === null || desc === null || elapsed === null || message === null || stop === null) {
     return;
   }
-  const what = job.description === "" ? `Job ${job.id}` : job.description;
+  const what = jobWords(job);
   desc.textContent = what;
-  desc.title = what;
   elapsed.textContent = st.stopping ? "Stopping" : jobElapsed(job, now);
   message.textContent = st.message;
   message.hidden = st.message === "";
+  const expanded = open === outputSection(job.id);
+  setAttr(toggle, "aria-expanded", String(expanded));
+  setAttr(toggle, "aria-controls", expanded ? OUTPUT_ID : null);
+  setAttr(toggle, "aria-label", `Output of ${what}`);
+  setAttr(toggle, "data-tooltip", what);
   stop.disabled = st.stopping;
-  stop.setAttribute("aria-label", `Stop ${what}`);
-  li.querySelector(".jobs-tracker-show")?.setAttribute("aria-label", `Show the output of ${what}`);
+  setAttr(stop, "aria-label", `Stop ${what}`);
+  setAttr(stop, "data-tooltip", `Stop ${what}`);
 }
 
-interface OutputDialog {
-  open(chatID: string, job: BackgroundJobPayload): void;
+const OUTPUT_ID = "jobs-tracker-output";
+
+interface OutputView {
+  /** Shows `job`'s output under its row `li`, following its log; `slide` glides it open. */
+  show(chatID: string, job: BackgroundJobPayload, li: HTMLElement, slide: boolean): void;
+  /** Closes the output and stops reading; `slide` glides it shut. */
+  hide(slide: boolean): void;
 }
 
-/** The output modal: the job's last lines as machine text, with Copy and Refresh. Escape or Close returns focus to
- *  the Show output that opened it, by the dialog's own focus restoration (HTML "dialog focusing steps"). */
-function createOutputDialog(): OutputDialog {
-  const title = el("h3", { className: "job-output-title", id: "job-output-title" });
-  const well = el("pre", { className: "job-output-well", tabIndex: 0 });
-  const status = el("p", { className: "job-output-status", role: "status" });
-  const copy = el(
-    "button",
-    { type: "button", className: "btn-small" },
-    "Copy",
-  ) as HTMLButtonElement;
-  const refresh = el(
-    "button",
-    { type: "button", className: "btn-small" },
-    "Refresh",
-  ) as HTMLButtonElement;
-  const close = el(
-    "button",
-    { type: "button", className: "btn-small" },
-    "Close",
-  ) as HTMLButtonElement;
-  const dialog = el(
-    "dialog",
-    { className: "job-output-dialog", "aria-labelledby": "job-output-title" },
-    el("header", { className: "job-output-header" }, title),
+/**
+ * The open job's output: its log's last lines as machine text, read again `FOLLOW_MS` after each answer while open
+ * and not paused. It keeps the newest line in view until the reader scrolls up, and again once they scroll back to
+ * the end. The well is no live region: a screen reader reads it when asked, never line by line.
+ */
+function createOutput(): OutputView {
+  const well = el("pre", { className: "jobs-tracker-well", tabIndex: 0, hidden: true });
+  const note = el("p", { className: "jobs-tracker-note", role: "status", hidden: true });
+  const pause = el("button", {
+    type: "button",
+    className: "icon-btn run-bar-all jobs-tracker-pause",
+  }) as HTMLButtonElement;
+  const panel = el(
+    "div",
+    { className: "jobs-tracker-output", id: OUTPUT_ID, hidden: true },
     well,
-    status,
-    el("footer", { className: "job-output-actions" }, copy, refresh, close),
-  ) as HTMLDialogElement;
-  document.body.appendChild(dialog);
+    note,
+    pause,
+  );
 
   let chatID = "";
   let jobID = "";
-  // One read at a time: opening another job or closing the dialog aborts the read in flight, whose answer is dropped.
+  let active = false;
+  let paused = false;
+  let following = true;
+  let shown = "";
+  let timer = 0;
   const reads = new CancellableSlot();
-  const load = (): void => {
-    if (!isSegment(chatID) || !isSegment(jobID)) {
-      status.textContent = "kiro-cli did not read the job's output.";
+
+  const say = (text: string): void => {
+    note.textContent = text;
+    note.hidden = text === "";
+  };
+  const paintPause = (): void => {
+    const label = paused ? "Resume the output" : "Pause the output";
+    pause.replaceChildren(iconEl(paused ? ICON_RESUME : ICON_PAUSE));
+    pause.setAttribute("aria-label", label);
+    pause.dataset["tooltip"] = label;
+  };
+  const paintLines = (out: BackgroundJobOutput): void => {
+    const text = out.lines.join("\n");
+    well.hidden = out.lines.length === 0;
+    if (text !== shown) {
+      shown = text;
+      well.textContent = text;
+    }
+    say(
+      out.lines.length === 0
+        ? "No output yet"
+        : out.gap === true
+          ? "Some lines could not be read whole and were left out."
+          : out.lines.length >= OUTPUT_LINES
+            ? `The last ${String(OUTPUT_LINES)} lines.`
+            : "",
+    );
+    if (following) {
+      well.scrollTop = well.scrollHeight;
+    }
+  };
+  const stopReading = (): void => {
+    window.clearTimeout(timer);
+    timer = 0;
+    reads.abort();
+  };
+  const read = (): void => {
+    timer = 0;
+    if (paused || !active) {
       return;
     }
-    status.textContent = "";
-    refresh.disabled = true;
+    if (!isSegment(chatID) || !isSegment(jobID)) {
+      say(UNREAD);
+      return;
+    }
     const abort = reads.start();
     const path = `${jobPath(chatID, jobID, "output")}?lines=${String(OUTPUT_LINES)}`;
     void apiGetTypedOrError(path, decodeBackgroundJobOutput, abort).then((r) => {
       if (abort.aborted) {
         return;
       }
-      refresh.disabled = false;
       if (!r.ok || r.data === null) {
-        status.textContent = r.error === "" ? "kiro-cli did not read the job's output." : r.error;
-        return;
+        say(r.error === "" ? UNREAD : r.error);
+      } else {
+        paintLines(r.data);
       }
-      well.textContent = r.data.lines.join("\n");
-      status.textContent =
-        r.data.gap === true ? "Some lines could not be read whole and were left out." : "";
-      well.scrollTop = well.scrollHeight;
+      timer = window.setTimeout(read, FOLLOW_MS);
     });
   };
-  // navigator.clipboard is absent outside a secure context (a plain-HTTP LAN address), so the read sits in the try.
-  const copyWell = async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(well.textContent);
-      status.textContent = "Copied.";
-    } catch {
-      status.textContent = "The browser did not allow copying.";
+
+  well.addEventListener("scroll", () => {
+    following = well.scrollTop + well.clientHeight >= well.scrollHeight - 2;
+  });
+  pause.addEventListener("click", () => {
+    paused = !paused;
+    paintPause();
+    if (paused) {
+      stopReading();
+    } else {
+      following = true;
+      read();
     }
+  });
+  const apply = (open: boolean): void => {
+    panel.hidden = !open;
   };
-  copy.addEventListener("click", () => {
-    void copyWell();
-  });
-  refresh.addEventListener("click", load);
-  close.addEventListener("click", () => {
-    dialog.close();
-  });
-  // The close event fires a task after close(), by when the dialog may already be open on another job.
-  dialog.addEventListener("close", () => {
-    if (!dialog.open) {
-      reads.abort();
-    }
-  });
+
   return {
-    open(chat, job) {
+    show(chat, job, li, slide) {
+      if (panel.parentElement !== li) {
+        li.append(panel);
+      }
+      well.setAttribute("aria-label", `Output of ${jobWords(job)}`);
+      if (active && chat === chatID && job.id === jobID) {
+        return;
+      }
+      stopReading();
+      active = true;
       chatID = chat;
       jobID = job.id;
-      title.textContent = `Output of ${job.description === "" ? `job ${job.id}` : job.description}`;
+      paused = false;
+      following = true;
+      shown = "";
       well.textContent = "";
-      dialog.showModal();
-      load();
+      well.hidden = true;
+      say("");
+      paintPause();
+      slideBox(panel, true, apply, slide ? { fade: true } : { motion: false });
+      read();
+    },
+    hide(slide) {
+      if (!active) {
+        return;
+      }
+      stopReading();
+      active = false;
+      chatID = "";
+      jobID = "";
+      slideBox(panel, false, apply, slide ? { fade: true, closedHeight: 0 } : { motion: false });
     },
   };
 }

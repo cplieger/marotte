@@ -307,7 +307,7 @@ describe("the run bar", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(bar.hasAttribute("data-folded")).toBe(false);
     expect(JSON.parse(localStorage.getItem("marotte.ui-state") ?? "{}")).toMatchObject({
-      run_bar_open: true,
+      hold_open: "runs",
     });
     toggle.click();
     await finishSlides();
@@ -1113,7 +1113,7 @@ describe("the run bar's fold motion", () => {
   });
 
   it("opens with no slide when the fold row first appears with the list already open", async () => {
-    localStorage.setItem("marotte.ui-state", JSON.stringify({ run_bar_open: true }));
+    localStorage.setItem("marotte.ui-state", JSON.stringify({ hold_open: "runs" }));
     const { toggle } = await folded(3);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(bar.hasAttribute("data-folded")).toBe(false);
@@ -1762,7 +1762,7 @@ describe("Pause all and Resume all", () => {
       expect(bar.hasAttribute("data-folded")).toBe(true);
       expect(bar.getBoundingClientRect().height).toBe(0);
       expect(JSON.parse(localStorage.getItem("marotte.ui-state") ?? "{}")).toMatchObject({
-        run_bar_open: false,
+        hold_open: "",
       });
       t.click();
       expect(t.getAttribute("aria-expanded")).toBe("true");
@@ -1772,7 +1772,7 @@ describe("Pause all and Resume all", () => {
     });
 
     it("keeps two runs folded when the reader last folded the list", async () => {
-      localStorage.setItem("marotte.ui-state", JSON.stringify({ run_bar_open: false }));
+      localStorage.setItem("marotte.ui-state", JSON.stringify({ hold_open: "" }));
       await mountN(2, billed(running));
       expect(toggleEl().getAttribute("aria-expanded")).toBe("false");
       expect(bar.hasAttribute("data-folded")).toBe(true);
