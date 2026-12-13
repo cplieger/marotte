@@ -153,9 +153,6 @@ type Engine struct {
 	exitReason exitReason
 	workDir    string
 	cliPath    string
-	// kiroVersion is the active kiro-cli version (WithKiroVersion), whose runtime entry holds the node the launcher
-	// runs; "" when the install is unmanaged.
-	kiroVersion string
 	// stateDir is EngineOpts.StateDir, where the launcher keeps Node's compile cache.
 	stateDir   string
 	agentShell string
@@ -164,8 +161,12 @@ type Engine struct {
 	// extraEnv is appended to the engine's environment so the active install directory leads PATH. Empty leaves the
 	// screened inherited env.
 	extraEnv []string
-	// nodeArgs are the node flags the launcher put on the agent server's argv (withKASNodeLauncher), nil without it.
+	// nodeArgs are the node flags the launcher puts on the agent server's argv (withKASNodeLauncher), nil without it;
+	// the flags leave once the launcher reports it ran node without them (noteLauncherFallback). Guarded by mu once
+	// the process starts.
 	nodeArgs []string
+	// onThroughputOff is WithThroughputHook's.
+	onThroughputOff func(marotte.ThroughputOff)
 	// startIgnoreFiles and startTerminalTimeoutMs are what Start left KAS holding (StartLive). Guarded by mu.
 	startIgnoreFiles []string
 	// engineGroups are the process groups below kiro-cli's own (noteEngineGroups). Guarded by mu.
@@ -233,8 +234,11 @@ func WithExitHook(fn func(ExitInfo)) Option { return func(e *Engine) { e.onExit 
 // closes the session.
 func WithDetachHandler(fn func(DetachedSession)) Option { return func(e *Engine) { e.onDetach = fn } }
 
-// WithKiroVersion names the active kiro-cli version, cliPath's version, "" when the install is unmanaged.
-func WithKiroVersion(v string) Option { return func(e *Engine) { e.kiroVersion = v } }
+// WithThroughputHook is called with why the engine runs without the high throughput optimizations its setting asks
+// for, at most once per engine and possibly on the stderr reader's goroutine.
+func WithThroughputHook(fn func(marotte.ThroughputOff)) Option {
+	return func(e *Engine) { e.onThroughputOff = fn }
+}
 
 // WithGeneration labels this engine's log lines with the owner's spawn count.
 func WithGeneration(gen uint64) Option { return func(e *Engine) { e.generation = gen } }

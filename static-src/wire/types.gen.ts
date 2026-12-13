@@ -1551,6 +1551,11 @@ export interface EngineStatus {
   since: string;
   last_exit?: EngineExit;
   state: EngineState;
+  /**
+   * HighThroughputOff is why the ready engine runs without the high throughput optimizations its setting asks for;
+   * "" while it runs with them, while the setting is off and while no engine is ready.
+   */
+  high_throughput_off?: string;
   busy: EngineBusy;
   restart: EngineRestart;
   version: EngineStatusVersion;

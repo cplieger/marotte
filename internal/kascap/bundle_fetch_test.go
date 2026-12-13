@@ -17,9 +17,11 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -58,8 +60,11 @@ var fetched struct {
 }
 
 type fetchResult struct {
-	err      error
-	nodeErr  error
+	err     error
+	nodeErr error
+	cliErr  error
+	// cli is the kiro-cli binary kept on disk for a test to run, for this machine's architecture only.
+	cli      string
 	src, url string
 	node     bundledNode
 	acp      acpFallback
@@ -234,6 +239,9 @@ func fetchKAS(ctx context.Context, version, arch, digest string) (res fetchResul
 		res.err = err
 		return res
 	}
+	if arch == runtime.GOARCH {
+		res.cli, res.cliErr = keepCLI(cli)
+	}
 	if res.node, res.nodeErr = embeddedNode(cli); res.nodeErr != nil {
 		res.nodeErr = fmt.Errorf("%s in %s: %w", cliMember, res.url, res.nodeErr)
 	}
@@ -245,6 +253,35 @@ func fetchKAS(ctx context.Context, version, arch, digest string) (res fetchResul
 	}
 	res.src = string(server)
 	return res
+}
+
+// keepCLI writes this machine's kiro-cli binary into a folder of its own, which outlives the fetch so a test can run
+// it; TestMain removes it (removeKeptCLIs).
+func keepCLI(cli []byte) (string, error) {
+	dir, err := os.MkdirTemp("", "kascap-cli-*")
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "kiro-cli")
+	// Under ForkLock, or a parallel test's fork holds the file open for writing and its exec fails with ETXTBSY
+	// (https://go.dev/issue/22315).
+	syscall.ForkLock.RLock()
+	err = os.WriteFile(path, cli, 0o700) // #nosec G306 -- the binary must be executable
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		return "", errors.Join(err, os.RemoveAll(dir))
+	}
+	return path, nil
+}
+
+func removeKeptCLIs() {
+	fetched.mu.Lock()
+	defer fetched.mu.Unlock()
+	for _, res := range fetched.byArch {
+		if res.cli != "" {
+			_ = os.RemoveAll(filepath.Dir(res.cli))
+		}
+	}
 }
 
 func downloadVerified(ctx context.Context, url, digest, dst string) error {

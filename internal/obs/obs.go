@@ -34,6 +34,12 @@ var promptFailureClasses = []string{
 	"fatal", "pipe_death", "busy", "transient", "throttled", "rejected", "auth", "signin_outage", "hook_blocked",
 }
 
+// throughputOffReasons are the names marotte.ThroughputOff gives why the engine runs without the high throughput
+// optimizations.
+var throughputOffReasons = []string{
+	"node_path_set", "server_path_set", "cli_unreadable", "launcher_unknown", "node_unverified", "node_version",
+}
+
 // signInStates are the names marotte.SignInState gives the Kiro sign-in's state.
 var signInStates = []string{"ok", "failing", "signed_out", "none"}
 
@@ -160,6 +166,10 @@ var (
 		measure.UnitNone, []string{"state"}, measure.WithSeed(each(signInStates)...))
 	engineUp = measure.NewGauge("engine_up", "1 while the agent engine is ready to take prompts, else 0.",
 		measure.UnitNone)
+	engineThroughputOff = measure.NewLabeledGauge("engine_high_throughput_off",
+		"1 for why the ready agent engine runs without the high throughput optimizations its setting asks for, "+
+			"0 for the other reasons; all 0 while it runs with them, while the setting is off and while no engine is ready.",
+		measure.UnitNone, []string{labelReason}, measure.WithSeed(each(throughputOffReasons)...))
 	// The memory gauges carry no label; a labeled gauge is what lets Delete take a series off the page.
 	engineResident = measure.NewLabeledGauge("engine_resident_memory_bytes",
 		"Resident memory of the running agent engine's node process at its last sample.", measure.UnitBytes, nil)
@@ -237,11 +247,11 @@ var (
 
 func init() {
 	registry.MustRegister(buildInfo, engineExits, promptFailures, signInSaveFailures, signInState, engineUp, engineResident,
-		engineHeapLimit, unattendedRunFailures, unattendedApprovals, botUnattendedAnswers, slotsNotStarted, scheduleFailedSlots,
-		scheduleNextDue, triggerBlocked, triggerQueueFull, triggerPollFailures, triggerGaps, ruleEvaluations,
-		ruleDeliveries, ruleQueueEvents, ruleWriteFailing, retentionRemoved, retentionRemovalFailures, retentionDeadline,
-		retentionLastSuccess, engineIndexWrite, retentionLastPrune, retentionLastPruneSteps, retentionSignalMissing,
-		retentionSignalParseFailures, unownedSessionFrames)
+		engineThroughputOff, engineHeapLimit, unattendedRunFailures, unattendedApprovals, botUnattendedAnswers,
+		slotsNotStarted, scheduleFailedSlots, scheduleNextDue, triggerBlocked, triggerQueueFull, triggerPollFailures,
+		triggerGaps, ruleEvaluations, ruleDeliveries, ruleQueueEvents, ruleWriteFailing, retentionRemoved,
+		retentionRemovalFailures, retentionDeadline, retentionLastSuccess, engineIndexWrite, retentionLastPrune,
+		retentionLastPruneSteps, retentionSignalMissing, retentionSignalParseFailures, unownedSessionFrames)
 	buildInfo.Set(version.Build)
 }
 
@@ -308,6 +318,18 @@ func EngineUp(ready bool) {
 		v = 1
 	}
 	engineUp.Set(v)
+}
+
+// EngineThroughputOff sets marotte_engine_high_throughput_off: 1 for reason, one of throughputOffReasons, and 0 for
+// the others; "" sets every reason 0.
+func EngineThroughputOff(reason string) {
+	for _, r := range throughputOffReasons {
+		v := 0.0
+		if r == reason {
+			v = 1
+		}
+		engineThroughputOff.Set(v, r)
+	}
 }
 
 // EngineMemory records the running engine's last memory sample. A heapLimitBytes of 0 or less is an unknown limit and

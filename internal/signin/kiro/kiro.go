@@ -184,7 +184,7 @@ func (b *Backend) Poll(ctx context.Context, d signin.DeviceStart, choose signin.
 	if r.RefreshToken == "" {
 		return signin.Credential{}, &signin.FailureError{Text: textOIDCRefused, Err: errors.New("kiro: the token response has no refresh token")}
 	}
-	if err := b.attachProfile(ctx, st.ep.profileHosts, choose, &r); err != nil {
+	if err := b.attachProfile(ctx, st.ep, choose, &r); err != nil {
 		return signin.Credential{}, err
 	}
 	r.Email = b.readEmail(ctx, b.profileManagement(r.ProfileArn, st.ep), r.AccessToken, r.kasProfileArn())
@@ -194,13 +194,14 @@ func (b *Backend) Poll(ctx context.Context, d signin.DeviceStart, choose signin.
 	return r.credential()
 }
 
-// attachProfile stores the account's Kiro profile, the user's pick when it has several, and fails the sign-in when
-// it has none. Builder ID is not looked up: the service denies it the lookup, and its profile is builderIDProfileArn.
-func (b *Backend) attachProfile(ctx context.Context, hosts []string, choose signin.Choose, r *record) error {
+// attachProfile stores the account's Kiro profile, the user's pick when several are open to device-code sign-in, and
+// fails the sign-in when none is. Builder ID is not looked up: the service denies it the lookup, and its profile is
+// builderIDProfileArn.
+func (b *Backend) attachProfile(ctx context.Context, ep endpoints, choose signin.Choose, r *record) error {
 	if r.Provider == providerBuilderID {
 		return nil
 	}
-	profiles, err := b.listProfiles(ctx, hosts, r.AccessToken)
+	profiles, err := b.listProfiles(ctx, ep.profileHosts, r.AccessToken)
 	switch {
 	case err == nil:
 	case ctx.Err() != nil:
@@ -209,6 +210,12 @@ func (b *Backend) attachProfile(ctx context.Context, hosts []string, choose sign
 		return &signin.FailureError{Text: textNoProfile, Err: err}
 	default:
 		return &signin.FailureError{Text: textProfileUnreachable, Err: err}
+	}
+	if profiles = b.openToDeviceCode(ctx, profiles, ep, r.AccessToken); len(profiles) == 0 {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &signin.FailureError{Text: textDeviceCodeClosed, Err: errors.New("kiro: every profile has device-code sign-in disabled")}
 	}
 	p, err := pickProfile(ctx, profiles, choose)
 	if err != nil {

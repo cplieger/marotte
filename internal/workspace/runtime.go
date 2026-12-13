@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"github.com/cplieger/marotte/internal/kasnode"
 )
 
 // KASLookup is the environment kiro-cli resolves its unpacked KAS runtime (node and the agent
@@ -32,16 +34,13 @@ type KASRuntime struct {
 	Server string
 }
 
-// kasServerRel is the agent server's path inside a runtime's kas/ tree.
-var kasServerRel = filepath.Join("node_modules", "@kiro", "agent", "dist", "server", "acp-server.js")
-
 // runtimeEntryRe is a runtime entry's name, <version>-<16 hex>.
 var runtimeEntryRe = regexp.MustCompile(`^(.+)-[0-9a-f]{16}$`)
 
 // Roots are the folders kiro-cli can unpack its runtime into, in the order it tries them
 // (crates/chat-cli/src/embedded_tui/runtime_dir.rs): KIRO_RUNTIME_DIR when absolute, then the
 // data dir's runtime/ ($XDG_DATA_HOME, else $HOME/.local/share, then kiro-cli/runtime). kiro-cli
-// uses the data dir only when it cannot write KIRO_RUNTIME_DIR; Entries reads the first root that
+// uses the data dir only when it cannot write KIRO_RUNTIME_DIR; entries reads the first root that
 // holds an entry. None when neither resolves.
 func (l KASLookup) Roots() []string {
 	var roots []string
@@ -58,10 +57,10 @@ func (l KASLookup) Roots() []string {
 	return roots
 }
 
-// Entries are the complete <version>-<16 hex> entries of version ("" for any version), by name,
+// entries are the complete <version>-<16 hex> entries of version ("" for any version), by name,
 // under the first root that holds one, whether or not kiro-cli could write an earlier root. Each kiro-cli start deletes every other version's entry
 // that no running kiro-cli holds, so a stopped version's entry can vanish between calls.
-func (l KASLookup) Entries(version string) []KASRuntime {
+func (l KASLookup) entries(version string) []KASRuntime {
 	for _, root := range l.Roots() {
 		if rts := runtimeEntries(root, version); len(rts) > 0 {
 			return rts
@@ -71,11 +70,11 @@ func (l KASLookup) Entries(version string) []KASRuntime {
 }
 
 // Find returns where kiro-cli runs KAS from for version: KIRO_KAS_NODE_PATH as given for the
-// node, and version's first entry (Entries). An empty version accepts only a sole entry. Call it
+// node, and version's first entry (entries). An empty version accepts only a sole entry. Call it
 // per use: kiro-cli unpacks the entry at its first start.
 func (l KASLookup) Find(version string) KASRuntime {
 	var rt KASRuntime
-	if rts := l.Entries(version); len(rts) > 0 && (version != "" || len(rts) == 1) {
+	if rts := l.entries(version); len(rts) > 0 && (version != "" || len(rts) == 1) {
 		rt = rts[0]
 	}
 	if l.NodeOverride != "" {
@@ -99,7 +98,7 @@ func runtimeEntries(root, version string) []KASRuntime {
 		}
 		rts = append(rts, KASRuntime{
 			Node:   existing(filepath.Join(dir, "node")),
-			Server: existing(filepath.Join(dir, "kas", kasServerRel)),
+			Server: existing(filepath.Join(dir, kasnode.ServerRel)),
 		})
 	}
 	return rts

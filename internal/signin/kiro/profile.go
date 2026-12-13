@@ -30,8 +30,13 @@ const (
 )
 
 type profile struct {
-	Arn         string `json:"arn"`
-	ProfileName string `json:"profileName"`
+	Arn           string `json:"arn"`
+	ProfileName   string `json:"profileName"`
+	OptInFeatures struct {
+		DeviceCodeSignIn struct {
+			Toggle string `json:"toggle"`
+		} `json:"deviceCodeSignIn"`
+	} `json:"optInFeatures"`
 }
 
 // errNoProfile is every control plane answering with no usable profile.

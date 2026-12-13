@@ -2,16 +2,25 @@ package kascap
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/kasnode"
+	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -100,6 +109,58 @@ On Node 24 or later drop --experimental-async-context-frame from kasnode.Flags: 
 					active, arch, res.node.version, kasnode.ValidatedNodeVersion, res.node.version)
 			}
 		})
+	}
+}
+
+// TestLauncherFindsTheBundledNode fails a pull request that moves the kiro-cli pin onto a release whose agent server
+// start the launcher cannot follow. kiro-cli runs KIRO_KAS_NODE_PATH once it has unpacked its runtime entry, and the
+// launcher finds that entry's node from the arguments alone (kasnode.EntryNode): a server named by a relative path or
+// outside the entry fails every engine start while High throughput optimizations is on, and a node other than the
+// one whose hash kiro-cli stores runs without the flags.
+func TestLauncherFindsTheBundledNode(t *testing.T) {
+	active := activeKASVersion(t)
+	if !slices.Contains(changedArchesOnThisPR(t), runtime.GOARCH) {
+		t.Skipf("the pinned kiro-cli runs only on a pull request that changes its %s pin", runtime.GOARCH)
+	}
+	res := fetchedArchive(t, active, runtime.GOARCH)
+	if res.cliErr != nil || res.nodeErr != nil {
+		t.Fatalf("kiro-cli %s (%s): keep the binary: %v; read its node: %v", active, runtime.GOARCH, res.cliErr, res.nodeErr)
+	}
+	dir := t.TempDir()
+	home, fake, argvFile := filepath.Join(dir, "home"), filepath.Join(dir, "node"), filepath.Join(dir, "argv")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\0' \"$0\" \"$@\" > '"+argvFile+"'\nexit 1\n"), 0o700) // #nosec G306 -- the fake node must be executable
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatalf("Setup: write the fake node: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, res.cli, "acp", "--agent-engine", "v3", "--auth-method", "client")
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), kasnode.NodePathVar + "=" + fake}
+	testhome.CheckEnv(t, cmd.Env)
+	cmd.WaitDelay = 5 * time.Second
+	// kiro-cli exits once its agent server does, which the fake node does at once.
+	out, _ := cmd.CombinedOutput()
+	raw, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatalf("kiro-cli %s never ran %s: %v\nits output: %s", active, kasnode.NodePathVar, err, out)
+	}
+	args := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	node, ok := kasnode.EntryNode(args)
+	if !ok {
+		t.Fatalf("kiro-cli %s runs its node as %q, which names no agent server at an absolute <entry>/%s, so marotte's launcher exits and the engine cannot start",
+			active, args, kasnode.ServerRel)
+	}
+	if runtimeDir := filepath.Join(home, ".local", "share", "kiro-cli", "runtime"); filepath.Dir(filepath.Dir(node)) != runtimeDir {
+		t.Errorf("the launcher's node is %s, want a runtime entry's node under %s", node, runtimeDir)
+	}
+	if sum, err := kasnode.FileSHA256(node); err != nil || sum != res.node.sha256 {
+		t.Errorf("the launcher's node %s hashes to %q (%v), want %s, the hash kiro-cli stores: the launcher would run it without the flags",
+			node, sum, err, res.node.sha256)
 	}
 }
 

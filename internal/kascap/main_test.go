@@ -8,5 +8,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(testhome.Main(m))
+	code := testhome.Main(m)
+	removeKeptCLIs()
+	os.Exit(code)
 }

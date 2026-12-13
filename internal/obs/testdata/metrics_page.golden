@@ -89,6 +89,14 @@ marotte_signin_state{state="failing"} 0
 marotte_signin_state{state="none"} 0
 marotte_signin_state{state="ok"} 0
 marotte_signin_state{state="signed_out"} 0
+# HELP marotte_engine_high_throughput_off 1 for why the ready agent engine runs without the high throughput optimizations its setting asks for, 0 for the other reasons; all 0 while it runs with them, while the setting is off and while no engine is ready.
+# TYPE marotte_engine_high_throughput_off gauge
+marotte_engine_high_throughput_off{reason="cli_unreadable"} 0
+marotte_engine_high_throughput_off{reason="launcher_unknown"} 0
+marotte_engine_high_throughput_off{reason="node_path_set"} 0
+marotte_engine_high_throughput_off{reason="node_unverified"} 0
+marotte_engine_high_throughput_off{reason="node_version"} 0
+marotte_engine_high_throughput_off{reason="server_path_set"} 0
 # HELP marotte_engine_up 1 while the agent engine is ready to take prompts, else 0.
 # TYPE marotte_engine_up gauge
 marotte_engine_up 0
@@ -214,6 +222,14 @@ marotte_signin_state{state="signed_out"} 0
 # HELP marotte_engine_resident_memory_bytes Resident memory of the running agent engine's node process at its last sample.
 # TYPE marotte_engine_resident_memory_bytes gauge
 marotte_engine_resident_memory_bytes 3145728
+# HELP marotte_engine_high_throughput_off 1 for why the ready agent engine runs without the high throughput optimizations its setting asks for, 0 for the other reasons; all 0 while it runs with them, while the setting is off and while no engine is ready.
+# TYPE marotte_engine_high_throughput_off gauge
+marotte_engine_high_throughput_off{reason="cli_unreadable"} 0
+marotte_engine_high_throughput_off{reason="launcher_unknown"} 0
+marotte_engine_high_throughput_off{reason="node_path_set"} 0
+marotte_engine_high_throughput_off{reason="node_unverified"} 0
+marotte_engine_high_throughput_off{reason="node_version"} 0
+marotte_engine_high_throughput_off{reason="server_path_set"} 0
 # HELP marotte_engine_heap_limit_bytes JavaScript heap limit of the running agent engine; absent while the limit is unknown.
 # TYPE marotte_engine_heap_limit_bytes gauge
 marotte_engine_heap_limit_bytes 8388608
@@ -365,6 +381,14 @@ marotte_signin_state{state="signed_out"} 0
 # HELP marotte_engine_resident_memory_bytes Resident memory of the running agent engine's node process at its last sample.
 # TYPE marotte_engine_resident_memory_bytes gauge
 marotte_engine_resident_memory_bytes 4194304
+# HELP marotte_engine_high_throughput_off 1 for why the ready agent engine runs without the high throughput optimizations its setting asks for, 0 for the other reasons; all 0 while it runs with them, while the setting is off and while no engine is ready.
+# TYPE marotte_engine_high_throughput_off gauge
+marotte_engine_high_throughput_off{reason="cli_unreadable"} 0
+marotte_engine_high_throughput_off{reason="launcher_unknown"} 0
+marotte_engine_high_throughput_off{reason="node_path_set"} 0
+marotte_engine_high_throughput_off{reason="node_unverified"} 0
+marotte_engine_high_throughput_off{reason="node_version"} 0
+marotte_engine_high_throughput_off{reason="server_path_set"} 0
 # HELP marotte_schedule_failed_slots Consecutive slots of an enabled schedule that ended without a completed run.
 # TYPE marotte_schedule_failed_slots gauge
 marotte_schedule_failed_slots{rule_id="rule-a"} 0
@@ -509,6 +533,14 @@ marotte_signin_state{state="failing"} 0
 marotte_signin_state{state="none"} 0
 marotte_signin_state{state="ok"} 0
 marotte_signin_state{state="signed_out"} 0
+# HELP marotte_engine_high_throughput_off 1 for why the ready agent engine runs without the high throughput optimizations its setting asks for, 0 for the other reasons; all 0 while it runs with them, while the setting is off and while no engine is ready.
+# TYPE marotte_engine_high_throughput_off gauge
+marotte_engine_high_throughput_off{reason="cli_unreadable"} 0
+marotte_engine_high_throughput_off{reason="launcher_unknown"} 0
+marotte_engine_high_throughput_off{reason="node_path_set"} 0
+marotte_engine_high_throughput_off{reason="node_unverified"} 0
+marotte_engine_high_throughput_off{reason="node_version"} 0
+marotte_engine_high_throughput_off{reason="server_path_set"} 0
 # HELP marotte_engine_up 1 while the agent engine is ready to take prompts, else 0.
 # TYPE marotte_engine_up gauge
 marotte_engine_up 0
