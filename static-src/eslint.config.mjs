@@ -162,6 +162,7 @@ export default [
       "scripts/*.ts",
       "*.config.ts",
       "*.config.mjs",
+      "eslint.config.base.mjs",
       "*.config.js",
       "**/*.test.ts",
       "**/*.fuzz.test.ts",

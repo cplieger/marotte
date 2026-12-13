@@ -168,8 +168,8 @@ func (bc *bridgeCoordinator) armWireGrace(chatID marotte.ChatID, turnID string, 
 	})
 }
 
-// EndPromptCall forgets the named turn's call once it returned: its cancel, its grace and its hold on lc.call.
-func (bc *bridgeCoordinator) EndPromptCall(turn command.TurnRef) {
+// endPromptCall forgets the named turn's call once it returned: its cancel, its grace and its hold on lc.call.
+func (bc *bridgeCoordinator) endPromptCall(turn command.TurnRef) {
 	lc, ok := bc.turns.lookup(turn.Chat)
 	if !ok {
 		return
