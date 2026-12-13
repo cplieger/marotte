@@ -1346,12 +1346,6 @@ function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isTimeout(reason: unknown): boolean {
-  return reason instanceof DOMException && reason.name === "TimeoutError";
-}
-
-const switchTimeout = (): ActionError => new ActionError("timeout", { code: "timeout" });
-
 /** The verdict of a switch: up to three loads of the target's view, re-checking after every wait
  *  that the switch is still the newest and still the tab on screen, so one the reader left never
  *  reverts or toasts. Attempt 1 is the activation half's own refresh; a retry re-runs only the
@@ -1387,11 +1381,8 @@ async function settleSwitch(args: SwitchArgs, signal: AbortSignal): Promise<Swit
       if (!live()) {
         return "superseded";
       }
-      if (isTimeout(signal.reason)) {
-        throw switchTimeout();
-      }
       if (signal.aborted) {
-        throw e; // the dispatch's own cancel: the framework records it as cancelled
+        throw e; // the dispatch's cancel or its timeout: the framework words which
       }
       if (!(e instanceof ActionError)) {
         throw e;
@@ -1410,10 +1401,7 @@ async function settleSwitch(args: SwitchArgs, signal: AbortSignal): Promise<Swit
         if (!live()) {
           return "superseded";
         }
-        if (isTimeout(signal.reason)) {
-          throw switchTimeout();
-        }
-        throw cut; // the dispatch's own cancel
+        throw cut; // the dispatch's cancel or its timeout
       }
       if (!live()) {
         return "superseded";

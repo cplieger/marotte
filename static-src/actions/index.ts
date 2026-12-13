@@ -8,6 +8,7 @@ import {
   type ActionDefinition,
   type ActionInstance,
   type ApiActionDefinition,
+  type TransportActionDefinition,
 } from "@cplieger/reactive/actions";
 import { flushFrames } from "../frame-dispatch.js";
 import { readSignal, readsStopped } from "../read-gate.js";
@@ -27,8 +28,8 @@ function afterFrames<D extends { optimistic?: ((args: never) => unknown) | undef
   };
 }
 
-/** reactive words a string `error` as `<error>: <err.message>`, which carries its developer text once a write may
- *  have run, so a string becomes the {@link failedTo} function. */
+/** reactive shows a string `error` as given, so marotte turns it into the {@link failedTo} lead: the failure's own
+ *  sentence after it, or marotte's in-doubt words when the write may have run. */
 function wordedError<D extends { readonly error?: unknown }>(def: D): D {
   return typeof def.error === "string" ? { ...def, error: failedTo(def.error) } : def;
 }
@@ -151,22 +152,20 @@ function buildsGet<TArgs>(
   }
 }
 
-type TransportDefinition<TArgs, TOp> = Parameters<typeof libTransportAction<TArgs, TOp>>[0];
-
-export function transportAction<TArgs, TOp = unknown>(
-  def: TransportDefinition<TArgs, TOp> & { readonly effect: Effect },
-): Action<TArgs, void> {
+export function transportAction<TArgs, TResult = void, TOp = unknown>(
+  def: TransportActionDefinition<TArgs, TResult, TOp> & { readonly effect: Effect },
+): Action<TArgs, TResult> {
   const { command, effect, ...rest } = def;
   effects.set(def.name, effect);
   return libTransportAction(
-    captureSubjectNames<TArgs, TransportDefinition<TArgs, TOp>>(
+    captureSubjectNames<TArgs, TransportActionDefinition<TArgs, TResult, TOp>>(
       afterFrames({
         ...wordedError(rest),
-        command: (args) => {
+        command: (args: TArgs) => {
           flushFrames();
           return command(args);
         },
-      }),
+      } as TransportActionDefinition<TArgs, TResult, TOp>),
     ),
   );
 }
@@ -199,5 +198,5 @@ export type {
   ActionOutcome,
   DebouncedDispatch,
   ApiErrorInfo,
-  ApiErrorDecision,
+  ErrorDecision,
 } from "@cplieger/reactive/actions";

@@ -709,9 +709,9 @@ async function sendSteerNow(steerID: string, target: string | undefined): Promis
 const NOTHING_STOPPED = "The turn keeps running: the message already left the queue";
 
 /** The statuses that say the delete did not happen and will not: the row still stands, or the
- *  agent already has the words. Anything else (no reply, a 500) may have deleted it, so the
+ *  agent already has the words. Anything else (no reply, a 5xx) may have deleted it, so the
  *  composer keeps the text. */
-export const DEFINITE_REFUSALS: ReadonlySet<number> = new Set([400, 404, 409, 502]);
+export const DEFINITE_REFUSALS: ReadonlySet<number> = new Set([400, 404, 409]);
 
 /** The box is filled BEFORE the delete is dispatched, so a lost reply loses no text; a definite
  *  refusal puts back the draft it replaced, unless that chat's composer has moved on since. */

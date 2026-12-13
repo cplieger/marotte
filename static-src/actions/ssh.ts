@@ -2,7 +2,7 @@
 
 import { ActionError, apiAction } from "./index.js";
 import { seg } from "../path-segment.js";
-import type { ApiErrorDecision, ApiErrorInfo } from "./index.js";
+import type { ApiErrorInfo, ErrorDecision } from "./index.js";
 
 import {
   decodeSSHCheck,
@@ -57,7 +57,7 @@ function readRefusal(body: unknown): SSHRefusal | null {
 }
 
 /** Keeps the failure's breakdown on the error's `cause`, read back by sshFailureOf; the dispatch still fails. */
-function decodeFailure<T>(info: ApiErrorInfo): ApiErrorDecision<T> {
+function decodeFailure<T>(info: ApiErrorInfo): ErrorDecision<T> {
   const failure: SSHFailure = {
     fields: info.status === 400 ? readFields(info.body) : [],
     refusal: info.status === 400 ? null : readRefusal(info.body),

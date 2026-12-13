@@ -125,7 +125,7 @@ describe("syncRefusal", () => {
 
   it("switch CTA dispatches chat.switch_model for the active chat", () => {
     mockGetActive.mockReturnValue({ id: "c1" } as Session);
-    mockSwitch.mockResolvedValue(true);
+    mockSwitch.mockResolvedValue(undefined);
     const wrap = document.createElement("div");
     syncRefusal(wrap, { recommended_model: "model-x" }, prompt());
     const btn = [...wrap.querySelectorAll<HTMLButtonElement>(".refusal-btn")].find((b) =>

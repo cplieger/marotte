@@ -1,7 +1,6 @@
 // The spec tab's page: one Kiro spec's documents, tasks.md as a live checklist.
 
 import { effect, el, signal, touch } from "@cplieger/reactive";
-import { failureText } from "./actions/server-sentence.js";
 import { join as joinKey, split as splitKey } from "@cplieger/keyenc";
 import { createDisclosure } from "./legacy-ui/disclosure.js";
 import { apiGetConditional } from "./api-client.js";
@@ -9,7 +8,7 @@ import { BUS_USER_INPUT_ANSWERED, onBus, onSSE } from "./bus.js";
 import { sendPromptTo, type SendPromptResult } from "./chat-commands.js";
 import { CHROME_ATTR } from "./chrome-attr.js";
 import { mountChatDecisionDock, rerenderDocks, unmountDecisionDock } from "./decision-dock.js";
-import { approveSpecPhase } from "./actions/spec.js";
+import { approvalStatus, approveSpecPhase } from "./actions/spec.js";
 import { renderMarkdownDoc } from "./editor-markdown.js";
 import { openFile } from "./editor-openers.js";
 import { paintStatus } from "./fundamentals/work-status.js";
@@ -876,14 +875,7 @@ async function approvePhase(ref: string, phase: string, hash: string): Promise<v
     return;
   }
   live.approving.delete(phase);
-  if (out.status === "error") {
-    live.failure =
-      out.error.code === "doc_changed"
-        ? `${phase} changed since you read it. Reload before approving`
-        : failureText(out.error, "The approval could not be recorded");
-  } else if (out.status === "cancelled") {
-    live.failure = "The approval was cancelled before it ran";
-  }
+  live.failure = approvalStatus(phase, out);
   await refetch(ref);
   paint(ref);
 }

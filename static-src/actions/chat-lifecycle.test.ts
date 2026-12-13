@@ -28,6 +28,7 @@ import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
 import type { Session } from "../types.js";
 import { IDLE_RUN } from "../run-order.js";
 import { stated, type LivenessSeed } from "../__test-helpers__/model.js";
+import { IN_DOUBT } from "../__test-helpers__/in-doubt.js";
 
 const mockSend = vi.mocked(transportSend);
 const mockFetch = vi.fn();
@@ -196,16 +197,42 @@ describe("chat.switch_model", () => {
   it("applies optimistic model change and sends via transport", async () => {
     mockSend.mockResolvedValue({ ok: true, status: 200 });
     const { switchModel } = await import("./chat.js");
-    const r = await switchModel.dispatch({ chatID: "c1", model: "model-a" });
-    expect(r).toBe(true);
+    const outcome = await switchModel.dispatch({ chatID: "c1", model: "model-a" }).outcome;
+    expect(outcome).toEqual({ status: "success", value: undefined, attempts: 1 });
     expect(get("c1")!.model).toBe("model-a");
   });
 
-  it("rolls back model on failure", async () => {
-    mockSend.mockResolvedValue({ ok: false, status: 500, error: "fail" });
+  it("rolls back model on a refusal", async () => {
+    mockSend.mockResolvedValue({ ok: false, status: 409, error: "the session refused" });
     const { switchModel } = await import("./chat.js");
     await switchModel.dispatch({ chatID: "c1", model: "model-a" });
     expect(get("c1")!.model).toBe("model-x-4");
+    expect(toast.error).toHaveBeenCalledWith(
+      "Could not switch model: the session refused",
+      undefined,
+    );
+  });
+
+  // A 5xx may come after the switch landed, so the picker keeps the new model until the chat's
+  // frame says otherwise, and the replays under the key end in the in-doubt words with a Retry.
+  it("keeps the picked model and says it may have switched when the answer is a 502", async () => {
+    mockSend.mockResolvedValue({ ok: false, status: 502, error: "Bad gateway" });
+    const { switchModel } = await import("./chat.js");
+    const { IDEMPOTENCY_COMMAND_FIELD } = await import("./index.js");
+
+    const outcome = await switchModel.dispatch({ chatID: "c1", model: "model-a" }).outcome;
+
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBe(true);
+    expect(get("c1")!.model).toBe("model-a");
+    expect(toast.error).toHaveBeenCalledWith(
+      `Could not switch model: ${IN_DOUBT}`,
+      expect.objectContaining({ onClick: expect.any(Function) }),
+    );
+    const keys = new Set(
+      mockSend.mock.calls.map((c) => (c[0] as Record<string, unknown>)[IDEMPOTENCY_COMMAND_FIELD]),
+    );
+    expect(mockSend.mock.calls.length, "the 502 is replayed").toBeGreaterThan(1);
+    expect(keys.size, "every replay carries the first key").toBe(1);
   });
 
   it("sends the Off stop as the switch's effort and writes no tier for it", async () => {
@@ -264,7 +291,7 @@ describe("chat.switch_model", () => {
   // The cancelling switch is the close's one request: when it fails, nothing of the gesture stays,
   // its stop included, and no other command was sent for it.
   it("rolls the stop back with the switch that carried it", async () => {
-    mockSend.mockResolvedValue({ ok: false, status: 502, error: "the session refused" });
+    mockSend.mockResolvedValue({ ok: false, status: 409, error: "the session refused" });
     setSessions([makeSession("c1", { effort: "medium", thinking_choice: "on" })]);
     const { switchModel } = await import("./chat.js");
 
@@ -289,13 +316,128 @@ describe("chat.switch_model", () => {
     const outcome = await switchModel.dispatch({ chatID: "c1", model: "model-a", effort: "high" })
       .outcome;
 
-    expect(outcome).toEqual({ status: "success", value: true, attempts: 2 });
+    expect(outcome).toEqual({ status: "success", value: undefined, attempts: 2 });
     const [first, second] = mockSend.mock.calls.map((c) => c[0] as Record<string, unknown>);
     expect(typeof first?.[IDEMPOTENCY_COMMAND_FIELD]).toBe("string");
     expect(second?.[IDEMPOTENCY_COMMAND_FIELD]).toBe(first?.[IDEMPOTENCY_COMMAND_FIELD]);
     expect(second?.["payload"]).toEqual({ model: "model-a", effort: "high" });
     expect(get("c1")!.model).toBe("model-a");
     expect(get("c1")!.effort).toBe("high");
+  });
+
+  // The browser can read offline while marotte, on the LAN, still answers.
+  it("resends a lost switch while the browser reads offline", async () => {
+    const offline = vi.spyOn(Navigator.prototype, "onLine", "get").mockReturnValue(false);
+    onTestFinished(() => {
+      offline.mockRestore();
+    });
+    mockSend
+      .mockResolvedValueOnce({ ok: false, status: 0, error: "Failed to fetch", code: "network" })
+      .mockResolvedValueOnce({ ok: true, status: 200 });
+    const { switchModel } = await import("./chat.js");
+
+    const { outcome } = switchModel.dispatch({ chatID: "c1", model: "model-a" });
+
+    await vi.waitFor(() => {
+      expect(mockSend).toHaveBeenCalledTimes(2);
+    });
+    expect((await outcome).status).toBe("success");
+  });
+});
+
+describe("chat.compact", () => {
+  it("sends compact under the dispatch's idempotency key", async () => {
+    mockSend.mockResolvedValue({ ok: true, status: 200 });
+    const { compactChat } = await import("./chat.js");
+    const { IDEMPOTENCY_COMMAND_FIELD } = await import("./index.js");
+
+    const outcome = await compactChat.dispatch({ chatID: "c1" }).outcome;
+
+    expect(outcome.status).toBe("success");
+    const [cmd] = mockSend.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    expect(cmd).toMatchObject({ type: "compact", chat_id: "c1" });
+    expect(typeof cmd?.[IDEMPOTENCY_COMMAND_FIELD]).toBe("string");
+  });
+
+  it("reports a refusal in the server's sentence", async () => {
+    mockSend.mockResolvedValue({ ok: false, status: 409, error: "a turn is running" });
+    const { compactChat } = await import("./chat.js");
+
+    const outcome = await compactChat.dispatch({ chatID: "c1" }).outcome;
+
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBeFalsy();
+    expect(toast.error).toHaveBeenCalledWith("Compact failed: a turn is running", undefined);
+  });
+
+  it("shows a close during the press in the server's sentence, as a refusal", async () => {
+    mockSend.mockResolvedValue({
+      ok: false,
+      status: 409,
+      error: "the chat's close ended this call",
+      code: "chat_closed",
+    });
+    const { compactChat } = await import("./chat.js");
+
+    const outcome = await compactChat.dispatch({ chatID: "c1" }).outcome;
+
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBeFalsy();
+    expect(toast.error).toHaveBeenCalledWith(
+      "Compact failed: the chat's close ended this call",
+      undefined,
+    );
+  });
+
+  // A second compact summarizes the summary, so a proxy's 502, which may follow a started
+  // compaction, is neither replayed nor offered again.
+  it("says a 502 may have started the compaction, with no Retry", async () => {
+    mockSend.mockResolvedValue({ ok: false, status: 502, error: "upstream" });
+    const { compactChat } = await import("./chat.js");
+
+    const outcome = await compactChat.dispatch({ chatID: "c1" }).outcome;
+
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBe(true);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(`Compact failed: ${IN_DOUBT}`, undefined);
+  });
+});
+
+describe("chat.remove_steer", () => {
+  it("sends steer_remove with the row and the queue flag only when set", async () => {
+    mockSend.mockResolvedValue({ ok: true, status: 200 });
+    const { removeSteer } = await import("./chat.js");
+
+    await removeSteer.dispatch({ chatID: "c1", steerID: "s1" }).outcome;
+    await removeSteer.dispatch({ chatID: "c1", steerID: "s2", queue: true }).outcome;
+
+    expect(mockSend.mock.calls.map((c) => c[0])).toEqual([
+      { type: "steer_remove", chat_id: "c1", payload: { steer_id: "s1" } },
+      { type: "steer_remove", chat_id: "c1", payload: { steer_id: "s2", queue: true } },
+    ]);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("gives a refusal its status and reason, and a 502 the doubt", async () => {
+    mockSend
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        error: "the agent did not answer the clear, so nothing was changed",
+        reason: "no_reply",
+      })
+      .mockResolvedValueOnce({ ok: false, status: 502, error: "Bad gateway" });
+    const { removeSteer } = await import("./chat.js");
+
+    const refused = await removeSteer.dispatch({ chatID: "c1", steerID: "s1" }).outcome;
+    const lost = await removeSteer.dispatch({ chatID: "c1", steerID: "s1" }).outcome;
+
+    expect(refused.status === "error" && refused.error).toMatchObject({
+      status: 409,
+      code: "no_reply",
+      message: "the agent did not answer the clear, so nothing was changed",
+    });
+    expect(refused.status === "error" && refused.error.mayHaveRun).toBeFalsy();
+    expect(lost.status === "error" && lost.error).toMatchObject({ status: 502, mayHaveRun: true });
+    expect(toast.error, "the dock's caller words both").not.toHaveBeenCalled();
   });
 });
 

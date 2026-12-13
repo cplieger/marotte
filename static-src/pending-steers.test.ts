@@ -827,6 +827,22 @@ describe("the steer stack", () => {
     expect(setComposerValueMock.mock.calls).toEqual([["actually target main"]]);
   });
 
+  it("keeps the taken-back text when a proxy answers 502", async () => {
+    removeDispatch.mockReturnValue({
+      outcome: Promise.resolve({
+        status: "error",
+        error: { status: 502, message: "Bad gateway", mayHaveRun: true },
+      }),
+    });
+    recordSteerQueued("chat-1", { id: "steer-1", text: "actually target main", origin: "user" });
+    clickAction(firstRow(), "Edit");
+
+    await vi.waitFor(() => {
+      expect(errorToastMock).toHaveBeenCalledWith("Could not confirm the message was taken back");
+    });
+    expect(restoreRefusedEditMock).not.toHaveBeenCalled();
+  });
+
   it("takes an agent-adjacent row back through the whole-buffer clear", async () => {
     recordSteerQueued("chat-1", { id: "notify-1", text: "workflow done", origin: "agent" });
     clickAction(firstRow(), "Edit");
@@ -2131,7 +2147,23 @@ describe("the steer stack", () => {
     expect(removeAttachmentMock).not.toHaveBeenCalled();
   });
 
-  it.each([400, 404, 409, 502])(
+  it("keeps the follow-up in the composer when a proxy answers 502", async () => {
+    withRun(behindTurn([{ id: "m-q1", text: "look at this" }]));
+    unqueueDispatch.mockReturnValue({
+      outcome: Promise.resolve({
+        status: "error",
+        error: { status: 502, message: "Bad gateway", mayHaveRun: true },
+      }),
+    });
+    clickAction(firstRow(), "Edit");
+
+    await vi.waitFor(() => {
+      expect(errorToastMock).toHaveBeenCalledWith("Couldn't confirm the follow-up was taken back");
+    });
+    expect(restoreRefusedEditMock).not.toHaveBeenCalled();
+  });
+
+  it.each([400, 404, 409])(
     "puts the replaced draft back and drops the staged files on a %i refusal",
     async (status) => {
       withRun(

@@ -33,6 +33,7 @@ import {
   removeKnowledge,
 } from "./knowledge.js";
 import { retryRun } from "./runs.js";
+import { noticeWords } from "./server-sentence.js";
 import { retryUnlessStill, rolledBackWhileStill } from "./still-applying.js";
 import { configureSubjectNotice } from "./subject.js";
 
@@ -68,8 +69,8 @@ beforeEach(() => {
   });
   configure({
     success: vi.fn(),
-    error: (msg) => {
-      m.errors.push(msg);
+    error: (n) => {
+      m.errors.push(noticeWords(n));
     },
   });
   configureSubjectNotice(
@@ -192,8 +193,8 @@ describe("a change kept after an answer that may have run", () => {
     let retry: NotifierRetry | undefined;
     configure({
       success: vi.fn(),
-      error: (_msg, r) => {
-        retry = r;
+      error: (n) => {
+        retry = n.retry;
       },
     });
     let shown = "confirmed";
@@ -243,9 +244,9 @@ describe("a change kept after an answer that may have run", () => {
     let failures = 0;
     configure({
       success: vi.fn(),
-      error: (_msg, r) => {
+      error: (n) => {
         failures += 1;
-        retry ??= r;
+        retry ??= n.retry;
       },
     });
     let shown = "confirmed";

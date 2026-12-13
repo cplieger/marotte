@@ -26,6 +26,7 @@ vi.mock("../run-store.js", () => ({
 
 import { configure, configureApi } from "@cplieger/reactive/actions";
 import { pauseRun, retryRun } from "./runs.js";
+import { noticeWords } from "./server-sentence.js";
 import { configureSubjectNotice } from "./subject.js";
 import { error as toastError, success as toastSuccess } from "../toast.js";
 
@@ -55,15 +56,14 @@ beforeEach(() => {
   m.result.current = undefined;
   m.result.err = undefined;
   m.invalidated.length = 0;
-  // Re-armed per test: configureApi REPLACES the library's fetch and exports no reset.
   stubFetch();
   // The app's boot notifier, so a refusal's sentence is observable (the headless default drops it).
   configure({
     success: (msg) => {
       toastSuccess(msg);
     },
-    error: (msg) => {
-      toastError(msg);
+    error: (n) => {
+      toastError(noticeWords(n));
     },
   });
   configureSubjectNotice(

@@ -146,7 +146,8 @@ export const closePR = apiAction<PRArgs, PRChanged>({
 });
 
 /** Send a held close as the page goes away. The unload cancels an ordinary
- *  request and keeps a keepalive one, and no page is left to show its answer. */
+ *  request and keeps a keepalive one, and no page is left to show its answer.
+ *  A raw fetch: reactive offers keepalive only on httpwire's `clientRequest`. */
 export function sendCloseOnUnload(args: PRArgs): void {
   if (!isSegment(args.forge_id) || !isSegment(args.repo_id)) {
     return;

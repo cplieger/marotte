@@ -1,4 +1,4 @@
-import type { ActionErrorLike, ActionOutcome } from "@cplieger/reactive/actions";
+import type { ActionErrorLike, ActionOutcome, ErrorNotice } from "@cplieger/reactive/actions";
 
 /** marotte's words for a write whose effect is unknown, chosen from the failure's `mayHaveRun` flag. */
 const IN_DOUBT = "it may have gone through, so check before you try again";
@@ -44,6 +44,17 @@ export function saidOr(err: Failure, fallback: string): string {
 /** An action's `error` for a fixed lead, worded by {@link failureText}. */
 export function failedTo(prefix: string): (args: unknown, err: ActionErrorLike) => string {
   return (_args, err) => failureText(err, prefix);
+}
+
+/** "chat.delete" -> "Delete failed": the lead of a definition that gives no words of its own. */
+function leadOf(action: string): string {
+  const tail = (action.split(".").pop() ?? action).replace(/[_-]/g, " ");
+  return `${tail.charAt(0).toUpperCase()}${tail.slice(1)} failed`;
+}
+
+/** A failure notice's words: the definition's own, else its name's lead worded by {@link failureText}. */
+export function noticeWords(n: ErrorNotice): string {
+  return n.words ?? failureText(n.error, leadOf(n.action));
 }
 
 /** A failure's words: the server's sentence after `lead`, else `fallback`, which ends in marotte's in-doubt words

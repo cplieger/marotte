@@ -129,7 +129,7 @@ func TestCmdSteerRemove_EachRefusalReachesTheReaderAsItsClass(t *testing.T) {
 		{refuse: SteerRefuseSettling, wantStatus: http.StatusConflict, wantReason: SteerRefuseSettling},
 		{refuse: SteerRefuseChatGone, wantStatus: http.StatusConflict, wantReason: SteerRefuseChatGone},
 		{refuse: SteerRefuseConsumed, wantStatus: http.StatusConflict, wantReason: SteerRefuseNotWaiting},
-		{refuse: SteerRefuseNoReply, wantStatus: http.StatusBadGateway},
+		{refuse: SteerRefuseNoReply, wantStatus: http.StatusConflict, wantReason: SteerRefuseNoReply},
 	}
 	for _, tc := range cases {
 		t.Run(tc.refuse, func(t *testing.T) {
@@ -202,8 +202,8 @@ func TestCmdSteerRemove_ClearsThenResendsTheKeptRowsAsOneSteer(t *testing.T) {
 }
 
 // A clear with no reply may or may not have emptied the buffer, so the record is
-// told so and nothing is resent: the reader is told nothing changed.
-func TestCmdSteerRemove_AClearWithNoReplyIsAGatewayErrorAndSendsNothing(t *testing.T) {
+// told so and nothing is resent: the reader is refused, told nothing changed.
+func TestCmdSteerRemove_AClearWithNoReplyIsRefusedAndSendsNothing(t *testing.T) {
 	b := newSteerBridge()
 	b.errs[marotte.MethodSessionSteerClear] = errors.New("pipe closed")
 	q := clearingQueue()
@@ -211,8 +211,8 @@ func TestCmdSteerRemove_AClearWithNoReplyIsAGatewayErrorAndSendsNothing(t *testi
 
 	_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
 
-	if statusOf(err) != http.StatusBadGateway {
-		t.Errorf("status = %d, want 502 (body %s)", statusOf(err), errText(err))
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != SteerRefuseNoReply {
+		t.Errorf("status = %d %q, want 409 %q (body %s)", statusOf(err), reasonOf(err), SteerRefuseNoReply, errText(err))
 	}
 	if !slices.Contains(q.callLog(), "remove-no-reply") {
 		t.Errorf("record calls = %v, want the clear reported as unanswered", q.callLog())
@@ -233,8 +233,8 @@ func TestCmdSteerRemove_AClearWhoseFramesNeverFoldChangesNothing(t *testing.T) {
 
 	_, err := cmdSteerRemove(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), removeReq(t, "c1", "steer-b"))
 
-	if statusOf(err) != http.StatusBadGateway {
-		t.Errorf("status = %d, want 502 (body %s)", statusOf(err), errText(err))
+	if statusOf(err) != http.StatusConflict || reasonOf(err) != SteerRefuseNoReply {
+		t.Errorf("status = %d %q, want 409 %q (body %s)", statusOf(err), reasonOf(err), SteerRefuseNoReply, errText(err))
 	}
 	if !slices.Contains(q.callLog(), "remove-no-reply") || q.cleared != nil {
 		t.Errorf("record calls = %v cleared %v, want the clear reported unsettled with no ids", q.callLog(), q.cleared)
@@ -320,7 +320,7 @@ func TestCmdSteerRemove_ADisconnectMidOpStillResubmits(t *testing.T) {
 	}
 }
 
-func TestCmdSteerClear_AClearWithNoReplyIsAGatewayError(t *testing.T) {
+func TestCmdSteerClear_AClearWithNoReplyIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		setup func(b *steerBridge, q *stubSteerQueue)
 		name  string
@@ -338,8 +338,8 @@ func TestCmdSteerClear_AClearWithNoReplyIsAGatewayError(t *testing.T) {
 
 			_, err := cmdSteerClear(t.Context(), steerRolesOf(removeHost(b), NewSteerLedger(), q), clearReq("c1"))
 
-			if statusOf(err) != http.StatusBadGateway {
-				t.Errorf("status = %d, want 502 (body %s)", statusOf(err), errText(err))
+			if statusOf(err) != http.StatusConflict || reasonOf(err) != SteerRefuseNoReply {
+				t.Errorf("status = %d %q, want 409 %q (body %s)", statusOf(err), reasonOf(err), SteerRefuseNoReply, errText(err))
 			}
 			if !slices.Contains(q.callLog(), "discard-no-reply") {
 				t.Errorf("record calls = %v, want the clear reported as unsettled", q.callLog())

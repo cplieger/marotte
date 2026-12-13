@@ -15,7 +15,7 @@ interface RunInspectReply {
 
 interface Outcome {
   status: "success" | "error";
-  error?: { status?: number; message: string };
+  error?: { status?: number; message: string; mayHaveRun?: boolean };
 }
 
 const m = vi.hoisted(() => ({
@@ -118,6 +118,7 @@ import { apiGetOrError } from "./api-client.js";
 import { beginStepMessage, recordStepSteerQueued } from "./run-step-steers.js";
 import { invalidateRun } from "./run-store.js";
 import { openRunDockPanel } from "./__test-helpers__/exec-dock.js";
+import { configureSubjectNotice } from "./actions/subject.js";
 
 // The bar is mounted once per module, as in the app, so every case re-attaches the same elements.
 const form = document.createElement("form");
@@ -375,8 +376,27 @@ describe("run view composer target", () => {
   });
 });
 
-describe("run view refused Edit", () => {
+describe("run view refused Edit and Delete", () => {
   const ID = "wf_edit";
+  const notices: string[] = [];
+  const PROXY_502: Outcome = {
+    status: "error",
+    error: { status: 502, message: "Bad gateway", mayHaveRun: true },
+  };
+  const NO_REPLY: Outcome = {
+    status: "error",
+    error: { status: 409, message: "the agent did not answer the clear, so nothing was changed" },
+  };
+
+  beforeEach(() => {
+    notices.length = 0;
+    configureSubjectNotice(
+      (_subject, message) => {
+        notices.push(message);
+      },
+      () => "",
+    );
+  });
 
   async function showEditable(): Promise<void> {
     m.reply.current = {
@@ -409,7 +429,12 @@ describe("run view refused Edit", () => {
     });
   }
 
-  async function editRefusedLater(): Promise<() => Promise<void>> {
+  async function editRefusedLater(
+    answer: Outcome = {
+      status: "error",
+      error: { status: 409, message: "That message was already read." },
+    },
+  ): Promise<() => Promise<void>> {
     let refuse: (o: Outcome) => void = () => undefined;
     m.outcome.set(
       "steer_remove",
@@ -427,10 +452,7 @@ describe("run view refused Edit", () => {
     edit.click();
     expect(composerInput().value).toBe("use the fixture");
     return async () => {
-      refuse({
-        status: "error",
-        error: { status: 409, message: "That message was already read." },
-      });
+      refuse(answer);
       await vi.waitFor(() => {
         expect(m.dispatched.some((d) => d.startsWith("steer_remove:"))).toBe(true);
       });
@@ -448,6 +470,29 @@ describe("run view refused Edit", () => {
     await refused();
 
     expect(composerInput().value).toBe("draft for review");
+  });
+
+  it("restores the draft and shows the server's sentence for a refusal it can trust", async () => {
+    await showEditable();
+    type("draft for review");
+    const refused = await editRefusedLater(NO_REPLY);
+
+    await refused();
+
+    expect(composerInput().value).toBe("draft for review");
+    expect(notices).toEqual(["the agent did not answer the clear, so nothing was changed"]);
+  });
+
+  // A proxy's 502 may follow a removal that landed, so the taken words stay in the box.
+  it("keeps the taken words when a proxy answers 502", async () => {
+    await showEditable();
+    type("draft for review");
+    const refused = await editRefusedLater(PROXY_502);
+
+    await refused();
+
+    expect(composerInput().value).toBe("use the fixture");
+    expect(notices).toEqual(["Could not confirm the message was taken back"]);
   });
 
   it("keeps what the reader typed over the taken words", async () => {
@@ -506,5 +551,36 @@ describe("run view refused Edit", () => {
     expect(composerInput().value).toBe("use the fixture");
     await pick(ID, "review");
     expect(composerInput().value).toBe("draft for review");
+  });
+
+  async function deleteAnswered(answer: Outcome): Promise<void> {
+    m.outcome.set("steer_remove", Promise.resolve(answer));
+    const del = await vi.waitFor(() => {
+      const btn = stack.querySelector<HTMLButtonElement>('button[aria-label^="Delete"]');
+      if (btn === null) {
+        throw new Error("Setup: the queued row offers no Delete");
+      }
+      return btn;
+    });
+    del.click();
+    await vi.waitFor(() => {
+      expect(notices).toHaveLength(1);
+    });
+  }
+
+  it("shows the server's sentence when a Delete is refused", async () => {
+    await showEditable();
+
+    await deleteAnswered(NO_REPLY);
+
+    expect(notices).toEqual(["the agent did not answer the clear, so nothing was changed"]);
+  });
+
+  it("says only that the Delete failed when a proxy answers 502", async () => {
+    await showEditable();
+
+    await deleteAnswered(PROXY_502);
+
+    expect(notices).toEqual(["Could not delete the message"]);
   });
 });

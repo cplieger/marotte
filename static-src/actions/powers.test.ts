@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
 
 import { configure, configureApi } from "@cplieger/reactive/actions";
 import { installPower, uninstallPower } from "./powers.js";
+import { noticeWords } from "./server-sentence.js";
 
 beforeEach(() => {
   m.reply = { status: 200, body: { ok: true } };
@@ -23,8 +24,8 @@ beforeEach(() => {
   });
   configure({
     success: vi.fn(),
-    error: (msg) => {
-      m.errors.push(msg);
+    error: (n) => {
+      m.errors.push(noticeWords(n));
     },
   });
 });

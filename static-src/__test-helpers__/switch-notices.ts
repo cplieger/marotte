@@ -2,6 +2,7 @@
 // `actionNotice`: the staged subject and name, the sentence and the Retry button.
 import { configure, type NotifierRetry } from "@cplieger/reactive/actions";
 import { takeSubject } from "../actions/subject.js";
+import { noticeWords } from "../actions/server-sentence.js";
 
 export interface Notice {
   readonly level: "success" | "error";
@@ -19,9 +20,9 @@ export function recordNotices(): Notice[] {
       const { subject, name } = takeSubject();
       seen.push({ level: "success", subject, name, message, retry: undefined });
     },
-    error: (message, retry) => {
+    error: (n) => {
       const { subject, name } = takeSubject();
-      seen.push({ level: "error", subject, name, message, retry });
+      seen.push({ level: "error", subject, name, message: noticeWords(n), retry: n.retry });
     },
   });
   return seen;

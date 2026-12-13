@@ -6,7 +6,7 @@ import {
   REPLAY,
   RETRY_STANDARD,
 } from "./index.js";
-import type { ActionErrorLike, ApiErrorInfo, ApiErrorDecision } from "./index.js";
+import type { ActionErrorLike, ApiErrorInfo, ErrorDecision } from "./index.js";
 
 import {
   mcpState,
@@ -59,7 +59,7 @@ function readValidationFields(body: unknown): ValidationField[] {
 
 /** Recovers a 400's per-field breakdown onto the error's `cause`, so the form can mark inputs;
  *  the dispatch still fails. */
-function decodeValidationError<T>(info: ApiErrorInfo): ApiErrorDecision<T> | undefined {
+function decodeValidationError<T>(info: ApiErrorInfo): ErrorDecision<T> | undefined {
   if (info.status !== 400) {
     return undefined;
   }
@@ -296,7 +296,7 @@ function readRegistryFailure(body: unknown): RegistrySearchFailure | undefined {
 
 /** Carries the 502's classification onto the error's `cause`, so the panel can say whether to
  *  wait and for how long. The dispatch still fails. */
-function decodeRegistryFailure<T>(info: ApiErrorInfo): ApiErrorDecision<T> | undefined {
+function decodeRegistryFailure<T>(info: ApiErrorInfo): ErrorDecision<T> | undefined {
   const failure = readRegistryFailure(info.body);
   if (failure === undefined) {
     return undefined;

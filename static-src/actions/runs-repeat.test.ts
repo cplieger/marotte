@@ -34,6 +34,7 @@ import {
   pauseRun,
   resumeRun,
 } from "./runs.js";
+import { noticeWords } from "./server-sentence.js";
 import { error as toastError } from "../toast.js";
 
 beforeEach(() => {
@@ -61,8 +62,8 @@ beforeEach(() => {
   });
   configure({
     success: vi.fn(),
-    error: (msg) => {
-      toastError(msg);
+    error: (n) => {
+      toastError(noticeWords(n));
     },
   });
 });
