@@ -166,6 +166,45 @@ describe("toast — auto-dismiss", () => {
   });
 });
 
+describe("toast — update", () => {
+  it("rewrites the shown toast's message in place, without announcing it again", () => {
+    const release = mountLiveRegions(document.body);
+    try {
+      const dismiss = showToast("Pasting: 4 KB left", "info", 0);
+      vi.advanceTimersByTime(100);
+      dismiss.update("Pasting: 1 KB left");
+      vi.advanceTimersByTime(100);
+      expect(toasts().length).toBe(1);
+      expect(toasts()[0]?.querySelector(".uip-toast-msg")?.textContent).toBe("Pasting: 1 KB left");
+      expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe(
+        "Pasting: 4 KB left",
+      );
+      dismiss();
+      vi.advanceTimersByTime(500);
+      expect(toasts().length).toBe(0);
+    } finally {
+      release();
+    }
+  });
+
+  it("an update made while the toast waits in the queue shows when it mounts", async () => {
+    info("1");
+    info("2");
+    info("3");
+    const queued = showToast("Pasting: 4 KB left", "info", 0);
+    queued.update("Pasting: 1 KB left");
+    flushRaf();
+    (toasts()[0] as HTMLElement).click();
+    vi.advanceTimersByTime(500);
+    flushRaf();
+    // The stack's MutationObserver tags the promoted node in a microtask.
+    await Promise.resolve();
+    const texts = [...document.querySelectorAll(".uip-toast-msg")].map((m) => m.textContent);
+    expect(texts).toContain("Pasting: 1 KB left");
+    expect(texts).not.toContain("Pasting: 4 KB left");
+  });
+});
+
 describe("toast — dismissal", () => {
   it("click dismisses the toast", () => {
     info("hi");

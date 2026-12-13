@@ -9,6 +9,14 @@ import { queryAll } from "./dom.js";
 
 export type { ToastLevel, ToastRetry };
 
+/** The dismiss function a toast call returns. `update` rewrites the toast's message in place and
+ *  does not announce it again; an update made while the toast waits in the queue shows when it
+ *  mounts. */
+export interface ToastDismiss {
+  (): void;
+  readonly update: (message: string) => void;
+}
+
 /** Show an info-level toast. Auto-dismisses after 4s (paused on hover/focus). */
 export function info(message: string): () => void {
   return track(null, () => toast.info(message));
@@ -50,6 +58,10 @@ interface Owed {
   /** The action button's accessible name, when its one-word label alone does not name its target. */
   readonly actionName: string | null;
   mounted: boolean;
+  /** The mounted toast's message element, once it has mounted. */
+  msg: Element | null;
+  /** The latest `update` made before the toast mounted. */
+  text: string | null;
 }
 
 /** One entry per toast shown and not yet mounted, in show order. The stack's queue is FIFO, so the
@@ -71,6 +83,10 @@ function tagMounted(): void {
         continue;
       }
       entry.mounted = true;
+      entry.msg = node.querySelector(".uip-toast-msg");
+      if (entry.text !== null && entry.msg !== null) {
+        entry.msg.textContent = entry.text;
+      }
       if (entry.cls !== null) {
         node.classList.add(entry.cls);
       }
@@ -85,15 +101,15 @@ function track(
   cls: string | null,
   show: () => () => void,
   actionName: string | null = null,
-): () => void {
-  const entry: Owed = { cls, actionName, mounted: false };
+): ToastDismiss {
+  const entry: Owed = { cls, actionName, mounted: false, msg: null, text: null };
   owed.push(entry);
   const dismiss = show();
   tagMounted();
   while (owed.length > MAX_QUEUE) {
     owed.shift();
   }
-  return () => {
+  const close = (): void => {
     tagMounted();
     if (!entry.mounted) {
       const at = owed.indexOf(entry);
@@ -103,6 +119,16 @@ function track(
     }
     dismiss();
   };
+  return Object.assign(close, {
+    update(message: string): void {
+      tagMounted();
+      if (entry.msg !== null) {
+        entry.msg.textContent = message;
+      } else {
+        entry.text = message;
+      }
+    },
+  });
 }
 
 /** Raise a notice that never expires, dropping the OLDEST one past the cap: the
@@ -111,7 +137,7 @@ function showSticky(
   message: string,
   retry: ToastRetry,
   closing: { onClose?: () => void },
-): () => void {
+): ToastDismiss {
   while (sticky.length >= MAX_STICKY) {
     sticky.shift()?.();
   }
@@ -125,7 +151,7 @@ function showSticky(
  *  the toast renders a button that invokes onClick + dismisses, and stays put
  *  until answered or until MAX_STICKY newer ones displace it. `onClose` runs once
  *  when the toast goes, however it goes. */
-export function error(message: string, retry?: ToastRetry, onClose?: () => void): () => void {
+export function error(message: string, retry?: ToastRetry, onClose?: () => void): ToastDismiss {
   const closing = onClose !== undefined ? { onClose } : {};
   if (retry !== undefined) {
     return showSticky(message, retry, closing);
@@ -200,7 +226,7 @@ export function showToast(
   message: string,
   level: ToastLevel = "info",
   durationMs?: number,
-): () => void {
+): ToastDismiss {
   if (durationMs !== undefined) {
     return track(null, () => toast.show(message, { level, duration: durationMs }));
   }

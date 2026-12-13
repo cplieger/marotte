@@ -154,7 +154,7 @@ Reported as [kirodotdev/Kiro#11101](https://github.com/kirodotdev/Kiro/issues/11
 
 ### An open chat keeps its memory setting after you change Memory
 
-When you change **Memory** in **Settings**, a chat that is already open keeps the memory setting kiro-cli recorded for it. A chat started while Memory created memories can go on adding memories after you choose **Use but don't create** or **Off**, for as long as it stays open. kiro-cli gives marotte no way to change an open chat's memory setting in place.
+When you change **Memory** in **Settings**, a chat that is already open keeps the memory setting kiro-cli recorded for it. A chat started while Memory created memories can go on adding memories after you choose **Use but don't create**, for as long as it stays open. kiro-cli gives marotte no way to change an open chat's memory setting in place.
 
 Reported as [kirodotdev/Kiro#12817](https://github.com/kirodotdev/Kiro/issues/12817), open. Choosing **Off** adds a rule to your user permissions file, a deny on `context` matching `memory`, which stops memory writes in every chat, workflow run and kiro-cli session at once. **Off** and **Use but don't create** also reload each open chat's session in the background. In a chat started while Memory created memories, the agent can still save memories under **Use but don't create**, so start a new chat to stop that. Once kiro-cli lets marotte change an open chat's memory setting, marotte sets it there and drops the rule and the reload.
 

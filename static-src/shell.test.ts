@@ -27,6 +27,7 @@ interface Live {
   restartDispatch: (...args: unknown[]) => Promise<unknown>;
   confirmMock: (...args: unknown[]) => Promise<boolean>;
   toastError: (...args: unknown[]) => void;
+  showToast: (...args: unknown[]) => unknown;
   touchCapable: () => boolean;
   els: Record<string, HTMLElement>;
 }
@@ -75,6 +76,7 @@ vi.mock("./confirm.js", () => ({
 }));
 vi.mock("./toast.js", () => ({
   error: (...args: unknown[]): void => live.toastError(...args),
+  showToast: (...args: unknown[]): unknown => live.showToast(...args),
   info: vi.fn(),
   success: vi.fn(),
 }));
@@ -108,6 +110,7 @@ interface Harness {
   recordShellOpen: ReturnType<typeof vi.fn>;
   restartDispatch: ReturnType<typeof vi.fn>;
   confirmMock: ReturnType<typeof vi.fn>;
+  showToast: ReturnType<typeof vi.fn>;
   getRunCb: () => ((cmd: string) => void) | null;
   endSession: () => void;
   /** Report a connection state on the feature bus, as the kernel does. */
@@ -295,6 +298,7 @@ async function setup(
   const restartDispatch = vi.fn(() => Promise.resolve({ ok: true }));
   const confirmMock = vi.fn(() => Promise.resolve(true));
   const toastError = vi.fn();
+  const showToast = vi.fn(() => Object.assign(vi.fn(), { update: vi.fn() }));
   // initShellPanel reads shellHeight() to restore a persisted height.
   const shellHeight = vi.fn(() => uiStateData.shell_h ?? 0);
 
@@ -312,6 +316,7 @@ async function setup(
     restartDispatch,
     confirmMock,
     toastError,
+    showToast,
     touchCapable: () => device.touchCapable ?? false,
     els: {
       shellBtn,
@@ -347,6 +352,7 @@ async function setup(
     recordShellOpen,
     restartDispatch,
     confirmMock,
+    showToast,
     getRunCb: () => runCb,
     endSession: () => {
       if (endedCb === null) {
@@ -470,8 +476,8 @@ describe("shell.ts: lazy terminal creation", () => {
   });
 
   it("speaks the terminal's announcements through marotte's live region", async () => {
-    // web-terminal-ui mounts no live region of its own: without `announce` its tab moves,
-    // renames and connection changes say nothing to a screen reader.
+    // web-terminal-ui mounts no live region of its own: without `announce` the panel's
+    // connection banner and paste progress say nothing to a screen reader.
     const h = await setup();
     const { mountLiveRegions, _resetForTest } = await import("./legacy-ui/announce.js");
     const release = mountLiveRegions(document.body);
@@ -479,16 +485,40 @@ describe("shell.ts: lazy terminal creation", () => {
       h.mod.initShellPanel();
       h.shellBtn.click();
       const [, opts] = h.createTerminal.mock.calls.at(0) as [HTMLElement, CreateTerminalOptions];
-      opts.announce?.("Renamed to build");
+      opts.announce?.("Session ended");
       await vi.waitFor(() => {
-        expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe(
-          "Renamed to build",
-        );
+        expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe("Session ended");
       });
     } finally {
       _resetForTest();
       release();
     }
+  });
+
+  it("raises the terminal's toasts on marotte's toast stack", async () => {
+    // web-terminal-ui draws no toast of its own: without `toast` a sandbox's start-failure reason
+    // and the clipboard's "Copied" or "Paste blocked" never reach the screen.
+    const h = await setup();
+    h.mod.initShellPanel();
+    h.shellBtn.click();
+    const [, opts] = h.createTerminal.mock.calls.at(0) as [HTMLElement, CreateTerminalOptions];
+
+    opts.toast?.({ message: "Copied" });
+    expect(h.showToast).toHaveBeenLastCalledWith("Copied", "info", undefined);
+    opts.toast?.({ message: "Could not start", ms: 8000 });
+    expect(h.showToast).toHaveBeenLastCalledWith("Could not start", "info", 8000);
+
+    // Paste progress: one sticky toast, rewritten in place, then taken down.
+    const progress = opts.toast?.({ message: "Pasting: 4 KB left", sticky: true });
+    expect(h.showToast).toHaveBeenLastCalledWith("Pasting: 4 KB left", "info", 0);
+    const shown = h.showToast.mock.results.at(-1)?.value as ReturnType<typeof vi.fn> & {
+      update: ReturnType<typeof vi.fn>;
+    };
+    progress?.update("Pasting: 1 KB left");
+    expect(shown.update).toHaveBeenCalledWith("Pasting: 1 KB left");
+    expect(shown).not.toHaveBeenCalled();
+    progress?.dismiss();
+    expect(shown).toHaveBeenCalledTimes(1);
   });
 
   it("reuses the same terminal across close/reopen (no second WebSocket)", async () => {
