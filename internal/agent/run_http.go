@@ -74,6 +74,9 @@ func (rs *Runs) wholeRead(ctx context.Context, id string) (raw json.RawMessage, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if errors.Is(read.inErr, workflow.ErrOtherRun) {
+		return nil, nil, read.inErr
+	}
 	raw = read.rev.served
 	if raw == nil {
 		raw = summarizedOrWhole(id, read.raw)

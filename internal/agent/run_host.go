@@ -1343,6 +1343,9 @@ func (rs *Runs) originOf(ctx context.Context, workflowID string) runOrigin {
 		}
 		return runOrigin{err: fmt.Errorf("%w: reading the run: %w", errRunHostStart, err)}
 	}
+	if errors.Is(r.undecoded, workflow.ErrOtherRun) {
+		return runOrigin{err: fmt.Errorf("%w: %w", errRunHostStart, r.undecoded)}
+	}
 	head, err := headOf(r.raw)
 	if err != nil {
 		return runOrigin{err: fmt.Errorf("%w: the run's state is undecodable: %w", errRunHostStart, err)}

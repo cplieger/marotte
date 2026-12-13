@@ -53,7 +53,6 @@ func (rs *Runs) stepTranscript(ctx context.Context, workflowID, nodePath string)
 			"node_path", nodePath, "error", err, "detail", rpcerr.Details(err))
 		return out, nil
 	}
-	// A KAS refusal errors above; an empty reply or one naming another run fails to decode below.
 	sessionID, err := stepSessionAt(r.in, nodePath)
 	if errors.Is(err, errRunStateUndecodable) {
 		// Not a 404: the path may be real in bytes this build cannot read.

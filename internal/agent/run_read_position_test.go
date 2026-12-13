@@ -98,7 +98,7 @@ func TestHandleRun_ServesTheReadPosition(t *testing.T) {
 
 	t.Run("an unreadable state serves 0 and still answers", func(t *testing.T) {
 		h, br := seedChatParentedRun(t, true)
-		br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(`{"state":{"status":"failed"},"workflowId":"wf_other"}`))
+		br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(`{"state":{"workflowId":"wf_1","status":7},"workflowId":"wf_1"}`))
 		stepTurnsInRunLog(t, h, 1)
 		if got := servedPosition(t, h); got != 0 {
 			t.Errorf("read_position of an unreadable state = %d, want 0", got)

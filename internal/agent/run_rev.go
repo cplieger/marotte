@@ -616,6 +616,9 @@ func (rs *Runs) unheldHeader(ctx context.Context, workflowID string) (json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	if errors.Is(r.undecoded, workflow.ErrOtherRun) {
+		return nil, r.undecoded
+	}
 	ix, err := workflow.IndexRead(r.raw)
 	if err != nil {
 		return nil, err

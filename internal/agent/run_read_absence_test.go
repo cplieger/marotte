@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -125,5 +126,84 @@ func TestStepTranscript_AReplyNotNamingTheRunIsUnavailableNotGone(t *testing.T) 
 				t.Errorf("state = %q, want %q", got.State, marotte.RunStepTranscriptUnavailable)
 			}
 		})
+	}
+}
+
+// otherRunReplies are inspect replies that do not describe wf_1, each with a launching session, a running status and
+// a step capture that a read serving them as wf_1 would hand out.
+var otherRunReplies = map[string]string{
+	"another run's reply": `{"workflowId":"wf_other","state":{"workflowId":"wf_other","status":"running",` +
+		`"parentSessionId":"sess_other","root":{"nodeId":"wf","type":"sequence",` +
+		`"children":[{"nodeId":"review","type":"step","capturedOutput":"other run capture"}]}}}`,
+	"a reply naming no run": `{"state":{"status":"running","parentSessionId":"sess_other","root":{"nodeId":"wf",` +
+		`"type":"sequence","children":[{"nodeId":"review","type":"step","capturedOutput":"other run capture"}]}}}`,
+}
+
+// The run document and its views never serve a reply about another run, or none, as the run asked for: it would show
+// that run's steps and capture, and offer its pause and cancel, under wf_1.
+func TestRunReads_TheDocumentRefusesAReplyNotNamingTheRun(t *testing.T) {
+	t.Parallel()
+	for name, reply := range otherRunReplies {
+		for _, target := range []string{"/api/runs/wf_1", "/api/runs/wf_1?view=header", "/api/runs/wf_1?view=glance"} {
+			t.Run(name+" on "+target, func(t *testing.T) {
+				t.Parallel()
+				h, _, br := newTestHub()
+				t.Cleanup(func() { shutdownHub(t, h) })
+				br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(reply))
+				br.setCallResult(methodKiroWorkflowList, kasRuns(t))
+				mux := http.NewServeMux()
+				(&runRoutes{runs: h.runs, epoch: testEpoch}).register(mux)
+				rec := httptest.NewRecorder()
+
+				mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+
+				body := rec.Body.String()
+				if rec.Code != http.StatusBadGateway {
+					t.Errorf("GET %s = %d %s, want 502", target, rec.Code, body)
+				}
+				for _, leak := range []string{"wf_other", "other run capture", "controls", "sess_other"} {
+					if strings.Contains(body, leak) {
+						t.Errorf("GET %s carries %q: %s", target, leak, body)
+					}
+				}
+			})
+		}
+	}
+}
+
+// An unleased run's origin is never read from a reply about another run, or none: that run's launching session would
+// become this run's host.
+func TestOriginOf_AReplyNotNamingTheRunIsUnreadable(t *testing.T) {
+	t.Parallel()
+	for name, reply := range otherRunReplies {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _, br := newTestHub()
+			t.Cleanup(func() { shutdownHub(t, h) })
+			br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(reply))
+
+			o := h.runs.originOf(t.Context(), "wf_1")
+
+			if !errors.Is(o.err, errRunHostStart) || o.parent.session != "" {
+				t.Errorf("originOf = parent %q err %v, want no parent and errRunHostStart", o.parent.session, o.err)
+			}
+		})
+	}
+}
+
+// A step message's pre-check never reads another run's steps as this run's: the reply is undecodable, not a step
+// that may be sent to.
+func TestPreRefuse_AReplyAboutAnotherRunIsUndecodable(t *testing.T) {
+	t.Parallel()
+	h, _, br := newTestHub()
+	t.Cleanup(func() { shutdownHub(t, h) })
+	br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(`{"workflowId":"wf_2","state":{"workflowId":"wf_2",`+
+		`"status":"running","root":{"nodeId":"wf","type":"sequence","children":[`+
+		`{"nodeId":"build","type":"step","status":"running","sessionId":"sess_build"}]}}}`))
+
+	err := h.runs.preRefuse(t.Context(), "wf_1", workflow.PathKey([]string{"wf", "build"}))
+
+	if !errors.Is(err, errRunStateUndecodable) {
+		t.Errorf("preRefuse = %v, want errRunStateUndecodable", err)
 	}
 }

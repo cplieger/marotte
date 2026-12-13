@@ -1371,6 +1371,8 @@ func TestRawInspect_SeedsOnlyAReplyAboutTheRun(t *testing.T) {
 		"an array":          {`[]`, false},
 		"a string":          {`"a string"`, false},
 		"no state":          {`{"workflowId":"wf_1","state":null}`, false},
+		"a state naming no run": {`{"workflowId":"wf_1","state":{"status":"running","root":{"nodeId":"wf_1",` +
+			`"type":"sequence","children":[{"nodeId":"build","type":"step","sessionId":"sess_build"}]}}}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

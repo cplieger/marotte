@@ -378,8 +378,8 @@ func TestDecodeInspect_Refuses(t *testing.T) {
 			}
 		})
 	}
-	if _, err := DecodeInspect(fixtureRun, json.RawMessage(cases["another run"])); !errors.Is(err, errOtherRun) {
-		t.Errorf("another run's reply = %v, want errOtherRun", err)
+	if _, err := DecodeInspect(fixtureRun, json.RawMessage(cases["another run"])); !errors.Is(err, ErrOtherRun) {
+		t.Errorf("another run's reply = %v, want ErrOtherRun", err)
 	}
 }
 
