@@ -57,9 +57,11 @@ type fakeBridge struct {
 	failAfterCall map[string]error
 	// refuseCancelled refuses a Call whose ctx is already done, unwritten, as the engine's request does.
 	refuseCancelled bool
-	sessionID       string
-	modelID         string
-	effort          string
+	// lateAnswers is KAS's answer to a CallLate whose caller stopped waiting after the write, handed to its late hook.
+	lateAnswers map[string]json.RawMessage
+	sessionID   string
+	modelID     string
+	effort      string
 	// observedEffort is the level the SESSION reported, not the one asked for.
 	observedEffort        string
 	thinking              string
@@ -499,7 +501,7 @@ func (b *fakeBridge) callScript(
 	refuse := b.refuseCancelled
 	b.mu.Unlock()
 	if err := ctx.Err(); refuse && err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", marotte.ErrNotWritten, err)
 	}
 	if err := b.writeRequest(ctx, method, commit); err != nil {
 		return nil, err
@@ -662,6 +664,20 @@ func (b *fakeBridge) AwaitAbandonedPrompt(ctx context.Context) (uint64, bool) {
 func (b *fakeBridge) CallAt(ctx context.Context, method string, params any) (*marotte.RPCResponse, uint64, error) {
 	resp, err := b.Call(ctx, method, params)
 	return resp, b.seqNow(), err
+}
+
+// CallLate is Call, with lateAnswers[method] handed to late once a written call failed on its caller's ctx.
+func (b *fakeBridge) CallLate(
+	ctx context.Context, method string, params any, late func(*marotte.RPCResponse, error),
+) (*marotte.RPCResponse, error) {
+	resp, err := b.Call(ctx, method, params)
+	b.mu.Lock()
+	answer, ok := b.lateAnswers[method]
+	b.mu.Unlock()
+	if ok && isCtxErr(err) && !errors.Is(err, marotte.ErrNotWritten) {
+		go late(&marotte.RPCResponse{Result: answer}, nil)
+	}
+	return resp, err
 }
 
 // seqNow is the read loop position the fake has delivered up to.

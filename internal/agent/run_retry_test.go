@@ -332,6 +332,36 @@ func TestHandleRetry_AVerbLeftUnansweredKeepsItsLeaseAndIsStillApplying(t *testi
 	}
 }
 
+// A retry verb the engine refused before writing it, its deadline spent, never reached KAS: the reply says nothing was
+// sent, never that it is still applying, and the lease the retry minted is given back.
+func TestHandleRetry_AVerbNeverWrittenGivesItsLeaseBack(t *testing.T) {
+	t.Parallel()
+	h, br := seedChatParentedRun(t, true, "final-verify")
+	// A context package parent, so its cancel reaches the retry's own deadline before the hook returns.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	br.mu.Lock()
+	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+		if method == methodKiroWorkflowRetry {
+			cancel()
+			return nil, nil, false, fmt.Errorf("%w: %w", marotte.ErrNotWritten, context.DeadlineExceeded)
+		}
+		return nil, nil, false, nil
+	}
+	br.mu.Unlock()
+
+	rec := httptest.NewRecorder()
+	h.runRoutes.handleRetry(rec, retryReq("wf_1").WithContext(ctx))
+
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "nothing was sent") {
+		t.Errorf("the retry = %d %s, want %d saying nothing was sent", rec.Code, rec.Body.String(),
+			http.StatusServiceUnavailable)
+	}
+	if _, held := h.runs.lease("wf_1"); held {
+		t.Error("the lease minted for a retry never written was kept")
+	}
+}
+
 // An answer to the retry verb that arrived but could not be read may hide a retry KAS took, so the run keeps the
 // lease the retry minted and is re-armed; a -32700 KAS itself sends is a refusal and gives the lease back.
 func TestHandleRetry_AnAnswerThatCouldNotBeReadKeepsItsLease(t *testing.T) {

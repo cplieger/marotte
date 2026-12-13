@@ -449,14 +449,18 @@ var errPromptNotACall = errors.New("session/prompt is written only by Session.Pr
 
 // callAt writes one request positioned on l and waits for its outcome (request), refusing session/prompt.
 func (e *Engine) callAt(
-	ctx context.Context, l *lane, sessionID marotte.SessionID, method string, params any, late func(*marotte.RPCResponse),
+	ctx context.Context, l *lane, sessionID marotte.SessionID, method string, params any,
+	late func(*marotte.RPCResponse, error),
 ) (*marotte.RPCResponse, uint64, error) {
 	if method == marotte.MethodPrompt {
 		return nil, 0, errPromptNotACall
 	}
 	var lateAt func(*marotte.RPCResponse, uint64)
 	if late != nil {
-		lateAt = func(resp *marotte.RPCResponse, _ uint64) { late(resp) }
+		lateAt = func(resp *marotte.RPCResponse, seq uint64) {
+			r, _, err := replyOutcome(pendingReply{resp: resp, seq: seq})
+			late(r, err)
+		}
 	}
 	resp, seq, _, err := e.request(ctx, l, sessionID, method, params, lateAt, nil)
 	return resp, seq, err
@@ -471,7 +475,7 @@ func (e *Engine) request(
 	late func(*marotte.RPCResponse, uint64), commit func() error,
 ) (resp *marotte.RPCResponse, seq uint64, abandoned bool, err error) {
 	if cErr := ctx.Err(); cErr != nil {
-		return nil, 0, false, cErr
+		return nil, 0, false, fmt.Errorf("%w: %w", marotte.ErrNotWritten, cErr)
 	}
 	id := e.nextID.Add(1)
 	if method == methodInitialize {

@@ -130,8 +130,8 @@ func (s *Session) sendRelease() bool {
 }
 
 // lateRelease settles a session whose close result came after its budget; a late refusal leaves custody to re-send.
-func (s *Session) lateRelease(resp *marotte.RPCResponse) {
-	if resp.Error == nil {
+func (s *Session) lateRelease(_ *marotte.RPCResponse, err error) {
+	if err == nil {
 		s.settle()
 	}
 }

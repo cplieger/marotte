@@ -159,6 +159,19 @@ func (s *Session) CallAt(ctx context.Context, method string, params any) (*marot
 	return s.engine.callAt(ctx, s.lane, s.id, method, params, nil)
 }
 
+// CallLate is Call, except that once ctx ends after the write the request stays pending and kiro-cli's answer goes to
+// late with the error Call would have returned for it (marotte.ReplyUnread for one that arrived unreadable). An engine
+// end drops it.
+func (s *Session) CallLate(
+	ctx context.Context, method string, params any, late func(*marotte.RPCResponse, error),
+) (*marotte.RPCResponse, error) {
+	if err := s.callable(); err != nil {
+		return nil, err
+	}
+	resp, _, err := s.engine.callAt(ctx, s.lane, s.id, method, params, late)
+	return resp, err
+}
+
 // PromptAt writes the session's session/prompt and waits for its outcome, as CallAt. commit, when non-nil, runs under
 // the engine's write lock immediately before the frame: its error refuses the write and is the answer, with nothing
 // written, and a nil lets the frame out ahead of every frame written after commit returned.

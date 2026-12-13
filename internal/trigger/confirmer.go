@@ -159,14 +159,15 @@ func (c *Confirmer) LaunchReturned(ruleID, workflowID string, err error) {
 	c.deliver(ruleID, &attemptEvent{kind: launchReturnKind(err), workflowID: workflowID, err: err})
 }
 
-// launchReturnKind reads what a launch's error proves. An in-band refusal, a lease never granted, or a run the
-// confirmer already abandoned prove KAS did not take the invoke; any other error (a deadline, the bridge ending)
-// proves nothing, and the bound decides.
+// launchReturnKind reads what a launch's error proves. An in-band refusal, an invoke never written, a lease never
+// granted, or a run the confirmer already abandoned prove KAS did not take the invoke; any other error (a deadline,
+// the bridge ending) proves nothing, and the bound decides.
 func launchReturnKind(err error) eventKind {
 	switch {
 	case err == nil:
 		return evInvokeOK
-	case errors.Is(err, ErrLeaseNotGranted), errors.Is(err, errAttemptGone), errors.Is(err, errAttemptNotWritten):
+	case errors.Is(err, ErrLeaseNotGranted), errors.Is(err, errAttemptGone), errors.Is(err, errAttemptNotWritten),
+		errors.Is(err, marotte.ErrNotWritten):
 		return evInvokeError
 	}
 	if _, ok := errors.AsType[*marotte.RPCError](err); ok {

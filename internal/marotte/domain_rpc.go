@@ -102,8 +102,9 @@ var ErrSessionBusy = errors.New("session busy")
 // transient failure because the two want opposite actions: a retry on a dead engine only burns time.
 var ErrBridgeExited = errors.New("ACP bridge exited")
 
-// ErrNotWritten is wrapped into a request's error when the engine ended before the request's whole frame reached
-// kiro-cli, so kiro-cli never saw it. An ErrBridgeExited without it may hide a request kiro-cli took.
+// ErrNotWritten is wrapped into a request's error when the engine ended, or the request's ctx was already done,
+// before the request's whole frame reached kiro-cli, so kiro-cli never saw it. An ErrBridgeExited or a ctx error
+// without it may hide a request kiro-cli took.
 var ErrNotWritten = errors.New("the request was not written to kiro-cli")
 
 // ErrFrameTooLarge is the sentinel a Call returns (wrapped in a NON-retryable TransportError) when a

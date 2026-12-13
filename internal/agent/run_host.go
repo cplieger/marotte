@@ -38,9 +38,9 @@ const (
 	keyWorkspacePaths = "workspacePaths"
 )
 
-// unanswered wraps a launch's err with errEngineSlow when the engine ran out of time or was not ready. Only for an
-// error returned before workflow/new is sent: after it, a run may exist and a retry could double it. ctx is the
-// caller's, so a launch its caller abandoned is not the engine's fault.
+// unanswered wraps a launch's err with errEngineSlow when the engine ran out of time or was not ready. Only for an err
+// that leaves no run behind, since a retry could double one: a failure before workflow/new was written, or an invoke
+// failure whose run unstarted deletes. A done ctx is a caller that abandoned the launch, not the engine's fault.
 func unanswered(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return err
@@ -67,8 +67,8 @@ var errTrustUnsettled = errors.New("the agent engine is starting and its Workspa
 var errLaunchNewUnconfirmed = errors.New("the engine's answer to the launch was lost or could not be read, " +
 	"so a run may have been created. Check History before launching again")
 
-// launchTimeout bounds the launch: the host session's door, `workflow/new` and `invoke`, extended through an engine
-// stall (engineOwner.stallAware). A var so a test can shorten it.
+// launchTimeout bounds each half of a launch, extended through an engine stall (engineOwner.stallAware): the steps up
+// to and including `workflow/new`, then the created run's lease and `invoke`. A var so a test can shorten it.
 var launchTimeout = 120 * time.Second
 
 // launch starts one attended run of the recipe for POST /api/runs and returns its workflow id, its name and KAS's
@@ -182,7 +182,6 @@ func (rs *Runs) launchAs(
 		rs.launching.Add(-1)
 		rs.engine.poke()
 	}()
-	budgetEnd := time.Now().Add(launchTimeout)
 	cctx, cancel := rs.engine.stallAware(ctx, launchTimeout)
 	defer cancel()
 	pctx, pcancel := req.prepareContext(cctx)
@@ -226,9 +225,9 @@ func (rs *Runs) launchAs(
 		return "", "", nil, rs.newFailed(ctx, seat, err)
 	}
 	// The run exists: a caller that stops waiting now must not leave it half launched, its row naming a run that
-	// nothing tracks, so the rest keeps the launch's budget and drops the caller's cancel. A stall-aware context's
-	// Deadline is its extension ceiling, not its budget, so the budget's end is carried over instead.
-	rctx, rcancel := rs.engine.stallAware(context.WithoutCancel(ctx), time.Until(budgetEnd))
+	// nothing tracks, so its start drops the caller's cancel. It gets a budget of its own: a slow workflow/new can
+	// spend the first, and the engine refuses a call on a done ctx before writing it, so the run would never start.
+	rctx, rcancel := rs.engine.stallAware(context.WithoutCancel(ctx), launchTimeout)
 	defer rcancel()
 	if sErr := rs.startLaunched(rctx, a, seat, wfID, recipe.Name, &o, unlock); sErr != nil {
 		return wfID, recipe.Name, warnings, sErr
@@ -316,10 +315,10 @@ func (rs *Runs) newFailed(ctx context.Context, seat *launchSeat, err error) erro
 	} else if refusal := attachNewRefusal(err); refusal != nil {
 		return refusal
 	}
-	if ctx.Err() == nil && (verdictOf(err) == kasUnconfirmed || isCtxErr(err)) {
+	if ctx.Err() == nil && (verdictOf(err) == kasUnconfirmed || ctxAfterWrite(err)) {
 		return fmt.Errorf("%w: %w", errLaunchNewUnconfirmed, err)
 	}
-	return err
+	return unanswered(ctx, err)
 }
 
 // hostRun names a host session's lane after its run: run:<wfID> is registered and its forward starts, the frames
@@ -437,13 +436,13 @@ func (rs *Runs) invokeFailed(ctx context.Context, wfID, recipe string, o *launch
 	if o.event != nil {
 		return err
 	}
-	if verdictOf(err) == kasUnconfirmed || isCtxErr(err) {
+	if verdictOf(err) == kasUnconfirmed || ctxAfterWrite(err) {
 		rs.armDeadline(ctx, wfID)
 		slog.Warn("a workflow run's start was sent but its answer was lost; kept as launched",
 			"workflow_id", wfID, "recipe", recipe, "error", err)
 		return fmt.Errorf("%w: %w", errLaunchUnconfirmed, err)
 	}
-	return rs.unstarted(ctx, wfID, o, err)
+	return rs.unstarted(ctx, wfID, o, unanswered(ctx, err))
 }
 
 // unstarted settles a leased run that was created and never started, and returns err. A triggered launch keeps its
@@ -951,8 +950,9 @@ func (rs *Runs) retry(
 		return out, err
 	}
 	if err != nil {
-		// Return the minted lease, except on a context error, where KAS may have taken the retry and would run deadline-less.
-		if minted && !isCtxErr(err) {
+		// Return the minted lease, except on a context error after the write, where KAS may have taken the retry and
+		// would run deadline-less.
+		if minted && !ctxAfterWrite(err) {
 			rs.releaseLease(ctx, workflowID)
 		}
 		return out, err
@@ -1128,12 +1128,16 @@ func (*Runs) retryResidencyErr(ctx context.Context, err error) error {
 	return fmt.Errorf("retry: load the run's session: %w", err)
 }
 
-// retryDeadlineErr labels a verb this call's deadline abandoned errRetryOutcomeUnknown, since KAS may still apply it.
+// retryDeadlineErr labels a verb this call's deadline ended: errRetryOutcomeUnknown once it was written, since KAS may
+// still apply it, else errRunHostSlow.
 func (*Runs) retryDeadlineErr(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("%w: %w", errRetryOutcomeUnknown, err)
+	switch {
+	case ctx.Err() == nil:
+		return err
+	case errors.Is(err, marotte.ErrNotWritten):
+		return fmt.Errorf("%w: %w", errRunHostSlow, err)
 	}
-	return err
+	return fmt.Errorf("%w: %w", errRetryOutcomeUnknown, err)
 }
 
 // errStepStatusRefused means KAS declined the update (a terminal run, a step that is not paused, a caller
@@ -1380,6 +1384,11 @@ func (rs *Runs) unroutableOrigin(workflowID string, origin *runOrigin) error {
 // isCtxErr reports a cancellation or deadline at any depth: KAS may have taken a verb whose context ended.
 func isCtxErr(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// ctxAfterWrite reports a ctx error that ended a call after its write, so kiro-cli may have taken the call.
+func ctxAfterWrite(err error) bool {
+	return isCtxErr(err) && !errors.Is(err, marotte.ErrNotWritten)
 }
 
 // Host requests and the three ask kinds reuse the chat handlers; lifecycle frames go
@@ -1652,7 +1661,7 @@ func (rs *Runs) fetchRecipes(ctx context.Context) ([]marotte.Recipe, error) {
 // is the only place an unattended launch's warnings reach. parent is the id of the session bridge is on, so frames
 // route back to that session. workspacePaths stays for pre-0.63.3 engines.
 func (rs *Runs) workflowNew(
-	ctx context.Context, bridge acpCaller, source string, inputs map[string]string,
+	ctx context.Context, bridge engineSession, source string, inputs map[string]string,
 	defaults marotte.RunDefaults, parent marotte.SessionID, label string,
 ) (id string, warnings []string, err error) {
 	// Always a map: KAS answers "inputs is not iterable" without one.
@@ -1675,9 +1684,9 @@ func (rs *Runs) workflowNew(
 	if defaults.Effort != "" {
 		params["effortLevel"] = defaults.Effort
 	}
-	resp, err := bridge.Call(ctx, methodKiroWorkflowNew, params)
+	resp, err := bridge.CallLate(ctx, methodKiroWorkflowNew, params, rs.deleteLateRun)
 	if cErr := workflow.Classify(err); cErr != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !errors.Is(cErr, marotte.ErrNotWritten) {
 			return "", nil, fmt.Errorf("workflow new: kiro-cli did not answer in time and may have created the run: %w", cErr)
 		}
 		return "", nil, fmt.Errorf("workflow new: %w", cErr)
@@ -1694,6 +1703,51 @@ func (rs *Runs) workflowNew(
 			"warning", logsafe.Field(w))
 	}
 	return res.WorkflowID, res.Warnings, nil
+}
+
+// deleteLateRun deletes the run named by a workflow/new answer that came after its launch stopped waiting: nothing
+// leases or starts that run, and KAS lists a created, never-invoked run as running for good (removeUninvoked).
+func (rs *Runs) deleteLateRun(resp *marotte.RPCResponse, err error) {
+	if err != nil && !marotte.ReplyUnread(err) {
+		return
+	}
+	var res struct {
+		WorkflowID string `json:"workflowId"`
+	}
+	if err != nil || json.Unmarshal(resp.Result, &res) != nil || res.WorkflowID == "" {
+		slog.Warn("kiro-cli answered a launch after it stopped waiting and the answer could not be read, so a run "+
+			"may exist that nothing started; check History", "error", err)
+		return
+	}
+	rs.removeLateRun(res.WorkflowID, lateRunRetry, false)
+}
+
+// lateRunRetry is the wait before a late run's failed delete goes again, doubled after each failure up to
+// deleteReconcileRetry. A var for tests.
+var lateRunRetry = time.Second
+
+// removeLateRun deletes workflowID and tries again until KAS confirms it gone or marotte stops: the run holds no
+// lease, so no orphan sweep or deadline would ever clear it from its recipe.
+func (rs *Runs) removeLateRun(workflowID string, wait time.Duration, warned bool) {
+	release, ok := rs.lifecycle.enterUnlessDraining()
+	if !ok {
+		return
+	}
+	defer release()
+	ctx, cancel := rs.engine.stallAware(rs.lifecycle.shutdownCtx, launchTimeout)
+	defer cancel()
+	got, err := rs.deleteCall(ctx, workflowID, runStop{})
+	if got == kasTook || workflowNotFound(err) {
+		slog.Warn("a workflow run created after its launch stopped waiting was deleted", "workflow_id", workflowID)
+		return
+	}
+	if !warned {
+		slog.Warn("a workflow run created after its launch stopped waiting could not be deleted yet; marotte keeps "+
+			"trying, and if it restarts first, delete the run from History", "workflow_id", workflowID, "error", err)
+	}
+	rs.lifecycle.afterUnlessDraining(wait, func() {
+		rs.removeLateRun(workflowID, min(2*wait, deleteReconcileRetry), true)
+	})
 }
 
 // stalePauseReason is KAS's STALE_RUNNING_PAUSE_REASON for a run whose owner died. A literal: only this reason licenses a cancel.

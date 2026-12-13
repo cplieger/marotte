@@ -166,6 +166,26 @@ var attemptCases = []attemptCase{
 		},
 	},
 	{
+		name:  "9b invoking, invoke error marotte.ErrNotWritten: A5, one cancel, nothing counted",
+		setup: invoking,
+		deliver: func(tc *testConfirmer, r *launchrule.Rule) {
+			tc.LaunchReturned(r.ID, "wf_1",
+				fmt.Errorf("workflow invoke: %w: %w", marotte.ErrNotWritten, context.DeadlineExceeded))
+		},
+		check: func(t *testing.T, tc *testConfirmer, r *launchrule.Rule) {
+			rec := tc.recordOf(r.ID, "wf_1")
+			if rec == nil || rec.state != stateAbandonedCancelling || rec.cause != causeInvokeError {
+				t.Fatalf("record = %+v, want abandoned-cancelling with cause invoke_error", rec)
+			}
+			if got := tc.cancels(); !slices.Equal(got, []string{"wf_1"}) {
+				t.Errorf("cancels = %v, want one", got)
+			}
+			if _, st := tc.memory(r.ID); !st.FailingSince.IsZero() || st.Blocked != "" {
+				t.Errorf("status %+v, want the 24-hour clock not started and no block", st)
+			}
+		},
+	},
+	{
 		name: "10 invoking, run_start: A3",
 		setup: func(tc *testConfirmer, r *launchrule.Rule) {
 			invoking(tc, r)
