@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/ansitext"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/kirorelease"
@@ -28,7 +29,6 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"github.com/cplieger/marotte/internal/sanitize"
-	"github.com/cplieger/marotte/internal/systembin"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -527,33 +527,52 @@ func (rt *Runtime) handleTerminalRequest(ctx context.Context, chatID marotte.Cha
 	}
 }
 
-// agentShell resolves the shell for an agent command line once per process: bash first,
-// POSIX sh as fallback. Through internal/systembin, not exec.LookPath: PATH can hold the
-// toolbelt link dir, which an agent can write. Caching is safe only because the
-// candidate set reads no environment.
-var agentShell = sync.OnceValue(func() string {
-	if p, ok := systembin.Resolve("bash"); ok {
-		return p
-	}
-	return "/bin/sh"
-})
-
-// KAS leaves `args` UNSET and puts the whole line in `command` (kiro-cli 2.18.0), so an absent
-// `args` runs through a shell and a present one, empty included, is an argv. Presence, not length,
-// decides. The env always goes through kirorelease.SetCommandEnv: the command can run the pinned kiro-cli
-// from PATH, and a marotte started under `env -i` has no image ENV to pass on.
-func agentCommand(ctx context.Context, line string, args *[]string, dir string, vars []termEnvVar,
+// KAS leaves `args` UNSET and puts the whole line in `command` (kiro-cli 2.18.0), so an absent `args` runs through a
+// shell and a present one, empty included, is an argv. Presence, not length, decides. A non-empty launcher (the
+// internal/agentshell link) starts both forms lowered; the argv form resolves its program first, so a missing one still
+// fails Start, and keeps the argv[0] KAS sent. The env always goes through kirorelease.SetCommandEnv: the command can
+// run the pinned kiro-cli from PATH, and a marotte started under `env -i` has no image ENV to pass on.
+func agentCommand(ctx context.Context, launcher, line string, args *[]string, dir string, vars []termEnvVar,
 	allowed map[string]struct{},
 ) *exec.Cmd {
 	var cmd *exec.Cmd
-	if args != nil {
+	switch {
+	case args == nil && launcher == "":
+		cmd = exec.CommandContext(ctx, agentshell.Shell(), "-c", line) // #nosec G204 -- agent-controlled
+	case args == nil:
+		cmd = exec.CommandContext(ctx, launcher, "-c", line) // #nosec G204 -- agent-controlled
+	default:
 		cmd = exec.CommandContext(ctx, line, *args...) // #nosec G204 -- agent-controlled
-	} else {
-		cmd = exec.CommandContext(ctx, agentShell(), "-c", line) // #nosec G204 -- agent-controlled
+		if launcher == "" {
+			break
+		}
+		if program, ok := runnable(cmd, dir); ok {
+			argv := append([]string{"-c", `exec -a "$0" "$@"`, line, program}, *args...)
+			cmd = exec.CommandContext(ctx, launcher, argv...) // #nosec G204 -- agent-controlled
+		}
 	}
 	cmd.Dir = dir
-	kirorelease.SetCommandEnv(cmd, termEnv(vars, allowed))
+	env := termEnv(vars, allowed)
+	if launcher != "" {
+		env = append(env, agentshell.EnvVar+"="+launcher)
+	}
+	kirorelease.SetCommandEnv(cmd, env)
 	return cmd
+}
+
+// runnable is the program direct would exec, made absolute against dir, when it is an executable file.
+func runnable(direct *exec.Cmd, dir string) (string, bool) {
+	if direct.Err != nil {
+		return "", false
+	}
+	program := direct.Path
+	if !filepath.IsAbs(program) && dir != "" {
+		program = filepath.Join(dir, program)
+	}
+	if _, err := exec.LookPath(program); err != nil {
+		return "", false
+	}
+	return program, true
 }
 
 func derefArgs(args *[]string) []string {
@@ -700,7 +719,7 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	// the AfterFunc re-attaches shutdown.
 	cmdCtx, cmdCancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(at.lifecycle.shutdownCtx, cmdCancel)
-	cmd := agentCommand(cmdCtx, run.Line, run.Args, dir, params.Env, at.envAllow)
+	cmd := agentCommand(cmdCtx, at.lifecycle.agentShell, run.Line, run.Args, dir, params.Env, at.envAllow)
 	// Own session, so a group or session id read inside the command names only its tree, never
 	// marotte's, and teardown signals the whole session. Headless, so no controlling tty to take.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

@@ -19,6 +19,9 @@ import (
 const (
 	// maxSignInWait bounds a device poll whatever expiry the backend's code carries.
 	maxSignInWait = 16 * time.Minute
+	// choiceWait bounds the wait for a pick after the approval, on top of the device poll's bound: the device
+	// code is spent once approved, so an approval near its expiry still leaves the wait less the profile listing.
+	choiceWait = 10 * time.Minute
 	// renewBudget bounds one renewal, so an engine asking for a credential always gets an answer.
 	renewBudget = 30 * time.Second
 	// verdictWait bounds how long SignOut waits for the worker's verdict, so a sign-out's HTTP
@@ -37,6 +40,7 @@ const (
 const (
 	textSignInFailed  = "The sign-in failed; the server log has the details."
 	textSignInTimeout = "The sign-in was not approved in time. Start the sign-in again."
+	textChoiceTimeout = "The Kiro profile was not chosen in time. Sign in again."
 	textSaveFailed    = "marotte could not save the sign-in; the server log has the details."
 	textUnusable      = "The sign-in service returned a sign-in marotte cannot use; the server log has the details."
 	textNoBackend     = "marotte has no sign-in for this backend."
@@ -91,6 +95,8 @@ type slot struct {
 	basis      *record
 	flight     *flight
 	cancelPoll context.CancelFunc
+	// choice is the current attempt's open question, nil once picked or abandoned.
+	choice *pendingChoice
 	// failingSince is the first transient or short renewal of effective since its last usable one; replacing
 	// effective, a usable renewal or a rejection zeroes it.
 	failingSince time.Time
@@ -111,6 +117,12 @@ type slot struct {
 	// unreachable marks effective as a record the provider gave no usable renewal for: none answered within an
 	// asker's window, or the last one was short. Replacing effective or a usable renewal clears it.
 	unreachable bool
+}
+
+// pendingChoice is one question a Poll is blocked on; picked takes the one answer.
+type pendingChoice struct {
+	picked  chan string
+	options []Option
 }
 
 // currentLocked reports whether attempt is the pending one, not ended or cancelled.
@@ -181,6 +193,7 @@ type Vault struct {
 	answerWindow time.Duration
 	renewGap     time.Duration
 	probeEvery   time.Duration
+	choiceWait   time.Duration
 	gens         atomic.Uint64
 	tickets      atomic.Uint64
 	delivered    uint64
@@ -198,13 +211,14 @@ type config struct {
 	answerWindow time.Duration
 	renewGap     time.Duration
 	probeEvery   time.Duration
+	choiceWait   time.Duration
 }
 
 // Open reads <configDir>/signin.json on disk and returns the vault. It never fails on the file: a refused,
 // unreadable or malformed file is an unavailable Status, and the file is kept. It panics when two
 // backends share an id or a non-empty HostCallback, a programming error in the compiled set.
 func Open(lifetime context.Context, configDir string, disk filemode.Disk, backends ...Backend) *Vault {
-	return open(lifetime, configDir, config{
+	return open(lifetime, configDir, &config{
 		disk:         disk,
 		now:          time.Now,
 		retryBase:    time.Second,
@@ -213,10 +227,11 @@ func Open(lifetime context.Context, configDir string, disk filemode.Disk, backen
 		answerWindow: answerWindow,
 		renewGap:     renewGap,
 		probeEvery:   probeEvery,
+		choiceWait:   choiceWait,
 	}, backends...)
 }
 
-func open(lifetime context.Context, configDir string, cfg config, backends ...Backend) *Vault {
+func open(lifetime context.Context, configDir string, cfg *config, backends ...Backend) *Vault {
 	v := &Vault{
 		lifetime:     lifetime,
 		disk:         cfg.disk,
@@ -233,6 +248,7 @@ func open(lifetime context.Context, configDir string, cfg config, backends ...Ba
 		answerWindow: cfg.answerWindow,
 		renewGap:     cfg.renewGap,
 		probeEvery:   cfg.probeEvery,
+		choiceWait:   cfg.choiceWait,
 	}
 	v.notifyCond = sync.NewCond(&v.notifyMu)
 	for _, b := range backends {
@@ -287,6 +303,9 @@ func (v *Vault) Status(id BackendID) Status {
 	st := Status{
 		Kind:   s.kindLocked(),
 		SignIn: Attempt{ID: s.attempt, State: s.attemptState, Error: s.attemptErr},
+	}
+	if s.choice != nil && s.currentLocked(s.attempt) {
+		st.SignIn.Choices = slices.Clone(s.choice.options)
 	}
 	switch st.Kind {
 	case StatusSignedIn:
@@ -512,7 +531,7 @@ func (v *Vault) StartSignIn(ctx context.Context, id BackendID, p FlowParams) (Pe
 	if d.ExpiresIn > 0 {
 		wait = min(wait, d.ExpiresIn)
 	}
-	pctx, cancel := context.WithTimeout(v.lifetime, wait)
+	pctx, cancel := context.WithTimeout(v.lifetime, wait+v.choiceWait)
 	s.mu.Lock()
 	if !s.currentLocked(attempt) {
 		s.mu.Unlock()
@@ -529,7 +548,9 @@ func (v *Vault) StartSignIn(ctx context.Context, id BackendID, p FlowParams) (Pe
 
 func (v *Vault) poll(ctx context.Context, cancel context.CancelFunc, s *slot, attempt uint64, d DeviceStart) {
 	defer cancel()
-	cred, err := s.b.Poll(ctx, d)
+	cred, err := s.b.Poll(ctx, d, func(ctx context.Context, options []Option) (string, error) {
+		return v.awaitChoice(ctx, s, attempt, options)
+	})
 	if err == nil {
 		if vErr := s.b.Validate(cred); vErr != nil {
 			err = &FailureError{Text: textUnusable, Err: vErr}
@@ -547,6 +568,59 @@ func (v *Vault) poll(ctx context.Context, cancel context.CancelFunc, s *slot, at
 	if s.endAttemptLocked(attempt, AttemptFailed, failureText(ctx, err)) {
 		slog.Warn("sign-in: the sign-in did not complete", "backend", s.decl.Backend, "error", err)
 	}
+}
+
+// awaitChoice publishes options on the current attempt and waits for Choose, ctx's end or choiceWait.
+func (v *Vault) awaitChoice(ctx context.Context, s *slot, attempt uint64, options []Option) (string, error) {
+	pc := &pendingChoice{options: slices.Clone(options), picked: make(chan string, 1)}
+	s.mu.Lock()
+	if !s.currentLocked(attempt) {
+		s.mu.Unlock()
+		return "", ErrSignInCancelled
+	}
+	s.choice = pc
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.choice == pc {
+			s.choice = nil
+		}
+		s.mu.Unlock()
+	}()
+	t := time.NewTimer(v.choiceWait)
+	defer t.Stop()
+	select {
+	case id := <-pc.picked:
+		return id, nil
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", &FailureError{Text: textChoiceTimeout, Err: ctx.Err()}
+		}
+		return "", ctx.Err()
+	case <-t.C:
+		return "", &FailureError{Text: textChoiceTimeout, Err: errors.New("signin: no choice was made")}
+	}
+}
+
+// Choose answers the question the backend's attempt is waiting on with optionID. It fails with errNoChoice when
+// attempt is not current, asks nothing or was already answered, and ErrUnknownChoice when optionID was not offered.
+func (v *Vault) Choose(id BackendID, attempt uint64, optionID string) error {
+	s := v.slots[id]
+	if s == nil {
+		return errUnknownBackend
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pc := s.choice
+	if pc == nil || !s.currentLocked(attempt) {
+		return errNoChoice
+	}
+	if !slices.ContainsFunc(pc.options, func(o Option) bool { return o.ID == optionID }) {
+		return ErrUnknownChoice
+	}
+	pc.picked <- optionID
+	s.choice = nil
+	return nil
 }
 
 func failureText(ctx context.Context, err error) string {

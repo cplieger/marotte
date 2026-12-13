@@ -148,15 +148,15 @@ describe("the login poll", () => {
     });
   });
 
-  it("gives up only after the vault's own 16-minute bound has passed", async () => {
+  it("gives up only after the vault's own bounds, its 16-minute poll and 10-minute choice wait, have passed", async () => {
     whoami = [OLD_ACCOUNT_PENDING];
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const start = Date.now();
     await startSignIn();
-    vi.setSystemTime(start + 16 * 60_000 + 30_000);
+    vi.setSystemTime(start + 26 * 60_000 + 30_000);
     await poll();
     expect(status().textContent).toContain("Code: ABCD-EFGH");
-    vi.setSystemTime(start + 17 * 60_000);
+    vi.setSystemTime(start + 27 * 60_000);
     await vi.advanceTimersByTimeAsync(3000);
     await vi.waitFor(() => {
       expect(status().textContent).toBe("The sign-in did not finish in time. Try again.");
@@ -279,10 +279,163 @@ describe("the sign-in start", () => {
   });
 });
 
+describe("the profile choice", () => {
+  const CHOOSING: WhoamiResponse = {
+    ...OLD_ACCOUNT_PENDING,
+    loginChoices: [
+      { id: "arn:a", label: "Team one", detail: "us-east-1" },
+      { id: "arn:b", label: "Team two", detail: "eu-central-1" },
+    ],
+  };
+
+  function profileButtons(): HTMLButtonElement[] {
+    return [...queryAll<HTMLButtonElement>("#modal-status .modal-btn")];
+  }
+
+  // Closing the modal ends a sign-in a failed case left waiting. It also parks the modal's content, so this block runs
+  // after the cases that read the start URL fields from the document.
+  beforeEach(() => {
+    openModal(maybeEl("login-modal") as HTMLDivElement);
+  });
+  afterEach(async () => {
+    closeModal(maybeEl("login-modal") as HTMLDivElement);
+    await vi.waitFor(() => {
+      expect(doors().every((b) => !b.disabled)).toBe(true);
+    });
+  });
+
+  /** POST /api/login/choice answers `answers` in turn, recording each body. */
+  function answerChoices(...answers: Response[]): unknown[] {
+    const posted: unknown[] = [];
+    worker.use(
+      http.post("/api/login/choice", async ({ request }) => {
+        posted.push(await request.json());
+        return answers[Math.min(posted.length - 1, answers.length - 1)];
+      }),
+    );
+    return posted;
+  }
+
+  async function shownChoices(): Promise<HTMLButtonElement[]> {
+    await startSignIn();
+    await poll();
+    return vi.waitFor(() => {
+      const b = profileButtons();
+      expect(b).toHaveLength(2);
+      return b;
+    });
+  }
+
+  it("shows the attempt's profiles, posts the pick and polls the same attempt until it signs in", async () => {
+    const posted = answerChoices(new HttpResponse(null, { status: 204 }));
+    whoami = [CHOOSING, { ...OLD_ACCOUNT_PENDING, loginState: "signed_in" }];
+    const buttons = await shownChoices();
+    expect(status().textContent).toContain("several Kiro profiles");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Team oneus-east-1",
+      "Team twoeu-central-1",
+    ]);
+    buttons[1]?.click();
+    await vi.waitFor(() => {
+      expect(posted).toEqual([{ attempt: 2, choice: "arn:b" }]);
+    });
+    expect(onLoggedIn).not.toHaveBeenCalled();
+    await poll();
+    await vi.waitFor(() => {
+      expect(onLoggedIn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("shows a refused pick's text and takes a second pick", async () => {
+    const posted = answerChoices(
+      HttpResponse.json({ error: "That choice was not offered." }, { status: 400 }),
+      new HttpResponse(null, { status: 204 }),
+    );
+    whoami = [CHOOSING, { ...OLD_ACCOUNT_PENDING, loginState: "signed_in" }];
+    const buttons = await shownChoices();
+    buttons[0]?.click();
+    await vi.waitFor(() => {
+      expect(status().textContent).toContain("That choice was not offered.");
+    });
+    expect(profileButtons().every((b) => !b.disabled)).toBe(true);
+    expect(
+      doors()
+        .filter((b) => !profileButtons().includes(b))
+        .every((b) => b.disabled),
+    ).toBe(true);
+    buttons[1]?.click();
+    await vi.waitFor(() => {
+      expect(posted).toEqual([
+        { attempt: 2, choice: "arn:a" },
+        { attempt: 2, choice: "arn:b" },
+      ]);
+    });
+    await poll();
+    await vi.waitFor(() => {
+      expect(onLoggedIn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("ends the sign-in with the server's text when nothing waits for the pick", async () => {
+    answerChoices(
+      HttpResponse.json({ error: "This sign-in is not waiting for a choice." }, { status: 409 }),
+    );
+    whoami = [CHOOSING];
+    const buttons = await shownChoices();
+    buttons[0]?.click();
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("This sign-in is not waiting for a choice.");
+    });
+    expect(doors().every((b) => !b.disabled)).toBe(true);
+    const reads = whoamiReads;
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(whoamiReads).toBe(reads);
+  });
+
+  it("shows the attempt's ending while the profiles wait, and reopens the doors", async () => {
+    const posted = answerChoices(new HttpResponse(null, { status: 204 }));
+    whoami = [
+      CHOOSING,
+      {
+        ...OLD_ACCOUNT_PENDING,
+        loginState: "failed",
+        loginError: "The Kiro profile was not chosen in time. Sign in again.",
+      },
+    ];
+    await shownChoices();
+    await poll();
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("The Kiro profile was not chosen in time. Sign in again.");
+    });
+    expect(doors().every((b) => !b.disabled)).toBe(true);
+    const reads = whoamiReads;
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(whoamiReads).toBe(reads);
+    expect(posted).toEqual([]);
+  });
+});
+
 describe("loginPollVerdict", () => {
   const attempt = 2;
   it.each<[string, WhoamiResponse, ReturnType<typeof loginPollVerdict>]>([
     ["the attempt still pending", OLD_ACCOUNT_PENDING, { kind: "waiting" }],
+    [
+      "the attempt waiting for a choice",
+      { ...OLD_ACCOUNT_PENDING, loginChoices: [{ id: "arn:a", label: "Team one" }] },
+      { kind: "choose", choices: [{ id: "arn:a", label: "Team one" }] },
+    ],
+    [
+      "a later attempt waiting for a choice",
+      {
+        ...OLD_ACCOUNT_PENDING,
+        loginAttempt: 3,
+        loginChoices: [{ id: "arn:a", label: "Team one" }],
+      },
+      {
+        kind: "ended",
+        text: "Another sign-in started, so this one stopped. Check the account menu.",
+      },
+    ],
     [
       "the attempt signed in",
       { state: "signed_in", loginAttempt: 2, loginState: "signed_in" },

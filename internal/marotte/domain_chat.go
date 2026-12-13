@@ -686,8 +686,8 @@ type Chat struct {
 	// ThinkingPicks counts the thinking choices written by a pick (PickThinking).
 	ThinkingPicks uint64 `json:"thinking_picks,omitempty"`
 	// SessionCredits is KAS's running credit total for ACPSessionID (session_usage), overwritten;
-	// CreditOffset is the rest of Usage.Credits: retired sessions' totals, step spend and a model
-	// switch's reset. Server-internal, like Keep; only the spend methods below write them.
+	// CreditOffset is the rest of Usage.Credits: retired sessions' totals and step spend, less an
+	// inherited baseline. Server-internal, like Keep; only the spend methods below write them.
 	SessionCredits float64 `json:"session_credits,omitempty"`
 	CreditOffset   float64 `json:"credit_offset,omitempty"`
 	// TurnCount is the newest turn_open's n, the counter windows are read against.
@@ -802,12 +802,6 @@ func (c *Chat) AddSpend(credits float64) {
 		return
 	}
 	c.CreditOffset += credits
-	c.recomputeCredits()
-}
-
-// ResetSpend zeroes the chat's figure, so the current session's later totals count only what follows.
-func (c *Chat) ResetSpend() {
-	c.CreditOffset = -c.SessionCredits
 	c.recomputeCredits()
 }
 

@@ -3,6 +3,7 @@ package kiro
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -35,10 +36,13 @@ type scripted struct {
 }
 
 // fakeAWS serves SSO-OIDC (/client/register, /device_authorization, /token) under hostOIDC and the
-// Kiro control plane (POST / for profiles, GET /Get-Usage-Limits for the email) under
-// hostManagement, and answers 404 to a route asked of the other host.
+// Kiro control plane (POST / for profiles, GET /Get-Usage-Limits for the email) under any host
+// named hostManagement or prefixed by it, and answers 404 to a route asked of another host.
 type fakeAWS struct {
 	srv *httptest.Server
+	// pages, when it holds a control plane's host, answers that host's profile list by the request's
+	// nextToken ("" for the first page); every other control plane answers profiles.
+	pages map[string]map[string]scripted
 	// deviceAnswers is consumed one per device-grant poll; when empty the grant succeeds.
 	deviceAnswers []scripted
 	register      scripted
@@ -106,7 +110,7 @@ func (f *fakeAWS) serve(w http.ResponseWriter, r *http.Request) {
 	f.calls = append(f.calls, call{host: host, path: path, query: r.URL.Query(), auth: r.Header.Get("Authorization"), target: r.Header.Get("X-Amz-Target"), body: string(body)})
 	var answer scripted
 	gate, gone := f.emailGate, f.emailGone
-	oidc, management := host == hostOIDC, host == hostManagement
+	oidc, management := host == hostOIDC, strings.HasPrefix(host, hostManagement)
 	switch {
 	case oidc && path == "/client/register":
 		answer = f.register
@@ -121,6 +125,16 @@ func (f *fakeAWS) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case management && path == "/" && r.Method == http.MethodPost:
 		answer = f.profiles
+		if byToken, ok := f.pages[host]; ok {
+			var q struct {
+				NextToken string `json:"nextToken"`
+			}
+			_ = json.Unmarshal(body, &q)
+			answer, ok = byToken[q.NextToken]
+			if !ok {
+				answer = scripted{status: 400, body: `{"message":"unknown nextToken"}`}
+			}
+		}
 	case management && path == "/Get-Usage-Limits":
 		answer = f.email
 	default:
@@ -175,18 +189,71 @@ func pointAt(b *Backend, base string) {
 		if _, err := endpointsFor(region); err != nil {
 			return endpoints{}, err
 		}
-		return endpoints{oidc: base + "/" + hostOIDC, management: base + "/" + hostManagement}, nil
+		m := base + "/" + hostManagement
+		return endpoints{oidc: base + "/" + hostOIDC, management: m, profileHosts: []string{m}}, nil
 	}
 }
 
-// signInDirect runs Begin and Poll, as the vault does.
+// pointAtHosts is pointAt with the control planes named by region: a region absent from management
+// is served by hostManagement, and profileHosts lists the region's own host, then the others in order.
+func pointAtHosts(b *Backend, base string, management map[string]string, others ...string) {
+	b.resolve = func(region string) (endpoints, error) {
+		if _, err := endpointsFor(region); err != nil {
+			return endpoints{}, err
+		}
+		own := base + "/" + hostManagement
+		if h, ok := management[region]; ok {
+			own = base + "/" + h
+		}
+		hosts := []string{own}
+		for _, h := range others {
+			if base+"/"+h != own {
+				hosts = append(hosts, base+"/"+h)
+			}
+		}
+		return endpoints{oidc: base + "/" + hostOIDC, management: own, profileHosts: hosts}, nil
+	}
+}
+
+// chooser is a scripted signin.Choose: it records each question and answers pick, or err.
+type chooser struct {
+	err    error
+	pick   string
+	asked  [][]signin.Option
+	called int
+	mu     sync.Mutex
+}
+
+func (c *chooser) choose(_ context.Context, options []signin.Option) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.called++
+	c.asked = append(c.asked, slices.Clone(options))
+	return c.pick, c.err
+}
+
+// noChoice is a signin.Choose for a sign-in that must not ask.
+func noChoice(t *testing.T) signin.Choose {
+	return func(context.Context, []signin.Option) (string, error) {
+		t.Error("the sign-in asked for a choice")
+		return "", errors.New("no choice expected")
+	}
+}
+
+// signInDirect runs Begin and Poll, as the vault does, failing the test if Poll asks for a choice.
 func signInDirect(t *testing.T, b *Backend, p signin.FlowParams) (record, error) {
+	t.Helper()
+	return signInChoosing(t, b, p, noChoice(t))
+}
+
+// signInChoosing runs Begin and Poll with choose.
+func signInChoosing(t *testing.T, b *Backend, p signin.FlowParams, choose signin.Choose) (record, error) {
 	t.Helper()
 	d, err := b.Begin(t.Context(), p)
 	if err != nil {
 		return record{}, err
 	}
-	c, err := b.Poll(t.Context(), d)
+	c, err := b.Poll(t.Context(), d, choose)
 	if err != nil {
 		return record{}, err
 	}

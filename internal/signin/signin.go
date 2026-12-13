@@ -59,6 +59,8 @@ type Identity struct {
 	Region      string
 	// Email is "" when the backend could not learn it.
 	Email string
+	// Profile is the account's chosen profile, "" when the backend has none.
+	Profile string
 }
 
 // Status is one backend's sign-in state.
@@ -90,9 +92,22 @@ type Attempt struct {
 	State AttemptState
 	// Error is the user text of a failed attempt.
 	Error string
+	// Choices is non-empty only while a pending attempt waits for Vault.Choose.
+	Choices []Option
 	// ID numbers a vault's attempts from 1.
 	ID uint64
 }
+
+// Option is one choice a backend offers during Poll, every field user-displayable.
+type Option struct {
+	ID     string
+	Label  string
+	Detail string
+}
+
+// Choose asks the user to pick one of options and returns the picked Option.ID. It fails with ctx's error,
+// ErrSignInCancelled when the attempt ended before the ask, or a *FailureError once the vault stops waiting.
+type Choose func(ctx context.Context, options []Option) (string, error)
 
 // FlowParams selects a flow and its inputs.
 type FlowParams struct {
@@ -204,8 +219,9 @@ type Backend interface {
 	// params are an error wrapping ErrInvalidParams.
 	Begin(ctx context.Context, p FlowParams) (DeviceStart, error)
 	// Poll blocks until the user approved, denied or the code expired, or ctx ends. A failure the
-	// user should read is a *FailureError.
-	Poll(ctx context.Context, d DeviceStart) (Credential, error)
+	// user should read is a *FailureError. choose asks the user to pick between options the
+	// approval revealed; Poll returns its error as its own.
+	Poll(ctx context.Context, d DeviceStart, choose Choose) (Credential, error)
 	// Refresh renews c; an error wrapping ErrRejected means the grant is dead.
 	Refresh(ctx context.Context, c Credential) (Credential, error)
 	// Validate refuses a credential the backend cannot use; the vault calls it on every record it
@@ -250,6 +266,10 @@ var (
 	ErrSignInInProgress = errors.New("signin: a sign-in is already in progress")
 	// ErrSignInCancelled is StartSignIn whose attempt a SignOut cancelled before it returned.
 	ErrSignInCancelled = errors.New("signin: the sign-in was cancelled")
+	// errNoChoice is Vault.Choose for an attempt that is not current or is not waiting for a pick.
+	errNoChoice = errors.New("signin: the sign-in is not waiting for a choice")
+	// ErrUnknownChoice is Vault.Choose naming an option the attempt did not offer.
+	ErrUnknownChoice   = errors.New("signin: the choice was not offered")
 	errUnknownBackend  = errors.New("signin: no such backend")
 	errFlowUnsupported = errors.New("signin: the backend does not offer this flow")
 	// errNotSaved is SignOut whose change the file did not take: the account is still signed in.

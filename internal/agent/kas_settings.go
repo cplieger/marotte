@@ -74,11 +74,12 @@ func engineFeatures(d settings.Document) marotte.EngineFeatures {
 	return marotte.EngineFeatures{
 		SteeringReminders:        settingBool(d, settings.KeySteeringReminders),
 		CodeAnalysis:             settingBool(d, settings.KeyCodeAnalysis),
+		CodeIntelligence:         settingBoolOn(d, settings.KeyCodeIntelligence),
 		CodeReview:               settingBool(d, settings.KeyCodeReview),
 		InfraSafety:              settingString(d, settings.KeyCloudFormationSafety, settings.ValidCloudFormationChoice),
 		AutoRouting:              settingString(d, settings.KeyAutoRouting, settings.ValidFeatureChoice),
 		AutoDelegation:           settingString(d, settings.KeyAutoDelegation, settings.ValidFeatureChoice),
-		ModelFallback:            modelFallbackEnabled(d),
+		ModelFallback:            settingBoolOn(d, settings.KeyModelFallback),
 		TerminalCommandTimeoutMs: terminalCommandTimeoutMs(d),
 		MessageDeliveryLimit:     messageDeliveryLimit(d),
 		Knowledge:                knowledgeTuning(d),
@@ -124,15 +125,6 @@ func messageDeliveryLimit(d settings.Document) int {
 	return 0
 }
 
-// modelFallbackEnabled reads the default-on Model fallback switch; absent or invalid is on.
-func modelFallbackEnabled(d settings.Document) bool {
-	var b bool
-	if !d.Into(settings.KeyModelFallback, &b) {
-		return true
-	}
-	return b
-}
-
 // terminalCommandTimeoutMs reads the shell tool's default timeout; 0 is unset.
 func terminalCommandTimeoutMs(d settings.Document) int {
 	var ms int
@@ -146,6 +138,12 @@ func terminalCommandTimeoutMs(d settings.Document) int {
 func settingBool(d settings.Document, key string) bool {
 	var b bool
 	return d.Into(key, &b) && b
+}
+
+// settingBoolOn reads a default-on switch; absent or invalid is on.
+func settingBoolOn(d settings.Document, key string) bool {
+	var b bool
+	return !d.Into(key, &b) || b
 }
 
 // settingString reads a string setting, the zero value for absent or invalid.

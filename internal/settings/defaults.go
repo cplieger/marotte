@@ -87,12 +87,14 @@ const (
 	// (values in agent_features.go). KeyWorkValidation, KeyCloudFormationSafety, KeyAutoRouting and KeyAutoDelegation
 	// are three-state: empty sends nothing, so kiro-cli's own experiment decides; KeyCloudFormationSafety also takes
 	// "enforce". KeyModelFallback sends KAS's refusal and availability fallback flags as true or false, on by default
-	// as in kiro-cli. KeyCodeAnalysis is an engine setting (a restart applies it), KeyBackgroundJobs a session-door one
-	// (open chats reload onto it); KeyBackgroundJobsAutoMove is read only while it is on.
+	// as in kiro-cli. KeyCodeAnalysis and KeyCodeIntelligence are engine settings (a restart applies them), the second
+	// on by default as in kiro-cli's own client; KeyBackgroundJobs is a session-door one (open chats reload onto it),
+	// and KeyBackgroundJobsAutoMove is read only while it is on.
 	KeySpecPlanning           = "spec_planning"
 	KeySpecPlanningAskFirst   = "spec_planning_ask_first"
 	KeySteeringReminders      = "steering_reminders_enabled"
 	KeyCodeAnalysis           = "code_analysis_enabled"
+	KeyCodeIntelligence       = "code_intelligence_enabled"
 	KeyBackgroundJobs         = "background_jobs"
 	KeyBackgroundJobsAutoMove = "background_jobs_auto_move"
 	// KeyDefaultV2 is a session-door setting; off withholds KAS's routing setting rather than stating false.
@@ -209,6 +211,7 @@ var KnownKeys = map[string]struct{}{
 	KeySpecPlanningAskFirst:     {},
 	KeySteeringReminders:        {},
 	KeyCodeAnalysis:             {},
+	KeyCodeIntelligence:         {},
 	KeyBackgroundJobs:           {},
 	KeyBackgroundJobsAutoMove:   {},
 	KeyDefaultV2:                {},

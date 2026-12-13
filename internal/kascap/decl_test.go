@@ -472,7 +472,7 @@ func TestBuildersDoNotAliasTheTable(t *testing.T) {
 		build func() map[string]any
 		key   string
 	}{
-		{"connection", func() map[string]any { return Capabilities(&EngineSpawn{}) }, "codeIntelligence"},
+		{"connection", func() map[string]any { return Capabilities(&EngineSpawn{}) }, "goal"},
 		{"session", func() map[string]any { return SessionMeta(&SessionSpawn{}) }, "backgroundExecution"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,7 +1,7 @@
-// Code-intelligence activation. The LSP half needs .kiro/settings/lsp.json under the work dir,
-// written once by KAS's `init`; sessions then spawn language servers themselves. Init runs
-// when the file is absent and an lsp-marked tool is installed, at boot and after an lsp
-// tool install. KAS never rewrites the file, so deleting it is how a stale set refreshes.
+// Code-intelligence activation. The Code intelligence switch gives every session KAS's code tool; its LSP half needs
+// .kiro/settings/lsp.json under the work dir, written once by KAS's `init`, and sessions then spawn language servers
+// themselves. Init runs when the running engine has the tool, the file is absent and an lsp-marked tool is installed,
+// at boot and after an lsp tool install. KAS never rewrites the file, so deleting it is how a stale set refreshes.
 
 package agent
 
@@ -45,6 +45,9 @@ func (rt *Runtime) ensureCodeIntelligence(ctx context.Context) {
 	ci := rt.codeIntel.Load()
 	if ci == nil || ci.path == "" || ci.gate == nil {
 		return // not wired (tests, or activation disabled)
+	}
+	if !rt.engine.codeIntelligenceNow() {
+		return // KAS refuses init on an engine spawned without its code tool
 	}
 	if _, err := os.Stat(ci.path); err == nil {
 		return // workspace already initialized

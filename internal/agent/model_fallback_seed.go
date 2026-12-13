@@ -39,7 +39,7 @@ func (st *Settings) seedModelFallbacks(ctx context.Context) {
 	}
 	dir := st.lifecycle.configDir
 	d, _, err := settings.Read(ctx, dir)
-	if err != nil || !modelFallbackEnabled(d) {
+	if err != nil || !settingBoolOn(d, settings.KeyModelFallback) {
 		return
 	}
 	done, _, _ := settings.Lookup[[]string](d, settings.KeyModelFallbackSeeded)

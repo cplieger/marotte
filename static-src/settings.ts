@@ -709,7 +709,9 @@ export function renderIdentity(v: IdentityVerdict): void {
   $.userEmail.textContent = account?.email ?? "";
   paintAuthLine();
   bindHealthLine();
-  setSignInRows(account === null ? [] : [account.method, account.startUrl, account.region]);
+  setSignInRows(
+    account === null ? [] : [account.method, account.startUrl, account.region, account.profile],
+  );
   // The server refuses a sign-out while the key signs the engine in.
   const keyed = account?.apiKey === true;
   adoptAPIKeySignIn(keyed);
@@ -720,16 +722,23 @@ export function renderIdentity(v: IdentityVerdict): void {
 /** The account a verdict names, as one comparable key; the usage rows belong to it. */
 function accountOf(v: IdentityVerdict): string {
   return v.state === "signed_in"
-    ? JSON.stringify([v.state, v.email, v.startUrl, v.region])
+    ? JSON.stringify([v.state, v.email, v.startUrl, v.region, v.profile])
     : v.state;
 }
 
-/** ONE writer of the sign-in rows and their separator: method, start URL and region, each hidden when empty. */
-function setSignInRows([method = "", url = "", region = ""]: readonly string[]): void {
+/** ONE writer of the sign-in rows and their separator: method, start URL, region and profile, each hidden when
+ *  empty. */
+function setSignInRows([
+  method = "",
+  url = "",
+  region = "",
+  profile = "",
+]: readonly string[]): void {
   const rows: readonly [HTMLElement, string][] = [
     [$.stSignInMethod, method],
     [$.stSignInURL, url],
     [$.stSignInRegion, region],
+    [$.stSignInProfile, profile],
   ];
   for (const [row, text] of rows) {
     row.textContent = text;
@@ -1076,6 +1085,7 @@ const agentCapabilities: readonly {
     | "spec_planning_ask_first"
     | "steering_reminders_enabled"
     | "code_analysis_enabled"
+    | "code_intelligence_enabled"
     | "code_review_enabled"
     | "background_jobs"
     | "background_jobs_auto_move"
@@ -1093,6 +1103,7 @@ const agentCapabilities: readonly {
   { key: "spec_planning_ask_first", inputID: "flag-spec-ask-first" },
   { key: "steering_reminders_enabled", inputID: "flag-steering-reminders" },
   { key: "code_analysis_enabled", inputID: "flag-code-analysis" },
+  { key: "code_intelligence_enabled", inputID: "flag-code-intelligence" },
   { key: "code_review_enabled", inputID: "flag-code-review" },
   { key: "background_jobs", inputID: "flag-background-jobs" },
   { key: "background_jobs_auto_move", inputID: "flag-background-jobs-auto-move" },

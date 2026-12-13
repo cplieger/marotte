@@ -283,6 +283,7 @@ var configWrites = []struct {
 	{key: settings.KeyBackgroundJobsAutoMove, value: false, reach: reachReopen},
 	{key: settings.KeyDefaultV2, value: true, reach: reachReopen},
 	{key: settings.KeyCodeAnalysis, value: true, reach: reachEngine},
+	{key: settings.KeyCodeIntelligence, value: false, reach: reachEngine},
 	// Both doors: the restart reloads every session, so the engine route covers the session half too.
 	{key: settings.KeyCodeReview, value: true, reach: reachEngine},
 	// Read only while review is on: TestCodeReviewLaunch_ReopensOnlyWhileReviewIsOn.

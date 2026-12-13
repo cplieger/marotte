@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/buffer"
 	"github.com/cplieger/marotte/internal/coalesce"
 	"github.com/cplieger/marotte/internal/command"
@@ -73,6 +74,7 @@ type lifetime struct {
 	done              chan struct{}
 	configDir         string
 	workDir           string
+	agentShell        string
 	uploadsDir        string
 	sensitive         filebrowse.Sensitive
 	inflight          sync.WaitGroup
@@ -533,6 +535,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		},
 		answerBudget:  defaultAnswerBudget,
 		admissionWait: command.AdmissionWait,
+		agentShell:    resolveAgentShell(),
 	}
 	lc.shutdownCtx, lc.shutdownCancel = context.WithCancel(ctx)
 	// Best-effort: an unopenable workDir fails closed at the handlers, not at construction.
@@ -764,6 +767,16 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	lc.loops.Go(func() { runs.attention.loop(lc.done) })
 	h.engine.start()
 	return h
+}
+
+// resolveAgentShell is the agent shell's link, or "" with one WARN when the image lacks it.
+func resolveAgentShell() string {
+	link := agentshell.Resolve(agentshell.Path, os.Executable)
+	if link == "" {
+		slog.Warn("agent shell: the agent's commands run at the engine's CPU priority and out-of-memory rank",
+			"reason", "the link is missing or does not point to this binary", "path", agentshell.Path)
+	}
+	return link
 }
 
 // sessionRoots is the workspace roots a chat session door opens over: its cwd, then the additional directories.

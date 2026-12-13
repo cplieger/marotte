@@ -508,7 +508,8 @@ func TestPersistModelSwitch_NoErrorLogOnSuccess(t *testing.T) {
 }
 
 // A landed switch is one model_switched entry plus a header taking the pick: pending_model
-// cleared, the old tier replaced by the switch's, usage reset to the new context size.
+// cleared, the old tier replaced by the switch's, usage reset to the new context size with the
+// credit figure kept.
 func TestPersistModelSwitch_RecordsTheSwitchAndClearsThePendingPick(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := newTestHub()
@@ -519,7 +520,7 @@ func TestPersistModelSwitch_RecordsTheSwitchAndClearsThePendingPick(t *testing.T
 		c.Model = "m-old"
 		c.PendingModel = "m-new"
 		c.Effort = "max"
-		c.Usage = marotte.Usage{ContextSize: 100, Credits: 7}
+		c.Usage = marotte.Usage{ContextSize: 100, Credits: 7, LastTurnMs: 900}
 		return true
 	})
 
@@ -543,8 +544,34 @@ func TestPersistModelSwitch_RecordsTheSwitchAndClearsThePendingPick(t *testing.T
 		t.Errorf("header after the switch = {Model %q, PendingModel %q, Effort %q}, want {m-new, \"\", high}",
 			c.Model, c.PendingModel, c.Effort)
 	}
-	if c.Usage.ContextSize != 1234 || c.Usage.Credits != 0 {
-		t.Errorf("Usage after the switch = %+v, want the counters reset and ContextSize 1234", c.Usage)
+	if c.Usage.ContextSize != 1234 || c.Usage.LastTurnMs != 0 || c.Usage.Credits != 7 {
+		t.Errorf("Usage after the switch = %+v, want ContextSize 1234, LastTurnMs 0 and Credits still 7", c.Usage)
+	}
+}
+
+// KAS's session_usage stays one running total across a model switch, so the figure keeps counting
+// from the pre-switch total, as the kiro-cli TUI's does.
+func TestPersistModelSwitch_KeepsCountingTheSessionCredits(t *testing.T) {
+	t.Parallel()
+	h, cs, _ := newTestHub()
+	ctx := t.Context()
+	finishedTurn(t, h, "c1")
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool {
+		c.Name = "A"
+		c.Model = "m-old"
+		c.RecordSession("s1")
+		c.SetSessionCredits("s1", 0.5, false)
+		return true
+	})
+
+	h.coord.persistModelSwitch(ctx, "c1", &effortDecision{from: "m-old", to: "m-new"}, 1234)
+
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Usage.Credits != 0.5 {
+		t.Errorf("Usage.Credits right after the switch = %v, want the session's 0.5", c.Usage.Credits)
+	}
+	_, _ = cs.Mutate(ctx, "c1", func(c *marotte.Chat, _ bool) bool { return c.SetSessionCredits("s1", 0.75, false) })
+	if c, _, _ := cs.Lookup(ctx, "c1"); c.Usage.Credits != 0.75 {
+		t.Errorf("Usage.Credits after the next session_usage = %v, want its running total 0.75", c.Usage.Credits)
 	}
 }
 

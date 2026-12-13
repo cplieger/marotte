@@ -46,6 +46,9 @@ type EngineOpts struct {
 	ContentCollection func(context.Context) (c ContentCollection, readable bool)
 	// StateDir is marotte's own state directory, where the launcher keeps Node's compile cache; empty turns it off.
 	StateDir string
+	// AgentShell is the internal/agentshell link KAS runs every command it hosts with, passed as SHELL; empty sets no
+	// SHELL.
+	AgentShell string
 	// ExtraArgs are the operator's kiro-cli flags (MAROTTE_KIRO_ACP_ARGS, bridge.ParseACPArgs),
 	// appended after marotte's own.
 	ExtraArgs []string
@@ -93,6 +96,8 @@ type EngineFeatures struct {
 	SteeringReminders    bool
 	// CodeAnalysis registers KAS's code index tools (its c2s setting) on every session of the engine.
 	CodeAnalysis bool
+	// CodeIntelligence registers KAS's code tool on every session of the engine.
+	CodeIntelligence bool
 	// CodeReview is the engine half of KAS's codeReview gate; SessionFeatures.CodeReview carries the same value.
 	CodeReview bool
 	// ModelFallback sends KAS's refusal and availability fallback flags.

@@ -34,6 +34,7 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     spec_planning_ask_first: false,
     steering_reminders_enabled: false,
     code_analysis_enabled: false,
+    code_intelligence_enabled: true,
     code_review_enabled: false,
     background_jobs: false,
     background_jobs_auto_move: true,

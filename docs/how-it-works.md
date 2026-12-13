@@ -53,7 +53,7 @@ To repair an install by hand, fix `kiro-cli-versions` in the tools folder (by de
 
 ## Language servers and code intelligence
 
-Turning on a language server in **Settings** also turns on kiro-cli code intelligence for the workspace, in live chats too. marotte always tells kiro-cli that code intelligence is allowed, so an installed, enabled language server is what turns it on, and **Code intelligence** under **Agent capabilities** shows the languages it covers. The first activation saves the detected languages to `/workspace/.kiro/settings/lsp.json`. After you add a language to the workspace, delete that file, and marotte writes it again on the next start.
+**Code intelligence** under **Agent capabilities**, on by default, gives every chat, workflow step and Bot kiro-cli's code tool, whose symbol search, file outlines and structural search need no language server. An installed, enabled language server adds navigation, references, rename and error checks for its language, in live chats too, and the line under the switch shows the languages it covers. The first activation saves the detected languages to `/workspace/.kiro/settings/lsp.json`. After you add a language to the workspace, delete that file, and marotte writes it again on the next start.
 
 ## Leftover processes
 

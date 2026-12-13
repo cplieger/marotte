@@ -215,11 +215,12 @@
                  Its separator hides with it, or a hidden row leaves a dangling rule. -->
             <span class="pill-sep" id="st-auth-sep" hidden></span>
             <span class="pill-detail" id="st-auth" hidden></span>
-            <!-- How the account signed in: the method, start URL and region. -->
+            <!-- How the account signed in: the method, start URL, region and Kiro profile. -->
             <span class="pill-sep" id="st-signin-sep" hidden></span>
             <span class="pill-detail" id="st-signin-method" hidden></span>
             <span class="pill-detail" id="st-signin-url" hidden></span>
             <span class="pill-detail" id="st-signin-region" hidden></span>
+            <span class="pill-detail" id="st-signin-profile" hidden></span>
             <a class="pill-account" id="st-account" hidden
                href="https://app.kiro.dev/account/usage" target="_blank" rel="noopener">
               <span class="pill-account-lines">
@@ -845,11 +846,18 @@
                   <p class="section-hint" id="knowledge-chunking-hint">When you add or reindex a knowledge base, Kiro splits each file into passages of this many words, each starting with the last Overlap words of the one before. 512 and 128 by default; smaller passages make each search result shorter.</p>
                 </div>
               </div>
-              <div class="section-option section-option-fixed">
-                <div class="section-field">
-                  <span class="section-option-label">Code intelligence</span>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="flag-code-intelligence" checked aria-label="Code intelligence" aria-describedby="code-intel-hint">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Code intelligence</span>
+                    <span class="settings-save-status sr-only" data-save-status="code_intelligence_enabled" aria-live="polite"></span>
+                  </div>
+                  <p class="section-hint" id="code-intel-hint"><span id="code-intel-status" aria-live="polite">Checking the installed language servers.</span> Gives the agent symbol search, file outlines and structural search and rewrite, plus navigation, references, rename and error checks for each language with a language server. On by default, as in Kiro; a change applies after the agent engine restarts.</p>
                   <button type="button" id="code-intel-action" class="btn-small" aria-describedby="code-intel-hint">Install</button>
-                  <p class="section-hint" id="code-intel-hint"><span id="code-intel-status" aria-live="polite">Checking the installed language servers.</span> A language server gives the agent navigation, rename and error checking for its language, in open chats too.</p>
                 </div>
               </div>
               <div class="section-option">

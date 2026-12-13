@@ -232,11 +232,12 @@ type EffectiveSettings struct {
 	// its deadline and BotAutoApprove an automatic Bot turn's, both fail-closed by decision. DebugLogs raises the log
 	// level; all four default off. SpecPlanningAskFirst, SteeringReminders, CodeAnalysis, CodeReviewEnabled,
 	// ChatMessaging, ChatAwareness, ChatLocalSessions and DefaultV2Enabled default off, as in kiro-cli (DefaultV2Enabled
-	// off leaves Default v2 to Kiro's rollout); BackgroundJobs and BackgroundJobsAutoMove default on, as kiro-cli's own
-	// client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
+	// off leaves Default v2 to Kiro's rollout); BackgroundJobs, BackgroundJobsAutoMove and CodeIntelligence default on,
+	// as kiro-cli's own client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
 	SpecPlanningAskFirst   bool `json:"spec_planning_ask_first"`
 	SteeringReminders      bool `json:"steering_reminders_enabled"`
 	CodeAnalysis           bool `json:"code_analysis_enabled"`
+	CodeIntelligence       bool `json:"code_intelligence_enabled"`
 	CodeReviewEnabled      bool `json:"code_review_enabled"`
 	BackgroundJobs         bool `json:"background_jobs"`
 	BackgroundJobsAutoMove bool `json:"background_jobs_auto_move"`

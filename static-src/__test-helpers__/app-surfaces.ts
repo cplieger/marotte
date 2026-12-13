@@ -1277,6 +1277,7 @@ function fillModelList(list: HTMLElement, fallback: boolean): void {
         method: "",
         startUrl: "",
         region: "",
+        profile: "",
         apiKey: false,
       },
     },

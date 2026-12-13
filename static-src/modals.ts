@@ -7,13 +7,19 @@ import { createModal, type ModalController } from "./legacy-ui/modal.js";
 import { el } from "@cplieger/reactive";
 import { pollUntil, registerCleanup } from "./actions/index.js";
 import { $, byId, park, queryAll, unpark } from "./dom.js";
-import { apiGetTyped, apiPostTypedOrError } from "./api-client.js";
+import { apiGetTyped, apiPostTypedOrError, apiWriteOrError } from "./api-client.js";
 import {
   decodeLoginOptions,
   decodeLoginResponse,
   decodeWhoamiResponse,
 } from "./wire/decoders.gen.js";
-import type { LoginOptions, LoginResponse, WhoamiResponse } from "./wire/types.gen.js";
+import type {
+  LoginChoice,
+  LoginChoiceRequest,
+  LoginOptions,
+  LoginResponse,
+  WhoamiResponse,
+} from "./wire/types.gen.js";
 import { isHttpMailtoOrRelativeURL } from "./utils-url.js";
 import { holdUnsaved } from "./unsaved.js";
 
@@ -194,9 +200,11 @@ export function closeTopModal(): boolean {
 }
 
 /** What one /api/whoami answer means for the sign-in attempt POST /api/login numbered. A switch keeps the old
- *  account signed in until the new one commits, so only the attempt's own state ends the wait. */
+ *  account signed in until the new one commits, so only the attempt's own state ends the wait; `choose` pauses it
+ *  until the user picks one of the attempt's options. */
 type LoginPollVerdict =
   | { readonly kind: "waiting" }
+  | { readonly kind: "choose"; readonly choices: readonly LoginChoice[] }
   | { readonly kind: "signed_in" }
   | { readonly kind: "ended"; readonly text: string };
 
@@ -212,6 +220,9 @@ const TEXT_SIGNED_OUT_AFTER =
 const TEXT_SIGN_IN_TIMED_OUT = "The sign-in did not finish in time. Try again.";
 const TEXT_SIGN_IN_UNREACHABLE = "marotte could not be reached. Try again.";
 const TEXT_SIGN_IN_NOT_STARTED = "The sign-in could not start. Try again.";
+const TEXT_CHOOSE_PROFILE = "This account has several Kiro profiles. Choose the one to use.";
+const TEXT_CHOICE_SENDING = "Signing in…";
+const TEXT_CHOICE_FAILED = "marotte could not take that choice. Try again.";
 
 function ended(text: string): LoginPollVerdict {
   return { kind: "ended", text };
@@ -233,13 +244,18 @@ export function loginPollVerdict(wd: WhoamiResponse, attempt: number): LoginPoll
       return ended(wd.loginError ?? TEXT_SIGN_IN_FAILED);
     case "cancelled":
       return ended(TEXT_SIGN_IN_CANCELLED);
+    case "pending":
+      return wd.loginChoices !== undefined && wd.loginChoices.length > 0
+        ? { kind: "choose", choices: wd.loginChoices }
+        : WAITING;
     default:
       return WAITING;
   }
 }
 
-/** Past the vault's 16-minute poll bound, so the server's own ending, with its reason, is what the reader sees. */
-const LOGIN_POLL_DEADLINE_MS = 17 * 60_000;
+/** Past the vault's 16-minute poll bound plus its 10-minute wait for a choice, so the server's own ending, with its
+ *  reason, is what the reader sees. */
+const LOGIN_POLL_DEADLINE_MS = 27 * 60_000;
 const LOGIN_POLL_INTERVAL_MS = 3000;
 
 /** The open modal's one sign-in, from its POST to its last poll: a close or a new start aborts it, so an answer that
@@ -414,31 +430,131 @@ function showDeviceCode(status: HTMLDivElement, d: LoginResponse): void {
   status.append(hint);
 }
 
-/** Polls whoami until `attempt` signs in or ends, the sign-in is aborted, or the deadline. */
+/** Polls whoami until `attempt` signs in or ends, the sign-in is aborted, or `deadline`; a choice the attempt waits
+ *  on is shown, and polling resumes once it is taken. */
 async function pollLoginAttempt(
   attempt: number,
   status: HTMLDivElement,
   onLoggedIn: () => void,
   signal: AbortSignal,
+  deadline = Date.now() + LOGIN_POLL_DEADLINE_MS,
 ): Promise<void> {
   const outcome = await pollUntil((s) => apiGetTyped("/api/whoami", decodeWhoamiResponse, s), {
     intervalMs: LOGIN_POLL_INTERVAL_MS,
     until: (wd) => loginPollVerdict(wd, attempt).kind !== "waiting",
-    timeoutMs: LOGIN_POLL_DEADLINE_MS,
+    timeoutMs: Math.max(0, deadline - Date.now()),
     signal,
   });
   if (signal.aborted) {
     return;
   }
-  abortLogin();
-  if (outcome.status !== "done") {
-    status.textContent = TEXT_SIGN_IN_TIMED_OUT;
-    return;
-  }
-  const verdict = loginPollVerdict(outcome.result, attempt);
-  if (verdict.kind === "ended") {
-    status.textContent = verdict.text;
-    return;
-  }
-  onLoggedIn();
+  const follow = (verdict: LoginPollVerdict): void => {
+    switch (verdict.kind) {
+      case "waiting":
+        void pollLoginAttempt(attempt, status, onLoggedIn, signal, deadline);
+        return;
+      case "choose":
+        showLoginChoices(attempt, verdict.choices, status, signal, deadline, follow);
+        return;
+      case "ended":
+        abortLogin();
+        status.textContent = verdict.text;
+        return;
+      case "signed_in":
+        abortLogin();
+        onLoggedIn();
+    }
+  };
+  follow(
+    outcome.status === "done"
+      ? loginPollVerdict(outcome.result, attempt)
+      : ended(TEXT_SIGN_IN_TIMED_OUT),
+  );
+}
+
+/** One button per option of `attempt`. Until a pick is posted, whoami is read so an attempt that ends while the
+ *  buttons wait passes its verdict to `next`; a pick the server took passes WAITING. A refusal of a pick the server
+ *  holds no question for (409) ends the sign-in with the server's text. */
+function showLoginChoices(
+  attempt: number,
+  choices: readonly LoginChoice[],
+  status: HTMLDivElement,
+  signal: AbortSignal,
+  deadline: number,
+  next: (verdict: LoginPollVerdict) => void,
+): void {
+  const note = el("span", null);
+  note.style.color = "var(--c-text-tertiary)";
+  let watch = new AbortController();
+  const watchChoice = (): void => {
+    watch = new AbortController();
+    const watchSignal = AbortSignal.any([signal, watch.signal]);
+    void pollUntil((s) => apiGetTyped("/api/whoami", decodeWhoamiResponse, s), {
+      intervalMs: LOGIN_POLL_INTERVAL_MS,
+      until: (wd) => loginPollVerdict(wd, attempt).kind !== "choose",
+      timeoutMs: Math.max(0, deadline - Date.now()),
+      signal: watchSignal,
+    }).then((outcome) => {
+      if (watchSignal.aborted) {
+        return;
+      }
+      const verdict =
+        outcome.status === "done"
+          ? loginPollVerdict(outcome.result, attempt)
+          : ended(TEXT_SIGN_IN_TIMED_OUT);
+      if (verdict.kind === "waiting") {
+        status.textContent = TEXT_CHOICE_SENDING;
+      }
+      next(verdict);
+    });
+  };
+  const setDisabled = (disabled: boolean): void => {
+    for (const b of buttons) {
+      b.disabled = disabled;
+    }
+  };
+  const pick = async (choice: string): Promise<void> => {
+    watch.abort();
+    setDisabled(true);
+    const body: LoginChoiceRequest = { attempt, choice };
+    const r = await apiWriteOrError("POST", "/api/login/choice", body, signal);
+    if (signal.aborted) {
+      return;
+    }
+    if (r.ok) {
+      status.textContent = TEXT_CHOICE_SENDING;
+      next(WAITING);
+      return;
+    }
+    const text = r.error === "" ? TEXT_CHOICE_FAILED : r.error;
+    if (r.status === 409) {
+      abortLogin();
+      status.textContent = text;
+      return;
+    }
+    note.textContent = text;
+    setDisabled(false);
+    watchChoice();
+  };
+  const buttons = choices.map(
+    (c) =>
+      el(
+        "button",
+        {
+          type: "button",
+          className: "modal-btn",
+          onclick: () => {
+            void pick(c.id);
+          },
+        },
+        el("span", null, c.label),
+        c.detail === undefined ? null : el("span", { className: "modal-btn-sub" }, c.detail),
+      ) as HTMLButtonElement,
+  );
+  status.replaceChildren(
+    TEXT_CHOOSE_PROFILE,
+    el("div", { className: "modal-actions" }, ...buttons),
+    note,
+  );
+  watchChoice();
 }

@@ -53,7 +53,7 @@ func (*qaBackend) Begin(context.Context, signin.FlowParams) (signin.DeviceStart,
 	}, nil
 }
 
-func (*qaBackend) Poll(ctx context.Context, _ signin.DeviceStart) (signin.Credential, error) {
+func (*qaBackend) Poll(ctx context.Context, _ signin.DeviceStart, _ signin.Choose) (signin.Credential, error) {
 	if !qaWait(ctx, 2*time.Second) {
 		return signin.Credential{}, ctx.Err()
 	}

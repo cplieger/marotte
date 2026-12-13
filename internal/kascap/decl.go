@@ -110,6 +110,9 @@ type EngineSpawn struct {
 	SteeringReminders bool
 	// CodeAnalysis is KAS's c2s setting, value-gated and always sent so off holds against a ramp.
 	CodeAnalysis bool
+	// CodeIntelligence is KAS's codeIntelligence setting, value-gated and always sent; the zero value is KAS's own
+	// default, off.
+	CodeIntelligence bool
 	// CodeReview is KAS's codeReview setting at initialize, always sent; SessionSpawn.CodeReview is the same value.
 	CodeReview bool
 	// DisableTelemetry sends telemetryEnabled false at initialize; the zero value is KAS's own default, on.

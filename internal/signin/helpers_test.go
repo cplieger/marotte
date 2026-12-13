@@ -85,6 +85,8 @@ type fakeBackend struct {
 	live        func(from, to fakeCred) bool
 	approvals   chan approval
 	pollEnded   chan error
+	picked      chan string
+	options     []Option
 	beginErr    error
 	prefix      string
 	decl        Declaration
@@ -92,6 +94,7 @@ type fakeBackend struct {
 	renewWithin time.Duration
 	staleFloor  time.Duration
 	expiresIn   time.Duration
+	askAfter    time.Duration
 	code        int
 	mu          sync.Mutex
 	// staleBandOnly makes Servable false for a Fresh record, as Backend.Servable's contract allows.
@@ -106,6 +109,7 @@ func newFake(clk *clock, id BackendID, callback string) *fakeBackend {
 		decl:        Declaration{Backend: id, HostCallback: callback, SpawnArgs: []string{"--" + string(id)}, Flows: []FlowKind{FlowDevice}},
 		approvals:   make(chan approval, 4),
 		pollEnded:   make(chan error, 4),
+		picked:      make(chan string, 4),
 		expiresIn:   10 * time.Minute,
 		renewWithin: 5 * time.Minute,
 		staleFloor:  210 * time.Second,
@@ -126,7 +130,18 @@ func (f *fakeBackend) Begin(context.Context, FlowParams) (DeviceStart, error) {
 	return DeviceStart{VerificationURL: "https://device.example/" + string(f.decl.Backend), UserCode: "CODE-1", ExpiresIn: f.expiresIn}, nil
 }
 
-func (f *fakeBackend) Poll(ctx context.Context, _ DeviceStart) (Credential, error) {
+// Poll, when options is set, waits askAfter as a profile listing does, asks them and sends the pick on picked; then
+// it waits for an approval.
+func (f *fakeBackend) Poll(ctx context.Context, _ DeviceStart, choose Choose) (Credential, error) {
+	if f.options != nil {
+		time.Sleep(f.askAfter)
+		id, err := choose(ctx, f.options)
+		if err != nil {
+			f.pollEnded <- err
+			return Credential{}, err
+		}
+		f.picked <- id
+	}
 	select {
 	case <-ctx.Done():
 		f.pollEnded <- ctx.Err()
@@ -531,6 +546,8 @@ type harness struct {
 	answerWindow time.Duration
 	renewGap     time.Duration
 	probeEvery   time.Duration
+	// choiceWait is the vault's; newChoosingHarness sets it, every other harness keeps it at 1 ms.
+	choiceWait time.Duration
 }
 
 func newHarness(t *testing.T, backends ...Backend) *harness {
@@ -549,6 +566,7 @@ func newTimedHarness(t *testing.T, retryBase, wait time.Duration, backends ...Ba
 	h := &harness{
 		t: t, clk: newClock(), disk: newFaultDisk(), dir: t.TempDir(), backends: backends, retryBase: retryBase, verdictWait: wait,
 		answerWindow: 200 * time.Millisecond, renewGap: 10 * time.Millisecond, probeEvery: time.Hour,
+		choiceWait: time.Millisecond,
 	}
 	for _, b := range backends {
 		if fb, ok := b.(*fakeBackend); ok {
@@ -566,11 +584,25 @@ func (h *harness) open() {
 	h.v = open(ctx, h.dir, h.config(h.disk), h.backends...)
 }
 
-func (h *harness) config(disk filemode.Disk) config {
-	return config{
+func (h *harness) config(disk filemode.Disk) *config {
+	return &config{
 		disk: disk, now: h.clk.now, retryBase: h.retryBase, renewBudget: 5 * time.Second, verdictWait: h.verdictWait,
-		answerWindow: h.answerWindow, renewGap: h.renewGap, probeEvery: h.probeEvery,
+		answerWindow: h.answerWindow, renewGap: h.renewGap, probeEvery: h.probeEvery, choiceWait: h.choiceWait,
 	}
+}
+
+// newChoosingHarness is newHarness whose vault waits choiceWait for a pick.
+func newChoosingHarness(t *testing.T, choiceWait time.Duration, backends ...Backend) *harness {
+	t.Helper()
+	h := newHarness(t, backends...)
+	h.choiceWait = choiceWait
+	h.reopen()
+	return h
+}
+
+// sameAttempt compares two attempts field by field, Choices included.
+func sameAttempt(a, b Attempt) bool {
+	return a.ID == b.ID && a.State == b.State && a.Error == b.Error && slices.Equal(a.Choices, b.Choices)
 }
 
 func (h *harness) close() {

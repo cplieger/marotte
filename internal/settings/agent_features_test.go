@@ -52,6 +52,9 @@ func TestValidateAgentPatch_RefusesValuesTheUICannotProduce(t *testing.T) {
 		{name: "code analysis on", key: KeyCodeAnalysis, raw: `true`},
 		{name: "code analysis null", key: KeyCodeAnalysis, raw: `null`, wantErr: true},
 		{name: "code analysis string", key: KeyCodeAnalysis, raw: `"on"`, wantErr: true},
+		{name: "code intelligence off", key: KeyCodeIntelligence, raw: `false`},
+		{name: "code intelligence null", key: KeyCodeIntelligence, raw: `null`, wantErr: true},
+		{name: "code intelligence string", key: KeyCodeIntelligence, raw: `"on"`, wantErr: true},
 		{name: "background jobs on", key: KeyBackgroundJobs, raw: `true`},
 		{name: "background jobs null", key: KeyBackgroundJobs, raw: `null`, wantErr: true},
 		{name: "background jobs string", key: KeyBackgroundJobs, raw: `"on"`, wantErr: true},
@@ -122,6 +125,7 @@ func TestEffective_AgentCapabilityDefaults(t *testing.T) {
 		{"SpecPlanningAskFirst", d.SpecPlanningAskFirst, defaultSpecPlanningAskFirst},
 		{"SteeringReminders", d.SteeringReminders, defaultSteeringReminders},
 		{"CodeAnalysis", d.CodeAnalysis, defaultCodeAnalysis},
+		{"CodeIntelligence", d.CodeIntelligence, defaultCodeIntelligence},
 		{"BackgroundJobs", d.BackgroundJobs, DefaultBackgroundJobs},
 		{"BackgroundJobsAutoMove", d.BackgroundJobsAutoMove, DefaultBackgroundJobsAutoMove},
 		{"DefaultV2Enabled", d.DefaultV2Enabled, defaultDefaultV2},
@@ -173,6 +177,11 @@ func TestEffective_AgentCapabilityDefaultsAreKiroCLIs(t *testing.T) {
 	// KAS's c2s registry row ships off.
 	if defaultCodeAnalysis {
 		t.Error("defaultCodeAnalysis = true, want false")
+	}
+	// kiro-cli's own client sends codeIntelligence on unless chat.enableCodeIntelligence is false; KAS's own default is
+	// off, and marotte follows the client.
+	if !defaultCodeIntelligence || !EffectiveDefaults().CodeIntelligence {
+		t.Error("defaultCodeIntelligence = false, want true (kiro-cli's client default)")
 	}
 	// kiro-cli's own client (the TUI, from 3.9.0) sends universalBackgroundTool {enabled: true}
 	// for every user; KAS's engine flag still defaults off, and marotte follows the client.

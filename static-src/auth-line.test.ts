@@ -92,6 +92,7 @@ function seedCard(): { row: HTMLElement; sep: HTMLElement; addr: HTMLElement } {
       <span class="pill-detail" id="st-signin-method" hidden></span>
       <span class="pill-detail" id="st-signin-url" hidden></span>
       <span class="pill-detail" id="st-signin-region" hidden></span>
+      <span class="pill-detail" id="st-signin-profile" hidden></span>
     </span>
     <button type="button" id="logout-btn" data-tooltip="Log out" aria-label="Log out"></button>`;
   return {
@@ -162,11 +163,12 @@ describe("the sign-in rows and Sign out", () => {
     return document.getElementById("logout-btn") as HTMLButtonElement;
   }
 
-  it("shows the method, start URL and region of a vault sign-in, and offers Sign out", () => {
+  it("shows the method, start URL, region and profile of a vault sign-in, and offers Sign out", () => {
     renderIdentity(signedIn(""));
     expect(shown("st-signin-method")).toBe("Logged in with IAM Identity Center");
     expect(shown("st-signin-url")).toBe("https://example.awsapps.com/start");
     expect(shown("st-signin-region")).toBe("us-east-1");
+    expect(shown("st-signin-profile")).toBe("Team one");
     expect(shown("st-signin-sep"), "the separator shows with the rows").toBe("");
     expect(logoutBtn().disabled).toBe(false);
     expect(logoutBtn().getAttribute("data-tooltip")).toBe("Log out");
@@ -174,11 +176,18 @@ describe("the sign-in rows and Sign out", () => {
 
   it("names the API key and disables Sign out while KIRO_API_KEY signs the engine in", () => {
     renderIdentity(
-      signedIn("", { method: "API key (KIRO_API_KEY)", startUrl: "", region: "", apiKey: true }),
+      signedIn("", {
+        method: "API key (KIRO_API_KEY)",
+        startUrl: "",
+        region: "",
+        profile: "",
+        apiKey: true,
+      }),
     );
     expect(shown("st-signin-method")).toBe("API key (KIRO_API_KEY)");
     expect(shown("st-signin-url"), "an unreported label hides").toBeNull();
     expect(shown("st-signin-region")).toBeNull();
+    expect(shown("st-signin-profile")).toBeNull();
     expect(logoutBtn().disabled, "the server refuses a sign-out here").toBe(true);
     expect(logoutBtn().getAttribute("data-tooltip")).toContain("KIRO_API_KEY");
     expect(apiKeySignsIn().peek(), "the server refuses a sign-in here too").toBe(true);
@@ -187,7 +196,13 @@ describe("the sign-in rows and Sign out", () => {
   it("hides every sign-in row and offers Sign out again for the arms that name nobody", () => {
     renderIdentity(signedIn("", { apiKey: true }));
     renderIdentity({ state: "signed_out" });
-    for (const id of ["st-signin-sep", "st-signin-method", "st-signin-url", "st-signin-region"]) {
+    for (const id of [
+      "st-signin-sep",
+      "st-signin-method",
+      "st-signin-url",
+      "st-signin-region",
+      "st-signin-profile",
+    ]) {
       expect(shown(id), id).toBeNull();
     }
     expect(logoutBtn().disabled).toBe(false);
@@ -213,10 +228,18 @@ describe("the account usage rows", () => {
       }),
     );
     expect(mockResetAccountUsage, "another region").toHaveBeenCalledTimes(3);
+    renderIdentity(
+      signedIn("b@example.invalid", {
+        startUrl: "https://other.awsapps.com/start",
+        region: "eu-west-1",
+        profile: "Team two",
+      }),
+    );
+    expect(mockResetAccountUsage, "another profile").toHaveBeenCalledTimes(4);
     renderIdentity({ state: "signed_out" });
-    expect(mockResetAccountUsage, "a sign-out").toHaveBeenCalledTimes(4);
+    expect(mockResetAccountUsage, "a sign-out").toHaveBeenCalledTimes(5);
     renderIdentity({ state: "signed_out" });
-    expect(mockResetAccountUsage, "a repeat sign-out").toHaveBeenCalledTimes(4);
+    expect(mockResetAccountUsage, "a repeat sign-out").toHaveBeenCalledTimes(5);
   });
 });
 

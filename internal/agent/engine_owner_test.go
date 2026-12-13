@@ -673,7 +673,7 @@ func (*declBackend) Begin(context.Context, signin.FlowParams) (signin.DeviceStar
 	return signin.DeviceStart{}, errors.New("no flows")
 }
 
-func (*declBackend) Poll(context.Context, signin.DeviceStart) (signin.Credential, error) {
+func (*declBackend) Poll(context.Context, signin.DeviceStart, signin.Choose) (signin.Credential, error) {
 	return signin.Credential{}, errors.New("no flows")
 }
 

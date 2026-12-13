@@ -54,6 +54,7 @@ vi.mock("./settings.js", async (importOriginal) => ({
     method: "",
     startUrl: "",
     region: "",
+    profile: "",
     apiKey: false,
   }),
 }));

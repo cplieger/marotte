@@ -11,6 +11,7 @@ export function signedIn(
     method: "Logged in with IAM Identity Center",
     startUrl: "https://example.awsapps.com/start",
     region: "us-east-1",
+    profile: "Team one",
     apiKey: false,
     ...over,
   };

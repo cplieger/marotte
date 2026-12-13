@@ -85,6 +85,10 @@ In both modes, the agent's commands start without names ending in `_TOKEN` or `_
 
 A command runs as the container's user. It can read the container's starting environment from `/proc`, the files the container mounts, and marotte's credential files in `/config`: the Kiro sign-in, MCP sign-ins, forge credentials and push keys. It also gets forge tokens from git's credential helper. Untrusted under [Workspace trust](#workspace-trust) and keeping the port private are what protect them.
 
+marotte starts the agent's shell commands at nice 10, a lower CPU priority. It also makes them the first processes the kernel stops when memory runs out. The agent engine and marotte then keep running under a build that fills every core or uses up the memory. On an idle machine this costs nothing, because a command at nice 10 still gets every idle CPU cycle. It holds with **Background jobs** on or off, and the **Shell** panel and your own processes keep their priority.
+
+Inside the agent's commands, `SHELL` names marotte's agent shell, `/opt/marotte/agent-shell/bash`, which lowers itself and then starts bash. A `SHELL` you set in the container therefore no longer picks the shell the agent's commands run in.
+
 ## Tool installs
 
 Installing a tool from **Settings** runs as the container's own user. Anyone who can reach the port already has that user's shell, so the Add tool button gives no extra access.
@@ -116,7 +120,7 @@ marotte sends no telemetry. Its outbound requests are these:
 
 - the AI provider of the Kiro account you signed in with
 - your organization's AI gateway, in place of that provider, when the organization sends Kiro's AI requests through one. kiro-cli sends each request with the gateway key you enter under **Organization gateway** in **Settings** and keeps the key in its own key file under `KIRO_HOME`. marotte never stores, shows or logs it.
-- AWS's sign-in service in your account's region, to sign in and to renew the sign-in, and Kiro's account service, to read the account's Kiro profile and email at sign-in
+- AWS's sign-in service in your account's region, to sign in and to renew the sign-in, and Kiro's account service, to read the account's Kiro profiles and email at sign-in. marotte lists the profiles from the account service in every Kiro region of your account's AWS partition, such as us-east-1 and eu-central-1, and reads the email from the region of the profile you use.
 - any MCP server you add, and the authorization server it signs in through. A client secret you give a server goes only to the authorization server kiro-cli pins it to: the issuer the server's form names, or else the one the server's sign-in first uses. kiro-cli sends it to the token endpoint that issuer's metadata advertises, and that endpoint can change when the provider changes its metadata. Under **Client credentials, no browser**, kiro-cli uses that secret alone to get the server's access tokens, with no one at a browser.
 - Kiro reviewer, Kiro's hosted review service, only while **Kiro reviewer** is on and only for a send the chat's permission policy allows
 - your Kiro account, for the models you hide or reorder under **Manage models** in the model picker, only when you change them there. Kiro syncs that list to your other Kiro clients.

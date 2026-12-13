@@ -187,6 +187,8 @@ type engineOwner struct {
 	heldPublished bool
 	// untrusted is the workspace trust the newest generation was spawned with, set before its Start.
 	untrusted bool
+	// codeIntel is the Code intelligence value the newest generation was spawned with, set before its Start.
+	codeIntel bool
 	// knownUntrusted is the newest trust a resolve read for certain, valid when trustKnown; it stands in for a
 	// resolve whose trust is unknown.
 	knownUntrusted bool
@@ -317,6 +319,7 @@ func (o *engineOwner) resolveSpawn(ctx context.Context, path string, gen uint64)
 	spec := o.hooks.resolve(ctx, path)
 	o.mu.Lock()
 	o.storeResolveLocked(&spec)
+	o.codeIntel = spec.opts.Features.CodeIntelligence
 	if !spec.trustUnknown {
 		o.untrusted = spec.opts.Untrusted
 	}
@@ -1146,6 +1149,14 @@ func (o *engineOwner) untrustedNow() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.untrusted
+}
+
+// codeIntelligenceNow reports whether the running (or last) engine process was spawned with KAS's code tool; a stored
+// change moves it only at the next spawn.
+func (o *engineOwner) codeIntelligenceNow() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.codeIntel
 }
 
 // isReady reports whether the engine is in its ready state now.

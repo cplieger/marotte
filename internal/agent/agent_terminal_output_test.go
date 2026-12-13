@@ -1,19 +1,23 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -69,6 +73,63 @@ func TestTermCreate_AbsentArgsRunsTheCommandLineThroughAShell(t *testing.T) {
 	}
 }
 
+// agentShellLink is a link named bash to the test binary, which TestMain then runs as the agent shell.
+func agentShellLink(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), agentshell.Name)
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+// hubWithAgentShell is hubWithBridge with the agent shell in place, as in the image.
+func hubWithAgentShell(t *testing.T, br engineSession) (h *Runtime, link string) {
+	t.Helper()
+	h = hubWithBridge(t, t.TempDir(), br)
+	link = agentShellLink(t)
+	h.lifecycle.agentShell = link
+	return h, link
+}
+
+// Both command forms run lowered, and $SHELL inside them names the agent shell. A test already at or above
+// agentshell.Nice proves only the OOM score and SHELL.
+func TestTermCreate_RunsTheCommandLoweredAndOOMBiased(t *testing.T) {
+	stat, err := os.ReadFile("/proc/self/stat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+	wantNice := max(agentshell.Nice, mustAtoi(t, fields[16]))
+	const probe = `cut -d' ' -f19 /proc/$$/stat; cat /proc/$$/oom_score_adj; echo "$SHELL"`
+	for form, args := range map[string]*[]string{"shell": nil, "argv": {"-c", probe}} {
+		t.Run(form, func(t *testing.T) {
+			h, link := hubWithAgentShell(t, newRecordingTermBridge())
+			line := probe
+			if args != nil {
+				line = "bash"
+			}
+			got := waitForTermExit(t, h, termCreateMsgArgs(t, 1, line, args))
+			if want := fmt.Sprintf("%d\n%d\n%s\n", wantNice, agentshell.OOMScoreAdj, link); got != want {
+				t.Errorf("the command printed %q, want %q: nice, oom_score_adj and SHELL", got, want)
+			}
+		})
+	}
+}
+
+func mustAtoi(t *testing.T, s string) int {
+	t.Helper()
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // The gate is presence, not length: `"args":[]` execs prog with no arguments.
 func TestTermCreate_PresentArgsExecsDirectly(t *testing.T) {
 	t.Parallel()
@@ -94,14 +155,22 @@ func TestTermCreate_PresentArgsExecsDirectly(t *testing.T) {
 				" verbatim, not re-parsed", got, "a b c\n")
 		}
 	})
+	t.Run("KeepsArgvZeroThroughTheAgentShell", func(t *testing.T) {
+		h, _ := hubWithAgentShell(t, newRecordingTermBridge())
+		args := []string{"-c", `echo "$0"`}
+		if got := waitForTermExit(t, h, termCreateMsgArgs(t, 1, "sh", &args)); got != "sh\n" {
+			t.Errorf("output = %q, want %q: the program gets the argv[0] KAS sent", got, "sh\n")
+		}
+	})
 }
 
 // A create failure that logs nothing leaves no server-side trace.
 func TestTermCreate_EveryFailurePathLogsAndAnswers(t *testing.T) {
 	cases := []struct {
-		name   string
-		msg    func(t *testing.T) *marotte.RPCResponse
-		reason string
+		name       string
+		msg        func(t *testing.T) *marotte.RPCResponse
+		reason     string
+		agentShell bool
 	}{{
 		name: "InvalidParams",
 		msg: func(t *testing.T) *marotte.RPCResponse {
@@ -134,12 +203,23 @@ func TestTermCreate_EveryFailurePathLogsAndAnswers(t *testing.T) {
 			return termCreateMsgArgs(t, 1, "definitely-not-a-real-binary-xyz", &nope)
 		},
 		reason: "a program that does not exist — BF1's own symptom",
+	}, {
+		name: "ExecFailsThroughTheAgentShell",
+		msg: func(t *testing.T) *marotte.RPCResponse {
+			t.Helper()
+			return termCreateMsgArgs(t, 1, "definitely-not-a-real-binary-xyz", &[]string{"x"})
+		},
+		reason:     "a program that does not exist, which the agent shell must not start",
+		agentShell: true,
 	}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t) // not parallel: swaps the slog default
 			br := newRecordingTermBridge()
 			h := hubWithBridge(t, t.TempDir(), br)
+			if tc.agentShell {
+				h.lifecycle.agentShell = agentShellLink(t)
+			}
 
 			h.translateACPEvent("c1", h.originOf("c1"), tc.msg(t))
 

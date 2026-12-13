@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// TestEnsureCodeIntelligence_Guards pins the three no-op paths; reaching an observer pass
-// would fail or hang, so returning cleanly is the assertion.
+// TestEnsureCodeIntelligence_Guards pins the no-op paths; reaching an observer pass would fail or hang, so returning
+// cleanly is the assertion where no observer is set.
 func TestEnsureCodeIntelligence_Guards(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -45,6 +45,27 @@ func TestEnsureCodeIntelligence_Guards(t *testing.T) {
 		h.ensureCodeIntelligence(t.Context())
 		if h.ciBusy.Load() {
 			t.Error("in-flight guard left set on the closed-gate path")
+		}
+	})
+
+	t.Run("an engine spawned with code intelligence off is a no-op", func(t *testing.T) {
+		h, _, _ := newTestHub()
+		t.Cleanup(func() { shutdownHub(t, h) })
+		br := oneObserver(t, h)
+		br.callResults = map[string]json.RawMessage{
+			methodKiroCodeIntel: json.RawMessage(`{"success":true,"message":"started go"}`),
+		}
+		h.engine.mu.Lock()
+		h.engine.codeIntel = false
+		h.engine.mu.Unlock()
+		gateCalled := false
+		h.SetCodeIntelligence(filepath.Join(t.TempDir(), "lsp.json"), func() bool { gateCalled = true; return true })
+		h.ensureCodeIntelligence(t.Context())
+		if slices.Contains(br.callLog(), methodKiroCodeIntel) {
+			t.Error("init sent to an engine that has no code tool, which KAS refuses")
+		}
+		if gateCalled {
+			t.Error("gate consulted, running every tool's probe, for an init the running engine refuses")
 		}
 	})
 

@@ -562,7 +562,10 @@ const TERMINAL_ONLY = new Map<string, string>([
   ["autonomous", IN_MODE_PILL],
   ["changelog", ""],
   ["chat", IN_HISTORY],
-  ["code", "Turn on a language server in Settings > Tools for code intelligence."],
+  [
+    "code",
+    "Code intelligence is in Settings > Agent capabilities; language servers are in Settings > Tools.",
+  ],
   ["config", IN_SETTINGS],
   ["copy", "Copy a reply with the copy buttons at the foot of its turn."],
   ["disconnect", ""],

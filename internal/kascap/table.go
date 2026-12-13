@@ -268,11 +268,11 @@ var table = []decl{
 		send:     true,
 	},
 	{
-		key:      "codeIntelligence",
-		door:     doorConnection,
-		resolver: resolverSetting,
-		value:    enabled(),
-		send:     true,
+		key:        "codeIntelligence",
+		door:       doorConnection,
+		resolver:   resolverSetting,
+		engineGate: func(s *EngineSpawn) (any, bool) { return enabledIf(s.CodeIntelligence), true },
+		send:       true,
 	},
 	{
 		key:      "knowledge",

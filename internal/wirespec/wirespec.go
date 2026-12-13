@@ -416,9 +416,12 @@ var wireTypes = []wiregen.Type{
 	// POST /api/forges/login's 200 answer.
 	wiregen.TypeRef[forges.LoginResult](),
 	wiregen.TypeRef[forges.Detection](),
+	wiregen.TypeRef[auth.LoginChoice](),
 	wiregen.TypeRef[auth.WhoamiResponse](),
 	// POST /api/login's 200 answer: the attempt the login poll waits on.
 	wiregen.TypeRef[auth.LoginResponse](),
+	// POST /api/login/choice's body: the pick for one of whoami's loginChoices.
+	wiregen.TypeRef[auth.LoginChoiceRequest](),
 	wiregen.TypeRef[auth.LoginOptions](),
 	// The search replies embed textsearch.Tally, which wiregen flattens, so
 	// `scanned`/`matched`/`truncated` are REQUIRED on every one.
