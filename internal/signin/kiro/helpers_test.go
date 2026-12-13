@@ -43,6 +43,9 @@ type fakeAWS struct {
 	// pages, when it holds a control plane's host, answers that host's profile list by the request's
 	// nextToken ("" for the first page); every other control plane answers profiles.
 	pages map[string]map[string]scripted
+	// governance answers the Enterprise Management read by the request's profileArn; a profile it lacks reads
+	// NOT_ELIGIBLE.
+	governance map[string]scripted
 	// deviceAnswers is consumed one per device-grant poll; when empty the grant succeeds.
 	deviceAnswers []scripted
 	register      scripted
@@ -123,6 +126,19 @@ func (f *fakeAWS) serve(w http.ResponseWriter, r *http.Request) {
 		if len(f.deviceAnswers) > 0 {
 			answer, f.deviceAnswers = f.deviceAnswers[0], f.deviceAnswers[1:]
 		}
+	case management && path == "/" && r.Header.Get("X-Amz-Target") == enterpriseManagementTarget:
+		var q struct {
+			ProfileArn string `json:"profileArn"`
+		}
+		_ = json.Unmarshal(body, &q)
+		gov, ok := f.governance[q.ProfileArn]
+		if !ok {
+			gov = scripted{status: 200, body: `{"enterpriseManagementStatus":"NOT_ELIGIBLE"}`}
+		}
+		f.mu.Unlock()
+		w.WriteHeader(gov.status)
+		_, _ = io.WriteString(w, gov.body)
+		return
 	case management && path == "/" && r.Method == http.MethodPost:
 		answer = f.profiles
 		if byToken, ok := f.pages[host]; ok {

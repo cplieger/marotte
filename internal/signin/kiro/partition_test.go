@@ -155,7 +155,7 @@ func TestDecodeRecord_RefusesARefusedRegion(t *testing.T) {
 }
 
 // TestBackend_TheSignInAndItsRenewalUseTheRecordsRegion: the device flow, the profile lookup and a
-// later renewal take their hosts from the region the portal named, the email read from the profile's.
+// later renewal take their hosts from the region the portal named, the governance and email reads from the profile's.
 func TestBackend_TheSignInAndItsRenewalUseTheRecordsRegion(t *testing.T) {
 	aws := newFakeAWS(t, "alice")
 	b := backendFor(aws)
@@ -172,7 +172,7 @@ func TestBackend_TheSignInAndItsRenewalUseTheRecordsRegion(t *testing.T) {
 	if _, err := b.Refresh(t.Context(), credOf(t, r)); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"eu-west-1", "us-east-1", "eu-west-1"}; !slices.Equal(asked, want) {
+	if want := []string{"eu-west-1", "us-east-1", "us-east-1", "eu-west-1"}; !slices.Equal(asked, want) {
 		t.Errorf("regions resolved = %v, want %v", asked, want)
 	}
 }
