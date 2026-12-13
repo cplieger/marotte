@@ -25,10 +25,9 @@ const REPLAY_SLOTS = 192;
  *  it (settled). */
 const SETTLE_UPDATES = 8;
 const QUIET_UPDATES = 2;
-/** The replay waits real rendering updates in every display slot, QUIET_UPDATES when nothing is left to settle and
- *  more after a slot that moved the layout: under a throttled rAF the default timeout cuts it off mid-turn, and every
- *  later case then runs inside that open turn. */
-const REPLAY_TIMEOUT_MS = testTimeoutFor(framesBudgetMs(3 * REPLAY_SLOTS));
+/** The replay waits up to SETTLE_UPDATES real rendering updates in every display slot: under a throttled rAF the
+ *  default timeout cuts it off mid-turn, and every later case then runs inside that open turn. */
+const REPLAY_TIMEOUT_MS = testTimeoutFor(framesBudgetMs(SETTLE_UPDATES * REPLAY_SLOTS));
 
 type Envelope = { readonly type: string; readonly chat_id: string } & Record<string, unknown>;
 type Recorded = CannedStream["frames"][number];
