@@ -683,6 +683,7 @@ func TestSignInGate_ARefusedAskIsAskedAgainWhenASignInLandsMidSweep(t *testing.T
 		map[string]any{"workflowId": "wf_2", "name": "y", "status": "running", "parentSessionId": parkSession},
 	))
 	var pauses atomic.Int32
+	signedIn := make(chan error, 1)
 	g.br.mu.Lock()
 	g.br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 		switch {
@@ -690,8 +691,9 @@ func TestSignInGate_ARefusedAskIsAskedAgainWhenASignInLandsMidSweep(t *testing.T
 			id, _ := params[keyWorkflowID].(string)
 			return inspectReply(t, id, marotte.RunStatusRunning, ""), nil, true
 		case method == methodKiroWorkflowPause && pauses.Add(1) == 1:
+			// The closing edge's sweep loop can run this pause, off the test's goroutine.
 			g.b.set(true, true, nil)
-			g.signIn(t)
+			signedIn <- g.trySignIn(t.Context())
 		}
 		return nil, nil, false
 	}
@@ -700,6 +702,14 @@ func TestSignInGate_ARefusedAskIsAskedAgainWhenASignInLandsMidSweep(t *testing.T
 	answer, _ := g.h.hostCallbackNow(gateCallback)
 	r := &orderedResponder{log: &eventLog{}}
 	g.h.answerHostCallback(r, 7, answer)
+	select {
+	case err := <-signedIn:
+		if err != nil {
+			t.Fatalf("the sign-in inside the pause: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first pause was never written, so nothing signed in")
+	}
 
 	if r.err != nil {
 		t.Errorf("the ask = %v, want it answered from the sign-in that landed", r.err)
