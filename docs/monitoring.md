@@ -1,6 +1,6 @@
 # Monitoring and alerts
 
-marotte serves a Prometheus metrics page and ships metric alert rules in [`alerts/promql.yaml`](../alerts/promql.yaml). The rules cover engine crashes, prompt failures, memory pressure, schedules that stopped running, event rules that stopped launching and unattended runs that failed. marotte ships no log rules, so alerting needs a metric store. Without one, marotte's push notifications and its page tell you about turns, permission requests and workflow runs.
+marotte serves a Prometheus metrics page and ships metric alert rules in [`alerts/promql.yaml`](../alerts/promql.yaml). The rules cover engine crashes, an engine running without its high throughput optimizations, prompt failures, memory pressure, schedules that stopped running, event rules that stopped launching and unattended runs that failed. marotte ships no log rules, so alerting needs a metric store. Without one, marotte's push notifications and its page tell you about turns, permission requests and workflow runs.
 
 ## What you get
 
@@ -30,6 +30,7 @@ Labels carry fixed values only, with one exception. `rule_id` is the random id m
 | `marotte_engine_exits_total` | counter | `cause` | Agent engine exits, by cause |
 | `marotte_engine_resident_memory_bytes` | gauge | none | The running engine's resident memory at its last sample, taken every 60 seconds. Absent while no engine runs |
 | `marotte_engine_heap_limit_bytes` | gauge | none | The running engine's JavaScript heap limit. Absent while the limit is unknown |
+| `marotte_engine_high_throughput_off` | gauge | `reason` | 1 for why the ready engine runs without the [high throughput optimizations](configuration.md#high-throughput-optimizations) the setting asks for, 0 for the other reasons, and 0 for every reason while it runs with them, while the setting is off or while no engine is ready. `reason` is `node_path_set` (you set `KIRO_KAS_NODE_PATH`), `server_path_set` (you set `KIRO_KAS_SERVER_PATH`), `cli_unreadable` (marotte cannot read which Node.js kiro-cli bundles), `launcher_unknown` (marotte cannot find its own binary), `node_unverified` (the Node.js kiro-cli unpacked cannot be read or is not the one it bundles) or `node_version` (kiro-cli bundles a Node.js version the flags were not tested on) |
 | `marotte_prompt_failures_total` | counter | `class` | Failed prompts, by `fatal`, `pipe_death`, `busy`, `transient`, `throttled`, `rejected`, `auth` or `signin_outage`. `pipe_death` is a prompt the engine's own exit ended, and `signin_outage` a prompt failed at once while Kiro's sign-in service does not answer |
 | `marotte_signin_state` | gauge | `state` | 1 for the Kiro sign-in's current state and 0 for the others: `ok`, `failing` (renewals have failed for 2 minutes and Kiro's sign-in service does not answer), `signed_out` (Kiro refused the sign-in or the `KIRO_API_KEY`) or `none` (no account, never signed in or signed out on purpose) |
 | `marotte_signin_save_failures_total` | counter | `backend`, `reason` | Sign-in changes marotte could not save, by `staged_copy_left` or `write_failed` |
@@ -86,6 +87,7 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteEngineCrashLoop` | The engine ended by itself 3 or more times in 15 minutes | critical |
 | `MarotteEngineStoppedExternally` | A signal from another process stopped the engine in the last 15 minutes | warning |
 | `MarotteEngineMemoryHigh` | The engine's resident memory stayed above 80% of its heap limit for 2 minutes | warning |
+| `MarotteEngineWithoutHighThroughput` | The ready engine runs without the high throughput optimizations while the setting is on | warning |
 | `MarottePromptFailures` | 5 or more prompts failed in 15 minutes, leaving out engine exits (`pipe_death`), sign-in outages (`signin_outage`) and rate limits (`throttled`) | warning |
 | `MarotteSignInFailing` | Kiro's sign-in service has not answered marotte's renewals for 2 minutes | warning |
 | `MarotteSignedOut` | Kiro refused marotte's sign-in, its renewal or the `KIRO_API_KEY` | warning |

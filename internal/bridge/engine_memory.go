@@ -202,7 +202,10 @@ func (e *Engine) resolveHeapLimit(w *memWatch, pid int) {
 	w.probed = true
 	node, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "exe"))
 	if err == nil {
-		w.limitMiB, err = cachedHeapLimitMiB(e.lifecycleCtx, heapProbeKey{cli: e.cliPath, node: node, nodeOptions: nodeOptionsOf(e.cmd.Env), nodeArgs: strings.Join(e.nodeArgs, " ")}, e.nodeArgs, e.cmd.Env)
+		e.mu.Lock()
+		nodeArgs := e.nodeArgs
+		e.mu.Unlock()
+		w.limitMiB, err = cachedHeapLimitMiB(e.lifecycleCtx, heapProbeKey{cli: e.cliPath, node: node, nodeOptions: nodeOptionsOf(e.cmd.Env), nodeArgs: strings.Join(nodeArgs, " ")}, nodeArgs, e.cmd.Env)
 	}
 	if err != nil {
 		slog.Warn("engine: the default heap limit is unknown, so no high-memory line will be logged",

@@ -44,9 +44,10 @@ func runMain() int {
 		fmt.Fprintf(os.Stderr, "marotte: cannot start the agent shell: %v\n", err)
 		return 127
 	}
-	// As the agent server's node launcher this process is replaced by node, and must log nothing on the way.
+	// As the agent server's node launcher this process is replaced by node, and writes nothing on the way but the line
+	// the engine reads (kasnode.ParseFallback).
 	if _, ok := os.LookupEnv(kasnode.LaunchVar); ok {
-		err := kasnode.Exec(os.Environ(), os.Args)
+		err := kasnode.Exec(os.Environ(), os.Args, os.Stderr)
 		fmt.Fprintf(os.Stderr, "marotte: cannot start the agent engine's node: %v\n", err)
 		return 127
 	}

@@ -98,6 +98,22 @@ groups:
             stops. Raise Agent engine memory limit in Settings if the container
             has memory to spare.
 
+      # The series is 1 only while an engine is ready with the setting on, so
+      # it never fires beside MarotteEngineDown.
+      - alert: MarotteEngineWithoutHighThroughput
+        expr: marotte_engine_high_throughput_off == 1
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "marotte's agent engine runs without the high throughput optimizations"
+          description: >
+            High throughput optimizations is on in Settings, but the running
+            engine started on kiro-cli's Node.js without them
+            ({{ $labels.reason }}), so it carries less prompt load until it
+            restarts. The banner in marotte names the cause, and the monitoring
+            page lists each reason.
+
       # pipe_death is a prompt the engine's own exit ended, which the engine
       # rules already cover. signin_outage is a prompt refused at once during
       # a known Kiro sign-in outage, which MarotteSignInFailing covers.

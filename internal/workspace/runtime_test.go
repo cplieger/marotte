@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/kasnode"
 )
 
 func touch(t *testing.T, path string) {
@@ -22,7 +24,7 @@ func runtimeEntry(t *testing.T, root, name string, complete bool) string {
 	t.Helper()
 	dir := filepath.Join(root, name)
 	touch(t, filepath.Join(dir, "node"))
-	touch(t, filepath.Join(dir, "kas", kasServerRel))
+	touch(t, filepath.Join(dir, kasnode.ServerRel))
 	if complete {
 		touch(t, filepath.Join(dir, ".complete"))
 	}
@@ -36,7 +38,7 @@ func dataRuntime(home string) string {
 }
 
 func entryRuntime(dir string) KASRuntime {
-	return KASRuntime{Node: filepath.Join(dir, "node"), Server: filepath.Join(dir, "kas", kasServerRel)}
+	return KASRuntime{Node: filepath.Join(dir, "node"), Server: filepath.Join(dir, kasnode.ServerRel)}
 }
 
 func TestKASLookup_FindMirrorsKiroCLI(t *testing.T) {
@@ -87,7 +89,7 @@ func TestKASLookup_FindMirrorsKiroCLI(t *testing.T) {
 		{"node_override_wins", "2.37.0", func(t *testing.T, rt, home string) (KASLookup, KASRuntime) {
 			dir := runtimeEntry(t, rt, entry, true)
 			return KASLookup{NodeOverride: "/opt/node", RuntimeDir: rt, Home: home},
-				KASRuntime{Node: "/opt/node", Server: filepath.Join(dir, "kas", kasServerRel)}
+				KASRuntime{Node: "/opt/node", Server: filepath.Join(dir, kasnode.ServerRel)}
 		}},
 		{"unwritable_root_fallback_finds_the_data_dir", "2.37.0", func(t *testing.T, rt, home string) (KASLookup, KASRuntime) {
 			data := runtimeEntry(t, dataRuntime(home), entry, true)
@@ -103,7 +105,7 @@ func TestKASLookup_FindMirrorsKiroCLI(t *testing.T) {
 		{"a_3_9_data_dir_layout_is_not_read", "2.37.0", func(t *testing.T, _, home string) (KASLookup, KASRuntime) {
 			data := filepath.Join(home, ".local", "share", "kiro-cli")
 			touch(t, filepath.Join(data, "node"))
-			touch(t, filepath.Join(data, "kas", "2.37.0-ddda7332", kasServerRel))
+			touch(t, filepath.Join(data, "kas", "2.37.0-ddda7332", "node_modules", "@kiro", "agent", "dist", "server", "acp-server.js"))
 			return KASLookup{Home: home}, KASRuntime{}
 		}},
 		{"nothing_set", "2.37.0", func(t *testing.T, _, _ string) (KASLookup, KASRuntime) {
@@ -141,8 +143,8 @@ func TestKASLookup_EntriesListsTheFirstRootsCompleteEntries(t *testing.T) {
 		{"a version no root holds", "2.39.0", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := l.Entries(tc.version); !slices.Equal(got, tc.want) {
-				t.Errorf("Entries(%q) = %+v, want %+v", tc.version, got, tc.want)
+			if got := l.entries(tc.version); !slices.Equal(got, tc.want) {
+				t.Errorf("entries(%q) = %+v, want %+v", tc.version, got, tc.want)
 			}
 		})
 	}

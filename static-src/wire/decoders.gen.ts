@@ -1547,6 +1547,10 @@ export const decodeEngineStatus: Decoder<EngineStatus> = (v) => {
     const $v = own(o, "last_exit");
     if ($v !== undefined && $v !== null) out.last_exit = decodeEngineExit(own(o, "last_exit"));
   }
+  {
+    const $v = own(o, "high_throughput_off");
+    if ($v !== undefined && $v !== null) out.high_throughput_off = reqStr(o, "high_throughput_off", "$.engine_status");
+  }
   return out;
 };
 

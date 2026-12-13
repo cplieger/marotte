@@ -1325,6 +1325,7 @@ const arbModel = fc.letrec<{
       since: fc.string(),
       last_exit: tie("EngineExit"),
       state: arbEngineState,
+      high_throughput_off: fc.string(),
       busy: tie("EngineBusy"),
       restart: tie("EngineRestart"),
       version: tie("EngineStatusVersion"),

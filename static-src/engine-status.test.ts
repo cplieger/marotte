@@ -314,6 +314,46 @@ describe("engine banner", () => {
   });
 });
 
+describe("high throughput banner", () => {
+  const code = "engine_high_throughput_off";
+  const lead = "The agent engine runs without the high throughput optimizations.";
+
+  it("names why the ready engine runs without the optimizations, as a standing warning", () => {
+    adoptEngineStatus(status({ high_throughput_off: "node_version" }));
+    expect(shownCodes()).toEqual([code]);
+    const [chatID, , message, level, dismissible] = mockedShow.mock.calls[0]!;
+    expect(chatID).toBe("*");
+    expect(message).toBe(
+      `${lead} This kiro-cli bundles a Node.js version the optimizations were not tested on.`,
+    );
+    expect(level).toBe("warning");
+    expect(dismissible, "it stands while the engine runs without them").toBe(false);
+  });
+
+  it("still shows the lead for a reason this client does not know", () => {
+    adoptEngineStatus(status({ high_throughput_off: "a_newer_reason" }));
+    const [, shown, message] = mockedShow.mock.calls[0]!;
+    expect(shown).toBe(code);
+    expect(message).toBe(lead);
+  });
+
+  it("clears once the engine runs with them, and while it is not ready", () => {
+    adoptEngineStatus(status({ high_throughput_off: "node_version" }));
+    mockedShow.mockClear();
+    mockedClear.mockClear();
+    adoptEngineStatus(status());
+    expect(shownCodes()).toEqual([]);
+    expect(mockedClear).toHaveBeenCalledWith("*", [code]);
+
+    adoptEngineStatus(status({ high_throughput_off: "node_version" }));
+    mockedShow.mockClear();
+    mockedClear.mockClear();
+    adoptEngineStatus(status({ state: "restarting", high_throughput_off: "node_version" }));
+    expect(shownCodes()).not.toContain(code);
+    expect(mockedClear).toHaveBeenCalledWith("*", [code]);
+  });
+});
+
 describe("status ordering", () => {
   const pending = { pending: true, reasons: ["knowledge_enabled"], config_unreadable: false };
 

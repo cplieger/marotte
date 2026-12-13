@@ -649,6 +649,7 @@ func (e *Engine) recordStderrLine(line []byte) {
 	e.mu.Lock()
 	e.stderrTail.record(string(line))
 	e.mu.Unlock()
+	e.noteLauncherFallback(string(line))
 }
 
 func (e *Engine) forwardStderrLine(line string, n int) {

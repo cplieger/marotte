@@ -216,6 +216,41 @@ const CAUSE_TEXT: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
+const THROUGHPUT_OFF_CODE = "engine_high_throughput_off";
+const THROUGHPUT_OFF_LEAD = "The agent engine runs without the high throughput optimizations.";
+
+/** The sentence for each reason internal/marotte EngineStatus.HighThroughputOff names. */
+const THROUGHPUT_OFF_TEXT: ReadonlyMap<string, string> = new Map([
+  [
+    "node_path_set",
+    "KIRO_KAS_NODE_PATH is set in marotte's environment, so kiro-cli runs that Node.js.",
+  ],
+  [
+    "server_path_set",
+    "KIRO_KAS_SERVER_PATH is set in marotte's environment, so marotte cannot find kiro-cli's own Node.js.",
+  ],
+  ["cli_unreadable", "marotte cannot read which Node.js this kiro-cli bundles."],
+  ["launcher_unknown", "marotte cannot find its own program file, which starts Node.js."],
+  ["node_unverified", "The Node.js kiro-cli unpacked cannot be read or is not the one it bundles."],
+  ["node_version", "This kiro-cli bundles a Node.js version the optimizations were not tested on."],
+]);
+
+/** The banner's sentence for why the engine runs without the optimizations; a reason this client does not know still
+ *  shows the lead. */
+function throughputOffText(reason: string): string {
+  const why = THROUGHPUT_OFF_TEXT.get(reason);
+  return why === undefined ? THROUGHPUT_OFF_LEAD : `${THROUGHPUT_OFF_LEAD} ${why}`;
+}
+
+function paintThroughputBanner(s: EngineStatus | null): void {
+  const reason = s?.state === "ready" ? (s.high_throughput_off ?? "") : "";
+  if (reason === "") {
+    clearBannerCodes(GLOBAL_BANNER, [THROUGHPUT_OFF_CODE]);
+    return;
+  }
+  showBanner(GLOBAL_BANNER, THROUGHPUT_OFF_CODE, throughputOffText(reason), "warning", false);
+}
+
 /** `exit_code=N` or `signal=NAME` as the banner words it, or null for a status it does not know. */
 function exitWords(exit: string | undefined): string | null {
   const [kind, value] = (exit ?? "").split("=", 2);
@@ -376,6 +411,7 @@ export function isNewerStatus(next: EngineStatus, held: EngineStatus | null): bo
 
 function paint(s: EngineStatus | null): void {
   paintBanner(s);
+  paintThroughputBanner(s);
   paintEngineRows(s);
   paintSettingsControl(s);
 }

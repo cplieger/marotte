@@ -79,7 +79,6 @@ func (s *fakeEngineSource) CLIPath() string {
 }
 
 func (*fakeEngineSource) Installed() <-chan struct{}    { return nil }
-func (*fakeEngineSource) Version() string               { return "" }
 func (*fakeEngineSource) Env() []string                 { return nil }
 func (*fakeEngineSource) EnvAllow() map[string]struct{} { return nil }
 

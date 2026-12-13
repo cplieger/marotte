@@ -208,6 +208,32 @@ tests:
                 stops. Raise Agent engine memory limit in Settings if the container
                 has memory to spare.
 
+  - name: MarotteEngineWithoutHighThroughput fires while the ready engine runs without the optimizations
+    interval: 1m
+    input_series:
+      - series: 'marotte_engine_high_throughput_off{job="marotte",instance="a:9847",reason="node_version"}'
+        values: "0 1 1 0"
+      - series: 'marotte_engine_high_throughput_off{job="marotte",instance="a:9847",reason="node_unverified"}'
+        values: "0x3"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: MarotteEngineWithoutHighThroughput
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: MarotteEngineWithoutHighThroughput
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", reason: node_version}
+            exp_annotations:
+              summary: "marotte's agent engine runs without the high throughput optimizations"
+              description: >
+                High throughput optimizations is on in Settings, but the running
+                engine started on kiro-cli's Node.js without them (node_version),
+                so it carries less prompt load until it restarts. The banner in
+                marotte names the cause, and the monitoring page lists each reason.
+      - eval_time: 3m
+        alertname: MarotteEngineWithoutHighThroughput
+        exp_alerts: []
+
   - name: MarottePromptFailures fires at 5 failures across classes and leaves pipe deaths, sign-in outages and rate limits out
     interval: 1m
     input_series:

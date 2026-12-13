@@ -26,6 +26,7 @@ func (rt *Runtime) engineHooks() engineHooks {
 				bridge.WithGeneration(gen),
 				bridge.WithRouter(genRouter{r: rt.router, gen: gen}),
 				bridge.WithExitHook(func(bridge.ExitInfo) { rt.engine.onExit(gen) }),
+				bridge.WithThroughputHook(func(code marotte.ThroughputOff) { rt.engine.throughputDegraded(gen, code) }),
 				bridge.WithDetachHandler(func(d bridge.DetachedSession) {
 					if h, _ := rt.engine.current(); h != nil {
 						rt.answerDetached(h, d)

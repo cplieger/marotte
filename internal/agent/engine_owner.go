@@ -160,6 +160,9 @@ type engineOwner struct {
 	oomKill  func() (uint64, bool)
 	now      func() time.Time
 	state    marotte.EngineState
+	// throughputOff is why the newest generation runs without the high throughput optimizations, "" while it runs with
+	// them or the setting is off; reset at each spawn and set by its bridge.WithThroughputHook.
+	throughputOff marotte.ThroughputOff
 	// reasons is diffReasons(spawnedWith, latest), nil while spawnedWith is; written only with either, under mu.
 	reasons []marotte.EngineReason
 	// latest is the newest resolve's fingerprint and latestHeld whether its values were not config.json's; both are
@@ -350,6 +353,7 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	o.gen++
 	gen := o.gen
 	o.state = marotte.EngineStarting
+	o.throughputOff = ""
 	o.mu.Unlock()
 	o.publish()
 	if path == "" {
@@ -368,8 +372,7 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 		h = sp.spawnEngine(gen, path, opts...)
 	} else {
 		h = bridgeEngine{bridge.NewEngine(path, o.lt.workDir,
-			append(opts, bridge.WithEnv(o.source.Env()), bridge.WithEnvAllow(o.source.EnvAllow()),
-				bridge.WithKiroVersion(o.source.Version()))...)}
+			append(opts, bridge.WithEnv(o.source.Env()), bridge.WithEnvAllow(o.source.EnvAllow()))...)}
 	}
 	h = guardedEngine{h}
 	if o.hooks.attach != nil {
@@ -1159,6 +1162,20 @@ func (o *engineOwner) codeIntelligenceNow() bool {
 	return o.codeIntel
 }
 
+// throughputDegraded records why generation gen runs without the high throughput optimizations, when gen is the
+// newest.
+func (o *engineOwner) throughputDegraded(gen uint64, code marotte.ThroughputOff) {
+	o.mu.Lock()
+	newest := gen == o.gen
+	if newest {
+		o.throughputOff = code
+	}
+	o.mu.Unlock()
+	if newest {
+		o.publish()
+	}
+}
+
 // isReady reports whether the engine is in its ready state now.
 func (o *engineOwner) isReady() bool {
 	o.mu.Lock()
@@ -1176,6 +1193,11 @@ func (o *engineOwner) status() marotte.EngineStatus {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	obs.EngineUp(o.state == marotte.EngineReady)
+	var off marotte.ThroughputOff
+	if o.state == marotte.EngineReady {
+		off = o.throughputOff
+	}
+	obs.EngineThroughputOff(string(off))
 	o.statusSeq++
 	st := marotte.EngineStatus{
 		Version: marotte.EngineStatusVersion{BootMS: o.boot, Seq: o.statusSeq},
@@ -1184,8 +1206,9 @@ func (o *engineOwner) status() marotte.EngineStatus {
 		Restart: marotte.EngineRestart{Pending: len(o.reasons) > 0, Reasons: slices.Clone(o.reasons), ConfigUnreadable: held},
 		Busy:    marotte.EngineBusy{Turns: busy.turns, Runs: busy.runs},
 
-		Unavailable: o.unavailable,
-		Untrusted:   o.untrusted,
+		Unavailable:       o.unavailable,
+		HighThroughputOff: off,
+		Untrusted:         o.untrusted,
 	}
 	if st.Restart.Reasons == nil {
 		st.Restart.Reasons = []marotte.EngineReason{}

@@ -32,17 +32,49 @@ const (
 
 // EngineStatus is GET /api/engine's answer and the engine_status event's payload.
 type EngineStatus struct {
-	Since    time.Time           `json:"since"`
-	LastExit *EngineExit         `json:"last_exit,omitempty"`
-	State    EngineState         `json:"state"`
-	Busy     EngineBusy          `json:"busy"`
-	Restart  EngineRestart       `json:"restart"`
-	Version  EngineStatusVersion `json:"version"`
+	Since    time.Time   `json:"since"`
+	LastExit *EngineExit `json:"last_exit,omitempty"`
+	State    EngineState `json:"state"`
+	// HighThroughputOff is why the ready engine runs without the high throughput optimizations its setting asks for;
+	// "" while it runs with them, while the setting is off and while no engine is ready.
+	HighThroughputOff ThroughputOff       `json:"high_throughput_off,omitempty"`
+	Busy              EngineBusy          `json:"busy"`
+	Restart           EngineRestart       `json:"restart"`
+	Version           EngineStatusVersion `json:"version"`
 	// Unavailable: marotte found no kiro-cli and has no install to wait for, so State stays down and nothing restarts.
 	Unavailable bool `json:"unavailable"`
 	// Untrusted is the workspace trust the running (or last) engine process was spawned with, not the stored setting:
 	// a trust change applies only at a restart.
 	Untrusted bool `json:"untrusted"`
+}
+
+// ThroughputOff is why an engine started without the high throughput optimizations its setting asks for.
+type ThroughputOff string
+
+const (
+	// ThroughputOffNodePathSet means marotte's environment sets KIRO_KAS_NODE_PATH, so kiro-cli runs that node.
+	ThroughputOffNodePathSet ThroughputOff = "node_path_set"
+	// ThroughputOffServerPathSet means marotte's environment sets KIRO_KAS_SERVER_PATH, so the agent server is not
+	// in kiro-cli's runtime and kiro-cli's node cannot be located.
+	ThroughputOffServerPathSet ThroughputOff = "server_path_set"
+	// ThroughputOffCLIUnreadable means marotte cannot read which node kiro-cli bundles out of the kiro-cli binary.
+	ThroughputOffCLIUnreadable ThroughputOff = "cli_unreadable"
+	// ThroughputOffNoLauncher means marotte cannot locate its own binary, which starts the node.
+	ThroughputOffNoLauncher ThroughputOff = "launcher_unknown"
+	// ThroughputOffNodeUnverified means the node kiro-cli extracted cannot be read or is not the node it bundles.
+	ThroughputOffNodeUnverified ThroughputOff = "node_unverified"
+	// ThroughputOffNodeVersion means kiro-cli's node is not the Node.js version the optimizations were validated on.
+	ThroughputOffNodeVersion ThroughputOff = "node_version"
+)
+
+// ThroughputOffCodes is every ThroughputOff.
+//
+//deadset:ignore DS1102 -- internal/agent's status test pins internal/obs's reason list to it, and obs imports no marotte
+func ThroughputOffCodes() []ThroughputOff {
+	return []ThroughputOff{
+		ThroughputOffNodePathSet, ThroughputOffServerPathSet, ThroughputOffCLIUnreadable, ThroughputOffNoLauncher,
+		ThroughputOffNodeUnverified, ThroughputOffNodeVersion,
+	}
 }
 
 // EngineStatusVersion orders snapshots that reach a reader by two paths, the GET and the event, in any order, and
