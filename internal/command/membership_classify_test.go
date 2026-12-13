@@ -93,7 +93,7 @@ func TestMembershipClassification_RefusesAnUnclassifiedMethodAndAnUnnamedDestroy
 }
 
 // Every destructive Membership method, handed record A's identity while record B holds the id, leaves B whole: its
-// header, its directory, its Bot directory and its sessions, with no chat_deleted and no teardown.
+// header, its directory with its memory file, and its sessions, with no chat_deleted and no teardown.
 func TestMembershipDestructive_RecordBAtTheIdSurvivesRecordAsIdentity(t *testing.T) {
 	rows := map[string]func(ctx context.Context, h *recordHost, id marotte.ChatID, a marotte.RecordID){
 		"DeleteChatAndCloseTabs": func(ctx context.Context, h *recordHost, id marotte.ChatID, a marotte.RecordID) {

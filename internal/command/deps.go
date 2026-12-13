@@ -937,7 +937,7 @@ type Roles struct {
 	// Workspace, BotPaths and AnswerBudget are last for fieldalignment (trailing
 	// non-pointer words stop the leading-pointer count early).
 	Workspace Workspace
-	// BotPaths are where each Bot's directory and memory file live.
+	// BotPaths root each Bot's memory folder (bot.Dir).
 	BotPaths bot.Paths
 	// AnswerBudget is how long a session change's request waits on kiro-cli before it answers still_applying;
 	// zero waits for the change on the request.

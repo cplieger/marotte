@@ -474,8 +474,7 @@ func TestClaimsKey_SeparatesDifferentClaims(t *testing.T) {
 	}
 }
 
-// A repository whose lock another writer holds past the pass's budget is reported out of time,
-// never pulled late.
+// A branch read the pass's ended time cut short is out of time, not a detached head.
 func TestPullOne_ARepositoryWhoseFetchUsesUpItsTimeIsOutOfTime(t *testing.T) {
 	workDir, repoDir := behindClone(t)
 	h := newTestHandler(t, workDir)
@@ -496,6 +495,8 @@ func TestPullOne_ARepositoryWhoseFetchUsesUpItsTimeIsOutOfTime(t *testing.T) {
 	}
 }
 
+// A repository whose lock another writer holds past the pass's budget is reported out of time,
+// never pulled late.
 func TestPullOne_GivesUpOnAHeldLock(t *testing.T) {
 	workDir, repoDir := behindClone(t)
 	h := newTestHandler(t, workDir)

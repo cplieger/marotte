@@ -333,7 +333,7 @@ func (m *Membership) runJob(ctx context.Context, job *teardownJob) {
 		m.teardown.DeleteChatStateByChain(ctx, job.chatID, job.chain, job.cause)
 	}
 	if job.grade != gradeClose {
-		// Last, after the Bot directory and sessions went: the id stays fenced until nothing of the old record is left.
+		// Last, after the sessions went: the id stays fenced until nothing of the old record is left.
 		m.chats.EndTeardown(job.chatID, job.chain)
 	}
 }
