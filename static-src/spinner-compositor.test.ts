@@ -246,8 +246,18 @@ function walk(sheets: readonly HTMLStyleElement[]): Walk {
     } else if (nameLonghand !== "") {
       const nameReadings = readings(nameLonghand, custom);
       const countReadings = readings(countLonghand, custom);
-      if (nameReadings === null || countReadings === null || nameReadings.includes("")) {
+      if (nameReadings === null) {
+        unread.push(`${r.selectorText}: animation-name: ${nameLonghand} has too many readings`);
+        continue;
+      }
+      if (nameReadings.includes("")) {
         unread.push(`${r.selectorText}: animation-name: ${nameLonghand} has no name it can read`);
+        continue;
+      }
+      if (countReadings === null) {
+        unread.push(
+          `${r.selectorText}: animation-iteration-count: ${countLonghand} has too many readings`,
+        );
         continue;
       }
       for (const nameReading of nameReadings) {
@@ -264,8 +274,14 @@ function walk(sheets: readonly HTMLStyleElement[]): Walk {
       }
     } else if (countLonghand !== "") {
       const counts = readings(countLonghand, custom);
+      if (counts === null) {
+        unread.push(
+          `${r.selectorText}: animation-iteration-count: ${countLonghand} has too many readings`,
+        );
+        continue;
+      }
       // The name comes from another rule matching the same host, which a rule walk cannot pair.
-      if (counts === null || counts.some((c) => splitTop(c, ",").some(isInfinite))) {
+      if (counts.some((c) => splitTop(c, ",").some(isInfinite))) {
         unread.push(
           `${r.selectorText}: an infinite animation-iteration-count with no name beside it`,
         );
