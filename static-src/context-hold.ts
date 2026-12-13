@@ -4,7 +4,9 @@ import { caughtFling, watchForFlings } from "./caught-fling.js";
 import { TOUCH_DRAG } from "./tabs-drag.js";
 
 const HOLD_MS = 500;
-/** How long a touch lift's click stays swallowed, as `tabs-drag.ts` expires its release suppression. */
+/** How long a held touch's lift click stays swallowed. Not `tabs-drag.ts`'s drop window: a lift that opened
+ *  or refused a menu ended no drag that moved, and this window does not end on the next press, so a longer
+ *  one would eat a quick tap on the menu when the lift fired no click. */
 const LIFT_CLICK_MS = 80;
 
 /** `pending` until settled: `menu` opened one, `refused` was a caught fling reaching its hold or a platform

@@ -103,10 +103,18 @@ export function noteRestSample(rest: RestState, pos: number, now: number): boole
   return !moved && now - rest.movedAt >= REORDER_STILL_MS;
 }
 
-/** `commit` and `cancelled` both arrive on a pointer RELEASE, so both suppress the click that
- *  release would otherwise fire on the row; `tap` is a lifted hold released without travel, which is
- *  the reader's tap and activates the row; `abandoned` has no release of its own, so it suppresses
- *  nothing, or the NEXT gesture's click would be swallowed and the strip would stop answering taps. */
+/** How long (ms) after the release of a drag that moved the strip swallows the one click that
+ *  release fires, a mouse's too: the mouse drag here is pointer-driven, not native. A ceiling, not
+ *  a delay: the first click or the next press ends it. It is armed after the drop's synchronous
+ *  commit, so the commit's own time does not count, and it stays under a deliberate second tap. */
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts DROP_CLICK_SWALLOW_MS ruled: .kiro/steering/marotte-client.md "Module rules"
+export const DROP_CLICK_SWALLOW_MS = 350;
+
+/** `commit`, `close` and `cancelled` arrive on the pointer's release edge, its `pointerup` or its
+ *  own `pointercancel`, so after a drag that moved each swallows the click that release may fire;
+ *  `tap` is a lifted hold released without travel, which is the reader's tap and activates the row;
+ *  `abandoned` has no release of its own, so it swallows nothing, or the NEXT gesture's click would
+ *  be swallowed and the strip would stop answering taps. */
 type DragEnd = "commit" | "close" | "cancelled" | "tap" | "abandoned";
 
 /** Where the pointer would drop the row. `slot`: before a row of `list` (its own, or an unfolded
@@ -197,7 +205,8 @@ class TabDragController {
   private shiftTimer: ReturnType<typeof setTimeout> | null = null;
   private slotFadeEl: HTMLElement | null = null;
   private slotFadeTimer: ReturnType<typeof setTimeout> | null = null;
-  private dragHandled = false;
+  /** When the drop's click swallow ends (`performance.now()`), or 0 while none is armed. */
+  private dropClickUntil = 0;
   private dragFrame: ViewportBox = { offsetLeft: 0, offsetTop: 0, width: 0, height: 0 };
   private releaseViewport: (() => void) | null = null;
   private reorderCallback: ((order: string[]) => readonly string[] | null) | null = null;
@@ -305,12 +314,18 @@ class TabDragController {
       e.preventDefault();
     }
   };
-
-  /** Whether a drag interaction just completed — used to suppress the
-   *  click that would otherwise fire on the tab element. */
-  isDragHandled(): boolean {
-    return this.dragHandled;
-  }
+  private readonly boundDropClick = (e: MouseEvent): void => {
+    if (performance.now() < this.dropClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    this.endDropSwallow();
+  };
+  // A release's own click comes before any new press, so a press means that click never came,
+  // and the next click is the reader's.
+  private readonly boundDropPress = (): void => {
+    this.endDropSwallow();
+  };
 
   /** Whether a drag holds the strip: true from the lift until the drag ends. */
   ownsStrip(): boolean {
@@ -516,7 +531,7 @@ class TabDragController {
     window.addEventListener("blur", this.boundAbandon);
     document.addEventListener("visibilitychange", this.boundVisibility);
     // `abandoned`: after a real release the window listeners already ended the drag, so this lost
-    // capture another way; there is no release for the 80ms click suppression to swallow.
+    // capture another way; there is no release whose click the drop swallow could take.
     list?.addEventListener("lostpointercapture", this.boundLostCapture);
     this.releaseViewport = onViewportChange(this.boundViewportChange);
 
@@ -1001,12 +1016,23 @@ class TabDragController {
       }
     }
     this.dragList = null;
-    if (end === "commit" || end === "close" || end === "cancelled") {
-      this.dragHandled = true;
-      setTimeout(() => {
-        this.dragHandled = false;
-      }, 80);
+    if (this.dragMoved && (end === "commit" || end === "close" || end === "cancelled")) {
+      this.armDropSwallow();
     }
+  }
+
+  /** Window, capture phase: the release's click lands on whatever the drop left under the
+   *  pointer, which need not be a row. */
+  private armDropSwallow(): void {
+    this.dropClickUntil = performance.now() + DROP_CLICK_SWALLOW_MS;
+    window.addEventListener("click", this.boundDropClick, true);
+    window.addEventListener("pointerdown", this.boundDropPress, true);
+  }
+
+  private endDropSwallow(): void {
+    this.dropClickUntil = 0;
+    window.removeEventListener("click", this.boundDropClick, true);
+    window.removeEventListener("pointerdown", this.boundDropPress, true);
   }
 }
 
@@ -1015,12 +1041,6 @@ class TabDragController {
 // ---------------------------------------------------------------------------
 
 const instance = new TabDragController();
-
-/** Whether a drag interaction just completed — used to suppress the
- *  click that would otherwise fire on the tab element. */
-export function isDragHandled(): boolean {
-  return instance.isDragHandled();
-}
 
 /** Whether a live drag holds the strip's order: from the lift until the drag
  *  starts ending. A render in that window must not re-seat an existing row. */

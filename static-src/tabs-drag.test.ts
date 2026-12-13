@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type * as Announce from "./legacy-ui/announce.js";
 
 import {
-  isDragHandled,
+  DROP_CLICK_SWALLOW_MS,
   dragOwnsStrip,
   setReorderCallback,
   setReprojectCallback,
@@ -209,6 +209,21 @@ function expectStripQuiet(order: string[]): void {
   expect(domOrder()).toEqual(order);
 }
 
+/** Whether a click on `on` now is swallowed: kept from `on` and its default prevented. It spends
+ *  the drop's one click. */
+function clickSwallowed(on: HTMLElement = list): boolean {
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  let reached = false;
+  const seen = (): void => {
+    reached = true;
+  };
+  on.addEventListener("click", seen);
+  on.dispatchEvent(click);
+  on.removeEventListener("click", seen);
+  expect(reached, "a click is either swallowed whole or left alone").toBe(!click.defaultPrevented);
+  return !reached;
+}
+
 /** A drag the reader really made: press on `row`, travel past the threshold with
  *  the button held, far enough by default to cross a neighbour. Asserts the drag is
  *  live, so a case built on it cannot pass by never having started one. */
@@ -234,14 +249,14 @@ beforeEach(() => {
   buildStrip();
 });
 
-afterEach(async () => {
-  // End a drag a case left live without setting `dragHandled`, then wait out the
-  // 80ms window a RELEASE-shaped end holds it for, so no case inherits another's
-  // click suppression. Browser Mode isolates per FILE, not per test.
+afterEach(() => {
+  // End a drag a case left live, then press, which ends a drop's click swallow, so no case
+  // inherits another's. Browser Mode isolates per FILE, not per test.
   window.dispatchEvent(new Event("blur"));
-  await vi.waitFor(() => {
-    expect(isDragHandled(), "a drag's click suppression outlived its window").toBe(false);
-  });
+  document.body.dispatchEvent(ptr("pointerdown"));
+  expect(clickSwallowed(document.body), "a drop's click swallow outlived the next press").toBe(
+    false,
+  );
   const holder = list.parentElement;
   list.remove();
   if (holder !== document.body) {
@@ -253,8 +268,8 @@ afterEach(async () => {
 });
 
 describe("what may start a drag", () => {
-  it("isDragHandled() is false initially", () => {
-    expect(isDragHandled()).toBe(false);
+  it("swallows no click initially", () => {
+    expect(clickSwallowed()).toBe(false);
   });
 
   it("drags a mouse press that lands while the strip's scroller is scrolling", () => {
@@ -290,7 +305,7 @@ describe("what may start a drag", () => {
 
     expectStripQuiet(START);
     expect(reorder).not.toHaveBeenCalled();
-    expect(isDragHandled()).toBe(false);
+    expect(clickSwallowed()).toBe(false);
   });
 
   // The press is CANCELLED, never re-based: a re-based press lifts a row the reader
@@ -359,7 +374,7 @@ describe("what may start a drag", () => {
     row.dispatchEvent(ptr("pointerup", { clientY: 100 + MOUSE_SLOP }));
 
     expectStripQuiet(START);
-    expect(isDragHandled()).toBe(false);
+    expect(clickSwallowed()).toBe(false);
   });
 
   it("gives the window only passive pointermove listeners for a press and a drag", () => {
@@ -615,7 +630,7 @@ describe("the touch hold", () => {
       expect(ghost()).toBeNull();
       expectStripQuiet(START);
       expect(reorder).not.toHaveBeenCalled();
-      expect(isDragHandled()).toBe(false);
+      expect(clickSwallowed()).toBe(false);
     },
   );
 
@@ -628,9 +643,7 @@ describe("the touch hold", () => {
     row.dispatchEvent(ptr("pointerup", { clientY: aboveA, pointerType: "touch" }));
 
     expect(reorder.mock.calls).toEqual([[["b", "a", "c"]]]);
-    expect(isDragHandled()).toBe(true);
-    // The suppression window is a timer, and these timers are fake.
-    vi.advanceTimersByTime(100);
+    expect(clickSwallowed()).toBe(true);
   });
 
   // `touch-action` is decided at touchstart and pointer capture does not stop a
@@ -661,7 +674,7 @@ describe("the touch hold", () => {
     expect(rowMenu).toHaveBeenCalledTimes(1);
     expect(menu.defaultPrevented).toBe(false);
     expectStripQuiet(START);
-    expect(isDragHandled()).toBe(false);
+    expect(clickSwallowed()).toBe(false);
   });
 
   it("keeps a platform long-press menu from opening under a travelling row", () => {
@@ -690,7 +703,7 @@ describe("the touch hold", () => {
 
     expect(yieldDragToMenu()).toBe(true);
     expectStripQuiet(START);
-    expect(isDragHandled()).toBe(false);
+    expect(clickSwallowed()).toBe(false);
   });
 
   it("refuses a held menu under a travelling row", () => {
@@ -762,6 +775,7 @@ describe("the touch hold", () => {
       vi.advanceTimersByTime(500 - TOUCH_HOLD);
       expect(open).toHaveBeenCalledTimes(1);
       held.dispatchEvent(ptr("pointerup", { ...at, buttons: 0 }));
+      expect(clickSwallowed(held), "the menu's lift click").toBe(true);
     } finally {
       scroller.remove();
       style.remove();
@@ -802,6 +816,7 @@ describe("the touch hold", () => {
       expect(openB).toHaveBeenCalledTimes(1);
       expect(openB).toHaveBeenCalledWith(at.clientX, at.clientY);
       b.dispatchEvent(ptr("pointerup", at));
+      expect(clickSwallowed(b), "the menu's lift click").toBe(true);
     } finally {
       style.remove();
     }
@@ -933,7 +948,7 @@ describe("the strip a drag leaves behind", () => {
     document.body.dispatchEvent(ptr("pointerup", { clientY: mid(row) + MOUSE_SLOP + 1 }));
 
     expect(reorder).not.toHaveBeenCalled();
-    expect(isDragHandled(), "it was still a drag's release").toBe(true);
+    expect(clickSwallowed(), "it was still a drag's release").toBe(true);
   });
 
   it("keeps keyboard focus on the row it dropped", () => {
@@ -1147,7 +1162,6 @@ describe("sweep, rest, drop", () => {
     row.dispatchEvent(ptr("pointerup", { clientY: aboveA() }));
     expect(reorder.mock.calls).toEqual([[["c", "a", "b"]]]);
     expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Moved c to position 1");
-    vi.advanceTimersByTime(100);
   });
 
   // The projection can undo a drop: what it applied is what the
@@ -1165,7 +1179,6 @@ describe("sweep, rest, drop", () => {
     expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Move cancelled");
     expectStripQuiet(START);
     expect(row.style.translate, "the row slides back from the slot").not.toBe("");
-    vi.advanceTimersByTime(100);
   });
 
   it("announces the position the projection applied, not the previewed one", () => {
@@ -1183,7 +1196,6 @@ describe("sweep, rest, drop", () => {
     expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Moved c to position 2");
     expect(domOrder()).toEqual(["a", "s", "c", "b"]);
     expect(row.style.translate, "the row slides into its applied place").not.toBe("");
-    vi.advanceTimersByTime(100);
   });
 
   // The release flushes: a rest net armed before it must not commit a slot after.
@@ -1210,8 +1222,7 @@ describe("sweep, rest, drop", () => {
     expectStripQuiet(START);
     expect(reorder).not.toHaveBeenCalled();
     expect(vi.mocked(announce)).toHaveBeenLastCalledWith("Move cancelled");
-    expect(isDragHandled(), "it was still a drag's release").toBe(true);
-    vi.advanceTimersByTime(100);
+    expect(clickSwallowed(), "it was still a drag's release").toBe(true);
   });
 
   it("re-projects the committed order on a cancel and slides the row home", () => {
@@ -1249,7 +1260,6 @@ describe("sweep, rest, drop", () => {
 
     expectStripQuiet(START);
     expect(reorder).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(100);
   });
 
   // Edge auto-scroll is not a thing this strip does; the reader scrolls the list, and
@@ -1287,6 +1297,100 @@ describe("sweep, rest, drop", () => {
   });
 });
 
+// The release of a drag that moved is not a click on whatever the drop left under the pointer.
+// The mouse drag is pointer-driven here, so its release fires a click as a touch's does.
+describe("the click a drop's release fires", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function touchDrag(row: HTMLElement, toY: number): void {
+    row.dispatchEvent(ptr("pointerdown", { clientY: mid(row), buttons: 1, pointerType: "touch" }));
+    vi.advanceTimersByTime(TOUCH_HOLD);
+    row.dispatchEvent(ptr("pointermove", { clientY: toY, buttons: 1, pointerType: "touch" }));
+  }
+
+  it("swallows the one click a moved mouse drag's release fires", () => {
+    startRealDrag(rows["b"] as HTMLElement);
+    document.body.dispatchEvent(ptr("pointerup", { clientY: 110 }));
+
+    expect(clickSwallowed(), "the release's own click").toBe(true);
+    expect(clickSwallowed(), "the next click is the reader's").toBe(false);
+  });
+
+  it("swallows the one click a moved touch drag's release fires", () => {
+    const row = rows["b"] as HTMLElement;
+    touchDrag(row, mid(row) + ROW_H * 2);
+    row.dispatchEvent(ptr("pointerup", { clientY: mid(row) + ROW_H * 2, pointerType: "touch" }));
+
+    expect(clickSwallowed(), "the release's own click").toBe(true);
+    expect(clickSwallowed(), "the next click is the reader's").toBe(false);
+  });
+
+  // A platform that takes the gesture over can still emit the trailing click.
+  it("swallows the one click after a moved drag ends in pointercancel", () => {
+    const row = rows["b"] as HTMLElement;
+    touchDrag(row, mid(row) + ROW_H * 2);
+    window.dispatchEvent(ptr("pointercancel", { pointerType: "touch" }));
+
+    expectStripQuiet(START);
+    expect(clickSwallowed(), "the cancel's trailing click").toBe(true);
+    expect(clickSwallowed(), "the next click is the reader's").toBe(false);
+  });
+
+  it("swallows nothing after an unmoved press ends in pointercancel", () => {
+    const row = rows["b"] as HTMLElement;
+    row.dispatchEvent(ptr("pointerdown", { clientY: mid(row), buttons: 1, pointerType: "touch" }));
+    vi.advanceTimersByTime(TOUCH_HOLD);
+    expect(ghost(), "the hold lifted the row").not.toBeNull();
+    window.dispatchEvent(ptr("pointercancel", { pointerType: "touch" }));
+
+    expectStripQuiet(START);
+    expect(clickSwallowed()).toBe(false);
+  });
+
+  // A release's own click comes before any new press, so a press means it never came.
+  it.each([
+    { on: "another row", press: (): HTMLElement => rows["c"] as HTMLElement },
+    {
+      on: "a row's ×",
+      press: (): HTMLElement => {
+        const close = document.createElement("span");
+        close.className = "tab-close";
+        (rows["c"] as HTMLElement).appendChild(close);
+        return close;
+      },
+    },
+    { on: "the page outside the strip", press: (): HTMLElement => document.body },
+  ])("ends the window at a press on $on after a release that fired no click", ({ press }) => {
+    startRealDrag(rows["b"] as HTMLElement);
+    document.body.dispatchEvent(ptr("pointerup", { clientY: 110 }));
+    const target = press();
+    target.dispatchEvent(ptr("pointerdown", { clientY: 5, buttons: 1 }));
+    target.dispatchEvent(ptr("pointerup", { clientY: 5 }));
+
+    expect(clickSwallowed(target), "the press's own click").toBe(false);
+  });
+
+  it.each([
+    { after: DROP_CLICK_SWALLOW_MS - 1, swallowed: true },
+    { after: DROP_CLICK_SWALLOW_MS, swallowed: false },
+  ])(
+    "ends the window $after ms after the release: swallowed $swallowed",
+    ({ after, swallowed }) => {
+      startRealDrag(rows["b"] as HTMLElement);
+      document.body.dispatchEvent(ptr("pointerup", { clientY: 110 }));
+      vi.advanceTimersByTime(after);
+
+      expect(clickSwallowed()).toBe(swallowed);
+    },
+  );
+});
+
 // Every one of these has to leave the strip in a settled state, because the report
 // is that the stuck drag got WORSE with each further click. A cancel additionally
 // dispatches no order: `reorderTabs` is a server mutation.
@@ -1296,7 +1400,7 @@ describe("ending a live drag", () => {
     document.body.dispatchEvent(ptr("pointerup", { clientX: 10, clientY: 110 }));
 
     expect(reorder).toHaveBeenCalledTimes(1);
-    expect(isDragHandled(), "the release that ended the gesture is swallowed").toBe(true);
+    expect(clickSwallowed(), "the release that ended the gesture is swallowed").toBe(true);
     expect(ghost()).toBeNull();
   });
 
@@ -1347,7 +1451,7 @@ describe("ending a live drag", () => {
     expect(reorder, "a cancel sends no order").not.toHaveBeenCalled();
     // A cancel with no release of its own must not swallow the NEXT gesture's,
     // which is the "breaks further" half of the report.
-    expect(isDragHandled()).toBe(handled);
+    expect(clickSwallowed()).toBe(handled);
   });
 
   // The row's implicit touch capture ends when the strip takes the capture over;
@@ -1366,7 +1470,7 @@ describe("ending a live drag", () => {
 
     expectStripQuiet(START);
     expect(reorder).not.toHaveBeenCalled();
-    expect(isDragHandled(), "the new row's own release is not suppressed").toBe(false);
+    expect(clickSwallowed(), "the new row's own release is not suppressed").toBe(false);
   });
 
   it("cancels into the pre-drag state when the viewport resizes mid-gesture", () => {
@@ -1377,7 +1481,7 @@ describe("ending a live drag", () => {
 
     expectStripQuiet(START);
     expect(reorder).not.toHaveBeenCalled();
-    expect(isDragHandled()).toBe(false);
+    expect(clickSwallowed()).toBe(false);
   });
 
   // The subscription is a TRIGGER, not a decision: `visualViewport` fires `scroll`
@@ -1416,7 +1520,7 @@ describe("ending a live drag", () => {
 
     expectStripQuiet(START);
     expect(reorder).not.toHaveBeenCalled();
-    expect(isDragHandled(), "a spent drag is not re-ended by a later release").toBe(false);
+    expect(clickSwallowed(), "a spent drag is not re-ended by a later release").toBe(false);
   });
 });
 
@@ -1570,10 +1674,8 @@ describe("a strip split into sections", () => {
   });
 
   afterEach(() => {
-    // Ends a drag a failed case left live and runs out its click window under the
-    // fake clock, so one failure does not time out every later case.
+    // Ends a drag a failed case left live while its sections are still in the page.
     window.dispatchEvent(new Event("blur"));
-    vi.advanceTimersByTime(100);
     vi.useRealTimers();
     sections.remove();
     transcript.remove();

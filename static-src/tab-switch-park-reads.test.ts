@@ -20,7 +20,6 @@ vi.mock("./device-view.js", async (importOriginal) => ({
 vi.mock("./tabs-drag.js", async (importOriginal) => ({
   ...(await importOriginal<typeof TabsDrag>()),
   attachDrag: vi.fn(),
-  isDragHandled: vi.fn(() => false),
   setReorderCallback: vi.fn(),
 }));
 vi.mock("./run-store.js", async (importOriginal) => ({

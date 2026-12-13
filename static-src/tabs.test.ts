@@ -123,7 +123,6 @@ import type * as TabsDrag from "./tabs-drag.js";
 vi.mock("./tabs-drag.js", async (importOriginal) => ({
   ...(await importOriginal<typeof TabsDrag>()),
   attachDrag: vi.fn(),
-  isDragHandled: vi.fn(() => false),
   setReorderCallback: vi.fn(),
   setMoveCallback: vi.fn(),
   setCloseCallback: vi.fn(),

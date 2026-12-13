@@ -110,7 +110,6 @@ import {
   attachDrag,
   dragOwnsStrip,
   exceedsSlop,
-  isDragHandled,
   pointerDragActivation,
   setCloseCallback,
   setMoveCallback,
@@ -3729,9 +3728,6 @@ function attachTabInteraction(node: HTMLElement, id: string, draggable: boolean)
   // so it would land on whatever the drawer uncovered. A drag lift released in place before the
   // menu hold still clicks its row.
   node.addEventListener("click", (e) => {
-    if (isDragHandled()) {
-      return;
-    }
     // A drag SCROLLS and never activates. Above the guard's own targets so a
     // gesture that started on the × and released on the row is refused too.
     if (gestureDragged()) {

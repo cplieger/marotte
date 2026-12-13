@@ -181,7 +181,6 @@ vi.mock("./dom.js", async (importOriginal) => ({
 }));
 vi.mock("./tabs-drag.js", () => ({
   attachDrag: vi.fn(),
-  isDragHandled: vi.fn(() => false),
   setReorderCallback: vi.fn(),
   setMoveCallback: vi.fn(),
   setCloseCallback: vi.fn(),
