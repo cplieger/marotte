@@ -48,6 +48,7 @@ func marotteApp(family forgeapi.Family) (creds.GrantRequest, bool) {
 		return creds.GrantRequest{ClientID: githubOAuthClientID, Scopes: grantScopes(family)}, true
 	case forgeapi.FamilyGitLab:
 		return creds.GrantRequest{ClientID: gitlabOAuthClientID, Scopes: grantScopes(family)}, true
+	default:
 	}
 	return creds.GrantRequest{}, false
 }

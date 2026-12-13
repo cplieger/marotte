@@ -425,6 +425,7 @@ func private(dir *dirHandle, name string) bool {
 		return name == ownerName+nextSuffix
 	case kindBeats:
 		return strings.HasSuffix(name, beatSuffix) && name != beatSuffix
+	case kindOther, kindTrash, kindWork:
 	}
 	return false
 }

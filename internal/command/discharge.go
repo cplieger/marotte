@@ -136,6 +136,7 @@ func answersAgent(cmd *marotte.ClientCommand) bool {
 			return false
 		}
 		return p.OptionID != ""
+	default:
 	}
 	return false
 }
@@ -150,6 +151,7 @@ func discharges(cmd *marotte.ClientCommand) bool {
 		return cmd.From == nil
 	case dischargeByAnswer:
 		return answersAgent(cmd)
+	case dischargeNo, dischargeBySource:
 	}
 	return false
 }

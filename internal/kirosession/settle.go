@@ -522,6 +522,7 @@ func (s *settler) landed(n int, o *journalObject, src, trash *dirHandle) error {
 		return s.append(&journalRow{Op: opMoved, N: n})
 	case verdictWait:
 		return nil
+	case verdictFail:
 	}
 	return s.putBack(n, src, trash, o.Intent.Src.Name, trashName(s.e.Name, n))
 }
@@ -534,6 +535,7 @@ func (s *settler) retry(n int, o *journalObject, src, trash *dirHandle) error {
 		return nil
 	case verdictFail:
 		return s.append(&journalRow{Op: opBack, N: n})
+	case verdictPass:
 	}
 	s.bump(n)
 	err := moveNoReplace(src, name, trash, tname)

@@ -178,6 +178,7 @@ func decode(st standing) status {
 		return reconnectStatus(reconnectReason)
 	case standingRefused:
 		return status{kind: statusRefused, fault: &fault{message: refusedReason, kind: forgeapi.KindForbidden.String()}}
+	case standingUsable:
 	}
 	return status{}
 }
@@ -188,6 +189,7 @@ func standingOf(s *status) standing {
 		return standingRefused
 	case statusReconnect:
 		return standingReconnect
+	case statusOK, statusRetrying:
 	}
 	return standingUsable
 }

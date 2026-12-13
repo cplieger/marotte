@@ -257,6 +257,7 @@ func regexAfter(tok, before jsToken) bool {
 		return regexKeywords[tok.text] && !isMemberAccess(before)
 	case jsTemplateHead, jsTemplateMiddle:
 		return true
+	case jsNumber, jsString, jsTemplate, jsTemplateTail, jsRegex:
 	}
 	return false
 }
@@ -314,6 +315,7 @@ func (lx *jsLexer) fnParams() jsOpen {
 		return openFnDecl
 	case posExpression:
 		return openFnExpr
+	case posUnsure:
 	}
 	return openFnOther
 }
@@ -337,6 +339,7 @@ func (lx *jsLexer) braceKind() jsOpen {
 		return braceBlock
 	case posExpression:
 		return braceObject
+	case posUnsure:
 	}
 	return braceUnsure
 }

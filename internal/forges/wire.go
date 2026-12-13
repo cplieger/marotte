@@ -474,6 +474,7 @@ func queuePosition(a *forgeapi.ActionState) int {
 	switch a.QueueState {
 	case forgeapi.QueueUnknown, forgeapi.QueueNone:
 		return forgeapi.QueuePositionUnknown
+	default:
 	}
 	return a.QueuePosition
 }

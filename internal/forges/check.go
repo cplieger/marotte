@@ -156,6 +156,7 @@ func unsavedAnswer(s *status, werr error) string {
 	case statusRetrying:
 		return fmt.Sprintf("the forge did not answer the check (%s), and marotte could not save "+
 			"this account's new status (%s). Check again", s.fault.message, werr)
+	case statusRefused, statusReconnect:
 	}
 	return fmt.Sprintf("the forge refused this account's credential (%s), but marotte could not save that (%s). "+
 		"Check again", s.fault.message, werr)

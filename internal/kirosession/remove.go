@@ -276,6 +276,7 @@ func (r *Reaper) locateRun(workflowID string) ([]runLoc, error) {
 		return nil, ErrRunRemoved
 	case presenceUnknown:
 		return nil, &PathError{Err: ErrRunUnproved, Path: workflowID, Why: "a file that is not a run folder holds its name"}
+	case PresenceAbsent, presenceReal:
 	}
 	return nil, ErrRunAbsent
 }
@@ -330,6 +331,7 @@ func (r *Reaper) checkClaimed(owned []ownedLoc, claims []*heldClaim, endedBefore
 			return RunRemoval{}, nil, nil, &PathError{Err: ErrRunAmbiguous, Path: owned[i].dir, Why: "its workspace changed under the claim"}
 		case classDoubtful:
 			return RunRemoval{}, nil, nil, err
+		case classOwned:
 		}
 		fresh = append(fresh, o)
 	}
@@ -515,6 +517,7 @@ func judgeLoc(loc *ownedLoc, endedBefore, settleBound R, now time.Time, ownClaim
 			return false, fmt.Errorf("%w: its checkpoint cleanup is not settled", ErrRunOwned)
 		}
 		return true, nil
+	case cleanupDone:
 	}
 	return false, nil
 }
