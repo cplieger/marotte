@@ -838,6 +838,7 @@ func (l *EntryLog) foldKindLocked(st *turnState, e *marotte.Entry, start int64) 
 		return l.foldReconciledLocked(e)
 	case marotte.EntryKindTurnRevert:
 		return l.foldTurnRevertLocked(st, e)
+	default:
 	}
 	return nil
 }
@@ -1107,6 +1108,8 @@ func drawnSource(s marotte.TurnOpenSourceName) bool {
 	switch s {
 	case marotte.TurnOpenNamePrompt, marotte.TurnOpenNameEmptyRetry:
 		return true
+	case marotte.TurnOpenNameWireTurnStart, marotte.TurnOpenNameEvent, marotte.TurnOpenNameRevert,
+		marotte.TurnOpenNameWorkflowStep:
 	}
 	return false
 }
@@ -1129,6 +1132,11 @@ func drawnBy(e *marotte.Entry, plans int) bool {
 		return plans == 0
 	case marotte.EntryKindModelFallback:
 		return !subagentFallback(e)
+	case marotte.EntryKindText, marotte.EntryKindThinking, marotte.EntryKindToolCall, marotte.EntryKindSteer,
+		marotte.EntryKindSteerAck, marotte.EntryKindCompaction, marotte.EntryKindCompactionFailed,
+		marotte.EntryKindSafetyBlocked, marotte.EntryKindModelSwitched, marotte.EntryKindModelRouted,
+		marotte.EntryKindModeSwitched, marotte.EntryKindProfileSwitched, marotte.EntryKindTurnRevert,
+		marotte.EntryKindContextReset, marotte.EntryKindJobEnded, marotte.EntryKindCodeReviewNotice:
 	}
 	return true
 }

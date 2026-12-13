@@ -69,6 +69,7 @@ func (w heldWords) note(e *marotte.Entry) {
 		if ok && json.Unmarshal(e.Payload, &s) == nil && s.Origin == marotte.SteerOriginUser && s.Text != "" {
 			w.hold(id, heldSend{words: submissionHash(s.Text, "", nil), sender: senderKey(s.Caller)})
 		}
+	default:
 	}
 }
 

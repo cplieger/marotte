@@ -566,6 +566,7 @@ func (s *Session) Close(ctx context.Context) error {
 		s.closeAsked = true
 		s.mu.Unlock()
 		return s.awaitClosed(ctx)
+	case stateOpen:
 	}
 	s.state = stateClosing
 	s.mu.Unlock()

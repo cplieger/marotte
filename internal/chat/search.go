@@ -263,6 +263,7 @@ func (t *searchTurn) observe(e *marotte.Entry) {
 			c := t.callFor(marotte.ToolCallIDOfResult(e.ID))
 			c.result, c.titled = &res, false
 		}
+	default:
 	}
 }
 
@@ -379,7 +380,8 @@ func entrySegments(e *marotte.Entry, t *searchTurn, names map[string]string) []s
 		marotte.EntryKindModelSwitched, marotte.EntryKindModeSwitched, marotte.EntryKindProfileSwitched,
 		marotte.EntryKindSteerDelivered,
 		marotte.EntryKindSteerCleared, marotte.EntryKindRunNamed, marotte.EntryKindContextReset,
-		marotte.EntryKindStepGraded, marotte.EntryKindJobEnded, marotte.EntryKindCodeReviewNotice:
+		marotte.EntryKindStepGraded, marotte.EntryKindJobEnded, marotte.EntryKindCodeReviewNotice,
+		marotte.EntryKindToolRan, marotte.EntryKindTurnRevert, marotte.EntryKindReconciled, marotte.EntryKindAppCall:
 		// A compaction summary restates history searchable at its source, and a bind draws nothing. A switch or
 		// reset or job_ended row draws its words as one string (messages-events.ts switchedLabel), not as chrome around content
 		// like fallbackLabel, so indexing it needs that marking first and a search-items contract change.

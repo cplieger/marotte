@@ -133,6 +133,7 @@ func drawnPayload(t *testing.T, turn string, kind marotte.EntryKind, subtask str
 		return marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted}
 	case marotte.EntryKindStepGraded:
 		return marotte.EntryStepGraded{Outcome: marotte.TurnOutcomeCompleted}
+	default:
 	}
 	t.Fatalf("fixture kind %q has no payload here: add it beside the others", kind)
 	return nil

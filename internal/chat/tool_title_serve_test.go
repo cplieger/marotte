@@ -171,6 +171,7 @@ func TestHandleChatPage_TurnsSharingACallIDStayApart(t *testing.T) {
 			if r.CardTitle != want[e.Turn] {
 				t.Errorf("turn %s result served %q, want its own turn's join %q", e.Turn, r.CardTitle, want[e.Turn])
 			}
+		default:
 		}
 	}
 	if seen != 4 {

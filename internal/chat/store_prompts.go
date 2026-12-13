@@ -72,6 +72,7 @@ func (sc *promptScan) visit(e *marotte.Entry) {
 		sc.visitBind(e)
 	case marotte.EntryKindToolCall, marotte.EntryKindToolResult:
 		sc.visitTool(e)
+	default:
 	}
 }
 

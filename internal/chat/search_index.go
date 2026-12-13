@@ -125,6 +125,7 @@ func (f *chatFilter) indexEntry(e *marotte.Entry, t *searchTurn, names map[strin
 			if len(f.turns) == 0 {
 				f.turns = nil
 			}
+		default:
 		}
 		return
 	}
