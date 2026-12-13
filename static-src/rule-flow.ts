@@ -10,13 +10,7 @@ import { ICON_CIRCLE_CHECK_UI, ICON_CIRCLE_X_UI, ICON_MORE, ICON_ZAP } from "./i
 import { announce } from "./legacy-ui/announce.js";
 import { mountSortableTree } from "./sortable-tree.js";
 import { indent, moveDown, moveUp, outdent } from "./sortable-tree-model.js";
-import type {
-  MakeGroup,
-  Outcome,
-  Tree,
-  TreeGroup,
-  TreeNode,
-} from "./sortable-tree-model.js";
+import type { MakeGroup, Outcome, Tree, TreeGroup, TreeNode } from "./sortable-tree-model.js";
 import {
   flowNodeId,
   flowOf,
