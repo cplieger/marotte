@@ -113,7 +113,7 @@ type launchCall struct {
 }
 
 // launch builds Exec's call. kiro-cli has extracted its runtime entry by the time it starts the launcher, so the node
-// is the one args name the server beside (entryNode), checked by verify. Every variable leaves the environment and
+// is the one args name the server beside (EntryNode), checked by verify. Every variable leaves the environment and
 // none is added, so nothing the agent server spawns (a nested kiro-cli in a shell command) starts marotte as its node
 // or inherits the engine's heap limit or compile cache.
 func launch(environ, args []string, verify func(node, want string) (Fallback, string)) (launchCall, error) {
@@ -136,7 +136,7 @@ func launch(environ, args []string, verify func(node, want string) (Fallback, st
 	if err != nil {
 		return launchCall{}, err
 	}
-	node, ok := entryNode(args)
+	node, ok := EntryNode(args)
 	if !ok {
 		return launchCall{}, errors.New("kiro-cli named no agent server inside its runtime entry, so its node cannot be located")
 	}
@@ -167,8 +167,10 @@ func heapLimitArgs(heap string, set bool) ([]string, error) {
 	return []string{HeapLimitArg(mib)}, nil
 }
 
-// entryNode is the node of the runtime entry whose agent server args, kiro-cli's node arguments, name.
-func entryNode(args []string) (string, bool) {
+// EntryNode is the node of the runtime entry whose agent server args, kiro-cli's node arguments with the launcher's
+// own path first, name at an absolute <entry>/ServerRel; false when no argument does. internal/kascap's
+// TestLauncherFindsTheBundledNode runs the pinned kiro-cli through it.
+func EntryNode(args []string) (string, bool) {
 	suffix := string(filepath.Separator) + ServerRel
 	for _, a := range args[min(1, len(args)):] {
 		if entry, ok := strings.CutSuffix(a, suffix); ok && filepath.IsAbs(entry) {
