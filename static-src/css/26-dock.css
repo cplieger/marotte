@@ -973,8 +973,7 @@
   margin: 0;
 }
 
-/* The open job's output. Its well's cap is the holding area's own, less the room the closed sections' headers and
-   the job's row take, so the area keeps one budget: the closed sections are one line each. */
+/* The open job's output. */
 .jobs-tracker-output {
   display: grid;
   grid-column: 1 / -1;
@@ -993,6 +992,8 @@
   }
 }
 
+/* At most 16 lines, and no taller than the holding area's share less 8rem, a reserve for the closed headers and the
+   job's row. */
 .jobs-tracker-well {
   grid-column: title / end;
   min-inline-size: 0;

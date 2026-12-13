@@ -10,9 +10,10 @@ import { apiGetTypedOrError, CancellableSlot, apiGetTyped } from "./api-client.j
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import { chevronEl } from "./chevron.js";
 import { selectableButton, slideBox } from "./disclosure-row.js";
-import { byId, setAttr } from "./dom.js";
+import { byId, setAttr, setText } from "./dom.js";
 import {
   chooseSection,
+  jobSectionShown,
   openSection,
   sectionChoices,
   type HoldSection,
@@ -54,17 +55,14 @@ interface RowState {
   message: string;
 }
 
-/** The accordion section of a job's output. */
 function outputSection(jobID: string): HoldSection {
   return `job:${jobID}`;
 }
 
-/** How a job reads in its row and its controls' names. */
 function jobWords(job: BackgroundJobPayload): string {
   return job.description === "" ? `Job ${job.id}` : job.description;
 }
 
-/** One running job's elapsed time, from its start to now. */
 function jobElapsed(job: BackgroundJobPayload, now: number): string {
   const started = Date.parse(job.started_at ?? "");
   return Number.isFinite(started) ? formatElapsed(Math.max(0, now - started)) : "";
@@ -92,6 +90,11 @@ export function mountJobsTracker(): void {
 
   let shownChat = "";
   let shownJobs: readonly BackgroundJobPayload[] = [];
+  /** The job whose output the last paint showed, "" for none. */
+  let openJob = "";
+  jobSectionShown((key) =>
+    (runningJobs.value.get(watchActiveId()) ?? []).some((j) => outputSection(j.id) === key),
+  );
   const fold = trackerFold({
     list,
     header: byId<HTMLElement>("jobs-tracker-fold"),
@@ -138,8 +141,10 @@ export function mountJobsTracker(): void {
         ? null
         : list.querySelector<HTMLElement>(`:scope > [data-job-id="${CSS.escape(job.id)}"]`);
     if (job === undefined || li === null) {
+      openJob = "";
       output.hide(chose);
     } else {
+      openJob = job.id;
       output.show(shownChat, job, li, chose);
     }
   };
@@ -147,7 +152,7 @@ export function mountJobsTracker(): void {
   const buildRow = (job: BackgroundJobPayload): HTMLElement => {
     const toggle = selectableButton("div", "jobs-tracker-open", () => {
       const key = outputSection(job.id);
-      chooseSection(untracked(openSection) === key ? "" : key);
+      chooseSection(untracked(openSection) === key ? "jobs" : key);
     });
     toggle.append(
       el("span", { className: "jobs-tracker-chev", "aria-hidden": "true" }, chevronEl()),
@@ -185,8 +190,17 @@ export function mountJobsTracker(): void {
   };
 
   effect(() => {
-    shownChat = watchActiveId();
-    shownJobs = runningJobs.value.get(shownChat) ?? [];
+    const chat = watchActiveId();
+    const jobs = runningJobs.value.get(chat) ?? [];
+    // The open output's job ended under the reader: the list it lay in stays the open section.
+    if (chat === shownChat && openJob !== "" && !jobs.some((j) => j.id === openJob)) {
+      openJob = "";
+      untracked(() => {
+        chooseSection(jobs.length > 0 ? "jobs" : "");
+      });
+    }
+    shownChat = chat;
+    shownJobs = jobs;
     void openSection();
     for (const id of states.keys()) {
       if (!shownJobs.some((j) => j.id === id)) {
@@ -263,7 +277,12 @@ interface OutputView {
  * the end. The well is no live region: a screen reader reads it when asked, never line by line.
  */
 function createOutput(): OutputView {
-  const well = el("pre", { className: "jobs-tracker-well", tabIndex: 0, hidden: true });
+  const well = el("pre", {
+    className: "jobs-tracker-well",
+    role: "region",
+    tabIndex: 0,
+    hidden: true,
+  });
   const note = el("p", { className: "jobs-tracker-note", role: "status", hidden: true });
   const pause = el("button", {
     type: "button",
@@ -284,10 +303,12 @@ function createOutput(): OutputView {
   let following = true;
   let shown = "";
   let timer = 0;
+  /** A read skipped while the page was hidden, sent once it shows. */
+  let deferred = false;
   const reads = new CancellableSlot();
 
   const say = (text: string): void => {
-    note.textContent = text;
+    setText(note, text);
     note.hidden = text === "";
   };
   const paintPause = (): void => {
@@ -303,15 +324,19 @@ function createOutput(): OutputView {
       shown = text;
       well.textContent = text;
     }
-    say(
-      out.lines.length === 0
-        ? "No output yet"
-        : out.gap === true
-          ? "Some lines could not be read whole and were left out."
-          : out.lines.length >= OUTPUT_LINES
-            ? `The last ${String(OUTPUT_LINES)} lines.`
-            : "",
-    );
+    const notes: string[] = [];
+    if (out.gap === true) {
+      notes.push("Some lines could not be read whole and were left out.");
+    } else if (out.lines.length === 0) {
+      notes.push("No output yet");
+    }
+    if (out.cut === true) {
+      notes.push("Only the end of the log shows.");
+      if (out.log_file !== undefined && out.log_file !== "") {
+        notes.push(`Full log: ${out.log_file}`);
+      }
+    }
+    say(notes.join(" "));
     if (following) {
       well.scrollTop = well.scrollHeight;
     }
@@ -319,11 +344,16 @@ function createOutput(): OutputView {
   const stopReading = (): void => {
     window.clearTimeout(timer);
     timer = 0;
+    deferred = false;
     reads.abort();
   };
   const read = (): void => {
     timer = 0;
     if (paused || !active) {
+      return;
+    }
+    if (document.hidden) {
+      deferred = true;
       return;
     }
     if (!isSegment(chatID) || !isSegment(jobID)) {
@@ -338,6 +368,10 @@ function createOutput(): OutputView {
       }
       if (!r.ok || r.data === null) {
         say(r.error === "" ? UNREAD : r.error);
+        // A 4xx is kiro-cli's or marotte's refusal for this job, which the next read would repeat.
+        if (r.status >= 400 && r.status < 500) {
+          return;
+        }
       } else {
         paintLines(r.data);
       }
@@ -345,6 +379,12 @@ function createOutput(): OutputView {
     });
   };
 
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && deferred) {
+      deferred = false;
+      read();
+    }
+  });
   well.addEventListener("scroll", () => {
     following = well.scrollTop + well.clientHeight >= well.scrollHeight - 2;
   });

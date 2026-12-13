@@ -147,6 +147,26 @@ describe("the holding area's accordion", () => {
     expect([runsToggle, jobRow].every((h) => h.checkVisibility())).toBe(true);
   });
 
+  it("leaves another chat's runs to their default while a job's output is open, and opens it again back", async () => {
+    const { runsToggle, runs, jobRow } = mountArea();
+    jobRow.click();
+    await settle();
+
+    setActive("c2");
+    await settle();
+
+    expect(runsToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(runs.hasAttribute("data-folded")).toBe(false);
+
+    setActive("c1");
+    await settle();
+
+    expect(document.querySelector(".jobs-tracker-open")?.getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(runsToggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("opens nothing once the reader shut the open section", async () => {
     mountArea();
     chooseSection("");

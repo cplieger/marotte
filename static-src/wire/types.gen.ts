@@ -423,12 +423,15 @@ export interface BackgroundJobMoveRequest {
 
 /**
  * BackgroundJobOutput is GET /api/chats/{id}/jobs/{job}/output: the last lines of the job's log. Gap is set
- * when kiro-cli skipped lines it could not read whole.
+ * when kiro-cli skipped lines it could not read whole, Cut when the lines are the log's end and not all of it.
+ * LogFile is the whole log's path on the engine's host, "" when marotte does not know it.
  */
 export interface BackgroundJobOutput {
   status: BackgroundJobState;
+  log_file?: string;
   lines: string[];
   gap?: boolean;
+  cut?: boolean;
 }
 
 /**

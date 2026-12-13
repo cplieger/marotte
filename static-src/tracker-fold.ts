@@ -34,8 +34,6 @@ export interface TrackerFold {
   paint(count: number, summary: string, resized: boolean): void;
   /** The toggle, once a header has shown. */
   toggle(): HTMLElement | null;
-  /** Whether the list shows its rows for `count` items; tracked. */
-  isOpen(count: number): boolean;
 }
 
 export function trackerFold(spec: TrackerFoldSpec): TrackerFold {
@@ -109,6 +107,5 @@ export function trackerFold(spec: TrackerFoldSpec): TrackerFold {
       setAttr(btn, "aria-expanded", String(open));
     },
     toggle: () => btn,
-    isOpen,
   };
 }

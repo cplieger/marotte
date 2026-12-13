@@ -10,6 +10,9 @@ export type HoldSection = "runs" | "jobs" | "steer" | `job:${string}`;
 /** The sections that may open by default, in the order they claim it, each answering whether it would. */
 const defaults: { readonly key: HoldSection; readonly opens: () => boolean }[] = [];
 
+/** Whether a stored `job:<id>` is on screen; one that is not leaves the defaults deciding. */
+let jobShown: (key: `job:${string}`) => boolean = () => false;
+
 /** Counts the reader's choices: storage is read on every call, and this is what a reader of it tracks. */
 const choices = signal(0);
 
@@ -24,10 +27,20 @@ export function defaultOpen(key: HoldSection, opens: () => boolean): void {
   }
 }
 
-/** The section open now, or `""` for none; tracked. */
+/** Set what says whether a job's output section is on screen, tracked where its state is a signal. */
+export function jobSectionShown(shown: (key: `job:${string}`) => boolean): void {
+  jobShown = shown;
+}
+
+/** The section open now, or `""` for none; tracked. A stored job output that is off screen (its job ended, or it
+ *  runs in another chat) stays stored, so coming back to its chat opens it again. */
 export function openSection(): string {
   touch(choices);
-  return holdOpen() ?? defaults.find((d) => d.opens())?.key ?? "";
+  const held = holdOpen();
+  if (held !== null && !(held.startsWith("job:") && !jobShown(held as `job:${string}`))) {
+    return held;
+  }
+  return defaults.find((d) => d.opens())?.key ?? "";
 }
 
 /** Whether `key` is the open section; tracked. */

@@ -217,7 +217,9 @@ describe("mountJobsTracker", () => {
     row?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
 
     expect(row?.getAttribute("aria-expanded")).toBe("false");
-    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({ hold_open: "" });
+    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({
+      hold_open: "jobs",
+    });
   });
 
   it("says No output yet while the job has written nothing", async () => {
@@ -375,6 +377,165 @@ describe("mountJobsTracker", () => {
     await vi.waitFor(() => {
       expect(well()?.textContent).toBe("kept");
     });
+  });
+
+  it("keeps the jobs listed when the reader shuts a job's output", () => {
+    answer = () => Response.json({ status: "running", lines: ["one"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    applyJobUpdate("c1", job("8"));
+
+    opener("7")?.click();
+    expect(opener("7")?.getAttribute("aria-expanded")).toBe("true");
+    opener("7")?.click();
+
+    expect(opener("7")?.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(list().hasAttribute("data-folded")).toBe(false);
+  });
+
+  it("keeps the other jobs listed when the open output's job ends", () => {
+    answer = () => Response.json({ status: "running", lines: ["one"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    applyJobUpdate("c1", job("8"));
+    applyJobUpdate("c1", job("9"));
+    opener("7")?.click();
+
+    applyJobUpdate("c1", job("7", { status: "completed" }));
+
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(list().hasAttribute("data-folded")).toBe(false);
+    expect(rows()).toHaveLength(2);
+    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({
+      hold_open: "jobs",
+    });
+  });
+
+  it("leaves another chat's jobs to their default while this chat's output is open", () => {
+    answer = () => Response.json({ status: "running", lines: ["one"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    applyJobUpdate("c2", job("20"));
+    applyJobUpdate("c2", job("21"));
+    opener("7")?.click();
+
+    setActive("c2");
+
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(list().hasAttribute("data-folded")).toBe(false);
+    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({
+      hold_open: "job:7",
+    });
+
+    setActive("c1");
+
+    expect(opener("7")?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("writes the same note once while the reads answer the same", async () => {
+    answer = () => Response.json({ status: "running", lines: [] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    opener("7")?.click();
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe("No output yet");
+    });
+    const text = note()?.firstChild;
+    const reads = requests.filter((r) => r.path.endsWith("/output")).length;
+
+    await vi.waitFor(
+      () => {
+        expect(requests.filter((r) => r.path.endsWith("/output")).length).toBeGreaterThan(reads);
+      },
+      { timeout: 3000 },
+    );
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(note()?.firstChild).toBe(text);
+  });
+
+  it("says a gap and the log's cut end together, and where the full log is", async () => {
+    answer = () =>
+      Response.json({
+        status: "running",
+        lines: ["tail"],
+        gap: true,
+        cut: true,
+        log_file: "/tmp/kiro/7.log",
+      });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+
+    opener("7")?.click();
+
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe(
+        "Some lines could not be read whole and were left out. Only the end of the log shows. " +
+          "Full log: /tmp/kiro/7.log",
+      );
+    });
+  });
+
+  it("says a gap, not No output yet, when every line was left out", async () => {
+    answer = () => Response.json({ status: "running", lines: [], gap: true });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+
+    opener("7")?.click();
+
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe("Some lines could not be read whole and were left out.");
+    });
+  });
+
+  it("reads no output while the page is hidden, and reads again once it shows", async () => {
+    let written = ["one"];
+    answer = () => Response.json({ status: "running", lines: written });
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    opener("7")?.click();
+    await vi.waitFor(() => {
+      expect(well()?.textContent).toBe("one");
+    });
+
+    hidden = true;
+    await new Promise((r) => setTimeout(r, 1200));
+    written = ["one", "two"];
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(well()?.textContent).toBe("one");
+
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => {
+      expect(well()?.textContent).toBe("one\ntwo");
+    });
+    vi.restoreAllMocks();
+  });
+
+  it("stops reading after a refusal the next read would repeat", async () => {
+    let refused = true;
+    answer = () =>
+      refused
+        ? Response.json(
+            { error: "Background jobs are not enabled for this session." },
+            { status: 409 },
+          )
+        : Response.json({ status: "running", lines: ["late"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+
+    opener("7")?.click();
+
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe("Background jobs are not enabled for this session.");
+    });
+    refused = false;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(well()?.hidden).toBe(true);
+    expect(note()?.textContent).toBe("Background jobs are not enabled for this session.");
   });
 
   it("keeps a job_update that lands while the list read is in flight", async () => {

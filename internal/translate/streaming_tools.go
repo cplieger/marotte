@@ -167,7 +167,7 @@ func (t *Translator) HandleToolCallUpdate(ctx context.Context, chatID marotte.Ch
 		t.localSessionCreated(ctx, chatID, attr, &tc)
 	}
 	if tc.Job != nil && sc.chatLog() {
-		t.jobs.noteCard(chatID, tc.Job.ID, tc.ID)
+		t.jobs.noteCard(chatID, tc.Job.ID, tc.ID, displayText(tu.Meta.Kiro.Job.OutputFile))
 		t.noteSubagentCard(ctx, chatID, &tc, tu.Meta.Kiro.Job)
 	}
 	if !tc.Status.Terminal() {

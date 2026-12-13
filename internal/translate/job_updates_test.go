@@ -224,9 +224,29 @@ func TestJobEnd_LateFramesDoNotRestoreTheFiledRowsFacts(t *testing.T) {
 	}
 
 	tr.HandleJobUpdate(t.Context(), "c1", jobUpdateMsg(t, "", jobID, "timed_out"))
-	tr.jobs.noteCard("c1", jobID, jobCallID)
+	tr.jobs.noteCard("c1", jobID, jobCallID, "")
 	if description, card := tr.jobs.known("c1", jobID); description != "" || card != "" {
 		t.Errorf("known() after the filed end = (%q, %q), want both empty", description, card)
+	}
+}
+
+// A moved card's outputFile is the job's log path until the job's end is filed.
+func TestJobLogFile_FromTheMovedCardUntilTheEndIsFiled(t *testing.T) {
+	deps, _ := newEventCaptureDeps()
+	tr := New(rolesOf(deps))
+	tr.HandleToolCall(t.Context(), "c1", jobCreate(t), FrameAttribution{})
+	tr.HandleToolCallUpdate(t.Context(), "c1", jobMoved(t), FrameAttribution{})
+	if got := tr.JobLogFile("c1", jobID); got != "/tmp/kiro-jobs/7.log" {
+		t.Fatalf("JobLogFile = %q, want the card's outputFile", got)
+	}
+	if got := tr.JobLogFile("c2", jobID); got != "" {
+		t.Errorf("JobLogFile of another chat = %q, want empty", got)
+	}
+
+	tr.HandleToolCallUpdate(t.Context(), "c1", jobEndedCard(t, "completed", "completed"), FrameAttribution{})
+
+	if got := tr.JobLogFile("c1", jobID); got != "" {
+		t.Errorf("JobLogFile after the end = %q, want empty", got)
 	}
 }
 

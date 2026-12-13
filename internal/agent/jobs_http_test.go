@@ -109,6 +109,41 @@ func TestJobsAPI_OutputClampsLinesAndCallsTheChatsSession(t *testing.T) {
 	})
 }
 
+// Cut marks lines that are the log's end: as many lines as asked for, or lines filling kiro-cli's 128 KiB read.
+func TestJobsAPI_OutputSaysWhenTheLinesAreTheLogsEnd(t *testing.T) {
+	long := strings.Repeat("x", 2048)
+	for _, tc := range []struct {
+		name  string
+		query string
+		lines []string
+		want  bool
+	}{
+		{name: "the whole log", query: "?lines=1000", lines: []string{"a", "b"}, want: false},
+		{name: "as many lines as asked", query: "?lines=2", lines: []string{"a", "b"}, want: true},
+		{name: "the read window full", query: "?lines=1000", lines: slices.Repeat([]string{long}, 64), want: true},
+		{name: "just under the window", query: "?lines=1000", lines: slices.Repeat([]string{long}, 60), want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, br := jobsHub(t)
+			body, err := json.Marshal(map[string]any{"status": "running", "lines": tc.lines})
+			if err != nil {
+				t.Fatal(err)
+			}
+			br.setCallResult(methodKiroJobOutput, body)
+
+			rec := jobRequest(t, h, http.MethodGet, "/api/chats/c1/jobs/7/output"+tc.query)
+
+			var out marotte.BackgroundJobOutput
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			if out.Cut != tc.want || out.LogFile != "" {
+				t.Errorf("cut = %v, log file %q; want cut %v and no log file for a job no card named", out.Cut, out.LogFile, tc.want)
+			}
+		})
+	}
+}
+
 // Stop answers 202 and leaves the end to job_update. kiro-cli answers wasRunning false both for a job that already
 // ended and for one it no longer holds: either is a 409 that drops the row.
 func TestJobsAPI_CancelSendsTheJobAndReportsKiroCLIsAnswer(t *testing.T) {

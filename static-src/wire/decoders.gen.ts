@@ -344,8 +344,16 @@ export const decodeBackgroundJobOutput: Decoder<BackgroundJobOutput> = (v) => {
     lines: own(o, "lines") === null ? [] : decodeArray(own(o, "lines"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.background_job_output.lines"),
   };
   {
+    const $v = own(o, "log_file");
+    if ($v !== undefined && $v !== null) out.log_file = reqStr(o, "log_file", "$.background_job_output");
+  }
+  {
     const $v = own(o, "gap");
     if ($v !== undefined && $v !== null) out.gap = reqBool(o, "gap", "$.background_job_output");
+  }
+  {
+    const $v = own(o, "cut");
+    if ($v !== undefined && $v !== null) out.cut = reqBool(o, "cut", "$.background_job_output");
   }
   return out;
 };
