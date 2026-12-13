@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -221,5 +223,42 @@ func TestCloseTab_AReopenWaitsForTheClosedLifesTail(t *testing.T) {
 	}
 	if n := switchFailures(t, h, before); n != 0 {
 		t.Errorf("switch_failed frames = %d, want none", n)
+	}
+}
+
+// A switch whose chat record cannot be read stops and parks nothing, so its 503 names chat_unreadable and a client
+// tells it from a proxy's codeless 503: on the wire, where the dispatcher's Bot check reads the record first, and in
+// SwitchModel's own read, which an in-process caller reaches directly.
+func TestSwitchModel_AnUnreadableRecordSaysNothingRan(t *testing.T) {
+	t.Parallel()
+	cs := newTestChatStore()
+	store := &unreadableOnce{testChatStore: cs, chatID: "c1"}
+	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), store)
+	cs.wire(h)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	cs.seed(t, "c1", func(c *marotte.Chat) { c.Name = "A"; c.Model = "m-old" })
+	store.failing.Store(true)
+
+	rec := postCmd(t, h, marotte.ClientCommand{
+		Type: marotte.CmdSwitchModel, ChatID: "c1", Payload: json.RawMessage(`{"model":"m-new"}`),
+	})
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if rec.Code != http.StatusServiceUnavailable || body.Reason != command.ReasonChatUnreadable {
+		t.Errorf("wire answer = %d %q, want 503 %s", rec.Code, body.Reason, command.ReasonChatUnreadable)
+	}
+
+	err := h.SwitchModel(t.Context(), "c1", marotte.SwitchModelCommand{Model: "m-new"})
+	if code, reason, _ := command.StatusOf(err); code != http.StatusServiceUnavailable || reason != command.ReasonChatUnreadable {
+		t.Errorf("SwitchModel = %d %q (%v), want 503 %s", code, reason, err, command.ReasonChatUnreadable)
+	}
+
+	store.failing.Store(false)
+	if got := pendingModel(t, cs); got != "" {
+		t.Errorf("pending model = %q, want nothing parked", got)
 	}
 }

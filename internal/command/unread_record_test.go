@@ -134,3 +134,21 @@ func TestStartedBotReads_AnUnreadRecordIsRetryableNeverMissing(t *testing.T) {
 		t.Errorf("readStartedBot on a missing record = %d (%s), want the 409 bot_not_found", statusOf(err), errText(err))
 	}
 }
+
+// The Bot check before a Bot write reads the record first; an unread one refuses before the command runs, so the 503
+// names chat_unreadable.
+func TestBotWrite_AnUnreadRecordSaysNothingRan(t *testing.T) {
+	d := New()
+	d.records = unreadRecord{chatStore: testsupport.NewInMemoryChatStore(), id: "c-bot"}
+	ran := false
+	h := d.botWrite(func(context.Context, *marotte.ClientCommand) (any, error) {
+		ran = true
+		return nil, nil
+	})
+
+	_, err := h(t.Context(), &marotte.ClientCommand{Type: marotte.CmdSwitchModel, ChatID: "c-bot"})
+
+	if statusOf(err) != http.StatusServiceUnavailable || reasonOf(err) != ReasonChatUnreadable || ran {
+		t.Errorf("answer = %d %q ran %v, want 503 %s and nothing run", statusOf(err), reasonOf(err), ran, ReasonChatUnreadable)
+	}
+}

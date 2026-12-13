@@ -77,6 +77,9 @@ func StatusError(code int, err error) error {
 	return &statusError{code: code, err: err}
 }
 
+// ReasonChatUnreadable marks a command refused because its chat's record could not be read, before it ran anything.
+const ReasonChatUnreadable = "chat_unreadable"
+
 // StatusErrorReason is StatusError plus a machine-readable reason the error
 // envelope carries beside the prose, so a client can branch on a value
 // rather than on error text.
@@ -205,7 +208,7 @@ func (d *Dispatcher) botWrite(h Handler) Handler {
 		}
 		c, found, err := d.records.Lookup(ctx, cmd.ChatID)
 		if err != nil {
-			return nil, StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnread, err))
+			return nil, StatusErrorReason(http.StatusServiceUnavailable, ReasonChatUnreadable, fmt.Errorf("%w: %w", errChatUnread, err))
 		}
 		if !found || c.Bot == nil {
 			return h(ctx, cmd)

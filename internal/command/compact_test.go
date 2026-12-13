@@ -140,9 +140,11 @@ func TestCmdCompact_AChatClosedDuringThePressIsRefused(t *testing.T) {
 	}
 }
 
-func TestCmdCompact_ARequestErrorIsBadGateway(t *testing.T) {
+// A request error is refused before the call is sent, so the 502 names compact_not_started and a client tells it
+// from a proxy's codeless 502.
+func TestCmdCompact_ARequestErrorSaysNothingWasSent(t *testing.T) {
 	_, err := cmdCompact(t.Context(), &fakeCompactor{err: errors.New("pipe closed")}, compactReq("c1"))
-	if got := statusOf(err); got != 502 {
-		t.Errorf("status = %d, want 502", got)
+	if statusOf(err) != http.StatusBadGateway || reasonOf(err) != reasonCompactNotStarted {
+		t.Errorf("compact = %d %q, want 502 %s", statusOf(err), reasonOf(err), reasonCompactNotStarted)
 	}
 }

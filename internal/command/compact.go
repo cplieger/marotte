@@ -38,6 +38,9 @@ func Compact(ctx context.Context, bridge CompactBridge) (accepted bool, seq uint
 	return result.Success, seq, nil
 }
 
+// reasonCompactNotStarted marks a compaction refused before its call was sent (compactRequester's contract).
+const reasonCompactNotStarted = "compact_not_started"
+
 // CompactOutcome is how a reader's compaction request was taken.
 type CompactOutcome uint8
 
@@ -64,7 +67,7 @@ func cmdCompact(ctx context.Context, compacts compactRequester, cmd *marotte.Cli
 		return nil, StatusErrorReason(http.StatusConflict, reasonChatClosed, err)
 	case err != nil:
 		slog.Warn("compact: call failed", "chat", cmd.ChatID, keyError, err)
-		return nil, StatusError(http.StatusBadGateway, err)
+		return nil, StatusErrorReason(http.StatusBadGateway, reasonCompactNotStarted, err)
 	case out == CompactNoSession:
 		return nil, StatusError(http.StatusConflict, errCompactNoBridge)
 	case out == CompactRunning:
