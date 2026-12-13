@@ -4,7 +4,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type * as Transport from "./transport.js";
 
-vi.mock("./toast.js", () => import("./__test-helpers__/toast-mock.js").then((m) => m.toastMock()));
+vi.mock("./toast.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...(await import("./__test-helpers__/toast-mock.js")).toastMock(),
+}));
 
 vi.mock("./transport.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Transport>()),

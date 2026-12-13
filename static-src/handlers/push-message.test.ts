@@ -9,6 +9,15 @@ import { join } from "@cplieger/keyenc";
 import { chatTarget, runTarget, type PushTarget } from "../push-subject.js";
 import type * as SSEAdapter from "../sse-adapter.js";
 import type * as Tabs from "../tabs.js";
+import type * as ApiClient from "../api-client.js";
+
+/** The keepalive reports not yet answered: the body is measured before the send, so a report reaches fetch a task
+ *  or more after it is made, and one left unanswered would land in the next test. */
+const posts = vi.hoisted(() => [] as Promise<void>[]);
+
+async function settled(): Promise<void> {
+  await Promise.all(posts.splice(0));
+}
 
 vi.mock("../persist.js", () => ({
   patchSettings: async (): Promise<{ outcome: string }> => ({ outcome: "committed" }),
@@ -31,6 +40,18 @@ vi.mock("../sse-adapter.js", async (importOriginal) => ({
   ...(await importOriginal<typeof SSEAdapter>()),
   presentedTag: (): string => "tag-A",
 }));
+
+vi.mock("../api-client.js", async (importOriginal) => {
+  const real = await importOriginal<typeof ApiClient>();
+  return {
+    ...real,
+    apiPostKeepalive: (...a: Parameters<typeof real.apiPostKeepalive>): Promise<void> => {
+      const p = real.apiPostKeepalive(...a);
+      posts.push(p);
+      return p;
+    },
+  };
+});
 
 const notify = await import("../notify.js");
 const { initPushMessages, routePushMessage } = await import("./push-message.js");
@@ -214,7 +235,9 @@ describe("an arrival on a focused page", () => {
   function reports(): unknown[] {
     return fetchSpy.mock.calls
       .filter(([url]) => url === "/api/events/notice")
-      .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+      .map(
+        ([, init]) => JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer)) as unknown,
+      );
   }
 
   beforeEach(() => {
@@ -222,7 +245,8 @@ describe("an arrival on a focused page", () => {
     vi.stubGlobal("fetch", fetchSpy);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await settled();
     vi.unstubAllGlobals();
   });
 
@@ -243,6 +267,7 @@ describe("an arrival on a focused page", () => {
     onScreen(chatTarget("c1"));
     arrive("n-on", "c1");
     await new Promise((r) => setTimeout(r, 0));
+    await settled();
     expect(shown).toEqual([]);
     expect(reports()).toEqual([]);
   });
@@ -297,6 +322,7 @@ describe("an arrival on a focused page", () => {
       late: true,
     });
     await new Promise((r) => setTimeout(r, 0));
+    await settled();
     expect(shown).toEqual([]);
     expect(reports()).toEqual([]);
   });
