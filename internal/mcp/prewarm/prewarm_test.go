@@ -235,36 +235,59 @@ func TestExtractNpxPackage_NoPackageAfterYes_returnsEmpty(t *testing.T) {
 	}
 }
 
+// awaitChildPID reads the pid fake npm records with a write to path+".tmp" and a rename to path,
+// so a file that exists holds the whole pid.
+func awaitChildPID(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			pid, cErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if cErr != nil {
+				t.Fatalf("parse child pid %q: %v", raw, cErr)
+			}
+			return pid
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("fake npm never recorded its child: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // TestInstallOne_ACancelledInstallDoesNotWaitOnAPipeHoldingChild: npm's node children inherit the
 // output pipe, so a head-only kill would leave installOne waiting out the child.
 func TestInstallOne_ACancelledInstallDoesNotWaitOnAPipeHoldingChild(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	npm := writeFakeNpm(t, `sleep 30 &
-echo $! > `+shellQuote(pidFile)+`
+echo $! > `+shellQuote(pidFile+".tmp")+`
+mv `+shellQuote(pidFile+".tmp")+` `+shellQuote(pidFile)+`
 sleep 30
 `)
 	var states []marotte.MCPPrewarmState
 	p := NewRunner(t.Context(), fakeLister{servers: []ServerInfo{npxFor("a", "@scope/pkg")}})
 	p.OnStatus = func(_ string, _ []string, s marotte.MCPPrewarmState) { states = append(states, s) }
 	seed(p, "@scope/pkg", false, "a")
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.installOne(ctx, npm, "@scope/pkg")
+	}()
+	// A fixed deadline can kill fake npm between its fork and its record, leaving the child
+	// unknown, so the cancel comes only once the child is recorded.
+	child := awaitChildPID(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	cancel()
 	start := time.Now()
-	p.installOne(ctx, npm, "@scope/pkg")
+	<-done
 	elapsed := time.Since(start)
 
-	raw, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("fake npm never recorded its child: %v", err)
-	}
-	child, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatalf("parse child pid %q: %v", raw, err)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
 	if elapsed > installWaitDelay {
-		t.Errorf("installOne returned %s after a 200ms cancel, want under the %s wait delay: the child held the pipe", elapsed, installWaitDelay)
+		t.Errorf("installOne returned %s after its cancel, want under the %s wait delay: the child held the pipe", elapsed, installWaitDelay)
 	}
 	if want := []marotte.MCPPrewarmState{marotte.MCPPrewarmInstalling, marotte.MCPPrewarmFailed}; !slices.Equal(states, want) {
 		t.Errorf("states = %v, want %v", states, want)

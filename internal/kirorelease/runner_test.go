@@ -164,7 +164,6 @@ func TestRunner_DeadlineKillsTheWholeSession(t *testing.T) {
 		t.Skip("sh not available")
 	}
 	r := &Runner{Path: func() string { return sh }}
-	const deadline = 200 * time.Millisecond
 	cases := map[string]func(ctx context.Context, script string) error{
 		"Run": func(ctx context.Context, script string) error {
 			_, err := r.Run(ctx, "-c", script)
@@ -178,19 +177,27 @@ func TestRunner_DeadlineKillsTheWholeSession(t *testing.T) {
 	for name, call := range cases {
 		t.Run(name, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "child.pid")
-			ctx, cancel := context.WithTimeout(t.Context(), deadline)
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			start := time.Now()
-			err := call(ctx, `sleep 30 &
-echo $! > "`+pidFile+`"
+			done := make(chan error, 1)
+			go func() {
+				done <- call(ctx, `sleep 30 &
+echo $! > "`+pidFile+`.tmp"
+mv "`+pidFile+`.tmp" "`+pidFile+`"
 sleep 30`)
-			elapsed := time.Since(start)
+			}()
+			// A fixed deadline can kill the fake CLI between its fork and its record, leaving
+			// the child unknown, so the context ends only once the child is recorded.
 			child := readChildPID(t, pidFile)
 			t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+			cancel()
+			start := time.Now()
+			err := <-done
+			elapsed := time.Since(start)
 			if err == nil {
-				t.Error("a call past its deadline returned nil")
+				t.Error("a call past its context's end returned nil")
 			}
-			if limit := deadline + waitDelay + time.Second; elapsed > limit {
+			if limit := waitDelay + time.Second; elapsed > limit {
 				t.Errorf("the call returned after %s, want under %s: the forked child held the pipe", elapsed, limit)
 			}
 			gone := time.Now().Add(2 * time.Second)
@@ -204,17 +211,25 @@ sleep 30`)
 	}
 }
 
+// readChildPID reads the pid the fake CLI records with a write to path+".tmp" and a rename to
+// path, so a file that exists holds the whole pid.
 func readChildPID(t *testing.T, path string) int {
 	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("the fake CLI never recorded its child: %v", err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			pid, cErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if cErr != nil {
+				t.Fatalf("parse child pid %q: %v", raw, cErr)
+			}
+			return pid
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("the fake CLI never recorded its child: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatalf("parse child pid %q: %v", raw, err)
-	}
-	return pid
 }
 
 // processAlive treats a zombie as dead: an orphan waits on PID 1 to reap it.

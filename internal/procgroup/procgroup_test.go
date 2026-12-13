@@ -173,26 +173,33 @@ while [ ! -e "`+release+`" ]; do sleep 0.05; done`)
 		_ = syscall.Kill(-head.Process.Pid, syscall.SIGKILL)
 		_ = head.Wait()
 	})
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		raw, err := os.ReadFile(pidFile)
-		if err == nil {
-			outside, err = strconv.Atoi(strings.TrimSpace(string(raw)))
-			if err != nil {
-				t.Fatalf("Setup: parse outside pid %q: %v", raw, err)
-			}
-			break
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatal("Setup: the setsid child never wrote its pid")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	outside = awaitPID(t, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(-outside, syscall.SIGKILL) })
 	if g, err := syscall.Getpgid(outside); err != nil || g != outside {
 		t.Fatalf("Setup: outside child pgid = %d, %v; want its own group %d", g, err, outside)
 	}
 	return head, outside
+}
+
+// awaitPID reads the pid a script records with a write to path+".tmp" and a rename to path, so a
+// file that exists holds the whole pid.
+func awaitPID(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			pid, cErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if cErr != nil {
+				t.Fatalf("Setup: parse pid %q: %v", raw, cErr)
+			}
+			return pid
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("Setup: no pid was recorded in %s", path)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestGroupsBelow_ReportsAnOutsideGroupAndSkipsOwnAndInit(t *testing.T) {
@@ -390,28 +397,28 @@ func TestOwnSession_DeadlineKillsTheSessionAndBoundsWait(t *testing.T) {
 	run := func(t *testing.T, fork string) (elapsed time.Duration, child int) {
 		t.Helper()
 		pidFile := filepath.Join(t.TempDir(), "child.pid")
-		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "sh", "-c", fork+` &
-echo $! > "`+pidFile+`"
+echo $! > "`+pidFile+`.tmp"
+mv "`+pidFile+`.tmp" "`+pidFile+`"
 sleep 30`)
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		OwnSession(cmd, waitDelay)
-		start := time.Now()
-		err := cmd.Run()
-		elapsed = time.Since(start)
-		raw, rErr := os.ReadFile(pidFile)
-		if rErr != nil {
-			t.Fatalf("the head never recorded its child: %v", rErr)
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("Setup: start head: %v", err)
 		}
-		child, cErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-		if cErr != nil {
-			t.Fatalf("parse child pid %q: %v", raw, cErr)
-		}
+		// A fixed deadline can kill the head between its fork and its record, leaving the
+		// child unknown, so the context ends only once the child is recorded.
+		child = awaitPID(t, pidFile)
 		t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+		cancel()
+		start := time.Now()
+		err := cmd.Wait()
+		elapsed = time.Since(start)
 		if err == nil {
-			t.Error("Run after its deadline = nil, want the kill's error")
+			t.Error("Wait after the context ended = nil, want the kill's error")
 		}
 		return elapsed, child
 	}
@@ -433,7 +440,7 @@ sleep 30`)
 	t.Run("a group member dies with the head", func(t *testing.T) {
 		elapsed, child := run(t, "sleep 30")
 		if elapsed > waitDelay {
-			t.Errorf("Run returned after %s, want under the %s wait delay: the child held the pipe", elapsed, waitDelay)
+			t.Errorf("Wait returned after %s, want under the %s wait delay: the child held the pipe", elapsed, waitDelay)
 		}
 		awaitDead(t, child)
 	})
@@ -445,7 +452,7 @@ sleep 30`)
 		}
 		elapsed, child := run(t, "timeout 300 sleep 30")
 		if elapsed > waitDelay {
-			t.Errorf("Run returned after %s, want under the %s wait delay: the child held the pipe", elapsed, waitDelay)
+			t.Errorf("Wait returned after %s, want under the %s wait delay: the child held the pipe", elapsed, waitDelay)
 		}
 		awaitDead(t, child)
 	})
@@ -456,7 +463,7 @@ sleep 30`)
 		}
 		elapsed, _ := run(t, "setsid sleep 30")
 		if elapsed > waitDelay+2*time.Second {
-			t.Errorf("Run returned after %s, want within the %s wait delay plus slack", elapsed, waitDelay)
+			t.Errorf("Wait returned after %s, want within the %s wait delay plus slack", elapsed, waitDelay)
 		}
 	})
 }
