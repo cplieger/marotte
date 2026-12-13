@@ -154,6 +154,7 @@ func (m *Manager) Install(ctx context.Context, name string, mode ModeFunc) error
 		return ErrPolicyUnknown
 	case ServersSuppressed:
 		return ErrPowersLocked
+	case ServersActive:
 	}
 	if err := m.run(ctx, "install", name); err != nil {
 		return err

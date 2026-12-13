@@ -169,6 +169,7 @@ func (s *Service) placeTags(
 			continue
 		case placeOffered:
 			showIn = append(showIn, page)
+		case placeNone, placeHeld:
 		}
 		s.ledger.insert(tag, proto, p, page, at)
 		s.countSuppressed(proto.notice.Kind, 1)

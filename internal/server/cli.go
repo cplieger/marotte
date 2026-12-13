@@ -109,6 +109,7 @@ func safeKiroSettingValueFor(v string, kind settingKind) string {
 			return v
 		}
 		return ""
+	case _settingKindCount:
 	}
 	return ""
 }

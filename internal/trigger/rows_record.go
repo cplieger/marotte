@@ -101,8 +101,9 @@ func (s *stepper) none(ev *attemptEvent) bool {
 		}
 		s.busyUnheld(ev)
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // named is A1 for a key queued with no live record, else A2.

@@ -517,6 +517,7 @@ func unfinishedWhy(k UnfinishedKind) string {
 		return "was declined by the model; change its prompt or model, then re-run it with update_workflow replace_remaining"
 	case UnfinishedModelCallLimit:
 		return "stopped at its model-call limit; re-run it with update_workflow replace_remaining"
+	case UnfinishedEmptyAnswer:
 	}
 	return "ended on an empty model answer; re-run it with update_workflow replace_remaining"
 }

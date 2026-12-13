@@ -117,6 +117,7 @@ func (c *Confirmer) runEffect(ctx context.Context, fx Effects, e queuedEffect) {
 		if def, ok := c.store.Get(e.ruleID); ok {
 			fx.NotifyNotStarted(ctx, &def, e.effect.reason)
 		}
+	case effectWakeLauncher:
 	}
 }
 

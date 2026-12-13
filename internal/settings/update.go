@@ -155,6 +155,7 @@ func (c *cache) storedBytes(path string, rule func(r, applied ownedfile.Read, ha
 	case ownedfile.Seed:
 		s.doc = map[string]json.RawMessage{}
 		return s, nil
+	case ownedfile.Refused:
 	}
 	switch {
 	case data != nil:

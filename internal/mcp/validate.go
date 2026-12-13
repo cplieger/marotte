@@ -670,6 +670,7 @@ func validateOAuthMode(s *Server) error {
 		if s.OAuthRedirectURI != "" {
 			errs.addf(fieldOAuthRedirectURI, "oauth_redirect_uri cannot be set with oauth_mode client-credentials: no browser sign-in runs, so nothing uses it")
 		}
+	case oauthModeBrowser, oauthModeAuto:
 	}
 	return errs.join()
 }
