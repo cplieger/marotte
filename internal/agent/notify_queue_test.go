@@ -475,7 +475,9 @@ func TestNotify_AUserSendDuringAWakesTurnIsSteeredUnderTheUsersName(t *testing.T
 		t.Fatal("Setup: the wake's turn never ran")
 	}
 	sent := sendAsUser(s.h, "c1", "m-u", "check the logs")
-	waitFor(t, func() bool { return promptTagOf(br.paramsFor(marotte.MethodPrompt)) != id })
+	// The staged turn wrote no session/prompt, so the first one written is the wake's: a turn_start carrying no tag
+	// would open a wire turn of KAS's own beside the wake's, which takes no steer.
+	waitFor(t, func() bool { return promptTagOf(br.paramsFor(marotte.MethodPrompt)) != "" })
 	s.h.translateACPEvent("c1", s.h.originOf("c1"), br.promptTurnStartMsg())
 
 	if got := ackAs(t, awaitAnswer(t, sent)); got != "steered" {

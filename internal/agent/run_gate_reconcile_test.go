@@ -734,18 +734,25 @@ func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
 	t.Parallel()
 	g := newGateRun(t, filemodetest.NewDisk())
 	g.signIn(t)
-	g.runningNow(t)
+	// The second running run makes the retry certain: its pause finds the gate open and ends the sweep on that edge.
+	g.br.setCallResult(methodKiroWorkflowList, kasRuns(t,
+		map[string]any{"workflowId": gateRunID, "name": "x", "status": "running", "parentSessionId": parkSession},
+		map[string]any{"workflowId": "wf_2", "name": "y", "status": "running", "parentSessionId": parkSession},
+	))
 	var pauses atomic.Int32
+	signedIn := make(chan error, 1)
 	g.br.mu.Lock()
-	prev := g.br.onCall
 	g.br.onCall = func(method string, params map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
-		if method == methodKiroWorkflowPause && pauses.Add(1) == 1 {
-			g.b.set(true, true, nil)
-			g.signIn(t)
+		switch {
+		case method == methodKiroWorkflowInspect:
+			id, _ := params[keyWorkflowID].(string)
+			return inspectReply(t, id, marotte.RunStatusRunning, ""), nil, true
+		case method == methodKiroWorkflowPause && pauses.Add(1) == 1:
+			// The spawn lands before the sign-in: the gate sweep's loop can run this pause, and the ask is asked
+			// again the moment the sign-in opens the gate.
 			g.h.signin.engineSpawned()
-		}
-		if prev != nil {
-			return prev(method, params)
+			g.b.set(true, true, nil)
+			signedIn <- g.trySignIn(context.Background())
 		}
 		return nil, nil, false
 	}
@@ -754,12 +761,18 @@ func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
 	answer, _ := g.h.hostCallbackNow(gateCallback)
 	r := &orderedResponder{log: &eventLog{}}
 	g.h.answerHostCallback(r, 7, answer)
-
-	if pauses.Load() == 0 {
-		t.Fatal("Setup: the refused ask paused no run")
+	select {
+	case err := <-signedIn:
+		if err != nil {
+			t.Fatalf("the sign-in inside the pause: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first pause was never written, so nothing signed in")
 	}
-	if r.err == nil {
-		t.Error("the retry answered the replaced engine with its successor's sign-in")
+
+	var got *marotte.RPCError
+	if want := signin.ReplacedReply().Err; !errors.As(r.err, &got) || got.Code != want.Code || got.Message != want.Message {
+		t.Errorf("the ask = %v, want it asked again after the sign-in and answered as replaced (%v)", r.err, want)
 	}
 }
 

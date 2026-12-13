@@ -3,10 +3,13 @@ package agent
 // What closes a turn KAS started when its turn_end never comes: the cancel grace, and KAS reporting its session idle.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,6 +27,47 @@ func idleWakeHub(t *testing.T, d time.Duration) (*Runtime, *testChatStore, *fake
 		t.Fatal("setup: a turn_start with nothing pending opened no wire turn")
 	}
 	return h, cs, br
+}
+
+// holdIdleClose holds the claim of the idle close that h's next idle report arms until the returned func is called,
+// so every frame the test sends before that call lands first however late the runner delivers it; the func then
+// waits for that claim to be decided.
+func holdIdleClose(t *testing.T, h *Runtime) func() {
+	t.Helper()
+	sent := make(chan struct{})
+	var closer atomic.Value
+	h.coord.turns.claimHook = func() {
+		if innermostIn(callStack(), ".(*bridgeCoordinator).WireTurnActivity.func1") == "" {
+			return
+		}
+		buf := make([]byte, 64)
+		buf = buf[:runtime.Stack(buf, false)]
+		closer.Store(string(buf[:bytes.IndexByte(buf, '[')]))
+		<-sent
+	}
+	return func() {
+		close(sent)
+		waitFor(t, func() bool {
+			head, _ := closer.Load().(string)
+			return head != "" && !inClaim(head)
+		})
+	}
+}
+
+// inClaim reports whether the goroutine whose stack dump starts with head is inside a named claim (claimTurn).
+func inClaim(head string) bool {
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	for ; n == len(buf); n = runtime.Stack(buf, true) {
+		buf = make([]byte, 2*len(buf))
+	}
+	all := string(buf[:n])
+	i := strings.Index(all, "\n\n"+head)
+	if i < 0 {
+		return false
+	}
+	g, _, _ := strings.Cut(all[i+2:], "\n\n")
+	return strings.Contains(g, ".(*turnRegistry).claimTurn(")
 }
 
 // kasSteerHub is an idle chat with the idle-end grace at d and the bridge's forward loop running; KAS echoes each
@@ -234,9 +278,9 @@ func TestKASIdle_LeavesATurnKASStillRuns(t *testing.T) {
 func TestKASIdle_ARunningReportInsideTheGraceKeepsTheTurn(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := idleWakeHub(t, 20*time.Millisecond)
+	sent := holdIdleClose(t, h)
 	send(t, h, newActivityMsg(false), newActivityMsg(true))
-
-	time.Sleep(60 * time.Millisecond) // The idle close runs on a real timer.
+	sent()
 
 	if _, open := ownID(h, "c1"); !open {
 		t.Error("the turn closed after KAS reported it running, want it left open")
@@ -274,13 +318,13 @@ func TestKASIdle_ARunningReportAsTheGraceExpiresKeepsTheTurn(t *testing.T) {
 func TestKASIdle_ATurnEndInsideTheGraceLeavesTheNextTurnOpen(t *testing.T) {
 	t.Parallel()
 	h, cs, _ := idleWakeHub(t, 20*time.Millisecond)
+	sent := holdIdleClose(t, h)
 	send(t, h, newActivityMsg(false), newTurnEndMsg("end_turn"), newTurnStartMsg())
 	next, open := ownID(h, "c1")
 	if !open {
 		t.Fatal("setup: the second turn_start opened no wire turn")
 	}
-
-	time.Sleep(60 * time.Millisecond) // The idle close runs on a real timer.
+	sent()
 
 	if id, open := ownID(h, "c1"); !open || id != next {
 		t.Errorf("own turn = %q (open %t), want the next turn %q left open", id, open, next)
