@@ -66,6 +66,47 @@ describe("spec.approve_phase", () => {
   });
 });
 
+describe("an approval the server says it did not record", () => {
+  it.each([
+    "approvals_unavailable",
+    "spec_unreadable",
+    "approvals_unread",
+    "approval_not_recorded",
+  ])("words a 5xx with %s as nothing sent", async (reason) => {
+    const { approvalStatus } = await import("./spec.js");
+    mockSend.mockResolvedValue({
+      ok: false,
+      status: 503,
+      error: "no approval was recorded",
+      reason,
+    });
+
+    const outcome = await approveSpecPhase.dispatch(args).outcome;
+
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBeFalsy();
+    expect(approvalStatus("design", outcome)).toBe(
+      "The approval could not be recorded: no approval was recorded",
+    );
+  });
+
+  // A rename failure answers a codeless 500: the record may be on disk.
+  it("keeps the in-doubt words for a codeless 500", async () => {
+    const { approvalStatus } = await import("./spec.js");
+    mockSend.mockResolvedValue({
+      ok: false,
+      status: 500,
+      error: "the approval could not be saved",
+    });
+
+    const outcome = await approveSpecPhase.dispatch(args).outcome;
+
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBe(true);
+    expect(approvalStatus("design", outcome)).toBe(
+      `The approval could not be recorded: ${IN_DOUBT}`,
+    );
+  });
+});
+
 describe("the spec page's approval status", () => {
   it("says what the reader must do, in marotte's words", async () => {
     const { approvalStatus } = await import("./spec.js");

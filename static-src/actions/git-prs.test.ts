@@ -4,7 +4,8 @@ vi.mock("../toast.js", () =>
   import("../__test-helpers__/toast-mock.js").then((m) => m.toastMock()),
 );
 
-vi.mock("../api-client.js", () => ({
+vi.mock("../api-client.js", async (importOriginal) => ({
+  apiPostKeepalive: (await importOriginal<typeof ApiClient>()).apiPostKeepalive,
   apiGetOrError: vi.fn(),
   API_TIMEOUT_MS: 30_000,
   withTimeout: (signal: AbortSignal | undefined) => signal ?? new AbortController().signal,
@@ -22,6 +23,7 @@ vi.mock("../forge-store.js", async () =>
 );
 import { _resetForTest, applyInventoryList, bindPRPaint, getPRGroups } from "../git-prs-state.js";
 import type { PR } from "../wire/types.gen.js";
+import type * as ApiClient from "../api-client.js";
 import * as toast from "../toast.js";
 import { resetActionFramework } from "./__test-helpers__/action-test-setup.js";
 import {
@@ -181,32 +183,45 @@ describe("closePR", () => {
 
 describe("sendCloseOnUnload", () => {
   // The unload cancels an ordinary request; a keepalive one outlives the page.
-  it("posts the close to the pull request's close route with keepalive", () => {
+  it("posts the close to the pull request's close route with keepalive", async () => {
     mockFetch.mockResolvedValue(new Response("{}", { status: 200 }));
     sendCloseOnUnload(prArgs);
+    await vi.waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
     expect(requestURL()).toBe(`${REPO_PATH}/prs/5/close`);
     const init = mockFetch.mock.calls[0]![1] as RequestInit;
     expect(init.method).toBe("POST");
     expect(init.keepalive).toBe(true);
     expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
-    expect(requestBody()).toEqual({});
+    expect(JSON.parse(new TextDecoder().decode(init.body as ArrayBuffer))).toEqual({});
   });
 
-  it.each(["", ".", ".."])("sends nothing and throws nothing for an id of %j", (id) => {
+  it.each(["", ".", ".."])("sends nothing and throws nothing for an id of %j", async (id) => {
     expect(() => {
       sendCloseOnUnload({ ...prArgs, forge_id: id });
       sendCloseOnUnload({ ...prArgs, repo_id: id });
     }).not.toThrow();
+    await new Promise((r) => setTimeout(r, 0));
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("swallows a refused send, which no page is left to show", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     mockFetch.mockRejectedValue(new TypeError("Failed to fetch"));
     expect(() => {
       sendCloseOnUnload(prArgs);
     }).not.toThrow();
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(
+        "api: fetch failed",
+        "POST",
+        `${REPO_PATH}/prs/5/close`,
+        expect.any(String),
+      );
+    });
     expect(mockFetch).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 });
 

@@ -4,7 +4,7 @@
 
 import { BUS_TAB_CHANGED, onBus, onSSE } from "./bus.js";
 import { onPresentedTag, presentedTag } from "./sse-adapter.js";
-import { epochFetch } from "./server-epoch.js";
+import { apiPostKeepalive } from "./api-client.js";
 import { getActiveTabId, openTabSubjects } from "./tabs.js";
 import type { NoticeOutcome, PageView, TabRef } from "./wire/types.gen.js";
 
@@ -44,20 +44,14 @@ function currentView(): PageView {
   return view;
 }
 
-/** keepalive, so the hidden report a phone sends as it locks outlives the freeze that may follow;
- *  a raw fetch because a beacon cannot carry the SSE-Client header and reactive offers keepalive
- *  only on httpwire's `clientRequest`, which this server does not speak. */
+/** keepalive, so the hidden report a phone sends as it locks outlives the freeze that may follow; not a beacon,
+ *  which cannot carry the SSE-Client header. */
 function post(path: string, body: unknown): void {
   const tag = presentedTag();
   if (tag === "") {
     return;
   }
-  epochFetch(path, {
-    method: "POST",
-    keepalive: true,
-    headers: { "Content-Type": "application/json", "SSE-Client": tag },
-    body: JSON.stringify(body),
-  }).catch(() => undefined);
+  void apiPostKeepalive(path, body, { "SSE-Client": tag });
 }
 
 /** Tell the server this page showed or declined notice `id`. */

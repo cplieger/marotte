@@ -7,12 +7,16 @@ import type { TabSubject } from "./wire/types.gen.js";
 import type * as SSEAdapter from "./sse-adapter.js";
 import type * as Tabs from "./tabs.js";
 import type * as PageView from "./page-view.js";
+import type * as ApiClient from "./api-client.js";
 
 const h = vi.hoisted(() => ({
   tag: "tag-A",
   tagListeners: [] as ((tag: string) => void)[],
   active: "",
   subjects: [] as { id: string; kind: string; ref: string }[],
+  /** The keepalive posts not yet answered: the body is measured before the send, so a post reaches fetch a task or
+   *  more after it is made. */
+  posts: [] as Promise<void>[],
 }));
 
 vi.mock("./sse-adapter.js", async (importOriginal) => ({
@@ -32,6 +36,18 @@ vi.mock("./tabs.js", async (importOriginal) => ({
   openTabSubjects: (): TabSubject[] => h.subjects as unknown as TabSubject[],
 }));
 
+vi.mock("./api-client.js", async (importOriginal) => {
+  const real = await importOriginal<typeof ApiClient>();
+  return {
+    ...real,
+    apiPostKeepalive: (...a: Parameters<typeof real.apiPostKeepalive>): Promise<void> => {
+      const p = real.apiPostKeepalive(...a);
+      h.posts.push(p);
+      return p;
+    },
+  };
+});
+
 const { installPageView, pageID } = await import("./page-view.js");
 
 interface Sent {
@@ -49,7 +65,11 @@ function sent(): Sent[] {
   return fetchSpy.mock.calls
     .filter(([url]) => url === "/api/events/view")
     .map(([, init]) => ({
-      body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      // keepalive sends the measured bytes, not the JSON string.
+      body: JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer)) as Record<
+        string,
+        unknown
+      >,
       tag: new Headers(init?.headers).get("SSE-Client"),
       keepalive: init?.keepalive,
     }));
@@ -73,7 +93,14 @@ function activate(kind: string, ref: string): void {
   emitBus(BUS_TAB_CHANGED, { to: h.active, kind });
 }
 
-const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+async function posted(): Promise<void> {
+  await Promise.all(h.posts.splice(0));
+}
+
+async function tick(): Promise<void> {
+  await new Promise((r) => setTimeout(r, 0));
+  await posted();
+}
 
 beforeEach(() => {
   h.tag = "tag-A";
@@ -156,13 +183,17 @@ describe("installPageView", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
     teardown = installPageView();
     await vi.advanceTimersByTimeAsync(1);
+    await posted();
     const atInstall = sent().length;
     await vi.advanceTimersByTimeAsync(15_000);
+    await posted();
     expect(sent()).toHaveLength(atInstall + 1);
     show("hidden");
     await vi.advanceTimersByTimeAsync(1);
+    await posted();
     const atHide = sent().length;
     await vi.advanceTimersByTimeAsync(45_000);
+    await posted();
     expect(sent()).toHaveLength(atHide);
   });
 

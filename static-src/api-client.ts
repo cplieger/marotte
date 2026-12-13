@@ -192,6 +192,18 @@ export async function apiGetConditional<T>(
   return { status: r.status, data: null, etag: tag };
 }
 
+/** POST `body` as JSON with `keepalive`, so it still reaches the server after the page closes. Settles once the
+ *  answer is read; nothing reads its value, and a failure is logged. */
+export async function apiPostKeepalive(
+  path: string,
+  body: unknown,
+  headers?: Record<string, string>,
+): Promise<void> {
+  const opts: RequestOptions =
+    headers === undefined ? { keepalive: true } : { keepalive: true, headers };
+  collapse(await fx.apiPostRaw(path, body, opts), "POST", path);
+}
+
 /** POST variant of apiGetTyped: validates the 2xx response body via the
  *  provided decoder, returning null on non-2xx / network / decode failure. */
 export async function apiPostTyped<T>(
