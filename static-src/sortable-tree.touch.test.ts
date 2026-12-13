@@ -1,8 +1,8 @@
 // A finger on a handle: travel before the 150 ms hold is the page's scroll, a hold then a move drags.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mountAppCSS } from "../__test-helpers__/css-rules.js";
-import { TOUCH_DRAG } from "../tabs-drag.js";
+import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { TOUCH_DRAG } from "./tabs-drag.js";
 
 import { mountSortableTree } from "./sortable-tree.js";
 import type { SortableTree } from "./sortable-tree.js";
