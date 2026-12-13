@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/durable"
+	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -202,7 +203,8 @@ const (
 
 // stopAtOpen stops t as it opens, for t.openStop: KAS's own turn (a wake of an idle parent included) is a prompt of
 // its own, so its session/cancel leaves no notice to wake the Bot again. Unlike the reader's Stop it pauses no queued
-// row. A paused Bot's stop is marked on the Bot's pause (Bot.PauseHold.Turn), so Resume Bot tells it to carry on.
+// row. A paused Bot's stop is marked on the Bot's pause (Bot.PauseHold.CarryOn), so Resume Bot tells it to carry on; a
+// Resume Bot that lands between the cancel and the mark finds no mark and sends no carry-on.
 func (bc *bridgeCoordinator) stopAtOpen(ctx context.Context, chatID marotte.ChatID, t *activeTurn) {
 	stop := bc.turns.requestStop(chatID, marotte.TurnStopChain)
 	ctx = durable.Context(ctx)
@@ -231,10 +233,10 @@ func (bc *bridgeCoordinator) stopAtOpen(ctx context.Context, chatID marotte.Chat
 // markPauseStoppedTurn records on a paused Bot's pause that it stopped a turn of the Bot's.
 func (bc *bridgeCoordinator) markPauseStoppedTurn(ctx context.Context, chatID marotte.ChatID) {
 	_, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
-		if !exists || c.Bot == nil || !c.Bot.Paused || (c.Bot.PauseHold != nil && c.Bot.PauseHold.Turn) {
+		if !exists || c.Bot == nil || !c.Bot.Paused || (c.Bot.PauseHold != nil && c.Bot.PauseHold.CarryOn != "") {
 			return false
 		}
-		hold := marotte.BotPauseHold{Turn: true}
+		hold := marotte.BotPauseHold{CarryOn: "m-" + ids.NewMessageID()}
 		if c.Bot.PauseHold != nil {
 			hold.Runs = slices.Clone(c.Bot.PauseHold.Runs)
 		}

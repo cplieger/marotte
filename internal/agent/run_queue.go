@@ -1069,6 +1069,8 @@ func (bc *bridgeCoordinator) HoldInjected(chatID marotte.ChatID, on bool) {
 	}
 	f := lc.orderFactsLocked()
 	lc.run.holdInjected(on, &f)
+	// The released rows' mark must be stored before Resume answers, so a restart from here still sends them.
+	lc.flushRunLocked()
 	lc.wakeLocked()
 }
 

@@ -233,6 +233,9 @@ func (rs *Runs) transition(ctx context.Context, workflowID string, req *runReque
 	}
 	c.act = runTransitions[req.want][r.seen]
 	cErr := rs.carryOut(ctx, workflowID, req, &r, &c)
+	if c.act == actResume && cErr == nil {
+		rs.leaveBotPause(ctx, workflowID)
+	}
 	if req.want == healResume && (c.outcome == resumeWritten || c.outcome == resumeSkipped) {
 		// runGate's doc owns when a heal's hold ends.
 		rs.gate.dropHold(workflowID)

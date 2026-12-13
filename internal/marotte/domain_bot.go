@@ -64,10 +64,11 @@ type Bot struct {
 	Paused       bool `json:"paused,omitempty"`
 }
 
-// BotPauseHold is what a Pause Bot press stopped: the Bot's turn, and the runs it launched that the press paused.
+// BotPauseHold is what a Pause Bot press stopped: the runs the Bot launched that the press paused, and, when it
+// stopped the Bot's turn, CarryOn, the message id Resume Bot sends its carry-on prompt under.
 type BotPauseHold struct {
-	Runs []string `json:"runs,omitempty"`
-	Turn bool     `json:"turn,omitempty"`
+	CarryOn string   `json:"carry_on,omitempty"`
+	Runs    []string `json:"runs,omitempty"`
 }
 
 // BotView is a Bot as a save states it: the model and effort its next turn runs on, so a pick parked behind a turn

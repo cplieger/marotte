@@ -620,10 +620,16 @@ func (lc *chatLifecycle) openTurnLocked(
 	switch {
 	case leaseDepth >= rule.MaxDepth:
 		t.openStop = chainStopReason
-	case source == marotte.TurnSourceWireTurnStart && lc.run.botPaused:
+	case source == marotte.TurnSourceWireTurnStart && lc.run.botPaused && !lc.userCallLocked():
 		t.openStop = pausedStopReason
 	}
 	return t
+}
+
+// userCallLocked reports the user's own session/prompt still unanswered. A wire turn opening then is kiro-cli's
+// continuation of that prompt for steering it left unread, which is part of the user's send. Caller holds mu.
+func (lc *chatLifecycle) userCallLocked() bool {
+	return lc.call != nil && lc.call.caller == nil
 }
 
 // awaitsSend reports a prompt-class turn whose session/prompt has not gone out: KAS cannot be running it, so no

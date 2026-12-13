@@ -724,8 +724,8 @@ const arbModel = fc.letrec<{
   ),
   BotPauseHold: fc.record(
     {
+      carry_on: fc.string(),
       runs: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
-      turn: fc.boolean(),
     },
     { requiredKeys: [] },
   ),

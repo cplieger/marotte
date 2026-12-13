@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,7 +36,7 @@ func pauseHoldOf(t *testing.T, cs *testChatStore) marotte.BotPauseHold {
 func wantPausedStop(t *testing.T, h *Runtime, cs *testChatStore, br *fakeBridge) {
 	t.Helper()
 	waitFor(t, func() bool { return len(br.notified(marotte.MethodCancel)) == 1 })
-	waitFor(t, func() bool { return pauseHoldOf(t, cs).Turn })
+	waitFor(t, func() bool { return pauseHoldOf(t, cs).CarryOn != "" })
 	endWake(t, h, "cancelled")
 	if c := lastClose(t, cs); c.Outcome != marotte.TurnOutcomeInterrupted || c.FailureReason != pausedStopReason {
 		t.Errorf("close = %s %q, want interrupted %q", c.Outcome, c.FailureReason, pausedStopReason)
@@ -69,6 +70,31 @@ func TestPausedBot_TheUsersOwnMessageRuns(t *testing.T) {
 	}
 	if c := lastClose(t, cs); c.Outcome == marotte.TurnOutcomeInterrupted || c.FailureReason != "" {
 		t.Errorf("the user's turn closed %s %q, want an ordinary end", c.Outcome, c.FailureReason)
+	}
+}
+
+// kiro-cli's continuation of the user's own prompt, opened before that prompt's session/prompt answered, runs.
+func TestPausedBot_ContinuationOfTheUsersMessageRuns(t *testing.T) {
+	t.Parallel()
+	h, cs, br := pausedBotHub(t)
+	id, _ := h.stagePromptTurn(t, "c1")
+	h.translateACPEvent("c1", h.originOf("c1"), newPromptTurnStartMsg(id))
+	closeDepthTurn(t, h, id)
+	h.translateACPEvent("c1", h.originOf("c1"), newTurnStartMsg())
+	waitFor(t, func() bool { return h.turnLive("c1") })
+	lc, _ := h.coord.turns.lookup("c1")
+	lc.mu.Lock()
+	stop := lc.own.openStop
+	lc.mu.Unlock()
+	if stop != "" {
+		t.Errorf("the continuation was stopped at open: %q", stop)
+	}
+	endWake(t, h, "end_turn")
+	if got := br.notified(marotte.MethodCancel); len(got) != 0 {
+		t.Errorf("the continuation was cancelled: %v", got)
+	}
+	if pauseHoldOf(t, cs).CarryOn != "" {
+		t.Error("pause_hold.carry_on is set, so Resume would send a carry-on nobody needs")
 	}
 }
 
@@ -177,5 +203,34 @@ func TestRuns_ResumeHeldRunLeavesWhatIsNotPersonPaused(t *testing.T) {
 				t.Errorf("ResumeHeldRun = %v %v, want false and error %v", resumed, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// A run the Bot's pause paused and the person then resumed on its tab is theirs again: it leaves pause_hold.runs, so
+// Resume Bot does not resume it after the person pauses it once more.
+func TestRuns_APersonsResumeTakesTheRunOffTheBotsPause(t *testing.T) {
+	t.Parallel()
+	h, _ := pausedRunOnChat(t)
+	cs := h.coord.chatStore
+	if _, err := cs.Mutate(t.Context(), parkChat, func(c *marotte.Chat, _ bool) bool {
+		c.Bot = &marotte.Bot{
+			Goal: "keep the docs tidy", StartedAt: 1, Paused: true,
+			PauseHold: &marotte.BotPauseHold{CarryOn: "m-carry", Runs: []string{"wf_other", gateRunID}},
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := h.runs.resume(t.Context(), gateRunID, callerPage); err != nil {
+		t.Fatalf("the person's resume = %v, want it to land", err)
+	}
+
+	c, _, err := cs.Lookup(t.Context(), parkChat)
+	if err != nil || c.Bot == nil || c.Bot.PauseHold == nil {
+		t.Fatalf("the Bot's record = %+v %v, want its pause hold kept", c, err)
+	}
+	if h := c.Bot.PauseHold; h.CarryOn != "m-carry" || !slices.Equal(h.Runs, []string{"wf_other"}) {
+		t.Errorf("pause_hold = %+v, want the stopped turn and wf_other only", h)
 	}
 }

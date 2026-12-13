@@ -503,10 +503,13 @@ export interface BotMemoryText {
   updated_at: number;
 }
 
-/** BotPauseHold is what a Pause Bot press stopped: the Bot's turn, and the runs it launched that the press paused. */
+/**
+ * BotPauseHold is what a Pause Bot press stopped: the runs the Bot launched that the press paused, and, when it
+ * stopped the Bot's turn, CarryOn, the message id Resume Bot sends its carry-on prompt under.
+ */
 export interface BotPauseHold {
+  carry_on?: string;
   runs?: string[];
-  turn?: boolean;
 }
 
 /** BotSetup is GET /api/bots/{id}/setup: what the Bot's setup shows, read from its record. Field order is fieldalignment's. */
@@ -4639,7 +4642,10 @@ export interface RunEntry {
    * send puts it back in order.
    */
   failed_launch?: boolean;
-  /** BotHeld marks a held row an outside sender sent a paused Bot: only the Bot's Resume releases it. */
+  /**
+   * BotHeld marks a row an outside sender sent a paused Bot: held, only the Bot's Resume releases it; pending or
+   * paused, Resume released it and its turn has not opened, so it still goes in every life.
+   */
   bot_held?: boolean;
 }
 
@@ -4677,7 +4683,10 @@ export interface RunEntryView {
    * send puts it back in order.
    */
   failed_launch?: boolean;
-  /** BotHeld marks a held row an outside sender sent a paused Bot: only the Bot's Resume releases it. */
+  /**
+   * BotHeld marks a row an outside sender sent a paused Bot: held, only the Bot's Resume releases it; pending or
+   * paused, Resume released it and its turn has not opened, so it still goes in every life.
+   */
   bot_held?: boolean;
   wait: RunWait;
   /** CarriesUnread marks the entry whose turn the awaits-prompt steers ride. */

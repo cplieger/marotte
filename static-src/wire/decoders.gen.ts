@@ -464,12 +464,12 @@ export const decodeBotPauseHold: Decoder<BotPauseHold> = (v) => {
   const out: BotPauseHold = {
   };
   {
-    const $v = own(o, "runs");
-    if ($v !== undefined && $v !== null) out.runs = own(o, "runs") === null ? [] : decodeArray(own(o, "runs"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.bot_pause_hold.runs");
+    const $v = own(o, "carry_on");
+    if ($v !== undefined && $v !== null) out.carry_on = reqStr(o, "carry_on", "$.bot_pause_hold");
   }
   {
-    const $v = own(o, "turn");
-    if ($v !== undefined && $v !== null) out.turn = reqBool(o, "turn", "$.bot_pause_hold");
+    const $v = own(o, "runs");
+    if ($v !== undefined && $v !== null) out.runs = own(o, "runs") === null ? [] : decodeArray(own(o, "runs"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.bot_pause_hold.runs");
   }
   return out;
 };

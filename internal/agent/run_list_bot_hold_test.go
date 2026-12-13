@@ -142,3 +142,40 @@ func TestRunList_ALoadedListHoldsForAPausedBotAndReleasesForAnActiveOne(t *testi
 	active.advance()
 	active.wantOrder(t, "an active Bot's loaded list", "n-g:starting")
 }
+
+// A restart while Resume Bot's released rows still wait sends each of them once, in order, in the new process: they
+// are no longer held, and the notify door's is not dropped as a waiting door message is.
+func TestRunList_ARestartMidDrainSendsTheReleasedRowsInOrder(t *testing.T) {
+	t.Parallel()
+	w := pausedBot()
+	w.mode = marotte.InterruptQueue
+	w.door("n-g", "1 new")
+	w.api("m-api", marotte.RunWantEither)
+	w.head()
+	w.l.holdInjected(false, w.facts())
+	stored := marotte.SanitizeRun(w.l.project(), true)
+
+	again := newTableWorld()
+	again.l.load(stored, stored, 1)
+	again.l.loadBotPause(false)
+	again.advance()
+	again.wantOrder(t, "the new process", "n-g:starting m-api:pending")
+	again.running("n-g")
+	again.closed("n-g", listClose{outcome: marotte.TurnOutcomeCompleted, clean: true})
+	again.wantOrder(t, "after n-g's turn", "m-api:starting")
+}
+
+// A Bot paused again before its released rows went holds them again after a restart.
+func TestRunList_ARePausedBotHoldsItsReleasedRowsAfterARestart(t *testing.T) {
+	t.Parallel()
+	w := pausedBot()
+	w.door("n-g", "1 new")
+	w.head()
+	w.l.holdInjected(false, w.facts())
+	stored := marotte.SanitizeRun(w.l.project(), true)
+
+	again := newTableWorld()
+	again.l.load(stored, stored, 1)
+	again.l.loadBotPause(true)
+	wantBotHeld(t, again, "n-g")
+}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -275,7 +276,7 @@ func TestCmdBotSetPaused_StopsTheLiveTurnAndPausesLaunchedRuns(t *testing.T) {
 		t.Errorf("calls %v, want the turn stopped once and each launched run paused once", log)
 	}
 	h := pauseHoldOf(t, store)
-	if h == nil || !h.Turn || !slices.Equal(h.Runs, []string{"wf-1", "wf-2"}) {
+	if h == nil || h.CarryOn == "" || !slices.Equal(h.Runs, []string{"wf-1", "wf-2"}) {
 		t.Errorf("pause_hold = %+v, want the turn and both runs, so Resume continues them", h)
 	}
 }
@@ -294,7 +295,7 @@ func TestCmdBotSetPaused_LeavesATurnWaitingOnTheUser(t *testing.T) {
 	if body["turn_stopped"] != false {
 		t.Errorf("answer turn_stopped %v, want false", body["turn_stopped"])
 	}
-	if h := pauseHoldOf(t, store); h == nil || h.Turn {
+	if h := pauseHoldOf(t, store); h == nil || h.CarryOn != "" {
 		t.Errorf("pause_hold = %+v, want one with no turn, so Resume sends no carry-on", h)
 	}
 }
@@ -310,7 +311,7 @@ func TestCmdBotSetPaused_ATurnStopNotDeliveredCountsAsNotStopped(t *testing.T) {
 	if body["turn_stopped"] != false {
 		t.Errorf("answer turn_stopped %v, want false: the cancel never reached kiro-cli", body["turn_stopped"])
 	}
-	if h := pauseHoldOf(t, store); h == nil || h.Turn {
+	if h := pauseHoldOf(t, store); h == nil || h.CarryOn != "" {
 		t.Errorf("pause_hold = %+v, want one with no turn", h)
 	}
 	if c := botOf(t, store, "c-bot"); !c.Bot.Paused {
@@ -331,6 +332,39 @@ func TestCmdBotSetPaused_SkipsARunThatIsNotHeld(t *testing.T) {
 	}
 	if h := pauseHoldOf(t, store); h == nil || !slices.Equal(h.Runs, []string{"wf-2"}) {
 		t.Errorf("pause_hold = %+v, want only wf-2, so Resume resumes no run the pause did not pause", h)
+	}
+}
+
+// writesAfter is a chat store whose record writes fail once its first ok have landed.
+type writesAfter struct {
+	chatStore
+	n  atomic.Int32
+	ok int32
+}
+
+func (w *writesAfter) Mutate(ctx context.Context, id marotte.ChatID, fn func(*marotte.Chat, bool) bool) (string, error) {
+	if w.n.Add(1) > w.ok {
+		return "", errors.New("disk full")
+	}
+	return w.chatStore.Mutate(ctx, id, fn)
+}
+
+// A run the pause could not record would stay paused past Resume Bot, which resumes only what pause_hold names, so it
+// is resumed back and not counted.
+func TestCmdBotSetPaused_ARunWhosePauseIsNotRecordedIsResumedBack(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{Goal: "Watch CI.", StartedAt: 1})
+	roles, f := newPauseRoles(t, &writesAfter{chatStore: store, ok: 1}, []string{"wf-1"})
+	f.stops = false
+
+	body := press(t, roles, true)
+
+	if body["runs_stopped"] != 0 {
+		t.Errorf("answer runs_stopped %v, want 0: the pause of wf-1 was not recorded", body["runs_stopped"])
+	}
+	log := f.calls()
+	if i, j := slices.Index(log, "hold-run wf-1"), slices.Index(log, "resume-run wf-1"); i < 0 || j < i {
+		t.Errorf("calls %v, want wf-1 paused and then resumed back", log)
 	}
 }
 
@@ -391,7 +425,7 @@ func TestCmdBotSetPaused_ResumeContinuesExactlyWhatItStopped(t *testing.T) {
 			store := testsupport.NewInMemoryChatStore()
 			seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
 				Goal: "Watch CI.", StartedAt: 1, Paused: true,
-				PauseHold: &marotte.BotPauseHold{Turn: tc.turn, Runs: tc.heldRuns},
+				PauseHold: &marotte.BotPauseHold{CarryOn: map[bool]string{true: "m-carry"}[tc.turn], Runs: tc.heldRuns},
 			})
 			roles, f := newPauseRoles(t, store, tc.launched)
 
@@ -425,7 +459,7 @@ func TestCmdBotSetPaused_ResumeContinuesExactlyWhatItStopped(t *testing.T) {
 func TestCmdBotSetPaused_ResumeSendsTheCarryOnBeforeReleasingHeldMessages(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
-		Goal: "Watch CI.", StartedAt: 1, Paused: true, PauseHold: &marotte.BotPauseHold{Turn: true},
+		Goal: "Watch CI.", StartedAt: 1, Paused: true, PauseHold: &marotte.BotPauseHold{CarryOn: "m-carry"},
 	})
 	roles, f := newPauseRoles(t, store)
 
@@ -457,7 +491,7 @@ func TestCmdBotSetPaused_AResumeThatCannotReadARunSaysSo(t *testing.T) {
 func TestCmdBotSetPaused_ARefusedCarryOnIsReportedAndStillReleases(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
-		Goal: "Watch CI.", StartedAt: 1, Paused: true, PauseHold: &marotte.BotPauseHold{Turn: true},
+		Goal: "Watch CI.", StartedAt: 1, Paused: true, PauseHold: &marotte.BotPauseHold{CarryOn: "m-carry"},
 	})
 	roles, f := newPauseRoles(t, store)
 	f.bot.kickoffErr = StatusError(http.StatusConflict, errors.New("the chat is closing"))
@@ -475,10 +509,59 @@ func TestCmdBotSetPaused_ARefusedCarryOnIsReportedAndStillReleases(t *testing.T)
 	}
 }
 
+// openedPrompts is a chat store whose log holds the prompts named in opened.
+type openedPrompts struct {
+	chatStore
+	opened map[string]bool
+}
+
+func (o *openedPrompts) PromptReceipt(_ context.Context, _ marotte.ChatID, id string) (marotte.PromptReceipt, error) {
+	return marotte.PromptReceipt{Opened: o.opened[id]}, nil
+}
+
+// A resume whose record write fails leaves the Bot paused with its pause_hold, so the next press finishes it: the
+// carry-on goes under pause_hold's id, once, and the held messages are released only once the Bot is resumed.
+func TestCmdBotSetPaused_AResumeThatDidNotLandIsFinishedByTheNextPress(t *testing.T) {
+	store := testsupport.NewInMemoryChatStore()
+	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
+		Goal: "Watch CI.", StartedAt: 1, Paused: true, PauseHold: &marotte.BotPauseHold{CarryOn: "m-carry"},
+	})
+	opened := &openedPrompts{chatStore: store, opened: map[string]bool{}}
+	failing := &writesAfter{chatStore: opened, ok: 0}
+	roles, f := newPauseRoles(t, failing)
+
+	if _, err := cmdBotSetPaused(t.Context(), roles, setPausedReq(t, "c-bot", false)); statusOf(err) != http.StatusInternalServerError {
+		t.Fatalf("a resume whose write fails = %d %v, want 500", statusOf(err), err)
+	}
+	if c := botOf(t, store, "c-bot"); !c.Bot.Paused || c.Bot.PauseHold == nil || c.Bot.PauseHold.CarryOn != "m-carry" {
+		t.Fatalf("Bot after the failed resume = %+v, want it still paused with its carry-on id", c.Bot)
+	}
+	if n := countOf(f.calls(), "release injected"); n != 0 {
+		t.Errorf("held messages released %d times by a resume that did not land, want none", n)
+	}
+	if len(f.bot.kickoffs) != 1 || f.bot.kickoffs[0].MessageID != "m-carry" {
+		t.Fatalf("carry-ons = %+v, want one under m-carry", f.bot.kickoffs)
+	}
+	opened.opened["m-carry"] = true
+	roles.chats = opened
+
+	press(t, roles, false)
+
+	if len(f.bot.kickoffs) != 1 {
+		t.Errorf("carry-ons = %d, want the logged one not sent again", len(f.bot.kickoffs))
+	}
+	if n := countOf(f.calls(), "release injected"); n != 1 {
+		t.Errorf("held messages released %d times, want once", n)
+	}
+	if c := botOf(t, store, "c-bot"); c.Bot.Paused || c.Bot.PauseHold != nil {
+		t.Errorf("Bot = %+v, want resumed with no pause_hold", c.Bot)
+	}
+}
+
 func TestCmdBotSetPaused_ResumingAClosedBotSendsNoCarryOn(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()
 	seedBot(t, store, "c-bot", "Watcher", &marotte.Bot{
-		Goal: "Watch CI.", StartedAt: 1, ClosedAt: 5, Paused: true, PauseHold: &marotte.BotPauseHold{Turn: true},
+		Goal: "Watch CI.", StartedAt: 1, ClosedAt: 5, Paused: true, PauseHold: &marotte.BotPauseHold{CarryOn: "m-carry"},
 	})
 	roles, f := newPauseRoles(t, store)
 

@@ -121,8 +121,9 @@ type runEntry struct {
 	// autoEnded: the user sent since this live continue was taken, so its throttled close schedules no next attempt.
 	autoEnded bool
 	// botHeld: an outside sender's row the chat's paused Bot holds (runList.botPaused); only holdInjected(false)
-	// releases it.
-	botHeld bool
+	// releases it, marking it botReleased (stored as RunEntry.BotHeld on a row not held) until its turn opens.
+	botHeld     bool
+	botReleased bool
 }
 
 func (e *runEntry) live() bool { return e.state.Live() }
@@ -667,7 +668,8 @@ func (l *runList) holdInjected(on bool, f *orderFacts) {
 	l.advance(f)
 }
 
-// releaseBotHeld clears the Bot's pause and joins every row it held at the end of the list, in order.
+// releaseBotHeld clears the Bot's pause and joins every row it held at the end of the list, in order, each marked
+// botReleased until its turn opens, so a restart before then still sends it (marotte.SanitizeRun).
 func (l *runList) releaseBotHeld() {
 	l.botPaused = false
 	var held []*runEntry
@@ -678,7 +680,7 @@ func (l *runList) releaseBotHeld() {
 	}
 	for _, e := range held {
 		l.remove(e)
-		e.botHeld, e.want = false, marotte.RunWantPrompt
+		e.botHeld, e.botReleased, e.want = false, true, marotte.RunWantPrompt
 		l.join(e)
 		l.insert(len(l.entries), e)
 	}
@@ -690,7 +692,7 @@ func (l *runList) holdIfPaused(e *runEntry) {
 	if !l.botPaused || !e.injected() || e.kind != marotte.RunKindRow {
 		return
 	}
-	e.state, e.botHeld, e.want, e.next = marotte.RunHeld, true, marotte.RunWantPrompt, false
+	e.state, e.botHeld, e.botReleased, e.want, e.next = marotte.RunHeld, true, false, marotte.RunWantPrompt, false
 	e.pausedBy, e.pausedBefore, e.afterSend, e.failedLaunch = 0, false, false, false
 	l.touch()
 }
@@ -2195,7 +2197,7 @@ func (e *runEntry) project() marotte.RunEntry {
 	return marotte.RunEntry{
 		Row: e.row, ID: e.id, Kind: e.kind, State: e.state, Origin: e.origin, Turn: e.turnID, Next: e.next,
 		Steerable: e.steerable, Yields: e.yields, Admits: e.admits, Want: e.want, Unread: e.unread,
-		StopPaused: e.stopPaused(), FailedLaunch: e.failedLaunch, AutoContinue: e.auto, BotHeld: e.botHeld,
+		StopPaused: e.stopPaused(), FailedLaunch: e.failedLaunch, AutoContinue: e.auto, BotHeld: e.botHeld || e.botReleased,
 	}
 }
 
@@ -2222,7 +2224,7 @@ func (l *runList) load(entries, stored []marotte.RunEntry, version uint64) {
 		e := &runEntry{
 			id: re.ID, kind: re.Kind, state: re.State, origin: re.Origin, row: re.Row, next: re.Next,
 			want: re.Want, unread: re.Unread, failedLaunch: re.FailedLaunch,
-			botHeld: re.BotHeld && re.State == marotte.RunHeld,
+			botHeld: re.BotHeld && re.State == marotte.RunHeld, botReleased: re.BotHeld && re.State != marotte.RunHeld,
 		}
 		if re.StopPaused && re.State == marotte.RunPaused {
 			e.pausedBy = loadedStop
@@ -2232,11 +2234,20 @@ func (l *runList) load(entries, stored []marotte.RunEntry, version uint64) {
 	l.stored, l.version = stored, version
 }
 
-// loadBotPause is the record's Pause Bot bit for a loaded list: a paused Bot holds what joins from now on, and a row
-// held for a Bot resumed while the chat had no live list is released, as Resume Bot releases it on a live one.
+// loadBotPause is the record's Pause Bot bit for a loaded list: a paused Bot holds what joins from now on and holds
+// again a row an earlier Resume released, and a row held for a Bot resumed while the chat had no live list is
+// released, as Resume Bot releases it on a live one.
 func (l *runList) loadBotPause(paused bool) {
 	l.botPaused = paused
-	if !paused && slices.ContainsFunc(l.entries, func(e *runEntry) bool { return e.botHeld }) {
+	if paused {
+		for _, e := range l.entries {
+			if e.botReleased {
+				l.holdIfPaused(e)
+			}
+		}
+		return
+	}
+	if slices.ContainsFunc(l.entries, func(e *runEntry) bool { return e.botHeld }) {
 		l.releaseBotHeld()
 	}
 }

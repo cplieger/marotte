@@ -124,7 +124,8 @@ type RunEntry struct {
 	// FailedLaunch marks a paused wake whose turn failed to open after its caller was answered: the caller's next
 	// send puts it back in order.
 	FailedLaunch bool `json:"failed_launch,omitempty"`
-	// BotHeld marks a held row an outside sender sent a paused Bot: only the Bot's Resume releases it.
+	// BotHeld marks a row an outside sender sent a paused Bot: held, only the Bot's Resume releases it; pending or
+	// paused, Resume released it and its turn has not opened, so it still goes in every life.
 	BotHeld bool `json:"bot_held,omitempty"`
 }
 
@@ -420,7 +421,8 @@ func withoutWaitingContinue(entries []RunEntry) []RunEntry {
 // notify door's entries (their callers send again while unread) but a rule's, whose engine settles it at boot, and
 // holds the rest, so a restart sends nothing unasked; a later life keeps a door entry as it was, pending or paused (a close never undoes a stop), keeps held rows
 // held and pauses the rest, so they wait for that life's next clean turn end; a row paused there keeps its StopPaused.
-// A row held for a paused Bot (BotHeld) stays held in every life, until Resume Bot releases it.
+// A row held for a paused Bot (BotHeld) stays held in every life, until Resume Bot releases it, and a row Resume Bot
+// released (BotHeld, pending or paused) goes on in every life, pending, or paused by the reader's stop.
 func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 	var out []RunEntry
 	for _, e := range entries {
@@ -430,14 +432,13 @@ func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 		e.Next, e.State = false, sanitizedState(&e, firstLifeInProcess)
 		e.StopPaused = e.StopPaused && e.State == RunPaused
 		e.FailedLaunch = e.FailedLaunch && e.State == RunPaused
-		e.BotHeld = e.BotHeld && e.State == RunHeld
 		out = append(out, e)
 	}
 	return out
 }
 
 // keptAcrossLife reports whether SanitizeRun keeps e: a row whose turn never opened, not handed to kiro-cli, and, on
-// a process's first life, no door entry but a rule's or one held for a paused Bot.
+// a process's first life, no door entry but a rule's or one held for or released by a paused Bot.
 func keptAcrossLife(e *RunEntry, firstLifeInProcess bool) bool {
 	switch {
 	case e.Kind != RunKindRow || e.Row == nil || e.Turn != "" || e.Origin.endsWithLife():
@@ -453,6 +454,10 @@ func keptAcrossLife(e *RunEntry, firstLifeInProcess bool) bool {
 // sanitizedState is the state SanitizeRun gives a row it keeps.
 func sanitizedState(e *RunEntry, firstLifeInProcess bool) RunEntryState {
 	switch {
+	case e.BotHeld && e.State == RunPaused && e.StopPaused:
+		return RunPaused
+	case e.BotHeld && e.State != RunHeld:
+		return RunPending
 	case e.BotHeld, e.Origin == RunFromNotify && firstLifeInProcess:
 		return RunHeld
 	case e.Origin == RunFromNotify && e.State == RunPaused:
