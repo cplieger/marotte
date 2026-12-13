@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/coder/websocket v1.8.16 // indirect
-	github.com/cplieger/go/textsafe v1.1.1 // indirect
+	github.com/cplieger/go/textsafe v1.1.0 // indirect
 	github.com/cplieger/httpx/v5 v5.3.0 // indirect
 	github.com/cplieger/jsoncap/v2 v2.1.0 // indirect
 	github.com/cplieger/scheduler/v4 v4.3.0 // indirect

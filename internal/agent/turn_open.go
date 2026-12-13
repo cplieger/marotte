@@ -194,7 +194,7 @@ func (bc *bridgeCoordinator) awaitTurnBound(ctx context.Context, chatID marotte.
 	return bc.turns.awaitBound(ctx, chatID, turnID)
 }
 
-// releaseTurn gives up the completion handle OpenTurn issued; the finalized record is dropped with the last handle.
+// releaseTurn gives up the completion handle openTurn issued; the finalized record is dropped with the last handle.
 func (bc *bridgeCoordinator) releaseTurn(chatID marotte.ChatID, turnID string) {
 	bc.turns.release(chatID, turnID)
 }

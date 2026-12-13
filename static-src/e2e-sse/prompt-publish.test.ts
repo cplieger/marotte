@@ -311,10 +311,8 @@ describe.skipIf(FIXTURE === undefined || FIXTURE === "")("a prompt's publish", (
     const verdict = await reconnectFresh(c);
     expect(verdict.kind).toBe("ok");
     if (verdict.kind === "ok") {
-      // `chats` may move after this digest runs, when the open's last header save lands late.
-      const changed = subjects(verdict.changed);
-      expect(changed).toContain(`chat:${id}`);
-      expect(changed.filter((s) => s !== `chat:${id}` && s !== "chats:")).toEqual([]);
+      // The open's header save bumps `chats` before it broadcasts frame 6, so the digest holds both.
+      expect(subjects(verdict.changed)).toEqual([`chat:${id}`, "chats:"]);
       expect(verdict.removed).toEqual([]);
     }
     // The refetch clears A's composer and lands the message.

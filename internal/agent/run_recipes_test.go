@@ -127,31 +127,36 @@ func TestListRecipes_ConcurrentReadersShareOneListing(t *testing.T) {
 
 // One reader walking away leaves the shared listing running for the others.
 func TestListRecipes_AReaderWalkingAwayDoesNotFailTheOthers(t *testing.T) {
-	h, _, br := newTestHub()
-	launchableRecipe(br, "wf_walk")
-	release := make(chan struct{})
-	br.blockOn = map[string]chan struct{}{methodKiroWorkflowListRecipes: release}
+	synctest.Test(t, func(t *testing.T) {
+		h, _, br := newTestHub()
+		t.Cleanup(func() { shutdownHub(t, h) })
+		launchableRecipe(br, "wf_walk")
+		release := make(chan struct{})
+		br.blockOn = map[string]chan struct{}{methodKiroWorkflowListRecipes: release}
 
-	gone, cancel := context.WithCancel(t.Context())
-	goneErr := make(chan error, 1)
-	go func() {
-		_, err := h.runs.recipeBySource(gone, "bundled://publish")
-		goneErr <- err
-	}()
-	waitFor(t, func() bool { return listRecipesCalls(br) >= 1 })
-	stayed := make(chan error, 1)
-	go func() {
-		_, err := h.runs.recipeBySource(t.Context(), "bundled://publish")
-		stayed <- err
-	}()
-	cancel()
-	if err := <-goneErr; !errors.Is(err, context.Canceled) {
-		t.Errorf("the departed reader's error = %v, want context.Canceled", err)
-	}
-	close(release)
-	if err := <-stayed; err != nil {
-		t.Errorf("the remaining reader failed with its peer's cancel: %v", err)
-	}
+		gone, cancel := context.WithCancel(t.Context())
+		goneErr := make(chan error, 1)
+		go func() {
+			_, err := h.runs.recipeBySource(gone, "bundled://publish")
+			goneErr <- err
+		}()
+		synctest.Wait()
+		stayed := make(chan error, 1)
+		go func() {
+			_, err := h.runs.recipeBySource(t.Context(), "bundled://publish")
+			stayed <- err
+		}()
+		// The remaining reader is parked on the departing reader's listing, not on one of its own.
+		synctest.Wait()
+		cancel()
+		if err := <-goneErr; !errors.Is(err, context.Canceled) {
+			t.Errorf("the departed reader's error = %v, want context.Canceled", err)
+		}
+		close(release)
+		if err := <-stayed; err != nil {
+			t.Errorf("the remaining reader failed with its peer's cancel: %v", err)
+		}
+	})
 }
 
 // slowListing makes every later listing run out of time, as on a busy engine.
