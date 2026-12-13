@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/marotte/internal/kasnode"
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
@@ -343,8 +344,8 @@ func TestEngine_TheLauncherFallbackLineTurnsTheOptimizationsOff(t *testing.T) {
 			e, reports := kasNodeEngineReports(t, cli, true)
 			e.heapMiB = 2048
 			mustProcessEnv(t, e)
-			e.recordStderrLine([]byte(tc.line))
-			e.recordStderrLine([]byte(tc.line))
+			e.recordStderrLine([]byte(tc.line), true)
+			e.recordStderrLine([]byte(tc.line), true)
 			if want := []string{"--max-old-space-size=2048"}; !slices.Equal(e.nodeArgs, want) {
 				t.Errorf("nodeArgs = %q, want %q: the heap limit stays on argv, the flags do not", e.nodeArgs, want)
 			}
@@ -363,7 +364,7 @@ func TestEngine_TheLauncherFallbackLineTurnsTheOptimizationsOff(t *testing.T) {
 		cli, _ := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
 		e, reports := kasNodeEngineReports(t, cli, false)
 		mustProcessEnv(t, e)
-		e.recordStderrLine([]byte(launcherFallbackLine))
+		e.recordStderrLine([]byte(launcherFallbackLine), true)
 		if len(*reports) != 0 {
 			t.Errorf("throughput reports = %q, want none: this engine named no launcher", *reports)
 		}
@@ -372,10 +373,32 @@ func TestEngine_TheLauncherFallbackLineTurnsTheOptimizationsOff(t *testing.T) {
 		cli, _ := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
 		e, reports := kasNodeEngineReports(t, cli, true)
 		mustProcessEnv(t, e)
-		e.recordStderrLine([]byte("kas exit code=1 reason=" + launcherFallbackLine))
+		e.recordStderrLine([]byte("kas exit code=1 reason="+launcherFallbackLine), true)
 		if len(*reports) != 0 || !slices.Equal(e.nodeArgs, kasnode.Flags) {
 			t.Errorf("reports = %q, nodeArgs = %q; want none and the flags kept for a line that only quotes it",
 				*reports, e.nodeArgs)
+		}
+	})
+	t.Run("a line after the initialize reply", func(t *testing.T) {
+		cli, _ := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
+		e, reports := kasNodeEngineReports(t, cli, true)
+		mustProcessEnv(t, e)
+		e.recordStderrLine([]byte(launcherFallbackLine), false)
+		if len(*reports) != 0 || !slices.Equal(e.nodeArgs, kasnode.Flags) {
+			t.Errorf("reports = %q, nodeArgs = %q; want none and the flags kept: the launcher writes before node starts",
+				*reports, e.nodeArgs)
+		}
+	})
+	t.Run("an unsafe detail", func(t *testing.T) {
+		cli, _ := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
+		logs := capture.Default(t)
+		e, _ := kasNodeEngineReports(t, cli, true)
+		mustProcessEnv(t, e)
+		e.recordStderrLine([]byte(launcherFallbackPrefix+"node_version: \x1b[2J"+strings.Repeat("v", 4096)), true)
+		reason, _ := logs.AttrValue("starting without the high throughput optimizations", "reason")
+		if strings.ContainsRune(reason, '\x1b') || len(reason) >= 2*logsafe.MaxFieldBytes {
+			t.Errorf("the warning's reason is %d bytes and keeps its escape (%t); want it sanitised and capped near %d bytes",
+				len(reason), strings.ContainsRune(reason, '\x1b'), logsafe.MaxFieldBytes)
 		}
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/marotte/internal/kasnode"
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/pathless"
 )
@@ -78,7 +79,9 @@ func (e *Engine) kasNodeLaunch(env []string) (launcher, want string, code marott
 }
 
 // noteLauncherFallback takes the launcher's line saying it ran kiro-cli's node without the flags
-// (kasnode.ParseFallback). Only the first counts, and only while this generation's node args carry the flags.
+// (kasnode.ParseFallback). Only the first counts, and only while this generation's node args carry the flags. The
+// launcher writes it before node starts, so before the agent server can answer initialize: recordStderrLine passes
+// only lines written before that answer, and the same prefix from another writer later is not the launcher's.
 func (e *Engine) noteLauncherFallback(line string) {
 	f, detail, ok := kasnode.ParseFallback(line)
 	if !ok {
@@ -102,7 +105,7 @@ func (e *Engine) noteLauncherFallback(line string) {
 	case kasnode.NodeVersion:
 		code = marotte.ThroughputOffNodeVersion
 	}
-	e.throughputOff(code, detail)
+	e.throughputOff(code, logsafe.Field(detail))
 }
 
 // throughputOff reports why this generation runs without the high throughput optimizations its setting asks for.

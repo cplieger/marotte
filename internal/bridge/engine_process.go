@@ -645,11 +645,13 @@ func (e *Engine) forwardStderr(r io.Reader) {
 	}
 }
 
-func (e *Engine) recordStderrLine(line []byte) {
+func (e *Engine) recordStderrLine(line []byte, early bool) {
 	e.mu.Lock()
 	e.stderrTail.record(string(line))
 	e.mu.Unlock()
-	e.noteLauncherFallback(string(line))
+	if early {
+		e.noteLauncherFallback(string(line))
+	}
 }
 
 func (e *Engine) forwardStderrLine(line string, n int) {
@@ -662,10 +664,10 @@ func (e *Engine) forwardStderrLine(line string, n int) {
 }
 
 // stderrLines assembles a byte stream into LF or CRLF terminated lines, keeping at most stderrLineCap bytes of each and
-// counting its full length; a CRLF ending is neither kept nor counted. flag sees each kept line; emit gets it with its
-// length, unless the line's first byte was fed hidden.
+// counting its full length; a CRLF ending is neither kept nor counted. flag sees each kept line and whether its first
+// byte was fed hidden; emit gets it with its length, unless that byte was.
 type stderrLines struct {
-	flag    func([]byte)
+	flag    func(line []byte, hidden bool)
 	emit    func(line string, n int)
 	buf     []byte
 	n       int
@@ -708,7 +710,7 @@ func (s *stderrLines) end() {
 		line = line[:min(len(line), n)]
 	}
 	if s.flag != nil {
-		s.flag(line)
+		s.flag(line, s.hidden)
 	}
 	if !s.hidden && s.emit != nil {
 		s.emit(string(line), n)
