@@ -25,8 +25,8 @@ Record events carry a workflow id:
 | --- | --- |
 | `named` | `NameAttempt`, after `workflow/new` and before the lease and the `invoke` |
 | `invoke ok` | `LaunchReturned` with a nil error, only for a call that created a run |
-| `invoke error` | `LaunchReturned` with an error proving KAS did not take the `invoke`: a `*marotte.RPCError` (`cause=invoke_error`), `ErrLeaseNotGranted` (`cause=lease_not_granted`), or an error the table already decided (`errAttemptGone`, `errAttemptNotWritten`) |
-| `invoke reply lost` | `LaunchReturned` with any other error: a deadline, the bridge ending, another transport error |
+| `invoke error` | `LaunchReturned` with an error proving KAS did not take the `invoke`: a `*marotte.RPCError` or a `marotte.ErrNotWritten` (`cause=invoke_error`), `ErrLeaseNotGranted` (`cause=lease_not_granted`), or an error the table already decided (`errAttemptGone`, `errAttemptNotWritten`) |
+| `invoke reply lost` | `LaunchReturned` with any other error: a deadline or the bridge ending after the write, another transport error |
 | `run_start` | `ConfirmEvent` |
 | `bound reached` | the record's `launchConfirmBound` timer |
 | `engine ready` | the engine-ready channel closing, delivered only to `boot-held` records |

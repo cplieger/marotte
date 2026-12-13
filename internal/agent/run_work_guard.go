@@ -150,6 +150,15 @@ func (g guardedSession) CallAt(ctx context.Context, method string, params any) (
 	return g.engineSession.CallAt(ctx, method, params)
 }
 
+func (g guardedSession) CallLate(
+	ctx context.Context, method string, params any, late func(*marotte.RPCResponse),
+) (*marotte.RPCResponse, error) {
+	if err := guardRunWork(ctx, g.SessionID(), method, params); err != nil {
+		return nil, err
+	}
+	return g.engineSession.CallLate(ctx, method, params, late)
+}
+
 func (g guardedSession) PromptAt(ctx context.Context, params any, commit func() error) (*marotte.RPCResponse, uint64, error) {
 	if err := guardRunWork(ctx, g.SessionID(), marotte.MethodPrompt, params); err != nil {
 		return nil, 0, err

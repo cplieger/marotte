@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"errors"
 	"io"
 	"testing"
@@ -40,6 +41,24 @@ func TestCall_AnEngineEndBeforeTheWholeFrameIsUnwritten(t *testing.T) {
 			}
 			waitReaped(t, b, "a stdin write failed")
 		})
+	}
+}
+
+// A call whose ctx was done before its write never wrote a byte, and reads unwritten beside its ctx's error.
+func TestCall_ACtxDoneBeforeTheWriteIsUnwritten(t *testing.T) {
+	b := NewEngine("/nonexistent", "/work")
+	w := &captureWriter{}
+	b.stdin.Store(&stdinPipe{w: w})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := b.Call(ctx, "test/method", nil)
+
+	if !errors.Is(err, marotte.ErrNotWritten) || !errors.Is(err, context.Canceled) {
+		t.Errorf("Call = %v, want unwritten and context.Canceled", err)
+	}
+	if w.wrote() {
+		t.Error("the call wrote to stdin")
 	}
 }
 

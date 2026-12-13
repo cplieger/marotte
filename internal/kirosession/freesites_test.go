@@ -146,7 +146,7 @@ var reviewedAgentCalls = set(
 	"(*signInAsks).mark",
 	"(*stepClose).end", "(*stepClose).mayBeBroken", "(*stepClose).mayNote", "(*stepClose).recordedGrade",
 	"(*stepClose).withGrade", "(*stepSteers).lock", "(TriggerConfirmer).NameAttempt",
-	"(TriggerConfirmer).PruneAbandoned", "(acpCaller).Call", "(engineHandle).Call", "(launchOrigin).runLabel",
+	"(TriggerConfirmer).PruneAbandoned", "(engineHandle).Call", "(engineSession).CallLate", "(launchOrigin).runLabel",
 	"(runAdmission).settle", "(runChatReader).Get", "(runChatReader).Lookup", "(runChatReader).SessionOwners",
 	"(runDiskStore).RemoveFinishedRun", "(runDiskStore).RunsOnDisk", "(runLease).end",
 	"(runTranslator).ForgetRunSteps", "(stepCalls).titles", "askByID", "attachNewRefusal", "attachedLaunch", "byRule",

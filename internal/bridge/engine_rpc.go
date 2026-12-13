@@ -471,7 +471,7 @@ func (e *Engine) request(
 	late func(*marotte.RPCResponse, uint64), commit func() error,
 ) (resp *marotte.RPCResponse, seq uint64, abandoned bool, err error) {
 	if cErr := ctx.Err(); cErr != nil {
-		return nil, 0, false, cErr
+		return nil, 0, false, fmt.Errorf("%w: %w", marotte.ErrNotWritten, cErr)
 	}
 	id := e.nextID.Add(1)
 	if method == methodInitialize {

@@ -42,6 +42,7 @@ func classify(err error) launchClass {
 	}
 	for _, retryable := range []error{
 		ErrLaunchRetryable, workflow.ErrJustClaimed, schedule.ErrNoRunCanStart, context.DeadlineExceeded,
+		marotte.ErrNotWritten,
 	} {
 		if errors.Is(err, retryable) {
 			return classRetryable
