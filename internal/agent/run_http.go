@@ -198,7 +198,8 @@ func (rs *Runs) openRun(ctx context.Context, workflowID string) (runRead, error)
 	case err == nil:
 		return runRead{raw: r.raw, in: r.in, asks: wireAsks(r.asks), rev: r.rev, reachable: true}, nil
 	case r.raw != nil:
-		// The engine answered something this build cannot read: the state goes out as KAS gave it.
+		// A reply about this run that this build cannot parse goes out as KAS gave it; wholeRead refuses one about
+		// another run or none.
 		return runRead{raw: r.raw, inErr: err, asks: rs.lastAsks(c), reachable: false}, nil
 	}
 	return runRead{}, err

@@ -454,7 +454,7 @@ func (rs *Runs) finishTermination(
 // taken; an unreadable read is false.
 func (rs *Runs) readsTerminal(ctx context.Context, workflowID string) bool {
 	res, ok := rs.inspect(ctx, workflowID)
-	return ok && res.WorkflowID == workflowID && res.State.Status.Terminal()
+	return ok && res.names(workflowID) && res.State.Status.Terminal()
 }
 
 var runEndNoteText = map[string]string{
@@ -892,7 +892,7 @@ func (rs *Runs) kasPaused(ctx context.Context, workflowID string) (bool, error) 
 	if !unmarshalKeepingReadable(r.raw, &res) {
 		return false, nil
 	}
-	return res.WorkflowID == workflowID && res.State.Status == marotte.RunStatusPaused, nil
+	return res.names(workflowID) && res.State.Status == marotte.RunStatusPaused, nil
 }
 
 // parkExpired disarms a run the idle verdict found parked, reporting whether it did. It refuses when

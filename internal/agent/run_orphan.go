@@ -173,7 +173,7 @@ func (rs *Runs) releaseIfOver(ctx context.Context, workflowID string) {
 		return
 	}
 	res, ok := rs.inspect(ctx, workflowID)
-	if !ok || res.WorkflowID != workflowID || !res.State.Status.Terminal() {
+	if !ok || !res.names(workflowID) || !res.State.Status.Terminal() {
 		return
 	}
 	slog.Info("releasing the lease of a run that stopped without a terminal frame",
@@ -245,7 +245,7 @@ func (rs *Runs) readEnding(
 		return "", launchrule.Outcome{}, false, err
 	}
 	var res inspectRunState
-	if json.Unmarshal(r.raw, &res) != nil || res.WorkflowID != workflowID {
+	if json.Unmarshal(r.raw, &res) != nil || !res.names(workflowID) {
 		return "", launchrule.Outcome{}, false, errInspectUndecoded
 	}
 	if !res.State.Status.Terminal() {

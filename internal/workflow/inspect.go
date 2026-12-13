@@ -65,6 +65,10 @@ func namesRun(workflowID, replyID, stateID string) error {
 func DecodeInspect(workflowID string, raw json.RawMessage) (Inspect, error) {
 	var res InspectResult
 	if err := json.Unmarshal(raw, &res); err != nil {
+		// A drifted field must not hide that the reply is about another run: callers refuse only ErrOtherRun.
+		if other := NamesRun(workflowID, raw); errors.Is(other, ErrOtherRun) {
+			return Inspect{}, other
+		}
 		return Inspect{}, fmt.Errorf("decode inspect: %w", err)
 	}
 	if res.State == nil {

@@ -1396,3 +1396,50 @@ func TestRawInspect_SeedsOnlyAReplyAboutTheRun(t *testing.T) {
 		})
 	}
 }
+
+// A reply whose top-level id is the run but whose state names another run is not about the run: no reader takes that
+// run's ending or pause as this one's.
+func TestInspectReaders_AStateNamingAnotherRunIsNotTheRun(t *testing.T) {
+	t.Parallel()
+	split := func(status string) json.RawMessage {
+		return json.RawMessage(`{"workflowId":"wf_1","state":{"workflowId":"wf_other","status":"` + status + `"}}`)
+	}
+	hub := func(t *testing.T, reply json.RawMessage) *Runtime {
+		t.Helper()
+		h, _, br := newTestHub()
+		t.Cleanup(func() { shutdownHub(t, h) })
+		br.setCallResult(methodKiroWorkflowInspect, reply)
+		return h
+	}
+	t.Run("readEnding", func(t *testing.T) {
+		t.Parallel()
+		h := hub(t, split("completed"))
+		_, _, over, err := h.runs.readEnding(t.Context(), "wf_1")
+		if over || !errors.Is(err, errInspectUndecoded) {
+			t.Errorf("readEnding = over %v, %v; want not over, errInspectUndecoded", over, err)
+		}
+	})
+	t.Run("readsTerminal", func(t *testing.T) {
+		t.Parallel()
+		h := hub(t, split("completed"))
+		if h.runs.readsTerminal(t.Context(), "wf_1") {
+			t.Error("readsTerminal = true, want false")
+		}
+	})
+	t.Run("kasPaused", func(t *testing.T) {
+		t.Parallel()
+		h := hub(t, split("paused"))
+		if paused, err := h.runs.kasPaused(t.Context(), "wf_1"); paused || err != nil {
+			t.Errorf("kasPaused = %v, %v; want false, nil", paused, err)
+		}
+	})
+	t.Run("releaseIfOver", func(t *testing.T) {
+		t.Parallel()
+		h := hub(t, split("completed"))
+		leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession})
+		h.runs.releaseIfOver(t.Context(), "wf_1")
+		if _, held := h.runs.lease("wf_1"); !held {
+			t.Error("releaseIfOver released the lease")
+		}
+	})
+}

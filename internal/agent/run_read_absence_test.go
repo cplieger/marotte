@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -137,36 +138,48 @@ var otherRunReplies = map[string]string{
 		`"children":[{"nodeId":"review","type":"step","capturedOutput":"other run capture"}]}}}`,
 	"a reply naming no run": `{"state":{"status":"running","parentSessionId":"sess_other","root":{"nodeId":"wf",` +
 		`"type":"sequence","children":[{"nodeId":"review","type":"step","capturedOutput":"other run capture"}]}}}`,
+	"another run's reply with a type drift": `{"workflowId":"wf_other","state":{"workflowId":"wf_other",` +
+		`"status":"running","createdAt":7,"parentSessionId":"sess_other","root":{"nodeId":"wf","type":"sequence",` +
+		`"children":[{"nodeId":"review","type":"step","capturedOutput":"other run capture"}]}}}`,
 }
 
 // The run document and its views never serve a reply about another run, or none, as the run asked for: it would show
 // that run's steps and capture, and offer its pause and cancel, under wf_1.
 func TestRunReads_TheDocumentRefusesAReplyNotNamingTheRun(t *testing.T) {
 	t.Parallel()
+	runs := map[string]func(*testing.T, *Runtime){
+		"an unleased run": func(*testing.T, *Runtime) {},
+		"a leased run": func(t *testing.T, h *Runtime) {
+			leaseRun(t, h, runlease.Lease{WorkflowID: "wf_1", ParentSessionID: testLaunchSession})
+		},
+	}
 	for name, reply := range otherRunReplies {
-		for _, target := range []string{"/api/runs/wf_1", "/api/runs/wf_1?view=header", "/api/runs/wf_1?view=glance"} {
-			t.Run(name+" on "+target, func(t *testing.T) {
-				t.Parallel()
-				h, _, br := newTestHub()
-				t.Cleanup(func() { shutdownHub(t, h) })
-				br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(reply))
-				br.setCallResult(methodKiroWorkflowList, kasRuns(t))
-				mux := http.NewServeMux()
-				(&runRoutes{runs: h.runs, epoch: testEpoch}).register(mux)
-				rec := httptest.NewRecorder()
+		for run, setup := range runs {
+			for _, target := range []string{"/api/runs/wf_1", "/api/runs/wf_1?view=header", "/api/runs/wf_1?view=glance"} {
+				t.Run(name+" for "+run+" on "+target, func(t *testing.T) {
+					t.Parallel()
+					h, _, br := newTestHub()
+					t.Cleanup(func() { shutdownHub(t, h) })
+					br.setCallResult(methodKiroWorkflowInspect, json.RawMessage(reply))
+					setup(t, h)
+					br.setCallResult(methodKiroWorkflowList, kasRuns(t))
+					mux := http.NewServeMux()
+					(&runRoutes{runs: h.runs, epoch: testEpoch}).register(mux)
+					rec := httptest.NewRecorder()
 
-				mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+					mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
 
-				body := rec.Body.String()
-				if rec.Code != http.StatusBadGateway {
-					t.Errorf("GET %s = %d %s, want 502", target, rec.Code, body)
-				}
-				for _, leak := range []string{"wf_other", "other run capture", "controls", "sess_other"} {
-					if strings.Contains(body, leak) {
-						t.Errorf("GET %s carries %q: %s", target, leak, body)
+					body := rec.Body.String()
+					if rec.Code != http.StatusBadGateway {
+						t.Errorf("GET %s = %d %s, want 502", target, rec.Code, body)
 					}
-				}
-			})
+					for _, leak := range []string{"wf_other", "other run capture", "controls", "sess_other"} {
+						if strings.Contains(body, leak) {
+							t.Errorf("GET %s carries %q: %s", target, leak, body)
+						}
+					}
+				})
+			}
 		}
 	}
 }
