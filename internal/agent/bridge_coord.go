@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/keylock"
+	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/durable"
@@ -33,6 +34,8 @@ type bridgeCoordinator struct {
 	remedied  remedyMarks
 	bridge    *bridges
 	chatStore bridgeChatRecords
+	// botPaths root each Bot's memory folder in its chat's directory in chatStore.
+	botPaths bot.Paths
 	// catalog is the workspace mode and model vocabulary.
 	catalog *catalog
 	// servedModelIDs is every model id the workspace advertises, hidden ones included (Runtime.ServedModelIDs), that a
@@ -192,6 +195,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 	bc := &bridgeCoordinator{
 		bridge:         h.bridge,
 		chatStore:      h.chatStore,
+		botPaths:       bot.Paths{ChatsDir: h.chatStore.Dir()},
 		catalog:        h.catalog,
 		servedModelIDs: h.ServedModelIDs,
 		defaultModel:   h.config.defaultModel,
@@ -1665,7 +1669,7 @@ func (bc *bridgeCoordinator) persistNewSessionMetadata(ctx context.Context, chat
 	bc.catalog.SetModels(catalog)
 	// Read before the next line overwrites it with what landed.
 	var requestedMode string
-	var bot, named bool
+	var isBot, named bool
 	version, err := bc.chatStore.Mutate(ctx, chatID, func(c *marotte.Chat, ex bool) bool {
 		// The door runs only on a record naming no session (it read none or retired it), so one named now is
 		// another writer's.
@@ -1674,7 +1678,7 @@ func (bc *bridgeCoordinator) persistNewSessionMetadata(ctx context.Context, chat
 			return false
 		}
 		requestedMode = doorMode(c)
-		bot = c.IsStartedBot()
+		isBot = c.IsStartedBot()
 		c.RecordSession(string(newSessionID))
 		prevModel := c.Model
 		if newModelID != "" {
@@ -1696,7 +1700,7 @@ func (bc *bridgeCoordinator) persistNewSessionMetadata(ctx context.Context, chat
 	}
 	reassertUserName(ctx, chatID, bridge, renameTo)
 	// A started Bot's mode is the door's to report (holdBotRole).
-	if !bot {
+	if !isBot {
 		bc.reportModeNotApplied(ctx, chatID, requestedMode, currentMode)
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -62,7 +63,7 @@ func (c *capture) replayed(lane int, text string) bool {
 	})
 }
 
-// runBotMemoryWrite: KAS writes a Bot's memory file through fs/write_text_file with the Bot's directory among
+// runBotMemoryWrite: KAS writes a Bot's memory file through fs/write_text_file with the Bot's memory folder among
 // the session's additional directories, a load across a memory toggle finds the session, and a regular session's
 // requests for the same file reach the client, which refuses them.
 func runBotMemoryWrite(ctx context.Context, c *capture) error {
@@ -71,7 +72,11 @@ func runBotMemoryWrite(ctx context.Context, c *capture) error {
 		return err
 	}
 	rec := captureBot(string(marotte.NewChatID()), "Keep this workspace's notes tidy.", true)
-	if err := bot.EnsureMemory(rec, bot.Paths{KiroHome: c.home}); err != nil {
+	// The chat store makes a chat's directory when it writes the record.
+	if err := os.Mkdir(filepath.Join(c.chats, rec.ID), 0o700); err != nil {
+		return err
+	}
+	if err := bot.EnsureMemory(rec, c.botPaths()); err != nil {
 		return err
 	}
 	file := c.memoryFile(rec)

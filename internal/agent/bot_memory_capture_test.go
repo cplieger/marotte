@@ -10,8 +10,8 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// capturedBotDir is the Bot's directory as the capture harness scrubbed it.
-var capturedBotDir = regexp.MustCompile(`~/\.kiro/bots/c-[0-9a-f]+`)
+// capturedBotDir is the Bot's memory folder as the capture harness scrubbed it.
+var capturedBotDir = regexp.MustCompile(`/chats/c-[0-9a-f]+/memory`)
 
 type capturedFSRequest struct {
 	Method string

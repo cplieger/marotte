@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -44,6 +45,9 @@ func fileExchanges(t *testing.T, lines []kasLine) []fileExchange {
 	}
 	return out
 }
+
+// capturedMemoryDir is a Bot's memory folder as the capture harness scrubbed it.
+var capturedMemoryDir = regexp.MustCompile(`^/chats/c-[0-9a-f]+/memory$`)
 
 // capturedDoor is one session/new or session/load the capture sent, with the report the door answered it with.
 type capturedDoor struct {
@@ -96,8 +100,8 @@ func TestKASCorpus_ABotWritesItsMemoryThroughTheClient(t *testing.T) {
 		t.Fatalf("%d doors, want the Bot's new, its loads with memory off and on, and a regular session's new", len(doors))
 	}
 	bot, regular := doors[0], doors[3]
-	if len(bot.directories) != 1 || !strings.HasPrefix(bot.directories[0], "~/.kiro/bots/") {
-		t.Fatalf("the Bot's session/new lists additional directories %v, want its own directory", bot.directories)
+	if len(bot.directories) != 1 || !capturedMemoryDir.MatchString(bot.directories[0]) {
+		t.Fatalf("the Bot's session/new lists additional directories %v, want its chat's memory folder", bot.directories)
 	}
 	file := bot.directories[0] + "/memory.md"
 	for i, want := range [][]string{nil, bot.directories} {

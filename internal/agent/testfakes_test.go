@@ -1162,7 +1162,11 @@ var (
 )
 
 func newTestChatStore() *testChatStore {
-	dir := filepath.Join(testChatRoot, strconv.FormatInt(testChatSeq.Add(1), 10))
+	return newTestChatStoreAt(filepath.Join(testChatRoot, strconv.FormatInt(testChatSeq.Add(1), 10)))
+}
+
+// newTestChatStoreAt is newTestChatStore on the directory dir, for a test about where the store's directory is.
+func newTestChatStoreAt(dir string) *testChatStore {
 	s := &testChatStore{}
 	st, err := chat.NewStore(dir, chat.WithBroadcaster(storeRelay{s}))
 	if err != nil {

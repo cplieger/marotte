@@ -16,33 +16,28 @@ import (
 
 const botNotes = "# Memory\n\nThe weekly answers are due on Friday.\n"
 
-// botGrantFixture is a KIRO_HOME under a test HOME holding Bot c1's directory and memory file, and a hub whose chat c1
-// is a started Bot with memory on, running on sess_bot after sess_bot_old. c2 is another such Bot, c3 a regular chat,
-// c4 a tangent forked from c1, and sess_step a step of a run c1 launched.
+// botGrantFixture is a hub whose chat c1 is a started Bot with memory on, running on sess_bot after sess_bot_old, with
+// its memory folder and file in its chat directory. c2 is another such Bot, c3 a regular chat, c4 a tangent forked
+// from c1, and sess_step a step of a run c1 launched.
 type botGrantFixture struct {
-	h    *Runtime
-	br   *respondingBridge
-	home string
-	dir  string
-	file string
+	h     *Runtime
+	br    *respondingBridge
+	chats string
+	dir   string
+	file  string
 }
 
 func newBotGrantFixture(t *testing.T) *botGrantFixture {
 	t.Helper()
-	tmp := canonDir(t, t.TempDir())
-	testhome.Set(t, tmp)
-	f := &botGrantFixture{home: filepath.Join(tmp, ".kiro")}
-	f.dir = filepath.Join(f.home, "bots", "c1")
-	f.file = filepath.Join(f.dir, "memory.md")
-	for _, d := range []string{f.dir, filepath.Join(f.home, "bots", "c2")} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(d, "memory.md"), []byte(botNotes), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	f.h, f.br = hubForFSTest(t, canonDir(t, t.TempDir()))
+	return newBotGrantFixtureOn(t, newTestChatStore())
+}
+
+// newBotGrantFixtureOn is newBotGrantFixture on the chat store cs.
+func newBotGrantFixtureOn(t *testing.T, cs *testChatStore) *botGrantFixture {
+	t.Helper()
+	testhome.Set(t, canonDir(t, t.TempDir()))
+	f := &botGrantFixture{chats: cs.Dir()}
+	f.h, f.br = hubForFSTestOn(t, canonDir(t, t.TempDir()), cs)
 	f.edit(t, "c1", func(c *marotte.Chat) {
 		c.Bot = &marotte.Bot{Goal: "Answer the weekly questions.", StartedAt: 1, Memory: true}
 		c.ACPSessionID, c.PriorACPSessionIDs = "sess_bot", []string{"sess_bot_old"}
@@ -55,6 +50,16 @@ func newBotGrantFixture(t *testing.T) *botGrantFixture {
 	f.edit(t, "c3", func(c *marotte.Chat) { c.Name = "Regular"; c.ACPSessionID = "sess_chat" })
 	f.edit(t, "c4", func(c *marotte.Chat) { c.Name = "Tangent"; c.Tangent = true; c.ACPSessionID = "sess_tangent" })
 	f.h.router.seedSteps("wf_bot", []string{"sess_step"})
+	f.dir = filepath.Join(f.chats, "c1", "memory")
+	f.file = filepath.Join(f.dir, "memory.md")
+	for _, d := range []string{f.dir, filepath.Join(f.chats, "c2", "memory")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "memory.md"), []byte(botNotes), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return f
 }
 
@@ -99,7 +104,7 @@ func (f *botGrantFixture) write(t *testing.T, chatID marotte.ChatID, session, pa
 }
 
 // TestBotMemoryGrant_TheBotsOwnSessionsReadAndWriteItsDirectory pins that a session in the Bot's chain, current or
-// prior, reaches its directory through every marotte file verb.
+// prior, reaches its memory folder through every marotte file verb.
 func TestBotMemoryGrant_TheBotsOwnSessionsReadAndWriteItsDirectory(t *testing.T) {
 	for _, session := range []string{"sess_bot", "sess_bot_old"} {
 		t.Run("a read from "+session, func(t *testing.T) {
@@ -136,37 +141,40 @@ func TestBotMemoryGrant_TheBotsOwnSessionsReadAndWriteItsDirectory(t *testing.T)
 			}
 		})
 	}
-	t.Run("a new file in its directory, then its delete", func(t *testing.T) {
+	t.Run("a new file in its memory folder, then its delete", func(t *testing.T) {
 		f := newBotGrantFixture(t)
 		scratch := filepath.Join(f.dir, "draft.md")
 		if err := f.write(t, "c1", "sess_bot", scratch, "draft"); err != nil {
-			t.Fatalf("write of a new file in its directory = %v, want nil", err)
+			t.Fatalf("write of a new file in its memory folder = %v, want nil", err)
 		}
 		if _, err := f.do(t, "c1", methodKiroFSDelete, "sess_bot", scratch, nil); err != nil {
-			t.Errorf("delete of a file in its directory = %v, want nil", err)
+			t.Errorf("delete of a file in its memory folder = %v, want nil", err)
 		}
 		if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
 			t.Errorf("the file after its delete: lstat err = %v, want not-exist", err)
 		}
 	})
-	t.Run("a KIRO_HOME reached through a link", func(t *testing.T) {
-		f := newBotGrantFixture(t)
-		linked := filepath.Join(canonDir(t, t.TempDir()), "home")
-		if err := os.Symlink(filepath.Dir(f.home), linked); err != nil {
+	t.Run("a chats directory reached through a link", func(t *testing.T) {
+		real := filepath.Join(canonDir(t, t.TempDir()), "chats")
+		linked := filepath.Join(canonDir(t, t.TempDir()), "chats")
+		if err := os.Mkdir(real, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		testhome.SetVar(t, "HOME", linked)
-		if got, err := f.read(t, "c1", "sess_bot", filepath.Join(linked, ".kiro", "bots", "c1", "memory.md")); err != nil || got != botNotes {
-			t.Errorf("read through a linked home = %q, %v; want its notes", got, err)
+		if err := os.Symlink(real, linked); err != nil {
+			t.Fatal(err)
 		}
+		f := newBotGrantFixtureOn(t, newTestChatStoreAt(linked))
 		if got, err := f.read(t, "c1", "sess_bot", f.file); err != nil || got != botNotes {
-			t.Errorf("read by the linked home's real location = %q, %v; want its notes", got, err)
+			t.Errorf("read through the linked chats directory = %q, %v; want its notes", got, err)
+		}
+		if got, err := f.read(t, "c1", "sess_bot", filepath.Join(real, "c1", "memory", "memory.md")); err != nil || got != botNotes {
+			t.Errorf("read by the linked chats directory's real location = %q, %v; want its notes", got, err)
 		}
 	})
 }
 
 // TestBotMemoryGrant_NoOtherSessionReachesTheDirectory pins that only a session in the started Bot's chain, with memory
-// on, reaches the directory; every other request, read or write, is refused.
+// on, reaches the memory folder; every other request, read or write, is refused.
 func TestBotMemoryGrant_NoOtherSessionReachesTheDirectory(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -206,7 +214,7 @@ func TestBotMemoryGrant_NoOtherSessionReachesTheDirectory(t *testing.T) {
 				t.Errorf("stat of c1's memory file = %+v, want refused", res)
 			}
 			if res, err := f.do(t, tc.chatID, methodKiroFSReadDirectory, tc.session, f.dir, nil); err == nil {
-				t.Errorf("read_directory of c1's directory = %+v, want refused", res)
+				t.Errorf("read_directory of c1's memory folder = %+v, want refused", res)
 			}
 			if _, err := f.do(t, tc.chatID, methodKiroFSDelete, tc.session, f.file, nil); err == nil {
 				t.Error("delete of c1's memory file = nil, want refused")
@@ -216,9 +224,9 @@ func TestBotMemoryGrant_NoOtherSessionReachesTheDirectory(t *testing.T) {
 			}
 		})
 	}
-	t.Run("another Bot's directory from the Bot's own session", func(t *testing.T) {
+	t.Run("another Bot's memory folder from the Bot's own session", func(t *testing.T) {
 		f := newBotGrantFixture(t)
-		other := filepath.Join(f.home, "bots", "c2", "memory.md")
+		other := filepath.Join(f.chats, "c2", "memory", "memory.md")
 		if got, err := f.read(t, "c1", "sess_bot", other); err == nil {
 			t.Errorf("read of c2's memory file from c1 = %q, want refused", got)
 		}
@@ -226,22 +234,50 @@ func TestBotMemoryGrant_NoOtherSessionReachesTheDirectory(t *testing.T) {
 			t.Error("write of c2's memory file from c1 = nil, want refused")
 		}
 	})
-	t.Run("the bots directory above the Bot's own", func(t *testing.T) {
+	t.Run("the Bot's own chat directory above its memory folder", func(t *testing.T) {
 		f := newBotGrantFixture(t)
-		if res, err := f.do(t, "c1", methodKiroFSReadDirectory, "sess_bot", filepath.Dir(f.dir), nil); err == nil {
-			t.Errorf("read_directory of %s = %+v, want refused", filepath.Dir(f.dir), res)
+		chatDir := filepath.Dir(f.dir)
+		writeUnder(t, filepath.Join(chatDir, "bot.json"), `{"planted":true}`)
+		writeUnder(t, filepath.Join(chatDir, "subagents", "sess_sub", "entries.jsonl"), "{}\n")
+		if _, err := os.Stat(filepath.Join(chatDir, "chat.json")); err != nil {
+			t.Fatalf("the fixture's chat record: %v", err)
 		}
-		if got, err := f.read(t, "c1", "sess_bot", f.dir+"/../c2/memory.md"); err == nil {
+		for _, p := range []string{
+			filepath.Join(chatDir, "chat.json"),
+			filepath.Join(chatDir, "entries.jsonl"),
+			filepath.Join(chatDir, "bot.json"),
+			filepath.Join(chatDir, "subagents", "sess_sub", "entries.jsonl"),
+			f.dir + "/../chat.json",
+		} {
+			if got, err := f.read(t, "c1", "sess_bot", p); err == nil {
+				t.Errorf("read of %s = %q, want refused", p, got)
+			}
+			if err := f.write(t, "c1", "sess_bot", p, "planted"); err == nil {
+				t.Errorf("write of %s = nil, want refused", p)
+			}
+			if _, err := f.do(t, "c1", methodKiroFSDelete, "sess_bot", p, nil); err == nil {
+				t.Errorf("delete of %s = nil, want refused", p)
+			}
+		}
+		for _, d := range []string{chatDir, filepath.Join(chatDir, "subagents"), f.chats} {
+			if res, err := f.do(t, "c1", methodKiroFSReadDirectory, "sess_bot", d, nil); err == nil {
+				t.Errorf("read_directory of %s = %+v, want refused", d, res)
+			}
+		}
+		if got, err := os.ReadFile(filepath.Join(chatDir, "bot.json")); err != nil || string(got) != `{"planted":true}` {
+			t.Errorf("bot.json after the refused requests = %q, %v; want it untouched", got, err)
+		}
+		if got, err := f.read(t, "c1", "sess_bot", f.dir+"/../../c2/memory/memory.md"); err == nil {
 			t.Errorf("read of a dot-dot spelling into c2 = %q, want refused", got)
 		}
 	})
-	t.Run("the Bot's directory itself cannot be deleted", func(t *testing.T) {
+	t.Run("the memory folder itself cannot be deleted", func(t *testing.T) {
 		f := newBotGrantFixture(t)
 		if _, err := f.do(t, "c1", methodKiroFSDelete, "sess_bot", f.dir, nil); err == nil {
-			t.Error("delete of the Bot's directory = nil, want refused")
+			t.Error("delete of the memory folder = nil, want refused")
 		}
 		if _, err := os.Stat(f.dir); err != nil {
-			t.Errorf("the Bot's directory is gone: %v", err)
+			t.Errorf("the memory folder is gone: %v", err)
 		}
 	})
 }
@@ -276,7 +312,7 @@ func TestBotMemoryGrant_ARoutingIdNamingNoChatIsRefusedQuietly(t *testing.T) {
 }
 
 // TestBotMemoryGrant_AHeaderNamingAnotherBotReachesNothing pins that a regular chat whose header names Bot c2, with the
-// chat's own session in its chain, reaches neither Bot's directory: the header is corruption, never c2's record.
+// chat's own session in its chain, reaches neither Bot's memory folder: the header is corruption, never c2's record.
 func TestBotMemoryGrant_AHeaderNamingAnotherBotReachesNothing(t *testing.T) {
 	f := newBotGrantFixture(t)
 	foreign, err := json.Marshal(marotte.Chat{
@@ -289,7 +325,7 @@ func TestBotMemoryGrant_AHeaderNamingAnotherBotReachesNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.h.chatStore.(*testChatStore).Dir(), "c3", "chat.json"), foreign, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	other := filepath.Join(f.home, "bots", "c2", "memory.md")
+	other := filepath.Join(f.chats, "c2", "memory", "memory.md")
 
 	if got, err := f.read(t, "c3", "sess_chat", other); err == nil {
 		t.Errorf("read of c2's memory file through c3 = %q, want refused", got)
@@ -303,7 +339,7 @@ func TestBotMemoryGrant_AHeaderNamingAnotherBotReachesNothing(t *testing.T) {
 }
 
 // TestBotMemoryGrant_ALinkAtTheDirectoryOrTheFileIsRefused pins that a Bot pointed at another tree, by a link at its
-// directory, at the bots directory above it or at the file, reaches nothing.
+// memory folder, at the chat directory above it or at the file, reaches nothing.
 func TestBotMemoryGrant_ALinkAtTheDirectoryOrTheFileIsRefused(t *testing.T) {
 	plantOutside := func(t *testing.T) string {
 		t.Helper()
@@ -317,7 +353,7 @@ func TestBotMemoryGrant_ALinkAtTheDirectoryOrTheFileIsRefused(t *testing.T) {
 		name string
 		link func(t *testing.T, f *botGrantFixture) (checked string)
 	}{
-		{"the Bot's directory linking elsewhere", func(t *testing.T, f *botGrantFixture) string {
+		{"the memory folder linking elsewhere", func(t *testing.T, f *botGrantFixture) string {
 			outside := plantOutside(t)
 			if err := os.RemoveAll(f.dir); err != nil {
 				t.Fatal(err)
@@ -327,22 +363,20 @@ func TestBotMemoryGrant_ALinkAtTheDirectoryOrTheFileIsRefused(t *testing.T) {
 			}
 			return filepath.Join(outside, "memory.md")
 		}},
-		{"the bots directory linking elsewhere", func(t *testing.T, f *botGrantFixture) string {
+		{"the chat directory linking elsewhere", func(t *testing.T, f *botGrantFixture) string {
 			outside := plantOutside(t)
-			bots := filepath.Dir(f.dir)
-			if err := os.Mkdir(filepath.Join(outside, "c1"), 0o700); err != nil {
+			chatDir := filepath.Dir(f.dir)
+			// The record goes with the link, so the grant still reads a started Bot and the link is what refuses.
+			if err := os.Rename(chatDir, filepath.Join(outside, "c1")); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Rename(filepath.Join(outside, "memory.md"), filepath.Join(outside, "c1", "memory.md")); err != nil {
+			if err := os.Rename(filepath.Join(outside, "memory.md"), filepath.Join(outside, "c1", "memory", "memory.md")); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.RemoveAll(bots); err != nil {
+			if err := os.Symlink(filepath.Join(outside, "c1"), chatDir); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(outside, bots); err != nil {
-				t.Fatal(err)
-			}
-			return filepath.Join(outside, "c1", "memory.md")
+			return filepath.Join(outside, "c1", "memory", "memory.md")
 		}},
 		{"the memory file linking out of the directory", func(t *testing.T, f *botGrantFixture) string {
 			outside := plantOutside(t)
@@ -387,7 +421,7 @@ func TestBotMemoryGrant_ALinkAtTheDirectoryOrTheFileIsRefused(t *testing.T) {
 	}
 }
 
-// TestBotMemoryGrant_AFileOfAnotherKindIsRefused pins the grant's kind check: in the Bot's directory only a directory,
+// TestBotMemoryGrant_AFileOfAnotherKindIsRefused pins the grant's kind check: in the memory folder only a directory,
 // a regular file or an absent name is served, so a FIFO a shell planted there is never opened.
 func TestBotMemoryGrant_AFileOfAnotherKindIsRefused(t *testing.T) {
 	f := newBotGrantFixture(t)
@@ -409,5 +443,16 @@ func TestBotMemoryGrant_AFileOfAnotherKindIsRefused(t *testing.T) {
 	}
 	if info, err := os.Lstat(pipe); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
 		t.Errorf("the FIFO after the refused requests = %v, %v; want it kept", info, err)
+	}
+}
+
+// writeUnder writes content at path, making its directories.
+func writeUnder(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -71,6 +71,8 @@ type chatRecords interface {
 	// SessionOwners is the membership coordinator's fresh chain read, passed on
 	// as command.sessionClaims.
 	SessionOwners(ctx context.Context) chat.OwnerScan
+	// Dir is the store's directory, which holds one directory per chat.
+	Dir() string
 	// Hold, Rollback, Release, SwapTabForStop and ReconcileKeep are the keep-fact writes command.membershipChats
 	// passes on.
 	Hold(ctx context.Context, id marotte.ChatID, key string, scope chat.KeepScope) (chat.Claim, error)

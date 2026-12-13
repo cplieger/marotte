@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
@@ -59,8 +60,8 @@ func botSessionID(t *testing.T, cs *testChatStore, chatID marotte.ChatID) string
 	return c.ACPSessionID
 }
 
-// TestBotDoor_LoadsTheMemoryFileAsAContextFile pins that with memory on, each door adds the Bot's own file under
-// KIRO_HOME to the session's context files, by force so a file not written yet loads once it is.
+// TestBotDoor_LoadsTheMemoryFileAsAContextFile pins that with memory on, each door adds the Bot's own file in its chat
+// directory's memory folder to the session's context files, by force so a file not written yet loads once it is.
 func TestBotDoor_LoadsTheMemoryFileAsAContextFile(t *testing.T) {
 	for _, door := range doors {
 		t.Run(door.name, func(t *testing.T) {
@@ -77,11 +78,8 @@ func TestBotDoor_LoadsTheMemoryFileAsAContextFile(t *testing.T) {
 			if n != 1 {
 				t.Fatalf("%d %s calls, want 1", n, marotte.MethodSessionContext)
 			}
-			home := filepath.Join(homeOf(t), ".kiro")
-			want := map[string]any{
-				"sessionId": botSessionID(t, cs, "c1"), "subcommand": "add",
-				"path": filepath.Join(home, "bots", "c1", "memory.md"), "force": true,
-			}
+			_, file := botMemoryOf(t, cs)
+			want := map[string]any{"sessionId": botSessionID(t, cs, "c1"), "subcommand": "add", "path": file, "force": true}
 			if !jsonEqual(t, p, want) {
 				t.Errorf("params = %v, want %v", p, want)
 			}
@@ -113,11 +111,8 @@ func TestBotDoor_MemoryOffDropsTheFileOnALoad(t *testing.T) {
 				}
 				return
 			}
-			home := filepath.Join(homeOf(t), ".kiro")
-			want := map[string]any{
-				"sessionId": botSessionID(t, cs, "c1"), "subcommand": "remove",
-				"path": filepath.Join(home, "bots", "c1", "memory.md"),
-			}
+			_, file := botMemoryOf(t, cs)
+			want := map[string]any{"sessionId": botSessionID(t, cs, "c1"), "subcommand": "remove", "path": file}
 			if n != 1 || !jsonEqual(t, p, want) {
 				t.Errorf("%d calls, last %v; want one %v", n, p, want)
 			}
@@ -223,13 +218,13 @@ func TestBotDoor_AFailedRemoveOpensWithNoWarning(t *testing.T) {
 	}
 }
 
-// TestBotDoor_AMemoryFileOutsideItsFolderIsNeverSent pins that a KIRO_HOME that is not absolute would let KAS resolve
-// the file inside the workspace, so the door sends no path and warns.
+// TestBotDoor_AMemoryFileOutsideItsFolderIsNeverSent pins that a chats directory that is not absolute would let KAS
+// resolve the file inside the workspace, so the door sends no path and warns.
 func TestBotDoor_AMemoryFileOutsideItsFolderIsNeverSent(t *testing.T) {
 	br := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
 	h, cs := botRuntime(t, br)
 	seedModeChat(t, cs, "c1", true, false)
-	testhome.SetVar(t, "HOME", "relative-home")
+	h.coord.botPaths = bot.Paths{ChatsDir: "chats"}
 	since := h.bus.fanout.Position().Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
@@ -252,7 +247,7 @@ func TestBotDoor_MemoryOffWithNoPathToRemoveWarns(t *testing.T) {
 	h, cs := botRuntime(t, br)
 	seedModeChat(t, cs, "c1", true, true)
 	setBotMemory(t, cs, "c1", false)
-	testhome.SetVar(t, "HOME", "relative-home")
+	h.coord.botPaths = bot.Paths{ChatsDir: "chats"}
 	since := h.bus.fanout.Position().Head
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
@@ -278,11 +273,11 @@ func TestBotDoor_MemoryOffWithNoPathToRemoveWarns(t *testing.T) {
 // startingMemory is the text a new memory file starts with.
 const startingMemory = "# Memory\n\nYour notes for future turns. Keep this file under 40,000 characters.\n"
 
-// botMemoryHome is the test's temp KIRO_HOME (tempHome) and c1's memory file under it.
-func botMemoryHome(t *testing.T) (kiroHome, file string) {
+// botMemoryOf is c1's chat directory in cs and its memory file there.
+func botMemoryOf(t *testing.T, cs *testChatStore) (chatDir, file string) {
 	t.Helper()
-	kiroHome = filepath.Join(homeOf(t), ".kiro")
-	return kiroHome, filepath.Join(kiroHome, "bots", "c1", "memory.md")
+	chatDir = filepath.Join(cs.Dir(), "c1")
+	return chatDir, filepath.Join(chatDir, "memory", "memory.md")
 }
 
 func permOf(t *testing.T, path string) (os.FileMode, bool) {
@@ -304,7 +299,7 @@ func TestBotDoor_MemoryOnCreatesTheFile(t *testing.T) {
 		for _, notes := range []string{"", "- the backlog is at seven\n"} {
 			t.Run(door.name+" with notes "+strconv.Quote(notes), func(t *testing.T) {
 				h, cs := botRuntime(t, reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID))
-				_, file := botMemoryHome(t)
+				_, file := botMemoryOf(t, cs)
 				want := startingMemory
 				if notes != "" {
 					want = notes
@@ -328,7 +323,7 @@ func TestBotDoor_MemoryOnCreatesTheFile(t *testing.T) {
 					t.Errorf("memory.md mode = %o (exists %v), want 600", mode, ok)
 				}
 				if mode, ok := permOf(t, filepath.Dir(file)); !ok || mode != 0o700 {
-					t.Errorf("the Bot's directory mode = %o (exists %v), want 700", mode, ok)
+					t.Errorf("memory/ mode = %o (exists %v), want 700", mode, ok)
 				}
 			})
 		}
@@ -348,7 +343,7 @@ func TestBotDoor_NoMemoryCreatesNothingAndKeepsTheNotes(t *testing.T) {
 		} {
 			t.Run(door.name+" "+tc.name, func(t *testing.T) {
 				h, cs := botRuntime(t, reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID))
-				kiroHome, _ := botMemoryHome(t)
+				chatDir, _ := botMemoryOf(t, cs)
 				seedModeChat(t, cs, "c1", tc.bot != nil, door.resumed)
 				if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 					c.Bot = tc.bot
@@ -361,14 +356,14 @@ func TestBotDoor_NoMemoryCreatesNothingAndKeepsTheNotes(t *testing.T) {
 					t.Fatalf("open: %v", err)
 				}
 
-				if _, ok := permOf(t, filepath.Join(kiroHome, "bots")); ok {
-					t.Error("bots/ was created for a chat with no memory")
+				if _, ok := permOf(t, filepath.Join(chatDir, "memory")); ok {
+					t.Error("memory/ was created for a chat with no memory")
 				}
 			})
 		}
 		t.Run(door.name+" memory off keeps the notes", func(t *testing.T) {
 			h, cs := botRuntime(t, reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID))
-			_, file := botMemoryHome(t)
+			_, file := botMemoryOf(t, cs)
 			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -389,7 +384,7 @@ func TestBotDoor_NoMemoryCreatesNothingAndKeepsTheNotes(t *testing.T) {
 	}
 }
 
-// TestBotDoor_ALinkedDirectoryIsNotWrittenThrough pins the link refusal at the door: a link where the Bot's directory
+// TestBotDoor_ALinkedDirectoryIsNotWrittenThrough pins the link refusal at the door: a link where the memory folder
 // goes is refused, nothing lands at its target, the session is not told to load what it points at (a loaded one, which
 // may hold the file from an earlier open, is told to drop it), the chat is told the memory did not load, and the Bot
 // still opens.
@@ -398,12 +393,9 @@ func TestBotDoor_ALinkedDirectoryIsNotWrittenThrough(t *testing.T) {
 		t.Run(door.name, func(t *testing.T) {
 			br := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
 			h, cs := botRuntime(t, br)
-			kiroHome, file := botMemoryHome(t)
-			target := filepath.Join(kiroHome, "steering")
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(filepath.Join(kiroHome, "bots"), 0o700); err != nil {
+			chatDir, file := botMemoryOf(t, cs)
+			target := t.TempDir()
+			if err := os.MkdirAll(chatDir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Symlink(target, filepath.Dir(file)); err != nil {
@@ -441,7 +433,7 @@ func TestBotDoor_ALinkSwappedInBeforeAReloadIsDropped(t *testing.T) {
 	first := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
 	second := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
 	h, cs := botRuntime(t, first, second)
-	kiroHome, file := botMemoryHome(t)
+	chatDir, file := botMemoryOf(t, cs)
 	seedModeChat(t, cs, "c1", true, true)
 
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
@@ -453,7 +445,7 @@ func TestBotDoor_ALinkSwappedInBeforeAReloadIsDropped(t *testing.T) {
 	h.coord.closeBridge(t.Context(), "c1", marotte.TurnOutcomeInterrupted)
 	joinInflight(h)
 
-	target := filepath.Join(kiroHome, "elsewhere.md")
+	target := filepath.Join(chatDir, "elsewhere.md")
 	if err := os.WriteFile(target, []byte("not the Bot's notes\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -490,11 +482,11 @@ func TestBotDoor_AFailedDropOfARefusedLinkIsLogged(t *testing.T) {
 	br := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
 	br.setCallRPCErr(marotte.MethodSessionContext, &marotte.RPCError{Code: -32603, Message: "Internal error"})
 	h, cs := botRuntime(t, br)
-	kiroHome, file := botMemoryHome(t)
+	chatDir, file := botMemoryOf(t, cs)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(kiroHome, "elsewhere.md"), file); err != nil {
+	if err := os.Symlink(filepath.Join(chatDir, "elsewhere.md"), file); err != nil {
 		t.Fatal(err)
 	}
 	seedModeChat(t, cs, "c1", true, true)
@@ -522,9 +514,6 @@ func removeMemory(t *testing.T, cs *testChatStore, file string) map[string]any {
 	return map[string]any{"sessionId": botSessionID(t, cs, "c1"), "subcommand": "remove", "path": file}
 }
 
-// testHomes is each test's temp HOME, set by tempHome.
-var testHomes sync.Map
-
 // tempHome points HOME and USERPROFILE at a new t.TempDir() before the test builds its runtime, with KIRO_HOME made
 // below it as kiro-cli and marotte's boot steering leave it, so no fixture or route writes under the real home.
 func tempHome(t *testing.T) {
@@ -534,26 +523,6 @@ func tempHome(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, ".kiro"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	testHomes.Store(t, home)
-	t.Cleanup(func() { testHomes.Delete(t) })
-}
-
-// homeOf is t's temp HOME. It fails a test that set none, or whose home or the runtime's KIRO_HOME resolves
-// elsewhere, before the test touches a file there.
-func homeOf(t *testing.T) string {
-	t.Helper()
-	v, ok := testHomes.Load(t)
-	if !ok {
-		t.Fatal("no temp HOME: call tempHome before building the runtime")
-	}
-	home := v.(string)
-	if got, err := os.UserHomeDir(); err != nil || got != home {
-		t.Fatalf("the home resolves to %q (%v), want the test's %q", got, err, home)
-	}
-	if got := botPaths().KiroHome; got != filepath.Join(home, ".kiro") {
-		t.Fatalf("the runtime's KIRO_HOME is %q, want %q", got, filepath.Join(home, ".kiro"))
-	}
-	return home
 }
 
 func jsonEqual(t *testing.T, got, want map[string]any) bool {

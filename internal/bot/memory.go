@@ -13,8 +13,8 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// botsDir is KiroHome's directory holding one directory per Bot.
-const botsDir = "bots"
+// memoryDir is the folder in a Bot's chat directory that holds its notes, the one folder the Bot's sessions reach.
+const memoryDir = "memory"
 
 const memoryName = "memory.md"
 
@@ -23,18 +23,20 @@ const memoryStartingText = "# Memory\n\nYour notes for future turns. Keep this f
 
 var errLinked = errors.New("not a directory or regular file of its own (a link or another kind of file)")
 
-// Dir is the Bot id's own directory, <KiroHome>/bots/<id>. False when id is not one folder name (ids.ValidChatID) or
-// KiroHome is not absolute.
+var errNoFolder = errors.New("no memory folder under an absolute chats directory")
+
+// Dir is the Bot id's memory folder, <ChatsDir>/<id>/memory. False when id is not one folder name (ids.ValidChatID)
+// or ChatsDir is not absolute.
 func Dir(id string, paths Paths) (string, bool) {
-	if !ids.ValidChatID(id) || !filepath.IsAbs(paths.KiroHome) {
+	if !ids.ValidChatID(id) || !filepath.IsAbs(paths.ChatsDir) {
 		return "", false
 	}
-	return filepath.Join(paths.KiroHome, botsDir, id), true
+	return filepath.Join(paths.ChatsDir, id, memoryDir), true
 }
 
-// EnsureMemory makes the Bot rec's directory (0700) and memory file (0600, the starting text) where either is missing,
-// and keeps what exists. KiroHome must exist; a link at bots/, the Bot's directory or the file is refused and nothing
-// is written through it.
+// EnsureMemory makes the Bot rec's memory folder (0700) and memory file (0600, the starting text) where either is
+// missing, and keeps what exists. The chat's directory must exist, since the chat store owns it; a link at the chat's
+// directory, at memory/ or at the file is refused and nothing is written through it.
 func EnsureMemory(rec *marotte.Chat, paths Paths) error {
 	root, file, err := openMemoryDir(rec.ID, paths)
 	if err != nil {
@@ -44,7 +46,7 @@ func EnsureMemory(rec *marotte.Chat, paths Paths) error {
 	return createMemory(root, file)
 }
 
-// ClearMemory rewrites the Bot rec's memory file to the starting text, making its directory and file where missing,
+// ClearMemory rewrites the Bot rec's memory file to the starting text, making its folder and file where missing,
 // with EnsureMemory's link refusals. The new text replaces the file by a rename, so a reader sees the old notes or the
 // new text, never a part of either.
 func ClearMemory(rec *marotte.Chat, paths Paths) error {
@@ -74,32 +76,6 @@ func ClearMemory(rec *marotte.Chat, paths Paths) error {
 	return nil
 }
 
-// RemoveDir removes the Bot id's directory and everything in it, and answers nil where there is none. A link at
-// bots/ is refused, since os.Root would follow it to another KiroHome tree.
-func RemoveDir(id string, paths Paths) error {
-	if _, ok := Dir(id, paths); !ok {
-		return fmt.Errorf("bot %q: no directory under an absolute KIRO_HOME", id)
-	}
-	root, err := os.OpenRoot(paths.KiroHome)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	info, err := root.Lstat(botsDir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	case err != nil:
-		return err
-	case !info.IsDir():
-		return fmt.Errorf("%s: %w", botsDir, errLinked)
-	}
-	return root.RemoveAll(filepath.Join(botsDir, id))
-}
-
 // maxMemoryRead bounds the notes ReadMemory answers: the role asks for under 40,000 characters, and a Bot that
 // writes past it must not size an API reply.
 const maxMemoryRead = 1 << 20
@@ -112,8 +88,8 @@ type MemoryRead struct {
 	Bytes int64
 }
 
-// ReadMemory reads the Bot rec's memory file, found false with no error when there is none. A link at bots/, the
-// Bot's directory or the file is refused.
+// ReadMemory reads the Bot rec's memory file, found false with no error when there is none. A link at the chat's
+// directory, at memory/ or at the file is refused.
 func ReadMemory(rec *marotte.Chat, paths Paths) (MemoryRead, bool, error) {
 	root, file, linked, err := lstatMemory(rec, paths)
 	if root == nil || err != nil {
@@ -151,22 +127,22 @@ func StatMemory(rec *marotte.Chat, paths Paths) (MemoryRead, bool, error) {
 	return MemoryRead{UpdatedAt: info.ModTime(), Bytes: info.Size()}, true, nil
 }
 
-// lstatMemory opens KiroHome as a root and Lstats bots/, the Bot rec's directory and its memory file in it, refusing
-// a link at any of them; the root is nil, with no error, when one of them is missing, and the caller closes it.
+// lstatMemory opens ChatsDir as a root and Lstats the Bot rec's chat directory, its memory folder and its memory file,
+// refusing a link at any of them; the root is nil, with no error, when one of them is missing, and the caller closes it.
 func lstatMemory(rec *marotte.Chat, paths Paths) (root *os.Root, file string, info fs.FileInfo, err error) {
 	if _, ok := Dir(rec.ID, paths); !ok {
-		return nil, "", nil, fmt.Errorf("bot %q: no directory under an absolute KIRO_HOME", rec.ID)
+		return nil, "", nil, fmt.Errorf("bot %q: %w", rec.ID, errNoFolder)
 	}
-	root, err = os.OpenRoot(paths.KiroHome)
+	root, err = os.OpenRoot(paths.ChatsDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, "", nil, nil
 	}
 	if err != nil {
 		return nil, "", nil, err
 	}
-	dir := filepath.Join(botsDir, rec.ID)
+	dir := filepath.Join(rec.ID, memoryDir)
 	file = filepath.Join(dir, memoryName)
-	for _, name := range []string{botsDir, dir, file} {
+	for _, name := range []string{rec.ID, dir, file} {
 		info, err = root.Lstat(name)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -183,28 +159,33 @@ func lstatMemory(rec *marotte.Chat, paths Paths) (root *os.Root, file string, in
 	return root, file, info, nil
 }
 
-// openMemoryDir opens KiroHome as a root and makes bots/ and the Bot id's directory in it, answering the memory
-// file's name in that root.
+// openMemoryDir opens ChatsDir as a root, requires the chat id's directory there and makes its memory folder,
+// answering the memory file's name in that root.
 func openMemoryDir(id string, paths Paths) (*os.Root, string, error) {
 	if _, ok := Dir(id, paths); !ok {
-		return nil, "", fmt.Errorf("bot %q: no directory under an absolute KIRO_HOME", id)
+		return nil, "", fmt.Errorf("bot %q: %w", id, errNoFolder)
 	}
-	root, err := os.OpenRoot(paths.KiroHome)
+	root, err := os.OpenRoot(paths.ChatsDir)
 	if err != nil {
 		return nil, "", err
 	}
-	dir := filepath.Join(botsDir, id)
-	for _, d := range []string{botsDir, dir} {
-		if err := ownDir(root, d); err != nil {
-			_ = root.Close()
-			return nil, "", err
-		}
+	info, err := root.Lstat(id)
+	if err == nil && !info.IsDir() {
+		err = fmt.Errorf("%s: %w", id, errLinked)
+	}
+	dir := filepath.Join(id, memoryDir)
+	if err == nil {
+		err = ownDir(root, dir)
+	}
+	if err != nil {
+		_ = root.Close()
+		return nil, "", err
 	}
 	return root, filepath.Join(dir, memoryName), nil
 }
 
 // ownDir makes name in root at 0700 unless it exists, then requires it to be a directory and no link: os.Root follows
-// a link that stays in root, which would point the Bot's files at another KiroHome tree.
+// a link that stays in root, which would point the Bot's files at another chat's directory.
 func ownDir(root *os.Root, name string) error {
 	if err := root.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err

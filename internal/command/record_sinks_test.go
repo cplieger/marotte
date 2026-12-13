@@ -12,7 +12,7 @@ import (
 )
 
 // sinkCallers are the only functions that may call a record sink: the destructive entry points' store halves, the
-// teardown job and the delete grade it runs, and the by-chain teardown that removes the Bot directory last.
+// teardown job and the delete grade it runs, and the by-chain teardown.
 var sinkCallers = []string{
 	"chat.Store.deleteIf",
 	"chat.Store.purgeIdleLocked",
@@ -24,7 +24,7 @@ var sinkCallers = []string{
 }
 
 // sinkCall names the sink a call reaches, or "": the chat store's remove, removeDir, beginTeardown and os.RemoveAll, and
-// bot.RemoveDir and DeleteChatStateByChain anywhere.
+// DeleteChatStateByChain anywhere.
 func sinkCall(pkg string, call *ast.CallExpr) string {
 	switch fn := call.Fun.(type) {
 	case *ast.SelectorExpr:
@@ -32,8 +32,6 @@ func sinkCall(pkg string, call *ast.CallExpr) string {
 		switch {
 		case fn.Sel.Name == "DeleteChatStateByChain":
 			return fn.Sel.Name
-		case x != nil && x.Name == "bot" && fn.Sel.Name == "RemoveDir":
-			return "bot.RemoveDir"
 		case pkg == "chat" && x != nil && x.Name == "os" && fn.Sel.Name == "RemoveAll":
 			return "os.RemoveAll"
 		case pkg == "chat" && (fn.Sel.Name == "remove" || fn.Sel.Name == "beginTeardown"):
@@ -111,11 +109,11 @@ func TestRecordSinks_RefusesASinkCallFromAnUnlistedFunction(t *testing.T) {
 	src := `package chat
 func (s *Store) sweepAll(id string) { s.remove(id); os.RemoveAll(id) }
 func (s *Store) deleteIf(id string) { s.remove(id) }
-func helper(id string) { bot.RemoveDir(id, nil) }
+func helper(id string) { removeDir(id) }
 `
 	got := unlistedSinkCalls(t, "chat", "fixture.go", src, sinkCallers)
 
-	want := []string{"chat.Store.sweepAll calls remove", "chat.Store.sweepAll calls os.RemoveAll", "chat.helper calls bot.RemoveDir"}
+	want := []string{"chat.Store.sweepAll calls remove", "chat.Store.sweepAll calls os.RemoveAll", "chat.helper calls removeDir"}
 	if !slices.Equal(got, want) {
 		t.Errorf("unlisted = %v, want %v", got, want)
 	}

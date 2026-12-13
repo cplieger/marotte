@@ -7,7 +7,7 @@ import (
 )
 
 func TestClearMemory_RewritesTheNotesToTheStartingText(t *testing.T) {
-	paths := homePaths(t)
+	paths := chatPaths(t)
 	writeFile(t, memoryFile(paths), "- the backlog is at seven\n")
 
 	if err := ClearMemory(startedBot(true, ""), paths); err != nil {
@@ -23,7 +23,7 @@ func TestClearMemory_RewritesTheNotesToTheStartingText(t *testing.T) {
 }
 
 func TestClearMemory_WritesTheStartingTextWhereNoFileIs(t *testing.T) {
-	paths := homePaths(t)
+	paths := chatPaths(t)
 
 	if err := ClearMemory(startedBot(true, ""), paths); err != nil {
 		t.Fatalf("ClearMemory: %v", err)
@@ -33,7 +33,7 @@ func TestClearMemory_WritesTheStartingTextWhereNoFileIs(t *testing.T) {
 		t.Errorf("memory.md = %q, want the starting text", got)
 	}
 	if got := perm(t, filepath.Dir(memoryFile(paths))); got != 0o700 {
-		t.Errorf("the Bot's directory mode = %o, want 700", got)
+		t.Errorf("memory/ mode = %o, want 700", got)
 	}
 }
 
@@ -42,13 +42,13 @@ func TestClearMemory_RefusesALink(t *testing.T) {
 		link func(paths Paths) string
 		name string
 	}{
-		{name: "bots/", link: func(p Paths) string { return filepath.Join(p.KiroHome, "bots") }},
-		{name: "the Bot's directory", link: func(p Paths) string { return filepath.Join(p.KiroHome, "bots", testChatID) }},
+		{name: "the chat's directory", link: func(p Paths) string { return filepath.Join(p.ChatsDir, testChatID) }},
+		{name: "memory/", link: func(p Paths) string { return filepath.Join(p.ChatsDir, testChatID, "memory") }},
 		{name: "memory.md", link: memoryFile},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			paths := homePaths(t)
-			outside := filepath.Join(paths.KiroHome, "steering")
+			paths := testPaths(t)
+			outside := filepath.Join(paths.ChatsDir, "c-other")
 			kept := filepath.Join(outside, "memory.md")
 			writeFile(t, kept, "steering")
 			target := outside
@@ -59,7 +59,7 @@ func TestClearMemory_RefusesALink(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			// Relative, so it stays in KiroHome: os.Root refuses an absolute link target itself.
+			// Relative, so it stays in ChatsDir: os.Root refuses an absolute link target itself.
 			rel, err := filepath.Rel(filepath.Dir(at), target)
 			if err != nil {
 				t.Fatal(err)

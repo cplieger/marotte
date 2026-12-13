@@ -53,7 +53,7 @@ func (rt *Runtime) registerCommandHandlers() {
 		BotReloads:     rt,
 		Models:         rt,
 		Messaging:      rt,
-		BotPaths:       botPaths(),
+		BotPaths:       rt.coord.botPaths,
 		SpecApprovals:  specApprovalsOrNil(rt.specApprovals),
 		Tangents:       rt,
 		Conversations:  rt,

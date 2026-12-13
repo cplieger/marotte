@@ -41,6 +41,7 @@ const (
 	turnBudget      = 5 * time.Minute
 	scrubWork       = "/work"
 	scrubHome       = "~/.kiro"
+	scrubChats      = "/chats"
 	scrubTemp       = "/tmp/"
 	elicitServer    = "capture"
 	elicitAnswer    = "teal-7341"
@@ -158,10 +159,12 @@ type capLine struct {
 }
 
 type capture struct {
-	t       *testing.T
-	env     *captureEnv
-	work    string
-	home    string
+	t    *testing.T
+	env  *captureEnv
+	work string
+	home string
+	// chats is the capture's chat store directory, which holds a Bot's memory folder.
+	chats   string
 	reached map[int]uint64
 	cutoff  map[int]uint64
 	// grants are the directories past the workspace a session's file requests reach, as marotte grants a Bot's own
@@ -194,6 +197,7 @@ func newCapture(t *testing.T, env *captureEnv) *capture {
 		env:     env,
 		work:    t.TempDir(),
 		home:    filepath.Join(t.TempDir(), ".kiro"),
+		chats:   filepath.Join(t.TempDir(), "chats"),
 		reached: map[int]uint64{},
 		cutoff:  map[int]uint64{},
 		grants:  map[marotte.SessionID][]string{},
@@ -201,6 +205,9 @@ func newCapture(t *testing.T, env *captureEnv) *capture {
 	c.cond = sync.NewCond(&c.mu)
 	testhome.Set(t, filepath.Dir(c.home))
 	if err := os.Mkdir(c.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(c.chats, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	// Unset, the pinned binary replaces itself with the newest release during a capture, so the next run on the same
@@ -711,7 +718,7 @@ func tempRootTop(dir string) (string, bool) {
 // scrub replaces the scratch paths. The temp root goes last: KAS truncates a long title inside the scratch path, so
 // a prefix of it survives the two longer replacements.
 func (c *capture) scrub(b []byte) []byte {
-	for _, r := range []struct{ from, to string }{{c.work, scrubWork}, {c.home, scrubHome}, {filepath.Clean(os.TempDir()) + "/", scrubTemp}} {
+	for _, r := range []struct{ from, to string }{{c.work, scrubWork}, {c.home, scrubHome}, {c.chats, scrubChats}, {filepath.Clean(os.TempDir()) + "/", scrubTemp}} {
 		b = bytes.ReplaceAll(b, []byte(r.from), []byte(r.to))
 		quoted, _ := json.Marshal(r.from)
 		b = bytes.ReplaceAll(b, quoted[1:len(quoted)-1], []byte(r.to))

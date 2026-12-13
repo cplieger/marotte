@@ -474,6 +474,27 @@ func TestClaimsKey_SeparatesDifferentClaims(t *testing.T) {
 	}
 }
 
+// A branch read the pass's ended time cut short is out of time, not a detached head.
+func TestPullOne_ARepositoryWhoseFetchUsesUpItsTimeIsOutOfTime(t *testing.T) {
+	workDir, repoDir := behindClone(t)
+	h := newTestHandler(t, workDir)
+	snapshot := snapshotOf(t, repoDir)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	// pullOne's fetch joins this one, which ends only once the pass's time is up.
+	inFlight := make(chan struct{})
+	go h.fetchFlight.Do(repoDir, func() (any, error) {
+		close(inFlight)
+		<-ctx.Done()
+		return nil, nil
+	})
+	<-inFlight
+	got := h.pullOne(ctx, repoEntry{Name: "work", Dir: repoDir}, snapshot)
+	if got.Verdict != verdictSkipped || got.Reason != reasonOutOfTime {
+		t.Errorf("verdict/reason = %q/%q, want skipped/out_of_time", got.Verdict, got.Reason)
+	}
+}
+
 // A repository whose lock another writer holds past the pass's budget is reported out of time,
 // never pulled late.
 func TestPullOne_GivesUpOnAHeldLock(t *testing.T) {

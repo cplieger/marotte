@@ -112,6 +112,19 @@ func (h *Handler) handlePullAll(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteJSON(w, map[string]any{jsonKeyRepos: results})
 }
 
+// checkedOutBranch is dir's checked-out branch, or why pullOne skips it: a read that ctx ended is out of time, not a
+// detached head.
+func checkedOutBranch(ctx context.Context, dir string) (branch, reason string) {
+	branch, err := gitCmd(ctx, dir, "branch", "--show-current")
+	switch {
+	case ctx.Err() != nil:
+		return "", reasonOutOfTime
+	case err != nil || branch == "":
+		return "", reasonDetachedHead
+	}
+	return branch, ""
+}
+
 // Every exit carries a verdict, so the zero value is out_of_time rather than empty.
 func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pullResult {
 	res := pullResult{Repo: e.Name, Verdict: verdictSkipped, Reason: reasonOutOfTime}
@@ -127,9 +140,9 @@ func (h *Handler) pullOne(ctx context.Context, e repoEntry, snapshot string) pul
 	// after Refresh costs one fetch.
 	fetchStatus(ctx, e.Dir, h.timeouts.Fetch, &h.fetchFlight)
 
-	branch, err := gitCmd(ctx, e.Dir, "branch", "--show-current")
-	if err != nil || branch == "" {
-		res.Reason = reasonDetachedHead
+	branch, reason := checkedOutBranch(ctx, e.Dir)
+	if reason != "" {
+		res.Reason = reason
 		return res
 	}
 	ahead, behind, ok := upstreamDivergence(ctx, e.Dir)
