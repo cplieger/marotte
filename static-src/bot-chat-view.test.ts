@@ -499,7 +499,9 @@ describe("Pause Bot and Resume Bot", () => {
     };
     const head = "Bot paused. Its rules and other senders' messages wait until you resume it.";
     expect(pauseAnnouncement(true, none)).toBe(head);
-    expect(pauseAnnouncement(true, { ...none, turnStopped: true })).toBe(`${head} Its turn stopped.`);
+    expect(pauseAnnouncement(true, { ...none, turnStopped: true })).toBe(
+      `${head} Its turn stopped.`,
+    );
     expect(pauseAnnouncement(true, { ...none, runsStopped: 1 })).toBe(`${head} 1 run stopped.`);
     expect(pauseAnnouncement(true, { ...none, turnStopped: true, runsStopped: 1 })).toBe(
       `${head} Its turn and 1 run stopped.`,
