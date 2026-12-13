@@ -1,4 +1,4 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/toast/index.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/toast/index.ts consts ruled: CONTRIBUTING.md "Kept copies"
 /**
  * toast/index.ts — Public toast surface: the `Toaster` factory and the default
  * module singleton.

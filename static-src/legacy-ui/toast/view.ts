@@ -1,4 +1,3 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/toast/view.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 // view.ts — DOM implementation of the toast `ToastView` port. Enter/leave
 // lifecycle via `is-entering` → `is-shown` → `is-leaving` state classes.
 // Screen-reader announcement is delegated to `announce()`, so neither the
@@ -14,6 +13,7 @@ import type { ToastCallbacks, ToastRenderData, ToastView } from "./engine.js";
 
 /** What this view hands the engine for one mounted toast. The engine stores it
  *  and passes it back; only this module reads the fields. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/toast/view.ts ToastHandle ruled: CONTRIBUTING.md "Kept copies"
 export interface ToastHandle {
   /** The node `mount` built and appended to the stack. Detaching it is this
    *  module's alone — from `scheduleLeave`'s settle, from `remove`, or from
@@ -231,6 +231,7 @@ export function createToastView(host?: HTMLElement): ToastView<ToastHandle> {
 }
 
 /** Invoke a retry handler, guarding both sync throws and async rejections. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/toast/view.ts runRetry ruled: CONTRIBUTING.md "Kept copies"
 function runRetry(onClick: () => void | Promise<void>): void {
   try {
     const result = onClick();

@@ -1,4 +1,4 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/ask.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/ask.ts consts ruled: CONTRIBUTING.md "Kept copies"
 /**
  * ask.ts — ONE Promise-shaped question dialog, replacing window.confirm and
  * window.prompt. Two shapes (boolean / input) share one preemption domain and

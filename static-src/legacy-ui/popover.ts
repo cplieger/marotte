@@ -1,4 +1,4 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/popover.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/popover.ts consts ruled: CONTRIBUTING.md "Kept copies"
 /**
  * popover.ts — An anchored floating panel: placeAnchored (pure positioner) and
  * createPopover (interactive controller), layered on the shared popup

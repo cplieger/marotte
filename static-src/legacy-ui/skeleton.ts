@@ -1,4 +1,3 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/skeleton.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * skeleton.ts — anti-flicker timing for a "show a skeleton, then replace it
  * with content" load. Pure timing, no DOM: the caller paints the skeleton and
@@ -10,6 +9,7 @@
 /** The three windows that decide whether a skeleton is painted at all and how
  *  long it stays: the delay before it appears, the floor on how long it stays
  *  once it has, and the load's abort signal. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/skeleton.ts SkeletonTimingOptions ruled: CONTRIBUTING.md "Kept copies"
 interface SkeletonTimingOptions {
   /** Delay before the skeleton is painted (default 150ms). A load that settles
    *  within this window never paints the skeleton at all. */
@@ -30,6 +30,7 @@ interface SkeletonTimingOptions {
  *  arrived) or `cancel` (the load was abandoned); whichever runs first wins,
  *  and a later call to either is a no-op. Leaving both uncalled leaves a
  *  painted skeleton up forever. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/skeleton.ts SkeletonTimingController ruled: CONTRIBUTING.md "Kept copies"
 export interface SkeletonTimingController {
   /** Paint the content. Call once, after the awaited work settles. Honors
    *  show-delay (renders immediately when the skeleton was never painted) and
@@ -52,6 +53,7 @@ export interface SkeletonTimingController {
  * controller settles the load with `commit(render)` (paint content) or
  * `cancel()` (abandon).
  */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/skeleton.ts skeletonTiming ruled: CONTRIBUTING.md "Kept copies"
 export function skeletonTiming(
   show: (() => () => void) | (() => void),
   opts?: SkeletonTimingOptions,

@@ -1,4 +1,3 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/roving-focus.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * roving-focus.ts — WAI-ARIA roving-tabindex keyboard navigation for
  * composite widgets (menus, listboxes, pickers, toolbars): one Tab stop,
@@ -16,6 +15,7 @@ import { createDriver, ownedBinding } from "./owner.js";
  *  focus, whether the ends wrap, whether Home/End jump, and whether
  *  Enter/Space activate the focused item. The defaults are the WAI-ARIA
  *  vertical-menu shape. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/roving-focus.ts RovingFocusOptions ruled: CONTRIBUTING.md "Kept copies"
 interface RovingFocusOptions {
   /** Which arrow pair moves focus: `"vertical"` (Up/Down, default) or
    *  `"horizontal"` (Left/Right). */
@@ -33,6 +33,7 @@ interface RovingFocusOptions {
  *  adding or removing one needs no call here; `refresh()` exists for a bulk
  *  re-render, which discards the element carrying the single `tabindex=0` Tab
  *  stop. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/roving-focus.ts RovingFocusController ruled: CONTRIBUTING.md "Kept copies"
 export interface RovingFocusController {
   /** Focus the first item (e.g. when a menu opens). */
   focusFirst(): void;

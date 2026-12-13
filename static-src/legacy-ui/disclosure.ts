@@ -1,4 +1,3 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/disclosure.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * disclosure.ts — Animated collapsible (show/hide) region wired to a trigger,
  * per the WAI-ARIA disclosure pattern. Headless: it wires two elements you
@@ -23,6 +22,7 @@ import { watchSettle } from "./transition.js";
 /** The initial open state, whether height changes tween, and the toggle hook.
  *  All optional: a disclosure with no options starts collapsed, animates, and
  *  reports nothing. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/disclosure.ts DisclosureOptions ruled: CONTRIBUTING.md "Kept copies"
 interface DisclosureOptions {
   /** Initial open state. Default `false`. */
   open?: boolean;
@@ -37,11 +37,13 @@ interface DisclosureOptions {
 
 /** How a disclosure toggle was initiated: `"user"` = the wired trigger
  *  (click / Enter / Space); `"api"` = a controller method. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/disclosure.ts DisclosureToggleSource ruled: CONTRIBUTING.md "Kept copies"
 type DisclosureToggleSource = "user" | "api";
 
 /** Handle on a wired disclosure. Every method here reports as the `"api"`
  *  toggle source, so an `onToggle` consumer can tell a controller call from a
  *  trigger press. The only state driver in region-only mode (`trigger: null`). */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/disclosure.ts DisclosureController ruled: CONTRIBUTING.md "Kept copies"
 export interface DisclosureController {
   /** Expand the region. Does nothing once `dispose()` has begun, as do
    *  `close()` and `toggle()`. */
@@ -56,6 +58,7 @@ export interface DisclosureController {
   dispose(): void;
 }
 
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/disclosure.ts idSeq ruled: CONTRIBUTING.md "Kept copies"
 let idSeq = 0;
 
 function prefersReducedMotion(): boolean {

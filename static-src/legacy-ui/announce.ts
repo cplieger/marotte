@@ -1,4 +1,4 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/announce.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/announce.ts consts ruled: CONTRIBUTING.md "Kept copies"
 /**
  * announce.ts — Screen-reader announcements through pre-mounted live regions:
  * a polite and an assertive one per surface, the root's from `mountLiveRegions`

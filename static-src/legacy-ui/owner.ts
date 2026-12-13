@@ -1,4 +1,4 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/owner.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/owner.ts consts ruled: CONTRIBUTING.md "Kept copies"
 // owner.ts — INTERNAL: the driver every controller is built on, and the owned
 // binding that ends a controller with the reactive owner current at its call.
 //

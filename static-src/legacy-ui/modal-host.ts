@@ -1,4 +1,4 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/modal-host.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/modal-host.ts consts ruled: CONTRIBUTING.md "Kept copies"
 // showModal() makes everything outside the topmost modal dialog's SUBTREE
 // inert regardless of stacking order, so chrome painted above it (the toast
 // stack, a popup panel) is still dead to clicks and hover unless re-hosted inside it.

@@ -1,4 +1,3 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * tooltip.ts — One delegated tooltip controller on `document` for every
  * `data-uip-tooltip` trigger, with native `title` timing by default. A shown
@@ -16,6 +15,7 @@ import { cancelTransition, runTransition } from "./transition.js";
 /** Tuning for the one delegated controller: the trigger attribute it delegates
  *  on, and the three numbers that decide when a tip appears. The defaults
  *  reproduce native `title` timing, with the warm group inert. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts TooltipOptions ruled: CONTRIBUTING.md "Kept copies"
 interface TooltipOptions {
   /** Trigger attribute holding the tooltip text. Default `data-uip-tooltip`.
    *  The MARK attribute below is derived from it, so an app that renames one
@@ -54,6 +54,7 @@ type TooltipState =
     }
   | { readonly kind: "fading"; readonly tip: HTMLElement };
 
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts tipIdSeq ruled: CONTRIBUTING.md "Kept copies"
 let tipIdSeq = 0;
 class TooltipController {
   private state: TooltipState = { kind: "idle" };
@@ -421,6 +422,7 @@ class TooltipController {
 
 /** Append `id` to the anchor's `aria-describedby` token list, preserving any
  *  tokens the app already set. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts addDescribedBy ruled: CONTRIBUTING.md "Kept copies"
 function addDescribedBy(anchor: HTMLElement, id: string): void {
   const current = anchor.getAttribute("aria-describedby");
   const tokens = current === null ? [] : current.split(/\s+/).filter((t) => t !== "");
@@ -432,6 +434,7 @@ function addDescribedBy(anchor: HTMLElement, id: string): void {
 
 /** Remove only `id` from the anchor's `aria-describedby`, restoring the rest.
  *  Removes the attribute entirely only when nothing else remains. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts removeDescribedBy ruled: CONTRIBUTING.md "Kept copies"
 function removeDescribedBy(anchor: HTMLElement, id: string): void {
   const current = anchor.getAttribute("aria-describedby");
   if (current === null) {
@@ -449,6 +452,7 @@ function removeDescribedBy(anchor: HTMLElement, id: string): void {
  *  the element matches `:focus-visible`. Engines without the selector (or a
  *  non-Element target) fall back to `true`, preserving the old show-on-focus
  *  behavior rather than silently disabling focus tooltips. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts isKeyboardFocus ruled: CONTRIBUTING.md "Kept copies"
 function isKeyboardFocus(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) {
     return false;
@@ -461,6 +465,7 @@ function isKeyboardFocus(target: EventTarget | null): boolean {
 }
 
 /** Split tooltip text on newlines into text nodes separated by <br>. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts renderLines ruled: CONTRIBUTING.md "Kept copies"
 function renderLines(text: string): (string | Node)[] {
   const lines = text.split("\n");
   const children: (string | Node)[] = [];
@@ -473,10 +478,12 @@ function renderLines(text: string): (string | Node)[] {
   return children;
 }
 
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts controller ruled: CONTRIBUTING.md "Kept copies"
 let controller: TooltipController | null = null;
 
 /** Install the delegated tooltip controller once. Idempotent — later calls
  *  (including with different options) are no-ops until reset. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts initTooltips ruled: CONTRIBUTING.md "Kept copies"
 export function initTooltips(opts?: TooltipOptions): void {
   if (controller !== null) {
     return;
@@ -486,7 +493,7 @@ export function initTooltips(opts?: TooltipOptions): void {
 }
 
 /** Test-only: remove the controller's listeners and any live tooltip. */
-// deadset:ignore DS1102 -- test seam: disposes the shared tooltip controller
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts _resetForTest ruled: CONTRIBUTING.md "Kept copies"
 export function _resetForTest(): void {
   if (controller !== null) {
     controller.dispose();

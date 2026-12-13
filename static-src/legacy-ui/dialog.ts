@@ -1,4 +1,3 @@
-// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/dialog.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * dialog.ts — Thin behavior layer over the native `<dialog>` element. The
  * platform gives us focus containment, the top layer, and Escape-to-close for
@@ -21,6 +20,7 @@ import { SUPERSEDED, ownedBinding } from "./owner.js";
 /** Which user gestures dismiss a wrapped `<dialog>`, an optional veto over
  *  them, and a hook that runs once the fade-out has finished. All optional; by
  *  default both backdrop and Escape dismiss it. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/dialog.ts DialogOptions ruled: CONTRIBUTING.md "Kept copies"
 export interface DialogOptions {
   /** Close when the backdrop is clicked. Default `true`. */
   closeOnBackdrop?: boolean;
@@ -44,6 +44,7 @@ export interface DialogOptions {
  *  at the first helper or controller call on it and stays for the dialog's life,
  *  through closes and `dispose()`: render content into a child element, never by
  *  replacing the dialog's children, or announcements miss it until the next open. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/dialog.ts DialogController ruled: CONTRIBUTING.md "Kept copies"
 export interface DialogController {
   /** Open as a platform modal, cancelling a leave fade still in flight so a
    *  reopen mid-fade is safe. A no-op while already open. Throws as
@@ -70,7 +71,7 @@ export interface DialogController {
  *  fade cancels it. Throws `showModal()`'s `InvalidStateError` for a disconnected
  *  dialog or one showing as a popover, keeping only the pair, and an
  *  `InvalidStateError` for the dialog of a disposed modal. */
-// deadset:ignore DS1102 -- test seam: drives the dialog engine createDialog, createModal and ask share
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/dialog.ts openDialog ruled: CONTRIBUTING.md "Kept copies"
 export function openDialog(dialog: HTMLDialogElement): void {
   const engine = dialogEngine(dialog);
   engine.open();
@@ -82,7 +83,7 @@ export function openDialog(dialog: HTMLDialogElement): void {
  *  reopen cancels a pending close and drops its `onClosed`. On a closed dialog
  *  `onClosed` runs at once, or, when called from code a change of that dialog
  *  is running, as soon as that change finishes. */
-// deadset:ignore DS1102 -- test seam: drives the dialog engine createDialog, createModal and ask share
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/dialog.ts closeDialog ruled: CONTRIBUTING.md "Kept copies"
 export function closeDialog(dialog: HTMLDialogElement, onClosed?: () => void): void {
   const engine = dialogEngine(dialog);
   engine.close(onClosed);
@@ -92,6 +93,7 @@ export function closeDialog(dialog: HTMLDialogElement, onClosed?: () => void): v
 /** @internal Install drag-safe backdrop-press detection on `dialog`, with no
  *  ownership: `onPress` fires only when a press both starts and ends on the
  *  dialog element itself. Returns the remover. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/dialog.ts listenBackdrop ruled: CONTRIBUTING.md "Kept copies"
 export function listenBackdrop(dialog: HTMLDialogElement, onPress: () => void): () => void {
   let downOnDialog = false;
   const onMouseDown = (e: MouseEvent): void => {
@@ -115,6 +117,7 @@ export function listenBackdrop(dialog: HTMLDialogElement, onPress: () => void): 
 }
 
 /** Throw unless `dialog` can take a new controller. Creates nothing. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/dialog.ts assertNoController ruled: CONTRIBUTING.md "Kept copies"
 function assertNoController(dialog: HTMLDialogElement): void {
   const engine = existingEngine(dialog);
   if (engine !== undefined && (engine.state.retired || engine.state.facet !== null)) {
