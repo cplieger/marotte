@@ -205,7 +205,7 @@ class TabDragController {
   private shiftTimer: ReturnType<typeof setTimeout> | null = null;
   private slotFadeEl: HTMLElement | null = null;
   private slotFadeTimer: ReturnType<typeof setTimeout> | null = null;
-  /** When the drop's click swallow ends (`performance.now()`), or 0 while none is armed. */
+  /** When the drop's click swallow ends, on `performance.now()`'s clock. */
   private dropClickUntil = 0;
   private dragFrame: ViewportBox = { offsetLeft: 0, offsetTop: 0, width: 0, height: 0 };
   private releaseViewport: (() => void) | null = null;
@@ -1021,8 +1021,8 @@ class TabDragController {
     }
   }
 
-  /** Window, capture phase: the release's click lands on whatever the drop left under the
-   *  pointer, which need not be a row. */
+  /** Window, capture phase: the release's click goes to the list holding the capture, or, where
+   *  capture never took, to the press's and release's common ancestor; neither need be a row. */
   private armDropSwallow(): void {
     this.dropClickUntil = performance.now() + DROP_CLICK_SWALLOW_MS;
     window.addEventListener("click", this.boundDropClick, true);
@@ -1030,7 +1030,6 @@ class TabDragController {
   }
 
   private endDropSwallow(): void {
-    this.dropClickUntil = 0;
     window.removeEventListener("click", this.boundDropClick, true);
     window.removeEventListener("pointerdown", this.boundDropPress, true);
   }
