@@ -46,6 +46,7 @@ func (b *bus) emit(evt marotte.ServerEvent) {
 		if marotte.IsRunHostChat(evt.ChatID) {
 			return
 		}
+	default:
 	}
 	data, err := json.Marshal(evt)
 	if err != nil {

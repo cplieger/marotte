@@ -327,7 +327,7 @@ func (r *turnRegistry) awaitPromptSend(ctx context.Context, chatID marotte.ChatI
 			return fold, nil, nil
 		case sendStopped:
 			return nil, nil, command.ErrPromptStopped
-		case sendWait:
+		case sendWait, sendRoleFailed, sendRoleCut:
 		}
 		select {
 		case <-changed:
@@ -361,6 +361,7 @@ func (lc *chatLifecycle) sendAttempt(
 		return 0, nil, nil, nil, errBotRoleNotLoaded
 	case sendRoleCut:
 		return 0, nil, nil, nil, errBotRoleCut
+	case sendWait, sendNow, sendCloseFold, sendStopped:
 	}
 	if step == sendNow {
 		commit = lc.sendCommitLocked(t)

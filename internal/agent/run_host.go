@@ -1895,6 +1895,7 @@ func (rs *Runs) resumeChainRuns(ctx context.Context, chatID marotte.ChatID, ende
 			}
 		case marotte.RunStatusRunning:
 			s.running = true
+		case marotte.RunStatusCompleted, marotte.RunStatusFailed, marotte.RunStatusAborted, marotte.RunStatusCancelled:
 		}
 	}
 	// The chat's session is resident again, so every run it hosts is read again.

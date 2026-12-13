@@ -235,6 +235,7 @@ func (a refusedAsk) refusal() string {
 		return "Kiro's CloudFormation check blocked the change"
 	case askKiro:
 		return "Kiro's own rules require a person to approve"
+	case askPolicy:
 	}
 	return ""
 }
@@ -264,6 +265,7 @@ func unattendedRefusalReason(label string, asker refusedAsk) string {
 		return "Kiro's CloudFormation check blocked a change that breaks one of your account's safety rules, and nobody was watching. Make the change in a chat to decide"
 	case askKiro:
 		return "Kiro requires a person to approve " + named("this") + ", and nobody was watching. Approve it in a chat"
+	case askPolicy:
 	}
 	if label == "" {
 		return "needed an approval with nobody watching. Add a permission rule to allow it"

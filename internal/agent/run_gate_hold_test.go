@@ -295,6 +295,7 @@ func (h kasHold) String() string {
 		return "cancelled"
 	case kasGone:
 		return "gone"
+	case kasOther:
 	}
 	return "in a state no cell names"
 }
@@ -632,6 +633,7 @@ func (s *holdSim) holdReads(ev holdEvent) (next holdEvent, asks, forms bool) {
 		s.cur.loud = []string{s.holdSpentLog()}
 		s.end()
 		return ev, s.c.gate(), s.c.gate()
+	case readNone, readFirstOnce, readHealOnce, readFinderEvery, readHealEvery, readEvery:
 	}
 	return ev, false, true
 }
@@ -898,6 +900,8 @@ func findsEveryPaused(ev holdEvent) bool {
 	switch ev {
 	case evSignIn, evSignInAgain, evRestartClosed, evRestartOpen:
 		return true
+	case evHold, evHoldRead, evHoldDead, evHoldOpens, evHeal, evHealOpens, evBudget, evCancel, evGone, evDelete,
+		evEngineEnd, evPendAcrossEdge, evLandFrame, evHealAfter, evRetry, evRehydrate:
 	}
 	return false
 }
@@ -1000,6 +1004,8 @@ func (s *holdSim) signsIn(ev holdEvent) bool {
 		return s.c.boot == bootSignedOut
 	case evHoldOpens, evHealOpens, evSignIn, evSignInAgain, evPendAcrossEdge:
 		return true
+	case evHeal, evBudget, evCancel, evGone, evDelete, evRestartClosed, evRestartOpen, evEngineEnd, evLandFrame,
+		evHealAfter, evRetry, evRehydrate:
 	}
 	return false
 }
@@ -1100,6 +1106,7 @@ func (s *holdSim) release(r releasers, finderHeals, healerHeals bool) []string {
 		s.claims += loops
 		s.cur.text += "; every resume write is lost until its tries are spent"
 		return []string{releaseSpentLog}
+	case writeNone:
 	}
 	s.kas, s.entry = kasHoldRunning, false
 	s.resumes++

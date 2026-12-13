@@ -137,6 +137,7 @@ func TestChildFrames_EveryKindLeavesTheParent(t *testing.T) {
 			marotte.EventTurnClosed, marotte.EventEntryAppended, marotte.EventEntryOpened, marotte.EventEntrySealed,
 			marotte.EventEntryDelta:
 			t.Errorf("a child frame announced %s on the chat", msg.Type)
+		default:
 		}
 	}
 

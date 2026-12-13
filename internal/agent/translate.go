@@ -317,6 +317,8 @@ func (rt *Runtime) reportStepHeadway(attr translate.FrameAttribution, kind marot
 	case marotte.ACPUpdateAgentChunk, marotte.ACPUpdateThoughtChunk, marotte.ACPUpdateToolCall, marotte.ACPUpdateToolUpdate:
 		rt.runs.healHeadway(attr.RunID)
 		rt.runs.log.progressed(attr.RunID)
+	case marotte.ACPUpdatePlan, marotte.ACPUpdateModeChange, marotte.ACPUpdateSessionInfo,
+		marotte.ACPUpdateAvailableCommands, marotte.ACPUpdateConfigOption, marotte.ACPUpdateUsage:
 	}
 }
 

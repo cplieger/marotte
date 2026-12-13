@@ -65,6 +65,8 @@ func attentionSettles(o marotte.TurnOutcome) bool {
 	switch o {
 	case marotte.TurnOutcomeCompleted, marotte.TurnOutcomeCancelled, marotte.TurnOutcomeRefused, attnDiscarded:
 		return true
+	case marotte.TurnOutcomeRunning, marotte.TurnOutcomeInterrupted, marotte.TurnOutcomeFailed,
+		marotte.TurnOutcomeUnknown, marotte.TurnOutcomeEmpty, attnLost:
 	}
 	return false
 }
@@ -1357,6 +1359,7 @@ func gradeNext(r *attnRun, path string) string {
 		return stepRefusalNoteText(cmp.Or(r.name, "Workflow run"), path, g.refusal)
 	case workflow.UnfinishedModelCallLimit:
 		return stepModelCallLimitNoteText(cmp.Or(r.name, "Workflow run"), path)
+	case workflow.UnfinishedEmptyAnswer:
 	}
 	return stepEmptyAnswerNoteText(r.in.workflowID, r.name, path, g.sessionID, false)
 }

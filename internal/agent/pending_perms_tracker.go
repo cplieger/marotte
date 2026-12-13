@@ -358,6 +358,7 @@ func cancelAnswer(kind marotte.DecisionKind) any {
 		return marotte.ElicitationResult{Action: marotte.ElicitationActionCancel}
 	case marotte.DecisionKindUserInput:
 		return marotte.UserInputUnanswered()
+	case marotte.DecisionKindPermission:
 	}
 	return marotte.PermissionOutcomeCancelled()
 }
@@ -641,6 +642,7 @@ func (r *askReply) Respond(ctx context.Context, result any) (command.AnswerOutco
 		return command.AnswerDelivered, nil
 	case claimReopened:
 		return command.AnswerReopened, err
+	case claimEnded, claimMoot, claimCleared:
 	}
 	return command.AnswerWithdrawn, nil
 }

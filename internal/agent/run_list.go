@@ -338,6 +338,7 @@ func (r resendRemedy) String() string {
 		return "compact"
 	case resendSignIn:
 		return "sign_in"
+	case resendNone:
 	}
 	return "none"
 }
@@ -355,6 +356,8 @@ func resendRemedyOf(kind marotte.FailureKind, emittedNothing bool) resendRemedy 
 		return resendCompact
 	case marotte.FailureKindSignIn, marotte.FailureKindSignInUnreachable:
 		return resendSignIn
+	case marotte.FailureKindModelCallLimit, marotte.FailureKindEmptyAnswer, marotte.FailureKindAPIKeyRefused,
+		marotte.FailureKindPromptBlocked:
 	}
 	return resendNone
 }
