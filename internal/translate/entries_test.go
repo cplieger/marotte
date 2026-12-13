@@ -45,6 +45,7 @@ func TestEntryFrames_PublishOnTheLogsTopic(t *testing.T) {
 					if e.Topic != tc.wantTopic {
 						t.Errorf("%s topic = %q, want %q", e.Type, e.Topic, tc.wantTopic)
 					}
+				default:
 				}
 			}
 			if logFrames < 3 {

@@ -103,6 +103,7 @@ func proseAndAckSpans(t *testing.T, deps *baseDeps, chatID marotte.ChatID) []str
 			flush()
 			a := steerAcksOf(t, []marotte.Entry{e})[0]
 			out = append(out, fmt.Sprintf("ack %s %q", a.SteerID, a.Text))
+		default:
 		}
 	}
 	flush()

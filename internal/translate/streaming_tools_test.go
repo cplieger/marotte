@@ -157,6 +157,7 @@ func foldToolCallUpdates(t *testing.T, seed marotte.ToolCall, events *[]marotte.
 				r := decodePayload[marotte.EntryToolResult](t, &p.Entry)
 				applyToolResult(&out, r)
 				foldCard(&out, r.CardTitle, r.Loaded)
+			default:
 			}
 		case marotte.ToolProgressPayload:
 			sawUpdate = true
@@ -2218,6 +2219,7 @@ func TestToolCallUpdate_FilesAnUnannouncedHookRefusal(t *testing.T) {
 			calls = append(calls, decodePayload[marotte.EntryToolCall](t, &p.Entry))
 		case marotte.EntryKindToolResult:
 			results = append(results, decodePayload[marotte.EntryToolResult](t, &p.Entry))
+		default:
 		}
 	}
 	if len(calls) != 1 || len(results) != 1 {
@@ -2721,6 +2723,7 @@ func TestToolCallUpdate_EvidenceNoResultCarriesRefusesNothing(t *testing.T) {
 					if r := decodePayload[marotte.EntryToolResult](t, &e); r.HookRefusal != nil {
 						t.Errorf("filed a refusal %+v for a call that ran", r)
 					}
+				default:
 				}
 			}
 			if !ran {
