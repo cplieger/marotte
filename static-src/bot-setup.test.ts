@@ -1921,9 +1921,30 @@ describe("Import a Bot file…", () => {
     await importing();
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(server.imports).toEqual([
-      { path: "/api/bots/c-draft/import", contentType: "application/json", body: FILE_TEXT },
+      {
+        path: "/api/bots/c-draft/import",
+        contentType: "application/json",
+        body: FILE_TEXT,
+        bytes: [...new TextEncoder().encode(FILE_TEXT)],
+      },
     ]);
     expect(saves()).toEqual([]);
+  });
+
+  it("sends a file's invalid UTF-8 byte undecoded and shows the server's refusal", async () => {
+    await showDraft();
+    const said = "This is not a Bot file. Export one from a Bot's Advanced page.";
+    server.importAnswer = refusal([{ field: "", error: said }]);
+    const raw = [
+      ...new TextEncoder().encode('{"name":"a'),
+      0xff,
+      ...new TextEncoder().encode('"}'),
+    ];
+    await importing(new File([new Uint8Array(raw)], "bad.json"));
+    await vi.waitFor(() => {
+      expect(notice()).toBe(`Couldn't import this file: ${said}`);
+    });
+    expect(server.imports.map((i) => i.bytes)).toEqual([raw]);
   });
 
   it("asks before replacing a draft holding edits, and Keep editing keeps it, sending nothing", async () => {
@@ -1955,7 +1976,7 @@ describe("Import a Bot file…", () => {
 
   it("refuses a file over 4 MB before reading it, sending nothing", async () => {
     await showDraft();
-    const read = vi.spyOn(Blob.prototype, "text");
+    const read = vi.spyOn(Blob.prototype, "arrayBuffer");
     pickWith(new File([new Uint8Array(4 * 1024 * 1024 + 1).fill(0x61)], "big.json"));
     link()?.click();
     await vi.waitFor(() => {

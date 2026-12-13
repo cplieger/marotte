@@ -249,15 +249,16 @@ async function importPicked(e: Editor, file: File): Promise<void> {
       cancelLabel: "Keep editing",
       variant: "destructive",
     }));
-  const text = yes ? await file.text().catch(() => null) : null;
+  // Bytes, not file.text(): decoding would turn an invalid UTF-8 byte into U+FFFD before the server's check sees it.
+  const bytes = yes ? await file.arrayBuffer().catch(() => null) : null;
   if (!yes || shownEditor() !== e) {
     return;
   }
-  if (text === null) {
+  if (bytes === null) {
     importRefused(e, UNREAD_FILE);
     return;
   }
-  const r = await importBotFile.dispatch({ chatID: e.chatID, text });
+  const r = await importBotFile.dispatch({ chatID: e.chatID, bytes });
   if (shownEditor() !== e) {
     return;
   }

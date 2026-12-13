@@ -25,7 +25,7 @@ const examplePrompt = "Re-read your goal and your memory file, check the workflo
 // encode is Encode of a value, for the tests' built files.
 func encode(f File) []byte { return Encode(&f) }
 
-// exampleFile is design §17.1's example, the golden's setup.
+// exampleFile is docs/bot-file.md's example, the golden's setup.
 func exampleFile() File {
 	return File{
 		Format: Format, Version: Version, Name: "CI watcher",

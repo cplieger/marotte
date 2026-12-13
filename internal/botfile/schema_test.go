@@ -21,7 +21,7 @@ const (
 )
 
 var (
-	//nolint:staticcheck // ST1005: design §17.5's failure sentence, printed as the test's whole message.
+	//nolint:staticcheck // ST1005: a full sentence, printed as the test's whole message.
 	errShapeChanged = errors.New("The Bot file's shape changed: bump botfile.Version (minor for an added kind, leaf, " +
 		"operator, value, optional member or widened bound; major for a rename, removal, retype, new meaning or " +
 		"narrowed bound) and regenerate " + schemaPath)

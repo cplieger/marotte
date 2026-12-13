@@ -52,7 +52,7 @@ func seedImportDraft(t *testing.T, cs *testChatStore, id marotte.ChatID, model, 
 	}
 }
 
-// exampleBytes is design §17.1's example file, the botfile golden.
+// exampleBytes is the botfile golden, docs/bot-file.md's example file.
 func exampleBytes(t *testing.T) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "botfile", "testdata", "bot-file.golden.json"))
@@ -180,8 +180,13 @@ func TestBotExportRoute_IsNotFoundForAChatThatIsNoBot(t *testing.T) {
 	h, cs, _ := newTestHub()
 	seedChain(t, cs, "c-plain", "sess_a")
 	for _, path := range []string{"/api/bots/c-plain/export", "/api/bots/c-gone/export"} {
-		if rec := getRoute(t, h, path); rec.Code != http.StatusNotFound {
+		rec := getRoute(t, h, path)
+		if rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404", path, rec.Code)
+			continue
+		}
+		if got := decodeBody[refusalBody](t, rec); got.Code != "bot_not_found" || got.Error != "This chat is not a Bot." {
+			t.Errorf("GET %s body = %+v, want bot_not_found with its sentence", path, got)
 		}
 	}
 }
@@ -201,8 +206,8 @@ func TestBotImportRoute_RefusesBeforeReadingTheFile(t *testing.T) {
 		status                int
 		code, text            string
 	}{
-		{"an unknown chat", "c-gone", "application/json", file, http.StatusNotFound, "", ""},
-		{"a chat that is no Bot", "c-plain", "application/json", file, http.StatusNotFound, "", ""},
+		{"an unknown chat", "c-gone", "application/json", file, http.StatusNotFound, "bot_not_found", "This chat is not a Bot."},
+		{"a chat that is no Bot", "c-plain", "application/json", file, http.StatusNotFound, "bot_not_found", "This chat is not a Bot."},
 		{"a started Bot", "c-started", "application/json", file, http.StatusConflict, "bot_not_draft", ""},
 		{"another content type", "c1", "text/plain", file, http.StatusUnsupportedMediaType, "", ""},
 		{"no content type", "c1", "", file, http.StatusUnsupportedMediaType, "", ""},

@@ -260,10 +260,8 @@ function saveAnswer(r: SendResult): BotSaveResult {
   };
 }
 
-/** Write a Bot's whole setup under `key`, which names this one exact payload: the framework resends a request that
- *  never answered under it, and the server replays its first answer. A refusal is answered, not thrown, because
- *  each screen shows it beside its field. */
-/** The command a save sends, which the page measures against the server's bound before sending it. */
+/** The command a save sends; with no `key` it encodes to the exact /api/command body, which the page measures
+ *  against the server's bound before sending it. */
 export function saveCommand(
   chatID: string,
   payload: BotSavePayload,
@@ -282,6 +280,9 @@ export function saveCommand(
   };
 }
 
+/** Write a Bot's whole setup under `key`, which names this one exact payload: the framework resends a request that
+ *  never answered under it, and the server replays its first answer. A refusal is answered, not thrown, because
+ *  each screen shows it beside its field. */
 export const saveBot = defineAction<
   { chatID: string; payload: BotSavePayload; key: string },
   BotSaveResult
@@ -437,14 +438,14 @@ type BotImportResult =
   | { readonly ok: true; readonly answer: BotImportAnswer }
   | { readonly ok: false; readonly error: string; readonly fields: readonly BotFieldError[] };
 
-/** Check a Bot file's text against a draft (POST /api/bots/{id}/import), which writes nothing. */
-export const importBotFile = defineAction<{ chatID: string; text: string }, BotImportResult>({
+/** Check a Bot file's bytes, sent undecoded, against a draft (POST /api/bots/{id}/import), which writes nothing. */
+export const importBotFile = defineAction<{ chatID: string; bytes: ArrayBuffer }, BotImportResult>({
   name: "bot.import",
   effect: "read",
-  run: async ({ chatID, text }, signal) => {
+  run: async ({ chatID, bytes }, signal) => {
     const r = await apiPostRawOrError(
       `/api/bots/${seg(chatID)}/import`,
-      text,
+      bytes,
       "application/json",
       signal,
       BOT_FILE_TIMEOUT_MS,

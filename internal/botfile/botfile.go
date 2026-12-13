@@ -127,7 +127,7 @@ func FromRecord(c *marotte.Chat) File {
 	}
 }
 
-// The encoded shapes, which shadow a spec's and a trigger's first members so the file reads as design §17.1's
+// The encoded shapes, which shadow a spec's and a trigger's first members so the file reads as the golden
 // example while a member a later PR adds to rule.Spec or rule.Trigger still reaches it.
 //
 //nolint:govet // fieldalignment: the declaration order is the file's member order.
@@ -349,8 +349,10 @@ func decodeRules(raw json.RawMessage, add adder) []RuleEntry {
 			add(at, sentenceRuleTwice, rule.KindOther)
 		}
 		seen[e.ID] = true
-		s, specErrs := rule.Decode(takeSecrets(spec, at, add))
+		stripped, removed := takeSecrets(spec, at, add)
+		s, specErrs := rule.Decode(stripped)
 		for _, se := range specErrs {
+			se = pastSecret(se, removed)
 			add(joinPath(at, se.Field), se.Error, se.Kind)
 		}
 		e.Spec = s
@@ -359,40 +361,64 @@ func decodeRules(raw json.RawMessage, add adder) []RuleEntry {
 	return out
 }
 
-// takeSecrets answers spec with each trigger's secret member removed (takeSecret). A spec that is not an object
-// holding a list of triggers is left for rule.Decode to refuse.
-func takeSecrets(spec json.RawMessage, at string, add adder) json.RawMessage {
+// takeSecrets answers spec with each trigger's secret member removed (takeSecret), and the 0-based position each
+// removed secret held, by the trigger's path in the spec. A spec that is not an object holding a list of triggers
+// is left for rule.Decode to refuse.
+func takeSecrets(spec json.RawMessage, at string, add adder) (stripped json.RawMessage, removed map[string]int) {
 	ms, ok := members(spec)
 	if !ok {
-		return spec
+		return spec, nil
 	}
+	removed = map[string]int{}
 	for i, m := range ms {
 		var triggers []json.RawMessage
 		if m.key != "triggers" || json.Unmarshal(m.value, &triggers) != nil {
 			continue
 		}
 		for j, t := range triggers {
-			triggers[j] = takeSecret(t, fmt.Sprintf("%s.triggers[%d]", at, j), add)
+			field := fmt.Sprintf("triggers[%d]", j)
+			var pos int
+			triggers[j], pos = takeSecret(t, joinPath(at, field), add)
+			if pos >= 0 {
+				removed[field] = pos
+			}
 		}
 		ms[i].value = array(triggers)
 	}
-	return object(ms)
+	return object(ms), removed
 }
 
-// takeSecret answers trigger without its secret member, refusing any but a secret kind's marker and a secret kind
-// without it.
-func takeSecret(trigger json.RawMessage, path string, add adder) json.RawMessage {
+// pastSecret numbers an unknown member rule.Decode found after a removed secret by its position in the file's own
+// trigger, which holds the secret.
+func pastSecret(se rule.FieldError, removed map[string]int) rule.FieldError {
+	pos, ok := removed[se.Field]
+	if !ok || se.Kind != rule.KindUnknownMember {
+		return se
+	}
+	var n int
+	if _, err := fmt.Sscanf(se.Error, rule.UnknownMemberSentence, &n); err != nil || n <= pos {
+		return se
+	}
+	se.Error = fmt.Sprintf(rule.UnknownMemberSentence, n+1)
+	return se
+}
+
+// takeSecret answers trigger without its secret member and the 0-based position it held (-1 with none), refusing
+// any but a secret kind's marker and a secret kind without it.
+func takeSecret(trigger json.RawMessage, path string, add adder) (stripped json.RawMessage, pos int) {
 	ms, ok := members(trigger)
 	if !ok {
-		return trigger
+		return trigger, -1
 	}
 	var kind rule.TriggerKind
 	var secret json.RawMessage
+	pos = -1
 	kept := ms[:0:0]
-	for _, m := range ms {
+	for i, m := range ms {
 		switch m.key {
 		case "secret":
 			secret = m.value
+			pos = i
 			continue
 		case "kind":
 			_ = json.Unmarshal(m.value, &kind) // a mistyped kind is rule.Decode's to refuse
@@ -408,7 +434,7 @@ func takeSecret(trigger json.RawMessage, path string, add adder) json.RawMessage
 	case !secretKind || json.Unmarshal(secret, &value) != nil || value != secretMarker:
 		add(path+".secret", sentenceNoSecret, rule.KindOther)
 	}
-	return object(kept)
+	return object(kept), pos
 }
 
 // unknownMembers refuses each member outside known at path, by its position: the key is the file's own text.
@@ -545,7 +571,8 @@ func checkSize(f *File) []rule.FieldError {
 	return nil
 }
 
-// The id lengths the client mints (PR 8's mintRuleID and mintTriggerID) and the longest chat id and base version.
+// The id lengths the client mints (mintRuleID and mintTriggerID in static-src/bot-editor.ts) and the longest chat id
+// and base version.
 const (
 	savedRuleIDLen    = 26
 	savedTriggerIDLen = 13

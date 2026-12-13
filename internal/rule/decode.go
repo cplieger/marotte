@@ -14,6 +14,9 @@ import (
 // serverFields are written only by the server, so a client body naming one is refused with its own sentence.
 var serverFields = map[string]bool{"id": true, "status": true, "hook_id": true, "secret": true, "digest": true, "rotated_at": true}
 
+// UnknownMemberSentence refuses an unknown member by its 1-based position in its object, the %d.
+const UnknownMemberSentence = "Field %d of this object is not part of a rule"
+
 // ServerFields are the member names only the server writes in a rule, sorted.
 func ServerFields() []string { return slices.Sorted(maps.Keys(serverFields)) }
 
@@ -84,7 +87,7 @@ func checkObject(raw json.RawMessage, typ reflect.Type, path string, add addFunc
 		case serverFields[k]:
 			add(joinPath(path, k), "The server writes this field")
 		default:
-			add(path, fmt.Sprintf("Field %d of this object is not part of a rule", i+1), KindUnknownMember)
+			add(path, fmt.Sprintf(UnknownMemberSentence, i+1), KindUnknownMember)
 		}
 	}
 	for _, name := range order {

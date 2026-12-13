@@ -25,6 +25,7 @@ const botImportsPerMinute = 10
 const (
 	codeBotDraft    errcode.Code = "bot_draft"
 	codeBotNotDraft errcode.Code = "bot_not_draft"
+	codeBotNotFound errcode.Code = "bot_not_found"
 	codeNoModels    errcode.Code = "no_models"
 
 	msgExportQuery     = "Export takes no options"
@@ -52,7 +53,7 @@ func (rt *Runtime) handleBotExport(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, msgExportQuery)
 		return
 	}
-	c, ok := rt.botRecord(w, r)
+	c, ok := rt.botFileRecord(w, r)
 	if !ok {
 		return
 	}
@@ -68,7 +69,7 @@ func (rt *Runtime) handleBotExport(w http.ResponseWriter, r *http.Request) {
 
 // handleBotImport serves POST /api/bots/{id}/import: a Bot file read into what a draft would take, writing nothing.
 func (rt *Runtime) handleBotImport(w http.ResponseWriter, r *http.Request) {
-	draft, ok := rt.botRecord(w, r)
+	draft, ok := rt.botFileRecord(w, r)
 	if !ok {
 		return
 	}

@@ -990,7 +990,10 @@ function send(e: Editor, start: boolean, auto: boolean): void {
   const named = start ? { ...form, name: createName(e) } : form;
   const payload = payloadOf(e, base, named, start);
   const key = crypto.randomUUID();
-  if (utf8.encode(JSON.stringify(saveCommand(e.chatID, payload, key))).length > MAX_SAVE_BYTES) {
+  // Measured without the key, which transport sends as a header: this is the body the server bounds.
+  if (
+    utf8.encode(JSON.stringify(saveCommand(e.chatID, payload, undefined))).length > MAX_SAVE_BYTES
+  ) {
     e.fieldErrors = [{ field: "", error: TOO_BIG }];
     changed();
     return;

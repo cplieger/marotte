@@ -71,7 +71,7 @@ func (b *botFileSums) firstFailure(chatID marotte.ChatID) bool {
 
 // syncBotFile writes c's Bot file as chats/<id>/bot.json unless the held digest says the file holds it already. A
 // failed write leaves the record as written and the digest unchanged, so the next write tries again. The caller
-// holds the chat's lock and has just written c's header.
+// holds the chat's lock and passes its record as c.
 func (s *Store) syncBotFile(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat) {
 	f := botfile.FromRecord(c)
 	data := botfile.Encode(&f)

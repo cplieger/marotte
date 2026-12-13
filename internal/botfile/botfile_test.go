@@ -156,7 +156,7 @@ func TestFromRecord_IsTheSetupAndNothingTheBotDid(t *testing.T) {
 	walkKeys(doc, func(key string, value any) {
 		switch {
 		case key == "secret" && value == "not_exported":
-		case key == "id": // a rule's or trigger's id is the file's own label (design §17.1 "Ids in the file")
+		case key == "id": // a rule's or trigger's id is the file's own label
 		case slices.Contains(rule.ServerFields(), key):
 			t.Errorf("the file holds the server-held member %q", key)
 		case forbidden[key]:

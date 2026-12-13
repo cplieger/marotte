@@ -130,7 +130,7 @@ func TestCmdBotSave_RefusesARawInvalidByteInARulePromptAtTheRule(t *testing.T) {
 	}
 }
 
-// exampleBotFile is design §17.1's example Bot file.
+// exampleBotFile is docs/bot-file.md's example Bot file.
 func exampleBotFile() botfile.File {
 	return botfile.File{
 		Format: botfile.Format, Version: "1.0", Name: "CI watcher",
@@ -217,7 +217,7 @@ type fileEdit struct {
 	refused bool
 }
 
-// fileEdits are design §17.1's bounds at their edges and the refusals §17.5 steps 6 to 8 leave to bot_save's checks.
+// fileEdits are the file's bounds at their edges and the refusals the decoder leaves to bot_save's checks.
 func fileEdits() []fileEdit {
 	spec := func(edit func(s *rule.Spec)) func(f *botfile.File) {
 		return func(f *botfile.File) { edit(&f.Rules[0].Spec) }

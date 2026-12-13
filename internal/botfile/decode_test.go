@@ -9,7 +9,7 @@ import (
 	"github.com/cplieger/marotte/internal/rule"
 )
 
-// The sentences design §17.5 gives the decoder's refusals.
+// The sentences the decoder's refusals show.
 const (
 	notBotFile      = "This is not a Bot file. Export one from a Bot's Advanced page."
 	versionSentence = "This must be a version such as 1.0"
@@ -95,6 +95,8 @@ func TestDecode_RefusesEachBadFileAtItsPathInBotSavesWords(t *testing.T) {
 		{"a secret beside the marker's kind", withSecret(`,"secret":"s3cr3t-value"`), []rule.FieldError{fe("rules[0].triggers[0].secret", neverSecret)}},
 		{"a secret that is not text", withSecret(`,"secret":5`), []rule.FieldError{fe("rules[0].triggers[0].secret", neverSecret)}},
 		{"a secret kind with no marker", withSecret(""), []rule.FieldError{fe("rules[0].triggers[0]", sentenceTestSecret)}},
+		{"an unknown member after the marker", strings.Replace(withSecret(""), `"kind":"test_secret",`, `"kind":"test_secret","secret":"not_exported","zqx-member":1,`, 1), []rule.FieldError{fe("rules[0].triggers[0]", "Field 4 of this object is not part of a rule")}},
+		{"an unknown member before the marker", strings.Replace(withSecret(""), `"kind":"test_secret",`, `"kind":"test_secret","zqx-member":1,"secret":"not_exported",`, 1), []rule.FieldError{fe("rules[0].triggers[0]", "Field 3 of this object is not part of a rule")}},
 		{"the marker on a kind with no secret", edit(`"kind":"every",`, `"kind":"every","secret":"not_exported",`), []rule.FieldError{fe("rules[0].triggers[0].secret", neverSecret)}},
 		{"a newer minor's member at the top", edit(`"1.0"`, `"1.7"`, `"supervised":false,`, `"supervised":false,"zqx-member":1,`), []rule.FieldError{fe("", newerSetting("1.7"))}},
 		{"a newer minor's member in a spec", edit(`"1.0"`, `"1.7"`, `"prompt":"p",`, `"prompt":"p","zqx-member":1,`), []rule.FieldError{fe("rules[0]", newerSetting("1.7"))}},

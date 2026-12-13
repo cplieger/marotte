@@ -168,7 +168,7 @@ export const server = {
   /** The next bot_set_paused answers this instead of a bare ok. */
   pauseAnswer: null as SendResult | null,
   /** Every POST /api/bots/{id}/import, as sent. */
-  imports: [] as { path: string; contentType: string; body: string }[],
+  imports: [] as { path: string; contentType: string; body: string; bytes: number[] }[],
   /** What POST /api/bots/{id}/import answers. */
   importAnswer: { status: 200, body: {} } as { status: number; body: unknown },
   /** Every GET /api/bots/{id}/export, its path and query as sent. */
@@ -378,10 +378,12 @@ async function fileRoutes(input: RequestInfo | URL, init?: RequestInit): Promise
   const req = new Request(input, init);
   const url = new URL(req.url, location.href);
   if (/^\/api\/bots\/[^/]+\/import$/.test(url.pathname) && req.method === "POST") {
+    const bytes = new Uint8Array(await req.arrayBuffer());
     server.imports.push({
       path: url.pathname,
       contentType: req.headers.get("content-type") ?? "",
-      body: await req.text(),
+      body: new TextDecoder().decode(bytes),
+      bytes: [...bytes],
     });
     const a = server.importAnswer;
     return new Response(JSON.stringify(a.body), {

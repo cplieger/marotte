@@ -11,7 +11,7 @@ import (
 	"github.com/cplieger/marotte/internal/rule"
 )
 
-// The counts behind design §17.1's E that no exported bound states: the members an at trigger's payload and a
+// The counts behind maxEncodeBytes's E that no exported bound states: the members an at trigger's payload and a
 // trigger's limits hold, a week's days, and the bytes of the members no save sends (format, version).
 const (
 	daysInWeek        = 7
@@ -28,8 +28,9 @@ const (
 // maxSave is one bot_save's bound, maxCommandBody.
 const maxSave = int(httpserver.MaxJSONBody)
 
-// maxEncodeBytes is design §17.1's E = 2·S + T·(1 + 2·D) + F, plus one byte per value for the space after each
-// member's colon.
+// maxEncodeBytes is the most Encode writes for a Bot bot_save accepts, E = 2·S + T·(1 + 2·D) + F: S one save's bound,
+// doubled because a six-byte escape can double a string sent as raw UTF-8; T the most values a valid Bot holds; D the
+// deepest nesting; F the fixed members. Each value adds one byte for the space after its member's colon.
 func maxEncodeBytes() int {
 	b := rule.NewCatalog().Rule
 	leafValues := eventLeafOwnValue + b.MaxOneOfValues
