@@ -310,6 +310,7 @@ func carriedSteerIDs(e *marotte.Entry) []string {
 		if open, ok := turnOpenOf([]marotte.Entry{*e}); ok && open.Prompt != nil {
 			return open.Prompt.Resends
 		}
+	default:
 	}
 	return nil
 }
@@ -670,6 +671,7 @@ func clearerAdopts(e *marotte.Entry, session string, recorded map[string]struct{
 			return false
 		}
 		return bind.SessionID == session
+	default:
 	}
 	return false
 }
@@ -689,6 +691,7 @@ func holdsEvidenceOfLoss(entries []marotte.Entry) bool {
 			if json.Unmarshal(entries[i].Payload, &steer) == nil && steer.Text == "" {
 				return true
 			}
+		default:
 		}
 	}
 	return false
@@ -894,6 +897,7 @@ func firstContentKey(entries []marotte.Entry) string {
 				continue
 			}
 			return entries[i].ID
+		default:
 		}
 	}
 	return ""
@@ -1068,6 +1072,7 @@ func (idx *recordEntryIndex) add(e *marotte.Entry, i int) {
 	case marotte.EntryKindText, marotte.EntryKindThinking:
 		say := marotte.SayIDOf(e.ID)
 		idx.bySay[say] = append(idx.bySay[say], i)
+	default:
 	}
 }
 
@@ -1292,6 +1297,7 @@ func openingMetadata(kind marotte.EntryKind) bool {
 	case marotte.EntryKindTurnBind, marotte.EntryKindTurnWake, marotte.EntryKindModelSwitched,
 		marotte.EntryKindModeSwitched, marotte.EntryKindProfileSwitched:
 		return true
+	default:
 	}
 	return false
 }
@@ -1474,8 +1480,9 @@ func unionEntry(rec, proj *marotte.Entry, excess string, watched, ran bool) maro
 		unionTurnClose(&out, proj)
 	case marotte.EntryKindTurnWake:
 		unionTurnWake(&out, proj)
+	default:
+		// The projection adds nothing.
 	}
-	// Every other kind: the projection adds nothing.
 	return out
 }
 

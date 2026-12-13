@@ -91,7 +91,7 @@ func notifyError(err error) error {
 		return notify.ErrUnavailable
 	case command.NotifyBadText:
 		return &notify.TextRefusedError{Reason: err.Error()}
-	case command.NotifyFailed:
+	case command.NotifyFailed, command.NotifyBotClosed:
 	}
 	return err
 }
