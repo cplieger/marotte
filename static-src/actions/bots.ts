@@ -260,8 +260,8 @@ function saveAnswer(r: SendResult): BotSaveResult {
   };
 }
 
-/** The command a save sends; with no `key` it encodes to the exact /api/command body, which the page measures
- *  against the server's bound before sending it. */
+/** The command a save sends; with no `key` it encodes to the exact /api/command body, since transport sends
+ *  the key as a header. */
 export function saveCommand(
   chatID: string,
   payload: BotSavePayload,
