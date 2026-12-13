@@ -142,11 +142,23 @@ function readings(value: string, custom: Map<string, Set<string>>, depth = 0): s
   return [...out];
 }
 
+/** Whether one iteration count runs without end. CSS keywords are ASCII case-insensitive. */
+function isInfinite(count: string): boolean {
+  const c = count.replace(/\s/g, "").toLowerCase();
+  return c === "infinite" || c === "calc(infinity)";
+}
+
+function unquote(name: string): string {
+  return name.replace(/^["']|["']$/g, "");
+}
+
 /** The animation one shorthand layer names (null for none), and whether it runs without end. */
 function readLayer(layer: string): { name: string | null; infinite: boolean } {
   const tokens = splitTop(layer, " ");
-  const name = tokens.find((t) => !NOT_A_NAME.has(t) && !t.includes("(") && !/^[-+]?[\d.]/.test(t));
-  return { name: name?.replace(/^["']|["']$/g, "") ?? null, infinite: tokens.includes("infinite") };
+  const name = tokens.find(
+    (t) => !NOT_A_NAME.has(t.toLowerCase()) && !t.includes("(") && !/^[-+]?[\d.]/.test(t),
+  );
+  return { name: name === undefined ? null : unquote(name), infinite: tokens.some(isInfinite) };
 }
 
 /** Each `animation` shorthand declared in a sheet's source. A rule that sets a longhand beside a
@@ -232,19 +244,32 @@ function walk(sheets: readonly HTMLStyleElement[]): Walk {
       // Read again from the CSSOM: a longhand after it (an infinite count) is folded in here.
       play(r.selectorText, shorthand);
     } else if (nameLonghand !== "") {
-      const names = splitTop(nameLonghand, ",");
-      const counts = countLonghand === "" ? ["1"] : splitTop(countLonghand, ",");
-      names.forEach((name, i) => {
-        if (name !== "none") {
-          const infinite = counts[i % counts.length] === "infinite";
-          played.push({ where: r.selectorText, name, infinite });
+      const nameReadings = readings(nameLonghand, custom);
+      const countReadings = readings(countLonghand, custom);
+      if (nameReadings === null || countReadings === null || nameReadings.includes("")) {
+        unread.push(`${r.selectorText}: animation-name: ${nameLonghand} has no name it can read`);
+        continue;
+      }
+      for (const nameReading of nameReadings) {
+        for (const countReading of countReadings) {
+          const counts = splitTop(countReading, ",");
+          splitTop(nameReading, ",").forEach((name, i) => {
+            if (name.toLowerCase() !== "none") {
+              // With no count here, another rule matching the host may set an infinite one.
+              const infinite = counts.length === 0 || isInfinite(counts[i % counts.length] ?? "");
+              played.push({ where: r.selectorText, name: unquote(name), infinite });
+            }
+          });
         }
-      });
-    } else if (countLonghand.includes("infinite")) {
+      }
+    } else if (countLonghand !== "") {
+      const counts = readings(countLonghand, custom);
       // The name comes from another rule matching the same host, which a rule walk cannot pair.
-      unread.push(
-        `${r.selectorText}: an infinite animation-iteration-count with no name beside it`,
-      );
+      if (counts === null || counts.some((c) => splitTop(c, ",").some(isInfinite))) {
+        unread.push(
+          `${r.selectorText}: an infinite animation-iteration-count with no name beside it`,
+        );
+      }
     }
   }
   return { played, keyframes, unread };
@@ -355,6 +380,27 @@ describe("the walk", () => {
       "declarations after a nested rule",
       ".a { .b { color: red; } animation: t-paint 1s infinite; }",
     ],
+    [
+      "a name-only longhand over another rule's infinite shorthand",
+      ".a { animation: t-fade 1s infinite; } .a { animation-name: t-paint; }",
+    ],
+    [
+      "a count longhand through var()",
+      ".a { --n: infinite; animation-name: t-paint; animation-iteration-count: var(--n); }",
+    ],
+    [
+      "a name longhand through var()",
+      ".a { --nm: t-paint; animation-name: var(--nm); animation-iteration-count: infinite; }",
+    ],
+    [
+      "an upper-case count in a var() shorthand with a longhand after it",
+      ".a { animation: t-paint var(--d) INFINITE; animation-delay: 1ms; }",
+    ],
+    ["a calc(infinity) count", ".a { animation: t-paint 1s calc(infinity); }"],
+    [
+      "a calc(infinity) count longhand",
+      ".a { animation-name: t-paint; animation-iteration-count: calc(infinity); }",
+    ],
   ])("reports an infinite painted animation played by %s", (_how, rule) => {
     expect(walkCSS(`${painted} ${rule}`)).toEqual([
       expect.stringContaining("t-paint runs without end"),
@@ -376,6 +422,12 @@ describe("the walk", () => {
   it("reports an infinite count it cannot pair with a name", () => {
     expect(walkCSS(".a { animation-iteration-count: infinite; }")).toEqual([
       expect.stringContaining("no name beside it"),
+    ]);
+  });
+
+  it("reports a name longhand through a property no sheet declares", () => {
+    expect(walkCSS(".a { animation-name: var(--unset); }")).toEqual([
+      expect.stringContaining("has no name it can read"),
     ]);
   });
 });
