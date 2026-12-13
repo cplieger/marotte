@@ -202,9 +202,9 @@ func (s *State) updatedAt() string {
 	return s.CreatedAt
 }
 
-// InspectResult is `_kiro/workflow/inspect`'s reply, decoded to the parts
+// inspectResult is `_kiro/workflow/inspect`'s reply, decoded to the parts
 // marotte reads. `nodePlan` rides through undecoded — see the package comment.
-type InspectResult struct {
+type inspectResult struct {
 	State      *State `json:"state"`
 	WorkflowID string `json:"workflowId"`
 	// PendingSteps is the queued replace_remaining plan, which KAS answers from its persisted

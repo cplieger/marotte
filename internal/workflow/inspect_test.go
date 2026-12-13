@@ -9,7 +9,7 @@ import (
 // with the node's status and completion signal as KAS sent them.
 func TestStepRecords_CarriesKASsCompletionSignal(t *testing.T) {
 	t.Parallel()
-	var res InspectResult
+	var res inspectResult
 	if err := json.Unmarshal([]byte(`{"workflowId":"wf_1","state":{"workflowId":"wf_1","root":
 		{"nodeId":"wf_1","type":"sequence","status":"running","children":[
 			{"nodeId":"create-workflow","type":"step","status":"completed","sessionId":"s1",
