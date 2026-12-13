@@ -396,6 +396,30 @@ func TestRunAsks_AStopWaitsForAPendingAnswerWithinItsCeiling(t *testing.T) {
 	}
 }
 
+// A verb whose ctx ends while another verb holds the run was never written: it answers that nothing was sent, and a
+// retry gives its lease back.
+func TestRunAsks_AVerbWhoseCtxEndsBehindAnotherIsUnwritten(t *testing.T) {
+	t.Parallel()
+	h, _, _ := askCoreHub(t, "wf_1", inspectAsk(t, "wf_1", marotte.RunStatusPaused, parkedStep("review", "sess_step")))
+	c := h.runs.cellFor("wf_1")
+	if err := c.acquire(t.Context()); err != nil {
+		t.Fatalf("Setup: holding the run's cell: %s", err)
+	}
+	defer c.release()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	sent := false
+	err := h.runs.controlSerialized(ctx, "wf_1", func(context.Context) error { sent = true; return nil })
+
+	if sent {
+		t.Error("the verb was sent")
+	}
+	if !errors.Is(err, errRunHostSlow) || !errors.Is(err, marotte.ErrNotWritten) || ctxAfterWrite(err) {
+		t.Errorf("controlSerialized = %v, want errRunHostSlow, a ctx error marked unwritten", err)
+	}
+}
+
 // Resume, retry and pause refuse while an answer is pending rather than queueing behind it. The ordinary
 // paused step beside the ask is what leaves the run's Resume offered.
 func TestRunAsks_AResumeIsRefusedWhileAnAnswerIsPending(t *testing.T) {

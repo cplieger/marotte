@@ -160,9 +160,10 @@ func (s *Session) CallAt(ctx context.Context, method string, params any) (*marot
 }
 
 // CallLate is Call, except that once ctx ends after the write the request stays pending and kiro-cli's answer goes to
-// late: the answer itself, or an unread stand-in for one that arrived unreadable. An engine end drops it.
+// late with the error Call would have returned for it (marotte.ReplyUnread for one that arrived unreadable). An engine
+// end drops it.
 func (s *Session) CallLate(
-	ctx context.Context, method string, params any, late func(*marotte.RPCResponse),
+	ctx context.Context, method string, params any, late func(*marotte.RPCResponse, error),
 ) (*marotte.RPCResponse, error) {
 	if err := s.callable(); err != nil {
 		return nil, err

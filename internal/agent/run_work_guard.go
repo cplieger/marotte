@@ -151,7 +151,7 @@ func (g guardedSession) CallAt(ctx context.Context, method string, params any) (
 }
 
 func (g guardedSession) CallLate(
-	ctx context.Context, method string, params any, late func(*marotte.RPCResponse),
+	ctx context.Context, method string, params any, late func(*marotte.RPCResponse, error),
 ) (*marotte.RPCResponse, error) {
 	if err := guardRunWork(ctx, g.SessionID(), method, params); err != nil {
 		return nil, err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func TestLaunch_AWorkflowNewPastTheLaunchBudgetStillStartsTheRun(t *testing.T) {
 	br.refuseCancelled = true
 	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
 		if method == methodKiroWorkflowNew {
-			time.Sleep(2 * launchTimeout) // KAS's slow answer on a loaded host
+			time.Sleep(2 * launchTimeout)
 		}
 		return nil, nil, false, nil
 	}
@@ -94,5 +95,69 @@ func TestLaunch_ARunCreatedAfterTheLaunchGaveUpIsDeleted(t *testing.T) {
 	})
 	if br.called(methodKiroWorkflowInvoke) {
 		t.Error("the run created after the launch gave up was invoked")
+	}
+}
+
+// A workflow/new the engine refused before writing it created nothing, so the launch answers engine_slow, never "a
+// run may have been created".
+func TestLaunch_AWorkflowNewNeverWrittenIsEngineSlow(t *testing.T) {
+	t.Parallel()
+	h, _, br := attachHub(t)
+	openAttachChat(t, h)
+	br.setCallErr(methodKiroWorkflowNew, fmt.Errorf("%w: %w", marotte.ErrNotWritten, context.DeadlineExceeded))
+
+	rec := postLaunch(t, h, attachLaunchBody)
+
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), engineSlowCode) {
+		t.Errorf("POST /api/runs = %d %s, want %d %s", rec.Code, strings.TrimSpace(rec.Body.String()),
+			http.StatusServiceUnavailable, engineSlowCode)
+	}
+	if br.called(methodKiroWorkflowInvoke) || br.called(methodKiroWorkflowDelete) {
+		t.Errorf("wire = %v, want nothing sent after the unwritten workflow/new", br.wireLog())
+	}
+}
+
+// A late run whose first delete fails is deleted all the same: it holds no lease, so nothing else would clear it from
+// its recipe.
+func TestLaunch_ALateRunWhoseDeleteFailsIsDeletedOnALaterTry(t *testing.T) {
+	saved := lateRunRetry
+	lateRunRetry = 10 * time.Millisecond
+	t.Cleanup(func() { lateRunRetry = saved })
+	h, _, br := attachHub(t)
+	openAttachChat(t, h)
+	br.setCallErr(methodKiroWorkflowNew, context.DeadlineExceeded)
+	var deletes atomic.Int32
+	br.mu.Lock()
+	br.lateAnswers = map[string]json.RawMessage{methodKiroWorkflowNew: json.RawMessage(`{"workflowId":"wf_1"}`)}
+	br.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+		if method == methodKiroWorkflowDelete && deletes.Add(1) == 1 {
+			return nil, nil, false, &marotte.TransportError{Err: marotte.ErrBridgeExited, Retryable: true}
+		}
+		return nil, nil, false, nil
+	}
+	br.mu.Unlock()
+
+	postLaunch(t, h, attachLaunchBody)
+
+	waitUntil(t, "a second delete of the late run", func() bool { return deletes.Load() >= 2 })
+	if got := br.lastParamsFor(methodKiroWorkflowDelete)[keyWorkflowID]; got != "wf_1" {
+		t.Errorf("workflow/delete named %v, want wf_1", got)
+	}
+}
+
+// A late answer to workflow/new that could not be read may hide a created run, so it is logged; KAS's refusal created
+// nothing and is not.
+func TestDeleteLateRun_AnUnreadAnswerIsLogged(t *testing.T) {
+	logs := captureLogs(t)
+	h, _, br := attachHub(t)
+
+	h.runs.deleteLateRun(nil, &marotte.TransportError{Err: marotte.ErrFrameTooLarge})
+	h.runs.deleteLateRun(nil, &marotte.RPCError{Code: -32602, Message: "invalid inputs"})
+
+	if n := strings.Count(logs.String(), "a run may exist that nothing started"); n != 1 {
+		t.Errorf("logged %d warnings, want 1, for the unread answer alone: %s", n, logs.String())
+	}
+	if br.called(methodKiroWorkflowDelete) {
+		t.Error("a delete was sent for an answer that named no run")
 	}
 }

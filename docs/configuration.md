@@ -123,7 +123,7 @@ An error answer's body is `{"error":"<what happened and what to do>","code":"<co
 | `409` `chat_autonomous` | The chat is in Autonomous mode, where kiro-cli runs no workflows. Switch the chat to another mode. |
 | `409` `chat_no_folder` | The chat's session has no folder open, so kiro-cli cannot start a workflow from it. |
 | `409` `recipe_busy` | The workflow already has a run going, and marotte runs one at a time per workflow. Wait for it to end or stop it. |
-| `502` | kiro-cli did not confirm the run, or a run it created could not be started and marotte could not remove it. The run may exist; it then shows in marotte. |
+| `502` | kiro-cli did not confirm the run, or a run it created could not be started and marotte could not remove it. The run may exist; it then shows in marotte. A run kiro-cli creates only after marotte stopped waiting is removed instead, since nothing started it. |
 | `503` `chat_session_unavailable` | marotte could not load the chat's session. Open the chat in marotte to see why. |
 | `503` with `Retry-After` | The agent engine is busy or starting (`engine_slow`, `recipe_list_slow`, `model_list_unreadable`). No run was started; send again after `Retry-After`. |
 | `503` | marotte is stopping. No run was started. |

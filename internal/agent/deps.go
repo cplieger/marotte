@@ -215,7 +215,9 @@ type engineSession interface {
 	// Notify sends a JSON-RPC notification (no response expected).
 	Notify(ctx context.Context, method string, params any) error
 	// CallLate is Call, handing the answer to late once ctx ended after the write (bridge.Session.CallLate).
-	CallLate(ctx context.Context, method string, params any, late func(*marotte.RPCResponse)) (*marotte.RPCResponse, error)
+	CallLate(
+		ctx context.Context, method string, params any, late func(*marotte.RPCResponse, error),
+	) (*marotte.RPCResponse, error)
 	// SetModel swaps the model in session via session/set_config_option ("model").
 	SetModel(ctx context.Context, modelID string) error
 	// EnsureEffort sets the session's effort level (set_config_option "effortLevel"), skipping

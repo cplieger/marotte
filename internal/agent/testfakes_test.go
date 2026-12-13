@@ -668,14 +668,14 @@ func (b *fakeBridge) CallAt(ctx context.Context, method string, params any) (*ma
 
 // CallLate is Call, with lateAnswers[method] handed to late once a written call failed on its caller's ctx.
 func (b *fakeBridge) CallLate(
-	ctx context.Context, method string, params any, late func(*marotte.RPCResponse),
+	ctx context.Context, method string, params any, late func(*marotte.RPCResponse, error),
 ) (*marotte.RPCResponse, error) {
 	resp, err := b.Call(ctx, method, params)
 	b.mu.Lock()
 	answer, ok := b.lateAnswers[method]
 	b.mu.Unlock()
 	if ok && isCtxErr(err) && !errors.Is(err, marotte.ErrNotWritten) {
-		go late(&marotte.RPCResponse{Result: answer})
+		go late(&marotte.RPCResponse{Result: answer}, nil)
 	}
 	return resp, err
 }

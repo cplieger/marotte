@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -1050,7 +1051,8 @@ func (rs *Runs) clearStopping(ctx context.Context, workflowID string) {
 }
 
 // controlSerialized sends a resume, retry or pause in order with marotte's own sends, refusing while
-// one is pending or a stop is queued; a run with no cell is sent unserialized.
+// one is pending or a stop is queued; a run with no cell is sent unserialized. A ctx that ends while it waits answers
+// errRunHostSlow, marked marotte.ErrNotWritten.
 func (rs *Runs) controlSerialized(ctx context.Context, workflowID string, send func(context.Context) error) error {
 	c := rs.asks.get(workflowID)
 	if c == nil {
@@ -1061,7 +1063,7 @@ func (rs *Runs) controlSerialized(ctx context.Context, workflowID string, send f
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return fmt.Errorf("%w: %w: %w", errRunHostSlow, marotte.ErrNotWritten, ctx.Err())
 		}
 		return errRunAnswerPending
 	}

@@ -38,9 +38,9 @@ const (
 	keyWorkspacePaths = "workspacePaths"
 )
 
-// unanswered wraps a launch's err with errEngineSlow when the engine ran out of time or was not ready. Only for an
-// error from before workflow/new or invoke was written: after it, a run may exist and a retry could double it. ctx is
-// the caller's, so a launch its caller abandoned is not the engine's fault.
+// unanswered wraps a launch's err with errEngineSlow when the engine ran out of time or was not ready. Only for an err
+// that leaves no run behind, since a retry could double one: a failure before workflow/new was written, or an invoke
+// failure whose run unstarted deletes. A done ctx is a caller that abandoned the launch, not the engine's fault.
 func unanswered(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return err
@@ -1128,12 +1128,16 @@ func (*Runs) retryResidencyErr(ctx context.Context, err error) error {
 	return fmt.Errorf("retry: load the run's session: %w", err)
 }
 
-// retryDeadlineErr labels a verb this call's deadline abandoned errRetryOutcomeUnknown, since KAS may still apply it.
+// retryDeadlineErr labels a verb this call's deadline ended: errRetryOutcomeUnknown once it was written, since KAS may
+// still apply it, else errRunHostSlow.
 func (*Runs) retryDeadlineErr(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("%w: %w", errRetryOutcomeUnknown, err)
+	switch {
+	case ctx.Err() == nil:
+		return err
+	case errors.Is(err, marotte.ErrNotWritten):
+		return fmt.Errorf("%w: %w", errRunHostSlow, err)
 	}
-	return err
+	return fmt.Errorf("%w: %w", errRetryOutcomeUnknown, err)
 }
 
 // errStepStatusRefused means KAS declined the update (a terminal run, a step that is not paused, a caller
@@ -1703,13 +1707,28 @@ func (rs *Runs) workflowNew(
 
 // deleteLateRun deletes the run named by a workflow/new answer that came after its launch stopped waiting: nothing
 // leases or starts that run, and KAS lists a created, never-invoked run as running for good (removeUninvoked).
-func (rs *Runs) deleteLateRun(resp *marotte.RPCResponse) {
+func (rs *Runs) deleteLateRun(resp *marotte.RPCResponse, err error) {
+	if err != nil && !marotte.ReplyUnread(err) {
+		return
+	}
 	var res struct {
 		WorkflowID string `json:"workflowId"`
 	}
-	if resp.Error != nil || json.Unmarshal(resp.Result, &res) != nil || res.WorkflowID == "" {
+	if err != nil || json.Unmarshal(resp.Result, &res) != nil || res.WorkflowID == "" {
+		slog.Warn("kiro-cli answered a launch after it stopped waiting and the answer could not be read, so a run "+
+			"may exist that nothing started; check History", "error", err)
 		return
 	}
+	rs.removeLateRun(res.WorkflowID, lateRunRetry, false)
+}
+
+// lateRunRetry is the wait before a late run's failed delete goes again, doubled after each failure up to
+// deleteReconcileRetry. A var for tests.
+var lateRunRetry = time.Second
+
+// removeLateRun deletes workflowID and tries again until KAS confirms it gone or marotte stops: the run holds no
+// lease, so no orphan sweep or deadline would ever clear it from its recipe.
+func (rs *Runs) removeLateRun(workflowID string, wait time.Duration, warned bool) {
 	release, ok := rs.lifecycle.enterUnlessDraining()
 	if !ok {
 		return
@@ -1717,13 +1736,18 @@ func (rs *Runs) deleteLateRun(resp *marotte.RPCResponse) {
 	defer release()
 	ctx, cancel := rs.engine.stallAware(rs.lifecycle.shutdownCtx, launchTimeout)
 	defer cancel()
-	got, err := rs.deleteCall(ctx, res.WorkflowID, runStop{})
+	got, err := rs.deleteCall(ctx, workflowID, runStop{})
 	if got == kasTook || workflowNotFound(err) {
-		slog.Warn("a workflow run created after its launch stopped waiting was deleted", "workflow_id", res.WorkflowID)
+		slog.Warn("a workflow run created after its launch stopped waiting was deleted", "workflow_id", workflowID)
 		return
 	}
-	slog.Warn("a workflow run created after its launch stopped waiting could not be deleted; delete it from History",
-		"workflow_id", res.WorkflowID, "error", err)
+	if !warned {
+		slog.Warn("a workflow run created after its launch stopped waiting could not be deleted yet; marotte keeps "+
+			"trying", "workflow_id", workflowID, "error", err)
+	}
+	rs.lifecycle.afterUnlessDraining(wait, func() {
+		rs.removeLateRun(workflowID, min(2*wait, deleteReconcileRetry), true)
+	})
 }
 
 // stalePauseReason is KAS's STALE_RUNNING_PAUSE_REASON for a run whose owner died. A literal: only this reason licenses a cancel.
