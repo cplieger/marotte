@@ -101,9 +101,10 @@ func (s *stepper) none(ev *attemptEvent) bool {
 		}
 		s.busyUnheld(ev)
 		return true
-	default:
-		return false
+	case evEngineReady, evWriteFailed, evEditFilter, evEditRebaseline, evDelete, evPause, evResume, evRunGone, evTTL,
+		evLaunchEnded, evWriteRetry, evBoot:
 	}
+	return false
 }
 
 // named is A1 for a key queued with no live record, else A2.
