@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/roving-focus.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * roving-focus.ts — WAI-ARIA roving-tabindex keyboard navigation for
  * composite widgets (menus, listboxes, pickers, toolbars): one Tab stop,

@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/modal.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * modal.ts — Native-`<dialog>` modal built from caller content. `dialog` wraps
  * an EXISTING `<dialog>`; `modal` builds one from arbitrary content. Adds ARIA

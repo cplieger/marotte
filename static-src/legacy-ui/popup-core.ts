@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/popup-core.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 // popup-core.ts — INTERNAL lifecycle core shared by popup and popover. `popup`
 // re-exports it as-is; `popover` layers placement on
 // top through `PopupLayer`. One module keeps the group registry shared, so a

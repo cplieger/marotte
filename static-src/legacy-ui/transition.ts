@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/transition.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /** Run one CSS transition on an element and finalize it once it ends.
  *  @module */
 

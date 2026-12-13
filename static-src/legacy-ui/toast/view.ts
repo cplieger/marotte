@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/toast/view.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 // view.ts — DOM implementation of the toast `ToastView` port. Enter/leave
 // lifecycle via `is-entering` → `is-shown` → `is-leaving` state classes.
 // Screen-reader announcement is delegated to `announce()`, so neither the

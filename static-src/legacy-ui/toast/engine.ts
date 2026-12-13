@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/toast/engine.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 // engine.ts — Pure timer/queue state machine for toasts. No DOM: it drives an
 // injected `ToastView` port, so it is fully testable headless. Owns the queue,
 // the visible set, promotion, per-toast timers, and pause/resume math.

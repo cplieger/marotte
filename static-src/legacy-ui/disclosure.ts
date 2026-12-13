@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/disclosure.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * disclosure.ts — Animated collapsible (show/hide) region wired to a trigger,
  * per the WAI-ARIA disclosure pattern. Headless: it wires two elements you

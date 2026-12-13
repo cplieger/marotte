@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/dialog.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * dialog.ts — Thin behavior layer over the native `<dialog>` element. The
  * platform gives us focus containment, the top layer, and Escape-to-close for

@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/scroll-lock.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 // scroll-lock.ts — INTERNAL: the body scroll lock nested modals share. iOS
 // Safari ignores `overflow: hidden` on the root for touch-scroll, so the body
 // is pinned with `position: fixed` at the negated scroll offset instead.

@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/tooltip.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * tooltip.ts — One delegated tooltip controller on `document` for every
  * `data-uip-tooltip` trigger, with native `title` timing by default. A shown

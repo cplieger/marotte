@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/ask.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * ask.ts — ONE Promise-shaped question dialog, replacing window.confirm and
  * window.prompt. Two shapes (boolean / input) share one preemption domain and
@@ -10,6 +11,7 @@ import { el, untracked } from "@cplieger/reactive";
 
 import { listenBackdrop } from "./dialog.js";
 import { dialogEngine, type DialogEngine, type DialogFacet } from "./dialog-engine.js";
+import { asked } from "./ask-checks.js";
 import { holdUnsaved, recheckUnsaved } from "../unsaved.js";
 
 /** Input configuration for an input-collecting ask. */
@@ -110,8 +112,6 @@ let questionSeq = 0;
 /** The one live question across both shapes; only it is unsettled. */
 let current: Question | null = null;
 const slots: Record<Shape, Slot | null> = { boolean: null, input: null };
-/** The `asksClosed` checks waiting, run again when a question goes live. */
-const asked = new Set<() => void>();
 
 /** Replace the live question, settling the outgoing one exactly once. */
 function replaceCurrent(

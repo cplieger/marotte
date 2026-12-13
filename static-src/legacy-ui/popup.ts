@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/popup.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * popup.ts — Reveal + light-dismiss lifecycle for a caller-supplied panel,
  * WITHOUT placement. Use for an in-flow or self-positioned panel; use popover

@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/theme.ts consts ruled: .kiro/steering/marotte-client.md "Module rules"
 /**
  * theme.ts — The stored theme choice, light, dark or system, written to an
  * attribute on `<html>` as the concrete theme and following the OS while it
