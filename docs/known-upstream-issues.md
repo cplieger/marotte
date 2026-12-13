@@ -150,6 +150,14 @@ kiro-cli drops a skill whose description is over 1,024 characters, or whose name
 
 Reported as [kirodotdev/Kiro#11101](https://github.com/kirodotdev/Kiro/issues/11101), open, and [kirodotdev/Kiro#10678](https://github.com/kirodotdev/Kiro/issues/10678), open. A skill created with **+** on the `/docs` page follows both rules. For a skill you edit by hand, keep the description at 1,024 characters or less and the name to 64 characters or less of lowercase letters, numbers and single hyphens.
 
+## Settings
+
+### An open chat keeps its memory setting after you change Memory
+
+When you change **Memory** in **Settings**, a chat that is already open keeps the memory setting kiro-cli recorded for it. A chat started while Memory created memories can go on adding memories after you choose **Use but don't create** or **Off**, for as long as it stays open. kiro-cli gives marotte no way to change an open chat's memory setting in place.
+
+Reported as [kirodotdev/Kiro#12817](https://github.com/kirodotdev/Kiro/issues/12817), open. Choosing **Off** adds a rule to your user permissions file, a deny on `context` matching `memory`, which stops memory writes in every chat, workflow run and kiro-cli session at once. **Off** and **Use but don't create** also reload each open chat's session in the background. In a chat started while Memory created memories, the agent can still save memories under **Use but don't create**, so start a new chat to stop that. Once kiro-cli lets marotte change an open chat's memory setting, marotte sets it there and drops the rule and the reload.
+
 ## Workflows
 
 ### A message from another service shows in a workflow step's request as something you said

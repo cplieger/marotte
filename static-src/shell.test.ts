@@ -469,6 +469,28 @@ describe("shell.ts: lazy terminal creation", () => {
     expect(opts.persistScrollback).toEqual({ kind: "scrollback-store" });
   });
 
+  it("speaks the terminal's announcements through marotte's live region", async () => {
+    // web-terminal-ui mounts no live region of its own: without `announce` its tab moves,
+    // renames and connection changes say nothing to a screen reader.
+    const h = await setup();
+    const { mountLiveRegions, _resetForTest } = await import("./legacy-ui/announce.js");
+    const release = mountLiveRegions(document.body);
+    try {
+      h.mod.initShellPanel();
+      h.shellBtn.click();
+      const [, opts] = h.createTerminal.mock.calls.at(0) as [HTMLElement, CreateTerminalOptions];
+      opts.announce?.("Renamed to build");
+      await vi.waitFor(() => {
+        expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe(
+          "Renamed to build",
+        );
+      });
+    } finally {
+      _resetForTest();
+      release();
+    }
+  });
+
   it("reuses the same terminal across close/reopen (no second WebSocket)", async () => {
     const h = await setup();
     h.mod.initShellPanel();

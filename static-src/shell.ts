@@ -17,6 +17,7 @@ import { el } from "@cplieger/reactive";
 import { $ } from "./dom.js";
 import { BUS_SHELL_OPEN, onBus, onSSE } from "./bus.js";
 import { showToast } from "./toast.js";
+import { announce } from "./legacy-ui/announce.js";
 import type { EnvironmentsView } from "./wire/types.gen.js";
 import { getScrollEl } from "./messages.js";
 import { shiftScroll } from "./scroll.js";
@@ -492,6 +493,7 @@ function ensureTerminal(): void {
     wsPath: shellWsPath(target),
     fontReady: SHELL_FONT_READY,
     theme: SHELL_THEME,
+    announce,
     // Local's end is recoverable (the next connect gets a fresh PTY), so typing `exit` or wedging a child ends with
     // a new prompt rather than a dead panel. A sandbox's has no successor until Restart or Open, so a Run waiting
     // for it would otherwise run minutes later on whatever replaces it.
