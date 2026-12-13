@@ -52,7 +52,7 @@ const realInspect = `{
 
 func TestStepSessions_WalksARealTree(t *testing.T) {
 	t.Parallel()
-	var res InspectResult
+	var res inspectResult
 	if err := json.Unmarshal([]byte(realInspect), &res); err != nil {
 		t.Fatalf("decode inspect: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestStepSessions_WalksARealTree(t *testing.T) {
 // TestStepSessions_EveryPathIsDistinct pins that a path names one EXECUTION.
 func TestStepSessions_EveryPathIsDistinct(t *testing.T) {
 	t.Parallel()
-	var res InspectResult
+	var res inspectResult
 	if err := json.Unmarshal([]byte(realInspect), &res); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestStepSessions_EveryPathIsDistinct(t *testing.T) {
 // there is no separate array to join by (nodeId, iteration, branchId).
 func TestStepSessions_TheTreeIsTheJoin(t *testing.T) {
 	t.Parallel()
-	var res InspectResult
+	var res inspectResult
 	if err := json.Unmarshal([]byte(realInspect), &res); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestClassify_OwnershipRefusals(t *testing.T) {
 // differently from a path naming nothing.
 func TestSteps_IncludesAStepThatHasNotRun(t *testing.T) {
 	t.Parallel()
-	var res InspectResult
+	var res inspectResult
 	if err := json.Unmarshal([]byte(realInspect), &res); err != nil {
 		t.Fatal(err)
 	}

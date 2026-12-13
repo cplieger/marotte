@@ -63,7 +63,7 @@ func namesRun(workflowID, replyID, stateID string) error {
 // workflowID. A syntax error, a type error in any decoded field, a missing state, or a reply naming
 // another run, none, or two disagreeing ones answers a not-OK Inspect and the reason.
 func DecodeInspect(workflowID string, raw json.RawMessage) (Inspect, error) {
-	var res InspectResult
+	var res inspectResult
 	if err := json.Unmarshal(raw, &res); err != nil {
 		// A drifted field must not hide that the reply is about another run: callers refuse only ErrOtherRun.
 		if other := NamesRun(workflowID, raw); errors.Is(other, ErrOtherRun) {

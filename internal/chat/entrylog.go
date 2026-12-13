@@ -1289,7 +1289,7 @@ func (l *EntryLog) unreadableLineLocked(off int64, err, rerr error) error {
 func (l *EntryLog) dropTailLocked(off int64, cause error) error {
 	l.size = off
 	slog.Warn("entry log: dropped an unreadable tail at the last complete line",
-		"root", l.root, "offset", off, "cause", cause)
+		"root", logsafe.Field(l.root), "offset", off, "cause", logsafe.Field(cause.Error()))
 	//nolint:gosec,nolintlint // G703: the path is <root>/<id>/... over an id a door already admitted (ids.ValidChatID for a chat, runLog.dir for a run)
 	f, err := os.OpenFile(l.path(), os.O_WRONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
