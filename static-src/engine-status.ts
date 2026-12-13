@@ -54,7 +54,10 @@ const ENGINE_ROWS: ReadonlyMap<string, EngineRow> = new Map([
     { label: "Steering reminders", controlID: "flag-steering-reminders" },
   ],
   ["code_analysis_enabled", { label: "Kiro Code Analysis", controlID: "flag-code-analysis" }],
-  ["code_intelligence_enabled", { label: "Code intelligence", controlID: "flag-code-intelligence" }],
+  [
+    "code_intelligence_enabled",
+    { label: "Code intelligence", controlID: "flag-code-intelligence" },
+  ],
   ["code_review_enabled", { label: "Kiro reviewer", controlID: "flag-code-review" }],
   ["auto_routing", { label: "Auto model routing", controlID: "auto-routing" }],
   ["auto_delegation", { label: "Smart helper models", controlID: "auto-delegation" }],

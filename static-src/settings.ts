@@ -728,7 +728,12 @@ function accountOf(v: IdentityVerdict): string {
 
 /** ONE writer of the sign-in rows and their separator: method, start URL, region and profile, each hidden when
  *  empty. */
-function setSignInRows([method = "", url = "", region = "", profile = ""]: readonly string[]): void {
+function setSignInRows([
+  method = "",
+  url = "",
+  region = "",
+  profile = "",
+]: readonly string[]): void {
   const rows: readonly [HTMLElement, string][] = [
     [$.stSignInMethod, method],
     [$.stSignInURL, url],
