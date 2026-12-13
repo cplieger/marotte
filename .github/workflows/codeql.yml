@@ -13,16 +13,16 @@ on:
     paths-ignore:
       - go.mod
       - go.sum
-      - '**/go.mod'
-      - '**/go.sum'
+      - "**/go.mod"
+      - "**/go.sum"
       - package.json
       - package-lock.json
-      - '**/package.json'
-      - '**/package-lock.json'
+      - "**/package.json"
+      - "**/package-lock.json"
       - jsr.json
-      - '**/jsr.json'
+      - "**/jsr.json"
       - Dockerfile
-      - '**/Dockerfile'
+      - "**/Dockerfile"
   workflow_dispatch:
 
 permissions:
@@ -34,4 +34,4 @@ jobs:
       security-events: write
       contents: read
       actions: read
-    uses: cplieger/ci/.github/workflows/codeql.yaml@d60157feab48b3d9c8b505a400d18dbf6e4eef1d # v3
+    uses: cplieger/ci/.github/workflows/codeql.yaml@56956e8a5e0a705d8defc073d72ca30d2b1b2fa1 # v3
