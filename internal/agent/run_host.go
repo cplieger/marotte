@@ -1743,7 +1743,7 @@ func (rs *Runs) removeLateRun(workflowID string, wait time.Duration, warned bool
 	}
 	if !warned {
 		slog.Warn("a workflow run created after its launch stopped waiting could not be deleted yet; marotte keeps "+
-			"trying", "workflow_id", workflowID, "error", err)
+			"trying, and if it restarts first, delete the run from History", "workflow_id", workflowID, "error", err)
 	}
 	rs.lifecycle.afterUnlessDraining(wait, func() {
 		rs.removeLateRun(workflowID, min(2*wait, deleteReconcileRetry), true)
