@@ -1,7 +1,7 @@
 // Package kasnode runs kiro-cli's agent server on its own bundled Node.js with the high throughput flags. kiro-cli
 // starts that node from KIRO_KAS_NODE_PATH when it is set, so marotte points the variable at its own binary, which
-// re-executes the real node with Flags ahead of kiro-cli's arguments (Exec). The same argv turns on Node's compile
-// cache for that node alone (compileCachePreload).
+// re-executes the node kiro-cli unpacked, with Flags ahead of kiro-cli's arguments when it passes verifyNode (Exec).
+// The same argv turns on Node's compile cache for that node alone (compileCachePreload).
 package kasnode
 
 import (

@@ -324,7 +324,7 @@ describe("high throughput banner", () => {
     const [chatID, , message, level, dismissible] = mockedShow.mock.calls[0]!;
     expect(chatID).toBe("*");
     expect(message).toBe(
-      `${lead} This kiro-cli bundles a Node.js version the optimizations were not tested on.`,
+      `${lead} This kiro-cli bundles a Node.js version the optimizations were not tested on, or its Node.js cannot report its version.`,
     );
     expect(level).toBe("warning");
     expect(dismissible, "it stands while the engine runs without them").toBe(false);

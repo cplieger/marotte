@@ -227,9 +227,9 @@ tests:
               summary: "marotte's agent engine runs without the high throughput optimizations"
               description: >
                 High throughput optimizations is on in Settings, but the running
-                engine started on kiro-cli's Node.js without them (node_version),
-                so it carries less prompt load until it restarts. The banner in
-                marotte names the cause, and the monitoring page lists each reason.
+                engine started on kiro-cli's Node.js without them (node_version).
+                The banner in marotte names the cause, and the monitoring page
+                lists each reason.
       - eval_time: 3m
         alertname: MarotteEngineWithoutHighThroughput
         exp_alerts: []

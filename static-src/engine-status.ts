@@ -232,7 +232,10 @@ const THROUGHPUT_OFF_TEXT: ReadonlyMap<string, string> = new Map([
   ["cli_unreadable", "marotte cannot read which Node.js this kiro-cli bundles."],
   ["launcher_unknown", "marotte cannot find its own program file, which starts Node.js."],
   ["node_unverified", "The Node.js kiro-cli unpacked cannot be read or is not the one it bundles."],
-  ["node_version", "This kiro-cli bundles a Node.js version the optimizations were not tested on."],
+  [
+    "node_version",
+    "This kiro-cli bundles a Node.js version the optimizations were not tested on, or its Node.js cannot report its version.",
+  ],
 ]);
 
 /** The banner's sentence for why the engine runs without the optimizations; a reason this client does not know still

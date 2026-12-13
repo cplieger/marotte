@@ -63,7 +63,8 @@ const (
 	ThroughputOffNoLauncher ThroughputOff = "launcher_unknown"
 	// ThroughputOffNodeUnverified means the node kiro-cli extracted cannot be read or is not the node it bundles.
 	ThroughputOffNodeUnverified ThroughputOff = "node_unverified"
-	// ThroughputOffNodeVersion means kiro-cli's node is not the Node.js version the optimizations were validated on.
+	// ThroughputOffNodeVersion means kiro-cli's node is not the Node.js version the optimizations were validated on,
+	// or cannot report its version.
 	ThroughputOffNodeVersion ThroughputOff = "node_version"
 )
 
