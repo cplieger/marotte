@@ -10,6 +10,15 @@ import type { NotificationPayload } from "../wire/types.gen.js";
 import type * as Persist from "../persist.js";
 import type * as NotifyActions from "../actions/notify.js";
 import type * as SSEAdapter from "../sse-adapter.js";
+import type * as ApiClient from "../api-client.js";
+
+/** The keepalive reports not yet answered: the body is measured before the send, so a report reaches fetch a task
+ *  or more after it is made, and one left unanswered would land in the next test. */
+const posts = vi.hoisted(() => [] as Promise<void>[]);
+
+async function settled(): Promise<void> {
+  await Promise.all(posts.splice(0));
+}
 
 vi.mock("../persist.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Persist>()),
@@ -26,6 +35,18 @@ vi.mock("../sse-adapter.js", async (importOriginal) => ({
   ...(await importOriginal<typeof SSEAdapter>()),
   presentedTag: (): string => "tag-A",
 }));
+
+vi.mock("../api-client.js", async (importOriginal) => {
+  const real = await importOriginal<typeof ApiClient>();
+  return {
+    ...real,
+    apiPostKeepalive: (...a: Parameters<typeof real.apiPostKeepalive>): Promise<void> => {
+      const p = real.apiPostKeepalive(...a);
+      posts.push(p);
+      return p;
+    },
+  };
+});
 
 const notify = await import("../notify.js");
 await import("./notification.js");
@@ -55,7 +76,13 @@ const fetchSpy = vi.fn(
 function reports(): { id: string; outcome: string }[] {
   return fetchSpy.mock.calls
     .filter(([url]) => url === "/api/events/notice")
-    .map(([, init]) => JSON.parse(String(init?.body)) as { id: string; outcome: string });
+    .map(
+      ([, init]) =>
+        JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer)) as {
+          id: string;
+          outcome: string;
+        },
+    );
 }
 
 function frame(n: NotificationPayload): void {
@@ -89,16 +116,18 @@ beforeEach(() => {
   }
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settled();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   setSessions([]);
 });
 
 describe("the notification frame", () => {
-  it("raises nothing when show_in does not name this page, though the page is hidden", () => {
+  it("raises nothing when show_in does not name this page, though the page is hidden", async () => {
     pageIs("hidden");
     frame(notice("n-other", "c1", { show_in: ["some-other-page"] }));
+    await settled();
     expect(shown).toEqual([]);
     expect(reports()).toEqual([]);
   });

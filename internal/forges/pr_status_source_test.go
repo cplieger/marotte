@@ -159,6 +159,28 @@ func TestCloneRepos_AnswersDirForgeAndCanonicalRepoID(t *testing.T) {
 	}
 }
 
+// strings.ToLower folds U+0130 to "i": a fold-equal key on either side would
+// read the other host's slug with the github.com connection's token.
+func TestCloneRepos_AHomographHostJoinsNoConnection(t *testing.T) {
+	cases := []struct {
+		name            string
+		row, originBase string
+	}{
+		{"a homograph clone origin", "https://github.com", "https://g\u0130thub.com"},
+		{"a homograph connection", "https://g\u0130thub.com", "https://github.com"},
+		{"a Kelvin sign", "https://kiro.dev", "https://\u212Airo.dev"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := []readHandle{{id: "github:github.com", family: forgeapi.FamilyGitHub, webBase: tc.row}}
+			origins := []RepoOrigin{{Dir: "lookalike", WebBase: tc.originBase, Slug: "bob/app"}}
+			if got := cloneRepos(rows, origins); len(got) != 0 {
+				t.Errorf("cloneRepos(%q, origin %q) = %+v, want no clone joined", tc.row, tc.originBase, got)
+			}
+		})
+	}
+}
+
 func TestSource_KeepsOnlyRowsInATrackedClone(t *testing.T) {
 	core := &myPRsCore{pages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": {Items: []forgeapi.PullRequest{
 		prIn(forgeapi.FamilyGitHub, "bob/app", 1, forgeapi.CheckPassing),

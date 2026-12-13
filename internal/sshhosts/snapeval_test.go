@@ -173,6 +173,35 @@ func TestMappingRule(t *testing.T) {
 	}
 }
 
+// ssh compares host names byte for byte after an ASCII tolower, so a Kelvin sign
+// is another host name, which strings.EqualFold reads as "k".
+func TestMappingRule_AUnicodeFoldIsAnotherHostName(t *testing.T) {
+	t.Parallel()
+	row := Host{Alias: "web1", HostName: "kite.example", User: "deploy", Port: 22}
+	g := gValues{values: map[string]string{
+		"hostname": "\u212Aite.example", "user": "deploy", "port": "22", "identitiesonly": "yes", "identityagent": "none",
+	}}
+	var got []string
+	for _, fe := range mappingMismatches(&row, g, "/h", func(string) string { return "" }) {
+		got = append(got, fe.Field)
+	}
+	if !slices.Contains(got, "hostname") {
+		t.Errorf("fields = %q, want hostname: ssh does not read U+212A as k", got)
+	}
+}
+
+// ssh matches a Host pattern after an ASCII tolower, so "Host G\u0130THUB" does
+// not select the alias github, though strings.ToLower folds U+0130 to "i".
+func TestHostLineMatches_FoldsASCIIOnly(t *testing.T) {
+	t.Parallel()
+	if !hostLineMatches([]string{"GITHUB"}, "github") {
+		t.Error(`hostLineMatches("GITHUB", "github") = false, want an ASCII case fold`)
+	}
+	if hostLineMatches([]string{"G\u0130THUB"}, "github") {
+		t.Error(`hostLineMatches("G\u0130THUB", "github") = true, want no Unicode fold`)
+	}
+}
+
 // TestMappingNamesWinningFile: a Host * default sorted before marotte.conf wins the user field, and the
 // error names the file ssh read it from.
 func TestMappingNamesWinningFile(t *testing.T) {

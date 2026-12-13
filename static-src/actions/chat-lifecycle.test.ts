@@ -862,3 +862,67 @@ describe("chat.merge_tangent", () => {
     expect(outcome.status === "error" && mergeRefused(outcome.error)).toBe(false);
   });
 });
+
+// A 5xx carrying a reason the server answers when the command ran nothing is a refusal: the optimistic step rolls
+// back and the notice gives the server's sentence, never the in-doubt words a codeless 5xx gets.
+describe("a 5xx that says nothing ran", () => {
+  const UNREAD = {
+    ok: false,
+    status: 503,
+    error: "the chat record could not be read",
+    reason: "chat_unreadable",
+  };
+
+  it("rolls back supervised mode on chat_unreadable", async () => {
+    mockSend.mockResolvedValue(UNREAD);
+    const { setSupervised } = await import("./chat.js");
+    const outcome = await setSupervised.dispatch({ chatID: "c1", enabled: true }).outcome;
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBeFalsy();
+    expect(get("c1")!.supervised_mode).toBe(false);
+    expect(toast.error).toHaveBeenLastCalledWith(
+      "Could not update supervised mode: the chat record could not be read",
+      expect.objectContaining({ onClick: expect.any(Function) }),
+    );
+  });
+
+  it("rolls back a model switch on chat_unreadable", async () => {
+    mockSend.mockResolvedValue(UNREAD);
+    const { switchModel } = await import("./chat.js");
+    const outcome = await switchModel.dispatch({ chatID: "c1", model: "model-a" }).outcome;
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBeFalsy();
+    expect(get("c1")!.model).toBe("model-x-4");
+    expect(toast.error).toHaveBeenLastCalledWith(
+      "Could not switch model: the chat record could not be read",
+      expect.objectContaining({ onClick: expect.any(Function) }),
+    );
+  });
+
+  it("words a rename on chat_unreadable as nothing sent", async () => {
+    mockSend.mockResolvedValue(UNREAD);
+    const before = get("c1")?.name;
+    const { renameChat } = await import("./chat.js");
+    const outcome = await renameChat.dispatch({ chatID: "c1", name: "Other" }).outcome;
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBeFalsy();
+    expect(get("c1")?.name).toBe(before);
+    expect(toast.error).toHaveBeenLastCalledWith(
+      "Couldn't rename the chat: the chat record could not be read",
+      expect.objectContaining({ onClick: expect.any(Function) }),
+    );
+  });
+
+  it("words a compaction that never started as nothing sent", async () => {
+    mockSend.mockResolvedValue({
+      ok: false,
+      status: 502,
+      error: "the compaction did not start",
+      reason: "compact_not_started",
+    });
+    const { compactChat } = await import("./chat.js");
+    const outcome = await compactChat.dispatch({ chatID: "c1" }).outcome;
+    expect(outcome.status === "error" && outcome.error.mayHaveRun).toBeFalsy();
+    expect(toast.error).toHaveBeenLastCalledWith(
+      "Compact failed: the compaction did not start",
+      undefined,
+    );
+  });
+});

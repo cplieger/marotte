@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/urlform"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
@@ -446,9 +447,10 @@ var (
 const maxHostBytes = 259
 
 // validHost is the one host rule of the sign-in boundary, the records file and
-// parseID: a bare host[:port], bounded.
+// parseID: a bare ASCII host[:port], bounded. An international host is written
+// in its punycode form.
 func validHost(host string) bool {
-	return host != "" && len(host) <= maxHostBytes && originOn("https://"+host, host)
+	return host != "" && len(host) <= maxHostBytes && urlform.IsASCIIHost(host) && originOn("https://"+host, host)
 }
 
 // The host, and the web base URL when one is given, must each be a bare origin on that host and
@@ -503,7 +505,7 @@ func (f *trustFields) specOn(host string) (connectionSpec, error) {
 // with no userinfo, path, query or fragment.
 func originOn(raw, host string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && host != "" && strings.EqualFold(u.Host, host) && u.User == nil && u.Opaque == "" &&
+	return err == nil && host != "" && urlform.EqualASCIIFold(u.Host, host) && u.User == nil && u.Opaque == "" &&
 		(u.Path == "" || u.Path == "/") && !u.ForceQuery && u.RawQuery == "" && u.Fragment == ""
 }
 

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/spec"
@@ -19,7 +20,8 @@ import (
 )
 
 // SpecApprovals is the approval record as this command uses it. Declared at the
-// consumer; the store is internal/specapproval's.
+// consumer; the store is internal/specapproval's. Approve's caller contract: an error
+// recorded nothing, except a *filesafe.WriteError at PhaseRename, which may have.
 type SpecApprovals interface {
 	Approve(ctx context.Context, dir, phase, hash, user string) error
 }
@@ -33,7 +35,7 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 	if approvals == nil {
 		// Without a config dir nothing keeps the record, so refuse rather than report an approval
 		// that vanishes.
-		return nil, StatusError(http.StatusServiceUnavailable, errApprovalsUnavailable)
+		return nil, StatusErrorReason(http.StatusServiceUnavailable, reasonApprovalsUnavailable, errApprovalsUnavailable)
 	}
 	var p marotte.ApproveSpecPhaseCommand
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
@@ -50,7 +52,7 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 	if !ok {
 		if spec.Unread(rootsErr, p.Dir) {
 			slog.Warn("approve_spec_phase: roots unread", keyError, logsafe.Field(rootsErr.Error()))
-			return nil, StatusError(http.StatusServiceUnavailable, errSpecUnreadable)
+			return nil, StatusErrorReason(http.StatusServiceUnavailable, reasonSpecUnreadable, errSpecUnreadable)
 		}
 		return nil, StatusError(http.StatusNotFound, errSpecNotFound)
 	}
@@ -62,7 +64,7 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 	case err != nil:
 		slog.Warn("approve_spec_phase: load failed",
 			"dir", logsafe.Field(p.Dir), keyError, logsafe.Field(err.Error()))
-		return nil, StatusError(http.StatusServiceUnavailable, errSpecUnreadable)
+		return nil, StatusErrorReason(http.StatusServiceUnavailable, reasonSpecUnreadable, errSpecUnreadable)
 	}
 
 	// The FIRST document with that role in display order is the one the client's phase segment
@@ -99,12 +101,26 @@ func approvalNotRecorded(p *marotte.ApproveSpecPhaseCommand, err error) error {
 	case errors.Is(err, specapproval.ErrTooMany):
 		return StatusErrorReason(http.StatusConflict, "too_many_specs", err)
 	case errors.Is(err, specapproval.ErrUnread):
-		return StatusError(http.StatusServiceUnavailable, errApprovalsUnread)
+		return StatusErrorReason(http.StatusServiceUnavailable, reasonApprovalsUnread, errApprovalsUnread)
 	}
 	slog.Warn("approve_spec_phase: record failed",
 		"dir", logsafe.Field(p.Dir), "phase", logsafe.Field(p.Phase), keyError, err)
-	return StatusError(http.StatusInternalServerError, errApprovalNotRecorded)
+	if we, ok := errors.AsType[*filesafe.WriteError](err); ok && we.Phase == filesafe.PhaseRename {
+		// The rename can fail after it took effect, so the approval may be on disk and show after a
+		// restart: no reason, because the client must not read this as nothing recorded.
+		return StatusError(http.StatusInternalServerError, errApprovalNotRecorded)
+	}
+	return StatusErrorReason(http.StatusInternalServerError, reasonApprovalNotRecorded, errApprovalNotRecorded)
 }
+
+// The ran-nothing reasons this command answers: each says no approval was recorded, so a client
+// tells them from a proxy's codeless 5xx.
+const (
+	reasonApprovalsUnavailable = "approvals_unavailable"
+	reasonSpecUnreadable       = "spec_unreadable"
+	reasonApprovalsUnread      = "approvals_unread"
+	reasonApprovalNotRecorded  = "approval_not_recorded"
+)
 
 // The prose this command answers with. Each is a sentence a reader can act on;
 // the machine-readable half is the reason on the status error.

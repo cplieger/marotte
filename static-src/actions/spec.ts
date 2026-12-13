@@ -14,6 +14,14 @@ interface ApproveSpecPhaseArgs {
   hash: string;
 }
 
+/** internal/command's reasons for an approval that recorded nothing; a codeless 500 may have recorded it. */
+const NOT_RECORDED = [
+  "approvals_unavailable",
+  "spec_unreadable",
+  "approvals_unread",
+  "approval_not_recorded",
+] as const;
+
 /** approveSpecPhase records a human sign-off on one phase of one spec. A refusal's `reason` is its
  *  code, so `doc_changed` (the page re-reads) is told from a plain failure. `scope` per SPEC keeps
  *  two phases' read-backs in click order. `idempotencyKey: true` mints one key per dispatch, so a
@@ -21,6 +29,8 @@ interface ApproveSpecPhaseArgs {
  *  status row is the surface, worded by {@link approvalStatus}. */
 export const approveSpecPhase = transportAction<ApproveSpecPhaseArgs>({
   name: "spec.approve_phase",
+  noEffect: NOT_RECORDED,
+  preLookup: NOT_RECORDED,
   effect: "write",
   networkMode: "always",
   scope: ({ dir }) => `spec-approve:${dir}`,

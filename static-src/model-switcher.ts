@@ -24,7 +24,7 @@ import {
   RETRY_LABEL,
 } from "./model-list.js";
 import { makeExpandable, collapseAll, type Expandable } from "./pill-expand.js";
-import { transportAction, REPLAY, RETRY_STANDARD } from "./actions/index.js";
+import { transportAction, CHAT_UNREADABLE, REPLAY, RETRY_STANDARD } from "./actions/index.js";
 import { reconcile } from "./reconcile.js";
 import { repaintKeepingFocus } from "./focus-keep.js";
 import { el, effect, untracked } from "@cplieger/reactive";
@@ -66,6 +66,7 @@ export const setEffortAction = transportAction<
   { prev: string; thinking: string; thinkingActive: string }
 >({
   name: "chat.set_effort",
+  ...CHAT_UNREADABLE,
   effect: "write",
   networkMode: "always",
   idempotencyKey: true,
@@ -117,6 +118,7 @@ export const setThinkingOffAction = transportAction<
   { thinking: string; thinkingActive: string }
 >({
   name: "chat.set_thinking",
+  ...CHAT_UNREADABLE,
   effect: "write",
   networkMode: "always",
   idempotencyKey: true,

@@ -32,7 +32,7 @@ type detectBody struct {
 // origin the connect route could then take.
 func (b *detectBody) record() (connectionSpec, error) {
 	u, err := url.Parse(b.WebBaseURL)
-	if err != nil || !originOn(b.WebBaseURL, u.Host) {
+	if err != nil || !validHost(u.Host) || !originOn(b.WebBaseURL, u.Host) {
 		return connectionSpec{}, errDetectWebBaseInvalid
 	}
 	spec, err := b.specOn(u.Host)

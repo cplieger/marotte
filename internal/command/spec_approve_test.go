@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/specapproval"
 )
@@ -273,8 +275,8 @@ func TestCmdApproveSpecPhase_RefusesWhenThereIsNoRecordToKeep(t *testing.T) {
 	_, err := cmdApproveSpecPhase(t.Context(), nil, ws, bus,
 		approveReq(t, ".kiro/specs/demo", "design", hashes["design.md"]))
 
-	if statusOf(err) != http.StatusServiceUnavailable {
-		t.Errorf("status = %d, want 503 (body %s)", statusOf(err), errText(err))
+	if statusOf(err) != http.StatusServiceUnavailable || reasonOf(err) != reasonApprovalsUnavailable {
+		t.Errorf("answer = %d %q, want 503 %s (body %s)", statusOf(err), reasonOf(err), reasonApprovalsUnavailable, errText(err))
 	}
 	if len(bus.events) != 0 {
 		t.Errorf("broadcast %d frames for an approval nothing kept", len(bus.events))
@@ -282,16 +284,28 @@ func TestCmdApproveSpecPhase_RefusesWhenThereIsNoRecordToKeep(t *testing.T) {
 }
 
 // The store's own refusals reach the client as the class each one is: the decode
-// bound is a 409 the reader can act on, and anything else is a 500 whose cause
-// stays in the log rather than on the wire. Neither announces anything.
+// bound is a 409 the reader can act on, and a failed write is a 500 whose cause
+// stays in the log rather than on the wire. A write that recorded nothing names
+// approval_not_recorded; a failed rename may have published, so it names no reason.
+// None announces anything.
 func TestCmdApproveSpecPhase_SurfacesTheStoresOwnRefusals(t *testing.T) {
+	writeFailed := func(phase filesafe.WritePhase) error {
+		return fmt.Errorf("write approvals.json: %w",
+			&filesafe.WriteError{Phase: phase, Name: "approvals.json", Err: errors.New("disk on fire")})
+	}
 	cases := map[string]struct {
 		err        error
 		wantStatus int
 		wantReason string
 	}{
-		"at the spec bound": {specapproval.ErrTooMany, http.StatusConflict, "too_many_specs"},
-		"write failed":      {errors.New("disk on fire"), http.StatusInternalServerError, ""},
+		"at the spec bound":       {specapproval.ErrTooMany, http.StatusConflict, "too_many_specs"},
+		"refused before the temp": {errors.New("disk on fire"), http.StatusInternalServerError, reasonApprovalNotRecorded},
+		"temp create failed":      {writeFailed(filesafe.PhaseTempCreate), http.StatusInternalServerError, reasonApprovalNotRecorded},
+		"temp write failed":       {writeFailed(filesafe.PhaseTempWrite), http.StatusInternalServerError, reasonApprovalNotRecorded},
+		"temp chmod failed":       {writeFailed(filesafe.PhaseTempChmod), http.StatusInternalServerError, reasonApprovalNotRecorded},
+		"temp sync failed":        {writeFailed(filesafe.PhaseTempSync), http.StatusInternalServerError, reasonApprovalNotRecorded},
+		"temp close failed":       {writeFailed(filesafe.PhaseTempClose), http.StatusInternalServerError, reasonApprovalNotRecorded},
+		"rename failed":           {writeFailed(filesafe.PhaseRename), http.StatusInternalServerError, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

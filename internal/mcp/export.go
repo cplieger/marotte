@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cplieger/go/urlform"
 	"github.com/cplieger/marotte/internal/logsafe"
 )
 
@@ -295,22 +296,23 @@ func recipientLabel(next *Server) string {
 	return originLabel(next.URL)
 }
 
-// An unparseable or empty value counts as different: the conservative answer is the one that
-// refuses to hand a credential over.
+// changesOrigin reports whether next names another origin than prev. The host
+// fold is ASCII-only, since strings.ToLower reads "gİthub.com" as github.com and
+// would carry that origin's secrets over to the lookalike.
 func changesOrigin(prev, next string) bool {
-	return originLabel(prev) != originLabel(next)
+	return !urlform.EqualASCIIFold(originLabel(prev), originLabel(next))
 }
 
-// originLabel renders a URL's scheme+host lowercased, or the whole trimmed
-// string when it does not parse (so two identical unparseable values still
-// compare equal and an edit elsewhere in the record is not blocked).
+// originLabel renders a URL's scheme+host, the host lowercased, or the whole
+// trimmed string when it does not parse (so two identical unparseable values
+// still compare equal and an edit elsewhere in the record is not blocked).
 func originLabel(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return strings.ToLower(trimmed)
+		return trimmed
 	}
-	return strings.ToLower(u.Scheme + "://" + u.Host)
+	return u.Scheme + "://" + urlform.FoldHostASCII(u.Host)
 }
 
 // errImportDuplicate names two entries of one paste that would become the same

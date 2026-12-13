@@ -59,6 +59,13 @@ export const REPLAY = { windowMs: REPLAY_WINDOW_MS } as const;
 /** internal/httpreply EngineDown's code: no agent engine ran, so the request reached nothing. Spread into a request. */
 export const ENGINE_DOWN = { noEffect: ["engine_down"], preLookup: ["engine_down"] } as const;
 
+/** internal/command ReasonChatUnreadable: the chat's record could not be read, so the command ran nothing. Spread
+ *  into a chat write's definition. */
+export const CHAT_UNREADABLE = {
+  noEffect: ["chat_unreadable"],
+  preLookup: ["chat_unreadable"],
+} as const;
+
 /** A defineAction's definition with its effect. */
 export type EffectDefinition<TArgs, TResult, TOp = unknown> = ActionDefinition<
   TArgs,

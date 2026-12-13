@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/go/urlform"
 )
 
 // Package-level errors. All HTTP handlers map these to 4xx responses;
@@ -575,8 +577,7 @@ const loopbackIPv4 = "127.0.0.1"
 // spelling of the IPv6 loopback, which WHATWG canonicalises to [::1]. A zoned or IPv4-mapped address is refused, as
 // in KAS. A non-canonical IPv4 spelling (127.1) is refused too, though KAS's WHATWG parser reads it as 127.0.0.1.
 func kasLoopbackHost(host string) bool {
-	host = strings.ToLower(host)
-	if host == "localhost" || host == loopbackIPv4 {
+	if urlform.EqualASCIIFold(host, "localhost") || host == loopbackIPv4 {
 		return true
 	}
 	addr, err := netip.ParseAddr(host)
@@ -628,7 +629,7 @@ func splitOAuthRedirectURI(v string) (host, port, msg string) {
 		case u.User != nil:
 			return "", "", "must not contain a user name or password"
 		}
-		return strings.ToLower(u.Hostname()), u.Port(), ""
+		return urlform.FoldHostASCII(u.Hostname()), u.Port(), ""
 	case strings.HasPrefix(v, ":"):
 		return loopbackIPv4, v[1:], ""
 	}

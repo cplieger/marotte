@@ -214,7 +214,9 @@ func validDir(dir string) bool {
 // Approve records that a human approved phase of the spec at dir, against hash, MERGED into
 // the record under the write lock. Re-approving overwrites. Whether hash still matches the
 // document is the caller's precondition. Returns ErrUnread while the file is held, else
-// errBadDir, errBadPhase, errBadHash or ErrTooMany; on any error nothing is applied.
+// errBadDir, errBadPhase, errBadHash or ErrTooMany; on any error nothing is published. A
+// *filesafe.WriteError at PhaseRename may still have reached the file, so its approval can
+// appear after a restart; every other error left the file as it was.
 func (s *Store) Approve(ctx context.Context, dir, phase, hash, user string) error {
 	switch {
 	case !validDir(dir):

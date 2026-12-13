@@ -30,7 +30,7 @@ import type {
   RepoAffordances,
 } from "../wire/types.gen.js";
 import { isSegment, seg } from "../path-segment.js";
-import { epochFetch } from "../server-epoch.js";
+import { apiPostKeepalive } from "../api-client.js";
 import { pressAgainReplays } from "./press-again.js";
 
 export interface PRArgs {
@@ -146,18 +146,12 @@ export const closePR = apiAction<PRArgs, PRChanged>({
 });
 
 /** Send a held close as the page goes away. The unload cancels an ordinary
- *  request and keeps a keepalive one, and no page is left to show its answer.
- *  A raw fetch: reactive offers keepalive only on httpwire's `clientRequest`. */
+ *  request and keeps a keepalive one, and no page is left to show its answer. */
 export function sendCloseOnUnload(args: PRArgs): void {
   if (!isSegment(args.forge_id) || !isSegment(args.repo_id)) {
     return;
   }
-  epochFetch(prPath(args, "close"), {
-    method: "POST",
-    keepalive: true,
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
-  }).catch(() => undefined);
+  void apiPostKeepalive(prPath(args, "close"), {});
 }
 
 /** Reopen a closed pull request. No optimistic step (the tab lists open PRs; the requested cycle

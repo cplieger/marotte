@@ -608,7 +608,8 @@ type signInReach interface {
 
 // compactRequester takes the reader's compaction requests.
 type compactRequester interface {
-	// RequestCompact sends the chat's one compaction call unless one runs, answering without waiting for it.
+	// RequestCompact sends the chat's one compaction call unless one runs, answering without waiting for it. An
+	// error means no call was sent.
 	RequestCompact(ctx context.Context, chatID marotte.ChatID) (CompactOutcome, error)
 }
 

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/go/urlform"
 )
 
 // RepoOrigin is one workspace clone's origin as the caller resolved it: the git
@@ -54,13 +55,14 @@ func cloneRepos(hs []readHandle, origins []RepoOrigin) []CloneRepo {
 // originKey is a web base reduced to what two spellings of one origin share:
 // the scheme and authority lower-cased, the scheme's default port dropped. A
 // connection's web base always names a host, so the empty web base of an ssh
-// remote matches none.
+// remote matches none. A non-ASCII host keys nothing: the key picks the
+// connection whose token reads the clone.
 func originKey(base string) string {
 	u, err := url.Parse(base)
-	if err != nil {
+	if err != nil || !urlform.IsASCIIHost(u.Hostname()) {
 		return ""
 	}
-	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
+	scheme, host := strings.ToLower(u.Scheme), urlform.FoldHostASCII(u.Hostname())
 	if port := u.Port(); port != "" && port != defaultPorts[scheme] {
 		host = net.JoinHostPort(host, port)
 	}

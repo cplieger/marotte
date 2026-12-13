@@ -77,7 +77,8 @@ func (rt *Runtime) admitSwitchModel(ctx context.Context, chatID marotte.ChatID, 
 	chat, found, err := rt.chatStore.Lookup(ctx, chatID)
 	switch {
 	case err != nil:
-		return command.StatusError(http.StatusServiceUnavailable, fmt.Errorf("%w: %w", errChatUnreadable, err))
+		return command.StatusErrorReason(http.StatusServiceUnavailable, command.ReasonChatUnreadable,
+			fmt.Errorf("%w: %w", errChatUnreadable, err))
 	case !found:
 		return command.StatusError(http.StatusNotFound, command.ErrChatNotFound)
 	}

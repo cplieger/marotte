@@ -7,6 +7,15 @@ import { noticeFor } from "./__test-helpers__/notice.js";
 import type * as Persist from "./persist.js";
 import type * as NotifyActions from "./actions/notify.js";
 import type * as SSEAdapter from "./sse-adapter.js";
+import type * as ApiClient from "./api-client.js";
+
+/** The keepalive reports not yet answered: the body is measured before the send, so a report reaches fetch a task
+ *  or more after it is made, and one left unanswered would land in the next test. */
+const posts = vi.hoisted(() => [] as Promise<void>[]);
+
+async function settled(): Promise<void> {
+  await Promise.all(posts.splice(0));
+}
 
 vi.mock("./persist.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Persist>()),
@@ -23,6 +32,18 @@ vi.mock("./sse-adapter.js", async (importOriginal) => ({
   ...(await importOriginal<typeof SSEAdapter>()),
   presentedTag: (): string => "tag-A",
 }));
+
+vi.mock("./api-client.js", async (importOriginal) => {
+  const real = await importOriginal<typeof ApiClient>();
+  return {
+    ...real,
+    apiPostKeepalive: (...a: Parameters<typeof real.apiPostKeepalive>): Promise<void> => {
+      const p = real.apiPostKeepalive(...a);
+      posts.push(p);
+      return p;
+    },
+  };
+});
 
 const notify = await import("./notify.js");
 
@@ -48,11 +69,12 @@ const fetchSpy = vi.fn(
     new Response(null, { status: 204 }),
 );
 
-function reports(): { body: unknown; tag: string | null }[] {
+async function reports(): Promise<{ body: unknown; tag: string | null }[]> {
+  await settled();
   return fetchSpy.mock.calls
     .filter(([url]) => url === "/api/events/notice")
     .map(([, init]) => ({
-      body: JSON.parse(String(init?.body)) as unknown,
+      body: JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer)) as unknown,
       tag: new Headers(init?.headers).get("SSE-Client"),
     }));
 }
@@ -69,17 +91,18 @@ beforeEach(() => {
   }
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settled();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("showNotice", () => {
-  it("shows the server's title and body verbatim and reports it shown under the page's tag", () => {
+  it("shows the server's title and body verbatim and reports it shown under the page's tag", async () => {
     const n = noticeFor(chatTarget("c1"), "Permission required · git push", "permission", "Fix it");
     expect(notify.showNotice(n)).toBe(true);
     expect(shown).toEqual([{ title: "Fix it", body: "Permission required · git push" }]);
-    expect(reports()).toEqual([{ body: { id: n.id, outcome: "shown" }, tag: "tag-A" }]);
+    expect(await reports()).toEqual([{ body: { id: n.id, outcome: "shown" }, tag: "tag-A" }]);
   });
 
   it("shows the PNG app icon, which logo.test.ts pins", () => {
@@ -93,12 +116,12 @@ describe("showNotice", () => {
     expect(shown).toHaveLength(1);
   });
 
-  it("honours the per-kind switch and reports the notice declined", () => {
+  it("honours the per-kind switch and reports the notice declined", async () => {
     notify.setKindEnabled("run_outcome", false);
     const n = noticeFor(runTarget("wf1"), "Workflow completed", "run_outcome");
     expect(notify.showNotice(n)).toBe(false);
     expect(shown).toEqual([]);
-    expect(reports()).toEqual([{ body: { id: n.id, outcome: "declined" }, tag: "tag-A" }]);
+    expect(await reports()).toEqual([{ body: { id: n.id, outcome: "declined" }, tag: "tag-A" }]);
   });
 
   it("declines an automatic Bot turn on a client that has not loaded settings: its switch defaults off", () => {
@@ -107,7 +130,7 @@ describe("showNotice", () => {
     expect(shown).toEqual([]);
   });
 
-  it("declines with the master switch off or without the OS permission", () => {
+  it("declines with the master switch off or without the OS permission", async () => {
     notify.setNotificationsEnabled(false);
     const off = noticeFor(chatTarget("c1"), "ask");
     expect(notify.showNotice(off)).toBe(false);
@@ -115,18 +138,18 @@ describe("showNotice", () => {
     shadowNotification("default");
     const denied = noticeFor(chatTarget("c1"), "ask");
     expect(notify.showNotice(denied)).toBe(false);
-    expect(reports().map((r) => r.body)).toEqual([
+    expect((await reports()).map((r) => r.body)).toEqual([
       { id: off.id, outcome: "declined" },
       { id: denied.id, outcome: "declined" },
     ]);
   });
 
-  it("decides one notice id once", () => {
+  it("decides one notice id once", async () => {
     const n = noticeFor(chatTarget("c1"), "ask");
     expect(notify.showNotice(n)).toBe(true);
     expect(notify.showNotice(n)).toBe(false);
     expect(shown).toHaveLength(1);
-    expect(reports()).toHaveLength(1);
+    expect(await reports()).toHaveLength(1);
   });
 
   it("forgets the oldest of more than 256 decided ids", () => {
@@ -138,9 +161,9 @@ describe("showNotice", () => {
     expect(notify.showNotice(first)).toBe(true);
   });
 
-  it("shows a notice with no id and reports nothing", () => {
+  it("shows a notice with no id and reports nothing", async () => {
     expect(notify.showNotice({ ...noticeFor(chatTarget("c1"), "ask"), id: "" })).toBe(true);
     expect(notify.showNotice({ ...noticeFor(chatTarget("c1"), "ask"), id: "" })).toBe(true);
-    expect(reports()).toEqual([]);
+    expect(await reports()).toEqual([]);
   });
 });

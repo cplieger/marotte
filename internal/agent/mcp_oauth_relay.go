@@ -23,6 +23,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/ssrf/v2"
+	"github.com/cplieger/go/urlform"
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
@@ -300,7 +301,7 @@ func matchAdvertisedCallback(pasted *url.URL, authURL string) (*url.URL, error) 
 
 // A fixed set, not a lookup: relayClientFor re-validates at socket time.
 func isLoopbackHost(host string) bool {
-	switch strings.ToLower(host) {
+	switch urlform.FoldHostASCII(host) {
 	case "127.0.0.1", "::1", "localhost":
 		return true
 	}

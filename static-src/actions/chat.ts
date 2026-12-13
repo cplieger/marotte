@@ -8,6 +8,7 @@ import {
   transportAction,
   IDEMPOTENCY_COMMAND_FIELD,
   API_TIMEOUT_MS,
+  CHAT_UNREADABLE,
 } from "./index.js";
 import type { ActionErrorLike } from "./index.js";
 import { readDownload } from "./download.js";
@@ -224,6 +225,7 @@ export const setSupervised = transportAction<
   { prev: boolean }
 >({
   name: "chat.set_supervised",
+  ...CHAT_UNREADABLE,
   effect: "write",
   idempotencyKey: true,
   replay: REPLAY,
@@ -345,6 +347,7 @@ export const MAX_CHAT_NAME_UNITS = 128;
  *  server's `chat_updated`, and a refused name leaves the old one standing. */
 export const renameChat = transportAction<{ chatID: string; name: string }>({
   name: "chat.rename",
+  ...CHAT_UNREADABLE,
   effect: "write",
   idempotencyKey: true,
   replay: REPLAY,
@@ -451,6 +454,9 @@ export const setAttachments = transportAction<{ chatID: string; paths: string[] 
  *  one toast, is the outcome. `idempotencyKey`: a double compact summarizes a summary. */
 export const compactChat = transportAction<{ chatID: string }>({
   name: "chat.compact",
+  // internal/command reasonCompactNotStarted: the call was never sent.
+  noEffect: ["compact_not_started"],
+  preLookup: ["compact_not_started"],
   effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `compact:${chatID}`,
@@ -858,6 +864,7 @@ export const switchModel = transportAction<
   { prev: string; prevEffort: string; thinking: string; thinkingActive: string }
 >({
   name: "chat.switch_model",
+  ...CHAT_UNREADABLE,
   effect: "write",
   networkMode: "always",
   scope: ({ chatID }) => `chat:${chatID}`,

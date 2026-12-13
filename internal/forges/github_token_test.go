@@ -196,3 +196,12 @@ func TestGitHubToken_TheTokenReachesOnlyTheCaller(t *testing.T) {
 		}
 	}
 }
+
+// strings.EqualFold reads U+017F as "s": an API base spelled with it would name
+// api.github.com and be handed github.com's token.
+func TestDotcomGitHub_AUnicodeFoldIsAnotherAPI(t *testing.T) {
+	h := readHandle{kind: KindGitHub, host: "github.com", apiBase: "http\u017F://api.github.com"}
+	if _, ok := dotcomGitHub([]readHandle{h}); ok {
+		t.Errorf("dotcomGitHub(api base %q) = ok, want no github.com connection", h.apiBase)
+	}
+}

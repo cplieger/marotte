@@ -68,6 +68,9 @@ func TestParseRemoteSlug(t *testing.T) {
 		{name: "EncodedBackslashInPath", raw: "https://github.com/a%5cb/c", host: "", slug: ""},
 		{name: "LiteralBackslashSCP", raw: "git@github.com:a/b\\c.git", host: "", slug: ""},
 		{name: "LiteralNULSCP", raw: "git@github.com:a/b\x00c.git", host: "", slug: ""},
+		// The host keeps its bytes: no fold turns a homograph into github.com.
+		{name: "HomographSCP", raw: "git@g\u0130thub.com:a/b.git", host: "g\u0130thub.com", slug: "a/b"},
+		{name: "HomographURL", raw: "https://g\u0130thub.com/a/b", host: "g\u0130thub.com", slug: "a/b"},
 		{
 			name: "QueryIsNotPartOfThePath", raw: "https://github.com/a/b?x=1",
 			host: "github.com", slug: "a/b",
@@ -104,6 +107,11 @@ func TestRemoteWebBase(t *testing.T) {
 		{name: "LocalPath", raw: "/srv/git/thing.git", want: ""},
 		{name: "RemoteHelper", raw: "ext::sh -c whoami", want: ""},
 		{name: "ControlCharInHost", raw: "https://git\x01hub.com/a/b", want: ""},
+		// strings.ToLower folds U+0130 to "i": a fold-equal web base would pick github.com's connection.
+		{name: "HomographHost", raw: "https://g\u0130thub.com/a/b", want: ""},
+		{name: "PercentEncodedHomographHost", raw: "https://g%C4%B0thub.com/a/b", want: ""},
+		{name: "KelvinSignHost", raw: "https://\u212Airo.dev/a/b", want: ""},
+		{name: "SCPStyleHomograph", raw: "git@g\u0130thub.com:cplieger/marotte.git", want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

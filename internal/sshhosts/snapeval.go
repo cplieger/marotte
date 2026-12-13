@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cplieger/go/urlform"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"golang.org/x/sys/unix"
 )
@@ -182,7 +183,7 @@ func mappingMismatches(h *Host, g gValues, home string, winner func(keyword stri
 		}
 		out = append(out, httpreply.FieldError{Field: field, Error: msg})
 	}
-	if got := g.values[kwHostName]; !strings.EqualFold(got, h.HostName) {
+	if got := g.values[kwHostName]; !urlform.EqualASCIIFold(got, h.HostName) {
 		add("hostname", kwHostName, got)
 	}
 	for _, f := range []mappingField{
@@ -281,7 +282,7 @@ func hostLineMatches(patterns []string, alias string) bool {
 	for _, p := range patterns {
 		neg := strings.HasPrefix(p, "!")
 		p = strings.TrimPrefix(p, "!")
-		if ok, _ := path.Match(strings.ToLower(p), strings.ToLower(alias)); ok || p == "*" {
+		if ok, _ := path.Match(urlform.FoldHostASCII(p), urlform.FoldHostASCII(alias)); ok || p == "*" {
 			if neg {
 				return false
 			}
