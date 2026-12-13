@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/cplieger/go/httpcache v1.2.0-dev.7 // indirect
-	github.com/cplieger/go/httpclient v1.2.0 // indirect
+	github.com/cplieger/go/httpclient v1.2.1 // indirect
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.8 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.6 // indirect
