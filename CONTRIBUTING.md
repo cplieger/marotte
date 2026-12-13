@@ -16,7 +16,7 @@ A change to how chats or settings are stored adds no migration code, compatibili
 - A control in the prompt-pill row opens through `pill-expand.ts`, never a floating popup. A popup outside it breaks the one-pill-open-at-a-time rule the other pills share.
 - The image build installs every non-dev package in `static-src/package-lock.json` (`scripts/fetch-npm-deps.sh`), so a version change is just `npm install` in `static-src/`.
 
-## Kept copies
+### Kept copies
 
 - `static-src/legacy-ui/` copies widgets that `@cplieger/ui` dropped after 1.2.0-dev.7, and marotte's interface still runs on them. A change there is a bug fix only, because the move to the package's new widgets deletes the folder in one change.
 - `static-src/tabs-drag.ts` twins the tab drag code of `@cplieger/web-terminal-ui`, `src/features/tabs/strip.ts` and `index.ts`, at the version `static-src/package-lock.json` pins. A shared module would add a runtime dependency to every app that embeds the terminal.
