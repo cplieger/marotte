@@ -244,6 +244,8 @@ func (rs *Runs) openHost(workflowID, session string, presets []string, sb *share
 		rs.coord.goRunForward(chatID, s)
 		return nil
 	})
+	// A failed load holds no door, and its release is nil.
+	loaded := err == nil
 	if marotte.SessionRecordGone(err, session) {
 		slog.Warn("kiro-cli holds no record of a run's launching session, so the run cannot be driven",
 			"workflow_id", workflowID, "session_id", session)
@@ -255,15 +257,19 @@ func (rs *Runs) openHost(workflowID, session string, presets []string, sb *share
 		if !sb.open() {
 			err = fmt.Errorf("%w: the run's launching session ended as it loaded", marotte.ErrBridgeExited)
 		}
-		// Before the load answers: its caller may restart the engine next, which waits for every door.
-		release()
 	}
+	// The door goes back once the host is published or dropped and before the load answers: its caller may restart
+	// the engine next, which waits for every door.
 	if err != nil {
 		rs.bridges.removeIfSame(chatID, sb)
+		if loaded {
+			release()
+		}
 		sb.settled.settle(err)
 		return
 	}
 	rs.router.registerOwner(workflowID, marotte.SessionID(session))
+	release()
 	sb.settled.settle(nil)
 	slog.Info("loaded a run's launching session", "workflow_id", workflowID, "session_id", session)
 }
