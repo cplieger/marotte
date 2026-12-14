@@ -146,7 +146,7 @@ func TestCloseTab_TheFrameCarriesTheListWithEachClosedChatsName(t *testing.T) {
 	if !slices.Equal(got, st.Recent()) {
 		t.Errorf("frame recent = %+v, want the store's list %+v", got, st.Recent())
 	}
-	if f.Version != version {
+	if f.Version.Uint64() != version {
 		t.Errorf("frame version = %d, want the close's %d", f.Version, version)
 	}
 }
@@ -352,7 +352,7 @@ func TestDeleteChatAndCloseTabs_ATablessListedChatLeavesTheListInOneFrame(t *tes
 	if refs, ok := frameRecentRefs(&frames[0]); !ok || !slices.Equal(refs, []string{"c-kept"}) {
 		t.Errorf("frame recent = %v (carried %v), want [c-kept]", refs, ok)
 	}
-	if frames[0].Version != before+1 {
+	if frames[0].Version.Uint64() != before+1 {
 		t.Errorf("frame version = %d, want %d", frames[0].Version, before+1)
 	}
 	if got := refsOf(st.Recent()); !slices.Equal(got, []string{"c-kept"}) {
@@ -445,7 +445,7 @@ func TestTabMutations_PastTheWindowOnlyARealChangeDropsTheEntry(t *testing.T) {
 		if refs, ok := frameRecentRefs(&frames[0]); !ok || len(refs) != 0 {
 			t.Errorf("the pin's frame recent = %v (carried %v), want the emptied list carried", refs, ok)
 		}
-		if frames[0].Changed == nil || !frames[0].Changed.Pinned || frames[0].Version != version || version != before+1 {
+		if frames[0].Changed == nil || !frames[0].Changed.Pinned || frames[0].Version.Uint64() != version || version != before+1 {
 			t.Errorf("the pin's frame = %+v at v%d, want the pinned subject at v%d", frames[0], version, before+1)
 		}
 	})
@@ -499,7 +499,7 @@ func TestTabMutations_PastTheWindowEachRealChangeCarriesTheEmptiedList(t *testin
 				if refs, ok := frameRecentRefs(&frames[0]); !ok || len(refs) != 0 {
 					t.Errorf("the %s's frame recent = %v (carried %v), want the emptied list carried", tc.name, refs, ok)
 				}
-				if frames[0].Version != before+1 {
+				if frames[0].Version.Uint64() != before+1 {
 					t.Errorf("the %s's frame is at v%d, want v%d", tc.name, frames[0].Version, before+1)
 				}
 			})
@@ -557,7 +557,7 @@ func TestRunRecentExpiry_EmitsAtEachEntrysExpiry(t *testing.T) {
 		if refs, ok := frameRecentRefs(&f); !ok || !slices.Equal(refs, []string{"c-b"}) {
 			t.Errorf("expiry frame recent = %v (carried %v), want [c-b]", refs, ok)
 		}
-		if f.Version != version || f.Changed != nil || len(f.RemovedIDs) != 0 || len(f.Order) != 0 {
+		if f.Version.Uint64() != version || f.Changed != nil || len(f.RemovedIDs) != 0 || len(f.Order) != 0 {
 			t.Errorf("expiry frame = %+v, want the list alone at the store's v%d", f, version)
 		}
 

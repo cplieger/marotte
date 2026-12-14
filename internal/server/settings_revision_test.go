@@ -16,6 +16,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func patchSettingsRaw(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
@@ -43,11 +44,11 @@ func TestSettingsRevision_IsOnEveryPayloadAClientAdopts(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
 			t.Fatalf("decode the PATCH answer: %v", err)
 		}
-		if answer.SettingsRevision != want {
+		if answer.SettingsRevision.Uint64() != want {
 			t.Errorf("PATCH %d answer: settings_revision = %d, want %d", want, answer.SettingsRevision, want)
 		}
 		got := getEffective(t, dir)
-		if got.SettingsRevision != want || got.SettingsEpoch == 0 || got.SettingsEpoch != answer.SettingsEpoch {
+		if got.SettingsRevision.Uint64() != want || got.SettingsEpoch == 0 || got.SettingsEpoch != answer.SettingsEpoch {
 			t.Errorf("GET after PATCH %d: epoch %d revision %d, want the answer's epoch %d and revision %d",
 				want, got.SettingsEpoch, got.SettingsRevision, answer.SettingsEpoch, want)
 		}
@@ -55,7 +56,7 @@ func TestSettingsRevision_IsOnEveryPayloadAClientAdopts(t *testing.T) {
 			t.Fatalf("%d events after %d PATCHes, want one each", len(eng.events), want)
 		}
 		last := eng.events[len(eng.events)-1]
-		wantEvent := marotte.SettingsUpdatedPayload{SettingsEpoch: answer.SettingsEpoch, SettingsRevision: want}
+		wantEvent := marotte.SettingsUpdatedPayload{SettingsEpoch: answer.SettingsEpoch, SettingsRevision: wirenum.CounterOf(want)}
 		if p, ok := last.Payload.(marotte.SettingsUpdatedPayload); last.Type != marotte.EventSettingsUpdated || !ok || p != wantEvent {
 			t.Errorf("event after PATCH %d = %s %#v, want settings_updated %#v", want, last.Type, last.Payload, wantEvent)
 		}

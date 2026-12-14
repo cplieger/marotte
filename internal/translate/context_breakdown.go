@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const contextBreakdownSchema = 1
@@ -61,8 +62,8 @@ func contextBreakdownFrom(raw json.RawMessage) *marotte.ContextBreakdown {
 		return nil
 	}
 	out := &marotte.ContextBreakdown{
-		TotalChars: wholeNumber(w.TotalChars),
-		ModelCalls: int(wholeNumber(w.ModelCalls)),
+		TotalChars: wirenum.Int64(wholeNumber(w.TotalChars)),
+		ModelCalls: wirenum.Int(wholeNumber(w.ModelCalls)),
 		Compacted:  w.Compacted,
 		Categories: []marotte.ContextCategory{},
 	}
@@ -79,10 +80,10 @@ func contextBreakdownFrom(raw json.RawMessage) *marotte.ContextBreakdown {
 	}
 	if m := w.Media; m != nil && m.Images+m.Documents > 0 {
 		out.Media = &marotte.ContextMedia{
-			Images:        int(wholeNumber(m.Images)),
-			ImageBytes:    wholeNumber(m.ImageBytes),
-			Documents:     int(wholeNumber(m.Documents)),
-			DocumentBytes: wholeNumber(m.DocumentBytes),
+			Images:        wirenum.Int(wholeNumber(m.Images)),
+			ImageBytes:    wirenum.Int64(wholeNumber(m.ImageBytes)),
+			Documents:     wirenum.Int(wholeNumber(m.Documents)),
+			DocumentBytes: wirenum.Int64(wholeNumber(m.DocumentBytes)),
 		}
 	}
 	return out
@@ -95,9 +96,9 @@ func contextCategoryFrom(key string, body json.RawMessage) (marotte.ContextCateg
 	}
 	c := marotte.ContextCategory{
 		Key:     displayText(key),
-		Chars:   wholeNumber(numberOf(members["chars"])),
+		Chars:   wirenum.Int64(wholeNumber(numberOf(members["chars"]))),
 		Percent: finite(numberOf(members["percent"])),
-		Count:   int(wholeNumber(numberOf(members["count"]))),
+		Count:   wirenum.Int(wholeNumber(numberOf(members["count"]))),
 	}
 	if c.Key == "" || c.Chars <= 0 {
 		return marotte.ContextCategory{}, false
@@ -107,7 +108,7 @@ func contextCategoryFrom(key string, body json.RawMessage) (marotte.ContextCateg
 		Chars float64 `json:"chars"`
 	}
 	if json.Unmarshal(members["omitted"], &omitted) == nil {
-		c.OmittedCount, c.OmittedChars = int(wholeNumber(omitted.Count)), wholeNumber(omitted.Chars)
+		c.OmittedCount, c.OmittedChars = wirenum.Int(wholeNumber(omitted.Count)), wirenum.Int64(wholeNumber(omitted.Chars))
 	}
 	var items []contextItemWire
 	if json.Unmarshal(members["items"], &items) == nil {
@@ -132,9 +133,9 @@ func contextItemFrom(w *contextItemWire) (marotte.ContextItem, bool) {
 	item := marotte.ContextItem{
 		Name:      name,
 		Inclusion: displayText(w.Inclusion),
-		Chars:     wholeNumber(w.Chars),
+		Chars:     wirenum.Int64(wholeNumber(w.Chars)),
 		Percent:   finite(w.Percent),
-		Count:     int(wholeNumber(w.Count)),
+		Count:     wirenum.Int(wholeNumber(w.Count)),
 	}
 	if strings.HasPrefix(w.URI, "file:") && displayText(w.URI) == w.URI {
 		item.URI = w.URI
@@ -151,7 +152,7 @@ func contextPartsOf(members map[string]json.RawMessage) []marotte.ContextPart {
 			continue
 		}
 		if chars := wholeNumber(numberOf(raw)); chars > 0 {
-			parts = append(parts, marotte.ContextPart{Key: displayText(name), Chars: chars})
+			parts = append(parts, marotte.ContextPart{Key: displayText(name), Chars: wirenum.Int64(chars)})
 		}
 	}
 	slices.SortFunc(parts, func(a, b marotte.ContextPart) int {

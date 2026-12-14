@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // recorder is a Sink that assigns seq per turn and keeps every line, so a test can read
@@ -67,9 +68,9 @@ func (r *recorder) Append(_ context.Context, e *marotte.Entry) error {
 		return marotte.ErrSettled
 	}
 	commit()
-	e.Seq = r.seq[e.Turn]
+	e.Seq = wirenum.CounterOf(r.seq[e.Turn])
 	r.seq[e.Turn]++
-	e.Ts = int64(len(r.entries) + 1)
+	e.Ts = wirenum.Int64(len(r.entries) + 1)
 	r.entries = append(r.entries, *e)
 	return nil
 }

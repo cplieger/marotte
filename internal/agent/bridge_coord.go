@@ -25,6 +25,7 @@ import (
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // bridgeCoordinator owns bridge lifecycle, notification forwarding, model
@@ -2333,7 +2334,7 @@ func (bc *bridgeCoordinator) persistModelSwitch(ctx context.Context, chatID maro
 			return false
 		}
 		mv.landOn(c)
-		c.Usage = marotte.Usage{ContextSize: contextSize, Credits: c.Usage.Credits}
+		c.Usage = marotte.Usage{ContextSize: wirenum.Int(contextSize), Credits: c.Usage.Credits}
 		return true
 	}); err != nil {
 		slog.Error("switch_model: persist model", "chat_id", chatID, "error", err)

@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/sanitize"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -110,7 +111,7 @@ func (k *kiroNotices) view() marotte.KiroNoticesPayload {
 func (k *kiroNotices) payloadLocked() marotte.KiroNoticesPayload {
 	return marotte.KiroNoticesPayload{
 		Notices: append([]marotte.KiroNotice{}, k.cur...),
-		Version: marotte.KiroNoticesVersion{BootMS: k.boot, Seq: k.seq},
+		Version: marotte.KiroNoticesVersion{BootMS: wirenum.Int64(k.boot), Seq: wirenum.CounterOf(k.seq)},
 	}
 }
 

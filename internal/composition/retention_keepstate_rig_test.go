@@ -24,6 +24,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -384,7 +385,7 @@ func backdateRecent(t *testing.T, root, ref string, ago time.Duration) {
 	found := false
 	for i := range recent {
 		if recent[i].Ref == ref {
-			recent[i].ClosedAt -= ago.Milliseconds()
+			recent[i].ClosedAt -= wirenum.Int64(ago.Milliseconds())
 			found = true
 		}
 	}

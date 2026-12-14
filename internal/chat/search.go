@@ -270,7 +270,7 @@ func (t *searchTurn) observe(e *marotte.Entry) {
 	case marotte.EntryKindTurnOpen:
 		var open marotte.EntryTurnOpen
 		if json.Unmarshal(e.Payload, &open) == nil {
-			t.n = int(min(open.N, uint64(1<<31-1)))
+			t.n = int(min(open.N, 1<<31-1))
 		}
 	case marotte.EntryKindToolCall:
 		var call marotte.EntryToolCall

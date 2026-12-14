@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // runIdleWindow is the primary, stall bound: progress (a node completing, a step frame) rolls it
@@ -483,7 +484,7 @@ func (rs *Runs) noteRunEnd(ctx context.Context, l *runlease.Lease, reason string
 		State:      marotte.SteerStateRead,
 		Severity:   steerSeverityWarning,
 		OriginRun:  workflowID,
-		ProducedTs: producedTs,
+		ProducedTs: wirenum.Int64(producedTs),
 	})
 }
 

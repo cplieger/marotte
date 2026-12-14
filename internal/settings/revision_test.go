@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/go/jsonx"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func storedStamp(t *testing.T, dir string) stamp {
@@ -66,9 +67,9 @@ func TestUpdate_BumpsTheRevisionOncePerWrite(t *testing.T) {
 		t.Fatal("no settings_epoch after the first write")
 	}
 	want := []marotte.SettingsUpdatedPayload{
-		{SettingsEpoch: epoch, SettingsRevision: 1},
-		{SettingsEpoch: epoch, SettingsRevision: 2},
-		{SettingsEpoch: epoch, SettingsRevision: 3},
+		{SettingsEpoch: wirenum.CounterOf(epoch), SettingsRevision: 1},
+		{SettingsEpoch: wirenum.CounterOf(epoch), SettingsRevision: 2},
+		{SettingsEpoch: wirenum.CounterOf(epoch), SettingsRevision: 3},
 	}
 	if !slices.Equal(ev.got, want) || len(ev.other) != 0 {
 		t.Errorf("events = %v (other %v), want one settings_updated per write with its own stamp %v", ev.got, ev.other, want)
@@ -95,7 +96,7 @@ func TestUpdate_ConcurrentWritesPublishInRevisionOrder(t *testing.T) {
 		t.Fatalf("%d events for %d writes, want one each", len(ev.got), writers)
 	}
 	for i, p := range ev.got {
-		if p.SettingsRevision != uint64(i+1) {
+		if p.SettingsRevision.Uint64() != uint64(i+1) {
 			t.Errorf("event %d carries revision %d, want %d: %v", i, p.SettingsRevision, i+1, ev.got)
 			break
 		}
@@ -196,7 +197,7 @@ func TestStamp_PersistsInConfigJSONAcrossAReload(t *testing.T) {
 	forgetProcess(dir)
 
 	effective, rejected := EffectiveFrom(readConfig(t, dir))
-	if len(rejected) > 0 || effective.SettingsEpoch != before.epoch || effective.SettingsRevision != 2 {
+	if len(rejected) > 0 || effective.SettingsEpoch.Uint64() != before.epoch || effective.SettingsRevision != 2 {
 		t.Errorf("EffectiveFrom(config.json) = epoch %d revision %d (rejected %v), want %d and 2",
 			effective.SettingsEpoch, effective.SettingsRevision, rejected, before.epoch)
 	}

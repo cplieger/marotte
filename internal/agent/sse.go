@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -164,12 +165,11 @@ func (rt *Runtime) streamInitialState(sw *sse.Writer, h *sse.Hello, legacy bool)
 	}
 	if legacy {
 		// The v2 bundle reads floor 0 as "not resumed, refetch".
-		var floor uint64
+		var floor wirenum.Counter
 		if h.Resumed {
-			floor = h.Floor
+			floor = wirenum.CounterOf(h.Floor)
 		}
-		head := h.Head
-		connected.Floor, connected.Head = &floor, &head
+		connected.Floor, connected.Head = &floor, new(wirenum.CounterOf(h.Head))
 	}
 	writeEvent := func(evt marotte.ServerEvent) error {
 		data, err := json.Marshal(evt)

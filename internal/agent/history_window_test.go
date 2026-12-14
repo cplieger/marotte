@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // waitShown polls the tab store until the History list it serves is want, failing after a few seconds with the
@@ -42,8 +43,8 @@ func TestSettingsWritten_ReappliesTheHistoryWindow(t *testing.T) {
 	doc, err := json.Marshal(map[string]any{
 		"tabs": []any{},
 		"recent": []marotte.RecentClose{
-			{Ref: "c-10h", Name: "Ten", ClosedAt: now.Add(-10 * time.Hour).UnixMilli()},
-			{Ref: "c-30h", Name: "Thirty", ClosedAt: now.Add(-30 * time.Hour).UnixMilli()},
+			{Ref: "c-10h", Name: "Ten", ClosedAt: wirenum.Int64(now.Add(-10 * time.Hour).UnixMilli())},
+			{Ref: "c-30h", Name: "Thirty", ClosedAt: wirenum.Int64(now.Add(-30 * time.Hour).UnixMilli())},
 		},
 		"version": 2,
 	})

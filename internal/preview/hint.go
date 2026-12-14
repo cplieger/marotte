@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"golang.org/x/net/html"
 )
 
@@ -91,7 +92,7 @@ func previewMetaHint(content string) *marotte.PreviewHint {
 		return &marotte.PreviewHint{Preset: p, Source: marotte.PreviewHintMeta}
 	}
 	if w, ok := hintWidth(v); ok {
-		return &marotte.PreviewHint{Width: w, Source: marotte.PreviewHintMeta}
+		return &marotte.PreviewHint{Width: wirenum.Int(w), Source: marotte.PreviewHintMeta}
 	}
 	return nil
 }
@@ -103,7 +104,7 @@ func viewportHint(content string) *marotte.PreviewHint {
 			continue
 		}
 		if w, ok := hintWidth(strings.TrimSpace(v)); ok {
-			return &marotte.PreviewHint{Width: w, Source: marotte.PreviewHintViewport}
+			return &marotte.PreviewHint{Width: wirenum.Int(w), Source: marotte.PreviewHintViewport}
 		}
 		return nil
 	}

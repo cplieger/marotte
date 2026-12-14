@@ -41,7 +41,7 @@ func armed(id, name string, armedAt int64, triggers ...rule.Trigger) rule.Rule {
 }
 
 func activeBot(rules ...rule.Rule) *Bot {
-	return &Bot{StartedAt: at(-time.Hour), Rules: rules}
+	return &Bot{StartedAt: wirenum.Int64(at(-time.Hour)), Rules: rules}
 }
 
 func botHeader(t *testing.T, c *Chat) BotSummary {
@@ -65,7 +65,7 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 		{
 			name: "one interval from its arming",
 			chat: Chat{Bot: activeBot(armed("r1", "Heartbeat", at(0), everyLast("t1", 30)))},
-			want: BotSummary{NextAt: at(30 * time.Minute), NextRule: "Heartbeat", NextTimedAt: at(30 * time.Minute), NextTimedRule: "Heartbeat", Rules: 1},
+			want: BotSummary{NextAt: wirenum.Int64(at(30 * time.Minute)), NextRule: "Heartbeat", NextTimedAt: wirenum.Int64(at(30 * time.Minute)), NextTimedRule: "Heartbeat", Rules: 1},
 		},
 		{
 			name: "an interval from its last evaluation",
@@ -74,17 +74,17 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 				r.Status.Triggers["t1"] = rule.TriggerState{ArmedAt: wirenum.Int64(at(0)), LastAt: wirenum.Int64(at(45 * time.Minute))}
 				return r
 			}())},
-			want: BotSummary{NextAt: at(75 * time.Minute), NextRule: "Heartbeat", NextTimedAt: at(75 * time.Minute), NextTimedRule: "Heartbeat", Rules: 1},
+			want: BotSummary{NextAt: wirenum.Int64(at(75 * time.Minute)), NextRule: "Heartbeat", NextTimedAt: wirenum.Int64(at(75 * time.Minute)), NextTimedRule: "Heartbeat", Rules: 1},
 		},
 		{
 			name: "an overdue trigger states its due time, not the write's",
 			chat: Chat{Bot: activeBot(armed("r1", "Heartbeat", at(-3*time.Hour), everyLast("t1", 30)))},
-			want: BotSummary{NextAt: at(-150 * time.Minute), NextRule: "Heartbeat", NextTimedAt: at(-150 * time.Minute), NextTimedRule: "Heartbeat", Rules: 1},
+			want: BotSummary{NextAt: wirenum.Int64(at(-150 * time.Minute)), NextRule: "Heartbeat", NextTimedAt: wirenum.Int64(at(-150 * time.Minute)), NextTimedRule: "Heartbeat", Rules: 1},
 		},
 		{
 			name: "an idle trigger counts from the last turn's end",
 			chat: Chat{LastTurnEndedAt: at(10 * time.Minute), Bot: activeBot(armed("r1", "Check in", at(0), everyIdle("t1", 120)))},
-			want: BotSummary{NextAt: at(130 * time.Minute), NextRule: "Check in", IdleMinutes: 120, IdleRule: "Check in", Rules: 1},
+			want: BotSummary{NextAt: wirenum.Int64(at(130 * time.Minute)), NextRule: "Check in", IdleMinutes: 120, IdleRule: "Check in", Rules: 1},
 		},
 		{
 			name: "an idle trigger of 120 minutes beside an at trigger",
@@ -93,8 +93,8 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 				armed("r2", "Daily", at(0), atDaily("t2", "16:00")),
 			)},
 			want: BotSummary{
-				NextAt: at(130 * time.Minute), NextRule: "Check in",
-				NextTimedAt: at(4 * time.Hour), NextTimedRule: "Daily",
+				NextAt: wirenum.Int64(at(130 * time.Minute)), NextRule: "Check in",
+				NextTimedAt: wirenum.Int64(at(4 * time.Hour)), NextTimedRule: "Daily",
 				IdleMinutes: 120, IdleRule: "Check in", Rules: 2,
 			},
 		},
@@ -104,7 +104,7 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 				armed("r1", "Long", at(0), everyIdle("t1", 120)),
 				armed("r2", "Short", at(100*time.Minute), everyIdle("t2", 30)),
 			)},
-			want: BotSummary{NextAt: at(120 * time.Minute), NextRule: "Long", IdleMinutes: 30, IdleRule: "Short", Rules: 2},
+			want: BotSummary{NextAt: wirenum.Int64(at(120 * time.Minute)), NextRule: "Long", IdleMinutes: 30, IdleRule: "Short", Rules: 2},
 		},
 		{
 			name: "ties go to the first in rule order",
@@ -112,12 +112,12 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 				armed("r1", "First", at(0), everyIdle("t1", 60)),
 				armed("r2", "Second", at(0), everyIdle("t2", 60)),
 			)},
-			want: BotSummary{NextAt: at(time.Hour), NextRule: "First", IdleMinutes: 60, IdleRule: "First", Rules: 2},
+			want: BotSummary{NextAt: wirenum.Int64(at(time.Hour)), NextRule: "First", IdleMinutes: 60, IdleRule: "First", Rules: 2},
 		},
 		{
 			name: "the earliest of one rule's triggers",
 			chat: Chat{Bot: activeBot(armed("r1", "Both", at(0), everyLast("t1", 90), atDaily("t2", "13:00")))},
-			want: BotSummary{NextAt: at(time.Hour), NextRule: "Both", NextTimedAt: at(time.Hour), NextTimedRule: "Both", Rules: 1},
+			want: BotSummary{NextAt: wirenum.Int64(at(time.Hour)), NextRule: "Both", NextTimedAt: wirenum.Int64(at(time.Hour)), NextTimedRule: "Both", Rules: 1},
 		},
 		{
 			name: "a disabled rule is neither counted nor scheduled",
@@ -125,7 +125,7 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 				func() rule.Rule { r := armed("r1", "Off", at(0), everyLast("t1", 5)); r.Spec.Enabled = false; return r }(),
 				armed("r2", "On", at(0), everyLast("t2", 60)),
 			)},
-			want: BotSummary{NextAt: at(time.Hour), NextRule: "On", NextTimedAt: at(time.Hour), NextTimedRule: "On", Rules: 1},
+			want: BotSummary{NextAt: wirenum.Int64(at(time.Hour)), NextRule: "On", NextTimedAt: wirenum.Int64(at(time.Hour)), NextTimedRule: "On", Rules: 1},
 		},
 		{
 			name: "a trigger never armed is not scheduled",
@@ -146,7 +146,7 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 			name: "a closed Bot has no next time",
 			chat: Chat{Bot: func() *Bot {
 				b := activeBot(armed("r1", "Heartbeat", at(0), everyIdle("t1", 30)))
-				b.ClosedAt = at(time.Minute)
+				b.ClosedAt = wirenum.Int64(at(time.Minute))
 				return b
 			}()},
 			want:  BotSummary{Rules: 1},
@@ -165,7 +165,7 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 				r.Status.LastFailure = &rule.Mark{At: wirenum.Int64(at(time.Minute)), Trigger: "t1", EventID: "e1", Reason: "the Bot's queue is full"}
 				return r
 			}())},
-			want: BotSummary{NextAt: at(30 * time.Minute), NextRule: "Heartbeat", NextTimedAt: at(30 * time.Minute), NextTimedRule: "Heartbeat", Rules: 1, Attention: botAttentionRuleFailed},
+			want: BotSummary{NextAt: wirenum.Int64(at(30 * time.Minute)), NextRule: "Heartbeat", NextTimedAt: wirenum.Int64(at(30 * time.Minute)), NextTimedRule: "Heartbeat", Rules: 1, Attention: botAttentionRuleFailed},
 		},
 		{
 			name: "the rules version is the record's",
@@ -266,7 +266,7 @@ func TestChat_ABotsRulesRoundTripThroughChatJSON(t *testing.T) {
 	r.Status.Sent = []wirenum.Int64{wirenum.Int64(at(time.Minute))}
 	r.Status.Queue = []rule.QueuedEvent{{Stage: rule.StageFired, Trigger: "t2", EventID: "at:t2:2", Data: json.RawMessage(`{"block":{}}`), SeenAt: wirenum.Int64(at(2 * time.Minute)), Depth: 1}}
 	r.Status.Dropped = 2
-	bot := Bot{Goal: "g", StartedAt: at(-time.Hour), SpecVersion: 4, RulesVersion: 9, Rules: []rule.Rule{r}}
+	bot := Bot{Goal: "g", StartedAt: wirenum.Int64(at(-time.Hour)), SpecVersion: 4, RulesVersion: 9, Rules: []rule.Rule{r}}
 	raw, err := json.Marshal(&Chat{ID: "c1", Bot: &bot, LastTurnEndedAt: at(5 * time.Minute)})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)

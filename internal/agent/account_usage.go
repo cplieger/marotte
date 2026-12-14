@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // accountUsageCallTimeout bounds one _kiro/account/getUsage round-trip so a wedged RPC cannot pin its caller.
@@ -97,7 +98,7 @@ func parseAccountUsage(raw json.RawMessage) (*marotte.AccountUsage, error) {
 			Limit:           b.Limit,
 			CurrentOverages: b.CurrentOverages,
 			OverageCharges:  b.OverageCharges,
-			Percentage:      b.Percentage,
+			Percentage:      wirenum.Int(b.Percentage),
 			HasLimit:        b.HasLimit,
 		})
 	}

@@ -387,7 +387,7 @@ func TestCmdBotSave_AStartsHeldKickoffKeepsNoBotCommandWaiting(t *testing.T) {
 		}
 
 		run("bot_save", func(ctx context.Context, cmd *marotte.ClientCommand) (any, error) { return cmdBotSave(ctx, roles, cmd) },
-			botSaveReq(t, "c-bot", &marotte.BotSaveCommand{Name: "Watcher", Goal: "Keep main green.", BaseVersion: version}))
+			botSaveReq(t, "c-bot", &marotte.BotSaveCommand{Name: "Watcher", Goal: "Keep main green.", BaseVersion: int(version)}))
 		synctest.Wait()
 		run("rename_chat", rename, renameReq(t, "c-bot", "CI watcher"))
 		synctest.Wait()

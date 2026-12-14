@@ -355,7 +355,7 @@ func TestLedger_ThePushCarriesTheRaiseTimeAndTheSendTime(t *testing.T) {
 		raisedAt := r.clock.Now().UnixMilli()
 		r.raise(t, finished("c1", "done"), 3)
 		got := r.awaitPushTo(t, epA)
-		if len(got) != 1 || got[0].RaisedAt != raisedAt || got[0].PushedAt != raisedAt {
+		if len(got) != 1 || int64(got[0].RaisedAt) != raisedAt || int64(got[0].PushedAt) != raisedAt {
 			t.Errorf("pushes = %+v, want one raised and sent at %d", got, raisedAt)
 		}
 	})
@@ -370,11 +370,11 @@ func TestLedger_ThePushCarriesTheRaiseTimeAndTheSendTime(t *testing.T) {
 		releasedAt := r.clock.Now().UnixMilli()
 
 		frames := r.framesNow()
-		if len(frames) == 0 || frames[0].RaisedAt != raisedAt || frames[0].PushedAt != 0 {
+		if len(frames) == 0 || int64(frames[0].RaisedAt) != raisedAt || frames[0].PushedAt != 0 {
 			t.Errorf("frames = %+v, want the first stamped raised_at %d and no pushed_at", frames, raisedAt)
 		}
 		got := r.awaitPushTo(t, epA)
-		if len(got) != 1 || got[0].RaisedAt != raisedAt || got[0].PushedAt != releasedAt {
+		if len(got) != 1 || int64(got[0].RaisedAt) != raisedAt || int64(got[0].PushedAt) != releasedAt {
 			t.Errorf("pushes = %+v, want one raised at %d and sent at the release, %d", got, raisedAt, releasedAt)
 		}
 	})
@@ -394,7 +394,7 @@ func TestLedger_ThePushCarriesTheRaiseTimeAndTheSendTime(t *testing.T) {
 		r.leave()
 		waitFor(t, "both held pushes", func() bool { return len(r.pushes()) == 2 })
 		got := r.pushes()
-		if got[1].payload.Title != "second" || got[1].payload.PushedAt != sentLate {
+		if got[1].payload.Title != "second" || int64(got[1].payload.PushedAt) != sentLate {
 			t.Errorf("second push = %+v, want it sent at %d, after the first push's 3 minutes", got[1].payload, sentLate)
 		}
 	})

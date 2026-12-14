@@ -12,12 +12,13 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func revertRecord(f *logFixture, carrier, from, through string, fromN uint64) {
 	f.t.Helper()
 	f.append(carrier, "", from+":revert", marotte.EntryKindTurnRevert, marotte.EntryTurnRevert{
-		From: from, FromN: fromN, Through: through, Cause: marotte.TurnRevertCauseRewind,
+		From: from, FromN: wirenum.CounterOf(fromN), Through: through, Cause: marotte.TurnRevertCauseRewind,
 	})
 }
 
@@ -841,7 +842,7 @@ func ordinalOfTurnIn(t *testing.T, entries []marotte.Entry, turn string) uint64 
 		if err := json.Unmarshal(entries[i].Payload, &open); err != nil {
 			t.Fatalf("parse the turn_open of %q: %v", turn, err)
 		}
-		return open.N
+		return open.N.Uint64()
 	}
 	t.Fatalf("the read holds no turn_open for %q", turn)
 	return 0

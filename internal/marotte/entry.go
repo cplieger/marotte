@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // EntryKind is the discriminator of an Entry's payload, shared by the chat log and the
@@ -95,9 +97,9 @@ type Entry struct {
 	// Payload is the payload type Kind selects.
 	Payload json.RawMessage `json:"payload"`
 	// Seq is per turn, contiguous from 0 (turn_open), assigned at append.
-	Seq uint64 `json:"seq"`
+	Seq wirenum.Counter `json:"seq"`
 	// Ts is the appender's wall clock at append: metadata, never compared.
-	Ts int64 `json:"ts"`
+	Ts wirenum.Int64 `json:"ts"`
 }
 
 // OpenEntry is a text or thinking entry still coalescing deltas. It has no Seq until it
@@ -111,7 +113,7 @@ type OpenEntry struct {
 	// Text is the content coalesced so far.
 	Text string `json:"text"`
 	// N is the count of deltas applied so far.
-	N uint64 `json:"n"`
+	N wirenum.Counter `json:"n"`
 }
 
 // TurnOpenSourceName is the wire spelling of what opened a turn; TurnOpenSource maps onto
@@ -194,7 +196,7 @@ type EntryTurnOpen struct {
 	// KASTurnID is KAS's id for the turn, from the bracket that opened a wire turn or from the replay.
 	KASTurnID string `json:"kas_turn_id,omitempty"`
 	// N is the transcript ordinal the appender assigns at open, from 1.
-	N uint64 `json:"n"`
+	N wirenum.Counter `json:"n"`
 }
 
 // EntryTurnBind is the turn_bind payload: the id KAS holds the prompt under and
@@ -267,9 +269,9 @@ type EntryToolCall struct {
 	Diffs        []ToolDiff       `json:"diffs,omitempty"`
 	OutputSpans  []TextSpan       `json:"output_spans,omitempty"`
 	Loaded       []LoadedResource `json:"loaded,omitempty"`
-	Ts           int64            `json:"ts"`
-	DurationMs   int              `json:"duration_ms,omitempty"`
-	OutputBytes  int              `json:"output_bytes,omitempty"`
+	Ts           wirenum.Int64    `json:"ts"`
+	DurationMs   wirenum.Int      `json:"duration_ms,omitempty"`
+	OutputBytes  wirenum.Int      `json:"output_bytes,omitempty"`
 	HasFull      bool             `json:"has_full,omitempty"`
 	Declined     bool             `json:"declined,omitempty"`
 	Printed      bool             `json:"printed,omitempty"`
@@ -320,8 +322,8 @@ type EntryToolResult struct {
 	Loaded       []LoadedResource `json:"loaded,omitempty"`
 	// Input is set only when an update revised the create's input; absent means the create's stands.
 	Input       json.RawMessage `json:"input,omitempty"`
-	DurationMs  int             `json:"duration_ms,omitempty"`
-	OutputBytes int             `json:"output_bytes,omitempty"`
+	DurationMs  wirenum.Int     `json:"duration_ms,omitempty"`
+	OutputBytes wirenum.Int     `json:"output_bytes,omitempty"`
 	HasFull     bool            `json:"has_full,omitempty"`
 	Declined    bool            `json:"declined,omitempty"`
 	// Printed is ToolCall's.
@@ -381,9 +383,9 @@ type EntrySteer struct {
 	Chat      ChatID   `json:"chat,omitempty"`
 	Resends   []string `json:"resends,omitempty"`
 	// Parts are the rows a steer read as one batch carried, in order, which recall offers one by one instead of Text.
-	Parts      []PromptPart `json:"parts,omitempty"`
-	ProducedTs int64        `json:"produced_ts,omitempty"`
-	ReadTs     int64        `json:"read_ts,omitempty"`
+	Parts      []PromptPart  `json:"parts,omitempty"`
+	ProducedTs wirenum.Int64 `json:"produced_ts,omitempty"`
+	ReadTs     wirenum.Int64 `json:"read_ts,omitempty"`
 	// Cleared marks a workflow message its receiver's buffer was emptied of with no proof it was read
 	// or dropped; State stays absent, since which is not known.
 	Cleared bool `json:"cleared,omitempty"`
@@ -404,11 +406,11 @@ type EntrySteerAck struct {
 // named it unread. It renders on that message's row, not where it sits. KASID is the id KAS
 // persisted the message under, which its replay row carries.
 type EntrySteerDelivered struct {
-	SteerID string `json:"steer_id"`
-	KASID   string `json:"kas_id,omitempty"`
-	ReadTs  int64  `json:"read_ts"`
-	Cleared bool   `json:"cleared,omitempty"`
-	Dropped bool   `json:"dropped,omitempty"`
+	SteerID string        `json:"steer_id"`
+	KASID   string        `json:"kas_id,omitempty"`
+	ReadTs  wirenum.Int64 `json:"read_ts"`
+	Cleared bool          `json:"cleared,omitempty"`
+	Dropped bool          `json:"dropped,omitempty"`
 }
 
 // SteerDeliveredID is the steer_delivered entry id for a steer: `<steer>:delivered`.
@@ -571,7 +573,7 @@ type EntryTurnRevert struct {
 	Through      string          `json:"through"`
 	KASMessageID string          `json:"kas_message_id"`
 	Cause        TurnRevertCause `json:"cause"`
-	FromN        uint64          `json:"from_n"`
+	FromN        wirenum.Counter `json:"from_n"`
 }
 
 // TurnRevertCause is why a range was reverted. The client's wording is total over the
@@ -694,8 +696,8 @@ type EntryAppCall struct {
 	DecidedBy        AppCallDecider  `json:"decided_by,omitempty"`
 	Status           AppCallStatus   `json:"status,omitempty"`
 	ArgumentsPreview json.RawMessage `json:"arguments_preview,omitempty"`
-	ResultBytes      int             `json:"result_bytes,omitempty"`
-	More             int             `json:"more,omitempty"`
+	ResultBytes      wirenum.Int     `json:"result_bytes,omitempty"`
+	More             wirenum.Int     `json:"more,omitempty"`
 	// CancelSent is set once the view's call was cancelled and the engine told; Status is what followed.
 	CancelSent bool `json:"cancel_sent,omitempty"`
 }
@@ -781,8 +783,8 @@ func CodeReviewNoticeID(messageID string) string { return "code-review:" + messa
 type ContextBreakdown struct {
 	Media      *ContextMedia     `json:"media,omitempty"`
 	Categories []ContextCategory `json:"categories"`
-	TotalChars int64             `json:"total_chars"`
-	ModelCalls int               `json:"model_calls"`
+	TotalChars wirenum.Int64     `json:"total_chars"`
+	ModelCalls wirenum.Int       `json:"model_calls"`
 	Compacted  bool              `json:"compacted,omitempty"`
 }
 
@@ -792,46 +794,46 @@ type ContextCategory struct {
 	Key          string        `json:"key"`
 	Parts        []ContextPart `json:"parts,omitempty"`
 	Items        []ContextItem `json:"items,omitempty"`
-	Chars        int64         `json:"chars"`
+	Chars        wirenum.Int64 `json:"chars"`
 	Percent      float64       `json:"percent"`
-	OmittedChars int64         `json:"omitted_chars,omitempty"`
-	Count        int           `json:"count,omitempty"`
-	OmittedCount int           `json:"omitted_count,omitempty"`
+	OmittedChars wirenum.Int64 `json:"omitted_chars,omitempty"`
+	Count        wirenum.Int   `json:"count,omitempty"`
+	OmittedCount wirenum.Int   `json:"omitted_count,omitempty"`
 }
 
 // ContextItem is one member of a category: a steering document, a tool, an MCP server, an
 // attached file. URI is set only for a file: link; Inclusion is KAS's open vocabulary (always,
 // fileMatch, auto, …).
 type ContextItem struct {
-	Name      string  `json:"name"`
-	URI       string  `json:"uri,omitempty"`
-	Inclusion string  `json:"inclusion,omitempty"`
-	Chars     int64   `json:"chars"`
-	Percent   float64 `json:"percent"`
-	Count     int     `json:"count,omitempty"`
+	Name      string        `json:"name"`
+	URI       string        `json:"uri,omitempty"`
+	Inclusion string        `json:"inclusion,omitempty"`
+	Chars     wirenum.Int64 `json:"chars"`
+	Percent   float64       `json:"percent"`
+	Count     wirenum.Int   `json:"count,omitempty"`
 }
 
 // ContextPart is one named sub-total of a category.
 type ContextPart struct {
-	Key   string `json:"key"`
-	Chars int64  `json:"chars"`
+	Key   string        `json:"key"`
+	Chars wirenum.Int64 `json:"chars"`
 }
 
 // ContextMedia counts the images and documents a request attached.
 type ContextMedia struct {
-	ImageBytes    int64 `json:"image_bytes"`
-	DocumentBytes int64 `json:"document_bytes"`
-	Images        int   `json:"images"`
-	Documents     int   `json:"documents"`
+	ImageBytes    wirenum.Int64 `json:"image_bytes"`
+	DocumentBytes wirenum.Int64 `json:"document_bytes"`
+	Images        wirenum.Int   `json:"images"`
+	Documents     wirenum.Int   `json:"documents"`
 }
 
 // TurnFirstOutput is the wait before a turn's first displayed output, in whole ms from KAS's
 // stamps: Total from the prompt's arrival, Setup until the first model request left, Model from
 // then to the model's first token. Setup and Model are 0 when KAS's stamps could not place them.
 type TurnFirstOutput struct {
-	TotalMs int64 `json:"total_ms"`
-	SetupMs int64 `json:"setup_ms,omitempty"`
-	ModelMs int64 `json:"model_ms,omitempty"`
+	TotalMs wirenum.Int64 `json:"total_ms"`
+	SetupMs wirenum.Int64 `json:"setup_ms,omitempty"`
+	ModelMs wirenum.Int64 `json:"model_ms,omitempty"`
 }
 
 // FailureKind names a turn failure with a reader-facing remedy. A registered

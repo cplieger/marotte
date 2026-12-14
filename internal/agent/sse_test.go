@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // The transport is github.com/cplieger/go/sse's and tested there; these pin marotte's layer: emit and its
@@ -174,7 +175,7 @@ func textEntry(t *testing.T, turn string, seq uint64, text string) marotte.Entry
 	if err != nil {
 		t.Fatalf("marshal text entry: %v", err)
 	}
-	return marotte.Entry{ID: fmt.Sprintf("%s-%d", turn, seq), Turn: turn, Kind: marotte.EntryKindText, Payload: payload, Seq: seq}
+	return marotte.Entry{ID: fmt.Sprintf("%s-%d", turn, seq), Turn: turn, Kind: marotte.EntryKindText, Payload: payload, Seq: wirenum.CounterOf(seq)}
 }
 
 // TestEmit_AnUnstampedFrameOverTheCapIsDroppedWithAnError pins that no subject, no fetch to substitute.
@@ -582,7 +583,7 @@ func TestHandleSSE_OnlyAReconnectAppliesNotificationTogglesEditedWhileTheStreamW
 
 func commandAsk(id int64, text string) marotte.ServerEvent {
 	return marotte.NewEvent(marotte.EventPermissionNeeded, "c1", marotte.PermissionNeededPayload{
-		RequestID: id, Command: &marotte.PermissionCommand{Text: text},
+		RequestID: wirenum.Int64(id), Command: &marotte.PermissionCommand{Text: text},
 	})
 }
 
@@ -614,7 +615,7 @@ func TestFitPendingItems_PastTheBudgetTheRemainingAsksLoseTheirCommandText(t *te
 		marotte.NewEvent(marotte.EventSteerQueued, "c1", marotte.SteerQueuedPayload{}),
 	}
 	slimAsk := marshalLen(t, marotte.NewEvent(marotte.EventPermissionNeeded, "c1", marotte.PermissionNeededPayload{
-		RequestID: 3, Command: &marotte.PermissionCommand{OmittedBytes: len(text)},
+		RequestID: 3, Command: &marotte.PermissionCommand{OmittedBytes: wirenum.Int(len(text))},
 	}))
 	budget := marshalLen(t, events[0]) + marshalLen(t, events[1]) + 2*slimAsk + marshalLen(t, events[4])
 
@@ -634,7 +635,7 @@ func TestFitPendingItems_PastTheBudgetTheRemainingAsksLoseTheirCommandText(t *te
 		if c == nil || c.Text != want {
 			t.Fatalf("ask %d lost its command, or kept the wrong text; want %d bytes", i+1, len(want))
 		}
-		if want == "" && c.OmittedBytes != len(text) {
+		if want == "" && int(c.OmittedBytes) != len(text) {
 			t.Errorf("ask %d omitted_bytes = %d, want %d so the card states what it hides", i+1, c.OmittedBytes, len(text))
 		}
 	}
@@ -663,7 +664,7 @@ func TestFitPendingItems_PastTheBudgetACreateSessionAskLosesItsTaskText(t *testi
 	if err := json.Unmarshal(items[0], &evt); err != nil {
 		t.Fatal(err)
 	}
-	want := marotte.CreateSessionAsk{Prompt: marotte.PermissionCommand{OmittedBytes: len(task)}, Agent: "reviewer"}
+	want := marotte.CreateSessionAsk{Prompt: marotte.PermissionCommand{OmittedBytes: wirenum.Int(len(task))}, Agent: "reviewer"}
 	if got := evt.Payload.CreateSession; got == nil || *got != want {
 		t.Errorf("CreateSession = %+v, want %+v", got, want)
 	}
@@ -688,7 +689,7 @@ func TestHandleSSE_APendingSetOverOneFrameStillOpensTheStream(t *testing.T) {
 	const asks = 160
 	for i := range asks {
 		h.bus.pendingPerms.add(int64(i+1), "", marotte.NewEvent(marotte.EventPermissionNeeded, "c1",
-			marotte.PermissionNeededPayload{RequestID: int64(i + 1), Command: &marotte.PermissionCommand{
+			marotte.PermissionNeededPayload{RequestID: wirenum.Int64(i + 1), Command: &marotte.PermissionCommand{
 				Text: strings.Repeat("h", 4<<10), Tail: strings.Repeat("t", 4<<10), OmittedBytes: 100,
 			}}), nil)
 	}

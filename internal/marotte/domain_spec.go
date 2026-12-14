@@ -1,6 +1,10 @@
 package marotte
 
-import "time"
+import (
+	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // SpecDocRole is which of a spec directory's documents a file is. The set is
 // closed: bugfix.md is reported as requirements, and any other markdown file
@@ -87,7 +91,7 @@ type SpecDoc struct {
 	// Tasks is the parsed task tree of the tasks document.
 	Tasks []SpecTaskNode `json:"tasks,omitempty"`
 	// UnreadableLines counts lines shaped like a task that Kiro's parser refuses.
-	UnreadableLines int `json:"unreadable_lines,omitempty"`
+	UnreadableLines wirenum.Int `json:"unreadable_lines,omitempty"`
 	// TooLarge reports a file over the editor's read cap; Content is then empty.
 	TooLarge bool `json:"too_large,omitempty"`
 }
@@ -97,7 +101,7 @@ type SpecTaskNode struct {
 	// Wave is the parallel batch the tasks document's dependency graph puts
 	// this task in, nil when it names none. A POINTER because 0 is a real
 	// wave id: an absent wave must not read as the first one.
-	Wave *int `json:"wave,omitempty"`
+	Wave *wirenum.Int `json:"wave,omitempty"`
 	// Number is the dotted task number, empty when the line carries none.
 	Number string `json:"number"`
 	// Text is the task text verbatim; it is the id Kiro resolves a task by.
@@ -113,9 +117,9 @@ type SpecTaskNode struct {
 	// Children is always present on the wire, empty for a leaf.
 	Children []SpecTaskNode `json:"children"`
 	// Line is the 1-based line number of the task line.
-	Line int `json:"line"`
+	Line wirenum.Int `json:"line"`
 	// Indent is the raw character count of the line's leading whitespace.
-	Indent int `json:"indent"`
+	Indent wirenum.Int `json:"indent"`
 	// Queued reports a "[~]" box, which is pending with queued set.
 	Queued bool `json:"queued"`
 	// Optional reports a "*" after the box.
@@ -127,16 +131,16 @@ type SpecTaskNode struct {
 // SpecProgress counts a tasks document's REQUIRED leaves. Queued is a subset
 // of Pending, and Pending + InProgress + Completed == Total.
 type SpecProgress struct {
-	Pending    int `json:"pending"`
-	InProgress int `json:"in_progress"`
-	Completed  int `json:"completed"`
-	Queued     int `json:"queued"`
-	Total      int `json:"total"`
+	Pending    wirenum.Int `json:"pending"`
+	InProgress wirenum.Int `json:"in_progress"`
+	Completed  wirenum.Int `json:"completed"`
+	Queued     wirenum.Int `json:"queued"`
+	Total      wirenum.Int `json:"total"`
 }
 
 // SpecTruncated reports a task tree cut at the node cap: Returned nodes of
 // Total in the file.
 type SpecTruncated struct {
-	Returned int `json:"returned"`
-	Total    int `json:"total"`
+	Returned wirenum.Int `json:"returned"`
+	Total    wirenum.Int `json:"total"`
 }

@@ -1,5 +1,7 @@
 package marotte
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // KiroNoticeSeverity is a Kiro service notice's level.
 type KiroNoticeSeverity string
 
@@ -27,8 +29,8 @@ type KiroNotice struct {
 // KiroNoticesVersion orders lists that reach a reader by two paths, GET /api/kiro-notices and the kiro_notices
 // event, as EngineStatusVersion does: newer is the higher (BootMS, Seq), compared in that order.
 type KiroNoticesVersion struct {
-	BootMS int64  `json:"boot_ms"`
-	Seq    uint64 `json:"seq"`
+	BootMS wirenum.Int64   `json:"boot_ms"`
+	Seq    wirenum.Counter `json:"seq"`
 }
 
 // KiroNoticesPayload is the kiro_notices event's payload and GET /api/kiro-notices: the whole current list, which

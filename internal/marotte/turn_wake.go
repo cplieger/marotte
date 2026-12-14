@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // WakeReason is what started an agent-initiated turn, as the turn_wake entry names it. A
@@ -89,7 +91,7 @@ type EntryTurnWake struct {
 	StopNode      string      `json:"stop_node,omitempty"`
 	Loop          string      `json:"loop,omitempty"`
 	Steers        []WakeSteer `json:"steers,omitempty"`
-	MaxIterations int         `json:"max_iterations,omitempty"`
+	MaxIterations wirenum.Int `json:"max_iterations,omitempty"`
 }
 
 // EntryRunNamed is the run_named payload: a run's display name, learned after a wake naming the run
@@ -316,7 +318,7 @@ func stepWakeLine(w *EntryTurnWake) (label wakeLabel, body string) {
 	s := &w.Steers[0]
 	run := wakeRunName(s.RunName)
 	if w.Note == WakeNoteRepeatCap && w.Loop != "" && w.MaxIterations > 0 {
-		return wakeLabel{run, " paused: " + w.Loop + " reached its round limit (" + strconv.Itoa(w.MaxIterations) + ")"}, ""
+		return wakeLabel{run, " paused: " + w.Loop + " reached its round limit (" + strconv.Itoa(int(w.MaxIterations)) + ")"}, ""
 	}
 	from := " \u00b7 " + s.Step
 	switch {

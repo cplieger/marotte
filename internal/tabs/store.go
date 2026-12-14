@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // state is the ordered set, the Recently closed list and the version they describe, travelling
@@ -233,10 +234,10 @@ func reorder(st *state, ids []string) (bool, error) {
 func (s *Store) SetSeen(ctx context.Context, id string, seen uint64) (uint64, error) {
 	return s.mutate(ctx, func(st *state, _ int64) (bool, error) {
 		i := indexOfID(st.tabs, id)
-		if i < 0 || seen <= st.tabs[i].Seen {
+		if i < 0 || seen <= st.tabs[i].Seen.Uint64() {
 			return false, nil
 		}
-		st.tabs[i].Seen = seen
+		st.tabs[i].Seen = wirenum.CounterOf(seen)
 		return true, nil
 	})
 }

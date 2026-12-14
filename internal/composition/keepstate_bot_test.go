@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // seedBotRecord writes a Bot record: started unless draft, closed at closedAt (0 is open).
@@ -25,7 +26,7 @@ func seedBotRecord(t *testing.T, s *chat.Store, id string, draft bool, closedAt 
 	}
 	if _, err := s.Mutate(t.Context(), marotte.ChatID(id), func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.NameSetByUser, c.CurrentModeID = id, true, marotte.BotRoleID
-		c.Bot = &marotte.Bot{Goal: "Keep CI green.", StartedAt: started, ClosedAt: closedAt}
+		c.Bot = &marotte.Bot{Goal: "Keep CI green.", StartedAt: wirenum.Int64(started), ClosedAt: wirenum.Int64(closedAt)}
 		return true
 	}); err != nil {
 		t.Fatalf("Setup: seed the Bot %s: %v", id, err)
@@ -49,7 +50,7 @@ func closedAtOf(t *testing.T, r *keepRig, id string) int64 {
 	if err != nil || !found || c.Bot == nil {
 		t.Fatalf("Lookup(%s) = found %v, %v, want a Bot record", id, found, err)
 	}
-	return c.Bot.ClosedAt
+	return int64(c.Bot.ClosedAt)
 }
 
 // wantHealedTab asserts id has one top-level Bot tab and holds its tab fact.

@@ -9,6 +9,7 @@ import (
 	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // askKindTurnApproval is the `_meta.kiro.askKind` of a turn approval.
@@ -107,7 +108,7 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 		TurnApproval:       req.Meta.Kiro.AskKind == askKindTurnApproval,
 		Watch:              watch,
 		Locations:          locations,
-		ConsentRound:       req.Meta.Kiro.ConsentRound,
+		ConsentRound:       wirenum.Int(req.Meta.Kiro.ConsentRound),
 		Options:            options,
 		Files:              files,
 		AlwaysAllowBlocked: alwaysAllowBlocked,
@@ -272,7 +273,7 @@ func permissionCommand(raw string) *marotte.PermissionCommand {
 	}
 	head := textsafe.CapBytes(clean, maxApprovalCommandBytes/2)
 	tail := textsafe.CapBytesTail(clean, maxApprovalCommandBytes/2)
-	return &marotte.PermissionCommand{Text: head, Tail: tail, OmittedBytes: len(clean) - len(head) - len(tail)}
+	return &marotte.PermissionCommand{Text: head, Tail: tail, OmittedBytes: wirenum.Int(len(clean) - len(head) - len(tail))}
 }
 
 // ManagedConsentScope reports whether scope, an ask's `_meta.kiro.consent.scope`, is one KAS gives an

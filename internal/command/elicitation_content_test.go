@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 //go:fix inline
@@ -25,15 +26,15 @@ func decodeContent(t *testing.T, raw string) map[string]any {
 
 func TestElicitationContent(t *testing.T) {
 	props := map[string]marotte.ElicitationPropertySchema{
-		"name":     {Type: "string", MinLength: new(2), MaxLength: new(3)},
-		"one":      {Type: "string", MaxLength: new(1)},
+		"name":     {Type: "string", MinLength: new(wirenum.Int(2)), MaxLength: new(wirenum.Int(3))},
+		"one":      {Type: "string", MaxLength: new(wirenum.Int(1))},
 		"color":    {Type: "string", Enum: []string{"red", "green"}},
 		"legacy":   {Type: "string", Enum: []string{"r", "g"}, EnumNames: []string{"Red", "Green"}},
 		"size":     {Type: "string", OneOf: []marotte.ElicitationEnumOption{{Const: "s", Title: "Small"}, {Const: "l", Title: "Large"}}},
 		"score":    {Type: "number", Minimum: floatp(1), Maximum: floatp(5)},
 		"count":    {Type: "integer"},
 		"ok":       {Type: "boolean"},
-		"tags":     {Type: "array", Items: &marotte.ElicitationItemsSchema{Type: "string", Enum: []string{"a", "b", "c"}}, MinItems: new(1), MaxItems: new(2)},
+		"tags":     {Type: "array", Items: &marotte.ElicitationItemsSchema{Type: "string", Enum: []string{"a", "b", "c"}}, MinItems: new(wirenum.Int(1)), MaxItems: new(wirenum.Int(2))},
 		"titled":   {Type: "array", Items: &marotte.ElicitationItemsSchema{AnyOf: []marotte.ElicitationEnumOption{{Const: "x", Title: "X"}}}},
 		"required": {Type: "string"},
 	}

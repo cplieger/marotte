@@ -421,7 +421,7 @@ func TestSwapMerged_ARewritePreservesEveryIDAndTheTurnOrder(t *testing.T) {
 	for i := range after {
 		var open marotte.EntryTurnOpen
 		decodePayload(t, after[i].Entries[0], &open)
-		if open.N != uint64(i)+1 {
+		if open.N.Uint64() != uint64(i)+1 {
 			t.Errorf("turn %d has n %d, want %d", i, open.N, i+1)
 		}
 	}
@@ -876,7 +876,7 @@ func surviving(t *testing.T, f *swapFixture) []marotte.Entry {
 func ordinalOfTurn(t *testing.T, entries []marotte.Entry, turn string) (uint64, bool) {
 	t.Helper()
 	open, ok := turnOpenOf(entriesOfTurn(entries, turn))
-	return open.N, ok
+	return open.N.Uint64(), ok
 }
 
 func mustOrdinal(t *testing.T, entries []marotte.Entry, turn string) uint64 {

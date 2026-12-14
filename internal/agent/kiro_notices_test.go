@@ -81,7 +81,7 @@ func TestKiroNotices_HoldsAPushedListAndBroadcastsIt(t *testing.T) {
 	if !slices.Equal(got[0].Notices, want) {
 		t.Errorf("broadcast notices = %+v, want %+v", got[0].Notices, want)
 	}
-	if got[0].Version.BootMS != h.engine.boot || got[0].Version.Seq != 1 {
+	if int64(got[0].Version.BootMS) != h.engine.boot || got[0].Version.Seq != 1 {
 		t.Errorf("version = %+v, want boot %d seq 1", got[0].Version, h.engine.boot)
 	}
 	view, _ := kiroNoticesView(t, h)
@@ -406,7 +406,7 @@ func TestKiroNotices_ReadAnswersAnEmptyListBeforeAnyPush(t *testing.T) {
 	if !strings.Contains(body, `"notices":[]`) {
 		t.Errorf("GET /api/kiro-notices = %s, want an empty notices array, never null", body)
 	}
-	if view.Version.BootMS != h.engine.boot || view.Version.Seq != 0 {
+	if int64(view.Version.BootMS) != h.engine.boot || view.Version.Seq != 0 {
 		t.Errorf("version = %+v, want boot %d seq 0", view.Version, h.engine.boot)
 	}
 }

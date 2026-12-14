@@ -73,7 +73,7 @@ func TestBotSave_ARetryPastItsReplayEntryIsAConflictNotASecondSave(t *testing.T)
 				if err != nil || !ok || c.Bot == nil {
 					t.Fatalf("the Bot's record = %v %v, want it", ok, err)
 				}
-				return c.Bot.SpecVersion
+				return int(c.Bot.SpecVersion)
 			}
 
 			first := save()

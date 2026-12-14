@@ -111,7 +111,7 @@ func knowledgeValue(s *EngineSpawn) map[string]any {
 		v["maxFiles"] = k.MaxFiles
 	}
 	if k.Chunking.Size > 0 {
-		v["chunkSize"], v["chunkOverlap"] = k.Chunking.Size, k.Chunking.Overlap
+		v["chunkSize"], v["chunkOverlap"] = int(k.Chunking.Size), int(k.Chunking.Overlap)
 	}
 	return v
 }

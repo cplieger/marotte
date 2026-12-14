@@ -1,6 +1,10 @@
 package marotte
 
-import "time"
+import (
+	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // PreviewPreset is a named preview width an HTML page asks to be judged at.
 type PreviewPreset string
@@ -42,7 +46,7 @@ type PreviewGrantRequest struct {
 type PreviewHint struct {
 	Preset PreviewPreset     `json:"preset,omitempty"`
 	Source PreviewHintSource `json:"source"`
-	Width  int               `json:"width,omitempty"`
+	Width  wirenum.Int       `json:"width,omitempty"`
 }
 
 // PreviewGrant is a capability to read one folder through /preview/. URL is the
@@ -64,8 +68,8 @@ type PreviewGrant struct {
 // PreviewStamp is GET /api/preview/stamp's reply: a digest of the previewed
 // folder's tree, which changes when any file in it is written.
 type PreviewStamp struct {
-	Stamp     string `json:"stamp"`
-	Epoch     string `json:"epoch"`
-	Entries   int    `json:"entries"`
-	Truncated bool   `json:"truncated"`
+	Stamp     string      `json:"stamp"`
+	Epoch     string      `json:"epoch"`
+	Entries   wirenum.Int `json:"entries"`
+	Truncated bool        `json:"truncated"`
 }

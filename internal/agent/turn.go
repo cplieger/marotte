@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // turnState is the per-chat turn state machine.
@@ -1062,7 +1063,7 @@ func (lc *chatLifecycle) setLiveLocked(own, pending *activeTurn, reserved bool) 
 // mintLocked advances the registry's revision counter for this chat. Caller holds mu.
 func (lc *chatLifecycle) mintLocked() marotte.LiveRev {
 	lc.rev = lc.reg.revs.Add(1)
-	return marotte.LiveRev{Epoch: lc.reg.revEpoch, N: lc.rev}
+	return marotte.LiveRev{Epoch: lc.reg.revEpoch, N: wirenum.CounterOf(lc.rev)}
 }
 
 // stateLocked is what this life states about the chat now: an ended life is idle at its end. Caller holds mu.
@@ -1088,7 +1089,7 @@ func (r *turnRegistry) liveAt(chatID marotte.ChatID) (bool, marotte.LiveRev) {
 	c := r.revs.Load()
 	lc, ok := r.lookup(chatID)
 	if !ok {
-		return false, marotte.LiveRev{Epoch: r.revEpoch, N: c}
+		return false, marotte.LiveRev{Epoch: r.revEpoch, N: wirenum.CounterOf(c)}
 	}
 	lc.mu.Lock()
 	live, rev := lc.stateLocked()
@@ -1096,7 +1097,7 @@ func (r *turnRegistry) liveAt(chatID marotte.ChatID) (bool, marotte.LiveRev) {
 	if !live {
 		rev = max(rev, c)
 	}
-	return live, marotte.LiveRev{Epoch: r.revEpoch, N: rev}
+	return live, marotte.LiveRev{Epoch: r.revEpoch, N: wirenum.CounterOf(rev)}
 }
 
 func (r *turnRegistry) openTurnIDs(chatID marotte.ChatID) []*activeTurn {
@@ -1171,10 +1172,10 @@ func (r *turnRegistry) busyState() ([]marotte.BusyChat, marotte.LiveRev) {
 		busy, rev := lc.stateLocked()
 		lc.mu.Unlock()
 		if busy || rev > floor {
-			out = append(out, marotte.BusyChat{Chat: id, Live: busy, LiveRev: marotte.LiveRev{Epoch: r.revEpoch, N: rev}})
+			out = append(out, marotte.BusyChat{Chat: id, Live: busy, LiveRev: marotte.LiveRev{Epoch: r.revEpoch, N: wirenum.CounterOf(rev)}})
 		}
 	}
-	return out, marotte.LiveRev{Epoch: r.revEpoch, N: floor}
+	return out, marotte.LiveRev{Epoch: r.revEpoch, N: wirenum.CounterOf(floor)}
 }
 
 // interrupt records why the named turn was interrupted, first-wins and id-scoped.

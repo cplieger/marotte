@@ -125,7 +125,7 @@ func TestBotSetupRoute_CarriesTheRulesAndTheEngine(t *testing.T) {
 	if !reflect.DeepEqual(got.Bot.Rules[0], r) {
 		t.Errorf("rule = %+v, want the record's spec and status %+v", got.Bot.Rules[0], r)
 	}
-	want := marotte.BotEngine{State: marotte.BotEngineWriteFailing, Since: since.UnixMilli(), CeilingUntil: ceiling.UnixMilli()}
+	want := marotte.BotEngine{State: marotte.BotEngineWriteFailing, Since: wirenum.Int64(since.UnixMilli()), CeilingUntil: wirenum.Int64(ceiling.UnixMilli())}
 	if got.Engine != want {
 		t.Errorf("engine = %+v, want %+v", got.Engine, want)
 	}
@@ -282,7 +282,7 @@ func TestRuleTestRoute_SaysWhatWouldHappenNext(t *testing.T) {
 		r.Status.Sent = []wirenum.Int64{wirenum.Int64(sent)}
 		seedRulesBot(t, cs, "c1", r)
 		got := decodeBody[marotte.RuleTestAnswer](t, runTest(t, h, "c1", testBody{RuleID: "R1", Spec: spec, Sample: catalogSample(t, rule.KindEvery)}))
-		want := marotte.RuleTestWait{Reason: marotte.RuleWaitGap, Until: sent + rule.MinGap.Milliseconds()}
+		want := marotte.RuleTestWait{Reason: marotte.RuleWaitGap, Until: wirenum.Int64(sent + rule.MinGap.Milliseconds())}
 		if got.Wait != want {
 			t.Errorf("wait %+v, want %+v", got.Wait, want)
 		}

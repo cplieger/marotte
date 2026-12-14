@@ -136,7 +136,7 @@ func TestRunRecentExpiry_ANarrowerWindowAppliesLive(t *testing.T) {
 			t.Fatalf("narrowing to 6h emitted %d frames, want 1", len(frames))
 		}
 		_, version := st.List()
-		if refs, ok := frameRecentRefs(&frames[0]); !ok || !slices.Equal(refs, []string{"c-b"}) || frames[0].Version != version {
+		if refs, ok := frameRecentRefs(&frames[0]); !ok || !slices.Equal(refs, []string{"c-b"}) || frames[0].Version.Uint64() != version {
 			t.Errorf("the narrowing frame = recent %v (carried %v) at v%d, want [c-b] at the store's v%d", refs, ok, frames[0].Version, version)
 		}
 		if got := refsOf(st.Recent()); !slices.Equal(got, []string{"c-b"}) {
@@ -329,7 +329,7 @@ func TestForgetRecent_AHiddenEntryLeavesTheFileAndAnnouncesItsVersion(t *testing
 			t.Fatalf("deleting a hidden listed chat emitted %d frames, want 1", len(frames))
 		}
 		_, version := st.List()
-		if frames[0].Recent != nil || frames[0].Version != version || version != before+1 {
+		if frames[0].Recent != nil || frames[0].Version.Uint64() != version || version != before+1 {
 			t.Errorf("the delete's frame = recent %+v at v%d, want no list at the store's new v%d (was v%d)",
 				frames[0].Recent, frames[0].Version, version, before)
 		}

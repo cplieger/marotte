@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // runOriginAgent labels a run KAS parented on a chat session, the population with no
@@ -243,7 +244,7 @@ func nodeCredits(raw json.RawMessage) float64 {
 // settles the queued one. An outcome outside KAS's three is kept as KAS's word.
 func planUpdateOf(p *kasRunNode) marotte.RunPlanUpdate {
 	if p.Resolution == nil {
-		return marotte.RunPlanUpdate{Outcome: marotte.RunPlanQueued, Pending: len(p.PendingSteps)}
+		return marotte.RunPlanUpdate{Outcome: marotte.RunPlanQueued, Pending: wirenum.Int(len(p.PendingSteps))}
 	}
 	return marotte.RunPlanUpdate{Outcome: marotte.RunPlanOutcome(p.Resolution.Outcome), Reason: p.Resolution.Reason}
 }

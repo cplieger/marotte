@@ -476,7 +476,7 @@ func (h *harness) seedBot(chatID marotte.ChatID, rules ...rule.Rule) {
 	h.t.Helper()
 	h.mutate(chatID, func(c *marotte.Chat) {
 		c.Name = string(chatID)
-		c.Bot = &marotte.Bot{Goal: "Keep the queue short.", StartedAt: h.t0.UnixMilli(), Rules: rules}
+		c.Bot = &marotte.Bot{Goal: "Keep the queue short.", StartedAt: wirenum.Int64(h.t0.UnixMilli()), Rules: rules}
 	})
 }
 

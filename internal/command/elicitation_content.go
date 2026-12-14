@@ -100,7 +100,7 @@ func checkElicitationString(prop *marotte.ElicitationPropertySchema, v any) erro
 		return nil
 	}
 	n := utf8.RuneCountInString(s)
-	if (prop.MinLength != nil && n < *prop.MinLength) || (prop.MaxLength != nil && n > *prop.MaxLength) {
+	if (prop.MinLength != nil && n < int(*prop.MinLength)) || (prop.MaxLength != nil && n > int(*prop.MaxLength)) {
 		return errElicitationRange
 	}
 	return nil
@@ -121,7 +121,7 @@ func checkElicitationChoices(prop *marotte.ElicitationPropertySchema, v any) err
 			return errElicitationChoice
 		}
 	}
-	if (prop.MinItems != nil && len(items) < *prop.MinItems) || (prop.MaxItems != nil && len(items) > *prop.MaxItems) {
+	if (prop.MinItems != nil && len(items) < int(*prop.MinItems)) || (prop.MaxItems != nil && len(items) > int(*prop.MaxItems)) {
 		return errElicitationRange
 	}
 	return nil

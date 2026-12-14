@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // v3Summarization is session_info_update's _meta.kiro.summarization block.
@@ -167,7 +168,7 @@ const meteringUnitCredit = "credit"
 func (t *Translator) turnStarted(ctx context.Context, sc steerScope, kasTurn string) {
 	resume, expired := t.wakes.turnStarted(t.bufferSession(sc))
 	if len(expired) > 0 {
-		t.settleRows(ctx, sc, expired, marotte.EntrySteerDelivered{ReadTs: time.Now().UnixMilli(), Cleared: true})
+		t.settleRows(ctx, sc, expired, marotte.EntrySteerDelivered{ReadTs: wirenum.Int64(time.Now().UnixMilli()), Cleared: true})
 	}
 	if resume {
 		t.settleWaker(ctx, sc, wakeOpen)
@@ -561,8 +562,8 @@ func (t *Translator) persistUsage(ctx context.Context, chatID marotte.ChatID, pc
 			c.Usage.ContextPct = &pct
 			changed = true
 		}
-		if size > 0 && c.Usage.ContextSize != size {
-			c.Usage.ContextSize = size
+		if size > 0 && int(c.Usage.ContextSize) != size {
+			c.Usage.ContextSize = wirenum.Int(size)
 			changed = true
 		}
 		return changed

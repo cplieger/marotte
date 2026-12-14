@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/sanitize"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // hookUpdateBlock is the kind=="hook_update" sub-block of a session_info_update, one
@@ -140,7 +141,7 @@ func hookToolCall(h *hookUpdateBlock, ts int64, workDir, trigger string) marotte
 		SourcePath:  hookSourcePath(workDir, h.HookID),
 		HookTrigger: trigger,
 		HookPlugin:  displayText(plugin),
-		Ts:          ts,
+		Ts:          wirenum.Int64(ts),
 	}
 }
 

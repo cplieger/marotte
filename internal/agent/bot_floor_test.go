@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 const (
@@ -568,7 +569,7 @@ func TestUnattendedFloors_AnswerOneAskAlike(t *testing.T) {
 				scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{}), &runlease.HostSecurity{Presets: trusted.Presets})
 			id := int64(7012)
 			h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, runChat,
-				marotte.PermissionNeededPayload{RequestID: id}), br)
+				marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 			h.runs.permissionWithUnattendedFloor(func(context.Context, marotte.ChatID, translate.AskOrigin, *marotte.RPCResponse) {})(
 				t.Context(), runChat, br, &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &id, Params: json.RawMessage(tc.params)},
 			)
@@ -602,7 +603,7 @@ var unattendedFloors = []floorDrive{
 			scheduledLaunch(launchrule.Row{ID: "sched-1"}, time.Time{}), &runlease.HostSecurity{Presets: trusted.Presets})
 		id := int64(7041)
 		h.bus.pendingPerms.add(id, "", marotte.NewEvent(marotte.EventPermissionNeeded, runChat,
-			marotte.PermissionNeededPayload{RequestID: id}), br)
+			marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)}), br)
 		h.runs.permissionWithUnattendedFloor(func(context.Context, marotte.ChatID, translate.AskOrigin, *marotte.RPCResponse) {})(
 			t.Context(), runChat, br, &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &id, Params: json.RawMessage(params)},
 		)

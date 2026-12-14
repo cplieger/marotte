@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func promptIDs(t *testing.T, cs *testChatStore, chatID marotte.ChatID) []string {
@@ -468,7 +469,7 @@ func TestSteerEntry_APersonsAcceptedSteerDeclinesTheOpenPermissionWithTheSteerNo
 	if ids := pendingAskIDs(t, h); len(ids) != 0 {
 		t.Errorf("asks pending = %v, want none", ids)
 	}
-	wantSettled := marotte.DecisionSettledPayload{RequestID: askID, Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledBySteer}
+	wantSettled := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(askID), Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledBySteer}
 	if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != wantSettled {
 		t.Errorf("decision_settled = %+v, want exactly [%+v]", got, wantSettled)
 	}
@@ -531,7 +532,7 @@ func TestSteerEntry_SupersedeAnswersEachKind(t *testing.T) {
 			if got, ok := sess.responseTo(7); !ok || !reflect.DeepEqual(got.result, tc.want) {
 				t.Errorf("answer to request 7 = %+v (sent %v), want %+v", got, ok, tc.want)
 			}
-			want := marotte.DecisionSettledPayload{RequestID: askID, Kind: tc.kind, SettledBy: marotte.SettledBySteer}
+			want := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(askID), Kind: tc.kind, SettledBy: marotte.SettledBySteer}
 			if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != want {
 				t.Errorf("decision_settled = %+v, want exactly [%+v]", got, want)
 			}
@@ -695,7 +696,7 @@ func TestSteerEntry_ACardAnswerClaimedFirstWins(t *testing.T) {
 	if got, _ := sess.responseTo(7); !reflect.DeepEqual(got.result, marotte.PermissionOutcomeSelected("once")) {
 		t.Errorf("answer to request 7 = %+v, want the person's allow", got.result)
 	}
-	want := marotte.DecisionSettledPayload{RequestID: askID, Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledByUser}
+	want := marotte.DecisionSettledPayload{RequestID: wirenum.Int64(askID), Kind: marotte.DecisionKindPermission, SettledBy: marotte.SettledByUser}
 	if got := settledEvents(t, bufferedSince(h, head)); len(got) != 1 || got[0] != want {
 		t.Errorf("decision_settled = %+v, want exactly [%+v]", got, want)
 	}

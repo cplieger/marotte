@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"pgregory.net/rapid"
 )
 
@@ -28,7 +29,7 @@ func pendingFixture() *Runtime {
 }
 
 func permNeeded(chat marotte.ChatID, id int64) marotte.ServerEvent {
-	return marotte.NewEvent(marotte.EventPermissionNeeded, chat, marotte.PermissionNeededPayload{RequestID: id})
+	return marotte.NewEvent(marotte.EventPermissionNeeded, chat, marotte.PermissionNeededPayload{RequestID: wirenum.Int64(id)})
 }
 
 func snapshotKeys(t rapid.TB, items []json.RawMessage) []string {

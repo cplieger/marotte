@@ -1,5 +1,7 @@
 package marotte
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // Account-level usage (quota and credits) from KAS's _kiro/account/getUsage, served at GET
 // /api/account/usage for the sidebar footer; distinct from a chat's context ring. Fields mirror
 // getUsage's `data`, snake_cased; parsing is agent/account_usage.go's.
@@ -49,7 +51,7 @@ type AccountUsageBreakdown struct {
 	// OverageCharges is the monetary overage charge in Currency.
 	OverageCharges float64 `json:"overage_charges,omitempty"`
 	// Percentage is floor(Used/Limit*100); can exceed 100 on overage.
-	Percentage int `json:"percentage"`
+	Percentage wirenum.Int `json:"percentage"`
 	// HasLimit reports whether Limit is a real cap (false = unlimited).
 	HasLimit bool `json:"has_limit,omitempty"`
 }

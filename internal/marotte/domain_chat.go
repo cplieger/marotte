@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/marotte/internal/ids"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // ToolKind identifies the category of a tool invocation, assigned by kiro-cli and
@@ -189,12 +190,12 @@ type ToolCall struct {
 	SteeringDocs []string `json:"steering_docs,omitempty"`
 	// OutputSpans styles ranges of Output, parsed server-side so Output stays plain
 	// text and the client never builds HTML from agent-controlled bytes.
-	OutputSpans []TextSpan `json:"output_spans,omitempty"`
-	Ts          int64      `json:"ts"`
-	DurationMs  int        `json:"duration_ms,omitempty"`
+	OutputSpans []TextSpan    `json:"output_spans,omitempty"`
+	Ts          wirenum.Int64 `json:"ts"`
+	DurationMs  wirenum.Int   `json:"duration_ms,omitempty"`
 	// OutputBytes is the PERSISTED output's length, set ONLY alongside HasFull; where
 	// the store also cut the call, Truncated carries the size before that cut.
-	OutputBytes int `json:"output_bytes,omitempty"`
+	OutputBytes wirenum.Int `json:"output_bytes,omitempty"`
 	// HasFull says Input, Output and Diffs are a PREVIEW of GET
 	// /api/chats/{id}/turns/{turn}/tools/{id}. Set by the transcript read path alone.
 	HasFull bool `json:"has_full,omitempty"`
@@ -215,12 +216,12 @@ type ToolCall struct {
 // carrying its size BEFORE the cut; a zero field was not cut.
 type ToolTruncation struct {
 	// OutputBytes and InputBytes are each field's original length.
-	OutputBytes int `json:"output_bytes,omitempty"`
-	InputBytes  int `json:"input_bytes,omitempty"`
+	OutputBytes wirenum.Int `json:"output_bytes,omitempty"`
+	InputBytes  wirenum.Int `json:"input_bytes,omitempty"`
 	// DiffBytes and DiffCount are the original totals. Diffs are dropped WHOLE: a cut
 	// before/after pair would describe an edit nobody made.
-	DiffBytes int `json:"diff_bytes,omitempty"`
-	DiffCount int `json:"diff_count,omitempty"`
+	DiffBytes wirenum.Int `json:"diff_bytes,omitempty"`
+	DiffCount wirenum.Int `json:"diff_count,omitempty"`
 }
 
 // ToolCallBulk is GET /api/chats/{id}/turns/{turn}/tools/{toolCallID}: the whole PERSISTED content of
@@ -240,9 +241,9 @@ type ToolCallBulk struct {
 type TextSpan struct {
 	// Start is the inclusive offset in UTF-16 CODE UNITS, because the consumer indexes
 	// JavaScript strings; a byte offset would point mid-character.
-	Start int `json:"start"`
+	Start wirenum.Int `json:"start"`
 	// End is the exclusive offset into the styled text, in UTF-16 code units.
-	End int `json:"end"`
+	End wirenum.Int `json:"end"`
 	// FG is the foreground colour: -1 default, 0-255 a palette index, or
 	// 0x1000000|RGB for 24-bit.
 	FG int32 `json:"fg"`
@@ -266,8 +267,8 @@ type ToolDisclosed struct {
 // model's context (`_meta.kiro.outputTransformation` "offloaded"); Output is then KAS's
 // preview. Path is absolute, under the session's tool-outputs directory.
 type ToolOffload struct {
-	Path       string `json:"path"`
-	TotalChars int    `json:"total_chars"`
+	Path       string      `json:"path"`
+	TotalChars wirenum.Int `json:"total_chars"`
 }
 
 // ToolMcpApp is the MCP App view KAS bound to an MCP tool call: the server that ran it, the
@@ -340,7 +341,7 @@ type McpAppCallLine struct {
 type McpAppCallError struct {
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data,omitempty"`
-	Code    int             `json:"code"`
+	Code    wirenum.Int     `json:"code"`
 }
 
 // McpAppAskAnswer is the reader's answer to a view call's ask (POST /api/mcp-apps/{mount}/asks/{call}).
@@ -423,8 +424,8 @@ type ToolCheckpoint struct {
 
 // ToolLocation is a file path, and optional line, the agent is working with.
 type ToolLocation struct {
-	Path string `json:"path"`
-	Line int    `json:"line,omitempty"`
+	Path string      `json:"path"`
+	Line wirenum.Int `json:"line,omitempty"`
 }
 
 // ToolDiff is a before/after text change from a write tool call; Path is
@@ -480,7 +481,7 @@ type Usage struct {
 	// ContextPct is nil until the first reading, and again after a model switch.
 	ContextPct    *float64       `json:"context_pct,omitempty"`
 	MeteringItems []MeteringItem `json:"metering_items,omitempty"`
-	ContextSize   int            `json:"context_size"`
+	ContextSize   wirenum.Int    `json:"context_size"`
 	Credits       float64        `json:"credits"`
 	LastTurnMs    float64        `json:"last_turn_ms"`
 }
@@ -1044,10 +1045,10 @@ func (c *Chat) Header() ChatHeader {
 		ThinkingActive:      c.ThinkingActive,
 		SecurityProfile:     c.SecurityProfile,
 		Usage:               c.Usage,
-		CreatedAt:           c.CreatedAt,
-		UpdatedAt:           c.UpdatedAt,
+		CreatedAt:           wirenum.Int64(c.CreatedAt),
+		UpdatedAt:           wirenum.Int64(c.UpdatedAt),
 		Record:              c.Record,
-		TurnCount:           c.TurnCount,
+		TurnCount:           wirenum.Int(c.TurnCount),
 		PendingModel:        c.PendingModel,
 		PendingEffort:       c.PendingEffort,
 		SupervisedMode:      c.SupervisedMode,
@@ -1187,15 +1188,15 @@ type ChatHeader struct {
 	// Run is Chat.Run as the dock and the composer draw it.
 	Run RunView `json:"run"`
 	// Bot is the Bot's summary; absent on a regular chat.
-	Bot       *BotSummary `json:"bot,omitempty"`
-	Usage     Usage       `json:"usage"`
-	CreatedAt int64       `json:"created_at"`
-	UpdatedAt int64       `json:"updated_at"`
+	Bot       *BotSummary   `json:"bot,omitempty"`
+	Usage     Usage         `json:"usage"`
+	CreatedAt wirenum.Int64 `json:"created_at"`
+	UpdatedAt wirenum.Int64 `json:"updated_at"`
 	// ReadPosition is wire-only: EntryLog.ReadPosition of the opened log, 0 when the log is not
 	// open. chat.Store fills it; Chat.Header does not.
-	ReadPosition   uint64 `json:"read_position,omitempty"`
-	TurnCount      int    `json:"turn_count"`
-	SupervisedMode bool   `json:"supervised_mode,omitempty"`
+	ReadPosition   wirenum.Counter `json:"read_position,omitempty"`
+	TurnCount      wirenum.Int     `json:"turn_count"`
+	SupervisedMode bool            `json:"supervised_mode,omitempty"`
 	// MessagingOff mirrors Chat's for the Chat options switch.
 	MessagingOff bool `json:"messaging_off,omitempty"`
 	// Tangent mirrors Chat's for the merge controls.
@@ -1226,12 +1227,12 @@ type ResumableSession struct {
 	ChatID string `json:"chat_id,omitempty"`
 	// Model, CurrentModeID, TurnCount and Credits are the owning chat's header facts, so the History row states
 	// them without the chat being open in a tab.
-	Model         string  `json:"model,omitempty"`
-	CurrentModeID string  `json:"current_mode_id,omitempty"`
-	Credits       float64 `json:"credits,omitempty"`
-	UpdatedAt     int64   `json:"updated_at"`
-	CreatedAt     int64   `json:"created_at,omitempty"`
-	TurnCount     int     `json:"turn_count,omitempty"`
+	Model         string        `json:"model,omitempty"`
+	CurrentModeID string        `json:"current_mode_id,omitempty"`
+	Credits       float64       `json:"credits,omitempty"`
+	UpdatedAt     wirenum.Int64 `json:"updated_at"`
+	CreatedAt     wirenum.Int64 `json:"created_at,omitempty"`
+	TurnCount     wirenum.Int   `json:"turn_count,omitempty"`
 	// Bot labels a Bot's row, from its owning chat's header.
 	Bot bool `json:"bot,omitempty"`
 }
@@ -1284,10 +1285,10 @@ type WorkflowRun struct {
 	// EndReason says which bound stopped the run ("overran", "stalled", "orphaned"):
 	// KAS reports `cancelled` for a bound and a person alike. In-memory, so a run
 	// stopped before a restart falls back to the plain status.
-	EndReason string `json:"end_reason,omitempty"`
-	UpdatedAt int64  `json:"updated_at"`
-	CreatedAt int64  `json:"created_at,omitempty"`
-	StartedAt int64  `json:"started_at,omitempty"`
+	EndReason string        `json:"end_reason,omitempty"`
+	UpdatedAt wirenum.Int64 `json:"updated_at"`
+	CreatedAt wirenum.Int64 `json:"created_at,omitempty"`
+	StartedAt wirenum.Int64 `json:"started_at,omitempty"`
 }
 
 // RunStandingKind says how to read a RunStanding's node.

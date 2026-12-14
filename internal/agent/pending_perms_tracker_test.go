@@ -17,7 +17,7 @@ func listIDs(t *testing.T, evts []marotte.ServerEvent) []int64 {
 		if !ok {
 			t.Fatalf("replayed event carries payload %T, want marotte.PermissionNeededPayload", evt.Payload)
 		}
-		ids = append(ids, p.RequestID)
+		ids = append(ids, int64(p.RequestID))
 	}
 	return ids
 }
@@ -296,11 +296,11 @@ func requestIDOf(t *testing.T, evt marotte.ServerEvent) int64 {
 	t.Helper()
 	switch p := evt.Payload.(type) {
 	case marotte.PermissionNeededPayload:
-		return p.RequestID
+		return int64(p.RequestID)
 	case marotte.ElicitationNeededPayload:
-		return p.RequestID
+		return int64(p.RequestID)
 	case marotte.UserInputNeededPayload:
-		return p.RequestID
+		return int64(p.RequestID)
 	default:
 		t.Fatalf("replayed event carries payload %T, want one of the three *_needed payloads", evt.Payload)
 		return 0

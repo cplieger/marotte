@@ -131,10 +131,10 @@ func TestEntryProjection_AReplayedBracketStampsItsTurnIDTagAndTimes(t *testing.T
 	if payload.KASTurnID != "turn-1" {
 		t.Errorf("turn_open.kas_turn_id = %q, want the bracket's turnId", payload.KASTurnID)
 	}
-	if want := epochMillis(t, opened); open.Ts != want {
+	if want := epochMillis(t, opened); int64(open.Ts) != want {
 		t.Errorf("turn_open ts = %d, want the turn_start's %d", open.Ts, want)
 	}
-	if want, got := epochMillis(t, ended), entryOfKind(t, turns[0], marotte.EntryKindTurnClose).Ts; got != want {
+	if want, got := epochMillis(t, ended), entryOfKind(t, turns[0], marotte.EntryKindTurnClose).Ts; int64(got) != want {
 		t.Errorf("turn_close ts = %d, want the turn_end's %d", got, want)
 	}
 }
@@ -150,7 +150,7 @@ func TestEntryProjection_APromptTurnKeepsThePromptsTime(t *testing.T) {
 	if len(turns) != 1 {
 		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
 	}
-	if want, got := epochMillis(t, asked), entryOfKind(t, turns[0], marotte.EntryKindTurnOpen).Ts; got != want {
+	if want, got := epochMillis(t, asked), entryOfKind(t, turns[0], marotte.EntryKindTurnOpen).Ts; int64(got) != want {
 		t.Errorf("turn_open ts = %d, want the prompt's %d", got, want)
 	}
 }

@@ -19,7 +19,7 @@ type alwaysDeps struct {
 }
 
 func (d *alwaysDeps) PendingPermission(_ marotte.ChatID, id int64) (marotte.PermissionNeededPayload, bool) {
-	return d.ask, id == d.ask.RequestID
+	return d.ask, id == int64(d.ask.RequestID)
 }
 
 func (d *alwaysDeps) TakePendingPermissionOption(chatID marotte.ChatID, id int64, opt string, by marotte.SettledBy) (AskReply, bool, bool) {

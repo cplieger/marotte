@@ -21,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/sanitize"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // HandleToolCall appends a tool_call entry in the lane fixed for the call's whole life:
@@ -107,7 +108,7 @@ func toolCallFromWire(
 		Diffs:          content.diffs,
 		Disclosed:      disclosedFrom(tc.Meta.Kiro.DisclosedContext),
 		Denial:         denialFrom(tc.Meta.Kiro.PolicyDenial),
-		Ts:             ts,
+		Ts:             wirenum.Int64(ts),
 
 		ClassifierApproved: tc.Meta.Kiro.TrustClassifierApproved,
 		ClassifierNote:     classifierNote(tc.Meta.Kiro.TrustClassifier),
@@ -880,7 +881,7 @@ func (t *Translator) applyToolCallStatus(
 	}
 	// KAS can send several terminal status frames for one call; the first measurement stands.
 	if tc.DurationMs == 0 && startedTs > 0 {
-		tc.DurationMs = int(time.Now().UnixMilli() - startedTs)
+		tc.DurationMs = wirenum.Int(time.Now().UnixMilli() - startedTs)
 	}
 	t.adoptTerminalOutput(chatID, tc)
 	if attr.Subagent {
@@ -976,7 +977,7 @@ func offloadFrom(in *acpOutputTransformation) *marotte.ToolOffload {
 	if in == nil || in.Kind != "offloaded" || !filepath.IsAbs(in.AbsFilePath) || in.TotalChars < 0 {
 		return nil
 	}
-	return &marotte.ToolOffload{Path: filepath.Clean(in.AbsFilePath), TotalChars: in.TotalChars}
+	return &marotte.ToolOffload{Path: filepath.Clean(in.AbsFilePath), TotalChars: wirenum.Int(in.TotalChars)}
 }
 
 // mergeCodeIndex folds frame into held: a frame with an outcome is the answer and replaces the list, and an

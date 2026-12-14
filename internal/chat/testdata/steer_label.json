@@ -41,8 +41,8 @@
       "reason": "boundary",
       "label": "Workflow result not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:208",
-        "internal/translate/steering.go:217"
+        "internal/translate/steering.go:209",
+        "internal/translate/steering.go:218"
       ]
     },
     {
@@ -51,9 +51,9 @@
       "reason": "restart",
       "label": "Workflow result not delivered · the session restarted",
       "sites": [
-        "internal/agent/bridge_coord.go:2701",
-        "internal/agent/entry_merge.go:967",
-        "internal/agent/runtime.go:995"
+        "internal/agent/bridge_coord.go:2705",
+        "internal/agent/entry_merge.go:968",
+        "internal/agent/runtime.go:991"
       ]
     },
     {
@@ -62,11 +62,11 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/agent/run_appender.go:237",
-        "internal/agent/run_bounds.go:480",
-        "internal/agent/run_plan.go:138",
-        "internal/translate/steering.go:134",
-        "internal/translate/steering.go:283"
+        "internal/agent/run_appender.go:238",
+        "internal/agent/run_bounds.go:481",
+        "internal/agent/run_plan.go:139",
+        "internal/translate/steering.go:135",
+        "internal/translate/steering.go:284"
       ]
     },
     {
@@ -75,8 +75,8 @@
       "reason": "",
       "label": "Workflow result",
       "sites": [
-        "internal/translate/projection_entries.go:378",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/projection_entries.go:379",
+        "internal/translate/workflow_message.go:42"
       ]
     },
     {
@@ -85,7 +85,7 @@
       "reason": "boundary",
       "label": "Message from the main agent not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:208"
+        "internal/translate/steering.go:209"
       ]
     },
     {
@@ -94,7 +94,7 @@
       "reason": "restart",
       "label": "Message from the main agent not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:967"
+        "internal/agent/entry_merge.go:968"
       ]
     },
     {
@@ -103,8 +103,8 @@
       "reason": "",
       "label": "Message from the main agent",
       "sites": [
-        "internal/translate/steering.go:134",
-        "internal/translate/steering.go:283"
+        "internal/translate/steering.go:135",
+        "internal/translate/steering.go:284"
       ]
     },
     {
@@ -113,8 +113,8 @@
       "reason": "",
       "label": "Message from the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:378",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/projection_entries.go:379",
+        "internal/translate/workflow_message.go:42"
       ]
     },
     {
@@ -123,7 +123,7 @@
       "reason": "boundary",
       "label": "Message from another chat not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:208"
+        "internal/translate/steering.go:209"
       ]
     },
     {
@@ -132,7 +132,7 @@
       "reason": "restart",
       "label": "Message from another chat not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:967"
+        "internal/agent/entry_merge.go:968"
       ]
     },
     {
@@ -141,8 +141,8 @@
       "reason": "",
       "label": "Message from another chat",
       "sites": [
-        "internal/translate/steering.go:134",
-        "internal/translate/steering.go:283"
+        "internal/translate/steering.go:135",
+        "internal/translate/steering.go:284"
       ]
     },
     {
@@ -151,8 +151,8 @@
       "reason": "",
       "label": "Message from another chat",
       "sites": [
-        "internal/translate/projection_entries.go:378",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/projection_entries.go:379",
+        "internal/translate/workflow_message.go:42"
       ]
     },
     {
@@ -161,7 +161,7 @@
       "reason": "boundary",
       "label": "Message to the main agent not delivered · the turn ended first",
       "sites": [
-        "internal/translate/steering.go:208"
+        "internal/translate/steering.go:209"
       ]
     },
     {
@@ -170,7 +170,7 @@
       "reason": "restart",
       "label": "Message to the main agent not delivered · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:967"
+        "internal/agent/entry_merge.go:968"
       ]
     },
     {
@@ -179,8 +179,8 @@
       "reason": "",
       "label": "Message to the main agent",
       "sites": [
-        "internal/translate/steering.go:134",
-        "internal/translate/steering.go:283"
+        "internal/translate/steering.go:135",
+        "internal/translate/steering.go:284"
       ]
     },
     {
@@ -189,8 +189,8 @@
       "reason": "",
       "label": "Message to the main agent",
       "sites": [
-        "internal/translate/projection_entries.go:378",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/projection_entries.go:379",
+        "internal/translate/workflow_message.go:42"
       ]
     },
     {
@@ -201,7 +201,7 @@
       "sites": [
         "internal/agent/command_chat_ops.go:164",
         "internal/agent/steer_buffer.go:536",
-        "internal/translate/steering.go:208"
+        "internal/translate/steering.go:209"
       ]
     },
     {
@@ -219,8 +219,8 @@
       "reason": "restart",
       "label": "Not read · the session restarted",
       "sites": [
-        "internal/agent/entry_merge.go:967",
-        "internal/agent/runtime.go:989",
+        "internal/agent/entry_merge.go:968",
+        "internal/agent/runtime.go:985",
         "internal/chat/store_log.go:140"
       ]
     },
@@ -230,10 +230,10 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/agent/run_appender.go:437",
+        "internal/agent/run_appender.go:438",
         "internal/agent/run_message.go:540",
-        "internal/translate/steering.go:134",
-        "internal/translate/steering.go:283"
+        "internal/translate/steering.go:135",
+        "internal/translate/steering.go:284"
       ]
     },
     {
@@ -242,14 +242,14 @@
       "reason": "",
       "label": "Mid-turn message",
       "sites": [
-        "internal/translate/projection_entries.go:378",
-        "internal/translate/workflow_message.go:41"
+        "internal/translate/projection_entries.go:379",
+        "internal/translate/workflow_message.go:42"
       ]
     }
   ],
   "sites": [
     {
-      "site": "internal/agent/bridge_coord.go:2701",
+      "site": "internal/agent/bridge_coord.go:2705",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
@@ -263,28 +263,28 @@
       "reason": "boundary"
     },
     {
-      "site": "internal/agent/entry_merge.go:967",
+      "site": "internal/agent/entry_merge.go:968",
       "form": "mutation",
       "origin": "",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/run_appender.go:237",
+      "site": "internal/agent/run_appender.go:238",
       "form": "literal",
       "origin": "agent",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/agent/run_appender.go:437",
+      "site": "internal/agent/run_appender.go:438",
       "form": "literal",
       "origin": "user",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/agent/run_bounds.go:480",
+      "site": "internal/agent/run_bounds.go:481",
       "form": "literal",
       "origin": "agent",
       "state": "read",
@@ -298,21 +298,21 @@
       "reason": ""
     },
     {
-      "site": "internal/agent/run_plan.go:138",
+      "site": "internal/agent/run_plan.go:139",
       "form": "literal",
       "origin": "agent",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/agent/runtime.go:989",
+      "site": "internal/agent/runtime.go:985",
       "form": "literal",
       "origin": "user",
       "state": "dropped",
       "reason": "restart"
     },
     {
-      "site": "internal/agent/runtime.go:995",
+      "site": "internal/agent/runtime.go:991",
       "form": "mutation",
       "origin": "agent",
       "state": "dropped",
@@ -340,42 +340,42 @@
       "reason": "restart"
     },
     {
-      "site": "internal/translate/projection_entries.go:378",
+      "site": "internal/translate/projection_entries.go:379",
       "form": "literal",
       "origin": "",
       "state": "",
       "reason": ""
     },
     {
-      "site": "internal/translate/steering.go:134",
+      "site": "internal/translate/steering.go:135",
       "form": "literal",
       "origin": "",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/translate/steering.go:208",
+      "site": "internal/translate/steering.go:209",
       "form": "literal",
       "origin": "",
       "state": "dropped",
       "reason": "boundary"
     },
     {
-      "site": "internal/translate/steering.go:217",
+      "site": "internal/translate/steering.go:218",
       "form": "literal",
       "origin": "agent",
       "state": "dropped",
       "reason": "boundary"
     },
     {
-      "site": "internal/translate/steering.go:283",
+      "site": "internal/translate/steering.go:284",
       "form": "literal",
       "origin": "",
       "state": "read",
       "reason": ""
     },
     {
-      "site": "internal/translate/workflow_message.go:41",
+      "site": "internal/translate/workflow_message.go:42",
       "form": "literal",
       "origin": "",
       "state": "",

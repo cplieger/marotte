@@ -39,7 +39,7 @@ func TestExtractHint(t *testing.T) {
 				t.Errorf("extractHint(%q) = %+v, want nil", tc.in, *got)
 			case tc.want != nil && got == nil:
 				t.Errorf("extractHint(%q) = nil, want %+v", tc.in, *tc.want)
-			case tc.want != nil && (got.Preset != tc.want.preset || got.Width != tc.want.width || got.Source != tc.want.source):
+			case tc.want != nil && (got.Preset != tc.want.preset || int(got.Width) != tc.want.width || got.Source != tc.want.source):
 				t.Errorf("extractHint(%q) = %+v, want %+v", tc.in, *got, *tc.want)
 			}
 		})

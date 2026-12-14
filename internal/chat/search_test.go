@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 type turnFixture struct {
@@ -32,7 +33,7 @@ var itemKinds = []ItemKind{
 
 func openTurn(id string, n uint64, prompt *marotte.EntryPrompt) *turnFixture {
 	tf := &turnFixture{id: id}
-	return tf.add("", id, marotte.EntryKindTurnOpen, marotte.EntryTurnOpen{Prompt: prompt, Source: marotte.TurnOpenNamePrompt, N: n})
+	return tf.add("", id, marotte.EntryKindTurnOpen, marotte.EntryTurnOpen{Prompt: prompt, Source: marotte.TurnOpenNamePrompt, N: wirenum.CounterOf(n)})
 }
 
 func prompt(id, text string) *marotte.EntryPrompt {
@@ -41,7 +42,7 @@ func prompt(id, text string) *marotte.EntryPrompt {
 
 func (tf *turnFixture) add(lane, id string, kind marotte.EntryKind, payload any) *turnFixture {
 	e := entryOf(tf.id, lane, id, kind, payload)
-	e.Seq = uint64(len(tf.entries))
+	e.Seq = wirenum.Counter(len(tf.entries))
 	tf.entries = append(tf.entries, *e)
 	return tf
 }

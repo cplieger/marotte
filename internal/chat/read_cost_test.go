@@ -12,6 +12,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // readCosts is what each transcript read, and each read on the chat's write path, costs the server per call on the
@@ -108,7 +109,7 @@ func TestReadCost_AWholeReadCostsItsLinesNotItsTurns(t *testing.T) {
 			if kind == marotte.EntryKindTurnOpen {
 				payload = json.RawMessage(`{"source":"prompt","n":1}`)
 			}
-			if err := enc.Encode(marotte.Entry{ID: fmt.Sprintf("%s-%d", turn, seq), Turn: turn, Kind: kind, Payload: payload, Seq: uint64(seq)}); err != nil {
+			if err := enc.Encode(marotte.Entry{ID: fmt.Sprintf("%s-%d", turn, seq), Turn: turn, Kind: kind, Payload: payload, Seq: wirenum.Counter(seq)}); err != nil {
 				t.Fatalf("Setup: %v", err)
 			}
 		}

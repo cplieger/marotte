@@ -56,7 +56,7 @@ func TestTest_SaysWhatHoldsAFiredPromptInDeliverysOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := marotte.RuleTestWait{Reason: marotte.RuleWaitHour, Until: now.Add(10 * time.Minute).UnixMilli()}
+		want := marotte.RuleTestWait{Reason: marotte.RuleWaitHour, Until: wirenum.Int64(now.Add(10 * time.Minute).UnixMilli())}
 		if got.Wait != want {
 			t.Errorf("wait %+v, want %+v: the oldest of the two leaves the hour then", got.Wait, want)
 		}
@@ -69,7 +69,7 @@ func TestTest_SaysWhatHoldsAFiredPromptInDeliverysOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := marotte.RuleTestWait{Reason: marotte.RuleWaitBot, Until: time.UnixMilli(int64(other.Status.Sent[0])).Add(time.Hour).UnixMilli()}
+		want := marotte.RuleTestWait{Reason: marotte.RuleWaitBot, Until: wirenum.Int64(time.UnixMilli(int64(other.Status.Sent[0])).Add(time.Hour).UnixMilli())}
 		if got.Wait != want {
 			t.Errorf("wait %+v, want %+v", got.Wait, want)
 		}

@@ -10,6 +10,8 @@ package marotte
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // RunProgressKind is the KAS lifecycle kind behind a run_progress event: seven of
@@ -107,9 +109,9 @@ type RunProgressPayload struct {
 // holding an earlier revision reads as GET /api/runs/{id}?since=<its rev>. Status is the run's
 // status at Rev.
 type RunRevPayload struct {
-	WorkflowID string `json:"workflow_id"`
-	Status     string `json:"status,omitempty"`
-	Rev        uint64 `json:"rev"`
+	WorkflowID string          `json:"workflow_id"`
+	Status     string          `json:"status,omitempty"`
+	Rev        wirenum.Counter `json:"rev"`
 }
 
 // RunPlanOutcome is where a queued plan revision stands, in KAS's `steps_queued` words. Open on
@@ -132,7 +134,7 @@ type RunPlanUpdate struct {
 	After   string         `json:"after,omitempty"`
 	Reason  string         `json:"reason,omitempty"`
 	Outcome RunPlanOutcome `json:"outcome"`
-	Pending int            `json:"pending"`
+	Pending wirenum.Int    `json:"pending"`
 }
 
 // RunFinishedPayload is the payload for type="run_finished": terminal. Status is
@@ -236,9 +238,9 @@ type RunAsksPayload struct {
 	ChatID ChatID `json:"chat_id"`
 	Epoch  string `json:"epoch"`
 	// Asks is never null.
-	Asks      []RunAsk `json:"asks"`
-	Seq       uint64   `json:"seq"`
-	Reachable bool     `json:"reachable"`
+	Asks      []RunAsk        `json:"asks"`
+	Seq       wirenum.Counter `json:"seq"`
+	Reachable bool            `json:"reachable"`
 }
 
 // RunAsk is one step waiting on a person, in run_asks and under `open_asks` in GET /api/runs/{id}.
@@ -600,18 +602,18 @@ type LiveRun struct {
 	// advances a step without re-arming) until marotte arms the run again.
 	Executing bool `json:"executing"`
 	// StartedAt is the unix ms marotte put the run on the wire, the same on every page.
-	StartedAt int64 `json:"started_at"`
+	StartedAt wirenum.Int64 `json:"started_at"`
 }
 
 // LiveRunPayload is the payload for type="live_run": one LiveRun row changed. Live false
 // means the run left the inventory: ChatID is the chat it was under, Executing false and
 // StartedAt 0.
 type LiveRunPayload struct {
-	WorkflowID string `json:"workflow_id"`
-	ChatID     string `json:"chat_id"`
-	Live       bool   `json:"live"`
-	Executing  bool   `json:"executing"`
-	StartedAt  int64  `json:"started_at"`
+	WorkflowID string        `json:"workflow_id"`
+	ChatID     string        `json:"chat_id"`
+	Live       bool          `json:"live"`
+	Executing  bool          `json:"executing"`
+	StartedAt  wirenum.Int64 `json:"started_at"`
 }
 
 // LiveRunsResponse is GET /api/runs/live's reply.
@@ -648,7 +650,7 @@ type RunHealthRow struct {
 	Why           string          `json:"why,omitempty"`
 	Next          string          `json:"next,omitempty"`
 	Steps         []StepHealthRow `json:"steps"`
-	Rev           uint64          `json:"rev,omitempty"`
+	Rev           wirenum.Counter `json:"rev,omitempty"`
 	AsksReachable bool            `json:"asks_reachable"`
 }
 
@@ -693,8 +695,8 @@ type RunControlsResponse struct {
 // RunExtendRequest is POST /api/runs/{id}/extend's body: the paused repeat and how
 // many more iterations it gets (1..1000).
 type RunExtendRequest struct {
-	NodeID     string `json:"node_id"`
-	Iterations int    `json:"iterations"`
+	NodeID     string      `json:"node_id"`
+	Iterations wirenum.Int `json:"iterations"`
 }
 
 // RunFinishLoopRequest is POST /api/runs/{id}/finish-loop's body: the paused repeat

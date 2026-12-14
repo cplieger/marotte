@@ -44,7 +44,7 @@ func specVersionOf(t *testing.T, cs *testChatStore) int {
 	if !ok || c.Bot == nil {
 		t.Fatalf("c1 is no Bot record (found %v)", ok)
 	}
-	return c.Bot.SpecVersion
+	return int(c.Bot.SpecVersion)
 }
 
 func postTyped(t *testing.T, h *Runtime, typ marotte.CommandType, payload string) int {
@@ -289,7 +289,7 @@ func publishedDuring(t *testing.T, cs *testChatStore, act func()) (versions []in
 			return
 		}
 		mu.Lock()
-		versions, goals = append(versions, c.Bot.SpecVersion), append(goals, c.Bot.Goal)
+		versions, goals = append(versions, int(c.Bot.SpecVersion)), append(goals, c.Bot.Goal)
 		mu.Unlock()
 	}
 	cs.mutated.Store(&hook)

@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // refusedImpact is the impact a close_impact_changed refusal carries, failing the test for any other outcome.
@@ -479,7 +480,7 @@ func botAt(t *testing.T, h *closeHost, c marotte.ChatID, v int) {
 func recordAt(t *testing.T, h *closeHost, c marotte.ChatID, v int, record marotte.RecordID) {
 	t.Helper()
 	if _, err := h.store.Mutate(t.Context(), c, func(rec *marotte.Chat, _ bool) bool {
-		rec.Bot = &marotte.Bot{Goal: "Keep CI green.", SpecVersion: v}
+		rec.Bot = &marotte.Bot{Goal: "Keep CI green.", SpecVersion: wirenum.Int(v)}
 		rec.CreatedAt, rec.Record = botCreatedAt, record
 		return true
 	}); err != nil {

@@ -1,6 +1,10 @@
 package marotte
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // RunEntryKind is what a run-order entry runs.
 type RunEntryKind string
@@ -144,9 +148,9 @@ func (RunWant) Values() []string {
 type AutoContinue struct {
 	// DueAt is when the queue of continues across chats releases the attempt, in Unix milliseconds; the model gate
 	// can hold it longer.
-	DueAt    int64 `json:"due_at"`
-	Attempt  int   `json:"attempt"`
-	Attempts int   `json:"attempts"`
+	DueAt    wirenum.Int64 `json:"due_at"`
+	Attempt  wirenum.Int   `json:"attempt"`
+	Attempts wirenum.Int   `json:"attempts"`
 }
 
 // RunEntry is one entry of Chat.Run, in run order: the live entries first, then what runs after them.
@@ -288,7 +292,7 @@ func (RunWaitAfter) Values() []string {
 type RunWait struct {
 	After RunWaitAfter `json:"after"`
 	// Turns is the turn ends ahead, for "turns".
-	Turns int `json:"turns,omitempty"`
+	Turns wirenum.Int `json:"turns,omitempty"`
 	// This marks one turn that is the running head's.
 	This bool `json:"this,omitempty"`
 }
@@ -338,8 +342,8 @@ type RunView struct {
 	// NextWait is the wait a message queued now gets.
 	NextWait RunWait `json:"next_wait"`
 	// UnreadWait is where the chat's unsent steers go.
-	UnreadWait RunWait `json:"unread_wait"`
-	Version    uint64  `json:"version"`
+	UnreadWait RunWait         `json:"unread_wait"`
+	Version    wirenum.Counter `json:"version"`
 }
 
 // CancelTarget is the first live turn-kind entry starting or running: what a Cancel naming no target stops. It
@@ -376,7 +380,7 @@ func waitAt(entries []RunEntry, at int, rides []bool) RunWait {
 	if n == 0 {
 		return RunWait{After: waitNext}
 	}
-	w := RunWait{After: waitTurns, Turns: n}
+	w := RunWait{After: waitTurns, Turns: wirenum.Int(n)}
 	if n == 1 && liveCounted {
 		w.This = true
 	}
@@ -460,7 +464,7 @@ func waitIfInserted(entries []RunEntry, at int, e *RunEntry) RunWait {
 func RunViewOf(entries []RunEntry, version uint64) RunView {
 	v := RunView{
 		Entries: make([]RunEntryView, len(entries)),
-		Version: version,
+		Version: wirenum.CounterOf(version),
 		Send:    VerbFor(entries, InterruptSteer, SendPlain),
 		Cancel:  CancelTarget(entries),
 	}

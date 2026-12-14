@@ -23,6 +23,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -240,7 +241,7 @@ func (rs *Runs) publishRevLocked(ctx context.Context, c *askCell, changed []revS
 	}
 	if !c.isEnded() {
 		rs.broadcastAsk(ctx, marotte.NewEvent(marotte.EventRunRev, c.chatID, marotte.RunRevPayload{
-			WorkflowID: c.workflowID, Rev: rv.rev, Status: rv.statusLocked(),
+			WorkflowID: c.workflowID, Rev: wirenum.CounterOf(rv.rev), Status: rv.statusLocked(),
 		}))
 	}
 }

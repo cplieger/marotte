@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func getRoute(t *testing.T, rt *Runtime, path string) *httptest.ResponseRecorder {
@@ -77,7 +78,7 @@ func TestBotSetupRoute_AnswersTheBotsSetup(t *testing.T) {
 	if got.Name != "CI watcher" || got.Model != "model-a" || got.Effort != "high" || !got.Supervised {
 		t.Errorf("setup = name %q model %q effort %q supervised %v, want the record's", got.Name, got.Model, got.Effort, got.Supervised)
 	}
-	if got.MemoryFile == nil || got.MemoryFile.Bytes != int64(len("- seven open\n")) || got.MemoryFile.UpdatedAt != at.UnixMilli() {
+	if got.MemoryFile == nil || int64(got.MemoryFile.Bytes) != int64(len("- seven open\n")) || int64(got.MemoryFile.UpdatedAt) != at.UnixMilli() {
 		t.Errorf("memory_file = %+v, want %d bytes at %d", got.MemoryFile, len("- seven open\n"), at.UnixMilli())
 	}
 }
@@ -180,7 +181,7 @@ func TestBotSetupRoute_StatesTheMemoryFileWhileMemoryIsOff(t *testing.T) {
 	if got.Bot == nil || got.Bot.Memory {
 		t.Errorf("bot = %+v, want memory off", got.Bot)
 	}
-	if got.MemoryFile == nil || got.MemoryFile.Bytes != int64(len("- left from before\n")) || got.MemoryFile.UpdatedAt != at.UnixMilli() {
+	if got.MemoryFile == nil || int64(got.MemoryFile.Bytes) != int64(len("- left from before\n")) || int64(got.MemoryFile.UpdatedAt) != at.UnixMilli() {
 		t.Errorf("memory_file = %+v, want %d bytes at %d", got.MemoryFile, len("- left from before\n"), at.UnixMilli())
 	}
 }
@@ -195,7 +196,7 @@ func TestBotSetupRoute_StatesAnEmptyMemoryFile(t *testing.T) {
 
 	got := decodeBody[marotte.BotSetup](t, getRoute(t, h, "/api/bots/c1/setup"))
 
-	if got.MemoryFile == nil || got.MemoryFile.Bytes != 0 || got.MemoryFile.UpdatedAt != at.UnixMilli() {
+	if got.MemoryFile == nil || got.MemoryFile.Bytes != 0 || int64(got.MemoryFile.UpdatedAt) != at.UnixMilli() {
 		t.Errorf("memory_file = %+v, want 0 bytes at %d", got.MemoryFile, at.UnixMilli())
 	}
 }
@@ -225,7 +226,7 @@ func TestBotSetupRoute_StatesAMemoryFileItCannotRead(t *testing.T) {
 		t.Fatalf("GET /api/bots/c1/setup over an unreadable memory file = %d %s, want 200", rec.Code, rec.Body)
 	}
 	got := decodeBody[marotte.BotSetup](t, rec)
-	if got.MemoryFile == nil || got.MemoryFile.Bytes != int64(len("- private\n")) {
+	if got.MemoryFile == nil || int64(got.MemoryFile.Bytes) != int64(len("- private\n")) {
 		t.Errorf("memory_file = %+v, want %d bytes", got.MemoryFile, len("- private\n"))
 	}
 }
@@ -270,7 +271,7 @@ func TestBotMemoryRoute_AnswersTheNotes(t *testing.T) {
 		t.Fatalf("GET /api/bots/c1/memory = %d %s, want 200", rec.Code, rec.Body)
 	}
 	got := decodeBody[marotte.BotMemoryText](t, rec)
-	want := marotte.BotMemoryText{Text: "- seven open\n", Bytes: int64(len("- seven open\n")), UpdatedAt: at.UnixMilli()}
+	want := marotte.BotMemoryText{Text: "- seven open\n", Bytes: wirenum.Int64(len("- seven open\n")), UpdatedAt: wirenum.Int64(at.UnixMilli())}
 	if got != want {
 		t.Errorf("memory = %+v, want %+v", got, want)
 	}

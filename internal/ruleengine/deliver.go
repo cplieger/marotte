@@ -193,7 +193,7 @@ func (e *Engine) send(ctx context.Context, chatID marotte.ChatID, r *rule.Rule, 
 		_, werr := e.write(ctx, chatID, dropWith(r.ID, ev.EventID, failedPrefix+err.Error(), now))
 		return werr
 	}
-	caller := &marotte.Caller{Kind: marotte.CallerKindRule, Label: r.Spec.Name, Rule: r.ID, Event: ev.EventID, Depth: int(max(ev.Depth, 1))}
+	caller := &marotte.Caller{Kind: marotte.CallerKindRule, Label: r.Spec.Name, Rule: r.ID, Event: ev.EventID, Depth: max(ev.Depth, 1)}
 	messageID, err := e.deps.Notifier.Notify(ctx, chatID, text, caller, command.NotifyOptions{DisplayText: caller.SentBy()})
 	if err != nil {
 		return e.refused(ctx, chatID, r, ev, err, now)

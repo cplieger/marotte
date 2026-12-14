@@ -178,7 +178,7 @@ func (rt *Runtime) applyPendingModel(ctx context.Context, chatID marotte.ChatID)
 		}))
 		return
 	}
-	rt.coord.persistModelSwitch(ctx, chatID, &mv, chat.Usage.ContextSize)
+	rt.coord.persistModelSwitch(ctx, chatID, &mv, int(chat.Usage.ContextSize))
 }
 
 var errSwitchRefused = errors.New("the session refused the model switch. Try again later")

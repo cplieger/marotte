@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // WorkflowMessageIDPrefix marks a workflow message's row, minted at its `_kiro/session/notify`.
@@ -39,12 +41,12 @@ func (c *EntrySteerCleared) Settlement(m *WorkflowMessage, ts int64) (EntrySteer
 		return EntrySteerDelivered{}, false
 	}
 	if m.Steer.KASID == "" || m.Rewaking {
-		return EntrySteerDelivered{SteerID: m.ID, ReadTs: ts, Cleared: true}, true
+		return EntrySteerDelivered{SteerID: m.ID, ReadTs: wirenum.Int64(ts), Cleared: true}, true
 	}
 	if c.Cause != SteerClearCauseBoundary || !slices.Contains(c.IDs, m.Steer.KASID) {
 		return EntrySteerDelivered{}, false
 	}
-	return EntrySteerDelivered{SteerID: m.ID, ReadTs: ts, Dropped: true}, true
+	return EntrySteerDelivered{SteerID: m.ID, ReadTs: wirenum.Int64(ts), Dropped: true}, true
 }
 
 // Rewakes reports a row c leaves for KAS's re-wake: a reader's cancel naming it by id.
@@ -82,7 +84,7 @@ func WorkflowMessageFactOf(e *Entry) (WorkflowMessageFact, bool, error) {
 		if err := json.Unmarshal(e.Payload, &c); err != nil {
 			return WorkflowMessageFact{}, false, fmt.Errorf("steering clear %q: %w", e.ID, err)
 		}
-		return WorkflowMessageFact{cleared: &c, clearTs: e.Ts}, true, nil
+		return WorkflowMessageFact{cleared: &c, clearTs: int64(e.Ts)}, true, nil
 	}
 	return WorkflowMessageFact{}, false, nil
 }

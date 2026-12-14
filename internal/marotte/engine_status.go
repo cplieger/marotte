@@ -1,6 +1,10 @@
 package marotte
 
-import "time"
+import (
+	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // EngineState is where the one agent engine stands.
 type EngineState string
@@ -93,8 +97,8 @@ func ThroughputOffCodes() []ThroughputOff {
 // snapshot it takes. A snapshot is newer when (BootMS, Seq) is higher, compared in that order. The order across
 // processes holds while the wall clock does not step back past a restart.
 type EngineStatusVersion struct {
-	BootMS int64  `json:"boot_ms"`
-	Seq    uint64 `json:"seq"`
+	BootMS wirenum.Int64   `json:"boot_ms"`
+	Seq    wirenum.Counter `json:"seq"`
 }
 
 // EngineRestart is whether a restart is pending and what it would apply.

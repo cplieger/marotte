@@ -1,6 +1,10 @@
 package marotte
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // The SSE payloads of the entry log's live path: one frame per append to the
 // log, one per delta into an open entry, and two live-only replaces (tool
@@ -35,12 +39,12 @@ type EntryOpenedPayload struct {
 // re-read the range. Lane is REQUIRED: "" is the owning agent's real lane. No refusal
 // (EntrySealedPayload carries it).
 type EntryDeltaPayload struct {
-	Turn       string `json:"turn"`
-	EntryID    string `json:"entry_id"`
-	Lane       string `json:"lane"`
-	Delta      string `json:"delta"`
-	WorkflowID string `json:"workflow_id,omitempty"`
-	N          uint64 `json:"n"`
+	Turn       string          `json:"turn"`
+	EntryID    string          `json:"entry_id"`
+	Lane       string          `json:"lane"`
+	Delta      string          `json:"delta"`
+	WorkflowID string          `json:"workflow_id,omitempty"`
+	N          wirenum.Counter `json:"n"`
 }
 
 // EntrySealedPayload is the payload for type="entry_sealed": an open entry froze into the log at
@@ -48,14 +52,14 @@ type EntryDeltaPayload struct {
 // LIVE carrier of a turn's refusal note, since a refusal chunk seals the lane's open entry; at most
 // once per turn, durable on turn_close.refusal.
 type EntrySealedPayload struct {
-	Refusal    *RefusalInfo `json:"refusal,omitempty"`
-	Turn       string       `json:"turn"`
-	EntryID    string       `json:"entry_id"`
-	Lane       string       `json:"lane"`
-	WorkflowID string       `json:"workflow_id,omitempty"`
-	Seq        uint64       `json:"seq"`
-	Ts         int64        `json:"ts"`
-	N          uint64       `json:"n"`
+	Refusal    *RefusalInfo    `json:"refusal,omitempty"`
+	Turn       string          `json:"turn"`
+	EntryID    string          `json:"entry_id"`
+	Lane       string          `json:"lane"`
+	WorkflowID string          `json:"workflow_id,omitempty"`
+	Seq        wirenum.Counter `json:"seq"`
+	Ts         wirenum.Int64   `json:"ts"`
+	N          wirenum.Counter `json:"n"`
 }
 
 // EntryAppendedPayload is the payload for type="entry_appended": a born-sealed
@@ -113,8 +117,8 @@ type ToolProgressPayload struct {
 	Input json.RawMessage `json:"input,omitempty"`
 	// The scalars last, so the GC scan region stops above them (govet fieldalignment).
 	// OutputReplace's meaning is on OutputDelta.
-	DurationMs    int  `json:"duration_ms,omitempty"`
-	OutputReplace bool `json:"output_replace,omitempty"`
+	DurationMs    wirenum.Int `json:"duration_ms,omitempty"`
+	OutputReplace bool        `json:"output_replace,omitempty"`
 	// Declined is a ONE-WAY latch, so absent means unchanged rather than false: the
 	// mark is set on the frame that reports the refusal and no later frame carries a
 	// verdict. That is what makes `omitempty` on a bool correct here — the only value

@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/turnlog"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // knownSafetyStatuses gates translation to the documented GateStatus set, so an unrecognized
@@ -123,7 +124,7 @@ func decodeSafetyProps(raw []json.RawMessage) []marotte.SafetyProperty {
 		if err := json.Unmarshal(r, &obj); err == nil && obj.Description != "" {
 			out = append(out, marotte.SafetyProperty{
 				Description: obj.Description,
-				Index:       obj.Index,
+				Index:       wirenum.Int(obj.Index),
 				Enabled:     obj.Enabled,
 			})
 			continue
