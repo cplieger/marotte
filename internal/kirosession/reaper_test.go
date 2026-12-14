@@ -611,8 +611,7 @@ func TestSweep_SparesAStepSessionWhoseRunDirCannotBeStatted(t *testing.T) {
 	}
 }
 
-// A link in a session folder's place is no session to kiro-cli (kirocli.SessionDirs), so its sidecar is stranded.
-func TestSweep_ReapsASidecarWhoseSessionFolderIsALink(t *testing.T) {
+func TestSweep_KeepsASidecarWhoseSessionDirCannotBeStatted(t *testing.T) {
 	_, root := store(t)
 	selfLoop(t, filepath.Join(root, "h", "sess_x"))
 	cliDir := filepath.Join(root, "cli")
@@ -630,8 +629,8 @@ func TestSweep_ReapsASidecarWhoseSessionFolderIsALink(t *testing.T) {
 
 	testReaper(t, root, testWorkspace).sweep(map[string]struct{}{"sess_live": {}})
 
-	if exists(t, hist) {
-		t.Error("sweep() kept a sidecar whose only session folder is a link")
+	if !exists(t, hist) {
+		t.Error("sweep() removed a sidecar whose session dir exists but could not be stat'ed")
 	}
 }
 

@@ -104,7 +104,7 @@ var reviewedCalls = set(
 	"marotte.EngineWaitRefused", "marotte.ReplyUnread", "marotte.RunHostChatID", "marotte.ServeToolEntries",
 	"marotte.ToolCallIDOfResult", "marotte.ToolCallOfEntry", "marotte.ToolCard", "rpcerr.AuthClass",
 	"translate.DocKeyFromAbs",
-	kirocliPath+".ParseSessionID", kirocliPath+".SessionDirs", kirocliPath+".ReadSessionRecord",
+	kirocliPath+".ParseSessionID", kirocliPath+".SessionDir", kirocliPath+".SessionDirs", kirocliPath+".ReadSessionRecord",
 	kirocliPath+".DecodeSessionRecord", "("+kirocliPath+".SessionID).String",
 	"trigger.EventLabel", "turnlog.Open", "workflow.Classify", "workflow.DecodeInspect", "workflow.PathKey",
 )

@@ -882,20 +882,39 @@ func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []
 }
 
 // A sidecar carries no workspacePaths, so its session DIR answers; a sidecar with no dir anywhere
-// is stranded (a crash between removals) and stays reclaimable.
+// is stranded (a crash between removals) and stays reclaimable. Each bucket's candidate is stat'ed here, not found
+// through kirocli.SessionDirs, which passes over an entry it cannot read and so would call that sidecar stranded.
 func (r *Reaper) sidecarReapable(runs *runLookup, sessionID string) bool {
 	id, err := kirocli.ParseSessionID(sessionID)
 	if err != nil {
 		return false
 	}
-	dirs, err := kirocli.SessionDirs(r.sessionsDir, id)
+	buckets, err := os.ReadDir(r.sessionsDir)
 	if err != nil {
 		return false // a store that cannot be listed cannot prove the sidecar stranded
 	}
-	for _, d := range dirs {
+	stranded := true
+	for _, b := range buckets {
+		if !b.IsDir() || b.Name() == kirocli.CLIDirName {
+			continue
+		}
+		d, err := kirocli.SessionDir(filepath.Join(r.sessionsDir, b.Name()), id)
+		if err != nil {
+			return false
+		}
+		info, err := os.Stat(d)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			return false // a dir that exists but cannot be judged keeps its sidecar
+		case !info.IsDir():
+			continue
+		}
+		stranded = false
 		if r.spareReason(runs, d) == spareNone {
 			return true
 		}
 	}
-	return len(dirs) == 0
+	return stranded
 }
