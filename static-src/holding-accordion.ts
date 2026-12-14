@@ -2,7 +2,7 @@
 // jobs list, one job's output, the steer stack's folded messages), and every closed one keeps its one-line header.
 
 import { signal, touch } from "@cplieger/reactive";
-import { holdOpen, setHoldOpen } from "./device-view.js";
+import { clearHoldOpen, holdOpen, setHoldOpen } from "./device-view.js";
 
 /** A section's key: `runs`, `jobs`, `steer`, or `job:<id>` for one job's output, which lies inside the jobs list. */
 export type HoldSection = "runs" | "jobs" | "steer" | `job:${string}`;
@@ -51,6 +51,12 @@ export function sectionOpen(key: HoldSection): boolean {
 /** Open `key`, closing whichever section was open, or close every section with `""`; stored for this device. */
 export function chooseSection(key: HoldSection | ""): void {
   setHoldOpen(key);
+  choices.value += 1;
+}
+
+/** Forget the stored choice, so the defaults decide again: what the reader chose no longer exists. */
+export function forgetSection(): void {
+  clearHoldOpen();
   choices.value += 1;
 }
 

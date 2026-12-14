@@ -167,6 +167,20 @@ describe("the holding area's accordion", () => {
     expect(runsToggle.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("opens the runs again when the chat's last job ends with its output open", async () => {
+    const { runsToggle, runs, jobRow } = mountArea();
+    jobRow.click();
+    await settle();
+    expect(runsToggle.getAttribute("aria-expanded")).toBe("false");
+
+    applyJobUpdate("c1", { ...job("7"), status: "completed" });
+    await settle();
+
+    expect(runsToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(runs.hasAttribute("data-folded")).toBe(false);
+    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({});
+  });
+
   it("opens nothing once the reader shut the open section", async () => {
     mountArea();
     chooseSection("");

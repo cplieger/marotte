@@ -13,6 +13,7 @@ import { selectableButton, slideBox } from "./disclosure-row.js";
 import { byId, setAttr, setText } from "./dom.js";
 import {
   chooseSection,
+  forgetSection,
   jobSectionShown,
   openSection,
   sectionChoices,
@@ -192,11 +193,16 @@ export function mountJobsTracker(): void {
   effect(() => {
     const chat = watchActiveId();
     const jobs = runningJobs.value.get(chat) ?? [];
-    // The open output's job ended under the reader: the list it lay in stays the open section.
+    // The open output's job ended under the reader: the list it lay in stays the open section, and with no jobs left
+    // the defaults decide, since the reader closed nothing.
     if (chat === shownChat && openJob !== "" && !jobs.some((j) => j.id === openJob)) {
       openJob = "";
       untracked(() => {
-        chooseSection(jobs.length > 0 ? "jobs" : "");
+        if (jobs.length > 0) {
+          chooseSection("jobs");
+        } else {
+          forgetSection();
+        }
       });
     }
     shownChat = chat;

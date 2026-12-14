@@ -57,6 +57,16 @@ function writeBlob(patch: Record<string, unknown>): void {
   }
 }
 
+/** Remove `field` from the blob, so its reader falls back to its default. */
+function dropField(field: string): void {
+  const kept = Object.fromEntries(Object.entries(readBlob()).filter(([k]) => k !== field));
+  try {
+    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify(kept));
+  } catch {
+    // Quota, or storage disabled. Nothing here is recoverable state.
+  }
+}
+
 /** Every field validated: an invalid one falls back to its default while valid siblings are kept. */
 export function loadDeviceView(): DeviceView {
   const o = readBlob();
@@ -114,6 +124,11 @@ export function holdOpen(): string | null {
 
 export function setHoldOpen(key: string): void {
   writeBlob({ hold_open: key });
+}
+
+/** Forget the holding area's choice, so the screen reads as one that never chose. */
+export function clearHoldOpen(): void {
+  dropField("hold_open");
 }
 
 /** Whether this screen folded the sidebar section `key`; `fallback`, the section's default, when nothing valid is stored. */
@@ -196,13 +211,7 @@ export function markDictationCloudNoted(): void {
 /** Refresh the cache for the next load's pre-paint; `null` clears it, so prepaint.js follows the OS. */
 export function cacheTheme(theme: ThemeChoice | null): void {
   if (theme === null) {
-    const o = readBlob();
-    delete o["theme"];
-    try {
-      localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify(o));
-    } catch {
-      // Storage can be disabled outright; a theme cache is not worth an error.
-    }
+    dropField("theme");
     return;
   }
   writeBlob({ theme });

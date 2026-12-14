@@ -9,6 +9,7 @@ import {
   cacheTheme,
   cachedPointerTier,
   cachedTheme,
+  clearHoldOpen,
   clockChoice,
   coarseEverSeen,
   loadDeviceView,
@@ -68,6 +69,14 @@ describe("the layout fields this screen keeps to itself", () => {
     expect(holdOpen()).toBe("");
     localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ hold_open: true }));
     expect(holdOpen()).toBeNull();
+  });
+
+  it("forgets the holding area's choice and keeps the other fields", () => {
+    setShellOpen(true);
+    setHoldOpen("");
+    clearHoldOpen();
+    expect(holdOpen()).toBeNull();
+    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({ shell_open: true });
   });
 
   it("keeps a valid field when a sibling is the wrong type", () => {
