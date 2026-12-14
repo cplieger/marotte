@@ -77,7 +77,15 @@ func (s *healthHub) signIn(t *testing.T) {
 		a := s.vault.Status(gateBackendID).SignIn
 		return (a.ID > p.Attempt || a.State != signin.AttemptPending) && s.vault.Answerability(gateBackendID) == signin.Answerable
 	})
-	waitUntil(t, "the sign-in's health", func() bool { return s.h.SignInHealth().State == marotte.SignInOK })
+	// recompute stores a move before it broadcasts it, so the ok state reads before its event is buffered, and a
+	// head taken in between would count that event as the next move's.
+	waitUntil(t, "the sign-in's health to reach the clients", func() bool {
+		now := s.h.SignInHealth()
+		if now.State != marotte.SignInOK {
+			return false
+		}
+		return now.Version.Seq == 0 || slices.ContainsFunc(s.events(t, 0), func(e marotte.SignInHealth) bool { return e.Version == now.Version })
+	})
 }
 
 // ask answers one engine credential ask, as the engine's host callback does.
