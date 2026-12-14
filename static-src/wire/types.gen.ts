@@ -2370,10 +2370,10 @@ export interface FileRead {
   file_id: string;
   modified: string;
   content: string;
-  size: number;
-  utf8: boolean;
   /** ReadOnlyReason is FileStat's. */
   read_only_reason?: ReadOnlyReason;
+  size: number;
+  utf8: boolean;
   renamable: boolean;
 }
 
@@ -2429,17 +2429,17 @@ export interface FileStat {
   /** FileID is the identity of a file at or below WholeFileMax, absent for a larger one. */
   file_id?: string;
   modified: string;
+  /**
+   * ReadOnlyReason names the read grant that served the file, which the editor never offers to
+   * edit; absent for a file the mounts serve.
+   */
+  read_only_reason?: ReadOnlyReason;
   size: number;
   /** Large is the server's verdict that the file is over WholeFileMax. */
   large: boolean;
   binary: boolean;
   /** UTF8 is false for a large file, which is not read. */
   utf8: boolean;
-  /**
-   * ReadOnlyReason names the read grant that served the file, which the editor never offers to
-   * edit; absent for a file the mounts serve.
-   */
-  read_only_reason?: ReadOnlyReason;
   /** Renamable is false for a file the file browser's rename always refuses. */
   renamable: boolean;
 }
