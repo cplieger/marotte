@@ -5,14 +5,14 @@
 
 import { el, patch, reconcile } from "@cplieger/reactive";
 
-import { SCROLL_SETTLED_MS, caughtFling, watchForFlings } from "../context-hold.js";
-import { showContextMenu } from "../context-menu.js";
-import { iconEl } from "../icon-el.js";
-import { ICON_CIRCLE_X_UI, ICON_GRIP_UI } from "../icons.js";
-import { exceedsSlop, pointerDragActivation } from "../tabs-drag.js";
+import { SCROLL_SETTLED_MS, caughtFling, watchForFlings } from "./caught-fling.js";
+import { showContextMenu } from "./context-menu.js";
+import { iconEl } from "./icon-el.js";
+import { ICON_CIRCLE_X_UI, ICON_GRIP_UI } from "./icons.js";
+import { exceedsSlop, pointerDragActivation } from "./tabs-drag.js";
 
-import { ANNOUNCE_DELAY_MS, announce } from "./announce.js";
-import { FOCUSABLE, focusOptions } from "./scripted-focus.js";
+import { ANNOUNCE_DELAY_MS, announce } from "./legacy-ui/announce.js";
+import { FOCUSABLE, focusOptions } from "./legacy-ui/scripted-focus.js";
 import {
   INSIDE_ITSELF,
   groupingsFor,

@@ -8,15 +8,9 @@ import { showContextMenu, type ContextMenuItem } from "./context-menu.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CIRCLE_CHECK_UI, ICON_CIRCLE_X_UI, ICON_MORE, ICON_ZAP } from "./icons.js";
 import { announce } from "./legacy-ui/announce.js";
-import { mountSortableTree } from "./legacy-ui/sortable-tree.js";
-import { indent, moveDown, moveUp, outdent } from "./legacy-ui/sortable-tree-model.js";
-import type {
-  MakeGroup,
-  Outcome,
-  Tree,
-  TreeGroup,
-  TreeNode,
-} from "./legacy-ui/sortable-tree-model.js";
+import { mountSortableTree } from "./sortable-tree.js";
+import { indent, moveDown, moveUp, outdent } from "./sortable-tree-model.js";
+import type { MakeGroup, Outcome, Tree, TreeGroup, TreeNode } from "./sortable-tree-model.js";
 import {
   flowNodeId,
   flowOf,

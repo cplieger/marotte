@@ -1,10 +1,10 @@
 import { el } from "@cplieger/reactive";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mountAppCSS } from "../__test-helpers__/css-rules.js";
-import { until } from "../__test-helpers__/until.js";
+import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { until } from "./__test-helpers__/until.js";
 
-import { _resetForTest as resetAnnounce, mountLiveRegions } from "./announce.js";
+import { _resetForTest as resetAnnounce, mountLiveRegions } from "./legacy-ui/announce.js";
 import { mountSortableTree } from "./sortable-tree.js";
 import type { SortableTree } from "./sortable-tree.js";
 import type { Tree, TreeGroup } from "./sortable-tree-model.js";

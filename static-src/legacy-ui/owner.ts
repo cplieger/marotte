@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/owner.ts consts ruled: CONTRIBUTING.md "Kept copies"
 // owner.ts — INTERNAL: the driver every controller is built on, and the owned
 // binding that ends a controller with the reactive owner current at its call.
 //
@@ -15,7 +16,7 @@ import { fxAt, type Fx } from "./fx.js";
 export const SUPERSEDED: unique symbol = Symbol("superseded");
 
 /** Thrown by a pass's checks and caught only by the drive or act that made that pass. */
-const STALE: Error = Object.freeze(new Error("legacy-ui: stale pass"));
+const STALE: Error = Object.freeze(new Error("@cplieger/ui: stale pass"));
 
 /** A restart needs app code to change the state again inside this driver's own
  *  calls, so this many in one drive is a loop the app made; React bounds the

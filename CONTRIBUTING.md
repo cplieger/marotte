@@ -16,6 +16,13 @@ A change to how chats or settings are stored adds no migration code, compatibili
 - A control in the prompt-pill row opens through `pill-expand.ts`, never a floating popup. A popup outside it breaks the one-pill-open-at-a-time rule the other pills share.
 - The image build installs every non-dev package in `static-src/package-lock.json` (`scripts/fetch-npm-deps.sh`), so a version change is just `npm install` in `static-src/`.
 
+### Kept copies
+
+- `static-src/legacy-ui/` copies widgets that `@cplieger/ui` dropped after 1.2.0-dev.7, and marotte's interface still runs on them. A change there is a bug fix only, because the move to the package's new widgets deletes the folder in one change.
+- `static-src/tabs-drag.ts` twins the tab drag code of `@cplieger/web-terminal-ui`, `src/features/tabs/strip.ts` and `index.ts`, at the version `static-src/package-lock.json` pins. A shared module would add a runtime dependency to every app that embeds the terminal.
+- Keep the twin's names and constants equal to its source. Change a marked declaration in web-terminal-ui first, then here with the version bump, since CI compares it with the pinned `strip.ts`. The twin stays until the maintainer retires it.
+- A declaration that equals its source carries a `copy-of:` comment naming that source, and CI compares the two. A fix in `static-src/legacy-ui/` that changes such a declaration deletes its comment, or CI fails.
+
 ## Checks
 
 The census tests in `internal/kascap` compare the capability table with kiro-cli's own agent-server bundle, which they read from `$KIRO_RUNTIME_DIR`, else `~/.local/share/kiro-cli/runtime/`. On a pull request that changes `KIRO_CLI_VERSION` or a `KIRO_CLI_SHA256` digest, CI downloads each release archive whose pin changed, x86_64 and aarch64 alike, checks its sha256, reads the agent server out of it and runs them against each. Every other CI run skips them.

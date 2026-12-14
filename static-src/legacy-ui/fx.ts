@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/fx.ts consts ruled: CONTRIBUTING.md "Kept copies"
 // fx.ts — INTERNAL: the effect vocabulary a driver's realization uses. Every
 // call that can run code outside the library is one method here, which writes
 // only what differs and then checks the pass, so a pass made stale by that

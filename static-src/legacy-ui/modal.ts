@@ -18,6 +18,7 @@ import { _resetScrollLockForTest, flushScrollLock, holdScrollLock } from "./scro
  *  gestures and their veto, the ARIA role and the label/description ids (both
  *  auto-detected from a `-title` / `-desc` suffix when omitted), initial focus,
  *  the background scroll lock, and a post-close hook. All optional. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/modal.ts ModalOptions ruled: CONTRIBUTING.md "Kept copies"
 interface ModalOptions {
   /** Close when the backdrop is clicked (drag-safe). Default `true`. */
   closeOnBackdrop?: boolean;
@@ -52,6 +53,7 @@ interface ModalOptions {
 /** Handle on a modal built from caller content. The `<dialog>` is built once
  *  and reused across open/close, so a controller is worth keeping for the
  *  lifetime of the thing it belongs to and disposing with it. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/modal.ts ModalController ruled: CONTRIBUTING.md "Kept copies"
 export interface ModalController {
   /** Show as a platform modal — focus containment, top layer and background
    *  inerting come from `showModal()` — and take the scroll lock. Throws an
@@ -74,6 +76,7 @@ export interface ModalController {
 }
 
 /** Auto-detect an accessible-name target: a descendant whose id ends `-title`. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/modal.ts autoLabelId ruled: CONTRIBUTING.md "Kept copies"
 function autoLabelId(content: HTMLElement): string | null {
   const titled = content.querySelector<HTMLElement>("[id$='-title']");
   return titled !== null && titled.id !== "" ? titled.id : null;
@@ -81,6 +84,7 @@ function autoLabelId(content: HTMLElement): string | null {
 
 /** Auto-detect a description target: a descendant whose id ends `-desc` or
  *  `-description`. */
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/modal.ts autoDescribeId ruled: CONTRIBUTING.md "Kept copies"
 function autoDescribeId(content: HTMLElement): string | null {
   const described = content.querySelector<HTMLElement>("[id$='-desc'], [id$='-description']");
   return described !== null && described.id !== "" ? described.id : null;
@@ -245,7 +249,7 @@ export function createModal(content: HTMLElement, opts?: ModalOptions): ModalCon
 }
 
 /** Test-only: restore any active scroll-lock and reset shared state. */
-// deadset:ignore DS1102 -- test seam: restores the body styles the scroll lock holds
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/modal.ts _resetForTest ruled: CONTRIBUTING.md "Kept copies"
 export function _resetForTest(): void {
   _resetScrollLockForTest();
 }

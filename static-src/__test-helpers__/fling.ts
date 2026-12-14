@@ -1,4 +1,4 @@
-// Fling scenes on the events' own clock: `context-hold.ts` caughtFling compares a press's `timeStamp`
+// Fling scenes on the events' own clock: `caught-fling.ts` caughtFling compares a press's `timeStamp`
 // with its scroller's last `scroll`, and a synthetic event takes its stamp when it is built, so two
 // built back to back on a busy page can sit further apart than a fling's window.
 

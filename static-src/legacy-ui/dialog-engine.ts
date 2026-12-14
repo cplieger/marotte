@@ -1,3 +1,4 @@
+// copy-of: @cplieger/ui@1.2.0-dev.7/src/primitives/dialog-engine.ts consts ruled: CONTRIBUTING.md "Kept copies"
 // dialog-engine.ts — INTERNAL: the one owner of every <dialog> the library
 // drives. openDialog, closeDialog, createDialog, createModal and ask all reach
 // a dialog through its engine, which holds its phase, its live regions, its

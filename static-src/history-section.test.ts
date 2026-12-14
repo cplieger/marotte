@@ -113,7 +113,7 @@ import { adoptRetention } from "./retention.js";
 import { formatClock, formatShortDate, formatWeekdayStamp, setClock } from "./locale-time.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_MODEL_UI, ICON_TAB_CHAT, ICON_TRASH } from "./icons.js";
-import { TOUCH_SLOP_PX } from "./context-hold.js";
+import { TOUCH_DRAG } from "./tabs-drag.js";
 import { LS_UI_STATE_KEY } from "./ls-keys.js";
 import {
   closeTab,
@@ -1382,7 +1382,7 @@ describe("the touch hold on a closed row", () => {
         pointerId: 7,
         isPrimary: true,
         bubbles: true,
-        clientX: box.left + 10 + TOUCH_SLOP_PX + 1,
+        clientX: box.left + 10 + TOUCH_DRAG.slopPx + 1,
         clientY: box.top + 5,
       }),
     );
@@ -1404,7 +1404,7 @@ describe("the touch hold on a closed row", () => {
         pointerId: 7,
         isPrimary: true,
         bubbles: true,
-        clientX: box.left + 10 + TOUCH_SLOP_PX + 1,
+        clientX: box.left + 10 + TOUCH_DRAG.slopPx + 1,
         clientY: box.top + 5,
       }),
     );
