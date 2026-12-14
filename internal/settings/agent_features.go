@@ -178,7 +178,7 @@ func decodeChecked[T any](dst *T, raw json.RawMessage, key string, valid func(T)
 	return nil
 }
 
-// memoryPatchChecks answer with the bounds, which depend on the machine, so the refusal names them.
+// memoryPatchChecks answer with the bounds, so the refusal names them.
 var memoryPatchChecks = map[string]func(json.RawMessage) error{
 	KeyEngineHeapMiB: func(r json.RawMessage) error {
 		return validateEngineHeapMiB(r, nodeOptionsEnv(), containerLimit)

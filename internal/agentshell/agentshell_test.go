@@ -21,7 +21,7 @@ import (
 // childVar makes the re-executed test binary run lowerChild: "<start nice> <start adj> <nice floor> <adj floor>".
 const childVar = "AGENTSHELL_TEST_LOWER"
 
-// growVar makes the re-executed test binary allocate until it runs out of memory.
+// growVar makes the re-executed test binary run grow: "<touch|reserve> <MiB>".
 const growVar = "AGENTSHELL_TEST_GROW"
 
 func TestMain(m *testing.M) {
@@ -32,24 +32,34 @@ func TestMain(m *testing.M) {
 	if spec, ok := os.LookupEnv(childVar); ok {
 		os.Exit(lowerChild(spec))
 	}
-	if _, ok := os.LookupEnv(growVar); ok {
-		grow()
+	if spec, ok := os.LookupEnv(growVar); ok {
+		os.Exit(grow(spec))
 	}
 	os.Exit(m.Run())
 }
 
-// grow touches every page it allocates, so its resident set climbs with its data size until an allocation fails. It
-// gives up at 4 GiB, so a shell that sets no limit fails the test instead of the host.
-func grow() {
+// grow allocates 16 MiB blocks up to mib MiB and exits 0, unless an allocation fails first. touch writes every page,
+// so the resident set climbs with the data size; reserve writes none, so almost nothing is resident, and waits 10 ms
+// a block, so the last eighth takes longer than the shell's sampling misses under load.
+func grow(spec string) int {
+	var mode string
+	var mib int
+	if _, err := fmt.Sscan(spec, &mode, &mib); err != nil {
+		return 2
+	}
 	var keep [][]byte
-	for len(keep) < 256 {
+	for len(keep) < mib/16 {
 		b := make([]byte, 16<<20)
-		for i := range b {
-			b[i] = 1
+		if mode == "touch" {
+			for i := range b {
+				b[i] = 1
+			}
+		} else {
+			time.Sleep(10 * time.Millisecond)
 		}
 		keep = append(keep, b)
 	}
-	os.Exit(9)
+	return 0
 }
 
 // lowerChild moves itself to the start values, which are never below the ones it inherited, runs lower and prints its
@@ -239,16 +249,23 @@ func dataLimits(t *testing.T) syscall.Rlimit {
 	return rl
 }
 
-// The incident's shape: a runaway whose stderr is discarded, in a pipeline whose last stage exits 0. It must stop at
-// the limit, and the agent must still read why on the command's own stderr.
-func TestExec_StopsARunawayAtTheDataLimitAndSaysSo(t *testing.T) {
+// runGrow runs the test binary's grow(spec) as the first stage of line's "$1" under a 1 GiB limit, and returns the
+// command's stderr. A runaway gives up at 4 GiB, so a shell that sets no limit fails the test instead of the host.
+func runGrow(t *testing.T, line, spec string) string {
+	t.Helper()
 	dataLimits(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := limitedShell(t, 1024, `"$1" 2>/dev/null | cat`, exe)
-	cmd.Env = append(cmd.Env, growVar+"=1")
+	cmd := limitedShell(t, 1024, line, exe)
+	cmd.Env = append(cmd.Env, growVar+"="+spec)
+	return runStderr(t, cmd)
+}
+
+// runStderr runs cmd, which must exit 0 within a minute, and returns its stderr.
+func runStderr(t *testing.T, cmd *exec.Cmd) string {
+	t.Helper()
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	done := make(chan error, 1)
@@ -257,22 +274,72 @@ func TestExec_StopsARunawayAtTheDataLimitAndSaysSo(t *testing.T) {
 	}
 	go func() { done <- cmd.Wait() }()
 	select {
-	case err = <-done:
+	case err := <-done:
+		if err != nil {
+			t.Errorf("the command exited %v, want 0", err)
+		}
 	case <-time.After(time.Minute):
 		_ = cmd.Process.Kill()
-		t.Fatal("the runaway was not stopped within a minute")
+		t.Fatal("the command did not end within a minute")
 	}
-	if err != nil {
-		t.Errorf("the pipeline exited %v, want 0 from its last stage", err)
-	}
-	got := stderr.String()
+	return stderr.String()
+}
+
+func wantNotice(t *testing.T, stderr string) {
+	t.Helper()
 	for _, want := range []string{"near the 1.0 GiB limit", "out-of-memory error", "ulimit -S -d"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("stderr = %q, want it to contain %q", got, want)
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 1 {
+	if n := strings.Count(stderr, "\n"); n != 1 {
 		t.Errorf("stderr has %d lines, want the one notice", n)
+	}
+}
+
+// The incident's shape: a runaway whose stderr is discarded, in a pipeline whose last stage exits 0. It must stop at
+// the limit, and the agent must still read why on the command's own stderr, whether its pages were resident or not.
+func TestExec_StopsARunawayAtTheDataLimitAndSaysSo(t *testing.T) {
+	for _, mode := range []string{"touch", "reserve"} {
+		t.Run(mode, func(t *testing.T) {
+			wantNotice(t, runGrow(t, `"$1" 2>/dev/null | cat`, mode+" 4096"))
+		})
+	}
+}
+
+// Node.js stops at the limit with about half of it resident.
+func TestExec_SaysSoWhenNodeStopsAtTheDataLimit(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("no node on PATH")
+	}
+	dataLimits(t)
+	wantNotice(t, runStderr(t, limitedShell(t, 1024,
+		`node -e 'const xs = []; for (;;) xs.push(Buffer.alloc(1 << 20, 1))' >/dev/null 2>/dev/null | cat`)))
+}
+
+// A command that succeeds with a process more than an eighth below the limit, or with one that raised its own limit
+// and grew past this one, gets no notice: neither stopped at the limit.
+func TestExec_NoNoticeForAProcessThatDidNotStopAtTheLimit(t *testing.T) {
+	for name, tc := range map[string]struct{ line, spec string }{
+		"resident at 0.6 of the limit": {line: `"$1"`, spec: "touch 640"},
+		"past a limit it raised":       {line: `ulimit -S -d 2097152 && "$1"`, spec: "reserve 1536"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := runGrow(t, tc.line, tc.spec); got != "" {
+				t.Errorf("stderr = %q, want none", got)
+			}
+		})
+	}
+}
+
+// A data limit already below the agent limit is kept, never raised to it.
+func TestExec_KeepsALowerInheritedDataLimit(t *testing.T) {
+	dataLimits(t)
+	cmd := exec.Command("bash", "-c", `ulimit -S -d 524288 && exec "$0" -c 'ulimit -S -d'`, agentShellLink(t))
+	cmd.Env = append(os.Environ(), DataLimitEnv(1024)...)
+	out, err := cmd.Output()
+	if err != nil || string(out) != "524288\n" {
+		t.Errorf("under an inherited 512 MiB soft limit the command read %q (%v), want 524288 KiB", out, err)
 	}
 }
 
@@ -365,14 +432,13 @@ func TestExec_ForwardsASignalToTheShell(t *testing.T) {
 	}
 }
 
-func TestLimitNotice_OnlyNearTheLimit(t *testing.T) {
+func TestLimitNotice_OnlyInTheTopEighthOfTheLimit(t *testing.T) {
 	const limit = 16 << 30
 	for peak, want := range map[uint64]bool{
-		limit/2 - 1:          false,
-		limit / 2:            true,
-		limit:                true,
-		limit + limit/16:     true,
-		limit + limit/16 + 1: false,
+		0:                   false,
+		limit - limit/8 - 1: false,
+		limit - limit/8:     true,
+		limit:               true,
 	} {
 		if got := limitNotice(peak, limit) != ""; got != want {
 			t.Errorf("limitNotice(%d of %d) notices %v, want %v", peak, uint64(limit), got, want)

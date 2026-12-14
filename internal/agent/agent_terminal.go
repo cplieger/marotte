@@ -211,8 +211,8 @@ type agentTerminals struct {
 	kiroHome func() string
 	// envAllow re-permits names the credential screen drops from a command's environment.
 	envAllow map[string]struct{}
-	// memoryMiB reads the agent command memory limit each command starts with; nil sets none.
-	memoryMiB func(context.Context) int
+	// memoryMiB is the agent command memory limit each command starts with; nil sets none.
+	memoryMiB func() int
 	mu        sync.Mutex
 }
 
@@ -726,7 +726,7 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	stop := context.AfterFunc(at.lifecycle.shutdownCtx, cmdCancel)
 	memoryMiB := 0
 	if at.memoryMiB != nil {
-		memoryMiB = at.memoryMiB(ctx)
+		memoryMiB = at.memoryMiB()
 	}
 	cmd := agentCommand(cmdCtx, at.lifecycle.agentShell, memoryMiB, run.Line, run.Args, dir, params.Env, at.envAllow)
 	// Own session, so a group or session id read inside the command names only its tree, never

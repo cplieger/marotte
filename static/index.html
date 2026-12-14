@@ -1299,7 +1299,7 @@
                     <span class="settings-save-status sr-only" data-save-status="agent_command_memory_mib" aria-live="polite"></span>
                   </div>
                   <input type="number" id="agent-command-memory-mib" class="rf-input rf-number" autocomplete="off" min="0" max="4194304" step="1024" inputmode="numeric" placeholder="Default" aria-describedby="agent-command-memory-mib-hint">
-                  <p class="section-hint" id="agent-command-memory-mib-hint">The most memory, in MiB, each process of an agent's shell command may use, from 1024 to 4194304. A process that reaches it stops with an out-of-memory error, and the agent is told. 0 turns the limit off. Empty sets the default: 16384, or half the memory the container may use when that is less. A command can raise its own limit with ulimit -S -d.</p>
+                  <p class="section-hint" id="agent-command-memory-mib-hint">The most memory, in MiB, each process of an agent's shell command may use, from 1024 to 4194304. A process that reaches it stops with an out-of-memory error, and the agent is told. 0 turns the limit off. Empty sets the default: 16384, or half the memory the container may use when that is less, and never below 1024. A command can raise its own limit with ulimit -S -d.</p>
                 </div>
               </div>
             </div>

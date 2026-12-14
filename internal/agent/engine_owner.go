@@ -176,9 +176,11 @@ type engineOwner struct {
 	boot        int64
 	statusSeq   uint64
 	doors       int
-	firstOnce   sync.Once
-	mu          sync.Mutex
-	restartMu   sync.Mutex
+	// agentMemoryMiB is the Agent command memory limit the newest generation was spawned with, set before its Start.
+	agentMemoryMiB int
+	firstOnce      sync.Once
+	mu             sync.Mutex
+	restartMu      sync.Mutex
 	// statusMu orders whole snapshots, the busy read included, so a higher statusSeq never carries older state.
 	statusMu sync.Mutex
 	// unavailable: no kiro-cli at construction and no managed install to wait for, so the engine never starts.
@@ -323,6 +325,7 @@ func (o *engineOwner) resolveSpawn(ctx context.Context, path string, gen uint64)
 	o.mu.Lock()
 	o.storeResolveLocked(&spec)
 	o.codeIntel = spec.opts.Features.CodeIntelligence
+	o.agentMemoryMiB = spec.opts.AgentMemoryMiB
 	if !spec.trustUnknown {
 		o.untrusted = spec.opts.Untrusted
 	}
@@ -1161,6 +1164,14 @@ func (o *engineOwner) codeIntelligenceNow() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.codeIntel
+}
+
+// agentMemoryMiBNow is the Agent command memory limit the running (or last) engine process was spawned with, which the
+// commands it hosts start with; a stored change moves it only at the next spawn.
+func (o *engineOwner) agentMemoryMiBNow() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.agentMemoryMiB
 }
 
 // throughputDegraded records why generation gen runs without the high throughput optimizations, when gen is the

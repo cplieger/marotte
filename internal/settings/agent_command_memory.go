@@ -24,9 +24,8 @@ const (
 // Go builds, tests and linters stay under 4.5 GiB.
 const agentCommandMemoryCeilingMiB = 16 << 10
 
-// machineMemory is the memory marotte may use, in bytes: the container's limit, else the host's RAM, else 0. A var
-// for tests.
-var machineMemory = func() uint64 {
+// machineMemory is the memory marotte may use, in bytes: the container's limit, else the host's RAM, else 0.
+func machineMemory() uint64 {
 	if limit, _ := memlimit.Limit(); limit > 0 {
 		return uint64(limit)
 	}
@@ -38,7 +37,8 @@ var machineMemory = func() uint64 {
 }
 
 // DefaultAgentCommandMemoryMiB is agentCommandMemoryCeilingMiB, or half of machineMemory when that is less, so on a
-// small machine one runaway command leaves the other half to the engine, marotte and the host.
+// small machine one runaway command leaves the other half to the engine, marotte and the host; never below the
+// setting's 1024 MiB minimum, which is all of a 1 GiB machine.
 var DefaultAgentCommandMemoryMiB = sync.OnceValue(func() int { return defaultAgentCommandMemoryMiB(machineMemory()) })
 
 func defaultAgentCommandMemoryMiB(memory uint64) int {

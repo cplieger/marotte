@@ -17,8 +17,10 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/cplieger/go/systembin"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -123,7 +125,8 @@ func lowerDataLimit(limit uint64) bool {
 	return syscall.Setrlimit(syscall.RLIMIT_DATA, &rl) == nil
 }
 
-// forwarded are the signals a caller may send the shell's pid alone; a group signal reaches the shell directly too.
+// forwarded are the signals a caller may send the shell's pid alone. The shell shares this process group, so a
+// group signal reaches it twice, directly and forwarded, and a trap on it runs twice.
 var forwarded = []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT}
 
 // superviseShell runs the shell as a child and exits as it did. It returns only when the shell cannot start.
@@ -136,7 +139,10 @@ func superviseShell(sh string, argv, env []string, limit uint64) error {
 		}
 	}
 	// Files beyond these three keep their inherited state: ForkExec closes none, so non-close-on-exec ones stay open.
-	pid, err := syscall.ForkExec(sh, argv, &syscall.ProcAttr{Env: env, Files: []uintptr{0, 1, 2}}) // #nosec G702 -- bash runs the caller's own command
+	// Pdeathsig follows this thread, which Exec keeps locked until the process exits.
+	pid, err := syscall.ForkExec(sh, argv, &syscall.ProcAttr{ // #nosec G702 -- bash runs the caller's own command
+		Env: env, Files: []uintptr{0, 1, 2}, Sys: &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL},
+	})
 	if err != nil {
 		return err
 	}
@@ -147,18 +153,19 @@ func superviseShell(sh string, argv, env []string, limit uint64) error {
 			}
 		}
 	}()
+	stop := make(chan struct{})
+	peak := watchData(pid, limit, stop)
 	var ws syscall.WaitStatus
-	var ru syscall.Rusage
 	for {
-		if _, err = syscall.Wait4(pid, &ws, 0, &ru); err != syscall.EINTR {
+		if _, err = syscall.Wait4(pid, &ws, 0, nil); err != syscall.EINTR {
 			break
 		}
 	}
+	close(stop)
 	if err != nil {
 		return fmt.Errorf("wait for the shell: %w", err)
 	}
-	// Linux reports ru_maxrss in KiB.
-	if notice := limitNotice(uint64(max(ru.Maxrss, 0))<<10, limit); notice != "" { // #nosec G115 -- not negative
+	if notice := limitNotice(<-peak, limit); notice != "" {
 		// A closed stderr must not turn the shell's status into a SIGPIPE death.
 		signal.Ignore(syscall.SIGPIPE)
 		_, _ = os.Stderr.WriteString(notice)
@@ -167,12 +174,119 @@ func superviseShell(sh string, argv, env []string, limit uint64) error {
 	return nil
 }
 
-// limitNotice is the line the agent reads when the largest process of the command (peak, its resident set, which
-// wait4 reports for every descendant that was waited for) ran at or near limit, else "". Resident memory trails the
-// data size a process failed at: measured at the limit, 0.97 to 1.00 of it for Python and Go, 0.48 (1 GiB) and 0.76
-// (4 GiB) for Node.js, so half the limit is the floor. Past a sixteenth above it, the command raised its own limit.
+// sampleEvery is how often watchData reads the processes of the command past half the limit, and scanEvery how often
+// it walks the whole tree for them, which costs a read per thread. A process stops within milliseconds of reaching
+// the limit, so one that climbs the last eighth faster than sampleEvery, or from below half within scanEvery, can go
+// unnoticed. Measured at 1 GiB: 10 of 10 runaways noticed for Python, Node.js and a Go program writing its pages, 7
+// of 10 for a Go program writing none.
+const (
+	sampleEvery = 5 * time.Millisecond
+	scanEvery   = 50 * time.Millisecond
+)
+
+// watchData reads the data size of the shell pid and its descendants until stop closes, then sends the largest it saw
+// in a process whose soft data limit was limit. A process that raised its own limit never stops at this one, so its
+// size says nothing about it. While no process is past half the limit it only walks the tree every scanEvery.
+func watchData(pid int, limit uint64, stop <-chan struct{}) <-chan uint64 {
+	peak := make(chan uint64, 1)
+	go func() {
+		var top uint64
+		for {
+			hot := treeAbove(pid, limit/2)
+			wait := scanEvery
+			if len(hot) > 0 {
+				wait = sampleEvery
+			}
+			for range scanEvery / wait {
+				top = largestUnder(hot, limit, top)
+				select {
+				case <-stop:
+					peak <- top
+					return
+				case <-time.After(wait):
+				}
+			}
+		}
+	}()
+	return peak
+}
+
+// largestUnder returns the largest data size above top among procs whose soft data limit is limit, else top.
+func largestUnder(procs []int, limit, top uint64) uint64 {
+	for _, p := range procs {
+		if d := dataSize(p); d > top && softDataLimit(p) == limit {
+			top = d
+		}
+	}
+	return top
+}
+
+// treeAbove lists pid and its descendants whose data size is at least floor. A descendant whose parent exited before
+// the walk reached it is no longer under pid.
+func treeAbove(pid int, floor uint64) []int {
+	var above []int
+	for todo := []int{pid}; len(todo) > 0; {
+		p := todo[len(todo)-1]
+		todo = append(todo[:len(todo)-1], children(p)...)
+		if dataSize(p) >= floor {
+			above = append(above, p)
+		}
+	}
+	return above
+}
+
+// dataSize is the data size of process p in bytes, the 6th field of statm, which is the data segment RLIMIT_DATA
+// limits plus the main thread's stack; 0 when p is gone.
+func dataSize(p int) uint64 {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(p) + "/statm") // #nosec G703 -- a pid under /proc
+	if err != nil {
+		return 0
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) < 6 {
+		return 0
+	}
+	pages, _ := strconv.ParseUint(fields[5], 10, 64)
+	return pages * uint64(os.Getpagesize()) // #nosec G115 -- a page size is positive
+}
+
+// children lists the children of every thread of process p; a thread's children file names only those it forked.
+func children(p int) []int {
+	dir := "/proc/" + strconv.Itoa(p) + "/task/"
+	tasks, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var kids []int
+	for _, t := range tasks {
+		b, err := os.ReadFile(dir + t.Name() + "/children") // #nosec G703 -- a pid and a thread id under /proc
+		if err != nil {
+			continue
+		}
+		for f := range strings.FieldsSeq(string(b)) {
+			if k, err := strconv.Atoi(f); err == nil {
+				kids = append(kids, k)
+			}
+		}
+	}
+	return kids
+}
+
+func softDataLimit(p int) uint64 {
+	var rl unix.Rlimit
+	if unix.Prlimit(p, unix.RLIMIT_DATA, nil, &rl) != nil {
+		return 0
+	}
+	return rl.Cur
+}
+
+// limitNotice is the line the agent reads when the largest process of the command under the limit (peak, its data
+// size, which watchData sampled) came within an eighth of limit, else "". A process stops at the limit with its data
+// size at it, whatever its resident set: measured at 1 GiB, Python, Go and Node.js all stopped at 0.99 to 1.00 of
+// it, while Node.js's resident set was 0.49. Everyday tools stay far below: a whole-module golangci-lint run of 4.3
+// GiB under the 8 GiB limit of a 16 GB machine.
 func limitNotice(peak, limit uint64) string {
-	if peak < limit/2 || peak > limit+limit/16 {
+	if peak < limit-limit/8 {
 		return ""
 	}
 	return fmt.Sprintf("marotte: a process in this command used %s of memory, near the %s limit for each process of "+
