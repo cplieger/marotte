@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/specapproval"
 )
@@ -291,7 +292,7 @@ func TestCmdApproveSpecPhase_RefusesWhenThereIsNoRecordToKeep(t *testing.T) {
 func TestCmdApproveSpecPhase_SurfacesTheStoresOwnRefusals(t *testing.T) {
 	writeFailed := func(phase filesafe.WritePhase) error {
 		return fmt.Errorf("write approvals.json: %w",
-			&filesafe.WriteError{Phase: phase, Name: "approvals.json", Err: errors.New("disk on fire")})
+			filesafetest.WriteError(phase, errors.New("disk on fire")))
 	}
 	cases := map[string]struct {
 		err        error

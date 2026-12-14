@@ -82,7 +82,7 @@ func TestHandleSpec_RefusesEverythingButASpecDirectory(t *testing.T) {
 // TestHandleSpec_TraversalIsRefusedByTheCanonicalPathGate pins the gate's 400 ahead of the
 // handler's own 404.
 func TestHandleSpec_TraversalIsRefusedByTheCanonicalPathGate(t *testing.T) {
-	h := canonicalAPIPath(specMux(specWorkspace(t)))
+	h := canonicalPaths(specMux(specWorkspace(t)))
 	for _, dir := range []string{"..", ".kiro/specs/..", "%2e%2e/.kiro/specs/feat"} {
 		rec := getSpec(t, h, "/api/specs/"+dir, nil)
 		if rec.Code != http.StatusBadRequest {
@@ -94,7 +94,7 @@ func TestHandleSpec_TraversalIsRefusedByTheCanonicalPathGate(t *testing.T) {
 // TestHandleSpec_OnlyTheOnceEncodedSpellingResolves pins the once-encoded segment as the one
 // resolving spelling.
 func TestHandleSpec_OnlyTheOnceEncodedSpellingResolves(t *testing.T) {
-	h := canonicalAPIPath(specMux(specWorkspace(t)))
+	h := canonicalPaths(specMux(specWorkspace(t)))
 	cases := []struct {
 		name   string
 		target string

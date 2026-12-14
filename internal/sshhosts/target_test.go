@@ -7,7 +7,7 @@ import (
 
 // The scan in the first tab read this host; another tab then pointed the alias at movedHost.
 const (
-	scannedHost = "192.168.1.77"
+	scannedHost = "192.0.2.77"
 	movedHost   = "10.0.0.9"
 )
 

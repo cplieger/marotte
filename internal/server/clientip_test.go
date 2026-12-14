@@ -45,20 +45,20 @@ func TestClientIP_WarnsOnceForAnIgnoredPublicAddress(t *testing.T) {
 		t.Errorf("logs = %q, want the warning to name the peer", logs.String())
 	}
 
-	trusted := &Server{trustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}
+	trusted := &Server{trustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.2/32")}}
 	if got := trusted.clientIP(clientIPRequest("10.0.0.2:5000", "203.0.113.9")); got != "203.0.113.9" {
 		t.Errorf("clientIP(trusted peer) = %q, want the forwarded client 203.0.113.9", got)
 	}
 }
 
 // TestClientIP_IPv4MappedPeer pins that a dual-stack listener's IPv4-mapped peer logs as IPv4 and
-// matches an IPv4 trusted prefix.
+// matches an IPv4 trusted address.
 func TestClientIP_IPv4MappedPeer(t *testing.T) {
 	s := &Server{}
 	if got := s.clientIP(clientIPRequest("[::ffff:192.0.2.7]:5000", "")); got != "192.0.2.7" {
 		t.Errorf("clientIP(mapped peer) = %q, want 192.0.2.7", got)
 	}
-	trusted := &Server{trustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}}
+	trusted := &Server{trustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.7/32")}}
 	if got := trusted.clientIP(clientIPRequest("[::ffff:192.0.2.7]:5000", "203.0.113.9")); got != "203.0.113.9" {
 		t.Errorf("clientIP(trusted mapped peer) = %q, want the forwarded client 203.0.113.9", got)
 	}

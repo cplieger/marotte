@@ -184,14 +184,14 @@ func TestOriginBase(t *testing.T) {
 }
 
 // TestSecurityMiddleware_HostAllowlist pins that a rebinding request (Origin and Host agree)
-// is rejected by the allowlist with baseline headers, the loopback carve-out keeps the
-// healthcheck, a forged loopback Host from a remote peer is rejected, and nil passes through.
+// is rejected by the allowlist with baseline headers, and that the healthcheck's loopback Host, an
+// IP-literal Host and localhost pass from any peer.
 func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
-	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
-		httpserver.WithLoopbackExempt(true),
+	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com", "localhost"},
+		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(invalid) > 0 {
-		t.Fatalf("test allowlist has invalid entries: %v", invalid)
+	if len(invalid.Setting) > 0 {
+		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)
 	}
 	h := securityMiddleware(baseCSPPolicy, policy, helloMux())
 
@@ -238,24 +238,21 @@ func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
 	t.Run("healthcheck shape: loopback peer + loopback Host admitted", func(t *testing.T) {
 		rec := do(http.MethodGet, "127.0.0.1:8080", "", "127.0.0.1:54321")
 		if rec.Code != http.StatusOK {
-			t.Errorf("status = %d, want 200 (the loopback carve-out must keep the container healthcheck working)", rec.Code)
+			t.Errorf("status = %d, want 200 (the container healthcheck must keep working)", rec.Code)
 		}
 	})
 
-	t.Run("forged loopback Host from remote peer rejected", func(t *testing.T) {
-		rec := do(http.MethodGet, "127.0.0.1:8080", "", "192.168.1.50:44444")
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("status = %d, want 403 (a remote peer forging a loopback Host must not ride the carve-out)", rec.Code)
-		}
-	})
-
-	t.Run("nil policy is a pass-through", func(t *testing.T) {
-		open := securityMiddleware(baseCSPPolicy, nil, helloMux())
-		req := httptest.NewRequest(http.MethodGet, "http://anything.example/x", http.NoBody)
-		rec := httptest.NewRecorder()
-		open.ServeHTTP(rec, req)
+	t.Run("IP-literal Host from a remote peer admitted", func(t *testing.T) {
+		rec := do(http.MethodGet, "192.0.2.77:9847", "", "192.168.1.50:44444")
 		if rec.Code != http.StatusOK {
-			t.Errorf("status = %d, want 200 (unset ALLOWED_HOSTS must stay backward compatible)", rec.Code)
+			t.Errorf("status = %d, want 200 (an address names no domain a rebinding page could hold)", rec.Code)
+		}
+	})
+
+	t.Run("localhost Host from a remote peer admitted", func(t *testing.T) {
+		rec := do(http.MethodGet, "localhost:8080", "", "192.168.1.50:44444")
+		if rec.Code != http.StatusOK {
+			t.Errorf("status = %d, want 200 (a published port opened at localhost arrives from the bridge)", rec.Code)
 		}
 	})
 }

@@ -103,7 +103,7 @@ func open(path string, follow bool) (*os.File, fs.FileInfo, error) {
 	}
 	if !info.Mode().IsRegular() {
 		_ = f.Close()
-		return nil, info, &filesafe.NotRegularError{Name: path, Mode: info.Mode()}
+		return nil, info, notRegular(info)
 	}
 	return f, info, nil
 }
@@ -125,9 +125,15 @@ func unopened(path string, follow bool, info fs.FileInfo, err error) (Read, []by
 	}
 	// A socket's open fails with ENXIO before any descriptor exists to refuse.
 	if !errors.Is(err, filesafe.ErrNotRegular) && !errors.Is(err, filesafe.ErrSymlinkTarget) {
-		err = &filesafe.NotRegularError{Name: path, Mode: info.Mode()}
+		err = notRegular(info)
 	}
 	return Read{Kind: Unreadable, Key: identityKey(info)}, nil, info, err
+}
+
+// notRegular words the refusal as filesafe does, without the path: only filesafe can build its
+// own error types, and this error's text may reach a response body.
+func notRegular(info fs.FileInfo) error {
+	return fmt.Errorf("%w (type %s)", filesafe.ErrNotRegular, info.Mode().Type())
 }
 
 func readAll(f *os.File, limit int64) ([]byte, error) {

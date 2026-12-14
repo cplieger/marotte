@@ -21,7 +21,7 @@ func TestSaveWritesManagedFile(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.168.1.77\n  User root\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.0.2.77\n  User root\n", 0o600)
 
 	in := web1()
 	in.Port = 2222
@@ -134,7 +134,7 @@ func TestIncludePrepended(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	orig := "# my hosts\nHost borgcube\n  HostName 192.168.1.77\n  User root\n\nHost *\n  ServerAliveInterval 30\n"
+	orig := "# my hosts\nHost borgcube\n  HostName 192.0.2.77\n  User root\n\nHost *\n  ServerAliveInterval 30\n"
 	writeFile(t, filepath.Join(dir, "config"), orig, 0o644)
 	if _, err := s.SaveHost(t.Context(), web1()); err != nil {
 		t.Fatalf("SaveHost: %v", err)
@@ -360,7 +360,7 @@ func TestHandWrittenListed(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	writeFile(t, filepath.Join(dir, "config"), "Include config.d/*.conf\n\n"+
-		"Host borgcube\n  HostName 192.168.1.77\n  User root\n  IdentityFile ~/.ssh/id_ed25519\n  HostName 10.9.9.9\n\n"+
+		"Host borgcube\n  HostName 192.0.2.77\n  User root\n  IdentityFile ~/.ssh/id_ed25519\n  HostName 10.9.9.9\n\n"+
 		"Host defiant\n  HostName=192.168.1.30\n  User = admin\n  Port 2222\n\n"+
 		"Host voyager web-* !nope\n  hostname voyager.lan\n\n"+
 		"Host *\n  User nobody\n\n"+
@@ -372,7 +372,7 @@ func TestHandWrittenListed(t *testing.T) {
 		t.Fatalf("list: %v", err)
 	}
 	want := []Host{
-		{Alias: "borgcube", HostName: "192.168.1.77", User: "root", Port: 22, IdentityFile: "~/.ssh/id_ed25519", HandWritten: true},
+		{Alias: "borgcube", HostName: "192.0.2.77", User: "root", Port: 22, IdentityFile: "~/.ssh/id_ed25519", HandWritten: true},
 		{Alias: "defiant", HostName: "192.168.1.30", User: "admin", Port: 2222, HandWritten: true},
 		{Alias: "voyager", HostName: "voyager.lan", Port: 22, HandWritten: true},
 	}
@@ -428,7 +428,7 @@ func TestHandWrittenNotEditable(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.168.1.77\n  User root\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.0.2.77\n  User root\n", 0o600)
 	orig := readFile(t, filepath.Join(dir, "config"))
 
 	in := web1()
@@ -579,7 +579,7 @@ func TestSaveAcceptsHandWrittenJump(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.168.1.77\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.0.2.77\n", 0o600)
 	in := web1()
 	in.ProxyJump = "borgcube"
 	sv, err := s.SaveHost(t.Context(), in)
@@ -661,7 +661,7 @@ func TestHostsListsManagedThenHandWritten(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "k")
-	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.168.1.77\n  User root\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host borgcube\n  HostName 192.0.2.77\n  User root\n", 0o600)
 	if _, err := s.SaveHost(t.Context(), &HostInput{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k", Note: "Staging box"}); err != nil {
 		t.Fatalf("SaveHost: %v", err)
 	}
@@ -671,7 +671,7 @@ func TestHostsListsManagedThenHandWritten(t *testing.T) {
 	}
 	want := []Host{
 		{Alias: "web1", HostName: "10.0.0.5", User: "deploy", Port: 22, Key: "k", IdentityFile: filepath.Join(dir, "k"), Note: "Staging box"},
-		{Alias: "borgcube", HostName: "192.168.1.77", User: "root", Port: 22, HandWritten: true},
+		{Alias: "borgcube", HostName: "192.0.2.77", User: "root", Port: 22, HandWritten: true},
 	}
 	// The order is the subject here; TestSaveRoundTripsThroughList pins the revision.
 	if !slices.Equal(withoutRevisions(got), want) {
