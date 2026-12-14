@@ -509,7 +509,7 @@ describe("a transcript's task list on the coarse tier", () => {
 describe("the chat header's icons", () => {
   it.each(ALL)("paint the button box, 36px on a mouse and 44px on touch, at %ipx", async (size) => {
     await page.viewport(...VIEWPORTS[size]);
-    const header = SURFACES.find((s) => s.name === "the chat header")!;
+    const header = SURFACES.find((s) => s.name.endsWith("chat header") && s.sizes.includes(size))!;
     for (const [tier, want] of [
       ["fine", BUTTON_BOX.fine],
       ["coarse", BUTTON_BOX.coarse],

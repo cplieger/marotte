@@ -285,17 +285,21 @@ describe("the toolbar row at phone width", () => {
     // `.chat-toolbar` wraps rather than overflowing, so this is the measurement that says whether
     // it has to.
     const buttons = mountBarAt("390px");
-    expect(buttons.length, "the persistent toolbar buttons").toBe(6);
+    expect(
+      buttons.map((b) => b.id),
+      "Search and More",
+    ).toEqual(["find-btn", "toolbar-more"]);
     const tops = [...new Set(buttons.map((b) => b.offsetTop))];
     const widths = buttons.map((b) => `${b.id}:${String(b.offsetWidth)}`).join(" ");
     expect(tops, `one row expected; button widths were ${widths}`).toHaveLength(1);
   });
 
-  /** The bar with the heading clipped, the phone state `page-title.ts` leaves, at a phone-shaped
-   *  viewport so the menu toggle is in the row. */
+  /** A Bot chat's bar, its widest phone row, with the heading clipped, the state `page-title.ts`
+   *  leaves when the row has no room, at a phone-shaped viewport so the menu toggle is in the row. */
   async function phoneBar(chatPx: number): Promise<{ rows: number; ids: string[] }> {
     await page.viewport(chatPx, 844);
     mountBarAt(`${String(chatPx)}px`);
+    app?.querySelector("#bot-pause-btn")?.classList.remove("hidden");
     app?.querySelector(".titlebar-heading")?.classList.add("sr-only");
     for (const a of document.getAnimations()) {
       a.finish();
@@ -306,22 +310,12 @@ describe("the toolbar row at phone width", () => {
     return { rows: new Set(shown.map((b) => b.offsetTop)).size, ids: shown.map((b) => b.id) };
   }
 
-  it.each([390, 375, 360, 344])(
-    "holds the phone's seven buttons on one row at %ipx",
+  it.each([390, 375, 360, 320, 206])(
+    "holds a Bot chat's four phone buttons on one row at %ipx",
     async (px) => {
       try {
         const bar = await phoneBar(px);
-        expect(bar.ids.toSorted()).toEqual(
-          [
-            "menu-toggle",
-            "find-btn",
-            "files-btn",
-            "git-btn",
-            "shell-btn",
-            "docs-btn",
-            "settings-btn",
-          ].toSorted(),
-        );
+        expect(bar.ids).toEqual(["bot-pause-btn", "find-btn", "toolbar-more", "menu-toggle"]);
         expect(bar.rows).toBe(1);
       } finally {
         await page.viewport(1280, 720);
@@ -380,21 +374,21 @@ describe("the toolbar row at phone width", () => {
     }
   });
 
-  it("wraps at 343px", async () => {
-    // Seven 44px buttons and six 2px gaps are 320px, plus the bar's two `--sp-3`: 344px.
+  it("wraps at 205px", async () => {
+    // Four 44px buttons and three 2px gaps are 182px, plus the bar's two `--sp-3`: 206px.
     try {
-      expect((await phoneBar(343)).rows).toBe(2);
+      expect((await phoneBar(205)).rows).toBe(2);
     } finally {
       await page.viewport(1280, 720);
     }
   });
 
-  it("wraps rather than pushing an action off the start edge at 320px", async () => {
-    // A 320px phone leaves 296px for 320px of actions; they cannot shrink into it because
+  it("wraps rather than pushing an action off the start edge at 200px", async () => {
+    // A 200px bar leaves 176px for 182px of actions; they cannot shrink into it because
     // `min-width: var(--btn-h)` holds their paint, and overflow past `flex-end` leaves a control
     // left of the bar with no scroll to reach it.
     try {
-      expect((await phoneBar(320)).rows).toBe(2);
+      expect((await phoneBar(200)).rows).toBe(2);
       const bar = app?.querySelector<HTMLElement>(".chat-toolbar");
       const startEdge =
         bar!.getBoundingClientRect().left + parseFloat(getComputedStyle(bar!).paddingInlineStart);

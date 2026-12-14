@@ -7,7 +7,9 @@ import type {
   TerminalFeature,
   TerminalHandle,
 } from "@cplieger/web-terminal-ui";
-import { loadCSS, ruleContaining } from "./__test-helpers__/css-rules.js";
+import indexHtml from "../static/index.html?raw";
+import { loadCSS, mountAppCSS, ruleContaining } from "./__test-helpers__/css-rules.js";
+import type * as Dom from "./dom.js";
 import type * as Shell from "./shell.js";
 
 /** Cache-buster for the re-imports below. */
@@ -78,7 +80,9 @@ vi.mock("./toast.js", () => ({
   info: vi.fn(),
   success: vi.fn(),
 }));
-vi.mock("./dom.js", () => ({
+// The real module under `$`, so toolbar-more.ts's lookup of More finds the page's button.
+vi.mock("./dom.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Dom>()),
   $: new Proxy(
     {},
     {
@@ -1311,6 +1315,39 @@ describe("shell.ts: close behavior", () => {
 
     h.shellToggleBtn.click(); // close
     expect(document.activeElement).toBe(h.shellBtn);
+  });
+
+  it("returns focus to More while the toolbar button is in More's menu", async () => {
+    const h = await setup();
+    const css = mountAppCSS();
+    try {
+      // The shipped toolbar in a 390px chat area, a phone's, where the Shell button is in More's menu.
+      const bar = new DOMParser()
+        .parseFromString(indexHtml, "text/html")
+        .querySelector(".chat-toolbar");
+      const area = document.createElement("main");
+      area.id = "chat-area";
+      area.style.setProperty("inline-size", "390px");
+      area.append(document.importNode(bar!, true));
+      const app = document.createElement("div");
+      app.id = "app";
+      app.append(area);
+      document.body.append(app);
+      const shellBtn = area.querySelector<HTMLButtonElement>("#shell-btn")!;
+      live.els["shellBtn"] = shellBtn;
+      h.mod.initShellPanel();
+      shellBtn.click(); // open, as More's Shell row does
+      expect(shellBtn.checkVisibility(), "the Shell button is in More's menu").toBe(false);
+
+      const inner = document.createElement("input");
+      h.shellPanel.appendChild(inner);
+      inner.focus();
+
+      h.shellToggleBtn.click(); // close
+      expect(document.activeElement).toBe(document.getElementById("toolbar-more"));
+    } finally {
+      css.remove();
+    }
   });
 
   it("leaves focus alone when it was outside the panel", async () => {

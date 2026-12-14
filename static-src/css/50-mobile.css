@@ -71,8 +71,7 @@
      They were the mobile-only half of an element that had two layouts, and
      promoting them removed the desktop half rather than duplicating it. The
      `.toolbar-title` / `.page-title` pair went with them — one `.titlebar-heading`
-     serves every view at every width, and it takes its own row below 30rem of
-     chat area through a container query rather than a viewport one. */
+     serves every view at every width. */
 
   .chat-toolbar .mobile-only {
     display: flex;

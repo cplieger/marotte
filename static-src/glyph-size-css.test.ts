@@ -305,8 +305,8 @@ describe("the glyphs, measured over the shipped markup", () => {
       });
       expect(wrong).toEqual([]);
       // The chat toolbar's glyphs are the reference: one step up on touch.
-      expect(coarse.map((d) => d.glyph).filter((g) => g.startsWith("#settings-btn svg"))).toEqual([
-        `#settings-btn svg ${(16 + GLYPH_STEP).toFixed(1)}x${(16 + GLYPH_STEP).toFixed(1)}`,
+      expect(coarse.map((d) => d.glyph).filter((g) => g.startsWith("#find-btn svg"))).toEqual([
+        `#find-btn svg ${(16 + GLYPH_STEP).toFixed(1)}x${(16 + GLYPH_STEP).toFixed(1)}`,
       ]);
     },
   );

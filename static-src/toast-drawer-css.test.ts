@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const attr of ["data-short-band", "data-tight-band", "data-keyboard", "dir"]) {
     document.documentElement.removeAttribute(attr);
   }
-  for (const prop of VIEWPORT_INSETS) {
+  for (const prop of [...VIEWPORT_INSETS, "font-size"]) {
     document.documentElement.style.removeProperty(prop);
   }
   await unmountShell();
@@ -68,21 +68,22 @@ describe("a toast and the phone drawer", () => {
 });
 
 describe("a toast on another route", () => {
-  // 320px wraps the toolbar to two rows on touch (12-chat.css), which the one-row clearance cannot place.
+  // At 320px with the text at 200% (WCAG 1.4.4) the toolbar's rem-sized buttons wrap to two rows on touch
+  // (12-chat.css), which the one-row clearance cannot place.
   for (const from of ["booted there", "navigated from the chat"] as const) {
     it(`stands under a wrapped toolbar on the files page, ${from}`, async () => {
+      document.documentElement.style.setProperty("font-size", "200%");
       await mountShell(320, 700, "coarse");
       if (from === "booted there") {
         await onFilesRoute();
       }
       const stack = await toastsUp(1);
       await onFilesRoute();
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
       const toolbar = document.querySelector(".chat-toolbar")!.getBoundingClientRect();
-      expect(toolbar.height, "the toolbar wraps to two rows").toBeGreaterThan(
-        parseFloat(getComputedStyle(document.documentElement).fontSize) * 3.25 + 1,
-      );
+      expect(toolbar.height, "the toolbar wraps to two rows").toBeGreaterThan(rem * 3.25 + 1);
       const top = stack.querySelector(".uip-toast")!.getBoundingClientRect().top;
-      expect(top - toolbar.bottom, "the toast `--sp-2` under the toolbar").toBeCloseTo(8, 0);
+      expect(top - toolbar.bottom, "the toast `--sp-2` under the toolbar").toBeCloseTo(rem / 2, 0);
     });
   }
 });

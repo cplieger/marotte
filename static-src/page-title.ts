@@ -11,7 +11,7 @@ const subtitles = new Map<string, string>();
  *  on screen records and writes nothing; every view switch repaints. */
 let shownKind = "";
 
-/** The class a heading wears when its title will not fit: the screen-reader-only utility
+/** The class a heading wears when `fitHeading` finds no room for it: the screen-reader-only utility
  *  (40-a11y.css), so only the pixels go. `display: none` would take the page's one heading out
  *  of the accessibility tree on the devices where this bar is the only thing naming the view. */
 const CLIPPED = "sr-only";
@@ -34,10 +34,13 @@ function actionsWrapped(heading: HTMLElement): boolean {
   return rows.size > 1;
 }
 
-/** Clip the heading when it does not fit: either its own title would render truncated, or the
- *  ACTIONS have wrapped. MEASURED, never keyed to a width, for `tab-bar-fit.ts`'s reason. The
- *  read is taken with the heading SHOWN, or a clipped heading measures 1px, reports no overflow
- *  and unclips itself forever. */
+/** The least a truncated title may show, in ems of its own font: ten characters and the ellipsis. */
+const TITLE_FLOOR_EM = 7;
+
+/** Clip the heading when it does not fit: either its title would show less than `TITLE_FLOOR_EM`
+ *  before the ellipsis, or the ACTIONS have wrapped. MEASURED, never keyed to a width, for
+ *  `tab-bar-fit.ts`'s reason. The read is taken with the heading SHOWN, or a clipped heading
+ *  measures 1px, reports no overflow and unclips itself forever. */
 function fitHeading(): void {
   // Null-tolerant, unlike the WRITE below: a title with no element to land in is a bug and `byId`
   // should say so, while a fit over a bar that is not there is not an error.
@@ -49,8 +52,9 @@ function fitHeading(): void {
   heading.classList.remove(CLIPPED);
   // A hidden view and an empty title both report 0/0, so no overflow and shown; the observer fires
   // again once the bar has real geometry.
-  const truncated = title.scrollWidth > title.clientWidth;
-  heading.classList.toggle(CLIPPED, truncated || actionsWrapped(heading));
+  const floor = TITLE_FLOOR_EM * Number.parseFloat(getComputedStyle(title).fontSize);
+  const stub = title.scrollWidth > title.clientWidth && title.clientWidth < floor;
+  heading.classList.toggle(CLIPPED, stub || actionsWrapped(heading));
 }
 
 /** Watch the heading AND the bar, and keep the title's presence fitted to the room the actions

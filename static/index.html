@@ -273,10 +273,10 @@
         <!-- The page's heading, for every view, written by page-title.ts. Left
              aligned, and the bar's only non-action content; the actions take the
              row's other end because this takes its slack. ONE row at every width:
-             when the actions leave too little space to render the title in full,
-             page-title.ts clips this whole heading to screen-reader-only rather
-             than wrapping it onto a second row or showing a three-character stub.
-             The id is that module's handle; the styling is by class. -->
+             a title wider than its room ellipsizes, and when the actions leave it
+             less than ten characters page-title.ts clips this whole heading to
+             screen-reader-only rather than wrapping it onto a second row or
+             showing a stub. The id is that module's handle; the styling is by class. -->
         <div id="titlebar-heading" class="titlebar-heading">
           <h1 id="titlebar-title" class="titlebar-title">Marotte</h1>
           <span class="titlebar-sep" aria-hidden="true"></span>
@@ -295,14 +295,14 @@
         <button type="button" id="find-btn" class="icon-btn" data-tooltip="Search (Ctrl+F)" aria-label="Search" aria-pressed="false">
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
         </button>
-        <button type="button" id="files-btn" class="icon-btn" data-tooltip="File browser" aria-label="File browser" aria-pressed="false">
+        <button type="button" id="files-btn" class="icon-btn toolbar-global" data-tooltip="File browser" aria-label="File browser" aria-pressed="false" aria-keyshortcuts="Control+Shift+F">
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h3l3 3h6a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"/></svg>
         </button>
-        <button type="button" id="git-btn" class="icon-btn" data-tooltip="Toggle git" aria-label="Toggle git" aria-pressed="false">
+        <button type="button" id="git-btn" class="icon-btn toolbar-global" data-tooltip="Toggle git" aria-label="Toggle git" aria-pressed="false" aria-keyshortcuts="Control+Shift+G">
           <svg class="git-btn-icon ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 009 9"/></svg>
           <span id="git-badge" class="git-badge hidden"></span>
         </button>
-        <button type="button" id="shell-btn" class="icon-btn" data-tooltip="Toggle shell" aria-label="Toggle shell" aria-pressed="false">
+        <button type="button" id="shell-btn" class="icon-btn toolbar-global" data-tooltip="Toggle shell" aria-label="Toggle shell" aria-pressed="false" aria-keyshortcuts="Control+/">
           <!-- Boxed prompt, DELIBERATELY not the bare `>_` on the shell panel's own
                header and on tool cards: a bare prompt reaches 12 of the grid's 15
                units, so in this row it reads short against its boxed neighbours.
@@ -314,19 +314,25 @@
                inner ink) and sized to 3.75x7.5 to fill the box. -->
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7.5 7.5l3.75 3.75-3.75 3.75"/><path d="M12.75 15h3.75"/></svg>
         </button>
-        <button type="button" id="docs-btn" class="icon-btn" data-tooltip="Kiro docs" aria-label="Kiro docs" aria-pressed="false">
+        <button type="button" id="docs-btn" class="icon-btn toolbar-global" data-tooltip="Kiro docs" aria-label="Kiro docs" aria-pressed="false">
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="18" x="3" y="3" rx="1"/><path d="M7 3v18"/><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/></svg>
         </button>
-        <!-- LAST of the persistent buttons, and deliberately not last child: the
-             hamburger below is `display: none` outside the phone layout
-             (screen-shape.ts `PHONE_LAYOUT_QUERY`), so Settings IS the
+        <!-- LAST of the app-wide tools (`.toolbar-global`), and deliberately not
+             last child: the hamburger below is `display: none` outside the phone
+             layout (screen-shape.ts `PHONE_LAYOUT_QUERY`), so Settings IS the
              visually last item on a desktop, while on a phone the rightmost slot
              belongs to the menu by platform convention and is the only reason that
-             button exists. Nothing reads this button's parent — settings.ts binds
-             its click, tabs.ts puts it in ACTIVE_BTN, app.ts clicks it from the
-             keyboard shortcut, and 61-mcp-tools.css rotates its glyph on `.active`. -->
-        <button type="button" id="settings-btn" class="icon-btn" data-tooltip="Settings" aria-label="Settings" aria-pressed="false">
+             button exists. It stays a direct child of `.chat-toolbar`: 12-chat.css
+             and toolbar-more.ts select `.chat-toolbar > .toolbar-global`, so a
+             wrapped button would stay on a narrow bar and leave More's menu. -->
+        <button type="button" id="settings-btn" class="icon-btn toolbar-global" data-tooltip="Settings" aria-label="Settings" aria-pressed="false" aria-keyshortcuts="Control+,">
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+        <!-- Stands in for every `.toolbar-global` button where the chat area is
+             too narrow for them and a title (12-chat.css); toolbar-more.ts builds
+             its menu from those buttons, which stay in the page, hidden. -->
+        <button type="button" id="toolbar-more" class="icon-btn toolbar-more" data-tooltip="More tools" aria-label="More tools" aria-haspopup="menu" aria-expanded="false">
+          <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
         </button>
         <button type="button" id="menu-toggle" class="icon-btn mobile-only" data-tooltip="Menu" aria-label="Menu">
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18M3 12h18M3 20h18"/></svg>

@@ -240,3 +240,61 @@ describe("a context menu's focus and name", () => {
     );
   });
 });
+
+describe("a context menu item's icon, shortcut and state", () => {
+  it("shows a shortcut in the shortcut sheet's keycaps and announces it", () => {
+    dismiss = showContextMenu(
+      [{ label: "File browser", shortcut: "Control+Shift+F", action: vi.fn() }],
+      { x: 10, y: 10 },
+    );
+    expect(items()[0]?.querySelector(".tab-context-key")?.textContent).toBe("Ctrl+Shift+F");
+    expect(items()[0]?.getAttribute("aria-keyshortcuts")).toBe("Control+Shift+F");
+  });
+
+  it("draws an icon before the label, hidden from assistive tech", () => {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    dismiss = showContextMenu([{ label: "Settings", icon, action: vi.fn() }], { x: 10, y: 10 });
+    const glyph = items()[0]?.firstElementChild;
+    expect(glyph?.firstElementChild).toBe(icon);
+    expect(glyph?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("makes a toggle a menuitemcheckbox carrying its state, and leaves a plain item a menuitem", () => {
+    dismiss = showContextMenu(
+      [
+        { label: "Toggle shell", checked: true, action: vi.fn() },
+        { label: "Toggle git", checked: false, action: vi.fn() },
+        { label: "Kiro docs", action: vi.fn() },
+      ],
+      { x: 10, y: 10 },
+    );
+    expect(items().map((b) => [b.getAttribute("role"), b.getAttribute("aria-checked")])).toEqual([
+      ["menuitemcheckbox", "true"],
+      ["menuitemcheckbox", "false"],
+      ["menuitem", null],
+    ]);
+  });
+});
+
+describe("a context menu under an element", () => {
+  it("opens below the element and marks it a menu's expanded trigger until it closes", () => {
+    const css = mountAppCSS();
+    const trigger = document.createElement("button");
+    trigger.textContent = "More";
+    document.body.append(trigger);
+    try {
+      const close = showContextMenu([{ label: "Settings", action: vi.fn() }], trigger);
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(trigger.getAttribute("aria-haspopup"), "the menu's role").toBe("menu");
+      const menu = document.querySelector<HTMLElement>(".tab-context-menu");
+      expect(menu?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        trigger.getBoundingClientRect().bottom,
+      );
+      close();
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      trigger.remove();
+      css.remove();
+    }
+  });
+});

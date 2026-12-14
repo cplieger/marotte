@@ -94,13 +94,20 @@ export const announced = (): string =>
   document.querySelector('.uip-visually-hidden[role="status"]')?.textContent ?? "";
 
 /** The labels of the open menu's items, each with its disabled state and description. */
+/** A menu item's accessible name: its `aria-labelledby` text, else its own text. */
+function itemName(b: HTMLElement): string {
+  return b.hasAttribute("aria-labelledby")
+    ? described(b, "aria-labelledby").join(" ")
+    : b.textContent.trim();
+}
+
 export function menuItems(): { label: string; disabled: boolean; description: string }[] {
   const menu = document.querySelector<HTMLElement>('[role="menu"]');
   if (menu === null) {
     throw new Error("no menu is open");
   }
   return [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].map((b) => ({
-    label: b.firstChild?.textContent?.trim() ?? b.textContent.trim(),
+    label: itemName(b),
     disabled: b.getAttribute("aria-disabled") === "true" || b.disabled,
     description: described(b).join(" "),
   }));
@@ -109,7 +116,7 @@ export function menuItems(): { label: string; disabled: boolean; description: st
 export function chooseMenuItem(label: string): void {
   const item = [
     ...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]'),
-  ].find((b) => (b.firstChild?.textContent?.trim() ?? b.textContent.trim()) === label);
+  ].find((b) => itemName(b) === label);
   if (item === undefined) {
     throw new Error(`no menu item "${label}"`);
   }

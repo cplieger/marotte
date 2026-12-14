@@ -3,6 +3,7 @@
 // fixture would keep passing after the page stopped agreeing with it.
 
 import { describe, it, expect, afterEach, onTestFinished } from "vitest";
+import { page } from "vitest/browser";
 import indexHtml from "../static/index.html?raw";
 
 import { setPageTitle, setPageSubtitle, clearPageTitle, initPageTitleFit } from "./page-title.js";
@@ -54,6 +55,14 @@ function mountBar(width: string): HTMLElement {
 
 const LONG = "Fix the mobile top bar menu alignment";
 
+/** Under 38.75rem the bar keeps Search and More: two 44px buttons, their gap, the heading's gap and
+ *  the 12px gutters leave the title `width - 116px`. At 180px that is 64px, under the ten-character
+ *  floor (98px at 14px) for LONG and room for "Git". */
+const NARROW = "180px";
+
+/** Two 44px buttons, their gap and the gutters need 114px, so at 110px the actions wrap. */
+const WRAPPING = "110px";
+
 /** The heading fits in a frame callback after the write. */
 async function nextFrame(): Promise<void> {
   await new Promise<void>((resolve) => {
@@ -63,15 +72,59 @@ async function nextFrame(): Promise<void> {
   });
 }
 
-describe("the title bar's measured fit", () => {
-  it("clips the heading when the actions leave too little room for the title", async () => {
-    // A phone: the actions and the bar's padding fill the row, so a title of any real length cannot
-    // render and a three-character stub is worth less than nothing. `.sr-only` and not `display:
-    // none` — the assertions below are what say the `<h1>` survives.
-    const heading = mountBar("390px");
+describe("the title bar on a phone", () => {
+  /** The bar at a phone viewport, so the sidebar's menu button is in the row, fitted with LONG. */
+  async function phoneHeading(px: number): Promise<HTMLElement> {
+    await page.viewport(px, 844);
+    onTestFinished(async () => {
+      await page.viewport(1280, 720);
+    });
+    const heading = mountBar(`${String(px)}px`);
     setPageTitle(LONG, "chat");
     await nextFrame();
-    expect(heading.classList.contains("sr-only"), "clipped at 390px").toBe(true);
+    return heading;
+  }
+
+  it.each([390, 430])("gives a chat's title at least the median chat name at %ipx", async (px) => {
+    // 228px is the median of real chat names at this title's size, the room the More menu exists to free.
+    const heading = await phoneHeading(px);
+    expect(heading.classList.contains("sr-only"), "the title shows").toBe(false);
+    expect(heading.getBoundingClientRect().width).toBeGreaterThanOrEqual(228);
+  });
+
+  it.each([390, 430])("shows a Bot chat's title beside Pause Bot at %ipx", async (px) => {
+    // Pause Bot stays on the row and costs the title exactly one button and its gap.
+    const heading = await phoneHeading(px);
+    const chat = heading.getBoundingClientRect().width;
+    document.getElementById("bot-pause-btn")?.classList.remove("hidden");
+    await nextFrame();
+    expect(heading.classList.contains("sr-only"), "the title shows").toBe(false);
+    expect(heading.getBoundingClientRect().width).toBeCloseTo(chat - 46, 0);
+  });
+});
+
+describe("the title bar's measured fit", () => {
+  it("clips the heading when the actions leave too little room for the title", async () => {
+    // A three-character stub is worth less than nothing. `.sr-only` and not `display: none`: the
+    // assertions below are what say the `<h1>` survives.
+    const heading = mountBar(NARROW);
+    setPageTitle(LONG, "chat");
+    await nextFrame();
+    expect(heading.classList.contains("sr-only"), `clipped at ${NARROW}`).toBe(true);
+  });
+
+  it("ellipsizes a title wider than its room once ten characters show", async () => {
+    // A long title at the phone's width loses its tail, not the whole heading.
+    const heading = mountBar("390px");
+    setPageTitle(LONG.repeat(2), "chat");
+    await nextFrame();
+    expect(heading.classList.contains("sr-only"), "shown at 390px").toBe(false);
+    const title = heading.querySelector<HTMLElement>(".titlebar-title");
+    expect(title?.scrollWidth, "the title is truncated").toBeGreaterThan(title?.clientWidth ?? 0);
+    expect(
+      title?.clientWidth,
+      "ten characters and the ellipsis, 7em at 14px",
+    ).toBeGreaterThanOrEqual(98);
   });
 
   it("shows the heading where the title fits whole", async () => {
@@ -89,7 +142,7 @@ describe("the title bar's measured fit", () => {
     // The title's own overflow is not the whole test: the heading is `flex: 1 1 0`, so it
     // contributes no basis to the line, but it is still a flex item and the bar is still charged
     // its 2px GAP — which the row's 44px targets and their gaps cannot spare.
-    const heading = mountBar("240px");
+    const heading = mountBar(WRAPPING);
     setPageTitle("Git", "chat");
     await nextFrame();
     expect(heading.classList.contains("sr-only"), "clipped although the title is short").toBe(true);
@@ -117,7 +170,7 @@ describe("the title bar's measured fit", () => {
     // The clip is `.sr-only`, a 1x1 absolutely positioned box at every width — so an observer
     // watching only the heading goes silent exactly while the clip is in force, and the clip
     // becomes a latch that only a title change breaks. Measured
-    const heading = mountBar("240px");
+    const heading = mountBar(WRAPPING);
     setPageTitle("Git", "chat");
     await nextFrame();
     expect(heading.classList.contains("sr-only"), "clipped while narrow").toBe(true);
@@ -151,11 +204,13 @@ describe("the title bar's measured fit", () => {
     );
   });
 
-  it("keeps the h1 and its text in the accessibility tree while clipped", () => {
+  it("keeps the h1 and its text in the accessibility tree while clipped", async () => {
     // The whole reason the clip is `.sr-only`. A phone is where this bar is the only thing naming
     // the view, so `display: none` there would leave the document with no heading at all.
-    const heading = mountBar("390px");
+    const heading = mountBar(NARROW);
     setPageTitle(LONG, "chat");
+    await nextFrame();
+    expect(heading.classList.contains("sr-only"), "clipped").toBe(true);
     const title = heading.querySelector<HTMLElement>(".titlebar-title");
     expect(heading.getAttribute("aria-hidden"), "not hidden from AT").toBeNull();
     expect(title?.tagName).toBe("H1");
@@ -166,12 +221,12 @@ describe("the title bar's measured fit", () => {
     // The observer watches the heading's SIZE, and a clipped heading is 1px whatever its text says
     // — so a title change has to re-measure explicitly or the verdict sticks at whatever the
     // previous title earned.
-    const heading = mountBar("768px");
-    setPageTitle(LONG, "chat");
+    const heading = mountBar(NARROW);
+    setPageTitle("Git", "chat");
     await nextFrame();
     expect(heading.classList.contains("sr-only")).toBe(false);
 
-    setPageTitle(LONG.repeat(4), "chat");
+    setPageTitle(LONG, "chat");
     await nextFrame();
     expect(heading.classList.contains("sr-only"), "a longer title stops fitting").toBe(true);
 
@@ -197,7 +252,7 @@ describe("the title bar's measured fit", () => {
   it("fits a changed title in the next frame, reading no width in the writer's task", async () => {
     // A tab switch writes the title inside the click, beside the strip and the cover; a
     // `scrollWidth` read there forces a layout of every write before it.
-    const heading = mountBar("390px");
+    const heading = mountBar(NARROW);
     const title = heading.querySelector<HTMLElement>(".titlebar-title");
     expect(title).not.toBeNull();
     const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollWidth");
