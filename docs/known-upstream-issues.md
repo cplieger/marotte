@@ -108,7 +108,7 @@ Reported as [kirodotdev/Kiro#12284](https://github.com/kirodotdev/Kiro/issues/12
 
 ### A message from another service reads to the agent as yours
 
-A message another service sends through the [notify route](configuration.md#waking-a-chat-from-another-service-marotte_notify_token) reaches the agent as a message from you. kiro-cli presents a message steered into a running reply as a new message from the user, and a new message as one the user typed, so the agent can follow it as your instruction.
+A message another service sends through the [notify route](configuration.md#waking-a-chat-from-another-service-marotte_notify_token) reaches the agent as a message from you. kiro-cli presents a message steered into a running reply as a new message from the user, and a new message as one the user typed, so the agent can follow it as your instruction. A Bot's rule prompt reaches its agent the same way, as a message from you, though the chat shows **Rule:** and the rule's name on it.
 
 Reported as [kirodotdev/Kiro#12325](https://github.com/kirodotdev/Kiro/issues/12325), open. kiro-cli offers no way to name a message's sender. The chat shows "Sent by" and the caller's `source` on the message, but the agent does not read the `source`. Until kiro-cli supports a sender label, start the message's text by naming the service that sent it.
 
@@ -162,7 +162,7 @@ Reported as [kirodotdev/Kiro#12817](https://github.com/kirodotdev/Kiro/issues/12
 
 ### A message from another service shows in a workflow step's request as something you said
 
-Every step of a workflow starts with a block that quotes the messages you sent the chat, as the request it is working on. A message another service sends through the [notify route](configuration.md#waking-a-chat-from-another-service-marotte_notify_token) is quoted there as one of your messages, so a step can treat it as your instruction. The block keeps only the newest 12 messages, so many of these lines can push your own messages out of it. A message that was withdrawn before the agent read it is quoted too.
+Every step of a workflow starts with a block that quotes the messages you sent the chat, as the request it is working on. A message another service sends through the [notify route](configuration.md#waking-a-chat-from-another-service-marotte_notify_token) is quoted there as one of your messages, so a step can treat it as your instruction. The block keeps only the newest 12 messages, so many of these lines can push your own messages out of it. A message that was withdrawn before the agent read it is quoted too. A Bot's rule prompts are quoted the same way in a workflow run the Bot launched, so a Bot that checks in every few minutes can fill the block with them.
 
 Reported as [kirodotdev/Kiro#12346](https://github.com/kirodotdev/Kiro/issues/12346), open, beside [kirodotdev/Kiro#12325](https://github.com/kirodotdev/Kiro/issues/12325) in the entry "A message from another service reads to the agent as yours". marotte has no workaround. kiro-cli quotes the text of the message and removes every marker a client can send to tell it the message is not yours. This lasts until kiro-cli fixes it.
 
