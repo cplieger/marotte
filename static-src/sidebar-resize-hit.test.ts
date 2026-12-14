@@ -465,7 +465,7 @@ function paintFile(mode: FileMode, text: string, original = text, error = ""): v
     binary: false,
     utf8: true,
     conflict: mode.kind === "conflict",
-    readOnly: false,
+    readOnly: null,
     renamable: true,
     size: text.length,
   };

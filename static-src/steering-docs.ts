@@ -1,7 +1,7 @@
 // How a context document id KAS names (a steering doc, a skill) reads and where it opens, shared by
 // the steering box and the turn footer.
 
-import { agentMounts, isKiroSteeringDoc, relBeneath } from "./workspace.js";
+import { cleanAbsPath, fileMounts, isKiroSteeringDoc, relBeneath } from "./workspace.js";
 
 /** The words a steering box's title opens with; the server writes the same. */
 export const STEERING_TITLE_PREFIX = "Steering loaded: ";
@@ -45,13 +45,14 @@ export function docName(id: string): string {
   return base === "" || base === "." ? id : base;
 }
 
-/** The path the editor opens for a document, or null when it cannot: a non-file id, or a file
- *  under no agent mount (`agentMounts`) that is not a global steering document. */
+/** The clean path the editor opens for a document, or null when it cannot: a non-file id, or a
+ *  file under no full mount (`fileMounts`) that is not a global steering document. */
 export function docTarget(id: string): string | null {
-  const path = localFilePath(id);
-  if (path === null) {
+  const raw = localFilePath(id);
+  if (raw === null) {
     return null;
   }
-  const mounted = agentMounts().some((r) => relBeneath(r, path) !== null);
+  const path = cleanAbsPath(raw);
+  const mounted = fileMounts().some((r) => relBeneath(r, path) !== null);
   return mounted || isKiroSteeringDoc(path) ? path : null;
 }

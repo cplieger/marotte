@@ -10,11 +10,12 @@ import (
 const steeringExt = ".md"
 
 // AllowKiroSteering grants read-only access to the global steering documents under steeringDir
-// (`<KiroHome>/steering`), which the /config/home deny-list otherwise blocks: a `.md` file at any
-// depth, nothing else. Nothing there is writable, deletable or listable, because marotte regenerates
-// environment.md and Settings is custom.md's editor.
+// (`<KiroHome>/steering`) where the mount policy refuses them, as the /config/home deny-list does:
+// a `.md` file at any depth, nothing else, and nothing writable, deletable or listable there,
+// because marotte regenerates environment.md and Settings is custom.md's editor. A folder a mount
+// admits keeps the mount's access.
 func (h *Handler) AllowKiroSteering(steeringDir string) {
-	h.allowRead(steeringDir, kiroSteeringRel)
+	h.allowRead(steeringDir, readOnlyGlobalSteering, kiroSteeringRel)
 }
 
 // kiroSteeringRel admits a steering document's path below the folder. The client's

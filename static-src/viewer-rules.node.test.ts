@@ -10,20 +10,19 @@ import {
   rulesFor,
   type FileFacts,
 } from "./viewer-rules.js";
-import { setKiroSteeringDir, _resetForTest as resetWorkspace } from "./workspace.js";
 
 const small = (over: Partial<Extract<FileFacts, { kind: "small" }>> = {}): FileFacts => ({
   kind: "small",
   binary: false,
   utf8: true,
   conflict: false,
-  readOnly: false,
+  readOnly: null,
   renamable: true,
   size: 10,
   ...over,
 });
 
-const LARGE: FileFacts = { kind: "large", readOnly: false, renamable: true, size: 3 << 20 };
+const LARGE: FileFacts = { kind: "large", readOnly: null, renamable: true, size: 3 << 20 };
 
 describe("rulesFor", () => {
   it.each(["/w/a.ts", "/w/a.md", "/w/photo.png", "/w/blob.bin"])(
@@ -63,7 +62,7 @@ describe("rulesFor", () => {
           kind: "unread",
           binary: false,
           utf8: true,
-          readOnly: false,
+          readOnly: null,
           renamable: true,
           size: 1,
         },
@@ -74,7 +73,7 @@ describe("rulesFor", () => {
   });
 
   it.each([
-    ["a KAS tool output", small({ readOnly: true }), LABEL_TOOL_OUTPUT],
+    ["a KAS tool output", small({ readOnly: "tool_output" }), LABEL_TOOL_OUTPUT],
     ["non-UTF-8 text", small({ utf8: false }), LABEL_NOT_UTF8],
   ])("keeps %s read-only and says why", (_name, facts, label) => {
     expect(rulesFor(facts, "/w/a.txt", "edit")).toMatchObject({
@@ -85,22 +84,14 @@ describe("rulesFor", () => {
   });
 
   it("reads a global steering document as rendered markdown with no Edit, and says why", () => {
-    setKiroSteeringDir("/home/u/.kiro/steering");
-    try {
-      const facts = small({ readOnly: true, renamable: false });
-      expect(rulesFor(facts, "/home/u/.kiro/steering/environment.md", "read")).toMatchObject({
-        view: "markdown",
-        edit: false,
-        rename: false,
-        reveal: false,
-        readOnlyReason: LABEL_GLOBAL_STEERING,
-      });
-      expect(rulesFor(facts, "/home/u/.kiro/sessions/x.txt", "read").readOnlyReason).toBe(
-        LABEL_TOOL_OUTPUT,
-      );
-    } finally {
-      resetWorkspace();
-    }
+    const facts = small({ readOnly: "global_steering", renamable: false });
+    expect(rulesFor(facts, "/home/u/.kiro/steering/environment.md", "read")).toMatchObject({
+      view: "markdown",
+      edit: false,
+      rename: false,
+      reveal: false,
+      readOnlyReason: LABEL_GLOBAL_STEERING,
+    });
   });
 
   it("renders markdown to read and edits its source", () => {
@@ -113,9 +104,9 @@ describe("rulesFor", () => {
 
   it("opens a file with markers in the conflict view, unless it cannot be edited", () => {
     expect(rulesFor(small({ conflict: true }), "/w/a.go", "read").view).toBe("conflict");
-    expect(rulesFor(small({ conflict: true, readOnly: true }), "/w/a.go", "read").view).toBe(
-      "text",
-    );
+    expect(
+      rulesFor(small({ conflict: true, readOnly: "tool_output" }), "/w/a.go", "read").view,
+    ).toBe("text");
   });
 
   it("names the image and binary views, each with Download and no Edit", () => {
@@ -156,7 +147,7 @@ describe("Rename follows the server's renamable", () => {
     kind: "unread",
     binary: false,
     utf8: true,
-    readOnly: false,
+    readOnly: null,
     renamable,
     size: 1,
   });
@@ -190,7 +181,7 @@ describe("Show in file browser", () => {
       kind: "unread",
       binary: false,
       utf8: true,
-      readOnly: false,
+      readOnly: null,
       renamable: true,
       size: 1,
     };
@@ -199,9 +190,11 @@ describe("Show in file browser", () => {
   });
 
   it("is withheld on a KAS tool output, whatever its size", () => {
-    expect(rulesFor(small({ readOnly: true }), "/w/a.txt", "read").reveal).toBe(false);
-    expect(rulesFor(small({ readOnly: true }), "/w/a.txt", "diff", "binary").reveal).toBe(false);
-    expect(rulesFor({ ...LARGE, readOnly: true }, "/w/a.txt", "read").reveal).toBe(false);
+    expect(rulesFor(small({ readOnly: "tool_output" }), "/w/a.txt", "read").reveal).toBe(false);
+    expect(rulesFor(small({ readOnly: "tool_output" }), "/w/a.txt", "diff", "binary").reveal).toBe(
+      false,
+    );
+    expect(rulesFor({ ...LARGE, readOnly: "tool_output" }, "/w/a.txt", "read").reveal).toBe(false);
   });
 });
 
@@ -230,7 +223,9 @@ describe("a diff whose base git refused as text", () => {
       reveal: true,
       readOnlyReason: null,
     });
-    expect(rulesFor(small({ readOnly: true }), "/w/a.txt", "diff", "not_utf8").edit).toBe(false);
+    expect(rulesFor(small({ readOnly: "tool_output" }), "/w/a.txt", "diff", "not_utf8").edit).toBe(
+      false,
+    );
   });
 
   // Over an image path too: the refused base decides, not the extension.

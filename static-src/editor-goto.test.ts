@@ -55,7 +55,7 @@ function activeText(path: string): ReturnType<typeof freshState> {
     binary: false,
     utf8: true,
     conflict: false,
-    readOnly: false,
+    readOnly: null,
     renamable: true,
     size: 5,
   };
@@ -143,7 +143,7 @@ describe("the Go to line control", () => {
     showRead("a\nb\nc");
     ctrlG();
     expect(panelOpen()).toBe(true);
-    state.facts.value = { kind: "large", readOnly: false, renamable: true, size: 3 << 20 };
+    state.facts.value = { kind: "large", readOnly: null, renamable: true, size: 3 << 20 };
     state.mode.value = { kind: "large" };
     paintCommonControls(state);
     expect(panelOpen()).toBe(false);

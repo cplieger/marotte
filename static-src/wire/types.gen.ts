@@ -88,6 +88,8 @@ export type PreviewPreset = "phone" | "tablet" | "desktop";
 
 export type PushKind = "agent_finished" | "permission" | "pr_status" | "run_outcome" | "sign_in" | "bot_rule";
 
+export type ReadOnlyReason = "tool_output" | "global_steering";
+
 export type ReadState = "ready" | "unavailable";
 
 export type RefusalCode = "changed" | "too_large" | "binary" | "invalid_file_id";
@@ -2370,7 +2372,8 @@ export interface FileRead {
   content: string;
   size: number;
   utf8: boolean;
-  read_only: boolean;
+  /** ReadOnlyReason is FileStat's. */
+  read_only_reason?: ReadOnlyReason;
   renamable: boolean;
 }
 
@@ -2432,7 +2435,11 @@ export interface FileStat {
   binary: boolean;
   /** UTF8 is false for a large file, which is not read. */
   utf8: boolean;
-  read_only: boolean;
+  /**
+   * ReadOnlyReason names the read grant that served the file, which the editor never offers to
+   * edit; absent for a file the mounts serve.
+   */
+  read_only_reason?: ReadOnlyReason;
   /** Renamable is false for a file the file browser's rename always refuses. */
   renamable: boolean;
 }

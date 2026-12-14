@@ -83,7 +83,6 @@ vi.mock("./api-client.js", () =>
           large: true,
           binary: false,
           utf8: true,
-          read_only: false,
           renamable: true,
         },
       }),

@@ -14,6 +14,10 @@
     { "path": "/config/home/.kiro/steering.md", "granted": false },
     { "path": "/config/home/.kiro/steering-old/environment.md", "granted": false },
     { "path": "/config/home/.kiro/settings/cli.json", "granted": false },
+    { "path": "/config/home/.kiro/steering//environment.md", "granted": true },
+    { "path": "/config/home/.kiro/steering/./environment.md", "granted": true },
+    { "path": "/config/home/.kiro/steering/team/../environment.md", "granted": true },
+    { "path": "/config/home/.kiro/steering/../../../../etc/x.md", "granted": false },
     { "path": "/config/home/.kiro/steering/../settings/leak.md", "granted": false },
     { "path": "/config/home/.ssh/id_ed25519", "granted": false },
     { "path": "/workspace/.kiro/steering/git.md", "granted": false }

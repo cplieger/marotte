@@ -356,7 +356,6 @@ describe("a save answered after live refresh adopted newer bytes", () => {
           large: false,
           binary: true,
           utf8: false,
-          read_only: false,
           renamable: true,
         },
       });

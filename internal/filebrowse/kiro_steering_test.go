@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// The server half of the steering-shape contract; static-src/workspace-kiro-steering.node.test.ts
+// The server half of the steering-shape contract; static-src/steering-docs.node.test.ts
 // reads the same file against the client's isKiroSteeringDoc.
 func TestKiroSteering_ShapesMatchTheContract(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "kiro-steering-shapes.json"))
@@ -76,14 +76,14 @@ func TestKiroSteering_ADocumentIsReadableAndMarkedReadOnly(t *testing.T) {
 			t.Fatalf("%s %s = %d, want 200 (%s)", name, doc, rec.Code, rec.Body.String())
 		}
 		var body struct {
-			Content   string `json:"content"`
-			ReadOnly  bool   `json:"read_only"`
-			Renamable bool   `json:"renamable"`
+			Content        string         `json:"content"`
+			ReadOnlyReason ReadOnlyReason `json:"read_only_reason"`
+			Renamable      bool           `json:"renamable"`
 		}
 		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		if !body.ReadOnly || body.Renamable || (name == "read" && body.Content != "# Environment") {
+		if body.ReadOnlyReason != readOnlyGlobalSteering || body.Renamable || (name == "read" && body.Content != "# Environment") {
 			t.Errorf("%s body = %+v, want the document read-only and not renamable", name, body)
 		}
 	}
@@ -134,6 +134,49 @@ func TestKiroSteering_SymlinkIsRefused(t *testing.T) {
 		if rec := downloadReq(h, p); rec.Code != http.StatusForbidden {
 			t.Errorf("download %s = %d %q, want 403", p, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// A grant only widens: a steering folder a mount already admits stays an ordinary, editable file.
+func TestKiroSteering_AMountedFolderKeepsTheMountsAccess(t *testing.T) {
+	h, dir, _ := testDir(t)
+	steering := filepath.Join(dir, ".kiro", "steering")
+	h.AllowKiroSteering(steering)
+	doc := filepath.Join(steering, "environment.md")
+	if err := os.MkdirAll(steering, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(doc, []byte("# Environment"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := statReq(h, doc)
+	var stat FileStat
+	if err := json.NewDecoder(rec.Body).Decode(&stat); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || stat.ReadOnlyReason != "" || !stat.Renamable {
+		t.Errorf("stat %s = %d %+v, want 200, not read-only, renamable", doc, rec.Code, stat)
+	}
+}
+
+// The folder's own path is opened as configured, so a steering folder linked elsewhere (a dotfiles
+// tree) serves its documents; a link below it is refused (TestKiroSteering_SymlinkIsRefused).
+func TestKiroSteering_ALinkedFolderServesItsDocuments(t *testing.T) {
+	h, home, _ := kiroSteeringFixture(t)
+	target := filepath.Join(t.TempDir(), "dotfiles")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "mine.md"), []byte("# Mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(home, ".kiro", "linked-steering")
+	if err := os.Symlink(target, linked); err != nil {
+		t.Fatal(err)
+	}
+	h.AllowKiroSteering(linked)
+	if rec := fileReq(h, http.MethodGet, filepath.Join(linked, "mine.md")); rec.Code != http.StatusOK {
+		t.Errorf("GET through the linked folder = %d %q, want 200", rec.Code, rec.Body.String())
 	}
 }
 

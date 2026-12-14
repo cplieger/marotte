@@ -227,12 +227,17 @@ func isOutOfSpace(err error) bool {
 func (h *Handler) resolveOrForbid(w http.ResponseWriter, reqPath string) (loc, bool) {
 	l, err := h.resolvePath(reqPath)
 	if err != nil {
-		slog.Warn("filebrowse: path rejected",
-			"path", logsafe.Field(reqPath), "reason", logsafe.Field(err.Error()))
-		httpreply.Forbidden(w, err.Error())
+		forbid(w, reqPath, err)
 		return loc{}, false
 	}
 	return l, true
+}
+
+// forbid logs and answers a path the policy rejected with a 403.
+func forbid(w http.ResponseWriter, reqPath string, err error) {
+	slog.Warn("filebrowse: path rejected",
+		"path", logsafe.Field(reqPath), "reason", logsafe.Field(err.Error()))
+	httpreply.Forbidden(w, err.Error())
 }
 
 // --- /api/file (GET read, PUT write) ---

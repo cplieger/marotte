@@ -110,7 +110,6 @@ function readOf(content: string, over: Partial<FileRead> = {}): FileRead {
     content,
     size: new TextEncoder().encode(content).length,
     utf8: true,
-    read_only: false,
     renamable: true,
     ...over,
   };
@@ -229,7 +228,6 @@ describe("a live refresh of a git diff", () => {
     large: false,
     binary: false,
     utf8: true,
-    read_only: false,
     renamable: true,
   });
 

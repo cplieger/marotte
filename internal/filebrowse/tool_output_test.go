@@ -41,14 +41,14 @@ func TestToolOutput_ReadableAndMarkedReadOnly(t *testing.T) {
 		t.Fatalf("GET %s = %d, want 200 (%s)", path, rec.Code, rec.Body.String())
 	}
 	var body struct {
-		Content  string `json:"content"`
-		ReadOnly bool   `json:"read_only"`
+		Content        string         `json:"content"`
+		ReadOnlyReason ReadOnlyReason `json:"read_only_reason"`
 	}
 	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Content != "full output" || !body.ReadOnly {
-		t.Errorf("body = %+v, want the file's content marked read_only", body)
+	if body.Content != "full output" || body.ReadOnlyReason != readOnlyToolOutput {
+		t.Errorf("body = %+v, want the file's content marked a tool output", body)
 	}
 }
 

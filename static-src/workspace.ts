@@ -2,6 +2,8 @@
 // the ONE conversion between agent-RELATIVE paths and the file surface's ABSOLUTE ones. A copied
 // rule once keyed git-status letters in the wrong space, so they silently never matched.
 
+import { UPLOADS_DIR } from "./upload-policy.js";
+
 /** Absolute workspace root, or "" until the handshake arrives. */
 let root = "";
 
@@ -64,22 +66,33 @@ export function kiroSteeringDir(): string {
   return kiroSteering;
 }
 
-/** Whether `abs` is a global steering document the file API serves read-only: a `.md` file at any
- *  depth under `dir`, every segment a plain name. Mirrors the server's `kiroSteeringRel`
+/** Whether the clean absolute `abs` is a global steering document the file API serves read-only:
+ *  a `.md` file at any depth under `dir`. Mirrors the server's `kiroSteeringRel`
  *  (internal/filebrowse); `testdata/kiro-steering-shapes.json` holds both to the same answers. */
 export function isKiroSteeringDoc(abs: string, dir: string = kiroSteering): boolean {
-  const rel = dir === "" || dir === "/" ? null : relBeneath(dir, abs);
-  if (!rel?.endsWith(".md")) {
-    return false;
-  }
-  const parts = rel.split("/");
-  return parts.every((p) => p !== "" && p !== "." && p !== "..") && (parts.at(-1) ?? "").length > 3;
+  const rel = dir === "" ? null : relBeneath(dir, abs);
+  return rel !== null && rel.endsWith(".md") && rel.slice(rel.lastIndexOf("/") + 1).length > 3;
 }
 
-/** The agent's roots the file browser mounts: `root` (never `/`, which is no mount) and the
- *  additional directories. */
-export function agentMounts(root: string = workspaceRoot()): readonly string[] {
-  return [...(root === "" || root === "/" ? [] : [root]), ...additional];
+/** The roots the file browser mounts in full: the workspace `root` (never `/`, which is no mount),
+ *  the uploads folder and the additional directories. The config mount is left out, because the
+ *  server's deny list carves it and the client holds no copy of that list. */
+export function fileMounts(root: string = workspaceRoot()): readonly string[] {
+  return [...(root === "" || root === "/" ? [] : [root]), UPLOADS_DIR, ...additional];
+}
+
+/** `abs` with Go's `filepath.Clean("/" + abs)` semantics, the spelling the file API checks: runs
+ *  of slashes, `.` and `..` resolved, never above `/`. */
+export function cleanAbsPath(abs: string): string {
+  const out: string[] = [];
+  for (const seg of abs.split("/")) {
+    if (seg === "..") {
+      out.pop();
+    } else if (seg !== "" && seg !== ".") {
+      out.push(seg);
+    }
+  }
+  return `/${out.join("/")}`;
 }
 
 /** The additional directories agents may reach, each clean and absolute. */

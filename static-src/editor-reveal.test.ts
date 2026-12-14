@@ -79,7 +79,6 @@ function stageImage(path: string): void {
       large: false,
       binary: true,
       utf8: false,
-      read_only: false,
       renamable: true,
     },
   });
@@ -94,7 +93,7 @@ function stageToolOutput(path: string): void {
     modified: "2026-10-01T00:00:00Z",
     size: content.length,
     utf8: true,
-    read_only: true,
+    read_only_reason: "tool_output",
     renamable: false,
   };
   server.routes.set(statURL(path), {

@@ -74,7 +74,6 @@ const stat = (id: string): Answer => ({
     large: false,
     binary: false,
     utf8: true,
-    read_only: false,
     renamable: true,
   },
 });
@@ -95,7 +94,7 @@ function openState(): ReturnType<typeof freshState> {
     binary: false,
     utf8: true,
     conflict: false,
-    readOnly: false,
+    readOnly: null,
     renamable: true,
     size: 1,
   };
@@ -295,7 +294,7 @@ describe("live refresh", () => {
 
   it("asks nothing about a file over the cap", async () => {
     const state = openState();
-    state.facts.value = { kind: "large", readOnly: false, renamable: true, size: 3 << 20 };
+    state.facts.value = { kind: "large", readOnly: null, renamable: true, size: 3 << 20 };
     liveActivate(PATH);
     await advance(30_000);
     expect(requests).toBe(0);
@@ -306,7 +305,7 @@ describe("live refresh", () => {
     reload.mockImplementation((s) => {
       (s as { facts: { value: unknown } }).facts.value = {
         kind: "large",
-        readOnly: false,
+        readOnly: null,
         renamable: true,
         size: 3 << 20,
       };
@@ -336,7 +335,7 @@ describe("live refresh", () => {
     reload.mockImplementation((s) => {
       (s as { facts: { value: unknown } }).facts.value = {
         kind: "large",
-        readOnly: false,
+        readOnly: null,
         renamable: true,
         size: 3 << 20,
       };

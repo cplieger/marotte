@@ -7,35 +7,48 @@ import (
 	"strings"
 )
 
-// readGrant is one tree the read routes serve read-only although the deny list blocks it: admits
+// ReadOnlyReason names the read grant that served a file, which the editor never offers to edit.
+type ReadOnlyReason string
+
+const (
+	// readOnlyToolOutput is a KAS tool output (AllowToolOutputs).
+	readOnlyToolOutput ReadOnlyReason = "tool_output"
+	// readOnlyGlobalSteering is a global steering document (AllowKiroSteering).
+	readOnlyGlobalSteering ReadOnlyReason = "global_steering"
+)
+
+// readGrant is one tree the read routes serve read-only where the mount policy refuses it: admits
 // answers for a path relative to dir.
 type readGrant struct {
 	admits func(rel string) bool
 	dir    string
+	reason ReadOnlyReason
 }
 
 // allowRead adds a read grant over dir; a relative dir grants nothing, since a request path is absolute.
-func (h *Handler) allowRead(dir string, admits func(rel string) bool) {
+func (h *Handler) allowRead(dir string, reason ReadOnlyReason, admits func(rel string) bool) {
 	if filepath.IsAbs(dir) {
-		h.grants = append(h.grants, readGrant{admits: admits, dir: filepath.Clean(dir)})
+		h.grants = append(h.grants, readGrant{admits: admits, dir: filepath.Clean(dir), reason: reason})
 	}
 }
 
 // grantedFile is a file a read grant opened. The caller closes f.
 type grantedFile struct {
-	f    *os.File
-	info fs.FileInfo
-	abs  string
+	f      *os.File
+	info   fs.FileInfo
+	abs    string
+	reason ReadOnlyReason
 }
 
 // openGranted opens the file reqPath names when a read grant admits it; granted is false when none
-// does, including for a symlink or non-regular file at any component. Opened once, component by
-// component, so the bytes served are the file the shape was checked against.
+// does, including for a symlink or non-regular file below the grant's folder. The folder's own path
+// is opened as configured, links included. Opened once, component by component, so the bytes
+// served are the file the shape was checked against.
 func (h *Handler) openGranted(reqPath string) (out grantedFile, granted bool, err error) {
 	clean := filepath.Clean("/" + reqPath)
 	for _, g := range h.grants {
 		if g.admitsPath(clean) {
-			return openInGrant(g.dir, clean)
+			return openInGrant(g, clean)
 		}
 	}
 	return grantedFile{}, false, nil
@@ -47,14 +60,14 @@ func (g readGrant) admitsPath(clean string) bool {
 	return ok && g.admits(rel)
 }
 
-func openInGrant(dir, clean string) (out grantedFile, granted bool, err error) {
-	// Opened per request because KAS creates its trees after boot.
-	root, err := os.OpenRoot(dir)
+func openInGrant(g readGrant, clean string) (out grantedFile, granted bool, err error) {
+	// Opened per request because a grant's tree may appear after boot.
+	root, err := os.OpenRoot(g.dir)
 	if err != nil {
 		return grantedFile{abs: clean}, true, err
 	}
 	defer root.Close()
-	f, err := openPinnedRoot(loc{m: &mount{root: root, dir: dir}, abs: clean})
+	f, err := openPinnedRoot(loc{m: &mount{root: root, dir: g.dir}, abs: clean})
 	if err != nil {
 		if isSwapRefusal(err) {
 			return grantedFile{}, false, nil
@@ -70,5 +83,5 @@ func openInGrant(dir, clean string) (out grantedFile, granted bool, err error) {
 		_ = f.Close()
 		return grantedFile{}, false, nil
 	}
-	return grantedFile{f: f, info: info, abs: clean}, true, nil
+	return grantedFile{f: f, info: info, abs: clean, reason: g.reason}, true, nil
 }

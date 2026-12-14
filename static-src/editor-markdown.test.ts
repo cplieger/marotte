@@ -109,7 +109,7 @@ function loaded(path: string, content: string): ReturnType<typeof freshState> {
     binary: false,
     utf8: true,
     conflict: false,
-    readOnly: false,
+    readOnly: null,
     renamable: true,
     size: content.length,
   };

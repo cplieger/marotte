@@ -11,11 +11,11 @@ import (
 var toolOutputName = regexp.MustCompile(`^[A-Za-z0-9_-]+-[0-9a-f]{8}\.txt$`)
 
 // AllowToolOutputs grants read-only access to the large tool outputs KAS offloads
-// under sessionsDir (`<KiroHome>/sessions`), which the /config/home deny-list
-// otherwise blocks. Only `<bucket>/sess_*/tool-outputs/<tool>-<8hex>.txt` is
-// readable; nothing there is writable, deletable or listable.
+// under sessionsDir (`<KiroHome>/sessions`) where the mount policy refuses them, as
+// the /config/home deny-list does. Only `<bucket>/sess_*/tool-outputs/<tool>-<8hex>.txt`
+// is readable there; nothing is writable, deletable or listable.
 func (h *Handler) AllowToolOutputs(sessionsDir string) {
-	h.allowRead(sessionsDir, toolOutputRel)
+	h.allowRead(sessionsDir, readOnlyToolOutput, toolOutputRel)
 }
 
 func toolOutputRel(rel string) bool {

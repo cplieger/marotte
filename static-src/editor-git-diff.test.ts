@@ -121,7 +121,7 @@ function stage(
     binary: false,
     utf8: true,
     conflict: false,
-    readOnly: false,
+    readOnly: null,
     renamable: true,
     size: 1,
   };

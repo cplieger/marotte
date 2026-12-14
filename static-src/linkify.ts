@@ -5,14 +5,14 @@ import { el } from "@cplieger/reactive";
 import { fileIcon } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 import { FILE_EXTS } from "./file-extensions.js";
-import { UPLOADS_DIR } from "./upload-policy.js";
-import { agentMounts, followRoot, workspaceRootOrDefault } from "./workspace.js";
+import { fileMounts, followRoot, workspaceRootOrDefault } from "./workspace.js";
 
 const SUFFIX = "(?:" + FILE_EXTS.join("|") + ")";
 
 const RELATIVE_PATH = "[\\w.-]+\\/[\\w./-]*\\." + SUFFIX;
 
-const FIXED_ROOTS = ["/config", UPLOADS_DIR] as const;
+/** The config mount, which `fileMounts` leaves out. */
+const CONFIG_ROOT = "/config";
 
 /**
  * Roots an absolute path must start under, the mounts `/api/file` can open, so `/etc/*.conf` in shell
@@ -20,7 +20,7 @@ const FIXED_ROOTS = ["/config", UPLOADS_DIR] as const;
  * missed, the safe direction.
  */
 function linkableRoots(): readonly string[] {
-  return [...agentMounts(workspaceRootOrDefault()), ...FIXED_ROOTS];
+  return [...fileMounts(workspaceRootOrDefault()), CONFIG_ROOT];
 }
 
 interface PathPatterns {
