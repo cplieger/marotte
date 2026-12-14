@@ -197,6 +197,14 @@ Without the optimizations, kiro-cli starts Node.js itself, so marotte applies th
 
 marotte checks the engine's memory use once a minute. The first time it reaches 80% of the limit in an engine start, marotte's log shows `engine memory high` with the figures. When the engine stops, its `engine exited` line shows `rss_peak_mib`, the most memory the engine used, and `heap_limit_mib`, the limit it ran with. With the setting empty, that is kiro-cli's default. If marotte cannot read that default, `heap_limit_mib` is 0, marotte's log says the default is unknown, and it does not log `engine memory high`.
 
+## Agent command memory limit
+
+The memory each process of an agent's shell command may use is a setting, not a variable: **Agent command memory limit** under **Agent engine** on the **General** tab in **Settings**. The default is 16384 MiB, or half the memory the container may use when that is less: its memory limit when it has one, else the host's memory. Empty saves that default, 0 turns the limit off, and a value is in MiB, from 1024 to 4194304. A change applies after the agent engine restarts.
+
+The limit is the data size limit, `ulimit -d`, set on each command when it starts, with **Background jobs** on or off. A process that reaches it fails to get more memory and stops with its own out-of-memory error, before the kernel has to stop anything: Python raises `MemoryError`, a Go program exits with `fatal error: runtime: out of memory`, and Node.js stops with `JavaScript heap out of memory`. A process that ran near the limit also adds one line to the command's error output, `marotte: a process in this command used … of memory, near the … limit`, so the agent learns why even when the command discards its own errors or ends in a pipe. The limit binds each process on its own, not the command's total.
+
+Only the soft limit is set, so a command that needs more can raise its own with `ulimit -S -d <KiB>` or `ulimit -S -d unlimited`, and a script that sets its own data limit keeps it. Some tools reserve far more address space than they use and fail under any data limit: a program built with AddressSanitizer is one. Raise the limit in that command, or set 0.
+
 ## Debug logs
 
 **Debug logs** under **Experimental features** on the **General** tab in **Settings** writes more detailed logs for troubleshooting. marotte's own log, which `docker logs marotte` shows, switches at once. The agent engine's log, `kiro.log` in a folder per engine start under `/config/home/.kiro/logs/`, switches after the agent engine restarts. So does kiro-cli's own log, `/tmp/kiro-log/kiro-chat.log`. The engine restarts by itself once no reply and no workflow is running.

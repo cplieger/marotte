@@ -712,6 +712,10 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.environments = newEnvironmentList()
 	h.lines = buffer.NewLineTracker()
 	h.agentTerms = newAgentTerminals(bridgeP.mgr, lc, sseP.Broadcast, h.coord.turns.currentTurn, source.EnvAllow())
+	h.agentTerms.memoryMiB = func(ctx context.Context) int {
+		doc, _ := h.configDocument(ctx)
+		return doc.engine.agentMemoryMiB
+	}
 	// A method value on the built Runtime (load_projection.go).
 	h.replay.onProjection = h.replay.swapProjectedTranscript
 	h.replay.underLifecycle = func(ctx context.Context, chatID marotte.ChatID, fn func() error) error {

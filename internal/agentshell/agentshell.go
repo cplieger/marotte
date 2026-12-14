@@ -1,13 +1,16 @@
 // Package agentshell is the shell the agent's commands run in. The marotte binary, started through the image's link
-// at Path, lowers its own CPU priority to Nice and raises its out-of-memory score to OOMScoreAdj, then replaces itself
-// with bash (Exec), so everything the command forks inherits both. The engine and marotte keep their own values, and
-// under CPU or memory pressure the agent's commands give way first. kiro-cli's agent server takes the shell for every
-// command it hosts from SHELL; marotte's own terminal handler runs its commands through the link directly.
+// at Path, lowers its own CPU priority to Nice, raises its out-of-memory score to OOMScoreAdj and lowers its data size
+// limit to the one DataLimitVar names, then runs bash (Exec), so everything the command forks inherits all three. The
+// engine and marotte keep their own values, and under CPU or memory pressure the agent's commands give way first.
+// kiro-cli's agent server takes the shell for every command it hosts from SHELL; marotte's own terminal handler runs
+// its commands through the link directly.
 package agentshell
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -29,6 +32,9 @@ const (
 	OOMScoreAdj = 1000
 	// EnvVar names the shell to programs the command runs, and to kiro-cli's agent server for every command it hosts.
 	EnvVar = "SHELL"
+	// DataLimitVar carries the data size limit in bytes (RLIMIT_DATA) for one command. The shell removes it before bash
+	// starts, so a nested $SHELL leaves the limit as the command set it.
+	DataLimitVar = "MAROTTE_AGENT_DATA_LIMIT"
 )
 
 const oomScoreAdjPath = "/proc/self/oom_score_adj"
@@ -67,14 +73,131 @@ var Shell = sync.OnceValue(func() string {
 	return "/bin/sh"
 })
 
-// Exec lowers the process and replaces it with Shell, passing args[1:] and the environment unchanged, so the pid,
-// session and process group stay the ones the caller started and signals. It returns only on failure.
+// Exec lowers the process and runs Shell with args[1:] and the environment less DataLimitVar. Without a data limit to
+// lower it replaces itself with the shell, so the pid, session and process group stay the ones the caller started
+// and signals. With one it waits for the shell as its child in the same process group, forwards the signals it
+// receives, reports a process that ran near the limit on stderr (limitNotice) and exits as the shell did. It returns
+// only on failure.
 func Exec(args []string) error {
-	// Linux nice is per thread, and execve keeps only the calling thread.
+	// Linux nice is per thread, and execve and fork keep only the calling thread.
 	runtime.LockOSThread()
 	lower(Nice, OOMScoreAdj)
+	limit, env := takeDataLimit(os.Environ())
 	sh := Shell()
-	return syscall.Exec(sh, shellArgv(sh, args), os.Environ()) // #nosec G702 -- bash runs the caller's own command
+	argv := shellArgv(sh, args)
+	if limit == 0 || !lowerDataLimit(limit) {
+		return syscall.Exec(sh, argv, env) // #nosec G702 -- bash runs the caller's own command
+	}
+	return superviseShell(sh, argv, env, limit)
+}
+
+// DataLimitEnv is the DataLimitVar entry that limits each process of a command to mib MiB of data; 0 is none.
+func DataLimitEnv(mib int) []string {
+	if mib <= 0 {
+		return nil
+	}
+	return []string{DataLimitVar + "=" + strconv.FormatUint(uint64(mib)<<20, 10)}
+}
+
+// takeDataLimit returns DataLimitVar's value, 0 when it is absent or not a positive number, and env without it.
+func takeDataLimit(env []string) (limit uint64, rest []string) {
+	rest = env[:0:0]
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, DataLimitVar+"="); ok {
+			limit, _ = strconv.ParseUint(v, 10, 64)
+			continue
+		}
+		rest = append(rest, kv)
+	}
+	return limit, rest
+}
+
+// lowerDataLimit lowers the soft RLIMIT_DATA to limit when it is above, and reports whether it did. The hard limit
+// stays as inherited, so a command that needs more can raise its own (ulimit -S -d, or a script setting both limits).
+func lowerDataLimit(limit uint64) bool {
+	var rl syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_DATA, &rl); err != nil || rl.Cur <= limit {
+		return false
+	}
+	rl.Cur = limit
+	return syscall.Setrlimit(syscall.RLIMIT_DATA, &rl) == nil
+}
+
+// forwarded are the signals a caller may send the shell's pid alone; a group signal reaches the shell directly too.
+var forwarded = []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT}
+
+// superviseShell runs the shell as a child and exits as it did. It returns only when the shell cannot start.
+func superviseShell(sh string, argv, env []string, limit uint64) error {
+	sigs := make(chan os.Signal, len(forwarded))
+	for _, s := range forwarded {
+		// A handler would replace an ignored disposition, which the shell inherits only while it stays ignored.
+		if !signal.Ignored(s) {
+			signal.Notify(sigs, s)
+		}
+	}
+	// Files beyond these three keep their inherited state: ForkExec closes none, so non-close-on-exec ones stay open.
+	pid, err := syscall.ForkExec(sh, argv, &syscall.ProcAttr{Env: env, Files: []uintptr{0, 1, 2}}) // #nosec G702 -- bash runs the caller's own command
+	if err != nil {
+		return err
+	}
+	go func() {
+		for s := range sigs {
+			if sig, ok := s.(syscall.Signal); ok {
+				_ = syscall.Kill(pid, sig)
+			}
+		}
+	}()
+	var ws syscall.WaitStatus
+	var ru syscall.Rusage
+	for {
+		if _, err = syscall.Wait4(pid, &ws, 0, &ru); err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("wait for the shell: %w", err)
+	}
+	// Linux reports ru_maxrss in KiB.
+	if notice := limitNotice(uint64(max(ru.Maxrss, 0))<<10, limit); notice != "" { // #nosec G115 -- not negative
+		// A closed stderr must not turn the shell's status into a SIGPIPE death.
+		signal.Ignore(syscall.SIGPIPE)
+		_, _ = os.Stderr.WriteString(notice)
+	}
+	exitAs(ws)
+	return nil
+}
+
+// limitNotice is the line the agent reads when the largest process of the command (peak, its resident set, which
+// wait4 reports for every descendant that was waited for) ran at or near limit, else "". Resident memory trails the
+// data size a process failed at: measured at the limit, 0.97 to 1.00 of it for Python and Go, 0.48 (1 GiB) and 0.76
+// (4 GiB) for Node.js, so half the limit is the floor. Past a sixteenth above it, the command raised its own limit.
+func limitNotice(peak, limit uint64) string {
+	if peak < limit/2 || peak > limit+limit/16 {
+		return ""
+	}
+	return fmt.Sprintf("marotte: a process in this command used %s of memory, near the %s limit for each process of "+
+		"an agent command, so it may have stopped with an out-of-memory error. Raise the limit for one command with "+
+		"`ulimit -S -d <KiB>` in it, or in Settings > General > Agent command memory limit.\n", gib(peak), gib(limit))
+}
+
+func gib(n uint64) string {
+	return strconv.FormatFloat(float64(n)/(1<<30), 'f', 1, 64) + " GiB"
+}
+
+// exitAs ends the process with the shell's status: its exit code, the same death for a signal that ends a Go program
+// silently, and otherwise 128 plus the signal, the code bash itself reports for a command a signal killed.
+func exitAs(ws syscall.WaitStatus) {
+	if !ws.Signaled() {
+		os.Exit(ws.ExitStatus())
+	}
+	s := ws.Signal()
+	switch s {
+	case syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGKILL:
+		signal.Reset(s)
+		// To this thread, so the signal lands before the fallback below runs.
+		_ = syscall.Tgkill(syscall.Getpid(), syscall.Gettid(), s)
+	}
+	os.Exit(128 + int(s))
 }
 
 // lower raises nice to niceFloor and the OOM score to adjFloor, each only when it is below. A raised nice cannot be

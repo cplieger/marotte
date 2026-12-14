@@ -211,7 +211,9 @@ type agentTerminals struct {
 	kiroHome func() string
 	// envAllow re-permits names the credential screen drops from a command's environment.
 	envAllow map[string]struct{}
-	mu       sync.Mutex
+	// memoryMiB reads the agent command memory limit each command starts with; nil sets none.
+	memoryMiB func(context.Context) int
+	mu        sync.Mutex
 }
 
 // retiredOutput is what survives a terminal: raw bytes plus the identity to evict it.
@@ -531,9 +533,10 @@ func (rt *Runtime) handleTerminalRequest(ctx context.Context, chatID marotte.Cha
 // shell and a present one, empty included, is an argv. Presence, not length, decides. A non-empty launcher (the
 // internal/agentshell link) starts both forms lowered; the argv form resolves its program first, so a missing one still
 // fails Start, and keeps the argv[0] KAS sent. The env always goes through kirorelease.SetCommandEnv: the command can
-// run the pinned kiro-cli from PATH, and a marotte started under `env -i` has no image ENV to pass on.
-func agentCommand(ctx context.Context, launcher, line string, args *[]string, dir string, vars []termEnvVar,
-	allowed map[string]struct{},
+// run the pinned kiro-cli from PATH, and a marotte started under `env -i` has no image ENV to pass on. memoryMiB is the
+// launcher's data size limit (agentshell.DataLimitEnv).
+func agentCommand(ctx context.Context, launcher string, memoryMiB int, line string, args *[]string, dir string,
+	vars []termEnvVar, allowed map[string]struct{},
 ) *exec.Cmd {
 	var cmd *exec.Cmd
 	switch {
@@ -554,7 +557,9 @@ func agentCommand(ctx context.Context, launcher, line string, args *[]string, di
 	cmd.Dir = dir
 	env := termEnv(vars, allowed)
 	if launcher != "" {
+		env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, agentshell.DataLimitVar+"=") })
 		env = append(env, agentshell.EnvVar+"="+launcher)
+		env = append(env, agentshell.DataLimitEnv(memoryMiB)...)
 	}
 	kirorelease.SetCommandEnv(cmd, env)
 	return cmd
@@ -719,7 +724,11 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	// the AfterFunc re-attaches shutdown.
 	cmdCtx, cmdCancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(at.lifecycle.shutdownCtx, cmdCancel)
-	cmd := agentCommand(cmdCtx, at.lifecycle.agentShell, run.Line, run.Args, dir, params.Env, at.envAllow)
+	memoryMiB := 0
+	if at.memoryMiB != nil {
+		memoryMiB = at.memoryMiB(ctx)
+	}
+	cmd := agentCommand(cmdCtx, at.lifecycle.agentShell, memoryMiB, run.Line, run.Args, dir, params.Env, at.envAllow)
 	// Own session, so a group or session id read inside the command names only its tree, never
 	// marotte's, and teardown signals the whole session. Headless, so no controlling tty to take.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

@@ -33,6 +33,7 @@ const (
 	reasonKnowledgeMaxFiles = marotte.EngineReason(settings.KeyKnowledgeMaxFiles)
 	reasonKnowledgeChunking = marotte.EngineReason(settings.KeyKnowledgeChunking)
 	reasonHeap              = marotte.EngineReason(settings.KeyEngineHeapMiB)
+	reasonAgentMemory       = marotte.EngineReason(settings.KeyAgentCommandMemoryMiB)
 	reasonDebugLogs         = marotte.EngineReason(settings.KeyDebugLogs)
 	reasonHighThroughput    = marotte.EngineReason(settings.KeyHighThroughput)
 	reasonWorkspaceTrust    = marotte.EngineReason(settings.KeyWorkspaceTrust)
@@ -57,6 +58,7 @@ var engineReasonLabels = map[marotte.EngineReason]string{
 	reasonKnowledgeMaxFiles:              "Knowledge file limit",
 	reasonKnowledgeChunking:              "Knowledge passage size",
 	reasonHeap:                           "Agent engine memory limit",
+	reasonAgentMemory:                    "Agent command memory limit",
 	reasonDebugLogs:                      "Debug logs",
 	reasonHighThroughput:                 "High throughput optimizations",
 	reasonWorkspaceTrust:                 "Workspace trust",
@@ -81,6 +83,7 @@ type engineDocument struct {
 	ignoreFiles       []string
 	features          marotte.EngineFeatures
 	heapMiB           int
+	agentMemoryMiB    int // 0 is off
 	knowledge         bool
 	debugLogs         bool
 	throughput        bool
@@ -130,6 +133,7 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		AuthArgs:          rt.signin.spawnArgs(),
 		Features:          e.features,
 		HeapMiB:           e.heapMiB,
+		AgentMemoryMiB:    e.agentMemoryMiB,
 		SecretStorage:     rt.inbound.secrets != nil,
 		Knowledge:         e.knowledge,
 		DisableTelemetry:  telemetryOff,
@@ -156,6 +160,7 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		reasonKnowledgeMaxFiles:              strconv.Itoa(k.MaxFiles),
 		reasonKnowledgeChunking:              fmt.Sprintf("%d/%d", k.Chunking.Size, k.Chunking.Overlap),
 		reasonHeap:                           strconv.Itoa(e.heapMiB),
+		reasonAgentMemory:                    strconv.Itoa(e.agentMemoryMiB),
 		reasonDebugLogs:                      strconv.FormatBool(e.debugLogs),
 		reasonHighThroughput:                 strconv.FormatBool(e.throughput),
 		reasonWorkspaceTrust:                 strconv.FormatBool(e.untrusted),

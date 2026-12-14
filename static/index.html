@@ -1292,6 +1292,16 @@
                   <p class="section-hint" id="engine-heap-mib-hint">The most memory, in MiB, the agent engine's JavaScript heap may use, from 1024 to 65536 and at most the container's memory limit minus 512. Empty keeps kiro-cli's default, about 4 GB. It bounds the JavaScript heap only, not the engine's native memory.</p>
                 </div>
               </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="agent-command-memory-mib">Agent command memory limit</label>
+                    <span class="settings-save-status sr-only" data-save-status="agent_command_memory_mib" aria-live="polite"></span>
+                  </div>
+                  <input type="number" id="agent-command-memory-mib" class="rf-input rf-number" autocomplete="off" min="0" max="4194304" step="1024" inputmode="numeric" placeholder="Default" aria-describedby="agent-command-memory-mib-hint">
+                  <p class="section-hint" id="agent-command-memory-mib-hint">The most memory, in MiB, each process of an agent's shell command may use, from 1024 to 4194304. A process that reaches it stops with an out-of-memory error, and the agent is told. 0 turns the limit off. Empty sets the default: 16384, or half the memory the container may use when that is less. A command can raise its own limit with ulimit -S -d.</p>
+                </div>
+              </div>
             </div>
 
             <div class="page-section" id="general-data-section">

@@ -51,6 +51,7 @@ import {
   DEFAULT_MODEL_KEY,
   logout,
   setDefaultModel,
+  setAgentCommandMemory,
   setEngineHeap,
   setKiroSetting,
 } from "./actions/settings.js";
@@ -233,11 +234,15 @@ export function restoreAll(s: EffectiveSettings): void {
  *  another device reaches this screen's controls rather than only its behaviour. */
 export function applyGeneralPanel(s: EffectiveSettings, shown: EffectiveSettings = s): void {
   serverRetentionDays = s.chat_retention_days;
-  serverEngineHeap = s.engine_heap_mib;
+  for (const box of mibBoxes) {
+    box.server = s;
+  }
   applyChatRetention(shown);
   applyAgentCapabilities(shown);
   applyPanelSwitches(shown);
-  applyEngineHeap(shown);
+  for (const box of mibBoxes) {
+    applyMiBBox(box, shown);
+  }
   paintInterruptMode(shown);
   paintHistoryWindow(shown);
 }
@@ -248,7 +253,9 @@ export function initGeneralPanelControls(): void {
   initChatRetentionControls();
   initAgentCapabilityControls();
   initPanelSwitchControls();
-  initEngineHeapControl();
+  for (const box of mibBoxes) {
+    initMiBBox(box);
+  }
   initInterruptModeControl();
   initHistoryWindowControl();
   initDefaultModelControl();
@@ -1661,69 +1668,105 @@ function initPanelSwitchControls(): void {
   }
 }
 
-/** The heap limit for a typed value: 0 (kiro-cli's default) for an empty box, the whole number of MiB otherwise,
- *  or null for text that is no whole number. The server owns the bounds. */
-export function engineHeapMiB(raw: string): number | null {
+/** The MiB for a typed value: empty for an empty box, the whole number otherwise, or null for text that is no
+ *  whole number. The server owns the bounds. */
+function typedMiB(raw: string, empty: number): number | null {
   const t = raw.trim();
   if (t === "") {
-    return 0;
+    return empty;
   }
   return /^\d+$/.test(t) ? Number(t) : null;
 }
 
-/** The value the server last reported, which a refused entry goes back to. */
-let serverEngineHeap = 0;
-/** The newest edit still saving, which owns the box and the indicator: only its answer paints. */
-let heapEdit: { readonly gen: number; readonly mib: number } | null = null;
-let heapEdits = 0;
-
-function engineHeapInput(): HTMLInputElement | null {
-  return maybeEl<HTMLInputElement>("engine-heap-mib");
+/** The heap limit for a typed value, where an empty box is 0, kiro-cli's default. */
+export function engineHeapMiB(raw: string): number | null {
+  return typedMiB(raw, 0);
 }
 
-function paintEngineHeap(input: HTMLInputElement, mib: number): void {
-  input.value = mib > 0 ? String(mib) : "";
+/** A MiB box that saves on change through its own action. */
+interface MiBBox {
+  readonly key: "engine_heap_mib" | "agent_command_memory_mib";
+  readonly inputID: string;
+  readonly save: { dispatch(args: { mib: number }): Promise<EffectiveSettings | null> };
+  /** The value an empty box saves, from the server's settings. */
+  readonly empty: (s: EffectiveSettings) => number;
+  /** The box's text for a value. */
+  readonly text: (mib: number) => string;
+  /** The server's last settings, which a refused entry goes back to. */
+  server: EffectiveSettings | null;
+  /** The newest edit still saving, which owns the box and the indicator: only its answer paints. */
+  edit: { readonly gen: number; readonly mib: number } | null;
+  edits: number;
 }
 
-function applyEngineHeap(s: EffectiveSettings): void {
-  const input = engineHeapInput();
+const heapBox: MiBBox = {
+  key: "engine_heap_mib",
+  inputID: "engine-heap-mib",
+  save: setEngineHeap,
+  empty: () => 0,
+  text: (mib) => (mib > 0 ? String(mib) : ""),
+  server: null,
+  edit: null,
+  edits: 0,
+};
+
+/** 0 is off, so the box always shows a number; an empty box saves this machine's default. */
+const agentMemoryBox: MiBBox = {
+  key: "agent_command_memory_mib",
+  inputID: "agent-command-memory-mib",
+  save: setAgentCommandMemory,
+  empty: (s) => s.agent_command_memory_default_mib,
+  text: String,
+  server: null,
+  edit: null,
+  edits: 0,
+};
+
+const mibBoxes = [heapBox, agentMemoryBox];
+
+function paintMiBBox(box: MiBBox, input: HTMLInputElement, mib: number | undefined): void {
+  input.value = mib === undefined ? "" : box.text(mib);
+}
+
+function applyMiBBox(box: MiBBox, s: EffectiveSettings): void {
+  const input = maybeEl<HTMLInputElement>(box.inputID);
   // Not while the reader is in the box, for retention's reason, nor over an edit still saving.
-  if (input !== null && document.activeElement !== input && heapEdit === null) {
-    paintEngineHeap(input, s.engine_heap_mib);
+  if (input !== null && document.activeElement !== input && box.edit === null) {
+    paintMiBBox(box, input, s[box.key]);
   }
 }
 
-function initEngineHeapControl(): void {
-  const input = engineHeapInput();
+function initMiBBox(box: MiBBox): void {
+  const input = maybeEl<HTMLInputElement>(box.inputID);
   input?.addEventListener("change", () => {
-    const mib = engineHeapMiB(input.value);
+    const serverMiB = (): number | undefined => box.server?.[box.key];
+    const mib =
+      box.server === null ? typedMiB(input.value, 0) : typedMiB(input.value, box.empty(box.server));
     if (mib === null) {
-      showError("engine_heap_mib");
-      paintEngineHeap(input, heapEdit?.mib ?? serverEngineHeap);
+      showError(box.key);
+      paintMiBBox(box, input, box.edit?.mib ?? serverMiB());
       return;
     }
-    const edit = { gen: ++heapEdits, mib };
-    heapEdit = edit;
-    showSaving("engine_heap_mib");
-    void setEngineHeap.dispatch({ mib }).then((r) => {
-      // An answer the page does not adopt leaves serverEngineHeap to the settings it holds.
+    const edit = { gen: ++box.edits, mib };
+    box.edit = edit;
+    showSaving(box.key);
+    void box.save.dispatch({ mib }).then((r) => {
+      // An answer the page does not adopt leaves box.server to the settings it holds.
       const current = r !== null && adoptWriteAnswer(r);
       if (current) {
-        serverEngineHeap = r.engine_heap_mib;
+        box.server = r;
       }
-      if (heapEdit?.gen !== edit.gen) {
+      if (box.edit?.gen !== edit.gen) {
         return;
       }
-      heapEdit = null;
+      box.edit = null;
+      // A saved empty box shows the default the server chose for it.
+      paintMiBBox(box, input, serverMiB());
       if (r === null) {
-        showError("engine_heap_mib");
-        paintEngineHeap(input, serverEngineHeap);
+        showError(box.key);
         return;
       }
-      if (!current) {
-        paintEngineHeap(input, serverEngineHeap);
-      }
-      showSaved("engine_heap_mib");
+      showSaved(box.key);
     });
   });
 }
