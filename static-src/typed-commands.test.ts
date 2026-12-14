@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import type * as NoticeSubject from "./notice-subject.js";
 import type * as Persist from "./persist.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
-import { runAt, turnEntry } from "./__test-helpers__/run-order.js";
+import { compactionEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
 import { stateLive } from "./__test-helpers__/liveness.js";
 import { _resetForTest as resetLiveness } from "./turn-liveness.js";
 
@@ -173,13 +173,27 @@ describe("handleTypedCommand", () => {
     expect(dispatch).toHaveBeenCalledTimes(1);
   });
 
-  // kiro-cli refuses a compaction while a turn runs, so the press says so and sends nothing.
-  it("refuses /compact mid-turn", () => {
+  // Mid-turn the server puts the press on the run order, which runs it when the turn ends.
+  it("dispatches /compact mid-turn", () => {
     seedConversation();
     setBusy("c1", true);
     expect(handleTypedCommand("c1", "/compact")).toBe(true);
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ chatID: "c1" });
+    expect(toasts).toEqual([]);
+  });
+
+  it("refuses /compact while a compaction waits on the run order", () => {
+    seedConversation();
+    store.applyRun(
+      "c1",
+      runAt(++runVersion, [turnEntry("t-live"), compactionEntry("compact-1")], {
+        cancel: "t-live",
+        send: "steer",
+      }),
+    );
+    expect(handleTypedCommand("c1", "/compact")).toBe(true);
     expect(dispatch).not.toHaveBeenCalled();
-    expect(toasts).toEqual(["Compaction is unavailable while the agent is working."]);
+    expect(toasts).toEqual(["A compaction is already queued."]);
   });
 
   it("refuses /compact while the chat's compaction runs", () => {

@@ -7,6 +7,7 @@ import { iconEl } from "./icon-el.js";
 import { ICON_RENAME_UI } from "./icons.js";
 import { uploadLimitHint } from "./upload-policy.js";
 import { adoptChatMessaging } from "./chat-messaging.js";
+import { compactionEntry, runAt, turnEntry } from "./__test-helpers__/run-order.js";
 
 const {
   openFilePicker,
@@ -59,6 +60,8 @@ const busyTick = signal(0);
 let messageCount = 3;
 let tangent = false;
 let compacting = false;
+/** A compaction the reader pressed waits on the run order for the running turn's end. */
+let compactQueued = false;
 /** The active chat's Bot summary; undefined for a regular chat. */
 let bot:
   { state: "active"; idle_minutes: 0; rules: 1; rules_version: 1; spec_version: 0 } | undefined;
@@ -73,6 +76,7 @@ function session():
       message_count: number;
       tangent: boolean;
       compacting: boolean;
+      run?: ReturnType<typeof runAt>;
       bot?: typeof bot;
     }
   | undefined {
@@ -86,6 +90,9 @@ function session():
         message_count: messageCount,
         tangent,
         compacting,
+        ...(compactQueued && {
+          run: runAt(1, [turnEntry("t1"), compactionEntry("compact-1")], { cancel: "t1" }),
+        }),
         ...(bot === undefined ? {} : { bot }),
       };
 }
@@ -230,6 +237,7 @@ beforeEach(() => {
   adoptChatMessaging({ chat_messaging_enabled: true });
   thinking = false;
   compacting = false;
+  compactQueued = false;
   messageCount = 3;
   tangent = false;
   bot = undefined;
@@ -900,26 +908,39 @@ describe("compact the context", () => {
     expect(rowButton(card, "Compact the context").disabled).toBe(false);
   });
 
-  // kiro-cli refuses a compaction while a turn runs, and a press while the chat's call runs sends nothing.
+  // A press while one compaction runs or waits would only summarize a summary.
   it.each([
-    ["a running turn", true, false],
-    ["the chat's running compaction", false, true],
-  ])("disables the row during %s", async (_desc, busy, running) => {
-    thinking = busy;
+    ["the chat's running compaction", true, false],
+    ["a compaction already queued", false, true],
+  ])("disables the row during %s", async (_desc, running, queued) => {
+    thinking = true;
     compacting = running;
+    compactQueued = queued;
     const { card } = await mountMenu();
     expect(rowButton(card, "Compact the context").disabled).toBe(true);
   });
 
-  // Each disabled variant says why, so the reader knows when the row comes back.
+  // Mid-turn the press goes on the run order, which runs it when the turn ends.
+  it("keeps the row enabled mid-turn and dispatches the compact action", async () => {
+    thinking = true;
+    const { card } = await mountMenu();
+    expect(rowButton(card, "Compact the context").disabled).toBe(false);
+    clickRow(card, "Compact the context");
+    expect(compactDispatch).toHaveBeenCalledExactlyOnceWith({ chatID: "c-active" });
+    expect(chatNotice).not.toHaveBeenCalled();
+  });
+
+  // Each hint says what a press does now, or when the row comes back.
   it.each([
-    ["Send a message first", 0, false, false],
-    ["once this turn ends", 3, true, false],
-    ["Compacting the context now", 3, false, true],
-  ])("swaps the hint to name %s", async (fragment, count, busy, running) => {
+    ["Send a message first", 0, false, false, false],
+    ["Runs when this turn ends", 3, true, false, false],
+    ["Compacting the context now", 3, false, true, false],
+    ["Queued to run when this turn ends", 3, true, false, true],
+  ])("swaps the hint to name %s", async (fragment, count, busy, running, queued) => {
     messageCount = count;
     thinking = busy;
     compacting = running;
+    compactQueued = queued;
     const { card } = await mountMenu();
     const hint = rowButton(card, "Compact the context").querySelector(".chat-opt-hint");
     expect(hint?.textContent).toContain(fragment);
@@ -937,15 +958,16 @@ describe("compact the context", () => {
 
   it.each([
     ["with no conversation", 0, false, false],
-    ["during a turn", 3, true, false],
-    ["while the chat's compaction runs", 3, false, true],
+    ["while the chat's compaction runs", 3, true, false],
+    ["while a compaction is queued", 3, false, true],
   ])(
     "refuses in the handler as well when a stale row is enabled %s",
-    async (_d, count, busy, running) => {
+    async (_d, count, running, queued) => {
       const { card } = await mountMenu();
       messageCount = count;
-      thinking = busy;
+      thinking = queued;
       compacting = running;
+      compactQueued = queued;
       const btn = rowButton(card, "Compact the context");
       btn.disabled = false;
       btn.click();
