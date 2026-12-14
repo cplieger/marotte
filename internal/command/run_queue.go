@@ -225,7 +225,7 @@ func launchEntry(ctx context.Context, roles *promptRoles, chatID marotte.ChatID,
 		return launchRetry(ctx, roles, chatID, l)
 	case marotte.RunKindRow:
 		return launchQueuedRow(ctx, roles, l)
-	case marotte.RunKindTurn, marotte.RunKindRevert:
+	case marotte.RunKindTurn, marotte.RunKindRevert, marotte.RunKindCompaction:
 	}
 	roles.admission.ReleaseTurnReservation(l.Res)
 	return "", errLaunchUnreserved

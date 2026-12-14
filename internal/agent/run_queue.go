@@ -242,7 +242,7 @@ func sourceOfEntry(e *runEntry) marotte.TurnOpenSource {
 	switch e.kind {
 	case marotte.RunKindRetry:
 		return marotte.TurnSourceEmptyRetry
-	case marotte.RunKindRevert:
+	case marotte.RunKindRevert, marotte.RunKindCompaction:
 		return marotte.TurnSourceRevert
 	case marotte.RunKindTurn, marotte.RunKindRow:
 	}
@@ -367,9 +367,14 @@ func (bc *bridgeCoordinator) writeRun(chatID marotte.ChatID, mutate func(c *maro
 	return err
 }
 
-// startEntry carries out one take: a revert or a summary is its caller's (TakeIdle), and every other turn-kind entry
-// goes to the command package's launcher. Caller holds lc.mu.
+// startEntry carries out one take: a revert or a summary is its caller's (TakeIdle), a compaction is the reader's
+// press (compactPresses.start), and every other turn-kind entry goes to the command package's launcher. Caller holds
+// lc.mu.
 func (bc *bridgeCoordinator) startEntry(lc *chatLifecycle, e *runEntry) {
+	if e.kind == marotte.RunKindCompaction {
+		bc.compact.start(lc, e.res)
+		return
+	}
 	if e.kind == marotte.RunKindRevert || e.origin == marotte.RunFromSummary {
 		return
 	}

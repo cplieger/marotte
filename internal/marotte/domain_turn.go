@@ -77,8 +77,9 @@ type TurnOpenSource int
 const (
 	// TurnSourcePrompt is a user prompt marotte is about to send.
 	TurnSourcePrompt TurnOpenSource = iota
-	// TurnSourceRevert holds a chat's slot while a rewind's revert lands: no
-	// session/prompt is behind it, so a prompt waits rather than steering into it.
+	// TurnSourceRevert holds a chat's slot while a rewind's revert or the reader's
+	// compaction lands: no session/prompt is behind it, so a prompt waits rather
+	// than steering into it.
 	// It only reserves: a turn opened under it would read as a revert carrier and be hidden.
 	TurnSourceRevert
 	// TurnSourceWireTurnStart is a turn marotte did not open: a turn_start with

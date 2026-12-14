@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,9 +19,12 @@ import (
 // compactionKind is the run-list kind of a queued manual compaction.
 const compactionKind = marotte.RunEntryKind("compaction")
 
-// compactionEntry is the chat's compaction entry on its live list, ok false when it has none.
-func compactionEntry(h *Runtime) (e marotte.RunEntry, ok bool) {
-	for _, e := range listOf(h, "c1") {
+// compactionEntry is c1's compaction entry on its live list, ok false when it has none.
+func compactionEntry(h *Runtime) (marotte.RunEntry, bool) { return compactionEntryOf(h, "c1") }
+
+// compactionEntryOf is chatID's compaction entry on its live list, ok false when it has none.
+func compactionEntryOf(h *Runtime, chatID marotte.ChatID) (e marotte.RunEntry, ok bool) {
+	for _, e := range listOf(h, chatID) {
 		if e.Kind == compactionKind {
 			return e, true
 		}
@@ -49,6 +53,24 @@ func promptOrder(t *testing.T, cs *testChatStore, texts ...string) []int {
 		out[i] = slices.IndexFunc(sent, func(p string) bool { return strings.Contains(p, text) })
 	}
 	return out
+}
+
+// failCallOnRelease parks method's call, once recorded, until release, then fails it with err.
+func failCallOnRelease(t *testing.T, br *fakeBridge, method string, err error) (release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	br.mu.Lock()
+	br.onCallFails = func(m string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
+		if m != method {
+			return nil, nil, false, nil
+		}
+		<-gate
+		return nil, nil, false, err
+	}
+	br.mu.Unlock()
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	return release
 }
 
 // pressQueued presses Compact and fails the test unless the press answered 200 and left a pending compaction entry.
@@ -133,11 +155,10 @@ func TestCompactPress_MidTurnQueuesAndRunsAtTurnEnd(t *testing.T) {
 	waitForCall(t, br, marotte.MethodSessionCompact)
 	open(1)
 	waitFor(t, func() bool { return promptsCarrying(t, cs, "then run the tests") == 1 })
-	log := br.callLog()
-	compact := slices.Index(log, marotte.MethodSessionCompact)
-	if userPrompt := slices.Index(log[compact+1:], marotte.MethodPrompt); userPrompt < 0 {
-		t.Errorf("calls = %v, want the compaction before the queued message's session/prompt", log)
-	}
+	waitFor(t, func() bool {
+		log := br.callLog()
+		return slices.Contains(log[slices.Index(log, marotte.MethodSessionCompact)+1:], marotte.MethodPrompt)
+	})
 }
 
 // A press with nothing running compacts at once and leaves nothing waiting on the list.
@@ -204,24 +225,28 @@ func TestCompactPress_AWakeDuringACompactionIsDeliveredWhateverItsOutcome(t *tes
 	t.Parallel()
 	const userText, ciText = "then run the tests", "ci: the build is red"
 	for _, tc := range []struct {
-		name  string
-		setup func(br *fakeBridge)
+		name string
+		// hold parks the compaction call until release, which lets it answer with the case's outcome.
+		hold func(t *testing.T, br *fakeBridge) (release func())
 	}{
-		{"accepted", func(br *fakeBridge) {}},
-		{"refused", func(br *fakeBridge) {
-			br.setCallResult(marotte.MethodSessionCompact, json.RawMessage(`{"success":false}`))
+		{"accepted", func(t *testing.T, br *fakeBridge) func() {
+			return holdCall(t, br, marotte.MethodSessionCompact)
 		}},
-		{"the call failed", func(br *fakeBridge) {
-			br.setCallErr(marotte.MethodSessionCompact, errors.New("bridge: write failed"))
+		{"refused", func(t *testing.T, br *fakeBridge) func() {
+			br.setCallResult(marotte.MethodSessionCompact, json.RawMessage(`{"success":false}`))
+			return holdCall(t, br, marotte.MethodSessionCompact)
+		}},
+		{"the call failed", func(t *testing.T, br *fakeBridge) func() {
+			return failCallOnRelease(t, br, marotte.MethodSessionCompact, errors.New("bridge: write failed"))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
 			route := notifyRoute(t, h, cs)
-			tc.setup(br)
-			release := holdCall(t, br, marotte.MethodSessionCompact)
+			release := tc.hold(t, br)
 			answeredWithin2s(t, pressCompact(t, h))
 			waitForCall(t, br, marotte.MethodSessionCompact)
+			br.forgetCalls()
 
 			// The user's send during the compaction, as the page sends it; its answer comes once its turn opened.
 			go postCmd(t, h, marotte.ClientCommand{

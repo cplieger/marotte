@@ -128,6 +128,11 @@ type runEntry struct {
 
 func (e *runEntry) live() bool { return e.state.Live() }
 
+// tailless reports a kind whose take opens no turn: it runs from its take until its reservation is given back.
+func (e *runEntry) tailless() bool {
+	return e.kind == marotte.RunKindRevert || e.kind == marotte.RunKindCompaction
+}
+
 // byUser reports an entry the user sent: one whose row names no caller.
 func (e *runEntry) byUser() bool { return e.row == nil || e.row.Caller == nil }
 
@@ -709,10 +714,10 @@ func (l *runList) unpauseRows() {
 	}
 }
 
-// endIfDone ends a closed entry once its close tail ended and its reservation was given back; a revert, which has
-// no tail, once it was given back.
+// endIfDone ends a closed entry once its close tail ended and its reservation was given back; a revert or a
+// compaction, which has no tail, once it was given back.
 func (l *runList) endIfDone(e *runEntry) {
-	if !e.released || (e.kind != marotte.RunKindRevert && !e.tailDone) {
+	if !e.released || (!e.tailless() && !e.tailDone) {
 		return
 	}
 	l.remove(e)
@@ -794,7 +799,7 @@ func (l *runList) startPastGate(
 	e *runEntry, dl marotte.Delivery, f *orderFacts, by *runEntry, held *[]*runEntry,
 ) (*runEntry, marotte.Delivery, bool) {
 	for retried := false; ; retried = true {
-		if e == nil || !l.mayLaunch(e) || (e.kind == marotte.RunKindRevert && by != nil) || !f.admit {
+		if e == nil || !l.mayLaunch(e) || (e.tailless() && by != nil) || !f.admit {
 			return nil, dl, false
 		}
 		if l.gateStarts(e, f) {
@@ -954,11 +959,14 @@ func (l *runList) nextPending(f *orderFacts) *runEntry {
 }
 
 func (l *runList) take(e *runEntry, at int) {
-	l.dropWaitingResends(e)
+	// A compaction is the remedy a context limit's owed resend waits on (resendCompact).
+	if e.kind != marotte.RunKindCompaction {
+		l.dropWaitingResends(e)
+	}
 	l.remove(e)
 	l.insert(at, e)
 	e.state = marotte.RunStarting
-	if e.kind == marotte.RunKindRevert {
+	if e.tailless() {
 		e.state = marotte.RunRunning
 	}
 	l.fx.launch = append(l.fx.launch, e)
@@ -1305,12 +1313,17 @@ func (l *runList) leadSteer(id string) bool {
 	return true
 }
 
-// unqueue removes a pending, paused or held row, and a continue taken but not opened, whose reservation it answers
-// for the caller to give back, as a stop's withdraw does: the continue's row stays drawn until its turn opens. A
-// steer kiro-cli holds answers errRowInKAS: only a clear of its buffer takes it back.
+// unqueue removes a pending, paused or held row or a pending compaction, and a continue taken but not opened, whose
+// reservation it answers for the caller to give back, as a stop's withdraw does: the continue's row stays drawn until
+// its turn opens. A steer kiro-cli holds answers errRowInKAS: only a clear of its buffer takes it back.
 func (l *runList) unqueue(id string) (command.Reservation, error) {
 	_, e := l.find(id)
 	switch {
+	case e != nil && e.kind == marotte.RunKindCompaction && e.state == marotte.RunPending:
+		l.remove(e)
+		return command.Reservation{}, nil
+	case e != nil && e.kind == marotte.RunKindCompaction:
+		return command.Reservation{}, errRowSending
 	case e == nil || e.row == nil:
 		return command.Reservation{}, errRowNotQueued
 	case e.autoContinue() && e.state == marotte.RunStarting && e.turnID == "":
@@ -1362,8 +1375,8 @@ func (l *runList) turnOpened(o openFacts) bool {
 	return l.wireOpened(o)
 }
 
-// wireOpened places a wire turn in two steps: it replaces a closing or run entry, then goes behind a running revert,
-// else first.
+// wireOpened places a wire turn in two steps: it replaces a closing or run entry, then goes behind a running revert
+// or compaction, else first.
 func (l *runList) wireOpened(o openFacts) bool {
 	l.owed = nil
 	for _, h := range l.entries[:l.liveLen()] {
@@ -1384,10 +1397,10 @@ func (l *runList) wireOpened(o openFacts) bool {
 	return true
 }
 
-// wireSlot is where a wire open goes once step 1 replaced what it replaces: index 1 behind a running revert, else
-// first.
+// wireSlot is where a wire open goes once step 1 replaced what it replaces: index 1 behind a running revert or
+// compaction, else first.
 func (l *runList) wireSlot() int {
-	if slices.ContainsFunc(l.entries[:l.liveLen()], func(h *runEntry) bool { return h.kind == marotte.RunKindRevert }) {
+	if slices.ContainsFunc(l.entries[:l.liveLen()], (*runEntry).tailless) {
 		return 1
 	}
 	return 0
@@ -2113,7 +2126,7 @@ func (l *runList) stopTarget(target string) (int, *runEntry) {
 
 // stopRunningAt marks the running entry at i stopping. With kiro-cli's wire turn beside a sent, unbound prompt, one
 // session/cancel stops both turns, so the other is marked too and the stop pauses the rows whichever was named; a stop
-// of the head, or of kiro-cli's turn behind a revert head, pauses them too.
+// of the head, or of kiro-cli's turn behind a revert or compaction head, pauses them too.
 func (l *runList) stopRunningAt(i int, token uint64, mark func(*runEntry)) {
 	mark(l.entries[i])
 	both := l.liveLen() == 2 && l.entries[0].wire() && l.entries[1].kind.TurnKind() && !l.entries[1].kiroCLI()
@@ -2122,7 +2135,7 @@ func (l *runList) stopRunningAt(i int, token uint64, mark func(*runEntry)) {
 			mark(other)
 		}
 	}
-	if i == 0 || both || l.entries[0].kind == marotte.RunKindRevert {
+	if i == 0 || both || l.entries[0].tailless() {
 		l.pauseRows(token)
 	}
 }

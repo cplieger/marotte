@@ -1,6 +1,7 @@
 package agent
 
-// The reader's Compact is one _kiro/session/compact per press, sent at once and never queued or retried. kiro-cli
+// The reader's Compact is one compaction entry on the chat's run list per press, never retried: it runs at once at
+// rest and at the turn's end mid-turn, and every send waits while it runs (marotte.RunKindCompaction). kiro-cli
 // compacts inside a turn by itself, at the threshold every chat door sends (chatSessionOpts).
 
 import (
@@ -72,10 +73,12 @@ func newCompactPresses(bc *bridgeCoordinator) *compactPresses {
 	}
 }
 
-// request is the reader's press: it sends the chat's one call unless one runs, and answers without waiting for it.
+var errCompactNoSession = errors.New("agent: the chat has no live session to compact")
+
+// request is the reader's press: it puts the chat's one compaction entry on its run list, which takes it at once
+// when nothing is live, and answers without waiting for the call.
 func (p *compactPresses) request(ctx context.Context, chatID marotte.ChatID) (command.CompactOutcome, error) {
-	b := p.bridgeOf(chatID)
-	if b == nil {
+	if p.bridgeOf(chatID) == nil {
 		return command.CompactNoSession, nil
 	}
 	lc, err := p.turns.lifecycleAt(ctx, chatID, p.turns.gates.stamp())
@@ -83,32 +86,62 @@ func (p *compactPresses) request(ctx context.Context, chatID marotte.ChatID) (co
 		return command.CompactNoSession, err
 	}
 	lc.mu.Lock()
-	switch {
-	case lc.ended:
+	if lc.ended {
 		lc.mu.Unlock()
 		return command.CompactNoSession, marotte.ErrChatClosedDuringCall
-	case lc.compactPress != nil, lc.summaryRunning:
-		// KAS answers a press during its own summary with a bare {success: false} before that summary lands.
-		lc.mu.Unlock()
-		return command.CompactRunning, nil
 	}
+	out := lc.pressCompactLocked()
+	lc.mu.Unlock()
+	// The header shows a press taken at once before it answers, so a reader who reloads keeps the running row.
+	p.setMark(ctx, lc)
+	return out, nil
+}
+
+// pressCompactLocked places the press at the front of the pending entries, so it runs before what waits. Caller holds
+// mu.
+func (lc *chatLifecycle) pressCompactLocked() command.CompactOutcome {
+	for _, e := range lc.run.entries {
+		switch {
+		case e.kind != marotte.RunKindCompaction:
+		case e.live():
+			return command.CompactRunning
+		default:
+			return command.CompactQueued
+		}
+	}
+	if lc.summaryRunning && lc.run.liveLen() == 0 {
+		// KAS answers a press during its own summary with a bare {success: false} before that summary lands.
+		return command.CompactRunning
+	}
+	e := &runEntry{
+		id: lc.run.mint(string(marotte.RunFromCompact) + "-"), kind: marotte.RunKindCompaction,
+		origin: marotte.RunFromCompact, state: marotte.RunPending,
+	}
+	lc.run.insert(lc.run.liveLen(), e)
+	lc.advanceLocked()
+	return command.CompactStarted
+}
+
+// start runs the taken compaction entry holding res, which its end gives back. Caller holds lc.mu.
+func (p *compactPresses) start(lc *chatLifecycle, res command.Reservation) {
 	call := &compactCall{}
 	lc.compactPress = call
-	lc.mu.Unlock()
-	p.setMark(ctx, lc)
-	if !p.spawn(func() { p.run(lc, b, call) }) {
-		p.end(lc, call)
-		return command.CompactNoSession, errRuntimeDraining
+	if !p.spawn(func() { p.run(lc, call, res) }) {
+		lc.compactPress = nil
+		slog.Debug("compaction: not started, the server is shutting down", "chat_id", lc.chatID)
 	}
-	return command.CompactStarted, nil
 }
 
 // run makes the press's call on the chat's life and tells the reader of a call that did not run, once: kiro-cli's
 // own failure report is that account when it came (ObserveCompactionFailed), and an accepted call's is kiro-cli's
 // compaction entry.
-func (p *compactPresses) run(lc *chatLifecycle, b *sharedBridge, call *compactCall) {
-	accepted, err := p.call(lc.ctx, lc.chatID, b)
-	reported := p.end(lc, call)
+func (p *compactPresses) run(lc *chatLifecycle, call *compactCall, res command.Reservation) {
+	p.setMark(lc.ctx, lc)
+	accepted, err := false, errCompactNoSession
+	if b := p.bridgeOf(lc.chatID); b != nil {
+		accepted, err = p.call(lc.ctx, lc.chatID, b)
+	}
+	reported := p.end(lc, call, res)
 	attrs := []any{"chat_id", lc.chatID}
 	switch {
 	case accepted:
@@ -126,15 +159,16 @@ func (p *compactPresses) run(lc *chatLifecycle, b *sharedBridge, call *compactCa
 	}
 }
 
-// end frees the chat for the next press and rewrites the mark. It reports whether kiro-cli reported the call's
-// failure itself.
-func (p *compactPresses) end(lc *chatLifecycle, call *compactCall) (reported bool) {
+// end gives the entry's reservation back, which ends the entry and delivers what waited behind it, and rewrites the
+// mark. It reports whether kiro-cli reported the call's failure itself.
+func (p *compactPresses) end(lc *chatLifecycle, call *compactCall, res command.Reservation) (reported bool) {
 	lc.mu.Lock()
 	if lc.compactPress == call {
 		lc.compactPress = nil
 	}
 	reported = call.reported
 	lc.mu.Unlock()
+	p.turns.releaseReservation(res)
 	p.setMark(lc.ctx, lc)
 	return reported
 }

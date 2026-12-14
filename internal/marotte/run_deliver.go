@@ -111,7 +111,8 @@ func steerable(e *RunEntry) bool {
 }
 
 // steerNext is the steer slot's pick: the first user entry that may be steered, else the first door entry once
-// nothing of the user's waits and the turn is not one the user asked for.
+// nothing of the user's waits, the turn is not one the user asked for and no compaction waits for its end, which a
+// door steer would lengthen.
 func steerNext(rest []RunEntry, h HeadFacts) Delivery {
 	userWaiting := false
 	for i := range rest {
@@ -124,7 +125,7 @@ func steerNext(rest []RunEntry, h HeadFacts) Delivery {
 		}
 		userWaiting = userWaiting || e.awaitsDelivery()
 	}
-	if userWaiting || h.UserNext {
+	if userWaiting || h.UserNext || slices.ContainsFunc(rest, func(e RunEntry) bool { return e.Kind == RunKindCompaction }) {
 		return Delivery{Kind: DeliverNothing}
 	}
 	for i := range rest {

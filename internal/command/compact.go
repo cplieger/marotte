@@ -45,17 +45,19 @@ const reasonCompactNotStarted = "compact_not_started"
 type CompactOutcome uint8
 
 const (
-	// CompactStarted is a call sent to kiro-cli; its outcome reaches the chat later, as kiro-cli's compaction entry
-	// or one toast.
+	// CompactStarted is a compaction on the chat's run list, sent at once or at the turn's end; its outcome reaches
+	// the chat later, as kiro-cli's compaction entry or one toast.
 	CompactStarted CompactOutcome = iota
-	// CompactRunning is a press while the chat's call runs: no second call is sent, and the press is refused.
+	// CompactRunning is a press while the chat's compaction or kiro-cli's own summary runs: the press is refused.
 	CompactRunning
+	// CompactQueued is a press while the chat's compaction waits for the turn's end: the press is refused.
+	CompactQueued
 	// CompactNoSession is a chat with no live agent session to compact.
 	CompactNoSession
 )
 
-// cmdCompact sends the chat's one compaction call and answers once it is under way, since KAS answers after the
-// summary commits, minutes later. A synthesized compaction boundary is not expressible here: the transcript's comes
+// cmdCompact puts the chat's one compaction on its run list and answers once it is placed, since KAS answers after
+// the summary commits, minutes later. A synthesized compaction boundary is not expressible here: the transcript's comes
 // from KAS.
 func cmdCompact(ctx context.Context, compacts compactRequester, cmd *marotte.ClientCommand) (any, error) {
 	if err := requireChatID(cmd); err != nil {
@@ -73,6 +75,9 @@ func cmdCompact(ctx context.Context, compacts compactRequester, cmd *marotte.Cli
 	case out == CompactRunning:
 		slog.Info("compact already running", "chat", cmd.ChatID)
 		return nil, StatusError(http.StatusConflict, errCompactRunning)
+	case out == CompactQueued:
+		slog.Info("compact already queued", "chat", cmd.ChatID)
+		return nil, StatusError(http.StatusConflict, errCompactQueued)
 	default:
 		slog.Info("compact started", "chat", cmd.ChatID)
 	}
