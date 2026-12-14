@@ -58,6 +58,7 @@ import type { Rule, RuleCatalog, RuleSpec } from "./wire/types.gen.js";
 
 const DESC = "Say what it should do. Pick when it acts. You can change anything later.";
 const DESC_ONE = "Say what it should do and how often it checks in. You can change anything later.";
+const DESC_LIST = "Say what it should do. You can change anything later.";
 const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell me what needs me";
 const OFF = "This is turned off, so it will not run. Turn it on in Advanced setup.";
 const NO_RULES = "This Bot acts only when you or its workflows wake it.";
@@ -658,7 +659,7 @@ function paint(): void {
   showError(r.goal, r.goalError, errors.goal, e.conflicts.has("goal"));
 
   const offered = cat === null ? [] : startingPointsFor(cat);
-  const desc = offered.length > 1 ? DESC : DESC_ONE;
+  const desc = mode === "list" ? DESC_LIST : offered.length > 1 ? DESC : DESC_ONE;
   if (r.desc.textContent !== desc) {
     r.desc.textContent = desc;
   }

@@ -925,8 +925,8 @@ function judgeDefaultModelVerdict(): void {
   loadDefaultModel();
 }
 
-/** Read the saved default and the workspace's pin alone, then repaint the row: after a refused write, and on
- *  settings_updated or a stream gap, so another tab's change reaches an open page. */
+/** Read the saved default and the workspace's pin, then adopt them into the Default model row and
+ *  savedDefaultModel; a superseded read is dropped. */
 export function loadDefaultModel(): void {
   const read = beginDefaultModelRead();
   void apiGet<KiroSettingsPayload>(`/api/kiro-settings?keys=${DEFAULT_MODEL_KEY}`).then(

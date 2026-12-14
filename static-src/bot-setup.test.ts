@@ -1733,6 +1733,10 @@ describe("a started Bot's simple setup", () => {
       ).toEqual(["Never fired", "Never fired"]);
       expect(rows.map((r) => r.querySelectorAll("button").length)).toEqual([1, 1]);
       expect(screen().textContent).toContain("Change these on the Advanced page.");
+      expect(screen().textContent).toContain(
+        "Say what it should do. You can change anything later.",
+      );
+      expect(screen().textContent).not.toContain(DESC);
     });
 
     it("keeps the simple rule's choice inline, and only that one", async () => {
@@ -1818,7 +1822,9 @@ describe("a started Bot's simple setup", () => {
       await showBot([rule("R1", checkIn()), rule("R2", NESTED)]);
       expect(labels()).toEqual(
         [
-          ...head,
+          ...head.map((l) =>
+            l === DESC ? "Say what it should do. You can change anything later." : l,
+          ),
           "Checks in every 2 hours, after its last reply.",
           norm(ruleSummary(NESTED, CATALOG)),
           "Never fired",
