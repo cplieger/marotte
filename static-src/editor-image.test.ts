@@ -128,7 +128,6 @@ function statOf(path: string, id = IMG_ID): Record<string, unknown> {
     large: false,
     binary: true,
     utf8: false,
-    read_only: false,
     renamable: true,
   };
 }

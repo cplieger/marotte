@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/go/sse/v2"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/workspace"
 )
 
 // Without it the connect is a v2 bundle, which still needs numeric floor/head on `connected` and
@@ -152,6 +153,7 @@ func (rt *Runtime) streamInitialState(sw *sse.Writer, h *sse.Hello, legacy bool)
 	}
 	connected := marotte.ConnectedPayload{
 		Workspace:       rt.lifecycle.workDir,
+		KiroSteering:    workspace.KiroSteeringDir(),
 		Busy:            busy,
 		BusyRev:         busyRev,
 		LiveRuns:        liveRuns,

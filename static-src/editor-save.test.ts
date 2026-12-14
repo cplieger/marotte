@@ -112,7 +112,7 @@ function openForEdit(raw: string, path = PATH): ReturnType<typeof freshState> {
     binary: false,
     utf8: true,
     conflict: false,
-    readOnly: false,
+    readOnly: null,
     renamable: true,
     size: raw.length,
   };
@@ -286,7 +286,6 @@ describe("a save whose file's owner wrote other bytes than were sent", () => {
     content,
     size: bytesOf(content),
     utf8: true,
-    read_only: false,
     renamable: true,
   });
 

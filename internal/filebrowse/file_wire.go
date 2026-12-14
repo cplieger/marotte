@@ -6,13 +6,15 @@ type FileStat struct {
 	// FileID is the identity of a file at or below WholeFileMax, absent for a larger one.
 	FileID   string `json:"file_id,omitempty"`
 	Modified string `json:"modified"`
-	Size     int64  `json:"size"`
+	// ReadOnlyReason names the read grant that served the file, which the editor never offers to
+	// edit; absent for a file the mounts serve.
+	ReadOnlyReason ReadOnlyReason `json:"read_only_reason,omitempty"`
+	Size           int64          `json:"size"`
 	// Large is the server's verdict that the file is over WholeFileMax.
 	Large  bool `json:"large"`
 	Binary bool `json:"binary"`
 	// UTF8 is false for a large file, which is not read.
-	UTF8     bool `json:"utf8"`
-	ReadOnly bool `json:"read_only"`
+	UTF8 bool `json:"utf8"`
 	// Renamable is false for a file the file browser's rename always refuses.
 	Renamable bool `json:"renamable"`
 }
@@ -21,14 +23,15 @@ type FileStat struct {
 // the bytes as a string; when UTF8 is false JSON has replaced the invalid sequences, so
 // the client must not offer to save it.
 type FileRead struct {
-	Path      string `json:"path"`
-	FileID    string `json:"file_id"`
-	Modified  string `json:"modified"`
-	Content   string `json:"content"`
-	Size      int64  `json:"size"`
-	UTF8      bool   `json:"utf8"`
-	ReadOnly  bool   `json:"read_only"`
-	Renamable bool   `json:"renamable"`
+	Path     string `json:"path"`
+	FileID   string `json:"file_id"`
+	Modified string `json:"modified"`
+	Content  string `json:"content"`
+	// ReadOnlyReason is FileStat's.
+	ReadOnlyReason ReadOnlyReason `json:"read_only_reason,omitempty"`
+	Size           int64          `json:"size"`
+	UTF8           bool           `json:"utf8"`
+	Renamable      bool           `json:"renamable"`
 }
 
 // FileWriteResult is PUT /api/file's success reply; FileID is the identity of the bytes

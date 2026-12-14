@@ -41,14 +41,14 @@ func TestToolOutput_ReadableAndMarkedReadOnly(t *testing.T) {
 		t.Fatalf("GET %s = %d, want 200 (%s)", path, rec.Code, rec.Body.String())
 	}
 	var body struct {
-		Content  string `json:"content"`
-		ReadOnly bool   `json:"read_only"`
+		Content        string         `json:"content"`
+		ReadOnlyReason ReadOnlyReason `json:"read_only_reason"`
 	}
 	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Content != "full output" || !body.ReadOnly {
-		t.Errorf("body = %+v, want the file's content marked read_only", body)
+	if body.Content != "full output" || body.ReadOnlyReason != readOnlyToolOutput {
+		t.Errorf("body = %+v, want the file's content marked a tool output", body)
 	}
 }
 
@@ -74,11 +74,11 @@ func TestToolOutput_OnlyTheToolOutputShapeIsGranted(t *testing.T) {
 		filepath.Join(sessions, "abcd1234", "other", "tool-outputs", "execute_bash-0a1b2c3d.txt"),
 		filepath.Join(sessDir, "tool-outputs", "..", "..", "sess_0001", "messages.jsonl"),
 	} {
-		if out, granted, _ := h.openToolOutput(p); granted {
+		if out, granted, _ := h.openGranted(p); granted {
 			if out.f != nil {
 				_ = out.f.Close()
 			}
-			t.Errorf("openToolOutput(%q) granted, want refused", p)
+			t.Errorf("openGranted(%q) granted, want refused", p)
 		}
 	}
 }
@@ -123,15 +123,15 @@ func TestToolOutput_SymlinkIsRefused(t *testing.T) {
 // in at the name afterwards serves nothing new.
 // A symlink swapped in after the open must not change what is served.
 func TestToolOutput_ServesTheFileItOpened(t *testing.T) {
-	serve := map[string]func(*testing.T, *httptest.ResponseRecorder, toolOutput, string){
-		"read": func(t *testing.T, rec *httptest.ResponseRecorder, out toolOutput, _ string) {
+	serve := map[string]func(*testing.T, *httptest.ResponseRecorder, grantedFile, string){
+		"read": func(t *testing.T, rec *httptest.ResponseRecorder, out grantedFile, _ string) {
 			data, _, err := readStable(t.Context(), out.f)
 			if err != nil {
 				t.Fatalf("readStable: %v", err)
 			}
 			_, _ = rec.Write(data)
 		},
-		"download": func(_ *testing.T, rec *httptest.ResponseRecorder, out toolOutput, path string) {
+		"download": func(_ *testing.T, rec *httptest.ResponseRecorder, out grantedFile, path string) {
 			serveDownload(rec, httptest.NewRequest(http.MethodGet, "/api/file/download", nil), out.f, out.info, path)
 		},
 	}
@@ -142,9 +142,9 @@ func TestToolOutput_ServesTheFileItOpened(t *testing.T) {
 			if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			out, granted, err := h.openToolOutput(path)
+			out, granted, err := h.openGranted(path)
 			if !granted || err != nil {
-				t.Fatalf("openToolOutput(%q) = granted %v, err %v; want an open file", path, granted, err)
+				t.Fatalf("openGranted(%q) = granted %v, err %v; want an open file", path, granted, err)
 			}
 			defer out.f.Close()
 			if err := os.Remove(path); err != nil {
@@ -175,7 +175,7 @@ func TestToolOutput_MissingFileIsNotFound(t *testing.T) {
 
 func TestToolOutput_NoGrantWithoutAllow(t *testing.T) {
 	h, _, _ := testDir(t)
-	if _, granted, _ := h.openToolOutput("/x/abcd/sess_1/tool-outputs/execute_bash-0a1b2c3d.txt"); granted {
-		t.Error("openToolOutput granted a path with no AllowToolOutputs, want refused")
+	if _, granted, _ := h.openGranted("/x/abcd/sess_1/tool-outputs/execute_bash-0a1b2c3d.txt"); granted {
+		t.Error("openGranted granted a path with no AllowToolOutputs, want refused")
 	}
 }

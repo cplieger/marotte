@@ -42,13 +42,13 @@ const (
 
 // Handler serves /api/file/* and /api/files/*.
 type Handler struct {
-	owners      []pathOwner // registration order, so the first match is deterministic
-	toolOutputs string      // AllowToolOutputs; "" grants nothing
-	mounts      []mount     // sorted longest-dir-first (see sortMounts)
-	liveRoots   func(ctx context.Context) []Root
-	notify      func(ctx context.Context, ch Change)
-	inEditor    func(path string) bool
-	sensitive   Sensitive
+	owners    []pathOwner // registration order, so the first match is deterministic
+	grants    []readGrant // AllowToolOutputs, AllowKiroSteering; first match serves
+	mounts    []mount     // sorted longest-dir-first (see sortMounts)
+	liveRoots func(ctx context.Context) []Root
+	notify    func(ctx context.Context, ch Change)
+	inEditor  func(path string) bool
+	sensitive Sensitive
 }
 
 // deny is the deny list as it stands for this request (Sensitive.Now).
@@ -227,12 +227,17 @@ func isOutOfSpace(err error) bool {
 func (h *Handler) resolveOrForbid(w http.ResponseWriter, reqPath string) (loc, bool) {
 	l, err := h.resolvePath(reqPath)
 	if err != nil {
-		slog.Warn("filebrowse: path rejected",
-			"path", logsafe.Field(reqPath), "reason", logsafe.Field(err.Error()))
-		httpreply.Forbidden(w, err.Error())
+		forbid(w, reqPath, err)
 		return loc{}, false
 	}
 	return l, true
+}
+
+// forbid logs and answers a path the policy rejected with a 403.
+func forbid(w http.ResponseWriter, reqPath string, err error) {
+	slog.Warn("filebrowse: path rejected",
+		"path", logsafe.Field(reqPath), "reason", logsafe.Field(err.Error()))
+	httpreply.Forbidden(w, err.Error())
 }
 
 // --- /api/file (GET read, PUT write) ---

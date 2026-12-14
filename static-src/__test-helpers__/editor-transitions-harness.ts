@@ -129,7 +129,7 @@ export const showURL = (rel: string): string =>
  *  verdict on whether the file browser's rename can move it. */
 export function stage(path: string, content: string, renamable = true): void {
   const size = new TextEncoder().encode(content).length;
-  const meta = { path, modified: "2026-10-01T00:00:00Z", size, read_only: false, renamable };
+  const meta = { path, modified: "2026-10-01T00:00:00Z", size, renamable };
   server.routes.set(statURL(path), {
     status: 200,
     body: { ...meta, file_id: idOf(content), large: false, binary: false, utf8: true },
@@ -150,7 +150,6 @@ export function stageLarge(path: string): void {
       large: true,
       binary: false,
       utf8: false,
-      read_only: false,
       renamable: true,
     },
   });

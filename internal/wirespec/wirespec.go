@@ -629,6 +629,7 @@ var wireEnums = []wiregen.EnumRef{
 	// The viewer's refusal arms and the stale-save surface branch on these.
 	wiregen.StringEnum[filebrowse.RefusalCode](),
 	wiregen.StringEnum[filebrowse.ContentKind](),
+	wiregen.StringEnum[filebrowse.ReadOnlyReason](),
 	// The diff view names the view a refused base gets from it.
 	wiregen.StringEnum[git.ShowRefusalCode](),
 	// The SSH hosts section words each state, code and refusal, so its tables must be total.

@@ -88,6 +88,8 @@ export type PreviewPreset = "phone" | "tablet" | "desktop";
 
 export type PushKind = "agent_finished" | "permission" | "pr_status" | "run_outcome" | "sign_in" | "bot_rule";
 
+export type ReadOnlyReason = "tool_output" | "global_steering";
+
 export type ReadState = "ready" | "unavailable";
 
 export type RefusalCode = "changed" | "too_large" | "binary" | "invalid_file_id";
@@ -987,6 +989,11 @@ export interface ConnectedPayload {
    * /api/file* surface is container-ABSOLUTE, and opening a changed file rejoins them.
    */
   workspace?: string;
+  /**
+   * KiroSteering is the absolute global steering folder whose `.md` documents the file API
+   * reads (filebrowse.AllowKiroSteering), absent when KIRO_HOME resolved to no absolute path.
+   */
+  kiro_steering?: string;
   /**
    * LiveRunsVersion is the `runs` version LiveRuns was read at, from the same lease-store
    * read, stated even when the list is withheld.
@@ -2363,9 +2370,10 @@ export interface FileRead {
   file_id: string;
   modified: string;
   content: string;
+  /** ReadOnlyReason is FileStat's. */
+  read_only_reason?: ReadOnlyReason;
   size: number;
   utf8: boolean;
-  read_only: boolean;
   renamable: boolean;
 }
 
@@ -2421,13 +2429,17 @@ export interface FileStat {
   /** FileID is the identity of a file at or below WholeFileMax, absent for a larger one. */
   file_id?: string;
   modified: string;
+  /**
+   * ReadOnlyReason names the read grant that served the file, which the editor never offers to
+   * edit; absent for a file the mounts serve.
+   */
+  read_only_reason?: ReadOnlyReason;
   size: number;
   /** Large is the server's verdict that the file is over WholeFileMax. */
   large: boolean;
   binary: boolean;
   /** UTF8 is false for a large file, which is not read. */
   utf8: boolean;
-  read_only: boolean;
   /** Renamable is false for a file the file browser's rename always refuses. */
   renamable: boolean;
 }

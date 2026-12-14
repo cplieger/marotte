@@ -18,29 +18,30 @@ type readable struct {
 	f    *os.File
 	info fs.FileInfo
 	abs  string
-	// readOnly marks a KAS tool output, which the editor never offers to edit.
-	readOnly bool
+	// readOnly names the read grant that served the file, "" for a mounted file.
+	readOnly ReadOnlyReason
 }
 
 // afterPolicy is a test seam: it runs between the policy check and the open, where a swap
 // would race the descent.
 var afterPolicy = func(string) {}
 
-// openForRead is the one confined open behind every read route: a KAS tool output
-// through its pinned descent, anything else through the policy check and then a
-// component-by-component O_NOFOLLOW descent, so an in-root symlink swapped in after the
-// check cannot redirect the read (an os.Root open would follow it). It writes the
-// refusal itself and reports false.
+// openForRead is the one confined open behind every read route: a path the mount policy
+// admits through the policy check and then a component-by-component O_NOFOLLOW descent, so an
+// in-root symlink swapped in after the check cannot redirect the read (an os.Root open would
+// follow it); a path it refuses through a read grant's pinned descent, so a grant only widens
+// what the mounts serve. It writes the refusal itself and reports false.
 func (h *Handler) openForRead(w http.ResponseWriter, reqPath string) (readable, bool) {
-	if out, granted, err := h.openToolOutput(reqPath); granted {
-		if err != nil {
-			writeOpenError(w, out.abs, err)
-			return readable{}, false
+	l, err := h.resolvePath(reqPath)
+	if err != nil {
+		if out, granted, gErr := h.openGranted(reqPath); granted {
+			if gErr != nil {
+				writeOpenError(w, out.abs, gErr)
+				return readable{}, false
+			}
+			return readable{f: out.f, info: out.info, abs: out.abs, readOnly: out.reason}, true
 		}
-		return readable{f: out.f, info: out.info, abs: out.abs, readOnly: true}, true
-	}
-	l, ok := h.resolveOrForbid(w, reqPath)
-	if !ok {
+		forbid(w, reqPath, err)
 		return readable{}, false
 	}
 	afterPolicy(l.abs)

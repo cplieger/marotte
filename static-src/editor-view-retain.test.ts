@@ -56,7 +56,7 @@ function seed(path: string, content: string, mode: FileMode = { kind: "text", ed
     binary: false,
     utf8: true,
     conflict: false,
-    readOnly: false,
+    readOnly: null,
     renamable: true,
     size: content.length,
   };

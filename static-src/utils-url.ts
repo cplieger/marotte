@@ -4,8 +4,7 @@
 
 import { isViewableImage } from "./file-extensions.js";
 import type { Route } from "./route-path.js";
-import { UPLOADS_DIR } from "./upload-policy.js";
-import { additionalDirectories, workspaceRootOrDefault } from "./workspace.js";
+import { fileMounts, workspaceRootOrDefault } from "./workspace.js";
 
 /** URL safety predicate for a rendered href/src: http, https and mailto are the only absolute
  *  schemes; scheme-less resolves against the document. Strips every C0 control THEN trims, at least
@@ -28,14 +27,11 @@ export function fileDownloadURL(path: string): string {
   return `/api/file/download?path=${encodeURIComponent(path)}`;
 }
 
-/** The roots a link routes to the byte route (elsewhere the SPA answers index.html): the workspace
- *  (unless it is `/`, which is never a mount), the uploads mount and the additional directories; never
- *  the config mount, which holds the chat store and credentials. The server's allow and deny lists decide access. */
+/** The roots a link routes to the byte route (elsewhere the SPA answers index.html): the full mounts,
+ *  never the config mount, which holds the chat store and credentials. The server's allow and deny
+ *  lists decide access. */
 function servedRoots(): readonly string[] {
-  const root = workspaceRootOrDefault();
-  return [...(root === "/" ? [] : [root]), UPLOADS_DIR, ...additionalDirectories()].map(
-    (r) => `${r}/`,
-  );
+  return fileMounts(workspaceRootOrDefault()).map((r) => `${r}/`);
 }
 
 function isServedPath(path: string): boolean {

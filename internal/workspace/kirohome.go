@@ -54,6 +54,16 @@ func KiroHomeDir() (string, error) {
 	return dir, nil
 }
 
+// KiroSteeringDir is the global steering folder, KiroHome()/steering, or "" when KiroHome is
+// the relative fallback.
+func KiroSteeringDir() string {
+	dir, err := KiroHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "steering")
+}
+
 // KiroSteeringPath returns the path to a file under KiroHome()/steering/.
 func KiroSteeringPath(name string) string {
 	return filepath.Join(KiroHome(), "steering", name)

@@ -3,6 +3,7 @@
 // The client never compares a size with the viewer's cap: `large` is the server's verdict.
 
 import { isViewableImage } from "./file-extensions.js";
+import type { ReadOnlyReason } from "./wire/types.gen.js";
 
 /** Whether a path's read state renders its markdown instead of showing source. Editing shows
  *  source for every file. */
@@ -12,12 +13,13 @@ export function rendersMarkdown(path: string): boolean {
 }
 
 /** What the server has said about a file. Total: no fact is unknown or defaulted. `renamable` is
- *  the server's verdict on whether the file browser's rename can move it. */
+ *  the server's verdict on whether the file browser's rename can move it, `readOnly` the read
+ *  grant that served it, null for a file the mounts serve. */
 export type FileFacts =
   /** Over the viewer's cap: no viewer at all. */
   | {
       readonly kind: "large";
-      readonly readOnly: boolean;
+      readonly readOnly: ReadOnlyReason | null;
       readonly renamable: boolean;
       readonly size: number;
     }
@@ -26,7 +28,7 @@ export type FileFacts =
       readonly kind: "unread";
       readonly binary: boolean;
       readonly utf8: boolean;
-      readonly readOnly: boolean;
+      readonly readOnly: ReadOnlyReason | null;
       readonly renamable: boolean;
       readonly size: number;
     }
@@ -36,7 +38,7 @@ export type FileFacts =
       readonly binary: boolean;
       readonly utf8: boolean;
       readonly conflict: boolean;
-      readonly readOnly: boolean;
+      readonly readOnly: ReadOnlyReason | null;
       readonly renamable: boolean;
       readonly size: number;
     };
@@ -69,15 +71,22 @@ export interface Rules {
   readonly download: boolean;
   /** Draw Rename: the server said renamable. */
   readonly rename: boolean;
-  /** Draw Show in file browser: every file but a KAS tool output, which the browser cannot show. */
+  /** Draw Show in file browser: every file but a read-only grant's (a KAS tool output, a global
+   *  steering document), which the browser cannot list. */
   readonly reveal: boolean;
   /** The header label saying why the file cannot be edited, or null. */
   readonly readOnlyReason: string | null;
 }
 
 export const LABEL_TOOL_OUTPUT = "KAS tool output";
+export const LABEL_GLOBAL_STEERING = "Global steering, read-only";
 export const LABEL_NOT_UTF8 = "Not UTF-8 text";
 export const LABEL_GIT_REVISION = "Git revision";
+
+const READ_ONLY_LABELS: Readonly<Record<ReadOnlyReason, string>> = {
+  tool_output: LABEL_TOOL_OUTPUT,
+  global_steering: LABEL_GLOBAL_STEERING,
+};
 
 /** The rules before any stat has answered: nothing is offered. */
 const UNKNOWN: ViewRules = {
@@ -121,7 +130,7 @@ export function rulesFor(
   return {
     ...viewRules(facts, path, requested, gitBase),
     rename: facts?.renamable === true,
-    reveal: facts?.readOnly !== true,
+    reveal: (facts?.readOnly ?? null) === null,
   };
 }
 
@@ -148,7 +157,7 @@ function viewRules(
     return UNKNOWN;
   }
   const readOnlyReason = facts.readOnly
-    ? LABEL_TOOL_OUTPUT
+    ? READ_ONLY_LABELS[facts.readOnly]
     : facts.utf8 || facts.binary
       ? null
       : LABEL_NOT_UTF8;

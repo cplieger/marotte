@@ -151,7 +151,6 @@ const read = (content: string): Staged => ({
     content,
     size: content.length,
     utf8: true,
-    read_only: false,
     renamable: true,
   },
 });
@@ -382,7 +381,6 @@ describe("editor.stat_file", () => {
       large: false,
       binary: false,
       utf8: true,
-      read_only: false,
       renamable: true,
     };
     stage({ "/api/file/stat": { status: 200, body: facts } });
@@ -405,7 +403,6 @@ describe("editor.stat_file", () => {
       large: false,
       binary: false,
       utf8: false,
-      read_only: false,
       renamable: true,
       ...over,
     };
@@ -423,7 +420,6 @@ describe("editor.stat_file", () => {
       large: true,
       binary: false,
       utf8: false,
-      read_only: false,
       renamable: true,
     };
     stage({ "/api/file/stat": { status: 200, body } });

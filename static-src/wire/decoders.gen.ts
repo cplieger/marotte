@@ -53,6 +53,7 @@ const PREVIEW_HINT_SOURCES = ["meta", "viewport"] as const;
 const PREVIEW_PRESETS = ["phone", "tablet", "desktop"] as const;
 const SSH_PROBLEM_CODES = ["config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported", "displaced_full", "config_backup"] as const;
 const PUSH_KINDS = ["agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule"] as const;
+const READ_ONLY_REASONS = ["tool_output", "global_steering"] as const;
 const READ_STATES = ["ready", "unavailable"] as const;
 const SSH_REFUSAL_CODES = ["alias_taken", "hand_written", "unknown_alias", "jump_in_use", "host_moved", "remove_unverified", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "overridden", "config_unsupported", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved", "target_moved", "not_pinned", "config_mismatch", "ssh_dir_moved", "config_changed_during_check", "lookup_incomplete"] as const;
 const REFUSAL_CODES = ["changed", "too_large", "binary", "invalid_file_id"] as const;
@@ -1053,6 +1054,10 @@ export const decodeConnectedPayload: Decoder<ConnectedPayload> = (v) => {
   {
     const $v = own(o, "workspace");
     if ($v !== undefined && $v !== null) out.workspace = reqStr(o, "workspace", "$.connected_payload");
+  }
+  {
+    const $v = own(o, "kiro_steering");
+    if ($v !== undefined && $v !== null) out.kiro_steering = reqStr(o, "kiro_steering", "$.connected_payload");
   }
   {
     const $v = own(o, "floor");
@@ -2727,9 +2732,12 @@ export const decodeFileRead: Decoder<FileRead> = (v) => {
     content: reqStr(o, "content", "$.file_read"),
     size: reqNum(o, "size", "$.file_read"),
     utf8: reqBool(o, "utf8", "$.file_read"),
-    read_only: reqBool(o, "read_only", "$.file_read"),
     renamable: reqBool(o, "renamable", "$.file_read"),
   };
+  {
+    const $v = own(o, "read_only_reason");
+    if ($v !== undefined && $v !== null) out.read_only_reason = reqOneOf(o, "read_only_reason", READ_ONLY_REASONS, "$.file_read");
+  }
   return out;
 };
 
@@ -2780,12 +2788,15 @@ export const decodeFileStat: Decoder<FileStat> = (v) => {
     large: reqBool(o, "large", "$.file_stat"),
     binary: reqBool(o, "binary", "$.file_stat"),
     utf8: reqBool(o, "utf8", "$.file_stat"),
-    read_only: reqBool(o, "read_only", "$.file_stat"),
     renamable: reqBool(o, "renamable", "$.file_stat"),
   };
   {
     const $v = own(o, "file_id");
     if ($v !== undefined && $v !== null) out.file_id = reqStr(o, "file_id", "$.file_stat");
+  }
+  {
+    const $v = own(o, "read_only_reason");
+    if ($v !== undefined && $v !== null) out.read_only_reason = reqOneOf(o, "read_only_reason", READ_ONLY_REASONS, "$.file_stat");
   }
   return out;
 };

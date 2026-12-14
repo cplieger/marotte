@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/translate"
+	"github.com/cplieger/marotte/internal/workspace"
 )
 
 // connectFrames runs one cold connect and returns its id-less frames in wire order; legacy omits SSE-Wire.
@@ -510,5 +511,18 @@ func TestHandleSSE_CountsConnectsByWireGeneration(t *testing.T) {
 	}
 	if got := rt.bus.v3Connects.Load(); got != 2 {
 		t.Errorf("v3_connect = %d, want 2", got)
+	}
+}
+
+// The page links a global steering document only under the folder the file API reads, so the
+// handshake states that folder.
+func TestConnect_StatesTheGlobalSteeringFolder(t *testing.T) {
+	want := workspace.KiroSteeringDir()
+	if want == "" {
+		t.Fatal("Setup: no absolute KIRO_HOME to state")
+	}
+	rt := newBudgetRuntime(t)
+	if got := connectedOf(t, connectFrames(t, rt, false)).KiroSteering; got != want {
+		t.Errorf("connected.kiro_steering = %q, want %q", got, want)
 	}
 }

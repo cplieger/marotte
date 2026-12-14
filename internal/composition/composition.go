@@ -347,6 +347,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return nil, err
 	}
 	fileHandler.AllowToolOutputs(filepath.Join(workspace.KiroHome(), "sessions"))
+	fileHandler.AllowKiroSteering(workspace.KiroSteeringDir())
 	authHandler := auth.NewHandler(vault, engineBackend,
 		auth.WithTrustedProxies(cfg.TrustedProxies),
 		auth.WithAPIKey(apiKey),

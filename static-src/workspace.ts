@@ -2,10 +2,15 @@
 // the ONE conversion between agent-RELATIVE paths and the file surface's ABSOLUTE ones. A copied
 // rule once keyed git-status letters in the wrong space, so they silently never matched.
 
+import { UPLOADS_DIR } from "./upload-policy.js";
+
 /** Absolute workspace root, or "" until the handshake arrives. */
 let root = "";
 
 let additional: readonly string[] = [];
+
+/** The global steering folder the file API reads (`connected.kiro_steering`), or "" when unstated. */
+let kiroSteering = "";
 
 /** The container's default work dir (`KIRO_WORK_DIR` unset). */
 const DEFAULT_ROOT = "/workspace";
@@ -49,6 +54,45 @@ export function setAdditionalDirectories(dirs: readonly string[]): void {
   }
   additional = next;
   redecideFollowed();
+}
+
+/** Record the global steering folder from the `connected` handshake; "" when the server states none. */
+export function setKiroSteeringDir(abs: string): void {
+  kiroSteering = abs === "" ? "" : cleanRoot(abs);
+}
+
+/** The global steering folder, or "" when the server stated none. */
+export function kiroSteeringDir(): string {
+  return kiroSteering;
+}
+
+/** Whether the clean absolute `abs` is a global steering document the file API serves read-only:
+ *  a `.md` file at any depth under `dir`. Mirrors the server's `kiroSteeringRel`
+ *  (internal/filebrowse); `testdata/kiro-steering-shapes.json` holds both to the same answers. */
+export function isKiroSteeringDoc(abs: string, dir: string = kiroSteering): boolean {
+  const rel = dir === "" ? null : relBeneath(dir, abs);
+  return rel !== null && rel.endsWith(".md") && rel.slice(rel.lastIndexOf("/") + 1).length > 3;
+}
+
+/** The roots the file browser mounts in full: the workspace `root` (never `/`, which is no mount),
+ *  the uploads folder and the additional directories. The config mount is left out, because the
+ *  server's deny list carves it and the client holds no copy of that list. */
+export function fileMounts(root: string = workspaceRoot()): readonly string[] {
+  return [...(root === "" || root === "/" ? [] : [root]), UPLOADS_DIR, ...additional];
+}
+
+/** `abs` with Go's `filepath.Clean("/" + abs)` semantics, the spelling the file API checks: runs
+ *  of slashes, `.` and `..` resolved, never above `/`. */
+export function cleanAbsPath(abs: string): string {
+  const out: string[] = [];
+  for (const seg of abs.split("/")) {
+    if (seg === "..") {
+      out.pop();
+    } else if (seg !== "" && seg !== ".") {
+      out.push(seg);
+    }
+  }
+  return `/${out.join("/")}`;
 }
 
 /** The additional directories agents may reach, each clean and absolute. */
@@ -136,13 +180,14 @@ export function _followedCountForTest(): number {
   return dependents.length;
 }
 
-/** @internal Test seam: reset the root and the additional directories between cases. Listeners are neither cleared (module wiring
+/** @internal Test seam: reset the root, the additional directories and the steering folder between cases. Listeners are neither cleared (module wiring
  *  a test may assert) nor notified (the workspace did not move); followed surfaces are dropped with
  *  the case that rendered them. */
 // deadset:ignore DS1102 -- test seam: resets the workspace root and followed surfaces
 export function _resetForTest(): void {
   root = "";
   additional = [];
+  kiroSteering = "";
   dependents = [];
   sweptLength = 0;
 }

@@ -131,7 +131,6 @@ function stageStat(fileId: string): void {
       large: false,
       binary: false,
       utf8: true,
-      read_only: false,
       renamable: true,
     },
   });
@@ -174,7 +173,6 @@ beforeEach(() => {
       content: WORK,
       size: WORK.length,
       utf8: true,
-      read_only: false,
       renamable: true,
     },
   });

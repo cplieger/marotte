@@ -140,7 +140,6 @@ function stageRead(): void {
       content: WORK,
       size: bytes.length,
       utf8: true,
-      read_only: false,
       renamable: true,
     },
   });

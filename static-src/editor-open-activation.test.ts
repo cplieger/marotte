@@ -135,7 +135,6 @@ function stat(over: Record<string, unknown> = {}): Answer {
       large: false,
       binary: false,
       utf8: true,
-      read_only: false,
       renamable: true,
       ...over,
     },
@@ -154,7 +153,6 @@ function read(content: string, over: Record<string, unknown> = {}): Answer {
       content,
       size: new TextEncoder().encode(content).length,
       utf8: true,
-      read_only: false,
       renamable: true,
       ...over,
     },
@@ -366,7 +364,7 @@ describe("a failed load", () => {
     expect(state?.mode.value).toEqual({ kind: "large" });
     expect(state?.facts.value).toEqual({
       kind: "large",
-      readOnly: false,
+      readOnly: null,
       renamable: true,
       size: 3 << 20,
     });

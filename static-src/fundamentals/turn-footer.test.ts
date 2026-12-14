@@ -23,7 +23,11 @@ vi.mock("../editor-openers.js", () => ({
 
 const { buildTurnFooter, updateTurnFooter, earnsTurnFooter, turnFacts } =
   await import("./turn-footer.js");
-const { setWorkspaceRoot, _resetForTest: resetWorkspaceRoot } = await import("../workspace.js");
+const {
+  setKiroSteeringDir,
+  setWorkspaceRoot,
+  _resetForTest: resetWorkspaceRoot,
+} = await import("../workspace.js");
 
 function line(el: HTMLElement): string {
   return el.querySelector(".turn-ledger-text")?.textContent ?? "";
@@ -1424,13 +1428,27 @@ describe("the panel states the turn's KAS facts", () => {
       expect(openFile).toHaveBeenCalledWith("/workspace/.kiro/steering/my doc.md", undefined);
     });
 
-    it("names a global steering document as text, because the editor cannot open it", () => {
+    it("links a global steering document into the editor through the same rule as the steering box", () => {
       setWorkspaceRoot("/workspace");
+      setKiroSteeringDir("/config/home/.kiro/steering");
       const el = buildTurnFooter({
         steering: ["file:///config/home/.kiro/steering/global.md"],
       });
       expect(sectionRows(el, "Context")).toEqual([["Added this turn", "1 steering document"]]);
       expect(listLines(disclosure(el, "Added this turn").list)).toEqual(["global.md"]);
+      const link = el.querySelector<HTMLButtonElement>(".turn-info-link");
+      expect(link?.dataset["tooltip"]).toBe("/config/home/.kiro/steering/global.md");
+      link?.click();
+      expect(openFile).toHaveBeenCalledWith("/config/home/.kiro/steering/global.md", undefined);
+    });
+
+    it("names a file outside every root the editor opens as text", () => {
+      setWorkspaceRoot("/workspace");
+      setKiroSteeringDir("/config/home/.kiro/steering");
+      const el = buildTurnFooter({
+        steering: ["file:///config/home/.kiro/settings/notes.md"],
+      });
+      expect(listLines(disclosure(el, "Added this turn").list)).toEqual(["notes.md"]);
       expect(el.querySelector(".turn-info-link")).toBeNull();
     });
 
@@ -1595,7 +1613,7 @@ describe("the panel's disclosures", () => {
       setWorkspaceRoot("/workspace");
       const { el, link } = mountFocused();
       try {
-        setWorkspaceRoot("/");
+        setWorkspaceRoot("/workspace/.kiro");
         updateTurnFooter(el, { ...withItem(1), elapsedMs: 2000 });
         expect(document.activeElement).toBe(link);
         expect(link.isConnected).toBe(true);

@@ -397,13 +397,18 @@ function failureSentence(r: { status: number; error: string }): string {
 /** The server's facts from a stat. */
 function factsOf(stat: FileStat): FileFacts {
   if (stat.large) {
-    return { kind: "large", readOnly: stat.read_only, renamable: stat.renamable, size: stat.size };
+    return {
+      kind: "large",
+      readOnly: stat.read_only_reason ?? null,
+      renamable: stat.renamable,
+      size: stat.size,
+    };
   }
   return {
     kind: "unread",
     binary: stat.binary,
     utf8: stat.utf8,
-    readOnly: stat.read_only,
+    readOnly: stat.read_only_reason ?? null,
     renamable: stat.renamable,
     size: stat.size,
   };
@@ -490,7 +495,7 @@ async function loadFile(state: FileState, signal?: AbortSignal): Promise<void> {
           "large",
           {
             kind: "large",
-            readOnly: stat.read_only,
+            readOnly: stat.read_only_reason ?? null,
             renamable: stat.renamable,
             size: answer.size,
           },
@@ -584,7 +589,7 @@ export function adoptDiskBytes(state: FileState, read: FileRead): void {
       binary: false,
       utf8: read.utf8,
       conflict: parseConflicts(text).hunks.length > 0,
-      readOnly: read.read_only,
+      readOnly: read.read_only_reason ?? null,
       renamable: read.renamable,
       size: read.size,
     };
@@ -681,7 +686,7 @@ async function reloadForLive(
       "large",
       {
         kind: "large",
-        readOnly: stat.read_only,
+        readOnly: stat.read_only_reason ?? null,
         renamable: stat.renamable,
         size: answer.size,
       },
