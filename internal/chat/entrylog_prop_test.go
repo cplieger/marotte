@@ -196,6 +196,7 @@ func checkEveryTurnIsClosed(rt *rapid.T, entries []marotte.Entry) {
 			if res.Status != marotte.ToolAborted {
 				rt.Fatalf("tool_result %s settled as %q, want aborted", e.ID, res.Status)
 			}
+		default:
 		}
 	}
 	for turn, still := range open {
@@ -775,6 +776,7 @@ func (s *revertScene) checkStraddlerSurvivedWhole(when, turn string) {
 				s.rt.Fatalf("%s: the straddler's closer is (%q, %q), want its own (%q, \"\"): none is synthesized for a turn a revert did not take",
 					when, footer.Outcome, footer.StopReasonRaw, marotte.TurnOutcomeCompleted)
 			}
+		default:
 		}
 	}
 	if closers != 1 {

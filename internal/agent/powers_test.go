@@ -93,6 +93,7 @@ func (f *fakePowers) Install(ctx context.Context, name string, mode powers.ModeF
 		return powers.ErrPolicyUnknown
 	case powers.ServersSuppressed:
 		return powers.ErrPowersLocked
+	case powers.ServersActive:
 	}
 	f.mu.Lock()
 	f.installed = append(f.installed, name)

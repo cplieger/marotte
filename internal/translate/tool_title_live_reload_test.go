@@ -66,6 +66,7 @@ func foldEntry(t *testing.T, cards map[string]drawn, e *marotte.Entry) {
 		c := cards[id]
 		c.fold(r.CardTitle, r.Loaded)
 		cards[id] = c
+	default:
 	}
 }
 

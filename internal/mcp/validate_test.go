@@ -582,6 +582,7 @@ func FuzzValidate(f *testing.F) {
 				if s.Command != "" || len(s.Args) > 0 || len(s.Env) > 0 {
 					t.Fatal("Validate returned nil for remote but command/args/env set")
 				}
+			case transportRegistry:
 			}
 		}
 

@@ -360,6 +360,7 @@ func translateServer(rawName string, position int, namePos []int, sc noteScope, 
 		if err := fillRemote(sv, &spec, where, oauthScope, obj["headers"], req); err != nil {
 			return nil, err
 		}
+	case transportRegistry:
 	}
 	return sv, nil
 }

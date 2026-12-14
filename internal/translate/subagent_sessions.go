@@ -143,6 +143,8 @@ func jobEndConclusion(state marotte.BackgroundJobState) marotte.TurnConclusion {
 		return marotte.ConcludeStopReason(marotte.StopReasonEndTurn)
 	case marotte.BackgroundJobCancelled:
 		return marotte.ConcludeStopReason(marotte.StopReasonCancelled)
+	case marotte.BackgroundJobRunning, marotte.BackgroundJobFailed, marotte.BackgroundJobTimedOut,
+		marotte.BackgroundJobOutcomeUnknown, marotte.BackgroundJobDetached:
 	}
 	return marotte.ConcludeStopReason(marotte.StopReasonInterrupted)
 }

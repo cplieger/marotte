@@ -248,6 +248,9 @@ func TestKASCorpus_LocalSession(t *testing.T) {
 				created = out.SessionID
 			}
 			tr.HandleToolCallUpdate(t.Context(), "c1", env.Update, FrameAttribution{SessionID: creator})
+		case marotte.ACPUpdateAgentChunk, marotte.ACPUpdateThoughtChunk, marotte.ACPUpdatePlan,
+			marotte.ACPUpdateModeChange, marotte.ACPUpdateSessionInfo, marotte.ACPUpdateAvailableCommands,
+			marotte.ACPUpdateConfigOption, marotte.ACPUpdateUsage:
 		}
 	}
 	if created == "" {

@@ -300,6 +300,7 @@ func seenKind(k ownedfile.Kind) toolbelt.SeenKind {
 		return toolbelt.SeenValid
 	case ownedfile.Absent:
 		return toolbelt.SeenAbsent
+	case ownedfile.Unreadable:
 	}
 	return toolbelt.SeenUnreadable
 }

@@ -69,6 +69,7 @@ func (rt *Runtime) DeleteChatStateByChain(ctx context.Context, chatID marotte.Ch
 		stop = userStop(stopWhyTabClosed)
 	case command.RunStopChatDeleted:
 		stop = userStop(stopWhyChatDeleted)
+	case command.RunStopRetention:
 	}
 	rt.beginSteerTeardown(ctx, chatID, false)
 	rt.AwaitSessionLeases(ctx, chatID)

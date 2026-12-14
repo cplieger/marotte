@@ -372,7 +372,7 @@ func (r *captureMCPRecorder) RecordSessionStatus(_ context.Context, sessionID ma
 			if r.disabled != nil {
 				*r.disabled = append(*r.disabled, s.Name)
 			}
-		case MCPReportConnecting:
+		case MCPReportConnecting, MCPReportNeedsOrgSignIn:
 		}
 	}
 }

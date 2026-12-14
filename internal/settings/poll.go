@@ -76,6 +76,7 @@ func (c *cache) appliedDoc(a applied) map[string]json.RawMessage {
 		return doc
 	case ownedfile.Absent:
 		return map[string]json.RawMessage{}
+	case ownedfile.Unreadable:
 	}
 	return nil
 }

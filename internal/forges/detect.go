@@ -102,6 +102,7 @@ func detectedKind(family forgeapi.Family, host string) Kind {
 			return KindCodeberg
 		}
 		return KindGitea
+	default:
 	}
 	return ""
 }

@@ -573,6 +573,7 @@ func exitCause(info *bridge.ExitInfo, restart *restartCause, draining, oomClear 
 		return "parse_breaker"
 	case bridge.ExitLaneOverflow:
 		return "lane_overflow"
+	case bridge.ExitEnded:
 	}
 	if slices.Contains(externalStopSignals, info.SidecarSignal) && (info.SidecarSignal != syscall.SIGKILL || oomClear) {
 		return "external_stop"

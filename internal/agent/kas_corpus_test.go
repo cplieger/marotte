@@ -639,6 +639,7 @@ func restorable(k marotte.EntryKind) bool {
 	case marotte.EntryKindText, marotte.EntryKindToolCall, marotte.EntryKindToolResult,
 		marotte.EntryKindCompaction, marotte.EntryKindSteer, marotte.EntryKindTurnWake, marotte.EntryKindJobEnded:
 		return true
+	default:
 	}
 	return false
 }
@@ -745,6 +746,7 @@ func entryKey(e marotte.Entry) string {
 	switch e.Kind {
 	case marotte.EntryKindTurnOpen, marotte.EntryKindTurnClose, marotte.EntryKindTurnWake:
 		return fmt.Sprintf("%s[%s]", e.Kind, e.Lane)
+	default:
 	}
 	return fmt.Sprintf("%s[%s] %s", e.Kind, e.Lane, e.ID)
 }
@@ -800,6 +802,7 @@ func rendered(t *testing.T, e marotte.Entry, settled bool) string {
 		var p marotte.EntryJobEnded
 		decodePayload(t, e, &p)
 		v = p
+	default:
 	}
 	raw, _ := json.Marshal(map[string]any{"lane": e.Lane, "fields": v})
 	return string(raw)

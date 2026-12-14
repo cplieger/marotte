@@ -101,6 +101,8 @@ func (s *stepper) none(ev *attemptEvent) bool {
 		}
 		s.busyUnheld(ev)
 		return true
+	case evEngineReady, evWriteFailed, evEditFilter, evEditRebaseline, evDelete, evPause, evResume, evRunGone, evTTL,
+		evLaunchEnded, evWriteRetry, evBoot:
 	}
 	return false
 }

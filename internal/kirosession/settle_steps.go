@@ -122,6 +122,7 @@ func (s *settler) step(bucket, id string, visit func(n int, o *journalObject) er
 			return aerr
 		}
 		return s.append(&journalRow{Op: opBack, N: row.N})
+	case verdictPass:
 	}
 	if row.Sidecars, err = s.sidecarSet(id); err != nil {
 		s.fault(0, "run retention: a step's sidecars cannot be listed; leaving it owed", err)

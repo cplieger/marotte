@@ -312,6 +312,7 @@ func (v *Vault) Status(id BackendID) Status {
 		st.Label = s.b.Label(s.desired.cred)
 	case statusUnavailable:
 		st.Reason = s.unavailable
+	case StatusSignedOut:
 	}
 	return st
 }

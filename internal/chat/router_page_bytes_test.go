@@ -30,6 +30,7 @@ func TestRouter_NewestPageIsBoundedByBytes(t *testing.T) {
 			opened[e.Turn] = true
 		case marotte.EntryKindTurnClose:
 			closed[e.Turn] = true
+		default:
 		}
 	}
 	if len(opened) == 0 || len(opened) >= 20 {

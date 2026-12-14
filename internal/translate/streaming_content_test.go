@@ -195,6 +195,7 @@ func TestHandleAssistantChunk_RefusalMeta(t *testing.T) {
 			switch e.Type {
 			case marotte.EventEntryOpened, marotte.EventEntryDelta:
 				t.Errorf("a refusal-tagged chunk emitted %s, want no text frame", e.Type)
+			default:
 			}
 		}
 		closeChatTurn(t, deps, chatID)

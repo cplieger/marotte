@@ -241,6 +241,7 @@ func (e *Engine) answerRefused(id int64, method string, rpcErr *marotte.RPCError
 // breaker tripped and the read loop should end the engine.
 func (*Engine) recordParseError(tracker *parseErrTracker, lineLen int, err error) bool {
 	switch tracker.record() {
+	case parseErrSuppress:
 	case parseErrLog:
 		slog.Error("ACP parse", "error", err, "line_len", lineLen)
 	case parseErrSummarize:
@@ -329,6 +330,7 @@ func (e *Engine) deliverResponse(msg *marotte.RPCResponse) {
 // requests go to the detach handler, which answers each once.
 func (e *Engine) appendSession(s *Session, msg *marotte.RPCResponse, replay bool) bool {
 	switch s.lane.push(msg, replay) {
+	case appended:
 	case appendedBacklog:
 		slog.Warn("engine lane backlog", "session_id", s.id, "queued", laneWarnAt)
 	case refusedClosed:
@@ -343,6 +345,7 @@ func (e *Engine) appendSession(s *Session, msg *marotte.RPCResponse, replay bool
 // a live notification ends the engine: the engine lane carries workspace state a fresh engine re-sends.
 func (e *Engine) appendEngine(msg *marotte.RPCResponse, replay bool) bool {
 	switch e.engineLane.push(msg, replay) {
+	case appended:
 	case appendedBacklog:
 		slog.Warn("engine lane backlog", "session_id", "", "queued", laneWarnAt)
 	case refusedFull:

@@ -134,6 +134,7 @@ func refNot(v Truth) Truth {
 		return False
 	case False:
 		return True
+	case Unknown:
 	}
 	return Unknown
 }

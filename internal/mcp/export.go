@@ -251,6 +251,7 @@ func changesRecipient(prev, next *Server) bool {
 		return prev.Command != next.Command || !slices.Equal(prev.Args, next.Args)
 	case transportRegistry:
 		return strings.TrimSpace(prev.Name) != strings.TrimSpace(next.Name)
+	case transportHTTP, transportSSE:
 	}
 	return changesOrigin(prev.URL, next.URL)
 }
@@ -288,6 +289,7 @@ func recipientLabel(next *Server) string {
 		return "a new command or environment"
 	case transportRegistry:
 		return "another registry server or environment"
+	case transportHTTP, transportSSE:
 	}
 	u, err := url.Parse(strings.TrimSpace(next.URL))
 	if err != nil || u.Scheme == "" || u.Host == "" {

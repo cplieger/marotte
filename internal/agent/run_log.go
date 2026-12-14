@@ -1694,6 +1694,7 @@ func (sc *stepFactScan) see(e *marotte.Entry) {
 		if c, has := sc.closes[path]; ok && has && c.turn == e.Turn && json.Unmarshal(e.Payload, &g) == nil {
 			sc.closes[path] = c.withGrade(&g)
 		}
+	default:
 	}
 }
 

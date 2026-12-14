@@ -177,6 +177,8 @@ func (t *Translator) RunProgressHandler(kind marotte.RunProgressKind) func(conte
 			}
 		case marotte.RunProgressStepsQueued:
 			t.runs.RunPlanUpdate(ctx, chatID, p.WorkflowID, planUpdateOf(&p))
+		case marotte.RunProgressLoopIteration, marotte.RunProgressWatchPoll, marotte.RunProgressPaused,
+			marotte.RunProgressSilence:
 		}
 		t.bus.Broadcast(ctx, marotte.NewEvent(marotte.EventRunProgress, chatID,
 			runProgress(kind, node, &p, time.Now())))
@@ -218,7 +220,7 @@ func runProgress(
 	case marotte.RunProgressPaused:
 		out.Initiator = p.Initiator
 		out.InitiatorReason = p.InitiatorReason
-	case marotte.RunProgressLoopIteration, marotte.RunProgressStepsQueued:
+	case marotte.RunProgressLoopIteration, marotte.RunProgressStepsQueued, marotte.RunProgressSilence:
 	}
 	return out
 }

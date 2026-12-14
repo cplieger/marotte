@@ -660,6 +660,7 @@ func logPromptFailure(msg string, chatID marotte.ChatID, class promptFailureClas
 	case classHookBlocked:
 		slog.Info(msg, attrs...)
 		return
+	case classFatal, classBusy, classTransient, classThrottled, classRejected, classAuth, classSignInOutage:
 	}
 	slog.Error(msg, attrs...)
 }

@@ -147,9 +147,9 @@ func (h *Handler) clone(ctx context.Context, remote string, onProgress func(stri
 	case destForeign:
 		// Whatever sits there predates the clone, so git reports it and a failure removes nothing.
 		return runTransfer(ctx, h.workDir, onProgress, "clone", "--progress", "--", remote)
+	case destAbsent:
 	}
-	// destAbsent: git created the directory, so a failure removes it whole; also the safe default
-	// for a destState added later.
+	// destAbsent: git created the directory, so a failure removes it whole.
 	out, err := runTransfer(ctx, h.workDir, onProgress, "clone", "--progress", "--", remote)
 	if err != nil {
 		if rmErr := h.removeRepoDir(dir); rmErr != nil {

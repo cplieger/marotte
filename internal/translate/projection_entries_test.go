@@ -578,6 +578,7 @@ func TestEntryProjection_ContentAfterATurnEndContinuesThatTurn(t *testing.T) {
 			opens++
 		case marotte.EntryKindTurnClose:
 			closes++
+		default:
 		}
 	}
 	if opens != 1 || closes != 1 {
@@ -1038,6 +1039,9 @@ func withWakeThought(t *testing.T, replay []kasUpdate) []kasUpdate {
 			if say < 0 {
 				say = i
 			}
+		case marotte.ACPUpdateToolCall, marotte.ACPUpdateToolUpdate, marotte.ACPUpdatePlan, marotte.ACPUpdateModeChange,
+			marotte.ACPUpdateSessionInfo, marotte.ACPUpdateAvailableCommands, marotte.ACPUpdateConfigOption,
+			marotte.ACPUpdateUsage:
 		}
 	}
 	if say < 0 {
@@ -2047,6 +2051,7 @@ func TestJobNoticeIsNotASteer(t *testing.T) {
 				if res.Status != marotte.ToolCompleted || res.Job == nil || res.Job.ID != jobID {
 					t.Errorf("the moved card settled %+v, want completed with job 7", res)
 				}
+			default:
 			}
 		}
 	}
@@ -2096,6 +2101,7 @@ func TestEntryProjection_FilesAHookRefusedCallAsTheLiveChatDoes(t *testing.T) {
 				calls = append(calls, e)
 			case marotte.EntryKindToolResult:
 				results = append(results, decodePayload[marotte.EntryToolResult](t, &e))
+			default:
 			}
 		}
 	}
@@ -2117,6 +2123,7 @@ func TestEntryProjection_FilesAHookRefusedCallAsTheLiveChatDoes(t *testing.T) {
 				liveCall = p.Entry
 			case marotte.EntryKindToolResult:
 				liveRes = decodePayload[marotte.EntryToolResult](t, &p.Entry)
+			default:
 			}
 		}
 	}
@@ -2154,6 +2161,7 @@ func TestEntryProjection_FilesARepeatedHookRefusalOnce(t *testing.T) {
 				calls++
 			case marotte.EntryKindToolResult:
 				results++
+			default:
 			}
 		}
 	}
@@ -2343,6 +2351,7 @@ func TestEntryProjection_ACallThatReachedATerminalIsNotRefused(t *testing.T) {
 					if res := decodePayload[marotte.EntryToolResult](t, &e); res.HookRefusal != nil {
 						t.Errorf("tool_result hook_refusal = %+v, want none for a call that ran", res.HookRefusal)
 					}
+				default:
 				}
 			}
 			if calls != c.wantCards {

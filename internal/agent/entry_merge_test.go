@@ -405,6 +405,7 @@ func TestMergeEntries_AReplayedInvocationPairsWithItsLiveCard(t *testing.T) {
 			if e.Lane == "" && strings.HasPrefix(e.ID, actionID) {
 				results = append(results, e.ID)
 			}
+		default:
 		}
 	}
 	if !slices.Equal(cards, []string{actionID}) {

@@ -56,6 +56,7 @@ func newFamilyClient(spec *connectionSpec, opts []forgeapi.Option) (forgeapi.Cor
 		return asCore(gitlab.New(conn, opts...))
 	case forgeapi.FamilyGitea:
 		return asCore(gitea.New(conn, opts...))
+	default:
 	}
 	return nil, fmt.Errorf("forges: kind %q has no forgeapi family", spec.Kind)
 }

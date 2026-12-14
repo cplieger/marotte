@@ -44,6 +44,7 @@ func TestStepJobEnd_TheReplayFallbackFilesWhatTheRunLogFiles(t *testing.T) {
 			case marotte.EntryKindToolResult:
 				r := decodePayload[marotte.EntryToolResult](t, &entries[i])
 				res = &r
+			default:
 			}
 		}
 		if res == nil || res.Job == nil || res.Job.End == nil || res.Job.End.EndedAt != endedAt {

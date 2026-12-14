@@ -117,12 +117,12 @@
   ],
   "sites": [
     {
-      "site": "internal/agent/entry_merge.go:1518",
+      "site": "internal/agent/entry_merge.go:1525",
       "form": "compare",
       "status": "aborted"
     },
     {
-      "site": "internal/agent/entry_merge.go:1518",
+      "site": "internal/agent/entry_merge.go:1525",
       "form": "compare",
       "status": "completed"
     },

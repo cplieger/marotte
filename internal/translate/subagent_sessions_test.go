@@ -278,6 +278,9 @@ func TestSubagent_TheRecordNamesTheAgentAndTheCard(t *testing.T) {
 			case marotte.ACPUpdateToolUpdate:
 				tr.HandleToolCallUpdate(ctx, "c1", env.Update, attr)
 				moved = true
+			case marotte.ACPUpdateAgentChunk, marotte.ACPUpdateThoughtChunk, marotte.ACPUpdatePlan,
+				marotte.ACPUpdateModeChange, marotte.ACPUpdateSessionInfo, marotte.ACPUpdateAvailableCommands,
+				marotte.ACPUpdateConfigOption, marotte.ACPUpdateUsage:
 			}
 		}
 	}
@@ -505,6 +508,7 @@ func TestProjection_RunSubagentSessionCardIsADelegate(t *testing.T) {
 		case marotte.EntryKindToolResult:
 			r := decodePayload[marotte.EntryToolResult](t, e)
 			res = &r
+		default:
 		}
 	}
 	if created == nil || res == nil {

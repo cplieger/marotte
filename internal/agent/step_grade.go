@@ -70,6 +70,7 @@ func (a *answerFold) see(e *marotte.Entry) {
 		if json.Unmarshal(e.Payload, &t) == nil {
 			a.text.WriteString(t.Text)
 		}
+	default:
 	}
 }
 

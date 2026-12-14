@@ -619,6 +619,7 @@ func TestPersistEffortChange_OnAnEmptyLogAnnouncesAClosedCarrier(t *testing.T) {
 		switch marotte.EventType(typ) {
 		case marotte.EventTurnOpened, marotte.EventTurnClosed, marotte.EventEntryAppended:
 			wire = append(wire, typ)
+		default:
 		}
 	}
 	if want := "turn_opened,turn_closed,entry_appended"; strings.Join(wire, ",") != want {

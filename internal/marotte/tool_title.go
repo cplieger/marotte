@@ -304,6 +304,7 @@ func StampToolEntry(e *Entry, call *EntryToolCall) {
 			StampToolResult(&r, call)
 			reencode(e, &r, r.CardTitle, r.Loaded)
 		}
+	default:
 	}
 }
 

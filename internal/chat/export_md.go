@@ -87,6 +87,7 @@ func subagentCardTurns(entries []marotte.Entry) cardTurns {
 			if decodePayload(e, &res) {
 				named = res.AgentSubtaskID
 			}
+		default:
 		}
 		if _, seen := out.bySession[named]; named != "" && !seen {
 			out.bySession[named] = e.Turn
@@ -135,6 +136,7 @@ func wakeFactsOf(entries []marotte.Entry) wakeFacts {
 			if decodePayload(&entries[i], &n) && n.Run != "" && n.Name != "" {
 				out.names[n.Run] = n.Name
 			}
+		default:
 		}
 	}
 	return out
@@ -300,6 +302,7 @@ func agentNoteRead(e *marotte.Entry) (id string, ok, dropped bool) {
 		if decodePayload(e, &d) && d.KASID != "" {
 			return d.KASID, true, false
 		}
+	default:
 	}
 	return "", false, false
 }
@@ -386,6 +389,7 @@ func writeEventMarkdown(b *strings.Builder, e *marotte.Entry) {
 		writeJobEndedMarkdown(b, e)
 	case marotte.EntryKindCodeReviewNotice:
 		writeCodeReviewNoticeMarkdown(b, e)
+	default:
 	}
 }
 

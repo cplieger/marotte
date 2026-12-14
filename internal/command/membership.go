@@ -570,6 +570,8 @@ func (m *Membership) openTabLocked(ctx context.Context, spec marotte.OpenTab, op
 		return m.openChatTabUnderMu(ctx, spec, opID)
 	case marotte.TabKindRun:
 		return m.openRunTabLocked(ctx, spec, opID, launcher)
+	case marotte.TabKindEditor, marotte.TabKindSubagent, marotte.TabKindSettings, marotte.TabKindGit,
+		marotte.TabKindFiles, marotte.TabKindDocs, marotte.TabKindSpec, marotte.TabKindWeb:
 	}
 	spec.Launch = nil
 	return m.openTab(ctx, spec, opID)

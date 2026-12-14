@@ -372,6 +372,8 @@ func keepOwed(st *keepRoundState, e *tabs.OwedRelease) {
 		for _, h := range e.Holders {
 			st.owed[keepFactRef{chatID: marotte.ChatID(h), key: key}] = struct{}{}
 		}
+	case marotte.TabKindEditor, marotte.TabKindSubagent, marotte.TabKindSettings, marotte.TabKindGit,
+		marotte.TabKindFiles, marotte.TabKindDocs, marotte.TabKindSpec, marotte.TabKindWeb:
 	}
 }
 

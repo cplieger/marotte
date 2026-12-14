@@ -43,6 +43,7 @@ func proseAndAcks(t *testing.T, deps *baseDeps, chatID marotte.ChatID) []string 
 		case marotte.EntryKindSteerAck:
 			a := steerAcksOf(t, []marotte.Entry{e})[0]
 			out = append(out, fmt.Sprintf("ack %s %q", a.SteerID, a.Text))
+		default:
 		}
 	}
 	for _, o := range deps.turns.chats[chatID].OpenEntries() {

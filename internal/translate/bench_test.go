@@ -252,6 +252,7 @@ func (d *baseDeps) AwaitsRunName(_ context.Context, chatID marotte.ChatID, run s
 			if json.Unmarshal(e.Payload, &w) == nil && slices.Contains(marotte.WakeRunsUnnamed(&w), run) {
 				awaits = true
 			}
+		default:
 		}
 	}
 	return awaits, nil

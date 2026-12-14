@@ -78,6 +78,7 @@ func (e evaluator) join(children []Cond, dominant Truth) Truth {
 			return dominant
 		case Unknown:
 			out = Unknown
+		case False, True: // the non-dominant definite value, dominant having matched first
 		}
 	}
 	return out
@@ -95,6 +96,7 @@ func (e evaluator) leaf(l *Leaf) Truth {
 			return False
 		case False:
 			return True
+		case Unknown:
 		}
 	}
 	return v
@@ -180,6 +182,7 @@ func (e evaluator) field(l *EventLeaf) Truth {
 		return Unknown
 	case fieldMissing:
 		return False
+	case fieldPresent:
 	}
 	if l.Op == fieldAbove || l.Op == fieldBelow {
 		return compareNumber(l, v)
@@ -207,6 +210,7 @@ func compareList(l *EventLeaf, list []string) bool {
 		return len(list) > 0
 	case fieldContains:
 		return slices.Contains(list, l.Value)
+	case fieldIs, fieldOneOf, fieldStartsWith, fieldMatches, fieldAbove, fieldBelow:
 	}
 	return slices.ContainsFunc(list, func(item string) bool { return compareText(l, item) })
 }
@@ -233,6 +237,7 @@ func compareText(l *EventLeaf, s string) bool {
 		return strings.HasPrefix(s, l.Value)
 	case fieldMatches:
 		return globMatch([]rune(l.Value), []rune(s))
+	case fieldAbove, fieldBelow, fieldIsSet:
 	}
 	return false
 }

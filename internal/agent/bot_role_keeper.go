@@ -185,6 +185,7 @@ func (lc *chatLifecycle) roleSendStepLocked() sendStep {
 		return sendWait
 	case roleFailed:
 		return sendRoleFailed
+	case roleUnkept, roleOn, nRoleStates:
 	}
 	return sendNow
 }
