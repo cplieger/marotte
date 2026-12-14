@@ -157,17 +157,9 @@ func New(ctx context.Context, configDir, subject string, opts ...Option) *Servic
 	pushTransport.MaxIdleConnsPerHost = 2
 	pushTransport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	s.client = &http.Client{
-		Timeout:   pushClientTimeout,
-		Transport: pushTransport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return errors.New("push: too many redirects")
-			}
-			if !isAllowedPushEndpoint(req.URL.String()) {
-				return errors.New("push: redirect to non-allowed host")
-			}
-			return nil
-		},
+		Timeout:       pushClientTimeout,
+		Transport:     pushTransport,
+		CheckRedirect: ssrf.SafeRedirectPolicy(checkPushRedirect),
 	}
 	s.loadKeys()
 	s.loadSubs()
@@ -178,6 +170,20 @@ func New(ctx context.Context, configDir, subject string, opts ...Option) *Servic
 	s.mu.Unlock()
 	slog.Info("push: ready", "subscribers", n, "healthy", s.healthy)
 	return s
+}
+
+// checkPushRedirect keeps a push service's redirect on the allowlist and strips the Referer
+// net/http sets to the previous hop's URL: an endpoint's path is the subscription's capability
+// token, so the Referer would hand it to the next host.
+func checkPushRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("push: too many redirects")
+	}
+	if !isAllowedPushEndpoint(req.URL.String()) {
+		return errors.New("push: redirect to non-allowed host")
+	}
+	req.Header.Del("Referer")
+	return nil
 }
 
 // Close cancels in-flight pushes and waits for the write loop to drain pending saves.

@@ -22,6 +22,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/ssrf/v2"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/mcp/prewarm"
@@ -80,7 +81,7 @@ func NewRegistryProxy() *RegistryProxy {
 	return &RegistryProxy{
 		client: &http.Client{
 			Timeout: registryTimeout,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			CheckRedirect: ssrf.SafeRedirectPolicy(func(req *http.Request, via []*http.Request) error {
 				if req.URL.Host != registryHost {
 					return fmt.Errorf("refusing redirect to non-registry host %q",
 						req.URL.Host)
@@ -89,7 +90,7 @@ func NewRegistryProxy() *RegistryProxy {
 					return errors.New("too many redirects")
 				}
 				return nil
-			},
+			}),
 		},
 		cache: newRegistryCache(),
 	}
