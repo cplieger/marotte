@@ -636,8 +636,8 @@ func (l *runList) resumeQueue() {
 	l.unpauseRows()
 }
 
-// held reports a queue the reader's stop holds: a row or compaction it paused waits (stopPaused). Only the reader's Resume or send
-// lifts it (releaseHold); no close, wake, failed launch, kiro-cli turn or reopen does.
+// held reports a queue the reader's stop holds: a row or compaction it paused waits (stopPaused). Only the reader's
+// Resume or send lifts it (releaseHold); no close, wake, failed launch, kiro-cli turn or reopen does.
 func (l *runList) held() bool { return slices.ContainsFunc(l.entries, (*runEntry).stopPaused) }
 
 // mayLaunch is the one check a row or retry passes before it is taken or offered as a steer: none while held.
