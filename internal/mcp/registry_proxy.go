@@ -75,8 +75,9 @@ type registryCacheEntry struct {
 // NewRegistryProxy returns a ready-to-use proxy with sensible timeouts and
 // a redirect allowlist. The default http.Client follows up to 10
 // redirects, which would let a compromised or moved upstream bounce the
-// proxy to a LAN or metadata service. Redirects are restricted to the
-// registry host itself and capped at 3 hops.
+// proxy to a LAN or metadata service. Redirects run under
+// ssrf.SafeRedirectPolicy (https and public hosts only), stay on the
+// registry host itself, and stop at 3 hops.
 func NewRegistryProxy() *RegistryProxy {
 	return &RegistryProxy{
 		client: &http.Client{
