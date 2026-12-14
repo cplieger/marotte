@@ -184,11 +184,10 @@ func TestOriginBase(t *testing.T) {
 }
 
 // TestSecurityMiddleware_HostAllowlist pins that a rebinding request (Origin and Host agree)
-// is rejected by the allowlist with baseline headers, the loopback carve-out keeps the
-// healthcheck, an IP-literal Host passes, and a forged localhost Host from a remote peer is rejected.
+// is rejected by the allowlist with baseline headers, and that the healthcheck's loopback Host, an
+// IP-literal Host and localhost pass from any peer.
 func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
-	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com"},
-		httpserver.WithLoopbackExempt(true),
+	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com", "localhost"},
 		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid.Setting) > 0 {
@@ -239,7 +238,7 @@ func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
 	t.Run("healthcheck shape: loopback peer + loopback Host admitted", func(t *testing.T) {
 		rec := do(http.MethodGet, "127.0.0.1:8080", "", "127.0.0.1:54321")
 		if rec.Code != http.StatusOK {
-			t.Errorf("status = %d, want 200 (the loopback carve-out must keep the container healthcheck working)", rec.Code)
+			t.Errorf("status = %d, want 200 (the container healthcheck must keep working)", rec.Code)
 		}
 	})
 
@@ -250,10 +249,10 @@ func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
 		}
 	})
 
-	t.Run("forged localhost Host from remote peer rejected", func(t *testing.T) {
+	t.Run("localhost Host from a remote peer admitted", func(t *testing.T) {
 		rec := do(http.MethodGet, "localhost:8080", "", "192.168.1.50:44444")
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("status = %d, want 403 (a remote peer naming localhost must not ride the loopback carve-out)", rec.Code)
+		if rec.Code != http.StatusOK {
+			t.Errorf("status = %d, want 200 (a published port opened at localhost arrives from the bridge)", rec.Code)
 		}
 	})
 }

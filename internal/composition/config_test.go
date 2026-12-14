@@ -149,15 +149,14 @@ func containsIP(prefixes []netip.Prefix, ipStr string) bool {
 	return false
 }
 
-// TestParseAllowedHosts pins the ALLOWED_HOSTS gate: active whatever the list holds, it admits the
-// listed names (localhost when the list is unset), any IP-literal Host and this host's own loopback
-// requests, and refuses any other name.
+// TestParseAllowedHosts pins the ALLOWED_HOSTS gate: active whatever the list holds, it admits any
+// IP-literal Host, localhost and the listed names, and refuses any other name from any peer.
 func TestParseAllowedHosts(t *testing.T) {
 	type probe struct {
 		host, peer string
 		want       bool
 	}
-	const remote, loopback = "192.168.1.50:44444", "127.0.0.1:54321"
+	const remote, loopback = "192.0.2.50:44444", "127.0.0.1:54321"
 	check := func(t *testing.T, policy *httpserver.HostPolicy, probes []probe) {
 		t.Helper()
 		if !policy.Active() {
@@ -171,41 +170,35 @@ func TestParseAllowedHosts(t *testing.T) {
 			}
 		}
 	}
-	// What every policy admits and refuses beside its list, unset included.
+	// What every policy admits and refuses beside its list, unset, all-invalid and valid alike.
 	beside := []probe{
 		{"127.0.0.1:9847", loopback, true},
 		{"[::1]:9847", "[::1]:54321", true},
 		{"localhost:9847", loopback, true},
 		{"192.168.1.77:9847", remote, true},
 		{"[2001:db8::5]:9847", remote, true},
+		{"localhost", remote, true},
+		{"localhost:9847", remote, true},
+		{"LOCALHOST.:9847", remote, true},
+		{"localhost.evil.example", remote, false},
 		{"attacker.evil:8080", remote, false},
+		{"attacker.evil:8080", loopback, false},
 		{"marotte", remote, false},
-	}
-	// A set list admits localhost from another peer only when it lists localhost.
-	unlistedLocalhost := []probe{
-		{"localhost", remote, false},
-		{"localhost:9847", remote, false},
+		{"marotte", loopback, false},
 	}
 
 	for _, raw := range []string{"", "   ", " , ,"} {
-		t.Run(fmt.Sprintf("unset or blank %q admits loopback, IP literals and localhost only", raw), func(t *testing.T) {
+		t.Run(fmt.Sprintf("unset or blank %q admits IP literals and localhost only", raw), func(t *testing.T) {
 			check(t, parseAllowedHosts(raw), append(beside,
-				probe{"localhost", remote, true},
-				probe{"localhost:9847", remote, true},
-				probe{"LOCALHOST.:9847", remote, true},
-				probe{"localhost.evil.example", remote, false},
 				probe{"evil.example", remote, false},
 				probe{"marotte.example.com", remote, false},
 			))
 		})
 	}
 
-	t.Run("set entries admit exactly those names", func(t *testing.T) {
+	t.Run("set entries add exactly those names", func(t *testing.T) {
 		policy := parseAllowedHosts("marotte.example.com, Grafana.Example.COM.")
-		if policy.Size() != 2 {
-			t.Fatalf("policy size = %d, want 2", policy.Size())
-		}
-		check(t, policy, append(append(beside, unlistedLocalhost...),
+		check(t, policy, append(beside,
 			probe{"MAROTTE.example.com:8080", remote, true},
 			probe{"grafana.example.com", remote, true},
 			probe{"other.example.com", remote, false},
@@ -226,10 +219,7 @@ func TestParseAllowedHosts(t *testing.T) {
 	t.Run("a bad entry is dropped by position and the rest still serve", func(t *testing.T) {
 		logs := captureDefaultLogger(t)
 		policy := parseAllowedHosts("http://bad.example.com, marotte.example.com, :8080")
-		if policy.Size() != 1 {
-			t.Fatalf("policy size = %d, want 1 (entries 1 and 3 dropped)", policy.Size())
-		}
-		check(t, policy, append(append(beside, unlistedLocalhost...),
+		check(t, policy, append(beside,
 			probe{"marotte.example.com", remote, true},
 			probe{"bad.example.com", remote, false},
 		))
@@ -242,21 +232,12 @@ func TestParseAllowedHosts(t *testing.T) {
 		}
 	})
 
-	t.Run("an all-invalid list keeps the gate active", func(t *testing.T) {
-		policy := parseAllowedHosts(":8080")
-		if policy.Size() != 0 {
-			t.Fatalf("policy size = %d, want 0", policy.Size())
+	t.Run("an all-invalid list still admits IP literals and localhost", func(t *testing.T) {
+		logs := captureDefaultLogger(t)
+		check(t, parseAllowedHosts(":8080"), append(beside, probe{"marotte.example.com", remote, false}))
+		if out := logs.String(); !strings.Contains(out, `"positions":"1"`) {
+			t.Errorf("logs = %q, want the warning naming position 1", out)
 		}
-		check(t, policy, append(append(beside, unlistedLocalhost...), probe{"marotte.example.com", remote, false}))
-	})
-
-	t.Run("a listed localhost is admitted from another peer", func(t *testing.T) {
-		check(t, parseAllowedHosts("marotte.example.com, localhost"), append(beside,
-			probe{"localhost", remote, true},
-			probe{"localhost:9847", remote, true},
-			probe{"localhost.evil.example", remote, false},
-			probe{"marotte.example.com", remote, true},
-		))
 	})
 }
 

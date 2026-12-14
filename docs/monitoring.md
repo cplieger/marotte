@@ -129,7 +129,7 @@ A requested engine restart is back within seconds, and a first start can spend u
 
 | Route | Method | Port | Login | Answers |
 | --- | --- | --- | --- | --- |
-| `/healthz` | `GET` or `HEAD` | 9847, or the port `LISTEN_ADDR` names | none. `ALLOWED_HOSTS` applies; IP addresses and requests from inside the container are always allowed | `200 {"status":"ok"}`, or `503 {"status":"unhealthy","reasons":["..."]}`. Any other method gets `405` |
+| `/healthz` | `GET` or `HEAD` | 9847, or the port `LISTEN_ADDR` names | none. `ALLOWED_HOSTS` applies; IP addresses and `localhost` are always allowed | `200 {"status":"ok"}`, or `503 {"status":"unhealthy","reasons":["..."]}`. Any other method gets `405` |
 | `/metrics` | `GET` | 9847, or the port `LISTEN_ADDR` names | none. Keep the port on your network | Prometheus text format |
 
 **What healthy means.** The server is up and not shutting down, the pinned kiro-cli is installed at its exact version with its self-update off, and marotte is signed in to Kiro. [Health and repair](how-it-works.md#health-and-repair) lists each reason. The agent engine's state is not part of it, so `MarotteEngineDown` covers an engine that stays down.

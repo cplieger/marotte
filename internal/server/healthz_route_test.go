@@ -13,8 +13,8 @@ import (
 // healthzStack is the production route table and middleware stack with one allowed host.
 func healthzStack(t *testing.T) http.Handler {
 	t.Helper()
-	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com"},
-		httpserver.WithLoopbackExempt(true),
+	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com", "localhost"},
+		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(invalid.Setting) > 0 {
 		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)

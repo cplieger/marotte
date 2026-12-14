@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -282,20 +281,13 @@ func parseTrustedInstallUIDs(raw string) []int {
 }
 
 // parseAllowedHosts parses ALLOWED_HOSTS into the Host gate that closes the DNS-rebinding hole
-// CSRF alone leaves open (CWE-346). The gate is active whatever the list holds: beside the listed
-// names it admits any IP-literal Host, which names no domain a rebinding page could hold, and a
-// request from this host's own loopback. A malformed entry is dropped and warned by position.
+// CSRF alone leaves open (CWE-346). Whatever the list holds, the gate admits any IP-literal Host and
+// localhost, neither a name a rebinding page can hold, and refuses every name the list does not
+// add. A malformed entry is dropped and warned by position.
 func parseAllowedHosts(raw string) *httpserver.HostPolicy {
-	entries := httpserver.SplitHostSetting(raw)
-	// An unset or blank list admits localhost by name, so a published port opened at
-	// http://localhost:<port> (a bridge peer, not loopback) is served; a rebinding page's
-	// request carries its own name, never localhost. httpserver's WithLocalhostHost (ballot
-	// 13434) is the library form: on a pin that ships it, use it and drop this default.
-	if !slices.ContainsFunc(entries, func(e string) bool { return e != "" }) {
-		entries = []string{"localhost"}
-	}
+	// localhost goes last, so a refused position counts the operator's own entries.
+	entries := append(httpserver.SplitHostSetting(raw), "localhost")
 	policy, refused := httpserver.ParseHostSetting(httpreply.AllowedHostsSetting, entries,
-		httpserver.WithLoopbackExempt(true),
 		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(refused.Setting) > 0 {
@@ -305,7 +297,7 @@ func parseAllowedHosts(raw string) *httpserver.HostPolicy {
 		}
 		slog.Warn("config: dropping malformed ALLOWED_HOSTS entries; they cannot match any browser-sent Host",
 			"positions", listPositions(rejected),
-			"hint", "use bare hostnames only (no scheme, path, or CIDR), e.g. marotte.example.com; IP addresses need no entry")
+			"hint", "use bare hostnames only (no scheme, path, or CIDR), e.g. marotte.example.com; IP addresses and localhost need no entry")
 	}
 	return policy
 }
