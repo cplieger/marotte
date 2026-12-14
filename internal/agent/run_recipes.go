@@ -35,8 +35,7 @@ var (
 
 // recipeCatalog shares one listRecipes call among concurrent readers and holds its last answer. KAS reports a catalog
 // change (recipes_changed, which makes the hold stale) only through a session opened with workflows on, so even a
-// fresh hold can lag; a launch still reads its recipe from the hold (launchRecipe), because KAS's workflow/new
-// validates the source itself, while a schedule save reads live.
+// fresh hold can lag a write.
 type recipeCatalog struct {
 	flight *recipeListing
 	// refreshed tells the recipe list to read again once a fresh hold replaces a stale one it answered; nil tells
@@ -50,11 +49,12 @@ type recipeCatalog struct {
 	shownStale   bool
 }
 
-// recipeListing is one listRecipes call in flight; done closes once recipes and err are set.
+// recipeListing is one listRecipes call in flight, begun in gen; done closes once recipes and err are set.
 type recipeListing struct {
 	done    chan struct{}
 	err     error
 	recipes []marotte.Recipe
+	gen     uint64
 }
 
 // invalidate makes the held catalog stale and detaches the listing in flight, whose waiters still get its answer, so
@@ -73,6 +73,16 @@ func (c *recipeCatalog) heldCatalog() (held []marotte.Recipe, stale bool) {
 	return c.held, c.heldGen != c.gen
 }
 
+// heldNow answers the hold without waiting, as display's answer would: a stale one starts a fresh listing, which
+// waits for the engine, when none runs.
+func (c *recipeCatalog) heldNow(
+	lt *lifetime, list func(context.Context) ([]marotte.Recipe, error),
+) (held []marotte.Recipe, stale bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.answerHeldLocked(lt, list, nil)
+}
+
 // live joins or starts the one listing, never answering the hold. list runs on lt's context, never on a caller's,
 // so a caller walking away does not fail the others; each caller waits only as long as its ctx.
 func (c *recipeCatalog) live(
@@ -84,47 +94,69 @@ func (c *recipeCatalog) live(
 	if err != nil {
 		return nil, err
 	}
-	return f.wait(ctx)
+	select {
+	case <-f.done:
+		return f.recipes, f.err
+	case <-ctx.Done():
+		return nil, classifyRecipeListErr(ctx.Err())
+	}
 }
 
-// display is live for the recipe list a person opens, answering the hold, fresh or stale, when there is one, once
-// the listing has run patience long or ran out of time. stale reports a stale hold answered.
+// display is live for the recipe list a person opens and for a launch from a stale hold, answering the hold once
+// the listing has landed, has run patience long or ran out of time; with nothing held it waits for the listing.
+// stale reports a hold answered while a change is reported since its listing began.
 func (c *recipeCatalog) display(
 	ctx context.Context, lt *lifetime, list func(context.Context) ([]marotte.Recipe, error), patience time.Duration,
 ) (recipes []marotte.Recipe, stale bool, err error) {
 	c.mu.Lock()
-	held, heldStale := c.held, c.heldGen != c.gen
+	held := c.held != nil
 	f, err := c.joinLocked(lt, list)
 	c.mu.Unlock()
 	if err != nil {
 		return nil, false, err
 	}
-	if held == nil {
-		recipes, err = f.wait(ctx)
-		return recipes, false, err
+	var patienceUp <-chan time.Time
+	if held {
+		t := time.NewTimer(patience)
+		defer t.Stop()
+		patienceUp = t.C
 	}
-	t := time.NewTimer(patience)
-	defer t.Stop()
+	var failed *recipeListing
 	select {
 	case <-f.done:
-		if errors.Is(f.err, errRecipeListSlow) {
-			return c.answerHeld(held, heldStale)
+		if f.err != nil && !errors.Is(f.err, errRecipeListSlow) {
+			return nil, false, f.err
 		}
-		return f.recipes, false, f.err
-	case <-t.C:
-		return c.answerHeld(held, heldStale)
+		if f.err != nil {
+			failed = f
+		}
+	case <-patienceUp:
 	case <-ctx.Done():
 		return nil, false, classifyRecipeListErr(ctx.Err())
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.held == nil {
+		return nil, false, f.err
+	}
+	recipes, stale = c.answerHeldLocked(lt, list, failed)
+	return recipes, stale, nil
 }
 
-func (c *recipeCatalog) answerHeld(held []marotte.Recipe, stale bool) ([]marotte.Recipe, bool, error) {
-	if stale {
-		c.mu.Lock()
+// answerHeldLocked answers the hold and, when it is stale, has a listing of the latest gen run so its landing
+// refreshes the answer: one starts unless one runs or failed, the listing that just failed on an unanswering engine.
+// c.mu is held.
+func (c *recipeCatalog) answerHeldLocked(
+	lt *lifetime, list func(context.Context) ([]marotte.Recipe, error), failed *recipeListing,
+) (held []marotte.Recipe, stale bool) {
+	stale = c.heldGen != c.gen
+	if stale && c.held != nil {
 		c.shownStale = true
-		c.mu.Unlock()
+		if failed == nil || failed.gen != c.gen {
+			_, _ = c.joinLocked(lt, list)
+		}
 	}
-	return held, stale, nil
+	return c.held, stale
 }
 
 // joinLocked returns the listing in flight, starting one when there is none. c.mu is held.
@@ -134,28 +166,16 @@ func (c *recipeCatalog) joinLocked(
 	if c.flight != nil {
 		return c.flight, nil
 	}
-	f := &recipeListing{done: make(chan struct{})}
-	gen := c.gen
-	if !lt.goUnlessDraining(func() { c.run(lt.shutdownCtx, f, gen, list) }) {
+	f := &recipeListing{done: make(chan struct{}), gen: c.gen}
+	if !lt.goUnlessDraining(func() { c.run(lt, f, list) }) {
 		return nil, errRuntimeDraining
 	}
 	c.flight = f
 	return f, nil
 }
 
-func (f *recipeListing) wait(ctx context.Context) ([]marotte.Recipe, error) {
-	select {
-	case <-f.done:
-		return f.recipes, f.err
-	case <-ctx.Done():
-		return nil, classifyRecipeListErr(ctx.Err())
-	}
-}
-
-func (c *recipeCatalog) run(
-	bg context.Context, f *recipeListing, gen uint64, list func(context.Context) ([]marotte.Recipe, error),
-) {
-	cctx, cancel := context.WithTimeout(bg, sessionListTimeout)
+func (c *recipeCatalog) run(lt *lifetime, f *recipeListing, list func(context.Context) ([]marotte.Recipe, error)) {
+	cctx, cancel := context.WithTimeout(lt.shutdownCtx, sessionListTimeout)
 	defer cancel()
 	recipes, err := list(cctx)
 	if recipes == nil && err == nil {
@@ -166,12 +186,14 @@ func (c *recipeCatalog) run(
 	if c.flight == f {
 		c.flight = nil
 	}
-	if err == nil && gen >= c.heldGen {
-		c.held, c.heldGen = recipes, gen
+	if err == nil && f.gen >= c.heldGen {
+		c.held, c.heldGen = recipes, f.gen
 	}
 	refreshed := c.shownStale && c.heldGen == c.gen
 	if refreshed {
 		c.shownStale = false
+	} else if c.shownStale && err == nil {
+		_, _ = c.joinLocked(lt, list)
 	}
 	c.mu.Unlock()
 	close(f.done)

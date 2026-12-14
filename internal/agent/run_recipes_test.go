@@ -304,7 +304,7 @@ func getRecipes(mux *http.ServeMux) *httptest.ResponseRecorder {
 }
 
 // KAS's recipes_changed and the engine's end each make the held catalog stale: a listing that goes unanswered shows
-// it marked stale, and a launch no longer takes it without a listing.
+// it marked stale.
 func TestRecipesRoute_ACatalogChangeOrEngineEndMakesTheHoldStale(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -332,40 +332,118 @@ func TestRecipesRoute_ACatalogChangeOrEngineEndMakesTheHoldStale(t *testing.T) {
 	}
 }
 
-// A listing that began before a catalog change is held only as stale, since its answer may predate the change, and a
-// lookup after the change starts a listing of its own.
-func TestRecipeCatalog_AListingOverlappingAChangeIsHeldStaleAndNotJoined(t *testing.T) {
+// A listing that began before a catalog change does not hold a lookup after it, which starts a listing of its own, and
+// the older listing landing last never replaces the newer hold.
+func TestRecipeCatalog_AListingOverlappingAChangeIsNotJoinedAndNeverReplacesANewerHold(t *testing.T) {
 	t.Parallel()
-	h, br, mux := runDefaultsHub(t)
-	release := make(chan struct{})
-	br.blockOn = map[string]chan struct{}{methodKiroWorkflowListRecipes: release}
+	h, br, _ := runDefaultsHub(t)
+	releaseEarly := holdCall(t, br, methodKiroWorkflowListRecipes)
+	var earlyRecipes []marotte.Recipe
+	var earlyStale bool
 	early := make(chan error, 1)
 	go func() {
-		_, _, err := h.runs.recipeList(t.Context())
+		var err error
+		earlyRecipes, earlyStale, err = h.runs.recipeList(t.Context())
 		early <- err
 	}()
 	waitFor(t, func() bool { return listRecipesCalls(br) >= 1 })
 	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
+	addedRecipe(br)
+	releaseLate := holdCall(t, br, methodKiroWorkflowListRecipes)
 	late := make(chan error, 1)
 	go func() {
 		_, err := h.runs.recipeBySource(t.Context(), "bundled://publish")
 		late <- err
 	}()
 	waitFor(t, func() bool { return listRecipesCalls(br) >= 2 })
-	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
-	close(release)
-	if err := <-early; err != nil {
-		t.Fatalf("the overlapping listing: %v", err)
-	}
+	releaseLate()
 	if err := <-late; err != nil {
 		t.Fatalf("the lookup after the change: %v", err)
 	}
-	if _, stale := h.runs.recipes.heldCatalog(); !stale {
-		t.Error("a listing that overlapped a change is held fresh, want stale")
+	releaseEarly()
+	if err := <-early; err != nil {
+		t.Fatalf("the overlapping listing: %v", err)
 	}
-	slowListing(br)
-	if rec := getRecipes(mux); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"stale":true`) {
-		t.Errorf("GET /api/recipes = %d %s, want the overlapping listing marked stale", rec.Code, rec.Body.String())
+	if earlyStale || len(earlyRecipes) != 2 {
+		t.Errorf("the overlapping listing answered %d recipes, stale %v, want the newer hold's 2, fresh",
+			len(earlyRecipes), earlyStale)
+	}
+	if held, stale := h.runs.recipes.heldCatalog(); stale || len(held) != 2 {
+		t.Errorf("hold = %d recipes, stale %v, want the newer listing's 2, fresh", len(held), stale)
+	}
+}
+
+// Staleness is read when the recipe list answers, not when it asks: a change reported while its listing runs makes that
+// listing's answer stale, and a listing begun after the change replaces the hold and tells the list to read again, with
+// no further request.
+func TestRecipesRoute_AChangeDuringTheListingAnswersStaleThenRelists(t *testing.T) {
+	t.Parallel()
+	h, br, mux := runDefaultsHub(t)
+	holdCatalog(t, h)
+	release := holdCall(t, br, methodKiroWorkflowListRecipes)
+	got := make(chan *httptest.ResponseRecorder, 1)
+	go func() { got <- getRecipes(mux) }()
+	waitFor(t, func() bool { return listRecipesCalls(br) >= 2 })
+	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
+	addedRecipe(br)
+	release()
+
+	rec := <-got
+	var body marotte.RecipesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK ||
+		len(body.Recipes) != 1 || !body.Stale {
+		t.Fatalf("GET /api/recipes across a change = %d %s, want the listing's one recipe, marked stale",
+			rec.Code, rec.Body.String())
+	}
+	waitFor(t, func() bool { held, stale := h.runs.recipes.heldCatalog(); return len(held) == 2 && !stale })
+	awaitEventCount(t, h, marotte.EventRecipesChanged, 2)
+}
+
+// A listing that lands with no stale answer shown tells nobody: the recipe list reads again on recipes_changed, so a
+// broadcast per listing would make every read start another.
+func TestRecipesRoute_AListingWithNothingShownStaleBroadcastsNothing(t *testing.T) {
+	t.Parallel()
+	h, _, mux := runDefaultsHub(t)
+	holdCatalog(t, h)
+	if rec := getRecipes(mux); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"stale"`) {
+		t.Fatalf("GET /api/recipes = %d %s, want a fresh listing", rec.Code, rec.Body.String())
+	}
+	joinInflight(h)
+	if n := len(eventsOfType(h, marotte.EventRecipesChanged)); n != 0 {
+		t.Errorf("recipes_changed events = %d, want 0 with nothing shown stale", n)
+	}
+}
+
+// A launch from a stale hold takes the hold's recipe name, which a rename since may have moved off the run KAS lists,
+// so the one-live-run rule also reads marotte's lease of that name: a second launch from the same stale hold is
+// refused while the first runs.
+func TestLaunch_ASecondLaunchFromAStaleHoldMeetsTheFirstAcrossARename(t *testing.T) {
+	saved := recipeListPatience
+	recipeListPatience = 10 * time.Millisecond
+	t.Cleanup(func() { recipeListPatience = saved })
+	h, br, mux := runDefaultsHub(t, withAnswerBudget(time.Second))
+	openAttachChat(t, h)
+	holdCatalog(t, h)
+	h.dispatchWorkspace(context.Background(), "chat-1", nil, recipesChangedFrame())
+	br.setCallResult(methodKiroWorkflowListRecipes,
+		json.RawMessage(`{"recipes":[{"name":"publish-v2","source":"bundled://publish"}]}`))
+	holdCall(t, br, methodKiroWorkflowListRecipes)
+	launch := func() *httptest.ResponseRecorder {
+		return answeredWithin(t, func(w http.ResponseWriter) {
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/runs",
+				strings.NewReader(`{"source":"bundled://publish","chat_id":"c1"}`)))
+		})
+	}
+	if rec := launch(); rec.Code != http.StatusOK {
+		t.Fatalf("first POST /api/runs = %d %s, want 200 from the stale hold", rec.Code, rec.Body.String())
+	}
+	br.setCallResult(methodKiroWorkflowList, json.RawMessage(
+		`{"runs":[{"workflowId":"wf_pick","name":"publish-v2","workflowName":"publish-v2","status":"running"}]}`,
+	))
+	rec := launch()
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), string(marotte.RunLaunchRecipeBusy)) {
+		t.Errorf("second POST /api/runs = %d %s, want 409 %s naming the first run",
+			rec.Code, rec.Body.String(), marotte.RunLaunchRecipeBusy)
 	}
 }
 

@@ -4112,7 +4112,10 @@ export interface Recipe {
 /** RecipesResponse is GET /api/recipes's reply. */
 export interface RecipesResponse {
   recipes: Recipe[];
-  /** Stale is a held list from before a catalog change kiro-cli reported, answered while a fresh listing runs. */
+  /**
+   * Stale is a held list answered in place of a fresh listing after kiro-cli reported a catalog change or its
+   * engine restarted.
+   */
   stale?: boolean;
 }
 

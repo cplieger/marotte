@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -89,6 +90,36 @@ func TestRecipesRoute_AReadWithoutEngineWaitAnswersAtOnceWhileTheEngineStarts(t 
 			}
 		})
 	}
+}
+
+// A stale hold answered while no engine is ready starts the fresh listing, which waits for the engine, and its landing
+// tells the recipe list to read again, since nothing else re-asks an answered read.
+func TestRecipesRoute_AStaleHoldAnsweredWhileTheEngineStartsIsRelistedOnceReady(t *testing.T) {
+	t.Parallel()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	gate := make(chan struct{})
+	src.startGate = gate
+	o := ownerFixture(t, src, engineHooks{})
+	o.start()
+	var refreshes atomic.Int32
+	runs := &Runs{engine: o, lifecycle: o.lt}
+	runs.recipes.held = []marotte.Recipe{{Name: "held-recipe", Source: "bundled://held-recipe"}}
+	runs.recipes.invalidate()
+	runs.recipes.refreshed = func() { refreshes.Add(1) }
+	mux := http.NewServeMux()
+	(&runRoutes{runs: runs}).register(mux)
+	ctx, cancel := context.WithTimeout(marotte.WithoutEngineWait(t.Context()), readBudget)
+	defer cancel()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/recipes", nil))
+	if ctx.Err() != nil {
+		t.Errorf("GET /api/recipes waited for its budget (%d %s), want an answer at once", rec.Code, rec.Body.String())
+	}
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"stale":true`) {
+		t.Fatalf("GET /api/recipes = %d %s, want the held catalog marked stale", rec.Code, rec.Body.String())
+	}
+	close(gate)
+	waitFor(t, func() bool { return refreshes.Load() == 1 })
 }
 
 // An unmarked caller (a command, a session door) still waits for the engine, and a marked read on a ready engine
