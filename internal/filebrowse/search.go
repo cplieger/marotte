@@ -105,6 +105,11 @@ const (
 	matchKindDir FileMatchKind = "dir"
 )
 
+// Values lists FileMatchKind's wire members in declaration order.
+func (FileMatchKind) Values() []string {
+	return []string{string(matchKindContent), string(matchKindName), string(matchKindDir)}
+}
+
 // MatchRange is one highlighted span, in UTF-16 code units: the client slices a JS string with it.
 type MatchRange struct {
 	Start int `json:"start"`

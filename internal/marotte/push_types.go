@@ -51,6 +51,18 @@ const (
 	PushKindBotRule PushKind = "bot_rule"
 )
 
+// Values lists PushKind's wire members in declaration order.
+func (PushKind) Values() []string {
+	return []string{
+		string(PushKindAgentFinished),
+		string(PushKindPermission),
+		string(PushKindPRStatus),
+		string(PushKindRunOutcome),
+		string(PushKindSignIn),
+		string(PushKindBotRule),
+	}
+}
+
 // pushKinds is the authoritative set of push notification kinds, from which PushKind.Valid()
 // derives. Add a kind HERE before push.kindRegistry: the registry's init panics on a kind Valid()
 // rejects, while the reverse order silently drops the kind in preflightSend.
@@ -176,6 +188,11 @@ const (
 	NoticeShown    NoticeOutcome = "shown"
 	NoticeDeclined NoticeOutcome = "declined"
 )
+
+// Values lists NoticeOutcome's wire members in declaration order.
+func (NoticeOutcome) Values() []string {
+	return []string{string(NoticeShown), string(NoticeDeclined)}
+}
 
 // NoticeReport is a page's report to POST /api/events/notice about the notice ID.
 type NoticeReport struct {

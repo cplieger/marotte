@@ -30,6 +30,18 @@ const (
 	WakeReasonUnknown WakeReason = "unknown"
 )
 
+// Values lists WakeReason's wire members in declaration order.
+func (WakeReason) Values() []string {
+	return []string{
+		string(WakeReasonStepMessage),
+		string(WakeReasonRunFinished),
+		string(WakeReasonRewake),
+		string(WakeReasonJobEnded),
+		string(WakeReasonJobCheckIn),
+		string(WakeReasonUnknown),
+	}
+}
+
 // WakeNote marks a step message KAS wrote about a run rather than a step's own send_message.
 type WakeNote string
 
@@ -42,6 +54,11 @@ const (
 	// MaxIterations come from the run's typed pause, not the note's sentence.
 	WakeNoteRepeatCap WakeNote = "repeat_cap"
 )
+
+// Values lists WakeNote's wire members in declaration order.
+func (WakeNote) Values() []string {
+	return []string{string(WakeNoteNetwork), string(WakeNoteNetworkLost), string(WakeNoteRepeatCap)}
+}
 
 // WakeSteer is a workflow message a wake names, copied from its row (ID) when the wake was
 // recorded, so the header and the rail read the wake alone. RunName is the run's display name

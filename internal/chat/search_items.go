@@ -34,6 +34,21 @@ const (
 	itemTurn ItemKind = "turn"
 )
 
+// Values lists ItemKind's wire members in declaration order.
+func (ItemKind) Values() []string {
+	return []string{
+		string(itemHeader),
+		string(itemMessage),
+		string(itemReasoning),
+		string(itemTool),
+		string(itemSteer),
+		string(itemPlan),
+		string(itemNotice),
+		string(itemTurnFailure),
+		string(itemTurn),
+	}
+}
+
 // searchItem is one item and every segment it renders.
 type searchItem struct {
 	// call and result are a tool item's payloads, which `file:` reads; title is its drawn title, which `tool:` reads.

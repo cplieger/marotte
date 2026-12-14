@@ -34,6 +34,17 @@ const (
 	forgeUnusable ForgeStatus = "unusable"
 )
 
+// Values lists ForgeStatus's wire members in declaration order.
+func (ForgeStatus) Values() []string {
+	return []string{
+		string(forgeConnected),
+		string(forgeRetrying),
+		string(forgeRefused),
+		string(forgeReconnect),
+		string(forgeUnusable),
+	}
+}
+
 // ForgeError is why a connection is not connected, in the error envelope's
 // terms.
 type ForgeError struct {

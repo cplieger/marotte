@@ -59,6 +59,16 @@ const (
 	refusalInvalidFileID RefusalCode = "invalid_file_id"
 )
 
+// Values lists RefusalCode's wire members in declaration order.
+func (RefusalCode) Values() []string {
+	return []string{
+		string(refusalChanged),
+		string(refusalTooLarge),
+		string(refusalBinary),
+		string(refusalInvalidFileID),
+	}
+}
+
 // ContentKind classifies the bytes on disk behind a refused stale save.
 type ContentKind string
 
@@ -72,6 +82,16 @@ const (
 	// contentTooLarge is a file now over WholeFileMax; no content is sent.
 	contentTooLarge ContentKind = "too_large"
 )
+
+// Values lists ContentKind's wire members in declaration order.
+func (ContentKind) Values() []string {
+	return []string{
+		string(contentText),
+		string(contentBinary),
+		string(contentNotUTF8),
+		string(contentTooLarge),
+	}
+}
 
 // FileRefusal is the error body of the viewer routes that a client branches on.
 type FileRefusal struct {

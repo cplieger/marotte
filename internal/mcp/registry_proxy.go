@@ -191,6 +191,11 @@ const (
 	reasonUnavailable RegistryFailureReason = "unavailable"
 )
 
+// Values lists RegistryFailureReason's wire members in declaration order.
+func (RegistryFailureReason) Values() []string {
+	return []string{string(reasonRateLimited), string(reasonRejected), string(reasonUnavailable)}
+}
+
 const registryUnavailable = "registry unavailable"
 
 func classifyRegistryFailure(err error) RegistrySearchFailure {

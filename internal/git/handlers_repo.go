@@ -327,6 +327,11 @@ const (
 	showNotUTF8 ShowRefusalCode = "not_utf8"
 )
 
+// Values lists ShowRefusalCode's wire members in declaration order.
+func (ShowRefusalCode) Values() []string {
+	return []string{string(showTooLarge), string(showBinary), string(showNotUTF8)}
+}
+
 // ShowRefusal is a refused GET /api/git/show's body; it carries no content.
 type ShowRefusal struct {
 	Error string          `json:"error"`

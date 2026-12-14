@@ -46,6 +46,42 @@ const (
 	EntryKindAppCall          EntryKind = "app_call"
 )
 
+// Values lists EntryKind's wire members in declaration order.
+func (EntryKind) Values() []string {
+	return []string{
+		string(EntryKindTurnOpen),
+		string(EntryKindTurnBind),
+		string(EntryKindTurnWake),
+		string(EntryKindRunNamed),
+		string(EntryKindText),
+		string(EntryKindThinking),
+		string(EntryKindToolCall),
+		string(EntryKindToolResult),
+		string(EntryKindToolRan),
+		string(EntryKindSteer),
+		string(EntryKindSteerAck),
+		string(EntryKindSteerDelivered),
+		string(EntryKindSteerCleared),
+		string(EntryKindPlan),
+		string(EntryKindCompaction),
+		string(EntryKindCompactionFailed),
+		string(EntryKindSafetyBlocked),
+		string(EntryKindModelSwitched),
+		string(EntryKindModelRouted),
+		string(EntryKindModelFallback),
+		string(EntryKindModeSwitched),
+		string(EntryKindProfileSwitched),
+		string(EntryKindTurnRevert),
+		string(EntryKindContextReset),
+		string(EntryKindReconciled),
+		string(EntryKindTurnClose),
+		string(EntryKindStepGraded),
+		string(EntryKindJobEnded),
+		string(EntryKindCodeReviewNotice),
+		string(EntryKindAppCall),
+	}
+}
+
 // Entry is one sealed row of a turn's log. Every field but Payload is the
 // envelope. An Entry exists on disk and on the wire only after its payload is
 // frozen and its Seq assigned; open state is OpenEntry.
@@ -93,6 +129,18 @@ const (
 	TurnOpenNameRevert        TurnOpenSourceName = "revert"
 	TurnOpenNameWorkflowStep  TurnOpenSourceName = "workflow_step"
 )
+
+// Values lists TurnOpenSourceName's wire members in declaration order.
+func (TurnOpenSourceName) Values() []string {
+	return []string{
+		string(TurnOpenNamePrompt),
+		string(TurnOpenNameWireTurnStart),
+		string(TurnOpenNameEmptyRetry),
+		string(TurnOpenNameEvent),
+		string(TurnOpenNameRevert),
+		string(TurnOpenNameWorkflowStep),
+	}
+}
 
 // Name is s spelled for the wire. Total over the declared TurnOpenSource members;
 // an out-of-range value answers "" rather than a name it does not have.
@@ -301,6 +349,11 @@ const (
 	SteerReasonHookBlocked SteerReason = "hook_blocked"
 )
 
+// Values lists SteerReason's wire members in declaration order.
+func (SteerReason) Values() []string {
+	return []string{string(SteerReasonRestart), string(SteerReasonBoundary), string(SteerReasonHookBlocked)}
+}
+
 // EntrySteer is the steer payload. Text has the `[notification/<sev>]` prefix stripped; Severity
 // (KAS's vocabulary) is set on a note KAS's buffer carried; State is absent where nothing stamped it
 // (a replay-projected steer, a workflow message). OriginRun is the run a note came from. ProducedTs
@@ -468,6 +521,11 @@ const (
 	ModelSwitchReasonDefaultUnavailable ModelSwitchReason = "default_unavailable"
 )
 
+// Values lists ModelSwitchReason's wire members in declaration order.
+func (ModelSwitchReason) Values() []string {
+	return []string{string(ModelSwitchReasonUnavailable), string(ModelSwitchReasonRepinned), string(ModelSwitchReasonDefaultUnavailable)}
+}
+
 // ModeSwitchSource says who applied a mode switch; a closed enum because the renderer
 // branches on it.
 type ModeSwitchSource string
@@ -481,6 +539,11 @@ const (
 	// the Plan-to-Execute flip at turn end, or an approved switch_mode tool call.
 	ModeSwitchSourceAgent ModeSwitchSource = "agent"
 )
+
+// Values lists ModeSwitchSource's wire members in declaration order.
+func (ModeSwitchSource) Values() []string {
+	return []string{string(ModeSwitchSourceUser), string(ModeSwitchSourceAgent)}
+}
 
 // EntryModeSwitched is the mode_switched payload. From and To are mode ids, so a mode the
 // catalog no longer offers still renders; From is empty when no mode was recorded.
@@ -518,6 +581,11 @@ type TurnRevertCause string
 // TurnRevertCauseRewind is the only cause: a rewind the reader asked for.
 const TurnRevertCauseRewind TurnRevertCause = "rewind"
 
+// Values lists TurnRevertCause's wire members in declaration order.
+func (TurnRevertCause) Values() []string {
+	return []string{string(TurnRevertCauseRewind)}
+}
+
 // EntryContextReset is the context_reset payload: the chat moved to another engine session that
 // lacks turns above this entry, so the agent does not remember them.
 type EntryContextReset struct {
@@ -542,6 +610,16 @@ const (
 	ContextResetLaunchingSession ContextResetCause = "launching_session"
 )
 
+// Values lists ContextResetCause's wire members in declaration order.
+func (ContextResetCause) Values() []string {
+	return []string{
+		string(ContextResetSessionMissing),
+		string(ContextResetLoadFailed),
+		string(ContextResetEmptyRetry),
+		string(ContextResetLaunchingSession),
+	}
+}
+
 // EntryToolRan records that a frame showed its call reach TerminalID, so no hook refused the call; it draws nothing
 // and is filed at most once per (turn, call) (Settlement.Settle).
 type EntryToolRan struct {
@@ -560,6 +638,11 @@ const (
 	// AppCallByBotFloor: an unattended chat, where nobody can answer an ask, refused it.
 	AppCallByBotFloor AppCallDecider = "bot-floor"
 )
+
+// Values lists AppCallDecider's wire members in declaration order.
+func (AppCallDecider) Values() []string {
+	return []string{string(AppCallByPolicy), string(AppCallByUser), string(AppCallByBotFloor)}
+}
 
 // AppCallStatus is how an MCP App view's own tool call ended.
 type AppCallStatus string
@@ -581,6 +664,21 @@ const (
 	AppCallAsking  AppCallStatus = "asking"
 	AppCallRunning AppCallStatus = "running"
 )
+
+// Values lists AppCallStatus's wire members in declaration order.
+func (AppCallStatus) Values() []string {
+	return []string{
+		string(AppCallDone),
+		string(AppCallError),
+		string(AppCallDenied),
+		string(AppCallCancelled),
+		string(AppCallRefused),
+		string(AppCallStarted),
+		string(AppCallUnknown),
+		string(AppCallAsking),
+		string(AppCallRunning),
+	}
+}
 
 // EntryAppCall is the app_call payload: one tool call an MCP App view made itself, in the turn and lane of the card
 // ToolCallID names, because the engine records none. A call that reaches the engine files a started row before it
@@ -771,6 +869,20 @@ const FailureKindPromptBlocked FailureKind = "prompt_blocked"
 // FailureKindGatewayKey is a turn the organization's gateway refused because kiro-cli holds no key for it, or the
 // gateway rejected the one held: the remedy is entering a key in Settings.
 const FailureKindGatewayKey FailureKind = "gateway_key"
+
+// Values lists FailureKind's wire members in declaration order.
+func (FailureKind) Values() []string {
+	return []string{
+		string(FailureKindContextLimit),
+		string(FailureKindModelCallLimit),
+		string(FailureKindEmptyAnswer),
+		string(FailureKindSignIn),
+		string(FailureKindSignInUnreachable),
+		string(FailureKindAPIKeyRefused),
+		string(FailureKindPromptBlocked),
+		string(FailureKindGatewayKey),
+	}
+}
 
 // SignIn reports a failure of the Kiro sign-in, whichever its cause.
 func (k FailureKind) SignIn() bool {

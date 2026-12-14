@@ -36,6 +36,16 @@ const (
 	BackupUnrecorded BackupState = "unrecorded"
 )
 
+// Values lists BackupState's wire members in declaration order.
+func (BackupState) Values() []string {
+	return []string{
+		string(BackupVerified),
+		string(BackupPending),
+		string(BackupDiffers),
+		string(BackupUnrecorded),
+	}
+}
+
 // Key is one key pair in the SSH directory, described by its public half only. Ref is the private half's path
 // relative to the SSH directory, "marotte-keys/<name>/id" for a managed pair or "<name>" for a legacy flat one;
 // Location is "managed" or "legacy".
@@ -65,6 +75,16 @@ const (
 	// KeyUnreadable is a private half ssh-keygen cannot read without a passphrase.
 	KeyUnreadable KeyStatus = "unreadable"
 )
+
+// Values lists KeyStatus's wire members in declaration order.
+func (KeyStatus) Values() []string {
+	return []string{
+		string(KeyUsable),
+		string(KeyMissing),
+		string(KeyMismatched),
+		string(KeyUnreadable),
+	}
+}
 
 // Host is one alias ssh resolves. A managed host has Key set to a key's ref and IdentityFile is that key's path,
 // with KeyStatus that key's status, and Revision names its stored block; a hand-written one has Key "", no
@@ -99,6 +119,11 @@ const (
 	MappingUnverified MappingState = "unverified"
 )
 
+// Values lists MappingState's wire members in declaration order.
+func (MappingState) Values() []string {
+	return []string{string(MappingVerified), string(MappingOverridden), string(MappingUnverified)}
+}
+
 // Save is a host Save's answer: the View after it and whether ssh was seen to use the saved mapping.
 type Save struct {
 	Verification Verification `json:"verification"`
@@ -122,6 +147,11 @@ const (
 	VerificationUnverified VerificationState = "unverified"
 )
 
+// Values lists VerificationState's wire members in declaration order.
+func (VerificationState) Values() []string {
+	return []string{string(VerificationVerified), string(VerificationUnverified)}
+}
+
 // VerificationReason is why a published Save is unverified.
 type VerificationReason string
 
@@ -134,6 +164,11 @@ const (
 	// VerificationUnevaluated is ssh -G failing on the published tree; no File.
 	VerificationUnevaluated VerificationReason = "unevaluated"
 )
+
+// Values lists VerificationReason's wire members in declaration order.
+func (VerificationReason) Values() []string {
+	return []string{string(VerificationInterference), string(VerificationUnreadable), string(VerificationUnevaluated)}
+}
 
 // ProblemCode names why part of the SSH directory is missing from a View.
 type ProblemCode string
@@ -159,6 +194,18 @@ const (
 	ProblemConfigBackup ProblemCode = "config_backup"
 )
 
+// Values lists ProblemCode's wire members in declaration order.
+func (ProblemCode) Values() []string {
+	return []string{
+		string(ProblemConfigUnreadable),
+		string(ProblemManagedBlockSkipped),
+		string(ProblemRecoveryNeeded),
+		string(ProblemKeyStorageUnsupported),
+		string(ProblemDisplacedFull),
+		string(ProblemConfigBackup),
+	}
+}
+
 // Problem is one part of the SSH directory a View leaves out.
 type Problem struct {
 	Code    ProblemCode `json:"code"`
@@ -179,6 +226,17 @@ const (
 	ScanRevoked     ScanState = "revoked"
 	ScanUnreachable ScanState = "unreachable"
 )
+
+// Values lists ScanState's wire members in declaration order.
+func (ScanState) Values() []string {
+	return []string{
+		string(ScanNew),
+		string(ScanPinned),
+		string(ScanChanged),
+		string(ScanRevoked),
+		string(ScanUnreachable),
+	}
+}
 
 // Scan is the host keys one alias presented. HostPattern is the name ssh looks the host up by in known_hosts.
 type Scan struct {
@@ -207,6 +265,18 @@ const (
 	CheckUnreachable    CheckCode = "unreachable"
 	CheckFailed         CheckCode = "failed"
 )
+
+// Values lists CheckCode's wire members in declaration order.
+func (CheckCode) Values() []string {
+	return []string{
+		string(CheckOK),
+		string(CheckAuthRefused),
+		string(CheckHostKeyUnknown),
+		string(CheckHostKeyChanged),
+		string(CheckUnreachable),
+		string(CheckFailed),
+	}
+}
 
 // CheckResult is the result of a test login; Detail is ssh's last stderr line.
 type CheckResult struct {
@@ -287,6 +357,41 @@ const (
 	// ssh-keygen's answer for the host passed its cap.
 	ReasonLookupIncomplete Reason = "lookup_incomplete"
 )
+
+// Values lists Reason's wire members in declaration order.
+func (Reason) Values() []string {
+	return []string{
+		string(ReasonAliasTaken),
+		string(ReasonHandWritten),
+		string(ReasonUnknownAlias),
+		string(ReasonJumpInUse),
+		string(ReasonHostMoved),
+		string(ReasonRemoveUnverified),
+		string(ReasonKeyExists),
+		string(ReasonKeyStorageUnsupported),
+		string(ReasonKeyWriteFailed),
+		string(ReasonKeyWriteUncertain),
+		string(ReasonKeyUnusable),
+		string(ReasonConfigUnreadable),
+		string(ReasonOverridden),
+		string(ReasonConfigUnsupported),
+		string(ReasonConfigTooLarge),
+		string(ReasonConfigChanged),
+		string(ReasonConfigConflict),
+		string(ReasonIncludeMissing),
+		string(ReasonConfigWriteFailed),
+		string(ReasonSSHUnavailable),
+		string(ReasonResolveFailed),
+		string(ReasonKeyMoved),
+		string(ReasonStateMoved),
+		string(ReasonTargetMoved),
+		string(ReasonNotPinned),
+		string(ReasonConfigMismatch),
+		string(ReasonSSHDirMoved),
+		string(ReasonConfigChangedDuringCheck),
+		string(ReasonLookupIncomplete),
+	}
+}
 
 // Refusal is the body of a coded /api/ssh refusal; each field is set only for the codes its own comment names, and
 // every path is relative to ~/.ssh.

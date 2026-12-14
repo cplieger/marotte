@@ -19,6 +19,19 @@ const (
 	BackgroundJobDetached BackgroundJobState = "detached"
 )
 
+// Values lists BackgroundJobState's wire members in declaration order.
+func (BackgroundJobState) Values() []string {
+	return []string{
+		string(BackgroundJobRunning),
+		string(BackgroundJobCompleted),
+		string(BackgroundJobFailed),
+		string(BackgroundJobCancelled),
+		string(BackgroundJobTimedOut),
+		string(BackgroundJobOutcomeUnknown),
+		string(BackgroundJobDetached),
+	}
+}
+
 // BackgroundJob marks a tool call kiro-cli moved into a background job (_meta.kiro.job). End is nil while
 // the job runs.
 type BackgroundJob struct {

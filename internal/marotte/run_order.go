@@ -20,6 +20,16 @@ const (
 	RunKindCompaction RunEntryKind = "compaction"
 )
 
+// Values lists RunEntryKind's wire members in declaration order.
+func (RunEntryKind) Values() []string {
+	return []string{
+		string(RunKindTurn),
+		string(RunKindRow),
+		string(RunKindRetry),
+		string(RunKindRevert),
+	}
+}
+
 // TurnKind reports a kind whose take opens a turn.
 func (k RunEntryKind) TurnKind() bool {
 	return k == RunKindTurn || k == RunKindRow || k == RunKindRetry
@@ -52,6 +62,21 @@ const (
 	RunClosing RunEntryState = "closing"
 )
 
+// Values lists RunEntryState's wire members in declaration order.
+func (RunEntryState) Values() []string {
+	return []string{
+		string(RunPending),
+		string(RunPaused),
+		string(RunHeld),
+		string(RunOffered),
+		string(RunInKAS),
+		string(RunStarting),
+		string(RunRunning),
+		string(RunStopping),
+		string(RunClosing),
+	}
+}
+
 // Live reports a state that holds the chat: live entries form the list's prefix.
 func (s RunEntryState) Live() bool {
 	return s == RunStarting || s == RunRunning || s == RunStopping || s == RunClosing
@@ -79,6 +104,23 @@ const (
 	RunFromCompact  RunEntryOrigin = "compact"
 )
 
+// Values lists RunEntryOrigin's wire members in declaration order.
+func (RunEntryOrigin) Values() []string {
+	return []string{
+		string(RunFromPrompt),
+		string(RunFromQueue),
+		string(RunFromTangent),
+		string(RunFromSummary),
+		string(RunFromRetry),
+		string(RunFromWire),
+		string(RunFromRun),
+		string(RunFromCarried),
+		string(RunFromRewind),
+		string(RunFromNotify),
+		string(RunFromThrottle),
+	}
+}
+
 // endsWithLife reports an origin whose entries no new life keeps: a re-send and a continue, whose turn or schedule
 // belongs to the life that owed it.
 func (o RunEntryOrigin) endsWithLife() bool { return o == RunFromRetry || o == RunFromThrottle }
@@ -92,6 +134,11 @@ const (
 	// RunWantPrompt is only ever taken as its own turn.
 	RunWantPrompt RunWant = "prompt"
 )
+
+// Values lists RunWant's wire members in declaration order.
+func (RunWant) Values() []string {
+	return []string{string(RunWantEither), string(RunWantPrompt)}
+}
 
 // AutoContinue is one attempt of the continue marotte queues by itself after a turn that failed on a model throttle.
 type AutoContinue struct {
@@ -148,6 +195,11 @@ const (
 	SendSteer  SendVerb = "steer"
 	SendQueue  SendVerb = "queue"
 )
+
+// Values lists SendVerb's wire members in declaration order.
+func (SendVerb) Values() []string {
+	return []string{string(SendPrompt), string(SendSteer), string(SendQueue)}
+}
 
 // SendKind is the shape of a send VerbFor places.
 type SendKind uint8
@@ -219,6 +271,19 @@ const (
 	waitBotPaused RunWaitAfter = "bot_paused"
 )
 
+// Values lists RunWaitAfter's wire members in declaration order.
+func (RunWaitAfter) Values() []string {
+	return []string{
+		string(waitRunning),
+		string(waitStarting),
+		string(waitNext),
+		string(waitTurns),
+		string(waitHeld),
+		string(waitPaused),
+		string(waitBotPaused),
+	}
+}
+
 // RunWait is when an entry runs, counted from the entries ahead of it.
 type RunWait struct {
 	After RunWaitAfter `json:"after"`
@@ -237,6 +302,11 @@ const (
 	// sendNowNow stops nothing: the row goes next once what is live ends.
 	sendNowNow SendNowKind = "now"
 )
+
+// Values lists SendNowKind's wire members in declaration order.
+func (SendNowKind) Values() []string {
+	return []string{string(sendNowStop), string(sendNowNow)}
+}
 
 // RunEntryView is one entry as the header draws it.
 type RunEntryView struct {

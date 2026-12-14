@@ -18,6 +18,16 @@ const (
 	SignInNone SignInState = "none"
 )
 
+// Values lists SignInState's wire members in declaration order.
+func (SignInState) Values() []string {
+	return []string{
+		string(SignInOK),
+		string(SignInFailing),
+		string(SignInSignedOut),
+		string(SignInNone),
+	}
+}
+
 // SignInCause names why the state is not ok.
 type SignInCause string
 
@@ -33,6 +43,16 @@ const (
 	// every sign-in while the key is set, so only replacing it helps.
 	SignInCauseAPIKeyRefused SignInCause = "api_key_refused"
 )
+
+// Values lists SignInCause's wire members in declaration order.
+func (SignInCause) Values() []string {
+	return []string{
+		string(SignInCauseProviderUnreachable),
+		string(SignInCauseRejected),
+		string(SignInCauseRefused),
+		string(SignInCauseAPIKeyRefused),
+	}
+}
 
 // SignInHealthVersion orders snapshots that reach a reader by two paths, GET /api/whoami and the signin_health
 // event, as EngineStatusVersion does: newer is the higher (BootMS, Seq), compared in that order.

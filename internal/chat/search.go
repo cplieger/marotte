@@ -50,6 +50,25 @@ const (
 	segmentWake SegmentKind = "wake"
 )
 
+// Values lists SegmentKind's wire members in declaration order.
+func (SegmentKind) Values() []string {
+	return []string{
+		string(segmentContent),
+		string(segmentReasoning),
+		string(segmentToolTitle),
+		string(segmentToolDiff),
+		string(segmentToolDenial),
+		string(segmentToolInput),
+		string(segmentToolOutput),
+		string(segmentSteer),
+		string(segmentPrompt),
+		string(segmentPlan),
+		string(segmentAttachment),
+		string(segmentTurnFailure),
+		string(segmentWake),
+	}
+}
+
 // Hit is one matching item; the client pages its turn in, opens the containers holding it and marks its terms.
 type Hit struct {
 	// Caller is set on a hit in a prompt or steer an API caller sent, so a result names who sent the words.

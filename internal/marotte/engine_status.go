@@ -13,6 +13,16 @@ const (
 	EngineDown       EngineState = "down"
 )
 
+// Values lists EngineState's wire members in declaration order.
+func (EngineState) Values() []string {
+	return []string{
+		string(EngineStarting),
+		string(EngineReady),
+		string(EngineRestarting),
+		string(EngineDown),
+	}
+}
+
 // EngineReason names what a pending restart would apply: a Settings key whose engine value differs from the one the
 // running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch, EngineReasonSignOut or
 // EngineReasonIdentityProvider.

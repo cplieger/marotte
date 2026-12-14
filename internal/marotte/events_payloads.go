@@ -88,6 +88,11 @@ type AlwaysAllowBlock string
 // match this command, so a saved rule would be a permanent no-op in permissions.yaml.
 const AlwaysAllowBlockUnparseable AlwaysAllowBlock = "unparseable"
 
+// Values lists AlwaysAllowBlock's wire members in declaration order.
+func (AlwaysAllowBlock) Values() []string {
+	return []string{string(AlwaysAllowBlockUnparseable)}
+}
+
 // RejectionNote names which note a permission card offers with its reject_once option.
 // KAS hands either note to the model as the user's reason; on a plan approval it also
 // keeps the note and gives it to the steps of the next approved plan as a correction.
@@ -99,6 +104,11 @@ const (
 	// RejectionNotePlanEdits is a workflow plan approval's note: the edits the user wants.
 	RejectionNotePlanEdits RejectionNote = "plan_edits"
 )
+
+// Values lists RejectionNote's wire members in declaration order.
+func (RejectionNote) Values() []string {
+	return []string{string(RejectionNoteReason), string(RejectionNotePlanEdits)}
+}
 
 // AlwaysReach names what the rule an always answer saves covers: marotte's word for it, which
 // only the server can pick, since it knows whether a step asked and which lane the ask came on.
@@ -117,6 +127,17 @@ const (
 	// AlwaysReachUser is a rule saved to the user permissions file, which every session reads.
 	AlwaysReachUser AlwaysReach = "user"
 )
+
+// Values lists AlwaysReach's wire members in declaration order.
+func (AlwaysReach) Values() []string {
+	return []string{
+		string(AlwaysReachChat),
+		string(AlwaysReachStep),
+		string(AlwaysReachRun),
+		string(AlwaysReachLaunchingChat),
+		string(AlwaysReachUser),
+	}
+}
 
 // MCPToolIdentity names the MCP server and tool KAS reports behind a permission request or a
 // tool call; both halves are set or the value is nil.
@@ -260,6 +281,11 @@ const (
 	DecisionKindUserInput   DecisionKind = "user_input"
 )
 
+// Values lists DecisionKind's wire members in declaration order.
+func (DecisionKind) Values() []string {
+	return []string{string(DecisionKindPermission), string(DecisionKindElicitation), string(DecisionKindUserInput)}
+}
+
 // SettledBy names what answered a decision: a person, the unattended floor, nobody (moot or
 // ended), or the person's own steer. Attribution rather than a bare "it's gone": the cases call
 // for different reactions from the reader.
@@ -288,6 +314,17 @@ const (
 	// which tells the sender's own window someone else answered, nor moot, which says nobody did.
 	SettledBySteer SettledBy = "steer"
 )
+
+// Values lists SettledBy's wire members in declaration order.
+func (SettledBy) Values() []string {
+	return []string{
+		string(SettledByUser),
+		string(SettledByUnattended),
+		string(SettledByMoot),
+		string(SettledByEnded),
+		string(SettledBySteer),
+	}
+}
 
 // DecisionSettledPayload is the payload for type="decision_settled": the request named
 // here was answered, and not by the surface reading this. A decision is offered on EVERY
@@ -415,6 +452,28 @@ const (
 	ErrCodeLocalChildNoTab ErrorCode = "local_child_no_tab"
 )
 
+// Values lists ErrorCode's wire members in declaration order.
+func (ErrorCode) Values() []string {
+	return []string{
+		string(ErrCodeRecoveryFailed),
+		string(ErrCodeBridgeStartFailed),
+		string(ErrCodePromptFailed),
+		string(ErrCodeAgentNotFound),
+		string(ErrCodeAgentConfigError),
+		string(ErrCodeRateLimit),
+		string(ErrCodeSwitchFailed),
+		string(ErrCodeCompactionFailed),
+		string(ErrCodeModeNotApplied),
+		string(ErrCodeSupervisedNotApplied),
+		string(ErrCodeMemoryNotLoaded),
+		string(ErrCodeModelNotServed),
+		string(ErrCodeAuthTokenUnavailable),
+		string(ErrCodeTangentMergeFailed),
+		string(ErrCodeEffortDefaultNotSaved),
+		string(ErrCodeLocalChildNoTab),
+	}
+}
+
 // ErrorPayload is the payload for type="error"; Code lets clients react per-class.
 type ErrorPayload struct {
 	Code    ErrorCode `json:"code"`
@@ -458,6 +517,11 @@ const (
 	KnowledgeIndexingCompleted KnowledgeIndexingPhase = "completed"
 )
 
+// Values lists KnowledgeIndexingPhase's wire members in declaration order.
+func (KnowledgeIndexingPhase) Values() []string {
+	return []string{string(KnowledgeIndexingStarted), string(KnowledgeIndexingCompleted)}
+}
+
 // KnowledgeIndexingStatus is how a completed index build ended.
 type KnowledgeIndexingStatus string
 
@@ -466,6 +530,11 @@ const (
 	KnowledgeIndexingSuccess KnowledgeIndexingStatus = "success"
 	KnowledgeIndexingFailed  KnowledgeIndexingStatus = "failed"
 )
+
+// Values lists KnowledgeIndexingStatus's wire members in declaration order.
+func (KnowledgeIndexingStatus) Values() []string {
+	return []string{string(KnowledgeIndexingSuccess), string(KnowledgeIndexingFailed)}
+}
 
 // KnowledgeIndexingPayload is the payload for type="knowledge_indexing". FileCount
 // rides the started phase; Status the completed one, with ItemCount on success.
@@ -491,6 +560,17 @@ const (
 	SafetyStatusBlocked     SafetyStatus = "blocked"
 	SafetyStatusError       SafetyStatus = "error"
 )
+
+// Values lists SafetyStatus's wire members in declaration order.
+func (SafetyStatus) Values() []string {
+	return []string{
+		string(SafetyStatusIdle),
+		string(SafetyStatusFormalizing),
+		string(SafetyStatusEvaluating),
+		string(SafetyStatusBlocked),
+		string(SafetyStatusError),
+	}
+}
 
 // SafetyStatusPayload is the payload for type="safety_status", translated from the v3 (KAS)
 // _kiro/safety/statusChanged notification and rendered as a transient banner. KAS installs
@@ -980,6 +1060,16 @@ const (
 	SteerRowRemoved SteerRowState = "removed"
 )
 
+// Values lists SteerRowState's wire members in declaration order.
+func (SteerRowState) Values() []string {
+	return []string{
+		string(SteerRowQueued),
+		string(SteerRowDelivering),
+		string(SteerRowUnsent),
+		string(SteerRowRemoved),
+	}
+}
+
 // AgentNoticePayload is the payload for type="agent_notice": a progress notice a workflow step
 // or subagent reported into the session that launched it. KAS decides this by sniffing the text
 // for a `[notification/<severity>]` prefix and delivers it through the steering buffer, and
@@ -1001,6 +1091,11 @@ const (
 	NoticeWarning NoticeLevel = "warning"
 	NoticeError   NoticeLevel = "error"
 )
+
+// Values lists NoticeLevel's wire members in declaration order.
+func (NoticeLevel) Values() []string {
+	return []string{string(NoticeInfo), string(NoticeWarning), string(NoticeError)}
+}
 
 // SystemNoticePayload is the payload for type="system_notice". The frame names no
 // session, so the chat id is the lane that received it: a chat's, a run's

@@ -8,10 +8,10 @@
     "",
     "`rows` is SCANNED from the producers, never listed: the scan classifies every",
     "reference to a ToolStatus constant under internal/ by its POSITION, counts every",
-    "position but a comparison as a producer, and requires the producible set to be the",
-    "whole declared enum. `sites` is the scan's own evidence, so a new producer or a new",
-    "enum member moves this golden and the fixture has to be read before it is",
-    "regenerated.",
+    "position but a comparison or the enum's Values list as a producer, and requires the",
+    "producible set to be the whole declared enum. `sites` is the scan's own evidence, so a",
+    "new producer or a new enum member moves this golden and the fixture has to be read",
+    "before it is regenerated.",
     "",
     "The words are the SERVER's statement of the client's contract; `terminal` is derived",
     "from marotte.ToolStatus.Terminal(), the predicate the close paths settle calls by.",
@@ -45,7 +45,7 @@
       "sites": [
         "internal/marotte/settlement.go:322",
         "internal/marotte/settlement.go:329",
-        "internal/marotte/turns.go:114",
+        "internal/marotte/turns.go:138",
         "internal/translate/hook_status.go:196",
         "internal/translate/wire_enums.go:36"
       ]
@@ -73,7 +73,7 @@
       "page_word": "failed",
       "terminal": true,
       "sites": [
-        "internal/marotte/turns.go:112",
+        "internal/marotte/turns.go:136",
         "internal/translate/hook_status.go:126",
         "internal/translate/hook_status.go:198",
         "internal/translate/wire_enums.go:35"
@@ -137,17 +137,17 @@
       "status": "completed"
     },
     {
-      "site": "internal/marotte/domain_chat.go:56",
+      "site": "internal/marotte/domain_chat.go:90",
       "form": "compare",
       "status": "aborted"
     },
     {
-      "site": "internal/marotte/domain_chat.go:56",
+      "site": "internal/marotte/domain_chat.go:90",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/marotte/domain_chat.go:56",
+      "site": "internal/marotte/domain_chat.go:90",
       "form": "compare",
       "status": "failed"
     },
@@ -177,17 +177,17 @@
       "status": "aborted"
     },
     {
-      "site": "internal/marotte/turns.go:107",
+      "site": "internal/marotte/turns.go:131",
       "form": "compare",
       "status": "completed"
     },
     {
-      "site": "internal/marotte/turns.go:112",
+      "site": "internal/marotte/turns.go:136",
       "form": "return",
       "status": "failed"
     },
     {
-      "site": "internal/marotte/turns.go:114",
+      "site": "internal/marotte/turns.go:138",
       "form": "return",
       "status": "aborted"
     },

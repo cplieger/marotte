@@ -15,6 +15,16 @@ const (
 	SpecDocRoleOther        SpecDocRole = "other"
 )
 
+// Values lists SpecDocRole's wire members in declaration order.
+func (SpecDocRole) Values() []string {
+	return []string{
+		string(SpecDocRoleRequirements),
+		string(SpecDocRoleDesign),
+		string(SpecDocRoleTasks),
+		string(SpecDocRoleOther),
+	}
+}
+
 // SpecDir is the answer to GET /api/specs/{dir}: one spec directory and its
 // markdown documents in display order.
 type SpecDir struct {

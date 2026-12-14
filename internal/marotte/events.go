@@ -102,6 +102,23 @@ const (
 	StopReasonUnterminated StopReason = "unterminated"
 )
 
+// Values lists StopReason's wire members in declaration order.
+func (StopReason) Values() []string {
+	return []string{
+		string(StopReasonEndTurn),
+		string(StopReasonCancelled),
+		string(StopReasonInterrupted),
+		string(StopReasonRefusal),
+		string(StopReasonUnknown),
+		string(StopReasonError),
+		string(StopReasonContentFiltered),
+		string(StopReasonMaxTokens),
+		string(StopReasonMaxTurnRequests),
+		string(StopReasonToolUse),
+		string(StopReasonUnterminated),
+	}
+}
+
 // SSE event type constants. Using these instead of bare string literals
 // makes typos a compile error and the full event vocabulary discoverable.
 const (

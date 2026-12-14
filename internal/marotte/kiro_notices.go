@@ -10,6 +10,11 @@ const (
 	KiroNoticeCritical KiroNoticeSeverity = "critical"
 )
 
+// Values lists KiroNoticeSeverity's wire members in declaration order.
+func (KiroNoticeSeverity) Values() []string {
+	return []string{string(KiroNoticeInfo), string(KiroNoticeWarning), string(KiroNoticeCritical)}
+}
+
 // KiroNotice is one Kiro service notice (_kiro/inAppNotifications/changed), already bounded and made plain
 // single-line text by marotte. LearnMoreURL is an https URL, or absent.
 type KiroNotice struct {

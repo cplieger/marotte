@@ -37,6 +37,29 @@ const (
 	ToolKindOther      ToolKind = "other"
 )
 
+// Values lists ToolKind's wire members in declaration order.
+func (ToolKind) Values() []string {
+	return []string{
+		string(ToolKindExecute),
+		string(ToolKindShell),
+		string(ToolKindRead),
+		string(ToolKindSearch),
+		string(ToolKindFetch),
+		string(ToolKindEdit),
+		string(ToolKindThink),
+		string(ToolKindHook),
+		string(ToolKindSteering),
+		string(ToolKindWrite),
+		string(ToolKindDelete),
+		string(ToolKindMove),
+		string(ToolKindCommand),
+		string(ToolKindBrowser),
+		string(ToolKindSwitchMode),
+		string(ToolKindMCP),
+		string(ToolKindOther),
+	}
+}
+
 // ToolStatus is the lifecycle state of a tool invocation.
 type ToolStatus string
 
@@ -50,6 +73,17 @@ const (
 	// `failed` means the tool ran and errored. marotte mints it; it never arrives on the wire.
 	ToolAborted ToolStatus = "aborted"
 )
+
+// Values lists ToolStatus's wire members in declaration order.
+func (ToolStatus) Values() []string {
+	return []string{
+		string(ToolPending),
+		string(ToolInProgress),
+		string(ToolCompleted),
+		string(ToolFailed),
+		string(ToolAborted),
+	}
+}
 
 // Terminal reports whether nothing can still change s.
 func (s ToolStatus) Terminal() bool {
@@ -354,6 +388,17 @@ const (
 	DenialCheckFailed DenialBasis = "check-failed"
 )
 
+// Values lists DenialBasis's wire members in declaration order.
+func (DenialBasis) Values() []string {
+	return []string{
+		string(DenialUnparseable),
+		string(DenialCedarUnavailable),
+		string(DenialNotLoaded),
+		string(DenialPermissionsInvalid),
+		string(DenialCheckFailed),
+	}
+}
+
 // ToolDenialRule is the Cedar rule that produced a denial. Effect is "deny", "ask" (an
 // unanswered ask that timed out reaches here as a denial) or "evaluate" (a trust-classifier block).
 type ToolDenialRule struct {
@@ -417,6 +462,11 @@ const (
 	PlanInProgress PlanStatus = "in_progress"
 	PlanCompleted  PlanStatus = "completed"
 )
+
+// Values lists PlanStatus's wire members in declaration order.
+func (PlanStatus) Values() []string {
+	return []string{string(PlanPending), string(PlanInProgress), string(PlanCompleted)}
+}
 
 // PlanEntry is one item in an agent-authored plan.
 type PlanEntry struct {
@@ -559,6 +609,11 @@ const (
 	CatalogUnavailable CatalogState = "unavailable"
 )
 
+// Values lists CatalogState's wire members in declaration order.
+func (CatalogState) Values() []string {
+	return []string{string(CatalogReady), string(CatalogEmpty), string(CatalogUnavailable)}
+}
+
 // CatalogReason discriminates the two ways a read fails, on CatalogUnavailable only.
 type CatalogReason string
 
@@ -568,6 +623,11 @@ const (
 	// CatalogReasonDecode means the reply arrived unreadable: the contract moved.
 	CatalogReasonDecode CatalogReason = "decode"
 )
+
+// Values lists CatalogReason's wire members in declaration order.
+func (CatalogReason) Values() []string {
+	return []string{string(CatalogReasonRPC), string(CatalogReasonDecode)}
+}
 
 // ConfigTemplateResponse is the GET /api/config-template reply: the pre-session mode and
 // model catalog plus its verdict. Not …Payload: wirespec's binding tests key on that
@@ -823,6 +883,11 @@ const (
 	// InterruptQueue holds the message as a queued row for the turn's end.
 	InterruptQueue InterruptMode = "queue"
 )
+
+// Values lists InterruptMode's wire members in declaration order.
+func (InterruptMode) Values() []string {
+	return []string{string(InterruptSteer), string(InterruptQueue)}
+}
 
 // Valid reports whether m is a member of the vocabulary; empty is not.
 func (m InterruptMode) Valid() bool {
@@ -1182,6 +1247,11 @@ const (
 	ReadUnavailable ReadState = "unavailable"
 )
 
+// Values lists ReadState's wire members in declaration order.
+func (ReadState) Values() []string {
+	return []string{string(ReadReady), string(ReadUnavailable)}
+}
+
 // SessionListResponse is the GET /api/sessions reply. The two lists come from separate
 // verbs and degrade independently; neither verdict has omitempty, so absence never reads
 // as success.
@@ -1229,6 +1299,11 @@ const (
 	RunStandingWatch     RunStandingKind = "watch"
 	RunStandingPassLimit RunStandingKind = "pass_limit"
 )
+
+// Values lists RunStandingKind's wire members in declaration order.
+func (RunStandingKind) Values() []string {
+	return []string{string(RunStandingStep), string(RunStandingWatch), string(RunStandingPassLimit)}
+}
 
 // RunStanding is where a running or paused run stands, from KAS's list row. Node is a bare
 // node id; for pass_limit it is the repeat at its cap.

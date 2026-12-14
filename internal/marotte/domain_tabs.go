@@ -24,6 +24,22 @@ const (
 	TabKindWeb      TabKind = "web"
 )
 
+// Values lists TabKind's wire members in declaration order.
+func (TabKind) Values() []string {
+	return []string{
+		string(TabKindChat),
+		string(TabKindEditor),
+		string(TabKindRun),
+		string(TabKindSubagent),
+		string(TabKindSettings),
+		string(TabKindGit),
+		string(TabKindFiles),
+		string(TabKindDocs),
+		string(TabKindSpec),
+		string(TabKindWeb),
+	}
+}
+
 // tabKinds is the authoritative set, and the bool answers the question a caller
 // always asks next: is this kind a SINGLETON, the one tab of its type, whose Ref
 // is therefore empty?

@@ -85,6 +85,11 @@ const (
 	KindAt    TriggerKind = "at"
 )
 
+// Values lists TriggerKind's wire members in declaration order.
+func (TriggerKind) Values() []string {
+	return []string{string(KindEvery), string(KindAt)}
+}
+
 // Trigger is one event source of a rule. Exactly the payload field its Kind names is set.
 type Trigger struct {
 	// Limits is required on every kind but the time kinds, which pace themselves and refuse it.
@@ -115,6 +120,11 @@ const (
 	holdNewest HoldPolicy = "newest"
 )
 
+// Values lists HoldPolicy's wire members in declaration order.
+func (HoldPolicy) Values() []string {
+	return []string{string(HoldFIFO), string(holdNewest)}
+}
+
 // Anchor is what an every trigger's interval counts from.
 type Anchor string
 
@@ -125,6 +135,11 @@ const (
 	// AnchorIdle counts from the Bot's last turn end, its last evaluation or its arming, whichever is latest.
 	AnchorIdle Anchor = "idle"
 )
+
+// Values lists Anchor's wire members in declaration order.
+func (Anchor) Values() []string {
+	return []string{string(AnchorLast), string(AnchorIdle)}
+}
 
 // EveryTrigger is due Minutes after its anchor.
 type EveryTrigger struct {
@@ -141,6 +156,11 @@ const (
 	DaysWeekdays AtDays = "weekdays"
 	DaysMonthly  AtDays = "monthly"
 )
+
+// Values lists AtDays's wire members in declaration order.
+func (AtDays) Values() []string {
+	return []string{string(DaysDaily), string(DaysWeekdays), string(DaysMonthly)}
+}
 
 // MonthDayLast in AtTrigger.MonthDay is the month's last day.
 const MonthDayLast = -1
@@ -165,6 +185,11 @@ const (
 	OpAny CondOp = "any"
 )
 
+// Values lists CondOp's wire members in declaration order.
+func (CondOp) Values() []string {
+	return []string{string(OpAll), string(OpAny)}
+}
+
 // Cond is a group or a leaf: exactly one of Op and Leaf is set.
 type Cond struct {
 	Leaf     *Leaf  `json:"leaf,omitempty"`
@@ -184,6 +209,18 @@ const (
 	LeafBotWaiting  LeafKind = "bot_waiting"
 	LeafRuleLastRan LeafKind = "rule_last_ran"
 )
+
+// Values lists LeafKind's wire members in declaration order.
+func (LeafKind) Values() []string {
+	return []string{
+		string(leafEventField),
+		string(LeafTriggeredBy),
+		string(leafTimeWindow),
+		string(LeafBotBusy),
+		string(LeafBotWaiting),
+		string(LeafRuleLastRan),
+	}
+}
 
 // Leaf is one item of a condition. Its payload field matches Kind; bot_busy and bot_waiting carry none.
 type Leaf struct {
@@ -210,6 +247,20 @@ const (
 	fieldBelow      FieldOp = "below"
 	fieldIsSet      FieldOp = "is_set"
 )
+
+// Values lists FieldOp's wire members in declaration order.
+func (FieldOp) Values() []string {
+	return []string{
+		string(fieldIs),
+		string(fieldOneOf),
+		string(fieldContains),
+		string(fieldStartsWith),
+		string(fieldMatches),
+		string(fieldAbove),
+		string(fieldBelow),
+		string(fieldIsSet),
+	}
+}
 
 // EventLeaf compares one field of the event being evaluated.
 type EventLeaf struct {
@@ -284,6 +335,16 @@ const (
 	// PressFailed is an evaluation that failed; Reason is its error.
 	PressFailed PressOutcome = "failed"
 )
+
+// Values lists PressOutcome's wire members in declaration order.
+func (PressOutcome) Values() []string {
+	return []string{
+		string(PressFired),
+		string(PressQueued),
+		string(PressSkipped),
+		string(PressFailed),
+	}
+}
 
 // The stages of a QueuedEvent.
 const (
@@ -506,6 +567,11 @@ const (
 	TypeNumber FieldType = "number"
 	TypeList   FieldType = "list"
 )
+
+// Values lists FieldType's wire members in declaration order.
+func (FieldType) Values() []string {
+	return []string{string(TypeText), string(TypeNumber), string(TypeList)}
+}
 
 // Param is one field of a kind or a leaf with its bounds: a number in Min to Max, one of Choices, or one of the
 // named numbers in Named (an at trigger's month_day "last").

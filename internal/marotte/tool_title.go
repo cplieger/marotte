@@ -48,6 +48,18 @@ const (
 	loadedUnknown LoadedType = "unknown"
 )
 
+// Values lists LoadedType's wire members in declaration order.
+func (LoadedType) Values() []string {
+	return []string{
+		string(loadedMCP),
+		string(loadedTool),
+		string(LoadedSkill),
+		string(loadedSteering),
+		string(loadedOverview),
+		string(loadedUnknown),
+	}
+}
+
 // LoadedResource is one resource a load call loaded.
 type LoadedResource struct {
 	// ID is the id as the call sent it, or `<type>::<display_name>` for a disclose_context that

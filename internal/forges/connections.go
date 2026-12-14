@@ -192,6 +192,16 @@ const (
 	KindCodeberg Kind = "codeberg" // synonym for KindGitea, host=codeberg.org
 )
 
+// Values lists Kind's wire members in declaration order.
+func (Kind) Values() []string {
+	return []string{
+		string(KindGitHub),
+		string(KindGitLab),
+		string(KindGitea),
+		string(KindCodeberg),
+	}
+}
+
 type kindMetaEntry struct {
 	DefaultHost string
 }

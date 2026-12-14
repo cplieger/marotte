@@ -169,6 +169,11 @@ type BotEngineState string
 // BotEngineWriteFailing is an engine stopped because a record write failed.
 const BotEngineWriteFailing BotEngineState = "write_failing"
 
+// Values lists BotEngineState's wire members in declaration order.
+func (BotEngineState) Values() []string {
+	return []string{string(BotEngineWriteFailing)}
+}
+
 // BotEngine is the rule engine's in-memory facts on one Bot, times in unix ms.
 type BotEngine struct {
 	State BotEngineState `json:"state,omitempty"`
@@ -187,6 +192,11 @@ const (
 	RuleTestSkip RuleTestOutcome = "skip"
 )
 
+// Values lists RuleTestOutcome's wire members in declaration order.
+func (RuleTestOutcome) Values() []string {
+	return []string{string(RuleTestFire), string(RuleTestSkip)}
+}
+
 // RuleTestValue is one condition item's value in a dry run.
 type RuleTestValue string
 
@@ -196,6 +206,11 @@ const (
 	RuleTestFalse   RuleTestValue = "false"
 	RuleTestUnknown RuleTestValue = "unknown"
 )
+
+// Values lists RuleTestValue's wire members in declaration order.
+func (RuleTestValue) Values() []string {
+	return []string{string(RuleTestTrue), string(RuleTestFalse), string(RuleTestUnknown)}
+}
 
 // RuleWaitReason is what would hold a fired prompt back.
 type RuleWaitReason string
@@ -210,6 +225,18 @@ const (
 	RuleWaitBot      RuleWaitReason = "bot"
 	RuleWaitNotReady RuleWaitReason = "not_ready"
 )
+
+// Values lists RuleWaitReason's wire members in declaration order.
+func (RuleWaitReason) Values() []string {
+	return []string{
+		string(RuleWaitBotBusy),
+		string(RuleWaitGap),
+		string(RuleWaitHour),
+		string(RuleWaitDay),
+		string(RuleWaitBot),
+		string(RuleWaitNotReady),
+	}
+}
 
 // RuleTestAnswer is POST /api/bots/{id}/rules/test: what the rule would do with one event, sending nothing.
 type RuleTestAnswer struct {
@@ -263,6 +290,16 @@ const (
 	// botStateClosed is a Bot whose tab is closed, whatever else holds.
 	botStateClosed BotState = "closed"
 )
+
+// Values lists BotState's wire members in declaration order.
+func (BotState) Values() []string {
+	return []string{
+		string(botStateDraft),
+		string(botStateActive),
+		string(botStatePaused),
+		string(botStateClosed),
+	}
+}
 
 // BotAttention is what a Bot's row flags for the user; "" is nothing.
 type BotAttention string

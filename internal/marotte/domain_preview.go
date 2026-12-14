@@ -12,6 +12,11 @@ const (
 	PreviewPresetDesktop PreviewPreset = "desktop"
 )
 
+// Values lists PreviewPreset's wire members in declaration order.
+func (PreviewPreset) Values() []string {
+	return []string{string(PreviewPresetPhone), string(PreviewPresetTablet), string(PreviewPresetDesktop)}
+}
+
 // PreviewHintSource says which meta element a viewport hint was read from.
 type PreviewHintSource string
 
@@ -20,6 +25,11 @@ const (
 	PreviewHintMeta     PreviewHintSource = "meta"
 	PreviewHintViewport PreviewHintSource = "viewport"
 )
+
+// Values lists PreviewHintSource's wire members in declaration order.
+func (PreviewHintSource) Values() []string {
+	return []string{string(PreviewHintMeta), string(PreviewHintViewport)}
+}
 
 // PreviewGrantRequest is POST /api/preview/grant's body: the absolute path of
 // the HTML page to preview.

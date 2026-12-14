@@ -24,6 +24,11 @@ const (
 	whoamiUnavailable WhoamiState = "unavailable"
 )
 
+// Values lists WhoamiState's wire members in declaration order.
+func (WhoamiState) Values() []string {
+	return []string{string(whoamiSignedIn), string(whoamiSignedOut), string(whoamiUnavailable)}
+}
+
 // WhoamiResponse is /api/whoami's typed wire shape. State is the discriminator and each other field belongs to one
 // arm. The Login* fields report the latest sign-in attempt on every arm: a poll waits for its own attempt to leave
 // pending, since a switch keeps the old account signed in until the new one commits.

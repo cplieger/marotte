@@ -32,6 +32,20 @@ const (
 	RunProgressSilence RunProgressKind = "silence"
 )
 
+// Values lists RunProgressKind's wire members in declaration order.
+func (RunProgressKind) Values() []string {
+	return []string{
+		string(RunProgressNodeStart),
+		string(RunProgressNodeComplete),
+		string(RunProgressNodePaused),
+		string(RunProgressLoopIteration),
+		string(RunProgressWatchPoll),
+		string(RunProgressPaused),
+		string(RunProgressStepsQueued),
+		string(RunProgressSilence),
+	}
+}
+
 // RunStartedPayload is the payload for type="run_started": a run began on this chat. Name is its display label, for a
 // client that has never fetched the run.
 //
@@ -154,6 +168,11 @@ const (
 	RunStepTranscriptUnavailable RunStepTranscriptState = "unavailable"
 )
 
+// Values lists RunStepTranscriptState's wire members in declaration order.
+func (RunStepTranscriptState) Values() []string {
+	return []string{string(RunStepTranscriptReady), string(RunStepTranscriptGone), string(RunStepTranscriptUnavailable)}
+}
+
 // runStepTranscriptSource names where a step transcript was read from. A registered
 // wire enum: the two sources answer a LIVE step differently (the log answers `ready`
 // with the turn's sealed entries and its open tails; the replay answers
@@ -253,6 +272,11 @@ const (
 	RunAskTextUnseen RunAskText = "unseen"
 )
 
+// Values lists RunAskText's wire members in declaration order.
+func (RunAskText) Values() []string {
+	return []string{string(RunAskTextAsked), string(RunAskTextLastMessage), string(RunAskTextUnseen)}
+}
+
 // RunAskBlocker is why an ask cannot be answered now.
 type RunAskBlocker string
 
@@ -269,6 +293,17 @@ const (
 	// spell reads unsettled instead.
 	RunAskSettling RunAskBlocker = "settling"
 )
+
+// Values lists RunAskBlocker's wire members in declaration order.
+func (RunAskBlocker) Values() []string {
+	return []string{
+		string(RunAskStopping),
+		string(RunAskPending),
+		string(RunAskBranchRunning),
+		string(RunAskUnsettled),
+		string(RunAskSettling),
+	}
+}
 
 // RunAskRefusal is the machine `code` of a refused answer or step message about an ask.
 // Only RunAskRefusedSettling and RunAskRefusedUnreadable are worth retrying unchanged.
@@ -289,6 +324,22 @@ const (
 	// RunAnswerPending refuses a resume, retry or pause while an answer to the run is in flight.
 	RunAnswerPending RunAskRefusal = "run_answer_pending"
 )
+
+// Values lists RunAskRefusal's wire members in declaration order.
+func (RunAskRefusal) Values() []string {
+	return []string{
+		string(RunAskRefusedStopping),
+		string(RunAskRefusedPending),
+		string(RunAskRefusedStale),
+		string(RunAskRefusedGone),
+		string(RunAskRefusedBranchRunning),
+		string(RunAskRefusedUnsettled),
+		string(RunAskRefusedSettling),
+		string(RunAskRefusedUnreadable),
+		string(RunAskRefusedUnnamed),
+		string(RunAnswerPending),
+	}
+}
 
 // RunStepEnd is how a step's newest turn in the run's own log ended, under `step_ends` in GET /api/runs/{id}
 // keyed by node path: its recorded grade under KAS's record (step_graded) when it has one, else its close when that
@@ -360,6 +411,11 @@ const (
 	RunStepMessagePrompt RunStepMessageVerb = "prompt"
 )
 
+// Values lists RunStepMessageVerb's wire members in declaration order.
+func (RunStepMessageVerb) Values() []string {
+	return []string{string(RunStepMessageSteer), string(RunStepMessageAnswer), string(RunStepMessagePrompt)}
+}
+
 // RunStepMessageResponse is the message route's reply. SteerID is set for the steer verb only:
 // the dock row's id.
 type RunStepMessageResponse struct {
@@ -390,6 +446,19 @@ const (
 	// the step stays as it was, an open ask still answerable.
 	RunStepHookBlocked RunStepMessageRefusal = "hook_blocked"
 )
+
+// Values lists RunStepMessageRefusal's wire members in declaration order.
+func (RunStepMessageRefusal) Values() []string {
+	return []string{
+		string(RunStepNotStarted),
+		string(RunStepFinished),
+		string(RunStepRunPaused),
+		string(RunStepBusy),
+		string(RunStepWaitsOnRun),
+		string(RunStepFull),
+		string(RunStepHookBlocked),
+	}
+}
 
 // RunLaunchRequest is POST /api/runs's body: launch one recipe attached to a chat.
 //
@@ -438,6 +507,24 @@ const (
 	// RunLaunchRefused means kiro-cli refused the launch; its words are not relayed, since they can echo the request.
 	RunLaunchRefused RunLaunchRefusal = "launch_refused"
 )
+
+// Values lists RunLaunchRefusal's wire members in declaration order.
+func (RunLaunchRefusal) Values() []string {
+	return []string{
+		string(RunLaunchChatRequired),
+		string(RunLaunchChatNotFound),
+		string(RunLaunchChatClosed),
+		string(RunLaunchChatSessionUnavailable),
+		string(RunLaunchChatAutonomous),
+		string(RunLaunchChatNoFolder),
+		string(RunLaunchRecipeBusy),
+		string(RunLaunchSourceRequired),
+		string(RunLaunchRecipeUnknown),
+		string(RunLaunchAgentNameInvalid),
+		string(RunLaunchAgentPromptRequired),
+		string(RunLaunchRefused),
+	}
+}
 
 // RunControlRefusal is the `code` of a 409 refusing a person's verb that restarts or advances a run (retry, resume,
 // extend, finish-loop, an answer, a step's message or end) because nothing live reports on the run.
@@ -625,6 +712,11 @@ const (
 	RunStepEndFailed    RunStepEndStatus = "failed"
 )
 
+// Values lists RunStepEndStatus's wire members in declaration order.
+func (RunStepEndStatus) Values() []string {
+	return []string{string(RunStepEndCompleted), string(RunStepEndFailed)}
+}
+
 // RunStepEndRequest is POST /api/runs/{id}/steps/{path}/end's body: end the paused step at that node path.
 type RunStepEndRequest struct {
 	Status RunStepEndStatus `json:"status"`
@@ -645,6 +737,11 @@ const (
 	// RunStepEndUnnamed means another paused execution shares the step's node id, and KAS ends the first one by id.
 	RunStepEndUnnamed RunStepEndRefusal = "step_unnamed"
 )
+
+// Values lists RunStepEndRefusal's wire members in declaration order.
+func (RunStepEndRefusal) Values() []string {
+	return []string{string(RunStepEndNotPaused), string(RunStepEndUnnamed)}
+}
 
 // RunRetriedResponse is POST /api/runs/{id}/retry's reply: KAS's own outcome
 // report, forwarded rather than collapsed to `{"ok":true}`. RetriedNodeIDs is why
