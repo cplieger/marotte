@@ -96,6 +96,11 @@ export function dockEntries(run: RunView): RunEntryView[] {
   );
 }
 
+/** The reader's compaction press waiting on the run order; a live one is the header's `compacting`. */
+export function queuedCompaction(e: RunEntryView): boolean {
+  return e.kind === "compaction" && !entryLive(e);
+}
+
 /** The ids a close stops that the server lists as queued: row and retry entries waiting, or taken
  *  with no turn open yet, but no steer handed to kiro-cli (`queuedPromptsPending`'s rule). */
 export function runQueuedIDs(run: RunView): string[] {

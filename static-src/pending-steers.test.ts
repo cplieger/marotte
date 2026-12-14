@@ -1812,10 +1812,14 @@ describe("the steer stack", () => {
 
   // The live entry is the header's running row: it is never drawn twice.
   it("draws a running compaction entry once, as the header's running row", () => {
-    withRun([compactionEntry("compact-1", { state: "running", wait: { after: "running" } })], {
-      send: "queue",
-      compacting: true,
-    }, false);
+    withRun(
+      [compactionEntry("compact-1", { state: "running", wait: { after: "running" } })],
+      {
+        send: "queue",
+        compacting: true,
+      },
+      false,
+    );
 
     expect(rows().map(textOf)).toEqual(["Compacting the context\u2026"]);
   });

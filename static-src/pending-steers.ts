@@ -20,6 +20,7 @@ import { confirm } from "./confirm.js";
 import { chatNotice, subjectName } from "./notice-subject.js";
 import {
   ICON_ARROW_UP,
+  ICON_COMPACT,
   ICON_EDIT,
   ICON_PAPERCLIP,
   ICON_PAUSE,
@@ -35,7 +36,7 @@ import { iconEl } from "./icon-el.js";
 import { spinnerEl } from "./spinner.js";
 import { callerName, isRule, sentBy } from "./sent-by.js";
 import { wireSignature } from "./paint-sig.js";
-import { dockEntries, entryLive, rowIsSteer, waitWords } from "./run-order.js";
+import { dockEntries, entryLive, queuedCompaction, rowIsSteer, waitWords } from "./run-order.js";
 import { pendingSteerRow, steerIDFor } from "./steer-rows.js";
 import { truncate } from "./strings.js";
 import type { PendingSteer, QueuedPrompt, RunEntryView, RunView, RunWait } from "./types.js";
@@ -56,10 +57,11 @@ import { chooseSection, sectionOpen } from "./holding-accordion.js";
  *  (none carries it yet), or, for a dock with no run order (a run step's), as the next prompt. */
 type SteerPlace = RunWait | "next_message" | undefined;
 
-/** One dock row: the chat's running compaction, a steer the agent has not read, a message the
- *  server holds, the head of the rows the reader's stop paused, or the fold row. */
+/** One dock row: the chat's running or queued compaction, a steer the agent has not read, a message
+ *  the server holds, the head of the rows the reader's stop paused, or the fold row. */
 type DockRow =
   | { kind: "compact" }
+  | { kind: "compact_queued"; entry: RunEntryView }
   | { kind: "steer"; steer: PendingSteer; place: SteerPlace }
   | { kind: "queued"; entry: RunEntryView; stop: string | undefined }
   | { kind: "paused" }
@@ -225,10 +227,12 @@ function render(
   announced.id = id;
 }
 
+/** A queued compaction stays shown: it is no message, and its cancel is the reader's one way to keep the turn's
+ *  end from compacting. */
 function foldLine(r: DockRow): FoldLine {
   return r.kind === "steer" || r.kind === "queued"
     ? "message"
-    : r.kind === "paused"
+    : r.kind === "paused" || r.kind === "compact_queued"
       ? "pinned"
       : "other";
 }
@@ -271,9 +275,9 @@ function runningTarget(run: RunView): string | undefined {
   return e?.state === "running" ? target : undefined;
 }
 
-/** Top to bottom is send order, all of it the server's, under the chat's running compaction, which
- *  nothing waits on: steers not yet unsent sit under the running turn, above every entry; the
- *  entries follow in run order, the first row the reader's stop paused led by the paused queue's head;
+/** Top to bottom is send order, all of it the server's, under the chat's running compaction: steers not
+ *  yet unsent sit under the running turn, above every entry; the entries follow in run order, a queued
+ *  compaction among them, the first row the reader's stop paused led by the paused queue's head;
  *  an unsent steer sits where `unread_wait` places it, and one awaiting a prompt with the entry that
  *  carries it. A dock with no run order lists its steers alone. */
 function dockRows(
@@ -304,6 +308,9 @@ function dockRows(
     if (!plainDone && !entryLive(e)) {
       out.push(...steerRows(plain, run.unread_wait));
       plainDone = true;
+    }
+    if (queuedCompaction(e)) {
+      out.push({ kind: "compact_queued", entry: e });
     }
     if (drawn.has(e)) {
       if (!pausedDone && e.stop_paused === true) {
@@ -356,6 +363,8 @@ function rowSpec(state: StackState): ReconcileSpec<DockRow> {
       switch (r.kind) {
         case "compact":
           return "c";
+        case "compact_queued":
+          return `k:${r.entry.id}`;
         case "steer":
           return `s:${r.steer.id}`;
         case "queued":
@@ -370,6 +379,8 @@ function rowSpec(state: StackState): ReconcileSpec<DockRow> {
       switch (r.kind) {
         case "compact":
           return buildCompactRow();
+        case "compact_queued":
+          return buildQueuedCompactRow(r.entry);
         case "steer":
           return buildRow(r.steer, r.place, state);
         case "queued":
@@ -384,6 +395,9 @@ function rowSpec(state: StackState): ReconcileSpec<DockRow> {
     update: (el, r) => {
       switch (r.kind) {
         case "compact":
+          return;
+        case "compact_queued":
+          paintQueuedCompactWait(el, r.entry);
           return;
         case "steer":
           updateRow(el, r.steer, r.place, state);
@@ -908,6 +922,58 @@ function buildCompactRow(): HTMLElement {
     el("span", { className: "steer-text" }, COMPACTING_TEXT),
     el("span", { className: "steer-actions" }),
   );
+}
+
+const QUEUED_COMPACT_TEXT = "Compact the context";
+
+/** The reader's compaction press waiting for the turn's end, with its one control: Cancel, the
+ *  `unqueue_prompt` a queued row's Discard sends. */
+function buildQueuedCompactRow(entry: RunEntryView): HTMLElement {
+  const li = el(
+    "li",
+    { className: "steer-row", "data-kind": "compact_queued", "data-state": "queued" },
+    el(
+      "span",
+      { className: "steer-state" },
+      el("span", { className: "steer-state-icon", "aria-hidden": "true" }, iconEl(ICON_COMPACT)),
+      el("span", { className: "steer-state-label" }),
+    ),
+    el("span", { className: "steer-text" }, QUEUED_COMPACT_TEXT),
+    el(
+      "span",
+      { className: "steer-actions" },
+      actionButton(
+        ICON_TRASH,
+        "Cancel this compaction",
+        "It has not run",
+        () => {
+          void cancelQueuedCompaction(entry.id);
+        },
+        "steer-act-danger",
+      ),
+    ),
+  );
+  paintQueuedCompactWait(li, entry);
+  return li;
+}
+
+function paintQueuedCompactWait(li: HTMLElement, entry: RunEntryView): void {
+  const word = waitWords(entry.wait);
+  li.dataset["tooltip"] = QUEUED_COMPACT_TEXT;
+  li.setAttribute("aria-label", `${word}: ${QUEUED_COMPACT_TEXT}`);
+  const label = li.querySelector(".steer-state-label");
+  if (label !== null && label.textContent !== word) {
+    label.textContent = word;
+  }
+}
+
+async function cancelQueuedCompaction(entryID: string): Promise<void> {
+  const chatID = getActiveId();
+  if (chatID === "") {
+    return;
+  }
+  announce("Cancelling the compaction");
+  await unqueuePrompt.dispatch({ chatID, messageID: entryID }).outcome;
 }
 
 /** A queued row's state in words, and the ONE spelling of it, led by who sent the row when an API

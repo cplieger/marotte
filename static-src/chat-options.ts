@@ -42,6 +42,7 @@ import { BUSY_NOTE, profileNote, profileSelect } from "./profile-pill.js";
 import { chatMessagingOn } from "./chat-messaging.js";
 import { submitLabelled } from "./submit.js";
 import { compactRefusal } from "./typed-commands.js";
+import { queuedCompaction } from "./run-order.js";
 import * as toast from "./toast.js";
 import { chatNotice } from "./notice-subject.js";
 import type { Session } from "./types.js";
@@ -313,15 +314,17 @@ function mergeRow(): HTMLElement {
   return row;
 }
 
-/** The compact row's hints: each disabled variant says when the row comes back. */
+/** The compact row's hints: what a press does now, or, on a disabled variant, when the row comes back. */
 const COMPACT_HINT = "Summarize the history so far to free up context";
 const COMPACT_HINT_EMPTY = "Send a message first. There is no session to compact yet";
-const COMPACT_HINT_BUSY = "Available once this turn ends";
+const COMPACT_HINT_BUSY = "Runs when this turn ends";
 const COMPACT_HINT_RUNNING = "Compacting the context now";
+const COMPACT_HINT_QUEUED = "Queued to run when this turn ends";
 
 /**
  * Compact this chat's context (the action `/compact` dispatches), refused as `compactRefusal` refuses. Reports no
- * completion: the dock shows the call running, and the transcript's `compaction` entry marks where it landed.
+ * completion: the dock shows the compaction queued or running, and the transcript's `compaction` entry marks where it
+ * landed.
  */
 function compactRow(): HTMLElement {
   const { row, btn, hint } = actionRow({
@@ -351,18 +354,21 @@ function compactRow(): HTMLElement {
     const session = activeSession.value;
     const empty = isEmptyChat(session);
     const running = session?.compacting === true;
+    const queued = session?.run?.entries.some(queuedCompaction) === true;
     const busy = session !== undefined && watchBusy(session.id);
     const nextHint = empty
       ? COMPACT_HINT_EMPTY
       : running
         ? COMPACT_HINT_RUNNING
-        : busy
-          ? COMPACT_HINT_BUSY
-          : COMPACT_HINT;
+        : queued
+          ? COMPACT_HINT_QUEUED
+          : busy
+            ? COMPACT_HINT_BUSY
+            : COMPACT_HINT;
     if (hint.textContent === nextHint) {
       return;
     }
-    btn.disabled = nextHint !== COMPACT_HINT;
+    btn.disabled = nextHint !== COMPACT_HINT && nextHint !== COMPACT_HINT_BUSY;
     hint.textContent = nextHint;
   });
 
