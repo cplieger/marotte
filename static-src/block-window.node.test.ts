@@ -184,6 +184,7 @@ describe("entryRenders", () => {
     "tool_result",
     "reconciled",
     "steer_cleared",
+    "job_ended",
   ] as const)("refuses a %s, which renders elsewhere", (kind) => {
     // Header, footer, nothing, and its call's own card: exported so budget and spacer agree.
     expect(entryRenders(entry(1, kind), "", NO_FOLDS)).toBe(false);

@@ -47,8 +47,6 @@ const { buildAssistantBubble } = await import("../fundamentals/text-bubble.js");
 const { buildToolCard } = await import("../tool-card.js");
 const { buildToolGroupShell, groupBody, refreshGroupHeader } = await import("../tool-group.js");
 const { stampHookCard } = await import("../hook-fold.js");
-const { syncMoveAction } = await import("../job-move.js");
-const { shownSettingsSignal } = await import("../persist.js");
 const { iconEl } = await import("../icon-el.js");
 const {
   ICON_CHEVRON_DOWN,
@@ -416,34 +414,20 @@ function plantLoneEdit(): void {
   refreshGroupHeader(shell);
 }
 
-/** A shell command still running with Background jobs on, so its card offers Move to background. */
-function plantRunningCommand(): void {
+/** An edit to a spec's file, so its card's header offers Open spec. */
+function plantSpecEdit(): void {
   const shell = buildToolGroupShell();
-  const card = buildToolCard({
-    id: "running-command",
-    title: "Running: npm test",
-    kind: "execute",
-    status: "in_progress",
-    live: true,
-    input: { command: "npm test" },
-    output: "Running 1,940 tests",
-  });
-  const shown = shownSettingsSignal.peek();
-  shownSettingsSignal.value = settingsPayload({ background_jobs: true });
-  syncMoveAction(
-    card,
-    {
-      id: "running-command",
-      title: "Running: npm test",
-      kind: "execute",
-      status: "in_progress",
-      ts: 0,
-    },
-    "c1",
-    "t1",
+  groupBody(shell).appendChild(
+    buildToolCard({
+      id: "spec-edit",
+      title: "Edit tasks.md",
+      kind: "edit",
+      status: "completed",
+      live: false,
+      input: { path: ".kiro/specs/demo/tasks.md", oldStr: "a", newStr: "b" },
+      output: "Applied 1 edit.",
+    }),
   );
-  shownSettingsSignal.value = shown;
-  groupBody(shell).appendChild(card);
   turn(shell);
   refreshGroupHeader(shell);
 }
@@ -1815,10 +1799,10 @@ export const SURFACES: readonly Surface[] = [
     rows: [".tool-header", ".tool-group-hooks"],
   },
   {
-    name: "a running command's card",
+    name: "a spec file's card",
     sizes: TWO,
-    setup: plantRunningCommand,
-    controls: [".tool-move-bg", ".tool-disclosure"],
+    setup: plantSpecEdit,
+    controls: [".tool-spec-link", ".tool-file-link", ".tool-disclosure"],
     rows: [".tool-header"],
   },
   {

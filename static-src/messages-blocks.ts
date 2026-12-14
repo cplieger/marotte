@@ -2055,8 +2055,9 @@ function placeEntry(st: TurnRender, e: Entry, live: boolean, idx: GroupIndex): v
     case "steer_delivered":
     case "steer_cleared":
     case "app_call":
-      // Rendered elsewhere or nowhere (`reconciled` says a merge added nothing, `tool_ran` that a call ran); `entryRenders` refuses these, so this
-      // arm is totality.
+    case "job_ended":
+      // Rendered elsewhere or nowhere (`reconciled` says a merge added nothing, `tool_ran` that a call ran, `job_ended`
+      // paints its job's card through `withJobEnd`); `entryRenders` refuses these, so this arm is totality.
       return;
     case "text":
     case "steer_ack": {
@@ -2090,7 +2091,6 @@ function placeEntry(st: TurnRender, e: Entry, live: boolean, idx: GroupIndex): v
     case "profile_switched":
     case "turn_revert":
     case "context_reset":
-    case "job_ended":
     case "code_review_notice": {
       const row = cbs.makeEvent(u);
       stampEntry(st, row, seq);

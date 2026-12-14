@@ -120,6 +120,7 @@ export function entryRenders(e: Entry, lane: string, folds: TurnFolds): boolean 
     case "steer_delivered":
     case "steer_cleared":
     case "app_call":
+    case "job_ended":
       return false;
     case "plan":
       return folds.plan === e.seq;

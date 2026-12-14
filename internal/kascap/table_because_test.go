@@ -870,7 +870,7 @@ tools go away. Off, the chat's commands stay on marotte's terminal/* handlers.
 With jobs on, autoMoveToBackground rides from "Move long commands automatically"
 (background_jobs_auto_move, default on, matching kiro-cli): on, a command still
 running after 60 s moves into a job and the model may start one in the background;
-off, only the user's Move to background does. KAS reads the member only when
+off, a command stays in the chat until it ends. KAS reads the member only when
 enabled is true, persists it per session and takes stated over persisted on load,
 so it is stated in both positions, true included, or a chat once loaded with false
 would keep false. Pairs with the environment arm of the same name, which pins step
