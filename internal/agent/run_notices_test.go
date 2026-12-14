@@ -133,6 +133,39 @@ func awaitCall(t *testing.T, br *fakeBridge, method string) bool {
 	return true
 }
 
+// From kiro-cli 3.6.0 a cancel keeps an unread notice in KAS's buffer and hands it to the next turn; when KAS's own
+// re-wake fails or is skipped (lease not held, a steering reader or sub-agent job running), the row waits for the next
+// prompt. marotte sends no clear at idle, so that prompt reads the notice and names its run.
+func TestTurnClosed_ANoticeKASKeptAcrossAFailedRewakeReachesTheNextPrompt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h, _, br := newTestHub()
+		defer shutdownHub(t, h)
+		br.callResults = map[string]json.RawMessage{
+			marotte.MethodSessionSteerClear: json.RawMessage(`{"cleared":true,"messageIds":["notify-wf-1"]}`),
+		}
+		h.insertBridgeNow("c1", testBridge(br, bridgeReady))
+		turnID, _ := h.stagePromptTurn(t, "c1")
+		h.coord.WireTurnActivity("c1", true)
+		h.runs.observeComplete(t.Context(), "c1", runComplete("wf_1", "completed"))
+
+		h.coord.finalizeTurn(t.Context(), "c1", &turnClose{
+			Closer: closerWireEnd, Stop: marotte.StopReasonCancelled, Turn: turnID,
+		})
+		// KAS's re-wake did not start a turn, so it reports idle with the notice still held.
+		h.coord.WireTurnActivity("c1", false)
+		synctest.Wait()
+
+		if slices.Contains(br.callLog(), marotte.MethodSessionSteerClear) {
+			t.Fatalf("_session/steer/clear sent at idle, deleting the notice KAS kept for the next prompt; calls: %v", br.callLog())
+		}
+		h.stagePromptTurn(t, "c1")
+		if wf, _, ok := h.runs.RunNotice("c1", `A workflow you launched ("wf_1") completed.`); !ok || wf != "wf_1" {
+			t.Errorf("next prompt's read = %q ok=%v, want wf_1: the notice record must survive to the next prompt", wf, ok)
+		}
+	})
+}
+
 // KAS skips its turn-end clear on an abnormal end, so marotte clears a settled chat's buffer itself while a notice is held.
 func TestTurnClosed_ClearsTheBufferOfASettledChatHoldingANotice(t *testing.T) {
 	t.Parallel()
