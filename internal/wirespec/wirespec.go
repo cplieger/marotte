@@ -1,5 +1,5 @@
 // Package wirespec is the single source of truth for marotte's wire contract: the
-// registered wire types, the enums, the TS-name and path-name overrides, and the SSE
+// registered wire types, the enums, their TypeScript names, and the SSE
 // events cmd/wire-codegen feeds into wiregen to emit static-src/wire/*.gen.ts.
 //
 // Build-time only: imported by cmd/wire-codegen and tests, never the server, or
@@ -8,7 +8,7 @@
 package wirespec
 
 import (
-	"github.com/cplieger/go/wiregen/v2"
+	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/botfile"
 	"github.com/cplieger/marotte/internal/chat"
@@ -644,36 +644,59 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[sshhosts.VerificationReason](),
 }
 
-var enumTSNames = map[string]string{
-	"Kind":       "ForgeKind", // forges.Kind → ForgeKind in TS
-	"Origin":     "MCPOrigin", // a bare Origin reads ambiguously beside SteerOrigin
-	"Anchor":     "RuleAnchor",
-	"NoticeCode": "BotImportNoticeCode",
-	// sshhosts' bare names read ambiguously in TS's one namespace.
-	"ProblemCode": "SSHProblemCode", "ScanState": "SSHScanState", "CheckCode": "SSHCheckCode", "Reason": "SSHRefusalCode", "KeyStatus": "SSHKeyStatus",
-	"BackupState":       "SSHBackupState",
-	"VerificationState": "SSHVerificationState", "MappingState": "SSHMappingState", "VerificationReason": "SSHVerificationReason",
-}
+// tsNames prefixes the types whose bare Go names read ambiguously in TypeScript's one namespace.
+var tsNames = map[wiregen.Type]string{
+	wiregen.TypeRef[forges.Kind]():        "ForgeKind",
+	wiregen.TypeRef[marotte.Origin]():     "MCPOrigin",
+	wiregen.TypeRef[rule.Anchor]():        "RuleAnchor",
+	wiregen.TypeRef[botfile.NoticeCode](): "BotImportNoticeCode",
 
-// typeTSNames prefixes the rule and sshhosts packages' types, whose bare names read ambiguously in TypeScript's one
-// namespace.
-var typeTSNames = map[string]string{
-	"Spec": "RuleSpec", "Trigger": "RuleTrigger", "Cond": "RuleCond", "Leaf": "RuleLeaf", "Status": "RuleStatus",
-	"Mark": "RuleMark", "QueuedEvent": "RuleQueuedEvent", "DayCount": "RuleDayCount", "Catalog": "RuleCatalog",
-	"Words": "RuleWords", "Bounds": "RuleBounds", "Param": "RuleParam", "KindEntry": "RuleKindEntry",
-	"LeafEntry": "RuleLeafEntry", "OpEntry": "RuleOpEntry", "LimitBounds": "RuleLimitBounds",
-	"File": "BotFile", "RuleEntry": "BotFileRule", "ImportAnswer": "BotImportAnswer", "Notice": "BotImportNotice",
-	"ImportError": "BotImportError",
-	"View":        "SSHView", "Key": "SSHKey", "Host": "SSHHost", "Problem": "SSHProblem", "Scan": "SSHScan",
-	"HostKey": "SSHHostKey", "CheckResult": "SSHCheck", "HostInput": "SSHHostInput", "Refusal": "SSHRefusal",
-	"FieldError": "SSHFieldError", "Save": "SSHSave", "Verification": "SSHVerification", "Backup": "SSHBackup",
-}
+	wiregen.TypeRef[sshhosts.ProblemCode]():        "SSHProblemCode",
+	wiregen.TypeRef[sshhosts.ScanState]():          "SSHScanState",
+	wiregen.TypeRef[sshhosts.CheckCode]():          "SSHCheckCode",
+	wiregen.TypeRef[sshhosts.Reason]():             "SSHRefusalCode",
+	wiregen.TypeRef[sshhosts.KeyStatus]():          "SSHKeyStatus",
+	wiregen.TypeRef[sshhosts.BackupState]():        "SSHBackupState",
+	wiregen.TypeRef[sshhosts.VerificationState]():  "SSHVerificationState",
+	wiregen.TypeRef[sshhosts.MappingState]():       "SSHMappingState",
+	wiregen.TypeRef[sshhosts.VerificationReason](): "SSHVerificationReason",
 
-// pathNameOverrides pins the snake_case path for a name whose acronym cluster
-// cannot be split unambiguously.
-var pathNameOverrides = map[string]string{
-	// URL acronym cluster can't be split unambiguously; pin the path.
-	"OpenExternalURLPayload": "open_external_url_payload",
+	wiregen.TypeRef[rule.Spec]():        "RuleSpec",
+	wiregen.TypeRef[rule.Trigger]():     "RuleTrigger",
+	wiregen.TypeRef[rule.Cond]():        "RuleCond",
+	wiregen.TypeRef[rule.Leaf]():        "RuleLeaf",
+	wiregen.TypeRef[rule.Status]():      "RuleStatus",
+	wiregen.TypeRef[rule.Mark]():        "RuleMark",
+	wiregen.TypeRef[rule.QueuedEvent](): "RuleQueuedEvent",
+	wiregen.TypeRef[rule.DayCount]():    "RuleDayCount",
+	wiregen.TypeRef[rule.Catalog]():     "RuleCatalog",
+	wiregen.TypeRef[rule.Words]():       "RuleWords",
+	wiregen.TypeRef[rule.Bounds]():      "RuleBounds",
+	wiregen.TypeRef[rule.Param]():       "RuleParam",
+	wiregen.TypeRef[rule.KindEntry]():   "RuleKindEntry",
+	wiregen.TypeRef[rule.LeafEntry]():   "RuleLeafEntry",
+	wiregen.TypeRef[rule.OpEntry]():     "RuleOpEntry",
+	wiregen.TypeRef[rule.LimitBounds](): "RuleLimitBounds",
+
+	wiregen.TypeRef[botfile.File]():         "BotFile",
+	wiregen.TypeRef[botfile.RuleEntry]():    "BotFileRule",
+	wiregen.TypeRef[botfile.ImportAnswer](): "BotImportAnswer",
+	wiregen.TypeRef[botfile.Notice]():       "BotImportNotice",
+	wiregen.TypeRef[botfile.ImportError]():  "BotImportError",
+
+	wiregen.TypeRef[sshhosts.View]():         "SSHView",
+	wiregen.TypeRef[sshhosts.Key]():          "SSHKey",
+	wiregen.TypeRef[sshhosts.Host]():         "SSHHost",
+	wiregen.TypeRef[sshhosts.Problem]():      "SSHProblem",
+	wiregen.TypeRef[sshhosts.Scan]():         "SSHScan",
+	wiregen.TypeRef[sshhosts.HostKey]():      "SSHHostKey",
+	wiregen.TypeRef[sshhosts.CheckResult]():  "SSHCheck",
+	wiregen.TypeRef[sshhosts.HostInput]():    "SSHHostInput",
+	wiregen.TypeRef[sshhosts.Refusal]():      "SSHRefusal",
+	wiregen.TypeRef[sshhosts.FieldError]():   "SSHFieldError",
+	wiregen.TypeRef[sshhosts.Save]():         "SSHSave",
+	wiregen.TypeRef[sshhosts.Verification](): "SSHVerification",
+	wiregen.TypeRef[sshhosts.Backup]():       "SSHBackup",
 }
 
 // Both directions are asserted by TestRegistry_EveryRegisteredPayloadHasAnSSEBinding.
@@ -748,11 +771,9 @@ var wireEvents = []wiregen.Event{
 // owns where the files go.
 func Registry() *wiregen.Registry {
 	return &wiregen.Registry{
-		Types:              wireTypes,
-		Enums:              wireEnums,
-		TSNameOverride:     typeTSNames,
-		EnumTSNameOverride: enumTSNames,
-		PathNameOverride:   pathNameOverrides,
-		Events:             wireEvents,
+		Types:   wireTypes,
+		Enums:   wireEnums,
+		TSNames: tsNames,
+		Events:  wireEvents,
 	}
 }
