@@ -1004,7 +1004,7 @@ func warnIfGitHubRateLimited(j *toolbelt.Job) {
 	}
 	resets := "unknown"
 	if j.RateLimit.ResetAt > 0 {
-		resets = time.UnixMilli(j.RateLimit.ResetAt).Format(time.RFC3339)
+		resets = time.UnixMilli(int64(j.RateLimit.ResetAt)).Format(time.RFC3339)
 	}
 	slog.Warn("tools: GitHub's API rate limit failed a tools job",
 		"job", j.ID, "kind", j.Kind, "authenticated", j.RateLimit.Authenticated,
