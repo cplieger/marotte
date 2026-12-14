@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"slices"
 	"sync"
 	"testing"
@@ -36,7 +35,6 @@ func TestAfterTurnClose_ALifeEndedMidTailRunsNoLaterStep(t *testing.T) {
 		t.Cleanup(hold.Release)
 		close(committed)
 	}
-	h.coord.settleNotices = func(context.Context, marotte.ChatID) { record("notices") }
 	tailHooks(h, func(_ marotte.ChatID, ended bool) {
 		if ended {
 			record("tail ended")

@@ -314,7 +314,7 @@ type closeFacts struct {
 }
 
 // afterTurnClose runs the between-turns follow-ups in order: the wait for KAS to go idle (every later step is a
-// session call), the steer ends and stale run notices, a model switch and the messaging choice, then the tail's end,
+// session call), the steer ends, a model switch and the messaging choice, then the tail's end,
 // after which the run list takes what runs next. Nothing once shutdown began. A turn_end is not KAS's boundary: KAS
 // 2.37.1 continues the session/prompt while unread steering remains, and a clear before its idle report empties the
 // buffer under that continuation. So the steer settle waits for idle and is skipped when a turn opens first, whose close resolves the
@@ -331,9 +331,6 @@ func (bc *bridgeCoordinator) afterTurnClose(ctx context.Context, lc *chatLifecyc
 		}
 		if cf.exit == nil {
 			bc.resolveCloseEnds(ctx, lc, cf)
-		}
-		if bc.settleNotices != nil && !bc.draining() && !lc.endedNow() {
-			bc.settleNotices(ctx, chatID)
 		}
 	})
 }
