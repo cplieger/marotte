@@ -338,7 +338,7 @@ func ownWait(e *RunEntry, rides bool) (RunWait, bool) {
 func turnsAhead(ahead []RunEntry, rides []bool, behindPaused bool) (n int, liveCounted bool) {
 	for j := range ahead {
 		a := &ahead[j]
-		if !(a.Kind.TurnKind() || a.Kind == RunKindCompaction) || rides[j] {
+		if (!a.Kind.TurnKind() && a.Kind != RunKindCompaction) || rides[j] {
 			continue
 		}
 		switch a.State {
