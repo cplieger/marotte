@@ -104,7 +104,7 @@ func (c *recipeCatalog) live(
 
 // display is live for the recipe list a person opens and for a launch from a stale hold, answering the hold once
 // the listing has landed, has run patience long or ran out of time; with nothing held it waits for the listing.
-// stale reports a hold answered while a change is reported since its listing began.
+// stale reports that a change was reported after the answered hold's listing began.
 func (c *recipeCatalog) display(
 	ctx context.Context, lt *lifetime, list func(context.Context) ([]marotte.Recipe, error), patience time.Duration,
 ) (recipes []marotte.Recipe, stale bool, err error) {
@@ -144,7 +144,8 @@ func (c *recipeCatalog) display(
 }
 
 // answerHeldLocked answers the hold and, when it is stale, has a listing of the latest gen run so its landing
-// refreshes the answer: one starts unless one runs or failed, the listing that just failed on an unanswering engine.
+// refreshes the answer: it joins the listing in flight or starts one, except when failed, the listing that just
+// went unanswered, was already of the latest gen.
 // c.mu is held.
 func (c *recipeCatalog) answerHeldLocked(
 	lt *lifetime, list func(context.Context) ([]marotte.Recipe, error), failed *recipeListing,
