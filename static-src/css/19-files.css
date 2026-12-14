@@ -564,8 +564,8 @@
    apply. Same `max()`, so the house `--sp-4` still decides on every device that
    reports no inset. */
 .bottom-bar {
-  padding: var(--sp-2) max(var(--sp-4), env(safe-area-inset-right, 0))
-    max(var(--sp-2), env(safe-area-inset-bottom, 0)) max(var(--sp-4), env(safe-area-inset-left, 0));
+  padding: var(--sp-2) max(var(--sp-4), var(--cp-safe-right))
+    max(var(--sp-2), var(--cp-safe-bottom)) max(var(--sp-4), var(--cp-safe-left));
   border-block-start: 1px solid var(--c-border);
   flex-shrink: 0;
   background: var(--c-bg-primary);

@@ -6,7 +6,7 @@ import { composerTakesSuggestion, suggestComposerText } from "./composer-state.j
 import { composerText } from "./composer-value.js";
 import { BridgeError } from "./mcp-app-bridge.js";
 import type { McpAppView } from "./mcp-app-host.js";
-import { isHttpURL } from "./url-safety.js";
+import { gate } from "@cplieger/ui/link";
 
 const REFUSED = -32000;
 const INVALID_PARAMS = -32602;
@@ -28,10 +28,11 @@ interface LinkTarget {
  * origin and the server routes on the decoded path.
  */
 export function linkTarget(url: unknown): LinkTarget | null {
-  if (typeof url !== "string" || !isHttpURL(url)) {
+  const live = typeof url === "string" ? gate(url) : null;
+  if (live === null) {
     return null;
   }
-  const u = new URL(url);
+  const u = live.url;
   if (u.origin === location.origin) {
     return null;
   }

@@ -509,6 +509,15 @@ describe("the drawn SVG in this page", () => {
     expect(links[0]?.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
+  it("drops the href of a diagram link the link gate refuses", () => {
+    const { svg } = parts(
+      render(
+        fence('flowchart TD\n  A --> B\n  click A "https://example.com@evil.example/a" "tip"\n'),
+      ),
+    );
+    expect(svg?.querySelector("a[href]")).toBeNull();
+  });
+
   it("stays a named document, not an image, when it holds a link, so the link is announced", () => {
     const { svg } = parts(
       render(

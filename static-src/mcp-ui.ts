@@ -7,7 +7,7 @@ import { saidOr } from "./actions/server-sentence.js";
 import { $, maybeEl, setControlBusy } from "./dom.js";
 import { reconcile } from "./reconcile.js";
 import { sigChanged, wireSignature } from "./paint-sig.js";
-import { isHttpURL } from "./url-safety.js";
+import { gate } from "@cplieger/ui/link";
 import { onSSE } from "./bus.js";
 import { GOVERNANCE_UNAVAILABLE, governanceReasonKind, onGovernanceChange } from "./governance.js";
 import type { GovernanceMCPRegistry, GovernanceStatePayload } from "./types.js";
@@ -1059,19 +1059,20 @@ function applyPrewarm(
 
 /** A link, never window.open: the consent URL arrives over SSE, which is no user gesture. */
 function renderOAuthPill(url: string): HTMLAnchorElement {
-  const safe = isHttpURL(url);
+  const live = gate(url);
   return el(
     "a",
     {
       className: "mcp-oauth-pill",
-      href: safe ? url : "#",
+      href: live?.url.href ?? "#",
       target: "_blank",
       rel: "noopener noreferrer",
-      title: safe
-        ? "Open the server's authorisation page in a new tab."
-        : "The server sent an unsafe URL that is not http or https.",
+      title:
+        live !== null
+          ? "Open the server's authorisation page in a new tab."
+          : "The server sent a sign-in URL that is not a plain http or https address.",
     },
-    safe ? "Open sign-in page" : "Invalid OAuth URL",
+    live !== null ? "Open sign-in page" : "Invalid OAuth URL",
   ) as HTMLAnchorElement;
 }
 

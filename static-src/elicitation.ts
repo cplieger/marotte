@@ -8,7 +8,7 @@ import type {
   ElicitationNeededPayload,
   ElicitationPropertySchema,
 } from "./types.js";
-import { isHttpURL } from "./url-safety.js";
+import { gate } from "@cplieger/ui/link";
 import { holdFields } from "./unsaved.js";
 
 type ElicitAction = "accept" | "decline" | "cancel";
@@ -61,8 +61,8 @@ export function buildElicitationCard(
   });
 
   if (payload.mode === "url") {
-    const url = payload.url ?? "";
-    if (!isHttpURL(url)) {
+    const live = gate(payload.url ?? "");
+    if (live === null) {
       body.appendChild(
         el(
           "span",
@@ -73,7 +73,7 @@ export function buildElicitationCard(
       actions.append(declineBtn, skipBtn);
       return el("div", { className: "dock-card dock-elicitation" }, body, fieldsEl, actions);
     }
-    body.appendChild(linkBlock(new URL(url)));
+    body.appendChild(linkBlock(live.url));
     const doneBtn = el("button", { type: "button", className: "btn-small confirm-allow" }, "Done");
     doneBtn.addEventListener("click", () => {
       onSubmit("accept");

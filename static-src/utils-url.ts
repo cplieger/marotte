@@ -1,24 +1,7 @@
-// ---------------------------------------------------------------------------
-// URL safety utilities.
-// ---------------------------------------------------------------------------
-
 import { isViewableImage } from "./file-extensions.js";
 import type { Route } from "./route-path.js";
 import { UPLOADS_DIR } from "./upload-policy.js";
 import { additionalDirectories, workspaceRootOrDefault } from "./workspace.js";
-
-/** URL safety predicate for a rendered href/src: http, https and mailto are the only absolute
- *  schemes; scheme-less resolves against the document. Strips every C0 control THEN trims, at least
- *  what the WHATWG URL parser strips before reading a scheme (else `\x01javascript:` stays live). */
-export function isHttpMailtoOrRelativeURL(url: string): boolean {
-  const cleaned = url
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\x00-\x1f]/g, "")
-    .trim()
-    .toLowerCase();
-  const scheme = /^[a-z][a-z0-9+.-]*:/.exec(cleaned)?.[0];
-  return scheme === undefined || scheme === "http:" || scheme === "https:" || scheme === "mailto:";
-}
 
 /** The route that serves a workspace file's BYTES (`/api/file` is JSON and 415s binaries), through
  *  the mount's confined `os.Root` with `Content-Disposition: attachment`, a SECURITY control: an

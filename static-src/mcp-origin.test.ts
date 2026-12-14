@@ -380,6 +380,22 @@ describe("sign-in follows the live report onto either row", () => {
     expect(signIn(row).button).toBeNull();
   });
 
+  it.each([
+    "https://auth.example.com@evil.example/authorize",
+    "https://auth.exam\tple.com/authorize",
+    "\\\\evil.example/authorize",
+  ])("links no consent page the link gate refuses: %j", async (oauthURL) => {
+    statusResponse.servers = [
+      { name: "theirs", state: "signing_in", origin: "power", oauth_url: oauthURL },
+    ];
+    mcpState.refetchStatus();
+    await settle();
+
+    const pill = signIn(mountForeignRow("theirs")).pill;
+    expect(pill?.textContent).toBe("Invalid OAuth URL");
+    expect(pill?.getAttribute("href")).toBe("#");
+  });
+
   it("keeps Sign in on a row whose last sign-in kiro-cli refused, and says why", async () => {
     statusResponse.servers = [
       { name: "theirs", state: "needs_auth", origin: "power", error: "listener busy" },

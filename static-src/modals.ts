@@ -20,7 +20,7 @@ import type {
   LoginResponse,
   WhoamiResponse,
 } from "./wire/types.gen.js";
-import { isHttpMailtoOrRelativeURL } from "./utils-url.js";
+import { gate } from "@cplieger/ui/link";
 import { holdUnsaved } from "./unsaved.js";
 
 const controllers = new Map<HTMLElement, ModalController>();
@@ -411,10 +411,11 @@ function loginStartError(httpStatus: number, error: string): string {
 
 function showDeviceCode(status: HTMLDivElement, d: LoginResponse): void {
   status.replaceChildren(`Code: ${d.code}`, el("br"));
-  if (isHttpMailtoOrRelativeURL(d.url)) {
+  const live = gate(d.url);
+  if (live !== null) {
     const link = el(
       "a",
-      { href: d.url, target: "_blank", rel: "noopener" },
+      { href: live.url.href, target: "_blank", rel: "noopener" },
       "Open the sign-in page",
     );
     link.style.color = "var(--c-accent)";

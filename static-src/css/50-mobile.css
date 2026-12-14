@@ -102,9 +102,8 @@
      viewport this block matches. Same `max()`, so the house `--sp-4` decides
      wherever the device reports no inset. */
   .bottom-bar {
-    padding: var(--sp-3) max(var(--sp-4), env(safe-area-inset-right, 0))
-      max(var(--sp-3), env(safe-area-inset-bottom, 0))
-      max(var(--sp-4), env(safe-area-inset-left, 0));
+    padding: var(--sp-3) max(var(--sp-4), var(--cp-safe-right))
+      max(var(--sp-3), var(--cp-safe-bottom)) max(var(--sp-4), var(--cp-safe-left));
   }
 
   /* THE HOME-INDICATOR INSET SITS BELOW THE CARD, CAPPED at `--composer-inset-cap`
@@ -114,10 +113,7 @@
      the full inset in the shared rule. 19-files.css resets this `padding-bottom` at
      (0,4,0) when the terminal is open, and wins on specificity. */
   [id="prompt-form"].bottom-bar {
-    padding-bottom: max(
-      var(--sp-3),
-      min(env(safe-area-inset-bottom, 0), var(--composer-inset-cap))
-    );
+    padding-bottom: max(var(--sp-3), min(var(--cp-safe-bottom), var(--composer-inset-cap)));
   }
 
   /* No `.pill` or `#send-btn` sizing here: both live in the unlayered 15-input.css,
@@ -158,7 +154,7 @@
  * 19-files.css still wins while the terminal is open. */
 @media (display-mode: standalone) and (width <= 30rem) {
   [id="prompt-form"].bottom-bar {
-    padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom, 0));
+    padding-bottom: max(var(--sp-3), var(--cp-safe-bottom));
   }
 }
 

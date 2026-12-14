@@ -345,6 +345,23 @@ describe("banner-stack: the CTA is the app's shared button, not a text-link skin
   }
 });
 
+describe("banner-stack: an external link passes the link gate", () => {
+  it.each([
+    "https://docs.example@evil.example/",
+    "https://docs.exa\u0007mple/",
+    "\\\\evil.example/",
+  ])("draws no CTA for %j", async (href) => {
+    const { container, mod } = await setup();
+
+    activeSig.value = { id: "A" };
+    mod.ensureBound();
+    mod.showBanner("A", "runtime", "installing", "info", false, { label: "Open docs", href });
+
+    expect(container.querySelector(".banner-msg")?.textContent).toBe("installing");
+    expect(container.querySelector(".banner-link")).toBeNull();
+  });
+});
+
 describe("banner-stack: the app-global slot the engine banner uses", () => {
   it("shows over every chat and the empty state, and leaves only by its own code", async () => {
     const { container, mod } = await setup();

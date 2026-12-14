@@ -7,7 +7,7 @@ import { ownSentence, unanswered } from "./actions/server-sentence.js";
 import { apiGet, apiGetTyped } from "./api-client.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
 import { maybeEl, setBusy } from "./dom.js";
-import { isHttpURL } from "./url-safety.js";
+import { gate } from "@cplieger/ui/link";
 import { presentedTag } from "./sse-adapter.js";
 import { observeStamp } from "./subject-versions.js";
 import { observePRView, VIEW_PAGE } from "./git-prs-watch.js";
@@ -2168,14 +2168,14 @@ function openNewPRDialog(g: RepoGroup, sourceBranch = ""): void {
     landed = true;
     recheckUnsaved();
     setStatus(`Opened pull request #${String(pr.number)}.`, "ok");
-    const url = pr.url ?? "";
-    if (status !== null && isHttpURL(url)) {
+    const live = gate(pr.url ?? "");
+    if (status !== null && live !== null) {
       status.append(
         " ",
         el(
           "a",
-          { href: url, target: "_blank", rel: "noopener noreferrer" },
-          `Open #${String(pr.number)} on ${new URL(url).host}`,
+          { href: live.url.href, target: "_blank", rel: "noopener noreferrer" },
+          `Open #${String(pr.number)} on ${live.url.host}`,
         ),
       );
     }

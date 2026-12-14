@@ -144,8 +144,9 @@ const UI = "../node_modules/@cplieger/ui/css/system.css";
 const MEASURED_CHEAP = [
   `${UI}: .cp-table tbody tr:has(:focus-visible) > :is(td, th)`, // -0.65, +0.35 ms
   `${UI}: .cp-table tr:has(> td[data-col="select"] input:checked) > :is(td, th)`, // -0.5, -0.1 ms
+  // Chat-long with 40 rendered markdown tables, a write into a cell (@cplieger/ui 1.3.0-dev.107); dropping nothing -0.01, -0.07 ms.
+  `${UI}: .cp-table tr:has([aria-current="true"]) > :is(td, th)`, // -0.11, -0.19 ms
   `${UI}: .cp-table tbody tr[data-cp-row-action]:has(:where([data-cp-stretch]):hover) > :is(td, th)`, // -0.3, -0.1 ms
-  `${UI}: .cp-list-detail tr:has([aria-current="true"]) > :is(td, th)`, // -0.8, +0.3 ms
 ];
 
 describe("non-subject :has() rules", () => {

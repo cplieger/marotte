@@ -99,8 +99,7 @@
   max-height: none;
   overflow: hidden;
   gap: 0;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  padding: env(safe-area-inset-top) var(--cp-safe-right) var(--cp-safe-bottom) var(--cp-safe-left);
   border: 0;
   border-radius: 0;
   background: var(--c-turn-body);
