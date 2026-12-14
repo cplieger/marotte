@@ -1058,7 +1058,7 @@ function applyPrewarm(
 }
 
 /** A link, never window.open: the consent URL arrives over SSE, which is no user gesture. A URL the gate refuses
- *  is named as text, never linked. */
+ *  becomes the inert "Invalid OAuth URL" label. */
 function renderOAuthPill(url: string): HTMLElement {
   const live = gate(url);
   if (live === null) {

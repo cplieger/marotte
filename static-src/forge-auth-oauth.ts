@@ -238,22 +238,34 @@ export function renderDevicePrompt(
   host: HTMLElement,
   start: DeviceFlowResponse,
 ): HTMLButtonElement {
-  // The text is the gated href, so the page the person reads is the page that opens.
+  // The text is the gated href, so the page the person reads is the page that opens. A refused address is shown
+  // inert, with no instruction to open it.
   const live = gate(start.verification_uri);
-  const uriNode: HTMLElement | string =
+  const intro =
     live !== null
       ? el(
-          "a",
-          {
-            className: "forge-device-link",
-            target: "_blank",
-            rel: "noreferrer",
-            href: live.url.href,
-          },
-          live.url.href,
+          "p",
+          null,
+          "Open ",
+          el(
+            "a",
+            {
+              className: "forge-device-link",
+              target: "_blank",
+              rel: "noreferrer",
+              href: live.url.href,
+            },
+            live.url.href,
+          ),
+          " and enter:",
         )
-      : start.verification_uri;
-  const intro = el("p", null, "Open ", uriNode, " and enter:");
+      : el(
+          "p",
+          null,
+          "The forge sent a sign-in address marotte will not open: ",
+          el("code", null, start.verification_uri),
+          ". Enter this code only on your forge's own sign-in page:",
+        );
 
   const copyBtn = el(
     "button",
