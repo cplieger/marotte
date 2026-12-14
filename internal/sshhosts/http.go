@@ -8,6 +8,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // maxKeyBody caps POST /api/ssh/keys: a private key of at most 16 KiB, JSON-escaped.
@@ -266,7 +267,7 @@ func wireFields(fields []httpreply.FieldError) []FieldError {
 // checkRefusalDetail fills body with the detail fields of the config and host-key check errors err carries.
 func checkRefusalDetail(body *Refusal, err error) {
 	if un, ok := errors.AsType[*unsupportedError](err); ok {
-		body.Alias, body.File, body.Line, body.Directive = un.Alias, un.File, un.Line, un.Directive
+		body.Alias, body.File, body.Line, body.Directive = un.Alias, un.File, wirenum.Int(un.Line), un.Directive
 		body.Criterion, body.Detail = un.Criterion, un.Reason
 	}
 	if ur, ok := errors.AsType[*unreadableFileError](err); ok {

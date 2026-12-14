@@ -23,6 +23,7 @@ import (
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/go/keylock"
 	"github.com/cplieger/marotte/internal/logsafe"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // Change is what Manager's notify is told: which connection changed, and
@@ -214,7 +215,7 @@ func viewOf(c *connection, health string) ConfiguredForge {
 		Account: c.spec.SignIn, OwnerScopes: c.spec.OwnerScopes, Status: forgeConnected,
 	}
 	if !c.status.checkedAt.IsZero() {
-		v.CheckedAt = c.status.checkedAt.UnixMilli()
+		v.CheckedAt = wirenum.Int64(c.status.checkedAt.UnixMilli())
 	}
 	if health != "" {
 		v.Status, v.Error = forgeUnusable, &ForgeError{Message: health, Code: codeConnectionUnusable}
@@ -233,7 +234,7 @@ func viewOf(c *connection, health string) ConfiguredForge {
 	f := c.status.fault
 	v.Error = &ForgeError{Message: logsafe.Field(f.message), Code: f.code, Kind: f.kind, Needs: logsafe.Field(f.needs)}
 	if !f.retryAt.IsZero() {
-		v.Error.RetryAt = f.retryAt.UnixMilli()
+		v.Error.RetryAt = wirenum.Int64(f.retryAt.UnixMilli())
 	}
 	return v
 }

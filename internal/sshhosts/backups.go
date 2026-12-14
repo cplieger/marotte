@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/cplieger/marotte/internal/wirenum"
 	"golang.org/x/sys/unix"
 )
 
@@ -118,13 +119,13 @@ func (s *Service) inspectSlot(name string, row *slotRow) (Backup, *Problem, bool
 		_ = unix.Close(fd)
 		return Backup{}, unknown, false
 	}
-	b := Backup{Path: subject, Observed: st.Size}
+	b := Backup{Path: subject, Observed: wirenum.Int64(st.Size)}
 	if row == nil {
 		_ = unix.Close(fd)
 		b.State = BackupUnrecorded
 		return b, &Problem{Code: ProblemRecoveryNeeded, Subject: subject, Detail: detailInterrupted}, true
 	}
-	b.Size, b.Origin = row.Size, row.Origin
+	b.Size, b.Origin = wirenum.Int64(row.Size), row.Origin
 	if st.Size != row.Size {
 		// Another size differs without a read.
 		_ = unix.Close(fd)

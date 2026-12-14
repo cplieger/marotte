@@ -36,7 +36,7 @@ func FuzzNormaliseRegistryResponse(f *testing.F) {
 		if len(got.Servers) > fuzzLimit {
 			t.Fatalf("normaliseRegistryResponse(%q) = %d servers, want at most the limit %d", data, len(got.Servers), fuzzLimit)
 		}
-		if len(got.Servers)+got.Filtered > fuzzLimit {
+		if len(got.Servers)+int(got.Filtered) > fuzzLimit {
 			t.Fatalf("normaliseRegistryResponse(%q) = %d servers + %d filtered, want at most the limit %d: the sentinel row must be counted nowhere",
 				data, len(got.Servers), got.Filtered, fuzzLimit)
 		}

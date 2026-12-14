@@ -1,5 +1,7 @@
 package sshhosts
 
+import "github.com/cplieger/marotte/internal/wirenum"
+
 // FieldError is one field a refusal names, with the sentence saying why.
 type FieldError struct {
 	Field string `json:"field"`
@@ -18,11 +20,11 @@ type View struct {
 // Backup is one displaced copy of config. Size and Origin are its manifest row's, zero for a slot with no row;
 // Observed is the slot's size now.
 type Backup struct {
-	Path     string      `json:"path"`
-	Origin   string      `json:"origin"`
-	State    BackupState `json:"state"`
-	Size     int64       `json:"size"`
-	Observed int64       `json:"observed"`
+	Path     string        `json:"path"`
+	Origin   string        `json:"origin"`
+	State    BackupState   `json:"state"`
+	Size     wirenum.Int64 `json:"size"`
+	Observed wirenum.Int64 `json:"observed"`
 }
 
 // BackupState is how a displaced copy compares with the bytes its row recorded.
@@ -103,7 +105,7 @@ type Host struct {
 	// it does not. Both are empty on a hand-written host, which has no row to compare.
 	Mapping       MappingState `json:"mapping,omitempty"`
 	MappingDetail string       `json:"mapping_detail,omitempty"`
-	Port          int          `json:"port"`
+	Port          wirenum.Int  `json:"port"`
 	HandWritten   bool         `json:"hand_written"`
 }
 
@@ -208,11 +210,11 @@ func (ProblemCode) Values() []string {
 
 // Problem is one part of the SSH directory a View leaves out.
 type Problem struct {
-	Code    ProblemCode `json:"code"`
-	Subject string      `json:"subject"`
-	Detail  string      `json:"detail,omitempty"`
-	Bytes   int64       `json:"bytes,omitempty"`
-	Count   int         `json:"count,omitempty"`
+	Code    ProblemCode   `json:"code"`
+	Subject string        `json:"subject"`
+	Detail  string        `json:"detail,omitempty"`
+	Bytes   wirenum.Int64 `json:"bytes,omitempty"`
+	Count   wirenum.Int   `json:"count,omitempty"`
 }
 
 // ScanState is how the keys a host presents compare with its known_hosts lines.
@@ -287,15 +289,15 @@ type CheckResult struct {
 // HostInput is a request to add a managed host, or with Replace to change an existing one; a replacing request
 // carries the Revision of the row the person edited.
 type HostInput struct {
-	Alias     string `json:"alias"`
-	Revision  string `json:"revision,omitempty"`
-	HostName  string `json:"hostname"`
-	User      string `json:"user"`
-	Key       string `json:"key"`
-	ProxyJump string `json:"proxy_jump"`
-	Note      string `json:"note"`
-	Port      int    `json:"port"`
-	Replace   bool   `json:"replace"`
+	Alias     string      `json:"alias"`
+	Revision  string      `json:"revision,omitempty"`
+	HostName  string      `json:"hostname"`
+	User      string      `json:"user"`
+	Key       string      `json:"key"`
+	ProxyJump string      `json:"proxy_jump"`
+	Note      string      `json:"note"`
+	Port      wirenum.Int `json:"port"`
+	Replace   bool        `json:"replace"`
 }
 
 // Reason names why an /api/ssh request was refused.
@@ -442,5 +444,5 @@ type Refusal struct {
 	// Fields are overridden's and config_mismatch's fields.
 	Fields []FieldError `json:"fields,omitempty"`
 	// Line is config_unsupported's line.
-	Line int `json:"line,omitempty"`
+	Line wirenum.Int `json:"line,omitempty"`
 }

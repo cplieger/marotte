@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"golang.org/x/sys/unix"
 )
 
@@ -307,7 +308,7 @@ func (s *Service) view(ctx context.Context, st *state, backups []Backup, backupP
 	}
 	if u := s.displacedFull; u != nil {
 		problems = append(problems, Problem{
-			Code: ProblemDisplacedFull, Subject: privDirName + "/" + privDisplaced, Count: u.Count, Bytes: u.Bytes,
+			Code: ProblemDisplacedFull, Subject: privDirName + "/" + privDisplaced, Count: wirenum.Int(u.Count), Bytes: wirenum.Int64(u.Bytes),
 		})
 	}
 	return View{Keys: keys, Hosts: hosts, Problems: problems, Backups: backups}, nil
@@ -473,7 +474,7 @@ func (s *Service) checkHost(ctx context.Context, in *HostInput, st *state) (Host
 	hostname, err := parseHostName(in.HostName)
 	add("hostname", err)
 	add("user", validUser(in.User))
-	add("port", validPort(in.Port))
+	add("port", validPort(int(in.Port)))
 	add("key", s.checkKeyListed(ctx, in, st))
 	add("proxy_jump", checkJump(in.Alias, in.ProxyJump, st))
 	add("note", validNote(in.Note))

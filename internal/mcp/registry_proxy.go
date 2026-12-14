@@ -26,6 +26,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/mcp/prewarm"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -173,7 +174,7 @@ func (p *RegistryProxy) handleSearch(w http.ResponseWriter, r *http.Request) {
 type RegistrySearchFailure struct {
 	Error      string                `json:"error"`
 	Reason     RegistryFailureReason `json:"reason"`
-	RetryAfter int                   `json:"retry_after,omitempty"`
+	RetryAfter wirenum.Int           `json:"retry_after,omitempty"`
 }
 
 // RegistryFailureReason classifies why a search produced no answer.
@@ -204,7 +205,7 @@ func classifyRegistryFailure(err error) RegistrySearchFailure {
 	if !errors.As(err, &up) {
 		return f
 	}
-	f.RetryAfter = up.retryAfter
+	f.RetryAfter = wirenum.Int(up.retryAfter)
 	switch {
 	case up.status == http.StatusTooManyRequests:
 		f.Reason = reasonRateLimited
@@ -455,7 +456,7 @@ type RegistrySearchResult struct {
 	// Filtered counts the rows the install-capability filter dropped from the
 	// ones the caller asked for, so an empty Servers beside Filtered > 0 means
 	// "matched, but nothing here is installable", not "no such server".
-	Filtered int `json:"filtered"`
+	Filtered wirenum.Int `json:"filtered"`
 	// Truncated means upstream held more matches than Servers shows. This
 	// surface scans nothing, so it carries no scanned or matched count:
 	// upstream reports no total.

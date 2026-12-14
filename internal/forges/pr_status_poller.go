@@ -461,7 +461,7 @@ func (p *PRStatusPoller) apply(r *ConnectionRead, page *scopePage, tracked map[s
 	authored := page.Scope == authoredScope
 	for i := range page.Rows {
 		row := &page.Rows[i]
-		subject := marotte.PRSubject(conn.ID, row.RepoID, row.Number)
+		subject := marotte.PRSubject(conn.ID, row.RepoID, int(row.Number))
 		w.read[subject.Key] = struct{}{}
 		w.rows[subject.Key] = *row
 		if !authored {
@@ -514,14 +514,14 @@ func (p *PRStatusPoller) notify(ctx context.Context, r *ConnectionRead, watched 
 		if fromRead {
 			pr.Check = p.heldCheck(r.Conn.ID, row)
 		}
-		p.observe(ctx, marotte.PRSubject(r.Conn.ID, row.RepoID, row.Number), &pr)
+		p.observe(ctx, marotte.PRSubject(r.Conn.ID, row.RepoID, int(row.Number)), &pr)
 	}
 }
 
 func watchedOf(forgeID string, row *PR) watchedPR {
 	return watchedPR{
 		ForgeID: forgeID, Repo: row.Repo,
-		Title: row.Title, Check: row.Action.Checks, Number: row.Number,
+		Title: row.Title, Check: row.Action.Checks, Number: int(row.Number),
 	}
 }
 

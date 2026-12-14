@@ -191,7 +191,7 @@ func prNumbers(t *testing.T, rec *httptest.ResponseRecorder) []int {
 	}
 	out := make([]int, 0, len(body.PRs))
 	for i := range body.PRs {
-		out = append(out, body.PRs[i].Number)
+		out = append(out, int(body.PRs[i].Number))
 	}
 	return out
 }

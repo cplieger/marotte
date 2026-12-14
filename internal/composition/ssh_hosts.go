@@ -92,7 +92,7 @@ func sshSnapshot(ctx context.Context, svc *sshhosts.Service) steering.SSHSnapsho
 		h := &hosts[i]
 		snap.Hosts = append(snap.Hosts, steering.SSHHost{
 			Alias: h.Alias, User: h.User, HostName: h.HostName, ProxyJump: h.ProxyJump, Note: h.Note,
-			Port: h.Port, HandWritten: h.HandWritten,
+			Port: int(h.Port), HandWritten: h.HandWritten,
 		})
 	}
 	return snap

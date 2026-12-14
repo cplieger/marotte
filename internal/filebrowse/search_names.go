@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cplieger/marotte/internal/textsearch"
 )
 
 type nameRow struct {
@@ -148,6 +150,6 @@ func (v *nameVisitor) result(truncated bool) FileSearchResult {
 		matches = append(matches, rows[i].match)
 	}
 	res := FileSearchResult{Matches: matches}
-	res.Scanned, res.Matched, res.Truncated = v.scanned, v.matched, truncated
+	res.Scanned, res.Matched, res.Truncated = textsearch.Count(v.scanned), textsearch.Count(v.matched), truncated
 	return res
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/textsearch"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // ItemKind is what one search hit is: a thing the transcript draws as one unit, which the client stamps
@@ -500,10 +501,10 @@ func (sc *itemScan) addHit(mk func() Hit) {
 }
 
 func baseHit(it *searchItem) Hit {
-	h := Hit{TurnID: it.turn, EntryID: it.entries[0], Lane: it.lane, Kind: it.kind, Turn: it.ordinal, Segments: []SegmentKind{}}
+	h := Hit{TurnID: it.turn, EntryID: it.entries[0], Lane: it.lane, Kind: it.kind, Turn: wirenum.Int(it.ordinal), Segments: []SegmentKind{}}
 	if c := it.under; c != nil {
 		h.Subagent = &SubagentHit{Session: c.session, TurnID: it.turn, EntryID: it.entries[0], Lane: it.lane, Kind: it.kind}
-		h.TurnID, h.EntryID, h.Lane, h.Kind, h.Turn = c.turn, c.entry, c.lane, itemTool, c.ordinal
+		h.TurnID, h.EntryID, h.Lane, h.Kind, h.Turn = c.turn, c.entry, c.lane, itemTool, wirenum.Int(c.ordinal)
 	}
 	for _, sg := range it.segs {
 		if sg.caller != nil && h.Caller == nil {

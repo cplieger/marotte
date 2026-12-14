@@ -8,6 +8,7 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // WhoamiState discriminates /api/whoami's three answers; "could not ask" is its own state so the UI offers a retry,
@@ -50,8 +51,8 @@ type WhoamiResponse struct {
 	LoginState string `json:"loginState,omitempty"`
 	LoginError string `json:"loginError,omitempty"`
 	// LoginChoices is what a pending attempt waits for the user to pick, through POST /api/login/choice.
-	LoginChoices []LoginChoice `json:"loginChoices,omitempty"`
-	LoginAttempt uint64        `json:"loginAttempt,omitempty"`
+	LoginChoices []LoginChoice   `json:"loginChoices,omitempty"`
+	LoginAttempt wirenum.Counter `json:"loginAttempt,omitempty"`
 	// APIKey is true while KIRO_API_KEY signs the engine in: sign-in and sign-out answer 409, so the UI offers neither.
 	APIKey bool `json:"apiKey,omitempty"`
 }
@@ -89,7 +90,7 @@ func (h *Handler) handleWhoami(w http.ResponseWriter, r *http.Request) {
 
 // whoamiFrom is a Status as the account menu reads it, every upstream string bounded to one line.
 func whoamiFrom(st *signin.Status) WhoamiResponse {
-	out := WhoamiResponse{LoginAttempt: st.SignIn.ID, LoginState: string(st.SignIn.State)}
+	out := WhoamiResponse{LoginAttempt: wirenum.CounterOf(st.SignIn.ID), LoginState: string(st.SignIn.State)}
 	if st.SignIn.State == signin.AttemptFailed {
 		out.LoginError = identityText(st.SignIn.Error)
 	}

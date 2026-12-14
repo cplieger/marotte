@@ -30,6 +30,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/spec"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/wirenum"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -108,7 +109,7 @@ type KiroDoc struct {
 	// reached through a symlink, where the delete route would unlink the link's TARGET.
 	DeleteProtected bool `json:"delete_protected,omitempty"`
 
-	HookIndex int `json:"hook_index,omitempty"`
+	HookIndex wirenum.Int `json:"hook_index,omitempty"`
 }
 
 // KiroDocsResponse is GET /api/workspace/kiro-docs's reply. Truncated says a cap
@@ -805,7 +806,7 @@ func hookRows(data []byte, prefix, file string, deleteProtected bool) []KiroDoc 
 	for i, h := range parsed {
 		name := steering.HookRowName(h.Name, file)
 		out = append(out, KiroDoc{
-			HookIndex:       i,
+			HookIndex:       wirenum.Int(i),
 			HookEntry:       h.ID,
 			Category:        catHook,
 			Name:            name,
