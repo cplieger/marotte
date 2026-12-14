@@ -154,7 +154,7 @@ describe("a create whose version lookup failed", () => {
   it.each([
     [
       "tool_upstream_failed",
-      "the tool's registry did not answer or sent an answer marotte could not read. Try again later.",
+      "the tool's registry failed or sent an answer marotte could not read. Try again later.",
     ],
     [
       "tool_upstream_refused",

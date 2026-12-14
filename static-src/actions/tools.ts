@@ -44,7 +44,7 @@ const TOOL_UPSTREAM_REFUSED = "tool_upstream_refused";
 function upstreamWords(code: string | undefined): string | undefined {
   switch (code) {
     case TOOL_UPSTREAM_FAILED:
-      return "the tool's registry did not answer or sent an answer marotte could not read. Try again later.";
+      return "the tool's registry failed or sent an answer marotte could not read. Try again later.";
     case TOOL_UPSTREAM_REFUSED:
       return "the tool's registry refused the request, and trying again will not help. Check the tool's source and version.";
     default:
@@ -275,12 +275,12 @@ async function runEnsure(
   }
   if (!answer.ok) {
     const code = envelopeField(answer.body, "code");
-    // The rate limit's body says whether the refused request carried a token, as createTool's does.
     const message =
       upstreamWords(code) ?? envelopeField(answer.body, "error") ?? `HTTP ${String(answer.status)}`;
     throw new ActionError(message, {
       status: answer.status,
       ...(code !== undefined && { code }),
+      // The rate limit's body says whether the refused request carried a token, as createTool's does.
       ...(code === RATE_LIMITED && { cause: answer.body }),
     });
   }
