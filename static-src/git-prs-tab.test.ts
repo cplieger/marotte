@@ -402,6 +402,35 @@ describe("PRs tab row identity across paints", () => {
   });
 });
 
+describe("a pull request row's title", () => {
+  it("links the forge's page for the pull request", async () => {
+    routeAPI();
+    serveRows([pr(7)]);
+    const { refreshPRs } = await load();
+    await refreshPRs();
+
+    expect(mount().querySelector("a.git-pr-row-title")?.getAttribute("href")).toBe(
+      "https://example.test/pr/7",
+    );
+  });
+
+  it.each([
+    "javascript:alert(1)",
+    "https://example.test@evil.example/pr/7",
+    "https://evil.example\\@example.test/pr/7",
+  ])("is plain text for a url the link gate refuses: %j", async (url) => {
+    routeAPI();
+    serveRows([pr(7, 0, { url })]);
+    const { refreshPRs } = await load();
+    await refreshPRs();
+
+    const title = mount().querySelector(".git-pr-row-title");
+    expect(title?.tagName).toBe("SPAN");
+    expect(title?.textContent).toContain("a change");
+    expect(mount().querySelector(".git-pr-row [href]")).toBeNull();
+  });
+});
+
 describe("Contributions elsewhere", () => {
   /** A ready GitHub entry: `owned` in the owner scope, `mine` in the authored one. */
   function scoped(

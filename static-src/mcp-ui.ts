@@ -715,7 +715,7 @@ function oauthControls(
 ): (st: RuntimeStatus, live: boolean, org: boolean) => void {
   let signIn: HTMLButtonElement | null = null;
   let orgSignIn: HTMLButtonElement | null = null;
-  let pill: HTMLAnchorElement | null = null;
+  let pill: HTMLElement | null = null;
   let pillUrl: string | null = null;
   let hint: HTMLParagraphElement | null = null;
   let relay: HTMLDetailsElement | null = null;
@@ -1057,23 +1057,31 @@ function applyPrewarm(
   return b;
 }
 
-/** A link, never window.open: the consent URL arrives over SSE, which is no user gesture. */
-function renderOAuthPill(url: string): HTMLAnchorElement {
+/** A link, never window.open: the consent URL arrives over SSE, which is no user gesture. A URL the gate refuses
+ *  is named as text, never linked. */
+function renderOAuthPill(url: string): HTMLElement {
   const live = gate(url);
+  if (live === null) {
+    return el(
+      "span",
+      {
+        className: "mcp-oauth-pill",
+        title: "The server sent a sign-in URL that is not a plain http or https address.",
+      },
+      "Invalid OAuth URL",
+    );
+  }
   return el(
     "a",
     {
       className: "mcp-oauth-pill",
-      href: live?.url.href ?? "#",
+      href: live.url.href,
       target: "_blank",
       rel: "noopener noreferrer",
-      title:
-        live !== null
-          ? "Open the server's authorisation page in a new tab."
-          : "The server sent a sign-in URL that is not a plain http or https address.",
+      title: "Open the server's authorisation page in a new tab.",
     },
-    live !== null ? "Open sign-in page" : "Invalid OAuth URL",
-  ) as HTMLAnchorElement;
+    "Open sign-in page",
+  );
 }
 
 /** Starts the organization sign-in, which the Organization sign-in card follows. */

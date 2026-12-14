@@ -1,4 +1,5 @@
 import { el } from "@cplieger/reactive";
+import { gate } from "@cplieger/ui/link";
 import { ownSentence, saidOr } from "./actions/server-sentence.js";
 import { pollUntil } from "./actions/index.js";
 import { apiPostTyped } from "./api-client.js";
@@ -237,20 +238,21 @@ export function renderDevicePrompt(
   host: HTMLElement,
   start: DeviceFlowResponse,
 ): HTMLButtonElement {
-  // Only http(s) URIs become an anchor; any other scheme or a markup payload is inert text.
-  const safeLink = /^https?:\/\//i.test(start.verification_uri);
-  const uriNode: HTMLElement | string = safeLink
-    ? el(
-        "a",
-        {
-          className: "forge-device-link",
-          target: "_blank",
-          rel: "noreferrer",
-          href: start.verification_uri,
-        },
-        start.verification_uri,
-      )
-    : start.verification_uri;
+  // The text is the gated href, so the page the person reads is the page that opens.
+  const live = gate(start.verification_uri);
+  const uriNode: HTMLElement | string =
+    live !== null
+      ? el(
+          "a",
+          {
+            className: "forge-device-link",
+            target: "_blank",
+            rel: "noreferrer",
+            href: live.url.href,
+          },
+          live.url.href,
+        )
+      : start.verification_uri;
   const intro = el("p", null, "Open ", uriNode, " and enter:");
 
   const copyBtn = el(

@@ -301,7 +301,7 @@ describe("sign-in follows the live report onto either row", () => {
 
   const signIn = (row: HTMLElement) => ({
     button: row.querySelector<HTMLButtonElement>(".mcp-sign-in-btn"),
-    pill: row.querySelector<HTMLAnchorElement>(".mcp-oauth-pill"),
+    pill: row.querySelector<HTMLElement>(".mcp-oauth-pill"),
     hint: row.querySelector(".mcp-sign-in-hint"),
     relay: row.querySelector("details"),
   });
@@ -393,7 +393,8 @@ describe("sign-in follows the live report onto either row", () => {
 
     const pill = signIn(mountForeignRow("theirs")).pill;
     expect(pill?.textContent).toBe("Invalid OAuth URL");
-    expect(pill?.getAttribute("href")).toBe("#");
+    expect(pill?.tagName).toBe("SPAN");
+    expect(pill?.hasAttribute("href")).toBe(false);
   });
 
   it("keeps Sign in on a row whose last sign-in kiro-cli refused, and says why", async () => {

@@ -35,9 +35,11 @@ export async function loadPele(): Promise<Pele> {
 
 /** Constant and trusted (pele's security policy: never fill `options` or `options.config` from the diagram). No `icons`
  *  resolver, because pele inserts its markup unfiltered. `imageSchemes: []` keeps only relative images, which the
- *  page CSP's `img-src 'self' data:` would hold to this origin anyway. Links keep pele's default schemes, then `adoptSvg` gates each. */
+ *  page CSP's `img-src 'self' data:` would hold to this origin anyway. `linkSchemes` are the schemes `adoptSvg`'s link gate
+ *  admits (pele's default adds `tel`), and `adoptSvg` still gates each link. */
 export const RENDER_OPTIONS = {
   imageSchemes: [],
+  linkSchemes: ["http", "https", "mailto"],
   linkRel: "noopener noreferrer",
   // The chat's prose size (`--fs-md`), where pele's 16px default drew labels a size above the text around them.
   fontSize: 14,

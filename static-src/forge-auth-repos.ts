@@ -1,6 +1,7 @@
 import { join } from "@cplieger/keyenc";
 import { ownSentence } from "./actions/server-sentence.js";
 import { el } from "@cplieger/reactive";
+import { gate } from "@cplieger/ui/link";
 import { ICON_DOWNLOAD, ICON_EXTERNAL, ICON_GLOBE, ICON_TRASH } from "./icons.js";
 import { iconEl } from "./icon-el.js";
 import { sigChanged, wireSignature } from "./paint-sig.js";
@@ -281,11 +282,12 @@ function adoptRow(btn: HTMLButtonElement, key: string, deps: RepoDeps): void {
 export function renderRepoActions(repo: Repo, cloned: boolean, deps: RepoDeps): HTMLElement {
   const actions = el("span", { className: "forge-account-repo-actions" });
 
-  if (repo.url !== undefined && repo.url !== "") {
+  const live = gate(repo.url ?? "");
+  if (live !== null) {
     const open = el(
       "a",
       {
-        href: repo.url,
+        href: live.url.href,
         target: "_blank",
         rel: "noreferrer",
         className: "btn-small icon-only",

@@ -327,12 +327,16 @@ describe("renderDevicePrompt", () => {
     expect(p?.textContent).toContain(evil);
   });
 
-  it("emits no anchor when the uri is non-http(s) (e.g. javascript:)", () => {
+  it.each([
+    "javascript:alert(1)",
+    "https://github.com@evil.example/login/device",
+    "https://evil.example\\@github.com/login/device",
+  ])("names a uri the link gate refuses as text, never a link: %j", (uri) => {
     const host = document.createElement("div");
-    renderDevicePrompt(host, start({ verification_uri: "javascript:alert(1)" }));
+    renderDevicePrompt(host, start({ verification_uri: uri }));
 
     expect(host.querySelector("a")).toBeNull();
-    expect(host.querySelector("p")?.textContent).toContain("javascript:alert(1)");
+    expect(host.querySelector("p")?.textContent).toContain(uri);
   });
 
   it("copy button writes the user_code to the clipboard and shows transient feedback", async () => {

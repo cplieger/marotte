@@ -101,7 +101,7 @@ function sourceLabel(ref: CodeReference, safeURL: URL | null): string {
     return repo;
   }
   if (safeURL !== null) {
-    return safeURL.host || "source";
+    return safeURL.host;
   }
   return "source";
 }

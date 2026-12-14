@@ -14,7 +14,7 @@ type RepoStatus = GitRepoStatus;
  *  prefix, or null when there is none to link. */
 function renderSha(sha: string, prefix: URL | null): HTMLElement {
   const code = el("code", { className: "git-recent-commits-sha" }, sha);
-  if (prefix === null || prefix.host === "") {
+  if (prefix === null) {
     return code;
   }
   const label = `Open commit ${sha} on ${prefix.host}`;
