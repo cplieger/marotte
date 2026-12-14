@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,7 +14,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/go/masked"
-	"github.com/cplieger/marotte/internal/systembin"
+	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
@@ -147,11 +146,11 @@ func TestHelperValue_LeadingSlashOutsideTheQuotes(t *testing.T) {
 	if !strings.HasPrefix(v, "/") || strings.HasPrefix(v, "'") || strings.HasPrefix(v, "!") {
 		t.Fatalf("helperValue(%q, %q) = %q, want a value starting with / and never with a quote or !", bin, cfgDir, v)
 	}
-	sh, ok := systembin.Resolve("sh")
-	if !ok {
+	sh, err := systembin.Command(t.Context(), "sh", "-c", `set -- `+v+` get; printf '%s\0' "$@"`)
+	if err != nil {
 		t.Skip("no system sh to split the value with")
 	}
-	out, err := exec.CommandContext(t.Context(), sh, "-c", `set -- `+v+` get; printf '%s\0' "$@"`).Output()
+	out, err := sh.Output()
 	if err != nil {
 		t.Fatalf("sh splitting %q: %v", v, err)
 	}
@@ -334,11 +333,10 @@ func TestGitCredentialFill_ReachesTheHelper(t *testing.T) {
 		t.Fatalf("Setup: register the helper: %v", err)
 	}
 
-	git, ok := systembin.Resolve("git")
-	if !ok {
-		t.Fatal("no system git")
+	cmd, err := systembin.Command(t.Context(), "git", "credential", "fill")
+	if err != nil {
+		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), git, "credential", "fill")
 	cmd.Env = testchild.Env() // git hands it to the helper, a copy of this test binary
 	cmd.Stdin = strings.NewReader("protocol=https\nhost=forge.test\n\n")
 	var stderr bytes.Buffer

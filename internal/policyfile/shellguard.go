@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/cplieger/marotte/internal/systembin"
+	"github.com/cplieger/go/systembin"
 )
 
 // ShellCommand is one agent terminal/create request, as GuardShellCommand reads it.
@@ -137,10 +137,11 @@ func readProgram(name string) (string, bool) {
 	if !readCommands[base] {
 		return "", false
 	}
-	if strings.Contains(name, "/") && filepath.Dir(name) != "/bin" && filepath.Dir(name) != "/usr/bin" {
+	if strings.Contains(name, "/") && !slices.Contains(filepath.SplitList(systembin.SearchPath()), filepath.Dir(name)) {
 		return "", false
 	}
-	return systembin.Resolve(base)
+	bin, err := systembin.Path(base)
+	return bin, err == nil
 }
 
 // runsAProgram reports whether args give the reader prog an option that runs another program: rg's --pre and

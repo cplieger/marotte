@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/marotte/internal/systembin"
+	"github.com/cplieger/go/systembin"
 )
 
 func refused(c ShellCommand) bool {
@@ -171,8 +171,8 @@ func TestReadArgv_GivesRgNoConfig(t *testing.T) {
 
 func TestGuardShellCommand_APinnedRgReadsNoConfig(t *testing.T) {
 	t.Parallel()
-	bin, ok := systembin.Resolve("rg")
-	if !ok {
+	bin, err := systembin.Path("rg")
+	if err != nil {
 		t.Skip("no rg in the system binary directories")
 	}
 	want := []string{"--no-config", "allow", "/k/settings/permissions.yaml"}

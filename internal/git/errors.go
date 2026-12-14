@@ -66,7 +66,7 @@ var errBlobTooLarge = errors.New("blob over the show cap")
 // cancelled and errBlobTooLarge returned. stderr is returned apart for the log. Exit 128 on a
 // validated ref is errPathNotInRef, except when the directory is not a git repo at all.
 func gitShowCmd(ctx context.Context, dir, ref, path string, maxBytes int64) (blob []byte, gitStderr string, err error) {
-	if _, ok := resolveGitBinary(); !ok {
+	if _, missing := resolveGitBinary(); missing != nil {
 		return nil, "", errGitUnavailable
 	}
 	ctx, cancel := context.WithCancel(ctx)

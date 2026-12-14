@@ -1164,9 +1164,8 @@ func stageFakeGitExiting(t *testing.T, script string, exit int) {
 	}
 	// Staged through the seam, because gitExec pins argv[0] and a PATH fake cannot shadow it.
 	prev := resolveGitBinary
-	resolveGitBinary = func() (string, bool) { return fake, true }
+	resolveGitBinary = func() (string, error) { return fake, nil }
 	t.Cleanup(func() { resolveGitBinary = prev })
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // A clone that failed after creating its destination must remove it whole:
@@ -2038,8 +2037,8 @@ func TestHandleDiscard_FailureNamesACause(t *testing.T) {
 	dir := t.TempDir()
 	initFixtureRepo(t, dir)
 	writeFileT(t, dir, "README.md", "edited\n")
-	real, ok := resolveGitBinary()
-	if !ok {
+	real, err := resolveGitBinary()
+	if err != nil {
 		t.Skip("no git")
 	}
 	// A git whose checkout fails as a real one can (a file it cannot write); every other command
@@ -2047,13 +2046,13 @@ func TestHandleDiscard_FailureNamesACause(t *testing.T) {
 	fake := filepath.Join(t.TempDir(), "git")
 	script := "#!/bin/sh\nfor a; do [ \"$a\" = checkout ] && { echo 'error: unable to write README.md' >&2; exit 1; }; done\nexec " + real + " \"$@\"\n"
 	syscall.ForkLock.RLock()
-	err := os.WriteFile(fake, []byte(script), 0o755)
+	err = os.WriteFile(fake, []byte(script), 0o755)
 	syscall.ForkLock.RUnlock()
 	if err != nil {
 		t.Fatal(err)
 	}
 	prev := resolveGitBinary
-	resolveGitBinary = func() (string, bool) { return fake, true }
+	resolveGitBinary = func() (string, error) { return fake, nil }
 	t.Cleanup(func() { resolveGitBinary = prev })
 	h := newTestHandler(t, dir)
 	got := postClaim(t, h.handleDiscard, "/api/git/discard", map[string]any{"files": []string{"README.md"}, "snapshot": snapshotOf(t, dir)})
@@ -2757,8 +2756,8 @@ func TestGitShowCmd_MissingPathInRealRepo(t *testing.T) {
 // A directory that is not a repository stays a repo-level failure when the process locale is one
 // git translates: the not-a-repo arm reads git's English stderr, so show must run untranslated.
 func TestGitShowCmd_NotARepoUnderATranslatedLocale(t *testing.T) {
-	real, ok := resolveGitBinary()
-	if !ok {
+	real, err := resolveGitBinary()
+	if err != nil {
 		t.Skip("no git")
 	}
 	parent := t.TempDir()
@@ -2773,13 +2772,13 @@ func TestGitShowCmd_NotARepoUnderATranslatedLocale(t *testing.T) {
 		"echo 'fatal: Kein Git-Repository (oder irgendeines der Elternverzeichnisse): .git' >&2; exit 128; fi;; esac\nexec " +
 		real + " \"$@\"\n"
 	syscall.ForkLock.RLock()
-	err := os.WriteFile(fake, []byte(script), 0o755)
+	err = os.WriteFile(fake, []byte(script), 0o755)
 	syscall.ForkLock.RUnlock()
 	if err != nil {
 		t.Fatal(err)
 	}
 	prev := resolveGitBinary
-	resolveGitBinary = func() (string, bool) { return fake, true }
+	resolveGitBinary = func() (string, error) { return fake, nil }
 	t.Cleanup(func() { resolveGitBinary = prev })
 	_, stderr, err := gitShowCmd(t.Context(), dir, refHEAD, "a.txt", defaultShowMax)
 	if err == nil || errors.Is(err, errPathNotInRef) {

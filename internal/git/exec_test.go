@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/systembin"
 )
 
 func TestRedactCredentials(t *testing.T) {
@@ -81,7 +83,7 @@ func TestRedactCredentials(t *testing.T) {
 // voids the pin everywhere, because an attacker picks the site.
 func TestGitExec_RefusesWhenGitIsAbsent(t *testing.T) {
 	prev := resolveGitBinary
-	resolveGitBinary = func() (string, bool) { return "", false }
+	resolveGitBinary = func() (string, error) { return "", systembin.ErrNotFound }
 	t.Cleanup(func() { resolveGitBinary = prev })
 
 	cmd := gitExec(t.Context(), "/tmp", "status")

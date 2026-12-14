@@ -19,7 +19,7 @@ import (
 	"github.com/cplieger/forgeapi/v3/creds"
 	"github.com/cplieger/forgeapi/v3/gitcred"
 	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/marotte/internal/systembin"
+	"github.com/cplieger/go/systembin"
 )
 
 // HelperCommand is the first argument that runs the binary as git's
@@ -313,14 +313,12 @@ func registeredHelpers(ctx context.Context) (map[string][]string, error) {
 }
 
 func runGitConfig(ctx context.Context, args ...string) ([]byte, error) {
-	git, ok := systembin.Resolve("git")
-	if !ok {
-		return nil, errors.New("forges: git is not installed in a system directory")
-	}
 	ctx, cancel := context.WithTimeout(ctx, gitConfigBudget)
 	defer cancel()
-	//nolint:gosec,nolintlint // G702: argv[0] is an absolute path from a fixed system-directory set that reads no environment and the subcommand is always config --global; the key's origin is a validated scheme and host:port (connectionFields.record, validSpec) and every argv element reaches execve as a separate token with no shell, where git itself refuses a malformed key
-	cmd := exec.CommandContext(ctx, git, append([]string{"config", "--global"}, args...)...)
+	cmd, err := systembin.Command(ctx, "git", append([]string{"config", "--global"}, args...)...)
+	if err != nil {
+		return nil, fmt.Errorf("forges: %w", err)
+	}
 	// git's stderr names the config file's path, which the operator's
 	// GIT_CONFIG_GLOBAL or HOME chose; the exit status alone is reported.
 	cmd.Stderr = io.Discard

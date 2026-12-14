@@ -12,10 +12,10 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/marotte/internal/kirosearch"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/systembin"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -26,7 +26,7 @@ const (
 
 // resolveRipgrep is the rg the searches run, and the seam a test stages one through. The image's
 // /usr/bin/rg, never the tools engine's, which an agent can replace.
-var resolveRipgrep = func() (string, bool) { return systembin.Resolve("rg") }
+var resolveRipgrep = func() (string, error) { return systembin.Path("rg") }
 
 var ripgrepMissing sync.Once
 
@@ -109,8 +109,8 @@ func emptyKiroSearchBody(method string) any {
 }
 
 func (in *inbound) kiroSearch(ctx context.Context, msg *marotte.RPCResponse) any {
-	bin, ok := resolveRipgrep()
-	if !ok {
+	bin, err := resolveRipgrep()
+	if err != nil {
 		ripgrepMissing.Do(func() {
 			slog.Warn("search: ripgrep is not installed in /usr/bin; grep_search and file_search find nothing")
 		})

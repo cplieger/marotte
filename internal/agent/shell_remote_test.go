@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -25,11 +26,11 @@ const testSSMToken = "tok-ssm-0001"
 
 const testStreamURL = "wss://ssmmessages.us-east-1.amazonaws.com/v1/data-channel/sess-1"
 
-// stubSSMPlugin makes bin the plugin the route resolves; ok false stands for an image without it.
-func stubSSMPlugin(t *testing.T, bin string, ok bool) {
+// stubSSMPlugin makes bin the plugin the route resolves; a non-nil err stands for an image without it.
+func stubSSMPlugin(t *testing.T, bin string, err error) {
 	t.Helper()
 	prev := resolveSSMPlugin
-	resolveSSMPlugin = func() (string, bool) { return bin, ok }
+	resolveSSMPlugin = func() (string, error) { return bin, err }
 	t.Cleanup(func() { resolveSSMPlugin = prev })
 }
 
@@ -50,7 +51,7 @@ func readySSH() json.RawMessage {
 // newShellHub is a hub whose engine mints SSM sessions and lists env-1; account is the signed-in gen it reports.
 func newShellHub(t *testing.T, plugin string) (h *Runtime, br *fakeBridge, account *atomic.Uint64) {
 	t.Helper()
-	stubSSMPlugin(t, plugin, true)
+	stubSSMPlugin(t, plugin, nil)
 	h, _, br = newTestHub()
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.setCallResult(methodKiroEnvironmentStartSSH, readySSH())
@@ -552,12 +553,12 @@ func TestEnvironmentShell_PluginMissing502(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if bin, ok := resolveSSMPlugin(); ok && filepath.Dir(bin) == dir {
+	if bin, err := resolveSSMPlugin(); err == nil && filepath.Dir(bin) == dir {
 		t.Errorf("resolveSSMPlugin() = %q, a PATH-only copy", bin)
 	}
 
 	h, br, _ := newShellHub(t, "")
-	stubSSMPlugin(t, "", false)
+	stubSSMPlugin(t, "", systembin.ErrNotFound)
 	for _, target := range []string{"/api/environments/env-1/shell", "/api/shell/restart?target=env-1"} {
 		rec := shellRequest(t, h, http.MethodPost, target)
 		if msg, code := refusalOf(t, rec); rec.Code != http.StatusBadGateway || code != codePluginMissing || msg != "The Session Manager plugin is not installed." {

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/cplieger/marotte/internal/systembin"
+	"github.com/cplieger/go/systembin"
 )
 
 const (
@@ -59,9 +59,9 @@ func Resolve(link string, executable func() (string, error)) string {
 	return link
 }
 
-// Shell is the image's bash, else POSIX sh. It goes through internal/systembin, not PATH, which an agent can write.
+// Shell is the image's bash, else POSIX sh. It goes through systembin, not PATH, which an agent can write.
 var Shell = sync.OnceValue(func() string {
-	if p, ok := systembin.Resolve("bash"); ok {
+	if p, err := systembin.Path("bash"); err == nil {
 		return p
 	}
 	return "/bin/sh"
