@@ -1094,6 +1094,7 @@ function deleteSelected(): void {
   const label = names.length === 1 ? names[0]! : `${String(names.length)} items`; // eslint-disable-line @typescript-eslint/no-non-null-assertion
   const st = cur();
   const capturedDir = st.currentPath;
+  const move = st.moves;
   void (async () => {
     const ok = await confirmDialog({
       title: `Delete ${label}?`,
@@ -1108,8 +1109,8 @@ function deleteSelected(): void {
       { dir: capturedDir, names, listEl: $.fbList },
       {
         onSuccess: () => {
-          // A long batch can end after a move, whose own selection is not this delete's.
-          if (cur() === st && st.currentPath === capturedDir) {
+          // A long batch can end after a move, even one back here, whose own selection is not this delete's.
+          if (cur() === st && st.moves === move) {
             st.deselectAll();
             updateActionButtons();
           }

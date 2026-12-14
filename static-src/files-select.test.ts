@@ -320,7 +320,7 @@ describe("range and toggle presses", () => {
     expect(checked()).toEqual(["c.txt", "d.txt"]);
   });
 
-  it("gives the range the anchor's state, so a shift press after an untick clears", async () => {
+  it("gives the range the pressed row's new state, so a shift press onto a ticked row clears", async () => {
     await show(files(FILES));
     press(all());
     press(meta("b.txt"));
@@ -332,6 +332,21 @@ describe("range and toggle presses", () => {
     press(box("c.txt"));
     press(box("a.txt"), { shiftKey: true });
     expect(checked()).toEqual(["a.txt", "b.txt", "c.txt"]);
+  });
+
+  it("selects the range after Escape or the header box cleared the selection", async () => {
+    await show(files(FILES));
+    press(box("a.txt"));
+    escape();
+    press(box("e.txt"), { shiftKey: true });
+    expect(checked()).toEqual(FILES);
+    escape();
+    press(box("b.txt"));
+    press(all());
+    press(all());
+    expect(checked()).toEqual([]);
+    press(box("d.txt"), { shiftKey: true });
+    expect(checked()).toEqual(["b.txt", "c.txt", "d.txt"]);
   });
 
   it("extends to a shift-pressed name from an anchor set on the row, without opening it", async () => {
@@ -562,6 +577,39 @@ describe("a bulk delete", () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(checked()).toEqual(["x.txt"]);
     expect(count()).toBe("1 of 2 selected");
+  });
+
+  it("keeps a tick made after a return to the folder while a long delete ran", async () => {
+    const dir = await show([{ name: "sub", isDir: true }, ...files(["a.txt", "b.txt", "c.txt"])]);
+    h.listings.set(`${dir}/sub`, files(["x.txt"]));
+    const pending: (() => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((r) => {
+            pending.push(() => {
+              r(new Response("{}", { status: 200 }));
+            });
+          }),
+      ),
+    );
+    press(box("b.txt"));
+    press(box("c.txt"));
+    $.fbDelete.click();
+    await vi.waitFor(() => {
+      expect(pending).toHaveLength(2);
+    });
+    press(nameEl("sub"));
+    await tick();
+    $.fbBack.click();
+    await tick();
+    press(box("a.txt"));
+    for (const done of pending) {
+      done();
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    expect(checked()).toEqual(["a.txt"]);
   });
 
   it("empties a folder but the entry that failed, which stays selected and is named", async () => {
