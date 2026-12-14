@@ -49,10 +49,11 @@ func buildCSPPolicy(staticFS fs.FS) (string, error) {
 // securityMiddleware layers, outermost first: SecurityHeaders -> ALLOWED_HOSTS -> canonicalPaths
 // -> CrossOriginProtection. The host gate precedes CSRF because a DNS-rebinding request makes
 // Origin and Host agree (CWE-346), and sits inside SecurityHeaders so its 403 carries the baseline
-// headers. csrf.Check, not csrf.Handler, so a refusal is logged in the JSON envelope; CSRF exempts
-// GET, so the shell WebSocket's origin gate is the terminal engine's. A POST to the notify route
-// skips only the host gate, matched by notify.IsRoute's strict shape above canonicalPaths: the
-// route answers only a request carrying the notify token, which a rebound browser page lacks.
+// headers. csrf.Check runs directly so a refusal is logged and answered in the JSON envelope;
+// csrf.Handler would answer a text/plain 403. CSRF exempts GET, so the shell WebSocket's origin
+// gate is the terminal engine's. A POST to the notify route skips only the host gate, matched by
+// notify.IsRoute above canonicalPaths: the route answers only a request carrying the notify
+// token, which a rebound browser page lacks.
 func securityMiddleware(cspPolicy string, hostPolicy *httpserver.HostPolicy, next http.Handler) http.Handler {
 	csrf := http.NewCrossOriginProtection()
 	guarded := canonicalPaths(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

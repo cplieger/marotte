@@ -12,8 +12,8 @@ import (
 	"github.com/cplieger/marotte/internal/httpreply"
 )
 
-// The fixture mirrors ListenAndServe's mount shape: the real spaHandler at "/", a plain API
-// route, a method-pattern route, an exact+subtree pair and a wildcard route.
+// The fixture mounts the real spaHandler at "/" and one mutating API route; canonicalPaths
+// refuses before routing, so no other mount changes an outcome.
 const (
 	indexBody = "<html>index</html>"
 	assetBody = "console.log('asset')"
@@ -21,9 +21,8 @@ const (
 
 func requestPathFixtureFS() fstest.MapFS {
 	return fstest.MapFS{
-		"index.html":     {Data: []byte(indexBody)},
-		"app.js":         {Data: []byte(assetBody)},
-		"chunks/lazy.js": {Data: []byte(assetBody)},
+		"index.html": {Data: []byte(indexBody)},
+		"app.js":     {Data: []byte(assetBody)},
 	}
 }
 
@@ -35,20 +34,12 @@ func requestPathMux() (*http.ServeMux, *string) {
 	mark := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			reached = name
-			if v := r.PathValue("name"); v != "" {
-				reached = name + ":" + v
-			}
 			httpserver.WriteJSON(w, map[string]string{"status": "ok"})
 		}
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", spaHandler(requestPathFixtureFS()))
-	mux.HandleFunc("/api/version", mark("version"))
-	mux.HandleFunc(healthzPath, mark("healthz"))
 	mux.Handle("POST "+kiroRescanPath, mark("rescan"))
-	mux.HandleFunc("/api/chats", mark("chats"))
-	mux.HandleFunc("/api/chats/", mark("chat-one"))
-	mux.HandleFunc("DELETE /api/knowledge/{name}", mark("knowledge"))
 	return mux, &reached
 }
 
