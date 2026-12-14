@@ -667,8 +667,10 @@ const arbModel = fc.letrec<{
   BackgroundJobOutput: fc.record(
     {
       status: arbBackgroundJobState,
+      log_file: fc.string(),
       lines: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       gap: fc.boolean(),
+      cut: fc.boolean(),
     },
     { requiredKeys: ["status", "lines"] },
   ),

@@ -1,4 +1,4 @@
-import { el, computed, effect, signal, touch, untracked } from "@cplieger/reactive";
+import { el, computed, effect, touch, untracked } from "@cplieger/reactive";
 import { join } from "@cplieger/keyenc";
 import { announce } from "./legacy-ui/announce.js";
 import { saidOr } from "./actions/server-sentence.js";
@@ -50,7 +50,7 @@ import {
   type FoldRow,
   type StackFold,
 } from "./stack-fold.js";
-import { setStackOpen, stackOpen } from "./device-view.js";
+import { chooseSection, sectionOpen } from "./holding-accordion.js";
 
 /** Where an unsent steer goes, from the run order: with an entry's wait, with the chat's next message
  *  (none carries it yet), or, for a dock with no run order (a run step's), as the next prompt. */
@@ -111,13 +111,9 @@ interface StackState {
 
 const mountedStacks = new WeakSet<HTMLUListElement>();
 
-/** Bumped by a fold toggle: the choice lives in device storage, which no signal tracks, and every
- *  mounted stack follows it. */
-const foldChoice = signal(0);
-
+/** The stack's folded messages are the holding area's `steer` section. */
 function toggleFold(): void {
-  setStackOpen(stackOpen() !== true);
-  foldChoice.value += 1;
+  chooseSection(sectionOpen("steer") ? "" : "steer");
 }
 
 /** Called once from app.ts. */
@@ -139,7 +135,7 @@ export function mountSteerStack(stack: HTMLUListElement, src: SteerStackSource):
       join(...s.steers.map(steerSig)),
       s.run === undefined ? "" : wireSignature(s.run),
       s.compacting === true ? "1" : "",
-      String(foldChoice.value),
+      sectionOpen("steer") ? "1" : "",
     );
   });
   effect(() => {
@@ -187,7 +183,7 @@ function render(
   };
   const waiting = state.waiting;
   const rows = dockRows(steers, run, compacting === true);
-  const open = stackOpen() === true;
+  const open = untracked(() => sectionOpen("steer"));
   const folding = stackFold(rows.map(foldLine));
   if (folding !== null) {
     rows.splice(folding.at, 0, { kind: "fold", hidden: folding.hidden, open });

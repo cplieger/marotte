@@ -1,5 +1,5 @@
 // The jobs tracker: the active chat's running jobs as compact rows under the run tracker's fold, Stop and its
-// refusal, and the output modal.
+// refusal, and each job's output opened under its row.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -115,22 +115,22 @@ describe("mountJobsTracker", () => {
     expect(list().hasAttribute("data-folded")).toBe(false);
     expect(rows().every((r) => r.checkVisibility())).toBe(true);
     expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({
-      jobs_open: true,
+      hold_open: "jobs",
     });
   });
 
-  it("keeps the reader's fold of the jobs apart from the run tracker's", () => {
-    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ run_bar_open: false }));
+  it("folds the jobs while the reader left the runs open, and opens them again from the header", () => {
+    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ hold_open: "runs" }));
     mountJobsTracker();
     applyJobUpdate("c1", job("7"));
     applyJobUpdate("c1", job("8"));
-    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
-
-    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ jobs_open: false }));
-    applyJobUpdate("c1", job("9"));
-    applyJobUpdate("c1", job("9", { status: "completed" }));
     expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
     expect(list().hasAttribute("data-folded")).toBe(true);
+
+    toggle()?.click();
+
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(list().hasAttribute("data-folded")).toBe(false);
   });
 
   it("reads Stopping with Stop disabled once Stop is sent, and shows a refusal in the row", async () => {
@@ -158,29 +158,151 @@ describe("mountJobsTracker", () => {
     expect(stop?.disabled).toBe(false);
   });
 
-  it("opens the output modal with the job's last lines, and Close returns focus to Show output", async () => {
+  const opener = (id: string): HTMLElement | null | undefined =>
+    rows()
+      .find((r) => r.dataset["jobId"] === id)
+      ?.querySelector<HTMLElement>(".jobs-tracker-open");
+  const well = (): HTMLElement | null => document.querySelector<HTMLElement>(".jobs-tracker-well");
+  const note = (): HTMLElement | null => document.querySelector<HTMLElement>(".jobs-tracker-note");
+  const pause = (): HTMLButtonElement | null =>
+    document.querySelector<HTMLButtonElement>(".jobs-tracker-pause");
+  it("leads a running job's row with the running ring, and drops it with the row once the job ends", () => {
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    const ring = rows()[0]?.querySelector(".jobs-tracker-open > .spinner");
+    expect(ring?.getAttribute("aria-hidden")).toBe("true");
+    expect(ring?.nextElementSibling?.className).toBe("jobs-tracker-desc");
+
+    applyJobUpdate("c1", job("7", { status: "completed" }));
+
+    expect(document.querySelector("#jobs-tracker .spinner")).toBeNull();
+  });
+
+  it("names Stop and the row by the job, with tooltips that say the same", () => {
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    const stop = rows()[0]?.querySelector<HTMLButtonElement>(".jobs-tracker-stop");
+    expect(stop?.textContent).toBe("");
+    expect(stop?.getAttribute("aria-label")).toBe("Stop sleep 7");
+    expect(stop?.dataset["tooltip"]).toBe("Stop sleep 7");
+    expect(opener("7")?.getAttribute("role")).toBe("button");
+    expect(opener("7")?.getAttribute("aria-label")).toBe("Output of sleep 7");
+    expect(opener("7")?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("opens a job's output under its row from the keyboard, and shuts it again", async () => {
     answer = () => Response.json({ status: "running", lines: ["one", "two"] });
     mountJobsTracker();
     applyJobUpdate("c1", job("7"));
-    const show = rows()[0]?.querySelector<HTMLButtonElement>(".jobs-tracker-show");
-    show?.focus();
+    const row = opener("7");
 
-    show?.click();
+    row?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
-    const dialog = document.querySelector<HTMLDialogElement>(".job-output-dialog");
-    expect(dialog?.open).toBe(true);
+    expect(row?.getAttribute("aria-expanded")).toBe("true");
+    expect(rows()[0]?.querySelector(".jobs-tracker-output")?.id).toBe(
+      row?.getAttribute("aria-controls"),
+    );
     await vi.waitFor(() => {
-      expect(dialog?.querySelector(".job-output-well")?.textContent).toBe("one\ntwo");
+      expect(well()?.textContent).toBe("one\ntwo");
     });
     expect(requests).toContainEqual({
       method: "GET",
       path: "/api/chats/c1/jobs/7/output",
       search: "?lines=1000",
     });
-    [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Close")?.click();
-    await vi.waitFor(() => {
-      expect(document.activeElement).toBe(show);
+    expect(well()?.hasAttribute("aria-live")).toBe(false);
+    expect(pause()?.getAttribute("aria-label")).toBe("Pause the output");
+    expect(pause()?.dataset["tooltip"]).toBe("Pause the output");
+
+    row?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+
+    expect(row?.getAttribute("aria-expanded")).toBe("false");
+    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({
+      hold_open: "jobs",
     });
+  });
+
+  it("says No output yet while the job has written nothing", async () => {
+    answer = () => Response.json({ status: "running", lines: [] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+
+    opener("7")?.click();
+
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe("No output yet");
+    });
+    expect(note()?.hidden).toBe(false);
+    expect(well()?.hidden).toBe(true);
+  });
+
+  it("follows the log while open, holds still while paused, and follows again on resume", async () => {
+    let written = ["one"];
+    answer = () => Response.json({ status: "running", lines: written });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    opener("7")?.click();
+    await vi.waitFor(() => {
+      expect(well()?.textContent).toBe("one");
+    });
+
+    written = ["one", "two"];
+    await vi.waitFor(
+      () => {
+        expect(well()?.textContent).toBe("one\ntwo");
+      },
+      { timeout: 3000 },
+    );
+
+    pause()?.click();
+    expect(pause()?.getAttribute("aria-label")).toBe("Resume the output");
+    expect(pause()?.dataset["tooltip"]).toBe("Resume the output");
+    written = ["one", "two", "three"];
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(well()?.textContent).toBe("one\ntwo");
+
+    pause()?.click();
+    await vi.waitFor(() => {
+      expect(well()?.textContent).toBe("one\ntwo\nthree");
+    });
+  });
+
+  it("stops following once the reader scrolls up, and follows again back at the end", async () => {
+    style = mountAppCSS();
+    let written = Array.from({ length: 80 }, (_, i) => `line ${String(i)}`);
+    answer = () => Response.json({ status: "running", lines: written });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    opener("7")?.click();
+    await vi.waitFor(() => {
+      expect(well()?.textContent).toContain("line 79");
+    });
+    const w = well()!;
+    const atEnd = (): boolean => w.scrollTop + w.clientHeight >= w.scrollHeight - 2;
+    expect(w.scrollHeight).toBeGreaterThan(w.clientHeight);
+    expect(atEnd()).toBe(true);
+
+    w.scrollTop = 0;
+    w.dispatchEvent(new Event("scroll"));
+    written = [...written, "line 80"];
+    await vi.waitFor(
+      () => {
+        expect(w.textContent).toContain("line 80");
+      },
+      { timeout: 3000 },
+    );
+    expect(w.scrollTop).toBe(0);
+
+    w.scrollTop = w.scrollHeight;
+    w.dispatchEvent(new Event("scroll"));
+    written = [...written, "line 81"];
+    await vi.waitFor(
+      () => {
+        expect(w.textContent).toContain("line 81");
+      },
+      { timeout: 3000 },
+    );
+    expect(atEnd()).toBe(true);
   });
 
   it("keeps the open job's lines when another job's read lands after them", async () => {
@@ -206,76 +328,214 @@ describe("mountJobsTracker", () => {
     mountJobsTracker();
     applyJobUpdate("c1", job("7"));
     applyJobUpdate("c1", job("8"));
-    const show = (id: string): HTMLButtonElement | null | undefined =>
-      rows()
-        .find((r) => r.textContent.includes(`sleep ${id}`))
-        ?.querySelector<HTMLButtonElement>(".jobs-tracker-show");
-    const dialog = (): HTMLDialogElement | null =>
-      document.querySelector<HTMLDialogElement>(".job-output-dialog");
-    const well = (): string | null | undefined =>
-      dialog()?.querySelector(".job-output-well")?.textContent;
 
-    show("7")?.click();
-    [...(dialog()?.querySelectorAll("button") ?? [])]
-      .find((b) => b.textContent === "Close")
-      ?.click();
-    show("8")?.click();
+    opener("7")?.click();
+    opener("8")?.click();
     await vi.waitFor(() => {
-      expect(well()).toBe("b");
+      expect(well()?.textContent).toBe("b");
     });
     releaseA();
     await new Promise((r) => setTimeout(r, 20));
 
-    expect(well()).toBe("b");
-    expect(dialog()?.querySelector("header")?.textContent).toBe("Output of sleep 8");
+    expect(well()?.textContent).toBe("b");
+    expect(opener("7")?.getAttribute("aria-expanded")).toBe("false");
+    expect(well()?.closest("li")?.dataset["jobId"]).toBe("8");
   });
 
   it.each(["", ".", ".."])("reads no output for a job id of %j and says it failed", (id) => {
     mountJobsTracker();
     applyJobUpdate("c1", job(id));
 
-    rows()[0]?.querySelector<HTMLButtonElement>(".jobs-tracker-show")?.click();
+    opener(id)?.click();
 
-    expect(document.querySelector(".job-output-status")?.textContent).toBe(
-      "kiro-cli did not read the job's output.",
-    );
+    expect(note()?.textContent).toBe("kiro-cli did not read the job's output.");
     expect(requests.filter((r) => r.path.endsWith("/output"))).toEqual([]);
   });
 
-  // A plain-HTTP LAN origin is not a secure context, so navigator.clipboard is absent there.
-  it("says the browser did not allow copying when the page has no clipboard", async () => {
-    answer = () => Response.json({ status: "running", lines: ["one"] });
-    mountJobsTracker();
-    applyJobUpdate("c1", job("7"));
-    rows()[0]?.querySelector<HTMLButtonElement>(".jobs-tracker-show")?.click();
-    const dialog = document.querySelector<HTMLDialogElement>(".job-output-dialog");
-    await vi.waitFor(() => {
-      expect(dialog?.querySelector(".job-output-well")?.textContent).toBe("one");
-    });
-    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
-
-    [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Copy")?.click();
-
-    await vi.waitFor(() => {
-      expect(dialog?.querySelector(".job-output-status")?.textContent).toBe(
-        "The browser did not allow copying.",
-      );
-    });
-  });
-
-  it("shows a failed read in the modal", async () => {
+  it("shows a failed read under the row", async () => {
     answer = () =>
       Response.json({ error: "kiro-cli did not read the job's output." }, { status: 502 });
     mountJobsTracker();
     applyJobUpdate("c1", job("7"));
 
-    rows()[0]?.querySelector<HTMLButtonElement>(".jobs-tracker-show")?.click();
+    opener("7")?.click();
 
     await vi.waitFor(() => {
-      expect(document.querySelector(".job-output-status")?.textContent).toBe(
-        "kiro-cli did not read the job's output.",
+      expect(note()?.textContent).toBe("kiro-cli did not read the job's output.");
+    });
+  });
+
+  it("opens the output the reader left open on this device", async () => {
+    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ hold_open: "job:7" }));
+    answer = () => Response.json({ status: "running", lines: ["kept"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    applyJobUpdate("c1", job("8"));
+
+    expect(opener("7")?.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    await vi.waitFor(() => {
+      expect(well()?.textContent).toBe("kept");
+    });
+  });
+
+  it("keeps the jobs listed when the reader shuts a job's output", () => {
+    answer = () => Response.json({ status: "running", lines: ["one"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    applyJobUpdate("c1", job("8"));
+
+    opener("7")?.click();
+    expect(opener("7")?.getAttribute("aria-expanded")).toBe("true");
+    opener("7")?.click();
+
+    expect(opener("7")?.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(list().hasAttribute("data-folded")).toBe(false);
+  });
+
+  it("keeps the other jobs listed when the open output's job ends", () => {
+    answer = () => Response.json({ status: "running", lines: ["one"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    applyJobUpdate("c1", job("8"));
+    applyJobUpdate("c1", job("9"));
+    opener("7")?.click();
+
+    applyJobUpdate("c1", job("7", { status: "completed" }));
+
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(list().hasAttribute("data-folded")).toBe(false);
+    expect(rows()).toHaveLength(2);
+    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({
+      hold_open: "jobs",
+    });
+  });
+
+  it("leaves another chat's jobs to their default while this chat's output is open", () => {
+    answer = () => Response.json({ status: "running", lines: ["one"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    applyJobUpdate("c2", job("20"));
+    applyJobUpdate("c2", job("21"));
+    opener("7")?.click();
+
+    setActive("c2");
+
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+    expect(list().hasAttribute("data-folded")).toBe(false);
+    expect(JSON.parse(localStorage.getItem(LS_UI_STATE_KEY) ?? "{}")).toEqual({
+      hold_open: "job:7",
+    });
+
+    setActive("c1");
+
+    expect(opener("7")?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("writes the same note once while the reads answer the same", async () => {
+    answer = () => Response.json({ status: "running", lines: [] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    opener("7")?.click();
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe("No output yet");
+    });
+    const text = note()?.firstChild;
+    const reads = requests.filter((r) => r.path.endsWith("/output")).length;
+
+    await vi.waitFor(
+      () => {
+        expect(requests.filter((r) => r.path.endsWith("/output")).length).toBeGreaterThan(reads);
+      },
+      { timeout: 3000 },
+    );
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(note()?.firstChild).toBe(text);
+  });
+
+  it("says a gap and the log's cut end together, and where the full log is", async () => {
+    answer = () =>
+      Response.json({
+        status: "running",
+        lines: ["tail"],
+        gap: true,
+        cut: true,
+        log_file: "/tmp/kiro/7.log",
+      });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+
+    opener("7")?.click();
+
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe(
+        "Some lines could not be read whole and were left out. Only the end of the log shows. " +
+          "Full log: /tmp/kiro/7.log",
       );
     });
+  });
+
+  it("says a gap, not No output yet, when every line was left out", async () => {
+    answer = () => Response.json({ status: "running", lines: [], gap: true });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+
+    opener("7")?.click();
+
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe("Some lines could not be read whole and were left out.");
+    });
+  });
+
+  it("reads no output while the page is hidden, and reads again once it shows", async () => {
+    let written = ["one"];
+    answer = () => Response.json({ status: "running", lines: written });
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    opener("7")?.click();
+    await vi.waitFor(() => {
+      expect(well()?.textContent).toBe("one");
+    });
+
+    hidden = true;
+    await new Promise((r) => setTimeout(r, 1200));
+    written = ["one", "two"];
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(well()?.textContent).toBe("one");
+
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => {
+      expect(well()?.textContent).toBe("one\ntwo");
+    });
+    vi.restoreAllMocks();
+  });
+
+  it("stops reading after a refusal the next read would repeat", async () => {
+    let refused = true;
+    answer = () =>
+      refused
+        ? Response.json(
+            { error: "Background jobs are not enabled for this session." },
+            { status: 409 },
+          )
+        : Response.json({ status: "running", lines: ["late"] });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+
+    opener("7")?.click();
+
+    await vi.waitFor(() => {
+      expect(note()?.textContent).toBe("Background jobs are not enabled for this session.");
+    });
+    refused = false;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(well()?.hidden).toBe(true);
+    expect(note()?.textContent).toBe("Background jobs are not enabled for this session.");
   });
 
   it("keeps a job_update that lands while the list read is in flight", async () => {

@@ -141,7 +141,7 @@ export async function mountPane(
 
 /** The reader's stored fold choice for every steer stack mounted after it. */
 export function openStack(open: boolean): void {
-  localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ stack_open: open }));
+  localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ hold_open: open ? "steer" : "" }));
 }
 
 /** The composer whole inside the pane, three transcript lines visible, the area under its cap, and the

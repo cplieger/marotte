@@ -1,5 +1,6 @@
 // A tracker's fold over `count` items with no stored choice unless one is given, repainting itself as its owner does.
 
+import { LS_UI_STATE_KEY } from "../ls-keys.js";
 import { trackerFold, type TrackerFold } from "../tracker-fold.js";
 
 export interface Folded {
@@ -17,22 +18,30 @@ export function mountFold(count: number, stored: boolean | null = null): Folded 
   list.className = "run-bar";
   host.append(header, list);
   document.body.append(host);
-  let choice = stored;
+  if (stored === null) {
+    localStorage.removeItem(LS_UI_STATE_KEY);
+  } else {
+    localStorage.setItem(LS_UI_STATE_KEY, JSON.stringify({ hold_open: stored ? "runs" : "" }));
+  }
   const fold: TrackerFold = trackerFold({
     list,
     header,
     glyph: document.createElement("span"),
     count: () => count,
-    stored: () => choice,
-    store: (open) => {
-      choice = open;
-    },
+    section: "runs",
     repaint: () => {
       fold.paint(count, `${String(count)} workflows running`, false);
     },
   });
   fold.paint(count, `${String(count)} workflows running`, true);
-  return { list, fold, remove: () => host.remove() };
+  return {
+    list,
+    fold,
+    remove: () => {
+      host.remove();
+      localStorage.removeItem(LS_UI_STATE_KEY);
+    },
+  };
 }
 
 export function isFolded(f: Folded): boolean {

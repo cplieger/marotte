@@ -1,7 +1,7 @@
 package agent
 
 // The background jobs' routes: the running list the jobs tracker and the chat list read, Move to background on a
-// running command's card, and a job's Stop and Show output, each sent on the chat's own session (KAS keys jobs by
+// running command's card, and a job's Stop and output, each sent on the chat's own session (KAS keys jobs by
 // session).
 
 import (
@@ -34,6 +34,9 @@ const (
 	jobOutputDefaultLines = 100
 	jobOutputMaxLines     = 1000
 )
+
+// jobOutputWindowBytes is the log tail KAS reads _kiro/job/output's lines from (its readTail).
+const jobOutputWindowBytes = 128 << 10
 
 // rpcInvalidParams is JSON-RPC's invalid-params code, KAS's answer for a job id its session does not hold.
 const rpcInvalidParams = -32602
@@ -162,14 +165,26 @@ func (rt *Runtime) handleJobOutput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := marotte.BackgroundJobOutput{
-		Status: translate.JobState(out.Status),
-		Lines:  make([]string, 0, len(out.Lines)),
-		Gap:    out.Gap != nil,
+		Status:  translate.JobState(out.Status),
+		Lines:   make([]string, 0, len(out.Lines)),
+		Gap:     out.Gap != nil,
+		Cut:     len(out.Lines) >= lines || tailFillsWindow(out.Lines),
+		LogFile: rt.translator.JobLogFile(chatID, jobID),
 	}
 	for _, l := range out.Lines {
 		view.Lines = append(view.Lines, sanitize.Output(l))
 	}
 	httpserver.WriteJSON(w, view)
+}
+
+// tailFillsWindow reports lines that fill KAS's read window, so the log runs on before them. Each line lost a
+// newline and at most a carriage return to the split, and up to 3 bytes of a cut rune were skipped.
+func tailFillsWindow(lines []string) bool {
+	n := 3
+	for _, l := range lines {
+		n += len(l) + 2
+	}
+	return n >= jobOutputWindowBytes
 }
 
 func jobOutputLineCount(raw string) (int, bool) {

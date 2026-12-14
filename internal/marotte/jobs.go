@@ -108,11 +108,14 @@ type BackgroundJobsView struct {
 }
 
 // BackgroundJobOutput is GET /api/chats/{id}/jobs/{job}/output: the last lines of the job's log. Gap is set
-// when kiro-cli skipped lines it could not read whole.
+// when kiro-cli skipped lines it could not read whole, Cut when the lines are the log's end and not all of it.
+// LogFile is the whole log's path on the engine's host, "" when marotte does not know it.
 type BackgroundJobOutput struct {
-	Status BackgroundJobState `json:"status"`
-	Lines  []string           `json:"lines"`
-	Gap    bool               `json:"gap,omitempty"`
+	Status  BackgroundJobState `json:"status"`
+	LogFile string             `json:"log_file,omitempty"`
+	Lines   []string           `json:"lines"`
+	Gap     bool               `json:"gap,omitempty"`
+	Cut     bool               `json:"cut,omitempty"`
 }
 
 // SubagentTranscript is GET /api/chats/{id}/subagents/{session}: a sub-agent session's log under the chat, with the

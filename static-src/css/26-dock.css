@@ -890,15 +890,17 @@
 /* ==========================================================================
    The jobs tracker — the chat's running background jobs (jobs-tracker.ts)
 
-   The run bar's box and fold (`.tracker-host`) over compact rows: the
-   description, how long it has run, any refusal, then Stop and Show output.
-   Still: the job card in the transcript and the chat list mark carry no motion
-   either.
+   The run bar's box and fold (`.tracker-host`) over rows on the run bar's type:
+   a toggle holding the chevron, the running ring, the description and how long
+   it has run, then Stop. The toggle opens the job's output under the row, its
+   words' column wide, with Pause at Stop's column.
    ========================================================================== */
 
 .jobs-tracker-list {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  grid-template-columns:
+    [chev] auto [glyph] auto [title] minmax(0, 1fr) [clock] auto
+    [end stop] auto [stop-end];
   gap: var(--run-row-gap) var(--sp-2);
   margin: 0;
   padding: 0;
@@ -912,25 +914,57 @@
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
   align-items: center;
-  min-block-size: var(--row-tap-sm);
-  padding-inline: var(--sp-2);
-  font-size: var(--fs-sm);
+  row-gap: var(--sp-1);
+
+  & > .jobs-tracker-open {
+    grid-column: chev / end;
+    grid-row: 1;
+    min-block-size: var(--btn-h);
+  }
+
+  & > .jobs-tracker-stop {
+    grid-column: stop;
+    grid-row: 1;
+  }
+
+  & .jobs-tracker-chev {
+    grid-column: chev;
+    display: grid;
+    place-items: center;
+    color: var(--c-text-control);
+  }
+
+  & .jobs-tracker-spinner {
+    --spinner-size: var(--icon-inline);
+
+    grid-column: glyph;
+  }
 
   & .jobs-tracker-desc {
+    grid-column: title;
     min-inline-size: 0;
     overflow: hidden;
-    font-family: var(--font-mono);
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-weight: var(--fw-semibold);
+    color: var(--c-text-primary);
   }
 
   & .jobs-tracker-elapsed {
-    color: var(--c-text-tertiary);
+    grid-column: clock;
+    white-space: nowrap;
     font-variant-numeric: tabular-nums;
+    color: var(--c-text-tertiary);
   }
 
   & .jobs-tracker-message {
+    grid-column: title / end;
+    font-size: var(--fs-sm);
     color: var(--c-red);
+
+    &[hidden] {
+      display: none;
+    }
   }
 }
 
@@ -939,61 +973,57 @@
   margin: 0;
 }
 
-.job-output-dialog {
-  inline-size: min(720px, 92vw);
-  max-block-size: 85dvh;
-  padding: 0;
-  border: 1px solid var(--c-border);
-  border-radius: var(--r);
-  background: var(--c-bg-primary);
-  color: var(--c-text-primary);
-  flex-direction: column;
+/* The open job's output. */
+.jobs-tracker-output {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
+  row-gap: var(--sp-1);
+  padding-block-end: var(--sp-1);
 
-  &[open] {
-    display: flex;
+  &[hidden] {
+    display: none;
   }
 
-  &::backdrop {
-    background: color-mix(in srgb, #000 40%, transparent);
+  & > .jobs-tracker-pause {
+    grid-column: stop;
+    grid-row: 1;
   }
+}
 
-  & .job-output-header {
-    padding: var(--sp-3) var(--sp-4);
-    border-block-end: 1px solid var(--c-border);
+/* At most 16 lines, and no taller than the holding area's share less 8rem, a reserve for the closed headers and the
+   job's row. */
+.jobs-tracker-well {
+  grid-column: title / end;
+  min-inline-size: 0;
+  max-block-size: max(
+    4lh,
+    min(16lh, calc(var(--hold-share, 0.4) * var(--hold-pane-h, 100dvh) - 8rem))
+  );
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--r-sm);
+  background: var(--c-well);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  white-space: pre;
+
+  &[hidden] {
+    display: none;
   }
+}
 
-  & .job-output-title {
-    margin: 0;
-    overflow-wrap: anywhere;
-    font-size: var(--fs-md);
-    font-weight: 600;
-  }
+.jobs-tracker-note {
+  grid-column: title / end;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--c-text-tertiary);
 
-  & .job-output-well {
-    flex: 1 1 auto;
-    min-block-size: 8rem;
-    margin: var(--sp-3) var(--sp-4) 0;
-    padding: var(--sp-2) var(--sp-3);
-    overflow: auto;
-    border-radius: var(--r-sm);
-    background: var(--c-well);
-    font-family: var(--font-mono);
-    font-size: var(--fs-sm);
-    white-space: pre;
-  }
-
-  & .job-output-status {
-    min-block-size: 1lh;
-    margin: var(--sp-2) var(--sp-4) 0;
-    color: var(--c-text-tertiary);
-    font-size: var(--fs-sm);
-  }
-
-  & .job-output-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--sp-2);
-    padding: var(--sp-3) var(--sp-4);
+  &[hidden] {
+    display: none;
   }
 }
 
@@ -1498,7 +1528,8 @@
    the hit floor. Its summary is the dock head's own painter (`.ev-sum`,
    31-exec-view.css), laid into the row's columns. The fold row's toggle is the same control. */
 .run-bar-open,
-.tracker-toggle {
+.tracker-toggle,
+.jobs-tracker-open {
   position: relative;
   min-block-size: var(--row-tap-sm);
   display: grid;
@@ -1592,12 +1623,12 @@
    moves and the ink does not — accent ink on hover is this app's TEXT-control
    idiom and reads as a link on a button-shaped control. */
 @media (any-hover: hover) {
-  :is(.run-bar-open, .tracker-toggle):hover {
+  :is(.run-bar-open, .tracker-toggle, .jobs-tracker-open):hover {
     background-color: var(--c-hover);
   }
 }
 
-:is(.run-bar-open, .tracker-toggle):focus-visible {
+:is(.run-bar-open, .tracker-toggle, .jobs-tracker-open):focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset-inset);
 }
@@ -1684,7 +1715,7 @@
     calc((var(--chev-size) - var(--dot-size)) / 2);
 }
 
-.tracker-toggle[aria-expanded="true"] .disclosure-chevron {
+:is(.tracker-toggle, .jobs-tracker-open)[aria-expanded="true"] .disclosure-chevron {
   --chev-turn: 0deg;
 }
 

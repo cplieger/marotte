@@ -31,7 +31,7 @@ import type { ExecRun } from "./exec-view/model.js";
 import { buildExecSummary, type ExecSummaryView } from "./exec-view/summary.js";
 import { wantsReader } from "./exec-view/alert.js";
 import { selectableButton } from "./disclosure-row.js";
-import { runBarOpen, setRunBarOpen } from "./device-view.js";
+import { openSection } from "./holding-accordion.js";
 import { trackerFold, type TrackerFold } from "./tracker-fold.js";
 import { holdRunClock, releaseRunClock, type RunClockHolder } from "./messages-blocks.js";
 import { openRunView } from "./run-view.js";
@@ -93,8 +93,7 @@ export function initRunBar(): void {
     header: $.runBarFold,
     glyph: foldGlyph,
     count: () => rows(watchActiveId()).length,
-    stored: runBarOpen,
-    store: setRunBarOpen,
+    section: "runs",
     repaint: () => {
       render(bar);
     },
@@ -117,7 +116,7 @@ export function initRunBar(): void {
  *  moves only the clocks. */
 function key(): string {
   const chatID = watchActiveId();
-  const parts: string[] = [chatID];
+  const parts: string[] = [chatID, openSection()];
   for (const id of liveRunIDsForChat(chatID)) {
     execOf(id);
     parts.push(join(id, String(execs.get(id)?.gen ?? 0)));

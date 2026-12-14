@@ -35,7 +35,9 @@ type chatJobs struct {
 	// described keeps a running job's description for its end's row after the job leaves running.
 	described map[string]string
 	// cards maps a job to the tool call kiro-cli moved into it, so an end from the notice names its card.
-	cards   map[string]string
+	cards map[string]string
+	// logs maps a job to its whole log's path, from its card.
+	logs    map[string]string
 	session string
 	// ended is the jobs whose end was filed, oldest first.
 	ended []string
@@ -55,6 +57,7 @@ func (r *jobRegistry) chatLocked(chatID marotte.ChatID) *chatJobs {
 	if c == nil {
 		c = &chatJobs{
 			running: map[string]marotte.BackgroundJobPayload{}, described: map[string]string{}, cards: map[string]string{},
+			logs: map[string]string{},
 		}
 		r.byChat[chatID] = c
 	}
@@ -72,6 +75,7 @@ func (r *jobRegistry) update(chatID marotte.ChatID, session string, p *marotte.B
 		clear(c.running)
 		clear(c.described)
 		clear(c.cards)
+		clear(c.logs)
 	}
 	// A claimed end has had (or will have) its row's facts dropped by settleEnd; a later frame must not restore them.
 	if p.Description != "" && !slices.Contains(c.ended, p.ID) {
@@ -121,16 +125,20 @@ func (r *jobRegistry) settleEnd(chatID marotte.ChatID, jobID string, filed bool)
 	if filed {
 		delete(c.described, jobID)
 		delete(c.cards, jobID)
+		delete(c.logs, jobID)
 		return
 	}
 	c.ended = slices.DeleteFunc(c.ended, func(id string) bool { return id == jobID })
 }
 
-func (r *jobRegistry) noteCard(chatID marotte.ChatID, jobID, toolCallID string) {
+func (r *jobRegistry) noteCard(chatID marotte.ChatID, jobID, toolCallID, logFile string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if c := r.chatLocked(chatID); !slices.Contains(c.ended, jobID) {
 		c.cards[jobID] = toolCallID
+		if logFile != "" {
+			c.logs[jobID] = logFile
+		}
 	}
 }
 
@@ -142,6 +150,17 @@ func (r *jobRegistry) known(chatID marotte.ChatID, jobID string) (description, t
 		return c.described[jobID], c.cards[jobID]
 	}
 	return "", ""
+}
+
+// JobLogFile is the path of a job's whole log, "" when no card of the job named one.
+func (t *Translator) JobLogFile(chatID marotte.ChatID, jobID string) string {
+	r := t.jobs
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c := r.byChat[chatID]; c != nil {
+		return c.logs[jobID]
+	}
+	return ""
 }
 
 func (r *jobRegistry) forget(chatID marotte.ChatID) {
@@ -385,7 +404,7 @@ type kasContentChunk struct {
 }
 
 // HandleToolContentChunk appends a running call's streamed output to its card in the chat's open turn.
-// A chunk for a call whose turn closed is dropped: the jobs tracker's Show output reads a running job.
+// A chunk for a call whose turn closed is dropped: the jobs tracker reads a running job's output.
 func (t *Translator) HandleToolContentChunk(ctx context.Context, chatID marotte.ChatID, msg *marotte.RPCResponse) {
 	p, ok := unmarshalParams[kasContentChunk](msg, "tools/content_chunk")
 	if !ok || p.ToolCallID == "" || p.Content.Content.Type != "text" || t.foreignSession(chatID, p.SessionID) {

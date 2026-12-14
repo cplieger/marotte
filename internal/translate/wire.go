@@ -143,12 +143,13 @@ type acpTrustClassifier struct {
 	Reason   string `json:"reason"`
 }
 
-// acpJobMeta is _meta.kiro.job on a moved tool call's updates (KAS's LiveJobCards). outputFile, an
-// engine-host path, is not read: the output is read through _kiro/job/output.
+// acpJobMeta is _meta.kiro.job on a moved tool call's updates (KAS's LiveJobCards). OutputFile is the job's
+// whole log, a path on the engine's host; the output is read through _kiro/job/output.
 type acpJobMeta struct {
-	End  *acpJobEnd `json:"end"`
-	ID   string     `json:"id"`
-	Kind string     `json:"kind"`
+	End        *acpJobEnd `json:"end"`
+	ID         string     `json:"id"`
+	Kind       string     `json:"kind"`
+	OutputFile string     `json:"outputFile"`
 }
 
 // jobKindSubagent is KAS's job kind for a sub-agent it runs as its own session, whose id is the job's.

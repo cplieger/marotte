@@ -519,7 +519,7 @@ func TestWriteUIGuide_NamesTheBackgroundJobControls(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		`"Background jobs" on`,
-		`"Stop" and "Show output"`,
+		`each with a "Stop" button, and a job's row opens its output under it`,
 		`"Move to background"`,
 		"still running after 60 seconds",
 	} {
