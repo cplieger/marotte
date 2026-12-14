@@ -589,6 +589,65 @@ describe("folding a tab section", () => {
   });
 });
 
+// A dot changes its row's dot and words and its section's header, never which rows hide or which
+// row is the Tab stop: Blink restyles the document on any `tabindex` write to the focused element,
+// same value or not, and every open chat's row writes its dot.
+describe("a dot write", () => {
+  beforeEach(() => {
+    stubReducedMotion();
+  });
+
+  /** Write every row's dot three times over, alternating, with b's row focused, and return the
+   *  attribute records the writes queued. */
+  async function writeDots(): Promise<MutationRecord[]> {
+    await activateTab(chatID("b"));
+    row("b").focus();
+    await paint();
+    const seen = new MutationObserver(() => undefined);
+    seen.observe(shell, { subtree: true, attributes: true, attributeOldValue: true });
+    for (const status of ["working", "done", "working"] as const) {
+      for (const ref of ["a", "b", "c", "d"]) {
+        setTabStatus(chatID(ref), status);
+      }
+    }
+    const records = seen.takeRecords();
+    seen.disconnect();
+    expect(document.activeElement).toBe(row("b"));
+    return records;
+  }
+
+  function expectOnlyDotWrites(records: readonly MutationRecord[]): void {
+    expect(records.length, "the dots themselves moved").toBeGreaterThan(0);
+    const rows = ["a", "b", "c", "d"].map(row);
+    for (const r of records) {
+      expect(r.attributeName).not.toBe("tabindex");
+      expect(r.attributeName).not.toBe("hidden");
+      const inside = rows.some((n) => n.contains(r.target)) || header("open").contains(r.target);
+      expect(inside, `${r.attributeName ?? ""} on ${(r.target as Element).outerHTML}`).toBe(true);
+    }
+  }
+
+  it("writes only the written rows and their section's header", async () => {
+    await openChats("a", "b", "c", "d");
+    expectOnlyDotWrites(await writeDots());
+  });
+
+  it("keeps a folded header's dot on its hidden rows' state", async () => {
+    await openChats("a", "b", "c", "d");
+    toggle("open").click();
+    await paint();
+    expectOnlyDotWrites(await writeDots());
+    const dot = toggle("open").querySelector<HTMLElement>(".side-section-dot");
+    expect(dot?.dataset["status"]).toBe("working");
+    setTabStatus(chatID("c"), "input");
+    expect(dot?.dataset["status"], "a decision outranks work").toBe("input");
+    expect(
+      ["a", "c", "d"].map((ref) => row(ref).hidden),
+      "the fold still hides every row but b's",
+    ).toEqual([true, true, true]);
+  });
+});
+
 describe("the keyboard across sections", () => {
   beforeEach(() => {
     stubReducedMotion();
