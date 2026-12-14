@@ -466,16 +466,17 @@ async function openMemories(chatID: string): Promise<void> {
   await applyRoute({ kind: "docs", tab: "memories" });
 }
 
-/** The compact refusal the client sees before sending: a chat with nothing to compact, or the chat's own
- *  compaction running or queued. A press mid-turn is the server's to queue; KAS's refusals arrive as its toast. */
+/** The compact refusal the client sees before sending: a chat with nothing to compact, a compaction already
+ *  queued, or one running at rest (`compacting`: the reader's or kiro-cli's own summary). A press mid-turn, during
+ *  kiro-cli's summary inside the turn too, is the server's to queue; KAS's refusals arrive as its toast. */
 export function compactRefusal(s: Session | undefined): string | null {
   if (s === undefined || isEmptyChat(s)) {
     return "Send a message first, then compact the conversation";
   }
-  if (s.compacting === true) {
-    return "The context is already being compacted.";
+  if (s.run?.entries.some(queuedCompaction) === true) {
+    return "A compaction is already queued.";
   }
-  return s.run?.entries.some(queuedCompaction) === true ? "A compaction is already queued." : null;
+  return s.compacting === true && !isBusy(s.id) ? "The context is already being compacted." : null;
 }
 
 /** `/rewind` and the composer's Ctrl/Cmd+Up: the newest prompt turn, through the footer's own confirm. */

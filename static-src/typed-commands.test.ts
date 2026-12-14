@@ -182,6 +182,25 @@ describe("handleTypedCommand", () => {
     expect(toasts).toEqual([]);
   });
 
+  // kiro-cli's own summary inside a running turn sets the header's compacting; the server queues the press behind
+  // that turn.
+  it("dispatches /compact during kiro-cli's summary inside a turn", () => {
+    seedConversation();
+    store.upsertHeader({
+      id: "c1",
+      name: "test",
+      run: runAt(++runVersion, [turnEntry("t-live")], { cancel: "t-live", send: "steer" }),
+      usage: { context_pct: 0, context_size: 0, credits: 0, last_turn_ms: 0 },
+      turn_count: 1,
+      created_at: 0,
+      updated_at: 0,
+      compacting: true,
+    });
+    expect(handleTypedCommand("c1", "/compact")).toBe(true);
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ chatID: "c1" });
+    expect(toasts).toEqual([]);
+  });
+
   it("refuses /compact while a compaction waits on the run order", () => {
     seedConversation();
     store.applyRun(

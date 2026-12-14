@@ -287,3 +287,65 @@ func TestCompactPress_AWakeDuringACompactionIsDeliveredWhateverItsOutcome(t *tes
 		}
 	})
 }
+
+// Stop pauses a queued compaction with the rest of the queue: the stopped turn's end runs nothing, and the reader's
+// next act lets it go: Resume runs it at once, and a send runs that send first and the compaction at its end.
+func TestCompactPress_StopPausesAQueuedCompaction(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		act  func(t *testing.T, h *Runtime)
+		// first is the call the reader's act sends before the compaction, "" for none.
+		first string
+	}{
+		{"Resume runs it", resumeQueue, ""},
+		{"a send runs first", func(t *testing.T, h *Runtime) {
+			if code := postPrompt(t, h, "afterstop"); code != http.StatusOK {
+				t.Fatalf("prompt = %d, want 200", code)
+			}
+		}, marotte.MethodPrompt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, _, br, release := busyHubIn(t, "/tmp/work")
+			pressQueued(t, h)
+			plainStop(t, h)
+			release()
+			waitFor(t, func() bool { return !listLive(h, "c1") })
+			staysFalse(t, 200*time.Millisecond, func() bool { return compactCallCount(br) != 0 },
+				"the compaction ran at the stopped turn's end")
+			if e, ok := compactionEntry(h); !ok || e.State != marotte.RunPaused || !e.StopPaused {
+				t.Fatalf("list = %+v, want the compaction paused by the stop", listOf(h, "c1"))
+			}
+			br.forgetCalls()
+
+			tc.act(t, h)
+			waitForCall(t, br, marotte.MethodSessionCompact)
+			if tc.first != "" {
+				if log := br.callLog(); !slices.Contains(log[:slices.Index(log, marotte.MethodSessionCompact)], tc.first) {
+					t.Errorf("calls = %v, want %s before the compaction", log, tc.first)
+				}
+			}
+		})
+	}
+}
+
+// A Cancel that lands once the compaction was taken is refused in words that name the compaction, which runs to its
+// end.
+func TestCompactPress_CancelOfARunningCompactionSaysItStarted(t *testing.T) {
+	t.Parallel()
+	h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	holdCall(t, br, marotte.MethodSessionCompact)
+	answeredWithin2s(t, pressCompact(t, h))
+	waitForCall(t, br, marotte.MethodSessionCompact)
+	e, ok := compactionEntry(h)
+	if !ok {
+		t.Fatalf("list = %+v, want the running compaction", listOf(h, "c1"))
+	}
+
+	payload, _ := json.Marshal(marotte.UnqueuePromptCommand{MessageID: e.ID})
+	rec := postCmd(t, h, marotte.ClientCommand{Type: marotte.CmdUnqueuePrompt, ChatID: "c1", Payload: payload})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "the compaction already started") {
+		t.Errorf("unqueue = %d %s, want 409 saying the compaction already started", rec.Code, rec.Body.String())
+	}
+}

@@ -370,6 +370,7 @@ func resendRemedyOf(kind marotte.FailureKind, emittedNothing bool) resendRemedy 
 var (
 	errRowNotQueued = errors.New("no queued message has that id")
 	errRowSending   = errors.New("that message is already being sent")
+	errCompactLive  = errors.New("that compaction already started")
 	errRowInKAS     = errors.New("kiro-cli holds that message as a steer")
 	errRowHeld      = errors.New("that message is held")
 )
@@ -559,18 +560,23 @@ func sameWakeCaller(e, of *runEntry) bool {
 }
 
 // pauseRows pauses every pending row but send-now's, stamped with the stop that paused it, and fixes it to a turn of
-// its own: a paused row is never steered, even once unpaused. A stop pauses every sender's rows; a broken close (by 0)
-// leaves a wake waiting, which goes once nothing of the user's waits ahead (marotte.Deliver), and a continue, which the
-// user's paused rows wait behind (scheduleContinue). A steer that came back
-// from kiro-cli (unread or refused) is left to holdReturns, so a broken close does not hold it behind the rows it
-// paused.
+// its own: a paused row is never steered, even once unpaused. A stop pauses every sender's rows and a queued
+// compaction; a broken close (by 0) leaves a wake waiting, which goes once nothing of the user's waits ahead
+// (marotte.Deliver), and a continue, which the user's paused rows wait behind (scheduleContinue). A steer that came
+// back from kiro-cli (unread or refused) is left to holdReturns, so a broken close does not hold it behind the rows
+// it paused.
 func (l *runList) pauseRows(by uint64) {
 	if by != 0 {
 		l.pausing = by
 	}
 	for _, e := range l.entries[l.liveLen():] {
-		if e.state == marotte.RunPending && e.kind == marotte.RunKindRow && !e.next && e.offer == 0 &&
-			(by != 0 || (e.origin != marotte.RunFromNotify && !e.autoContinue())) {
+		switch {
+		case e.state != marotte.RunPending || e.offer != 0:
+		case e.kind == marotte.RunKindCompaction && by != 0:
+			e.state, e.pausedBy = marotte.RunPaused, by
+			l.touch()
+		case e.kind == marotte.RunKindRow && !e.next &&
+			(by != 0 || (e.origin != marotte.RunFromNotify && !e.autoContinue())):
 			l.pause(e, by)
 		}
 	}
@@ -611,7 +617,8 @@ func (l *runList) queuePaused() (by uint64, paused bool) {
 		}
 	}
 	for _, e := range l.entries[l.liveLen():] {
-		if e.kind != marotte.RunKindRow || e.state != marotte.RunPaused || e.pausedBy == 0 {
+		if (e.kind != marotte.RunKindRow && e.kind != marotte.RunKindCompaction) || e.state != marotte.RunPaused ||
+			e.pausedBy == 0 {
 			continue
 		}
 		if e.stopPaused() {
@@ -629,7 +636,7 @@ func (l *runList) resumeQueue() {
 	l.unpauseRows()
 }
 
-// held reports a queue the reader's stop holds: a row it paused waits (stopPaused). Only the reader's Resume or send
+// held reports a queue the reader's stop holds: a row or compaction it paused waits (stopPaused). Only the reader's Resume or send
 // lifts it (releaseHold); no close, wake, failed launch, kiro-cli turn or reopen does.
 func (l *runList) held() bool { return slices.ContainsFunc(l.entries, (*runEntry).stopPaused) }
 
@@ -1313,17 +1320,18 @@ func (l *runList) leadSteer(id string) bool {
 	return true
 }
 
-// unqueue removes a pending, paused or held row or a pending compaction, and a continue taken but not opened, whose
+// unqueue removes a pending, paused or held row or a compaction not taken, and a continue taken but not opened, whose
 // reservation it answers for the caller to give back, as a stop's withdraw does: the continue's row stays drawn until
-// its turn opens. A steer kiro-cli holds answers errRowInKAS: only a clear of its buffer takes it back.
+// its turn opens. A taken compaction answers errCompactLive; a steer kiro-cli holds errRowInKAS: only a clear of its
+// buffer takes it back.
 func (l *runList) unqueue(id string) (command.Reservation, error) {
 	_, e := l.find(id)
 	switch {
-	case e != nil && e.kind == marotte.RunKindCompaction && e.state == marotte.RunPending:
+	case e != nil && e.kind == marotte.RunKindCompaction && !e.live():
 		l.remove(e)
 		return command.Reservation{}, nil
 	case e != nil && e.kind == marotte.RunKindCompaction:
-		return command.Reservation{}, errRowSending
+		return command.Reservation{}, errCompactLive
 	case e == nil || e.row == nil:
 		return command.Reservation{}, errRowNotQueued
 	case e.autoContinue() && e.state == marotte.RunStarting && e.turnID == "":

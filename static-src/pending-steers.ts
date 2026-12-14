@@ -277,7 +277,7 @@ function runningTarget(run: RunView): string | undefined {
 
 /** Top to bottom is send order, all of it the server's, under the chat's running compaction: steers not
  *  yet unsent sit under the running turn, above every entry; the entries follow in run order, a queued
- *  compaction among them, the first row the reader's stop paused led by the paused queue's head;
+ *  compaction among them, the first row or compaction the reader's stop paused led by the paused queue's head;
  *  an unsent steer sits where `unread_wait` places it, and one awaiting a prompt with the entry that
  *  carries it. A dock with no run order lists its steers alone. */
 function dockRows(
@@ -309,14 +309,14 @@ function dockRows(
       out.push(...steerRows(plain, run.unread_wait));
       plainDone = true;
     }
-    if (queuedCompaction(e)) {
-      out.push({ kind: "compact_queued", entry: e });
+    const compaction = queuedCompaction(e);
+    if ((compaction || drawn.has(e)) && !pausedDone && e.stop_paused === true) {
+      out.push({ kind: "paused" });
+      pausedDone = true;
     }
-    if (drawn.has(e)) {
-      if (!pausedDone && e.stop_paused === true) {
-        out.push({ kind: "paused" });
-        pausedDone = true;
-      }
+    if (compaction) {
+      out.push({ kind: "compact_queued", entry: e });
+    } else if (drawn.has(e)) {
       out.push({ kind: "queued", entry: e, stop: run.cancel });
     }
     if (!awaitingDone && e.carries_unread === true) {

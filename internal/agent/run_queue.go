@@ -1054,6 +1054,8 @@ func (bc *bridgeCoordinator) Unqueue(ctx context.Context, chatID marotte.ChatID,
 	switch {
 	case errors.Is(err, errRowSending):
 		return command.ErrRowSending
+	case errors.Is(err, errCompactLive):
+		return command.ErrCompactionStarted
 	case errors.Is(err, errRowInKAS):
 		return command.ErrRowInKAS
 	}

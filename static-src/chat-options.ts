@@ -320,6 +320,7 @@ const COMPACT_HINT_EMPTY = "Send a message first. There is no session to compact
 const COMPACT_HINT_BUSY = "Runs when this turn ends";
 const COMPACT_HINT_RUNNING = "Compacting the context now";
 const COMPACT_HINT_QUEUED = "Queued to run when this turn ends";
+const COMPACT_HINT_PAUSED = "Paused by Stop until you resume the queue or send";
 
 /**
  * Compact this chat's context (the action `/compact` dispatches), refused as `compactRefusal` refuses. Reports no
@@ -354,16 +355,18 @@ function compactRow(): HTMLElement {
     const session = activeSession.value;
     const empty = isEmptyChat(session);
     const running = session?.compacting === true;
-    const queued = session?.run?.entries.some(queuedCompaction) === true;
+    const queued = session?.run?.entries.find(queuedCompaction);
     const busy = session !== undefined && watchBusy(session.id);
     const nextHint = empty
       ? COMPACT_HINT_EMPTY
-      : running
-        ? COMPACT_HINT_RUNNING
-        : queued
-          ? COMPACT_HINT_QUEUED
-          : busy
-            ? COMPACT_HINT_BUSY
+      : queued !== undefined
+        ? queued.stop_paused === true
+          ? COMPACT_HINT_PAUSED
+          : COMPACT_HINT_QUEUED
+        : busy
+          ? COMPACT_HINT_BUSY
+          : running
+            ? COMPACT_HINT_RUNNING
             : COMPACT_HINT;
     if (hint.textContent === nextHint) {
       return;

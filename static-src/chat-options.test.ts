@@ -62,6 +62,8 @@ let tangent = false;
 let compacting = false;
 /** A compaction the reader pressed waits on the run order for the running turn's end. */
 let compactQueued = false;
+/** The queued compaction is paused by the reader's stop. */
+let compactPaused = false;
 /** The active chat's Bot summary; undefined for a regular chat. */
 let bot:
   { state: "active"; idle_minutes: 0; rules: 1; rules_version: 1; spec_version: 0 } | undefined;
@@ -91,7 +93,19 @@ function session():
         tangent,
         compacting,
         ...(compactQueued && {
-          run: runAt(1, [turnEntry("t1"), compactionEntry("compact-1")], { cancel: "t1" }),
+          run: runAt(
+            1,
+            [
+              turnEntry("t1"),
+              compactionEntry(
+                "compact-1",
+                compactPaused
+                  ? { state: "paused", stop_paused: true, wait: { after: "paused" } }
+                  : {},
+              ),
+            ],
+            { cancel: "t1" },
+          ),
         }),
         ...(bot === undefined ? {} : { bot }),
       };
@@ -238,6 +252,7 @@ beforeEach(() => {
   thinking = false;
   compacting = false;
   compactQueued = false;
+  compactPaused = false;
   messageCount = 3;
   tangent = false;
   bot = undefined;
@@ -908,21 +923,26 @@ describe("compact the context", () => {
     expect(rowButton(card, "Compact the context").disabled).toBe(false);
   });
 
-  // A press while one compaction runs or waits would only summarize a summary.
+  // A press while one compaction runs at rest or waits would only summarize a summary.
   it.each([
-    ["the chat's running compaction", true, false],
-    ["a compaction already queued", false, true],
-  ])("disables the row during %s", async (_desc, running, queued) => {
-    thinking = true;
+    ["a compaction running at rest", false, true, false],
+    ["a compaction already queued", true, false, true],
+  ])("disables the row during %s", async (_desc, busy, running, queued) => {
+    thinking = busy;
     compacting = running;
     compactQueued = queued;
     const { card } = await mountMenu();
     expect(rowButton(card, "Compact the context").disabled).toBe(true);
   });
 
-  // Mid-turn the press goes on the run order, which runs it when the turn ends.
-  it("keeps the row enabled mid-turn and dispatches the compact action", async () => {
+  // Mid-turn the press goes on the run order, which runs it when the turn ends, kiro-cli's own summary inside that
+  // turn included.
+  it.each([
+    ["mid-turn", false],
+    ["during kiro-cli's summary inside the turn", true],
+  ])("keeps the row enabled %s and dispatches the compact action", async (_desc, running) => {
     thinking = true;
+    compacting = running;
     const { card } = await mountMenu();
     expect(rowButton(card, "Compact the context").disabled).toBe(false);
     clickRow(card, "Compact the context");
@@ -932,15 +952,18 @@ describe("compact the context", () => {
 
   // Each hint says what a press does now, or when the row comes back.
   it.each([
-    ["Send a message first", 0, false, false, false],
-    ["Runs when this turn ends", 3, true, false, false],
-    ["Compacting the context now", 3, false, true, false],
-    ["Queued to run when this turn ends", 3, true, false, true],
-  ])("swaps the hint to name %s", async (fragment, count, busy, running, queued) => {
+    ["Send a message first", 0, false, false, false, false],
+    ["Runs when this turn ends", 3, true, false, false, false],
+    ["Runs when this turn ends", 3, true, true, false, false],
+    ["Compacting the context now", 3, false, true, false, false],
+    ["Queued to run when this turn ends", 3, true, false, true, false],
+    ["Paused by Stop", 3, false, false, true, true],
+  ])("swaps the hint to name %s", async (fragment, count, busy, running, queued, paused) => {
     messageCount = count;
     thinking = busy;
     compacting = running;
     compactQueued = queued;
+    compactPaused = paused;
     const { card } = await mountMenu();
     const hint = rowButton(card, "Compact the context").querySelector(".chat-opt-hint");
     expect(hint?.textContent).toContain(fragment);

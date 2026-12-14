@@ -31,8 +31,9 @@ type RunEntryState string
 const (
 	// RunPending waits its turn.
 	RunPending RunEntryState = "pending"
-	// RunPaused is a row a stop or a broken close left: a broken close's waits for the next clean turn end or a
-	// send-now, a reader's stop's (StopPaused) for the reader's next send, a send-now or Resume.
+	// RunPaused is a row a stop or a broken close left, or a compaction a stop left: a broken close's waits for the
+	// next clean turn end or a send-now, a reader's stop's (StopPaused) for the reader's next send, a send-now or
+	// Resume.
 	RunPaused RunEntryState = "paused"
 	// RunHeld is a row from before a restart, a carried row, or one an outside sender sent a paused Bot (BotHeld):
 	// shown, never taken.
@@ -333,8 +334,9 @@ func ownWait(e *RunEntry, rides bool) (RunWait, bool) {
 }
 
 // turnsAhead counts the turn ends ahead, a compaction counting as one: a starting or running turn one each
-// (liveCounted reports one), a pending one each, a paused one only when behindPaused (a paused entry, or a wake, which waits for the user's paused rows), a
-// stopping or closing one none, since it runs nothing more, and a steer riding the running turn none.
+// (liveCounted reports one), a pending one each, a paused one only when behindPaused (a paused entry, or a wake,
+// which waits for the user's paused rows), a stopping or closing one none, since it runs nothing more, and a steer
+// riding the running turn none.
 func turnsAhead(ahead []RunEntry, rides []bool, behindPaused bool) (n int, liveCounted bool) {
 	for j := range ahead {
 		a := &ahead[j]

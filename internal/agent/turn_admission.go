@@ -25,8 +25,9 @@ type reserveAnswer struct {
 }
 
 // reserveLocked takes lc's admission slot for a caller whose intent began at stamp. An ended life answers
-// gateClosedSince. Every reservation sends a session/prompt or opens a turn, so none is taken beside a bracketed wire
-// turn (bracketedWireLocked) or while KAS's state admits none (kasPermits). The turn fact is held before reserved is
+// gateClosedSince. Every reservation writes a call that needs the session to itself (a session/prompt, a revert, a
+// compaction), so none is taken beside a bracketed wire turn (bracketedWireLocked) or while KAS's state admits none
+// (kasPermits). The turn fact is held before reserved is
 // set, in the same section, so the retention purge never sees a reserved chat without it. Caller holds lc.mu, so a
 // close's hold either precedes this check or follows the reservation, which the close's impact read then sees.
 func (r *turnRegistry) reserveLocked(lc *chatLifecycle, source marotte.TurnOpenSource, stamp uint64, messageID string) reserveAnswer {

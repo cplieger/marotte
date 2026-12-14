@@ -1810,6 +1810,31 @@ describe("the steer stack", () => {
     });
   });
 
+  // Stop pauses a queued compaction with the rest of the queue, so the paused queue's head leads it.
+  it("draws a compaction a stop paused under the paused queue's head, Cancel kept", () => {
+    withRun(
+      [
+        compactionEntry("compact-1", {
+          state: "paused",
+          stop_paused: true,
+          wait: { after: "paused" },
+        }),
+        ...stoppedQueue(),
+      ],
+      { send: "prompt" },
+      false,
+    );
+
+    expect(rows().map(textOf)).toEqual([
+      "Stopped. The messages below wait for your next message or Resume",
+      "Compact the context",
+      "then add tests",
+      "1 new; run grelot inbox",
+    ]);
+    expect(labelOf(rowAt(1))).toBe("Paused");
+    expect(actions(rowAt(1))).toEqual(["Cancel this compaction"]);
+  });
+
   // The live entry is the header's running row: it is never drawn twice.
   it("draws a running compaction entry once, as the header's running row", () => {
     withRun(
