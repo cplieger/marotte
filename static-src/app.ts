@@ -18,6 +18,7 @@ import { initPointerTier } from "./pointer-tier.js";
 import { initPointerModeToggle, revealPointerModeToggle } from "./pointer-mode.js";
 import { initClockSetting } from "./clock-setting.js";
 import { initPageTitleFit } from "./page-title.js";
+import { initToolbarMore } from "./toolbar-more.js";
 import { initRolePicker } from "./role-picker.js";
 import { initProfilePill } from "./profile-pill.js";
 import * as sse from "./sse-adapter.js";
@@ -338,6 +339,7 @@ function init(): void {
   $.docsBtn.addEventListener("click", () => {
     void toggleDocsView();
   });
+  initToolbarMore();
   initRunsSection();
   initHistorySection();
   initTerminalStream();

@@ -45,7 +45,7 @@ const PHONE = [390, 844] as const;
 const IPAD = [1024, 768] as const;
 const DESKTOP = [1440, 900] as const;
 
-/** The reference: the chat toolbar's icon buttons, the phone's menu toggle among them. */
+/** The reference: the chat toolbar's icon buttons, More and the phone's menu toggle among them. */
 const TOOLBAR = [
   "find-btn",
   "files-btn",
@@ -53,6 +53,7 @@ const TOOLBAR = [
   "shell-btn",
   "docs-btn",
   "settings-btn",
+  "toolbar-more",
   "menu-toggle",
 ];
 
@@ -338,7 +339,7 @@ const height = (b: Box): number => b.bottom - b.top;
 /** The toolbar's one painted size and one hit size, asserted to be one before it is used. */
 function reference(): { painted: { w: number; h: number }; hit: { w: number; h: number } } {
   const buttons = toolbar();
-  expect(buttons.length, "the toolbar renders its buttons").toBeGreaterThanOrEqual(6);
+  expect(buttons.length, "Search, More and the menu at the least").toBeGreaterThanOrEqual(3);
   const first = buttons[0]!;
   const painted = first.getBoundingClientRect();
   const hit = hitRect(first);
@@ -1228,7 +1229,7 @@ const CHAT_STATE: Readonly<Record<Exclude<Surface, "run">, State>> = {
 /** The controls each surface must put in front of the checks, so an empty set cannot pass them. */
 const COVERS: Readonly<Record<Surface, readonly string[]>> = {
   "chat idle": [
-    "#settings-btn",
+    ".chat-toolbar > .icon-btn",
     "#context-indicator",
     "#switch-model-btn",
     "#role-pill",
@@ -1252,7 +1253,7 @@ const COVERS: Readonly<Record<Surface, readonly string[]>> = {
     "#send-btn",
     "#scroll-bottom",
   ],
-  run: ["#settings-btn", "#run-send-btn", "#run-scroll-bottom"],
+  run: [".chat-toolbar > .icon-btn", "#run-send-btn", "#run-scroll-bottom"],
 };
 
 /** The touch contract's surfaces (`app-surfaces.ts`) the census measures, each with the controls it must put in
@@ -1484,7 +1485,7 @@ async function measureCell(
     await mountSurface(viewport, pointer, surface);
     const btn = tokenPx("--btn-h");
     expect(btn, `${surface}: --btn-h is the reference box`).toBe(BUTTON_REFERENCE[pointer].box);
-    const ref = byId("settings-btn").getBoundingClientRect();
+    const ref = byId("find-btn").getBoundingClientRect();
     expect([ref.width, ref.height], `${surface}: the toolbar paints --btn-h`).toEqual([btn, btn]);
     check(held(), surface, at, out);
   }
@@ -1680,7 +1681,7 @@ describe("the chat toolbar, the reference every button follows", () => {
       it(`paints ${String(want.box)}px boxes with ${String(want.glyph)}px glyphs, ${String(want.gap)}px apart, ${preset} ${pointer}`, async () => {
         await mount(viewport, pointer, "idle");
         const buttons = toolbar();
-        expect(buttons.length, "the toolbar renders its buttons").toBeGreaterThanOrEqual(6);
+        expect(buttons.length, "Search, More and the menu at the least").toBeGreaterThanOrEqual(3);
         const off: string[] = [];
         for (const [i, b] of buttons.entries()) {
           const r = b.getBoundingClientRect();

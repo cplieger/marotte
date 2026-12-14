@@ -40,6 +40,7 @@ import { restartShell } from "./actions/shell.js";
 import { refreshGitStatus } from "./git-status-store.js";
 import { attachSplitter, type Splitter } from "./splitter.js";
 import { touchCapable } from "./pointer-tier.js";
+import { toolbarHome } from "./toolbar-more.js";
 import { appFieldChord, trackShellPresses } from "./shell-keys.js";
 
 /** The container's own shell; every other target is a sandbox id. */
@@ -629,9 +630,9 @@ function setShellOpen(open: boolean, opts: { focus?: boolean } = {}): void {
     setFullscreenBtnState(false);
     // The panel usually holds focus (the terminal's hidden textarea); hiding it would drop focus to
     // <body> and restart Tab order from the document top (WCAG 2.4.3). Hand focus back to the
-    // toolbar button instead.
+    // toolbar button instead, or to More while the button is in its menu.
     if ($.shellPanel.contains(document.activeElement)) {
-      $.shellBtn.focus({ preventScroll: true });
+      toolbarHome($.shellBtn).focus({ preventScroll: true });
     }
     releaseStoredShellPanel();
     $.shellPanel.classList.add("shell-closed");

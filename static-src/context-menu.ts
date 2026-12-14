@@ -2,7 +2,7 @@
 // and Escape (isolated, so a menu inside a modal does not close the modal) and on-screen placement.
 
 import { el } from "@cplieger/reactive";
-import { createPopover, pointAnchor } from "./legacy-ui/popover.js";
+import { createPopover, pointAnchor, type PopoverAlign } from "./legacy-ui/popover.js";
 import { rovingFocus } from "./legacy-ui/roving-focus.js";
 import { lastPress } from "./legacy-ui/scripted-focus.js";
 
@@ -13,6 +13,12 @@ export interface ContextMenuItem {
   disabled?: boolean;
   /** A second line under the label, read as the item's description: why a disabled item is disabled. */
   description?: string;
+  /** A glyph before the label. */
+  icon?: Node;
+  /** The item's keyboard shortcut in `aria-keyshortcuts` form (`Control+Shift+F`), shown at the row's end. */
+  shortcut?: string;
+  /** A toggle's state, which makes the item a `menuitemcheckbox`. */
+  checked?: boolean;
 }
 
 interface ContextMenuPosition {
@@ -28,15 +34,20 @@ const MENU_EDGE_PX = 8;
 // One menu shows at a time: a right-click sends no click, so the open menu's outside dismissal never sees it.
 let dismissOpen: (() => void) | null = null;
 
-/** Show a menu at a viewport point, closing any menu already open; dismisses on outside click, Escape,
- *  a key moving focus outside it (WAI-ARIA menu pattern) or a viewport resize that shrinks it or changes
- *  its width or scale. Returns a dismiss function.
+/** `aria-keyshortcuts` spells the modifier `Control`; the row shows the keycap's `Ctrl`, as the shortcut sheet does. */
+function keycaps(shortcut: string): string {
+  return shortcut.replace(/\bControl\b/g, "Ctrl");
+}
+
+/** Show a menu at a viewport point, or under a menu button whose own press toggles it, closing any menu
+ *  already open; dismisses on outside click, Escape, a key moving focus outside it (WAI-ARIA menu pattern)
+ *  or a viewport resize that shrinks it or changes its width or scale. Returns a dismiss function.
  *  `returnFocus`, the element the menu acts on, carries `data-menu-open` while the menu shows and takes
  *  focus back when the menu closes with focus inside it (Escape, an item). `label` names the menu. */
 export function showContextMenu(
   items: ContextMenuItem[],
-  position: ContextMenuPosition,
-  opts?: { returnFocus?: HTMLElement; label?: string },
+  at: ContextMenuPosition | HTMLElement,
+  opts?: { returnFocus?: HTMLElement; label?: string; align?: PopoverAlign },
 ): () => void {
   const open = dismissOpen;
   dismissOpen = null;
@@ -50,13 +61,15 @@ export function showContextMenu(
   const vp = window.visualViewport;
   const vpTop = vp?.offsetTop ?? 0;
   const vpBottom = vpTop + (vp?.height ?? window.innerHeight);
-  const y = Math.min(Math.max(position.y, vpTop + MENU_EDGE_PX), vpBottom - MENU_EDGE_PX);
+  const pointY = at instanceof HTMLElement ? at.getBoundingClientRect().bottom : at.y;
+  const y = Math.min(Math.max(pointY, vpTop + MENU_EDGE_PX), vpBottom - MENU_EDGE_PX);
 
-  // Created before the item handlers so they can close it.
-  const pop = createPopover(pointAnchor(position.x, y), menu, {
+  // Created before the item handlers so they can close it. An element anchor is the popover's trigger: it carries
+  // `aria-expanded`, and a press on it is not an outside click, so its own handler can toggle the menu.
+  const pop = createPopover(at instanceof HTMLElement ? at : pointAnchor(at.x, y), menu, {
     placement: "bottom",
-    align: "start",
-    offset: 0,
+    align: opts?.align ?? "start",
+    offset: at instanceof HTMLElement ? 4 : 0,
     margin: MENU_EDGE_PX,
     ...(opts?.returnFocus === undefined ? {} : { returnFocus: opts.returnFocus }),
     onClose: () => {
@@ -70,17 +83,34 @@ export function showContextMenu(
   });
 
   for (const item of items) {
-    const btn = el("button", { className: "tab-context-item", role: "menuitem" }, item.label);
-    if (item.description !== undefined) {
+    const btn = el("button", {
+      className: "tab-context-item",
+      role: item.checked === undefined ? "menuitem" : "menuitemcheckbox",
+    });
+    if (item.checked !== undefined) {
+      btn.setAttribute("aria-checked", String(item.checked));
+    }
+    if (item.icon !== undefined) {
+      btn.append(el("span", { className: "tab-context-icon", "aria-hidden": "true" }, item.icon));
+    }
+    if (item.description === undefined) {
+      btn.append(el("span", { className: "tab-context-label" }, item.label));
+    } else {
       const label = el("span", { id: `ctx-label-${String(++nextDescId)}` }, item.label);
       const desc = el(
         "span",
         { className: "tab-context-desc", id: `ctx-desc-${String(nextDescId)}` },
         item.description,
       );
-      btn.replaceChildren(label, desc);
+      btn.append(el("span", { className: "tab-context-label" }, label, desc));
       btn.setAttribute("aria-labelledby", label.id);
       btn.setAttribute("aria-describedby", desc.id);
+    }
+    if (item.shortcut !== undefined) {
+      btn.append(
+        el("span", { className: "tab-context-key", "aria-hidden": "true" }, keycaps(item.shortcut)),
+      );
+      btn.setAttribute("aria-keyshortcuts", item.shortcut);
     }
     if (item.disabled === true) {
       btn.setAttribute("aria-disabled", "true");

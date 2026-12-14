@@ -144,7 +144,8 @@
 .pr-merge-method:has(input:checked),
 .editor-find-case[aria-pressed="true"],
 .history-more.active,
-.bot-setup-start[aria-selected="true"] {
+.bot-setup-start[aria-selected="true"],
+.tab-context-item[aria-checked="true"] {
   background: var(--c-selected-bg);
   color: var(--c-selected-fg);
 }
@@ -183,6 +184,7 @@
   .editor-find-case[aria-pressed="true"]:hover,
   .history-more.active:hover,
   .bot-setup-start[aria-selected="true"]:hover,
+  .tab-context-item[aria-checked="true"]:hover,
 
   /* Keyboard focus, not decoration: `.pill-role-item`'s focus indicator IS a
      background change (this app has no global :focus-visible ring — 02-reset.css
@@ -229,6 +231,7 @@
 .editor-find-case[aria-pressed="true"]:active,
 .history-more.active:active,
 .bot-setup-start[aria-selected="true"]:active,
+.tab-context-item[aria-checked="true"]:active,
 .tab.active:active {
   background: var(--c-selected-bg-press);
 

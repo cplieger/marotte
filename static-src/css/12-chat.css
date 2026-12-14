@@ -104,13 +104,13 @@
      which is `position: absolute`, so it leaves the flex line entirely. */
   justify-content: flex-end;
 
-  /* On touch, seven 44px buttons plus six 2px gaps is 320px against `width - 24px`,
-     so the phone row fits from 344px; below that the wrap is deliberate, since
-     without it the row overflows past `flex-end` off the start edge, out of
-     reach. An in-flow heading costs one more gap, so `page-title.ts` measures
-     the actions' rows too and clips the heading before the bar breaks for it.
-     Invariant: the heading's `flex-basis: 0` gives it no basis in line
-     breaking, so the buttons alone decide when a row breaks. */
+  /* Under the More rule below the bar holds at most four 44px buttons and three
+     2px gaps, 182px, so the row fits from 206px; below that the wrap is
+     deliberate, since without it the row overflows past `flex-end` off the start
+     edge, out of reach. `page-title.ts` measures the actions' rows too and clips
+     the heading before the bar breaks for it. Invariant: the heading's
+     `flex-basis: 0` gives it no basis in line breaking, so the buttons alone
+     decide when a row breaks. */
   flex-wrap: wrap;
   gap: var(--toolbar-gap);
   flex-shrink: 0;
@@ -144,6 +144,27 @@
 
   & .mobile-only {
     display: none;
+  }
+}
+
+/* ==========================================================================
+   Under 38.75rem of chat area, on any device, the app-wide tools move into More.
+   The widest bar (eight 44px buttons, eight 2px gaps, 12px gutters) is 392px,
+   plus 228px for the median real chat name. The hidden buttons stay in the
+   page: shortcuts click them and More's menu is built from them.
+   ========================================================================== */
+
+.chat-toolbar > .toolbar-more {
+  display: none;
+}
+
+@container chat-area (inline-size < 38.75rem) {
+  .chat-toolbar > .toolbar-global {
+    display: none;
+  }
+
+  .chat-toolbar > .toolbar-more {
+    display: flex;
   }
 }
 
@@ -322,10 +343,6 @@
    rather than deleted, so the document keeps its `<h1>` on exactly the devices
    where this bar is the only thing naming the view.
 
-   The consequence, stated because it is a real loss rather than an edge: on a
-   390-430px phone the title never shows, because eight 44px touch targets and the
-   bar's own padding leave the heading 0-40px. Recovering it means dropping an
-   action from the phone row, which is a product decision and not this rule's.
    ========================================================================== */
 
 @container chat-area (inline-size < 34rem) {

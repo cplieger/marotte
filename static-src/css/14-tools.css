@@ -1580,8 +1580,11 @@ a.subagent-header {
 }
 
 /* Git button dot in the chat toolbar (git-badge.ts), shown when a repo is dirty or ahead. Amber
- * is modified, as `.git-st-*` and VS Code's gitDecoration; the STATE ink, never --c-warning. */
-.git-badge {
+ * is modified, as `.git-st-*` and VS Code's gitDecoration; the STATE ink, never --c-warning.
+ * While the Git button sits in the More menu (12-chat.css), More carries the dot and so does
+ * the menu's Git row (toolbar-more.ts). */
+.git-badge,
+.chat-toolbar:has(.git-badge:not(.hidden)) > .toolbar-more::before {
   position: absolute;
   top: 0.25rem;
   right: 0.25rem;
@@ -1592,8 +1595,20 @@ a.subagent-header {
   pointer-events: none;
 }
 
-/* Makes this button the badge's containing block; nothing else positions it. */
-[id="git-btn"] {
+.chat-toolbar:has(.git-badge:not(.hidden)) > .toolbar-more::before {
+  content: "";
+}
+
+/* The row's glyph box is the toolbar button's glyph without its padding, so the dot moves out
+ * to the glyph's corner. */
+.tab-context-icon > .git-badge {
+  top: -0.125rem;
+  right: -0.125rem;
+}
+
+/* Makes these buttons the dot's containing block; nothing else positions them. */
+[id="git-btn"],
+.toolbar-more {
   position: relative;
 }
 

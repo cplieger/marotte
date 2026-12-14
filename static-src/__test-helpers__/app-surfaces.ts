@@ -89,6 +89,7 @@ const { renderRecentCommits } = await import("../git-changes-commit.js");
 const { renderRepoRow } = await import("../forge-auth-repos.js");
 const { buildRunDefaultsPicker } = await import("../run-defaults-picker.js");
 const { showContextMenu } = await import("../context-menu.js");
+const { initToolbarMore } = await import("../toolbar-more.js");
 const { buildSchedulePicker, defaultSpec } = await import("../schedule-picker.js");
 const { buildEventForm, buildRuleList } = await import("../run-when.js");
 const { mountRow } = await import("../mcp-ui.js");
@@ -597,6 +598,18 @@ function plantContextMenu(): void {
     { x: 40, y: 120 },
   );
   teardown.push(dismiss);
+}
+
+/** The chat toolbar's More menu, opened by a press on More. */
+function plantToolbarMore(): void {
+  initToolbarMore();
+  const more = q("#toolbar-more");
+  more.click();
+  teardown.push(() => {
+    if (more.getAttribute("aria-expanded") === "true") {
+      more.click();
+    }
+  });
 }
 
 /** The Spec tab's task tree in `spec-view.ts`'s shape: a parent with two runnable leaves. */
@@ -1597,6 +1610,7 @@ export interface Surface {
   readonly rowStep?: { readonly row: string; readonly controls: readonly string[] };
 }
 
+/** The bar where the chat area holds the app-wide tools, and where More stands in for them (12-chat.css). */
 const HEADER_ICONS = [
   "#find-btn",
   "#files-btn",
@@ -1605,6 +1619,7 @@ const HEADER_ICONS = [
   "#docs-btn",
   "#settings-btn",
 ];
+const NARROW_HEADER_ICONS = ["#find-btn", "#toolbar-more"];
 
 export const SURFACES: readonly Surface[] = [
   {
@@ -1657,9 +1672,15 @@ export const SURFACES: readonly Surface[] = [
   },
   {
     name: "the chat header",
-    sizes: ALL,
+    sizes: [1180],
     setup: () => undefined,
     controls: HEADER_ICONS,
+  },
+  {
+    name: "the narrow chat header",
+    sizes: [820, 390],
+    setup: () => undefined,
+    controls: NARROW_HEADER_ICONS,
   },
   {
     name: "the phone header's menu",
@@ -2176,6 +2197,13 @@ export const SURFACES: readonly Surface[] = [
     name: "the tab menu",
     sizes: TWO,
     setup: plantContextMenu,
+    controls: [],
+    rows: [".tab-context-item"],
+  },
+  {
+    name: "the toolbar's More menu",
+    sizes: [820, 390],
+    setup: plantToolbarMore,
     controls: [],
     rows: [".tab-context-item"],
   },

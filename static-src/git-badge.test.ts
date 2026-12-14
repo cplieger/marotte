@@ -97,7 +97,9 @@ describe("git badge paint", () => {
   });
 
   it("paints amber", () => {
-    const base = allRules(loadCSS("14-tools.css")).find((r) => r.selector === ".git-badge");
+    const base = allRules(loadCSS("14-tools.css")).find((r) =>
+      r.selector.split(",").some((s) => s.trim() === ".git-badge"),
+    );
     expect(base?.body).toContain("background: var(--c-yellow)");
   });
 
