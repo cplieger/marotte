@@ -1,0 +1,21 @@
+{
+  "steering_dir": "/config/home/.kiro/steering",
+  "paths": [
+    { "path": "/config/home/.kiro/steering/environment.md", "granted": true },
+    { "path": "/config/home/.kiro/steering/custom.md", "granted": true },
+    { "path": "/config/home/.kiro/steering/team/git commits.md", "granted": true },
+    { "path": "/config/home/.kiro/steering/.hidden.md", "granted": true },
+    { "path": "/config/home/.kiro/steering/.md", "granted": false },
+    { "path": "/config/home/.kiro/steering/notes.txt", "granted": false },
+    { "path": "/config/home/.kiro/steering/README.MD", "granted": false },
+    { "path": "/config/home/.kiro/steering/environment.md.bak", "granted": false },
+    { "path": "/config/home/.kiro/steering/team/", "granted": false },
+    { "path": "/config/home/.kiro/steering", "granted": false },
+    { "path": "/config/home/.kiro/steering.md", "granted": false },
+    { "path": "/config/home/.kiro/steering-old/environment.md", "granted": false },
+    { "path": "/config/home/.kiro/settings/cli.json", "granted": false },
+    { "path": "/config/home/.kiro/steering/../settings/leak.md", "granted": false },
+    { "path": "/config/home/.ssh/id_ed25519", "granted": false },
+    { "path": "/workspace/.kiro/steering/git.md", "granted": false }
+  ]
+}

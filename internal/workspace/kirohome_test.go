@@ -93,6 +93,23 @@ func TestKiroHomeDir_RefusesARelativeHome(t *testing.T) {
 	})
 }
 
+// KiroSteeringDir is the folder the file API's steering grant opens, so the relative fallback,
+// which would grant a tree under the process's cwd, states none.
+func TestKiroSteeringDir(t *testing.T) {
+	prev := kiroHomeResolver
+	kiroHomeResolver = nil
+	t.Cleanup(func() { kiroHomeResolver = prev })
+
+	testhome.SetVar(t, "HOME", "/cfg")
+	if got := KiroSteeringDir(); got != "/cfg/.kiro/steering" {
+		t.Errorf("KiroSteeringDir() = %q, want /cfg/.kiro/steering", got)
+	}
+	testhome.SetVar(t, "HOME", "")
+	if got := KiroSteeringDir(); got != "" {
+		t.Errorf("KiroSteeringDir() with no home = %q, want \"\"", got)
+	}
+}
+
 // ResolveKiroHome follows KAS's rule, so marotte and the agent read one tree.
 func TestResolveKiroHome_MatchesTheAgentsRule(t *testing.T) {
 	home := t.TempDir()

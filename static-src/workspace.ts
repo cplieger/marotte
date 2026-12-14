@@ -7,6 +7,9 @@ let root = "";
 
 let additional: readonly string[] = [];
 
+/** The global steering folder the file API reads (`connected.kiro_steering`), or "" when unstated. */
+let kiroSteering = "";
+
 /** The container's default work dir (`KIRO_WORK_DIR` unset). */
 const DEFAULT_ROOT = "/workspace";
 
@@ -49,6 +52,34 @@ export function setAdditionalDirectories(dirs: readonly string[]): void {
   }
   additional = next;
   redecideFollowed();
+}
+
+/** Record the global steering folder from the `connected` handshake; "" when the server states none. */
+export function setKiroSteeringDir(abs: string): void {
+  kiroSteering = abs === "" ? "" : cleanRoot(abs);
+}
+
+/** The global steering folder, or "" when the server stated none. */
+export function kiroSteeringDir(): string {
+  return kiroSteering;
+}
+
+/** Whether `abs` is a global steering document the file API serves read-only: a `.md` file at any
+ *  depth under `dir`, every segment a plain name. Mirrors the server's `kiroSteeringRel`
+ *  (internal/filebrowse); `testdata/kiro-steering-shapes.json` holds both to the same answers. */
+export function isKiroSteeringDoc(abs: string, dir: string = kiroSteering): boolean {
+  const rel = dir === "" || dir === "/" ? null : relBeneath(dir, abs);
+  if (!rel?.endsWith(".md")) {
+    return false;
+  }
+  const parts = rel.split("/");
+  return parts.every((p) => p !== "" && p !== "." && p !== "..") && (parts.at(-1) ?? "").length > 3;
+}
+
+/** The agent's roots the file browser mounts: `root` (never `/`, which is no mount) and the
+ *  additional directories. */
+export function agentMounts(root: string = workspaceRoot()): readonly string[] {
+  return [...(root === "" || root === "/" ? [] : [root]), ...additional];
 }
 
 /** The additional directories agents may reach, each clean and absolute. */
@@ -136,13 +167,14 @@ export function _followedCountForTest(): number {
   return dependents.length;
 }
 
-/** @internal Test seam: reset the root and the additional directories between cases. Listeners are neither cleared (module wiring
+/** @internal Test seam: reset the root, the additional directories and the steering folder between cases. Listeners are neither cleared (module wiring
  *  a test may assert) nor notified (the workspace did not move); followed surfaces are dropped with
  *  the case that rendered them. */
 // deadset:ignore DS1102 -- test seam: resets the workspace root and followed surfaces
 export function _resetForTest(): void {
   root = "";
   additional = [];
+  kiroSteering = "";
   dependents = [];
   sweptLength = 0;
 }

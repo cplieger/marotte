@@ -27,7 +27,7 @@ import {
   type PanelRow,
   type PanelValue,
 } from "../turn-info-panel.js";
-import { workspaceRoot } from "../workspace.js";
+import { additionalDirectories, kiroSteeringDir, workspaceRoot } from "../workspace.js";
 
 // Mounted on a turn card (`messages.ts`) and a DELEGATE card (`subagent-block.ts`), so every
 // panel field is optional; Model and cost, Context and Diagnostics always withhold on a delegate.
@@ -503,11 +503,16 @@ function panelSignature(d: TurnSummaryData): string[] {
     // A decoded wire record, so the whole of it is the signature.
     contextBreakdown: d.contextBreakdown === undefined ? "" : JSON.stringify(d.contextBreakdown),
   };
-  return [...Object.values(parts), workspaceRoot()];
+  return [
+    ...Object.values(parts),
+    workspaceRoot(),
+    join(...additionalDirectories()),
+    kiroSteeringDir(),
+  ];
 }
 
-/** The steering KAS added this turn: a workspace document links into the editor, which cannot open
- *  a global one (`~/.kiro`), so any other id is plain text. */
+/** The steering KAS added this turn: a document the editor opens (`docTarget`) links into it, any
+ *  other id is plain text. */
 function steeringItems(ids: readonly string[]): PanelItem[] {
   const keys = occurrenceKeys(ids);
   return ids.map((id, i) => ({
@@ -517,8 +522,8 @@ function steeringItems(ids: readonly string[]): PanelItem[] {
   }));
 }
 
-/** A document's name, a button into the editor when `uri` is a file under the workspace. The sig
- *  is the name and the path it opens, so a root change that keeps the link keeps its node. */
+/** A document's name, a button into the editor where `docTarget` opens it. The sig is the name and
+ *  the path it opens, so a root change that keeps the link keeps its node. */
 function documentPart(name: string, uri: string): ItemPart {
   const target = docTarget(uri);
   return {

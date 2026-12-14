@@ -988,6 +988,11 @@ export interface ConnectedPayload {
    */
   workspace?: string;
   /**
+   * KiroSteering is the absolute global steering folder whose `.md` documents the file API
+   * reads (filebrowse.AllowKiroSteering), absent when KIRO_HOME resolved to no absolute path.
+   */
+  kiro_steering?: string;
+  /**
    * LiveRunsVersion is the `runs` version LiveRuns was read at, from the same lease-store
    * read, stated even when the list is withheld.
    */

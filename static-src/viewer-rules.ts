@@ -3,6 +3,7 @@
 // The client never compares a size with the viewer's cap: `large` is the server's verdict.
 
 import { isViewableImage } from "./file-extensions.js";
+import { isKiroSteeringDoc } from "./workspace.js";
 
 /** Whether a path's read state renders its markdown instead of showing source. Editing shows
  *  source for every file. */
@@ -69,13 +70,15 @@ export interface Rules {
   readonly download: boolean;
   /** Draw Rename: the server said renamable. */
   readonly rename: boolean;
-  /** Draw Show in file browser: every file but a KAS tool output, which the browser cannot show. */
+  /** Draw Show in file browser: every file but a read-only grant's (a KAS tool output, a global
+   *  steering document), which the browser cannot list. */
   readonly reveal: boolean;
   /** The header label saying why the file cannot be edited, or null. */
   readonly readOnlyReason: string | null;
 }
 
 export const LABEL_TOOL_OUTPUT = "KAS tool output";
+export const LABEL_GLOBAL_STEERING = "Global steering, read-only";
 export const LABEL_NOT_UTF8 = "Not UTF-8 text";
 export const LABEL_GIT_REVISION = "Git revision";
 
@@ -148,7 +151,9 @@ function viewRules(
     return UNKNOWN;
   }
   const readOnlyReason = facts.readOnly
-    ? LABEL_TOOL_OUTPUT
+    ? isKiroSteeringDoc(path)
+      ? LABEL_GLOBAL_STEERING
+      : LABEL_TOOL_OUTPUT
     : facts.utf8 || facts.binary
       ? null
       : LABEL_NOT_UTF8;

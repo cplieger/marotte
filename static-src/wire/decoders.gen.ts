@@ -1055,6 +1055,10 @@ export const decodeConnectedPayload: Decoder<ConnectedPayload> = (v) => {
     if ($v !== undefined && $v !== null) out.workspace = reqStr(o, "workspace", "$.connected_payload");
   }
   {
+    const $v = own(o, "kiro_steering");
+    if ($v !== undefined && $v !== null) out.kiro_steering = reqStr(o, "kiro_steering", "$.connected_payload");
+  }
+  {
     const $v = own(o, "floor");
     if ($v !== undefined && $v !== null) out.floor = reqNum(o, "floor", "$.connected_payload");
   }

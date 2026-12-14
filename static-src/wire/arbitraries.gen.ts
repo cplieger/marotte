@@ -1046,6 +1046,7 @@ const arbModel = fc.letrec<{
   ConnectedPayload: fc.record(
     {
       workspace: fc.string(),
+      kiro_steering: fc.string(),
       live_runs_version: fc.string(),
       build: fc.string(),
       floor: fc.double({ noNaN: true, noDefaultInfinity: true }),

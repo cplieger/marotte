@@ -27,7 +27,7 @@ import { restoreEffortDefaults } from "../session-context.js";
 import { adoptLinkGuard } from "../link-guard.js";
 import { adoptInterruptDefault } from "../interrupt-default.js";
 import { adoptChatMessaging } from "../chat-messaging.js";
-import { setWorkspaceRoot } from "../workspace.js";
+import { setKiroSteeringDir, setWorkspaceRoot } from "../workspace.js";
 import {
   drawLivenessGap,
   getSessions,
@@ -66,6 +66,7 @@ onSSE("connected", (_chatID, p) => {
   if (typeof p.workspace === "string" && p.workspace !== "") {
     setWorkspaceRoot(p.workspace);
   }
+  setKiroSteeringDir(typeof p.kiro_steering === "string" ? p.kiro_steering : "");
   reconcileThinking(p);
   // OUTSIDE the reconcile's own gate on purpose: the inventory is workspace-global, so
   // it is not scoped by the chat filter and carries its own completeness flag, and an

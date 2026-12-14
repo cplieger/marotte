@@ -18,7 +18,7 @@ type readable struct {
 	f    *os.File
 	info fs.FileInfo
 	abs  string
-	// readOnly marks a KAS tool output, which the editor never offers to edit.
+	// readOnly marks a file a read grant serves, which the editor never offers to edit.
 	readOnly bool
 }
 
@@ -26,13 +26,13 @@ type readable struct {
 // would race the descent.
 var afterPolicy = func(string) {}
 
-// openForRead is the one confined open behind every read route: a KAS tool output
+// openForRead is the one confined open behind every read route: a read grant's file
 // through its pinned descent, anything else through the policy check and then a
 // component-by-component O_NOFOLLOW descent, so an in-root symlink swapped in after the
 // check cannot redirect the read (an os.Root open would follow it). It writes the
 // refusal itself and reports false.
 func (h *Handler) openForRead(w http.ResponseWriter, reqPath string) (readable, bool) {
-	if out, granted, err := h.openToolOutput(reqPath); granted {
+	if out, granted, err := h.openGranted(reqPath); granted {
 		if err != nil {
 			writeOpenError(w, out.abs, err)
 			return readable{}, false

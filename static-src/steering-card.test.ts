@@ -38,7 +38,11 @@ const { refreshGroupHeader } = await import("./tool-group.js");
 const { setActive } = await import("./store.js");
 const { toolIcon } = await import("./icons.js");
 const { iconEl } = await import("./icon-el.js");
-const { setWorkspaceRoot, _resetForTest: resetWorkspaceRoot } = await import("./workspace.js");
+const {
+  setKiroSteeringDir,
+  setWorkspaceRoot,
+  _resetForTest: resetWorkspaceRoot,
+} = await import("./workspace.js");
 const { mountAppCSS } = await import("./__test-helpers__/css-rules.js");
 const { createRunStepStream } = await import("./run-chat-steps.js");
 
@@ -151,6 +155,7 @@ const threeDocs = (turnID: string): Entry[] => [
 
 beforeEach(() => {
   setWorkspaceRoot("/workspace");
+  setKiroSteeringDir("/config/home/.kiro/steering");
   openFile.mockClear();
 });
 
@@ -189,11 +194,11 @@ describe("a steering box", () => {
     expect(box.dataset["title"]).toBe(TITLE);
   });
 
-  it("links a workspace document into the editor and names a global or non-file id as text", () => {
+  it("links a workspace and a global steering document into the editor and names a non-file id as text", () => {
     const box = onlyBox(render(threeDocs, true));
     expect(nameParts(box)).toEqual([
       ["git commits.md", "/workspace/.kiro/steering/git commits.md"],
-      ["global.md", null],
+      ["global.md", "/config/home/.kiro/steering/global.md"],
       ["builtin-guide", null],
     ]);
     const link = box.querySelector<HTMLButtonElement>("button.steering-doc");
@@ -204,6 +209,35 @@ describe("a steering box", () => {
       "/workspace/.kiro/steering/git commits.md",
       undefined,
     );
+  });
+
+  it("opens a global steering document in the editor from the same file pill", () => {
+    const box = onlyBox(render(threeDocs, true));
+    const link = box.querySelector<HTMLButtonElement>(
+      'button.steering-doc[data-path="/config/home/.kiro/steering/global.md"]',
+    );
+    expect(link?.classList).toContain("tool-file-link");
+    expect(link?.querySelector(".tool-file-name")?.textContent).toBe("global.md");
+    link?.click();
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(
+      "/config/home/.kiro/steering/global.md",
+      undefined,
+    );
+  });
+
+  it("names a file outside every root the editor opens as text", () => {
+    const docs = [
+      "file:///config/home/.kiro/settings/notes.md",
+      "file:///config/home/.kiro/steering/notes.txt",
+      "file:///etc/steering.md",
+    ];
+    const title = "Steering loaded: notes.md, notes.txt, steering.md";
+    const box = onlyBox(render((turnID) => [steering(turnID, 1, docs, title)], true));
+    expect(nameParts(box)).toEqual([
+      ["notes.md", null],
+      ["notes.txt", null],
+      ["steering.md", null],
+    ]);
   });
 
   it("links the names a capped title shows and reads the rest as a count", () => {
@@ -243,7 +277,7 @@ describe("a steering box", () => {
     const box = onlyBox(body);
     const payload = threeDocs("x")[1]?.payload as EntryToolCall;
     applyToolCallUpdate(box as HTMLDivElement, payload, CHAT_ID, "t1");
-    expect(box.querySelectorAll("button.steering-doc")).toHaveLength(1);
+    expect(box.querySelectorAll("button.steering-doc")).toHaveLength(2);
     expect(box.querySelector(".tool-title")?.textContent).toBe(TITLE);
   });
 
@@ -327,7 +361,7 @@ describe("a steering box's words", () => {
       ["marotte", null],
       ["mandatory-instructions.md", "/workspace/.kiro/steering/mandatory-instructions.md"],
       ["git commits.md", "/workspace/.kiro/steering/git commits.md"],
-      ["global.md", null],
+      ["global.md", "/config/home/.kiro/steering/global.md"],
     ]);
   });
 
@@ -385,6 +419,7 @@ describe("a steering box's links", () => {
     expect(links.map((b) => b.dataset["path"])).toEqual([
       "/workspace/.kiro/steering/mandatory-instructions.md",
       "/workspace/.kiro/steering/git commits.md",
+      "/config/home/.kiro/steering/global.md",
     ]);
     for (const b of links) {
       expect(b.classList).toContain("tool-file-link");
@@ -394,7 +429,7 @@ describe("a steering box's links", () => {
     const plain = [...box.querySelectorAll<HTMLElement>(".tool-title .steering-doc")].filter(
       (n) => n.tagName !== "BUTTON",
     );
-    expect(plain.map((n) => n.textContent)).toEqual(["marotte", "global.md"]);
+    expect(plain.map((n) => n.textContent)).toEqual(["marotte"]);
     for (const n of plain) {
       expect(n.closest(".tool-file-link")).toBeNull();
     }

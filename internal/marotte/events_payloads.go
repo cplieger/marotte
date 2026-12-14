@@ -36,6 +36,9 @@ type ConnectedPayload struct {
 	// client cannot derive it: ACP-supplied paths arrive workspace-RELATIVE while the
 	// /api/file* surface is container-ABSOLUTE, and opening a changed file rejoins them.
 	Workspace string `json:"workspace,omitempty"`
+	// KiroSteering is the absolute global steering folder whose `.md` documents the file API
+	// reads (filebrowse.AllowKiroSteering), absent when KIRO_HOME resolved to no absolute path.
+	KiroSteering string `json:"kiro_steering,omitempty"`
 	// LiveRunsVersion is the `runs` version LiveRuns was read at, from the same lease-store
 	// read, stated even when the list is withheld.
 	LiveRunsVersion string `json:"live_runs_version"`

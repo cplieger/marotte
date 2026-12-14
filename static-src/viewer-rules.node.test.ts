@@ -4,11 +4,13 @@ import { join } from "node:path";
 
 import {
   LABEL_GIT_REVISION,
+  LABEL_GLOBAL_STEERING,
   LABEL_NOT_UTF8,
   LABEL_TOOL_OUTPUT,
   rulesFor,
   type FileFacts,
 } from "./viewer-rules.js";
+import { setKiroSteeringDir, _resetForTest as resetWorkspace } from "./workspace.js";
 
 const small = (over: Partial<Extract<FileFacts, { kind: "small" }>> = {}): FileFacts => ({
   kind: "small",
@@ -80,6 +82,25 @@ describe("rulesFor", () => {
       edit: false,
       readOnlyReason: label,
     });
+  });
+
+  it("reads a global steering document as rendered markdown with no Edit, and says why", () => {
+    setKiroSteeringDir("/home/u/.kiro/steering");
+    try {
+      const facts = small({ readOnly: true, renamable: false });
+      expect(rulesFor(facts, "/home/u/.kiro/steering/environment.md", "read")).toMatchObject({
+        view: "markdown",
+        edit: false,
+        rename: false,
+        reveal: false,
+        readOnlyReason: LABEL_GLOBAL_STEERING,
+      });
+      expect(rulesFor(facts, "/home/u/.kiro/sessions/x.txt", "read").readOnlyReason).toBe(
+        LABEL_TOOL_OUTPUT,
+      );
+    } finally {
+      resetWorkspace();
+    }
   });
 
   it("renders markdown to read and edits its source", () => {
