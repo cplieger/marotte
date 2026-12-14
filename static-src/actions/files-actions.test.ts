@@ -199,6 +199,159 @@ describe("files.delete (batch)", () => {
     expect(row.classList.contains("fb-row-exiting")).toBe(false);
   });
 
+  /** Answers each delete by its path: `failing` maps a path to its refusal, every other path deletes. */
+  function answerDeletes(failing: Record<string, { status: number; error: string }>): void {
+    mockFetch.mockImplementation((_url: string, init: RequestInit) => {
+      const { path } = JSON.parse(init.body as string) as { path: string };
+      const f = failing[path];
+      return Promise.resolve(
+        f === undefined
+          ? new Response("{}", { status: 200 })
+          : new Response(JSON.stringify({ error: f.error }), { status: f.status }),
+      );
+    });
+  }
+
+  it("deletes the rest when one fails, and names only the failed one with its own reason", async () => {
+    answerDeletes({ "/w/b.txt": { status: 403, error: "b.txt is written through its editor" } });
+    const { deleteFilesBatch } = await import("./files.js");
+    await deleteFilesBatch.dispatch({
+      dir: "/w",
+      names: ["a.txt", "b.txt", "c.txt"],
+      listEl: document.createElement("div"),
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    const words = vi.mocked(toast.error).mock.calls[0]?.[0] ?? "";
+    expect(words).toMatch(/1 of 3/);
+    expect(words).toMatch(/b\.txt\W+b\.txt is written through its editor/);
+    expect(words).not.toContain("a.txt");
+    expect(words).not.toContain("c.txt");
+  });
+
+  it("gives each failed item its own reason", async () => {
+    answerDeletes({
+      "/w/b.txt": { status: 403, error: "first reason" },
+      "/w/c.txt": { status: 500, error: "second reason" },
+    });
+    const { deleteFilesBatch } = await import("./files.js");
+    await deleteFilesBatch.dispatch({
+      dir: "/w",
+      names: ["a.txt", "b.txt", "c.txt"],
+      listEl: document.createElement("div"),
+    });
+    const words = vi.mocked(toast.error).mock.calls[0]?.[0] ?? "";
+    expect(words).toMatch(/b\.txt\W+first reason/);
+    expect(words).toMatch(/c\.txt\W+second reason/);
+  });
+
+  it("names the first five failures and counts the rest", async () => {
+    const names = Array.from({ length: 8 }, (_, i) => `f${String(i)}.txt`);
+    answerDeletes(
+      Object.fromEntries(names.map((n) => [`/w/${n}`, { status: 403, error: `no ${n}` }])),
+    );
+    const { deleteFilesBatch } = await import("./files.js");
+    await deleteFilesBatch.dispatch({ dir: "/w", names, listEl: document.createElement("div") });
+    const words = vi.mocked(toast.error).mock.calls[0]?.[0] ?? "";
+    expect(words).toMatch(/8 of 8/);
+    expect(words).toContain("f4.txt: no f4.txt");
+    expect(words).not.toContain("f5.txt");
+    expect(words).toMatch(/and 3 more$/);
+  });
+
+  it("keeps at most six deletes in flight", async () => {
+    let inFlight = 0;
+    let most = 0;
+    mockFetch.mockImplementation(async () => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      inFlight--;
+      return new Response("{}", { status: 200 });
+    });
+    const { deleteFilesBatch } = await import("./files.js");
+    await deleteFilesBatch.dispatch({
+      dir: "/w",
+      names: Array.from({ length: 40 }, (_, i) => `f${String(i)}.txt`),
+      listEl: document.createElement("div"),
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(40);
+    expect(most).toBe(6);
+  });
+
+  /** A fetch that settles only when `answer` is called or its signal aborts. */
+  function holdDeletes(): { started: { path: string; answer: () => void }[] } {
+    const started: { path: string; answer: () => void }[] = [];
+    mockFetch.mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          const { path } = JSON.parse(init.body as string) as { path: string };
+          init.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason as Error);
+          });
+          started.push({
+            path,
+            answer: () => {
+              resolve(new Response("{}", { status: 200 }));
+            },
+          });
+        }),
+    );
+    return { started };
+  }
+
+  it("gives each delete its own deadline, so a late one is not cut by an early one's", async () => {
+    const deadlines: AbortController[] = [];
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const c = new AbortController();
+      deadlines.push(c);
+      return c.signal;
+    });
+    try {
+      const { started } = holdDeletes();
+      const { deleteFilesBatch } = await import("./files.js");
+      const names = Array.from({ length: 7 }, (_, i) => `f${String(i)}.txt`);
+      const done = deleteFilesBatch.dispatch({
+        dir: "/w",
+        names,
+        listEl: document.createElement("div"),
+      });
+      await vi.waitFor(() => {
+        expect(started).toHaveLength(6);
+      });
+      deadlines[0]?.abort(new DOMException("deadline", "TimeoutError"));
+      await vi.waitFor(() => {
+        expect(started).toHaveLength(7);
+      });
+      for (const s of started.slice(1)) {
+        s.answer();
+      }
+      await done;
+      expect(deadlines).toHaveLength(7);
+      const words = vi.mocked(toast.error).mock.calls[0]?.[0] ?? "";
+      expect(words).toMatch(/Could not delete 1 of 7 items: f0\.txt: Request timed out/);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it("starts no more deletes once the batch is cancelled", async () => {
+    const { started } = holdDeletes();
+    const { deleteFilesBatch } = await import("./files.js");
+    const names = Array.from({ length: 20 }, (_, i) => `f${String(i)}.txt`);
+    const done = deleteFilesBatch.dispatch({
+      dir: "/w",
+      names,
+      listEl: document.createElement("div"),
+    });
+    await vi.waitFor(() => {
+      expect(started).toHaveLength(6);
+    });
+    deleteFilesBatch.cancel();
+    expect(await done).toBeNull();
+    expect(mockFetch).toHaveBeenCalledTimes(6);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it("is not retryable", async () => {
     mockFetch.mockResolvedValue(new Response(JSON.stringify({ error: "fail" }), { status: 500 }));
     const listEl = document.createElement("div");

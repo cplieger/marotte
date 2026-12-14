@@ -92,9 +92,6 @@ export function buildToolCard(opts: BuildToolCardOpts): HTMLDivElement {
     node.dataset["filename"] = info.fileBasename;
     node.dataset["filePath"] = info.filePath;
   }
-  if (opts.job !== undefined) {
-    node.dataset["jobId"] = opts.job.id;
-  }
   if (opts.live && isToolActive(opts.status) && opts.job === undefined) {
     // `data-start-ms` MEANS in flight: `tool-group.ts`'s fold guards read it, and
     // `applyStatusUpdate` drops it on every settle.
@@ -798,7 +795,6 @@ export function syncJobMark(card: HTMLElement, job: BackgroundJob | undefined): 
     existing?.remove();
     return;
   }
-  card.dataset["jobId"] = job.id;
   // Still: the jobs tracker owns the live state, and the reply no longer waits on the call.
   header.querySelector(".tool-spinner")?.remove();
   delete card.dataset["startMs"];

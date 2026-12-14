@@ -3,7 +3,6 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -27,15 +26,10 @@ func jobsHub(t *testing.T) (*Runtime, *fakeBridge) {
 
 func jobRequest(t *testing.T, h *Runtime, method, target string) *httptest.ResponseRecorder {
 	t.Helper()
-	return jobRequestWithBody(t, h, method, target, http.NoBody)
-}
-
-func jobRequestWithBody(t *testing.T, h *Runtime, method, target string, body io.Reader) *httptest.ResponseRecorder {
-	t.Helper()
 	mux := http.NewServeMux()
 	h.registerJobRoutes(mux)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, target, body))
+	mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, target, http.NoBody))
 	return rec
 }
 
@@ -194,119 +188,6 @@ func TestJobsAPI_CancelSendsTheJobAndReportsKiroCLIsAnswer(t *testing.T) {
 			t.Errorf("answer = %d, calls %v; want 409 and no call", rec.Code, br.callLog())
 		}
 	})
-}
-
-// Move to background sends the card's call on the chat's session and answers kiro-cli's outcome: moved, ended and
-// not_movable are answers, move_failed or an answer outside them is a 502, and a refusal is a 409 with its text that
-// drops no job row, since the move names no job.
-func TestJobsAPI_MoveSendsTheCallAndAnswersKiroCLIsOutcome(t *testing.T) {
-	const target = "/api/chats/c1/jobs"
-	move := func(t *testing.T, h *Runtime, body string) *httptest.ResponseRecorder {
-		t.Helper()
-		return jobRequestWithBody(t, h, http.MethodPost, target, strings.NewReader(body))
-	}
-	answer := func(t *testing.T, rec *httptest.ResponseRecorder) marotte.BackgroundJobMove {
-		t.Helper()
-		var out marotte.BackgroundJobMove
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("body %q: %v", rec.Body.String(), err)
-		}
-		return out
-	}
-
-	t.Run("moved", func(t *testing.T) {
-		h, br := jobsHub(t)
-		br.setCallResult(methodKiroJobMove, json.RawMessage(`{"outcome":"moved","jobId":"7"}`))
-
-		rec := move(t, h, `{"tool_call_id":"tc-1"}`)
-
-		if rec.Code != http.StatusOK {
-			t.Fatalf("answer = %d %s, want 200", rec.Code, rec.Body.String())
-		}
-		if got := answer(t, rec); got != (marotte.BackgroundJobMove{Outcome: marotte.BackgroundJobMoved, JobID: "7"}) {
-			t.Errorf("body = %+v, want moved as job 7", got)
-		}
-		if p := br.paramsFor(methodKiroJobMove); p["toolCallId"] != "tc-1" || fmt.Sprint(p[marotte.KeySessionID]) != string(br.SessionID()) {
-			t.Errorf("params = %v, want call tc-1 on the chat's session %q", p, br.SessionID())
-		}
-	})
-	for _, outcome := range []marotte.BackgroundJobMoveOutcome{marotte.BackgroundJobMoveEnded, marotte.BackgroundJobNotMovable} {
-		t.Run(string(outcome), func(t *testing.T) {
-			h, br := jobsHub(t)
-			br.setCallResult(methodKiroJobMove, json.RawMessage(`{"outcome":"`+string(outcome)+`"}`))
-
-			rec := move(t, h, `{"tool_call_id":"tc-1"}`)
-
-			if rec.Code != http.StatusOK {
-				t.Fatalf("answer = %d %s, want 200", rec.Code, rec.Body.String())
-			}
-			if got := answer(t, rec); got != (marotte.BackgroundJobMove{Outcome: outcome}) {
-				t.Errorf("body = %+v, want %s", got, outcome)
-			}
-		})
-	}
-	for name, result := range map[string]string{
-		"move_failed":         `{"outcome":"move_failed"}`,
-		"unknown outcome":     `{"outcome":"teleported","jobId":"7"}`,
-		"moved without jobId": `{"outcome":"moved"}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, br := jobsHub(t)
-			br.setCallResult(methodKiroJobMove, json.RawMessage(result))
-
-			rec := move(t, h, `{"tool_call_id":"tc-1"}`)
-
-			if rec.Code != http.StatusBadGateway || errorOf(t, rec) != "kiro-cli could not move the command to the background." {
-				t.Errorf("answer = %d %s, want 502", rec.Code, rec.Body.String())
-			}
-		})
-	}
-	t.Run("jobs not enabled", func(t *testing.T) {
-		h, br := jobsHub(t)
-		seedRunningJob(t, h, br)
-		br.mu.Lock()
-		br.callRPCErrs = map[string]*marotte.RPCError{methodKiroJobMove: {Code: rpcInvalidParams, Message: "Background jobs are not enabled for this session."}}
-		br.mu.Unlock()
-
-		rec := move(t, h, `{"tool_call_id":"7"}`)
-
-		if rec.Code != http.StatusConflict || errorOf(t, rec) != "Background jobs are not enabled for this session." {
-			t.Errorf("answer = %d %s, want 409 with kiro-cli's message", rec.Code, rec.Body.String())
-		}
-		if got := h.translator.RunningJobs()["c1"].Jobs; len(got) != 1 {
-			t.Errorf("running = %+v, want job 7 still listed", got)
-		}
-	})
-	t.Run("no session", func(t *testing.T) {
-		h, _, br := newTestHub()
-		t.Cleanup(func() { shutdownHub(t, h) })
-
-		rec := move(t, h, `{"tool_call_id":"tc-1"}`)
-
-		if rec.Code != http.StatusConflict || slices.Contains(br.callLog(), methodKiroJobMove) {
-			t.Errorf("answer = %d, calls %v; want 409 and no call", rec.Code, br.callLog())
-		}
-	})
-	for name, id := range map[string]string{
-		"empty":             "",
-		"control character": "tc\a1",
-		"untrimmed":         " tc-1",
-		"257 bytes":         strings.Repeat("a", 257),
-	} {
-		t.Run("bad tool_call_id "+name, func(t *testing.T) {
-			h, br := jobsHub(t)
-			raw, err := json.Marshal(marotte.BackgroundJobMoveRequest{ToolCallID: id})
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			rec := move(t, h, string(raw))
-
-			if rec.Code != http.StatusBadRequest || slices.Contains(br.callLog(), methodKiroJobMove) {
-				t.Errorf("answer = %d, calls %v; want 400 and no call", rec.Code, br.callLog())
-			}
-		})
-	}
 }
 
 // The list serves a chat's running jobs only while the session they run in is still open for the chat.

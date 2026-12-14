@@ -22,6 +22,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/ssrf/v2"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/mcp/prewarm"
@@ -74,13 +75,14 @@ type registryCacheEntry struct {
 // NewRegistryProxy returns a ready-to-use proxy with sensible timeouts and
 // a redirect allowlist. The default http.Client follows up to 10
 // redirects, which would let a compromised or moved upstream bounce the
-// proxy to a LAN or metadata service. Redirects are restricted to the
-// registry host itself and capped at 3 hops.
+// proxy to a LAN or metadata service. Redirects run under
+// ssrf.SafeRedirectPolicy (https and public hosts only), stay on the
+// registry host itself, and stop at 3 hops.
 func NewRegistryProxy() *RegistryProxy {
 	return &RegistryProxy{
 		client: &http.Client{
 			Timeout: registryTimeout,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			CheckRedirect: ssrf.SafeRedirectPolicy(func(req *http.Request, via []*http.Request) error {
 				if req.URL.Host != registryHost {
 					return fmt.Errorf("refusing redirect to non-registry host %q",
 						req.URL.Host)
@@ -89,7 +91,7 @@ func NewRegistryProxy() *RegistryProxy {
 					return errors.New("too many redirects")
 				}
 				return nil
-			},
+			}),
 		},
 		cache: newRegistryCache(),
 	}

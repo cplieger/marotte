@@ -258,7 +258,7 @@ RUN /tmp/package/lib/tsc --project static-src/tsconfig.build.json --noEmit && \
 
 # The -X path must be go.mod's full module path: a wrong one is discarded
 # silently and ships the "dev" fallback.
-RUN CGO_ENABLED=0 go build \
+RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags="-s -w -X github.com/cplieger/marotte/internal/version.Build=${BUILD_VERSION}" \
     -o /app/marotte .
 

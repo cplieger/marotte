@@ -968,13 +968,22 @@ const CENSUS: readonly Family[] = [
   {
     name: "text button",
     selector:
-      ":is(.btn, .btn-small, .btn-save, .action-pill, .tool-output-reveal, .uip-ask-ok, .uip-ask-cancel):not(.add-form > .btn, .tool-header > .btn-small, .list-row .btn-small, .entry-actions > .btn-small, .conflict-hunk-row > .btn-small, .mcp-install-btn, .git-pr-row-actions .btn-small, .git-repo-section-header-row > .btn-small)",
+      ":is(.btn, .btn-small, .btn-save, .action-pill, .tool-output-reveal, .uip-ask-ok, .uip-ask-cancel):not(.add-form > .btn, .tool-header > .btn-small, .list-row .btn-small, .entry-actions > .btn-small, .conflict-hunk-row > .btn-small, .mcp-install-btn, .git-pr-row-actions .btn-small, .git-repo-section-header-row > .btn-small, .docs-new-btn)",
     kind: "toolbar",
+  },
+  {
+    name: "Docs page New",
+    selector: ".docs-new-btn",
+    kind: "dense",
+    paint: "--bar-h",
+    documented: "28-docs.css `#docs-header > .docs-new-btn`: the switcher's outer box, beside it",
   },
   {
     name: "tool card header action",
     selector: ".tool-header > .btn-small",
-    kind: "toolbar",
+    kind: "dense",
+    paint: "--ctl-h-sm",
+    documented: "14-tools.css `.tool-header > .btn-small`: a row action in a card's header",
   },
   {
     name: "add-form submit",
@@ -1269,7 +1278,7 @@ const MOUNTED: Readonly<Record<string, readonly string[]>> = {
   "the pull request form": ["[data-pr-close]"],
   "a diagram's full view": [".mermaid-overlay-actions .icon-btn"],
   "a turn": [".turn-action-btn", ".tool-disclosure", ".turn-fold-toggle"],
-  "a running command's card": [".tool-move-bg"],
+  "a spec file's card": [".tool-spec-link"],
   "a long edit's diff": [".tool-diff-more"],
   "the find bar": [".chat-find-btn"],
   "a page's find popup": [".page-find-btn", "#git-tab-bar .seg"],

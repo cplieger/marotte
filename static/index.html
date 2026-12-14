@@ -1013,7 +1013,7 @@
                     <span class="section-option-label">Move long commands automatically</span>
                     <span class="settings-save-status sr-only" data-save-status="background_jobs_auto_move" aria-live="polite"></span>
                   </div>
-                  <p class="section-hint" id="flag-background-jobs-auto-move-hint">Off, a command stays in the chat until it ends or you press Move to background, and the agent cannot start one in the background. On by default, as in kiro-cli.</p>
+                  <p class="section-hint" id="flag-background-jobs-auto-move-hint">Off, a command stays in the chat until it ends, and the agent cannot start one in the background. On by default, as in kiro-cli.</p>
                 </div>
               </div>
               <div class="section-option">
@@ -1997,6 +1997,10 @@
       <div id="files-view" class="hidden" data-tab-view>
         <div class="fb-page">
           <div class="fb-list-wrap page-content">
+            <label class="fb-list-head">
+              <input type="checkbox" id="fb-select-all" class="fb-check" aria-label="Select all" aria-describedby="fb-select-count" disabled>
+              <span id="fb-select-count" role="status"></span>
+            </label>
             <div class="fb-list" id="fb-list"></div>
             <div id="fb-drop-overlay" class="fb-drop-overlay hidden">
               <svg class="ic-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>

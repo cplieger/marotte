@@ -1,8 +1,7 @@
 package agent
 
-// The background jobs' routes: the running list the jobs tracker and the chat list read, Move to background on a
-// running command's card, and a job's Stop and output, each sent on the chat's own session (KAS keys jobs by
-// session).
+// The background jobs' routes: the running list the jobs tracker and the chat list read, and a job's Stop and output,
+// each sent on the chat's own session (KAS keys jobs by session).
 
 import (
 	"cmp"
@@ -44,12 +43,8 @@ const rpcInvalidParams = -32602
 // maxJobRefBytes bounds a job or tool call id; KAS's ids are short.
 const maxJobRefBytes = 256
 
-// jobMoveFailed is the answer when kiro-cli could not move the call or answered outside its outcomes.
-const jobMoveFailed = "kiro-cli could not move the command to the background."
-
 func (rt *Runtime) registerJobRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/jobs", rt.handleJobs)
-	mux.HandleFunc("POST /api/chats/{id}/jobs", rt.handleJobMove)
 	mux.HandleFunc("POST /api/chats/{id}/jobs/{job}/cancel", rt.handleJobCancel)
 	mux.HandleFunc("GET /api/chats/{id}/jobs/{job}/output", rt.handleJobOutput)
 }
@@ -76,46 +71,6 @@ type kasJobCancelResult struct {
 		JobID      string `json:"jobId"`
 		WasRunning bool   `json:"wasRunning"`
 	} `json:"jobs"`
-}
-
-type kasJobMoveResult struct {
-	Outcome string `json:"outcome"`
-	JobID   string `json:"jobId"`
-}
-
-// handleJobMove asks kiro-cli to move a running tool call into a job now. moved, ended and not_movable are kiro-cli's
-// answers and answer 200; the moved card repaints through the frames kiro-cli sends for the move.
-func (rt *Runtime) handleJobMove(w http.ResponseWriter, r *http.Request) {
-	chatID, sb, ok := rt.chatSession(w, r)
-	if !ok {
-		return
-	}
-	var body marotte.BackgroundJobMoveRequest
-	if !httpreply.DecodeJSON(w, r, &body) {
-		return
-	}
-	if !validJobRef(body.ToolCallID) {
-		httpreply.BadRequest(w, "The tool call id is not valid.")
-		return
-	}
-	var out kasJobMoveResult
-	err := jobCall(r.Context(), sb, methodKiroJobMove, map[string]any{"toolCallId": body.ToolCallID}, &out)
-	if err != nil {
-		_ = writeJobCallError(w, r, err, jobMoveFailed, "chat_id", chatID, "tool_call_id", body.ToolCallID) // a refused move drops no job row
-		return
-	}
-	switch outcome := marotte.BackgroundJobMoveOutcome(out.Outcome); outcome {
-	case marotte.BackgroundJobMoved:
-		if out.JobID != "" {
-			httpserver.WriteJSON(w, marotte.BackgroundJobMove{Outcome: outcome, JobID: out.JobID})
-			return
-		}
-	case marotte.BackgroundJobMoveEnded, marotte.BackgroundJobNotMovable:
-		httpserver.WriteJSON(w, marotte.BackgroundJobMove{Outcome: outcome})
-		return
-	}
-	slog.Warn("background job: "+jobMoveFailed, "chat_id", chatID, "tool_call_id", body.ToolCallID, "outcome", out.Outcome)
-	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(jobMoveFailed))
 }
 
 // handleJobCancel asks kiro-cli to stop a job and answers 202: the end arrives as job_update. A job kiro-cli no longer
@@ -198,31 +153,25 @@ func jobOutputLineCount(raw string) (int, bool) {
 	return min(max(n, 1), jobOutputMaxLines), true
 }
 
-// jobTarget validates the path's chat and job and finds the chat's session; false once it answered.
+// jobTarget validates the path's chat and job and finds the chat's open session; false once it answered.
 func (rt *Runtime) jobTarget(w http.ResponseWriter, r *http.Request) (marotte.ChatID, string, *sharedBridge, bool) {
 	jobID := r.PathValue("job")
 	if !validJobRef(jobID) {
 		httpreply.BadRequest(w, "The job id is not valid.")
 		return "", "", nil, false
 	}
-	chatID, sb, ok := rt.chatSession(w, r)
-	return chatID, jobID, sb, ok
-}
-
-// chatSession validates the path's chat and finds its open session; false once it answered.
-func (rt *Runtime) chatSession(w http.ResponseWriter, r *http.Request) (marotte.ChatID, *sharedBridge, bool) {
 	id := r.PathValue("id")
 	if !ids.ValidChatID(id) {
 		httpreply.BadRequest(w, ids.ErrMsgInvalidChatID)
-		return "", nil, false
+		return "", "", nil, false
 	}
 	chatID := marotte.ChatID(id)
 	sb := rt.coord.bridgeFor(chatID)
 	if sb == nil || !sb.hasSession() {
 		httpreply.Conflict(w, "The chat has no open session, so its jobs have ended.")
-		return "", nil, false
+		return "", "", nil, false
 	}
-	return chatID, sb, true
+	return chatID, jobID, sb, true
 }
 
 // validJobRef is a job or tool call id marotte passes to kiro-cli: non-empty, bounded, trimmed, no control characters.
@@ -243,26 +192,19 @@ func jobCall(ctx context.Context, sb *sharedBridge, method string, extra map[str
 	})
 }
 
-// answerJobCallError answers a job verb's failed call; a refusal naming a job the session does not hold also drops
-// its row.
+// answerJobCallError answers a job verb's failed call: kiro-cli's own refusal as a 409, else 502 with failed. A
+// refusal naming a job the session does not hold also drops its row.
 func (rt *Runtime) answerJobCallError(w http.ResponseWriter, r *http.Request, chatID marotte.ChatID, jobID string, err error, failed string) {
-	rpc := writeJobCallError(w, r, err, failed, "chat_id", chatID, "job_id", jobID)
-	if rpc != nil && rpc.Code == rpcInvalidParams {
-		rt.translator.DropJob(r.Context(), chatID, jobID)
-	}
-}
-
-// writeJobCallError answers a failed job call: kiro-cli's own refusal as a 409, else 502 with failed, logged with
-// logAttrs. It returns the refusal, nil for any other failure.
-func writeJobCallError(w http.ResponseWriter, r *http.Request, err error, failed string, logAttrs ...any) *marotte.RPCError {
 	if rpc, ok := errors.AsType[*marotte.RPCError](err); ok {
 		httpreply.Conflict(w, rpcerr.Text(rpc))
-		return rpc
+		if rpc.Code == rpcInvalidParams {
+			rt.translator.DropJob(r.Context(), chatID, jobID)
+		}
+		return
 	}
 	if r.Context().Err() != nil {
-		return nil
+		return
 	}
-	slog.Warn("background job: "+failed, append(logAttrs, "error", err)...)
+	slog.Warn("background job: "+failed, "chat_id", chatID, "job_id", jobID, "error", err)
 	httpserver.WriteJSONStatus(w, http.StatusBadGateway, httpreply.ErrorJSON(failed))
-	return nil
 }

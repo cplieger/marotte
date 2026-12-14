@@ -28,7 +28,6 @@ import {
   syncToolInput,
 } from "./tool-card.js";
 import { jobEndFor, jobPaintStatus, peekJobEnd, withJobEnd } from "./job-state.js";
-import { syncMoveAction } from "./job-move.js";
 import { syncToolReview } from "./code-review-card.js";
 import type { EntryJobEnded } from "./wire/types.gen.js";
 import { clearSilence, forgetToolSilence } from "./silence.js";
@@ -114,10 +113,8 @@ function armSlot(slot: ToolSlot, sig: ReturnType<typeof ensureToolCallSig>): voi
     // Tracked, so the log's job_ended repaints a card whose turn already closed.
     const jobID = next.job?.id;
     const ended = jobID === undefined ? undefined : jobEndFor(slot.chatID, jobID);
-    // Before the early return: the effect must subscribe to the silence ticker, since a quiet call sends no frame,
-    // and to the Background jobs setting.
+    // Before the early return: the effect must subscribe to the silence ticker, since a quiet call sends no frame.
     syncSilenceMarker(slot.card, slot.chatID, slot.toolID);
-    syncMoveAction(slot.card, next, slot.chatID, slot.turnID);
     syncMcpApp(slot, next);
     if (next === slot.applied && ended === slot.appliedEnd) {
       return;

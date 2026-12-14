@@ -118,12 +118,13 @@ describe("the sheet's content", () => {
     const other = sheetGroups().find((g) => g.name === "Elsewhere");
     // Escape and `?` (keys.ts, above the modifier gate), Ctrl+F TWICE (app.ts's capture-phase
     // listener routes it by the active tab's kind, so the chord has two meanings and the sheet says
-    // both) and F2 (files.ts and editor-rename.ts).
+    // both), F2 (files.ts and editor-rename.ts) and Ctrl+A (files.ts).
     expect(other?.rows.map((r) => r.chords[0]?.join("+"))).toEqual([
       "Esc",
       "Ctrl+F",
       "Ctrl+F",
       "F2",
+      "Ctrl+A",
       "?",
     ]);
     expect(other?.rows.map((r) => r.description)).toEqual([
@@ -131,6 +132,7 @@ describe("the sheet's content", () => {
       "Search this conversation",
       "Find in files, from a file browser or editor tab",
       "Rename the selected file, or the file open in the editor",
+      "Select every item in the file browser",
       "Show this list",
     ]);
   });

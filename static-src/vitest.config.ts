@@ -315,12 +315,13 @@ export default defineConfig({
   },
   // Vite discovers a dependency on the first test file that imports it and then
   // reloads the browser mid-run, which fails whichever file is loading at that
-  // moment. Pre-bundling the terminal's entry points up front avoids the reload.
+  // moment. Pre-bundling these entry points up front avoids the reload.
   optimizeDeps: {
     include: [
       "@cplieger/web-terminal-ui",
       "@cplieger/web-terminal-ui/features/mobile-toolbar",
       "@cplieger/web-terminal-ui/presets/single",
+      "@cplieger/ui/checkbox",
     ],
   },
   server: {

@@ -226,6 +226,21 @@ describe("Docs' New button", () => {
     },
   );
 
+  it.each(["fine", "coarse"] as const)(
+    "takes the switcher's outer height and corner, square, %s pointer",
+    async (tier) => {
+      await open("steering", 1280, tier);
+      const btn = button()!;
+      const bar = view.querySelector<HTMLElement>("#docs-tab-bar")!;
+      const box = btn.getBoundingClientRect();
+      expect(box.height).toBeCloseTo(bar.getBoundingClientRect().height, 1);
+      expect(box.width).toBeCloseTo(box.height, 1);
+      expect(getComputedStyle(btn).borderTopLeftRadius).toBe(
+        getComputedStyle(bar).borderTopLeftRadius,
+      );
+    },
+  );
+
   it("wraps under the switcher at phone width under a finger", async () => {
     await open("steering", 390, "coarse");
     expectWrapped();

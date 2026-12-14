@@ -550,7 +550,7 @@ func writeContextResetMarkdown(b *strings.Builder, e *marotte.Entry) {
 	}
 }
 
-// writeJobEndedMarkdown writes the job's row in the transcript's words (messages-events.ts jobEndedRow).
+// writeJobEndedMarkdown writes the job's end as one bold line.
 func writeJobEndedMarkdown(b *strings.Builder, e *marotte.Entry) {
 	var p marotte.EntryJobEnded
 	if !decodePayload(e, &p) {
@@ -571,7 +571,7 @@ func writeCodeReviewNoticeMarkdown(b *strings.Builder, e *marotte.Entry) {
 	}
 }
 
-// jobOutcomeWords is how a job's end reads in a sentence, as the client's row words it (JOB_OUTCOME_WORDS).
+// jobOutcomeWords is how a job's end reads in a sentence, lowercased from the card's words (JOB_OUTCOME_WORDS).
 var jobOutcomeWords = map[marotte.BackgroundJobState]string{
 	marotte.BackgroundJobCompleted:      "completed",
 	marotte.BackgroundJobFailed:         "failed",

@@ -21,6 +21,8 @@ export class FileBrowserState {
   /** A move reset `scrollTop` and the shared scroller still stands where the folder left behind did: the folder's
    *  first answer puts it there, and the old listing's scrolls are not this folder's to record. */
   scrollOwed = false;
+  /** Bumped by every move, a return to the same folder included, so a late answer can tell it was overtaken. */
+  moves = 0;
 
   /**
    * True until the origin folder loads, so an unreachable origin falls back to the mounts listing once. Per browser:
@@ -135,12 +137,62 @@ export class FileBrowserState {
     this.lastClickedName = name;
   }
 
+  toggleEntry(name: string): void {
+    if (this.selected.has(name)) {
+      this.deselectEntry(name);
+    } else {
+      this.selectEntry(name);
+    }
+  }
+
+  /**
+   * Give every row from the anchor to `name` the state a plain press gives `name`, so a range onto a ticked row
+   * clears, and anchor on `name`; with no anchor in `sortedNames`, toggle `name`.
+   */
+  extendTo(name: string): void {
+    const a = this.sortedNames.indexOf(this.lastClickedName);
+    const b = this.sortedNames.indexOf(name);
+    if (a === -1 || b === -1) {
+      this.toggleEntry(name);
+      return;
+    }
+    const on = !this.selected.has(name);
+    for (const n of this.sortedNames.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+      if (on) {
+        this.selected.add(n);
+      } else {
+        this.selected.delete(n);
+      }
+    }
+    this.lastClickedName = name;
+  }
+
+  /** Every entry of the shown listing; the anchor stays. Before a move's listing lands, `sortedNames` is the old folder's. */
+  selectAll(): void {
+    if (!this.answered) {
+      return;
+    }
+    for (const n of this.sortedNames) {
+      this.selected.add(n);
+    }
+  }
+
   deselectAll(): void {
     this.selected.clear();
   }
 
+  /** Drop the selected names a fresh listing no longer holds, so the selection survives a refresh. */
+  keepListed(): void {
+    for (const n of this.selected) {
+      if (!this.entryMap.has(n)) {
+        this.selected.delete(n);
+      }
+    }
+  }
+
   /** What every move onto a folder resets; the listing state (`entries`) stays until the new answer lands. */
   private enter(path: string): void {
+    this.moves++;
     this.currentPath = path;
     this.answered = false;
     this.listError = "";
