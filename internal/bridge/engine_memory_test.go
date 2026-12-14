@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/kasnode"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -227,9 +228,10 @@ func TestWatchMemory_SamplesTheSidecarsGroupLeader(t *testing.T) {
 	wantNoSeries(t, limitSeries, "after the engine stopped")
 }
 
-// kasNode is the node binary kiro-cli unpacks for KAS, or "" when it is not installed here.
+// kasNode is the node binary the kiro-cli on PATH unpacks for KAS, or "" when it is not installed here.
 func kasNode() string {
-	p := workspace.KASLookupFromEnv().Find(os.Getenv("KIRO_CLI_VERSION")).Node
+	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no node, and the caller skips
+	p := workspace.KASLookupFromEnv().Find(bin, os.Getenv("KIRO_CLI_VERSION")).Node
 	if st, err := os.Stat(p); p == "" || err != nil || st.Mode()&0o111 == 0 {
 		return ""
 	}

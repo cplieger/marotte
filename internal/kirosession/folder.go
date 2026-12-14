@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/cplieger/go/kirocli"
 	"golang.org/x/sys/unix"
 )
 
@@ -13,7 +14,7 @@ import (
 // recorded sidecars. moved is false when the folder was already gone or its check left it in place.
 func (r *Reaper) trashFolder(path string) (bool, error) {
 	id, bucket := filepath.Base(path), filepath.Base(filepath.Dir(path))
-	if filepath.Dir(filepath.Dir(path)) != filepath.Clean(r.sessionsDir) || validName(bucket) != nil || !validSessionID(id) {
+	if _, err := kirocli.ParseSessionID(id); err != nil || filepath.Dir(filepath.Dir(path)) != filepath.Clean(r.sessionsDir) || validName(bucket) != nil {
 		return false, fmt.Errorf("%w: %s is not a session folder of this home", errBadName, path)
 	}
 	if r.journal == nil {
@@ -32,7 +33,7 @@ func (r *Reaper) trashFolder(path string) (bool, error) {
 		return false, fmt.Errorf("%w: entry %s is registered", errBadName, name)
 	}
 	defer r.endSettle(name)
-	src, err := walkDirs(r.roots.Home, []string{storeDirName, bucket})
+	src, err := walkDirs(r.roots.Home, []string{kirocli.SessionsDirName, bucket})
 	if src == nil || err != nil {
 		return false, err
 	}
@@ -65,7 +66,7 @@ func (r *Reaper) trashFolderIn(src *dirHandle, name, bucket, id string) (bool, e
 	fid := statID(&st)
 	row := &journalRow{
 		Op: opIntent, N: e.NextN(), Obj: objFolder, Root: baseHome, Dev: fid.Dev, Ino: fid.Ino,
-		Src: &srcRecord{Base: baseHome, Dir: storeDirName + "/" + bucket, Name: id, ID: srcID},
+		Src: &srcRecord{Base: baseHome, Dir: kirocli.SessionsDirName + "/" + bucket, Name: id, ID: srcID},
 	}
 	if row.Sidecars, err = s.sidecarSet(id); err != nil {
 		return false, err
@@ -100,7 +101,7 @@ func (r *Reaper) trashCLIFiles(id string, names []string) (int, error) {
 		return 0, fmt.Errorf("%w: entry %s is registered", errBadName, name)
 	}
 	defer r.endSettle(name)
-	cli, err := walkDirs(r.roots.Home, []string{storeDirName, cliDirName})
+	cli, err := walkDirs(r.roots.Home, []string{kirocli.SessionsDirName, kirocli.CLIDirName})
 	if cli == nil || err != nil {
 		return 0, err
 	}
@@ -130,7 +131,7 @@ func (r *Reaper) trashCLIFilesIn(name, id string, cliID fileID, files []sidecarR
 		c := &files[i]
 		row := &journalRow{
 			Op: opIntent, N: e.NextN(), Obj: objSidecar, ID: id, Root: baseHome,
-			Src: &srcRecord{Base: baseHome, Dir: storeDirName + "/" + cliDirName, Name: c.Name, ID: cliID},
+			Src: &srcRecord{Base: baseHome, Dir: kirocli.SessionsDirName + "/" + kirocli.CLIDirName, Name: c.Name, ID: cliID},
 			Dev: c.Dev, Ino: c.Ino, Size: c.Size, MtimeNs: c.MtimeNs, BtimeNs: c.BtimeNs,
 		}
 		if err := s.append(row); err != nil {

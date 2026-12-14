@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"strings"
 	"uuid"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // Encoding selects the base32 variant used for the output string.
@@ -48,8 +50,8 @@ func NewMessageID() string {
 	return uuid.NewV7().String()
 }
 
-// NewSessionID returns a KAS-shaped session id, "sess_" plus a random UUID v4, for marotte to mint a session before
+// NewSessionID returns a KAS-shaped session id, kirocli.SessionIDPrefix plus a random UUID v4, for marotte to mint a session before
 // asking KAS for it (`_meta.kiro.overrideSessionId`). The mint half of ValidSessionID's rule.
 func NewSessionID() string {
-	return "sess_" + uuid.NewV4().String()
+	return kirocli.SessionIDPrefix + uuid.NewV4().String()
 }

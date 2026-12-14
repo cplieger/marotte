@@ -27,6 +27,7 @@ const (
 	selfPath    = modulePath + "/internal/kirosession"
 	chatPath    = modulePath + "/internal/chat"
 	unixPath    = "golang.org/x/sys/unix"
+	kirocliPath = "github.com/cplieger/go/kirocli"
 	osFileType  = "*os.File"
 	osRootType  = "*os.Root"
 	runLogFile  = "run_log.go"
@@ -44,7 +45,7 @@ var agentGuarded = set("run_host.go", runLogFile, "run_log_sweep.go")
 // kirosessionImports is what any guarded file of this package may import; agentImports is each agent file's list.
 var kirosessionImports = set("bytes", "cmp", "context", "crypto/rand", "crypto/sha256", "encoding/hex", "encoding/json",
 	"errors", "fmt", "io/fs", "log/slog", "maps", "math", "os", "path/filepath", "slices", "strconv", "strings", "sync",
-	"time", modulePath+"/internal/ids", unixPath)
+	"time", modulePath+"/internal/ids", unixPath, kirocliPath)
 
 var agentImports = map[string]map[string]bool{
 	"run_host.go": set("cmp", "context", "encoding/json", "errors", "fmt", "log/slog", "net/http", "regexp", "slices",
@@ -103,6 +104,8 @@ var reviewedCalls = set(
 	"marotte.EngineWaitRefused", "marotte.ReplyUnread", "marotte.RunHostChatID", "marotte.ServeToolEntries",
 	"marotte.ToolCallIDOfResult", "marotte.ToolCallOfEntry", "marotte.ToolCard", "rpcerr.AuthClass",
 	"translate.DocKeyFromAbs",
+	kirocliPath+".ParseSessionID", kirocliPath+".SessionDirs", kirocliPath+".ReadSessionRecord",
+	kirocliPath+".DecodeSessionRecord", "("+kirocliPath+".SessionID).String",
 	"trigger.EventLabel", "turnlog.Open", "workflow.Classify", "workflow.DecodeInspect", "workflow.PathKey",
 )
 

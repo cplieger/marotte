@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/runlease"
 )
 
@@ -39,7 +40,7 @@ func newCrashedDelete(t *testing.T, leaseAt time.Time, edit ...func(c *crashedDe
 	c := &crashedDelete{
 		env: env, store: store, entry: testEntry(t, testWF),
 		step:    filepath.Join(env.sessionsPath, "b1", "sess_1"),
-		sidecar: filepath.Join(env.sessionsPath, cliDirName, "sess_1.history"),
+		sidecar: filepath.Join(env.sessionsPath, kirocli.CLIDirName, "sess_1.history"),
 		logPath: filepath.Join(env.cfg, runsDirName, testWF),
 	}
 	loc := env.makeRun(t, "b1")
@@ -57,7 +58,7 @@ func newCrashedDelete(t *testing.T, leaseAt time.Time, edit ...func(c *crashedDe
 	mustAppend(t, env.j, begin, env.intent(t, c.entry, 1, objRun, baseHome, "sessions/b1/workflows", testWF),
 		journalRow{E: c.entry, Op: opMoved, N: 1})
 	c.trash = env.trashPath(baseHome, c.entry, 1)
-	if err := os.Rename(filepath.Join(env.sessionsPath, "b1", workflowsDirName, testWF), c.trash); err != nil {
+	if err := os.Rename(filepath.Join(env.sessionsPath, "b1", kirocli.WorkflowsDirName, testWF), c.trash); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -164,8 +165,8 @@ func TestSettle_ACopyKeepsTheStepsItNames(t *testing.T) {
 		if err := os.Remove(c.logPath); err != nil {
 			t.Fatal(err)
 		}
-		copyDir := filepath.Join(c.env.sessionsPath, "b2", workflowsDirName, testWF)
-		mustWrite(t, filepath.Join(copyDir, runStateFileName), `{"status":"paused","root":{"children":[]}}`)
+		copyDir := filepath.Join(c.env.sessionsPath, "b2", kirocli.WorkflowsDirName, testWF)
+		mustWrite(t, filepath.Join(copyDir, kirocli.RunStateName), `{"status":"paused","root":{"children":[]}}`)
 		c.env.settle(t)
 		if present(c.step) {
 			t.Error("a step no copy names was kept")
@@ -176,8 +177,8 @@ func TestSettle_ACopyKeepsTheStepsItNames(t *testing.T) {
 	})
 	t.Run("a copy naming none of the steps keeps the log", func(t *testing.T) {
 		c := newCrashedDelete(t, leaseStart)
-		copyDir := filepath.Join(c.env.sessionsPath, "b2", workflowsDirName, testWF)
-		mustWrite(t, filepath.Join(copyDir, runStateFileName), `{"status":"paused","root":{"children":[]}}`)
+		copyDir := filepath.Join(c.env.sessionsPath, "b2", kirocli.WorkflowsDirName, testWF)
+		mustWrite(t, filepath.Join(copyDir, kirocli.RunStateName), `{"status":"paused","root":{"children":[]}}`)
 		c.env.settle(t)
 		if present(c.step) || !present(c.logPath) || c.closed(t) != "" {
 			t.Errorf("step %v, log %v, closed %q: want the step gone, the log kept, the entry open", present(c.step), present(c.logPath), c.closed(t))
@@ -193,8 +194,8 @@ func TestSettle_ACopyKeepsTheStepsItNames(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newCrashedDelete(t, leaseStart)
-			copyDir := filepath.Join(c.env.sessionsPath, tc.bucket, workflowsDirName, testWF)
-			mustWrite(t, filepath.Join(copyDir, runStateFileName), tc.state)
+			copyDir := filepath.Join(c.env.sessionsPath, tc.bucket, kirocli.WorkflowsDirName, testWF)
+			mustWrite(t, filepath.Join(copyDir, kirocli.RunStateName), tc.state)
 			transcript := filepath.Join(c.step, "messages.jsonl")
 			before, err := os.ReadFile(transcript)
 			if err != nil {
@@ -236,7 +237,7 @@ func movedStep(t *testing.T) (env *settleEnv, entry, sidecar string) {
 	env = newSettleEnv(t)
 	entry = testEntry(t, testWF)
 	env.makeStep(t, "b1", "sess_1")
-	sidecar = filepath.Join(env.sessionsPath, cliDirName, "sess_1.history")
+	sidecar = filepath.Join(env.sessionsPath, kirocli.CLIDirName, "sess_1.history")
 	mustWrite(t, sidecar, "h")
 	st, err := stampAt(openTestRoot(t, filepath.Dir(sidecar), kindOther), filepath.Base(sidecar))
 	if err != nil {
@@ -255,7 +256,7 @@ func movedStep(t *testing.T) (env *settleEnv, entry, sidecar string) {
 func TestSettle_ReplaysOnlyRecordedIdentities(t *testing.T) {
 	t.Run("a later suffix stays", func(t *testing.T) {
 		env, entry, sidecar := movedStep(t)
-		later := filepath.Join(env.sessionsPath, cliDirName, "sess_1.later")
+		later := filepath.Join(env.sessionsPath, kirocli.CLIDirName, "sess_1.later")
 		mustWrite(t, later, "l")
 		env.restart(t)
 		env.settle(t)
@@ -289,7 +290,7 @@ func TestSettle_ReplaysOnlyRecordedIdentities(t *testing.T) {
 	})
 	t.Run("a sidecar whose session has a folder in another bucket stays", func(t *testing.T) {
 		env, entry, sidecar := movedStep(t)
-		mustWrite(t, filepath.Join(env.sessionsPath, "b2", "sess_1", sessionRecordName), stepRecordIn(env.ws, "wf_other"))
+		mustWrite(t, filepath.Join(env.sessionsPath, "b2", "sess_1", kirocli.SessionRecordName), withID(stepRecordIn(env.ws, "wf_other"), "sess_1"))
 		env.restart(t)
 		env.settle(t)
 		if !present(sidecar) || !present(filepath.Join(env.sessionsPath, "b2", "sess_1")) {

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cplieger/go/kirocli"
 	"golang.org/x/sys/unix"
 )
 
@@ -44,12 +45,12 @@ func (s *settler) stepIDs() []string {
 
 // buckets answers the names under sessions/ that hold session folders; nil when sessions/ is gone.
 func (s *settler) buckets() ([]string, error) {
-	sessions, err := s.walk(baseHome, storeDirName)
+	sessions, err := s.walk(baseHome, kirocli.SessionsDirName)
 	if sessions == nil || err != nil {
 		return nil, err
 	}
 	names, err := listNames(sessions)
-	return slices.DeleteFunc(names, func(b string) bool { return b == cliDirName || validName(b) != nil }), err
+	return slices.DeleteFunc(names, func(b string) bool { return b == kirocli.CLIDirName || validName(b) != nil }), err
 }
 
 // stepFolders answers the buckets holding a folder of session id.
@@ -60,7 +61,7 @@ func (s *settler) stepFolders(id string) ([]string, error) {
 	}
 	var out []string
 	for _, b := range buckets {
-		d, err := s.walk(baseHome, storeDirName+"/"+b)
+		d, err := s.walk(baseHome, kirocli.SessionsDirName+"/"+b)
 		if err != nil {
 			return nil, err
 		}
@@ -80,7 +81,7 @@ func (s *settler) stepFolders(id string) ([]string, error) {
 }
 
 func (s *settler) step(bucket, id string, visit func(n int, o *journalObject) error) error {
-	dir := storeDirName + "/" + bucket
+	dir := kirocli.SessionsDirName + "/" + bucket
 	if s.hasStep(dir, id) {
 		return nil
 	}
@@ -149,7 +150,7 @@ func (s *settler) hasStep(dir, id string) bool {
 // costs a removal its steps times the store's sessions. A sidecar created after the listing stays, as one created
 // after the intent would.
 func (s *settler) sidecarSet(id string) ([]sidecarRecord, error) {
-	cli, err := s.walk(baseHome, storeDirName+"/"+cliDirName)
+	cli, err := s.walk(baseHome, kirocli.SessionsDirName+"/"+kirocli.CLIDirName)
 	if cli == nil || err != nil {
 		return nil, err
 	}
@@ -202,7 +203,7 @@ func (s *settler) stepSidecars(n int, o *journalObject) error {
 		}
 		row := journalRow{
 			Op: opIntent, N: s.e.NextN(), Obj: objSidecar, ID: id, Root: baseHome,
-			Src: &srcRecord{Base: baseHome, Dir: storeDirName + "/" + cliDirName, Name: c.Name, ID: cliID},
+			Src: &srcRecord{Base: baseHome, Dir: kirocli.SessionsDirName + "/" + kirocli.CLIDirName, Name: c.Name, ID: cliID},
 			Dev: c.Dev, Ino: c.Ino, Size: c.Size, MtimeNs: c.MtimeNs, BtimeNs: c.BtimeNs,
 		}
 		if err := s.append(&row); err != nil {
@@ -214,7 +215,7 @@ func (s *settler) stepSidecars(n int, o *journalObject) error {
 
 // cliID answers sessions/cli's identity; false when it is gone or a fault was counted.
 func (s *settler) cliID(n int) (fileID, bool) {
-	cli, err := s.walk(baseHome, storeDirName+"/"+cliDirName)
+	cli, err := s.walk(baseHome, kirocli.SessionsDirName+"/"+kirocli.CLIDirName)
 	if cli == nil && err == nil {
 		return fileID{}, false
 	}

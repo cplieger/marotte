@@ -4,6 +4,8 @@ import (
 	"io/fs"
 	"regexp"
 	"strings"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // toolOutputName is KAS's writeToolOutput file name: the tool id with every byte
@@ -20,9 +22,12 @@ func (h *Handler) AllowToolOutputs(sessionsDir string) {
 
 func toolOutputRel(rel string) bool {
 	parts := strings.Split(rel, "/")
-	return len(parts) == 4 &&
+	if len(parts) != 4 {
+		return false
+	}
+	_, err := kirocli.ParseSessionID(parts[1])
+	return err == nil &&
 		parts[0] != "" && !strings.HasPrefix(parts[0], ".") &&
-		strings.HasPrefix(parts[1], "sess_") && fs.ValidPath(parts[1]) &&
 		parts[2] == "tool-outputs" &&
 		toolOutputName.MatchString(parts[3])
 }

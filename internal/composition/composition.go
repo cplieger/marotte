@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/buildstamp"
@@ -161,7 +162,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// than a missing server. Below Install because its early returns log synchronously.
 	kiro := startKiroCLI(ctx, cfg)
 
-	steer := newSteering(cfg)
+	steer := newSteering(cfg, kiro.cliPath)
 	regenerateSteering(ctx, steer.Generate)
 
 	legacyCheckpoints := filepath.Join(cfg.ConfigDir, "checkpoints")
@@ -205,7 +206,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	pushSvc := push.New(appCtx, cfg.ConfigDir, cfg.VapidSub, push.WithPresence(presence))
 
 	// The second argument is whom this reaper answers for; only the workspace root is correct.
-	sessionReaper := kirosession.New(filepath.Join(workspace.KiroHome(), "sessions"), cfg.WorkDir)
+	sessionReaper := kirosession.New(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName), cfg.WorkDir)
 	stopRemovals := attachRemovals(appCtx, roots, cfg.ConfigDir, workspace.KiroHome(), sessionReaper, leaseStore,
 		chatHolds(appCtx, chatStore))
 	// Closed by the server once its listener has bound; the destructive session sweep
@@ -346,7 +347,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	fileHandler.AllowToolOutputs(filepath.Join(workspace.KiroHome(), "sessions"))
+	fileHandler.AllowToolOutputs(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName))
 	fileHandler.AllowKiroSteering(workspace.KiroSteeringDir())
 	authHandler := auth.NewHandler(vault, engineBackend,
 		auth.WithTrustedProxies(cfg.TrustedProxies),
@@ -421,7 +422,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithListenAddr(cfg.ListenAddr),
 		server.WithConfigDir(cfg.ConfigDir),
 		server.WithSensitive(sensitive),
-		server.WithKASNode(func() string { return cfg.KASLookup.Find(kiro.version()).Node }),
+		server.WithKASNode(func() string { return cfg.KASLookup.Find(kiro.cliPath(), kiro.version()).Node }),
 		server.WithTabs(tabStore),
 		server.WithSpecApprovals(approvalStore),
 		server.WithWorkDir(cfg.WorkDir),
@@ -918,10 +919,10 @@ func buildToolsEngine(cfg *Config, h *agent.Runtime,
 	return toolsEngine, nil
 }
 
-func newSteering(cfg *Config) *steering.Generator {
+func newSteering(cfg *Config, kiroCLI func() string) *steering.Generator {
 	toolsDir, _ := cfg.Tools.use()
 	return steering.New(steering.Config{
-		WorkDir: cfg.WorkDir, ConfigDir: cfg.ConfigDir, ToolsDir: toolsDir, ServerAddr: cfg.LocalAddr,
+		WorkDir: cfg.WorkDir, ConfigDir: cfg.ConfigDir, ToolsDir: toolsDir, ServerAddr: cfg.LocalAddr, KiroCLI: kiroCLI,
 	})
 }
 

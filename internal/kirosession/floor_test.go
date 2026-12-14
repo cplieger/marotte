@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // floorStore lays out finished runs in bucket b1 whose step folders sit in steps, two folders a run, with their
@@ -38,7 +40,7 @@ func foldersLeft(t *testing.T, sessions, id string) int {
 	t.Helper()
 	n := 0
 	for _, s := range []string{"1", "2"} {
-		if exists(t, filepath.Join(sessions, "steps", "sess_"+id+s, sessionRecordName)) {
+		if exists(t, filepath.Join(sessions, "steps", "sess_"+id+s, kirocli.SessionRecordName)) {
 			n++
 		}
 	}
@@ -199,7 +201,7 @@ func TestFloorGuard_APutBackBumpsTheGeneration(t *testing.T) {
 	r.removeMu.Lock()
 	after := r.genOf("steps")
 	r.removeMu.Unlock()
-	if err != nil || got.Steps != 1 || !exists(t, filepath.Join(sessions, "steps", "sess_wf_a1", sessionRecordName)) {
+	if err != nil || got.Steps != 1 || !exists(t, filepath.Join(sessions, "steps", "sess_wf_a1", kirocli.SessionRecordName)) {
 		t.Fatalf("trim = %+v, %v; want sess_wf_a1 put back after its post-move check, sess_wf_a2 moved", got, err)
 	}
 	if after-before != 3 || g.Gen != after {

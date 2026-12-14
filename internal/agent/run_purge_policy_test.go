@@ -107,7 +107,7 @@ func (d *diskRig) write(t *testing.T, r diskRun) {
 		children = append(children, map[string]any{"nodeId": "n-" + sid, "type": "step", "sessionId": sid})
 		list = append(list, map[string]any{"sessionId": sid})
 		mkdirAll(t, d.stepDir(sid))
-		rec := `{"workspacePaths":["` + d.workDir + `","/data"],"_meta":{"kiro":{"workflow":{"workflowId":"` + r.id + `"}}}}`
+		rec := `{"id":"` + sid + `","workspacePaths":["` + d.workDir + `","/data"],"_meta":{"kiro":{"workflow":{"workflowId":"` + r.id + `"}}}}`
 		writeTestFile(t, filepath.Join(d.stepDir(sid), "session.json"), rec)
 	}
 	root := map[string]any{"nodeId": "root", "type": "sequence", "status": r.status, "children": children}

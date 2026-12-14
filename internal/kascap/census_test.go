@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 )
@@ -164,12 +166,13 @@ func forEachBundle(t *testing.T, check func(t *testing.T, b bundle)) {
 // bundleRel is the agent server's path inside a runtime entry's kas/ tree.
 var bundleRel = filepath.Join("node_modules", "@kiro", "agent", "dist", "server", "acp-server.js")
 
-// bundles returns the pinned agent server kiro-cli unpacked on this machine
+// bundles returns the pinned agent server the kiro-cli on PATH unpacked on this machine
 // (workspace.KASLookup.Find); else, on a pull request that changes the pin, the one inside each
 // changed archive (bundle_fetch_test.go); else it skips.
 func bundles(t *testing.T, active string) []bundle {
 	t.Helper()
-	if local := workspace.KASLookupFromEnv().Find(active).Server; local != "" {
+	bin, _ := exec.LookPath(kirorelease.Name) // none: Find answers no bundle, and the fetch or the skip follows
+	if local := workspace.KASLookupFromEnv().Find(bin, active).Server; local != "" {
 		read := pristineBundle(local)
 		raw, err := os.ReadFile(read)
 		if err != nil {
@@ -182,9 +185,10 @@ func bundles(t *testing.T, active string) []bundle {
 		fetchedBundles = append(fetchedBundles, fetchedBundle(t, active, arch))
 	}
 	if len(fetchedBundles) == 0 {
-		t.Skipf(`no agent-server bundle for kiro-cli %s under KIRO_RUNTIME_DIR (%q) or kiro-cli's data dir
-(~/.local/share/kiro-cli/runtime/). It is fetched only on a pull request that changes the pin;
-elsewhere unpack it as CONTRIBUTING.md's census paragraph describes.`, active, os.Getenv("KIRO_RUNTIME_DIR"))
+		t.Skipf(`no agent-server bundle for kiro-cli %s under the runtime root of the kiro-cli on PATH (%q):
+KIRO_RUNTIME_DIR (%q), else lib/kiro-cli beside its bin/, else ~/.local/share/kiro-cli/runtime/.
+It is fetched only on a pull request that changes the pin; elsewhere unpack it as CONTRIBUTING.md's
+census paragraph describes.`, active, bin, os.Getenv("KIRO_RUNTIME_DIR"))
 	}
 	return fetchedBundles
 }

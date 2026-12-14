@@ -1,6 +1,7 @@
 package kirosession
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // RunSteps is one finished run on disk and how many of its step folders each bucket holds.
@@ -49,7 +52,7 @@ func (r *Reaper) FinishedRunSteps() (StepInventory, error) {
 }
 
 func (r *Reaper) runSteps(workflowID, dir string, where map[string][]string) (RunSteps, bool) {
-	data, err := os.ReadFile(filepath.Join(dir, runStateFileName))
+	data, err := os.ReadFile(filepath.Join(dir, kirocli.RunStateName))
 	if err != nil {
 		return RunSteps{}, false
 	}
@@ -66,8 +69,8 @@ func (r *Reaper) runSteps(workflowID, dir string, where map[string][]string) (Ru
 	in := map[string]int{}
 	for _, id := range stepIDs(dir, data, s.ParentSessionID) {
 		for _, b := range where[id] {
-			paths, wf, ok := readSessionRecord(filepath.Join(r.sessionsDir, b, id))
-			if ok && wf == workflowID && namesRoot(paths, r.workspaceRoot) {
+			rec, err := kirocli.ReadSessionRecord(context.Background(), filepath.Join(r.sessionsDir, b, id))
+			if err == nil && rec.WorkflowID == workflowID && namesRoot(rec.WorkspacePaths, r.workspaceRoot) {
 				in[b]++
 			}
 		}
@@ -90,7 +93,7 @@ func stepIDs(runDir string, state []byte, parent string) []string {
 	}
 	out := make([]string, 0, len(set))
 	for id := range set {
-		if validSessionID(id) && id != parent {
+		if _, err := kirocli.ParseSessionID(id); err == nil && id != parent {
 			out = append(out, id)
 		}
 	}
@@ -103,7 +106,7 @@ func (r *Reaper) sessionFolderBuckets() (map[string][]string, error) {
 	out := map[string][]string{}
 	err := r.eachBucket(func(bucket string, entries []os.DirEntry) {
 		for _, e := range entries {
-			if e.IsDir() && strings.HasPrefix(e.Name(), sessionPrefix) {
+			if e.IsDir() && strings.HasPrefix(e.Name(), kirocli.SessionIDPrefix) {
 				out[e.Name()] = append(out[e.Name()], bucket)
 			}
 		}
@@ -120,7 +123,7 @@ func (r *Reaper) SessionFolders() (map[string]int, error) {
 	}
 	err := r.eachBucket(func(bucket string, entries []os.DirEntry) {
 		for _, e := range entries {
-			if e.IsDir() && strings.HasPrefix(e.Name(), sessionPrefix) {
+			if e.IsDir() && strings.HasPrefix(e.Name(), kirocli.SessionIDPrefix) {
 				out[bucket]++
 			}
 		}
@@ -138,7 +141,7 @@ func (r *Reaper) eachBucket(fn func(bucket string, entries []os.DirEntry)) error
 		return fmt.Errorf("listing %s: %w", r.sessionsDir, err)
 	}
 	for _, b := range buckets {
-		if !b.IsDir() || b.Name() == cliDirName {
+		if !b.IsDir() || b.Name() == kirocli.CLIDirName {
 			continue
 		}
 		dir := filepath.Join(r.sessionsDir, b.Name())

@@ -321,7 +321,7 @@ func TestKiroSearch_PathsFollowTheSessionsOwnRoots(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(record), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(record, mustJSON(t, map[string]any{"workspacePaths": []string{work, notes}}), 0o600); err != nil {
+	if err := os.WriteFile(record, mustJSON(t, map[string]any{"id": "sess_old", "workspacePaths": []string{work, notes}}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cwds := filepath.Join(t.TempDir(), "cwds")

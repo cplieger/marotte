@@ -29,22 +29,22 @@ func FuzzValidSessionID(f *testing.F) {
 			return // rejected — no invariant to check
 		}
 		if len(s) == 0 || len(s) > 128 {
-			t.Errorf("validSessionID(%q) = true but len=%d", s, len(s))
+			t.Errorf("ids.ValidSessionID(%q) = true but len=%d", s, len(s))
 		}
 		if strings.Contains(s, "/") {
-			t.Errorf("validSessionID(%q) = true but contains '/'", s)
+			t.Errorf("ids.ValidSessionID(%q) = true but contains '/'", s)
 		}
 		if strings.Contains(s, "\\") {
-			t.Errorf("validSessionID(%q) = true but contains '\\'", s)
+			t.Errorf("ids.ValidSessionID(%q) = true but contains '\\'", s)
 		}
 		if strings.Contains(s, "\x00") {
-			t.Errorf("validSessionID(%q) = true but contains NUL", s)
+			t.Errorf("ids.ValidSessionID(%q) = true but contains NUL", s)
 		}
 		if strings.Contains(s, "..") {
-			t.Errorf("validSessionID(%q) = true but contains '..'", s)
+			t.Errorf("ids.ValidSessionID(%q) = true but contains '..'", s)
 		}
 		if s == "." {
-			t.Errorf("validSessionID(%q) = true but is '.'", s)
+			t.Errorf("ids.ValidSessionID(%q) = true but is '.'", s)
 		}
 	})
 }

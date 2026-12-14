@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"path/filepath"
 	"time"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // AttachOptions are recovery's inputs besides the authority's roots.
@@ -32,7 +34,7 @@ type AttachOptions struct {
 // authority's KIRO_HOME/sessions, and the workspace root, when it exists, is the one legacy work dir. Detach closes
 // what Attach opened.
 func (r *Reaper) Attach(a *Authority, o AttachOptions) error {
-	if filepath.Clean(r.sessionsDir) != filepath.Join(a.home.String(), storeDirName) {
+	if filepath.Clean(r.sessionsDir) != filepath.Join(a.home.String(), kirocli.SessionsDirName) {
 		return fmt.Errorf("%w: %s is not %s's sessions folder", errBadName, r.sessionsDir, a.home.String())
 	}
 	work := map[string]*dirHandle{}

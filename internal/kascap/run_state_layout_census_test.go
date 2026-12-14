@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"testing"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 var (
@@ -48,15 +50,16 @@ func declaredConst(t *testing.T, path, constName string) string {
 	return value
 }
 
-// reaperPath is kirosession's reaper, the one declaration of the run-state layout it reads.
+// reaperPath is kirosession's reaper, the one declaration of the run-state members it reads.
 const reaperPath = "../kirosession/reaper.go"
 
-// TestRunStateLayoutMatchesBundle pins the layout kirosession.Reaper.RunStates reads: KAS keeps a run's state in
-// sessions/<bucket>/<workflowsDirName>/<workflowId>/<runStateFileName>. If a kiro-cli release moves it, RunStates and
-// runParents answer nothing, the fill-in reads every run record as stateless, and the step-session spare fails too.
+// TestRunStateLayoutMatchesBundle pins the layout kirosession.Reaper.RunStates reads through kirocli: KAS keeps a
+// run's state in sessions/<bucket>/<kirocli.WorkflowsDirName>/<workflowId>/<kirocli.RunStateName>. If a kiro-cli
+// release moves it, RunStates and runParents answer nothing, the fill-in reads every run record as stateless, and the
+// step-session spare fails too.
 func TestRunStateLayoutMatchesBundle(t *testing.T) {
-	want := declaredConst(t, reaperPath, "workflowsDirName")
-	stateFile := declaredConst(t, reaperPath, "runStateFileName")
+	want := kirocli.WorkflowsDirName
+	stateFile := kirocli.RunStateName
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		base := runBaseDirRe.FindAllStringSubmatch(b.src, -1)
 		if len(base) != 1 {
@@ -68,7 +71,7 @@ func TestRunStateLayoutMatchesBundle(t *testing.T) {
 			t.Fatalf("the runs directory variable %s has no string assignment in the bundle", base[0][1])
 		}
 		if name[1] != want {
-			t.Errorf("bundle runs directory = %q, reaper workflowsDirName = %q", name[1], want)
+			t.Errorf("bundle runs directory = %q, kirocli.WorkflowsDirName = %q", name[1], want)
 		}
 
 		state := runStateFileRe(stateFile).FindAllStringSubmatch(b.src, -1)

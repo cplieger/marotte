@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/marotte/internal/workspace"
+	"github.com/cplieger/go/kirocli"
 )
 
 var lookupEnv = os.LookupEnv
@@ -35,19 +35,20 @@ func spanSafe(v string) bool {
 	return !strings.ContainsAny(v, "`\n\r")
 }
 
-// writeRuntimeDir names the root kiro-cli unpacks its runtime into (workspace.KASLookup.Roots).
-func writeRuntimeDir(b *strings.Builder) {
-	var l workspace.KASLookup
-	l.RuntimeDir, _ = lookupEnv("KIRO_RUNTIME_DIR")
-	l.DataHome, _ = lookupEnv("XDG_DATA_HOME")
-	l.Home, _ = lookupEnv("HOME")
-	roots := l.Roots()
-	if len(roots) == 0 || !spanSafe(roots[0]) {
+// writeRuntimeDir names the root the kiro-cli at the absolute path kiroCLI unpacks its runtime into
+// (kirocli.Env.RuntimeRoot), and nothing when that root does not resolve.
+func writeRuntimeDir(b *strings.Builder, kiroCLI string) {
+	var env kirocli.Env
+	env.RuntimeDir, _ = lookupEnv("KIRO_RUNTIME_DIR")
+	env.DataHome, _ = lookupEnv("XDG_DATA_HOME")
+	env.Home, _ = lookupEnv("HOME")
+	dir, err := env.RuntimeRoot(kiroCLI)
+	if err != nil || !spanSafe(dir) {
 		return
 	}
-	root := "`" + roots[0] + "`"
-	if roots[0] == l.RuntimeDir {
-		root = "`KIRO_RUNTIME_DIR=" + l.RuntimeDir + "`"
+	root := "`" + dir + "`"
+	if filepath.IsAbs(env.RuntimeDir) && spanSafe(env.RuntimeDir) && dir == filepath.Clean(env.RuntimeDir) {
+		root = "`KIRO_RUNTIME_DIR=" + env.RuntimeDir + "`"
 	}
 	b.WriteString("- " + root + " holds kiro-cli's unpacked runtime, one `<version>-<16 hex>` folder per version ")
 	b.WriteString("(node, the agent server, the terminal UI); every kiro-cli start deletes every other version's ")
@@ -56,8 +57,8 @@ func writeRuntimeDir(b *strings.Builder) {
 
 // writeRuntime prints the live process environment rather than a copy of the
 // Dockerfile's ENV lines: the generator runs inside the container, so the value
-// it sees is the one every shell inherits.
-func writeRuntime(b *strings.Builder, configDir, toolsDir string) {
+// it sees is the one every shell inherits. kiroCLI is the active kiro-cli's absolute path, or "".
+func writeRuntime(b *strings.Builder, configDir, toolsDir, kiroCLI string) {
 	b.WriteString("## Container runtime\n\n")
 	home := envSpan("HOME")
 	if home != "" {
@@ -68,7 +69,7 @@ func writeRuntime(b *strings.Builder, configDir, toolsDir string) {
 		}
 		b.WriteString("\n")
 	}
-	writeRuntimeDir(b)
+	writeRuntimeDir(b, kiroCLI)
 	onPath := writePath(b, toolsDir)
 	var rest []string
 	for _, name := range []string{"GOPATH", "GOBIN", "LANG", "TZ"} {

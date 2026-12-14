@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/ids"
 	"golang.org/x/sys/unix"
 )
@@ -419,13 +420,12 @@ func (r *Reaper) classifyLoc(loc runLoc) (ownedLoc, locClass, error) {
 // launchedHere reports whether id names a session folder in one of this home's buckets: a legacy work-dir run's
 // only proof of its home, since a work dir can be shared by installations with separate homes.
 func (r *Reaper) launchedHere(id string) bool {
-	if !validSessionID(id) {
+	sid, err := kirocli.ParseSessionID(id)
+	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(sessionDirs(r.sessionsDir, id), func(d string) bool {
-		info, err := os.Lstat(d)
-		return err == nil && info.IsDir()
-	})
+	dirs, err := kirocli.SessionDirs(r.sessionsDir, sid)
+	return err == nil && len(dirs) > 0
 }
 
 // locate answers the run's state directories, bucket ones first.
@@ -525,7 +525,7 @@ func judgeLoc(loc *ownedLoc, endedBefore, settleBound R, now time.Time, ownClaim
 // readState reads and decodes a run dir's state. A missing, unreadable or undecodable file answers ErrRunUnproved,
 // since an unidentified directory is uncertainty, never absence.
 func readState(dir string) (s RunState, mod time.Time, data []byte, err error) {
-	path := filepath.Join(dir, runStateFileName)
+	path := filepath.Join(dir, kirocli.RunStateName)
 	info, err := os.Stat(path)
 	if err == nil {
 		data, err = os.ReadFile(path)
@@ -570,7 +570,7 @@ func (r *Reaper) removableSteps(owned []ownedLoc, held map[string]struct{}) ([]s
 	for id := range locs {
 		_, launcher := launchers[id]
 		_, h := held[id]
-		if !validSessionID(id) || launcher || h {
+		if _, err := kirocli.ParseSessionID(id); err != nil || launcher || h {
 			delete(locs, id)
 		}
 	}
@@ -653,7 +653,7 @@ func (r *Reaper) parentsNaming(except map[string]struct{}) (map[string]struct{},
 	out := map[string]struct{}{}
 	seen := map[string]stateParents{}
 	err := r.eachRunState(func(_, dir string) error {
-		path := filepath.Join(dir, runStateFileName)
+		path := filepath.Join(dir, kirocli.RunStateName)
 		sp, found, err := r.stateParentsOf(path)
 		if err != nil || !found {
 			return err

@@ -16,6 +16,7 @@ package kirosession
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,32 +31,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/ids"
 )
-
-// sessionPrefix is the v3 KAS session-id prefix. Anything without it is empty,
-// garbage, or a dead v2-engine file the sweep reaps purely on age.
-const sessionPrefix = "sess_"
 
 // defaultGuard spares session state younger than this from the orphan sweep: it
 // covers the create race, since KAS writes the session dir a moment before marotte
 // persists the chat file that references it. Direct Reap is not subject to it —
 // there the caller knows the chat is gone.
 const defaultGuard = 10 * time.Minute
-
-// sessionRecordName is the per-session file KAS writes its own metadata into. Its
-// workspacePaths list is the subject record every removal here is checked against.
-const sessionRecordName = "session.json"
-
-// cliDirName is the directory under sessions/ that holds sidecars, not a workspace bucket.
-const cliDirName = "cli"
-
-// workflowsDirName is the per-bucket directory KAS keeps a workflow RUN's state in:
-// sessions/<workspace-hash>/workflows/<workflowId>/.
-const workflowsDirName = "workflows"
-
-// runStateFileName is the file in a run's state directory that KAS's reader parses whole.
-const runStateFileName = "workflow-state.json"
 
 // stateParentKey is the top-level member of a run's state that names the session the run was launched from, the one
 // a verb on that run loads. TestRunStateParentKeyMatchesBundle pins it to KAS's reader.
@@ -110,7 +94,7 @@ type Reaper struct {
 }
 
 // New returns a Reaper rooted at sessionsDir (typically
-// filepath.Join(workspace.KiroHome(), "sessions")) and confined to workspaceRoot
+// filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName)) and confined to workspaceRoot
 // (the agent engine's cwd).
 func New(sessionsDir, workspaceRoot string) *Reaper {
 	root := workspaceRoot
@@ -132,11 +116,8 @@ func (r *Reaper) authority(work ...*dirHandle) error {
 // A mismatch is a skip and so is DOUBT (unreadable record, empty list): a wrong skip costs disk, a
 // wrong removal another workspace's history.
 func (r *Reaper) belongsToWorkspace(sessionDir string) bool {
-	paths, _, ok := readSessionRecord(sessionDir)
-	if !ok {
-		return false
-	}
-	return namesRoot(paths, r.workspaceRoot)
+	rec, err := kirocli.ReadSessionRecord(context.Background(), sessionDir)
+	return err == nil && namesRoot(rec.WorkspacePaths, r.workspaceRoot)
 }
 
 // Split out so the sweep's one-read path applies the same rule rather than a second copy.
@@ -149,56 +130,22 @@ func namesRoot(paths []string, root string) bool {
 	return false
 }
 
-// readSessionRecord decodes the two facts this package reads from a session's session.json: the
-// workspace roots it claims and the workflow RUN it was created for (empty for non-step sessions);
-// ok is false when absent or undecodable. One reader, so two reads cannot disagree.
-func readSessionRecord(sessionDir string) (workspacePaths []string, workflowID string, ok bool) {
-	data, err := os.ReadFile(filepath.Join(sessionDir, sessionRecordName))
-	if err != nil {
-		return nil, "", false
-	}
-	rec, ok := decodeSessionRecord(data)
-	return rec.WorkspacePaths, rec.WorkflowID, ok
-}
-
-// sessionRecord is what this package reads of a session.json.
-type sessionRecord struct {
-	ID             string
-	WorkflowID     string
-	WorkspacePaths []string
-}
-
-// decodeSessionRecord is the one decoder of a session.json, for readSessionRecord and recovery's handle reads.
-func decodeSessionRecord(data []byte) (sessionRecord, bool) {
-	var rec struct {
-		ID   string `json:"id"`
-		Meta struct {
-			Kiro struct {
-				Workflow struct {
-					WorkflowID string `json:"workflowId"`
-				} `json:"workflow"`
-			} `json:"kiro"`
-		} `json:"_meta"`
-		WorkspacePaths []string `json:"workspacePaths"`
-	}
-	if json.Unmarshal(data, &rec) != nil {
-		return sessionRecord{}, false
-	}
-	return sessionRecord{ID: rec.ID, WorkflowID: rec.Meta.Kiro.Workflow.WorkflowID, WorkspacePaths: rec.WorkspacePaths}, true
-}
-
 // WorkspacePaths is the workspace roots KAS recorded for sessionID under sessionsDir, in its
 // order: the session's cwd, then its additional directories. ok is false for a malformed id and
 // when no record names an absolute root list.
 func WorkspacePaths(sessionsDir, sessionID string) (paths []string, ok bool) {
-	if !validSessionID(sessionID) {
+	id, err := kirocli.ParseSessionID(sessionID)
+	if err != nil {
 		return nil, false
 	}
-	dirs := sessionDirs(sessionsDir, sessionID)
+	dirs, err := kirocli.SessionDirs(sessionsDir, id)
+	if err != nil {
+		return nil, false
+	}
 	for _, dir := range dirs {
-		paths, _, ok := readSessionRecord(dir)
-		if ok && len(paths) > 0 && !slices.ContainsFunc(paths, func(p string) bool { return !filepath.IsAbs(p) }) {
-			return paths, true
+		rec, err := kirocli.ReadSessionRecord(context.Background(), dir)
+		if err == nil && len(rec.WorkspacePaths) > 0 && !slices.ContainsFunc(rec.WorkspacePaths, func(p string) bool { return !filepath.IsAbs(p) }) {
+			return rec.WorkspacePaths, true
 		}
 	}
 	return nil, false
@@ -209,19 +156,26 @@ func WorkspacePaths(sessionsDir, sessionID string) (paths []string, ok bool) {
 // a nil reaper. A cli/ sidecar left once no folder of the id remains goes too: a
 // sidecar whose dir is already gone must still be reclaimable.
 func (r *Reaper) Reap(sessionID string) {
-	if r == nil || !validSessionID(sessionID) {
+	if r == nil {
+		return
+	}
+	id, err := kirocli.ParseSessionID(sessionID)
+	if err != nil {
 		return
 	}
 	// Session dir under an untracked per-workspace-hash subdir: look in each. Each
 	// match still has to say it belongs to this workspace before it is removed.
-	dirs := sessionDirs(r.sessionsDir, sessionID)
+	dirs, err := kirocli.SessionDirs(r.sessionsDir, id)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("kirosession: list session store", "session", sessionID, "error", err)
+	}
 	for _, d := range dirs {
 		if !r.belongsToWorkspace(d) {
 			slog.Debug("kirosession: skipped a session dir that does not name this workspace",
 				"session", sessionID, "path", d, "workspace", r.workspaceRoot)
 			continue
 		}
-		if _, err := r.trashFolder(d); err != nil {
+		if _, err = r.trashFolder(d); err != nil {
 			slog.Warn("kirosession: remove session dir", "session", sessionID, "path", d, "error", err)
 		}
 	}
@@ -282,7 +236,7 @@ func (r *Reaper) countSessions() int {
 	for _, h := range hashes {
 		// Skip "cli": it holds per-session SIDECARS, so counting it as a workspace
 		// hash double-counts every session and overstates what is at stake.
-		if !h.IsDir() || h.Name() == cliDirName {
+		if !h.IsDir() || h.Name() == kirocli.CLIDirName {
 			continue
 		}
 		entries, dErr := os.ReadDir(filepath.Join(r.sessionsDir, h.Name()))
@@ -290,7 +244,7 @@ func (r *Reaper) countSessions() int {
 			continue
 		}
 		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), sessionPrefix) {
+			if strings.HasPrefix(e.Name(), kirocli.SessionIDPrefix) {
 				n++
 			}
 		}
@@ -312,7 +266,7 @@ func (r *Reaper) sweepSessionDirs(round *sweepRound) int {
 	}
 	reaped := 0
 	for _, hd := range hashDirs {
-		if !hd.IsDir() || hd.Name() == cliDirName {
+		if !hd.IsDir() || hd.Name() == kirocli.CLIDirName {
 			continue // "cli" is handled by sweepCLI; skip non-dirs
 		}
 		reaped += r.sweepHashDir(filepath.Join(r.sessionsDir, hd.Name()), round)
@@ -336,7 +290,7 @@ func (r *Reaper) sweepHashDir(sub string, round *sweepRound) int {
 
 func (r *Reaper) reapOrphanSessionDir(sub string, sd os.DirEntry, round *sweepRound) bool {
 	name := sd.Name()
-	if !sd.IsDir() || !strings.HasPrefix(name, sessionPrefix) {
+	if !sd.IsDir() || !strings.HasPrefix(name, kirocli.SessionIDPrefix) {
 		return false
 	}
 	if _, keep := round.referenced[name]; keep {
@@ -384,13 +338,13 @@ const (
 // A step session is referenced by no chat, so without the second question a sweep would reap it
 // mid-run, or before Days kept from its run's end.
 func (r *Reaper) spareReason(runs *runLookup, path string) sweepSpare {
-	paths, workflowID, ok := readSessionRecord(path)
+	rec, err := kirocli.ReadSessionRecord(context.Background(), path)
 	// The sweep enumerates every bucket, so a session belonging to another workspace
 	// root under this $KIRO_HOME is unreferenced by construction.
-	if !ok || !namesRoot(paths, r.workspaceRoot) {
+	if err != nil || !namesRoot(rec.WorkspacePaths, r.workspaceRoot) {
 		return spareForeignWorkspace
 	}
-	if workflowID == "" || !runs.keeps(workflowID, filepath.Base(path)) {
+	if rec.WorkflowID == "" || !runs.keeps(rec.WorkflowID, filepath.Base(path)) {
 		return spareNone
 	}
 	return spareLiveRun
@@ -455,7 +409,7 @@ func (l *runLookup) judge(workflowID string) runKeep {
 // a run not finished, whose tree may name a step it has not recorded yet, or a state or sessions.json that cannot be
 // read or decoded.
 func locationNames(dir string, into map[string]struct{}) bool {
-	data, err := os.ReadFile(filepath.Join(dir, runStateFileName))
+	data, err := os.ReadFile(filepath.Join(dir, kirocli.RunStateName))
 	if err != nil {
 		return false
 	}
@@ -481,7 +435,7 @@ func locationNames(dir string, into map[string]struct{}) bool {
 // runStateIn is where KAS keeps run workflowID's state in bucket; an empty workflowID names the bucket's runs
 // directory.
 func runStateIn(bucket, workflowID string) string {
-	return filepath.Join(bucket, workflowsDirName, workflowID)
+	return filepath.Join(bucket, kirocli.WorkflowsDirName, workflowID)
 }
 
 // eachRunState calls fn with every run directory KAS keeps state in: each bucket's runs directory and the
@@ -508,7 +462,7 @@ func (r *Reaper) runStateBases() ([]string, error) {
 	}
 	bases := make([]string, 0, len(buckets)+1)
 	for _, b := range buckets {
-		if b.IsDir() && b.Name() != cliDirName {
+		if b.IsDir() && b.Name() != kirocli.CLIDirName {
 			bases = append(bases, runStateIn(filepath.Join(r.sessionsDir, b.Name()), ""))
 		}
 	}
@@ -631,7 +585,7 @@ func (r *Reaper) runParents() (held map[string]struct{}, corrupt []string, err e
 // directory with no state file holds none; a state file that cannot be read ends the walk with an error naming it.
 func (r *Reaper) eachDecodedRunState(fn func(RunState)) (corrupt []string, err error) {
 	err = r.eachRunState(func(workflowID, dir string) error {
-		path := filepath.Join(dir, runStateFileName)
+		path := filepath.Join(dir, kirocli.RunStateName)
 		data, rErr := os.ReadFile(path)
 		if errors.Is(rErr, fs.ErrNotExist) {
 			return nil
@@ -701,12 +655,12 @@ func (r *Reaper) RunCandidates(window time.Duration) (RunCandidates, error) {
 	var reads []locationRead
 	err := r.eachRunState(func(workflowID, dir string) error {
 		rd := locationRead{Key: dir}
-		s, mod, why := r.decodedState(filepath.Join(dir, runStateFileName))
+		s, mod, why := r.decodedState(filepath.Join(dir, kirocli.RunStateName))
 		switch why {
 		case stateUnreadable:
-			out.Unreadable = append(out.Unreadable, filepath.Join(dir, runStateFileName))
+			out.Unreadable = append(out.Unreadable, filepath.Join(dir, kirocli.RunStateName))
 		case stateCorrupt:
-			out.Corrupt = append(out.Corrupt, filepath.Join(dir, runStateFileName))
+			out.Corrupt = append(out.Corrupt, filepath.Join(dir, kirocli.RunStateName))
 		case stateRead:
 			s.WorkflowID = workflowID
 			rd.State, rd.Mtime = &s, mod
@@ -861,7 +815,7 @@ func (r *Reaper) sweepCLI(round *sweepRound) int {
 		if err != nil {
 			slog.Warn("kirosession sweep: remove cli files", "session", id, "error", err)
 		}
-		if n > 0 && strings.HasPrefix(id, sessionPrefix) {
+		if n > 0 && strings.HasPrefix(id, kirocli.SessionIDPrefix) {
 			reaped++
 		}
 	}
@@ -870,7 +824,7 @@ func (r *Reaper) sweepCLI(round *sweepRound) int {
 
 // cliNames lists sessions/cli; a missing one holds nothing.
 func (r *Reaper) cliNames() ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(r.sessionsDir, cliDirName))
+	entries, err := os.ReadDir(filepath.Join(r.sessionsDir, kirocli.CLIDirName))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -890,8 +844,12 @@ func cliEntries(names []string) map[string][]string {
 	out := map[string][]string{}
 	for _, name := range names {
 		id, _, _ := strings.Cut(name, ".") // "sess_<id>.history" → "sess_<id>"; uuids carry no dots
-		v3 := strings.HasPrefix(name, sessionPrefix)
-		if (v3 && !validSessionID(id)) || (!v3 && !ids.ValidSessionID(id)) || !sidecarOf(id, name) {
+		valid := ids.ValidSessionID(id)
+		if strings.HasPrefix(name, kirocli.SessionIDPrefix) {
+			_, err := kirocli.ParseSessionID(id)
+			valid = err == nil
+		}
+		if !valid || !sidecarOf(id, name) {
 			slog.Debug("kirosession sweep: left a cli file whose name gives no entry id", "file", name)
 			continue
 		}
@@ -903,7 +861,7 @@ func cliEntries(names []string) map[string][]string {
 // orphanCLIFiles answers id's files the sweep may reap: older than the guard and, for
 // a v3 sidecar, unreferenced and owned by no folder this sweep must spare.
 func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []string {
-	if strings.HasPrefix(id, sessionPrefix) {
+	if strings.HasPrefix(id, kirocli.SessionIDPrefix) {
 		if _, keep := round.referenced[id]; keep {
 			return nil // live v3 session
 		}
@@ -915,7 +873,7 @@ func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []
 	}
 	var out []string
 	for _, name := range names {
-		info, err := os.Lstat(filepath.Join(r.sessionsDir, cliDirName, name))
+		info, err := os.Lstat(filepath.Join(r.sessionsDir, kirocli.CLIDirName, name))
 		if err == nil && !info.ModTime().After(round.cutoff) {
 			out = append(out, name)
 		}
@@ -926,56 +884,18 @@ func (r *Reaper) orphanCLIFiles(id string, names []string, round *sweepRound) []
 // A sidecar carries no workspacePaths, so its session DIR answers; a sidecar with no dir anywhere
 // is stranded (a crash between removals) and stays reclaimable.
 func (r *Reaper) sidecarReapable(runs *runLookup, sessionID string) bool {
-	dirs := sessionDirs(r.sessionsDir, sessionID)
-	stranded := true
+	id, err := kirocli.ParseSessionID(sessionID)
+	if err != nil {
+		return false
+	}
+	dirs, err := kirocli.SessionDirs(r.sessionsDir, id)
+	if err != nil {
+		return false // a store that cannot be listed cannot prove the sidecar stranded
+	}
 	for _, d := range dirs {
-		info, err := os.Stat(d)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return false // a dir that exists but cannot be judged keeps its sidecar
-		}
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		stranded = false
 		if r.spareReason(runs, d) == spareNone {
 			return true
 		}
 	}
-	return stranded
-}
-
-// sessionDirs answers sessionsDir/<bucket>/<id> for every bucket holding an entry named id, in bucket order. Not
-// filepath.Glob(sessionsDir/*/id): Glob reads and sorts each bucket's whole listing to match a literal name, so a
-// removal of S steps from a bucket of N sessions would cost S*N.
-func sessionDirs(sessionsDir, id string) []string {
-	buckets, err := os.ReadDir(sessionsDir)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, b := range buckets {
-		p := filepath.Join(sessionsDir, b.Name(), id)
-		if _, err := os.Lstat(p); err == nil {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// validSessionID reports whether id is a well-formed KAS session id safe to use in
-// a filesystem glob: the sess_ prefix plus id-safe chars (hex, dashes,
-// underscores — no glob metacharacters, path separators or dots).
-func validSessionID(id string) bool {
-	rest, ok := strings.CutPrefix(id, sessionPrefix)
-	if !ok || rest == "" {
-		return false
-	}
-	for _, c := range rest {
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_':
-		default:
-			return false
-		}
-	}
-	return true
+	return len(dirs) == 0
 }

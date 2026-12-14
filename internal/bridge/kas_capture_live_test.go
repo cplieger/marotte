@@ -137,7 +137,7 @@ func captureScenario(t *testing.T, env *captureEnv, sc scenario) {
 		c.shutdown()
 		if err == nil {
 			// kiro-cli unpacks its runtime at its first engine start, so the version is read after one ran.
-			env.kas = kasVersion(t, env.kiroCLI)
+			env.kas = kasVersion(t, env.cli, env.kiroCLI)
 			err = c.write(sc)
 		}
 		if err == nil {
@@ -1836,11 +1836,11 @@ func checkBinaryVersion(t *testing.T, bin, pin string) {
 	}
 }
 
-// kasVersion reads @kiro/agent's version from the runtime the pinned kiro-cli unpacked, found as
+// kasVersion reads @kiro/agent's version from the runtime the pinned kiro-cli at bin unpacked, found as
 // kiro-cli finds it.
-func kasVersion(t *testing.T, pin string) string {
+func kasVersion(t *testing.T, bin, pin string) string {
 	t.Helper()
-	server := workspace.KASLookupFromEnv().Find(pin).Server
+	server := workspace.KASLookupFromEnv().Find(bin, pin).Server
 	if server == "" {
 		t.Fatalf("no unpacked agent runtime for kiro-cli %s after an engine start", pin)
 	}

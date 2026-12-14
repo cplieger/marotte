@@ -47,7 +47,7 @@ func TestAttachRemovals_SettlesAnOpenRemovalAtBoot(t *testing.T) {
 		`{"workflowId":"wf_1","sessions":[{"sessionId":"sess_s1"}]}`)
 	step := filepath.Join(sessions, "steps", "sess_s1")
 	writeFile(t, filepath.Join(step, "session.json"),
-		`{"workspacePaths":["`+work+`"],"_meta":{"kiro":{"workflow":{"workflowId":"wf_1"}}}}`)
+		`{"id":"sess_s1","workspacePaths":["`+work+`"],"_meta":{"kiro":{"workflow":{"workflowId":"wf_1"}}}}`)
 	copyDir := filepath.Join(sessions, "b2", "workflows", "wf_1")
 	writeFile(t, filepath.Join(copyDir, "workflow-state.json"),
 		`{"status":"completed","workspacePath":"/elsewhere","root":{"children":[{"sessionId":"sess_s1"}]}}`)

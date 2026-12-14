@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // cliFile writes sessions/cli/name, aged by age.
 func cliFile(t *testing.T, sessions, name string, age time.Duration) string {
 	t.Helper()
-	dir := filepath.Join(sessions, cliDirName)
+	dir := filepath.Join(sessions, kirocli.CLIDirName)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +131,7 @@ func TestReap_AStrandedSidecarIsJournaled(t *testing.T) {
 	t.Run("a sidecar whose session folder exists is put back", func(t *testing.T) {
 		_, sessions := store(t)
 		makeSessionIn(t, sessions, "otherhash", "sess_dup", old, `{"workspacePaths":["/other/ws"]}`)
-		sidecar := filepath.Join(sessions, cliDirName, "sess_dup.history")
+		sidecar := filepath.Join(sessions, kirocli.CLIDirName, "sess_dup.history")
 		r := testReaper(t, sessions, testWorkspace)
 
 		n, err := r.trashCLIFiles("sess_dup", []string{"sess_dup.history"})
@@ -153,7 +155,7 @@ func TestReap_AStrandedSidecarIsJournaled(t *testing.T) {
 	t.Run("a reaped folder's sidecars are objects of its entry", func(t *testing.T) {
 		_, sessions := store(t)
 		makeSession(t, sessions, "h", "sess_gone", 0)
-		sidecar := filepath.Join(sessions, cliDirName, "sess_gone.history")
+		sidecar := filepath.Join(sessions, kirocli.CLIDirName, "sess_gone.history")
 
 		testReaper(t, sessions, testWorkspace).Reap("sess_gone")
 

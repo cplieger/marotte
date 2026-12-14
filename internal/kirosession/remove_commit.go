@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cplieger/go/kirocli"
 	"golang.org/x/sys/unix"
 )
 
@@ -116,10 +117,10 @@ func (s *settler) wentBack(d *decision) error {
 func (r *Reaper) locHandles(owned []ownedLoc) ([]locHandle, error) {
 	out := make([]locHandle, 0, len(owned))
 	for i := range owned {
-		h := locHandle{base: baseHome, path: storeDirName + "/" + owned[i].bucket + "/" + workflowsDirName}
+		h := locHandle{base: baseHome, path: kirocli.SessionsDirName + "/" + owned[i].bucket + "/" + kirocli.WorkflowsDirName}
 		root := r.roots.Home
 		if owned[i].bucket == "" {
-			h.base, h.path = r.workspaceRoot, ".kiro/"+workflowsDirName
+			h.base, h.path = r.workspaceRoot, ".kiro/"+kirocli.WorkflowsDirName
 			root = r.roots.Work[r.workspaceRoot]
 		}
 		if root == nil {
@@ -269,7 +270,7 @@ func (*settler) notMoved(i int, d *decision, err error) error {
 // trimFolders moves each step folder the trim's bucket holds: intent with its sidecar set, move, the folder check,
 // moved, the post-move claim check, final. A failed claim check puts the folder back and stops the trim.
 func (s *settler) trimFolders(d *decision) error {
-	dir := storeDirName + "/" + d.bucket
+	dir := kirocli.SessionsDirName + "/" + d.bucket
 	src, err := s.walk(baseHome, dir)
 	if src == nil || err != nil {
 		return err

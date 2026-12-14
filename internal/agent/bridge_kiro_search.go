@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/go/systembin"
 	"github.com/cplieger/marotte/internal/kirosearch"
 	"github.com/cplieger/marotte/internal/kirosession"
@@ -147,7 +148,7 @@ func (in *inbound) searchRoots(ctx context.Context, sessionID marotte.SessionID)
 	if err != nil {
 		return granted, granted
 	}
-	session, ok := kirosession.WorkspacePaths(filepath.Join(home, "sessions"), string(sessionID))
+	session, ok := kirosession.WorkspacePaths(filepath.Join(home, kirocli.SessionsDirName), string(sessionID))
 	if !ok {
 		return granted, granted
 	}

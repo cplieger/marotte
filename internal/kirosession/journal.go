@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/ids"
 )
 
@@ -70,8 +71,7 @@ const (
 	baseHome   = "home"
 	baseConfig = "config"
 
-	storeDirName = "sessions"
-	runsDirName  = "runs"
+	runsDirName = "runs"
 )
 
 // ErrJournalUnread is every destructive entry point's refusal while the journal cannot be opened, read or trusted.
@@ -485,7 +485,7 @@ func validPhase(e *journalEntry, row *journalRow) error {
 
 func validOwed(steps []string) error {
 	for _, id := range steps {
-		if !validSessionID(id) {
+		if _, err := kirocli.ParseSessionID(id); err != nil {
 			return bad("owed step %q", id)
 		}
 	}
@@ -555,7 +555,7 @@ func validSubject(row *journalRow) error {
 
 func validSteps(steps []stepRef, locations int) error {
 	for _, s := range steps {
-		if !validSessionID(s.ID) {
+		if _, err := kirocli.ParseSessionID(s.ID); err != nil {
 			return bad("step %q", s.ID)
 		}
 		for _, i := range s.Locs {
@@ -632,7 +632,7 @@ func validObject(e *journalEntry, row *journalRow) error {
 			return bad("run intent %d location", row.N)
 		}
 	case objStep:
-		if !validSessionID(row.ID) || row.ID != row.Src.Name {
+		if _, err := kirocli.ParseSessionID(row.ID); err != nil || row.ID != row.Src.Name {
 			return bad("step intent %d id %q", row.N, row.ID)
 		}
 		return validSidecars(row, row.ID)
@@ -653,7 +653,8 @@ func validObject(e *journalEntry, row *journalRow) error {
 // validSidecarIntent checks a sidecar's owner: a folder entry's files are its own session's, a v2 stem included; a
 // run's are a step's.
 func validSidecarIntent(e *journalEntry, row *journalRow) error {
-	owner := validSessionID(row.ID)
+	_, err := kirocli.ParseSessionID(row.ID)
+	owner := err == nil
 	if e.Begin.Kind == kindFolder {
 		owner = row.ID == e.Begin.SessionID
 	}
@@ -690,13 +691,13 @@ func (j *removalJournal) validSrcDir(obj string, src *srcRecord) bool {
 	switch obj {
 	case objRun:
 		if home {
-			return len(parts) == 3 && parts[0] == storeDirName && parts[2] == workflowsDirName
+			return len(parts) == 3 && parts[0] == kirocli.SessionsDirName && parts[2] == kirocli.WorkflowsDirName
 		}
-		return slices.Contains(j.work, src.Base) && src.Dir == ".kiro/"+workflowsDirName
+		return slices.Contains(j.work, src.Base) && src.Dir == ".kiro/"+kirocli.WorkflowsDirName
 	case objStep, objFolder:
-		return home && len(parts) == 2 && parts[0] == storeDirName && parts[1] != cliDirName
+		return home && len(parts) == 2 && parts[0] == kirocli.SessionsDirName && parts[1] != kirocli.CLIDirName
 	case objSidecar:
-		return home && src.Dir == storeDirName+"/"+cliDirName
+		return home && src.Dir == kirocli.SessionsDirName+"/"+kirocli.CLIDirName
 	case objLog:
 		return src.Base == baseConfig && src.Dir == runsDirName
 	}
@@ -714,7 +715,7 @@ func entryID(name string) (string, bool) {
 		return "", false
 	}
 	// ids.ValidSessionID admits a dead v2-engine file's stem, which names a folder entry of cli files.
-	if runEntryID(id) || validSessionID(id) || ids.ValidSessionID(id) {
+	if _, err := kirocli.ParseSessionID(id); err == nil || runEntryID(id) || ids.ValidSessionID(id) {
 		return id, true
 	}
 	return "", false
