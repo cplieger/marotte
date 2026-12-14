@@ -86,14 +86,14 @@ func largestBot() File {
 func TestEncode_TheLargestBotOneSaveHoldsFitsUnderE(t *testing.T) {
 	f := largestBot()
 	if n := saveBytes(&f); n == 0 || n > maxSave {
-		t.Fatalf("the largest Bot's Create bot is %d bytes, not one save of at most %d", n, maxSave)
+		t.Fatalf("the largest Bot's Create Bot is %d bytes, not one save of at most %d", n, maxSave)
 	}
 	if n, e := len(encode(f)), maxEncodeBytes(); n == 0 || n > e {
 		t.Errorf("the largest Bot encodes to %d bytes, want 1 to E = %d", n, e)
 	}
 }
 
-// clientBody is the example file's Create bot as the page's JSON.stringify writes it, with ids of the longest
+// clientBody is the example file's Create Bot as the page's JSON.stringify writes it, with ids of the longest
 // shape the client mints and the largest base_version.
 const clientBody = `{"type":"bot_save","chat_id":"c-00000000000000000000000000000000","payload":{"name":"CI watcher",` +
 	`"goal":"Keep CI green on cplieger/marotte and tell me what breaks.","steering":"Answer in English.",` +

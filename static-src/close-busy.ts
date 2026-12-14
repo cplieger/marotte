@@ -265,7 +265,7 @@ async function askToLeave(
   return close;
 }
 
-/** A Bot draft is started only by Create bot, so its × asks only about the edits its store holds. */
+/** A Bot draft is started only by Create Bot, so its × asks only about the edits its store holds. */
 async function askToDiscard(ref: string): Promise<boolean> {
   const yes = await confirm({
     title: "Discard this Bot?",

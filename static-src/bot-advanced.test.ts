@@ -99,6 +99,7 @@ import {
   visible,
 } from "./__test-helpers__/bot-page.js";
 import type { BotFile, BotImportAnswer, BotSetup } from "./wire/types.gen.js";
+import type { ModelInfo } from "./types.js";
 import { editorFor, edit as editStore } from "./bot-editor.js";
 import { unsavedOwners } from "./unsaved.js";
 
@@ -111,14 +112,14 @@ const LEAVE: Confirmation = {
   cancelLabel: "Stay",
 };
 
-const MODELS = [
-  {
-    model_id: "claude-sonnet-4.5",
-    model_name: "Claude Sonnet 4.5",
-    effort_tiers: ["low", "medium", "high"],
-  },
-  { model_id: "claude-haiku-4.5", model_name: "Claude Haiku 4.5" },
-];
+const SONNET: ModelInfo = {
+  model_id: "claude-sonnet-4.5",
+  model_name: "Claude Sonnet 4.5",
+  effort_tiers: ["low", "medium", "high"],
+};
+const HAIKU: ModelInfo = { model_id: "claude-haiku-4.5", model_name: "Claude Haiku 4.5" };
+const AUTO: ModelInfo = { model_id: "auto", model_name: "Auto" };
+const MODELS = [SONNET, HAIKU];
 
 let style: HTMLStyleElement;
 let shell: HTMLElement;
@@ -281,16 +282,16 @@ describe("the page", () => {
     expect(height(page().querySelector(".bot-adv-name"))).toBeCloseTo(save, 0);
   });
 
-  it("offers Create bot on a draft and Save changes on a started Bot, one each", async () => {
+  it("offers Create Bot on a draft and Save changes on a started Bot, one each", async () => {
     await showDraft();
     await followAdvanced();
-    expect(buttons(page(), "Create bot")).toHaveLength(1);
+    expect(buttons(page(), "Create Bot")).toHaveLength(1);
     expect(buttons(page(), "Save changes")).toEqual([]);
     mockConfirm.mockResolvedValue(true);
     await closeBotAdvanced();
     await openBotPage();
     expect(buttons(page(), "Save changes")).toHaveLength(1);
-    expect(buttons(page(), "Create bot")).toEqual([]);
+    expect(buttons(page(), "Create Bot")).toEqual([]);
   });
 
   it("draws no Cancel, Discard or Delete", async () => {
@@ -374,6 +375,65 @@ describe("the page", () => {
     model.value = "claude-haiku-4.5";
     model.dispatchEvent(new Event("change", { bubbles: true }));
     expect(() => field("Effort")).toThrow();
+  });
+
+  describe("with no model or effort saved", () => {
+    const UNSET = { model: "", effort: "" };
+    const LISTED = [{ ...SONNET, default_effort_level: "medium", is_default: true }, HAIKU, AUTO];
+    const texts = (s: HTMLSelectElement): string[] => [...s.options].map((o) => o.text);
+
+    it("names the model a chat opens on, marked (default), among real models only, and saves neither", async () => {
+      setCatalogModels(LISTED);
+      await openBotPage([rule("R1", checkIn())], UNSET);
+      const model = field<HTMLSelectElement>("Model");
+      expect(texts(model)).toEqual(["Claude Sonnet 4.5 (default)", "Claude Haiku 4.5", "Auto"]);
+      expect(model.selectedOptions[0]?.text).toBe("Claude Sonnet 4.5 (default)");
+      const effort = field<HTMLSelectElement>("Effort");
+      expect(texts(effort)).toEqual(["low", "medium (default)", "high"]);
+      expect(effort.selectedOptions[0]?.text).toBe("medium (default)");
+      type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
+      button("Save changes").click();
+      await vi.waitFor(() => {
+        expect(saves()).toHaveLength(1);
+      });
+      expect(saves()[0]).not.toHaveProperty("model");
+      expect(saves()[0]).not.toHaveProperty("effort");
+    });
+
+    it("follows kiro-cli's saved default model over the catalog's", async () => {
+      setCatalogModels(LISTED);
+      server.kiroDefaultModel = "claude-haiku-4.5";
+      await openBotPage([rule("R1", checkIn())], UNSET);
+      const model = field<HTMLSelectElement>("Model");
+      await vi.waitFor(() => {
+        expect(model.selectedOptions[0]?.text).toBe("Claude Haiku 4.5 (default)");
+      });
+      expect(texts(model)).toEqual(["Claude Sonnet 4.5", "Claude Haiku 4.5 (default)", "Auto"]);
+      expect(() => field("Effort")).toThrow();
+    });
+
+    it("names Auto the default when the catalog marks no model", async () => {
+      setCatalogModels([SONNET, HAIKU, AUTO]);
+      await openBotPage([rule("R1", checkIn())], UNSET);
+      const model = field<HTMLSelectElement>("Model");
+      expect(model.selectedOptions[0]?.text).toBe("Auto (default)");
+      expect(texts(model)).toEqual(["Claude Sonnet 4.5", "Claude Haiku 4.5", "Auto (default)"]);
+    });
+
+    it("pins the default model when a Bot with another saved model picks it", async () => {
+      setCatalogModels(LISTED);
+      await openBotPage([rule("R1", checkIn())], { model: "claude-haiku-4.5", effort: "" });
+      const model = field<HTMLSelectElement>("Model");
+      expect(model.selectedOptions[0]?.text).toBe("Claude Haiku 4.5");
+      model.value = [...model.options].find((o) => o.text.endsWith("(default)"))?.value ?? "";
+      model.dispatchEvent(new Event("change", { bubbles: true }));
+      button("Save changes").click();
+      await vi.waitFor(() => {
+        expect(saves()).toHaveLength(1);
+      });
+      expect(saves()[0]).toMatchObject({ model: "claude-sonnet-4.5" });
+      expect(saves()[0]).not.toHaveProperty("effort");
+    });
   });
 
   it.each([
@@ -546,7 +606,7 @@ describe("Save changes", () => {
     expect(saves()).toHaveLength(1);
   });
 
-  it("closes a draft's tab when Create bot finds the draft deleted", async () => {
+  it("closes a draft's tab when Create Bot finds the draft deleted", async () => {
     vi.mocked(tabIdFor).mockImplementation((kind, ref) =>
       kind === "chat" && ref === "c-draft" ? "t-draft" : "",
     );
@@ -559,7 +619,7 @@ describe("Save changes", () => {
       error: "this Bot no longer exists",
     });
     type(field<HTMLTextAreaElement>("Goal"), "Triage the inbox.");
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(vi.mocked(closeTab)).toHaveBeenCalledWith("t-draft");
     });
@@ -863,7 +923,7 @@ describe("the composer beside the page", () => {
 // ---- a draft on the page ------------------------------------------------------------------------
 
 describe("a draft on the Advanced page", () => {
-  it("carries what the simple setup held, and Create bot sends the one start", async () => {
+  it("carries what the simple setup held, and Create Bot sends the one start", async () => {
     await showDraft();
     const goal = simple().querySelector("textarea") as HTMLTextAreaElement;
     type(goal, "Watch the queue and tell me what is stuck");
@@ -871,7 +931,7 @@ describe("a draft on the Advanced page", () => {
     expect(field<HTMLTextAreaElement>("Goal").value).toBe(
       "Watch the queue and tell me what is stuck",
     );
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -892,7 +952,7 @@ describe("a draft on the Advanced page", () => {
     await followAdvanced();
     type(field<HTMLTextAreaElement>("Goal"), "Watch the queue");
     type(page().querySelector(".bot-adv-name") as HTMLInputElement, "Queue watcher");
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(saves()[0]?.name).toBe("Queue watcher");
     });
@@ -912,7 +972,7 @@ describe("a draft on the Advanced page", () => {
     expect((page().querySelector(".bot-adv-name") as HTMLInputElement).placeholder).toBe(
       "Queue watcher",
     );
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -936,12 +996,12 @@ describe("a draft on the Advanced page", () => {
     expect(field<HTMLTextAreaElement>("Goal").value).toBe("Review my pull requests");
   });
 
-  /** Create bot on the page, then wait for the started Bot's form. */
+  /** Create Bot on the page, then wait for the started Bot's form. */
   async function createOnPage(): Promise<void> {
     await showDraft([STARTER]);
     await followAdvanced();
     type(field<HTMLTextAreaElement>("Goal"), "Watch the queue");
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -989,7 +1049,7 @@ describe("a draft on the Advanced page", () => {
     },
   );
 
-  it("keeps an edit made during the catch-up read after Create bot, and Save changes writes it with the rename", async () => {
+  it("keeps an edit made during the catch-up read after Create Bot, and Save changes writes it with the rename", async () => {
     await createOnPage();
     const read = deferred();
     server.holdSetup = read;
@@ -1020,13 +1080,13 @@ describe("a draft on the Advanced page", () => {
     expect(page().querySelector(".bot-adv-changed")?.textContent).toBe("");
   });
 
-  it("keeps an edit made while Create bot was out as an unsaved change of the started Bot", async () => {
+  it("keeps an edit made while Create Bot was out as an unsaved change of the started Bot", async () => {
     await showDraft([STARTER]);
     await followAdvanced();
     type(field<HTMLTextAreaElement>("Goal"), "Watch the queue");
     const reply = deferred();
     server.holdReply = reply;
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(server.setup.bot?.started_at).toBe(1);
     });
@@ -1054,7 +1114,7 @@ describe("a draft on the Advanced page", () => {
     await followAdvanced();
     type(field<HTMLTextAreaElement>("Goal"), "Watch the queue");
     server.holdNext = deferred();
-    const create = button("Create bot");
+    const create = button("Create Bot");
     create.click();
     create.click();
     await vi.waitFor(() => {
@@ -1064,13 +1124,13 @@ describe("a draft on the Advanced page", () => {
     server.holdNext?.resolve();
   });
 
-  it("starts the Bot under the name its tab was given while Create bot was out", async () => {
+  it("starts the Bot under the name its tab was given while Create Bot was out", async () => {
     await showDraft([STARTER]);
     await followAdvanced();
     type(field<HTMLTextAreaElement>("Goal"), "Watch the queue");
     const create = deferred();
     server.holdNext = create;
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -1086,10 +1146,10 @@ describe("a draft on the Advanced page", () => {
     expect(page().querySelector(".bot-adv-changed")?.textContent).toBe("");
   });
 
-  it("disables Create bot with its hint while the goal is empty", async () => {
+  it("disables Create Bot with its hint while the goal is empty", async () => {
     await showDraft();
     await followAdvanced();
-    const create = button("Create bot");
+    const create = button("Create Bot");
     expect(create.disabled).toBe(true);
     expect(described(create)).toContain("Say what it should do");
   });
@@ -1297,7 +1357,7 @@ const FILE: BotFile = {
 };
 
 const IMPORTED =
-  "Imported from ci-watcher.marotte-bot.json. Its goal, steering and rule prompts become this Bot's instructions. Read them before you press Create bot, and import files only from people you trust.";
+  "Imported from ci-watcher.marotte-bot.json. Its goal, steering and rule prompts become this Bot's instructions. Read them before you press Create Bot, and import files only from people you trust.";
 const OFF_LINE =
   "Imported turned off: anyone who opens a pull request can start this rule. Turn it on once you have checked it.";
 const SUPERVISED = "This file turns Supervised off. It stays on until you turn it off here.";
@@ -1367,9 +1427,9 @@ describe("importing a Bot file", () => {
     expect(steering.checkVisibility()).toBe(true);
   });
 
-  it("creates the Bot on Create bot only, under new rule and trigger ids", async () => {
+  it("creates the Bot on Create Bot only, under new rule and trigger ids", async () => {
     await importInto();
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -1394,7 +1454,7 @@ describe("importing a Bot file", () => {
     await importInto();
     expect(buttons(page(), "View")).toEqual([]);
     expect(buttons(page(), "Clear memory")).toEqual([]);
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -1437,7 +1497,7 @@ describe("importing a Bot file", () => {
     });
   });
 
-  it("shows an imported-off rule's line on its card with Enabled off, and after Create bot and a reload, Enabled off alone", async () => {
+  it("shows an imported-off rule's line on its card with Enabled off, and after Create Bot and a reload, Enabled off alone", async () => {
     await importInto({
       file: {
         ...FILE,
@@ -1453,7 +1513,7 @@ describe("importing a Bot file", () => {
       (c) => c.closest("label")?.textContent.includes("Enabled") === true,
     );
     expect(enabled?.checked).toBe(false);
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(server.setup.bot?.started_at).toBe(1);
     });
@@ -1488,17 +1548,17 @@ describe("importing a Bot file", () => {
       error: "this Bot's setup has errors",
       body: { error: "this Bot's setup has errors", reason: "bot_invalid", fields: [error] },
     });
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
       expect(invalidControl()).toEqual(fromImport);
     });
   });
 
-  it("sends nothing for a Create bot past one save's 1 MB, and says so at the top", async () => {
+  it("sends nothing for a Create Bot past one save's 1 MB, and says so at the top", async () => {
     await importInto();
     editStore(editorFor("c-draft"), (f) => ({ ...f, steering: "x".repeat(1 << 20) }), "advanced");
-    button("Create bot").click();
+    button("Create Bot").click();
     await vi.waitFor(() => {
       expect(page().querySelector(".bot-adv-notice")?.textContent.trim()).toBe(TOO_BIG);
     });

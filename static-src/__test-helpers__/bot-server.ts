@@ -137,6 +137,8 @@ export const server = {
   setup: setupOf("draft", []),
   setupReads: 0,
   catalog: CATALOG as RuleCatalog,
+  /** kiro-cli's chat.defaultModel as GET /api/kiro-settings answers it, "" for Kiro's own default. */
+  kiroDefaultModel: "",
   /** The next bot_save waits on this before it answers. */
   holdNext: null as Deferred | null,
   /** The next bot_save saves, then waits on this before its answer leaves. */
@@ -181,6 +183,7 @@ export function resetServer(): void {
   server.setup = setupOf("draft", []);
   server.setupReads = 0;
   server.catalog = CATALOG;
+  server.kiroDefaultModel = "";
   server.holdNext = null;
   server.holdReply = null;
   server.refusals = [];
@@ -398,6 +401,12 @@ async function fileRoutes(input: RequestInfo | URL, init?: RequestInit): Promise
       status: a.status,
       headers: { "content-type": "application/json" },
     });
+  }
+  if (url.pathname === "/api/kiro-settings" && req.method === "GET") {
+    return new Response(
+      JSON.stringify({ settings: { "chat.defaultModel": server.kiroDefaultModel } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
   }
   return realFetch(input, init);
 }

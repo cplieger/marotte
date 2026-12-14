@@ -265,7 +265,7 @@ func writeUIGuide(b *strings.Builder, workDir, configDir string) {
 	b.WriteString("middle-click closes; right-click gives \"Pin\"/\"Unpin\", \"Export as Markdown\", \"Export as ")
 	b.WriteString("JSON\". Closing a chat tab ends its running turn and keeps the record while retention is ")
 	b.WriteString("on; a run or subagent tab's × closes the view only\n")
-	b.WriteString("- Bots: \"New Bot\" opens a setup page with a goal box, a few starting points and \"Create bot\"; ")
+	b.WriteString("- Bots: \"New Bot\" opens a setup page with a goal box, when it acts and \"Create Bot\"; ")
 	b.WriteString("\"Advanced setup\" opens the full page with every rule and its conditions. In a Bot's chat the Bot pill ")
 	b.WriteString("in the composer opens its setup, and the title bar's \"Pause Bot\" / \"Resume Bot\" stops or restarts its rules\n")
 	b.WriteString("- Composer: the textarea (\"Message Kiro…\"), then a pill row: context pie (click: ")

@@ -60,6 +60,7 @@
 }
 
 .bot-setup-label {
+  text-align: center;
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
   color: var(--c-text-primary);
@@ -74,6 +75,7 @@
 
 .bot-setup-or {
   margin: var(--sp-1) 0 0;
+  text-align: center;
   font-size: var(--fs-sm);
   color: var(--c-text-secondary);
 }
@@ -82,6 +84,10 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--sp-2);
+}
+
+.bot-setup-starts:has(> :only-child) {
+  grid-template-columns: 1fr;
 }
 
 .bot-setup-start {
@@ -129,6 +135,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: var(--sp-2);
   font-size: var(--fs-sm);
   color: var(--c-text-secondary);
@@ -138,6 +145,10 @@
   flex: 1;
   inline-size: auto;
   max-inline-size: 18rem;
+}
+
+.bot-setup-choice :is(.bot-setup-choice-label, .field-error) {
+  text-align: center;
 }
 
 .bot-setup-choice .field-error {
@@ -190,6 +201,7 @@
 .bot-setup-hint,
 .bot-setup-advanced-help {
   margin: 0;
+  text-align: center;
   font-size: var(--fs-xs);
   color: var(--c-text-tertiary);
 }

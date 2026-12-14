@@ -76,6 +76,9 @@ const screen = (): HTMLElement => document.getElementById("bot-setup") as HTMLEl
 const shown = (): boolean => !screen().classList.contains("hidden") && !screen().hidden;
 const goal = (): HTMLTextAreaElement => screen().querySelector("textarea") as HTMLTextAreaElement;
 const options = (): HTMLElement[] => [...screen().querySelectorAll<HTMLElement>("[role='option']")];
+/** The one starting point, drawn as a plain button while it is the only one and no rule is set. */
+const startCard = (): HTMLButtonElement | null =>
+  screen().querySelector<HTMLButtonElement>("button.bot-setup-start");
 const choice = (): HTMLSelectElement | null => screen().querySelector(".bot-setup-choice select");
 const summary = (): HTMLElement | null => screen().querySelector("[aria-live='polite']");
 const status = (): HTMLElement => screen().querySelector(".bot-setup-status") as HTMLElement;
@@ -198,7 +201,7 @@ async function showDraft(rules: Rule[] = [STARTER]): Promise<void> {
   setSessions([session("c-draft", "draft"), session("c-other")]);
   setPainted("c-draft");
   await vi.waitFor(() => {
-    expect(options()).toHaveLength(1);
+    expect(choice()).not.toBeNull();
   });
 }
 
@@ -261,16 +264,15 @@ describe("a draft's simple setup", () => {
     expect(screen().querySelector(".save-bar, .settings-save, [class*='save-bar']")).toBeNull();
   });
 
-  it("reads top to bottom: heading, description, goal box, the options, the one choice, the summary, Create bot, Advanced setup", async () => {
+  it("reads top to bottom: heading, description, goal box, the one choice, the summary, Create Bot, Advanced setup", async () => {
     await showDraft();
     const order = [
       screen().querySelector(".bot-setup-name"),
       [...screen().querySelectorAll("p")].find((p) => p.textContent.trim() === DESC),
       goal(),
-      screen().querySelector("[role='listbox']"),
       choice(),
       summary(),
-      button("Create bot"),
+      button("Create Bot"),
       screen().querySelector("a.bot-setup-advanced"),
     ];
     expect(order.every((el) => el !== null && el !== undefined)).toBe(true);
@@ -288,15 +290,14 @@ describe("a draft's simple setup", () => {
     expect(goal().placeholder).toBe(PLACEHOLDER);
   });
 
-  it("draws the starting points as one listbox with one Tab stop, Check in regularly selected", async () => {
+  it("draws no picker while check-ins are the one way to act: the check-in's choice and its sentence stand alone", async () => {
     await showDraft();
-    const list = screen().querySelector("[role='listbox']") as HTMLElement;
-    expect(described(list, "aria-labelledby")).toEqual(["Pick when it acts:"]);
-    const [only] = options();
-    expect(only?.textContent).toContain("Check in regularly");
-    expect(only?.textContent).toContain("Picks up where it left off, on a rhythm");
-    expect(only?.getAttribute("aria-selected")).toBe("true");
-    expect(only?.tabIndex).toBe(0);
+    expect(screen().querySelector("[role='listbox'], [role='option']")).toBeNull();
+    expect(startCard()).toBeNull();
+    expect(labels()).not.toContain("Pick when it acts:");
+    const row = screen().querySelector(".bot-setup-choice") as HTMLElement;
+    expect(row.querySelector("label")?.textContent.trim()).toBe("Check in");
+    expect(row.nextElementSibling).toBe(summary());
   });
 
   it("offers the check-in's five rhythms under its label, Every 2 hours chosen, and says what it does", async () => {
@@ -330,9 +331,9 @@ describe("a draft's simple setup", () => {
     }
   });
 
-  it("keeps Create bot disabled, with its hint, until the goal holds more than spaces", async () => {
+  it("keeps Create Bot disabled, with its hint, until the goal holds more than spaces", async () => {
     await showDraft();
-    const create = button("Create bot") as HTMLButtonElement;
+    const create = button("Create Bot") as HTMLButtonElement;
     expect(create.disabled).toBe(true);
     expect(described(create)).toContain("Say what it should do");
     typeGoal("   \n ");
@@ -380,13 +381,10 @@ describe("a draft's simple setup", () => {
         DESC,
         "What should this Bot do?",
         PLACEHOLDER,
-        "Pick when it acts:",
-        "Check in regularly",
-        "Picks up where it left off, on a rhythm",
         "Check in",
         ...RHYTHMS,
         "Checks in every 2 hours, after its last reply.",
-        "Create bot",
+        "Create Bot",
         "Say what it should do",
         ...ADVANCED,
         ...IMPORT,
@@ -429,7 +427,7 @@ describe("the chat view around a draft", () => {
     }
   });
 
-  it("takes the version a write beside it moved, so Create bot is not refused", async () => {
+  it("takes the version a write beside it moved, so Create Bot is not refused", async () => {
     await showDraft();
     const reads = server.setupReads;
     const version = writeBeside({ model: "claude-haiku-4.5" });
@@ -440,9 +438,9 @@ describe("the chat view around a draft", () => {
     await new Promise((r) => setTimeout(r, 50));
     typeGoal("Watch the queue");
     await vi.waitFor(() => {
-      expect((button("Create bot") as HTMLButtonElement).disabled).toBe(false);
+      expect((button("Create Bot") as HTMLButtonElement).disabled).toBe(false);
     });
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -451,11 +449,11 @@ describe("the chat view around a draft", () => {
   });
 });
 
-describe("Create bot", () => {
+describe("Create Bot", () => {
   it("sends one bot_save that starts the Bot with the starter rule, memory on and the draft's model", async () => {
     await showDraft();
     typeGoal("Keep my open pull requests reviewed and tell me what needs me");
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -493,7 +491,7 @@ describe("Create bot", () => {
     await showDraft();
     typeGoal("Morning digest");
     pickChoice("daily-0900");
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -536,7 +534,7 @@ describe("Create bot", () => {
       await new Promise((r) => setTimeout(r, 50));
     }
     typeGoal(typed);
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -548,7 +546,7 @@ describe("Create bot", () => {
     await showDraft();
     typeGoal("Watch the queue");
     server.holdNext = deferred();
-    const create = button("Create bot") as HTMLButtonElement;
+    const create = button("Create Bot") as HTMLButtonElement;
     create.click();
     create.click();
     await vi.waitFor(() => {
@@ -577,7 +575,7 @@ describe("Create bot", () => {
         ],
       },
     });
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     const select = choice() as HTMLSelectElement;
     await vi.waitFor(() => {
       expect(described(select)).toContain("Pick an interval of 5 minutes or more");
@@ -585,7 +583,7 @@ describe("Create bot", () => {
     expect(select.getAttribute("aria-invalid")).toBe("true");
     expect(server.setup.bot?.started_at).toBeUndefined();
     expect(shown()).toBe(true);
-    expect((button("Create bot") as HTMLButtonElement).disabled).toBe(false);
+    expect((button("Create Bot") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("shows a refused goal's sentence beside the goal box", async () => {
@@ -598,20 +596,20 @@ describe("Create bot", () => {
       error: "this Bot's setup has errors",
       body: { fields: [{ field: "goal", error: "Shorten the goal to 8 KiB" }] },
     });
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(described(goal())).toContain("Shorten the goal to 8 KiB");
     });
     expect(goal().getAttribute("aria-invalid")).toBe("true");
   });
 
-  it("shows a 503's line above Create bot, with the goal kept", async () => {
+  it("shows a 503's line above Create Bot, with the goal kept", async () => {
     await showDraft();
     typeGoal("Watch the queue");
     const line =
       "Could not reach GitHub to check cplieger/marotte. Nothing was created. Try again.";
     server.refusals.push({ ok: false, status: 503, error: line });
-    const create = button("Create bot") as HTMLButtonElement;
+    const create = button("Create Bot") as HTMLButtonElement;
     create.click();
     await vi.waitFor(() => {
       expect(screen().querySelector(".bot-setup-notice")?.textContent.trim()).toBe(line);
@@ -625,7 +623,7 @@ describe("Create bot", () => {
   it("leaves the screen once the server says the Bot runs", async () => {
     await showDraft();
     typeGoal("Watch the queue");
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -635,11 +633,11 @@ describe("Create bot", () => {
     });
   });
 
-  /** Create bot from a draft, then open the started Bot's cover over its transcript, which the save's answer drew. */
+  /** Create Bot from a draft, then open the started Bot's cover over its transcript, which the save's answer drew. */
   async function createThenOpen(): Promise<void> {
     await showDraft();
     typeGoal("Watch the queue");
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -655,7 +653,7 @@ describe("Create bot", () => {
     openBotSetup("c-draft");
     await vi.waitFor(() => {
       expect(goal().value).toBe("Watch the queue");
-      expect(options()).toHaveLength(1);
+      expect(choice()).not.toBeNull();
     });
     expect(server.setupReads).toBe(reads);
   }
@@ -685,7 +683,7 @@ describe("Create bot", () => {
     },
   );
 
-  it("keeps a goal typed during a read after Create bot that another device's goal crosses, and asks which to keep", async () => {
+  it("keeps a goal typed during a read after Create Bot that another device's goal crosses, and asks which to keep", async () => {
     await createThenOpen();
     const read = deferred();
     server.holdSetup = read;
@@ -718,12 +716,12 @@ describe("Create bot", () => {
     expect(labels()).not.toContain("Also changed on another device: Goal.");
   });
 
-  it("saves a goal typed while Create bot was out to the Bot it started", async () => {
+  it("saves a goal typed while Create Bot was out to the Bot it started", async () => {
     await showDraft([STARTER]);
     typeGoal("Watch the queue");
     const reply = deferred();
     server.holdReply = reply;
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(server.setup.bot?.started_at).toBe(1);
     });
@@ -743,7 +741,7 @@ describe("Create bot", () => {
     expect(saves()[0]).toMatchObject({ goal: "Watch the queue", start: true });
   });
 
-  it("closes a draft's tab when Create bot finds the draft deleted", async () => {
+  it("closes a draft's tab when Create Bot finds the draft deleted", async () => {
     vi.mocked(tabIdFor).mockImplementation((kind, ref) =>
       kind === "chat" && ref === "c-draft" ? "t-draft" : "",
     );
@@ -755,7 +753,7 @@ describe("Create bot", () => {
       error: "this Bot no longer exists",
     });
     typeGoal("Triage the inbox.");
-    button("Create bot")?.click();
+    button("Create Bot")?.click();
     await vi.waitFor(() => {
       expect(vi.mocked(closeTab)).toHaveBeenCalledWith("t-draft");
     });
@@ -793,7 +791,7 @@ describe("the default path, counted", () => {
       document.addEventListener("click", count, { capture: true });
       try {
         await userEvent.keyboard("Keep my open pull requests reviewed");
-        await userEvent.click(button("Create bot") as HTMLButtonElement);
+        await userEvent.click(button("Create Bot") as HTMLButtonElement);
         await vi.waitFor(() => {
           expect(saves()).toHaveLength(1);
         });
@@ -864,12 +862,12 @@ describe("the tab's × on a draft", () => {
     await expect(close().verdict).resolves.toBe(true);
   });
 
-  it("starts nothing on a Create bot pressed after Discard, while the tab is still closing", async () => {
+  it("starts nothing on a Create Bot pressed after Discard, while the tab is still closing", async () => {
     await showDraft();
     typeGoal("Watch the queue");
     mockConfirm.mockResolvedValueOnce(true);
     await expect(close().verdict).resolves.toBe(true);
-    (button("Create bot") as HTMLButtonElement).click();
+    (button("Create Bot") as HTMLButtonElement).click();
     await new Promise((r) => setTimeout(r, 50));
     expect(saves()).toEqual([]);
   });
@@ -911,16 +909,16 @@ describe("a started Bot's simple setup", () => {
     expect(shown()).toBe(false);
   });
 
-  it("draws no Create bot, Cancel, Discard or Delete", async () => {
+  it("draws no Create Bot, Cancel, Discard or Delete", async () => {
     await showBot([rule("R1", checkIn())]);
-    for (const name of ["Create bot", "Cancel", "Discard", "Delete"]) {
+    for (const name of ["Create Bot", "Cancel", "Discard", "Delete"]) {
       expect(buttons(name), name).toEqual([]);
     }
   });
 
   it("shows one simple rule as its option and choice, with Run now under the summary line", async () => {
     await showBot([rule("R1", checkIn({}, every(360)))]);
-    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(options()).toEqual([]);
     expect(choice()?.value).toBe("every-360");
     expect(summary()?.textContent).toBe("Checks in every 6 hours, after its last reply.");
     const run = button("Run now") as HTMLButtonElement;
@@ -1190,13 +1188,14 @@ describe("a started Bot's simple setup", () => {
     expect(server.setup.bot?.rules?.[0]?.spec).toEqual(checkIn({}, every(60)));
   });
 
-  it("offers the options with none selected when the Bot has no rule, and a pick adds one", async () => {
+  it("offers the one starting point as a button when the Bot has no rule, and its press adds one", async () => {
     await showBot([]);
     expect(screen().textContent).toContain(NO_RULES);
-    expect(options()[0]?.getAttribute("aria-selected")).toBe("false");
+    expect(options()).toEqual([]);
+    expect(startCard()?.getAttribute("aria-selected")).toBeNull();
     expect(choice()).toBeNull();
     expect(buttons("Run now")).toEqual([]);
-    (options()[0] as HTMLElement).click();
+    (startCard() as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(saves()).toHaveLength(1);
     });
@@ -1326,7 +1325,7 @@ describe("a started Bot's simple setup", () => {
     expect(goal().readOnly).toBe(true);
     read.resolve();
     await vi.waitFor(() => {
-      expect(options()).toHaveLength(1);
+      expect(choice()).not.toBeNull();
     });
     expect(goal().readOnly).toBe(false);
     expect(choice()?.value).toBe("every-120");
@@ -1612,7 +1611,7 @@ describe("a started Bot's simple setup", () => {
 
   it("names a new rule by the ids it was given when added, in its next save too", async () => {
     await showBot([]);
-    (options()[0] as HTMLElement).click();
+    (startCard() as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(status().textContent.trim()).toBe("Saved");
     });
@@ -1738,18 +1737,13 @@ describe("a started Bot's simple setup", () => {
 
   describe("says exactly the words a created Bot's setup lists", () => {
     const head = ["Back to chat", "Inbox triage", DESC, "What should this Bot do?", PLACEHOLDER];
-    const options = [
-      "Pick when it acts:",
-      "Check in regularly",
-      "Picks up where it left off, on a rhythm",
-    ];
+    const card = ["Check in regularly", "Picks up where it left off, on a rhythm"];
 
     it("with one simple rule", async () => {
       await showBot([rule("R1", checkIn())]);
       expect(labels()).toEqual(
         [
           ...head,
-          ...options,
           "Check in",
           ...RHYTHMS,
           "Checks in every 2 hours, after its last reply.",
@@ -1772,13 +1766,13 @@ describe("a started Bot's simple setup", () => {
     it("with that rule switched off", async () => {
       await showBot([rule("R1", checkIn({ enabled: false }))]);
       expect(labels()).toEqual(
-        [...head, ...options, "Check in", ...RHYTHMS, OFF, "Run now", ...ADVANCED].sort(),
+        [...head, "Check in", ...RHYTHMS, OFF, "Run now", ...ADVANCED].sort(),
       );
     });
 
     it("with no rule", async () => {
       await showBot([]);
-      expect(labels()).toEqual([...head, ...options, NO_RULES, ...ADVANCED].sort());
+      expect(labels()).toEqual([...head, NO_RULES, ...card, ...ADVANCED].sort());
     });
 
     it("with several rules", async () => {
@@ -1830,6 +1824,43 @@ describe("centred like the empty chat", () => {
       wrap.width,
       wrap.height,
     ]);
+  });
+
+  it("lines every part of a draft's column up on the column's centre", async () => {
+    await showDraft();
+    const col = (screen().querySelector(".bot-setup-col") as HTMLElement).getBoundingClientRect();
+    const axis = col.left + col.width / 2;
+    /** The centre of what `el` draws, its text and controls, not of the box the column stretches. */
+    const inkCentre = (el: Element): number => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const box =
+        el instanceof HTMLTextAreaElement
+          ? el.getBoundingClientRect()
+          : range.getBoundingClientRect();
+      return box.left + box.width / 2;
+    };
+    const parts: [string, Element | null | undefined][] = [
+      ["heading", screen().querySelector(".bot-setup-name")],
+      ["description", screen().querySelector(".bot-setup-desc")],
+      ["goal label", goal().labels?.[0]],
+      ["goal box", goal()],
+      ["choice", screen().querySelector(".bot-setup-choice")],
+      ["summary", summary()],
+      ["Create Bot", button("Create Bot")],
+      ["its hint", screen().querySelector(".bot-setup-hint")],
+      ["Advanced setup", screen().querySelector("a.bot-setup-advanced")?.parentElement],
+      ["Import a Bot file…", screen().querySelector(".bot-setup-import")?.parentElement],
+    ];
+    for (const [name, el] of parts) {
+      expect(el, name).toBeTruthy();
+      expect(Math.abs(inkCentre(el as Element) - axis), name).toBeLessThan(1);
+    }
+    for (const line of screen().querySelectorAll(".bot-setup-col p, .bot-setup-col span, label")) {
+      if (visible(line) && getComputedStyle(line).display === "block") {
+        expect(getComputedStyle(line).textAlign, line.className).toBe("center");
+      }
+    }
   });
 
   it("scrolls inside its own box when the column is taller than the pane", async () => {
@@ -2010,7 +2041,7 @@ describe("Import a Bot file…", () => {
       );
     });
     expect(goal().value).toBe("");
-    expect(options()).toHaveLength(1);
+    expect(options()).toEqual([]);
     expect(choice()?.value).toBe("every-120");
     expect(saves()).toEqual([]);
   });

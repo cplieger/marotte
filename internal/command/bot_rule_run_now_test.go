@@ -159,7 +159,7 @@ func TestCmdBotRuleRunNow_WithNoEngineIsUnavailable(t *testing.T) {
 	}
 }
 
-// The starter rule is a check-in, preselected on a new draft: a goal and Create bot give a Bot that checks in every
+// The starter rule is a check-in, preselected on a new draft: a goal and Create Bot give a Bot that checks in every
 // two hours after its last reply.
 func TestCmdCreateChat_ABotStartsWithTheStarterRuleUnarmed(t *testing.T) {
 	store := testsupport.NewInMemoryChatStore()

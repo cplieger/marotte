@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/botfile"
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
 )
@@ -119,6 +121,33 @@ func failBotFileWrites(t *testing.T, fail func(marotte.ChatID) bool) {
 }
 
 const botFileWarn = "bots: the Bot file copy could not be written"
+
+// The warning's error is outside text (a path, an OS message), so it is logged in logsafe.Field's single-line,
+// capped form.
+func TestBotFile_AFailedCopyLogsItsErrorAsOneSafeLine(t *testing.T) {
+	logs := captureStoreSlog(t)
+	s, _ := newTestStore(t)
+	seedBotChat(t, s, "b1", botFileTestBot())
+	fault := "open bot.json:\nforged=line \x1b[31m" + strings.Repeat("x", 400)
+	prev := botFileWriteFault
+	botFileWriteFault = func(marotte.ChatID) error { return errors.New(fault) }
+	t.Cleanup(func() { botFileWriteFault = prev })
+
+	mutateBot(t, s, "b1", func(c *marotte.Chat) { c.Bot.Goal = "A new goal." })
+
+	var want bytes.Buffer
+	slog.New(slog.NewTextHandler(&want, nil)).Warn("", "chat_id", "b1", "error", logsafe.Field(fault))
+	attrs := want.String()[strings.Index(want.String(), "chat_id="):]
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, botFileWarn) {
+			if !strings.HasSuffix(line, attrs) {
+				t.Fatalf("warning = %q, want it to end %q", line, attrs)
+			}
+			return
+		}
+	}
+	t.Fatalf("no %q in:\n%s", botFileWarn, logs)
+}
 
 func botFileWarns(log string, id marotte.ChatID) int {
 	n := 0

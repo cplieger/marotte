@@ -1,9 +1,11 @@
 // The Advanced page: a Bot's whole setup at /chat/{id}/bot, one form with one Save. It paints the
 // Bot's editor store (bot-editor.ts), which the simple setup shares, and holds only view state: a started Bot's
-// edits wait there for Save changes, a draft's for Create bot.
+// edits wait there for Save changes, a draft's for Create Bot.
 import { computed, effect, signal, touch, untracked } from "@cplieger/reactive";
 import { el } from "@cplieger/reactive/dom";
 import { clearBotMemory, exportBot, loadBotMemory, runRuleNow } from "./actions/bots.js";
+import { DEFAULT_MODEL_KEY } from "./actions/settings.js";
+import { apiGet } from "./api-client.js";
 import {
   anyDirty,
   createName,
@@ -75,7 +77,7 @@ const EXPORT_UNSAVED = "Exports the saved Bot. Save first to include your change
 const NOTED = ["model", "effort", "supervised"] as const;
 
 const importedFrom = (file: string): string =>
-  `Imported from ${file}. Its goal, steering and rule prompts become this Bot's instructions. Read them before you press Create bot, and import files only from people you trust.`;
+  `Imported from ${file}. Its goal, steering and rule prompts become this Bot's instructions. Read them before you press Create Bot, and import files only from people you trust.`;
 
 /** The memory file's text while View shows it, by chat. */
 const memoryTexts = new Map<string, string>();
@@ -344,6 +346,46 @@ interface Refs {
 let refs: Refs | null = null;
 let drawnModels = "";
 
+/** KAS's Auto model id. */
+const MODEL_AUTO = "auto";
+
+/** kiro-cli's chat.defaultModel as the server resolves it for a new chat ("" for Kiro's own default), unless the
+ *  model list lacks it; "" until read. */
+const kiroDefault = signal("");
+
+/** Read the model a new chat opens on, which an unset Bot model follows. */
+function readKiroDefault(): void {
+  void apiGet<{ settings?: Record<string, string>; unavailable?: string[] }>(
+    `/api/kiro-settings?keys=${DEFAULT_MODEL_KEY}`,
+  ).then((payload) => {
+    if (payload !== null) {
+      const withheld = payload.unavailable?.includes(DEFAULT_MODEL_KEY) === true;
+      kiroDefault.value = withheld ? "" : (payload.settings?.[DEFAULT_MODEL_KEY] ?? "");
+    }
+  });
+}
+
+/** The listed model an unset Bot model runs on: kiro-cli's saved default, else the one Kiro marks, else Auto; ""
+ *  when the list names none of them. */
+function defaultModelID(): string {
+  const models = getCachedModels();
+  const saved = kiroDefault.value;
+  return (
+    [saved, models.find((m) => m.is_default === true)?.model_id ?? "", MODEL_AUTO].find(
+      (id) => id !== "" && models.some((m) => m.model_id === id),
+    ) ?? ""
+  );
+}
+
+/** The listed tier `model` runs on when no effort is chosen: kiro-cli's saved level for it, else its own default. */
+function defaultTier(model: string, tiers: readonly string[]): string {
+  const info = getCachedModels().find((m) => m.model_id === model);
+  return (
+    [getEffortDefaultFor(model), info?.default_effort_level ?? ""].find((t) => tiers.includes(t)) ??
+    ""
+  );
+}
+
 function setValue(c: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   if (c.value !== value) {
     c.value = value;
@@ -352,15 +394,12 @@ function setValue(c: HTMLInputElement | HTMLTextAreaElement, value: string): voi
 
 /** The effort a model change keeps: the old one when the new model offers it, else that model's default. */
 function effortFor(model: string, effort: string): string {
-  const info = getCachedModels().find((m) => m.model_id === model);
-  const tiers = info?.effort_tiers ?? [];
+  const runs = model === "" ? defaultModelID() : model;
+  const tiers = getCachedModels().find((m) => m.model_id === runs)?.effort_tiers ?? [];
   if (tiers.length === 0 || tiers.includes(effort)) {
     return tiers.length === 0 ? "" : effort;
   }
-  return (
-    [getEffortDefaultFor(model), info?.default_effort_level ?? ""].find((t) => tiers.includes(t)) ??
-    ""
-  );
+  return effort === "" ? "" : defaultTier(runs, tiers);
 }
 
 function option(value: string, text: string): HTMLOptionElement {
@@ -396,18 +435,42 @@ function drawModel(r: Refs, f: Form): void {
     drawnModels = "";
     return;
   }
-  const tiers = models.find((m) => m.model_id === f.model)?.effort_tiers ?? [];
-  const key = canon([models.map((m) => [m.model_id, m.model_name]), f.model, tiers, f.effort]);
+  const def = defaultModelID();
+  const runs = f.model === "" ? def : f.model;
+  const tiers = models.find((m) => m.model_id === runs)?.effort_tiers ?? [];
+  const defTier = defaultTier(runs, tiers);
+  const key = canon([
+    models.map((m) => [m.model_id, m.model_name]),
+    f.model,
+    def,
+    tiers,
+    defTier,
+    f.effort,
+  ]);
   if (key !== drawnModels) {
     drawnModels = key;
-    const known = models.some((m) => m.model_id === f.model);
+    // The default's entry stands for "unset" while nothing is chosen, and names the model once one is: a save omits
+    // an unset model, so picking it back from another must send its id.
+    const pick = (id: string, chosen: string): string => (chosen === "" ? "" : id);
+    const known = f.model === "" ? def !== "" : models.some((m) => m.model_id === f.model);
     r.model.replaceChildren(
-      ...(known ? [] : [option(f.model, f.model === "" ? "The default model" : f.model)]),
-      ...models.map((m) => option(m.model_id, m.model_name)),
+      ...(known ? [] : [option(f.model, f.model === "" ? "Kiro default" : f.model)]),
+      ...models.map((m) =>
+        m.model_id === def
+          ? option(pick(m.model_id, f.model), `${m.model_name} (default)`)
+          : option(m.model_id, m.model_name),
+      ),
     );
+    const tierKnown = f.effort === "" ? defTier !== "" : tiers.includes(f.effort);
     r.effort.replaceChildren(
-      ...(tiers.includes(f.effort) ? [] : [option(f.effort, "The model's default")]),
-      ...tiers.map((t) => option(t, effortLabel({ id: t }))),
+      ...(tierKnown
+        ? []
+        : [option(f.effort, f.effort === "" ? "Default" : effortLabel({ id: f.effort }))]),
+      ...tiers.map((t) =>
+        t === defTier
+          ? option(pick(t, f.effort), `${effortLabel({ id: t })} (default)`)
+          : option(t, effortLabel({ id: t })),
+      ),
     );
   }
   r.model.value = f.model;
@@ -706,7 +769,7 @@ function build(root: HTMLElement): Refs {
         "aria-describedby": "bot-adv-create-hint",
         onclick: onShown(onCreate),
       },
-      "Create bot",
+      "Create Bot",
     ) as HTMLButtonElement,
     createHint: el(
       "span",
@@ -937,6 +1000,7 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
       // Before the paint, which may focus a field an error is under; focusing after it would blur that field,
       // whose blur check clears the error.
       if (v.id !== was) {
+        readKiroDefault();
         refs?.back.focus();
       }
       paint();
@@ -962,6 +1026,7 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
   effect(() => {
     touch(revision);
     touch(shownSettingsSignal);
+    touch(kiroDefault);
     watchCatalog();
     watchRuleCatalog();
     watchEditors();
@@ -1002,6 +1067,7 @@ export function _resetBotAdvancedForTest(): void {
   bound = null;
   refs?.rules.reset();
   drawnModels = "";
+  kiroDefault.value = "";
   drawnErrors = { of: null, rest: "" };
   _resetRuleCatalogForTest();
   _resetBotViewForTest();

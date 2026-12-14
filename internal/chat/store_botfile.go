@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/go/filesafe"
 	"github.com/cplieger/marotte/internal/botfile"
+	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -88,7 +89,8 @@ func (s *Store) syncBotFile(ctx context.Context, chatID marotte.ChatID, c *marot
 	}
 	if err != nil {
 		if s.botFiles.firstFailure(chatID) {
-			slog.Warn("bots: the Bot file copy could not be written", "chat_id", chatID, "error", err)
+			slog.Warn("bots: the Bot file copy could not be written",
+				"chat_id", logsafe.Field(string(chatID)), "error", logsafe.Field(err.Error()))
 		}
 		return
 	}
@@ -146,7 +148,8 @@ func (s *Store) syncBootBotFile(ctx context.Context, chatID marotte.ChatID) {
 	case errors.Is(err, os.ErrNotExist):
 		return
 	case err != nil:
-		slog.Warn("bots: the boot pass could not read a Bot's record", "chat_id", chatID, "error", err)
+		slog.Warn("bots: the boot pass could not read a Bot's record",
+			"chat_id", logsafe.Field(string(chatID)), "error", logsafe.Field(err.Error()))
 		return
 	case c.Bot == nil:
 		return

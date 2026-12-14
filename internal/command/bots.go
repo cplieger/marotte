@@ -32,7 +32,7 @@ const (
 	reasonSupervised   = "bot_supervised"
 )
 
-// botKickoffText is the first prompt a Bot gets, sent as the user's own when Create bot starts it.
+// botKickoffText is the first prompt a Bot gets, sent as the user's own when Create Bot starts it.
 const botKickoffText = "You have just been set up. Read your goal, say in a few lines how you will work toward it " +
 	"and what you will check each time a rule prompts you, then start."
 
