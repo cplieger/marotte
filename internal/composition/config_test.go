@@ -149,35 +149,60 @@ func containsIP(prefixes []netip.Prefix, ipStr string) bool {
 	return false
 }
 
-// TestParseAllowedHosts pins the ALLOWED_HOSTS parser: unset or blank is an INACTIVE policy, valid
-// entries engage the gate.
+// TestParseAllowedHosts pins the ALLOWED_HOSTS gate: active whatever the list holds, it admits the
+// listed names, any IP-literal Host and this host's own loopback requests, and refuses any other name.
 func TestParseAllowedHosts(t *testing.T) {
-	allows := func(t *testing.T, policy *httpserver.HostPolicy, host, remoteAddr string) bool {
+	type probe struct {
+		host, peer string
+		want       bool
+	}
+	const remote, loopback = "192.168.1.50:44444", "127.0.0.1:54321"
+	check := func(t *testing.T, policy *httpserver.HostPolicy, probes []probe) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "http://"+host+"/x", nil)
-		if remoteAddr != "" {
-			req.RemoteAddr = remoteAddr
+		if !policy.Active() {
+			t.Fatal("policy is inactive; the Host gate must stay active whatever ALLOWED_HOSTS holds")
 		}
-		return policy.Allows(req)
+		for _, p := range probes {
+			req := httptest.NewRequest(http.MethodGet, "http://"+p.host+"/x", nil)
+			req.RemoteAddr = p.peer
+			if got := policy.Allows(req); got != p.want {
+				t.Errorf("Allows(Host %q, peer %s) = %v, want %v", p.host, p.peer, got, p.want)
+			}
+		}
+	}
+	// What every policy admits and refuses beside its list, unset included.
+	beside := []probe{
+		{"127.0.0.1:9847", loopback, true},
+		{"[::1]:9847", "[::1]:54321", true},
+		{"localhost:9847", loopback, true},
+		{"192.168.1.77:9847", remote, true},
+		{"[2001:db8::5]:9847", remote, true},
+		{"attacker.evil:8080", remote, false},
+		{"marotte", remote, false},
 	}
 
-	t.Run("empty yields an inactive policy (any Host accepted)", func(t *testing.T) {
-		policy := parseAllowedHosts("")
-		if policy.Active() {
-			t.Error("parseAllowedHosts(\"\") is active; want the permissive backward-compatible default")
-		}
-		if !allows(t, policy, "anything.example:8080", "") {
-			t.Error("inactive policy rejected a request")
-		}
-	})
+	for _, raw := range []string{"", "   ", " , ,"} {
+		t.Run(fmt.Sprintf("unset or blank %q admits loopback, IP literals and localhost only", raw), func(t *testing.T) {
+			policy := parseAllowedHosts(raw)
+			if policy.Size() != 0 {
+				t.Fatalf("policy size = %d, want 0", policy.Size())
+			}
+			check(t, policy, append(beside, probe{"marotte.example.com", remote, false}))
+		})
+	}
 
-	t.Run("valid list gates exactly, with the loopback carve-out", func(t *testing.T) {
-		policy := parseAllowedHosts("localhost, Marotte.Example.COM.")
-		if !policy.Active() || policy.Size() != 2 {
-			t.Fatalf("policy active=%v size=%d, want active with 2 entries", policy.Active(), policy.Size())
+	t.Run("set entries admit exactly those names", func(t *testing.T) {
+		policy := parseAllowedHosts("marotte.example.com, Grafana.Example.COM.")
+		if policy.Size() != 2 {
+			t.Fatalf("policy size = %d, want 2", policy.Size())
 		}
+		check(t, policy, append(beside,
+			probe{"MAROTTE.example.com:8080", remote, true},
+			probe{"grafana.example.com", remote, true},
+			probe{"other.example.com", remote, false},
+		))
 		req := httptest.NewRequest(http.MethodGet, "http://attacker.evil:8080/x", nil)
-		req.RemoteAddr = "192.168.1.50:44444"
+		req.RemoteAddr = remote
 		rec := httptest.NewRecorder()
 		policy.Middleware()(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 			t.Error("a refused Host reached the handler")
@@ -187,39 +212,33 @@ func TestParseAllowedHosts(t *testing.T) {
 			t.Errorf("a refused Host = %d %s (decode error %v), want 403 with error %q",
 				rec.Code, strings.TrimSpace(rec.Body.String()), err, httpreply.MsgHostNotAllowed)
 		}
-		for _, c := range []struct {
-			host, peer string
-			want       bool
-		}{
-			{"MAROTTE.example.com:8080", "192.168.1.50:44444", true},
-			{"attacker.evil:8080", "192.168.1.50:44444", false},
-			{"127.0.0.1:8080", "127.0.0.1:54321", true},
-			{"127.0.0.1:8080", "192.168.1.50:44444", false},
-		} {
-			if got := allows(t, policy, c.host, c.peer); got != c.want {
-				t.Errorf("Allows(Host %q, peer %s) = %v, want %v", c.host, c.peer, got, c.want)
-			}
+	})
+
+	t.Run("a bad entry is dropped by position and the rest still serve", func(t *testing.T) {
+		logs := captureDefaultLogger(t)
+		policy := parseAllowedHosts("http://bad.example.com, marotte.example.com, :8080")
+		if policy.Size() != 1 {
+			t.Fatalf("policy size = %d, want 1 (entries 1 and 3 dropped)", policy.Size())
+		}
+		check(t, policy, append(beside,
+			probe{"marotte.example.com", remote, true},
+			probe{"bad.example.com", remote, false},
+		))
+		out := logs.String()
+		if !strings.Contains(out, "ALLOWED_HOSTS") || !strings.Contains(out, `"positions":"1, 3"`) {
+			t.Errorf("logs = %q, want one warning naming ALLOWED_HOSTS and positions 1, 3", out)
+		}
+		if strings.Contains(out, "bad.example.com") {
+			t.Errorf("logs = %q, must not echo a dropped entry's text", out)
 		}
 	})
 
-	t.Run("malformed entry dropped, valid subset kept", func(t *testing.T) {
-		policy := parseAllowedHosts("http://marotte.example.com, localhost")
-		if got := policy.Size(); got != 1 {
-			t.Fatalf("policy size = %d, want 1 (the URL-shaped entry dropped, the valid one kept)", got)
-		}
-		if !allows(t, policy, "localhost:8080", "192.168.1.50:44444") {
-			t.Error("valid entry localhost missing from the allowlist")
-		}
-	})
-
-	t.Run("all-invalid fails closed (active empty)", func(t *testing.T) {
+	t.Run("an all-invalid list keeps the gate active", func(t *testing.T) {
 		policy := parseAllowedHosts(":8080")
-		if !policy.Active() || policy.Size() != 0 {
-			t.Fatalf("policy active=%v size=%d, want an active empty policy (fail closed, never fall open)", policy.Active(), policy.Size())
+		if policy.Size() != 0 {
+			t.Fatalf("policy size = %d, want 0", policy.Size())
 		}
-		if allows(t, policy, "marotte.example.com:8080", "192.168.1.50:44444") {
-			t.Error("non-loopback request admitted by an active empty policy; all-invalid configuration must deny-all")
-		}
+		check(t, policy, append(beside, probe{"marotte.example.com", remote, false}))
 	})
 }
 
@@ -539,45 +558,23 @@ func TestParseTrustedInstallUIDs(t *testing.T) {
 	})
 }
 
-// TestParseAllowedHosts_WarnsOnlyWhenBrowserAccessIsAtRisk pins both warnings this parser owns, and
-// their silence.
-func TestParseAllowedHosts_WarnsOnlyWhenBrowserAccessIsAtRisk(t *testing.T) {
-	const failClosed = "rejecting every non-loopback request"
+// TestParseAllowedHosts_WarnsOnlyOnADroppedEntry pins the parser's one warning, and its silence.
+func TestParseAllowedHosts_WarnsOnlyOnADroppedEntry(t *testing.T) {
+	for _, raw := range []string{"", "marotte.example.com, 192.0.2.5"} {
+		t.Run(fmt.Sprintf("%q is parsed silently", raw), func(t *testing.T) {
+			logs := captureDefaultLogger(t)
+			parseAllowedHosts(raw)
+			if out := logs.String(); out != "" {
+				t.Errorf("logs = %q, must stay silent for a list that drops nothing", out)
+			}
+		})
+	}
 
-	t.Run("a usable list is parsed silently", func(t *testing.T) {
+	t.Run("a dropped entry is reported", func(t *testing.T) {
 		logs := captureDefaultLogger(t)
-		policy := parseAllowedHosts("localhost, marotte.example.com")
-		if !policy.Active() || policy.Size() != 2 {
-			t.Fatalf("policy active = %v, size = %d, want active with 2 entries", policy.Active(), policy.Size())
-		}
-		if out := logs.String(); strings.Contains(out, "ALLOWED_HOSTS") {
-			t.Errorf("logs = %q, must stay silent for a list that works", out)
-		}
-	})
-
-	t.Run("a dropped entry is reported while the valid subset still serves", func(t *testing.T) {
-		logs := captureDefaultLogger(t)
-		policy := parseAllowedHosts("http://marotte.example.com, localhost")
-		if !policy.Active() || policy.Size() != 1 {
-			t.Fatalf("policy active = %v, size = %d, want active with 1 entry", policy.Active(), policy.Size())
-		}
-		out := logs.String()
-		if !strings.Contains(out, "ALLOWED_HOSTS") {
-			t.Errorf("logs = %q, want a warning naming the variable", out)
-		}
-		if strings.Contains(out, failClosed) {
-			t.Errorf("logs = %q, must not claim a fail-closed policy while an entry still matches", out)
-		}
-	})
-
-	t.Run("an all-invalid list says every request is now refused", func(t *testing.T) {
-		logs := captureDefaultLogger(t)
-		policy := parseAllowedHosts(":8080")
-		if !policy.Active() || policy.Size() != 0 {
-			t.Fatalf("policy active = %v, size = %d, want active and empty", policy.Active(), policy.Size())
-		}
-		if out := logs.String(); !strings.Contains(out, failClosed) {
-			t.Errorf("logs = %q, want the fail-closed warning: every browser request now 403s", out)
+		parseAllowedHosts("http://marotte.example.com, localhost")
+		if out := logs.String(); !strings.Contains(out, "ALLOWED_HOSTS") || !strings.Contains(out, `"positions":"1"`) {
+			t.Errorf("logs = %q, want a warning naming ALLOWED_HOSTS and position 1", out)
 		}
 	})
 }

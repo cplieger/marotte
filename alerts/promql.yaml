@@ -1,7 +1,8 @@
 # Recommended PromQL alert rules for marotte, for Prometheus, Mimir or vmalert.
 # marotte ships no log rules: every alert it recommends is in this file.
 # Scrape marotte's /metrics on port 9847 as job "marotte"; MarotteDown reads
-# that job name. The scraper must call marotte by a name in ALLOWED_HOSTS.
+# that job name. The scraper must call marotte by its IP address or a name in
+# ALLOWED_HOSTS.
 # Each alert carries the scrape's job and instance labels, so several marottes
 # alert separately.
 # Thresholds, for: windows and severity labels are starting points.

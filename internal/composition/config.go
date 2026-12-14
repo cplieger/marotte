@@ -71,9 +71,8 @@ type Config struct {
 	// Never compiled in: only the deployment knows which account is already as privileged as
 	// this process.
 	TrustedInstallUIDs []int
-	// HostPolicy is the exact-match Host allowlist from ALLOWED_HOSTS, the anti-DNS-rebinding gate
-	// applied before the CSRF check. Unset = inactive, any Host accepted (the server warns at
-	// listen time).
+	// HostPolicy is the always-active Host gate from ALLOWED_HOSTS (parseAllowedHosts), applied
+	// before the CSRF check.
 	HostPolicy *httpserver.HostPolicy
 	// BridgeEnvAllow re-permits names the bridge's credential screen would drop, from
 	// kirorelease.EnvAllowVar. Nil is the shipped and right configuration.
@@ -281,16 +280,14 @@ func parseTrustedInstallUIDs(raw string) []int {
 	return uids
 }
 
-// parseAllowedHosts parses ALLOWED_HOSTS into a httpserver.HostPolicy, the exact-Host gate that closes
-// the DNS-rebinding hole CSRF alone leaves open (CWE-346). The loopback carve-out is enabled and
-// the 403 names ALLOWED_HOSTS; malformed entries are dropped and warned by position. Unset or blank
-// is an INACTIVE policy; an all-invalid list is an active EMPTY one that fails closed, warned by name.
+// parseAllowedHosts parses ALLOWED_HOSTS into the Host gate that closes the DNS-rebinding hole
+// CSRF alone leaves open (CWE-346). The gate is active whatever the list holds: beside the listed
+// names it admits any IP-literal Host, which names no domain a rebinding page could hold, and a
+// request from this host's own loopback. A malformed entry is dropped and warned by position.
 func parseAllowedHosts(raw string) *httpserver.HostPolicy {
-	if strings.TrimSpace(strings.ReplaceAll(raw, ",", "")) == "" {
-		return nil
-	}
 	policy, refused := httpserver.ParseHostSetting(httpreply.AllowedHostsSetting, httpserver.SplitHostSetting(raw),
 		httpserver.WithLoopbackExempt(true),
+		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
 	if len(refused.Setting) > 0 {
 		rejected := make([]int, len(refused.Setting))
@@ -299,11 +296,7 @@ func parseAllowedHosts(raw string) *httpserver.HostPolicy {
 		}
 		slog.Warn("config: dropping malformed ALLOWED_HOSTS entries; they cannot match any browser-sent Host",
 			"positions", listPositions(rejected),
-			"hint", "use bare hostnames or IPs only (no scheme, path, or CIDR), e.g. localhost,192.0.2.5,marotte.example.com")
-	}
-	if policy.Size() == 0 {
-		slog.Warn("config: ALLOWED_HOSTS has no usable entries; rejecting every non-loopback request (fail closed)",
-			"hint", "fix the entries at the positions the preceding warning lists to restore browser access")
+			"hint", "use bare hostnames only (no scheme, path, or CIDR), e.g. marotte.example.com; IP addresses need no entry")
 	}
 	return policy
 }

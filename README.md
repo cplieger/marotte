@@ -58,7 +58,7 @@ services:
 1. Create the folders with `sudo mkdir -p /opt/appdata/marotte/config /opt/appdata/marotte/workspace /opt/appdata/marotte/uploads`.
 2. Give them to user 1000 with `sudo chown -R 1000:1000 /opt/appdata/marotte`. If you set `PUID` and `PGID` in `.env`, use those numbers.
 3. Run `docker compose up -d`.
-4. Open `http://<server>:9847`, where `<server>` is the address of the server on your network, for example `http://192.0.2.10:9847`.
+4. Open `http://<server>:9847`, where `<server>` is the address of the server on your network, for example `http://192.0.2.10:9847`. To open it by a hostname, `localhost` included, list that name in [`ALLOWED_HOSTS`](docs/configuration.md#host-allowlist-allowed_hosts) first.
 5. Sign in with your Kiro account when the page asks. Chats use that account's plan and credits, which the sidebar shows. The sign-in is marotte's own, so a `kiro-cli` you start in the terminal keeps a separate one.
 
 The first start downloads kiro-cli, about 140 MB, which can take a few minutes. The page, files, git and the terminal work in the meantime, and chats say kiro-cli is still installing. Amazon publishes kiro-cli under the AWS Customer Agreement. marotte downloads it instead of shipping it in the image, so starting the container means you accept that agreement.
@@ -80,7 +80,7 @@ Settings in the compose `environment:` block are read at start, so recreate the 
 | Variable | Description | Default |
 | --- | --- | --- |
 | `LISTEN_ADDR` | Address the server listens on, as `host:port`. The host may be empty, `0.0.0.0` or `::`, which listen on every address, or `localhost` or a loopback address such as `127.0.0.1` or `::1` (without a `%zone`, and not `127.255.255.255`); any other host stops startup, because the healthcheck and the in-container API reach the server on loopback. Change it on a host-network install (`network_mode: host`) when another service on the host holds port 9847; `ports:` does not apply there. On the default network, change the host side of `ports:` instead. A value without a port number from 1 to 65535 stops startup. | `:9847` |
-| `ALLOWED_HOSTS` | Hostnames and IPs you open marotte at, comma-separated. Any other address gets `403`. | _(unset)_ |
+| `ALLOWED_HOSTS` | Hostnames you open marotte at, comma-separated. An IP address and a request from inside the container need no entry. Any other hostname gets `403`, also while this is unset. | _(unset: IP addresses only)_ |
 | `TRUSTED_PROXIES` | Addresses of your reverse proxy, one per entry, so the logs record the real client address. | _(unset)_ |
 | `TRUSTED_INSTALL_UIDS` | User IDs that may write to the tools folder (`MAROTTE_TOOLS_DIR`, by default `/config/tools`) without marotte refusing to install kiro-cli or start the tools engine. Only for shared or network volumes. | _(unset)_ |
 | `MAROTTE_BROWSE_ROOTS` | Extra folders the file browser shows, colon-separated absolute paths. | _(unset)_ |
@@ -105,7 +105,7 @@ marotte has no login of its own. Anyone who can reach port 9847 (or the port `LI
 
 `/metrics` has no login either, so exempt it at a login proxy or scrape it only from a network you trust with the agent.
 
-Set `ALLOWED_HOSTS` on any server that stays up. marotte then answers only at the addresses you list, so another website cannot use your browser to reach it.
+marotte answers only at an IP address or a hostname listed in `ALLOWED_HOSTS`, so another website cannot use your browser to reach it. List the hostnames you open it at.
 
 The agent's shell commands can read the container's `environment:`. **Background jobs** is on by default, as in kiro-cli's own client, and while it is on kiro-cli runs those commands itself. marotte starts kiro-cli without names ending in `_TOKEN` or `_SECRET`, the AWS key pair and `KIRO_API_KEY`, but it does not check those commands against Kiro's permission files. Turn **Background jobs** off in **Settings** → **Agent capabilities** to have marotte run them and refuse a command that names those files. Keep credentials out of the environment either way.
 
@@ -126,13 +126,13 @@ Docker checks `/healthz` every 30 seconds. The container shows healthy once maro
 - A banner says "marotte can't renew your Kiro sign-in". Kiro's sign-in service has not answered for 2 minutes, which is usually an outage on Kiro's side. Chats and workflows fail until it answers. marotte keeps trying and resumes held workflows by itself, so there is nothing to do but wait. **Sign in again** does no harm. A message sent meanwhile fails at once and goes back to the message box, so you can send it again once the banner is gone.
 - A banner says "Your Kiro sign-in ended". Kiro refused the sign-in or its renewal. Press **Sign in again** on the banner, or sign in from the account menu.
 - A banner says "Kiro refused the KIRO_API_KEY marotte signs in with". The key is wrong, revoked or expired. Replace it in marotte's environment, then restart marotte.
-- The page answers `403`. The address you typed is not in `ALLOWED_HOSTS`.
+- The page answers `403`. The hostname you typed is not in `ALLOWED_HOSTS`. Add it, or open marotte at its IP address.
 - The container restarts in a loop with `another marotte instance holds this folder`. Two marotte containers share a volume, a `KIRO_HOME` or a tools folder. The log line names the folder. Give each container its own, or stop the other one.
 - A tool installed from **Settings** answers `command not found` in `docker exec marotte bash -l`. That shell searches the default tools folder, `/config/tools/bin`, so it misses a folder `MAROTTE_TOOLS_DIR` moved. Run the tool by its full path, under `bin/` in that folder, or use the **Shell** panel, which searches it. [How kiro-cli is installed](docs/how-it-works.md#how-kiro-cli-is-installed) has the details.
 
 ## Monitoring
 
-marotte serves Prometheus metrics at `/metrics` on port 9847 (or the port `LISTEN_ADDR` names), and alert rules for Prometheus ship in [`alerts/promql.yaml`](alerts/promql.yaml). Add your scraper's name to `ALLOWED_HOSTS`. [Monitoring and alerts](docs/monitoring.md) lists the series and the alerts and says who tells you when the container stops.
+marotte serves Prometheus metrics at `/metrics` on port 9847 (or the port `LISTEN_ADDR` names), and alert rules for Prometheus ship in [`alerts/promql.yaml`](alerts/promql.yaml). When your scraper calls marotte by a name, add that name to `ALLOWED_HOSTS`. [Monitoring and alerts](docs/monitoring.md) lists the series and the alerts and says who tells you when the container stops.
 
 ## Documentation
 
