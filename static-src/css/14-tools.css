@@ -1606,12 +1606,6 @@ a.subagent-header {
   right: -0.125rem;
 }
 
-/* Makes these buttons the dot's containing block; nothing else positions them. */
-[id="git-btn"],
-.toolbar-more {
-  position: relative;
-}
-
 /* THE CAP IS ON THE INNER TEXT ELEMENT, NOT ON THIS BOX: this bar draws chrome, and
    `overflow` clips at the PADDING box, so a cap here paints a cut line into the padding
    band. This element declares no block-size and does not clip; it owns the inherited

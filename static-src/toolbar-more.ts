@@ -52,6 +52,8 @@ export function initToolbarMore(): void {
       returnFocus: more,
       label: "More tools",
       align: "end",
+      // A sidebar resize changes the chat area's width, and so More's place and whether it shows.
+      tracks: byId("chat-area"),
     });
   });
 }

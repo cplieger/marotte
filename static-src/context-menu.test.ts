@@ -277,7 +277,7 @@ describe("a context menu item's icon, shortcut and state", () => {
 });
 
 describe("a context menu under an element", () => {
-  it("opens below the element and marks it expanded until it closes", () => {
+  it("opens below the element and marks it a menu's expanded trigger until it closes", () => {
     const css = mountAppCSS();
     const trigger = document.createElement("button");
     trigger.textContent = "More";
@@ -285,6 +285,7 @@ describe("a context menu under an element", () => {
     try {
       const close = showContextMenu([{ label: "Settings", action: vi.fn() }], trigger);
       expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(trigger.getAttribute("aria-haspopup"), "the menu's role").toBe("menu");
       const menu = document.querySelector<HTMLElement>(".tab-context-menu");
       expect(menu?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
         trigger.getBoundingClientRect().bottom,

@@ -329,20 +329,17 @@
 /* ==========================================================================
    The heading shares the actions' row or it is not shown at all.
 
-   It used to take its OWN row below 30rem of chat area (`order: 1;
-   flex-basis: 100%` under the bar's `flex-wrap`), and that is deleted rather than
-   tuned. Two defects came with it, both measured at 430px: the bar was 70px tall
-   instead of 52, and the actions were left-aligned on their line, so the last
-   button's right edge sat at 378 against a content edge of 418 — the menu stopped
-   40px short of the right edge for no reason a reader could see.
+   Never give it its own row under the bar's `flex-wrap`: measured at 430px, that
+   made the bar 70px tall instead of 52 and left the actions 40px short of the
+   right edge.
 
    Whether the title FITS is measured in page-title.ts, never keyed to a width, for
    `tab-bar-fit.ts`'s reason: the answer depends on the TEXT (a chat's name against
    "Git") and on how many actions the bar is showing, and no container width knows
-   either. A title that cannot render in full is clipped to screen-reader-only
-   rather than deleted, so the document keeps its `<h1>` on exactly the devices
-   where this bar is the only thing naming the view.
-
+   either. A title is ellipsized, and clipped to screen-reader-only rather than
+   deleted only when it would show under `TITLE_FLOOR_EM` or the actions wrap, so
+   the document keeps its `<h1>` on exactly the devices where this bar is the only
+   thing naming the view.
    ========================================================================== */
 
 @container chat-area (inline-size < 34rem) {

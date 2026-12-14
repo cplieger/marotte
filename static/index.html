@@ -322,9 +322,9 @@
              layout (screen-shape.ts `PHONE_LAYOUT_QUERY`), so Settings IS the
              visually last item on a desktop, while on a phone the rightmost slot
              belongs to the menu by platform convention and is the only reason that
-             button exists. Nothing reads this button's parent — settings.ts binds
-             its click, tabs.ts puts it in ACTIVE_BTN, app.ts clicks it from the
-             keyboard shortcut, and 61-mcp-tools.css rotates its glyph on `.active`. -->
+             button exists. It stays a direct child of `.chat-toolbar`: 12-chat.css
+             and toolbar-more.ts select `.chat-toolbar > .toolbar-global`, so a
+             wrapped button would stay on a narrow bar and leave More's menu. -->
         <button type="button" id="settings-btn" class="icon-btn toolbar-global" data-tooltip="Settings" aria-label="Settings" aria-pressed="false" aria-keyshortcuts="Control+,">
           <svg class="ic-ui" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>
         </button>

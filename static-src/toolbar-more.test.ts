@@ -1,10 +1,11 @@
 // The chat toolbar's More menu: which actions the bar keeps either side of its switch width, and the menu that
 // stands in for the app-wide tools. The bar is the shipped markup, so a tool added to the page is held to it.
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import indexHtml from "../static/index.html?raw";
 
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
+import { initKeyboardShortcuts, registeredShortcuts, type ShortcutBinding } from "./keys.js";
 import { initToolbarMore, toolbarHome } from "./toolbar-more.js";
 
 /** The app-wide tools, in the bar's order. */
@@ -178,6 +179,34 @@ describe("the More menu", () => {
   });
 });
 
+describe("the More menu over a chat area resized without the window", () => {
+  // A sidebar resize changes the chat area alone, which no window or viewport resize reports.
+  function resizeArea(bar: HTMLElement, width: string): void {
+    bar.parentElement?.style.setProperty("inline-size", width);
+  }
+
+  it("moves with More as the chat area narrows", async () => {
+    const bar = mountBar("390px");
+    await userEvent.click(more());
+    const menu = document.querySelector<HTMLElement>(".tab-context-menu")!;
+    resizeArea(bar, "340px");
+    await vi.waitUntil(
+      () => Math.abs(menu.getBoundingClientRect().right - more().getBoundingClientRect().right) < 1,
+      { timeout: 1000 },
+    );
+    expect(rows(), "still open").toHaveLength(TOOLS.length);
+  });
+
+  it("closes once the chat area is wide enough to hide More", async () => {
+    const bar = mountBar("390px");
+    await userEvent.click(more());
+    resizeArea(bar, "700px");
+    await vi.waitUntil(() => rows().length === 0, { timeout: 1000 });
+    expect(more().checkVisibility(), "More is hidden").toBe(false);
+    expect(more().getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
 describe("the control standing for a toolbar button", () => {
   it("is More while the button is in More's menu", () => {
     mountBar("390px");
@@ -188,5 +217,39 @@ describe("the control standing for a toolbar button", () => {
     mountBar("900px");
     const shell = document.getElementById("shell-btn")!;
     expect(toolbarHome(shell)).toBe(shell);
+  });
+});
+
+describe("the bar's shortcut hints", () => {
+  /** A binding in `aria-keyshortcuts` form, which names Ctrl as `Control` and a letter in capitals. */
+  function ariaChord(b: ShortcutBinding): string {
+    const key = b.key.length === 1 ? b.key.toUpperCase() : b.key;
+    return `Control+${b.shift ? "Shift+" : ""}${key}`;
+  }
+
+  // Last in the file: keys.ts's document keydown listener stays bound once installed.
+  it("are keys.ts's bindings, and each Panels binding is on exactly one button", () => {
+    const noop = (): void => undefined;
+    initKeyboardShortcuts({
+      newChat: noop,
+      toggleShell: noop,
+      toggleFiles: noop,
+      toggleGit: noop,
+      toggleSettings: noop,
+      sendMessage: noop,
+      showShortcuts: noop,
+    });
+    const bound = registeredShortcuts();
+    const hints = [...mountBar("620px").querySelectorAll(":scope > [aria-keyshortcuts]")].map((b) =>
+      b.getAttribute("aria-keyshortcuts"),
+    );
+    expect(hints.length, "the bar names shortcuts").toBeGreaterThan(0);
+    expect(bound.map(ariaChord)).toEqual(expect.arrayContaining(hints));
+    for (const b of bound.filter((x) => x.group === "Panels")) {
+      expect(
+        hints.filter((h) => h === ariaChord(b)),
+        ariaChord(b),
+      ).toHaveLength(1);
+    }
   });
 });

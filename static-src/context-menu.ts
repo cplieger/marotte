@@ -43,11 +43,13 @@ function keycaps(shortcut: string): string {
  *  already open; dismisses on outside click, Escape, a key moving focus outside it (WAI-ARIA menu pattern)
  *  or a viewport resize that shrinks it or changes its width or scale. Returns a dismiss function.
  *  `returnFocus`, the element the menu acts on, carries `data-menu-open` while the menu shows and takes
- *  focus back when the menu closes with focus inside it (Escape, an item). `label` names the menu. */
+ *  focus back when the menu closes with focus inside it (Escape, an item). `label` names the menu.
+ *  `tracks`, an element whose resize moves the menu button with no window resize, repositions the menu
+ *  while it shows and closes it once the button is hidden. */
 export function showContextMenu(
   items: ContextMenuItem[],
   at: ContextMenuPosition | HTMLElement,
-  opts?: { returnFocus?: HTMLElement; label?: string; align?: PopoverAlign },
+  opts?: { returnFocus?: HTMLElement; label?: string; align?: PopoverAlign; tracks?: Element },
 ): () => void {
   const open = dismissOpen;
   dismissOpen = null;
@@ -64,6 +66,7 @@ export function showContextMenu(
   const pointY = at instanceof HTMLElement ? at.getBoundingClientRect().bottom : at.y;
   const y = Math.min(Math.max(pointY, vpTop + MENU_EDGE_PX), vpBottom - MENU_EDGE_PX);
 
+  let tracking: ResizeObserver | null = null;
   // Created before the item handlers so they can close it. An element anchor is the popover's trigger: it carries
   // `aria-expanded`, and a press on it is not an outside click, so its own handler can toggle the menu.
   const pop = createPopover(at instanceof HTMLElement ? at : pointAnchor(at.x, y), menu, {
@@ -71,9 +74,11 @@ export function showContextMenu(
     align: opts?.align ?? "start",
     offset: at instanceof HTMLElement ? 4 : 0,
     margin: MENU_EDGE_PX,
+    haspopup: "menu",
     ...(opts?.returnFocus === undefined ? {} : { returnFocus: opts.returnFocus }),
     onClose: () => {
       vp?.removeEventListener("resize", onResize);
+      tracking?.disconnect();
       menu.remove();
       opts?.returnFocus?.removeAttribute("data-menu-open");
       if (dismissOpen === dismiss) {
@@ -154,6 +159,22 @@ export function showContextMenu(
     }
   };
   vp?.addEventListener("resize", onResize);
+  if (at instanceof HTMLElement && opts?.tracks !== undefined) {
+    tracking = new ResizeObserver(() => {
+      // Deferred a frame: a write inside the observer's delivery logs a loop error.
+      requestAnimationFrame(() => {
+        if (!pop.isOpen) {
+          return;
+        }
+        if (at.checkVisibility()) {
+          pop.reposition();
+        } else {
+          dismiss();
+        }
+      });
+    });
+    tracking.observe(opts.tracks);
+  }
   opts?.returnFocus?.setAttribute("data-menu-open", "");
   // Bounded by the roomier side of the point, the side the popover flips to when the menu overflows.
   const room = Math.max(y - vpTop, vpBottom - y) - MENU_EDGE_PX;

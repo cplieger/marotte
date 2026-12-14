@@ -11,7 +11,7 @@ const subtitles = new Map<string, string>();
  *  on screen records and writes nothing; every view switch repaints. */
 let shownKind = "";
 
-/** The class a heading wears when its title will not fit: the screen-reader-only utility
+/** The class a heading wears when `fitHeading` finds no room for it: the screen-reader-only utility
  *  (40-a11y.css), so only the pixels go. `display: none` would take the page's one heading out
  *  of the accessibility tree on the devices where this bar is the only thing naming the view. */
 const CLIPPED = "sr-only";
