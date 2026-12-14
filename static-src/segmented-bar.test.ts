@@ -119,6 +119,22 @@ describe("initSegmentedBar", () => {
     expect(seg(bar, "three").getAttribute("tabindex")).toBe("0");
   });
 
+  // A page repaints its bar on every poll, and Blink restyles the document on any `tabindex` write
+  // to the focused element, same value or not (Element::AttributeChanged, core/dom/element.cc).
+  it("rewrites no segment when the active one holds", () => {
+    const bar = buildBar("600px");
+    const { paint } = wire(bar);
+    paint("two");
+    seg(bar, "two").focus();
+    const seen = new MutationObserver(() => undefined);
+    seen.observe(bar, { subtree: true, attributes: true });
+    paint("two");
+    const names = seen.takeRecords().map((r) => r.attributeName);
+    seen.disconnect();
+    expect(names).toEqual([]);
+    expect(seg(bar, "two").getAttribute("tabindex")).toBe("0");
+  });
+
   it("moves focus between segments with the horizontal arrows", () => {
     const bar = buildBar("600px");
     const { paint } = wire(bar);

@@ -591,7 +591,7 @@ describe("folding a tab section", () => {
 
 // A dot changes its row's dot and words and its section's header, never which rows hide or which
 // row is the Tab stop: Blink restyles the document on any `tabindex` write to the focused element,
-// same value or not, and every open chat's row writes its dot.
+// same value or not (Element::AttributeChanged, core/dom/element.cc); every open chat writes a dot.
 describe("a dot write", () => {
   beforeEach(() => {
     stubReducedMotion();
@@ -645,6 +645,48 @@ describe("a dot write", () => {
       ["a", "c", "d"].map((ref) => row(ref).hidden),
       "the fold still hides every row but b's",
     ).toEqual([true, true, true]);
+  });
+});
+
+// A render repaints every section's fold, so a fold or Tab stop that holds must cost no write.
+describe("a render that moves no fold", () => {
+  beforeEach(() => {
+    stubReducedMotion();
+  });
+
+  /** Rename c with b's row focused and return the fold attributes the render wrote. */
+  async function renderRename(): Promise<(string | null)[]> {
+    await activateTab(chatID("b"));
+    row("b").focus();
+    await paint();
+    const records: MutationRecord[] = [];
+    const seen = new MutationObserver((batch) => {
+      records.push(...batch);
+    });
+    seen.observe(shell, { subtree: true, attributes: true });
+    tabsModule.renameTab(chatID("c"), "renamed");
+    await paint();
+    records.push(...seen.takeRecords());
+    seen.disconnect();
+    const names = records
+      .map((r) => r.attributeName)
+      .filter((n) => n === "tabindex" || n === "hidden" || n === "aria-expanded");
+    expect(document.activeElement).toBe(row("b"));
+    expect(row("c").textContent, "the render ran").toContain("renamed");
+    return names;
+  }
+
+  it("rewrites no Tab stop", async () => {
+    await openChats("a", "b", "c", "d");
+    expect(await renderRename()).toEqual([]);
+  });
+
+  it("rewrites no folded row or header", async () => {
+    await openChats("a", "b", "c", "d");
+    toggle("open").click();
+    await paint();
+    expect(await renderRename()).toEqual([]);
+    expect(row("c").hidden, "the fold still hides c").toBe(true);
   });
 });
 

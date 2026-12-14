@@ -619,7 +619,8 @@ describe("toolbar", () => {
     expect(checked()).toBe("fill");
   });
 
-  // Blink restyles the document on any `tabindex` write to the focused element, same value or not.
+  // Blink restyles the document on any `tabindex` write to the focused element, same value or not
+  // (Element::AttributeChanged, core/dom/element.cc).
   it("rewrites no radio whose pick held across a reload", async () => {
     showWebTab("/workspace/demo/index.html");
     await flush();
