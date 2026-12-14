@@ -344,7 +344,7 @@ func TestCmdBotSave_StartArmsEveryEnabledRuleWithOneStamp(t *testing.T) {
 	if st := c.Bot.Rules[2].Status.Triggers["t-off"]; st.ArmedAt != 0 {
 		t.Errorf("the disabled rule's armed_at = %d, want 0", st.ArmedAt)
 	}
-	if h := c.Header(); h.Bot == nil || h.Bot.NextAt != also.ArmedAt+45*time.Minute.Milliseconds() || h.Bot.NextRule != "Also" {
+	if h := c.Header(); h.Bot == nil || h.Bot.NextAt != int64(also.ArmedAt)+45*time.Minute.Milliseconds() || h.Bot.NextRule != "Also" {
 		t.Errorf("header = %+v, want next_at the earliest armed slot, the 45-minute rule's first, 45 min after the start", h.Bot)
 	}
 	if got := eng.reindexes(); !slices.Equal(got, []marotte.ChatID{"c-bot"}) {

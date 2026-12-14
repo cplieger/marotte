@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // The refusals the editor shows in these exact words.
@@ -215,7 +217,7 @@ func checkAt(t *Trigger, path string, add addFunc) {
 	}
 }
 
-func checkWeekdays(days []int, path string, add addFunc) {
+func checkWeekdays(days []wirenum.Int, path string, add addFunc) {
 	if len(days) == 0 {
 		add(path, "Pick at least one day")
 		return
@@ -601,9 +603,9 @@ func worstCase(specs []*Spec) (size int, largest string) {
 				size += eventBytes
 				continue
 			}
-			size += t.Limits.HoldCap * eventBytes
-			if t.Limits.HoldCap > most {
-				most = t.Limits.HoldCap
+			size += int(t.Limits.HoldCap) * eventBytes
+			if int(t.Limits.HoldCap) > most {
+				most = int(t.Limits.HoldCap)
 				largest = fmt.Sprintf("rules[%d].triggers[%d].limits.hold_cap", i, j)
 			}
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // RuleIndex is told after every write that can change which of a Bot's triggers are armed, so the rule engine
@@ -205,7 +206,7 @@ func armTrigger(st *rule.Status, id string, now int64) {
 	if st.Triggers == nil {
 		st.Triggers = map[string]rule.TriggerState{}
 	}
-	st.Triggers[id] = rule.TriggerState{ArmedAt: max(now, st.Triggers[id].ArmedAt+1)}
+	st.Triggers[id] = rule.TriggerState{ArmedAt: max(wirenum.Int64(now), st.Triggers[id].ArmedAt+1)}
 }
 
 func armRule(r *rule.Rule, now int64) {
@@ -224,7 +225,7 @@ func dropWaiting(st *rule.Status, keepPress bool) bool {
 		}
 	}
 	dropped := len(st.Queue) - len(kept)
-	st.Queue, st.Dropped = kept, st.Dropped+dropped
+	st.Queue, st.Dropped = kept, st.Dropped+wirenum.Int(dropped)
 	return dropped > 0
 }
 
@@ -300,7 +301,7 @@ func keptStatus(old *rule.Rule, spec *rule.Spec, armed bool, now int64) rule.Sta
 		switch {
 		case existed && !rule.Rearms(prev, t) && (old.Spec.Enabled || !spec.Enabled):
 		case armed && spec.Enabled:
-			state = rule.TriggerState{ArmedAt: max(now, state.ArmedAt+1)}
+			state = rule.TriggerState{ArmedAt: max(wirenum.Int64(now), state.ArmedAt+1)}
 		default:
 			state = rule.TriggerState{ArmedAt: state.ArmedAt}
 		}
@@ -314,7 +315,7 @@ func keptStatus(old *rule.Rule, spec *rule.Spec, armed bool, now int64) rule.Sta
 			kept = append(kept, *ev)
 		}
 	}
-	st.Dropped += len(st.Queue) - len(kept)
+	st.Dropped += wirenum.Int(len(st.Queue) - len(kept))
 	st.Queue = kept
 	if old.Spec.Enabled && !spec.Enabled {
 		dropWaiting(&st, false)

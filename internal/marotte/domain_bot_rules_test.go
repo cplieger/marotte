@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // noon is a June day's 12:00 in the server's zone, clear of any DST change, so an at trigger's slot reads the same
@@ -18,11 +19,11 @@ var noon = time.Date(2026, 6, 10, 12, 0, 0, 0, time.Local)
 func at(d time.Duration) int64 { return noon.Add(d).UnixMilli() }
 
 func everyLast(id string, minutes int) rule.Trigger {
-	return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: minutes, Anchor: rule.AnchorLast}}
+	return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: wirenum.Int(minutes), Anchor: rule.AnchorLast}}
 }
 
 func everyIdle(id string, minutes int) rule.Trigger {
-	return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: minutes, Anchor: rule.AnchorIdle}}
+	return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: wirenum.Int(minutes), Anchor: rule.AnchorIdle}}
 }
 
 func atDaily(id, hhmm string) rule.Trigger {
@@ -34,7 +35,7 @@ func armed(id, name string, armedAt int64, triggers ...rule.Trigger) rule.Rule {
 	r := rule.Rule{ID: id, Spec: rule.Spec{Name: name, Prompt: "Go.", Enabled: true, Triggers: triggers}}
 	r.Status.Triggers = map[string]rule.TriggerState{}
 	for _, t := range triggers {
-		r.Status.Triggers[t.ID] = rule.TriggerState{ArmedAt: armedAt}
+		r.Status.Triggers[t.ID] = rule.TriggerState{ArmedAt: wirenum.Int64(armedAt)}
 	}
 	return r
 }
@@ -70,7 +71,7 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 			name: "an interval from its last evaluation",
 			chat: Chat{Bot: activeBot(func() rule.Rule {
 				r := armed("r1", "Heartbeat", at(0), everyLast("t1", 30))
-				r.Status.Triggers["t1"] = rule.TriggerState{ArmedAt: at(0), LastAt: at(45 * time.Minute)}
+				r.Status.Triggers["t1"] = rule.TriggerState{ArmedAt: wirenum.Int64(at(0)), LastAt: wirenum.Int64(at(45 * time.Minute))}
 				return r
 			}())},
 			want: BotSummary{NextAt: at(75 * time.Minute), NextRule: "Heartbeat", NextTimedAt: at(75 * time.Minute), NextTimedRule: "Heartbeat", Rules: 1},
@@ -161,7 +162,7 @@ func TestChatHeader_StatesTheBotsNextRule(t *testing.T) {
 			name: "a failed delivery asks for attention",
 			chat: Chat{Bot: activeBot(func() rule.Rule {
 				r := armed("r1", "Heartbeat", at(0), everyLast("t1", 30))
-				r.Status.LastFailure = &rule.Mark{At: at(time.Minute), Trigger: "t1", EventID: "e1", Reason: "the Bot's queue is full"}
+				r.Status.LastFailure = &rule.Mark{At: wirenum.Int64(at(time.Minute)), Trigger: "t1", EventID: "e1", Reason: "the Bot's queue is full"}
 				return r
 			}())},
 			want: BotSummary{NextAt: at(30 * time.Minute), NextRule: "Heartbeat", NextTimedAt: at(30 * time.Minute), NextTimedRule: "Heartbeat", Rules: 1, Attention: botAttentionRuleFailed},
@@ -203,7 +204,7 @@ func TestChatHeader_TheBotsRuleFactsOnTheWire(t *testing.T) {
 	c.Bot.RulesVersion = 3
 	c.Bot.SpecVersion = 6
 	c.Bot.Goal = "Answer animap's weekly questions.\nThen stop."
-	c.Bot.Rules[0].Status.LastFailure = &rule.Mark{At: at(time.Minute), Trigger: "t1", EventID: "e1"}
+	c.Bot.Rules[0].Status.LastFailure = &rule.Mark{At: wirenum.Int64(at(time.Minute)), Trigger: "t1", EventID: "e1"}
 	raw, err := json.Marshal(c.Header().Bot)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -261,9 +262,9 @@ func TestChatHeader_CarriesTheGoalsFirstLine(t *testing.T) {
 func TestChat_ABotsRulesRoundTripThroughChatJSON(t *testing.T) {
 	r := armed("r1", "Weekly questions", at(0), everyLast("t1", 30), atDaily("t2", "14:00"))
 	r.Spec.Condition = &rule.Cond{Op: rule.OpAll, Children: []rule.Cond{{Leaf: &rule.Leaf{Kind: rule.LeafBotBusy, Not: true}}}}
-	r.Status.LastFire = &rule.Mark{At: at(time.Minute), Trigger: "t1", EventID: "every:t1:1", Summary: "every 30 min"}
-	r.Status.Sent = []int64{at(time.Minute)}
-	r.Status.Queue = []rule.QueuedEvent{{Stage: rule.StageFired, Trigger: "t2", EventID: "at:t2:2", Data: json.RawMessage(`{"block":{}}`), SeenAt: at(2 * time.Minute), Depth: 1}}
+	r.Status.LastFire = &rule.Mark{At: wirenum.Int64(at(time.Minute)), Trigger: "t1", EventID: "every:t1:1", Summary: "every 30 min"}
+	r.Status.Sent = []wirenum.Int64{wirenum.Int64(at(time.Minute))}
+	r.Status.Queue = []rule.QueuedEvent{{Stage: rule.StageFired, Trigger: "t2", EventID: "at:t2:2", Data: json.RawMessage(`{"block":{}}`), SeenAt: wirenum.Int64(at(2 * time.Minute)), Depth: 1}}
 	r.Status.Dropped = 2
 	bot := Bot{Goal: "g", StartedAt: at(-time.Hour), SpecVersion: 4, RulesVersion: 9, Rules: []rule.Rule{r}}
 	raw, err := json.Marshal(&Chat{ID: "c1", Bot: &bot, LastTurnEndedAt: at(5 * time.Minute)})

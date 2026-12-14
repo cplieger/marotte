@@ -386,8 +386,8 @@ func (s *BotSummary) fold(t rule.Trigger, at int64, name string) {
 		s.NextAt, s.NextRule = at, name
 	}
 	if t.Kind == rule.KindEvery && t.Every.Anchor == rule.AnchorIdle {
-		if s.IdleMinutes == 0 || t.Every.Minutes < s.IdleMinutes {
-			s.IdleMinutes, s.IdleRule = t.Every.Minutes, name
+		if s.IdleMinutes == 0 || int(t.Every.Minutes) < s.IdleMinutes {
+			s.IdleMinutes, s.IdleRule = int(t.Every.Minutes), name
 		}
 		return
 	}

@@ -150,7 +150,7 @@ func (plan *settlePlan) place(k openedPrompt, q *rule.QueuedEvent, row *marotte.
 	case row != nil && boot:
 		plan.resend[k] = row.ID
 	case row != nil && row.FailedLaunch && row.State == marotte.RunPaused:
-		plan.resend[k], plan.tries[k], plan.verdicts[k] = row.ID, q.Tries+1, relaunchEvent
+		plan.resend[k], plan.tries[k], plan.verdicts[k] = row.ID, int(q.Tries+1), relaunchEvent
 		if plan.tries[k] >= maxTries {
 			plan.verdicts[k] = launchFailedEvent
 		}

@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/ruleengine"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // fieldErrorBody is one refused field of a 400's body.
@@ -68,7 +69,7 @@ const testRulePrompt = "Check the open pull requests."
 func everyRule(id, triggerID string, minutes int) rule.Rule {
 	return rule.Rule{ID: id, Spec: rule.Spec{
 		Name: "Tidy", Prompt: testRulePrompt, Enabled: true,
-		Triggers: []rule.Trigger{{ID: triggerID, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: minutes}}},
+		Triggers: []rule.Trigger{{ID: triggerID, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: wirenum.Int(minutes)}}},
 	}, Status: rule.Status{Triggers: map[string]rule.TriggerState{triggerID: {ArmedAt: 1_700_000_000_000}}}}
 }
 
@@ -190,7 +191,7 @@ func testSpec(cond *rule.Cond, triggers ...rule.Trigger) rule.Spec {
 }
 
 func newEvery(id string, minutes int) rule.Trigger {
-	return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: minutes}}
+	return rule.Trigger{ID: id, Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: wirenum.Int(minutes)}}
 }
 
 func condLeaf(l rule.Leaf) rule.Cond { return rule.Cond{Leaf: &l} }
@@ -278,7 +279,7 @@ func TestRuleTestRoute_SaysWhatWouldHappenNext(t *testing.T) {
 		h, cs, _ := newTestHub()
 		r := everyRule("R1", "T1", 15)
 		sent := time.Now().Add(-20 * time.Second).UnixMilli()
-		r.Status.Sent = []int64{sent}
+		r.Status.Sent = []wirenum.Int64{wirenum.Int64(sent)}
 		seedRulesBot(t, cs, "c1", r)
 		got := decodeBody[marotte.RuleTestAnswer](t, runTest(t, h, "c1", testBody{RuleID: "R1", Spec: spec, Sample: catalogSample(t, rule.KindEvery)}))
 		want := marotte.RuleTestWait{Reason: marotte.RuleWaitGap, Until: sent + rule.MinGap.Milliseconds()}

@@ -1,6 +1,10 @@
 package rule
 
-import "time"
+import (
+	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
+)
 
 // maxScanDays bounds the day-by-day scan for an at trigger's next slot: a monthly day clamps into every month, so
 // any valid trigger has a slot within two months.
@@ -49,7 +53,7 @@ func DueSlot(t Trigger, st *TriggerState, lastTurnEndedAt int64, live bool, now 
 // Evaluated moves the trigger's anchor for an evaluation at now, fire or skip: to the evaluation's instant, never
 // to the due time it was for.
 func Evaluated(st *TriggerState, now time.Time) {
-	st.LastAt = now.UnixMilli()
+	st.LastAt = wirenum.Int64(now.UnixMilli())
 }
 
 // nextTime is the first due time after the trigger's anchor, unclamped; afterTurn says an idle trigger waits for
@@ -64,12 +68,12 @@ func nextTime(t Trigger, st *TriggerState, lastTurnEndedAt int64, live bool, loc
 		if live {
 			return time.Time{}, false, true
 		}
-		from := max(lastTurnEndedAt, st.LastAt, st.ArmedAt)
+		from := max(lastTurnEndedAt, int64(st.LastAt), int64(st.ArmedAt))
 		return time.UnixMilli(from).In(loc).Add(time.Duration(t.Every.Minutes) * time.Minute), true, false
 	case t.Kind == KindEvery && t.Every != nil:
-		return time.UnixMilli(anchor).In(loc).Add(time.Duration(t.Every.Minutes) * time.Minute), true, false
+		return time.UnixMilli(int64(anchor)).In(loc).Add(time.Duration(t.Every.Minutes) * time.Minute), true, false
 	case t.Kind == KindAt && t.At != nil:
-		due, ok = nextSlot(t.At, time.UnixMilli(anchor).In(loc))
+		due, ok = nextSlot(t.At, time.UnixMilli(int64(anchor)).In(loc))
 		return due, ok, false
 	}
 	return time.Time{}, false, false
@@ -108,10 +112,10 @@ func slotDay(a *AtTrigger, day time.Time) bool {
 	case DaysMonthly:
 		last := time.Date(day.Year(), day.Month()+1, 0, 12, 0, 0, 0, day.Location()).Day()
 		want := a.MonthDay
-		if want == MonthDayLast || want > last {
-			want = last
+		if want == MonthDayLast || int(want) > last {
+			want = wirenum.Int(last)
 		}
-		return day.Day() == want
+		return day.Day() == int(want)
 	}
 	return false
 }

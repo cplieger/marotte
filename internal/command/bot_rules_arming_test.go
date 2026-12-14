@@ -61,9 +61,9 @@ func TestCmdBotSetPaused_PauseDisarmsAndDropsTheQueueAndResumeRearms(t *testing.
 
 	trig := watchStatus(t, store).Triggers["t-watch"]
 	armedWindow(t, "after the resume", trig, 1_000, before, after)
-	if h := botOf(t, store, "c-bot").Header(); h.Bot.NextAt != trig.ArmedAt+time.Hour.Milliseconds() {
+	if h := botOf(t, store, "c-bot").Header(); h.Bot.NextAt != int64(trig.ArmedAt)+time.Hour.Milliseconds() {
 		t.Errorf("next_at = %d, want an hour after the resume (%d): nothing fires for the paused time",
-			h.Bot.NextAt, trig.ArmedAt+time.Hour.Milliseconds())
+			h.Bot.NextAt, int64(trig.ArmedAt)+time.Hour.Milliseconds())
 	}
 	if got := eng.reindexes(); !slices.Equal(got, []marotte.ChatID{"c-bot", "c-bot"}) {
 		t.Errorf("reindexed %v, want c-bot after the pause and after the resume", got)
@@ -163,8 +163,8 @@ func TestOpenTab_EveryReopenOfAClosedBotRearmsWithNothingFiredForTheClosedTime(t
 					return
 				}
 				armedWindow(t, "after the reopen", trig, 1_000, before, after)
-				if got := c.Header().Bot.NextAt; got != trig.ArmedAt+time.Hour.Milliseconds() {
-					t.Errorf("next_at = %d, want an hour after the reopen (%d)", got, trig.ArmedAt+time.Hour.Milliseconds())
+				if got := c.Header().Bot.NextAt; got != int64(trig.ArmedAt)+time.Hour.Milliseconds() {
+					t.Errorf("next_at = %d, want an hour after the reopen (%d)", got, int64(trig.ArmedAt)+time.Hour.Milliseconds())
 				}
 				if got := eng.reindexes()[mark:]; !slices.Equal(got, []marotte.ChatID{"c-bot"}) {
 					t.Errorf("reindexed %v after the reopen, want c-bot once", got)

@@ -5,6 +5,8 @@ package rule
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // Bounds a stored rule never exceeds. The catalogue read publishes them, so the editor mirrors none by hand.
@@ -104,11 +106,11 @@ type Trigger struct {
 type TriggerLimits struct {
 	Hold HoldPolicy `json:"hold"`
 	// MaxPerHour counts this trigger's deliveries over a rolling hour.
-	MaxPerHour int `json:"max_per_hour"`
+	MaxPerHour wirenum.Int `json:"max_per_hour"`
 	// MaxPerDay counts them over the server's local calendar day; 0 is no daily cap.
-	MaxPerDay int `json:"max_per_day,omitempty"`
+	MaxPerDay wirenum.Int `json:"max_per_day,omitempty"`
 	// HoldCap counts this trigger's waiting events, stages new and fired together.
-	HoldCap int `json:"hold_cap"`
+	HoldCap wirenum.Int `json:"hold_cap"`
 }
 
 // HoldPolicy is what a trigger keeps while its Bot is busy.
@@ -143,8 +145,8 @@ func (Anchor) Values() []string {
 
 // EveryTrigger is due Minutes after its anchor.
 type EveryTrigger struct {
-	Anchor  Anchor `json:"anchor,omitempty"`
-	Minutes int    `json:"minutes"`
+	Anchor  Anchor      `json:"anchor,omitempty"`
+	Minutes wirenum.Int `json:"minutes"`
 }
 
 // AtDays is which days an at trigger falls on.
@@ -171,9 +173,9 @@ type AtTrigger struct {
 	// Time is HH:MM.
 	Time string `json:"time"`
 	// Weekdays are time.Weekday values (0 is Sunday), read only for DaysWeekdays.
-	Weekdays []int `json:"weekdays,omitempty"`
+	Weekdays []wirenum.Int `json:"weekdays,omitempty"`
 	// MonthDay is 1 to 31 or MonthDayLast, read only for DaysMonthly; a day past a month's end is its last day.
-	MonthDay int `json:"month_day,omitempty"`
+	MonthDay wirenum.Int `json:"month_day,omitempty"`
 }
 
 // CondOp is a group's join. There is no "not": each leaf carries its own negative.
@@ -275,14 +277,14 @@ type EventLeaf struct {
 
 // TimeLeaf is true between From and To, local to the server, on Weekdays; a To before From wraps past midnight.
 type TimeLeaf struct {
-	From     string `json:"from"`
-	To       string `json:"to"`
-	Weekdays []int  `json:"weekdays"`
+	From     string        `json:"from"`
+	To       string        `json:"to"`
+	Weekdays []wirenum.Int `json:"weekdays"`
 }
 
 // LastRanLeaf is true when the rule last fired more than Minutes ago, or never fired.
 type LastRanLeaf struct {
-	Minutes int `json:"minutes"`
+	Minutes wirenum.Int `json:"minutes"`
 }
 
 // ByLeaf is true when the evaluated event came from one of Triggers. It only leads a branch of the flow.
@@ -297,23 +299,23 @@ type Status struct {
 	LastFailure *Mark                   `json:"last_failure,omitempty"`
 	Triggers    map[string]TriggerState `json:"triggers,omitempty"`
 	// Sent is the rule's delivery times (unix ms) in the last hour, for its 1-minute gap and the Bot ceiling.
-	Sent []int64 `json:"sent,omitempty"`
+	Sent []wirenum.Int64 `json:"sent,omitempty"`
 	// Recent is the last event ids the rule's triggers evaluated, newest last.
 	Recent []string `json:"recent,omitempty"`
 	// Presses are the first answers of the rule's last Run now presses, oldest first (RecordPress).
 	Presses []Press       `json:"presses,omitempty"`
 	Queue   []QueuedEvent `json:"queue,omitempty"`
 	// Dropped counts events a cap, a replacement, a pause or a close dropped since the last delivery.
-	Dropped int `json:"dropped,omitempty"`
+	Dropped wirenum.Int `json:"dropped,omitempty"`
 }
 
 // Mark is one evaluation or delivery the rule's card shows.
 type Mark struct {
-	Trigger string `json:"trigger"`
-	EventID string `json:"event_id"`
-	Summary string `json:"summary"`
-	Reason  string `json:"reason,omitempty"`
-	At      int64  `json:"at"`
+	Trigger string        `json:"trigger"`
+	EventID string        `json:"event_id"`
+	Summary string        `json:"summary"`
+	Reason  string        `json:"reason,omitempty"`
+	At      wirenum.Int64 `json:"at"`
 }
 
 // Press is a Run now press's first answer, stored when the press was decided, which a retry of its op_id answers again.
@@ -362,13 +364,13 @@ type QueuedEvent struct {
 	// Data is the event as NewEvent bounds it, read back by DecodeEvent: at most 12 KiB with a webhook's
 	// condition copy.
 	Data    json.RawMessage `json:"data"`
-	SeenAt  int64           `json:"seen_at"`
-	FiredAt int64           `json:"fired_at,omitempty"`
+	SeenAt  wirenum.Int64   `json:"seen_at"`
+	FiredAt wirenum.Int64   `json:"fired_at,omitempty"`
 	// PrevFire is the rule's LastFire.At (unix ms) when this event fired, 0 for none: its recheck reads it, since
 	// LastFire may by then be this event's own fire or a later one.
-	PrevFire int64 `json:"prev_fire,omitempty"`
-	Depth    int   `json:"depth"`
-	Tries    int   `json:"tries"`
+	PrevFire wirenum.Int64 `json:"prev_fire,omitempty"`
+	Depth    wirenum.Int   `json:"depth"`
+	Tries    wirenum.Int   `json:"tries"`
 	// Queued marks a fired event whose prompt waits on the chat's run order; it stays until its turn opens.
 	Queued bool `json:"queued,omitempty"`
 }
@@ -381,11 +383,11 @@ type TriggerState struct {
 	// LastEvent is the last real event's stored data, as QueuedEvent.Data.
 	LastEvent json.RawMessage `json:"last_event,omitempty"`
 	// Sent is this trigger's delivery times (unix ms) in the last hour, at most MaxPerHour.
-	Sent []int64 `json:"sent,omitempty"`
+	Sent []wirenum.Int64 `json:"sent,omitempty"`
 	// ArmedAt is the instant this trigger was last armed, strictly increasing: the trigger's generation.
-	ArmedAt int64 `json:"armed_at"`
+	ArmedAt wirenum.Int64 `json:"armed_at"`
 	// LastAt is this trigger's last event; for a time trigger the instant of its last evaluation, never a due time.
-	LastAt int64 `json:"last_at,omitempty"`
+	LastAt wirenum.Int64 `json:"last_at,omitempty"`
 }
 
 // Slot is the due time one evaluation of a time trigger is for, which its event carries as due_at and late_by.
@@ -396,8 +398,8 @@ type Slot struct {
 
 // DayCount is a trigger's deliveries on one local calendar day.
 type DayCount struct {
-	Date string `json:"date"`
-	N    int    `json:"n"`
+	Date string      `json:"date"`
+	N    wirenum.Int `json:"n"`
 }
 
 // Truth is a condition's three-valued result.
@@ -494,29 +496,29 @@ type Catalog struct {
 
 // Bounds are a rule's and a condition's bounds.
 type Bounds struct {
-	MaxRules         int `json:"max_rules"`
-	MaxTriggers      int `json:"max_triggers"`
-	MaxNameRunes     int `json:"max_name_runes"`
-	MaxPromptBytes   int `json:"max_prompt_bytes"`
-	MaxLeaves        int `json:"max_leaves"`
-	MaxGroupDepth    int `json:"max_group_depth"`
-	MaxGroupChildren int `json:"max_group_children"`
-	MaxOneOfValues   int `json:"max_one_of_values"`
-	MaxValueBytes    int `json:"max_value_bytes"`
+	MaxRules         wirenum.Int `json:"max_rules"`
+	MaxTriggers      wirenum.Int `json:"max_triggers"`
+	MaxNameRunes     wirenum.Int `json:"max_name_runes"`
+	MaxPromptBytes   wirenum.Int `json:"max_prompt_bytes"`
+	MaxLeaves        wirenum.Int `json:"max_leaves"`
+	MaxGroupDepth    wirenum.Int `json:"max_group_depth"`
+	MaxGroupChildren wirenum.Int `json:"max_group_children"`
+	MaxOneOfValues   wirenum.Int `json:"max_one_of_values"`
+	MaxValueBytes    wirenum.Int `json:"max_value_bytes"`
 }
 
 // LimitBounds are an event trigger's limits and the constant paces beside them.
 type LimitBounds struct {
 	Holds          []HoldPolicy `json:"holds"`
-	MinPerHour     int          `json:"min_per_hour"`
-	MaxPerHour     int          `json:"max_per_hour"`
-	DefaultPerHour int          `json:"default_per_hour"`
-	MaxPerDay      int          `json:"max_per_day"`
-	MinHoldCap     int          `json:"min_hold_cap"`
-	MaxHoldCap     int          `json:"max_hold_cap"`
-	DefaultHoldCap int          `json:"default_hold_cap"`
-	GapMinutes     int          `json:"gap_minutes"`
-	BotMaxPerHour  int          `json:"bot_max_per_hour"`
+	MinPerHour     wirenum.Int  `json:"min_per_hour"`
+	MaxPerHour     wirenum.Int  `json:"max_per_hour"`
+	DefaultPerHour wirenum.Int  `json:"default_per_hour"`
+	MaxPerDay      wirenum.Int  `json:"max_per_day"`
+	MinHoldCap     wirenum.Int  `json:"min_hold_cap"`
+	MaxHoldCap     wirenum.Int  `json:"max_hold_cap"`
+	DefaultHoldCap wirenum.Int  `json:"default_hold_cap"`
+	GapMinutes     wirenum.Int  `json:"gap_minutes"`
+	BotMaxPerHour  wirenum.Int  `json:"bot_max_per_hour"`
 }
 
 // KindEntry is one trigger kind the editor offers.
@@ -576,11 +578,11 @@ func (FieldType) Values() []string {
 // Param is one field of a kind or a leaf with its bounds: a number in Min to Max, one of Choices, or one of the
 // named numbers in Named (an at trigger's month_day "last").
 type Param struct {
-	Named   map[string]int `json:"named,omitempty"`
-	Name    string         `json:"name"`
-	Choices []string       `json:"choices,omitempty"`
-	Min     int            `json:"min,omitempty"`
-	Max     int            `json:"max,omitempty"`
+	Named   map[string]wirenum.Int `json:"named,omitempty"`
+	Name    string                 `json:"name"`
+	Choices []string               `json:"choices,omitempty"`
+	Min     wirenum.Int            `json:"min,omitempty"`
+	Max     wirenum.Int            `json:"max,omitempty"`
 }
 
 // Words are the words the placeholders are formatted with.

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 func everyAnchored(minutes int, anchor Anchor) Trigger {
@@ -17,11 +19,11 @@ func everyAnchored(minutes int, anchor Anchor) Trigger {
 }
 
 func TestTriggerPhrase_ReadsEachTimeTriggerAsTheEditorSaysIt(t *testing.T) {
-	weekly := func(time string, days ...int) Trigger {
+	weekly := func(time string, days ...wirenum.Int) Trigger {
 		return atTrigger("t", AtTrigger{Days: DaysWeekdays, Weekdays: days, Time: time})
 	}
 	monthly := func(day int) Trigger {
-		return atTrigger("t", AtTrigger{Days: DaysMonthly, MonthDay: day, Time: "18:00"})
+		return atTrigger("t", AtTrigger{Days: DaysMonthly, MonthDay: wirenum.Int(day), Time: "18:00"})
 	}
 	cases := []struct {
 		name string
@@ -111,7 +113,7 @@ func TestCatalog_ListsTheBuiltKindsWithTheirBoundsAndPhrases(t *testing.T) {
 			{Name: "days", Choices: []string{"daily", "weekdays", "monthly"}},
 			{Name: "time"},
 			{Name: "weekdays", Min: 0, Max: 6},
-			{Name: "month_day", Min: 1, Max: 31, Named: map[string]int{"last": -1}},
+			{Name: "month_day", Min: 1, Max: 31, Named: map[string]wirenum.Int{"last": -1}},
 		}
 		checkParams(t, atKind.Params, wantParams)
 	})
@@ -281,15 +283,15 @@ func TestCatalog_PublishesTheBoundsAndTheWords(t *testing.T) {
 		name      string
 		got, want int
 	}{
-		{"min per hour", l.MinPerHour, 1},
-		{"max per hour", l.MaxPerHour, 60},
-		{"default per hour", l.DefaultPerHour, 12},
-		{"max per day", l.MaxPerDay, 1440},
-		{"min hold cap", l.MinHoldCap, 1},
-		{"max hold cap", l.MaxHoldCap, 25},
-		{"default hold cap", l.DefaultHoldCap, 10},
-		{"gap minutes", l.GapMinutes, 1},
-		{"Bot max per hour", l.BotMaxPerHour, 60},
+		{"min per hour", int(l.MinPerHour), 1},
+		{"max per hour", int(l.MaxPerHour), 60},
+		{"default per hour", int(l.DefaultPerHour), 12},
+		{"max per day", int(l.MaxPerDay), 1440},
+		{"min hold cap", int(l.MinHoldCap), 1},
+		{"max hold cap", int(l.MaxHoldCap), 25},
+		{"default hold cap", int(l.DefaultHoldCap), 10},
+		{"gap minutes", int(l.GapMinutes), 1},
+		{"Bot max per hour", int(l.BotMaxPerHour), 60},
 	} {
 		if b.got != b.want {
 			t.Errorf("%s %d, want %d", b.name, b.got, b.want)
@@ -328,7 +330,7 @@ func TestCatalog_TemplatesAreTheServersOwnPhrases(t *testing.T) {
 		{everyAnchored(180, AnchorIdle), every.Phrases["idle"], map[string]string{"minutes": "3 h"}},
 		{atTrigger("t", AtTrigger{Days: DaysDaily, Time: "07:30"}), atKind.Phrases["daily"], map[string]string{"time": "07:30"}},
 		{
-			atTrigger("t", AtTrigger{Days: DaysWeekdays, Weekdays: []int{3}, Time: "07:30"}), atKind.Phrases["weekdays"],
+			atTrigger("t", AtTrigger{Days: DaysWeekdays, Weekdays: []wirenum.Int{3}, Time: "07:30"}), atKind.Phrases["weekdays"],
 			map[string]string{"weekdays": "Wednesdays", "time": "07:30"},
 		},
 		{

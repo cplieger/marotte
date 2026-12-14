@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // truncatedField is the block's mark that the bound cut or dropped something; no source may name a field so.
@@ -211,14 +213,14 @@ func TimeEvent(spec Spec, t Trigger, slot Slot, now time.Time) QueuedEvent {
 		}
 		fields[fieldAnchor] = string(anchor)
 	}
-	return QueuedEvent{Stage: StageNew, Trigger: t.ID, EventID: id, Data: ownEvent(fields), SeenAt: now.UnixMilli(), Depth: 1}
+	return QueuedEvent{Stage: StageNew, Trigger: t.ID, EventID: id, Data: ownEvent(fields), SeenAt: wirenum.Int64(now.UnixMilli()), Depth: 1}
 }
 
 // ManualEvent is a Run now press, id "manual:<op id>", which belongs to no trigger.
 func ManualEvent(spec Spec, opID string, now time.Time) QueuedEvent {
 	id := manualTrigger + ":" + opID
 	fields := eventBase(spec, id, manualTrigger, manualPhrase, now, 0)
-	return QueuedEvent{Stage: StageNew, EventID: id, Data: ownEvent(fields), SeenAt: now.UnixMilli(), Depth: 1}
+	return QueuedEvent{Stage: StageNew, EventID: id, Data: ownEvent(fields), SeenAt: wirenum.Int64(now.UnixMilli()), Depth: 1}
 }
 
 // IsManualEvent reports whether id names a Run now press's event (ManualEvent).

@@ -9,6 +9,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // The counts behind maxEncodeBytes's E that no exported bound states: the members an at trigger's payload and a
@@ -38,7 +39,7 @@ func maxEncodeBytes() int {
 		b.MaxLeaves*b.MaxGroupDepth*groupValues
 	values := topValues + b.MaxRules*perRule
 	depth := 4 + 2*b.MaxGroupDepth + 3
-	return 2*maxSave + values*(2+2*depth) + fixedMemberBytes
+	return 2*maxSave + int(values*(2+2*depth)) + fixedMemberBytes
 }
 
 func TestMaxFileBytes(t *testing.T) {
@@ -72,10 +73,10 @@ func largestBot() File {
 		Model: "m", Effort: "e", Supervised: true,
 	}
 	for i := range b.MaxRules {
-		spec := rule.Spec{Name: "n", Prompt: dense(b.MaxPromptBytes), Enabled: true, Condition: &cond}
+		spec := rule.Spec{Name: "n", Prompt: dense(int(b.MaxPromptBytes)), Enabled: true, Condition: &cond}
 		for j := range b.MaxTriggers {
 			spec.Triggers = append(spec.Triggers, rule.Trigger{ID: fmt.Sprintf("t%d", j), Kind: rule.KindAt, At: &rule.AtTrigger{
-				Days: rule.DaysWeekdays, Time: "09:00", Weekdays: []int{0, 1, 2, 3, 4, 5, 6},
+				Days: rule.DaysWeekdays, Time: "09:00", Weekdays: []wirenum.Int{0, 1, 2, 3, 4, 5, 6},
 			}})
 		}
 		f.Rules = append(f.Rules, RuleEntry{ID: fmt.Sprintf("r%d", i), Spec: spec})

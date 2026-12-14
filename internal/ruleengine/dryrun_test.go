@@ -6,6 +6,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/wirenum"
 )
 
 // dryRunAt builds a Test of a rule firing from an every trigger at now on a Bot holding saved.
@@ -22,10 +23,10 @@ func dryRunAt(t *testing.T, now time.Time, spec rule.Spec, savedIx int, saved ..
 }
 
 // sentTimes is n deliveries spread over the minutes before now.
-func sentTimes(now time.Time, n int) []int64 {
-	out := make([]int64, n)
+func sentTimes(now time.Time, n int) []wirenum.Int64 {
+	out := make([]wirenum.Int64, n)
 	for i := range out {
-		out[i] = now.Add(-time.Duration(n-i) * 50 * time.Second).UnixMilli()
+		out[i] = wirenum.Int64(now.Add(-time.Duration(n-i) * 50 * time.Second).UnixMilli())
 	}
 	return out
 }
@@ -37,7 +38,7 @@ func TestTest_SaysWhatHoldsAFiredPromptInDeliverysOrder(t *testing.T) {
 	limited := specOf("Tidy", nil, everyT("T1", 15, rule.AnchorLast))
 	limited.Triggers[0].Limits = &rule.TriggerLimits{Hold: rule.HoldFIFO, MaxPerHour: 2, HoldCap: 10}
 	hourly := armedRule("R1", limited, 1)
-	hourly.Status.Triggers["T1"] = rule.TriggerState{ArmedAt: 1, Sent: []int64{now.Add(-50 * time.Minute).UnixMilli(), now.Add(-10 * time.Minute).UnixMilli()}}
+	hourly.Status.Triggers["T1"] = rule.TriggerState{ArmedAt: 1, Sent: []wirenum.Int64{wirenum.Int64(now.Add(-50 * time.Minute).UnixMilli()), wirenum.Int64(now.Add(-10 * time.Minute).UnixMilli())}}
 
 	t.Run("the Bot's turn comes before a pace", func(t *testing.T) {
 		d := dryRunAt(t, now, limited, 0, hourly)
@@ -68,7 +69,7 @@ func TestTest_SaysWhatHoldsAFiredPromptInDeliverysOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := marotte.RuleTestWait{Reason: marotte.RuleWaitBot, Until: time.UnixMilli(other.Status.Sent[0]).Add(time.Hour).UnixMilli()}
+		want := marotte.RuleTestWait{Reason: marotte.RuleWaitBot, Until: time.UnixMilli(int64(other.Status.Sent[0])).Add(time.Hour).UnixMilli()}
 		if got.Wait != want {
 			t.Errorf("wait %+v, want %+v", got.Wait, want)
 		}
