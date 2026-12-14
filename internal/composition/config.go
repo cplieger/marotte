@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -285,7 +286,15 @@ func parseTrustedInstallUIDs(raw string) []int {
 // names it admits any IP-literal Host, which names no domain a rebinding page could hold, and a
 // request from this host's own loopback. A malformed entry is dropped and warned by position.
 func parseAllowedHosts(raw string) *httpserver.HostPolicy {
-	policy, refused := httpserver.ParseHostSetting(httpreply.AllowedHostsSetting, httpserver.SplitHostSetting(raw),
+	entries := httpserver.SplitHostSetting(raw)
+	// An unset or blank list admits localhost by name, so a published port opened at
+	// http://localhost:<port> (a bridge peer, not loopback) is served; a rebinding page's
+	// request carries its own name, never localhost. httpserver's WithLocalhostHost (ballot
+	// 13434) is the library form: on a pin that ships it, use it and drop this default.
+	if !slices.ContainsFunc(entries, func(e string) bool { return e != "" }) {
+		entries = []string{"localhost"}
+	}
+	policy, refused := httpserver.ParseHostSetting(httpreply.AllowedHostsSetting, entries,
 		httpserver.WithLoopbackExempt(true),
 		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))

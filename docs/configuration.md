@@ -9,7 +9,7 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 | Variable | Description | Default |
 | --- | --- | --- |
 | `LISTEN_ADDR` | Address the server listens on, as `host:port`. The host may be empty, `0.0.0.0` or `::`, which listen on every address, or `localhost` or a loopback address such as `127.0.0.1` or `::1` (without a `%zone`, and not `127.255.255.255`); any other host stops startup, because the healthcheck and the in-container API reach the server on loopback. Change it on a host-network install (`network_mode: host`) when another service on the host holds port 9847; `ports:` does not apply there. On the default network, change the host side of `ports:` instead. A value without a port number from 1 to 65535 stops startup. | `:9847` |
-| `ALLOWED_HOSTS` | Hostnames you open marotte at, comma-separated. An IP address and a request from inside the container need no entry. Any other hostname gets `403`, also while this is unset. | _(unset: IP addresses only)_ |
+| `ALLOWED_HOSTS` | Hostnames you open marotte at, comma-separated. An IP address and a request from inside the container need no entry. While this is unset, `localhost` is allowed too. Any other hostname gets `403`, also while this is unset. | _(unset: IP addresses and `localhost`)_ |
 | `TRUSTED_PROXIES` | Addresses of your reverse proxy, one per entry, so the logs record the real client address. | _(unset)_ |
 | `TRUSTED_INSTALL_UIDS` | User IDs that may write to the tools folder (`MAROTTE_TOOLS_DIR`, by default `/config/tools`) without marotte refusing to install kiro-cli or start the tools engine. Only for shared or network volumes. | _(unset)_ |
 | `MAROTTE_BROWSE_ROOTS` | Extra folders the file browser shows, colon-separated absolute paths. | _(unset)_ |
@@ -29,9 +29,9 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 
 ## Host allowlist (`ALLOWED_HOSTS`)
 
-Set it to the exact hostnames you open marotte at, for example `ALLOWED_HOSTS: "marotte.example.com"`. marotte always answers at an IP address, such as `http://192.0.2.10:9847`, and to requests from inside the container, so the image's healthcheck keeps working. A request whose `Host` header is any other name is answered with `403`, also while `ALLOWED_HOSTS` is unset.
+Set it to the exact hostnames you open marotte at, for example `ALLOWED_HOSTS: "marotte.example.com"`. marotte always answers at an IP address, such as `http://192.0.2.10:9847`, and to requests from inside the container, so the image's healthcheck keeps working. While `ALLOWED_HOSTS` is unset, it also answers at `localhost`, so `http://localhost:9847` through a published port works on a fresh install. A request whose `Host` header is any other name is answered with `403`, also while `ALLOWED_HOSTS` is unset.
 
-The check blocks DNS rebinding, where a website you visit points its own hostname at your marotte address. The browser then treats your marotte as that website, so the usual same-origin check passes. The attack runs through your own browser, so it also reaches a marotte that only listens on your network. It needs a hostname, which is why an IP address needs no entry. Opening marotte at `localhost` through a published port comes from outside the container, so list `localhost` for that.
+The check blocks DNS rebinding, where a website you visit points its own hostname at your marotte address. The browser then treats your marotte as that website, so the usual same-origin check passes. The attack runs through your own browser, so it also reaches a marotte that only listens on your network. It needs a hostname, which is why an IP address needs no entry. A rebinding website sends its own hostname, never `localhost`, so allowing `localhost` while the list is unset opens no path for it. Once you set `ALLOWED_HOSTS`, opening marotte at `localhost` through a published port comes from outside the container, so add `localhost` to the list to keep it.
 
 An entry that is not a bare hostname or IP address, such as a URL, a path or a range, is ignored, and the startup log names its position in the list, never its text. The other entries still apply.
 
