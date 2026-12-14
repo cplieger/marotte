@@ -326,11 +326,12 @@
   cursor: pointer;
 }
 
-/* The select-all header: the whole label is the box's target, a row's height on either tier. It stays
-   at the top of the scroller, and steps aside with the listing while a search shows its results. */
+/* The select-all header: the whole label is the box's target, a row's height on either tier. It sticks
+   at the scroller's border edge, not inside its `.page-content` padding, where rows would show above it,
+   and steps aside with the listing while a search shows its results. */
 .fb-list-head {
   position: sticky;
-  inset-block-start: 0;
+  inset-block-start: calc(-1 * var(--sp-4));
   z-index: 1;
   display: flex;
   align-items: center;
@@ -347,9 +348,15 @@
     cursor: default;
   }
 
-  &:has(~ .fb-list.hidden) {
+  /* Only the listing: the search results are an `.fb-list` too, hidden again once the search closes. */
+  &:has(~ [id="fb-list"].hidden) {
     display: none;
   }
+}
+
+/* A focus or reveal scroll stops under the stuck header. */
+.fb-list-wrap {
+  scroll-padding-block-start: var(--row-tap);
 }
 
 /* A finger's row, on the observed tier (pointer-tier.ts) rather than the width.
@@ -687,6 +694,11 @@
    Forward; New file + New folder collapse behind one trigger. The largest live
    set is then seven 44px targets, inside a 390px viewport. */
 @media (width <= 48rem) {
+  /* The phone's `.page-content` padding (50-mobile.css). */
+  .fb-list-head {
+    inset-block-start: calc(-1 * var(--sp-3));
+  }
+
   .fb-toolbar .view-toolbar-inner {
     flex-wrap: wrap;
     row-gap: var(--sp-1);

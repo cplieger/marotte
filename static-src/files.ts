@@ -273,6 +273,7 @@ export function initFileBrowser(): void {
       e.shiftKey ||
       boundRef === "" ||
       getActiveTabKind() !== "files" ||
+      $.fbList.classList.contains("hidden") ||
       !takesSelectAll(e.target)
     ) {
       return;
@@ -812,6 +813,7 @@ function entryRow(entry: FileEntry): HTMLDivElement {
     type: "checkbox",
     className: FB_CHECK,
     checked: cur().selected.has(entry.name),
+    "aria-label": `Select ${entry.name}`,
   }) as HTMLInputElement;
   check.addEventListener("change", () => {
     if (check.checked) {
@@ -879,7 +881,6 @@ function entryRow(entry: FileEntry): HTMLDivElement {
   return row;
 }
 
-/** Shift extends from the anchor, any other press toggles. */
 function pickRow(name: string, e: MouseEvent): void {
   if (e.shiftKey) {
     cur().extendTo(name);
@@ -956,6 +957,10 @@ function updateSelectCount(): void {
       ? `${String(n)} of ${String(total)} selected`
       : `${String(total)} ${total === 1 ? "item" : "items"}`;
   $.fbSelectAll.disabled = total === 0;
+  $.fbSelectAll.setAttribute(
+    "aria-label",
+    `Select all ${String(total)} ${total === 1 ? "item" : "items"}`,
+  );
   syncSelectAll();
 }
 
@@ -1087,7 +1092,8 @@ function deleteSelected(): void {
   }
   const names = [...cur().selected];
   const label = names.length === 1 ? names[0]! : `${String(names.length)} items`; // eslint-disable-line @typescript-eslint/no-non-null-assertion
-  const capturedDir = cur().currentPath;
+  const st = cur();
+  const capturedDir = st.currentPath;
   void (async () => {
     const ok = await confirmDialog({
       title: `Delete ${label}?`,
@@ -1102,8 +1108,11 @@ function deleteSelected(): void {
       { dir: capturedDir, names, listEl: $.fbList },
       {
         onSuccess: () => {
-          cur().deselectAll();
-          updateActionButtons();
+          // A long batch can end after a move, whose own selection is not this delete's.
+          if (cur() === st && st.currentPath === capturedDir) {
+            st.deselectAll();
+            updateActionButtons();
+          }
           setTimeout(loadDir, 200);
         },
         onError: () => {

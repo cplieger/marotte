@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import type { FileMatch, FileSearchResult } from "./wire/types.gen.js";
+import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 
 /** A non-2xx answer: what the mocked transport resolves to when the server refuses the query. */
 class HttpStatus {
@@ -286,6 +287,22 @@ describe("the search bar", () => {
     expect(_filesSearchResults().classList.contains("hidden")).toBe(false);
     closeFilesSearch();
     expect(document.getElementById("fb-list")?.classList.contains("hidden")).toBe(false);
+  });
+
+  it("hides the listing's select-all header with it, and shows it again once the search closes", () => {
+    const style = mountAppCSS();
+    const head = document.createElement("label");
+    head.className = "fb-list-head";
+    document.getElementById("fb-list")?.before(head);
+    try {
+      openFilesSearch();
+      expect(getComputedStyle(head).display).toBe("none");
+      closeFilesSearch();
+      expect(getComputedStyle(head).display).toBe("flex");
+    } finally {
+      head.remove();
+      style.remove();
+    }
   });
 
   it("brings the browser into view, so Ctrl-F from an editor tab has somewhere to land", () => {

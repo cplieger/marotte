@@ -110,12 +110,11 @@ interface DeleteArgs {
   listEl: HTMLElement;
 }
 
-/** Deletes in flight at once, the browser's HTTP/1.1 per-host cap: more only queue in the browser, and over HTTP/2
- *  a select-all of a large folder would reach the server all at once. Each delete has its own deadline, so a long
- *  batch's tail never times out waiting for its turn. */
+/** Deletes in flight at once. Chromium fails a few thousand outstanding requests with ERR_INSUFFICIENT_RESOURCES, so
+ *  sending a large folder's deletes at once leaves part of it behind; six is its HTTP/1.1 per-host cap. Each delete has
+ *  its own deadline, so a long batch's tail never times out waiting for its turn. */
 const DELETE_CONCURRENCY = 6;
 const DELETE_TIMED_OUT = "Request timed out";
-/** Failed items a delete's notice names with their reasons. */
 const DELETE_REASONS_SHOWN = 5;
 
 interface DeleteFailure {
@@ -200,11 +199,9 @@ export const deleteFilesBatch = defineAction<DeleteArgs, void>({
       args.names.length === 1
         ? "Could not delete"
         : `Could not delete ${String(failed.length)} of ${String(args.names.length)} items:`;
-    // The failed entries stay listed and selected, so past the first few the notice only counts them.
     const shown = failed.slice(0, DELETE_REASONS_SHOWN).map((f) => `${f.name}: ${f.error}`);
     const rest = failed.length - shown.length;
-    const reasons =
-      shown.join("; ") + (rest > 0 ? `; and ${String(rest)} more, still selected` : "");
+    const reasons = shown.join("; ") + (rest > 0 ? `; and ${String(rest)} more` : "");
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- failed.length > 0
     const first = failed[0]!;
     throw new ActionError(`${lead} ${reasons}`, {

@@ -276,6 +276,25 @@ describe("the header's select-all box", () => {
     expect(all().indeterminate).toBe(false);
   });
 
+  it("names each row's box by its entry, and the header's by its scope with the count as its description", async () => {
+    await show(files(FILES));
+    expect(box("c.txt").getAttribute("aria-label")).toBe("Select c.txt");
+    expect(all().getAttribute("aria-label")).toBe("Select all 5 items");
+    await show(files(["a.txt"]));
+    expect(all().getAttribute("aria-label")).toBe("Select all 1 item");
+  });
+
+  it("selects nothing when pressed before a move's listing lands", async () => {
+    const dir = await show([{ name: "sub", isDir: true }, ...files(FILES)]);
+    h.listings.set(`${dir}/sub`, files(["a.txt", "x.txt"]));
+    press(nameEl("sub"));
+    press(all());
+    keyA(document.body, { ctrlKey: true });
+    await tick();
+    expect(count()).toBe("2 items");
+    expect(checked()).toEqual([]);
+  });
+
   it("is disabled in an empty folder", async () => {
     await show([]);
     expect(all().disabled).toBe(true);
@@ -299,6 +318,20 @@ describe("range and toggle presses", () => {
     expect(checked()).toEqual(["c.txt", "d.txt", "e.txt"]);
     press(meta("e.txt"));
     expect(checked()).toEqual(["c.txt", "d.txt"]);
+  });
+
+  it("gives the range the anchor's state, so a shift press after an untick clears", async () => {
+    await show(files(FILES));
+    press(all());
+    press(meta("b.txt"));
+    press(meta("d.txt"), { shiftKey: true });
+    expect(checked()).toEqual(["a.txt", "e.txt"]);
+    press(box("a.txt"));
+    press(box("e.txt"), { shiftKey: true });
+    expect(checked()).toEqual([]);
+    press(box("c.txt"));
+    press(box("a.txt"), { shiftKey: true });
+    expect(checked()).toEqual(["a.txt", "b.txt", "c.txt"]);
   });
 
   it("extends to a shift-pressed name from an anchor set on the row, without opening it", async () => {
@@ -366,6 +399,55 @@ describe("Ctrl/Cmd+A", () => {
     }
   });
 
+  it("leaves the hidden listing alone while a search shows its results", async () => {
+    await show(files(FILES));
+    const hit = document.createElement("div");
+    hit.tabIndex = 0;
+    $.fbList.parentElement!.append(hit);
+    $.fbList.classList.add("hidden");
+    try {
+      expect(keyA(hit, { ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(keyA(document.body, { metaKey: true }).defaultPrevented).toBe(false);
+      expect(checked()).toEqual([]);
+    } finally {
+      $.fbList.classList.remove("hidden");
+      hit.remove();
+    }
+    expect(keyA(document.body, { metaKey: true }).defaultPrevented).toBe(true);
+  });
+
+  it("refuses a chord with Shift or Alt, one an IME is composing, and one already taken", async () => {
+    await show(files(FILES));
+    for (const mods of [
+      { ctrlKey: true, shiftKey: true },
+      { metaKey: true, altKey: true },
+      { ctrlKey: true, isComposing: true },
+    ]) {
+      expect(keyA(box("a.txt"), mods).defaultPrevented).toBe(false);
+    }
+    const taken = (e: Event): void => {
+      e.preventDefault();
+    };
+    box("a.txt").addEventListener("keydown", taken);
+    try {
+      keyA(box("a.txt"), { ctrlKey: true });
+    } finally {
+      box("a.txt").removeEventListener("keydown", taken);
+    }
+    expect(checked()).toEqual([]);
+    expect(count()).toBe("5 items");
+    expect(keyA(box("a.txt"), { ctrlKey: true }).defaultPrevented).toBe(true);
+  });
+
+  it("does nothing once the browser is bound to no folder", async () => {
+    await show(files(FILES));
+    releaseFilesTab(shown);
+    shown = "";
+    expect(keyA(document.body, { ctrlKey: true }).defaultPrevented).toBe(false);
+    await show(files(FILES));
+    expect(keyA(document.body, { ctrlKey: true }).defaultPrevented).toBe(true);
+  });
+
   it("does nothing from outside the browser or while another tab is shown", async () => {
     await show(files(FILES));
     const outside = document.createElement("button");
@@ -396,7 +478,8 @@ describe("clearing and keeping the selection", () => {
 
   it("clears when the browser moves to another folder", async () => {
     const dir = await show([{ name: "sub", isDir: true }, ...files(FILES)]);
-    h.listings.set(`${dir}/sub`, files(["x.txt", "y.txt"]));
+    // A name both folders hold, so a kept selection would show in the new one.
+    h.listings.set(`${dir}/sub`, files(["a.txt", "y.txt"]));
     press(all());
     expect(count()).toBe("6 of 6 selected");
     press(nameEl("sub"));
@@ -447,6 +530,38 @@ describe("a bulk delete", () => {
     $.fbDelete.click();
     await tick();
     expect(vi.mocked(confirm).mock.calls.map((c) => c[0].title)).toEqual(["Delete 3 items?"]);
+  });
+
+  it("keeps the selection made in another folder while a long delete ran", async () => {
+    const dir = await show([{ name: "sub", isDir: true }, ...files(["a.txt", "b.txt"])]);
+    h.listings.set(`${dir}/sub`, files(["x.txt", "y.txt"]));
+    const pending: (() => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((r) => {
+            pending.push(() => {
+              r(new Response("{}", { status: 200 }));
+            });
+          }),
+      ),
+    );
+    press(box("a.txt"));
+    press(box("b.txt"));
+    $.fbDelete.click();
+    await vi.waitFor(() => {
+      expect(pending).toHaveLength(2);
+    });
+    press(nameEl("sub"));
+    await tick();
+    press(box("x.txt"));
+    for (const done of pending) {
+      done();
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    expect(checked()).toEqual(["x.txt"]);
+    expect(count()).toBe("1 of 2 selected");
   });
 
   it("empties a folder but the entry that failed, which stays selected and is named", async () => {

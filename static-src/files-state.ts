@@ -143,7 +143,10 @@ export class FileBrowserState {
     }
   }
 
-  /** Add every row from the anchor to `name` and anchor on `name`; with no anchor in `sortedNames`, toggle `name`. */
+  /**
+   * Give every row from the anchor to `name` the anchor's state, so a range after an untick clears, and anchor on
+   * `name`; with no anchor in `sortedNames`, toggle `name`.
+   */
   extendTo(name: string): void {
     const a = this.sortedNames.indexOf(this.lastClickedName);
     const b = this.sortedNames.indexOf(name);
@@ -151,14 +154,22 @@ export class FileBrowserState {
       this.toggleEntry(name);
       return;
     }
+    const on = this.selected.has(this.lastClickedName);
     for (const n of this.sortedNames.slice(Math.min(a, b), Math.max(a, b) + 1)) {
-      this.selected.add(n);
+      if (on) {
+        this.selected.add(n);
+      } else {
+        this.selected.delete(n);
+      }
     }
     this.lastClickedName = name;
   }
 
-  /** Every entry of the shown listing; the anchor stays. */
+  /** Every entry of the shown listing; the anchor stays. Before a move's listing lands, `sortedNames` is the old folder's. */
   selectAll(): void {
+    if (!this.answered) {
+      return;
+    }
     for (const n of this.sortedNames) {
       this.selected.add(n);
     }
