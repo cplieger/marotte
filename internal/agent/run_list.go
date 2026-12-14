@@ -944,12 +944,15 @@ func (l *runList) reserveFor(e *runEntry, f *orderFacts) bool {
 	return true
 }
 
-// nextPending is the first pending entry, dropping on the way a retry a later turn or a stop overtook.
+// nextPending is the first pending entry, dropping on the way a retry a later turn or a stop overtook. A compaction
+// is passed over beside a yielding wire head, where it may not go (startPastGate): what marotte.Deliver takes there
+// goes first.
 func (l *runList) nextPending(f *orderFacts) *runEntry {
+	by := l.beside()
 	for {
 		var e *runEntry
 		for _, c := range l.entries[l.liveLen():] {
-			if c.state == marotte.RunPending && !c.gateHeld {
+			if c.state == marotte.RunPending && !c.gateHeld && (by == nil || c.kind != marotte.RunKindCompaction) {
 				e = c
 				break
 			}

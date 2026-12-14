@@ -129,6 +129,61 @@ func TestCompactPress_InKiroCLIsOwnTurnWaitsForItsEnd(t *testing.T) {
 	waitForCall(t, br, marotte.MethodSessionCompact)
 }
 
+// A wake posted during a steerable turn a queued compaction waits for is not steered into it, which would lengthen
+// the turn the compaction waits on; it goes once, as its own turn, after the compaction.
+func TestCompactPress_AWakeIsNotSteeredIntoTheTurnAQueuedCompactionWaitsFor(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	route := notifyRoute(t, h, cs)
+	wireOpen(t, cs, br)
+	pressQueued(t, h)
+	br.forgetCalls()
+
+	requireAccepted(t, <-postWake(route, "grelot", "k1", grelotWake), "the wake")
+	staysFalse(t, 200*time.Millisecond, func() bool {
+		return slices.Contains(br.callLog(), marotte.MethodSessionSteer) || slices.Contains(br.callLog(), marotte.MethodPrompt)
+	}, "the wake reached kiro-cli while the compaction waited for the turn")
+
+	send(t, h, newTurnEndMsg("end_turn"), newActivityMsg(false))
+	waitFor(t, func() bool {
+		return promptsCarrying(t, cs, grelotWake) == 1 && slices.Contains(br.callLog(), marotte.MethodPrompt)
+	})
+	if log := br.callLog(); !slices.Contains(log[:slices.Index(log, marotte.MethodPrompt)], marotte.MethodSessionCompact) {
+		t.Errorf("calls = %v, want the compaction before the wake's prompt", log)
+	}
+	staysFalse(t, 200*time.Millisecond, func() bool { return promptsCarrying(t, cs, grelotWake) != 1 },
+		"the wake was sent more than once")
+}
+
+// A press beside a turn kiro-cli opened with no turn_start leaves the user's send as it is with nothing queued: the
+// send closes that turn and takes its place, and the compaction runs at that send's end, before the wake that waited.
+func TestCompactPress_BesideAFoldOpenedTurnTheUsersSendStillGoes(t *testing.T) {
+	t.Parallel()
+	h, cs, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	route := notifyRoute(t, h, cs)
+	foldOpen(t, cs, br)
+	pressQueued(t, h)
+	br.forgetCalls()
+	requireAccepted(t, <-postWake(route, "grelot", "k1", grelotWake), "the wake")
+	staysFalse(t, 200*time.Millisecond, func() bool { return slices.Contains(br.callLog(), marotte.MethodPrompt) },
+		"the wake went beside kiro-cli's turn ahead of the queued compaction")
+
+	if got := ackAs(t, postCmd(t, h, promptCmd("m-p", "beside the fold"))); got != "started" {
+		t.Errorf("prompt answered %s, want started: a queued compaction does not hold the user's send", got)
+	}
+	waitFor(t, func() bool {
+		return promptsCarrying(t, cs, grelotWake) == 1 && countOf(br.callLog(), marotte.MethodPrompt) == 2
+	})
+	if got := promptOrder(t, cs, "beside the fold", grelotWake); !slices.IsSorted(got) || got[0] < 0 {
+		t.Errorf("turn opens at %v for the user's send and the wake, want them in that order", got)
+	}
+	log := br.callLog()
+	if c := slices.Index(log, marotte.MethodSessionCompact); c < 0 || slices.Index(log, marotte.MethodPrompt) > c ||
+		!slices.Contains(log[c:], marotte.MethodPrompt) {
+		t.Errorf("calls = %v, want the user's prompt, then the compaction, then the wake's prompt", log)
+	}
+}
+
 // The chat menu's Compact during a turn queues the compaction: no call while the turn runs, and at the turn's end
 // it runs before the messages that waited, the user's own included.
 func TestCompactPress_MidTurnQueuesAndRunsAtTurnEnd(t *testing.T) {

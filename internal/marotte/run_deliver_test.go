@@ -372,6 +372,17 @@ func deliverRows() []deliverRow {
 			entries: list(fold("F", true), d("d", RunPending)), want: prompt("d"),
 		},
 		{
+			name: "the user's row goes beside a fold turn past a queued compaction, and a wake waits behind it",
+			entries: list(
+				fold("F", true), compactionOf(RunPending), d("d", RunPending), u("u", RunPending, RunWantPrompt),
+			),
+			want: prompt("u"),
+		},
+		{
+			name:    "a wake waits beside a fold turn behind a queued compaction",
+			entries: list(fold("F", true), compactionOf(RunPending), d("d", RunPending)), want: nothing(),
+		},
+		{
 			name:    "nothing goes beside a fold turn kiro-cli does not admit a take beside",
 			entries: list(fold("F", false), d("d", RunPending)), want: nothing(),
 		},
