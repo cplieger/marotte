@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/filesafe/filesafetest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -198,14 +199,10 @@ func TestHandleUpload_SuccessBodyListsEveryName(t *testing.T) {
 // handed over in the shape filesafe produces (see
 // TestIsOutOfSpace_MatchesThroughAtomicfileWrapping for that chain).
 func TestRespondUploadError_Statuses(t *testing.T) {
-	enospc := &filesafe.WriteError{
-		Phase: filesafe.PhaseTempWrite,
-		Err:   &os.PathError{Op: "write", Path: "/uploads/.atomicfile-1.tmp", Err: syscall.ENOSPC},
-	}
-	edquot := &filesafe.WriteError{
-		Phase: filesafe.PhaseTempWrite,
-		Err:   &os.PathError{Op: "write", Path: "/uploads/.atomicfile-1.tmp", Err: syscall.EDQUOT},
-	}
+	enospc := filesafetest.WriteError(filesafe.PhaseTempWrite,
+		&os.PathError{Op: "write", Path: "/uploads/.atomicfile-1.tmp", Err: syscall.ENOSPC})
+	edquot := filesafetest.WriteError(filesafe.PhaseTempWrite,
+		&os.PathError{Op: "write", Path: "/uploads/.atomicfile-1.tmp", Err: syscall.EDQUOT})
 	cases := []struct {
 		name      string
 		err       error
