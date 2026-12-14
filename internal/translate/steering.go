@@ -150,9 +150,9 @@ func (t *Translator) steeringInjected(ctx context.Context, sc steerScope, k *ses
 // clear, before which nothing else is written and without which nothing is). A held AGENT row gets
 // a dropped entry; a user row's entry is the host's; any other agent note (a run notice) is
 // recorded TEXT-LESS for the merge to fill. An id `read` names was injected this turn and writes
-// nothing beside its read row. A clear inside the reader's cancel drops no agent note: KAS
-// re-prompts every unread notification it cleared as its own turn (cancelLocalTurn's
-// rewakeClearedNotifications).
+// nothing beside its read row. A clear inside the reader's cancel drops no agent note: KAS keeps
+// every unread notification across a cancel and re-wakes it or hands it to the next prompt
+// (cancelLocalTurn's clearSteeringKeepingUnreadNotes and takeOwedWakes).
 func (t *Translator) steeringCleared(ctx context.Context, sc steerScope, k *sessionInfoKiroBlock, read map[string]struct{}) {
 	t.fileHeld(ctx, func(h *steerHook) bool { return h.key == sc.key })
 	held := make(map[string]marotte.SteerQueuedPayload)
