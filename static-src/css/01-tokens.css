@@ -459,7 +459,8 @@
     /* A segmented bar's inset, its segment's corner and its own outer corner. A nested corner is
      * inner = outer - border - inset, derived the OTHER way round here: from a 6px bar the segment
      * would be 1px, square, on the one element whose job is to read as a pressable pill, so the
-     * SEGMENT keeps its shape and the bar takes 4 + 1 + 4 = 9px. A control standing beside a bar
+     * SEGMENT keeps its shape and the bar takes 4 + 1 + 4 = 9px, a calc rather than a rung because
+     * no rung of the 12/8/6/4 ladder is 5px apart from another. A control standing beside a bar
      * takes `--seg-bar-r` to match it. */
     --seg-inset: 0.25rem;
     --seg-radius: var(--r-sm);

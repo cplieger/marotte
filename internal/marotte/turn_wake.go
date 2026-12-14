@@ -269,8 +269,7 @@ func WakeSearchTexts(w *EntryTurnWake) []string {
 
 var fallbackLabel = wakeLabel{rest: WakeFallbackLine}
 
-// wakeJobEndedLine names no job: the wake frames carry none, and the job-ended row filed just
-// before the wake does.
+// wakeJobEndedLine names no job: the wake frames carry none.
 const wakeJobEndedLine = "A background job ended"
 
 // wakeJobCheckInLine names no job: the wake frames carry none, and KAS's check-in row is not drawn.

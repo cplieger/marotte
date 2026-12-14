@@ -1,6 +1,6 @@
 // The client's view of kiro-cli's background jobs: each chat's running jobs (job_update and GET /api/jobs) and the
-// ends its log holds (job_ended entries). State only, so the card, the row, the jobs tracker and the chat list read one
-// source without importing each other.
+// ends its log holds (job_ended entries). State only, so the card, the jobs tracker and the chat list read one source
+// without importing each other.
 
 import { signal, SignalMap, type Signal } from "@cplieger/reactive";
 import { join } from "@cplieger/keyenc";
@@ -11,7 +11,7 @@ import type {
   ToolCall,
 } from "./wire/types.gen.js";
 
-/** How a job's outcome reads, sentence-cased; a row inside a sentence lowercases it (as the export does). */
+/** How a job's outcome reads, sentence-cased; the Markdown export lowercases it. */
 export const JOB_OUTCOME_WORDS: Readonly<Record<BackgroundJobState, string>> = {
   running: "Running",
   completed: "Completed",

@@ -515,7 +515,7 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[marotte.TurnRevertCause](),
 	// The reset row words each cause, keying the client's wording record.
 	wiregen.StringEnum[marotte.ContextResetCause](),
-	// The job card's end line and the job_ended row word each state.
+	// The job card's end line words each state.
 	wiregen.StringEnum[marotte.BackgroundJobState](),
 	// The turn header words each wake reason and note, so both tables must be total.
 	wiregen.StringEnum[marotte.WakeReason](),

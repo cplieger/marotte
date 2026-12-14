@@ -63,8 +63,7 @@
 
 /* --- The segmented switcher ---------------------------------------------- */
 
-/* The bar's corner is `--seg-bar-r` (01-tokens.css), a calc rather than a rung because no
- * rung of the 12/8/6/4 ladder is 5px apart from another. */
+/* The bar's corner is `--seg-bar-r` (01-tokens.css). */
 .seg-bar {
   display: flex;
   flex-wrap: wrap;
