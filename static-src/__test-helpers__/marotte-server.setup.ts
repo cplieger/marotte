@@ -132,6 +132,8 @@ export default async function setup(
       KIRO_CONFIG_DIR: join(scratch, "config"),
       KIRO_WORK_DIR: join(scratch, "work"),
       LISTEN_ADDR: `127.0.0.1:${String(port)}`,
+      // preview-open-in-browser.test.ts reaches marotte at this plain-HTTP name through a proxy.
+      ALLOWED_HOSTS: "marotte.test",
       MAROTTE_TEST_STATIC_ROOT: REPO_ROOT,
     },
     stdio: ["ignore", "inherit", "inherit"],
