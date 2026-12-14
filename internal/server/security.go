@@ -46,17 +46,13 @@ func buildCSPPolicy(staticFS fs.FS) (string, error) {
 	return baseCSPPolicy, nil
 }
 
-// securityMiddleware layers, outermost first: httpserver.SecurityHeaders -> the ALLOWED_HOSTS
-// exact-Host allowlist -> canonicalPaths -> http.NewCrossOriginProtection. The host gate precedes
-// CSRF because a DNS-rebinding request makes Origin and Host agree (CWE-346), and sits inside
-// SecurityHeaders so its 403 carries the baseline headers. canonicalPaths sits directly below
-// the host gate, as httpserver's gates run it, and above everything that matches on the path. CSRF exempts GET, so the shell
-// WebSocket handshake's origin gate is the terminal engine's, not this. A CSRF refusal is
-// logged and answered with the JSON error envelope, which csrf.Handler's text/plain 403 is not.
-//
-// A POST to the notify route skips the host gate alone, so a service on the container network
-// can call it by its service name. Rebinding gains nothing there: the route answers only a
-// request carrying the notify token, which a rebound browser page does not hold.
+// securityMiddleware layers, outermost first: SecurityHeaders -> ALLOWED_HOSTS -> canonicalPaths
+// -> CrossOriginProtection. The host gate precedes CSRF because a DNS-rebinding request makes
+// Origin and Host agree (CWE-346), and sits inside SecurityHeaders so its 403 carries the baseline
+// headers. csrf.Check, not csrf.Handler, so a refusal is logged in the JSON envelope; CSRF exempts
+// GET, so the shell WebSocket's origin gate is the terminal engine's. A POST to the notify route
+// skips only the host gate, matched by notify.IsRoute's strict shape above canonicalPaths: the
+// route answers only a request carrying the notify token, which a rebound browser page lacks.
 func securityMiddleware(cspPolicy string, hostPolicy *httpserver.HostPolicy, next http.Handler) http.Handler {
 	csrf := http.NewCrossOriginProtection()
 	guarded := canonicalPaths(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

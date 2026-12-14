@@ -281,7 +281,7 @@ func TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals(t *testing.T) {
 				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("refused host reached the handler") }),
 			),
 			wantCode: http.StatusForbidden,
-			wantBody: `{"error":"` + MsgHostNotAllowed + `","code":"host_not_allowed","request_id":"rid1"}`,
+			wantBody: `{"error":"host not allowed. Add this request's host name to ALLOWED_HOSTS, or use a host name it lists.","code":"host_not_allowed","request_id":"rid1"}`,
 		},
 	}
 	captureSlog(t)

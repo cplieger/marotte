@@ -15,7 +15,6 @@ func isAPIPath(p string) bool {
 	return p == "/api" || strings.HasPrefix(p, apiPathPrefix)
 }
 
-// canonicalPaths answers 400 non_canonical_path, in marotte's envelope, to a path ServeMux would
-// redirect to a cleaned spelling or one holding an encoded dot segment. ServeMux's 307 is success
-// to a non-following client (`curl -sf http://host//healthz` would read healthy unconsulted).
+// canonicalPaths answers in marotte's envelope: ServeMux's 307 is success to a non-following
+// client (`curl -sf http://host//healthz` would read healthy unconsulted).
 var canonicalPaths = httpserver.CanonicalPaths(httpreply.Refuse)
