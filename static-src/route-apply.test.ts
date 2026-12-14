@@ -95,7 +95,6 @@ vi.mock("./dom.js", async (importOriginal) => ({
 vi.mock("./tabs-drag.js", async (importOriginal) => ({
   ...(await importOriginal<typeof TabsDrag>()),
   attachDrag: vi.fn(),
-  isDragHandled: vi.fn(() => false),
   setReorderCallback: vi.fn(),
   setReprojectCallback: vi.fn(),
   dragOwnsStrip: vi.fn(() => false),

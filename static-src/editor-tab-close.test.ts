@@ -61,7 +61,6 @@ import type * as Dom from "./dom.js";
 vi.mock("./tabs-drag.js", async (importOriginal) => ({
   ...(await importOriginal<typeof TabsDrag>()),
   attachDrag: vi.fn(),
-  isDragHandled: vi.fn(() => false),
   setReorderCallback: vi.fn(),
 }));
 // `apiGetTypedOrError` is the file stat; `apiGetTyped` is tabs-sync's collection

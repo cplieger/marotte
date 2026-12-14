@@ -277,7 +277,6 @@ import { handshake, newerPage, stateLive } from "./__test-helpers__/liveness.js"
 vi.mock("./tabs-drag.js", async (importOriginal) => ({
   ...(await importOriginal<typeof TabsDrag>()),
   attachDrag: vi.fn(),
-  isDragHandled: vi.fn(() => false),
   setReorderCallback: vi.fn(),
 }));
 // The tab set is SERVER-owned, so a row lands on the strip through a real round

@@ -14,7 +14,7 @@ import { onViewportChange, viewportBox, viewportMoved } from "./viewport-frame.j
 
 /** How long a press must hold, and how far it may stray meanwhile, to become a drag.
  *  A `holdMs` of 0 means no hold: travel past `slopPx` starts the drag. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts DragActivation ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts DragActivation ruled: CONTRIBUTING.md "Kept copies"
 interface DragActivation {
   readonly holdMs: number;
   readonly slopPx: number;
@@ -24,9 +24,9 @@ interface DragActivation {
 // 100ms tap window and wins the race against the platform long press. A mouse competes with no
 // native pan, so a time gate there is pure latency.
 // https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/view/ViewConfiguration.java
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts TOUCH_DRAG ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts TOUCH_DRAG ruled: CONTRIBUTING.md "Kept copies"
 export const TOUCH_DRAG: DragActivation = { holdMs: 150, slopPx: 8 };
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts PEN_DRAG ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts PEN_DRAG ruled: CONTRIBUTING.md "Kept copies"
 export const PEN_DRAG: DragActivation = { holdMs: 150, slopPx: 8 };
 export const MOUSE_DRAG: DragActivation = { holdMs: 0, slopPx: 5 };
 
@@ -34,31 +34,31 @@ export const MOUSE_DRAG: DragActivation = { holdMs: 0, slopPx: 5 };
  *  unchanged position is believed as "stopped". A still pointer delivers no
  *  pointermove, so a live drag re-reports its last position on a tick of this
  *  length; `REORDER_REST_MS` is the net for a tick that gets starved. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts REORDER_STILL_MS ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts REORDER_STILL_MS ruled: CONTRIBUTING.md "Kept copies"
 export const REORDER_STILL_MS = 50;
 
 /** Fallback: commit the pending slot this long after the last MOVEMENT. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts REORDER_REST_MS ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts REORDER_REST_MS ruled: CONTRIBUTING.md "Kept copies"
 export const REORDER_REST_MS = 450;
 
 /** Travel (px) along the strip's axis below which the pointer counts as still, so a
  *  resting hand's tremor does not keep pushing the slot out. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts REORDER_MOVE_EPS_PX ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts REORDER_MOVE_EPS_PX ruled: CONTRIBUTING.md "Kept copies"
 export const REORDER_MOVE_EPS_PX = 3;
 
 /** The slide every displaced row takes. `translate`, never `transform`: a running
  *  CSS animation on `transform` (a row's entry) outranks the inline style. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts REORDER_SHIFT_TRANS ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts REORDER_SHIFT_TRANS ruled: CONTRIBUTING.md "Kept copies"
 export const REORDER_SHIFT_TRANS = "translate 0.2s cubic-bezier(0.2, 0, 0, 1)";
 
 /** When the inline slide comes off the rows and the stylesheet has them back. A
  *  margin past the transition rather than its end event, which an interrupted
  *  transition never fires. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts REORDER_SETTLE_MS ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts REORDER_SETTLE_MS ruled: CONTRIBUTING.md "Kept copies"
 export const REORDER_SETTLE_MS = 300;
 
 /** How long `.tab-slotted` stays on a row that just took the slot. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts REORDER_SLOT_FADE_MS ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts REORDER_SLOT_FADE_MS ruled: CONTRIBUTING.md "Kept copies"
 export const REORDER_SLOT_FADE_MS = 300;
 
 /** The activation rules for a `PointerEvent.pointerType`. An unknown type takes the
@@ -78,14 +78,14 @@ export function pointerDragActivation(pointerType: string): DragActivation {
 /** Whether travel `(dx, dy)` from the press origin is past `rule`'s slop. ONE metric
  *  for the strip: the drag reads it, and so does `tabs.ts`'s tap guard, because two
  *  metrics could call one gesture both a reorder and an activation. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts exceedsSlop ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts exceedsSlop ruled: CONTRIBUTING.md "Kept copies"
 export function exceedsSlop(dx: number, dy: number, rule: DragActivation): boolean {
   return Math.hypot(dx, dy) > rule.slopPx;
 }
 
 /** The last position seen along the strip's axis, and when it last moved by more than
  *  REORDER_MOVE_EPS_PX. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts RestState ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts RestState ruled: CONTRIBUTING.md "Kept copies"
 interface RestState {
   at: number | null;
   movedAt: number;
@@ -93,7 +93,7 @@ interface RestState {
 
 /** Folds one position report into `rest` and answers whether the pointer has now been
  *  still for REORDER_STILL_MS. */
-// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.16/src/features/tabs/strip.ts noteRestSample ruled: CONTRIBUTING.md "Kept copies"
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts noteRestSample ruled: CONTRIBUTING.md "Kept copies"
 export function noteRestSample(rest: RestState, pos: number, now: number): boolean {
   const moved = rest.at === null || Math.abs(pos - rest.at) > REORDER_MOVE_EPS_PX;
   rest.at = pos;
@@ -103,10 +103,18 @@ export function noteRestSample(rest: RestState, pos: number, now: number): boole
   return !moved && now - rest.movedAt >= REORDER_STILL_MS;
 }
 
-/** `commit` and `cancelled` both arrive on a pointer RELEASE, so both suppress the click that
- *  release would otherwise fire on the row; `tap` is a lifted hold released without travel, which is
- *  the reader's tap and activates the row; `abandoned` has no release of its own, so it suppresses
- *  nothing, or the NEXT gesture's click would be swallowed and the strip would stop answering taps. */
+/** How long (ms) after the release of a drag that moved the strip swallows the one click that
+ *  release fires, a mouse's too: the mouse drag here is pointer-driven, not native. A ceiling, not
+ *  a delay: the first click or the next press ends it. It is armed after the drop's synchronous
+ *  commit, so the commit's own time does not count, and it stays under a deliberate second tap. */
+// copy-of: @cplieger/web-terminal-ui@9.1.0-dev.17/src/features/tabs/strip.ts DROP_CLICK_SWALLOW_MS ruled: CONTRIBUTING.md "Kept copies"
+export const DROP_CLICK_SWALLOW_MS = 350;
+
+/** `commit`, `close` and `cancelled` arrive on the pointer's release edge, its `pointerup` or its
+ *  own `pointercancel`, so after a drag that moved each swallows the click that release may fire;
+ *  `tap` is a lifted hold released without travel, which is the reader's tap and activates the row;
+ *  `abandoned` has no release of its own, so it swallows nothing, or the NEXT gesture's click would
+ *  be swallowed and the strip would stop answering taps. */
 type DragEnd = "commit" | "close" | "cancelled" | "tap" | "abandoned";
 
 /** Where the pointer would drop the row. `slot`: before a row of `list` (its own, or an unfolded
@@ -197,7 +205,8 @@ class TabDragController {
   private shiftTimer: ReturnType<typeof setTimeout> | null = null;
   private slotFadeEl: HTMLElement | null = null;
   private slotFadeTimer: ReturnType<typeof setTimeout> | null = null;
-  private dragHandled = false;
+  /** When the drop's click swallow ends, on `performance.now()`'s clock. */
+  private dropClickUntil = 0;
   private dragFrame: ViewportBox = { offsetLeft: 0, offsetTop: 0, width: 0, height: 0 };
   private releaseViewport: (() => void) | null = null;
   private reorderCallback: ((order: string[]) => readonly string[] | null) | null = null;
@@ -305,12 +314,18 @@ class TabDragController {
       e.preventDefault();
     }
   };
-
-  /** Whether a drag interaction just completed — used to suppress the
-   *  click that would otherwise fire on the tab element. */
-  isDragHandled(): boolean {
-    return this.dragHandled;
-  }
+  private readonly boundDropClick = (e: MouseEvent): void => {
+    if (performance.now() < this.dropClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    this.endDropSwallow();
+  };
+  // A release's own click comes before any new press, so a press means that click never came,
+  // and the next click is the reader's.
+  private readonly boundDropPress = (): void => {
+    this.endDropSwallow();
+  };
 
   /** Whether a drag holds the strip: true from the lift until the drag ends. */
   ownsStrip(): boolean {
@@ -516,7 +531,7 @@ class TabDragController {
     window.addEventListener("blur", this.boundAbandon);
     document.addEventListener("visibilitychange", this.boundVisibility);
     // `abandoned`: after a real release the window listeners already ended the drag, so this lost
-    // capture another way; there is no release for the 80ms click suppression to swallow.
+    // capture another way; there is no release whose click the drop swallow could take.
     list?.addEventListener("lostpointercapture", this.boundLostCapture);
     this.releaseViewport = onViewportChange(this.boundViewportChange);
 
@@ -1001,12 +1016,22 @@ class TabDragController {
       }
     }
     this.dragList = null;
-    if (end === "commit" || end === "close" || end === "cancelled") {
-      this.dragHandled = true;
-      setTimeout(() => {
-        this.dragHandled = false;
-      }, 80);
+    if (this.dragMoved && (end === "commit" || end === "close" || end === "cancelled")) {
+      this.armDropSwallow();
     }
+  }
+
+  /** Window, capture phase: the release's click goes to the list holding the capture, or, where
+   *  capture never took, to the press's and release's common ancestor; neither need be a row. */
+  private armDropSwallow(): void {
+    this.dropClickUntil = performance.now() + DROP_CLICK_SWALLOW_MS;
+    window.addEventListener("click", this.boundDropClick, true);
+    window.addEventListener("pointerdown", this.boundDropPress, true);
+  }
+
+  private endDropSwallow(): void {
+    window.removeEventListener("click", this.boundDropClick, true);
+    window.removeEventListener("pointerdown", this.boundDropPress, true);
   }
 }
 
@@ -1015,12 +1040,6 @@ class TabDragController {
 // ---------------------------------------------------------------------------
 
 const instance = new TabDragController();
-
-/** Whether a drag interaction just completed — used to suppress the
- *  click that would otherwise fire on the tab element. */
-export function isDragHandled(): boolean {
-  return instance.isDragHandled();
-}
 
 /** Whether a live drag holds the strip's order: from the lift until the drag
  *  starts ending. A render in that window must not re-seat an existing row. */

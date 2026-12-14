@@ -129,7 +129,6 @@ import type * as TabsDrag from "./tabs-drag.js";
 vi.mock("./tabs-drag.js", async (importOriginal) => ({
   ...(await importOriginal<typeof TabsDrag>()),
   attachDrag: vi.fn(),
-  isDragHandled: vi.fn(() => false),
   setReorderCallback: vi.fn(),
 }));
 // The sidebar and tab list are the SAME document-attached elements production looks up,
