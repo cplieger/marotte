@@ -32,7 +32,7 @@ func requestPathFixtureFS() fstest.MapFS {
 func requestPathMux() (*http.ServeMux, *string) {
 	var reached string
 	mark := func(name string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) {
 			reached = name
 			httpserver.WriteJSON(w, map[string]string{"status": "ok"})
 		}
