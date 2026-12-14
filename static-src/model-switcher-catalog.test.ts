@@ -62,6 +62,7 @@ vi.mock("./model-list.js", async () => {
       retried.via.push(reread);
     },
     RETRY_LABEL: "Retry loading the model list",
+    MODEL_AUTO: "auto",
   };
 });
 vi.mock("./actions/index.js", () => ({

@@ -5,6 +5,8 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import { userEvent } from "vitest/browser";
 import type * as Confirm from "./confirm.js";
 import type { Confirmation } from "./confirm.js";
+import type * as RuleSimple from "./rule-simple.js";
+import type { StartingPoint } from "./rule-simple.js";
 
 vi.mock("./toast.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -25,6 +27,18 @@ vi.mock("./confirm.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Confirm>()),
   confirm: mockConfirm,
 }));
+/** Starting points offered beside the shipped ones, so the screen's two-point form can be drawn. */
+const offeredToo = vi.hoisted(() => ({ points: [] as StartingPoint[] }));
+vi.mock("./rule-simple.js", async (importOriginal) => {
+  const real = await importOriginal<typeof RuleSimple>();
+  return {
+    ...real,
+    startingPointsFor: (c: Parameters<typeof real.startingPointsFor>[0]) => [
+      ...real.startingPointsFor(c),
+      ...offeredToo.points,
+    ],
+  };
+});
 
 import { error as toastError, info as toastInfo, success as toastSuccess } from "./toast.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
@@ -32,6 +46,7 @@ import { createBot } from "./actions/bots.js";
 import { initNewBotControl } from "./new-chat-control.js";
 import { _resetBotSetupForTest, closeBotSetup, initBotSetup, openBotSetup } from "./bot-setup.js";
 import { confirmBusyClose } from "./close-busy.js";
+import { CHECK_IN } from "./rule-simple.js";
 import { ruleSummary } from "./rule-summary.js";
 import { setPainted, setSessions } from "./store.js";
 import { closeTab, tabIdFor } from "./tabs.js";
@@ -181,7 +196,7 @@ const RHYTHMS = [
   "Every morning at 09:00",
   "Every Monday at 09:00",
 ];
-const DESC = "Say what it should do. Pick when it acts. You can change anything later.";
+const DESC = "Say what it should do and how often it checks in. You can change anything later.";
 const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell me what needs me";
 const ADVANCED = ["Advanced setup", "More ways to act, limits, memory, model and approvals"];
 const IMPORT = ["Import a Bot file…", "Start from a file exported from marotte"];
@@ -242,6 +257,7 @@ afterEach(() => {
   setPainted("");
   setSessions([]);
   _resetBotSetupForTest();
+  offeredToo.points = [];
   vi.mocked(tabIdFor).mockImplementation(() => "");
   restoreBrowserLanguages();
 });
@@ -371,6 +387,22 @@ describe("a draft's simple setup", () => {
     expect(chrome().filter((w) => BANNED.test(w))).toEqual([]);
     typeGoal("Watch the queue");
     expect(chrome().filter((w) => BANNED.test(w))).toEqual([]);
+  });
+
+  it("asks to pick when it acts, in a frame, once a second starting point is offered", async () => {
+    offeredToo.points = [
+      { ...CHECK_IN, id: "second", name: "Second way", help: "Acts another way" },
+    ];
+    await showDraft();
+    expect(labels()).toContain(
+      "Say what it should do. Pick when it acts. You can change anything later.",
+    );
+    expect(labels()).not.toContain(DESC);
+    expect(labels()).toContain("Pick when it acts:");
+    expect(options().map((o) => o.querySelector(".bot-setup-start-name")?.textContent)).toEqual([
+      "Check in regularly",
+      "Second way",
+    ]);
   });
 
   it("says exactly the words a draft's setup lists", async () => {
@@ -1190,7 +1222,14 @@ describe("a started Bot's simple setup", () => {
 
   it("offers the one starting point as a button when the Bot has no rule, and its press adds one", async () => {
     await showBot([]);
-    expect(screen().textContent).toContain(NO_RULES);
+    const none = [...screen().querySelectorAll("p")].find((p) => p.textContent.trim() === NO_RULES);
+    expect(none).toBeDefined();
+    expect(
+      (none as Element).compareDocumentPosition(startCard() as Element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(described(startCard() as Element, "aria-labelledby")).toEqual(["Add a check-in"]);
+    expect(described(startCard() as Element)).toEqual(["Picks up where it left off, on a rhythm"]);
     expect(options()).toEqual([]);
     expect(startCard()?.getAttribute("aria-selected")).toBeNull();
     expect(choice()).toBeNull();
@@ -1737,7 +1776,7 @@ describe("a started Bot's simple setup", () => {
 
   describe("says exactly the words a created Bot's setup lists", () => {
     const head = ["Back to chat", "Inbox triage", DESC, "What should this Bot do?", PLACEHOLDER];
-    const card = ["Check in regularly", "Picks up where it left off, on a rhythm"];
+    const card = ["Add a check-in", "Picks up where it left off, on a rhythm"];
 
     it("with one simple rule", async () => {
       await showBot([rule("R1", checkIn())]);

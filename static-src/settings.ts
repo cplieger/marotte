@@ -38,7 +38,7 @@ import { apiGet } from "./api-client.js";
 import { loadVersions, getVersions } from "./versions.js";
 import { openConfigFile } from "./editor-openers.js";
 import { $, maybeEl } from "./dom.js";
-import { effect, el, touch } from "@cplieger/reactive";
+import { effect, el, signal, touch } from "@cplieger/reactive";
 import { adoptAPIKeySignIn, apiKeySignsIn, signInHealth } from "./signin-health.js";
 import { memoryModeError, setMemoryMode } from "./actions/memory-mode.js";
 import { skeletonTiming, type SkeletonTimingController } from "./legacy-ui/skeleton.js";
@@ -777,6 +777,15 @@ interface KiroSettingsPayload {
  *  pinning it ("" when none does). */
 let defaultModelShown = { model: "", pin: "", unavailable: false };
 
+/** The model a new chat opens on, as last read or saved: kiro-cli's saved default, "" for Kiro default or for a saved
+ *  model the account is not offered. */
+export const savedDefaultModel = signal("");
+
+function showDefaultModel(shown: typeof defaultModelShown): void {
+  defaultModelShown = shown;
+  savedDefaultModel.value = shown.unavailable ? "" : shown.model;
+}
+
 /** Discards a superseded read, as togglesGen does for the switches. */
 let defaultModelGen = 0;
 /** The pick a write in flight carries, painted over every read and catalog repaint until it settles; null when none. */
@@ -886,11 +895,11 @@ function adoptDefaultModel(read: DefaultModelRead, payload: KiroSettingsPayload 
     defaultModelFailures++;
     return;
   }
-  defaultModelShown = {
+  showDefaultModel({
     model: payload.settings?.[DEFAULT_MODEL_KEY] ?? "",
     pin: payload.pinned?.[DEFAULT_MODEL_KEY] ?? "",
     unavailable: payload.unavailable?.includes(DEFAULT_MODEL_KEY) === true,
-  };
+  });
   defaultModelRead = true;
   defaultModelVerdictStamp = read.stamp;
   defaultModelFailures = 0;
@@ -970,7 +979,7 @@ function initDefaultModelControl(): void {
           loadDefaultModel();
           return;
         }
-        defaultModelShown = { model, pin: "", unavailable: false };
+        showDefaultModel({ model, pin: "", unavailable: false });
         paintDefaultModel();
         showSaved(DEFAULT_MODEL_KEY);
         if (readDuringWrite) {

@@ -52,6 +52,7 @@ import {
 import { confirmBusyClose } from "./close-busy.js";
 import { RETRY_LABEL, setCatalogModels, setCatalogPhase } from "./model-list.js";
 import { shownSettingsSignal } from "./persist.js";
+import { loadDefaultModel, savedDefaultModel } from "./settings.js";
 import { setPainted, setSessions } from "./store.js";
 import { closeTab, tabIdFor } from "./tabs.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
@@ -162,6 +163,7 @@ afterEach(async () => {
   vi.mocked(tabIdFor).mockImplementation(() => "");
   setCatalogModels([]);
   shownSettingsSignal.value = null;
+  savedDefaultModel.value = "";
   releaseRegions();
   resetAnnounce();
   restoreBrowserLanguages();
@@ -410,6 +412,22 @@ describe("the page", () => {
       });
       expect(texts(model)).toEqual(["Claude Sonnet 4.5", "Claude Haiku 4.5 (default)", "Auto"]);
       expect(() => field("Effort")).toThrow();
+    });
+
+    it("moves the (default) mark when the saved default model changes while the page is open", async () => {
+      setCatalogModels(LISTED);
+      await openBotPage([rule("R1", checkIn())], UNSET);
+      const model = field<HTMLSelectElement>("Model");
+      await vi.waitFor(() => {
+        expect(model.selectedOptions[0]?.text).toBe("Claude Sonnet 4.5 (default)");
+      });
+      server.kiroDefaultModel = "claude-haiku-4.5";
+      loadDefaultModel();
+      await vi.waitFor(() => {
+        expect(field<HTMLSelectElement>("Model").selectedOptions[0]?.text).toBe(
+          "Claude Haiku 4.5 (default)",
+        );
+      });
     });
 
     it("names Auto the default when the catalog marks no model", async () => {

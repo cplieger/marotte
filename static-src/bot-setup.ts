@@ -57,6 +57,7 @@ import { holdUnsaved } from "./unsaved.js";
 import type { Rule, RuleCatalog, RuleSpec } from "./wire/types.gen.js";
 
 const DESC = "Say what it should do. Pick when it acts. You can change anything later.";
+const DESC_ONE = "Say what it should do and how often it checks in. You can change anything later.";
 const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell me what needs me";
 const OFF = "This is turned off, so it will not run. Turn it on in Advanced setup.";
 const NO_RULES = "This Bot acts only when you or its workflows wake it.";
@@ -302,6 +303,7 @@ interface Refs {
   readonly root: HTMLElement;
   readonly back: HTMLButtonElement;
   readonly nameText: HTMLElement;
+  readonly desc: HTMLElement;
   readonly goal: HTMLTextAreaElement;
   readonly goalError: HTMLElement;
   readonly or: HTMLElement;
@@ -386,7 +388,10 @@ function drawOptions(
                 "aria-selected": String(p.id === selected),
                 tabIndex: p.id === selected || (selected === null && i === 0) ? 0 : -1,
               }
-            : {}),
+            : {
+                "aria-labelledby": `bot-setup-start-${p.id}`,
+                "aria-describedby": `bot-setup-start-${p.id}-help`,
+              }),
           "data-start": p.id,
           onclick: () => {
             onPickStart(p.id);
@@ -396,8 +401,16 @@ function drawOptions(
         el(
           "span",
           { className: "bot-setup-start-text" },
-          el("span", { className: "bot-setup-start-name" }, p.name),
-          el("span", { className: "bot-setup-start-help" }, p.help),
+          el(
+            "span",
+            { className: "bot-setup-start-name", id: `bot-setup-start-${p.id}` },
+            framed ? p.name : p.add,
+          ),
+          el(
+            "span",
+            { className: "bot-setup-start-help", id: `bot-setup-start-${p.id}-help` },
+            p.help,
+          ),
         ),
       ),
     ),
@@ -644,7 +657,12 @@ function paint(): void {
   r.goal.readOnly = waiting;
   showError(r.goal, r.goalError, errors.goal, e.conflicts.has("goal"));
 
-  const points = cat === null || mode === "list" || waiting ? [] : startingPointsFor(cat);
+  const offered = cat === null ? [] : startingPointsFor(cat);
+  const desc = offered.length > 1 ? DESC : DESC_ONE;
+  if (r.desc.textContent !== desc) {
+    r.desc.textContent = desc;
+  }
+  const points = mode === "list" || waiting ? [] : offered;
   // One way to act is no choice: its card shows only to add the rule a Bot without one lacks.
   const framed = points.length > 1;
   const cards = framed || pick === null ? points : [];
@@ -744,6 +762,7 @@ function build(root: HTMLElement): Refs {
       "Back to chat",
     ) as HTMLButtonElement,
     nameText: el("bdi"),
+    desc: el("p", { className: "bot-setup-desc" }, DESC_ONE),
     goal: el("textarea", {
       id: "bot-setup-goal",
       className: "page-textarea bot-setup-goal",
@@ -838,7 +857,7 @@ function build(root: HTMLElement): Refs {
         iconEl(ICON_MODEL_UI),
         r.nameText,
       ),
-      el("p", { className: "bot-setup-desc" }, DESC),
+      r.desc,
       el(
         "label",
         { htmlFor: "bot-setup-goal", className: "bot-setup-label" },
@@ -846,11 +865,11 @@ function build(root: HTMLElement): Refs {
       ),
       r.goal,
       r.goalError,
+      r.none,
       r.or,
       r.starts,
       r.choiceRow,
       r.summary,
-      r.none,
       r.runRow,
       r.rules,
       r.rulesNote,

@@ -12,14 +12,12 @@ import { modelIcon } from "./icons.js";
 import { repaintKeepingFocus } from "./focus-keep.js";
 import { rovingFocus } from "./legacy-ui/roving-focus.js";
 import { reconcile } from "./reconcile.js";
+import { MODEL_AUTO } from "./model-list.js";
 import { humanName, rateLabel } from "./strings.js";
 import type { IdentityVerdict } from "./identity.js";
 import { showFallbackAnswer, type EffectiveSettings } from "./persist.js";
 import type { ModelInfo } from "./types.js";
 import type { ModelFallback } from "./wire/types.gen.js";
-
-/** KAS refuses a fallback for Auto and for Auto as a target ("not eligible for model fallback"). */
-const AUTO = "auto";
 
 const PANEL_ID = "model-fallback-panel";
 const HINT_ID = "model-fallback-hint";
@@ -87,7 +85,8 @@ interface FallbackRow {
  *  there is a row, read-only, whether or not KAS states one. */
 function rowFor(input: FallbackRowInput): ModelFallback | null {
   const { model, settings, identity } = input;
-  if (settings?.model_fallback_enabled !== true || model === "" || model === AUTO) {
+  // KAS refuses a fallback for Auto and for Auto as a target ("not eligible for model fallback").
+  if (settings?.model_fallback_enabled !== true || model === "" || model === MODEL_AUTO) {
     return null;
   }
   const stated = settings.model_fallbacks.find((f) => f.model === model);
@@ -189,12 +188,14 @@ function buildFallbackRow(
   let reason = "";
   /** Shows `target` as the choice. The options are keyed by target, so a focused one keeps focus. */
   const paint = (r: ModelFallback, target = r.configured): void => {
-    const targets = catalog.map((m) => m.model_id).filter((id) => id !== model && id !== AUTO);
+    const targets = catalog
+      .map((m) => m.model_id)
+      .filter((id) => id !== model && id !== MODEL_AUTO);
     if (r.configured !== "" && !targets.includes(r.configured)) {
       targets.push(r.configured);
     }
     const entries: Entry[] = [
-      ["", kiroLabel(r), r.vendor_default === "" ? AUTO : r.vendor_default],
+      ["", kiroLabel(r), r.vendor_default === "" ? MODEL_AUTO : r.vendor_default],
       ...targets.map((id): Entry => [id, nameOf(id), id]),
     ];
     selected = target;

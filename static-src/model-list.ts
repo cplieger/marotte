@@ -22,6 +22,7 @@ interface CatalogNotice {
 /** The Retry's accessible name. `Retry` alone names no subject, and a keyboard user hears the
  *  name without the notice beside it. */
 export const RETRY_LABEL = "Retry loading the model list";
+export const MODEL_AUTO = "auto";
 const RETRY_STARTED = "Reloading the model list…";
 const RETRY_LOADED = "Model list loaded.";
 

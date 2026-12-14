@@ -4,8 +4,6 @@
 import { computed, effect, signal, touch, untracked } from "@cplieger/reactive";
 import { el } from "@cplieger/reactive/dom";
 import { clearBotMemory, exportBot, loadBotMemory, runRuleNow } from "./actions/bots.js";
-import { DEFAULT_MODEL_KEY } from "./actions/settings.js";
-import { apiGet } from "./api-client.js";
 import {
   anyDirty,
   createName,
@@ -52,6 +50,7 @@ import { announce } from "./legacy-ui/announce.js";
 import {
   catalogNotice,
   getCachedModels,
+  MODEL_AUTO,
   RETRY_LABEL,
   retryCatalog,
   watchCatalog,
@@ -62,6 +61,7 @@ import { _resetRuleCatalogForTest, ensureRuleCatalog, watchRuleCatalog } from ".
 import { pushRoute, replaceRoute } from "./router.js";
 import { getEffortDefaultFor } from "./session-context.js";
 import { openSetting } from "./settings-highlight.js";
+import { loadDefaultModel, savedDefaultModel } from "./settings.js";
 import { watchPaintedId, watchSession } from "./store.js";
 import { newOpID } from "./transport.js";
 import { holdUnsaved } from "./unsaved.js";
@@ -346,34 +346,16 @@ interface Refs {
 let refs: Refs | null = null;
 let drawnModels = "";
 
-/** KAS's Auto model id. */
-const MODEL_AUTO = "auto";
-
-/** kiro-cli's chat.defaultModel as the server resolves it for a new chat ("" for Kiro's own default), unless the
- *  model list lacks it; "" until read. */
-const kiroDefault = signal("");
-
-/** Read the model a new chat opens on, which an unset Bot model follows. */
-function readKiroDefault(): void {
-  void apiGet<{ settings?: Record<string, string>; unavailable?: string[] }>(
-    `/api/kiro-settings?keys=${DEFAULT_MODEL_KEY}`,
-  ).then((payload) => {
-    if (payload !== null) {
-      const withheld = payload.unavailable?.includes(DEFAULT_MODEL_KEY) === true;
-      kiroDefault.value = withheld ? "" : (payload.settings?.[DEFAULT_MODEL_KEY] ?? "");
-    }
-  });
-}
-
 /** The listed model an unset Bot model runs on: kiro-cli's saved default, else the one Kiro marks, else Auto; ""
  *  when the list names none of them. */
 function defaultModelID(): string {
   const models = getCachedModels();
-  const saved = kiroDefault.value;
   return (
-    [saved, models.find((m) => m.is_default === true)?.model_id ?? "", MODEL_AUTO].find(
-      (id) => id !== "" && models.some((m) => m.model_id === id),
-    ) ?? ""
+    [
+      savedDefaultModel.value,
+      models.find((m) => m.is_default === true)?.model_id ?? "",
+      MODEL_AUTO,
+    ].find((id) => id !== "" && models.some((m) => m.model_id === id)) ?? ""
   );
 }
 
@@ -392,7 +374,8 @@ function setValue(c: HTMLInputElement | HTMLTextAreaElement, value: string): voi
   }
 }
 
-/** The effort a model change keeps: the old one when the new model offers it, else that model's default. */
+/** The effort a model change keeps: unset stays unset, a chosen one stays when the new model offers it, else that
+ *  model's default tier. */
 function effortFor(model: string, effort: string): string {
   const runs = model === "" ? defaultModelID() : model;
   const tiers = getCachedModels().find((m) => m.model_id === runs)?.effort_tiers ?? [];
@@ -1000,7 +983,7 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
       // Before the paint, which may focus a field an error is under; focusing after it would blur that field,
       // whose blur check clears the error.
       if (v.id !== was) {
-        readKiroDefault();
+        loadDefaultModel();
         refs?.back.focus();
       }
       paint();
@@ -1026,7 +1009,7 @@ export function initBotAdvanced(reread: () => Promise<void> = () => Promise.reso
   effect(() => {
     touch(revision);
     touch(shownSettingsSignal);
-    touch(kiroDefault);
+    touch(savedDefaultModel);
     watchCatalog();
     watchRuleCatalog();
     watchEditors();
@@ -1067,7 +1050,6 @@ export function _resetBotAdvancedForTest(): void {
   bound = null;
   refs?.rules.reset();
   drawnModels = "";
-  kiroDefault.value = "";
   drawnErrors = { of: null, rest: "" };
   _resetRuleCatalogForTest();
   _resetBotViewForTest();

@@ -25,6 +25,7 @@ vi.mock("./roles.js", () => ({ setCatalogModes: mockSetCatalogModes }));
 vi.mock("./model-list.js", () => ({
   setCatalogModels: mockSetCatalogModels,
   setCatalogPhase: mockSetCatalogPhase,
+  MODEL_AUTO: "auto",
 }));
 vi.mock("./context-ui.js", () => ({ refreshContextUI: mockRefreshContextUI }));
 vi.mock("./output-style.js", () => ({ setCatalogOutputStyles: mockSetCatalogOutputStyles }));

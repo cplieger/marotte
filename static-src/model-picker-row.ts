@@ -9,18 +9,18 @@ import { chevronEl } from "./chevron.js";
 import { setBusy } from "./dom.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, modelIcon } from "./icons.js";
+import { MODEL_AUTO } from "./model-list.js";
 import { reconcile } from "./reconcile.js";
 import { humanName } from "./strings.js";
 import { showModelPickerAnswer } from "./persist.js";
 import type { ModelInfo } from "./types.js";
 import type { ModelPicker } from "./wire/types.gen.js";
 
-const AUTO = "auto";
 const PANEL_ID = "model-picker-panel";
 
 /** KAS keeps Kiro's default and Auto in every list and out of both of the account's lists. */
 function pinned(m: ModelInfo): boolean {
-  return m.is_default === true || m.model_id === AUTO;
+  return m.is_default === true || m.model_id === MODEL_AUTO;
 }
 
 /** The served models in the account's order, as KAS arranges its own select (arrangeModelPicker): the pinned models

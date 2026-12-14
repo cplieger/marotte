@@ -149,6 +149,42 @@ func TestBotFile_AFailedCopyLogsItsErrorAsOneSafeLine(t *testing.T) {
 	t.Fatalf("no %q in:\n%s", botFileWarn, logs)
 }
 
+func TestBotFile_AnUnreadableRecordAtBootLogsItsErrorAsOneSafeLine(t *testing.T) {
+	logs := captureStoreSlog(t)
+	first, err := NewStore(filepath.Join(t.TempDir(), "data\nforged=line \x1b[31m"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	seedBotChat(t, first, "b1", botFileTestBot())
+	s := reopenStore(t, first)
+	s.List(t.Context())
+	if err := os.WriteFile(filepath.Join(s.dir, "b1", headerFileName), []byte("{"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	_, loadErr := s.load(t.Context(), "b1")
+	if loadErr == nil || !strings.ContainsAny(loadErr.Error(), "\n\x1b") {
+		t.Fatalf("load = %v, want a fault that names the data directory", loadErr)
+	}
+
+	if err := s.SyncBotFiles(t.Context()); err != nil {
+		t.Fatalf("SyncBotFiles: %v", err)
+	}
+
+	const warn = "bots: the boot pass could not read a Bot's record"
+	var want bytes.Buffer
+	slog.New(slog.NewTextHandler(&want, nil)).Warn("", "chat_id", "b1", "error", logsafe.Field(loadErr.Error()))
+	attrs := want.String()[strings.Index(want.String(), "chat_id="):]
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, warn) {
+			if !strings.HasSuffix(line, attrs) {
+				t.Fatalf("warning = %q, want it to end %q", line, attrs)
+			}
+			return
+		}
+	}
+	t.Fatalf("no %q in:\n%s", warn, logs)
+}
+
 func botFileWarns(log string, id marotte.ChatID) int {
 	n := 0
 	for line := range strings.Lines(log) {
