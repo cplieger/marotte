@@ -182,7 +182,7 @@ The reply ends with an error. kiro-cli stops carrying unread messages into the r
 
 From kiro-cli 3.6.0, the result is kept for the next reply in two cases. kiro-cli hits an error while it is still preparing the reply, before the agent starts working on it. You stop the reply.
 
-Reported as [kirodotdev/Kiro#11857](https://github.com/kirodotdev/Kiro/issues/11857), closed as completed when kiro-cli 3.10.2 was the current release. marotte labels the lost result "Workflow result not delivered" in the chat. While a workflow result waits beside your unread messages, marotte deletes them only all together, and that drops the result too. Ask the agent to check the run when it keeps waiting.
+Reported as [kirodotdev/Kiro#11857](https://github.com/kirodotdev/Kiro/issues/11857), closed as completed when kiro-cli 3.10.2 was the current release. The drops that remain are reported as [kirodotdev/Kiro#12839](https://github.com/kirodotdev/Kiro/issues/12839), open, and [kirodotdev/Kiro#12718](https://github.com/kirodotdev/Kiro/issues/12718), open. marotte labels the lost result "Workflow result not delivered" in the chat. While a workflow result waits beside your unread messages, marotte deletes them only all together, and that drops the result too. Ask the agent to check the run when it keeps waiting.
 
 ### Two finished runs with one name show no link to their run
 
