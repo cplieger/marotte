@@ -696,8 +696,8 @@ func TestWorkflowMessage_ABoundaryClearDropsOnlyTheRowsItNames(t *testing.T) {
 	}
 }
 
-// KAS re-prompts every unread notification the reader's stop cleared (rewakeClearedNotifications), so a row the
-// cancel named waits for that re-wake turn and reads delivered at its first frame.
+// KAS keeps every unread notification past the reader's stop and re-wakes it (rewakeClearedNotifications), so a row
+// a cancel's clear named waits for that re-wake turn and reads delivered at its first frame.
 func TestWorkflowMessage_ACancelClearSettlesNamedRowsDeliveredAtTheRewake(t *testing.T) {
 	for _, reason := range []string{"notification-rewake", "send-message-wake"} {
 		t.Run(reason, func(t *testing.T) {

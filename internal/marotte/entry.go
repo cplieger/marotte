@@ -368,8 +368,8 @@ func SteerDeliveredID(steerID string) string {
 type SteerClearCause string
 
 const (
-	// SteerClearCauseCancel is the reader's session/cancel, after which KAS re-prompts the unread
-	// notifications it cleared.
+	// SteerClearCauseCancel is the reader's session/cancel, which keeps the unread notifications: KAS
+	// re-wakes them, or leaves them for the next prompt when that re-wake fails or is skipped.
 	SteerClearCauseCancel SteerClearCause = "cancel"
 	// SteerClearCauseBoundary is any other clear (a turn end with steering left, a teardown, an
 	// error, `_session/steer/clear`), which drops what it cleared unread.

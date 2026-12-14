@@ -222,8 +222,8 @@ func (t *Translator) classifyCleared(
 	return c
 }
 
-// clearIsCancels reports whether a chat's clear ends a turn stopped by a cancel KAS re-prompts after
-// (marotte.TurnStopCause.KASRewakes): KAS clears the buffer inside session/cancel, before the turn's end.
+// clearIsCancels reports whether a chat's clear ends a turn stopped by a cancel KAS re-wakes the kept notifications
+// after (marotte.TurnStopCause.KASRewakes): KAS clears the buffer inside session/cancel, before the turn's end.
 func (t *Translator) clearIsCancels(sc steerScope) bool {
 	if sc.run != "" {
 		return false

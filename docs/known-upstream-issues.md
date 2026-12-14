@@ -176,7 +176,9 @@ Reported as [kirodotdev/Kiro#11863](https://github.com/kirodotdev/Kiro/issues/11
 
 ### A workflow result can be lost when a reply ends
 
-When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. kiro-cli 3.10.2 drops the result unread in three cases. The reply ends with an error. kiro-cli stops carrying unread messages into the reply, because it reached its limit or the reply made no progress. You delete or edit a message waiting beside the result. The agent then never gets the result and keeps waiting for it.
+When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. kiro-cli 3.10.2 drops the result unread in three cases.
+
+The reply ends with an error. kiro-cli stops carrying unread messages into the reply, because it reached its limit or the reply made no progress. You delete or edit a message waiting beside the result. The agent then never gets the result and keeps waiting for it.
 
 From kiro-cli 3.6.0, the result is kept for the next reply in two cases. kiro-cli hits an error while it is still preparing the reply, before the agent starts working on it. You stop the reply.
 
