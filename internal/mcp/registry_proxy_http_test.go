@@ -492,6 +492,30 @@ func TestRegistryProxy_Search_refusesNonAllowlistedRedirect(t *testing.T) {
 	}
 }
 
+// The host check alone passes a cleartext hop to the registry host, and
+// redirectTransport would loop it back here until the 3-hop cap, so one hit
+// proves the https rule refused the first redirect.
+func TestRegistryProxy_CheckRedirect_refusesHTTPDowngrade(t *testing.T) {
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Location", "http://"+registryHost+"/v0.1/servers")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer upstream.Close()
+	_, mux := newProxyAgainst(t, upstream)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/mcp/registry/search?q=x", nil))
+
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502 on a refused https downgrade", rec.Code)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("upstream hit %d times, want 1 (the downgrade must not be followed)", got)
+	}
+}
+
 // --- fetchSearch cache behaviour ---
 
 func TestRegistryProxy_fetchSearch_cachesIdenticalQueries(t *testing.T) {
