@@ -326,11 +326,38 @@
   cursor: pointer;
 }
 
+/* The select-all header: the whole label is the box's target, a row's height on either tier. It stays
+   at the top of the scroller, and steps aside with the listing while a search shows its results. */
+.fb-list-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  min-height: var(--row-tap);
+  border-block-end: 1px solid var(--c-border);
+  background: var(--c-bg-primary);
+  color: var(--c-text-secondary);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+
+  &:has(> .fb-check:disabled) {
+    cursor: default;
+  }
+
+  &:has(~ .fb-list.hidden) {
+    display: none;
+  }
+}
+
 /* A finger's row, on the observed tier (pointer-tier.ts) rather than the width.
    `:where()` keeps it at (0,1,0), so it wins by order. */
 :where([data-pointer="coarse"]) {
   .fb-row,
-  .fb-notice {
+  .fb-notice,
+  .fb-list-head {
     padding: var(--sp-3);
   }
 

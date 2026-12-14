@@ -110,6 +110,75 @@ interface DeleteArgs {
   listEl: HTMLElement;
 }
 
+/** Deletes in flight at once, the browser's HTTP/1.1 per-host cap: more only queue in the browser, and over HTTP/2
+ *  a select-all of a large folder would reach the server all at once. Each delete has its own deadline, so a long
+ *  batch's tail never times out waiting for its turn. */
+const DELETE_CONCURRENCY = 6;
+const DELETE_TIMED_OUT = "Request timed out";
+/** Failed items a delete's notice names with their reasons. */
+const DELETE_REASONS_SHOWN = 5;
+
+interface DeleteFailure {
+  name: string;
+  error: string;
+  status: number;
+}
+
+async function deleteOne(
+  dir: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<DeleteFailure | null> {
+  let r: Response;
+  try {
+    r = await epochFetch(API_FILES_ACTION, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "delete", path: joinPath(dir, name) }),
+      signal: withTimeout(signal, API_TIMEOUT_MS),
+    });
+  } catch (e: unknown) {
+    if (signal.aborted) {
+      return { name, error: "cancelled", status: 0 };
+    }
+    return {
+      name,
+      error: e instanceof DOMException ? DELETE_TIMED_OUT : "network error",
+      status: 0,
+    };
+  }
+  if (r.ok) {
+    return null;
+  }
+  let serverError = "";
+  try {
+    const body: unknown = await r.json();
+    if (hasErrorString(body)) {
+      serverError = body.error;
+    }
+  } catch {
+    /* ignore */
+  }
+  return { name, error: serverError || `HTTP ${String(r.status)}`, status: r.status };
+}
+
+/** Every item's delete, each with its own deadline; the failures in the order the names came. */
+async function deleteEach(args: DeleteArgs, signal: AbortSignal): Promise<DeleteFailure[]> {
+  const outcomes: (DeleteFailure | null)[] = [];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < args.names.length && !signal.aborted) {
+      const i = next++;
+      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- i < names.length
+      outcomes[i] = await deleteOne(args.dir, args.names[i]!, signal);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(DELETE_CONCURRENCY, args.names.length) }, worker),
+  );
+  return outcomes.filter((o): o is DeleteFailure => o != null);
+}
+
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args/result
 export const deleteFilesBatch = defineAction<DeleteArgs, void>({
   name: "files.delete",
@@ -120,76 +189,38 @@ export const deleteFilesBatch = defineAction<DeleteArgs, void>({
   // Must NOT retry: a timeout may mean some items were already deleted. `listEl` is non-serializable,
   // which is safe only because retry is off and dedupe reads only `names`.
   run: async (args, signal) => {
-    const timedSignal = withTimeout(signal, API_TIMEOUT_MS);
-    const results = await Promise.all(
-      args.names.map((name) => {
-        const init: RequestInit = {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "delete", path: joinPath(args.dir, name) }),
-          signal: timedSignal,
-        };
-        return epochFetch(API_FILES_ACTION, init).then(
-          async (r) => {
-            if (!r.ok) {
-              let serverError = "";
-              try {
-                const body: unknown = await r.json();
-                if (hasErrorString(body)) {
-                  serverError = body.error;
-                }
-              } catch {
-                /* ignore */
-              }
-              return {
-                ok: false as const,
-                name,
-                error: serverError || `HTTP ${String(r.status)}`,
-                status: r.status,
-              };
-            }
-            return { ok: true as const, name };
-          },
-          (e: unknown) => {
-            if (signal.aborted) {
-              return { ok: false as const, name, error: "cancelled", status: 0 };
-            }
-            if (e instanceof DOMException) {
-              return { ok: false as const, name, error: "Request timed out", status: 0 };
-            }
-            return { ok: false as const, name, error: "network error", status: 0 };
-          },
-        );
-      }),
-    );
-    const failed = results.filter(
-      (r): r is { ok: false; name: string; error: string; status: number } => !r.ok,
-    );
-    if (failed.length > 0) {
-      const allNetwork = failed.every((f) => f.status === 0);
-      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- guarded by failed.length > 0
-      const firstErr = failed[0]!.error;
-      if (signal.aborted) {
-        throw new ActionError("cancelled", { code: "cancelled" });
-      }
-      const names = failed.map((f) => f.name).join(", ");
-      const word =
-        failed.length === 1
-          ? "Could not delete"
-          : `Could not delete ${String(failed.length)} items`;
-      throw new ActionError(`${word} (${names}): ${firstErr}`, {
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- guarded by failed.length > 0
-        status: failed[0]!.status,
-        ...(allNetwork ? { code: firstErr === "Request timed out" ? "timeout" : "network" } : {}),
-      });
+    const failed = await deleteEach(args, signal);
+    if (signal.aborted) {
+      throw new ActionError("cancelled", { code: "cancelled" });
     }
+    if (failed.length === 0) {
+      return;
+    }
+    const lead =
+      args.names.length === 1
+        ? "Could not delete"
+        : `Could not delete ${String(failed.length)} of ${String(args.names.length)} items:`;
+    // The failed entries stay listed and selected, so past the first few the notice only counts them.
+    const shown = failed.slice(0, DELETE_REASONS_SHOWN).map((f) => `${f.name}: ${f.error}`);
+    const rest = failed.length - shown.length;
+    const reasons =
+      shown.join("; ") + (rest > 0 ? `; and ${String(rest)} more, still selected` : "");
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- failed.length > 0
+    const first = failed[0]!;
+    throw new ActionError(`${lead} ${reasons}`, {
+      status: first.status,
+      ...(failed.every((f) => f.status === 0)
+        ? { code: first.error === DELETE_TIMED_OUT ? "timeout" : "network" }
+        : {}),
+    });
   },
   optimistic: (args) => {
+    const exiting = new Set(args.names);
     for (const row of [...args.listEl.children]) {
       if (!(row instanceof HTMLDivElement)) {
         continue;
       }
-      if (args.names.includes(row.dataset["name"] ?? "")) {
+      if (exiting.has(row.dataset["name"] ?? "")) {
         row.classList.add("fb-row-exiting");
       }
     }

@@ -135,8 +135,46 @@ export class FileBrowserState {
     this.lastClickedName = name;
   }
 
+  toggleEntry(name: string): void {
+    if (this.selected.has(name)) {
+      this.deselectEntry(name);
+    } else {
+      this.selectEntry(name);
+    }
+  }
+
+  /** Add every row from the anchor to `name` and anchor on `name`; with no anchor in `sortedNames`, toggle `name`. */
+  extendTo(name: string): void {
+    const a = this.sortedNames.indexOf(this.lastClickedName);
+    const b = this.sortedNames.indexOf(name);
+    if (a === -1 || b === -1) {
+      this.toggleEntry(name);
+      return;
+    }
+    for (const n of this.sortedNames.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+      this.selected.add(n);
+    }
+    this.lastClickedName = name;
+  }
+
+  /** Every entry of the shown listing; the anchor stays. */
+  selectAll(): void {
+    for (const n of this.sortedNames) {
+      this.selected.add(n);
+    }
+  }
+
   deselectAll(): void {
     this.selected.clear();
+  }
+
+  /** Drop the selected names a fresh listing no longer holds, so the selection survives a refresh. */
+  keepListed(): void {
+    for (const n of this.selected) {
+      if (!this.entryMap.has(n)) {
+        this.selected.delete(n);
+      }
+    }
   }
 
   /** What every move onto a folder resets; the listing state (`entries`) stays until the new answer lands. */
