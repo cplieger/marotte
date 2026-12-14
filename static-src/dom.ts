@@ -477,6 +477,12 @@ class Elements {
   get fbDropOverlay(): HTMLDivElement {
     return byId("fb-drop-overlay");
   }
+  get fbSelectAll(): HTMLInputElement {
+    return byId("fb-select-all");
+  }
+  get fbSelectCount(): HTMLElement {
+    return byId("fb-select-count");
+  }
 
   get historyMore(): HTMLButtonElement {
     return byId("history-more");

@@ -68,6 +68,7 @@ import {
 } from "./actions/files.js";
 import { bindLoadingState, registerCleanup } from "./actions/index.js";
 import { el } from "@cplieger/reactive";
+import { enhanceSelectAll } from "@cplieger/ui/checkbox";
 import { join as joinKey } from "@cplieger/keyenc";
 import { KEY_ATTR, reconcile } from "./reconcile.js";
 import { replaceRoute } from "./router.js";
@@ -212,6 +213,7 @@ export function initFileBrowser(): void {
   $.fbDownload.addEventListener("click", downloadSelected);
   $.fbUpload.addEventListener("click", uploadViaDialog);
   $.fbAddToChat.addEventListener("click", addSelectedToChat);
+  initSelectAll();
 
   initPathInput();
   trackListScroll();
@@ -261,6 +263,27 @@ export function initFileBrowser(): void {
     }
   });
 
+  document.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.key.toLowerCase() !== "a" ||
+      !(e.ctrlKey || e.metaKey) ||
+      e.altKey ||
+      e.shiftKey ||
+      boundRef === "" ||
+      getActiveTabKind() !== "files" ||
+      $.fbList.classList.contains("hidden") ||
+      !takesSelectAll(e.target)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    cur().selectAll();
+    updateActionButtons();
+    updateRowHighlights();
+  });
+
   // F2 renames a single selected item; keyed on the tab, as find-dispatch.ts does. A focused chat
   // tab row takes F2 for its own rename and prevents the default.
   document.addEventListener("keydown", (e: KeyboardEvent) => {
@@ -298,6 +321,46 @@ export function initFileBrowser(): void {
       loadDir();
     }
   });
+}
+
+/** The header box selects every entry, or none; the library draws its checked, mixed or empty state. */
+function initSelectAll(): void {
+  // Registered before enhanceSelectAll, so every box already matches when its pass runs and no row fires `change`.
+  $.fbSelectAll.addEventListener("change", () => {
+    if ($.fbSelectAll.checked) {
+      cur().selectAll();
+    } else {
+      cur().deselectAll();
+    }
+    updateActionButtons();
+    updateRowHighlights();
+  });
+  syncSelectAll = enhanceSelectAll($.fbSelectAll, () =>
+    $.fbList.querySelectorAll<HTMLInputElement>(`input.${FB_CHECK}`),
+  );
+}
+
+/** `enhanceSelectAll`'s resync, for the repaints that set the row boxes themselves. */
+let syncSelectAll = (): void => undefined;
+
+/** Ctrl/Cmd+A belongs to the listing from the body or the browser's own controls, never from a field that edits text. */
+function takesSelectAll(target: EventTarget | null): boolean {
+  if (target === document.body) {
+    return true;
+  }
+  if (!(target instanceof HTMLElement) || target.closest(".fb-page") === null) {
+    return false;
+  }
+  if (
+    target.isContentEditable ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  ) {
+    return false;
+  }
+  return (
+    !(target instanceof HTMLInputElement) || ["checkbox", "radio", "button"].includes(target.type)
+  );
 }
 
 /** The files route's door (route-apply.ts): re-point the browser a route would, else open one; its listing selects the file. */
@@ -445,6 +508,7 @@ function applyListing(files: FileEntry[], writable: boolean): void {
   for (const e of files) {
     cur().entryMap.set(e.name, e);
   }
+  cur().keepListed();
   cur().dirWritable = writable;
 }
 
@@ -749,6 +813,7 @@ function entryRow(entry: FileEntry): HTMLDivElement {
     type: "checkbox",
     className: FB_CHECK,
     checked: cur().selected.has(entry.name),
+    "aria-label": `Select ${entry.name}`,
   }) as HTMLInputElement;
   check.addEventListener("change", () => {
     if (check.checked) {
@@ -764,8 +829,8 @@ function entryRow(entry: FileEntry): HTMLDivElement {
 
   const name = el("span", { className: `${FB_NAME} ${FB_NAME_LINK}` }, entry.name);
   name.addEventListener("click", (e: MouseEvent) => {
-    if (e.shiftKey && cur().lastClickedName !== "") {
-      shiftSelect(cur().lastClickedName, entry.name);
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      pickRow(entry.name, e);
       return;
     }
     if (entry.isDir) {
@@ -802,6 +867,7 @@ function entryRow(entry: FileEntry): HTMLDivElement {
     meta,
   ) as HTMLDivElement;
 
+  wireRowSelect(row, check, entry);
   wireBackgroundOpen(row, () => {
     if (entry.isDir) {
       void openTab({ kind: "files", ref: normalizeDirPath(abs), activate: false });
@@ -813,6 +879,38 @@ function entryRow(entry: FileEntry): HTMLDivElement {
   });
 
   return row;
+}
+
+function pickRow(name: string, e: MouseEvent): void {
+  if (e.shiftKey) {
+    cur().extendTo(name);
+  } else {
+    cur().toggleEntry(name);
+  }
+  updateActionButtons();
+  updateRowHighlights();
+}
+
+/**
+ * A press on the row beside its name picks it, and a shifted press on its box extends; the name's own presses are
+ * its listener's, and a plain one on the box toggles through its `change`.
+ */
+function wireRowSelect(row: HTMLElement, check: HTMLInputElement, entry: FileEntry): void {
+  row.addEventListener("click", (e: MouseEvent) => {
+    const t = e.target as Element;
+    // The name covers a rename's field and its pending label too.
+    if (t.closest(`.${FB_NAME}, .fb-name-edit`) !== null || (t === check && !e.shiftKey)) {
+      return;
+    }
+    // The box's native toggle is not cancelled: a cancelled activation restores its old state after this repaint.
+    pickRow(entry.name, e);
+  });
+  // Shift's press would otherwise select the page's text up to the last one.
+  row.addEventListener("mousedown", (e: MouseEvent) => {
+    if (e.shiftKey && (e.target as Element).closest(".fb-name-edit") === null) {
+      e.preventDefault();
+    }
+  });
 }
 
 /** In place: the poll must not blow away selection or scroll. */
@@ -834,22 +932,6 @@ export function _repaintRowsForTest(): void {
   repaintRows();
 }
 
-function shiftSelect(from: string, to: string): void {
-  const a = cur().sortedNames.indexOf(from);
-  const b = cur().sortedNames.indexOf(to);
-  if (a === -1 || b === -1) {
-    return;
-  }
-  const lo = Math.min(a, b);
-  const hi = Math.max(a, b);
-  for (let i = lo; i <= hi; i++) {
-    cur().selected.add(cur().sortedNames[i]!); // eslint-disable-line @typescript-eslint/no-non-null-assertion
-  }
-  cur().lastClickedName = to;
-  updateActionButtons();
-  updateRowHighlights();
-}
-
 function updateRowHighlights(): void {
   for (const row of [...$.fbList.children]) {
     const node = row as HTMLDivElement;
@@ -863,6 +945,23 @@ function updateRowHighlights(): void {
       check.checked = cur().selected.has(name);
     }
   }
+  updateSelectCount();
+}
+
+/** The header's count and box, over the listing's entries (".." is not one). */
+function updateSelectCount(): void {
+  const total = cur().sortedNames.length;
+  const n = cur().selected.size;
+  $.fbSelectCount.textContent =
+    n > 0
+      ? `${String(n)} of ${String(total)} selected`
+      : `${String(total)} ${total === 1 ? "item" : "items"}`;
+  $.fbSelectAll.disabled = total === 0;
+  $.fbSelectAll.setAttribute(
+    "aria-label",
+    `Select all ${String(total)} ${total === 1 ? "item" : "items"}`,
+  );
+  syncSelectAll();
 }
 
 function newFile(): void {
@@ -993,7 +1092,9 @@ function deleteSelected(): void {
   }
   const names = [...cur().selected];
   const label = names.length === 1 ? names[0]! : `${String(names.length)} items`; // eslint-disable-line @typescript-eslint/no-non-null-assertion
-  const capturedDir = cur().currentPath;
+  const st = cur();
+  const capturedDir = st.currentPath;
+  const move = st.moves;
   void (async () => {
     const ok = await confirmDialog({
       title: `Delete ${label}?`,
@@ -1008,8 +1109,11 @@ function deleteSelected(): void {
       { dir: capturedDir, names, listEl: $.fbList },
       {
         onSuccess: () => {
-          cur().deselectAll();
-          updateActionButtons();
+          // A long batch can end after a move, even one back here, whose own selection is not this delete's.
+          if (cur() === st && st.moves === move) {
+            st.deselectAll();
+            updateActionButtons();
+          }
           setTimeout(loadDir, 200);
         },
         onError: () => {

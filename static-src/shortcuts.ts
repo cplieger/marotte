@@ -53,6 +53,8 @@ const OTHER_ROWS: readonly SheetRow[] = [
     description: "Rename the selected file, or the file open in the editor",
     chords: [["F2"]],
   },
+  // files.ts, while the file browser's listing has focus; a text field keeps its own.
+  { description: "Select every item in the file browser", chords: [["Ctrl", "A"]] },
   // keys.ts, the binding that opens this sheet.
   { description: "Show this list", chords: [["?"]] },
 ];
