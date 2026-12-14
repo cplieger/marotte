@@ -50,8 +50,6 @@ type Runs struct {
 	notices map[marotte.ChatID][]runNotice
 	// plans holds each run's newest plan revision (run_plan.go), under mu.
 	plans runPlans
-	// recipes shares one listRecipes call among its readers and holds the last answer for GET /api/recipes alone.
-	recipes recipeCatalog
 	// engine is the one agent engine every read and stop is an engine call on; router routes the run's frames.
 	engine *engineOwner
 	router *engineRouter
@@ -120,6 +118,8 @@ type Runs struct {
 	signals signalTripwire
 	// gate holds run work while the engine's sign-in cannot be answered (run_gate.go).
 	gate runGate
+	// recipes shares one listRecipes call among its readers and holds the last answer (run_recipes.go).
+	recipes recipeCatalog
 	// cancelRetryBase is the refused-cancel ladder's first wait (retryTermination), a field because untracked
 	// timers can outlive whoever set a package var. Zero means defaultCancelRetryBase.
 	cancelRetryBase time.Duration

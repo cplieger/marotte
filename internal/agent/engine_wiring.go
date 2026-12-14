@@ -273,9 +273,9 @@ func (rt *Runtime) seedBoot(ctx context.Context) error {
 }
 
 // onEngineEnded runs once generation gen ended and was reaped: its unsettled mutations go (their writes meet a dead
-// engine), its open step turns end, and every MCP server it ran is reported gone. The recipe catalog goes too: KAS
-// sends no recipes_changed for the next engine's first listing, so an edit made while no engine ran would otherwise
-// never drop it.
+// engine), its open step turns end, and every MCP server it ran is reported gone. The recipe catalog goes stale too:
+// KAS sends no recipes_changed for the next engine's first listing, so an edit made while no engine ran would
+// otherwise leave it fresh.
 func (rt *Runtime) onEngineEnded(gen uint64) {
 	rt.runs.mutations.dropGeneration(gen)
 	rt.runs.askEngineEnded()

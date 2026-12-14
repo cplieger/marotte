@@ -34,16 +34,20 @@ var (
 )
 
 // recipeCatalog shares one listRecipes call among concurrent readers and holds its last answer. KAS reports a catalog
-// change (recipes_changed, which drops the hold) only through a session opened with workflows on, so a held entry can
-// be stale; a launch still reads its recipe from the hold (launchRecipe), because KAS's workflow/new validates the
-// source itself, while a schedule save reads live.
+// change (recipes_changed, which makes the hold stale) only through a session opened with workflows on, so even a
+// fresh hold can lag; a launch still reads its recipe from the hold (launchRecipe), because KAS's workflow/new
+// validates the source itself, while a schedule save reads live.
 type recipeCatalog struct {
 	flight *recipeListing
-	held   []marotte.Recipe
-	// gen counts invalidations: a listing that began before one never commits its answer, so a slow walk cannot
-	// restore the catalog a change just dropped.
-	gen uint64
-	mu  sync.Mutex
+	// refreshed tells the recipe list to read again once a fresh hold replaces a stale one it answered; nil tells
+	// nobody.
+	refreshed func()
+	held      []marotte.Recipe
+	// gen counts invalidations and heldGen is the gen the held listing began in: the hold is fresh while they match,
+	// and a listing that began before the hold's never replaces it.
+	gen, heldGen uint64
+	mu           sync.Mutex
+	shownStale   bool
 }
 
 // recipeListing is one listRecipes call in flight; done closes once recipes and err are set.
@@ -53,20 +57,20 @@ type recipeListing struct {
 	recipes []marotte.Recipe
 }
 
-// invalidate drops the held catalog and detaches the listing in flight, whose waiters still get its answer, so a
-// reader after a reported change starts a listing of its own.
+// invalidate makes the held catalog stale and detaches the listing in flight, whose waiters still get its answer, so
+// a reader after a reported change starts a listing of its own.
 func (c *recipeCatalog) invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	c.held, c.flight = nil, nil
+	c.flight = nil
 }
 
-// heldCatalog is the held catalog, nil when there is none.
-func (c *recipeCatalog) heldCatalog() []marotte.Recipe {
+// heldCatalog is the held catalog, nil when there is none, and whether a change was reported since its listing began.
+func (c *recipeCatalog) heldCatalog() (held []marotte.Recipe, stale bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.held
+	return c.held, c.heldGen != c.gen
 }
 
 // live joins or starts the one listing, never answering the hold. list runs on lt's context, never on a caller's,
@@ -83,34 +87,44 @@ func (c *recipeCatalog) live(
 	return f.wait(ctx)
 }
 
-// display is live for the recipe list a person opens, answering the hold, when there is one, once the listing has
-// run patience long or ran out of time.
+// display is live for the recipe list a person opens, answering the hold, fresh or stale, when there is one, once
+// the listing has run patience long or ran out of time. stale reports a stale hold answered.
 func (c *recipeCatalog) display(
 	ctx context.Context, lt *lifetime, list func(context.Context) ([]marotte.Recipe, error), patience time.Duration,
-) ([]marotte.Recipe, error) {
+) (recipes []marotte.Recipe, stale bool, err error) {
 	c.mu.Lock()
-	held := c.held
+	held, heldStale := c.held, c.heldGen != c.gen
 	f, err := c.joinLocked(lt, list)
 	c.mu.Unlock()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if held == nil {
-		return f.wait(ctx)
+		recipes, err = f.wait(ctx)
+		return recipes, false, err
 	}
 	t := time.NewTimer(patience)
 	defer t.Stop()
 	select {
 	case <-f.done:
 		if errors.Is(f.err, errRecipeListSlow) {
-			return held, nil
+			return c.answerHeld(held, heldStale)
 		}
-		return f.recipes, f.err
+		return f.recipes, false, f.err
 	case <-t.C:
-		return held, nil
+		return c.answerHeld(held, heldStale)
 	case <-ctx.Done():
-		return nil, classifyRecipeListErr(ctx.Err())
+		return nil, false, classifyRecipeListErr(ctx.Err())
 	}
+}
+
+func (c *recipeCatalog) answerHeld(held []marotte.Recipe, stale bool) ([]marotte.Recipe, bool, error) {
+	if stale {
+		c.mu.Lock()
+		c.shownStale = true
+		c.mu.Unlock()
+	}
+	return held, stale, nil
 }
 
 // joinLocked returns the listing in flight, starting one when there is none. c.mu is held.
@@ -152,11 +166,18 @@ func (c *recipeCatalog) run(
 	if c.flight == f {
 		c.flight = nil
 	}
-	if err == nil && c.gen == gen {
-		c.held = recipes
+	if err == nil && gen >= c.heldGen {
+		c.held, c.heldGen = recipes, gen
+	}
+	refreshed := c.shownStale && c.heldGen == c.gen
+	if refreshed {
+		c.shownStale = false
 	}
 	c.mu.Unlock()
 	close(f.done)
+	if refreshed && c.refreshed != nil {
+		c.refreshed()
+	}
 }
 
 func classifyRecipeListErr(err error) error {
