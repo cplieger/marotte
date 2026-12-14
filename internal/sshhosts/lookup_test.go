@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const lookupHost = "192.168.1.77"
+const lookupHost = "192.0.2.77"
 
 // scanKnown scans borgcube with known as its personal known_hosts and presented as the host's keys.
 func scanKnown(t *testing.T, known string, presented ...hostKeyFixture) (Scan, error) {

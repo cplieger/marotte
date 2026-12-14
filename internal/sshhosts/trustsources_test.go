@@ -12,7 +12,7 @@ import (
 func TestScanClassifiesEveryTrustSource(t *testing.T) {
 	t.Parallel()
 	a, b := newHostKey(t, "ed25519"), newHostKey(t, "ed25519")
-	const h = "192.168.1.77"
+	const h = "192.0.2.77"
 	cases := []struct {
 		name      string
 		global    string

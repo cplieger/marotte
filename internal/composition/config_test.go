@@ -175,7 +175,7 @@ func TestParseAllowedHosts(t *testing.T) {
 		{"127.0.0.1:9847", loopback, true},
 		{"[::1]:9847", "[::1]:54321", true},
 		{"localhost:9847", loopback, true},
-		{"192.168.1.77:9847", remote, true},
+		{"192.0.2.77:9847", remote, true},
 		{"[2001:db8::5]:9847", remote, true},
 		{"localhost", remote, true},
 		{"localhost:9847", remote, true},

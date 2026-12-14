@@ -243,7 +243,7 @@ func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
 	})
 
 	t.Run("IP-literal Host from a remote peer admitted", func(t *testing.T) {
-		rec := do(http.MethodGet, "192.168.1.77:9847", "", "192.168.1.50:44444")
+		rec := do(http.MethodGet, "192.0.2.77:9847", "", "192.168.1.50:44444")
 		if rec.Code != http.StatusOK {
 			t.Errorf("status = %d, want 200 (an address names no domain a rebinding page could hold)", rec.Code)
 		}

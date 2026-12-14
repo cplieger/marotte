@@ -95,7 +95,7 @@ func TestQuotedHandWrittenAlias(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "Host \"prod\"\n  HostName 192.168.1.77\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host \"prod\"\n  HostName 192.0.2.77\n", 0o600)
 	v, err := s.list(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestNoneIsReserved(t *testing.T) {
 	t.Parallel()
 	s, dir := newTestService(t, Config{})
 	plantKeyFiles(t, dir, "web1_ed25519")
-	writeFile(t, filepath.Join(dir, "config"), "Host none NONE\n  HostName 192.168.1.77\n", 0o600)
+	writeFile(t, filepath.Join(dir, "config"), "Host none NONE\n  HostName 192.0.2.77\n", 0o600)
 	in := web1()
 	in.Alias = "none"
 	if _, err := s.SaveHost(t.Context(), in); fieldsOf(t, err)["alias"] == "" {

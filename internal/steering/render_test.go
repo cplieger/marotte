@@ -570,11 +570,11 @@ func TestRender_SSHHosts(t *testing.T) {
 	t.Run("managed and hand-written", func(t *testing.T) {
 		out := renderSSH(t, SSHSnapshot{Hosts: []SSHHost{
 			{Alias: "web1", User: "deploy", HostName: "10.0.0.5", Port: 22, ProxyJump: "borgcube", Note: "Staging box"},
-			{Alias: "borgcube", User: "root", HostName: "192.168.1.77", Port: 22, HandWritten: true},
+			{Alias: "borgcube", User: "root", HostName: "192.0.2.77", Port: 22, HandWritten: true},
 		}})
 		want := "\n" + wantSSHIntro +
 			"- `web1`: deploy@10.0.0.5, via `borgcube`. Staging box\n" +
-			"- `borgcube`: root@192.168.1.77 (hand-written in `~/.ssh/config`)\n\n"
+			"- `borgcube`: root@192.0.2.77 (hand-written in `~/.ssh/config`)\n\n"
 		if got := sectionOf(out, "## SSH hosts"); got != want {
 			t.Errorf("SSH hosts =\n%q\nwant\n%q", got, want)
 		}
