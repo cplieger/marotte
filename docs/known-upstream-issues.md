@@ -42,7 +42,9 @@ Reported as [kirodotdev/Kiro#12392](https://github.com/kirodotdev/Kiro/issues/12
 
 kiro-cli's agent engine runs every chat, workflow step and subagent on one JavaScript thread. On Node.js 22, which kiro-cli ships, garbage collection and the tracking of asynchronous code fill that thread when many of them run at once. Replies and workflow steps then slow down, starting a chat or a step can time out, and the engine can fall far behind. The engine's own log, `kiro.log`, falls behind under the same load.
 
-Reported as [kirodotdev/Kiro#12261](https://github.com/kirodotdev/Kiro/issues/12261), open, and the log delay as [kirodotdev/Kiro#12260](https://github.com/kirodotdev/Kiro/issues/12260), open. **High throughput optimizations**, under **Experimental features** in **Settings**, is on by default. It starts the engine's Node.js with `--experimental-async-context-frame` and `--max-semi-space-size=64`, which cut the time the thread spends on that work. [Configuration](configuration.md#high-throughput-optimizations) gives the measured effect.
+Reported as [kirodotdev/Kiro#12261](https://github.com/kirodotdev/Kiro/issues/12261), closed as completed when kiro-cli 3.10.2 was the current release. The log delay is reported as [kirodotdev/Kiro#12260](https://github.com/kirodotdev/Kiro/issues/12260), open. kiro-cli 3.10.2 still ships Node.js v22.23.4, so **High throughput optimizations**, under **Experimental features** in **Settings**, stays on by default. It starts the engine's Node.js with `--experimental-async-context-frame` and `--max-semi-space-size=64`, which cut the time the thread spends on that work. [Configuration](configuration.md#high-throughput-optimizations) gives the measured effect.
+
+One engine on kiro-cli 3.10.2, with the setting on, ran for 25 hours with up to about 79 chats, workflow steps and subagents active in the same 5 minutes. It showed no stop of 30 seconds or more. Stops of 10 to 22 seconds still happened.
 
 While the engine's thread stays busy, marotte waits up to 2 minutes before it restarts the engine, so one long stop does not end the replies in every chat. kiro-cli itself still ends the engine, and the replies in every chat, when a very long message, such as a large pasted prompt, is sent to it during a stop of more than 15 seconds. A change you make to a chat during the stop, such as a new mode or effort, shows as still applying instead of failed. The chat shows the change once kiro-cli applies it.
 
@@ -174,9 +176,11 @@ Reported as [kirodotdev/Kiro#11863](https://github.com/kirodotdev/Kiro/issues/11
 
 ### A workflow result can be lost when a reply ends
 
-When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. When the reply ends with an error, or kiro-cli stops carrying unread messages into it, before the agent reads the result, the agent never gets it and keeps waiting for it. An error while kiro-cli is still preparing the reply, before the agent starts working on it, keeps the result for the next reply.
+When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. kiro-cli 3.10.2 drops the result unread in three cases. The reply ends with an error. kiro-cli stops carrying unread messages into the reply, because it reached its limit or the reply made no progress. You delete or edit a message waiting beside the result. The agent then never gets the result and keeps waiting for it.
 
-Reported as [kirodotdev/Kiro#11857](https://github.com/kirodotdev/Kiro/issues/11857), open. marotte labels the lost result "Workflow result not delivered" in the chat. While a workflow result waits beside your unread messages, marotte deletes them only all together, and that drops the result too. Ask the agent to check the run when it keeps waiting.
+From kiro-cli 3.6.0, the result is kept for the next reply in two cases. kiro-cli hits an error while it is still preparing the reply, before the agent starts working on it. You stop the reply.
+
+Reported as [kirodotdev/Kiro#11857](https://github.com/kirodotdev/Kiro/issues/11857), closed as completed when kiro-cli 3.10.2 was the current release. marotte labels the lost result "Workflow result not delivered" in the chat. While a workflow result waits beside your unread messages, marotte deletes them only all together, and that drops the result too. Ask the agent to check the run when it keeps waiting.
 
 ### Two finished runs with one name show no link to their run
 
