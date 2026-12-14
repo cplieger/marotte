@@ -512,7 +512,7 @@ func TestStaticGuide_NamesMarottesHelperNotACLILogin(t *testing.T) {
 	}
 }
 
-// The jobs box and the card's move are named in the on-screen words, with what kiro-cli does on its own.
+// The jobs box is named in the on-screen words, with how a command becomes a job.
 func TestWriteUIGuide_NamesTheBackgroundJobControls(t *testing.T) {
 	var b strings.Builder
 	writeUIGuide(&b, "/w", "/cfg")
@@ -520,7 +520,7 @@ func TestWriteUIGuide_NamesTheBackgroundJobControls(t *testing.T) {
 	for _, want := range []string{
 		`"Background jobs" on`,
 		`each with a "Stop" button, and a job's row opens its output under it`,
-		`"Move to background"`,
+		"the agent starts it in the background",
 		"still running after 60 seconds",
 	} {
 		if !strings.Contains(out, want) {

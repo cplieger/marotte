@@ -83,7 +83,7 @@ const FALLBACK: WakeLine = {
   message: false,
 };
 
-/** The twin of the Go `wakeJobEndedLine`: it names no job, which the job-ended row above it does. */
+/** The twin of the Go `wakeJobEndedLine`: it names no job, since the wake frames carry none. */
 const JOB_ENDED_LINE = "A background job ended";
 
 const JOB_ENDED: WakeLine = {

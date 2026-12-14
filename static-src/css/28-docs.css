@@ -42,10 +42,15 @@
     );
   }
 
-  /* A touch button box is taller than the switcher: it overhangs into the header's padding, so
-     the header is the switcher's height whether or not the tab has a button. */
+  /* The switcher's outer box, square, on both tiers: its height and corner, so the two read as one
+     row. On touch the shared expander (61-mcp-tools.css) grows the target to the floor, as it does
+     the segments'. */
   & > .docs-new-btn {
-    margin-block: min(0px, calc((var(--bar-h) - var(--btn-h)) / 2));
+    inline-size: var(--bar-h);
+    block-size: var(--bar-h);
+    min-inline-size: 0;
+    min-block-size: 0;
+    border-radius: var(--seg-bar-r);
   }
 }
 

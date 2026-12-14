@@ -418,7 +418,6 @@ describe("a call kiro-cli moved into a background job", () => {
     expect(card.querySelector(".tool-job")?.textContent).toBe("Running in background, job 7");
     expect(card.querySelector(".tool-spinner")).toBeNull();
     expect(card.dataset["startMs"]).toBeUndefined();
-    expect(card.dataset["jobId"]).toBe("7");
     expect(card.getAttribute("aria-label")).toBe("sleep 60, running in background, job 7");
   });
 

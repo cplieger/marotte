@@ -382,9 +382,10 @@ func entrySegments(e *marotte.Entry, t *searchTurn, names map[string]string) []s
 		marotte.EntryKindSteerCleared, marotte.EntryKindRunNamed, marotte.EntryKindContextReset,
 		marotte.EntryKindStepGraded, marotte.EntryKindJobEnded, marotte.EntryKindCodeReviewNotice,
 		marotte.EntryKindToolRan, marotte.EntryKindTurnRevert, marotte.EntryKindReconciled, marotte.EntryKindAppCall:
-		// A compaction summary restates history searchable at its source, and a bind draws nothing. A switch or
-		// reset or job_ended row draws its words as one string (messages-events.ts switchedLabel), not as chrome around content
-		// like fallbackLabel, so indexing it needs that marking first and a search-items contract change.
+		// A compaction summary restates history searchable at its source, a bind draws nothing, and job_ended renders
+		// nothing, so it has no row text to index. A switch or reset row draws its words as one string (messages-events.ts
+		// switchedLabel), not as chrome around content like fallbackLabel, so indexing it needs that marking first and a
+		// search-items contract change.
 		return nil
 	}
 	return nil

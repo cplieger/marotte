@@ -1359,6 +1359,14 @@ a.subagent-header {
   padding-block: 0;
 }
 
+/* A card header's action is a row action: 24px on every tier, the shared expander (61-mcp-tools.css) its touch
+   target. It may overhang into the header's padding, so the header keeps the height of a card without one. */
+.tool-header > .btn-small {
+  min-block-size: var(--ctl-h-sm);
+  padding-block: 0;
+  margin-block: calc((var(--tool-first-line) - var(--ctl-h-sm)) / 2);
+}
+
 .btn-small.primary,
 .btn-small.btn-primary,
 .uip-ask-ok:not(.is-destructive) {
