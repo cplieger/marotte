@@ -177,8 +177,9 @@ func superviseShell(sh string, argv, env []string, limit uint64) error {
 // sampleEvery is how often watchData reads the processes of the command past half the limit, and scanEvery how often
 // it walks the whole tree for them, which costs a read per thread. A process stops within milliseconds of reaching
 // the limit, so one that climbs the last eighth faster than sampleEvery, or from below half within scanEvery, can go
-// unnoticed. Measured at 1 GiB: 10 of 10 runaways noticed for Python, Node.js and a Go program writing its pages, 7
-// of 10 for a Go program writing none.
+// unnoticed. Measured at 1 GiB, 10 runs each: all noticed for Python, Node.js and a Go program writing its pages or
+// reserving an untouched 16 MiB block every 10 ms; none for a Go program reserving untouched blocks with no pause,
+// which reaches the limit within one sample.
 const (
 	sampleEvery = 5 * time.Millisecond
 	scanEvery   = 50 * time.Millisecond

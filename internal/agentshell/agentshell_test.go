@@ -40,7 +40,8 @@ func TestMain(m *testing.M) {
 
 // grow allocates 16 MiB blocks up to mib MiB and exits 0, unless an allocation fails first. touch writes every page,
 // so the resident set climbs with the data size; reserve writes none, so almost nothing is resident, and waits 10 ms
-// a block, so the last eighth takes longer than the shell's sampling misses under load.
+// a block, so it climbs the last eighth across several of the shell's samples: with no wait it reaches the limit
+// within one and goes unnoticed.
 func grow(spec string) int {
 	var mode string
 	var mib int
