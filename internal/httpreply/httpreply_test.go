@@ -301,9 +301,9 @@ func TestRefuse_WritesMarottesEnvelopeForHttpserverRefusals(t *testing.T) {
 
 func mustHostPolicy(t *testing.T) *httpserver.HostPolicy {
 	t.Helper()
-	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"}, httpserver.WithHostResponder(RefuseHost))
-	if len(invalid) > 0 {
-		t.Fatalf("invalid entries at %v", invalid)
+	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com"}, httpserver.WithHostResponder(RefuseHost))
+	if len(invalid.Setting) > 0 {
+		t.Fatalf("invalid entries at %v", invalid.Setting)
 	}
 	return policy
 }

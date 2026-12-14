@@ -14,7 +14,7 @@ import (
 )
 
 // TestLaunchRuleDelete_ThroughTheRequestPathGuard drives the agent's real launch-rule routes behind
-// canonicalAPIPath with the id the list answered, escaped as the client's encodeURIComponent does.
+// canonicalPaths with the id the list answered, escaped as the client's encodeURIComponent does.
 // One seeded rule is a recipe under /workspace: its source is an absolute path.
 func TestLaunchRuleDelete_ThroughTheRequestPathGuard(t *testing.T) {
 	for name, source := range map[string]string{
@@ -32,7 +32,7 @@ func TestLaunchRuleDelete_ThroughTheRequestPathGuard(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("Create: %v", err)
 			}
-			h := canonicalAPIPath(launchRuleMux(t, st))
+			h := canonicalPaths(launchRuleMux(t, st))
 
 			list := do(h, http.MethodGet, "/api/launch-rules")
 			var got struct {

@@ -187,11 +187,11 @@ func TestOriginBase(t *testing.T) {
 // is rejected by the allowlist with baseline headers, the loopback carve-out keeps the
 // healthcheck, a forged loopback Host from a remote peer is rejected, and nil passes through.
 func TestSecurityMiddleware_HostAllowlist(t *testing.T) {
-	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
+	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com"},
 		httpserver.WithLoopbackExempt(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(invalid) > 0 {
-		t.Fatalf("test allowlist has invalid entries: %v", invalid)
+	if len(invalid.Setting) > 0 {
+		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)
 	}
 	h := securityMiddleware(baseCSPPolicy, policy, helloMux())
 

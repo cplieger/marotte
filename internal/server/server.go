@@ -496,8 +496,7 @@ const epochHeader = "Marotte-Epoch"
 
 // apiHeaders marks every /api answer uncacheable and names its process in epochHeader; a handler that
 // sets Cache-Control itself still wins. Scoped by path so a non-API answer keeps its own policy, none
-// included. The cleaned path counts too, as in canonicalAPIPath, so that gate's 400 for
-// /x/../api/version carries both.
+// included. The cleaned path counts too, so canonicalPaths' 400 for /x/../api/version carries both.
 func (s *Server) apiHeaders(next http.Handler) http.Handler {
 	noStore := httpserver.NoStore()(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -512,8 +511,8 @@ func (s *Server) apiHeaders(next http.Handler) http.Handler {
 }
 
 // middlewareStack returns the middleware wrapping the route mux, OUTERMOST FIRST: access log,
-// /api headers, recovery, security (CSP + ALLOWED_HOSTS + CSRF), notify-token confinement, Fetch Metadata, the no-engine-wait read mark, canonical path, compression,
-// dedup. A method so the ORDER, a security property, is assertable without a port.
+// /api headers, recovery, security (CSP + ALLOWED_HOSTS + canonical path + CSRF), notify-token
+// confinement, Fetch Metadata, the no-engine-wait read mark, compression, dedup. A method so the ORDER, a security property, is assertable without a port.
 func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []httpserver.Middleware {
 	return []httpserver.Middleware{
 		httpserver.Logging(
@@ -536,9 +535,6 @@ func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []htt
 		confineNotifyToken(s.notifyGate),
 		fetchMetadataGate,
 		readsWithoutEngineWait,
-		// INSIDE the host and CSRF gates (their 403 is not shadowed), OUTSIDE the mux (ServeMux
-		// canonicalizes before routing) and the dedup cache (a refusal mints no replay entry).
-		canonicalAPIPath,
 		// OUTSIDE the dedup cache: the cache stores identity bytes, and a replay is coded for the
 		// retry's own Accept-Encoding.
 		compressJSON(),

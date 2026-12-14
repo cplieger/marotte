@@ -1,8 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -58,9 +60,12 @@ func do(h http.Handler, method, target string) *httptest.ResponseRecorder {
 	return rec
 }
 
-// TestCanonicalAPIPath pins that a non-canonical API spelling is REFUSED (400, handler not
-// reached), a canonical one reaches its handler, and the SPA mount keeps its redirects.
-func TestCanonicalAPIPath(t *testing.T) {
+// nonCanonicalCode is the code canonicalPaths refuses with.
+const nonCanonicalCode = `"code":"non_canonical_path"`
+
+// TestCanonicalPaths pins that a non-canonical spelling is REFUSED (400, handler not reached) on
+// every mount, the SPA included, and a canonical one reaches its handler.
+func TestCanonicalPaths(t *testing.T) {
 	cases := []struct {
 		name     string
 		method   string
@@ -68,10 +73,9 @@ func TestCanonicalAPIPath(t *testing.T) {
 		wantCode int
 		// wantReached is the handler name the mux must have run ("" = none).
 		wantReached string
-		wantLoc     string
 		wantBody    string
 	}{
-		// --- the API surface: canonical reaches the handler ---
+		// --- canonical reaches the handler ---
 		{
 			name:   "canonical read reaches the version handler",
 			method: http.MethodGet, target: "/api/version",
@@ -97,114 +101,85 @@ func TestCanonicalAPIPath(t *testing.T) {
 			method: http.MethodGet, target: "/api/chats/c-1..",
 			wantCode: http.StatusOK, wantReached: "chat-one",
 		},
-
-		// --- the API surface: non-canonical is refused, not redirected ---
 		{
-			name:   "doubled slash on an API read is refused",
-			method: http.MethodGet, target: "//api/version",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		{
-			name:   "dot segment on an API read is refused",
-			method: http.MethodGet, target: "/api/./version",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		{
-			name:   "dotdot segment on an API read is refused",
-			method: http.MethodGet, target: "/api/x/../version",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		{
-			name:   "doubled slash on the probe is refused",
-			method: http.MethodGet, target: "/" + healthzPath,
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		{
-			name:   "dotdot that cleans onto the probe is refused",
-			method: http.MethodGet, target: "/x/.." + healthzPath,
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		{
-			name:   "dotdot below the probe is refused",
-			method: http.MethodGet, target: healthzPath + "/..",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		{
-			name:   "doubled slash on the mutating repair call is refused",
-			method: http.MethodPost, target: "/" + kiroRescanPath,
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		{
-			name:   "dotdot on the mutating repair call is refused",
-			method: http.MethodPost, target: "/api/kiro-cli/../kiro-cli/rescan",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		// The encoded spellings ServeMux does NOT redirect: decoding is what refuses them.
-		{
-			name:   "encoded dotdot below the prefix is refused (would be 200 index.html)",
-			method: http.MethodGet, target: "/api/%2e%2e/api/version",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		{
-			name:   "encoded dotdot ABOVE the prefix is refused (clean lands on the API)",
-			method: http.MethodGet, target: "/%2e%2e/api/version",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		{
-			name:   "a path parameter that decodes to dotdot never reaches the handler",
-			method: http.MethodDelete, target: "/api/knowledge/%2e%2e",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		// This one's clean is "/api", outside the prefix: refused on the RAW leg.
-		{
-			name:   "a trailing dotdot that cleans ABOVE the prefix is refused",
-			method: http.MethodGet, target: "/api/version/..",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-
-		// --- the static/SPA mount: unchanged, redirects included ---
-		{
-			name:   "static asset still serves",
+			name:   "static asset serves",
 			method: http.MethodGet, target: "/app.js",
 			wantCode: http.StatusOK, wantBody: assetBody,
 		},
 		{
-			name:   "doubled slash on an asset still gets ServeMux's redirect",
-			method: http.MethodGet, target: "//app.js",
-			wantCode: http.StatusTemporaryRedirect, wantLoc: "/app.js",
-		},
-		{
-			name:   "dot segment on an asset still gets ServeMux's redirect",
-			method: http.MethodGet, target: "/./chunks/lazy.js",
-			wantCode: http.StatusTemporaryRedirect, wantLoc: "/chunks/lazy.js",
-		},
-		{
-			name:   "a directory path still falls back to index.html",
+			name:   "a directory path falls back to index.html",
 			method: http.MethodGet, target: "/chunks/",
 			wantCode: http.StatusOK, wantBody: indexBody,
 		},
 		{
-			name:   "a client route still falls back to index.html",
+			name:   "a client route falls back to index.html",
 			method: http.MethodGet, target: "/chat/abc",
 			wantCode: http.StatusOK, wantBody: indexBody,
 		},
 		{
-			name:   "an /api spelling whose CLEAN lands on static is still refused",
-			method: http.MethodGet, target: "/api/../app.js",
-			wantCode: http.StatusBadRequest, wantBody: msgNonCanonicalPath,
-		},
-		// The trailing-slash class is outside the guard's claim and left where it was.
-		{
 			name:   "a canonical trailing slash on an API route is untouched",
 			method: http.MethodGet, target: "/api/version/",
 			wantCode: http.StatusOK, wantBody: indexBody,
+		},
+
+		// --- non-canonical is refused, not redirected ---
+		{
+			name:   "doubled slash on an API read is refused",
+			method: http.MethodGet, target: "//api/version",
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
+		},
+		{
+			name:   "dot segment on an API read is refused",
+			method: http.MethodGet, target: "/api/./version",
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
+		},
+		{
+			name:   "dotdot segment on an API read is refused",
+			method: http.MethodGet, target: "/api/x/../version",
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
+		},
+		{
+			name:   "doubled slash on the probe is refused",
+			method: http.MethodGet, target: "/" + healthzPath,
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
+		},
+		{
+			name:   "dotdot below the probe is refused",
+			method: http.MethodGet, target: healthzPath + "/..",
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
+		},
+		{
+			name:   "dotdot on the mutating repair call is refused",
+			method: http.MethodPost, target: "/api/kiro-cli/../kiro-cli/rescan",
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
+		},
+		// The encoded spellings ServeMux does NOT redirect: the decoded dot segment refuses them.
+		{
+			name:   "encoded dotdot below the prefix is refused (would be 200 index.html)",
+			method: http.MethodGet, target: "/api/%2e%2e/api/version",
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
+		},
+		{
+			name:   "a path parameter that decodes to dotdot never reaches the handler",
+			method: http.MethodDelete, target: "/api/knowledge/%2e%2e",
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
+		},
+		{
+			name:   "doubled slash on an asset is refused, not redirected",
+			method: http.MethodGet, target: "//app.js",
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
+		},
+		{
+			name:   "dot segment on an asset is refused, not redirected",
+			method: http.MethodGet, target: "/./chunks/lazy.js",
+			wantCode: http.StatusBadRequest, wantBody: nonCanonicalCode,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mux, reached := requestPathMux()
-			rec := do(canonicalAPIPath(mux), tc.method, tc.target)
+			rec := do(canonicalPaths(mux), tc.method, tc.target)
 
 			if rec.Code != tc.wantCode {
 				t.Errorf("status = %d, want %d (body %q)", rec.Code, tc.wantCode, rec.Body.String())
@@ -212,8 +187,8 @@ func TestCanonicalAPIPath(t *testing.T) {
 			if *reached != tc.wantReached {
 				t.Errorf("handler reached = %q, want %q", *reached, tc.wantReached)
 			}
-			if got := rec.Header().Get("Location"); got != tc.wantLoc {
-				t.Errorf("Location = %q, want %q", got, tc.wantLoc)
+			if got := rec.Header().Get("Location"); got != "" {
+				t.Errorf("Location = %q, want none", got)
 			}
 			if tc.wantBody != "" && !strings.Contains(rec.Body.String(), tc.wantBody) {
 				t.Errorf("body = %q, want it to contain %q", rec.Body.String(), tc.wantBody)
@@ -222,11 +197,11 @@ func TestCanonicalAPIPath(t *testing.T) {
 	}
 }
 
-// TestCanonicalAPIPath_RefusalIsMarottesEnvelope pins the bare {"error": …} shape and a
-// status `curl -f` reads as failure.
-func TestCanonicalAPIPath_RefusalIsMarottesEnvelope(t *testing.T) {
+// TestCanonicalPaths_RefusalIsMarottesEnvelope pins marotte's error envelope and a status
+// `curl -f` reads as failure.
+func TestCanonicalPaths_RefusalIsMarottesEnvelope(t *testing.T) {
 	mux, _ := requestPathMux()
-	rec := do(canonicalAPIPath(mux), http.MethodPost, "/"+kiroRescanPath)
+	rec := do(canonicalPaths(mux), http.MethodPost, "/"+kiroRescanPath)
 
 	if rec.Code < 400 {
 		t.Errorf("status = %d, want >= 400 so a `curl -f` sender exits non-zero", rec.Code)
@@ -234,8 +209,12 @@ func TestCanonicalAPIPath_RefusalIsMarottesEnvelope(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, httpreply.MIMETypeJSON) {
 		t.Errorf("Content-Type = %q, want %s", got, httpreply.MIMETypeJSON)
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"error":"`+msgNonCanonicalPath+`"}` {
-		t.Errorf("body = %s, want marotte's bare error envelope", got)
+	var body struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error == "" || body.Code != "non_canonical_path" {
+		t.Errorf("body = %s (%v), want marotte's envelope with code non_canonical_path", rec.Body.String(), err)
 	}
 	// The refusal names the class, never the caller's bytes.
 	if strings.Contains(rec.Body.String(), "rescan") {
@@ -243,14 +222,14 @@ func TestCanonicalAPIPath_RefusalIsMarottesEnvelope(t *testing.T) {
 	}
 }
 
-// TestMiddlewareStack_GuardOrder pins the placement on the production stack: inside the
-// ALLOWED_HOSTS and CSRF checks (neither 403 is shadowed by a 400), outside the routes.
+// TestMiddlewareStack_GuardOrder pins the placement on the production stack: directly below the
+// ALLOWED_HOSTS check (its 403 is not shadowed by a 400), above the CSRF check and the routes.
 func TestMiddlewareStack_GuardOrder(t *testing.T) {
-	policy, invalid := httpserver.ParseHostList([]string{"marotte.example.com"},
+	policy, invalid := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"marotte.example.com"},
 		httpserver.WithLoopbackExempt(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(invalid) > 0 {
-		t.Fatalf("test allowlist has invalid entries: %v", invalid)
+	if len(invalid.Setting) > 0 {
+		t.Fatalf("test allowlist has invalid entries: %v", invalid.Setting)
 	}
 	mux, reached := requestPathMux()
 	idem := newIdempotencyCache(idempotencyTTL)
@@ -280,10 +259,21 @@ func TestMiddlewareStack_GuardOrder(t *testing.T) {
 		}
 	})
 
-	t.Run("CSRF check wins over the path refusal", func(t *testing.T) {
+	t.Run("the path refusal precedes the CSRF check", func(t *testing.T) {
 		rec := post("marotte.example.com", "http://attacker.evil")
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("status = %d, want 400 (the path check sits directly below the host gate)", rec.Code)
+		}
+	})
+
+	t.Run("a canonical cross-origin write meets the CSRF check", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "http://marotte.example.com"+kiroRescanPath, strings.NewReader(""))
+		req.RemoteAddr = "192.168.1.50:44444"
+		req.Header.Set("Origin", "http://attacker.evil")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
-			t.Errorf("status = %d, want 403 (the CSRF check must stay outside the path guard)", rec.Code)
+			t.Errorf("status = %d, want 403 from the CSRF check", rec.Code)
 		}
 	})
 
@@ -292,8 +282,8 @@ func TestMiddlewareStack_GuardOrder(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("status = %d, want 400", rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), msgNonCanonicalPath) {
-			t.Errorf("body = %q, want %q", rec.Body.String(), msgNonCanonicalPath)
+		if !strings.Contains(rec.Body.String(), nonCanonicalCode) {
+			t.Errorf("body = %q, want %s", rec.Body.String(), nonCanonicalCode)
 		}
 		if *reached != "" {
 			t.Errorf("handler %q ran; the guard must refuse outside the routing", *reached)
@@ -305,10 +295,10 @@ func TestMiddlewareStack_GuardOrder(t *testing.T) {
 	})
 }
 
-// FuzzCanonicalAPIPath asserts, against the unguarded mux as oracle: the guarded chain is
-// transparent or exactly the 400 refusal; no 3xx survives on the API surface; and a guard
-// refusal implies a non-canonical path.
-func FuzzCanonicalAPIPath(f *testing.F) {
+// FuzzCanonicalPaths asserts, against the unguarded mux as oracle: the guarded chain is
+// transparent or exactly the 400 refusal; a non-canonical path is never redirected; and a
+// refusal implies a non-canonical path or an encoded dot segment.
+func FuzzCanonicalPaths(f *testing.F) {
 	for _, seed := range []string{
 		"/api/version", "//api/version", "/api/./version", "/api/x/../version",
 		"/api/%2e%2e/api/version", "/%2e%2e/api/version", "/api/version/",
@@ -318,7 +308,7 @@ func FuzzCanonicalAPIPath(f *testing.F) {
 		"/api/chats//", "/app.js", "//app.js", "/./app.js", "/api/../app.js",
 		"/chat/abc", "/", "//", "/.", "/..", "/api", "/api/", "/api//",
 		"///api///version//", "/api/a%2fb", "/%2f/api/version", "/api/version%20",
-		"/api/version?x=1",
+		"/api/version?x=1", "/api/%2E./version",
 	} {
 		for method := range uint8(4) {
 			f.Add(method, seed)
@@ -329,8 +319,7 @@ func FuzzCanonicalAPIPath(f *testing.F) {
 	methods := []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodPut}
 	guardedMux, _ := requestPathMux()
 	bareMux, _ := requestPathMux()
-	guarded := canonicalAPIPath(guardedMux)
-	wantRefusal := `{"error":"` + msgNonCanonicalPath + `"}`
+	guarded := canonicalPaths(guardedMux)
 
 	f.Fuzz(func(t *testing.T, methodIdx uint8, target string) {
 		if !strings.HasPrefix(target, "/") {
@@ -347,9 +336,10 @@ func FuzzCanonicalAPIPath(f *testing.F) {
 		bareRec := httptest.NewRecorder()
 		bareMux.ServeHTTP(bareRec, req.Clone(req.Context()))
 
-		clean, canonical := httpserver.CanonicalRequestPath(req.URL.Path)
+		escaped := req.URL.EscapedPath()
+		_, canonical := httpserver.CanonicalRequestPath(escaped)
 		refused := guardedRec.Code == http.StatusBadRequest &&
-			strings.TrimSpace(guardedRec.Body.String()) == wantRefusal
+			strings.Contains(guardedRec.Body.String(), nonCanonicalCode)
 
 		// (1) refusal or transparency, nothing else.
 		if !refused {
@@ -362,16 +352,26 @@ func FuzzCanonicalAPIPath(f *testing.F) {
 			}
 		}
 
-		// (2) no redirect survives anywhere on the API surface.
-		if guardedRec.Code >= 300 && guardedRec.Code < 400 && onAPISurface(req.URL.Path, clean) {
-			t.Fatalf("target %q: status %d on the API surface (clean %q); the misleading redirect class must be gone",
-				target, guardedRec.Code, clean)
+		// (2) the cleaning redirect is gone.
+		if !canonical && !refused {
+			t.Fatalf("target %q: a non-canonical path passed with %d", target, guardedRec.Code)
 		}
 
-		// (3) a canonical path is never refused by the guard. The bare mux is
-		// the control: if it answered 400 itself, that 400 is not the guard's.
-		if refused && bareRec.Code != http.StatusBadRequest && canonical {
-			t.Fatalf("target %q: refused a CANONICAL path (clean %q)", target, clean)
+		// (3) a canonical path with no encoded dot segment is never refused.
+		if refused && canonical && !encodedDotSegment(escaped) {
+			t.Fatalf("target %q: refused a CANONICAL path", target)
 		}
 	})
+}
+
+// encodedDotSegment reports a segment of escaped that percent-decodes to "." or "..".
+func encodedDotSegment(escaped string) bool {
+	for seg := range strings.SplitSeq(escaped, "/") {
+		if strings.Contains(seg, "%") {
+			if d, err := url.PathUnescape(seg); err == nil && (d == "." || d == "..") {
+				return true
+			}
+		}
+	}
+	return false
 }

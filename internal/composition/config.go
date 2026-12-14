@@ -62,8 +62,8 @@ type Config struct {
 	// resolve before it replaces the current one — the embedded
 	// required-tools.txt, injected by main.
 	ToolCatalogRequire []string
-	// TrustedProxies are the reverse-proxy prefixes whose X-Forwarded-For httpserver may trust, from
-	// TRUSTED_PROXIES. Empty trusts nothing and logs the unspoofable socket peer.
+	// TrustedProxies are the reverse-proxy addresses whose X-Forwarded-For httpserver may trust, from
+	// TRUSTED_PROXIES, each a single-address prefix. Empty trusts nothing and logs the unspoofable socket peer.
 	TrustedProxies []netip.Prefix
 	// TrustedInstallUIDs names identities whose write access to the tools tree does not fail the
 	// kiro-cli install's custody check or the tools engine's integrity check, from
@@ -131,7 +131,7 @@ func ConfigFromEnv() Config {
 		ToolCatalogOverlays: bundledToolsFiles(os.Getenv("MAROTTE_BUNDLED_TOOLS")),
 		TrustedProxies:      parseTrustedProxies(os.Getenv("TRUSTED_PROXIES")),
 		TrustedInstallUIDs:  parseTrustedInstallUIDs(os.Getenv("TRUSTED_INSTALL_UIDS")),
-		HostPolicy:          parseAllowedHosts(os.Getenv("ALLOWED_HOSTS")),
+		HostPolicy:          parseAllowedHosts(os.Getenv(httpreply.AllowedHostsSetting)),
 		BrowseRoots:         browseRoots(workDir, configDir, os.Getenv("MAROTTE_BROWSE_ROOTS")),
 		ACPArgs:             bridge.ParseACPArgs(os.Getenv("MAROTTE_KIRO_ACP_ARGS")),
 		BridgeEnvAllow:      kirorelease.ParseEnvAllowlist(os.Getenv(kirorelease.EnvAllowVar)),
@@ -239,8 +239,8 @@ func additionalDirRoots(granted []string, positions []int, err error) []filebrow
 	return roots
 }
 
-// Unset yields nil. LENIENT and fail-SAFE: a malformed entry is logged by its position and skipped,
-// falling back to the socket peer, never trusting a forwarded header.
+// Unset yields nil. LENIENT and fail-SAFE: a malformed entry, a range included, is logged by its
+// position and skipped, falling back to the socket peer, never trusting a forwarded header.
 func parseTrustedProxies(raw string) []netip.Prefix {
 	var prefixes []netip.Prefix
 	var rejected []int
@@ -252,7 +252,7 @@ func parseTrustedProxies(raw string) []netip.Prefix {
 		}
 	}
 	if len(rejected) > 0 {
-		slog.Warn("config: ignoring malformed TRUSTED_PROXIES entries (want CIDR or IP)",
+		slog.Warn("config: ignoring malformed TRUSTED_PROXIES entries (want one IP address each, not a range)",
 			"positions", listPositions(rejected))
 	}
 	return prefixes
@@ -286,23 +286,22 @@ func parseTrustedInstallUIDs(raw string) []int {
 // the 403 names ALLOWED_HOSTS; malformed entries are dropped and warned by position. Unset or blank
 // is an INACTIVE policy; an all-invalid list is an active EMPTY one that fails closed, warned by name.
 func parseAllowedHosts(raw string) *httpserver.HostPolicy {
-	entries := strings.Split(raw, ",")
-	policy, invalid := httpserver.ParseHostList(entries,
+	if strings.TrimSpace(strings.ReplaceAll(raw, ",", "")) == "" {
+		return nil
+	}
+	policy, refused := httpserver.ParseHostSetting(httpreply.AllowedHostsSetting, httpserver.SplitHostSetting(raw),
 		httpserver.WithLoopbackExempt(true),
 		httpserver.WithHostResponder(httpreply.RefuseHost))
-	if len(invalid) > 0 {
-		// ParseHostList drops an entry exactly when its trimmed, non-blank text has no CanonicalHost.
-		var rejected []int
-		for i, entry := range entries {
-			if s := strings.TrimSpace(entry); s != "" && httpserver.CanonicalHost(s) == "" {
-				rejected = append(rejected, i+1)
-			}
+	if len(refused.Setting) > 0 {
+		rejected := make([]int, len(refused.Setting))
+		for i, p := range refused.Setting {
+			rejected[i] = p + 1
 		}
 		slog.Warn("config: dropping malformed ALLOWED_HOSTS entries; they cannot match any browser-sent Host",
 			"positions", listPositions(rejected),
 			"hint", "use bare hostnames or IPs only (no scheme, path, or CIDR), e.g. localhost,192.0.2.5,marotte.example.com")
 	}
-	if policy.Active() && policy.Size() == 0 {
+	if policy.Size() == 0 {
 		slog.Warn("config: ALLOWED_HOSTS has no usable entries; rejecting every non-loopback request (fail closed)",
 			"hint", "fix the entries at the positions the preceding warning lists to restore browser access")
 	}

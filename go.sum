@@ -14,6 +14,8 @@ github.com/cplieger/go/filesafe v1.3.0-dev.4 h1:bz46exX3Iy9bcv77y1YtjBA7NUM5wqyL
 github.com/cplieger/go/filesafe v1.3.0-dev.4/go.mod h1:mBUmKnS8ppoHjE3nfEz2GW7AGfbzG0j9dombWfLbaZU=
 github.com/cplieger/go/health/v2 v2.1.0-dev.5 h1:7AmdCUVCzEBJE9WHSoNElOzlqzV8iD+cyj94shEmukE=
 github.com/cplieger/go/health/v2 v2.1.0-dev.5/go.mod h1:X9I5HLjT+ENlg61hNPZWNDldiW3wXPG3anNmcBRNPPM=
+github.com/cplieger/go/health/v2 v2.1.0-dev.6 h1:4AaYQ+y26/2R/yW0x+GXpnjGnWkCpFth/O79Pmgmia8=
+github.com/cplieger/go/health/v2 v2.1.0-dev.6/go.mod h1:X9I5HLjT+ENlg61hNPZWNDldiW3wXPG3anNmcBRNPPM=
 github.com/cplieger/go/httpcache v1.2.0-dev.12 h1:aRETeP363mEW3XuRdu4D/177dqTETLXCpsRgrH5sZmU=
 github.com/cplieger/go/httpcache v1.2.0-dev.12/go.mod h1:MnZC4+p/Oz0OWBa4Ei1fNbJ5jN6lcio6WUZQLcLtW+Q=
 github.com/cplieger/go/httpclient v1.2.1 h1:cquF46vwyaA/Q2Q+mrSoVzekcDSmD040kOdo+kLaS8I=
@@ -24,6 +26,8 @@ github.com/cplieger/go/httpserver/v2 v2.0.2 h1:FxeWCfZUvme8mW4v4PZVmVU4lF4wlxPLQ
 github.com/cplieger/go/httpserver/v2 v2.0.2/go.mod h1:qpC19N2hfe9+p6i9RuQ4Gf++Kve8Chp820PpM9no4DI=
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.26 h1:y1yy2AY/4uKrg2vGinGGUYBE0wmGbZxVaAmeVWKxWvQ=
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.26/go.mod h1:dmws51Dqqo4KETD4J5DVglgyFe0EI+6n6J/gWVmN0gI=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.34 h1:df1QqddsZAbj3T0HrMoXZ/4dKfp5/IjKFZeN0vA/9f8=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.34/go.mod h1:KNn/PLGlsQNRsobIaIn183R7Fmp+cz/bNDIM53W8DLY=
 github.com/cplieger/go/jsonx v1.2.0-dev.7 h1:1eU+vTggXD03oVqU6LUuZs05UFg85sHqQDbvxi/Dh38=
 github.com/cplieger/go/jsonx v1.2.0-dev.7/go.mod h1:5+WTZAvX44GBtyJNydDCw28Jh7D8DzBBlVMgIeuYty4=
 github.com/cplieger/go/jsonx v1.2.0-dev.8 h1:n2OcnB2U7QSMlHtirl4edgX9m54UU374SQ+owUF+jjU=
