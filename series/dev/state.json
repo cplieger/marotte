@@ -1,9 +1,9 @@
 {
  "last": {
-  "commit": "1ffb52303e8e66f74677333ef8869cfb1d79d7d8",
-  "date": "2026-12-15T02:05:10Z",
+  "commit": "b8dfc3cfc988639ba645f9a4f7a6c187b50a84bf",
+  "date": "2026-12-15T09:35:28Z",
   "guard_behind": null,
-  "run_url": "https://github.com/cplieger/marotte/actions/runs/49438486584",
+  "run_url": "https://github.com/cplieger/marotte/actions/runs/49507900992",
   "runner": "ubuntu-26.04"
  },
  "scenarios": {},
