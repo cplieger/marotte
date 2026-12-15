@@ -934,7 +934,7 @@ func (t *Translator) adoptTerminalOutput(chatID marotte.ChatID, tc *marotte.Tool
 // mergeToolMeta folds a tool_call_update's disclosure, denial, offload, code index and safety-check
 // metadata into the buffered call, never overwriting a held value but the code index (mergeCodeIndex).
 // A denial can arrive on the update, or be recognised from KAS's refusal text, which a policyDenial
-// outranks. The app view is read from the terminal frame only, the one that carries its result.
+// outranks. The app view is taken from a terminal frame only.
 func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	if tc.Disclosed == nil {
 		tc.Disclosed = disclosedFrom(tu.Meta.Kiro.DisclosedContext)

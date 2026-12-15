@@ -6264,8 +6264,8 @@ export interface ToolCall {
   /** CodeIndex is a code_index_explore call's per-folder index state, the newest frame's. */
   code_index?: ToolCodeIndex;
   /**
-   * McpApp is the MCP App view KAS bound to this call (_meta.kiro.mcpApp), set from the call's
-   * terminal frame and only for an answered call.
+   * McpApp is the MCP App view bound to this call (_meta.kiro.mcpApp), absent when the call did
+   * not answer.
    */
   mcp_app?: ToolMcpApp;
   /** Interaction is how the call's approval or question was answered; one-way. */

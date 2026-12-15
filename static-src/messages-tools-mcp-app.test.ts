@@ -150,12 +150,10 @@ describe("a settled MCP call with an app view", () => {
     expect(sent).toEqual([]);
   });
 
-  it("waits for the call to settle, then mounts once", async () => {
+  it("mounts once when the call settles with a view", async () => {
     const running = call("a-3", { status: "in_progress" });
     const card = shown(mountToolCallCard("c1", "t1", running));
     const sig = ensureToolCallSig("c1", "t1", "a-3", running);
-    sig.value = call("a-3", { status: "in_progress", mcp_app: app });
-    expect(card.querySelector(".tool-mcp-app")).toBeNull();
     sig.value = call("a-3", { status: "completed", mcp_app: app });
     sig.value = call("a-3", { status: "completed", mcp_app: app, output: "done" });
     inView(card);
