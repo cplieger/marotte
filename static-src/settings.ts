@@ -1670,17 +1670,12 @@ function initPanelSwitchControls(): void {
 
 /** The MiB for a typed value: empty for an empty box, the whole number otherwise, or null for text that is no
  *  whole number. The server owns the bounds. */
-function typedMiB(raw: string, empty: number): number | null {
+export function typedMiB(raw: string, empty: number): number | null {
   const t = raw.trim();
   if (t === "") {
     return empty;
   }
   return /^\d+$/.test(t) ? Number(t) : null;
-}
-
-/** The heap limit for a typed value, where an empty box is 0, kiro-cli's default. */
-export function engineHeapMiB(raw: string): number | null {
-  return typedMiB(raw, 0);
 }
 
 /** A MiB box that saves on change through its own action. */

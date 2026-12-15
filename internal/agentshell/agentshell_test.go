@@ -319,14 +319,19 @@ func TestExec_SaysSoWhenNodeStopsAtTheDataLimit(t *testing.T) {
 }
 
 // A command that succeeds with a process more than an eighth below the limit, or with one that raised its own limit
-// and grew past this one, gets no notice: neither stopped at the limit.
+// and grew past this one, gets no notice: neither stopped at the limit. The process is Python, not the test binary:
+// a -race test binary maps the race detector's shadow memory as data too, so it cannot hold 0.6 of the limit.
 func TestExec_NoNoticeForAProcessThatDidNotStopAtTheLimit(t *testing.T) {
-	for name, tc := range map[string]struct{ line, spec string }{
-		"resident at 0.6 of the limit": {line: `"$1"`, spec: "touch 640"},
-		"past a limit it raised":       {line: `ulimit -S -d 2097152 && "$1"`, spec: "reserve 1536"},
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3 on PATH")
+	}
+	dataLimits(t)
+	for name, line := range map[string]string{
+		"at 0.6 of the limit":    `python3 -c 'b = bytearray(640 << 20)'`,
+		"past a limit it raised": `ulimit -S -d 2097152 && python3 -c 'b = bytearray(1536 << 20)'`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := runGrow(t, tc.line, tc.spec); got != "" {
+			if got := runStderr(t, limitedShell(t, 1024, line)); got != "" {
 				t.Errorf("stderr = %q, want none", got)
 			}
 		})

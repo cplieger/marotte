@@ -10,7 +10,7 @@ import (
 )
 
 // KeyAgentCommandMemoryMiB is the data size limit in MiB on each process of an agent command (internal/agentshell):
-// absent is DefaultAgentCommandMemoryMiB, 0 turns it off, otherwise ValidAgentCommandMemoryMiB's range. It applies
+// absent is DefaultAgentCommandMemoryMiB, 0 turns it off, otherwise validAgentCommandMemoryMiB's range. It applies
 // when the engine restarts.
 const KeyAgentCommandMemoryMiB = "agent_command_memory_mib"
 
@@ -49,14 +49,14 @@ func defaultAgentCommandMemoryMiB(memory uint64) int {
 	return max(minAgentCommandMemoryMiB, min(agentCommandMemoryCeilingMiB, half))
 }
 
-// ValidAgentCommandMemoryMiB reports whether mib is off (0) or inside the bounds.
-func ValidAgentCommandMemoryMiB(mib int) bool {
+// validAgentCommandMemoryMiB reports whether mib is off (0) or inside the bounds.
+func validAgentCommandMemoryMiB(mib int) bool {
 	return mib == 0 || (mib >= minAgentCommandMemoryMiB && mib <= maxAgentCommandMemoryMiB)
 }
 
 // AgentCommandMemoryMiBIn is the limit d sets: the default for an absent value or one the setting refuses.
 func AgentCommandMemoryMiBIn(d Document) int {
-	if mib := LookupOr(d, KeyAgentCommandMemoryMiB, -1); ValidAgentCommandMemoryMiB(mib) {
+	if mib := LookupOr(d, KeyAgentCommandMemoryMiB, -1); validAgentCommandMemoryMiB(mib) {
 		return mib
 	}
 	return DefaultAgentCommandMemoryMiB()
@@ -64,7 +64,7 @@ func AgentCommandMemoryMiBIn(d Document) int {
 
 func validateAgentCommandMemoryMiB(raw json.RawMessage) error {
 	var mib int
-	if decodeInto(&mib, raw) != nil || !ValidAgentCommandMemoryMiB(mib) {
+	if decodeInto(&mib, raw) != nil || !validAgentCommandMemoryMiB(mib) {
 		return fmt.Errorf("%s must be 0 (off) or from %d to %d MiB", KeyAgentCommandMemoryMiB,
 			minAgentCommandMemoryMiB, maxAgentCommandMemoryMiB)
 	}

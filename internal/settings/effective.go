@@ -307,7 +307,7 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		},
 		KeyEngineHeapMiB: func(r json.RawMessage) error { return decodeInto(&out.EngineHeapMiB, r) },
 		KeyAgentCommandMemoryMiB: func(r json.RawMessage) error {
-			return decodeChecked(&out.AgentCommandMemoryMiB, r, KeyAgentCommandMemoryMiB, ValidAgentCommandMemoryMiB)
+			return decodeChecked(&out.AgentCommandMemoryMiB, r, KeyAgentCommandMemoryMiB, validAgentCommandMemoryMiB)
 		},
 		KeyHighThroughput:   func(r json.RawMessage) error { return decodeInto(&out.HighThroughput, r) },
 		KeyWorkspaceTrust:   func(r json.RawMessage) error { return decodeWorkspaceTrust(&out.WorkspaceTrust, r) },

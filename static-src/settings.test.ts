@@ -155,7 +155,7 @@ const {
   initGeneralPanelControls,
   initPostAuthUI,
   loadDefaultModel,
-  engineHeapMiB,
+  typedMiB,
   shellTimeoutMs,
   themeStorage,
   _resetThemeForTest,
@@ -2010,15 +2010,16 @@ describe("the agent engine memory limit", () => {
     document.body.innerHTML = `<input type="number" id="engine-heap-mib">`;
   });
 
-  it("reads an empty box as kiro-cli's default and refuses what is no whole number", () => {
-    expect(engineHeapMiB("")).toBe(0);
-    expect(engineHeapMiB("  ")).toBe(0);
-    expect(engineHeapMiB("2048")).toBe(2048);
-    expect(engineHeapMiB(" 4096 ")).toBe(4096);
-    expect(engineHeapMiB("1.5")).toBeNull();
-    expect(engineHeapMiB("-1")).toBeNull();
-    expect(engineHeapMiB("2e3")).toBeNull();
-    expect(engineHeapMiB("abc")).toBeNull();
+  it("reads an empty box as the given value and refuses what is no whole number", () => {
+    expect(typedMiB("", 0)).toBe(0);
+    expect(typedMiB("  ", 0)).toBe(0);
+    expect(typedMiB("2048", 0)).toBe(2048);
+    expect(typedMiB(" 4096 ", 0)).toBe(4096);
+    expect(typedMiB("1.5", 0)).toBeNull();
+    expect(typedMiB("-1", 0)).toBeNull();
+    expect(typedMiB("2e3", 0)).toBeNull();
+    expect(typedMiB("abc", 0)).toBeNull();
+    expect(typedMiB("", 8192)).toBe(8192);
   });
 
   it("shows the stored limit, empty for the default", () => {
