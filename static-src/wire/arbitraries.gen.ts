@@ -4584,7 +4584,6 @@ const arbModel = fc.letrec<{
       denial: tie("ToolDenial"),
       offload: tie("ToolOffload"),
       code_index: tie("ToolCodeIndex"),
-      mcp_app: tie("ToolMcpApp"),
       job: tie("BackgroundJob"),
       turn: fc.string(),
       tool_call_id: fc.string(),

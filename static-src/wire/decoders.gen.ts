@@ -7727,10 +7727,6 @@ export const decodeToolProgressPayload: Decoder<ToolProgressPayload> = (v) => {
     if ($v !== undefined && $v !== null) out.code_index = decodeToolCodeIndex(own(o, "code_index"));
   }
   {
-    const $v = own(o, "mcp_app");
-    if ($v !== undefined && $v !== null) out.mcp_app = decodeToolMcpApp(own(o, "mcp_app"));
-  }
-  {
     const $v = own(o, "job");
     if ($v !== undefined && $v !== null) out.job = decodeBackgroundJob(own(o, "job"));
   }

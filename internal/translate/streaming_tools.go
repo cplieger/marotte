@@ -602,9 +602,6 @@ func deltaMetaBlocks(d *marotte.ToolProgressPayload, before, after *marotte.Tool
 	if before.Offload == nil && after.Offload != nil {
 		d.Offload = after.Offload
 	}
-	if before.McpApp == nil && after.McpApp != nil {
-		d.McpApp = after.McpApp
-	}
 }
 
 // One-way: the fold never clears a mark, so only the frame that SETS it carries it.
@@ -937,7 +934,7 @@ func (t *Translator) adoptTerminalOutput(chatID marotte.ChatID, tc *marotte.Tool
 // mergeToolMeta folds a tool_call_update's disclosure, denial, offload, code index and safety-check
 // metadata into the buffered call, never overwriting a held value but the code index (mergeCodeIndex).
 // A denial can arrive on the update, or be recognised from KAS's refusal text, which a policyDenial
-// outranks.
+// outranks. The app view is read from the terminal frame only, the one that carries its result.
 func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	if tc.Disclosed == nil {
 		tc.Disclosed = disclosedFrom(tu.Meta.Kiro.DisclosedContext)
@@ -954,7 +951,7 @@ func mergeToolMeta(tc *marotte.ToolCall, tu *acpToolCallUpdateWire) {
 	if ci := codeIndexFrom(tu.Meta.Kiro.CodeIndex); ci != nil {
 		tc.CodeIndex = mergeCodeIndex(tc.CodeIndex, ci)
 	}
-	if tc.McpApp == nil {
+	if tu.Status.Terminal() {
 		tc.McpApp = mcpAppFrom(tu.Meta.Kiro.McpApp)
 	}
 	// One-way: a job is adopted once and gains its end once.
@@ -1030,17 +1027,23 @@ func codeIndexFrom(in *acpCodeIndexMeta) *marotte.ToolCodeIndex {
 }
 
 // mcpAppFrom maps KAS's mcpApp block onto the domain type: nil unless it names a server and a
-// `ui://` resource, the only scheme an MCP App view is served from.
+// `ui://` resource, the only scheme an MCP App view is served from, and the call answered it with a
+// result or an omitted one. A block with neither is KAS's unanswered card (savedMcpAppCard), sent on
+// a running, pending, failed, cancelled or turn-end frame, and binds no view.
 func mcpAppFrom(in *acpMcpApp) *marotte.ToolMcpApp {
 	if in == nil || in.ServerName == "" || len(in.ResourceURI) <= len("ui://") ||
 		!strings.EqualFold(in.ResourceURI[:len("ui://")], "ui://") {
+		return nil
+	}
+	answered := len(in.Result) > 0 && string(in.Result) != "null"
+	if !answered && !in.ResultOmitted {
 		return nil
 	}
 	app := &marotte.ToolMcpApp{
 		ServerName: in.ServerName, ToolName: in.ToolName, ResourceURI: in.ResourceURI,
 		ResultOmitted: in.ResultOmitted,
 	}
-	if len(in.Result) > 0 && string(in.Result) != "null" {
+	if answered {
 		app.Result = in.Result
 	}
 	return app

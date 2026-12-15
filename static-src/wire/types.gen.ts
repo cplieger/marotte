@@ -6263,7 +6263,10 @@ export interface ToolCall {
   offload?: ToolOffload;
   /** CodeIndex is a code_index_explore call's per-folder index state, the newest frame's. */
   code_index?: ToolCodeIndex;
-  /** McpApp is the MCP App view KAS bound to this call (_meta.kiro.mcpApp); one-way. */
+  /**
+   * McpApp is the MCP App view KAS bound to this call (_meta.kiro.mcpApp), set from the call's
+   * terminal frame and only for an answered call.
+   */
   mcp_app?: ToolMcpApp;
   /** Interaction is how the call's approval or question was answered; one-way. */
   interaction?: ToolInteraction;
@@ -6558,7 +6561,6 @@ export interface ToolProgressPayload {
   denial?: ToolDenial;
   offload?: ToolOffload;
   code_index?: ToolCodeIndex;
-  mcp_app?: ToolMcpApp;
   job?: BackgroundJob;
   turn: string;
   tool_call_id: string;
