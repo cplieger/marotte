@@ -8,9 +8,8 @@ require (
 	github.com/cplieger/go/httpclient v1.2.1 // indirect
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.15 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.2 // indirect
-	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.14 // indirect
 	github.com/cplieger/go/httpwire v1.0.0-dev.56 // indirect
-	github.com/cplieger/go/sealed v1.1.0-dev.3 // indirect
+	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.14 // indirect
 	github.com/cplieger/go/sealed/v2 v2.0.0-dev.5 // indirect
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.21 // indirect
 	github.com/cplieger/go/ssrf v1.1.1 // indirect
