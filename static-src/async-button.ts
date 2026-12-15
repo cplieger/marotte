@@ -43,7 +43,7 @@ type Renderers = "renderPending" | "renderSuccess" | "renderError";
 
 /** {@link withAsyncFeedback}'s options: reactive's, `renderPending` optional, and `announce: false` for a caller whose
  *  own text says the outcome. The outcome renderers are the wrapper's own, since they carry the announcement. */
-export type FeedbackOptions = Omit<AsyncFeedbackOptions, Renderers> &
+type FeedbackOptions = Omit<AsyncFeedbackOptions, Renderers> &
   Partial<Pick<AsyncFeedbackOptions, "renderPending">> & { readonly announce?: false };
 
 /** `@cplieger/reactive`'s `withAsyncFeedback` drawn as marotte's: the small `.spinner` ring while pending, a check or
