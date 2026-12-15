@@ -42,7 +42,7 @@ Reported as [kirodotdev/Kiro#12392](https://github.com/kirodotdev/Kiro/issues/12
 
 kiro-cli's agent engine runs every chat, workflow step and subagent on one JavaScript thread. On Node.js 22, which kiro-cli ships, garbage collection and the tracking of asynchronous code fill that thread when many of them run at once. Replies and workflow steps then slow down, starting a chat or a step can time out, and the engine can fall far behind. The engine's own log, `kiro.log`, falls behind under the same load.
 
-Reported as [kirodotdev/Kiro#12261](https://github.com/kirodotdev/Kiro/issues/12261), closed as completed when kiro-cli 3.10.2 was the current release. The log delay is reported as [kirodotdev/Kiro#12260](https://github.com/kirodotdev/Kiro/issues/12260), open. kiro-cli 3.10.2 still ships Node.js v22.23.4, so **High throughput optimizations**, under **Experimental features** in **Settings**, stays on by default. It starts the engine's Node.js with `--experimental-async-context-frame` and `--max-semi-space-size=64`, which cut the time the thread spends on that work. [Configuration](configuration.md#high-throughput-optimizations) gives the measured effect.
+Reported as [kirodotdev/Kiro#12261](https://github.com/kirodotdev/Kiro/issues/12261), closed as completed when kiro-cli 3.10.2 was the current release. The log delay is reported as [kirodotdev/Kiro#12260](https://github.com/kirodotdev/Kiro/issues/12260), open. kiro-cli 3.10.3 still ships Node.js v22.23.4, so **High throughput optimizations**, under **Experimental features** in **Settings**, stays on by default. It starts the engine's Node.js with `--experimental-async-context-frame` and `--max-semi-space-size=64`, which cut the time the thread spends on that work. [Configuration](configuration.md#high-throughput-optimizations) gives the measured effect.
 
 One engine on kiro-cli 3.10.2, with the setting on, ran for 25 hours with up to about 79 chats, workflow steps and subagents active in the same 5 minutes. It showed no stop of 30 seconds or more. Stops of 10 to 22 seconds still happened.
 
@@ -128,9 +128,9 @@ Reported as [kirodotdev/Kiro#12427](https://github.com/kirodotdev/Kiro/issues/12
 
 ### Skipping a question reads to the agent as yes
 
-When the agent asks you a question and you choose **Skip**, kiro-cli tells the agent "User is ready to move on to the next phase". kiro-cli's own description of its question tool tells the agent to take that as a yes. The agent can then go ahead as if you had agreed, for example with a change it asked your permission for.
+When the agent asks you a question, kiro-cli turns a reply that carries no typed answer into "User is ready to move on to the next phase". kiro-cli's own description of its question tool tells the agent to take that as a yes, so the agent can go ahead as if you had agreed, for example with a change it asked your permission for. From kiro-cli 3.10.3, a question closed without a choice tells the agent instead that nothing was chosen and nothing was approved. An empty answer still reads as yes.
 
-Reported as [kirodotdev/Kiro#12637](https://github.com/kirodotdev/Kiro/issues/12637), open. marotte sends kiro-cli the skip the way kiro-cli defines it, and has no workaround. To decline, type your answer, such as "no", instead of choosing **Skip**.
+Reported as [kirodotdev/Kiro#12637](https://github.com/kirodotdev/Kiro/issues/12637), open. marotte answers a question you skip with its own text, which tells the agent that you skipped it and that this is not agreement. It answers a question nobody could answer, such as one open when a reply is stopped, the same way. **Skip** therefore never reads as yes in marotte.
 
 ## MCP servers
 
@@ -176,7 +176,7 @@ Reported as [kirodotdev/Kiro#11863](https://github.com/kirodotdev/Kiro/issues/11
 
 ### A workflow result can be lost when a reply ends
 
-When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. kiro-cli 3.10.2 drops the result unread in three cases.
+When a step reports or a run finishes while the chat that launched it is replying, the result waits for the agent to read it. kiro-cli 3.10.3 drops the result unread in three cases.
 
 The reply ends with an error. kiro-cli stops carrying unread messages into the reply, because it reached its limit or the reply made no progress. You delete or edit a message waiting beside the result. The agent then never gets the result and keeps waiting for it.
 
@@ -218,7 +218,7 @@ Reported as [kirodotdev/Kiro#12326](https://github.com/kirodotdev/Kiro/issues/12
 
 After a prompt whose turn produced no reply, kiro-cli puts a placeholder reply in its place in every later request to the model. The placeholder starts "(No assistant response was recorded for the preceding turn." A model can repeat it at the start of any later reply, in a chat as well as in a workflow step. kiro-cli also merges tool results with the message that follows them, unless that message carries a document that is not a PDF or the two carry more than five named documents.
 
-Not tracked upstream: the report was withdrawn and its issue closed. kiro-cli 3.10.2 still inserts the placeholder. marotte leaves it out of what it shows and stores, live and when it reloads a chat or a step, in chats, steps and sub-agents, and keeps any words after it. A reply that was only the placeholder reads as a turn with no answer. Replies stored before this change keep the text.
+Not tracked upstream: the report was withdrawn and its issue closed. kiro-cli 3.10.3 still inserts the placeholder. marotte leaves it out of what it shows and stores, live and when it reloads a chat or a step, in chats, steps and sub-agents, and keeps any words after it. A reply that was only the placeholder reads as a turn with no answer. Replies stored before this change keep the text.
 
 In a workflow step that kiro-cli completed with no completion signal, an answer after the step's last tool call that is empty or was only the placeholder still marks the step failed. The run's tab shows the step as failed with the reason "The step ended with an empty model turn and no completion signal, so its work may be unfinished." A **Workflow runs** notification says the step failed, and the agent that started the run is told which step failed and how to run its work again. kiro-cli has already moved the run past the step, so marotte does not re-run it.
 
@@ -230,7 +230,7 @@ Reported as [kirodotdev/Kiro#12281](https://github.com/kirodotdev/Kiro/issues/12
 
 ### A safety check that did not decide can look like one that passed
 
-With the **Approve for me** profile, Kiro's safety check judges each tool request that no rule settles. When the check fails or times out, or keeps a request with a person on purpose, such as a write to a sensitive path, kiro-cli asks you with nothing to show that the check did not clear the request. In a chat, the request looks like any other approval request, and its card gives no reason from the safety check.
+With the **Approve for me** profile, Kiro's safety check judges each tool request that no rule settles. From kiro-cli 3.10.3, a check that fails or times out marks its request with the reason. When the check keeps a request with a person on purpose, such as a write to a sensitive path, or blocks it without naming a rule, kiro-cli still asks you with nothing to show that the check did not clear the request. In a chat, the request looks like any other approval request, and its card gives no reason from the safety check.
 
 Reported as [kirodotdev/Kiro#12314](https://github.com/kirodotdev/Kiro/issues/12314), open. With **Approve tool requests in scheduled and triggered runs instead of refusing them** turned on, a scheduled or triggered run that started under **Approve for me** refuses, after 3 minutes, every tool request the safety check did not clear, whether kiro-cli marked it or not. The schedule's row says Kiro's safety check asked a person to approve the tool with nobody watching. The other profiles send no request to the safety check, so runs under them are not affected.
 
