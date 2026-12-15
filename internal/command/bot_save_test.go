@@ -691,7 +691,7 @@ func TestCmdBotSave_StartStampsTheBotAndSendsTheKickoff(t *testing.T) {
 		t.Errorf("kickoff label = %q, want \"Started CI watcher\"", k.DisplayText)
 	}
 	if k.Caller != nil {
-		t.Errorf("kickoff caller = %+v, want none: the user pressed Create bot", k.Caller)
+		t.Errorf("kickoff caller = %+v, want none: the user pressed Create Bot", k.Caller)
 	}
 	if k.MessageID == "" {
 		t.Error("the kickoff carries no message id")

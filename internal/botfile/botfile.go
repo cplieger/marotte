@@ -543,7 +543,7 @@ func newerMinor(version string) bool {
 	return err == nil && n > o
 }
 
-// Check validates f's members and rules through bot_save's own checks, and that one Create bot can carry it. Its
+// Check validates f's members and rules through bot_save's own checks, and that one Create Bot can carry it. Its
 // errors are bot_save's, at bot_save's paths, after Decode's newer-minor rewrite.
 func Check(
 	f *File, validateFields func(name, goal, steering, model, effort string) []rule.FieldError,
@@ -580,7 +580,7 @@ const (
 	savedBaseVersion  = 1<<31 - 1
 )
 
-// saveCommand and savePayload are the /api/command body the page's Create bot sends for a file, members as the
+// saveCommand and savePayload are the /api/command body the page's Create Bot sends for a file, members as the
 // client writes them: steering always, model and effort when set, supervised as the worst case.
 type (
 	saveCommand struct {
@@ -606,7 +606,7 @@ type (
 	}
 )
 
-// saveBytes is the UTF-8 length of the Create bot body the page sends for f, with the ids it mints in place of the
+// saveBytes is the UTF-8 length of the Create Bot body the page sends for f, with the ids it mints in place of the
 // file's.
 func saveBytes(f *File) int {
 	p := savePayload{

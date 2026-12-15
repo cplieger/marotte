@@ -24,7 +24,10 @@ vi.mock("./actions/runs.js", () => ({
   },
 }));
 const catalog = vi.hoisted(() => ({ models: [] as ModelInfo[] }));
-vi.mock("./model-list.js", () => ({ getCachedModels: () => catalog.models }));
+vi.mock("./model-list.js", () => ({
+  getCachedModels: () => catalog.models,
+  MODEL_AUTO: "auto",
+}));
 // The unattended note's auto-approve read-out. Unmocked, refreshAutoApprove reaches /api/settings
 // through the actions transport (which the api-client mock does not cover), fire-and-forget, so the
 // request was still open when the window tore down and printed an unhandled AbortError.

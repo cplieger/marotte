@@ -30,7 +30,7 @@ func seedBotDraft(t *testing.T, cs *testChatStore, chatID marotte.ChatID) {
 	}
 }
 
-// TestBotSave_AStartOpensTheBotsFirstSessionOnItsRoleWithTheKickoff pins the registered bot_save: Create bot on a
+// TestBotSave_AStartOpensTheBotsFirstSessionOnItsRoleWithTheKickoff pins the registered bot_save: Create Bot on a
 // draft sends the kickoff through the prompt command, which opens the Bot's first session with its role and logs the
 // prompt under "Started <name>" with no caller.
 func TestBotSave_AStartOpensTheBotsFirstSessionOnItsRoleWithTheKickoff(t *testing.T) {

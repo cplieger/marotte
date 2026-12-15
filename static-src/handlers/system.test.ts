@@ -648,6 +648,12 @@ describe("BUS_RECONCILE handler", () => {
     expect(mockLoadList).toHaveBeenCalled();
   });
 
+  it("re-reads the default model, which a gap's lost settings_updated would have moved", async () => {
+    const { loadDefaultModel } = await import("../settings.js");
+    fireReconcile();
+    expect(loadDefaultModel).toHaveBeenCalledTimes(1);
+  });
+
   it("arms the bounded retry when that reload failed", async () => {
     // The gap has already dropped every claim this client held, so a failed reload
     // leaves the sidebar on rows it was licensed to drop — and on a stream that stayed
@@ -1218,6 +1224,17 @@ describe("settings_updated re-seeds the General panel", () => {
     expect(applyPermissionsPanel).toHaveBeenCalledWith(payload);
     // A pick saved on another device, or in the kiro-cli terminal, reaches this tab's pill.
     expect(restoreEffortDefaults).toHaveBeenCalledWith({ "model-a-5": "low" });
+  });
+
+  it("re-reads the default model once the refetch lands, so an open Bot page's (default) mark moves", async () => {
+    const { syncSettings, loadDefaultModel } = await import("../settings.js");
+    vi.mocked(syncSettings).mockResolvedValueOnce(settingsPayload({}));
+
+    fireSSE("settings_updated", "", { settings_epoch: 0, settings_revision: 0 });
+    expect(loadDefaultModel).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(loadDefaultModel).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("adopts the refetched additional directories as linkable roots", async () => {

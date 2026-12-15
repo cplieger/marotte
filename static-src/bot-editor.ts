@@ -131,7 +131,7 @@ export interface Editor {
   save: SaveState;
   /** The saves answered ok since the last one that was not. */
   saved: number;
-  /** A Save changes or Create bot press made while a save was out. */
+  /** A Save changes or Create Bot press made while a save was out. */
   again: boolean;
   /** The 409 bot_changed answers in a row and the read that rebases the last one. */
   changed: { readonly count: number; readonly sent: Sent; readonly after: number } | null;
@@ -348,7 +348,7 @@ const UNSAVED = "Could not save this Bot.";
 const AGAIN = "Changed on another device again.";
 
 /** The line that asks for a press: the conflict line (Use theirs, Keep mine), else a failed read's or save's
- *  (Retry); null for none. A draft's lost Create bot is its notice's, not a line's. */
+ *  (Retry); null for none. A draft's lost Create Bot is its notice's, not a line's. */
 export function pressLine(
   e: Editor,
   draft: boolean,
@@ -424,7 +424,7 @@ export function botNameFrom(goal: string): string {
   return name;
 }
 
-/** The name Create bot sends: the one typed, else the record's unless it is the default, else the goal's. */
+/** The name Create Bot sends: the one typed, else the record's unless it is the default, else the goal's. */
 export function createName(e: Editor): string {
   const typed = e.changes.fields.name;
   if (typeof typed === "string" && typed.trim() !== "") {
@@ -920,7 +920,7 @@ export function saveChanges(e: Editor): void {
   press(e, false);
 }
 
-/** Create bot: the draft whole, starting the Bot. */
+/** Create Bot: the draft whole, starting the Bot. */
 export function startBot(e: Editor): void {
   press(e, true);
 }

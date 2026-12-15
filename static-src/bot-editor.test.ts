@@ -831,7 +831,7 @@ describe("Use theirs", () => {
   });
 });
 
-describe("Create bot", () => {
+describe("Create Bot", () => {
   it("starts the draft with its whole form, named from the goal", async () => {
     const e = await draft();
     pick(e, (f) => ({
@@ -895,7 +895,7 @@ describe("Create bot", () => {
   });
 });
 
-describe("the name Create bot sends", () => {
+describe("the name Create Bot sends", () => {
   it("is the typed name, else the record's unless it is the default, else the goal's", async () => {
     const e = await draft();
     type(e, (f) => ({ ...f, goal: "Tidy the inbox" }));
@@ -979,7 +979,7 @@ describe("dirty", () => {
 });
 
 describe("displayed input the form cannot hold", () => {
-  it("blocks Save changes and Create bot until it clears, and its clearing is a settle point", async () => {
+  it("blocks Save changes and Create Bot until it clears, and its clearing is a settle point", async () => {
     const e = await opened();
     setInvalid(e, "rule:R1/trigger:T1/every.minutes", "Enter a number of minutes");
     expect(dirty(e)).toBe(true);
@@ -993,7 +993,7 @@ describe("displayed input the form cannot hold", () => {
     expect(dirty(e)).toBe(false);
   });
 
-  it("blocks Create bot on a draft", async () => {
+  it("blocks Create Bot on a draft", async () => {
     const e = await draft();
     setInvalid(e, `rule:${STARTER.id}/trigger:startertrig23/every.minutes`, "Enter a number");
     startBot(e);

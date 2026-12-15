@@ -1,6 +1,6 @@
 // The simple setup: a draft Bot's whole view, and a cover the Bot pill opens over a started Bot's
 // transcript. It paints the Bot's editor store (bot-editor.ts) and holds only view state; a started Bot's changes
-// save through the store's autosave, a draft's through Create bot.
+// save through the store's autosave, a draft's through Create Bot.
 import { computed, effect, signal, untracked } from "@cplieger/reactive";
 import { el } from "@cplieger/reactive/dom";
 import { importBotFile, runRuleNow } from "./actions/bots.js";
@@ -57,6 +57,8 @@ import { holdUnsaved } from "./unsaved.js";
 import type { Rule, RuleCatalog, RuleSpec } from "./wire/types.gen.js";
 
 const DESC = "Say what it should do. Pick when it acts. You can change anything later.";
+const DESC_ONE = "Say what it should do and how often it checks in. You can change anything later.";
+const DESC_LIST = "Say what it should do. You can change anything later.";
 const PLACEHOLDER = "For example: keep my open pull requests reviewed and tell me what needs me";
 const OFF = "This is turned off, so it will not run. Turn it on in Advanced setup.";
 const NO_RULES = "This Bot acts only when you or its workflows wake it.";
@@ -302,6 +304,7 @@ interface Refs {
   readonly root: HTMLElement;
   readonly back: HTMLButtonElement;
   readonly nameText: HTMLElement;
+  readonly desc: HTMLElement;
   readonly goal: HTMLTextAreaElement;
   readonly goalError: HTMLElement;
   readonly or: HTMLElement;
@@ -353,13 +356,26 @@ function choiceSelect(
   return select;
 }
 
-function drawOptions(r: Refs, points: readonly StartingPoint[], selected: string | null): void {
-  const key = JSON.stringify([points.map((p) => p.id), selected]);
+/** The starting points as a single-select listbox when `framed`, else each as a plain button that adds its rule. */
+function drawOptions(
+  r: Refs,
+  points: readonly StartingPoint[],
+  framed: boolean,
+  selected: string | null,
+): void {
+  const key = JSON.stringify([points.map((p) => p.id), framed, selected]);
   if (key === drawn.options) {
     return;
   }
   const keep = r.starts.contains(document.activeElement);
   drawn.options = key;
+  if (framed) {
+    r.starts.setAttribute("role", "listbox");
+    r.starts.setAttribute("aria-labelledby", r.or.id);
+  } else {
+    r.starts.removeAttribute("role");
+    r.starts.removeAttribute("aria-labelledby");
+  }
   r.starts.replaceChildren(
     ...points.map((p, i) =>
       el(
@@ -367,9 +383,16 @@ function drawOptions(r: Refs, points: readonly StartingPoint[], selected: string
         {
           type: "button",
           className: "bot-setup-start",
-          role: "option",
-          "aria-selected": String(p.id === selected),
-          tabIndex: p.id === selected || (selected === null && i === 0) ? 0 : -1,
+          ...(framed
+            ? {
+                role: "option",
+                "aria-selected": String(p.id === selected),
+                tabIndex: p.id === selected || (selected === null && i === 0) ? 0 : -1,
+              }
+            : {
+                "aria-labelledby": `bot-setup-start-${p.id}`,
+                "aria-describedby": `bot-setup-start-${p.id}-help`,
+              }),
           "data-start": p.id,
           onclick: () => {
             onPickStart(p.id);
@@ -379,8 +402,16 @@ function drawOptions(r: Refs, points: readonly StartingPoint[], selected: string
         el(
           "span",
           { className: "bot-setup-start-text" },
-          el("span", { className: "bot-setup-start-name" }, p.name),
-          el("span", { className: "bot-setup-start-help" }, p.help),
+          el(
+            "span",
+            { className: "bot-setup-start-name", id: `bot-setup-start-${p.id}` },
+            framed ? p.name : p.add,
+          ),
+          el(
+            "span",
+            { className: "bot-setup-start-help", id: `bot-setup-start-${p.id}-help` },
+            p.help,
+          ),
         ),
       ),
     ),
@@ -627,10 +658,18 @@ function paint(): void {
   r.goal.readOnly = waiting;
   showError(r.goal, r.goalError, errors.goal, e.conflicts.has("goal"));
 
-  const points = cat === null || mode === "list" || waiting ? [] : startingPointsFor(cat);
-  r.or.hidden = points.length === 0;
-  r.starts.hidden = points.length === 0;
-  drawOptions(r, points, pick?.start ?? null);
+  const offered = cat === null ? [] : startingPointsFor(cat);
+  const desc = mode === "list" ? DESC_LIST : offered.length > 1 ? DESC : DESC_ONE;
+  if (r.desc.textContent !== desc) {
+    r.desc.textContent = desc;
+  }
+  const points = mode === "list" || waiting ? [] : offered;
+  // One way to act is no choice: its card shows only to add the rule a Bot without one lacks.
+  const framed = points.length > 1;
+  const cards = framed || pick === null ? points : [];
+  r.or.hidden = !framed;
+  r.starts.hidden = cards.length === 0;
+  drawOptions(r, cards, framed, pick?.start ?? null);
   drawChoice(
     r,
     points.length === 0 ? null : pick,
@@ -724,6 +763,7 @@ function build(root: HTMLElement): Refs {
       "Back to chat",
     ) as HTMLButtonElement,
     nameText: el("bdi"),
+    desc: el("p", { className: "bot-setup-desc" }, DESC_ONE),
     goal: el("textarea", {
       id: "bot-setup-goal",
       className: "page-textarea bot-setup-goal",
@@ -739,11 +779,7 @@ function build(root: HTMLElement): Refs {
       hidden: true,
     }),
     or: el("p", { id: "bot-setup-or", className: "bot-setup-or" }, "Pick when it acts:"),
-    starts: el("div", {
-      className: "bot-setup-starts",
-      role: "listbox",
-      "aria-labelledby": "bot-setup-or",
-    }),
+    starts: el("div", { className: "bot-setup-starts" }),
     choiceRow: el("div", { className: "bot-setup-choice" }),
     summary: el("p", { className: "bot-setup-summary", "aria-live": "polite" }),
     none: el("p", { className: "bot-setup-none", hidden: true }),
@@ -762,7 +798,7 @@ function build(root: HTMLElement): Refs {
         className: "btn-small btn-primary bot-setup-create",
         "aria-describedby": "bot-setup-create-hint",
       },
-      "Create bot",
+      "Create Bot",
     ) as HTMLButtonElement,
     createHint: el(
       "p",
@@ -822,7 +858,7 @@ function build(root: HTMLElement): Refs {
         iconEl(ICON_MODEL_UI),
         r.nameText,
       ),
-      el("p", { className: "bot-setup-desc" }, DESC),
+      r.desc,
       el(
         "label",
         { htmlFor: "bot-setup-goal", className: "bot-setup-label" },
@@ -830,11 +866,11 @@ function build(root: HTMLElement): Refs {
       ),
       r.goal,
       r.goalError,
+      r.none,
       r.or,
       r.starts,
       r.choiceRow,
       r.summary,
-      r.none,
       r.runRow,
       r.rules,
       r.rulesNote,

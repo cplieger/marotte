@@ -472,7 +472,7 @@ describe("a control that holds no value", () => {
     expect(saves()[0]?.goal).toBe("Triage the inbox before noon.");
   });
 
-  it("holds Create bot while an interval is blank, saying why under it", async () => {
+  it("holds Create Bot while an interval is blank, saying why under it", async () => {
     await showDraft([STARTER]);
     await followAdvanced();
     type(field<HTMLTextAreaElement>("Goal"), "Keep my open pull requests reviewed");
@@ -480,8 +480,8 @@ describe("a control that holds no value", () => {
     open(card);
     type(field("Every", card), "");
     expect(described(field("Every", card))).toContain("Enter 5 minutes or more");
-    expect(button("Create bot").disabled).toBe(true);
-    button("Create bot").click();
+    expect(button("Create Bot").disabled).toBe(true);
+    button("Create Bot").click();
     await new Promise((r) => setTimeout(r, 50));
     expect(saves()).toEqual([]);
   });

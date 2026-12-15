@@ -116,6 +116,7 @@ vi.mock("./model-list.js", async () => {
     // Browser Mode links ESM for real: a missing name fails collection, not one case.
     retryCatalog: vi.fn(),
     RETRY_LABEL: "Retry loading the model list",
+    MODEL_AUTO: "auto",
   };
 });
 vi.mock("./actions/index.js", () => ({

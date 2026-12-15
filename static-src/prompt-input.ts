@@ -46,7 +46,7 @@ import type { InterruptMode, SendVerb } from "./wire/types.gen.js";
 /** What a plain send naming steer does now, from the server's run order (`RunView.send`). */
 const sendVerb = computed<SendVerb>(() => activeSession.value?.run?.send ?? "prompt");
 
-/** A Bot draft's setup is its view, so its composer stays off until Create bot starts the Bot. */
+/** A Bot draft's setup is its view, so its composer stays off until Create Bot starts the Bot. */
 const botDraft = computed(() => activeSession.value?.bot?.state === "draft");
 const BOT_DRAFT_PLACEHOLDER = "Create the Bot to send it a message";
 

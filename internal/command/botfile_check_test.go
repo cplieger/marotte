@@ -148,7 +148,7 @@ func exampleBotFile() botfile.File {
 	}
 }
 
-// saveOf is the bot_save a Create bot of f sends.
+// saveOf is the bot_save a Create Bot of f sends.
 func saveOf(t *testing.T, f *botfile.File, start bool) *marotte.BotSaveCommand {
 	t.Helper()
 	supervised := f.Supervised

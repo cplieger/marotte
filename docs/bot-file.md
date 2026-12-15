@@ -4,11 +4,11 @@ A Bot file holds one Bot's setup: its name, goal, steering, memory switch, model
 
 ## Export and import
 
-**Export Bot file** is the last row of **This Bot** on a started Bot's Advanced page, and in the menu of the Bot's tab in the sidebar, after **Export as JSON**. It downloads `<name>-<chat id>.marotte-bot.json`. It exports the saved Bot, so press **Save changes** first to include changes you are still making. A draft has no export, since it holds nothing you set up until **Create bot**.
+**Export Bot file** is the last row of **This Bot** on a started Bot's Advanced page, and in the menu of the Bot's tab in the sidebar, after **Export as JSON**. It downloads `<name>-<chat id>.marotte-bot.json`. It exports the saved Bot, so press **Save changes** first to include changes you are still making. A draft has no export, since it holds nothing you set up until **Create Bot**.
 
-**Import a Bot file…** sits under **Advanced setup** on a new Bot's draft. It reads the file into that draft and opens the Advanced page so you can check everything before you press **Create bot**. Nothing is saved, and nothing runs, until you press it. A started Bot never takes an import: press **New Bot** and import there. When the draft already holds changes, marotte asks first, since the file replaces them.
+**Import a Bot file…** sits under **Advanced setup** on a new Bot's draft. It reads the file into that draft and opens the Advanced page so you can check everything before you press **Create Bot**. Nothing is saved, and nothing runs, until you press it. A started Bot never takes an import: press **New Bot** and import there. When the draft already holds changes, marotte asks first, since the file replaces them.
 
-The file's goal, steering and rule prompts become the new Bot's instructions, so import files only from people you trust, and read them on the Advanced page before you press **Create bot**. marotte changes a few things as it reads a file, and says so beside each field:
+The file's goal, steering and rule prompts become the new Bot's instructions, so import files only from people you trust, and read them on the Advanced page before you press **Create Bot**. marotte changes a few things as it reads a file, and says so beside each field:
 
 - A model your plan does not offer here is replaced by the draft's own model.
 - An effort the model does not offer is replaced by the one marotte picks for that model, or by none when the model has no effort setting.
@@ -65,7 +65,7 @@ The file is JSON, written with two-space indents, members in the order below, an
 | `format` | yes | Always `marotte-bot`. A file without it, such as a chat's **Export as JSON**, is not a Bot file |
 | `version` | yes | The format's version, two numbers joined by a dot, `1.0` today (see [Versions](#versions)) |
 | `name` | yes | The Bot's name |
-| `goal` | yes | What the Bot works toward, up to 8 KB. An empty goal imports, and **Create bot** then asks for one |
+| `goal` | yes | What the Bot works toward, up to 8 KB. An empty goal imports, and **Create Bot** then asks for one |
 | `steering` | no | The Bot's custom steering, up to 64 KB. Left out when empty |
 | `memory` | yes | `true` when the Bot keeps a memory file |
 | `model` | yes | The model id the Bot's next turn runs on, or `""` for the default model |

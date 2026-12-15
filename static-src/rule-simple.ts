@@ -23,6 +23,8 @@ export interface StartingPoint {
   readonly id: string;
   readonly name: string;
   readonly help: string;
+  /** Its button's name when it is the only point, which adds its rule to a Bot with none. */
+  readonly add: string;
   /** The option's glyph, an icons.ts drawing. */
   readonly glyph: string;
   readonly choiceLabel: string;
@@ -89,6 +91,7 @@ export const CHECK_IN: StartingPoint = {
   id: "check_in",
   name: "Check in regularly",
   help: "Picks up where it left off, on a rhythm",
+  add: "Add a check-in",
   glyph: ICON_RUN_WHEN_UI,
   choiceLabel: "Check in",
   defaultChoice: "every-120",

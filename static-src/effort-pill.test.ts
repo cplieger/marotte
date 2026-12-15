@@ -17,6 +17,7 @@ vi.mock("./model-list.js", () => ({
   // Named anyway: Browser Mode links ESM for real, so a missing imported name fails collection.
   retryCatalog: vi.fn(),
   RETRY_LABEL: "Retry loading the model list",
+  MODEL_AUTO: "auto",
 }));
 // Every export, because Browser Mode links ESM for real.
 vi.mock("./session-context.js", () => ({

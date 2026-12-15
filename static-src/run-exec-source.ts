@@ -4,7 +4,7 @@ import { signal } from "@cplieger/reactive";
 import { BUS_CATALOG_MODELS, onBus } from "./bus.js";
 import { nodePathKey, nodePathSegment } from "./run-node-key.js";
 import { creditFigure, truncate } from "./strings.js";
-import { getCachedModels } from "./model-list.js";
+import { getCachedModels, MODEL_AUTO } from "./model-list.js";
 import {
   pauseDetailPhrase,
   pausePendingSentence,
@@ -265,7 +265,7 @@ function passBudget(
  *  never running on it. */
 function modelView(node: RunNode): { model: string | undefined; notOffered: string | undefined } {
   const id = node.modelId;
-  const model = id === undefined || id === "" || id === "auto" ? undefined : id;
+  const model = id === undefined || id === "" || id === MODEL_AUTO ? undefined : id;
   const dropped = node.notOfferedModelId;
   if (dropped !== undefined && dropped !== "") {
     return { model, notOffered: dropped };
