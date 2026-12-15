@@ -1923,6 +1923,24 @@ func TestEntryProjection_AReplayedMcpAppReachesTheResult(t *testing.T) {
 	}
 }
 
+func TestEntryProjection_AnUnansweredMcpAppBindsNoView(t *testing.T) {
+	turns := entryProject([][2]any{
+		turnStartFrame(t),
+		toolCallFrame(t, "call-1", nil),
+		toolUpdateFrame(t, "call-1", "failed", map[string]any{
+			"mcpApp": map[string]any{"serverName": "weather", "toolName": "forecast", "resourceUri": "ui://weather/v"},
+		}),
+	})
+	if len(turns) != 1 {
+		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
+	}
+	var payload marotte.EntryToolResult
+	payloadOf(t, entryOfKind(t, turns[0], marotte.EntryKindToolResult), &payload)
+	if payload.McpApp != nil {
+		t.Errorf("tool_result mcp_app = %+v, want nil", payload.McpApp)
+	}
+}
+
 // A reloaded chat keeps the safety check's badge: KAS maps its stored row back onto the replayed update.
 func TestEntryProjection_AReplayedClassifierApprovalReachesTheResult(t *testing.T) {
 	turns := entryProject([][2]any{
