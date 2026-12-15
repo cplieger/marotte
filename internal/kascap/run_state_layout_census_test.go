@@ -12,14 +12,14 @@ import (
 )
 
 var (
-	runBaseDirRe     = regexp.MustCompile(`workflowBaseDirFor\(\w+\)\{return \w+\.join\(this\.host\.sessionsPath,\w+\(\[\.\.\.\w+\]\),([\w$]+)\)\}`)
-	runStateParentRe = regexp.MustCompile(`probeParentSessionIdFromDisk\(\w+,\w+\)\{return\(await this\.probeWorkflowStateFromDisk\(\w+,\w+\)\)\?\.state\.([\w$]+)\}`)
-	runStateReadRe   = regexp.MustCompile(`let \w+=JSON\.parse\(\w+\);return \w+\.parse\(\w+\)\}[\w$]+\(\w+,"readStateFile"\)`)
+	runBaseDirRe     = scanRe(`workflowBaseDirFor\(\w+\)\{return \w+\.join\(this\.host\.sessionsPath,\w+\(\[\.\.\.\w+\]\),([\w$]+)\)\}`)
+	runStateParentRe = scanRe(`probeParentSessionIdFromDisk\(\w+,\w+\)\{return\(await this\.probeWorkflowStateFromDisk\(\w+,\w+\)\)\?\.state\.([\w$]+)\}`)
+	runStateReadRe   = scanRe(`let \w+=JSON\.parse\(\w+\);return \w+\.parse\(\w+\)\}[\w$]+\(\w+,"readStateFile"\)`)
 )
 
 // runStateFileRe matches the bundle's builder of a run's state-file path named file, capturing the directory builder.
 func runStateFileRe(file string) *regexp.Regexp {
-	return regexp.MustCompile(`function [\w$]+\(\w+,\w+\)\{return \w+\.join\(([\w$]+)\(\w+,\w+\),"` + regexp.QuoteMeta(file) + `"\)\}`)
+	return scanRe(`function [\w$]+\(\w+,\w+\)\{return \w+\.join\(([\w$]+)\(\w+,\w+\),"` + regexp.QuoteMeta(file) + `"\)\}`)
 }
 
 // declaredConst answers the value of the constant named constName in the Go file at path, unquoted when it is a
@@ -65,7 +65,7 @@ func TestRunStateLayoutMatchesBundle(t *testing.T) {
 		if len(base) != 1 {
 			t.Fatalf("workflowBaseDirFor: found %d definitions joining sessionsPath, a bucket and a name; want 1", len(base))
 		}
-		nameRe := regexp.MustCompile(`[,;\s]` + regexp.QuoteMeta(base[0][1]) + `="([^"]+)"`)
+		nameRe := shortRe(`[,;\s]` + regexp.QuoteMeta(base[0][1]) + `="([^"]+)"`)
 		name := submatches(b.src, findAround(nameRe, base[0][1]+`="`, b.src))
 		if name == nil {
 			t.Fatalf("the runs directory variable %s has no string assignment in the bundle", base[0][1])
@@ -78,7 +78,7 @@ func TestRunStateLayoutMatchesBundle(t *testing.T) {
 		if len(state) != 1 {
 			t.Fatalf("%s: found %d path builders, want 1", stateFile, len(state))
 		}
-		dirRe := regexp.MustCompile(`function ` + regexp.QuoteMeta(state[0][1]) + `\((\w+),(\w+)\)\{return \w+\.join\((\w+),(\w+)\)\}`)
+		dirRe := scanRe(`function ` + regexp.QuoteMeta(state[0][1]) + `\((\w+),(\w+)\)\{return \w+\.join\((\w+),(\w+)\)\}`)
 		dir := dirRe.FindStringSubmatch(b.src)
 		if dir == nil || dir[1] != dir[3] || dir[2] != dir[4] {
 			t.Errorf("the run state directory builder %s is not join(base, workflowId): %v", state[0][1], dir)

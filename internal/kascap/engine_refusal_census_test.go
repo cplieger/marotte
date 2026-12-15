@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,10 +16,10 @@ const engineRefusalSource = "../translate/engine_refusal.go"
 
 // blockedByTemplateRe is the head of KAS's rule-less refusal sentence, "Blocked by ${rule?`a
 // permission rule (…)`:…}", whose "Blocked by " the translate recognizer strips.
-var blockedByTemplateRe = regexp.MustCompile("Blocked by \\$\\{" + jsIdent + "\\?`a permission rule")
+var blockedByTemplateRe = scanRe("Blocked by \\$\\{" + jsIdent + "\\?`a permission rule")
 
 // toolCallDeniedLiteralRe is the start of every string literal opening "Tool call denied: ".
-var toolCallDeniedLiteralRe = regexp.MustCompile(`"Tool call denied: [^"]*`)
+var toolCallDeniedLiteralRe = scanRe(`"Tool call denied: [^"]*`)
 
 // engineRefusalLeads returns the `lead` of every engineRefusals row in src, the translate
 // package's source, which kascap cannot import.

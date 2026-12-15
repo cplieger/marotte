@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,14 +17,14 @@ const hookTriggerSource = "../marotte/hook_triggers.go"
 
 var (
 	// triggerSpellingRe is one `spelling:"Canonical"` entry of KAS's frozen trigger-name table.
-	triggerSpellingRe = regexp.MustCompile(`(` + jsIdent + `|"[^"]*"):"([A-Za-z]+)"`)
+	triggerSpellingRe = shortRe(`(` + jsIdent + `|"[^"]*"):"([A-Za-z]+)"`)
 	// triggerTableTailRe is what sits between the table's closing brace and its normalizer's
 	// keep-names call: `);a(fn,`.
-	triggerTableTailRe = regexp.MustCompile(`^\);?` + jsIdent + `\(` + jsIdent + `,$`)
+	triggerTableTailRe = shortRe(`^\);?` + jsIdent + `\(` + jsIdent + `,$`)
 	// subjectArmRe is one arm of matcherSubjectForTrigger: its case labels and the subject they return.
-	subjectArmRe = regexp.MustCompile(`((?:case"[A-Za-z]+":)+)return"([A-Za-z]+)"`)
+	subjectArmRe = scanRe(`((?:case"[A-Za-z]+":)+)return"([A-Za-z]+)"`)
 	// commandFilterTailRe is a runMatchingHooks call ending in a filter that keeps only command hooks.
-	commandFilterTailRe = regexp.MustCompile(`,` + jsIdent + `=>` + jsIdent + `\.action\.kind==="command"\)$`)
+	commandFilterTailRe = shortRe(`,` + jsIdent + `=>` + jsIdent + `\.action\.kind==="command"\)$`)
 )
 
 // declaredHookTriggers returns the value of every trigger* const in hook_triggers.go: the canonical

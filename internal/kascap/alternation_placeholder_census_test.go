@@ -9,7 +9,7 @@ import (
 
 // alternationPlaceholderRe is the assistant message KAS's ensureAlternatingMessages inserts,
 // `G2r={assistantResponseMessage:{content:hGl}}`; group 1 names the constant holding its text.
-var alternationPlaceholderRe = regexp.MustCompile(
+var alternationPlaceholderRe = shortRe(
 	identStart + jsIdent + `=\{assistantResponseMessage:\{content:(` + jsIdent + `)\}\}`,
 )
 
@@ -17,10 +17,10 @@ var alternationPlaceholderRe = regexp.MustCompile(
 // placeholder messages it found.
 func alternationPlaceholders(t *testing.T, src string) (texts []string, messages int) {
 	t.Helper()
-	ms := alternationPlaceholderRe.FindAllStringSubmatch(src, -1)
+	ms := allSubmatches(src, findAround(alternationPlaceholderRe, `={assistantResponseMessage:{content:`, src))
 	for _, m := range ms {
-		declRe := regexp.MustCompile(identStart + regexp.QuoteMeta(m[1]) + `=("(?:[^"\\]|\\.)*")`)
-		decls := declRe.FindAllStringSubmatch(src, -1)
+		declRe := shortRe(identStart + regexp.QuoteMeta(m[1]) + `=("(?:[^"\\]|\\.)*")`)
+		decls := allSubmatches(src, findAround(declRe, m[1]+`="`, src))
 		if len(decls) != 1 {
 			t.Fatalf("found %d string declarations of %s, want exactly 1", len(decls), m[1])
 		}
