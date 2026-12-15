@@ -121,8 +121,6 @@ type bridgeCoordinator struct {
 	takeEntryFates func(marotte.ChatID) []entryFate `wiring:"optional"`
 	// steerFacts reads the steer queue's pending ends and change sequence for the run list (steerRecords.runFacts).
 	steerFacts func(chatID marotte.ChatID) (ends int, seq uint64) `wiring:"optional"`
-	// settleNotices clears a run notice KAS's boundary left queued, once KAS is idle. Nil in tests.
-	settleNotices func(context.Context, marotte.ChatID) `wiring:"optional"`
 	// runs lets the death closer close every open step turn of the runs this bridge hosted.
 	runs *runLog `wiring:"optional"`
 	// Before closeHostedRuns closes the run turns, so the not-read notes land inside them.
@@ -268,7 +266,6 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		sendEntrySteer: func(ctx context.Context, chatID marotte.ChatID, s *command.EntrySteer) (string, bool) {
 			return h.dispatcher.SteerEntry(ctx, chatID, s)
 		},
-		settleNotices:    h.runs.clearStaleNotices,
 		runs:             h.runs.log,
 		endHostedSteers:  h.runs.endHostedSteers,
 		takeAgentSteers:  h.bus.steers.takeAgentRows,

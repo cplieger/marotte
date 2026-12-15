@@ -669,7 +669,7 @@ func TestRunViewOf_ABotHeldRowWaitsForResume(t *testing.T) {
 	}
 }
 
-// KAS re-prompts what the reader's session/cancel cleared; a teardown's cancel is followed by the session's close.
+// KAS re-wakes what the reader's session/cancel kept; a teardown's cancel is followed by the session's close.
 func TestTurnStopCause_KASRewakes(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

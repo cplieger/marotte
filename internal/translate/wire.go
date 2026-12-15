@@ -220,8 +220,8 @@ const (
 	// reasonWorkflowCompleteWake is a launched run's terminal run_complete reaching an idle parent
 	// (autoWakeParentOnComplete).
 	reasonWorkflowCompleteWake agentInitiatedReason = "workflow-complete-wake"
-	// reasonNotificationRewake re-delivers the notifications a reader's cancel cleared
-	// (rewakeClearedNotifications).
+	// reasonNotificationRewake re-delivers the unread notifications a reader's cancel kept
+	// (rewakeClearedNotifications); its prompt retires them (retireRewakeNotes).
 	reasonNotificationRewake agentInitiatedReason = "notification-rewake"
 	// reasonJobEndWake is a background job of a session with jobs on ending while the session was
 	// idle (JobEndNotifications).

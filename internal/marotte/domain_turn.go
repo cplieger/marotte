@@ -19,18 +19,19 @@ type TurnStopCause uint8
 const (
 	// TurnStopNone is no stop since the turn opened.
 	TurnStopNone TurnStopCause = iota
-	// TurnStopReader is the reader's Stop: KAS re-prompts every unread notification the cancel
-	// cleared (cancelLocalTurn's rewakeClearedNotifications).
+	// TurnStopReader is the reader's Stop: KAS's cancel keeps every unread notification and re-wakes
+	// it as its own turn (cancelLocalTurn's rewakeClearedNotifications), or leaves it for the next
+	// prompt when that re-wake fails or is skipped.
 	TurnStopReader
-	// TurnStopTeardown is a tab close or a chat delete: KAS's cancel starts re-delivering the
-	// notifications it cleared, and the session/close or session/delete that follows aborts that turn.
+	// TurnStopTeardown is a tab close or a chat delete: KAS's cancel keeps the unread notifications and
+	// starts re-waking them, and the session/close or session/delete that follows aborts that turn.
 	TurnStopTeardown
 	// TurnStopChain is marotte's stop of a turn as it opens (a wake past the chain cap, kiro-cli's own turn on a paused
 	// Bot): on the wire it is the reader's session/cancel.
 	TurnStopChain
 )
 
-// KASRewakes reports a stop whose session/cancel KAS follows by re-prompting the notifications it cleared.
+// KASRewakes reports a stop whose session/cancel KAS follows by re-waking the unread notifications it kept.
 func (c TurnStopCause) KASRewakes() bool { return c == TurnStopReader || c == TurnStopChain }
 
 // TurnResult is what a finalized turn reports. Immutable once the turn's

@@ -18,8 +18,8 @@ const (
 	// WakeReasonRunFinished is a run the chat launched reaching a terminal status
 	// (workflow-complete-wake).
 	WakeReasonRunFinished WakeReason = "run_finished"
-	// WakeReasonRewake is KAS re-delivering the workflow messages a reader's cancel cleared
-	// unread (notification-rewake, or rewakeWithInfo's send-message-wake).
+	// WakeReasonRewake is KAS re-delivering the unread workflow messages a reader's cancel kept
+	// (notification-rewake, or rewakeWithInfo's send-message-wake).
 	WakeReasonRewake WakeReason = "rewake"
 	// WakeReasonJobEnded is a background job ending in a session with jobs on (job-end-wake).
 	WakeReasonJobEnded WakeReason = "job_ended"

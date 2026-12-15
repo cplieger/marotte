@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"context"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -42,41 +40,6 @@ func (rs *Runs) recordRunNotice(chatID marotte.ChatID, workflowID, label string)
 	rs.notices[chatID] = q
 }
 
-// noticeClearTimeout bounds clearStaleNotices' call, which the close pipeline's drain waits behind.
-const noticeClearTimeout = 30 * time.Second
-
-// clearStaleNotices closes KAS's gate: KAS skips its turn-end clear when a turn ends abnormally, leaving
-// a notice to ambush the next prompt. With a notice held and the chat settled, it sends
-// `_session/steer/clear` on the chat's bridge; that also drops unread user steers. It then waits, best-effort,
-// for the frames KAS wrote before the clear's reply to fold; a failed wait only logs, so the dropped rows may not
-// have folded yet when it returns.
-func (rs *Runs) clearStaleNotices(ctx context.Context, chatID marotte.ChatID) {
-	if !rs.holdsNotice(chatID) || rs.coord.turns.live(chatID) {
-		return
-	}
-	sb := rs.bridges.get(chatID)
-	if sb == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, noticeClearTimeout)
-	defer cancel()
-	params := map[string]any{marotte.KeySessionID: sb.SessionID()}
-	_, seq, err := sb.CallAt(ctx, marotte.MethodSessionSteerClear, params)
-	if err != nil {
-		slog.Warn("run notice: boundary clear failed; the notice stays queued for the next prompt", "chat_id", chatID, "error", err)
-		return
-	}
-	if !rs.coord.turns.awaitPosition(ctx, chatID, seq) {
-		slog.Warn("run notice: the frames before the boundary clear's reply never folded", "chat_id", chatID)
-	}
-}
-
-func (rs *Runs) holdsNotice(chatID marotte.ChatID) bool {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	return len(rs.notices[chatID]) > 0
-}
-
 // RunNotice consumes the chat's notice whose label the read notice's text quotes: KAS mints the notice id at random,
 // so the words are the only join. A text no label matches names no run. One several notices match (two launches of
 // one workflow) names none either, since any pick could stamp another run's provenance: it consumes the first and
@@ -105,9 +68,8 @@ func (rs *Runs) RunNotice(chatID marotte.ChatID, text string) (workflowID string
 	return n.workflowID, n.producedTs, true
 }
 
-// ForgetRunNotices drops n of the chat's notices for a clear naming that many: it carries no words to join them by,
-// and a kept notice would hold clearStaleNotices open. Ambiguous notices go first, since no read can name their run
-// anyway, then the oldest.
+// ForgetRunNotices drops n of the chat's notices for a clear naming that many: it carries no words to join them by.
+// Ambiguous notices go first, since no read can name their run anyway, then the oldest.
 func (rs *Runs) ForgetRunNotices(chatID marotte.ChatID, n int) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
