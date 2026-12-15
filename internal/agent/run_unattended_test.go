@@ -1067,6 +1067,7 @@ func TestAskerOf_ConsentScopes(t *testing.T) {
 		{name: "no_rule_explicit", consent: `{"askType":"explicit","capability":"shell"}`, wantTrusted: askKiro, wantUntrusted: askUntrustedEngine},
 		{name: "null_rule_explicit", consent: `{"askType":"explicit","capability":"shell","matchedRule":null}`, wantTrusted: askKiro, wantUntrusted: askUntrustedEngine},
 		{name: "implicit", consent: `{"askType":"implicit","capability":"fs_write"}`, wantTrusted: askPolicy, wantUntrusted: askUntrustedDefault},
+		{name: "non_string_ask_type_managed", consent: `{"askType":5,"capability":"shell","scope":"organization"}`, wantTrusted: askAdministrator, wantUntrusted: askAdministrator},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

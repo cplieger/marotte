@@ -185,7 +185,8 @@ type refusedAsk int
 const (
 	askPolicy refusedAsk = iota
 	askAdministrator
-	// askUntrustedEngine is an ask rule's ask (KAS's injected ones included), which no allow rule outranks;
+	// askUntrustedEngine is an explicit ask (an ask rule's, KAS's injected ones included, or one of KAS's fixed asks),
+	// which no allow rule outranks;
 	// askUntrustedDefault is a default ask, which an allow rule settles.
 	askUntrustedEngine
 	askUntrustedDefault
@@ -211,8 +212,8 @@ func askerOf(msgParams json.RawMessage, delegated, untrusted bool) refusedAsk {
 		// The CloudFormation check's enforce mode holds a rule-breaking change behind this ask.
 		return askCloudFormation
 	case untrusted && c.explicit():
-		// Every ask KAS adds there is an explicit ask rule's, and an approved .kiro steering write loads in every later
-		// session, so the mode keeps every approval with a person.
+		// Every ask KAS adds there is an explicit ask (an ask rule's, or one of KAS's fixed asks), and an approved .kiro
+		// steering write loads in every later session, so the mode keeps every approval with a person.
 		return askUntrustedEngine
 	case untrusted:
 		return askUntrustedDefault
@@ -446,7 +447,8 @@ type askConsent struct {
 	MatchedRule json.RawMessage `json:"matchedRule"`
 }
 
-// askConsentOf decodes params' consent; undecodable params read as the zero askConsent.
+// askConsentOf decodes params' consent. Params that are not JSON read as the zero askConsent; a field of the wrong
+// type reads as empty and its siblings keep their values.
 func askConsentOf(params json.RawMessage) askConsent {
 	var p struct {
 		Meta struct {
@@ -455,9 +457,7 @@ func askConsentOf(params json.RawMessage) askConsent {
 			} `json:"kiro"`
 		} `json:"_meta"`
 	}
-	if json.Unmarshal(params, &p) != nil {
-		return askConsent{}
-	}
+	_ = json.Unmarshal(params, &p) // a type error still decodes the sibling fields; a syntax error decodes none
 	return p.Meta.Kiro.Consent
 }
 
@@ -470,7 +470,7 @@ func (c askConsent) raisedByNoRule() bool {
 	return c.explicit() && (len(c.MatchedRule) == 0 || string(c.MatchedRule) == jsonNull)
 }
 
-// The `_meta.kiro.consent` values that keep an ask out of Kiro's safety check: an ask rule's own ask, and a workflow
+// The `_meta.kiro.consent` values that keep an ask out of Kiro's safety check: an explicit ask, and a workflow
 // ask, which KAS answers before any classifier call.
 const (
 	consentAskTypeExplicit    = "explicit"
