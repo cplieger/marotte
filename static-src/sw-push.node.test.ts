@@ -40,9 +40,16 @@ interface TrayEntry {
 /** The OS tray: one entry per tag, a same-tag show replacing it, `data` stored as a copy the way
  *  the browser serializes it. It outlives a worker restart, as the real one does. */
 const tray = new Map<string, TrayEntry>();
+/** The tags in the order their shows reach the OS. */
+const posted: string[] = [];
 const showNotification = vi.fn(
   async (title: string, options: NotificationOptions = {}): Promise<void> => {
     const tag = options.tag ?? "";
+    // The browser fetches a notification's icon before it posts it.
+    if (options.icon !== undefined) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    posted.push(tag);
     tray.set(tag, {
       title,
       tag,
@@ -55,6 +62,26 @@ const showNotification = vi.fn(
     });
   },
 );
+
+/** CacheStorage, a body per cache and key. It outlives a worker restart, as the real one does. */
+const cacheStore = new Map<string, Map<string, string>>();
+const caches = {
+  open: async (name: string) => {
+    const bodies = cacheStore.get(name) ?? new Map<string, string>();
+    cacheStore.set(name, bodies);
+    return {
+      match: async (key: string): Promise<Response | undefined> => {
+        const body = bodies.get(key);
+        return body === undefined ? undefined : new Response(body);
+      },
+      put: async (key: string, res: Response): Promise<void> => {
+        bodies.set(key, await res.text());
+      },
+    };
+  },
+  keys: async (): Promise<string[]> => [...cacheStore.keys()],
+  delete: async (name: string): Promise<boolean> => cacheStore.delete(name),
+};
 
 const handlers = new Map<string, (event: unknown) => void>();
 let windows: FakeClient[] = [];
@@ -97,16 +124,19 @@ const NEXT_PAGE_MS = 2_000;
 
 beforeEach(() => {
   tray.clear();
+  posted.length = 0;
+  cacheStore.clear();
+  // Read at each call, so stubbed per test: the config unstubs globals after each.
+  vi.stubGlobal("caches", caches);
   windows = [];
   showNotification.mockClear();
   openWindow.mockClear();
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  vi.spyOn(Date, "now").mockReturnValue(NOW);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: NOW });
 });
 
-afterEach(() => {
-  // Ends a drain a test left open, which would otherwise make the next test's batches late.
-  vi.runAllTimers();
+afterEach(async () => {
+  // Closes a batch a test left open, which the next test would otherwise join.
+  await vi.runAllTimersAsync();
   vi.useRealTimers();
 });
 
@@ -231,43 +261,19 @@ describe("a late push with no window focused", () => {
     expect([...tray.keys()]).toEqual(["marotte:away"]);
     expect(tray.get("marotte:away")).toMatchObject({
       silent: true,
-      body: "Updates while you were away · Fix login",
+      body: "Updates while you were away",
     });
   });
 
-  it("names the newest push of the batch that shows the summary", async () => {
-    const done = arrive(
-      notice({ chat_id: "c1", title: "Fix login", raised_at: NOW - 30 * MINUTE }),
-      notice({
-        chat_id: "",
-        subject: "run:wf_1",
-        title: "Nightly run",
-        raised_at: NOW - 5 * MINUTE,
-        pushed_at: NOW - 5 * MINUTE,
-      }),
-      notice({
-        chat_id: "c2",
-        title: "Ship docs",
-        raised_at: NOW - 60 * MINUTE,
-        pushed_at: NOW - 60 * MINUTE,
-      }),
-    );
-    await vi.advanceTimersByTimeAsync(SETTLE_MS);
-    await done;
-    expect([...tray.keys()]).toEqual(["marotte:away"]);
-    expect(tray.get("marotte:away")?.body).toBe("Updates while you were away · Nightly run");
-  });
-
   it("shows the next catch-up's own summary once the drain has ended", async () => {
-    await push(
-      notice({ title: "Fix login", raised_at: NOW - 9 * MINUTE, pushed_at: NOW - 9 * MINUTE }),
-    );
+    await push(notice({ pushed_at: NOW - 9 * MINUTE }));
     tray.get("marotte:away")?.close();
     await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
-    await push(
-      notice({ title: "Ship docs", raised_at: NOW - 8 * MINUTE, pushed_at: NOW - 8 * MINUTE }),
+    await push(notice({ pushed_at: NOW - 8 * MINUTE }));
+    expect([...tray.keys()]).toEqual(["marotte:away"]);
+    expect(showNotification.mock.calls.filter(([, o]) => o?.tag === "marotte:away")).toHaveLength(
+      2,
     );
-    expect(tray.get("marotte:away")?.body).toBe("Updates while you were away · Ship docs");
   });
 
   it("opens the app on a click on the summary", async () => {
@@ -309,7 +315,7 @@ describe("a batch of pushes landing together", () => {
       expect([...tray.keys()]).toEqual(["marotte:away"]);
       expect(tray.get("marotte:away")).toMatchObject({
         silent: true,
-        body: "Updates while you were away · Nightly run",
+        body: "Updates while you were away",
       });
       expect(showNotification).toHaveBeenCalledTimes(2);
     });
@@ -351,7 +357,7 @@ describe("a batch of pushes landing together", () => {
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
     await done;
     expect([...tray.keys()]).toEqual(["marotte:away"]);
-    expect(tray.get("marotte:away")?.body).toBe("Updates while you were away · Ship docs");
+    expect(tray.get("marotte:away")?.body).toBe("Updates while you were away");
   });
 
   it("tells a focused page every push of a late batch is late, the fresh one included", async () => {
@@ -375,37 +381,58 @@ describe("a batch of pushes landing together", () => {
     await done;
   }
 
+  /** A full autopush page of late pushes, from subject `c<from>` on. */
+  const lates = (from: number): Record<string, unknown>[] =>
+    Array.from({ length: 11 }, (_, i) =>
+      notice({
+        id: `n-${String(from + i)}`,
+        chat_id: `c${String(from + i)}`,
+        pushed_at: NOW - 30 * MINUTE,
+      }),
+    );
+  const summaryPosts = (): number => posted.filter((tag) => tag === "marotte:away").length;
+
   it("folds every later page of a late drain, a lone fresh push included", async () => {
     await page(late);
     await page(fresh);
     await page(notice({ id: "n-3", chat_id: "c3", title: "Tag release" }));
     expect([...tray.keys()]).toEqual(["marotte:away"]);
-    expect(tray.get("marotte:away")?.body).toBe("Updates while you were away · Fix login");
+    expect(tray.get("marotte:away")?.body).toBe("Updates while you were away");
   });
 
   // Firefox on Linux posts a same-tag show as a new OS notification, so every post of the summary
   // pops a banner; autopush drains in pages of up to 11.
   it("posts the summary once for a page of late pushes, and not again for the drain's next page", async () => {
-    const lates = (from: number): Record<string, unknown>[] =>
-      Array.from({ length: 11 }, (_, i) =>
-        notice({
-          id: `n-${String(from + i)}`,
-          chat_id: `c${String(from + i)}`,
-          raised_at: NOW - 30 * MINUTE + from + i,
-          pushed_at: NOW - 30 * MINUTE + from + i,
-        }),
-      );
     await page(...lates(0));
     await page(...lates(11));
-    const posts = showNotification.mock.calls.filter(([, o]) => o?.tag === "marotte:away");
-    expect(posts).toHaveLength(1);
+    expect(summaryPosts()).toBe(1);
+  });
+
+  it("posts the summary once when the worker stops between two pages of a drain", async () => {
+    await page(...lates(0));
+    await startWorker();
+    await page(...lates(11));
+    expect(summaryPosts()).toBe(1);
+  });
+
+  // A deploy changes sw.js, and a browser checks for an update mid-drain, with no page open to hold
+  // the old worker.
+  it("posts the summary once when an updated worker takes over between two pages", async () => {
+    await page(...lates(0));
+    await startWorker();
+    await deliver("activate", {});
+    await page(...lates(11));
+    expect(summaryPosts()).toBe(1);
+  });
+
+  it("posts the summary before any other notification of its batch reaches the OS", async () => {
+    await page(...lates(0));
+    expect(posted[0]).toBe("marotte:away");
+    expect(posted).toHaveLength(11);
   });
 
   it("still shows a notification for every push of the drain after the summary", async () => {
-    const lates = Array.from({ length: 3 }, (_, i) =>
-      notice({ id: `n-${String(i)}`, chat_id: `c${String(i)}`, pushed_at: NOW - 30 * MINUTE }),
-    );
-    await page(...lates);
+    await page(...lates(0).slice(0, 3));
     await page(notice({ id: "n-next", chat_id: "c9" }));
     expect(showNotification).toHaveBeenCalledTimes(4);
     expect([...tray.keys()]).toEqual(["marotte:away"]);
@@ -416,7 +443,6 @@ describe("a batch of pushes landing together", () => {
     await vi.advanceTimersByTimeAsync(NEXT_PAGE_MS);
     await page(fresh);
     expect([...tray.keys()].sort()).toEqual(["marotte:away", "marotte:run:wf_1"]);
-    expect(tray.get("marotte:away")?.body).toBe("Updates while you were away · Fix login");
   });
 
   it("opens no drain after a batch with no late push", async () => {
