@@ -397,13 +397,18 @@ type CompactCommand struct {
 // (UTF-16 code units); KAS refuses a longer one as invalid params.
 const MaxCompactInstructionUnits = 4000
 
-// CompactInstructionsValid reports whether s fits MaxCompactInstructionUnits.
-func CompactInstructionsValid(s string) bool {
+// CompactInstructionUnits is s's length in UTF-16 code units, the unit MaxCompactInstructionUnits counts.
+func CompactInstructionUnits(s string) int {
 	units := 0
 	for _, r := range s {
 		units += utf16.RuneLen(r)
 	}
-	return units <= MaxCompactInstructionUnits
+	return units
+}
+
+// CompactInstructionsValid reports whether s fits MaxCompactInstructionUnits.
+func CompactInstructionsValid(s string) bool {
+	return CompactInstructionUnits(s) <= MaxCompactInstructionUnits
 }
 
 // MaxUserChatNameUnits caps a user rename in UTF-16 code units, the unit an HTML

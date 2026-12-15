@@ -9,7 +9,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"unicode/utf8"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -95,7 +94,7 @@ func cmdCompact(ctx context.Context, compacts compactRequester, cmd *marotte.Cli
 		slog.Info("compact already queued", "chat", cmd.ChatID)
 		return nil, StatusError(http.StatusConflict, errCompactQueued)
 	default:
-		slog.Info("compact started", "chat", cmd.ChatID, "instructions_chars", utf8.RuneCountInString(p.Instructions))
+		slog.Info("compact started", "chat", cmd.ChatID, "instructions_units", marotte.CompactInstructionUnits(p.Instructions))
 	}
 	return responseWith(nil), nil
 }

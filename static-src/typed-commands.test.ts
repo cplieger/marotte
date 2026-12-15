@@ -120,6 +120,8 @@ vi.mock("./model-list.js", () => ({
   MODEL_AUTO: "auto",
 }));
 vi.mock("./composer-value.js", () => ({ setComposerValue: owners.setComposerValue }));
+const giveBackComposerText = vi.hoisted(() => vi.fn());
+vi.mock("./composer-state.js", () => ({ giveBackComposerText }));
 
 const { handleTypedCommand, terminalCommandRefusal, MAROTTE_COMMANDS } =
   await import("./typed-commands.js");
@@ -268,7 +270,7 @@ describe("handleTypedCommand", () => {
     expect(dispatch).toHaveBeenCalledOnce();
   });
 
-  it("refuses /compact <text> while a compaction waits", () => {
+  it("refuses /compact <text> while a compaction waits and keeps the text", async () => {
     seedConversation();
     store.applyRun(
       "c1",
@@ -277,9 +279,16 @@ describe("handleTypedCommand", () => {
         send: "steer",
       }),
     );
+    giveBackComposerText.mockClear();
     expect(handleTypedCommand("c1", "/compact keep the API notes")).toBe(true);
     expect(dispatch).not.toHaveBeenCalled();
     expect(toasts).toEqual(["A compaction is already queued."]);
+    await vi.waitFor(() => {
+      expect(giveBackComposerText).toHaveBeenCalledExactlyOnceWith(
+        "c1",
+        "/compact keep the API notes",
+      );
+    });
   });
 
   // `/rewind` is a command; `/rewind the auth change` is a sentence that begins with

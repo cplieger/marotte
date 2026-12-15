@@ -57,14 +57,21 @@ function noArguments(name: string, pointer: string): () => string {
     `marotte's /${name} takes no arguments, so this was not sent to the agent. ${pointer}`;
 }
 
-/** KAS's cap on `_kiro/session/compact`'s value, in JS string length (UTF-16 code units). */
+/** The longest instructions the server accepts, in UTF-16 units (`marotte.MaxCompactInstructionUnits`). */
 const MAX_COMPACT_INSTRUCTIONS = 4000;
 
-/** `/compact` and `/compact <instructions>`: the chat's compaction, unless `compactRefusal` refuses it. */
+/** `/compact` and `/compact <instructions>`: the chat's compaction, unless `compactRefusal` refuses it. A refused
+ *  press keeps its instructions: they go back to the composer once its clear has run. */
 function compactNow(chatID: string, instructions?: string): boolean {
   const refusal = compactRefusal(get(chatID));
   if (refusal !== null) {
     chatNotice(chatID, refusal, "error");
+    if (instructions !== undefined) {
+      // Lazy: composer-state reaches the DOM and actions/chat.ts.
+      void import("./composer-state.js").then(({ giveBackComposerText }) => {
+        giveBackComposerText(chatID, `/compact ${instructions}`);
+      });
+    }
     return true;
   }
   void compactChat.dispatch(instructions === undefined ? { chatID } : { chatID, instructions });

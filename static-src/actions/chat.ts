@@ -438,7 +438,7 @@ export const setAttachments = transportAction<{ chatID: string; paths: string[] 
   error: false,
 });
 
-/** Summarizes through KAS's native `compact` verb (typed `/compact` reaches the model as prose), with
+/** Summarizes through KAS's native `compact` verb (a `/compact` sent as a prompt reaches the model as prose), with
  *  `instructions` as what the summary keeps. The server answers once the compaction is on the run order, run at
  *  once or at the turn's end; the dock's row, then kiro-cli's compaction entry or one toast, is the outcome.
  *  `idempotencyKey`: a double compact summarizes a summary. */
