@@ -1,5 +1,6 @@
 // Package testhome gives every test process one temporary home: HOME, USERPROFILE and KIRO_HOME point at it
-// before any test runs, so no test reads, writes or removes a file under the developer's real home.
+// before any test runs, so no test writes or removes a file under the developer's real home, and the one read below it
+// is the installed kiro-cli's runtime, through KiroEnv.
 package testhome
 
 import (
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/kirocli"
 )
 
 // Main runs m under Run. Call it from TestMain in every package that reaches a home path.
@@ -64,6 +67,15 @@ func EnvRefusal(env []string) error {
 // realHome is the developer's own home, read once at Run before HOME moves, so a test that empties its environment
 // still has it.
 var realHome string
+
+// KiroEnv is the environment the developer's kiro-cli resolves its data and runtime directories from: the process's
+// XDG_DATA_HOME and KIRO_RUNTIME_DIR, with the home Run recorded in place of the temporary one. Home is "" when the
+// developer's home is unknown, so the data-dir arm resolves nothing. Its paths are for reading only.
+func KiroEnv() kirocli.Env {
+	e := kirocli.EnvFromOS()
+	e.Home = realHome
+	return e
+}
 
 // Run calls run with HOME and USERPROFILE at a new temporary directory, its .kiro made, and KIRO_HOME unset so the
 // kiro home resolves below that HOME (an inherited KIRO_HOME names the real one, and a set one would override the HOME a
