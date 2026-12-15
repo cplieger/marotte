@@ -32,9 +32,19 @@ func compactCallCount(br *fakeBridge) int {
 // pressCompact posts the reader's Compact on its own goroutine; the channel carries the answer once it came.
 func pressCompact(t *testing.T, h *Runtime) <-chan *httptest.ResponseRecorder {
 	t.Helper()
+	return pressCompactWith(t, h, "")
+}
+
+// pressCompactWith is pressCompact for "/compact <instructions>", a bare press when instructions is empty.
+func pressCompactWith(t *testing.T, h *Runtime, instructions string) <-chan *httptest.ResponseRecorder {
+	t.Helper()
+	cmd := marotte.ClientCommand{Type: marotte.CmdCompact, ChatID: "c1"}
+	if instructions != "" {
+		cmd.Payload, _ = json.Marshal(marotte.CompactCommand{Instructions: instructions})
+	}
 	out := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		out <- postCmd(t, h, marotte.ClientCommand{Type: marotte.CmdCompact, ChatID: "c1"})
+		out <- postCmd(t, h, cmd)
 	}()
 	return out
 }
@@ -130,6 +140,44 @@ func TestCompactPress_AnswersWhileTheCallRuns(t *testing.T) {
 		t.Errorf("press = %d %s, want 200 while the call runs", rec.Code, rec.Body.String())
 	}
 	release()
+}
+
+// A press with text at rest sends it as the compact call's value.
+func TestCompactPress_TheInstructionsRideTheCall(t *testing.T) {
+	t.Parallel()
+	h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+
+	if rec := answeredWithin2s(t, pressCompactWith(t, h, "keep the API notes")); rec.Code != http.StatusOK {
+		t.Fatalf("press = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	waitForCall(t, br, marotte.MethodSessionCompact)
+	if got := br.paramsFor(marotte.MethodSessionCompact)["value"]; got != "keep the API notes" {
+		t.Errorf("compact value = %v, want the press's text", got)
+	}
+}
+
+// A press with text during a turn keeps its text on the waiting entry, and the call at the turn's end sends it.
+func TestCompactPress_AQueuedPressKeepsItsInstructions(t *testing.T) {
+	t.Parallel()
+	h, _, br, _ := idleAfterFirstTurn(t, "/tmp/work")
+	open := promptGates(t, br)
+	if code := postPrompt(t, h, "a"); code != http.StatusOK {
+		t.Fatalf("prompt = %d, want 200", code)
+	}
+	waitFor(t, func() bool { return slices.Contains(br.callLog(), marotte.MethodPrompt) })
+
+	if rec := answeredWithin2s(t, pressCompactWith(t, h, "keep the API notes")); rec.Code != http.StatusOK {
+		t.Fatalf("press = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if e, ok := compactionEntry(h); !ok || e.State != marotte.RunPending {
+		t.Fatalf("list = %+v, want a pending compaction entry", listOf(h, "c1"))
+	}
+
+	open(0)
+	waitForCall(t, br, marotte.MethodSessionCompact)
+	if got := br.paramsFor(marotte.MethodSessionCompact)["value"]; got != "keep the API notes" {
+		t.Errorf("compact value = %v, want the queued press's text", got)
+	}
 }
 
 // One press is one call and one outcome: a refusal is one toast, no compaction_failed row, and no later turn end
@@ -468,7 +516,7 @@ func TestCompaction_MarotteStartsNone(t *testing.T) {
 func TestCompactRequest_NoSessionCompactsNothing(t *testing.T) {
 	t.Parallel()
 	h, _, _ := newTestHub()
-	if out, err := h.RequestCompact(t.Context(), "c-none"); err != nil || out != command.CompactNoSession {
+	if out, err := h.RequestCompact(t.Context(), "c-none", ""); err != nil || out != command.CompactNoSession {
 		t.Errorf("press with no session = (%v, %v), want no session", out, err)
 	}
 }

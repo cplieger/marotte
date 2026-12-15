@@ -38,7 +38,7 @@ const IN_SETTINGS = "Open Settings from the sidebar.";
 type TypedHandler = (chatID: string) => boolean;
 
 /** The table: the verb, case-insensitive after the slash, matched only when the input is the verb
- *  ALONE (`/compact this file` is a sentence) unless it has `runWithArguments`. A two-word verb
+ *  ALONE (`/rewind the auth change` is a sentence) unless it has `runWithArguments`. A two-word verb
  *  (`/tangent merge`) matches with any run of spaces between its words. */
 interface Verb {
   readonly description: string;
@@ -55,6 +55,20 @@ interface Verb {
 function noArguments(name: string, pointer: string): () => string {
   return () =>
     `marotte's /${name} takes no arguments, so this was not sent to the agent. ${pointer}`;
+}
+
+/** KAS's cap on `_kiro/session/compact`'s value, in JS string length (UTF-16 code units). */
+const MAX_COMPACT_INSTRUCTIONS = 4000;
+
+/** `/compact` and `/compact <instructions>`: the chat's compaction, unless `compactRefusal` refuses it. */
+function compactNow(chatID: string, instructions?: string): boolean {
+  const refusal = compactRefusal(get(chatID));
+  if (refusal !== null) {
+    chatNotice(chatID, refusal, "error");
+    return true;
+  }
+  void compactChat.dispatch(instructions === undefined ? { chatID } : { chatID, instructions });
+  return true;
 }
 
 /** `/model <id>`: a model whose id is `id`, ignoring case, switches through the pill's own path. */
@@ -323,16 +337,12 @@ const HANDLERS: Readonly<Record<string, Verb>> = {
     },
   },
   compact: {
-    description: "Compact the context now",
-    run: (chatID) => {
-      const refusal = compactRefusal(get(chatID));
-      if (refusal !== null) {
-        chatNotice(chatID, refusal, "error");
-        return true;
-      }
-      void compactChat.dispatch({ chatID });
-      return true;
-    },
+    description: "Compact the context now, or /compact <text> to say what the summary keeps",
+    run: (chatID) => compactNow(chatID),
+    runWithArguments: (chatID, args) =>
+      args.length <= MAX_COMPACT_INSTRUCTIONS && compactNow(chatID, args),
+    refuseArguments: () =>
+      `marotte's /compact takes instructions of at most ${MAX_COMPACT_INSTRUCTIONS} characters, so this was not sent to the agent.`,
   },
   context: {
     description: "Show this chat's context use, or pin a file with /context add <path>",
