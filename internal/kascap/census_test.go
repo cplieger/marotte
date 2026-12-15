@@ -258,7 +258,22 @@ func fakeBundle(t *testing.T, active, content string) string {
 	testhome.SetVar(t, "HOME", home)
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("KIRO_RUNTIME_DIR", "")
+	fakeKiroCLIOnPath(t)
 	return path
+}
+
+// fakeKiroCLIOnPath puts a stand-in kiro-cli alone on PATH, with no lib/kiro-cli beside its bin/, so bundles
+// resolves the runtime root from the fixture's KIRO_RUNTIME_DIR or data dir on a machine with no kiro-cli.
+func fakeKiroCLIOnPath(t *testing.T) {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(bin, 0o750); err != nil {
+		t.Fatalf("mkdir %s: %v", bin, err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, kirorelease.Name), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatalf("write fake %s: %v", kirorelease.Name, err)
+	}
+	t.Setenv("PATH", bin)
 }
 
 // TestBundles_FindsTheRuntimeDirEntry reads the bundle from kiro-cli's runtime dir, where kiro-cli
@@ -279,6 +294,7 @@ func TestBundles_FindsTheRuntimeDirEntry(t *testing.T) {
 	testhome.SetVar(t, "HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("KIRO_RUNTIME_DIR", rt)
+	fakeKiroCLIOnPath(t)
 
 	got := bundlesInSubtest(t, active)
 	want := []bundle{{name: "local", src: "runtime-dir", path: path}}
